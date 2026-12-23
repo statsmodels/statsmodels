@@ -1013,7 +1013,7 @@ def test_full_initial_state():
 
 def test_tbats_select():
     endog = DATA["macro"]
-    sel = tbats_select(endog, box_cox=False, max_order=(1, 1), fast=False)
+    sel = tbats_select(endog, box_cox=False, max_order=(1, 1), fast_fit=False)
     candidates = sel.candidates
     # No trend, a trend, a damped trend, and one with ARMA errors at most
     assert_equal(
@@ -1031,13 +1031,23 @@ def test_tbats_select():
     assert_allclose(candidates["aic"][1], expected.aic, rtol=1e-10)
 
 
-def test_tbats_select_fast():
+@pytest.mark.parametrize("candidate_initialization", [None, "start"])
+def test_tbats_select_fast(candidate_initialization):
     endog = DATA["macro"]
-    sel = tbats_select(endog, box_cox=False, max_order=(1, 1))
+    sel = tbats_select(
+        endog,
+        box_cox=False,
+        max_order=(1, 1),
+        candidate_initialization=candidate_initialization,
+    )
     candidates = sel.candidates
-    # The candidates are quick fits with the seed states at the start
-    # parameters
-    mod = TBATSModel(endog, trend=True, initialization_method="start")
+    # The candidates are quick fits, with the seed states of
+    # candidate_initialization
+    mod = TBATSModel(
+        endog,
+        trend=True,
+        initialization_method=candidate_initialization or "concentrated",
+    )
     expected = mod.fit(
         method="nm",
         method_kwargs={"nm": {"xtol": 1.0}},
@@ -1082,6 +1092,11 @@ def test_tbats_select_fast_fit_kwargs():
     assert_allclose(sel.results.aic, expected.aic, rtol=1e-10)
 
 
+def test_tbats_select_candidate_initialization_invalid():
+    with pytest.raises(ValueError, match="candidate_initialization"):
+        tbats_select(DATA["macro"], candidate_initialization="known")
+
+
 def test_tbats_select_start_initialization():
     endog = DATA["macro"]
     sel = tbats_select(
@@ -1090,13 +1105,13 @@ def test_tbats_select_start_initialization():
         trend=True,
         max_order=(0, 0),
         initialization_method="start",
-        fast=False,
+        fast_fit=False,
     )
     assert sel.model.initialization_method == "start"
     expected = TBATSModel(endog, trend=True, initialization_method="start")
     expected = expected.fit(disp=False)
     assert_allclose(sel.candidates["aic"][0], expected.aic, rtol=1e-10)
-    # With fast, the candidates are quick fits and the selected model is
+    # With fast_fit, the candidates are quick fits and the selected model is
     # refit by the default optimizer
     sel = tbats_select(
         endog,

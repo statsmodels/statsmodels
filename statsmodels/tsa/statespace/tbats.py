@@ -2235,7 +2235,8 @@ def tbats_select(
     max_order=(4, 2),
     ic="aic",
     initialization_method="concentrated",
-    fast=True,
+    candidate_initialization=None,
+    fast_fit=True,
     period_names=None,
     fit_kwargs=None,
     dates=None,
@@ -2276,20 +2277,24 @@ def tbats_select(
     initialization_method : {"concentrated", "start"}, optional
         How the seed states of the selected model are set, see `TBATSModel`.
         Default is "concentrated".
-    fast : bool, optional
-        Whether to fit the candidate models quickly, with the seed states set
-        at the start parameters (``initialization_method="start"``) and by one
-        Nelder-Mead optimizer with a loose tolerance, and refit only the
-        selected model with `initialization_method` and `fit_kwargs`. If
-        False, every candidate is fit as the selected model, which takes
-        several times longer and can select another model. Default is True.
+    candidate_initialization : {"concentrated", "start"}, optional
+        How the seed states of the candidate models are set. The default,
+        None, uses `initialization_method`. "start", as in the R package
+        forecast, fixes them at the start parameters of each candidate, and
+        the selected model is then refit with `initialization_method` if that
+        differs.
+    fast_fit : bool, optional
+        Whether to fit the candidate models by one Nelder-Mead optimizer with
+        a loose tolerance and refit only the selected model with `fit_kwargs`.
+        If False, every candidate is fit with `fit_kwargs`, which takes
+        several times longer. Default is True.
     period_names : sequence of str, optional
         The names of the seasonal periods, see `TBATSModel`.
     fit_kwargs : dict, optional
         Keyword arguments passed to `TBATSModel.fit`. ``disp`` is False
-        unless given. With `fast`, they apply to the fits of the candidates
-        too, except that the optimizer is Nelder-Mead unless ``method`` is
-        given.
+        unless given. With `fast_fit`, they apply to the fits of the
+        candidates too, except that the optimizer is Nelder-Mead unless
+        ``method`` is given.
     dates : array_like of datetime, optional
         An array-like object of datetime objects. If a pandas object is given
         for `endog`, it is assumed to have a DateIndex.
@@ -2319,13 +2324,14 @@ def tbats_select(
     replaces it if its information criterion is smaller.
 
     Each candidate is a maximum likelihood estimation, so the selection can
-    take long for long series or many periods. With `fast`, as in the
-    implementation of De Livera, Hyndman and Snyder in the R package
-    forecast, the seed states of each candidate are fixed at its start
-    parameters, which makes its likelihood easier to maximize, and only the
-    selected model is fit with `initialization_method` and `fit_kwargs`. The
-    information criteria in `candidates` are then those of the quick fits,
-    and the one of `results` is that of the final fit. Restricting
+    take long for long series or many periods. With `fast_fit`, the
+    candidates are fit quickly and only the selected model is fit with
+    `fit_kwargs`. The information criteria in `candidates` are then those of
+    the quick fits, and the one of `results` is that of the final fit. The
+    candidates' seed states can also be fixed at their start parameters,
+    as in the R package forecast, with ``candidate_initialization="start"``,
+    which is faster but can rank the candidates differently from the final
+    fit. Restricting
     `box_cox`, `trend`, `damped_trend` and `max_harmonics` reduces the number
     of candidates.
 
@@ -2345,7 +2351,7 @@ def tbats_select(
     >>> sel.candidates
     >>> fcast = sel.results.forecast(12)
     """
-    fast = bool_like(fast, "fast")
+    fast_fit = bool_like(fast_fit, "fast_fit")
     return _tbats_select(
         endog,
         periods,
@@ -2361,8 +2367,8 @@ def tbats_select(
         fit_kwargs=fit_kwargs,
         dates=dates,
         freq=freq,
-        fast_initialization=fast,
-        fast_fit=fast,
+        candidate_initialization=candidate_initialization,
+        fast_fit=fast_fit,
     )
 
 
@@ -2382,11 +2388,11 @@ def _tbats_select(
     fit_kwargs,
     dates,
     freq,
-    fast_initialization,
+    candidate_initialization,
     fast_fit,
 ):
-    # The selection of tbats_select. fast_initialization fits the candidates
-    # with the seed states at the start parameters, and fast_fit by one loose
+    # The selection of tbats_select. candidate_initialization sets the seed
+    # states of the candidates, and fast_fit fits them by one loose
     # Nelder-Mead optimizer; either refits the selected model.
     from statsmodels.tsa.arima.model import ARIMA
     from statsmodels.tsa.stattools import arma_order_select_ic
@@ -2410,7 +2416,14 @@ def _tbats_select(
     fit_kwargs.setdefault("disp", False)
     if damped_trend and trend is False:
         raise ValueError("damped_trend requires trend.")
-    screen_initialization = "start" if fast_initialization else initialization_method
+    screen_initialization = string_like(
+        candidate_initialization,
+        "candidate_initialization",
+        optional=True,
+        options=("concentrated", "start"),
+    )
+    if screen_initialization is None:
+        screen_initialization = initialization_method
     screen_kwargs = dict(fit_kwargs)
     screen_fit = fast_fit and "method" not in fit_kwargs
     if screen_fit:
