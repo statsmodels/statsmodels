@@ -7,6 +7,8 @@ with hand-computed statistics. A normal model without exog, which has
 closed-form maximum likelihood estimates, checks the models without exog.
 """
 
+from statsmodels.compat.python import PYTHON_IMPL_WASM
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
@@ -243,6 +245,7 @@ class _FlatDirection(LikelihoodModel):
         return np.array([[-1.0, 0.0], [0.0, 0.0]])
 
 
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="LinAlgError not raised on WASM")
 def test_newton_singular_hessian_skip_hessian(data):
     # GH 12481: the inverse of the Hessian is not needed with skip_hessian
     model = _FlatDirection(*data)
