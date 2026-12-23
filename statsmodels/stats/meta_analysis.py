@@ -744,7 +744,7 @@ def combine_effects(
 
         .. versionchanged:: 0.16.0
 
-            Other false values than False, such as 0 or numpy.False_, here
+            Other false values than False, such as 0 or ``numpy.False_``, here
             and in the methods of the results give normal confidence
             intervals. They gave t intervals.
     alpha : float in (0, 1), optional

@@ -228,7 +228,7 @@ def robust_skewness(y, axis=0):
 
     References
     ----------
-    .. [*] Tae-Hwan Kim and Halbert White, "On more robust estimation of
+    .. [1] Tae-Hwan Kim and Halbert White, "On more robust estimation of
        skewness and kurtosis," Finance Research Letters, vol. 1, pp. 56-73,
        March 2004.
     """
@@ -276,7 +276,7 @@ def _kr3(y, alpha=5.0, beta=50.0):
 
     References
     ----------
-    .. [*] Tae-Hwan Kim and Halbert White, "On more robust estimation of
+    .. [1] Tae-Hwan Kim and Halbert White, "On more robust estimation of
        skewness and kurtosis," Finance Research Letters, vol. 1, pp. 56-73,
        March 2004.
     """
@@ -406,7 +406,7 @@ def robust_kurtosis(y, axis=0, ab=(5.0, 50.0), dg=(2.5, 25.0), excess=True):
 
     References
     ----------
-    .. [*] Tae-Hwan Kim and Halbert White, "On more robust estimation of
+    .. [1] Tae-Hwan Kim and Halbert White, "On more robust estimation of
        skewness and kurtosis," Finance Research Letters, vol. 1, pp. 56-73,
        March 2004.
     """
@@ -471,7 +471,7 @@ def _medcouple_1d_legacy(y):
 
     References
     ----------
-    .. [*] M. Hubert and E. Vandervieren, "An adjusted boxplot for skewed
+    .. [1] M. Hubert and E. Vandervieren, "An adjusted boxplot for skewed
        distributions" Computational Statistics & Data Analysis, vol. 52, pp.
        5186-5201, August 2008.
     """
@@ -699,7 +699,7 @@ def _medcouple_nlogn(X, eps1=2**-52, eps2=2**-1022):
     NaNs and infinite values are not automatically removed. If present in the
     input, the result will be NaN.
 
-    .. [*] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
+    .. [1] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
        of Skewness; JCGS 13 (4), 996-1017.
     """
 
@@ -942,9 +942,6 @@ def medcouple(y, axis=0, use_fast=True):
 
     Small numerical differences are possible based on the choice of algorithm.
 
-    .. [*] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
-       of Skewness; JCGS 13 (4), 996-1017.
-
     .. versionchanged:: 0.16.0
 
        Complex ``y`` with a nonzero imaginary part is deprecated and gives a
@@ -953,7 +950,9 @@ def medcouple(y, axis=0, use_fast=True):
 
     References
     ----------
-    .. [*] M. Hubert and E. Vandervieren, "An adjusted boxplot for skewed
+    .. [1] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
+       of Skewness; JCGS 13 (4), 996-1017.
+    .. [2] M. Hubert and E. Vandervieren, "An adjusted boxplot for skewed
        distributions" Computational Statistics & Data Analysis, vol. 52, pp.
        5186-5201, August 2008.
     """

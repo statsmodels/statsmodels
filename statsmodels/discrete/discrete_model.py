@@ -1632,7 +1632,7 @@ class Poisson(CountModel):
            Complex ``offset`` and ``exposure``, also the ``exposure`` of ``predict``,
            with a nonzero imaginary part are deprecated and give a ``FutureWarning``.
            They will raise a ``TypeError`` after statsmodels 0.18 is released.
-        """ + base._missing_param_doc + _check_rank_doc,
+    """ + base._missing_param_doc + _check_rank_doc,
     )
 
     @cache_readonly
@@ -2294,7 +2294,8 @@ class GeneralizedPoisson(CountModel):
         Offset is added to the linear prediction with coefficient equal to 1.
     exposure : array_like, optional
         Log(exposure) is added to the linear prediction with coefficient
-        equal to 1.""" + base._missing_param_doc + _check_rank_doc,
+        equal to 1.
+    """ + base._missing_param_doc + _check_rank_doc,
     )
 
     def __init__(
@@ -3974,8 +3975,10 @@ class MNLogit(MultinomialModel):
         for each non-reference category. It has shape (nobs, J-1) where J is
         the number of outcome categories.
 
-        The full per-observation score is computed from the score factor as:
+        The full per-observation score is computed from the score factor as::
+
             score_obs[i] = kron(score_factor[i], exog[i])
+
         which produces a vector of length K * (J-1) per observation.
 
         Parameters
@@ -4000,10 +4003,12 @@ class MNLogit(MultinomialModel):
         For MNLogit the Hessian has a block structure that cannot be reduced
         to a single scalar weight per observation. Instead, each observation
         contributes a (J-1, J-1) weight matrix, so the full Hessian for
-        design matrix X is:
+        design matrix X is::
+
             H[j,l] = sum_i w[i,j,l] * X[i] @ X[i].T
 
-        The weight for observation i is:
+        The weight for observation i is::
+
             w[i,j,l] = -pr[i,j] * (1(j==l) - pr[i,l])
 
         Parameters
@@ -5050,7 +5055,7 @@ class NegativeBinomialP(CountModel):
     exposure : array_like, optional
         Log(exposure) is added to the linear prediction with coefficient
         equal to 1.
-        """ + base._missing_param_doc + _check_rank_doc,
+    """ + base._missing_param_doc + _check_rank_doc,
     )
 
     def __init__(

@@ -314,9 +314,9 @@ def proportion_confint(
 
     References
     ----------
-    .. [*] https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval
+    .. [1] https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval
 
-    .. [*] Brown, Lawrence D.; Cai, T. Tony; DasGupta, Anirban (2001).
+    .. [2] Brown, Lawrence D.; Cai, T. Tony; DasGupta, Anirban (2001).
        "Interval Estimation for a Binomial Proportion", Statistical
        Science 16 (2): 101-133. doi:10.1214/ss/1009213286.
     """

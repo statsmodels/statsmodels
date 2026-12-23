@@ -69,7 +69,7 @@ class MANOVA(Model):
 
     References
     ----------
-    .. [*] ftp://public.dhe.ibm.com/software/analytics/spss/documentation/
+    .. [1] ftp://public.dhe.ibm.com/software/analytics/spss/documentation/
        statistics/20.0/en/client/Manuals/IBM_SPSS_Statistics_Algorithms.pdf
     """
     _formula_max_endog = None

@@ -217,7 +217,8 @@ def render_pending(items):
     for key, (top, sub) in SECTIONS.items():
         if key not in by_key:
             continue
-        head = f"{sub} ({top})" if sub else top
+        # The notes have a section titled top, and titles must be unique
+        head = f"{sub} ({top})" if sub else f"{top} (not yet collected)"
         lines += [head, "-" * len(head), "", *by_key[key], ""]
     return "\n".join(lines)
 

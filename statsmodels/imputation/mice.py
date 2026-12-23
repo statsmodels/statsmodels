@@ -1725,12 +1725,12 @@ class _MIInferenceMixin:
 
         References
         ----------
-        .. [*] Li, K. H., Raghunathan, T. E. and Rubin, D. B. (1991).
+        .. [1] Li, K. H., Raghunathan, T. E. and Rubin, D. B. (1991).
            Large-sample significance levels from multiply imputed data
            using moment-based statistics and an F reference distribution.
            Journal of the American Statistical Association, 86(416),
            1065-1073.
-        .. [*] Reiter, J. P. (2007). Small-sample degrees of freedom for
+        .. [2] Reiter, J. P. (2007). Small-sample degrees of freedom for
            multi-component significance tests with multiple imputation for
            missing data. Biometrika, 94(2), 502-508.
         """
@@ -2124,9 +2124,9 @@ class MICEResults(_MIInferenceMixin, LikelihoodModelResults):
 
     References
     ----------
-    .. [*] Barnard, J. and Rubin, D. B. (1999). Small-sample degrees of
+    .. [1] Barnard, J. and Rubin, D. B. (1999). Small-sample degrees of
        freedom with multiple imputation. Biometrika, 86(4), 948-955.
-    .. [*] Rubin, D. B. (1987). Multiple Imputation for Nonresponse in
+    .. [2] Rubin, D. B. (1987). Multiple Imputation for Nonresponse in
        Surveys. New York: Wiley.
     """
 

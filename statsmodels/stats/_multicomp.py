@@ -438,7 +438,7 @@ class TukeyHSDResults:
 
         References
         ----------
-        .. [*] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
+        .. [1] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
                Hoboken, NJ: John Wiley & Sons, 1987.
 
         Examples
@@ -1308,7 +1308,7 @@ def _simultaneous_ci(q_crit, var, groupnobs, pairindices=None):
 
     References
     ----------
-    .. [*] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
+    .. [1] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
            Hoboken, NJ: John Wiley & Sons, 1987.)
     """
     # Set initial variables

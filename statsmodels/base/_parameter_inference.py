@@ -431,7 +431,7 @@ def score_test(
 
     References
     ----------
-    .. [*] Wooldridge, J. M. (1991). On the application of robust,
+    .. [1] Wooldridge, J. M. (1991). On the application of robust,
        regression-based diagnostics to models of conditional means and
        conditional variances. Journal of Econometrics, 47(1), 5-46.
     """

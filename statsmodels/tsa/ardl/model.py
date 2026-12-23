@@ -3150,7 +3150,7 @@ class UECMResults(ARDLResults):
 
         References
         ----------
-        .. [*] Pesaran, M. H., Shin, Y., & Smith, R. J. (2001). Bounds testing
+        .. [1] Pesaran, M. H., Shin, Y., & Smith, R. J. (2001). Bounds testing
            approaches to the analysis of level relationships. Journal of
            applied econometrics, 16(3), 289-326.
         """
