@@ -730,6 +730,14 @@ cdef class {{prefix}}KalmanFilter(object):
         # temporary array for M (p \times p)
         self.CtmpM = np.PyArray_ZEROS(2, dim2, {{typenum}}, FORTRAN)
 
+        # Arrays for the nonzero elements of a sparse transition matrix, see
+        # `initialize_sparse_transition`
+        dim1[0] = self.k_states + 1;
+        self.transition_indptr = np.PyArray_ZEROS(1, dim1, np.NPY_INT32, FORTRAN)
+        dim1[0] = 2 * self.k_states;
+        self.transition_indices = np.PyArray_ZEROS(1, dim1, np.NPY_INT32, FORTRAN)
+        self.transition_data = np.PyArray_ZEROS(1, dim1, {{typenum}}, FORTRAN)
+
     cdef void set_dimensions(self):
         """
         Set dimensions for the Kalman filter
@@ -767,6 +775,42 @@ cdef class {{prefix}}KalmanFilter(object):
         self.k_posdef2 = self.k_posdef**2
         self.k_endogstates = self.k_endog * self.k_states
         self.k_statesposdef = self.k_states * self.k_posdef
+
+    cdef void initialize_sparse_transition(self) except *:
+        """
+        Store the nonzero elements of a sparse transition matrix
+
+        The transition matrix is mostly zeros in many models (for example,
+        SARIMAX models with a seasonal component), and then it is faster to
+        multiply by its nonzero elements only than to call gemm. That is done
+        if the matrix is the same in all periods and has at most two nonzero
+        elements per row on average. The limit is low since gemm takes less
+        time per element, so that a small matrix with more nonzero elements is
+        not multiplied faster. Otherwise `sparse_transition` is zero.
+
+        The elements are stored by rows (the CSR format): those of row `i` are
+        `transition_data[k]`, in the columns `transition_indices[k]`, for `k`
+        from `transition_indptr[i]` up to `transition_indptr[i + 1]`.
+        """
+        cdef:
+            int i, j
+            int nnz = 0
+
+        self.sparse_transition = 0
+        if self.model.transition.shape[2] > 1 or self.model.identity_transition:
+            return
+
+        for i in range(self.k_states):      # rows
+            self.transition_indptr[i] = nnz
+            for j in range(self.k_states):  # columns
+                if self.model.transition[i, j, 0] != 0:
+                    if nnz == 2 * self.k_states:
+                        return
+                    self.transition_indices[nnz] = j
+                    self.transition_data[nnz] = self.model.transition[i, j, 0]
+                    nnz += 1
+        self.transition_indptr[self.k_states] = nnz
+        self.sparse_transition = 1
 
     cpdef set_filter_method(self, int filter_method, int force_reset=True):
         """
@@ -846,6 +890,11 @@ cdef class {{prefix}}KalmanFilter(object):
             raise IndexError("Observation index out of range")
         self.t = t
 
+        # The elements of the transition matrix can be changed in place, so the
+        # copy of its nonzero elements is only valid while `__call__` iterates
+        # over all periods, and not if the filter is then advanced with `next`
+        self.sparse_transition = 0
+
         if reset:
             self.nobs_diffuse = 0
             self.nobs_kendog_diffuse_nonsingular = 0
@@ -873,6 +922,9 @@ cdef class {{prefix}}KalmanFilter(object):
 
         # Reset the filter
         self.seek(0, True)
+
+        # Copy the nonzero elements of a sparse transition matrix
+        self.initialize_sparse_transition()
 
         # Perform forward filtering iterations
         for i in range(self.model.nobs):
