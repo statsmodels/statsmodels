@@ -21,6 +21,7 @@ from statsmodels.iolib.tableformatting import fmt_params
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import QRSVD
 from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.parallel import parallel_func
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
@@ -2276,6 +2277,7 @@ def tbats_select(
     initialization_method="concentrated",
     candidate_initialization=None,
     fast_fit=True,
+    n_jobs=1,
     period_names=None,
     fit_kwargs=None,
     dates=None,
@@ -2334,6 +2336,12 @@ def tbats_select(
         a loose tolerance and refit only the selected model with `fit_kwargs`.
         If False, every candidate is fit with `fit_kwargs`, which takes
         several times longer. Default is True.
+    n_jobs : int, optional
+        The number of processes that select the harmonics of the forms of the
+        model (the combinations of `box_cox`, `trend` and `damped_trend`) in
+        parallel with joblib, as ``use.parallel`` does in the R package
+        forecast. -1 uses all CPUs. Default is 1, no parallel processes.
+        Processes take time to start, so this pays off for long series.
     period_names : sequence of str, optional
         The names of the seasonal periods, see `TBATSModel`.
     fit_kwargs : dict, optional
@@ -2362,9 +2370,13 @@ def tbats_select(
     -----
     The selection is similar to that of De Livera, Hyndman and Snyder
     (2011). For each combination of the Box-Cox transformation, the trend and
-    its damping, the number of harmonics of each period, in the order of
-    `periods`, starts at 1 and grows by one while the information criterion
-    falls. Of these models, the one with the smallest information criterion
+    its damping, the number of harmonics of each period is chosen in the
+    order of `periods`, as in the R package forecast: with at most 6 possible
+    harmonics, the search starts at the largest number and removes one at a
+    time while the information criterion falls; otherwise it compares 5, 6
+    and 7 harmonics and moves down from 5 or up from 7 while the criterion
+    falls. Harmonics whose frequency is also that of a harmonic of a shorter
+    period are not used. Of these models, the one with the smallest information criterion
     is kept. With `arma_errors`, the ARMA order of its errors is selected by
     `arma_order_select_ic` on its residuals, and the model with ARMA errors
     replaces it if its information criterion is smaller.
@@ -2399,6 +2411,9 @@ def tbats_select(
     >>> fcast = sel.results.forecast(12)
     """
     fast_fit = bool_like(fast_fit, "fast_fit")
+    n_jobs = int_like(n_jobs, "n_jobs")
+    if n_jobs == 0 or n_jobs < -1:
+        raise ValueError("n_jobs must be positive or -1.")
     return _tbats_select(
         endog,
         periods,
@@ -2416,7 +2431,54 @@ def tbats_select(
         freq=freq,
         candidate_initialization=candidate_initialization,
         fast_fit=fast_fit,
+        n_jobs=n_jobs,
     )
+
+
+def _search_harmonics(fit, spec, i, max_k, harmonics, res, value):
+    # The number of harmonics of period i, in the order of forecast::tbats.
+    # With at most 6, start at the largest and remove one at a time while the
+    # criterion falls; otherwise compare 5, 6 and 7, and move down from 5 or
+    # up from 7 while it falls. res and value are those of one harmonic, and
+    # the best number fitted is kept.
+    start = res.params
+    fits = {1: (res, value)}
+
+    def criterion(k):
+        if k not in fits:
+            trial = list(harmonics)
+            trial[i] = k
+            # The parameters do not depend on the harmonics
+            fits[k] = fit(start_params=start, harmonics=trial, **spec)
+        return fits[k][1]
+
+    if max_k <= 6:
+        k = max_k
+        while k > 1 and criterion(k) > criterion(k - 1):
+            k -= 1
+    else:
+        k = min((5, 6, 7), key=criterion)
+        step = {5: -1, 6: 0, 7: 1}[k]
+        while step and 1 <= k + step <= max_k and criterion(k) > criterion(k + step):
+            k += step
+    # The best of the numbers fitted, which include one harmonic
+    k = min(fits, key=criterion)
+    out = list(harmonics)
+    out[i] = k
+    return out, *fits[k]
+
+
+def _distinct_harmonics(periods, max_k):
+    # Harmonic j of period m has the frequency j / m. The harmonics of each
+    # period stop before the first whose frequency is that of a harmonic of a
+    # shorter period s, l / s with l = j s / m a whole number, as the two
+    # seasonal components could not be told apart
+    out = []
+    for period, k in zip(periods, max_k, strict=True):
+        ratios = np.outer(np.arange(1, k + 1), periods[periods < period]) / period
+        overlap = np.any(np.isclose(ratios, np.round(ratios), rtol=0, atol=1e-8), 1)
+        out.append(int(np.argmax(overlap)) if overlap.any() else int(k))
+    return np.array(out, dtype=np.intp)
 
 
 def _n_estimated(model):
@@ -2446,6 +2508,7 @@ def _tbats_select(
     freq,
     candidate_initialization,
     fast_fit,
+    n_jobs=1,
 ):
     # The selection of tbats_select. candidate_initialization sets the seed
     # states of the candidates, and fast_fit fits them by one loose
@@ -2541,7 +2604,7 @@ def _tbats_select(
     max_k = []
     if periods is not None:
         periods = np.asarray(periods, dtype=float)
-        max_k = np.ceil(periods / 2).astype(np.intp) - 1
+        max_k = _distinct_harmonics(periods, np.ceil(periods / 2).astype(np.intp) - 1)
         if max_harmonics is not None:
             limit = array_like(max_harmonics, "max_harmonics", ndim=1, dtype=None)
             if limit.size == 1:
@@ -2609,7 +2672,22 @@ def _tbats_select(
         )
         return res, value
 
-    best, best_value = None, np.inf
+    def search_form(spec):
+        # The best model of a form (box_cox, trend, damped_trend), choosing
+        # the harmonics of each period, and the rows of its candidates
+        first = len(candidates)
+        if periods is None:
+            res, value = fit(**spec)
+        else:
+            harmonics = [1] * len(max_k)
+            res, value = fit(harmonics=harmonics, **spec)
+            for i in range(len(max_k) if res is not None else 0):
+                harmonics, res, value = _search_harmonics(
+                    fit, spec, i, max_k[i], harmonics, res, value
+                )
+        return res, value, candidates[first:]
+
+    forms = []
     for use_box_cox in box_cox_options:
         for use_trend in trend_options:
             if not use_trend:
@@ -2618,30 +2696,20 @@ def _tbats_select(
                 damped_options = [False, True]
             else:
                 damped_options = [damped_trend]
-            for damped in damped_options:
-                spec = {
-                    "box_cox": use_box_cox,
-                    "trend": use_trend,
-                    "damped_trend": damped,
-                }
-                if periods is None:
-                    res, value = fit(**spec)
-                else:
-                    harmonics = [1] * len(max_k)
-                    res, value = fit(harmonics=harmonics, **spec)
-                    for i in range(len(max_k) if res is not None else 0):
-                        while harmonics[i] < max_k[i]:
-                            trial = list(harmonics)
-                            trial[i] += 1
-                            # The parameters do not depend on the harmonics
-                            trial_res, trial_value = fit(
-                                start_params=res.params, harmonics=trial, **spec
-                            )
-                            if not trial_value < value:
-                                break
-                            harmonics, res, value = trial, trial_res, trial_value
-                if value < best_value:
-                    best, best_value = res, value
+            forms += [
+                {"box_cox": use_box_cox, "trend": use_trend, "damped_trend": damped}
+                for damped in damped_options
+            ]
+    if n_jobs == 1:
+        searched = [search_form(form) for form in forms]
+    else:
+        # The forms are independent, as with use.parallel in R
+        parallel, func, _ = parallel_func(search_form, n_jobs, verbose=0)
+        searched = parallel(func(form) for form in forms)
+    candidates[:] = [row for *_, rows in searched for row in rows]
+    best, best_value = min(
+        ((res, value) for res, value, _ in searched), key=lambda pair: pair[1]
+    )
     if best is None:
         raise ValueError(
             f"endog has too few observations, {nobs}, for the candidate models."

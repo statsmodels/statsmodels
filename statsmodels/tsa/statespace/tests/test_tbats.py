@@ -8,6 +8,8 @@ optimizers stop at different points, so the comparisons with R are made at
 R's parameters and seed states, with ``initialization_method="known"``.
 """
 
+from statsmodels.compat.python import PYTHON_IMPL_WASM
+
 import json
 from pathlib import Path
 
@@ -26,6 +28,7 @@ from statsmodels.tsa.statespace.tbats import (
     TBATSModel,
     TBATSResults,
     _clip_arma,
+    _distinct_harmonics,
     _innovations_errors,
     _innovations_errors_loop,
     _innovations_loglike,
@@ -1176,10 +1179,11 @@ def test_tbats_select_harmonics():
         max_order=(1, 1),
     )
     candidates = sel.candidates
-    # Each period starts at one harmonic, and they are added one at a time,
-    # period by period
+    # Each period starts at one harmonic, then the search starts at the
+    # largest number, period by period
     harmonics = list(candidates["harmonics"])
-    assert harmonics[:3] == [(1, 1), (2, 1), (2, 2)]
+    assert harmonics[:2] == [(1, 1), (2, 1)]
+    assert harmonics[2][1] == 2
     assert all(k <= 2 for pair in harmonics for k in pair)
     # The selected model is refit, which can only improve its fit
     assert sel.results.aic <= candidates["aic"].min() + 1e-8
@@ -1200,6 +1204,7 @@ def test_tbats_select_harmonics():
         ({"periods": [12], "max_harmonics": 0}, "max_harmonics"),
         ({"periods": [2]}, "larger than 2"),
         ({"periods": [12, 200]}, "smaller than half"),
+        ({"n_jobs": 0}, "n_jobs"),
         ({"max_order": (1, -1)}, "non-negative"),
         ({"ic": "sic"}, "ic"),
         ({"initialization_method": "known"}, "initialization_method"),
@@ -1241,11 +1246,58 @@ def test_tbats_select_period_from_index():
     assert_equal(len(_select_quick(semi).model.periods), 0)
 
 
-def test_tbats_select_stops_adding_harmonics():
-    # The quarterly GDP has no period of 12, so a second harmonic does not
-    # lower the AIC
+@pytest.mark.parametrize(
+    "periods, expected",
+    [
+        ([12, 24], [5, 1]),
+        ([24, 168], [11, 6]),
+        ([48, 336], [23, 6]),
+        ([7, 365.25], [3, 182]),
+        ([7, 30.4375], [3, 15]),
+    ],
+)
+def test_distinct_harmonics(periods, expected):
+    # Harmonic j of period m stops before its frequency j / m is that of a
+    # harmonic of a shorter period: harmonic 2 of 24 is harmonic 1 of 12
+    periods = np.asarray(periods, dtype=float)
+    max_k = np.ceil(periods / 2).astype(np.intp) - 1
+    assert_equal(_distinct_harmonics(periods, max_k), expected)
+
+
+def test_tbats_select_distinct_harmonics():
+    sel = _select_quick(DATA["elec"], periods=[4, 12])
+    # Harmonic 3 of 12 is harmonic 1 of 4
+    assert max(k for _, k in sel.candidates["harmonics"]) <= 2
+
+
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="no subprocesses in Pyodide")
+def test_tbats_select_n_jobs():
+    pytest.importorskip("joblib")
+    kwargs = {"periods": [12], "box_cox": None, "trend": None, "max_order": (1, 0)}
+    serial = _select_quick(DATA["elec"], **kwargs)
+    parallel = _select_quick(DATA["elec"], n_jobs=2, **kwargs)
+    # The forms are fit in the same order and in the same way
+    pd.testing.assert_frame_equal(parallel.candidates, serial.candidates)
+    assert_allclose(parallel.results.params, serial.results.params, rtol=1e-10)
+
+
+def test_tbats_select_removes_harmonics():
+    # The quarterly GDP has no period of 12: from the largest number, 5,
+    # harmonics are removed one at a time while the AIC falls
     sel = _select_quick(DATA["macro"], periods=[12], trend=True, damped_trend=False)
-    assert_equal(list(sel.candidates["harmonics"]), [(1,), (2,)])
+    harmonics = [k for (k,) in sel.candidates["harmonics"]]
+    assert harmonics[:2] == [1, 5]
+    assert_equal(np.diff(harmonics[1:]), -1)
+    assert sel.model.harmonics[0] < 5
+
+
+def test_tbats_select_many_harmonics():
+    # A period with more than 6 harmonics starts from 5, 6 and 7
+    sel = _select_quick(DATA["co2"], periods=[52.18])
+    harmonics = [k for (k,) in sel.candidates["harmonics"]]
+    assert harmonics[:4] == [1, 5, 6, 7]
+    # From the best of them, the search moves in one direction
+    assert len(set(np.diff(harmonics[3:]))) <= 2
 
 
 def test_tbats_select_arma_without_periods():
