@@ -98,7 +98,8 @@ class InnovationsMLEModel(MLEModel):
     def __setitem__(self, key, value):
         name = key if isinstance(key, str) else key[0]
         if name not in _INNOVATIONS_MATRICES:
-            return super().__setitem__(key, value)
+            super().__setitem__(key, value)
+            return
         matrix, index, natural = self._innovations_key(key)
         shape = (index[0].size, index[1].size)
         value = np.broadcast_to(np.asarray(value), natural).reshape(shape)

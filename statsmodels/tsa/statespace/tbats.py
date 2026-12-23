@@ -2538,6 +2538,7 @@ def _tbats_select(
             periods = None
 
     # The largest number of harmonics of each period, with 2k < m
+    max_k = []
     if periods is not None:
         periods = np.asarray(periods, dtype=float)
         max_k = np.ceil(periods / 2).astype(np.intp) - 1
