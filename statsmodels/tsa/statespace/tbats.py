@@ -22,7 +22,11 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import QRSVD
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, EstimationWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    EstimationWarning,
+    ValueWarning,
+)
 from statsmodels.tools.validation import (
     array_like,
     bool_like,
@@ -2286,9 +2290,16 @@ def tbats_select(
     ----------
     endog : array_like
         The observed time-series process :math:`y`, without missing values.
+        It must not be constant.
     periods : array_like, optional
-        The lengths of the seasonal periods, see `TBATSModel`. The default is
-        a model without seasonality.
+        The lengths of the seasonal periods, see `TBATSModel`. Each must be
+        smaller than half the number of observations, and repeated periods
+        are dropped with a warning. The default, None, uses the period of the
+        frequency of the date index of `endog` (12 for monthly data, 4 for
+        quarterly data, 7 for daily data), as the R package forecast does,
+        if it is larger than 2 and smaller than half the number of
+        observations, and otherwise selects a model without seasonality. An
+        empty sequence selects a model without seasonality.
     box_cox : bool, optional
         Whether to use the Box-Cox transformation. The default, None, tries
         models with and without it if `endog` is positive.
@@ -2366,7 +2377,8 @@ def tbats_select(
     candidates' seed states can also be fixed at their start parameters,
     as in the R package forecast, with ``candidate_initialization="start"``,
     which is faster but can rank the candidates differently from the final
-    fit. Restricting
+    fit. Candidates with at least as many estimated parameters (counting
+    the seed states and the scale) as observations are skipped. Restricting
     `box_cox`, `trend`, `damped_trend` and `max_harmonics` reduces the number
     of candidates.
 
@@ -2404,6 +2416,15 @@ def tbats_select(
         freq=freq,
         candidate_initialization=candidate_initialization,
         fast_fit=fast_fit,
+    )
+
+
+def _n_estimated(model):
+    # The parameters, seed states and concentrated scale, as in df_model
+    return (
+        len(model.param_names)
+        + model.k_seed_states
+        + int(model.ssm.filter_concentrated)
     )
 
 
@@ -2474,11 +2495,51 @@ def _tbats_select(
         # The covariance of the candidates is not used
         screen_kwargs["cov_type"] = "none"
 
+    # The model checks endog, and gives it as an array with its index
+    data_model = TBATSModel(endog, dates=dates, freq=freq)
+    y = np.asarray(data_model.endog).ravel()
+    nobs = y.shape[0]
+    observed = y[~np.isnan(y)]
+    if observed.size and np.ptp(observed) == 0:
+        raise ValueError(
+            "endog is constant, and the error variance of every TBATS model of "
+            "it is zero."
+        )
+    if periods is None:
+        # The period of the frequency of the index, as R uses frequency(y)
+        index_freq = data_model._index_freq
+        if index_freq is not None:
+            from statsmodels.tsa.tsatools import freq_to_period
+
+            try:
+                period = freq_to_period(index_freq)
+            except ValueError:
+                period = 1
+            if 2 < period < nobs / 2:
+                periods = [period]
+    else:
+        periods = array_like(periods, "periods", ndim=1)
+        if np.any(periods <= 2):
+            raise ValueError("Each seasonal period must be larger than 2.")
+        if np.any(periods >= nobs / 2):
+            raise ValueError(
+                "Each seasonal period must be smaller than half the number of "
+                f"observations, {nobs}."
+            )
+        keep = np.sort(np.unique(periods, return_index=True)[1])
+        if keep.size < periods.size:
+            warnings.warn(
+                "Repeated seasonal periods are dropped.", ValueWarning, stacklevel=3
+            )
+            periods = periods[keep]
+            if period_names is not None:
+                period_names = [list(period_names)[i] for i in keep]
+        if periods.size == 0:
+            periods = None
+
     # The largest number of harmonics of each period, with 2k < m
     if periods is not None:
-        periods = array_like(periods, "periods", ndim=1)
-        if periods.size == 0 or np.any(periods <= 2):
-            raise ValueError("Each seasonal period must be larger than 2.")
+        periods = np.asarray(periods, dtype=float)
         max_k = np.ceil(periods / 2).astype(np.intp) - 1
         if max_harmonics is not None:
             limit = array_like(max_harmonics, "max_harmonics", ndim=1, dtype=None)
@@ -2495,7 +2556,7 @@ def _tbats_select(
     elif max_harmonics is not None:
         raise ValueError("max_harmonics requires periods.")
 
-    # The model checks endog, and gives it as an array
+    # The model checks the periods and their names
     base = TBATSModel(
         endog,
         periods=periods,
@@ -2525,6 +2586,9 @@ def _tbats_select(
             freq=freq,
             **spec,
         )
+        # The estimated parameters must be fewer than the observations
+        if _n_estimated(mod) >= nobs:
+            return None, np.inf
         # The parameters of a model with fewer harmonics are not always
         # admissible with more
         if start_params is not None and not np.isfinite(mod.loglike(start_params)):
@@ -2564,7 +2628,7 @@ def _tbats_select(
                 else:
                     harmonics = [1] * len(max_k)
                     res, value = fit(harmonics=harmonics, **spec)
-                    for i in range(len(max_k)):
+                    for i in range(len(max_k) if res is not None else 0):
                         while harmonics[i] < max_k[i]:
                             trial = list(harmonics)
                             trial[i] += 1
@@ -2577,7 +2641,14 @@ def _tbats_select(
                             harmonics, res, value = trial, trial_res, trial_value
                 if value < best_value:
                     best, best_value = res, value
+    if best is None:
+        raise ValueError(
+            f"endog has too few observations, {nobs}, for the candidate models."
+        )
 
+    # The ARMA orders are limited by the observations left
+    free = nobs - 1 - _n_estimated(best.model)
+    max_order = tuple(max(0, min(order, free)) for order in max_order)
     if arma_errors and max(max_order) > 0:
         resid = np.real(np.asarray(best.resid))
         # The ARMA models of the residuals are auxiliary, and some of their

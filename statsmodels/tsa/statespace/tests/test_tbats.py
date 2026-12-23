@@ -19,7 +19,7 @@ from scipy.stats import norm
 
 from statsmodels import datasets
 from statsmodels.tools.numdiff import approx_fprime, approx_fprime_cs
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, ValueWarning
 from statsmodels.tsa.statespace._tbats import innovations_errors
 from statsmodels.tsa.statespace.mlemodel import MLEModel, MLEResults
 from statsmodels.tsa.statespace.tbats import (
@@ -1189,6 +1189,7 @@ def test_tbats_select_harmonics():
         ({"periods": [12], "max_harmonics": [2, 3]}, "max_harmonics"),
         ({"periods": [12], "max_harmonics": 0}, "max_harmonics"),
         ({"periods": [2]}, "larger than 2"),
+        ({"periods": [12, 200]}, "smaller than half"),
         ({"max_order": (1, -1)}, "non-negative"),
         ({"ic": "sic"}, "ic"),
         ({"initialization_method": "known"}, "initialization_method"),
@@ -1197,6 +1198,55 @@ def test_tbats_select_harmonics():
 def test_tbats_select_invalid(kwargs, match):
     with pytest.raises(ValueError, match=match):
         tbats_select(DATA["elec"], **kwargs)
+
+
+def _select_quick(endog, **kwargs):
+    kwargs = {
+        "box_cox": False,
+        "trend": False,
+        "max_order": (0, 0),
+        **kwargs,
+    }
+    return tbats_select(endog, **kwargs)
+
+
+def test_tbats_select_period_from_index():
+    index = pd.period_range("1995-01", periods=DATA["elec"].shape[0], freq="M")
+    endog = pd.Series(DATA["elec"], index=index)
+    # The period of a monthly index is 12, as R uses frequency(y)
+    sel = _select_quick(endog)
+    assert_equal(sel.model.periods, [12])
+    # Without a date index or with no periods, there is no seasonality
+    assert_equal(len(_select_quick(DATA["elec"]).model.periods), 0)
+    assert_equal(len(_select_quick(endog, periods=[]).model.periods), 0)
+    # An annual index has no seasonal period
+    annual = pd.Series(
+        DATA["elec"][:40], index=pd.period_range("1950", periods=40, freq="Y")
+    )
+    assert_equal(len(_select_quick(annual).model.periods), 0)
+
+
+def test_tbats_select_repeated_periods():
+    with pytest.warns(ValueWarning, match="Repeated seasonal periods"):
+        sel = _select_quick(
+            DATA["elec"], periods=[12, 12], period_names=["annual", "again"]
+        )
+    assert_equal(sel.model.periods, [12])
+    assert sel.model.period_names == ["annual"]
+
+
+def test_tbats_select_constant():
+    with pytest.raises(ValueError, match="constant"):
+        tbats_select(np.full(50, 5.0))
+
+
+def test_tbats_select_few_observations():
+    endog = DATA["macro"][:8]
+    sel = tbats_select(endog)
+    # The selected model has fewer estimated parameters than observations
+    assert sel.results.df_model < endog.shape[0]
+    with pytest.raises(ValueError, match="too few observations"):
+        tbats_select(endog[:2])
 
 
 def test_keyword_only_options():
