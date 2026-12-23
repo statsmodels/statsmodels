@@ -1124,3 +1124,23 @@ def test_loglikeobs_sums_to_loglike():
         assert_allclose(
             llobs.sum(), mod.loglike(params, pen_weight=pen_weight), rtol=1e-10
         )
+
+
+def test_glm_trim_no_df_resid():
+    # trim refits the kept variables with _fit_zeros, which builds its
+    # results from a fit of the full model. With more variables than
+    # observations that model has no residual degrees of freedom, so it
+    # cannot estimate a scale, and the results take the scale of the refit,
+    # here the fixed scale of the fit
+    rng = np.random.default_rng(12461)
+    exog = rng.standard_normal((20, 25))
+    endog = 2 * exog[:, 0] + rng.standard_normal(20)
+    mod = GLMPenalized(endog, exog, penal=smpen.SCADSmoothed(0.1, c0=0.0001))
+    mod.pen_weight *= 1.5
+    res = mod.fit(method="bfgs", maxiter=1000, trim=True, scale=2.0, disp=0)
+    kept = np.flatnonzero(res.params)
+    assert 0 < kept.size < 20
+    assert_equal(res.scale, 2.0)
+    assert np.all(np.isfinite(res.bse[kept]))
+    assert np.all(res.bse[kept] > 0)
+    assert mod.scaletype is None
