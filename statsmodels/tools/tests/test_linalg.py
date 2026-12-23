@@ -114,6 +114,39 @@ def test_stationary_solve_single_observation(b):
     assert_allclose(x, b, rtol=1e-15)
 
 
+def test_stationary_solve_indefinite():
+    # Moment estimates of the correlations need not give a positive definite
+    # matrix, the solution is still that of the linear system
+    rng = np.random.default_rng(1129)
+    r = np.array([0.9, 0.1, 0.0, 0.0, 0.0])
+    b = rng.standard_normal((6, 2))
+    tmat = toeplitz(np.r_[1, r])
+    assert np.linalg.eigvalsh(tmat)[0] < -0.1
+    assert_allclose(linalg.stationary_solve(r, b), np.linalg.solve(tmat, b), rtol=1e-10)
+
+
+def test_stationary_solve_complex():
+    # The matrix is symmetric and not Hermitian if r is complex
+    rng = np.random.default_rng(1130)
+    r = np.array([0.4 + 0.1j, 0.2 - 0.3j, 0.1j])
+    b = rng.standard_normal((4, 2)) + 1j * rng.standard_normal((4, 2))
+    c = np.r_[1, r]
+    expected = np.linalg.solve(toeplitz(c, c), b)
+    assert_allclose(linalg.stationary_solve(r, b), expected, rtol=1e-10)
+
+
+@pytest.mark.filterwarnings("ignore:divide by zero:RuntimeWarning")
+@pytest.mark.filterwarnings("ignore:invalid value:RuntimeWarning")
+@pytest.mark.parametrize("ncols", [None, 2])
+@pytest.mark.parametrize("r1", [1.0, -1.0])
+def test_stationary_solve_singular(r1, ncols):
+    shape = (4,) if ncols is None else (4, ncols)
+    b = np.random.default_rng(1131).standard_normal(shape)
+    x = linalg.stationary_solve(r1 ** np.arange(1, 4), b)
+    assert x.shape == shape
+    assert np.isnan(x).all()
+
+
 @pytest.mark.parametrize(
     "constraints",
     [
