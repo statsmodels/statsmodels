@@ -308,3 +308,24 @@ def test_fit_constrained_unconstrained_model_saturated():
     assert_equal(res.df_resid, res_reduced.df_resid)
     # the scale is estimated by default, as before
     assert mod.scaletype is None
+    assert_allclose(mod.scale, res.scale, rtol=1e-10)
+
+
+def test_fit_constrained_fewer_obs_than_columns():
+    # The unconstrained model has fewer observations than parameters, so its
+    # exog has rank 4 and df_resid is 0, but the constrained model, with all
+    # five coefficients equal, has one parameter
+    rng = np.random.default_rng(12461)
+    exog = rng.standard_normal((4, 5))
+    endog = exog.sum(1) + rng.standard_normal(4)
+    constraints = (np.eye(5)[:-1] - np.eye(5, k=1)[:-1], np.zeros(4))
+    mod = GLM(endog, exog)
+    assert mod.df_resid == 0
+    res = mod.fit_constrained(constraints)
+
+    res_reduced = GLM(endog, exog.sum(1)).fit()
+    assert_allclose(res.params, np.repeat(res_reduced.params, 5), rtol=1e-10)
+    assert_allclose(res.scale, res_reduced.scale, rtol=1e-10)
+    assert_allclose(res.bse, np.repeat(res_reduced.bse, 5), rtol=1e-10)
+    assert mod.scaletype is None
+    assert_allclose(mod.scale, res.scale, rtol=1e-10)

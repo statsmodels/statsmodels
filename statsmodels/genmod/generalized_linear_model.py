@@ -2470,7 +2470,16 @@ class GLM(base.LikelihoodModel):
         )
 
         self.mu = self.predict(result.params)
-        self.scale = self.estimate_scale(self.mu)
+        try:
+            self.scale = self.estimate_scale(self.mu)
+        except ValueError:
+            if self.df_resid > 0:
+                raise
+            # The full model has no residual degrees of freedom, which is
+            # common in a regularized fit with at least as many variables as
+            # observations, so a Pearson or deviance scale cannot be
+            # estimated. The results do not use this scale.
+            self.scale = np.nan
 
         if not result.converged:
             warnings.warn(
@@ -2590,8 +2599,10 @@ class GLM(base.LikelihoodModel):
         # it is not estimated. The unconstrained model can have no residual
         # degrees of freedom when the constrained model has some.
         res = self.fit(start_params=params, maxiter=0, scale=1.0)
-        # the default scale type, as the dummy fit left it before
+        # the default scale type, as the dummy fit left it before, and the
+        # scale of the results, as _fit_zeros sets it
         self.scaletype = None
+        self.scale = res_constr.scale
         res._results.params = params
         res._results.cov_params_default = cov
         cov_type = fit_kwds.get("cov_type", "nonrobust")
