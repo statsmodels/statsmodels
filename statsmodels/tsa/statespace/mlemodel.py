@@ -8,6 +8,7 @@ License: Simplified-BSD
 from statsmodels.compat.numpy import inplace_reshape
 from statsmodels.compat.pandas import deprecate_kwarg, is_int_index
 
+import contextlib
 import datetime as dt
 from types import SimpleNamespace
 import warnings
@@ -23,14 +24,12 @@ from statsmodels.tools.numdiff import (
     approx_fprime,
     approx_fprime_cs,
     approx_hess3,
-    approx_hess_cs,
 )
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     HessianInversionWarning,
     ModelWarning,
-    PrecisionWarning,
     ValueWarning,
 )
 from statsmodels.tools.tools import Bunch, _pinv_rank
@@ -1951,63 +1950,20 @@ class MLEModel(_MLEModelBase):
             self.nobs - self.ssm.loglikelihood_burn
         )
 
-    def _finite_difference_epsilon(self, params, s, centered=False, **kwargs):
-        """
-        Steps of finite-difference derivatives of the loglikelihood
+    @property
+    def _nobs_loglike(self):
+        return self.nobs - self.ssm.loglikelihood_burn
 
-        The steps are ``EPS**(1/s) * max(|params|, floor)``, relative to the
-        parameters as given (`kwargs` are passed to `loglikeobs`). Steps
-        relative to a parameter that is zero, or close to zero, would be so
-        small that rounding errors dominate, so they are floored by the
-        smaller of 0.1 and the scale of the parameter in one observation, the
-        inverse of the root mean square of its scores. These scores are finite
-        differences with steps relative to the parameters (those of a
-        parameter of 0.1 for a parameter that is zero). Unlike a fixed floor of
-        0.1, this floor follows the units of the data. It only matters for
-        parameters below 0.1 in absolute value.
-        """
-        params = np.array(params, ndmin=1)
-        floor = np.full(params.shape, 0.1)
-        small = np.abs(params) < 0.1
-        if np.any(small):
-
-            def loglikeobs(small_params):
-                full_params = params.copy()
-                full_params[small] = small_params
-                return self.loglikeobs(full_params, **kwargs)
-
-            # The loglikelihood of each observation is needed even if memory
-            # conservation does not store it
-            memory_no_likelihood = self.ssm.memory_no_likelihood
-            self.ssm.memory_no_likelihood = False
-            try:
-                score_obs = approx_fprime(
-                    params[small],
-                    loglikeobs,
-                    epsilon=_relative_epsilon(params[small], 3 if centered else 2),
-                    centered=centered,
-                )
-            finally:
-                self.ssm.memory_no_likelihood = memory_no_likelihood
-            nobs = self.nobs - self.ssm.loglikelihood_burn
-            # A parameter that does not change the loglikelihood keeps 0.1
-            with np.errstate(divide="ignore"):
-                scale = np.sqrt(nobs / np.sum(score_obs**2, axis=0))
-            floor[small] = np.fmin(0.1, scale)
-        return _relative_epsilon(params, s, floor=floor)
-
-    def _score_finite_difference(self, params, approx_centered=False, **kwargs):
-        kwargs["transformed"] = True
-        epsilon = self._finite_difference_epsilon(
-            params, 3 if approx_centered else 2, centered=approx_centered, **kwargs
-        )
-        return approx_fprime(
-            params,
-            self.loglike,
-            epsilon=epsilon,
-            kwargs=kwargs,
-            centered=approx_centered,
-        )
+    @contextlib.contextmanager
+    def _loglikeobs_for_steps(self, params, **kwargs):
+        # The loglikelihood of each observation is needed even if memory
+        # conservation does not store it
+        memory_no_likelihood = self.ssm.memory_no_likelihood
+        self.ssm.memory_no_likelihood = False
+        try:
+            yield lambda params: self.loglikeobs(params, **kwargs)
+        finally:
+            self.ssm.memory_no_likelihood = memory_no_likelihood
 
     def _score_harvey(self, params, approx_complex_step=True, **kwargs):
         score_obs = self._score_obs_harvey(
@@ -2603,69 +2559,6 @@ class MLEModel(_MLEModelBase):
         information matrix
         """
         return -self.opg_information_matrix(params, **kwargs)
-
-    def _hessian_finite_difference(self, params, approx_centered=False, **kwargs):
-        params = np.array(params, ndmin=1)
-
-        warnings.warn(
-            "Calculation of the Hessian using finite differences"
-            " is usually subject to substantial approximation"
-            " errors.",
-            PrecisionWarning,
-            stacklevel=2,
-        )
-
-        if not approx_centered:
-            epsilon = self._finite_difference_epsilon(params, 3, **kwargs)
-        else:
-            epsilon = (
-                self._finite_difference_epsilon(params, 4, centered=True, **kwargs) / 2
-            )
-        hessian = approx_fprime(
-            params,
-            self._score_finite_difference,
-            epsilon=epsilon,
-            kwargs=kwargs,
-            centered=approx_centered,
-        )
-
-        return hessian / (self.nobs - self.ssm.loglikelihood_burn)
-
-    def _hessian_complex_step(self, params, **kwargs):
-        """
-        Hessian matrix computed by second-order complex-step differentiation
-        on the `loglike` function
-        """
-        params = np.array(params, ndmin=1)
-        kwargs["transformed"] = True
-        kwargs["complex_step"] = True
-        nobs = self.nobs - self.ssm.loglikelihood_burn
-        # The second derivatives difference complex-step first derivatives
-        # over real steps, which must be small relative to the scale on which
-        # the loglikelihood changes with a parameter. That scale depends on the
-        # units of the data (the variance of data in small units can be far
-        # below 0.1, the usual floor of the steps), so the floor is lowered to
-        # the scale of each parameter in one observation, the inverse of the
-        # root mean square of its scores. The loglikelihood of each
-        # observation is needed even if memory conservation does not store it.
-        memory_no_likelihood = self.ssm.memory_no_likelihood
-        self.ssm.memory_no_likelihood = False
-        try:
-            score_obs = approx_fprime_cs(
-                params,
-                self.loglikeobs,
-                epsilon=_relative_epsilon(params, 2),
-                kwargs=kwargs,
-            )
-        finally:
-            self.ssm.memory_no_likelihood = memory_no_likelihood
-        # A parameter that does not change the loglikelihood keeps the floor
-        with np.errstate(divide="ignore"):
-            scale = np.sqrt(nobs / np.sum(score_obs**2, axis=0))
-        epsilon = _relative_epsilon(params, 3, floor=np.fmin(0.1, scale))
-        hessian = approx_hess_cs(params, self.loglike, epsilon=epsilon, kwargs=kwargs)
-
-        return hessian / nobs
 
     @property
     def state_names(self):
