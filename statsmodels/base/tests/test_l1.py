@@ -11,6 +11,7 @@ import numpy as np
 from numpy.testing import assert_allclose
 import pytest
 
+from statsmodels.base.l1_solvers_common import do_trim_params
 from statsmodels.discrete.count_model import ZeroInflatedPoisson
 from statsmodels.discrete.discrete_model import (
     GeneralizedPoisson,
@@ -124,3 +125,38 @@ def test_l1_qc_verbose(logit_model):
     # one row for each parameter
     rows = [r for r in qc[0].splitlines() if r.startswith(("|True", "|False"))]
     assert len(rows) == len(ALPHA)
+
+
+@pytest.mark.parametrize(
+    "params, expected",
+    [
+        # close to the minimum, [0.9, 0.0]
+        ([0.9, 1e-6], [0.9, 0.0]),
+        # the unpenalized optimum, where the score of both params is 0
+        ([1.0, 0.05], None),
+    ],
+    ids=["minimum", "stopped-early"],
+)
+def test_do_trim_params_auto(params, expected):
+    # The objective is ((params - [1, 0.05]) ** 2).sum() / 2
+    params = np.array(params)
+    args = (2, np.full(2, 0.1), lambda x: x - np.array([1.0, 0.05]), True, "auto")
+    if expected is None:
+        with pytest.warns(ConvergenceWarning, match="are not a minimum"):
+            res, trimmed = do_trim_params(params.copy(), *args, 1e-4, 0.01)
+        assert_allclose(res, params, rtol=0)
+        assert not trimmed.any()
+    else:
+        res, trimmed = do_trim_params(params, *args, 1e-4, 0.01)
+        assert_allclose(res, expected, rtol=0)
+        assert_allclose(trimmed, [False, True])
+
+
+def test_l1_slsqp_no_trim_if_stopped_early(logit_model):
+    # With a small alpha slsqp stops at the unpenalized optimum, where all
+    # scores are 0. All params were set to 0 without a warning.
+    params = logit_model.fit(disp=0, tol=1e-12).params
+    with pytest.warns(ConvergenceWarning, match="are not a minimum"):
+        res = logit_model.fit_regularized(start_params=params, alpha=1e-4, disp=0)
+    assert_allclose(res.params, params, rtol=1e-4)
+    assert not res.mle_retvals["trimmed"].any()
