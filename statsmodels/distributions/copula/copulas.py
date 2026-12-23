@@ -20,7 +20,7 @@ from scipy import stats
 
 from statsmodels.graphics import utils
 from statsmodels.graphics.utils import _import_mpl
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
 
 
 class CopulaDistribution:

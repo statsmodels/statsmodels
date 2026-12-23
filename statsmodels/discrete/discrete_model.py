@@ -52,6 +52,12 @@ from statsmodels.formula._manager import FormulaManager
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools import data as data_tools, tools
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    is_int_like,
+    string_like,
+)
 from statsmodels.tools.docstring import Docstring, indent
 from statsmodels.tools.docstring_helpers import Appender, Substitution
 from statsmodels.tools.numdiff import approx_fprime_cs
@@ -61,7 +67,6 @@ from statsmodels.tools.sm_exceptions import (
     PerfectSeparationWarning,
     SpecificationWarning,
 )
-from statsmodels.tools.validation import array_like, bool_like, is_int_like, string_like
 
 try:
     import cvxopt  # noqa:F401

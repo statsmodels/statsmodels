@@ -36,7 +36,7 @@ _FALSE_TEXT = ("0", "false", "no", "off", "")
 
 
 def _validate_bool(name: str, value: Any) -> bool:
-    from statsmodels.tools.validation import bool_like
+    from statsmodels.tools._validation import bool_like
 
     return bool_like(value, name, strict=True)
 

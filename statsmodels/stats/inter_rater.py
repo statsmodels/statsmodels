@@ -41,14 +41,14 @@ import numpy as np
 from scipy import stats  # get rid of this? need only norm.sf
 
 from statsmodels.stats.base import LimitedIterationMixin
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     float_like,
     int_like,
     match_by_labels,
     string_like,
 )
+from statsmodels.tools.rng_qrng import check_random_state
 
 
 class ResultsBunch(dict):

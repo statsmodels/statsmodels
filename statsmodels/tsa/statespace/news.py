@@ -10,7 +10,7 @@ import pandas as pd
 from statsmodels.iolib.summary import Summary
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.iolib.tableformatting import fmt_params
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._validation import string_like
 
 
 class NewsResults:

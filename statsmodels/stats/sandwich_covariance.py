@@ -111,14 +111,14 @@ import pandas as pd
 from scipy import linalg
 
 from statsmodels.stats.moment_helpers import se_cov
-from statsmodels.tools.grouputils import combine_indices, group_sums
-from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     int_like,
     match_by_labels,
     string_like,
 )
+from statsmodels.tools.grouputils import combine_indices, group_sums
+from statsmodels.tools.sm_exceptions import ValueWarning
 
 __all__ = [
     "cov_cluster",

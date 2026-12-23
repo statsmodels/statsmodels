@@ -6,8 +6,8 @@
 import numpy as np
 from scipy.stats import gaussian_kde
 
+from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, string_like
 
 from . import utils
 

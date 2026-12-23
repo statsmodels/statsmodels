@@ -9,8 +9,8 @@ These functions have not been formally tested.
 import numpy as np
 from scipy import stats
 
+from statsmodels.tools._validation import array_like, float_like, int_like
 from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import array_like, float_like, int_like
 
 
 def durbin_watson(resids, axis=0):

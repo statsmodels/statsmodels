@@ -74,6 +74,13 @@ from statsmodels.graphics._regressionplots_doc import (
 # used for wrapper:
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly, cached_data
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    is_float_like,
+    string_like,
+)
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
@@ -84,13 +91,6 @@ from statsmodels.tools.sm_exceptions import (
     SpecificationWarning,
     ValueWarning,
 )
-from statsmodels.tools.validation import (
-    array_like,
-    bool_like,
-    is_float_like,
-    string_like,
-)
-from statsmodels.tools.validation.validation import _check_complex
 
 
 class ParameterConstraint:

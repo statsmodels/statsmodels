@@ -20,10 +20,10 @@ from statsmodels.iolib.tableformatting import fmt_params
 from statsmodels.multivariate.pca import PCA
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import int_like, is_int_like, string_like
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, EstimationWarning
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import int_like, is_int_like, string_like
 from statsmodels.tsa.statespace import initialization, mlemodel
 from statsmodels.tsa.statespace._quarterly_ar1 import QuarterlyAR1
 from statsmodels.tsa.statespace.kalman_filter import FILTER_UNIVARIATE

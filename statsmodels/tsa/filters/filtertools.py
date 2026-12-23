@@ -22,7 +22,7 @@ from scipy import signal
 import scipy.fftpack as fft
 from scipy.signal._signaltools import _centered as trim_centered
 
-from statsmodels.tools.validation import PandasWrapper, array_like
+from statsmodels.tools._validation import PandasWrapper, array_like
 
 if TYPE_CHECKING:
     from statsmodels.tools.typing import ArrayLike1D, ArrayLike2D

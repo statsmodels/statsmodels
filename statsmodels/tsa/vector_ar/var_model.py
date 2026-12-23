@@ -24,16 +24,16 @@ from statsmodels.graphics.utils import _import_mpl
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import default_rcond
-from statsmodels.tools.linalg import logdet_symm
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import OutputWarning, SingularMatrixWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     float_like,
     int_like,
     is_int_like,
     string_like,
 )
+from statsmodels.tools.linalg import logdet_symm
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import OutputWarning, SingularMatrixWarning
 from statsmodels.tsa._lagselect import nested_lag_ols
 from statsmodels.tsa.base.tsa_model import (
     TimeSeriesModel,

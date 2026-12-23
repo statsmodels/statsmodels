@@ -19,15 +19,15 @@ from statsmodels.stats.base import LimitedIterationMixin
 # functions that use scipy.special instead of boost based function in stats
 from statsmodels.stats.power import ncf_cdf, ncf_ppf
 from statsmodels.stats.robust_compare import TrimmedMean, scale_transform
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     float_like,
     match_by_labels,
     string_like,
 )
-from statsmodels.tools.validation.labels import _match_elementwise
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation.labels import _match_elementwise
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.rng_qrng import check_random_state
 
 
 def _data_index(data):

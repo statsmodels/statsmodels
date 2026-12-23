@@ -124,16 +124,16 @@ from statsmodels.formula._manager import FormulaManager, _match_constraint_label
 from statsmodels.graphics import utils as gutils
 from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.contrast import ContrastResults
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.tools import maybe_unwrap_results
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     bool_like,
     dict_like,
     int_like,
     is_int_like,
     string_like,
 )
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.tools import maybe_unwrap_results
 
 _mice_data_example_1 = """
     >>> imp = mice.MICEData(data)

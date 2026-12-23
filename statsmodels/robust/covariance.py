@@ -36,14 +36,14 @@ import statsmodels.robust.norms as rnorms
 import statsmodels.robust.scale as rscale
 import statsmodels.robust.tools as rtools
 from statsmodels.stats.covariance import corr_normal_scores, corr_rank
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 
 from .scale import mad
 

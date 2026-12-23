@@ -8,7 +8,7 @@ License: BSD-3
 
 import numpy as np
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
 
 from .copulas import Copula
 

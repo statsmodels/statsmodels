@@ -11,7 +11,7 @@ import warnings
 import numpy as np
 
 from statsmodels.regression.linear_model import GLS, OLS, WLS
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
 
 
 def atleast_2dcols(x):

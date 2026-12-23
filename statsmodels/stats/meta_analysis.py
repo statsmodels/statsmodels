@@ -14,10 +14,10 @@ import pandas as pd
 from scipy import stats
 
 from statsmodels.stats.base import LimitedIterationMixin
+from statsmodels.tools._validation import float_like, string_like
+from statsmodels.tools._validation.labels import _match_elementwise
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.sm_exceptions import InvalidTestWarning
-from statsmodels.tools.validation import float_like, string_like
-from statsmodels.tools.validation.labels import _match_elementwise
-from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
 @dataclass(frozen=True, slots=True)

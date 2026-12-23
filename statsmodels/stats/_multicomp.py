@@ -74,8 +74,8 @@ from statsmodels.graphics import utils
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats._dunnett_t3 import _dunnett_t3
 from statsmodels.stats.oneway import _match_groups
+from statsmodels.tools._validation import array_like, float_like, string_like
 from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import array_like, float_like, string_like
 
 
 class _GroupsStats:

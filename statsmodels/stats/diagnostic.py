@@ -44,7 +44,7 @@ from statsmodels.stats._lilliefors import (
     lilliefors,
 )
 from statsmodels.stats._results_store import ResultsStore
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     dict_like,

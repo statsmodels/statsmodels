@@ -16,9 +16,9 @@ from scipy import optimize, stats
 from statsmodels.stats._inference_tools import _mover_confint
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.weightstats import _zstat_generic2
-from statsmodels.tools.validation import PandasWrapper, array_like, string_like
-from statsmodels.tools.validation.labels import _inputs_paired, _match_elementwise
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation import PandasWrapper, array_like, string_like
+from statsmodels.tools._validation.labels import _inputs_paired, _match_elementwise
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 
 # shorthand
 norm = stats.norm

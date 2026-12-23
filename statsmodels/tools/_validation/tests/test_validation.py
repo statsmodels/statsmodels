@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     PandasWrapper,
     array_like,
     bool_like,
@@ -24,7 +24,7 @@ from statsmodels.tools.validation import (
     required_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import (
+from statsmodels.tools._validation.validation import (
     _check_complex,
     _right_squeeze,
     _to_float,

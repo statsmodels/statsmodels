@@ -1,7 +1,7 @@
 from numpy import array, asarray, inf, polyval
 from scipy.stats import norm
 
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._validation import string_like
 
 __all__ = ["mackinnoncrit", "mackinnonp"]
 

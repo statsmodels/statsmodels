@@ -23,8 +23,8 @@ from statsmodels.stats.weightstats import (
     _zconfint_generic,
     _zstat_generic,
 )
-from statsmodels.tools.validation import array_like, match_by_labels, string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation import array_like, match_by_labels, string_like
+from statsmodels.tools._validation.validation import _check_complex
 
 
 def rankdata_2samp(x1, x2):

@@ -9,7 +9,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     dict_like,

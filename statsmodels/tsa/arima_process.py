@@ -26,14 +26,14 @@ import warnings
 import numpy as np
 from scipy import linalg, optimize, signal
 
-from statsmodels.tools.docstring import Docstring, Parameter
-from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     int_like,
     is_int_like,
     string_like,
 )
+from statsmodels.tools.docstring import Docstring, Parameter
+from statsmodels.tools.docstring_helpers import Appender
 
 __all__ = [
     "arma2ar",

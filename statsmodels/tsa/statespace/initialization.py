@@ -9,8 +9,8 @@ import warnings
 
 import numpy as np
 
+from statsmodels.tools._validation import array_like, is_int_like
 from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import array_like, is_int_like
 
 from . import tools
 

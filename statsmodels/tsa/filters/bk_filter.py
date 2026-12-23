@@ -1,7 +1,12 @@
 import numpy as np
 from scipy.signal import fftconvolve
 
-from statsmodels.tools.validation import PandasWrapper, array_like, float_like, int_like
+from statsmodels.tools._validation import (
+    PandasWrapper,
+    array_like,
+    float_like,
+    int_like,
+)
 
 
 def bkfilter(x, low=6, high=32, K=12):

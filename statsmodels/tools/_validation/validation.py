@@ -532,7 +532,7 @@ def is_bool_like(value: Any, strict: bool = False) -> bool:
     Examples
     --------
     >>> import numpy as np
-    >>> from statsmodels.tools.validation import is_bool_like
+    >>> from statsmodels.tools._validation import is_bool_like
     >>> is_bool_like(True), is_bool_like(np.False_), is_bool_like(1)
     (True, True, True)
     >>> is_bool_like(1, strict=True), is_bool_like("False"), is_bool_like(2)
@@ -691,7 +691,7 @@ def is_int_like(value: Any, strict: bool = False) -> bool:
     Examples
     --------
     >>> import numpy as np
-    >>> from statsmodels.tools.validation import is_int_like
+    >>> from statsmodels.tools._validation import is_int_like
     >>> is_int_like(np.int64(3)), is_int_like(3.0), is_int_like(3.0, strict=True)
     (True, True, False)
     >>> is_int_like(True), is_int_like(np.array([3])), is_int_like("3")
@@ -924,7 +924,7 @@ def is_float_like(value: Any, strict: bool = False) -> bool:
     Examples
     --------
     >>> import numpy as np
-    >>> from statsmodels.tools.validation import is_float_like
+    >>> from statsmodels.tools._validation import is_float_like
     >>> is_float_like(0.5), is_float_like(np.int64(3)), is_float_like(np.nan)
     (True, True, True)
     >>> is_float_like(True), is_float_like(1 + 0j), is_float_like(np.array([0.5]))

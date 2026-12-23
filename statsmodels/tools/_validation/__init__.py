@@ -1,4 +1,4 @@
-"""Input validation helpers"""
+"""Input validation helpers, internal to statsmodels"""
 
 from .labels import LabelMatch, is_default_index, match_by_labels
 from .validation import (

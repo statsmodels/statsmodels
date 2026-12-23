@@ -7,14 +7,14 @@ Modified by Kevin Sheppard
 import numpy as np
 import pandas as pd
 
-from statsmodels.tools.sm_exceptions import EstimationWarning, ValueWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import EstimationWarning, ValueWarning
 
 # A residual sum of squares at most this multiple of the total sum of squares
 # is 0 up to rounding, so the components found so far span the data

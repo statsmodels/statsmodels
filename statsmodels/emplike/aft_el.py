@@ -32,12 +32,12 @@ from scipy.stats import chi2
 
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.tools import add_constant
+from statsmodels.tools._validation import array_like, float_like, int_like
+from statsmodels.tools._validation.labels import _match_to_first
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     IterationLimitWarning,
 )
-from statsmodels.tools.validation import array_like, float_like, int_like
-from statsmodels.tools.validation.labels import _match_to_first
 
 from .descriptive import (
     _check_test_values,

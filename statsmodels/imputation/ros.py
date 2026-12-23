@@ -18,8 +18,8 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from statsmodels.tools._validation import array_like, match_by_labels
 from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import array_like, match_by_labels
 
 
 def _ros_sort(df, observations, censorship):

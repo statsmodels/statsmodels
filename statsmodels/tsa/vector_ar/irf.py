@@ -9,7 +9,7 @@ import numpy.linalg as la
 import scipy.linalg as L
 
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import bool_like, string_like
+from statsmodels.tools._validation import bool_like, string_like
 import statsmodels.tsa.tsatools as tsa
 from statsmodels.tsa.vector_ar import plotting, util
 from statsmodels.tsa.vector_ar.hypothesis_test_results import ErrorBand

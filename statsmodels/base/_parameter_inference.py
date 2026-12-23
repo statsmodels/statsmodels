@@ -12,7 +12,7 @@ import numpy as np
 from scipy import linalg, stats
 
 from statsmodels.stats.base import LimitedIterationMixin
-from statsmodels.tools.validation import array_like, bool_like, string_like
+from statsmodels.tools._validation import array_like, bool_like, string_like
 
 
 @dataclass(frozen=True, slots=True)
