@@ -9,8 +9,8 @@ from scipy import stats
 from statsmodels.distributions import ECDF
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import array_like, string_like
 
 from . import utils
 

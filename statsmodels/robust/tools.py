@@ -11,7 +11,7 @@ import warnings
 import numpy as np
 from scipy import integrate, optimize, stats
 
-from statsmodels.tools.validation import float_like
+from statsmodels.tools._validation import float_like
 
 
 def _var_normal(norm):

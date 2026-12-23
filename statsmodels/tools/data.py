@@ -8,7 +8,7 @@ import numpy as np
 from numpy.lib.recfunctions import structured_to_unstructured
 import pandas as pd
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
 
 try:
     import polars as pl

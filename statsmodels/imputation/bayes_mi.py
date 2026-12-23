@@ -7,8 +7,8 @@ from statsmodels.imputation.mice import (
     _check_use_t,
     _MIInferenceMixin,
 )
+from statsmodels.tools._validation import array_like, is_int_like, match_by_labels
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, is_int_like, match_by_labels
 
 
 class BayesGaussMI:
@@ -557,9 +557,9 @@ class MIResults(_MIInferenceMixin, LikelihoodModelResults):
 
     References
     ----------
-    .. [*] Barnard, J. and Rubin, D. B. (1999). Small-sample degrees of
+    .. [1] Barnard, J. and Rubin, D. B. (1999). Small-sample degrees of
        freedom with multiple imputation. Biometrika, 86(4), 948-955.
-    .. [*] Rubin, D. B. (1987). Multiple Imputation for Nonresponse in
+    .. [2] Rubin, D. B. (1987). Multiple Imputation for Nonresponse in
        Surveys. New York: Wiley.
     """
 

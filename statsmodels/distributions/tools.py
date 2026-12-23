@@ -11,8 +11,8 @@ import warnings
 import numpy as np
 from scipy import interpolate, stats
 
+from statsmodels.tools._validation import string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import string_like
 
 # helper functions to work on a grid of cdf and pdf, histogram
 

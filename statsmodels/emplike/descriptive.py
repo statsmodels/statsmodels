@@ -26,14 +26,14 @@ from scipy import optimize
 from scipy.stats import chi2, kurtosis, norm, skew
 
 from statsmodels.graphics import utils
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     is_int_like,
     match_by_labels,
 )
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 
 class EmpLikeTestResult(NamedTuple):
@@ -2107,8 +2107,6 @@ class DescStatUV(_OptFuncts):
            the iteration limit of the Newton iteration for the Lagrange
            multiplier.
 
-        Notes
-        -----
         If no weights meet the hypothesis with the sample mean and variance,
         the search over the mean and the variance also starts from those of
         weights that do, and the smaller of the two minima is used.

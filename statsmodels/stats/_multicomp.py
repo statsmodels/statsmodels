@@ -74,8 +74,8 @@ from statsmodels.graphics import utils
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats._dunnett_t3 import _dunnett_t3
 from statsmodels.stats.oneway import _match_groups
+from statsmodels.tools._validation import array_like, float_like, string_like
 from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import array_like, float_like, string_like
 
 
 class _GroupsStats:
@@ -438,7 +438,7 @@ class TukeyHSDResults:
 
         References
         ----------
-        .. [*] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
+        .. [1] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
                Hoboken, NJ: John Wiley & Sons, 1987.
 
         Examples
@@ -1308,7 +1308,7 @@ def _simultaneous_ci(q_crit, var, groupnobs, pairindices=None):
 
     References
     ----------
-    .. [*] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
+    .. [1] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
            Hoboken, NJ: John Wiley & Sons, 1987.)
     """
     # Set initial variables

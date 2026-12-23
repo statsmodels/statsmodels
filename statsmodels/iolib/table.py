@@ -90,7 +90,7 @@ import warnings
 
 import pandas as pd
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     int_like,
     is_bool_like,
     is_int_like,

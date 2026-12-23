@@ -34,9 +34,9 @@ import pandas as pd
 from scipy import stats
 
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import array_like, match_by_labels, string_like
-from statsmodels.tools.validation.labels import _match_elementwise
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation import array_like, match_by_labels, string_like
+from statsmodels.tools._validation.labels import _match_elementwise
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 
 # Undocumented short forms accepted for backwards compatibility by
 # _tstat_generic, _tconfint_generic, _zstat_generic, _zstat_generic2,

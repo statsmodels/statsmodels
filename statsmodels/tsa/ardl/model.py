@@ -20,11 +20,7 @@ from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.iolib.summary import Summary, summary_params
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.docstring import Docstring, Parameter, remove_parameters
-from statsmodels.tools.docstring_helpers import Appender, Substitution
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
@@ -33,6 +29,10 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools.docstring import Docstring, Parameter, remove_parameters
+from statsmodels.tools.docstring_helpers import Appender, Substitution
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import SpecificationWarning
 from statsmodels.tsa._lagselect import nested_lag_ols
 from statsmodels.tsa.ar_model import (
     AROrderSelectionResults,
@@ -3150,7 +3150,7 @@ class UECMResults(ARDLResults):
 
         References
         ----------
-        .. [*] Pesaran, M. H., Shin, Y., & Smith, R. J. (2001). Bounds testing
+        .. [1] Pesaran, M. H., Shin, Y., & Smith, R. J. (2001). Bounds testing
            approaches to the analysis of level relationships. Journal of
            applied econometrics, 16(3), 289-326.
         """

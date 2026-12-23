@@ -3,8 +3,8 @@ import warnings
 import numpy as np
 
 from statsmodels.formula._manager import FormulaManager
+from statsmodels.tools._validation import is_int_like
 from statsmodels.tools.data import _to_pandas
-from statsmodels.tools.validation import is_int_like
 
 __all__ = ["advance_eval_env", "formula_handler", "handle_formula_data"]
 

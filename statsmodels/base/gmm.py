@@ -17,9 +17,9 @@ from scipy import optimize, stats
 from statsmodels.base.model import LikelihoodModelResults, Model
 import statsmodels.stats.sandwich_covariance as smcov
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like
 from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import array_like
 
 __all__ = ["GMM", "GMMResults"]
 

@@ -3,8 +3,8 @@ import pandas as pd
 from scipy.stats.distributions import chi2, norm
 
 from statsmodels.graphics import utils
-from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.labels import _match_to_first
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools._validation.labels import _match_to_first
 
 
 def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,

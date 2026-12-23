@@ -13,7 +13,7 @@ import warnings
 import numpy as np
 from pandas import Index, read_csv, read_stata
 
-from statsmodels.tools.validation import is_int_like, string_like
+from statsmodels.tools._validation import is_int_like, string_like
 
 
 def webuse(data, baseurl="https://www.stata-press.com/data/r11/", as_df=None):

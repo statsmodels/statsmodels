@@ -3,7 +3,7 @@ from statsmodels.compat.python import lrange
 
 import sys
 
-from statsmodels.tools.validation import is_int_like
+from statsmodels.tools._validation import is_int_like
 
 __all__ = ["create_mpl_ax", "create_mpl_fig"]
 

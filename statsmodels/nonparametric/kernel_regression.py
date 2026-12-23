@@ -37,8 +37,8 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.labels import _match_to_first
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools._validation.labels import _match_to_first
 
 from ._kernel_base import (
     EstimatorSettings,
@@ -1105,10 +1105,10 @@ class KernelReg(GenericKDE):
         sig : str
             The level of significance:
 
-                - "*" : at 90% confidence level
-                - "**" : at 95% confidence level
-                - "***" : at 99% confidence level
-                - "Not Significant" : if not significant
+                - ``"*"`` : at 90% confidence level
+                - ``"**"`` : at 95% confidence level
+                - ``"***"`` : at 99% confidence level
+                - ``"Not Significant"`` : if not significant
 
         Notes
         -----

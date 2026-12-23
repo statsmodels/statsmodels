@@ -5,7 +5,7 @@ Skew t distribution of Azzalini and Capitanio
 import numpy as np
 from scipy import special, stats
 
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation.validation import _to_float
 
 __all__ = ["ACSkewT_gen", "acskewt"]
 

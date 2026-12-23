@@ -4,8 +4,8 @@ Holds common functions for l1 solvers.
 
 import numpy as np
 
+from statsmodels.tools._validation import string_like
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import string_like
 
 
 def qc_results(params, alpha, score, qc_tol, qc_verbose=False):

@@ -7,8 +7,8 @@ import numpy as np
 __all__ = ["logdet_symm", "matrix_sqrt", "stationary_solve", "transf_constraints"]
 
 from statsmodels.tools._lstsq import default_rcond
+from statsmodels.tools._validation import array_like
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning
-from statsmodels.tools.validation import array_like
 
 
 def logdet_symm(m, check_symm=False):

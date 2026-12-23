@@ -11,7 +11,7 @@ import pandas as pd
 from scipy import stats
 
 from statsmodels.formula._manager import FormulaManager
-from statsmodels.tools.validation import array_like, float_like
+from statsmodels.tools._validation import array_like, float_like
 
 
 # this is similar to ContrastResults after t_test, copied and adjusted

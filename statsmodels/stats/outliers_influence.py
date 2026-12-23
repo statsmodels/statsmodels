@@ -18,13 +18,13 @@ from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.stats.multitest import multipletests
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import default_rcond
+from statsmodels.tools._validation import array_like, int_like
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     SingularMatrixWarning,
     SpecificationWarning,
 )
 from statsmodels.tools.tools import maybe_unwrap_results
-from statsmodels.tools.validation import array_like, int_like
 
 # outliers test convenience wrapper
 

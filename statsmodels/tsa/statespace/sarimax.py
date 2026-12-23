@@ -14,6 +14,7 @@ from pandas.tseries.offsets import Tick
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like, is_int_like
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
@@ -22,7 +23,6 @@ from statsmodels.tools.sm_exceptions import (
     ValueWarning,
 )
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import array_like, is_int_like
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
 from statsmodels.tsa.tsatools import lagmat

@@ -19,8 +19,8 @@ from statsmodels.discrete._diagnostics_count import (
     test_poisson_zeros,
 )
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like
 from statsmodels.tools.sm_exceptions import ModelWarning
-from statsmodels.tools.validation import array_like
 
 
 class CountDiagnostic:
@@ -117,7 +117,7 @@ class CountDiagnostic:
         Prob(y_i = k | x) are aggregated over observations ``i``.
 
         """
-        from statsmodels.tools.validation import string_like
+        from statsmodels.tools._validation import string_like
 
         if method is not None:
             try:
@@ -298,7 +298,7 @@ class PoissonDiagnostic(CountDiagnostic):
                Analysis 40 (1): 75-96.
                https://doi.org/10.1016/S0167-9473(01)00104-9.
         """
-        from statsmodels.tools.validation import string_like
+        from statsmodels.tools._validation import string_like
 
         method = string_like(method, "method", options=("prob", "broek"))
         if method == "prob":

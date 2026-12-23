@@ -35,8 +35,8 @@ import numpy as np
 import pandas as pd
 from pandas import Index, MultiIndex
 
+from statsmodels.tools._validation import array_like
 import statsmodels.tools.data as data_util
-from statsmodels.tools.validation import array_like
 
 
 def combine_indices(groups, prefix="", sep=".", return_labels=False):

@@ -13,12 +13,13 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from statsmodels.tools._validation import array_like
+
 # _stacklevel_outside_statsmodels is also imported from here by other modules
 from statsmodels.tools.sm_exceptions import (
     SpecificationWarning,
     _stacklevel_outside_statsmodels,
 )
-from statsmodels.tools.validation import array_like
 
 descriptions = {
     "HC0": "Standard Errors are heteroscedasticity robust (HC0)",

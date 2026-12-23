@@ -15,8 +15,8 @@ import warnings
 import numpy as np
 from scipy import special, stats
 
+from statsmodels.tools._validation import array_like
 from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import array_like
 
 from . import links as L, varfuncs as V
 

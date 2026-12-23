@@ -30,9 +30,9 @@ from statsmodels.formula.formulatools import advance_eval_env
 # for results wrapper:
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import PandasWrapper, array_like, string_like
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import PandasWrapper, array_like, string_like
 
 
 class OrderedModel(GenericLikelihoodModel):

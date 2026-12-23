@@ -7,14 +7,14 @@ Modified by Kevin Sheppard
 import numpy as np
 import pandas as pd
 
-from statsmodels.tools.sm_exceptions import EstimationWarning, ValueWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import EstimationWarning, ValueWarning
 
 # A residual sum of squares at most this multiple of the total sum of squares
 # is 0 up to rounding, so the components found so far span the data
@@ -237,7 +237,7 @@ class PCA:
 
     References
     ----------
-    .. [*] J. Bai and S. Ng, "Determining the number of factors in approximate
+    .. [1] J. Bai and S. Ng, "Determining the number of factors in approximate
        factor models," Econometrica, vol. 70, number 1, pp. 191-221, 2002
 
     Examples

@@ -27,6 +27,14 @@ from statsmodels.tools._decorators import (
     cached_data,
     cached_value,
 )
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    float_like,
+    is_int_like,
+    match_by_labels,
+)
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.rng_qrng import check_random_state
@@ -35,14 +43,6 @@ from statsmodels.tools.sm_exceptions import (
     ValueWarning,
 )
 from statsmodels.tools.tools import nan_dot, recipr
-from statsmodels.tools.validation import (
-    array_like,
-    bool_like,
-    float_like,
-    is_int_like,
-    match_by_labels,
-)
-from statsmodels.tools.validation.validation import _check_complex
 
 ERROR_INIT_KWARGS = False
 
