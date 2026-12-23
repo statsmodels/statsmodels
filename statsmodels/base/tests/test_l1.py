@@ -7,6 +7,8 @@ weight times its sign, and the score of a zero parameter is not larger than
 its penalty weight.
 """
 
+from contextlib import nullcontext
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
@@ -140,16 +142,23 @@ def test_l1_qc_verbose(logit_model):
 def test_do_trim_params_auto(params, expected):
     # The objective is ((params - [1, 0.05]) ** 2).sum() / 2
     params = np.array(params)
-    args = (2, np.full(2, 0.1), lambda x: x - np.array([1.0, 0.05]), True, "auto")
     if expected is None:
-        with pytest.warns(ConvergenceWarning, match="are not a minimum"):
-            res, trimmed = do_trim_params(params.copy(), *args, 1e-4, 0.01)
-        assert_allclose(res, params, rtol=0)
-        assert not trimmed.any()
+        ctx = pytest.warns(ConvergenceWarning, match="are not a minimum")
     else:
-        res, trimmed = do_trim_params(params, *args, 1e-4, 0.01)
-        assert_allclose(res, expected, rtol=0)
-        assert_allclose(trimmed, [False, True])
+        ctx = nullcontext()
+    with ctx:
+        res, trimmed = do_trim_params(
+            params.copy(),
+            k_params=2,
+            alpha=np.full(2, 0.1),
+            score=lambda x: x - np.array([1.0, 0.05]),
+            passed=True,
+            trim_mode="auto",
+            size_trim_tol=1e-4,
+            auto_trim_tol=0.01,
+        )
+    assert_allclose(res, params if expected is None else expected, rtol=0)
+    assert_allclose(trimmed, [False, expected is not None])
 
 
 def test_l1_slsqp_no_trim_if_stopped_early(logit_model):
