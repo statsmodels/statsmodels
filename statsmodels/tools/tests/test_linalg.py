@@ -135,14 +135,13 @@ def test_stationary_solve_complex():
     assert_allclose(linalg.stationary_solve(r, b), expected, rtol=1e-10)
 
 
-@pytest.mark.filterwarnings("ignore:divide by zero:RuntimeWarning")
-@pytest.mark.filterwarnings("ignore:invalid value:RuntimeWarning")
 @pytest.mark.parametrize("ncols", [None, 2])
 @pytest.mark.parametrize("r1", [1.0, -1.0])
 def test_stationary_solve_singular(r1, ncols):
     shape = (4,) if ncols is None else (4, ncols)
     b = np.random.default_rng(1131).standard_normal(shape)
-    x = linalg.stationary_solve(r1 ** np.arange(1, 4), b)
+    with pytest.warns(SingularMatrixWarning, match="is singular"):
+        x = linalg.stationary_solve(r1 ** np.arange(1, 4), b)
     assert x.shape == shape
     assert np.isnan(x).all()
 
