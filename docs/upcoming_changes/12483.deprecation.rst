@@ -1,5 +1,0 @@
-- :func:`~statsmodels.tools.validation.required_int_like` is deprecated and
-  will be removed after statsmodels 0.18 is released. Use
-  :func:`~statsmodels.tools.validation.int_like`, which, like ``float_like``,
-  ``bool_like`` and ``string_like``, is now typed to return the converted
-  type, not ``... | None``, unless ``optional=True``. :pr:`12483`

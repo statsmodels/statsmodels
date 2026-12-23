@@ -1,7 +1,12 @@
 #cython: language_level=3, wraparound=False, cdivision=True, boundscheck=False
 import numpy as np
 
-from statsmodels.tools._validation import PandasWrapper, array_like, float_like, int_like
+from statsmodels.tools._validation import (
+    PandasWrapper,
+    array_like,
+    float_like,
+    int_like,
+)
 
 
 def innovations_algo(acov, nobs=None, rtol=None):
