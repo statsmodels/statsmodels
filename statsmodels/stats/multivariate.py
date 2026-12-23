@@ -245,7 +245,7 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
 
         .. versionchanged:: 0.16.0
 
-            Other false values than False, such as 0 or numpy.False_, give
+            Other false values than False, such as 0 or ``numpy.False_``, give
             the pointwise interval. They gave the simultaneous interval.
 
     Returns
@@ -336,7 +336,7 @@ def confint_mvmean_fromstats(
 
         .. versionchanged:: 0.16.0
 
-            Other false values than False, such as 0 or numpy.False_, give
+            Other false values than False, such as 0 or ``numpy.False_``, give
             the pointwise interval. They gave the simultaneous interval.
     ddof : {0, 1}, optional
         The denominator of `cov` is ``nobs - ddof``: 1 for the sample

@@ -2107,8 +2107,6 @@ class DescStatUV(_OptFuncts):
            the iteration limit of the Newton iteration for the Lagrange
            multiplier.
 
-        Notes
-        -----
         If no weights meet the hypothesis with the sample mean and variance,
         the search over the mean and the variance also starts from those of
         weights that do, and the smaller of the two minima is used.

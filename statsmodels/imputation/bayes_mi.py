@@ -557,9 +557,9 @@ class MIResults(_MIInferenceMixin, LikelihoodModelResults):
 
     References
     ----------
-    .. [*] Barnard, J. and Rubin, D. B. (1999). Small-sample degrees of
+    .. [1] Barnard, J. and Rubin, D. B. (1999). Small-sample degrees of
        freedom with multiple imputation. Biometrika, 86(4), 948-955.
-    .. [*] Rubin, D. B. (1987). Multiple Imputation for Nonresponse in
+    .. [2] Rubin, D. B. (1987). Multiple Imputation for Nonresponse in
        Surveys. New York: Wiley.
     """
 

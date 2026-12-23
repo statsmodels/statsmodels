@@ -1105,10 +1105,10 @@ class KernelReg(GenericKDE):
         sig : str
             The level of significance:
 
-                - "*" : at 90% confidence level
-                - "**" : at 95% confidence level
-                - "***" : at 99% confidence level
-                - "Not Significant" : if not significant
+                - ``"*"`` : at 90% confidence level
+                - ``"**"`` : at 95% confidence level
+                - ``"***"`` : at 99% confidence level
+                - ``"Not Significant"`` : if not significant
 
         Notes
         -----

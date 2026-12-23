@@ -118,7 +118,7 @@ def _multivariate_ols_fit(endog, exog, method="svd", tolerance=1e-8):
 
     References
     ----------
-    .. [*] https://support.sas.com/documentation/cdl/en/statug/63033/HTML/default/viewer.htm#statug_introreg_sect012.htm
+    .. [1] https://support.sas.com/documentation/cdl/en/statug/63033/HTML/default/viewer.htm#statug_introreg_sect012.htm
     """
     y = endog
     x = exog
@@ -213,7 +213,7 @@ def multivariate_stats(eigenvals,
 
     References
     ----------
-    .. [*] https://support.sas.com/documentation/cdl/en/statug/63033/HTML/default/viewer.htm#statug_introreg_sect012.htm
+    .. [1] https://support.sas.com/documentation/cdl/en/statug/63033/HTML/default/viewer.htm#statug_introreg_sect012.htm
     """
     v = df_resid
     # unsigned ranks wrap around in p - q
@@ -404,7 +404,7 @@ def _multivariate_test(hypotheses, exog_names, endog_names, fn):
 
     References
     ----------
-    .. [*] https://support.sas.com/documentation/cdl/en/statug/63033/HTML
+    .. [1] https://support.sas.com/documentation/cdl/en/statug/63033/HTML
            /default/viewer.htm#statug_introreg_sect012.htm
     """
 

@@ -834,7 +834,7 @@ def corr_nearest_factor(
 
     References
     ----------
-    .. [*] R Borsdorf, N Higham, M Raydan (2010).  Computing a nearest
+    .. [1] R Borsdorf, N Higham, M Raydan (2010).  Computing a nearest
        correlation matrix with factor structure. SIAM J Matrix Anal Appl,
        31:5, 2603-2622.
        http://eprints.ma.man.ac.uk/1523/01/covered/MIMS_ep2009_87.pdf

@@ -244,7 +244,7 @@ class DistributedGEE:
 
     References
     ----------
-    .. [*] Lin, N. and Xi, R. (2011). Aggregated estimating equation
+    .. [1] Lin, N. and Xi, R. (2011). Aggregated estimating equation
        estimation. Statistics and Its Interface, 4(1), 73-83.
 
     Examples

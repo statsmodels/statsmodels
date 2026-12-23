@@ -4007,12 +4007,12 @@ class MLEResults(_MLEResultsBase):
 
         where :math:`Q` is the state covariance matrix. Note that the Lütkepohl
         definitions do not apply to all state space models, and should be used
-        with care outside of SARIMAX and VARMAX models. See [Lütkepohl2007]_
+        with care outside of SARIMAX and VARMAX models. See [1]_
         for more details.
 
         References
         ----------
-        .. [Lütkepohl2007] Lütkepohl, Helmut. 2005. New Introduction to Multiple Time
+        .. [1] Lütkepohl, Helmut. 2005. New Introduction to Multiple Time
            Series Analysis. Berlin: Springer.
         """
         criteria = string_like(criteria, "criteria", options=("aic", "bic", "hqic"))

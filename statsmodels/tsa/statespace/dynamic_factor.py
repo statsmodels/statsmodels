@@ -163,7 +163,7 @@ class DynamicFactor(MLEModel):
 
     References
     ----------
-    .. [*] Lütkepohl, Helmut. 2007.
+    .. [1] Lütkepohl, Helmut. 2007.
        New Introduction to Multiple Time Series Analysis.
        Berlin: Springer.
     """

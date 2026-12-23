@@ -89,7 +89,7 @@ class OaxacaBlinder:
 
         .. versionchanged:: 0.16.0
 
-            Other false values than False, such as 0 or numpy.False_, add a
+            Other false values than False, such as 0 or ``numpy.False_``, add a
             constant. They were treated like True. None is still treated
             like True.
     swap : bool, optional
@@ -423,7 +423,7 @@ class OaxacaBlinder:
 
             .. versionchanged:: 0.16.0
 
-                Other true values than True, such as 1 or numpy.True_, are
+                Other true values than True, such as 1 or ``numpy.True_``, are
                 no longer ignored.
         n : int, optional
             The number of iterations to use to calculate the bootstrapped
@@ -492,7 +492,7 @@ class OaxacaBlinder:
 
             .. versionchanged:: 0.16.0
 
-                Other true values than True, such as 1 or numpy.True_, are
+                Other true values than True, such as 1 or ``numpy.True_``, are
                 no longer ignored.
         two_fold_type : str, optional
             This method allows for the specific calculation of the

@@ -123,7 +123,7 @@ def _smm_sf(q, k, df):
 
     References
     ----------
-    .. [*] Stoline, M. R., and Ury, H. K. (1979). Tables of the Studentized
+    .. [1] Stoline, M. R., and Ury, H. K. (1979). Tables of the Studentized
        Maximum Modulus Distribution and an Application to Multiple
        Comparisons among Means. Technometrics, 21(1), 87-93.
     """
