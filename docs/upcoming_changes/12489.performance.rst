@@ -1,0 +1,5 @@
+- ``GEE`` with the ``Stationary(grid=True)`` dependence structure is faster for
+  clusters with many observations, since
+  ``statsmodels.tools.linalg.stationary_solve`` uses the compiled Toeplitz solver
+  of SciPy. A singular matrix still gives NaN, now with a
+  ``SingularMatrixWarning``. :pr:`12489`
