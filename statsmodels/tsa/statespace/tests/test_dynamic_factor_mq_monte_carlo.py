@@ -718,7 +718,10 @@ def test_simulate_k_factors3_blocks2(idiosyncratic_ar1):
 @pytest.mark.parametrize("k_ar", [1, 6])
 def test_gen_k_factor1(idiosyncratic_ar1, idiosyncratic_var, k_ar):
     rng = np.random.default_rng(3283102)
+    # The default of 10000 months from 1950 ends after 2262, which pandas 2
+    # cannot convert to nanosecond timestamps
     out = gen_k_factor1(
+        nobs=1000,
         rng=rng,
         idiosyncratic_ar1=idiosyncratic_ar1,
         idiosyncratic_var=idiosyncratic_var,
