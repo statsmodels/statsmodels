@@ -4,6 +4,7 @@ from enum import IntEnum
 from fractions import Fraction
 import sys
 from types import MappingProxyType
+import typing
 import warnings
 
 import numpy as np
@@ -927,15 +928,34 @@ def test_int_like_error_message():
         int_like(2.5, "k", strict=True)
 
 
+REQUIRED_DEPRECATED = "required_int_like is deprecated"
+
+
 def test_required_int_like():
-    assert required_int_like(np.int64(3), "value") == 3
-    assert required_int_like(3.0, "value") == 3
-    with pytest.raises(TypeError, match="value must be integer_like"):
-        required_int_like(3.0, "value", strict=True)
-    with pytest.raises(TypeError, match="value must be integer_like"):
-        required_int_like(None, "value")
-    with pytest.raises(TypeError, match="value must be integer_like"):
-        required_int_like(np.True_, "value")
+    # Deprecated, but converts and raises as int_like with optional=False
+    with pytest.warns(FutureWarning, match=REQUIRED_DEPRECATED):
+        assert required_int_like(np.int64(3), "value") == 3
+    with pytest.warns(FutureWarning, match=REQUIRED_DEPRECATED):
+        assert required_int_like(3.0, "value") == 3
+    for value, strict in ((3.0, True), (None, False), (np.True_, False)):
+        with (
+            pytest.warns(FutureWarning, match=REQUIRED_DEPRECATED),
+            pytest.raises(TypeError, match="value must be integer_like"),
+        ):
+            required_int_like(value, "value", strict=strict)
+
+
+def test_required_int_like_warnings_point_at_caller():
+    # The deprecation and the FutureWarning of int_like for a size-1 array
+    line = sys._getframe().f_lineno + 2
+    with pytest.warns(FutureWarning) as record:
+        converted = required_int_like(np.array([3]), "value")
+    assert converted == 3
+    messages = [str(w.message) for w in record]
+    assert len(messages) == 2
+    assert any(m.startswith(REQUIRED_DEPRECATED) for m in messages)
+    assert any(m.startswith("Passing value of type ndarray") for m in messages)
+    assert all(w.filename == __file__ and w.lineno == line for w in record)
 
 
 # (id, value, its bool value) for values that are bools even if strict
@@ -1052,17 +1072,15 @@ NUMBER_LIKE = pytest.mark.parametrize(
     "func, value, expected",
     [
         (int_like, np.array([3]), 3),
-        (required_int_like, np.array([3]), 3),
         (float_like, np.array([0.5]), 0.5),
     ],
-    ids=["int_like", "required_int_like", "float_like"],
+    ids=["int_like", "float_like"],
 )
 
 
 @NUMBER_LIKE
 def test_number_like_stacklevel(func, value, expected):
-    # The default points at the caller of the conversion, here _check_number,
-    # also for required_int_like, which calls int_like
+    # The default points at the caller of the conversion, here _check_number
     with pytest.warns(FutureWarning, match="Passing number of type ndarray") as record:
         _check_number(func, value)
     assert len(record) == 1
@@ -1081,10 +1099,28 @@ def test_number_like_stacklevel(func, value, expected):
 @NUMBER_LIKE
 def test_number_like_stacklevel_keyword_only(func, value, expected):
     # The positional arguments end before stacklevel
-    n_positional = 3 if func is required_int_like else 4
-    args = (value, "number", False, False, 3)[:n_positional] + (3,)
     with pytest.raises(TypeError):
-        func(*args)
+        func(value, "number", False, False, 3)
+
+
+@pytest.mark.parametrize(
+    "func, converted",
+    [
+        (bool_like, "bool"),
+        (int_like, "int"),
+        (float_like, "float"),
+        (string_like, "str"),
+    ],
+    ids=["bool_like", "int_like", "float_like", "string_like"],
+)
+def test_converters_typed_by_optional(func, converted):
+    # Type checkers see the converted type unless optional=True, as
+    # required_int_like gave for int_like
+    required, optional = typing.get_overloads(func)
+    assert required.__annotations__["optional"] == "Literal[False]"
+    assert required.__annotations__["return"] == converted
+    assert optional.__annotations__["optional"] == "bool"
+    assert optional.__annotations__["return"] == f"{converted} | None"
 
 
 @pytest.mark.parametrize(
