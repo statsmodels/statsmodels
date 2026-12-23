@@ -2586,7 +2586,12 @@ class GLM(base.LikelihoodModel):
             self, R, q, start_params=start_params, fit_kwds=fit_kwds
         )
         # create dummy results Instance, TODO: wire up properly
-        res = self.fit(start_params=params, maxiter=0)  # we get a wrapper back
+        # Its scale is replaced by the scale of the constrained fit below, so
+        # it is not estimated. The unconstrained model can have no residual
+        # degrees of freedom when the constrained model has some.
+        res = self.fit(start_params=params, maxiter=0, scale=1.0)
+        # the default scale type, as the dummy fit left it before
+        self.scaletype = None
         res._results.params = params
         res._results.cov_params_default = cov
         cov_type = fit_kwds.get("cov_type", "nonrobust")
