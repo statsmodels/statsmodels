@@ -487,10 +487,14 @@ def test_innovations_mle_integrated():
     endog = np.r_[0, np.cumsum(lake.copy())]
 
     start_params = [0, np.var(lake.copy())]
-    with pytest.warns(UserWarning, match="Provided `endog` series"):
-        _result = innovations_mle(
-            endog, order=(1, 1, 0), demean=False, start_params=start_params
-        )
+    with warnings.catch_warnings():
+        # BFGS can stop with a precision loss at the optimum, depending on
+        # the platform
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        with pytest.warns(UserWarning, match="Provided `endog` series"):
+            _result = innovations_mle(
+                endog, order=(1, 1, 0), demean=False, start_params=start_params
+            )
     p, mleres = _result.parameters, _result.other_results
 
     mod = sarimax.SARIMAX(endog, order=(1, 1, 0), simple_differencing=True)
@@ -537,6 +541,24 @@ def test_innovations_mle_misc():
     assert hr.ma_params[0] > 1
     res = innovations_mle(endog, order=(0, 0, 1)).other_results
     assert_allclose(res.start_params[0], 0)
+
+
+def test_innovations_mle_convergence_warning():
+    # One iteration is not enough for the optimizer to converge
+    endog = lake.copy()
+    with pytest.warns(ConvergenceWarning, match="failed to converge"):
+        res = innovations_mle(
+            endog, order=(1, 0, 1), minimize_kwargs={"options": {"maxiter": 1}}
+        )
+    assert not res.other_results.minimize_results.success
+
+    # With the default options, the warning is given exactly when the optimizer
+    # does not report success
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        res = innovations_mle(endog, order=(1, 0, 1))
+    warned = any(issubclass(w.category, ConvergenceWarning) for w in record)
+    assert warned != res.other_results.minimize_results.success
 
 
 def test_innovations_mle_invalid():
@@ -707,7 +729,8 @@ def test_innovations_mle_minimize_options():
     x = np.random.default_rng(20261130).standard_normal(201)
     x = x[1:] + 0.5 * x[:-1]
     kwargs = {"options": {"maxiter": 2}}
-    p, other = innovations_mle(x, order=(0, 0, 1), minimize_kwargs=kwargs)
+    with pytest.warns(ConvergenceWarning, match="Maximum number of iterations"):
+        p, other = innovations_mle(x, order=(0, 0, 1), minimize_kwargs=kwargs)
     assert other.minimize_results.nit <= 2
     assert other.minimize_kwargs["options"] == {"maxiter": 2}
     llf = arma_loglike(
@@ -734,10 +757,13 @@ def test_innovations_mle_minimize_kwargs_unchanged(minimize_kwargs):
     x = np.random.default_rng(20261221).standard_normal(201)
     x = x[1:] + 0.5 * x[:-1]
     original = copy.deepcopy(minimize_kwargs)
-    p, other = innovations_mle(x, order=(0, 0, 1), minimize_kwargs=minimize_kwargs)
+    with warnings.catch_warnings():
+        # maxiter=3 stops the optimizer before it converges
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        p, other = innovations_mle(x, order=(0, 0, 1), minimize_kwargs=minimize_kwargs)
+        p2, _ = innovations_mle(x, order=(0, 0, 1), minimize_kwargs=minimize_kwargs)
     assert minimize_kwargs == original
     options = original.get("options") or {}
     assert other.minimize_kwargs["options"] == {"maxiter": 100, **options}
-    p2, _ = innovations_mle(x, order=(0, 0, 1), minimize_kwargs=minimize_kwargs)
     assert minimize_kwargs == original
     assert_allclose(p2.params, p.params, rtol=1e-13)
