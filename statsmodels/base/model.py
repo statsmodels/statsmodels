@@ -912,7 +912,12 @@ class LikelihoodModel(Model):
         if cov_params_func:
             Hinv = cov_params_func(self, xopt, retvals)
         elif method == "newton" and full_output:
-            Hinv = np.linalg.inv(retvals["Hessian"]) / nobs
+            try:
+                Hinv = np.linalg.inv(retvals["Hessian"]) / nobs
+            except np.linalg.LinAlgError:
+                # a singular Hessian only matters if the inverse is wanted
+                if not skip_hessian:
+                    raise
         elif not skip_hessian:
             H = -1 * self.hessian(xopt, *fargs)
             invertible = False
