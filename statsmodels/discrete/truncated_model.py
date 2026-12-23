@@ -1078,6 +1078,9 @@ class HurdleCountModel(CountModel):
     """ + base._missing_param_doc,
        )
 
+    # two models with their own parameters use exog
+    _fit_collinear_supported = False
+
     def __init__(self, endog, exog, offset=None,
                  dist="poisson", zerodist="poisson",
                  p=2, pzero=2,

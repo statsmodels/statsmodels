@@ -32,7 +32,6 @@ from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     HessianInversionWarning,
-    SingularMatrixWarning,
     ValueWarning,
 )
 from statsmodels.tools.tools import nan_dot, recipr
@@ -1039,8 +1038,9 @@ class LikelihoodModel(Model):
         # RLM does not have method, disp nor warn_convergence keywords
         # OLS, WLS swallows extra kwds with **kwargs, but does not have method='nm'
         # The full model is only used as a container for the results, its
-        # parameters are overwritten below. A rank deficient design is known
-        # to the caller, so the SingularMatrixWarning is not issued again.
+        # parameters are overwritten below. The warnings of this fit, for
+        # example about a singular Hessian or about keywords that the caller
+        # did not use, do not apply to the results.
         dummy_kwds = dict(
             maxiter=0,
             disp=0,
@@ -1050,7 +1050,7 @@ class LikelihoodModel(Model):
             start_params=params_full,
         )
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", SingularMatrixWarning)
+            warnings.simplefilter("ignore")
             try:
                 # Note: addding full_output=False causes exceptions
                 res = self.fit(**dummy_kwds)
@@ -1190,9 +1190,10 @@ class LikelihoodModel(Model):
         ------
         NotImplementedError
             If the model class does not support dropping collinear columns.
-            This is the case for the models that are not linear regression
-            models, GLM or discrete choice models with a single linear
-            predictor.
+            It is supported by the linear regression models, GLM, RLM and the
+            discrete choice models with a single linear predictor. It is not
+            supported by GEE, the additive models (GAM), and the zero-inflated
+            and hurdle models.
 
         See Also
         --------
@@ -1288,7 +1289,6 @@ class LikelihoodModel(Model):
         tolerance `tol`.
         """
         return self.fit_collinear(**kwds)
-
 
 
 # TODO: the below is unfinished

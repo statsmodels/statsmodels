@@ -68,8 +68,20 @@ def _fit_collinear(model, tol, fit_kwds):
 
     # The full model holds the results but is not the model that is fit. The
     # attributes of the fit are those of the model without the dropped columns.
+    # cov and fit_options are those of RLM, the last five those of QuantReg.
     constrained = raw.results_constrained
-    for name in ("method", "converged", "fit_history"):
+    for name in (
+        "method",
+        "converged",
+        "fit_history",
+        "cov",
+        "fit_options",
+        "q",
+        "iterations",
+        "sparsity",
+        "bandwidth",
+        "history",
+    ):
         if hasattr(constrained, name):
             setattr(raw, name, getattr(constrained, name))
     for name in ("eigenvals", "condition_number"):

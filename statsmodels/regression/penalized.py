@@ -286,6 +286,9 @@ class TheilGLS(GLS):
     _results_class = None  # set after TheilGLSResults is defined
     _results_wrapper = None
 
+    # the prior restrictions have a column for each column of exog
+    _fit_collinear_supported = False
+
     def __init__(
         self,
         endog,

@@ -688,3 +688,15 @@ def test_mad_iqr_nonpositive_c_raises():
     # valid normalization constants unchanged
     assert np.isfinite(mad(x)).all()
     assert np.isfinite(iqr(x)).all()
+
+
+def test_init_keys_norm():
+    # The models that are made from the init keywords, for example by
+    # Mediation, used the default norm
+    data = load_stackloss()
+    norm = norms.TukeyBiweight(c=3.5)
+    mod = RLM(data.endog, sm.add_constant(data.exog), M=norm)
+    kwds = mod._get_init_kwds()
+    assert kwds["M"] is norm
+    res = RLM(mod.endog, mod.exog, **kwds).fit()
+    assert_allclose(res.params, mod.fit().params, rtol=1e-12)

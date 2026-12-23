@@ -18,7 +18,6 @@ from statsmodels.compat.platform import (
     PLATFORM_WIN32,
 )
 from statsmodels.compat.pytest import pytest_warns
-from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import contextlib
 
@@ -38,11 +37,9 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.formula.api import glm, ols
 import statsmodels.tools._testing as smt
 from statsmodels.tools.sm_exceptions import (
-    HessianInversionWarning,
     SingularMatrixWarning,
     ValueWarning,
 )
-from statsmodels.tools.testing import warns_or_none
 
 
 class CheckGenericMixinBase:
@@ -139,21 +136,6 @@ class CheckGenericMixinBase:
             keep_index_p += list(range(k_vars, k_vars + mod.k_extra))
             k_extra = mod.k_extra
 
-        # TODO: Investigate how to resolve unseen warnings for Pyodide
-        # Most likely coming from NumPy.linalg + lack of fp exceptions
-        # support under WASM
-        warns = pytest_warns
-        if isinstance(mod, sm.GLM) and not PYTHON_IMPL_WASM:
-            warn_cls = HessianInversionWarning
-            # The warning comes from the fit of the full model with collinear
-            # exog at the end of _fit_zeros, which is only used to create the
-            # results instance. It is raised if np.linalg.inv raises a
-            # LinAlgError for the singular Hessian. This depends on the
-            # LAPACK library, for example it is not raised on Windows ARM64.
-            warns = warns_or_none
-        else:
-            warn_cls = None
-
         cov_types = ["nonrobust", "HC0"]
 
         for cov_type in cov_types:
@@ -172,7 +154,7 @@ class CheckGenericMixinBase:
                     sp[self.transform_index] = np.exp(sp[self.transform_index])
 
                 start_params[keep_index_p] = sp
-                with warns(warn_cls):
+                with pytest_warns(None):
                     res1 = mod.fit_collinear(
                         cov_type=cov_type,
                         start_params=start_params,
@@ -185,7 +167,7 @@ class CheckGenericMixinBase:
                         cov_type=cov_type, start_params=sp, method=method, disp=0
                     )
             else:
-                with warns(warn_cls):
+                with pytest_warns(None):
                     # more special casing RLM
                     if isinstance(self.results.model, (sm.RLM)):
                         res1 = mod.fit_collinear()

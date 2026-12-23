@@ -20,10 +20,19 @@ import pytest
 
 import statsmodels.api as sm
 from statsmodels.datasets import longley
+from statsmodels.discrete.truncated_model import (
+    HurdleCountModel,
+    TruncatedLFNegativeBinomialP,
+    TruncatedLFPoisson,
+)
 from statsmodels.formula.api import ols
+from statsmodels.gam.api import BSplines, GLMGam
+from statsmodels.gam.generalized_additive_model import LogitGam
 from statsmodels.genmod import families
 from statsmodels.regression.linear_model import GLS, GLSAR, OLS, WLS
+from statsmodels.regression.penalized import TheilGLS
 from statsmodels.regression.tests.results import results_fit_collinear as res_r
+from statsmodels.robust.scale import HuberScale
 from statsmodels.stats.anova import anova_lm
 from statsmodels.stats.api import collinear_index
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning, ValueWarning
@@ -694,13 +703,45 @@ def test_not_supported():
     exog = add_constant(rng.standard_normal((40, 2)))
     exog = np.column_stack((exog, exog[:, 1]))
     y = rng.standard_normal(40)
+    count = rng.poisson(2, 40)
+    binary = (count > 1).astype(float)
+    groups = np.arange(40) % 4
+    smoother = BSplines(rng.uniform(size=(40, 1)), df=[5], degree=[3])
+    r_matrix = np.eye(4)[1:]
     for mod in [
         GLSAR(y, exog),
-        sm.MixedLM(y, exog, groups=np.arange(40) % 4),
+        TheilGLS(y, exog, r_matrix=r_matrix),
+        sm.MixedLM(y, exog, groups=groups),
         sm.MNLogit(rng.integers(0, 3, 40), exog, check_rank=False),
+        sm.GEE(y, exog, groups=groups),
+        sm.ZeroInflatedPoisson(count, exog),
+        HurdleCountModel(count, exog),
+        GLMGam(y, exog, smoother=smoother, alpha=1.0),
+        LogitGam(binary, smoother, 1.0),
     ]:
         with pytest.raises(NotImplementedError, match="fit_collinear"):
             mod.fit_collinear()
+
+
+@pytest.mark.parametrize(
+    "cls", [TruncatedLFPoisson, TruncatedLFNegativeBinomialP, sm.NegativeBinomialP]
+)
+def test_count_models(cls):
+    # The model has a truncated likelihood or an extra parameter after those
+    # of exog. The dropped column is in the middle.
+    rng = np.random.default_rng(0)
+    x = rng.standard_normal((400, 2))
+    exog = add_constant(np.column_stack((x[:, 0], 2 * x[:, 0], x[:, 1])))
+    mu = np.exp(1 + 0.3 * x[:, 0])
+    y = rng.negative_binomial(2, 2 / (2 + mu))
+    keep = y > 0
+    res = cls(y[keep], exog[keep]).fit_collinear(disp=0)
+    ref = cls(y[keep], np.delete(exog[keep], 2, axis=1)).fit(disp=0)
+    assert_equal(res.aliased_names, ["x2"])
+    assert_array_equal(np.flatnonzero(np.isnan(res.params)), [2])
+    assert_allclose(np.delete(res.params, 2), ref.params, rtol=1e-8)
+    assert_allclose(np.delete(res.bse, 2), ref.bse, rtol=1e-8)
+    assert_allclose(res.llf, ref.llf, rtol=1e-10)
 
 
 def _glm_data(df):
@@ -844,10 +885,12 @@ def test_default_fit_warning_names_columns(df):
         mod.fit(method="qr")
 
 
-def test_rlm(df):
+@pytest.mark.parametrize("norm", [None, sm.robust.norms.TukeyBiweight(c=3.5)])
+@pytest.mark.parametrize("kwds", [{}, {"cov": "H3", "scale_est": HuberScale()}])
+def test_rlm(df, norm, kwds):
     exog = _design(df, True)
-    res = sm.RLM(df["y"], exog).fit_collinear()
-    ref = sm.RLM(df["y"], exog.drop(columns="x3")).fit()
+    res = sm.RLM(df["y"], exog, M=norm).fit_collinear(**kwds)
+    ref = sm.RLM(df["y"], exog.drop(columns="x3"), M=norm).fit(**kwds)
     assert_array_equal(np.flatnonzero(res.aliased), [DROP])
     assert np.isnan(res.params["x3"])
     assert np.isnan(res.bse["x3"])
@@ -858,16 +901,40 @@ def test_rlm(df):
             rtol=1e-8,
         )
     assert_allclose(res.fittedvalues, ref.fittedvalues, rtol=1e-8)
+    assert_allclose(res.scale, ref.scale, rtol=1e-8)
+    assert res.cov == ref.cov
+    for key in ["cov", "norm", "conv"]:
+        assert res.fit_options[key] == ref.fit_options[key]
     assert "x3" in res.summary().as_text()
 
 
 def test_quantreg(df):
     exog = _design(df, True)
-    res = sm.QuantReg(df["y"], exog).fit_collinear(q=0.3)
-    ref = sm.QuantReg(df["y"], exog.drop(columns="x3")).fit(q=0.3)
+    res = sm.QuantReg(df["y"], exog).fit_collinear(q=0.3, bandwidth_scale="resid")
+    ref = sm.QuantReg(df["y"], exog.drop(columns="x3")).fit(
+        q=0.3, bandwidth_scale="resid"
+    )
     assert_array_equal(np.flatnonzero(res.aliased), [DROP])
     assert np.isnan(res.params["x3"])
     assert_allclose(
         res.params.drop(index="x3").to_numpy(), ref.params.to_numpy(), rtol=1e-8
     )
     assert_allclose(res.fittedvalues, ref.fittedvalues, rtol=1e-8)
+    # the settings and statistics are those of the fit of the quantile 0.3
+    for attr in ["q", "prsquared", "sparsity", "bandwidth"]:
+        assert_allclose(getattr(res, attr), getattr(ref, attr), rtol=1e-6)
+
+
+def test_no_warnings_from_full_model(df):
+    # The full model is only fit to create the results instance, which must
+    # not warn about a singular Hessian or about unused keywords
+    exog = _design(df, True)
+    models = [
+        (sm.GLM(df["y"], exog), {}),
+        (sm.GLM(df["y"], exog), {"scale": "X2"}),
+        (sm.QuantReg(df["y"], exog), {"bandwidth_scale": "resid"}),
+    ]
+    for mod, kwds in models:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            mod.fit_collinear(**kwds)

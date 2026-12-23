@@ -109,8 +109,9 @@ Which columns are dropped depends on the order of the columns, see
 columns without fitting a model. See
 :meth:`~statsmodels.regression.linear_model.OLS.fit_collinear` for the
 properties of the results. The method is available for the linear regression
-models, :class:`~statsmodels.genmod.generalized_linear_model.GLM` and the
-discrete choice models with a single linear predictor.
+models, :class:`~statsmodels.genmod.generalized_linear_model.GLM`,
+:class:`~statsmodels.robust.robust_linear_model.RLM` and the discrete choice
+models with a single linear predictor.
 
 References
 ^^^^^^^^^^

@@ -115,6 +115,7 @@ class RLM(base.LikelihoodModel):
         super(base.LikelihoodModel, self).__init__(
             endog, exog, missing=missing, **kwargs
         )
+        self._init_keys.append("M")
         self._initialize()
         # things to remove_data
         self._data_attr.extend(["weights", "pinv_wexog"])
