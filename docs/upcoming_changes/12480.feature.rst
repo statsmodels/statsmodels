@@ -1,0 +1,6 @@
+- ``ARIMA.fit`` uses the parameters fixed by ``fix_params`` or
+  ``fit_constrained`` with ``method="innovations_mle"`` and with GLS, which
+  raised an error. The estimators ``gls`` and ``statespace``
+  have the argument ``fixed_params``, and ``hannan_rissanen`` and
+  ``innovations_mle`` can also fix ``sigma2``. :issue:`7529`, :pr:`7530`,
+  :pr:`12480`
