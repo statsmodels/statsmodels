@@ -27,6 +27,7 @@ from statsmodels.datasets import macrodata
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import GLS
 from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
     HessianInversionWarning,
     LabelMatchingWarning,
 )
@@ -878,14 +879,18 @@ def test_arima_integrated_innovations_mle(order, seasonal_order):
     y, _ = _contract_arima_data()
     y = np.cumsum(y)
     mod = ARIMA(y, order=order, seasonal_order=seasonal_order)
-    with pytest.warns(UserWarning, match="has been differenced"):
-        res = mod.fit(method="innovations_mle")
     p, d, q = order
     sp, sd, sq, s = seasonal_order
     dy = diff(y, k_diff=d, k_seasonal_diff=sd, seasonal_periods=s)
-    expected, _ = innovations_mle(
-        dy, order=(p, 0, q), seasonal_order=(sp, 0, sq, s), demean=False
-    )
+    with warnings.catch_warnings():
+        # BFGS can stop with a precision loss at the optimum, depending on
+        # the platform
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        with pytest.warns(UserWarning, match="has been differenced"):
+            res = mod.fit(method="innovations_mle")
+        expected, _ = innovations_mle(
+            dy, order=(p, 0, q), seasonal_order=(sp, 0, sq, s), demean=False
+        )
     # Both are the results of an optimizer, on objectives that agree up to
     # rounding. Where it stops depends on the platform (up to 4.9e-6 relative
     # on macOS), while differencing the wrong number of times changes the
