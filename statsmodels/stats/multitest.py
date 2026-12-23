@@ -12,7 +12,7 @@ from typing import NamedTuple
 import numpy as np
 
 from statsmodels.stats._knockoff import RegressionFDR
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation.validation import _to_float
 
 __all__ = [
     "LocalFDRCorrectionResult",
@@ -25,7 +25,7 @@ __all__ = [
     "multipletests",
 ]
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,

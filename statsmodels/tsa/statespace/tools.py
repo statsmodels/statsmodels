@@ -13,8 +13,8 @@ from pandas.api.types import is_bool_dtype, is_integer_dtype
 from scipy.linalg import solve_sylvester
 from scipy.linalg.blas import find_best_blas_type
 
+from statsmodels.tools._validation import array_like, is_int_like
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.validation import array_like, is_int_like
 
 from . import (
     _cfa_simulation_smoother,

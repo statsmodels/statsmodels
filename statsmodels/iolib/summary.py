@@ -14,7 +14,7 @@ from statsmodels.iolib.tableformatting import (
     fmt_params,
     gen_fmt,
 )
-from statsmodels.tools.validation import array_like, bool_like, float_like, string_like
+from statsmodels.tools._validation import array_like, bool_like, float_like, string_like
 
 from .summary2 import _model_types
 

@@ -21,7 +21,7 @@ import warnings
 import numpy as np
 from scipy.special import erf
 
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation.validation import _to_float
 
 # TODO:
 # - make sure we only receive int input for wang-ryzin and aitchison-aitken

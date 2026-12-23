@@ -36,13 +36,13 @@ from scipy import stats
 from statsmodels import iolib
 from statsmodels.tools import sm_exceptions
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     float_like,
     match_by_labels,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation.validation import _check_complex
 
 
 def _make_df_square(table):

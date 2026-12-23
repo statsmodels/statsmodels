@@ -8,7 +8,7 @@ License: BSD-3
 import numpy as np
 from numpy.testing import assert_allclose
 
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._validation import string_like
 
 
 def _mover_confint(stat1, stat2, ci1, ci2, contrast="diff"):

@@ -7,8 +7,8 @@ import warnings
 import numpy as np
 import scipy.stats
 
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.validation import _to_float
 
 FLOAT_EPS = np.finfo(float).eps
 

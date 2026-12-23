@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._validation import string_like
 
 
 class PredictionResults:

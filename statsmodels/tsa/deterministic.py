@@ -16,14 +16,14 @@ import pandas as pd
 from scipy.linalg import qr
 
 from statsmodels.iolib.summary import d_or_f
-from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     bool_like,
     float_like,
     int_like,
     is_int_like,
     string_like,
 )
+from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tsa.tsatools import freq_to_period
 
 if TYPE_CHECKING:

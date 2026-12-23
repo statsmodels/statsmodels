@@ -37,9 +37,9 @@ from statsmodels.regression.linear_model import (
     RegressionResultsWrapper,
 )
 from statsmodels.tools._decorators import cache_readonly, cache_writable
+from statsmodels.tools._validation import array_like, float_like, int_like, string_like
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, IterationLimitWarning
-from statsmodels.tools.validation import array_like, float_like, int_like, string_like
-from statsmodels.tools.validation.validation import _to_float
 
 
 class QuantReg(RegressionModel):

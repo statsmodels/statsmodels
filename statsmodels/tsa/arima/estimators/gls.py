@@ -10,9 +10,9 @@ import warnings
 import numpy as np
 
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, SpecificationWarning
 from statsmodels.tools.tools import Bunch, add_constant
-from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.estimators.burg import burg
 from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen

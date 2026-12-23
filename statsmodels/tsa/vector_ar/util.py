@@ -8,8 +8,8 @@ import numpy as np
 import pandas as pd
 from scipy import linalg, stats
 
+from statsmodels.tools._validation import array_like, int_like, is_int_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, int_like, is_int_like
 import statsmodels.tsa.tsatools as tsa
 
 #

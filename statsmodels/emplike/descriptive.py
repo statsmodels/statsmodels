@@ -26,14 +26,14 @@ from scipy import optimize
 from scipy.stats import chi2, kurtosis, norm, skew
 
 from statsmodels.graphics import utils
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     is_int_like,
     match_by_labels,
 )
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 
 class EmpLikeTestResult(NamedTuple):

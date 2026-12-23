@@ -8,7 +8,7 @@ import numpy as np
 from scipy.stats import norm
 
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools._validation import array_like, string_like
 
 # margeff helper functions ####
 # NOTE: todo marginal effects for group 2

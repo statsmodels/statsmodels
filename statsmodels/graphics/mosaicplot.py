@@ -17,7 +17,7 @@ from numpy import array, cumsum, iterable, r_
 from pandas import DataFrame, isna
 
 from statsmodels.graphics import utils
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 
 __all__ = ["mosaic"]
 

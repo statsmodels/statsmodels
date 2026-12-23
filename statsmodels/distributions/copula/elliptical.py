@@ -13,9 +13,9 @@ import numpy as np
 from scipy import stats
 
 from statsmodels.distributions.copula.copulas import Copula
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _to_float
 
 
 def _spearmans_rho_t(corr, df, n=400):

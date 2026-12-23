@@ -26,8 +26,8 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.iolib import summary2
+from statsmodels.tools._validation import array_like, match_by_labels, string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, match_by_labels, string_like
 
 
 class RegressionFDR:

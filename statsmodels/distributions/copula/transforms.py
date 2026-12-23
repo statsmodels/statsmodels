@@ -12,8 +12,8 @@ import warnings
 import numpy as np
 from scipy.special import expm1, gamma
 
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.validation import _to_float
 
 
 class Transforms:

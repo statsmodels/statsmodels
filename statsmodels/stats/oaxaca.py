@@ -52,9 +52,9 @@ import numpy as np
 from scipy import stats
 
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools._validation import array_like, float_like
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import array_like, float_like
 
 
 class OaxacaBlinder:

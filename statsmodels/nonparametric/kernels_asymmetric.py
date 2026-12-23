@@ -47,8 +47,8 @@ import warnings
 import numpy as np
 from scipy import special, stats
 
-from statsmodels.tools.validation import float_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation import float_like
+from statsmodels.tools._validation.validation import _check_complex
 
 doc_params = """\
 Parameters

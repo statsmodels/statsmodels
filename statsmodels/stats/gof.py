@@ -23,13 +23,13 @@ from typing import NamedTuple
 import numpy as np
 from scipy import special, stats
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     int_like,
     match_by_labels,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation.validation import _check_complex
 
 
 def _match_bins(x, y, names, func, mixed_axis=1):

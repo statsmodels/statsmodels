@@ -26,14 +26,14 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     match_by_labels,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 
 __all__ = ["Runs", "runstest_1samp", "runstest_2samp"]
 

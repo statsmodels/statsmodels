@@ -35,6 +35,8 @@ from statsmodels.genmod.generalized_linear_model import (
 )
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.linalg import matrix_sqrt
 
@@ -44,8 +46,6 @@ from statsmodels.tools.sm_exceptions import (
     SpecificationWarning,
     ValueWarning,
 )
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _to_float
 
 
 def _transform_predict_exog(model, exog, model_spec):

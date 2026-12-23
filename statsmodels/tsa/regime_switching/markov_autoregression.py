@@ -12,8 +12,8 @@ import numpy as np
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 import statsmodels.base.wrapper as wrap
+from statsmodels.tools._validation import int_like
 from statsmodels.tools.sm_exceptions import EstimationWarning
-from statsmodels.tools.validation import int_like
 from statsmodels.tsa.regime_switching import markov_regression, markov_switching
 from statsmodels.tsa.statespace.tools import (
     constrain_stationary_univariate,

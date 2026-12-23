@@ -7,8 +7,8 @@ from statsmodels.imputation.mice import (
     _check_use_t,
     _MIInferenceMixin,
 )
+from statsmodels.tools._validation import array_like, is_int_like, match_by_labels
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, is_int_like, match_by_labels
 
 
 class BayesGaussMI:

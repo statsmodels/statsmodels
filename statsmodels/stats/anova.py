@@ -10,8 +10,8 @@ from scipy import stats
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools.validation import array_like, is_bool_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation import array_like, is_bool_like, string_like
+from statsmodels.tools._validation.validation import _check_complex
 
 
 def _get_covariance(model, robust):

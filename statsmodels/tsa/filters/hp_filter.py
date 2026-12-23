@@ -3,7 +3,7 @@ from statsmodels.compat.scipy import dia_array, eye_array
 import numpy as np
 from scipy.sparse.linalg import spsolve
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     PandasWrapper,
     array_like,
     bool_like,

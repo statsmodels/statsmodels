@@ -9,10 +9,10 @@ from scipy.stats import f as fdist, t as student_t
 
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.stats.multitest import multipletests
+from statsmodels.tools._validation import array_like, bool_like, float_like
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 from statsmodels.tools.tools import clean0, fullrank
-from statsmodels.tools.validation import array_like, bool_like, float_like
-from statsmodels.tools.validation.validation import _check_complex
 
 
 # TODO: should this be public if it's just a container?

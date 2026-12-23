@@ -9,8 +9,8 @@ import pandas as pd
 
 from statsmodels.base.data import _make_exog_names
 import statsmodels.base.wrapper as wrap
-from statsmodels.tools.validation.labels import _match_to_first
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation.labels import _match_to_first
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tsa.regime_switching import markov_switching
 
 
@@ -146,7 +146,7 @@ class MarkovRegression(markov_switching.MarkovSwitching):
                  missing="none"):
 
         # Properties
-        from statsmodels.tools.validation import string_like
+        from statsmodels.tools._validation import string_like
         self.trend = string_like(trend, "trend", options=("n", "c", "ct", "t"))
         self.switching_trend = switching_trend
         self.switching_exog = switching_exog

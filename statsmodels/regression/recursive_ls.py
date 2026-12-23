@@ -15,11 +15,11 @@ import pandas as pd
 import statsmodels.base.wrapper as wrap
 from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import is_int_like
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.docstring import Docstring, Parameter
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import is_int_like
 from statsmodels.tsa.base.mlemodel import _MLEModelBase
 from statsmodels.tsa.statespace.initialization import Initialization
 from statsmodels.tsa.statespace.mlemodel import (

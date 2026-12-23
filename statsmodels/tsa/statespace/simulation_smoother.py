@@ -8,8 +8,8 @@ from statsmodels.compat.pandas import deprecate_kwarg
 
 import numpy as np
 
+from statsmodels.tools._validation import string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import string_like
 
 from . import tools
 from .cfa_simulation_smoother import CFASimulationSmoother

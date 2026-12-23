@@ -43,7 +43,7 @@ from functools import cache, partial
 import numpy as np
 from scipy import stats
 
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools._validation import array_like, string_like
 
 from .tabledist import TableDist
 

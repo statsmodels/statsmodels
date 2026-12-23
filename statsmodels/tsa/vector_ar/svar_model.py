@@ -15,13 +15,13 @@ import numpy.linalg as npl
 from numpy.linalg import slogdet
 
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import dict_like, is_int_like, string_like
 from statsmodels.tools.numdiff import approx_hess
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     HessianInversionWarning,
 )
-from statsmodels.tools.validation import dict_like, is_int_like, string_like
 import statsmodels.tsa.base.tsa_model as tsbase
 import statsmodels.tsa.tsatools as tsa
 from statsmodels.tsa.vector_ar import util
