@@ -1,0 +1,5 @@
+- The likelihood of state space models whose transition matrix is mostly zeros
+  and does not change over time, such as
+  :class:`~statsmodels.tsa.statespace.sarimax.SARIMAX` models with a seasonal
+  component, is faster to evaluate, since the Kalman filter skips the zeros.
+  The results for given parameters do not change beyond rounding. :pr:`12486`
