@@ -1041,6 +1041,52 @@ def test_bool_like_stacklevel_keyword_only():
         bool_like("yes", "flag", False, False, 3)
 
 
+def _check_number(func, value, stacklevel=None):
+    # A function that validates its own argument, as the models do
+    if stacklevel is None:
+        return func(value, "number")
+    return func(value, "number", stacklevel=stacklevel)
+
+
+NUMBER_LIKE = pytest.mark.parametrize(
+    "func, value, expected",
+    [
+        (int_like, np.array([3]), 3),
+        (required_int_like, np.array([3]), 3),
+        (float_like, np.array([0.5]), 0.5),
+    ],
+    ids=["int_like", "required_int_like", "float_like"],
+)
+
+
+@NUMBER_LIKE
+def test_number_like_stacklevel(func, value, expected):
+    # The default points at the caller of the conversion, here _check_number,
+    # also for required_int_like, which calls int_like
+    with pytest.warns(FutureWarning, match="Passing number of type ndarray") as record:
+        _check_number(func, value)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert record[0].lineno == _check_number.__code__.co_firstlineno + 3
+    # stacklevel=3 points at the code that called _check_number
+    line = sys._getframe().f_lineno + 2
+    with pytest.warns(FutureWarning, match="Passing number of type ndarray") as record:
+        converted = _check_number(func, value, stacklevel=3)
+    assert converted == expected
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert record[0].lineno == line
+
+
+@NUMBER_LIKE
+def test_number_like_stacklevel_keyword_only(func, value, expected):
+    # The positional arguments end before stacklevel
+    n_positional = 3 if func is required_int_like else 4
+    args = (value, "number", False, False, 3)[:n_positional] + (3,)
+    with pytest.raises(TypeError):
+        func(*args)
+
+
 @pytest.mark.parametrize(
     "value", [np.array([True, False]), pd.Series([1, 0])], ids=["array", "Series"]
 )

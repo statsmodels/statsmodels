@@ -718,7 +718,12 @@ def _legacy_int_like(value: Any, strict: bool) -> int | None:
 
 
 def int_like(
-    value: Any, name: str, optional: bool = False, strict: bool = False
+    value: Any,
+    name: str,
+    optional: bool = False,
+    strict: bool = False,
+    *,
+    stacklevel: int = 2,
 ) -> int | None:
     """
     Convert to int or raise if not int_like
@@ -734,6 +739,11 @@ def int_like(
     strict : bool, optional
         If True, only integer types are accepted. If False, a finite float
         with an integral value, such as ``3.0``, is also accepted.
+    stacklevel : int, optional
+        Keyword only. The stack level of the ``FutureWarning``, as in
+        :func:`warnings.warn`. The default, 2, points at the caller of
+        ``int_like``. A function that checks its own argument passes 3 so
+        that the warning points at the code that called it.
 
     Returns
     -------
@@ -765,6 +775,7 @@ def int_like(
        ``np.bool_`` and boolean arrays and Series are rejected, as ``bool``
        always was. Objects that support ``__index__`` are accepted.
        Containers that hold a single value are deprecated.
+       The keyword ``stacklevel`` was added.
     """
     if optional and value is None:
         return None
@@ -777,7 +788,7 @@ def int_like(
             f"will raise a TypeError in statsmodels 0.18. Pass {name}={legacy} "
             "as an int instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=stacklevel,
         )
         return legacy
     extra_text = " or None" if optional else ""
@@ -791,7 +802,9 @@ def int_like(
     raise TypeError(f"{name} must be integer_like ({accepted}){extra_text}")
 
 
-def required_int_like(value: Any, name: str, strict: bool = False) -> int:
+def required_int_like(
+    value: Any, name: str, strict: bool = False, *, stacklevel: int = 2
+) -> int:
     """
     Convert to int or raise if not int_like, requiring a value (not optional)
 
@@ -804,6 +817,11 @@ def required_int_like(value: Any, name: str, strict: bool = False) -> int:
     strict : bool, optional
         If True, only integer types are accepted. If False, a finite float
         with an integral value, such as ``3.0``, is also accepted.
+    stacklevel : int, optional
+        Keyword only. The stack level of the ``FutureWarning``, as in
+        :func:`warnings.warn`. The default, 2, points at the caller of
+        ``required_int_like``. A function that checks its own argument
+        passes 3 so that the warning points at the code that called it.
 
     Returns
     -------
@@ -814,8 +832,18 @@ def required_int_like(value: Any, name: str, strict: bool = False) -> int:
     --------
     int_like
         The same conversion, with None allowed if ``optional=True``.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The keyword ``stacklevel`` was added. The ``FutureWarning`` of
+       :func:`int_like` points at the caller of ``required_int_like``, not
+       at ``required_int_like`` itself.
     """
-    _int = int_like(value, name, optional=False, strict=strict)
+    _int = int_like(
+        value, name, optional=False, strict=strict, stacklevel=stacklevel + 1
+    )
     assert _int is not None
     return _int
 
@@ -906,7 +934,12 @@ def _legacy_float_like(value: Any, strict: bool) -> float | None:
 
 
 def float_like(
-    value: Any, name: str, optional: bool = False, strict: bool = False
+    value: Any,
+    name: str,
+    optional: bool = False,
+    strict: bool = False,
+    *,
+    stacklevel: int = 2,
 ) -> float | None:
     """
     Convert to float or raise if not float_like
@@ -923,6 +956,11 @@ def float_like(
         If True, only ``float``, ``int`` and NumPy real types are accepted.
         If False, any other instance of :class:`numbers.Real`, such as a
         :class:`fractions.Fraction`, is also accepted.
+    stacklevel : int, optional
+        Keyword only. The stack level of the ``FutureWarning``, as in
+        :func:`warnings.warn`. The default, 2, points at the caller of
+        ``float_like``. A function that checks its own argument passes 3 so
+        that the warning points at the code that called it.
 
     Returns
     -------
@@ -954,6 +992,7 @@ def float_like(
        ``np.bool_``, ``np.timedelta64`` and boolean arrays and Series are
        rejected, as ``bool`` always was. Containers that hold a single value
        and complex numbers with a zero imaginary part are deprecated.
+       The keyword ``stacklevel`` was added.
     """
     if optional and value is None:
         return None
@@ -966,7 +1005,7 @@ def float_like(
             f"will raise a TypeError in statsmodels 0.18. Pass {name}={legacy} "
             "as a float instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=stacklevel,
         )
         return legacy
     extra_text = " or None" if optional else ""
