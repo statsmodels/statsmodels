@@ -6,11 +6,14 @@ from collections.abc import Mapping
 import math
 import numbers
 import operator
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal, overload
 import warnings
 
 import numpy as np
 import pandas as pd
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 
 def _right_squeeze(arr, stop_dim=0):
@@ -542,6 +545,24 @@ def is_bool_like(value: Any, strict: bool = False) -> bool:
     return not strict and is_int_like(value, strict=True) and int(value) in (0, 1)
 
 
+@overload
+def bool_like(
+    value: Any,
+    name: str,
+    optional: Literal[False] = ...,
+    strict: bool = ...,
+    *,
+    stacklevel: int = ...,
+) -> bool: ...
+@overload
+def bool_like(
+    value: Any,
+    name: str,
+    optional: bool,
+    strict: bool = ...,
+    *,
+    stacklevel: int = ...,
+) -> bool | None: ...
 def bool_like(
     value: Any,
     name: str,
@@ -717,8 +738,31 @@ def _legacy_int_like(value: Any, strict: bool) -> int | None:
     return None
 
 
+@overload
 def int_like(
-    value: Any, name: str, optional: bool = False, strict: bool = False
+    value: Any,
+    name: str,
+    optional: Literal[False] = ...,
+    strict: bool = ...,
+    *,
+    stacklevel: int = ...,
+) -> int: ...
+@overload
+def int_like(
+    value: Any,
+    name: str,
+    optional: bool,
+    strict: bool = ...,
+    *,
+    stacklevel: int = ...,
+) -> int | None: ...
+def int_like(
+    value: Any,
+    name: str,
+    optional: bool = False,
+    strict: bool = False,
+    *,
+    stacklevel: int = 2,
 ) -> int | None:
     """
     Convert to int or raise if not int_like
@@ -734,6 +778,11 @@ def int_like(
     strict : bool, optional
         If True, only integer types are accepted. If False, a finite float
         with an integral value, such as ``3.0``, is also accepted.
+    stacklevel : int, optional
+        Keyword only. The stack level of the ``FutureWarning``, as in
+        :func:`warnings.warn`. The default, 2, points at the caller of
+        ``int_like``. A function that checks its own argument passes 3 so
+        that the warning points at the code that called it.
 
     Returns
     -------
@@ -765,6 +814,7 @@ def int_like(
        ``np.bool_`` and boolean arrays and Series are rejected, as ``bool``
        always was. Objects that support ``__index__`` are accepted.
        Containers that hold a single value are deprecated.
+       The keyword ``stacklevel`` was added.
     """
     if optional and value is None:
         return None
@@ -777,7 +827,7 @@ def int_like(
             f"will raise a TypeError in statsmodels 0.18. Pass {name}={legacy} "
             "as an int instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=stacklevel,
         )
         return legacy
     extra_text = " or None" if optional else ""
@@ -794,6 +844,12 @@ def int_like(
 def required_int_like(value: Any, name: str, strict: bool = False) -> int:
     """
     Convert to int or raise if not int_like, requiring a value (not optional)
+
+    .. deprecated:: 0.16.0
+
+       ``required_int_like`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Use :func:`int_like`, which is typed to
+       return an ``int`` unless ``optional=True``.
 
     Parameters
     ----------
@@ -815,9 +871,15 @@ def required_int_like(value: Any, name: str, strict: bool = False) -> int:
     int_like
         The same conversion, with None allowed if ``optional=True``.
     """
-    _int = int_like(value, name, optional=False, strict=strict)
-    assert _int is not None
-    return _int
+    warnings.warn(
+        "required_int_like is deprecated and will be removed after statsmodels "
+        "0.18 is released. Use int_like, which is typed to return an int "
+        "unless optional=True.",
+        FutureWarning,
+        stacklevel=2,
+    )
+    # stacklevel=3 points the FutureWarning of int_like at the caller too
+    return int_like(value, name, optional=False, strict=strict, stacklevel=3)
 
 
 def is_float_like(value: Any, strict: bool = False) -> bool:
@@ -905,8 +967,31 @@ def _legacy_float_like(value: Any, strict: bool) -> float | None:
         return None
 
 
+@overload
 def float_like(
-    value: Any, name: str, optional: bool = False, strict: bool = False
+    value: Any,
+    name: str,
+    optional: Literal[False] = ...,
+    strict: bool = ...,
+    *,
+    stacklevel: int = ...,
+) -> float: ...
+@overload
+def float_like(
+    value: Any,
+    name: str,
+    optional: bool,
+    strict: bool = ...,
+    *,
+    stacklevel: int = ...,
+) -> float | None: ...
+def float_like(
+    value: Any,
+    name: str,
+    optional: bool = False,
+    strict: bool = False,
+    *,
+    stacklevel: int = 2,
 ) -> float | None:
     """
     Convert to float or raise if not float_like
@@ -923,6 +1008,11 @@ def float_like(
         If True, only ``float``, ``int`` and NumPy real types are accepted.
         If False, any other instance of :class:`numbers.Real`, such as a
         :class:`fractions.Fraction`, is also accepted.
+    stacklevel : int, optional
+        Keyword only. The stack level of the ``FutureWarning``, as in
+        :func:`warnings.warn`. The default, 2, points at the caller of
+        ``float_like``. A function that checks its own argument passes 3 so
+        that the warning points at the code that called it.
 
     Returns
     -------
@@ -954,6 +1044,7 @@ def float_like(
        ``np.bool_``, ``np.timedelta64`` and boolean arrays and Series are
        rejected, as ``bool`` always was. Containers that hold a single value
        and complex numbers with a zero imaginary part are deprecated.
+       The keyword ``stacklevel`` was added.
     """
     if optional and value is None:
         return None
@@ -966,7 +1057,7 @@ def float_like(
             f"will raise a TypeError in statsmodels 0.18. Pass {name}={legacy} "
             "as a float instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=stacklevel,
         )
         return legacy
     extra_text = " or None" if optional else ""
@@ -980,15 +1071,35 @@ def float_like(
     )
 
 
+@overload
 def string_like(
-    value,
-    name,
-    optional=False,
-    options=None,
-    lower=True,
-    deprecated=None,
-    removed_after=None,
-):
+    value: Any,
+    name: str,
+    optional: Literal[False] = ...,
+    options: Sequence[str] | None = ...,
+    lower: bool = ...,
+    deprecated: Mapping[str, str] | None = ...,
+    removed_after: str | None = ...,
+) -> str: ...
+@overload
+def string_like(
+    value: Any,
+    name: str,
+    optional: bool,
+    options: Sequence[str] | None = ...,
+    lower: bool = ...,
+    deprecated: Mapping[str, str] | None = ...,
+    removed_after: str | None = ...,
+) -> str | None: ...
+def string_like(
+    value: Any,
+    name: str,
+    optional: bool = False,
+    options: Sequence[str] | None = None,
+    lower: bool = True,
+    deprecated: Mapping[str, str] | None = None,
+    removed_after: str | None = None,
+) -> str | None:
     """
     Check if object is string-like and raise if not
 

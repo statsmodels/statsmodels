@@ -238,9 +238,11 @@ in review. Check before submitting:
   - `array_like` for arrays, with the `ndim`, `shape` and `dtype` the code
     needs. Public array arguments accept `array_like` (lists, pandas
     objects); do not test a value that may be an array with `if x == 0`.
-  - `int_like` (or `required_int_like`), `float_like`, `bool_like`,
+  - `int_like`, `float_like`, `bool_like`,
     `string_like` (with `options` for a fixed set of strings) and `dict_like`
-    for other arguments.
+    for other arguments. Unless `optional=True`, the first four are typed to
+    return `int`, `float`, `bool` or `str`, not `... | None`, so no assert is
+    needed. Do not use `required_int_like`, which is deprecated.
   - `is_int_like`, `is_float_like` and `is_bool_like` to test a value without
     converting it, for example to tell an int from a sequence of ints. Do not
     use `isinstance(x, int)`, which accepts `True` and rejects NumPy integers.
