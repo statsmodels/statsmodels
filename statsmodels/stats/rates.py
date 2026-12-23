@@ -463,6 +463,12 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        scalar arguments. Arguments with more than one element raised an
        error, and an array with a single element gave scalar limits.
 
+    .. versionchanged:: 0.16.0
+       The lower limit of the "jeffreys" interval is 0 for ``count = 0``, as
+       for "gamma" and "exact-c". It was positive, so that the interval
+       excluded the estimate, for example 4.9e-5 for ``count = 0`` and
+       ``exposure = 10``.
+
     Todo:
 
     - missing dispersion,
@@ -622,10 +628,12 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     elif method.startswith("jeff"):
         # jeffreys, gamma
         countc = count + 0.5
-        ci = (
-            stats.gamma.ppf(alpha, countc) / exposure,
-            stats.gamma.isf(alpha, countc) / exposure,
-        )
+        low = stats.gamma.ppf(alpha, countc) / exposure
+        upp = stats.gamma.isf(alpha, countc) / exposure
+        # the lower limit is 0 for count 0, so that the interval contains the
+        # estimate
+        low = np.where(count == 0, 0.0, low)
+        ci = (low, upp)
 
     else:
         raise ValueError(f"unknown method {method}")
