@@ -15,8 +15,9 @@ jobs:
   pool:
     vmImage: ${{ parameters.vmImage }}
   variables:
-    # Slow tests run in only two jobs, the oldest and the newest Python and
-    # dependency combination. They set PYTEST_PATTERN to select all tests.
+    # Slow tests run only on the oldest and the newest Python and dependency
+    # combination, in the jobs that set PYTEST_PATTERN to select them:
+    # python_311_slow, python_315_slow_x13 and python_315_no_formulaic.
     # Every other job in the pipeline skips the slow tests.
     PYTEST_PATTERN: 'not slow and not joblib'
   strategy:
@@ -25,8 +26,30 @@ jobs:
         # Linux carries the Python/dependency compatibility grid. Other
         # platforms keep sentinel jobs for OS-specific coverage.
         python_311:
-          # Oldest Python and dependencies, runs the full test suite
-          PYTEST_PATTERN: '(not slow or slow) and not joblib'
+          # Oldest Python and dependencies, without the slow tests, which
+          # python_311_slow runs. With coverage, the full test suite took
+          # 52-54 minutes on Python 3.11 and the job reached the 60 minute
+          # limit of Azure, so it is split in two.
+          python.version: '3.11'
+          python.architecture: 'x64'
+          # The oldest supported matplotlib, the first release that
+          # supports NumPy 2. pyparsing 3.3 deprecates names that it uses,
+          # so it is tested with pyparsing 3.1.2, current at its release.
+          MATPLOTLIB_VERSION: 3.8.4
+          PIP_INSTALL: "pyparsing==3.1.2"
+          USE_CVXOPT: false
+          SCIPY_VERSION: 1.14.0
+          PANDAS_VERSION: 2.2.3
+          NUMPY_VERSION: 2.0.0
+          CYTHON_VERSION: 3.0.10
+          PATSY_VERSION: 0.5.6
+          FORMULAIC_VERSION: 1.1.0
+          coverage: true
+        python_311_slow:
+          # Only the slow tests, on the oldest Python and dependencies.
+          # Azure does not support YAML anchors, so the versions are
+          # repeated: keep them the same as in python_311.
+          PYTEST_PATTERN: '(slow) and not joblib'
           python.version: '3.11'
           python.architecture: 'x64'
           # The oldest supported matplotlib, the first release that
@@ -222,6 +245,43 @@ jobs:
     displayName: 'Run tests (pip pre)'
     condition: and(ne(variables['test.install'], 'true'), eq(variables['pip.pre'], 'true'))
     continueOnError: true
+
+  - script: |
+      # The test steps above leave out the tests marked joblib, since
+      # PYTEST_PATTERN has "not joblib". This step runs them without
+      # pytest-xdist, in every job where joblib is installed, with the same
+      # selection of slow tests as the job, and adds their coverage to the
+      # coverage of the job.
+      if ! python -c "import joblib" 2> /dev/null; then
+        echo "joblib is not installed, so there are no joblib tests to run"
+        exit 0
+      fi
+      JOBLIB_PATTERN="${PYTEST_PATTERN/not joblib/joblib}"
+      if [[ "${JOBLIB_PATTERN}" == "${PYTEST_PATTERN}" ]]; then
+        echo "PYTEST_PATTERN does not leave out the joblib tests, which have run"
+        exit 0
+      fi
+      if [[ ${COVERAGE} == "true" ]]; then
+        export COVERAGE_OPTS="--cov-config pyproject.toml --cov=statsmodels --cov-report xml:coverage.xml --cov-report term --cov-append"
+      fi
+      # Each joblib worker process imports statsmodels, which runs the
+      # rebuild check of the editable install. Show any rebuild in the log.
+      export MESONPY_EDITABLE_VERBOSE=1
+      echo pytest -m "${JOBLIB_PATTERN}" --skip-examples --junitxml=junit/joblib/test-results.xml --durations=10 ${COVERAGE_OPTS} statsmodels
+      pytest -m "${JOBLIB_PATTERN}" --skip-examples --junitxml=junit/joblib/test-results.xml --durations=10 ${COVERAGE_OPTS} statsmodels && status=0 || status=$?
+      if [[ ${status} -eq 5 ]]; then
+        echo "No joblib tests match ${JOBLIB_PATTERN}"
+        exit 0
+      fi
+      if [[ ${status} -ne 0 && ${PIP_PRE} == "true" ]]; then
+        # As in the other tests with pre-release packages, a failure warns
+        echo "##vso[task.logissue type=warning]The joblib tests failed with pre-release packages"
+        echo "##vso[task.complete result=SucceededWithIssues;]"
+        exit 0
+      fi
+      exit ${status}
+    displayName: 'Run tests (joblib)'
+    condition: ne(variables['test.install'], 'true')
 
   - script: |
       echo "Testing x13 interface"

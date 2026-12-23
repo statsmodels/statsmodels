@@ -398,8 +398,8 @@ class RegressionModel(base.LikelihoodModel):
             stacklevel = 4 if isinstance(self, (OLS, GLSAR)) else 3
             warnings.warn(
                 "endog with more than one column is deprecated and will "
-                "raise a ValueError in statsmodels 0.17.0. Fit one model "
-                "for each column instead.",
+                "raise a ValueError after statsmodels 0.18 is released. Fit "
+                "one model for each column instead.",
                 FutureWarning,
                 stacklevel=stacklevel,
             )
@@ -656,7 +656,7 @@ class RegressionModel(base.LikelihoodModel):
             .. deprecated:: 0.16.0
 
                Other keyword arguments raise a ``FutureWarning``. They will
-               raise a ``TypeError`` in statsmodels 0.17.0.
+               raise a ``TypeError`` after statsmodels 0.18 is released.
 
         Returns
         -------
@@ -803,7 +803,8 @@ class RegressionModel(base.LikelihoodModel):
             names = ", ".join(repr(name) for name in unknown)
             warnings.warn(
                 "Unknown keyword arguments passed to fit are deprecated and "
-                f"will raise a TypeError in statsmodels 0.17.0: {names}.",
+                "will raise a TypeError after statsmodels 0.18 is released: "
+                f"{names}.",
                 FutureWarning,
                 stacklevel=2,
             )
@@ -1076,8 +1077,8 @@ class GLS(RegressionModel):
     .. deprecated:: 0.16.0
 
        An `endog` with more than one column raises a ``FutureWarning``. It
-       will raise a ``ValueError`` in statsmodels 0.17.0. Only the
-       parameters were computed for each column; most other results, such
+       will raise a ``ValueError`` after statsmodels 0.18 is released. Only
+       the parameters were computed for each column; most other results, such
        as ``bse``, ``rsquared`` and ``summary``, failed or pooled the
        columns. Fit one model for each column instead.
 
@@ -1418,8 +1419,8 @@ class WLS(RegressionModel):
     .. deprecated:: 0.16.0
 
        An `endog` with more than one column raises a ``FutureWarning``. It
-       will raise a ``ValueError`` in statsmodels 0.17.0. Only the
-       parameters were computed for each column; most other results, such
+       will raise a ``ValueError`` after statsmodels 0.18 is released. Only
+       the parameters were computed for each column; most other results, such
        as ``bse``, ``rsquared`` and ``summary``, failed or pooled the
        columns. Fit one model for each column instead.
 
@@ -1668,8 +1669,8 @@ class OLS(WLS):
     .. deprecated:: 0.16.0
 
        An `endog` with more than one column raises a ``FutureWarning``. It
-       will raise a ``ValueError`` in statsmodels 0.17.0. Only the
-       parameters were computed for each column; most other results, such
+       will raise a ``ValueError`` after statsmodels 0.18 is released. Only
+       the parameters were computed for each column; most other results, such
        as ``bse``, ``rsquared`` and ``summary``, failed or pooled the
        columns. Fit one model for each column instead.
 
@@ -2171,8 +2172,8 @@ class GLSAR(GLS):
     .. deprecated:: 0.16.0
 
        An `endog` with more than one column raises a ``FutureWarning``. It
-       will raise a ``ValueError`` in statsmodels 0.17.0. Only the
-       parameters were computed for each column; most other results, such
+       will raise a ``ValueError`` after statsmodels 0.18 is released. Only
+       the parameters were computed for each column; most other results, such
        as ``bse``, ``rsquared`` and ``summary``, failed or pooled the
        columns. Fit one model for each column instead.
 
@@ -2632,8 +2633,9 @@ def burg(endog, order=1, demean=True):
 
            A non-integral float (such as ``2.5``), a str (such as ``"2"``)
            or a bool order emits a ``FutureWarning`` and is truncated by
-           ``int`` as before. It will raise a ``TypeError`` in statsmodels
-           0.17.0. An integral float such as ``2.0`` is still accepted.
+           ``int`` as before. It will raise a ``TypeError`` after statsmodels
+           0.18 is released. An integral float such as ``2.0`` is still
+           accepted.
     demean : bool, optional
         Flag indicating to subtract the mean from endog before estimation.
 
@@ -2694,7 +2696,7 @@ def burg(endog, order=1, demean=True):
         warnings.warn(
             f"order must be an integer, got {order!r}, which is converted to "
             f"{int_order} for now. A non-integral float, str or bool order "
-            "will raise a TypeError in statsmodels 0.17.0.",
+            "will raise a TypeError after statsmodels 0.18 is released.",
             FutureWarning,
             stacklevel=2,
         )
@@ -2779,7 +2781,8 @@ def _validate_use_t(use_t, stacklevel):
         return bool_like(use_t, "use_t", optional=True, strict=True)
     warnings.warn(
         f"use_t must be a bool or None, got {use_t!r}. It is converted with "
-        "bool() for now. A TypeError will be raised in statsmodels 0.17.0.",
+        "bool() for now. A TypeError will be raised after statsmodels 0.18 "
+        "is released.",
         FutureWarning,
         stacklevel=stacklevel + 1,
     )
@@ -2814,7 +2817,7 @@ class RegressionResults(base.LikelihoodModelResults):
 
            A value that is not a bool or None, such as ``1`` or ``"yes"``,
            emits a ``FutureWarning`` and is converted with ``bool``. It will
-           raise a ``TypeError`` in statsmodels 0.17.0.
+           raise a ``TypeError`` after statsmodels 0.18 is released.
     **kwargs
         Additional keyword arguments used to initialize the results.
 
@@ -3929,7 +3932,7 @@ class RegressionResults(base.LikelihoodModelResults):
 
                A value that is not a bool or None emits a ``FutureWarning``
                and is converted with ``bool``. It will raise a
-               ``TypeError`` in statsmodels 0.17.0.
+               ``TypeError`` after statsmodels 0.18 is released.
         **kwargs
             Required or optional arguments for robust covariance calculation.
             See Notes below.
@@ -4799,7 +4802,7 @@ class OLSResults(RegressionResults):
 
            A value that is not a bool or None, such as ``1`` or ``"yes"``,
            emits a ``FutureWarning`` and is converted with ``bool``. It will
-           raise a ``TypeError`` in statsmodels 0.17.0.
+           raise a ``TypeError`` after statsmodels 0.18 is released.
     **kwargs
         Additional keyword arguments used to initialize the results.
 

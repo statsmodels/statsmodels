@@ -289,6 +289,32 @@ def _pinv_extended_scaled(x):
     return pinv / scale, singular_values
 
 
+def _pinv_rank(x):
+    """
+    Pseudo-inverse and rank of a square matrix scaled to a unit diagonal
+
+    Parameters
+    ----------
+    x : ndarray
+        The square matrix to invert, such as the information matrix of the
+        free parameters, which is empty if every parameter is fixed.
+
+    Returns
+    -------
+    ndarray
+        The pseudo-inverse of `x`, see `_pinv_extended_scaled`. An empty
+        matrix for an empty `x`.
+    int
+        The rank of `x`, decided from the singular values of the scaled
+        matrix. 0 for an empty `x`.
+    """
+    # pinv_extended raises for an empty matrix
+    if x.size == 0:
+        return np.zeros_like(x), 0
+    pinv, singular_values = _pinv_extended_scaled(x)
+    return pinv, np.linalg.matrix_rank(np.diag(singular_values))
+
+
 def recipr(x):
     """
     Reciprocal of an array with entries less than or equal to 0 set to 0

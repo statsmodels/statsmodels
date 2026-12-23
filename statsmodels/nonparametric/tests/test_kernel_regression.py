@@ -1642,6 +1642,7 @@ def test_kernelreg_search_start_warns(bw, var_type):
     assert ours[0].filename == __file__
 
 
+@pytest.mark.joblib
 def test_kernelreg_search_start_does_not_warn(recwarn):
     # For evenly spaced values, the standard deviation is smaller than
     # IQR / 1.349, and with one variable q = k_vars.  The rule of thumb
@@ -1658,6 +1659,7 @@ def test_kernelreg_search_start_does_not_warn(recwarn):
     assert not [w for w in recwarn if "bandwidth search" in str(w.message)]
 
 
+@pytest.mark.joblib
 def test_kernelreg_search_start_warns_once_efficient():
     # The models of the sub-samples do not warn, the model warns once for the
     # full sample
@@ -2056,6 +2058,7 @@ def test_kernelreg_aic_bw_of_unordered_variable_in_range():
         ("lc", "co", {"okertype": "wangryzin_reg"}),
     ],
 )
+@pytest.mark.joblib
 def test_kernelreg_efficient_bw_uses_model_kernels(reg_type, var_type, kernels):
     # The bandwidths of the sub-samples were selected with the default
     # kernels instead of the kernels of the model.
@@ -2096,6 +2099,7 @@ def test_kernelreg_efficient_bw_uses_model_kernels(reg_type, var_type, kernels):
 
 
 @pytest.mark.filterwarnings("ignore:invalid value encountered in divide")
+@pytest.mark.joblib
 def test_kernelreg_efficient_cv_ls_bw_of_unordered_variable_in_range():
     # The efficient estimation scales the bandwidths of sub samples up to the
     # full sample
@@ -2142,6 +2146,7 @@ def _dispersion(x):
         (200, False, True, True),
     ],
 )
+@pytest.mark.joblib
 def test_kernelreg_efficient_normal_reference(
     nobs, randomize, return_median, return_only_bw
 ):
@@ -2639,6 +2644,7 @@ def test_kernelreg_ll_selected_bw_warns(bw):
 
 @pytest.mark.filterwarnings("error:The local linear estimate:FutureWarning")
 @pytest.mark.filterwarnings("error:The bandwidth selected by:FutureWarning")
+@pytest.mark.joblib
 def test_kernelreg_ll_selected_bw_does_not_warn():
     # The Gaussian weights of the observations in the unit square do not
     # underflow.  The local constant estimates do not change.  The efficient

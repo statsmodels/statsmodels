@@ -1,0 +1,4 @@
+- ``ETSModel`` results with every parameter fixed (``fit_constrained`` or
+  ``fix_params``) have a NaN covariance matrix of rank 0, as the state space
+  models do. ``cov_kwds`` and the summary said that the covariance matrix
+  could not be calculated. :pr:`12463`

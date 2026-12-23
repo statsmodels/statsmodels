@@ -2,6 +2,7 @@ from collections import OrderedDict
 from decimal import Decimal
 from enum import IntEnum
 from fractions import Fraction
+import sys
 from types import MappingProxyType
 import warnings
 
@@ -1009,6 +1010,35 @@ def test_bool_like_deprecated(name, value, expected):
     assert converted is expected
     with pytest.raises(TypeError, match="flag must be a bool"):
         bool_like(value, "flag", strict=True)
+
+
+def _check_flag(flag, stacklevel=None):
+    # A function that validates its own argument, as the models do
+    if stacklevel is None:
+        return bool_like(flag, "flag")
+    return bool_like(flag, "flag", stacklevel=stacklevel)
+
+
+def test_bool_like_stacklevel():
+    # The default points at the caller of bool_like, here _check_flag
+    with pytest.warns(FutureWarning, match="Passing flag of type str") as record:
+        _check_flag("yes")
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert record[0].lineno == _check_flag.__code__.co_firstlineno + 3
+    # stacklevel=3 points at the code that called _check_flag
+    line = sys._getframe().f_lineno + 2
+    with pytest.warns(FutureWarning, match="Passing flag of type str") as record:
+        converted = _check_flag("yes", stacklevel=3)
+    assert converted is True
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert record[0].lineno == line
+
+
+def test_bool_like_stacklevel_keyword_only():
+    with pytest.raises(TypeError):
+        bool_like("yes", "flag", False, False, 3)
 
 
 @pytest.mark.parametrize(

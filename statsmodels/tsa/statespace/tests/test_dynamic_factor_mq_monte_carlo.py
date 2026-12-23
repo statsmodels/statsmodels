@@ -75,9 +75,11 @@ def simulate_k_factor1(nobs=1000, rng=None):
     return endog_M, endog_Q, log_levels_M, log_levels_Q, true
 
 
-def simulate_k_factors3_blocks2(nobs=1000, idiosyncratic_ar1=False):
+def simulate_k_factors3_blocks2(nobs=1000, idiosyncratic_ar1=False, rng=None):
     # Simulate the first two factors
-    rs = np.random.RandomState(328903)
+    if rng is None:
+        rng = np.random.RandomState(328903)
+    rs = rng
     ix = pd.period_range(start="2000-01", periods=1, freq="M")
     endog = pd.DataFrame(np.zeros((1, 2)), columns=["f1", "f2"], index=ix)
     mod_f_12 = varmax.VARMAX(endog, order=(1, 0), trend="n")
@@ -108,9 +110,13 @@ def simulate_k_factors3_blocks2(nobs=1000, idiosyncratic_ar1=False):
     rho = np.array([0.5, 0.2, -0.1, 0.0, 0.4, 0.9, 0.05, 0.05])
     if not idiosyncratic_ar1:
         rho *= 0.0
-    eps = [lfilter([1], [1, -rho[i]], rs.normal(size=nobs)) for i in range(k_endog)]
-    endog = (design @ f.T).T + eps
-    endog.columns = [f"y{i + 1}" for i in range(k_endog)]
+    eps = np.array(
+        [lfilter([1], [1, -rho[i]], rs.normal(size=nobs)) for i in range(k_endog)]
+    )
+    _endog = (design @ np.asarray(f).T).T + eps.T
+    endog = pd.DataFrame(
+        _endog, index=f.index, columns=[f"y{i + 1}" for i in range(k_endog)]
+    )
 
     # True parameters
     tmp1 = design.ravel()
@@ -195,10 +201,17 @@ def test_k_factor1():
 
 
 def gen_k_factor1_nonstationary(
-    nobs=1000, k=1, idiosyncratic_ar1=False, idiosyncratic_var=0.4, k_ar=1
+    nobs=1000,
+    k=1,
+    idiosyncratic_ar1=False,
+    idiosyncratic_var=0.4,
+    k_ar=1,
+    rng=None,
 ):
     # Simulate univariate random walk
-    rs = np.random.RandomState(328907)
+    if rng is None:
+        rng = np.random.RandomState(328907)
+    rs = rng
     ix = pd.period_range(start="1950-01", periods=1, freq="M")
     faux = pd.Series([0], index=ix)
     mod = sarimax.SARIMAX(faux, order=(k_ar, 0, 0), initialization="diffuse")
@@ -281,10 +294,12 @@ def test_em_nonstationary():
 
 
 def gen_k_factor1(
-    nobs=10000, k=1, idiosyncratic_ar1=False, idiosyncratic_var=0.4, k_ar=6
+    nobs=10000, k=1, idiosyncratic_ar1=False, idiosyncratic_var=0.4, k_ar=6, rng=None
 ):
     # Simulate univariate AR(6)
-    rs = np.random.RandomState(328905)
+    if rng is None:
+        rng = np.random.RandomState(328905)
+    rs = rng
     ix = pd.period_range(start="1950-01", periods=1, freq="M")
     faux = pd.Series([0], index=ix)
     mod = sarimax.SARIMAX(faux, order=(k_ar, 0, 0))
@@ -677,3 +692,53 @@ def test_two_blocks_factor_orders_6():
     # for the second factor block (note: actually, this seems to be
     # about [0.3], underestimating this factor's error variance)
     print(Q2.round(2))
+
+
+# These tests exist only to ensure that the simulation function
+# runs without errors and returns a tuple as pandas and numpy evolve.
+def test_simulate_k_factor1():
+    # This test will simulate a 1-factor model and check that the
+    # estimated parameters are reasonable.
+    rng = np.random.default_rng(3283102)
+    out = simulate_k_factor1(rng=rng)
+    assert isinstance(out, tuple)
+
+
+@pytest.mark.parametrize("idiosyncratic_ar1", [True, False])
+def test_simulate_k_factors3_blocks2(idiosyncratic_ar1):
+    # This test will simulate a 3-factor model and check that the
+    # estimated parameters are reasonable.
+    rng = np.random.default_rng(3283102)
+    out = simulate_k_factors3_blocks2(idiosyncratic_ar1=idiosyncratic_ar1, rng=rng)
+    assert isinstance(out, tuple)
+
+
+@pytest.mark.parametrize("idiosyncratic_ar1", [True, False])
+@pytest.mark.parametrize("idiosyncratic_var", [0.4, 3.0])
+@pytest.mark.parametrize("k_ar", [1, 6])
+def test_gen_k_factor1(idiosyncratic_ar1, idiosyncratic_var, k_ar):
+    rng = np.random.default_rng(3283102)
+    # The default of 10000 months from 1950 ends after 2262, which pandas 2
+    # cannot convert to nanosecond timestamps
+    out = gen_k_factor1(
+        nobs=1000,
+        rng=rng,
+        idiosyncratic_ar1=idiosyncratic_ar1,
+        idiosyncratic_var=idiosyncratic_var,
+        k_ar=k_ar,
+    )
+    assert isinstance(out, tuple)
+
+
+@pytest.mark.parametrize("idiosyncratic_ar1", [True, False])
+@pytest.mark.parametrize("idiosyncratic_var", [0.4, 3.0])
+@pytest.mark.parametrize("k_ar", [1, 6])
+def test_gen_k_factor1_nonstationary(idiosyncratic_ar1, idiosyncratic_var, k_ar):
+    rng = np.random.default_rng(3283102)
+    out = gen_k_factor1_nonstationary(
+        rng=rng,
+        idiosyncratic_ar1=idiosyncratic_ar1,
+        idiosyncratic_var=idiosyncratic_var,
+        k_ar=k_ar,
+    )
+    assert isinstance(out, tuple)

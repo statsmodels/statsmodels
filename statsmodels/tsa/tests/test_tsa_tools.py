@@ -702,6 +702,23 @@ def test_freq_to_period_unsupported_offset(freq):
         tools.freq_to_period(freq)
 
 
+@pytest.mark.parametrize("freq", ["ms", "2ms", pd.offsets.Milli()])
+def test_freq_to_period_millisecond_not_month_start(freq):
+    # Milliseconds ("ms") are not month start ("MS"), which maps to 12
+    with pytest.raises(ValueError, match="freq ms not understood"):
+        tools.freq_to_period(freq)
+    assert_equal(tools.freq_to_period("MS"), 12)
+
+
+def test_freq_to_period_millisecond_seasonal_decompose():
+    # A millisecond index has no default period; it was decomposed with
+    # the monthly period 12
+    idx = pd.date_range("2000-01-01", periods=48, freq="ms")
+    y = pd.Series(np.arange(48.0), index=idx)
+    with pytest.raises(ValueError, match="freq ms not understood"):
+        seasonal_decompose(y)
+
+
 class TestDetrend:
     @classmethod
     def setup_class(cls):

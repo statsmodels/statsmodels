@@ -1,0 +1,11 @@
+- The standard errors, z-statistics and p-values of ``ETSModel`` fits with
+  multiplicative errors (``error="mul"``) change. The complex-step score and
+  Hessian, used for the default covariance matrix, left out the derivatives of
+  the term ``sum(log|yhat|)`` of the loglikelihood, so these were wrong. The
+  estimates do not change. :pr:`12464`
+- The numerical Hessians and finite-difference scores of ``ETSModel`` take
+  steps relative to the parameters, floored at the scale of each parameter in
+  one observation, as the state space models do. The steps of parameters below
+  0.1 in absolute value were those of 0.1, far too large for the initial
+  states of data in small units, so the covariance matrix changed with the
+  units of the data. :pr:`12464`

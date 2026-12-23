@@ -11,7 +11,11 @@ import numpy as np
 from scipy.linalg import toeplitz
 from scipy.optimize import OptimizeResult, minimize
 
-from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch
 from statsmodels.tools.validation import int_like
 from statsmodels.tools.validation.validation import _check_complex
@@ -382,6 +386,11 @@ def innovations_mle(
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+    .. versionchanged:: 0.16.0
+
+       A ``ConvergenceWarning`` is given when the optimizer does not report
+       success.
+
     References
     ----------
     .. [1] Brockwell, Peter J., and Richard A. Davis. 2016.
@@ -528,8 +537,15 @@ def innovations_mle(
             nit=0,
             nfev=1,
         )
-
-    # TODO: show warning if convergence failed.
+    if not minimize_results.success:
+        warnings.warn(
+            "Maximum likelihood optimization failed to converge:"
+            f" {minimize_results.message} Check"
+            " `other_results.minimize_results`, or increase `maxiter` in"
+            ' `minimize_kwargs["options"]`.',
+            ConvergenceWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
     # Reverse the transformation to get the optimal parameters
     full = np.zeros(len(param_names))
