@@ -1,4 +1,5 @@
 - ``statsmodels.regression.rolling.strip4`` is deprecated and will be
-  removed in statsmodels 0.17.0, and non-bool ``expanding``, ``use_t`` and
-  ``params_only`` in the rolling models warn and will raise in 0.17.0.
+  removed after statsmodels 0.18 is released, and non-bool ``expanding``,
+  ``use_t`` and ``params_only`` in the rolling models warn and will raise
+  in statsmodels 0.18.
   :pr:`11571`

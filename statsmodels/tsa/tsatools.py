@@ -966,13 +966,22 @@ def freq_to_period(freq: str | offsets.DateOffset) -> int:
     is honored for sub-daily frequencies only; calendar frequencies keep
     their standard period, e.g. "2W" still maps to 52. Business
     month/quarter/year frequencies (e.g. "BME", "BQS", "BYE") map to the
-    same period as their calendar counterparts.
+    same period as their calendar counterparts. Sub-second frequencies
+    (milli-, micro- and nanoseconds) are not supported.
+
+    .. versionchanged:: 0.16.0
+
+       Millisecond frequencies ("ms") raise ValueError instead of being
+       read as month start ("MS") and mapped to 12.
     """
     if not isinstance(freq, offsets.BaseOffset):
         freq = to_offset(freq)  # go ahead and standardize
     assert isinstance(freq, offsets.BaseOffset)
     n = getattr(freq, "n", 1)
-    freq = freq.rule_code.upper()
+    # Keep the sub-second rule codes as they are: upper-cased, "ms"
+    # (millisecond) would become "MS" (month start).
+    rule_code = freq.rule_code
+    freq = rule_code if rule_code in ("ms", "us", "ns") else rule_code.upper()
     # Business month/quarter/year rules (BME, BQS, BYE, CBMS, ...) share
     # the seasonal period of their calendar counterparts, so reduce them
     # to the corresponding calendar rule (ME, QS, YE, MS) before mapping.

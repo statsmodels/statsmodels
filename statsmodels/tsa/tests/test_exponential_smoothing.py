@@ -1722,6 +1722,84 @@ def test_cov_params_large_units(
     assert "singular" not in str(res.summary())
 
 
+def test_hessian_small_units(austourists, ets_austourists_fit_results_R):
+    # Rescaling the data by c rescales the initial states by c, the Hessian
+    # accordingly, and the loglikelihood by a constant. The steps of the
+    # numerical Hessians were at least those of a parameter of 0.1, far too
+    # large for the initial states of data in small units: for this model of
+    # data scaled by 1e-6, the complex-step Hessian was 0.14% off and the
+    # centered finite-difference Hessian 1.9% (now 1e-10 and 0.3%).
+    results_R = ets_austourists_fit_results_R[True][short_model_name("add", "add", "add")]
+    params = np.array(get_params_from_R(results_R))
+    hessians = {}
+    for scale in [1, 1e-6]:
+        model = ETSModel(
+            scale * np.asarray(austourists),
+            error="add",
+            trend="add",
+            damped_trend=True,
+            seasonal="add",
+            seasonal_periods=4,
+        )
+        d = np.array(
+            [scale if p.startswith("initial") else 1 for p in model.param_names]
+        )
+        for complex_step in [True, False]:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", PrecisionWarning)
+                hessian = model.hessian(
+                    params * d,
+                    approx_complex_step=complex_step,
+                    approx_centered=True,
+                )
+            hessians[scale, complex_step] = hessian * np.outer(d, d)
+    # The complex-step Hessian of the data in natural units is accurate to
+    # rounding. The numerical errors scale with the largest element.
+    expected = hessians[1, True]
+    for complex_step, tol in [(True, 1e-8), (False, 1e-2)]:
+        atol = tol * np.max(np.abs(expected))
+        assert_allclose(hessians[1e-6, complex_step], expected, rtol=0, atol=atol)
+
+
+@pytest.mark.parametrize(
+    "trend, seasonal, damped",
+    [("add", None, False), ("add", "mul", False), ("add", "mul", True)],
+)
+def test_hessian_multiplicative_error(
+    austourists,
+    oildata,
+    ets_austourists_fit_results_R,
+    ets_oildata_fit_results_R,
+    trend,
+    seasonal,
+    damped,
+):
+    # The loglikelihood of multiplicative errors has the term sum(log|yhat|).
+    # Its absolute value dropped the imaginary part of complex steps, so the
+    # complex-step score and Hessian, and the default covariance matrix, missed
+    # the derivatives of this term. The Hessian is compared at R's estimates
+    # with one from centered finite differences of loglike.
+    if seasonal:
+        data, results_R, seasonal_periods = austourists, ets_austourists_fit_results_R, 4
+    else:
+        data, results_R, seasonal_periods = oildata, ets_oildata_fit_results_R, None
+    results_R = results_R[damped][short_model_name("mul", trend, seasonal)]
+    params = np.array(get_params_from_R(results_R))
+    model = ETSModel(
+        data,
+        error="mul",
+        trend=trend,
+        damped_trend=damped,
+        seasonal=seasonal,
+        seasonal_periods=seasonal_periods,
+    )
+    hessian = model.hessian(params) * model.nobs
+    expected = approx_hess3(params, model.loglike)
+    # Here finite differences are accurate to 2e-5 of the largest element
+    atol = 1e-4 * np.max(np.abs(expected))
+    assert_allclose(hessian, expected, rtol=0, atol=atol)
+
+
 @pytest.mark.parametrize("dtype", [np.float32, ">f8", "<f8"])
 def test_params_dtype(austourists_model, dtype):
     # GH 10770: params that are not native float64 failed in the smoother
@@ -3533,6 +3611,27 @@ def test_fit_after_fit_with_fixed_params(oildata, how, user_bounds):
     # for rounding. The bug kept smoothing_trend at 0.05 instead of 1e-4.
     assert_allclose(res.params, expected.params, rtol=1e-6)
     assert_allclose(res.llf, expected.llf, rtol=1e-10)
+
+
+def test_fit_constrained_every_param_fixed(oildata):
+    # With every parameter fixed, the covariance matrix is NaN with rank 0, as
+    # for the state space models, and the summary does not say that it could
+    # not be calculated or that it is singular
+    model = ETSModel(oildata, trend="add")
+    params = model.fit(disp=False, param_index="integer").params
+    res = model.fit_constrained(
+        dict(zip(model.param_names, params, strict=True)),
+        disp=False,
+        param_index="integer",
+    )
+    assert res.fixed_params == model.param_names
+    assert_allclose(res.params, params, rtol=1e-15)
+    assert np.isnan(np.asarray(res.cov_params())).all()
+    assert np.isnan(np.asarray(res.bse)).all()
+    assert "could not be calculated" not in res.cov_kwds["description"]
+    text = res.summary().as_text()
+    assert "could not be calculated" not in text
+    assert "singular" not in text
 
 
 def test_fit_after_initialization_method_change(austourists):
