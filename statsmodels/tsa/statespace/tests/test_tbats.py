@@ -21,7 +21,11 @@ from scipy.stats import norm
 
 from statsmodels import datasets
 from statsmodels.tools.numdiff import approx_fprime, approx_fprime_cs
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    SpecificationWarning,
+    ValueWarning,
+)
 from statsmodels.tsa.statespace._tbats import innovations_errors
 from statsmodels.tsa.statespace.mlemodel import MLEModel, MLEResults
 from statsmodels.tsa.statespace.tbats import (
@@ -1323,8 +1327,16 @@ def test_tbats_select_repeated_periods():
 
 
 def test_tbats_select_constant():
-    with pytest.raises(ValueError, match="constant"):
-        tbats_select(np.full(50, 5.0))
+    # As in forecast::tbats, a constant level that is not estimated
+    with pytest.warns(SpecificationWarning, match="constant"):
+        sel = tbats_select(np.full(50, 5.0))
+    res = sel.results
+    assert res._model_name() == "TBATS(1, {0,0}, -)"
+    assert sel.candidates.empty
+    assert_allclose(res.params, [1.0])
+    assert_allclose(res.forecast(3), 5.0)
+    assert_allclose(res.get_forecast(3).conf_int(), 5.0)
+    assert_allclose(res.resid, 0.0)
 
 
 def test_tbats_select_few_observations():

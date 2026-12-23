@@ -26,6 +26,7 @@ from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     EstimationWarning,
+    SpecificationWarning,
     ValueWarning,
 )
 from statsmodels.tools.validation import (
@@ -2292,7 +2293,8 @@ def tbats_select(
     ----------
     endog : array_like
         The observed time-series process :math:`y`, without missing values.
-        It must not be constant.
+        If it is constant, the selected model is a constant level, as in the
+        R package forecast, which is not estimated.
     periods : array_like, optional
         The lengths of the seasonal periods, see `TBATSModel`. Each must be
         smaller than half the number of observations, and repeated periods
@@ -2564,10 +2566,26 @@ def _tbats_select(
     nobs = y.shape[0]
     observed = y[~np.isnan(y)]
     if observed.size and np.ptp(observed) == 0:
-        raise ValueError(
-            "endog is constant, and the error variance of every TBATS model of "
-            "it is zero."
+        # As in the R package forecast, a constant level that is not
+        # estimated: its error variance is zero
+        warnings.warn(
+            "endog is constant. The selected model is a constant level, which "
+            "is not estimated.",
+            SpecificationWarning,
+            stacklevel=3,
         )
+        mod = TBATSModel(
+            endog,
+            initialization_method="known",
+            initial_state=observed[:1],
+            dates=dates,
+            freq=freq,
+        )
+        # The variance of the errors is zero
+        with np.errstate(divide="ignore", invalid="ignore"):
+            res = mod.smooth([1.0], cov_type="none")
+        columns = ["box_cox", "trend", "damped_trend", "harmonics", "order", ic]
+        return TBATSSelectionResults(res, pd.DataFrame(columns=columns), ic)
     if periods is None:
         # The period of the frequency of the index, as R uses frequency(y)
         index_freq = data_model._index_freq
