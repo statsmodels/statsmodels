@@ -247,6 +247,43 @@ jobs:
     continueOnError: true
 
   - script: |
+      # The test steps above leave out the tests marked joblib, since
+      # PYTEST_PATTERN has "not joblib". This step runs them without
+      # pytest-xdist, in every job where joblib is installed, with the same
+      # selection of slow tests as the job, and adds their coverage to the
+      # coverage of the job.
+      if ! python -c "import joblib" 2> /dev/null; then
+        echo "joblib is not installed, so there are no joblib tests to run"
+        exit 0
+      fi
+      JOBLIB_PATTERN="${PYTEST_PATTERN/not joblib/joblib}"
+      if [[ "${JOBLIB_PATTERN}" == "${PYTEST_PATTERN}" ]]; then
+        echo "PYTEST_PATTERN does not leave out the joblib tests, which have run"
+        exit 0
+      fi
+      if [[ ${COVERAGE} == "true" ]]; then
+        export COVERAGE_OPTS="--cov-config pyproject.toml --cov=statsmodels --cov-report xml:coverage.xml --cov-report term --cov-append"
+      fi
+      # Each joblib worker process imports statsmodels, which runs the
+      # rebuild check of the editable install. Show any rebuild in the log.
+      export MESONPY_EDITABLE_VERBOSE=1
+      echo pytest -m "${JOBLIB_PATTERN}" --skip-examples --junitxml=junit/joblib/test-results.xml --durations=10 ${COVERAGE_OPTS} statsmodels
+      pytest -m "${JOBLIB_PATTERN}" --skip-examples --junitxml=junit/joblib/test-results.xml --durations=10 ${COVERAGE_OPTS} statsmodels && status=0 || status=$?
+      if [[ ${status} -eq 5 ]]; then
+        echo "No joblib tests match ${JOBLIB_PATTERN}"
+        exit 0
+      fi
+      if [[ ${status} -ne 0 && ${PIP_PRE} == "true" ]]; then
+        # As in the other tests with pre-release packages, a failure warns
+        echo "##vso[task.logissue type=warning]The joblib tests failed with pre-release packages"
+        echo "##vso[task.complete result=SucceededWithIssues;]"
+        exit 0
+      fi
+      exit ${status}
+    displayName: 'Run tests (joblib)'
+    condition: ne(variables['test.install'], 'true')
+
+  - script: |
       echo "Testing x13 interface"
       if [[ ${COVERAGE} == "true" ]]; then
         export COVERAGE_OPTS="--cov-config pyproject.toml --cov=statsmodels --cov-report xml:coverage.xml --cov-report term --cov-append"
