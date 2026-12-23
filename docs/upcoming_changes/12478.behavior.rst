@@ -1,0 +1,7 @@
+- :func:`~statsmodels.tsa.tsatools.freq_to_period` no longer reads the
+  millisecond frequency ``"ms"`` as month start (``"MS"``) and returns 12. It
+  now raises ``ValueError``, as for micro- and nanoseconds, so that a series
+  with a millisecond index is no longer given a monthly seasonal period in
+  ``seasonal_decompose``, ``ETSModel``, ``ExponentialSmoothing``,
+  ``ThetaModel``, ``MSTL`` and ``AutoReg``; pass the period explicitly.
+  :pr:`12478`
