@@ -404,6 +404,13 @@ def test_distr(case, close_figures):
 
     assert_allclose(res.resid_pearson, (y2 - mean) / np.sqrt(var_), rtol=1e-13)
 
+    # options of which that return one value per observation, see #8817
+    for which in ["mean", "linear", "var"]:
+        pred = res.predict(which=which)
+        assert pred.shape == (nobs,)
+        pred_avg = res.get_prediction(which=which, average=True)
+        assert_allclose(pred_avg.predicted, pred.mean(0), rtol=1e-10)
+
     if not issubclass(cls_model, BinaryModel):
         # smoke, shape, consistency test
         probs = res.predict(which="prob", y_values=np.arange(5))
