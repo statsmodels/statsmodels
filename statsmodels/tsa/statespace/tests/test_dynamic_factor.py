@@ -477,11 +477,12 @@ class TestDynamicFactor_general_errors(CheckDynamicFactor):
 
     def test_mle(self):
         # From the default start_params, no sequence of optimizers was found
-        # that reaches the maximum, so start at the estimates of Stata
+        # that reaches the maximum, so start near the estimates of Stata
         model, desired = self.construct_model()
-        results = model.fit(self.true["params"], maxiter=1000, disp=False)
-        assert results.mle_retvals["converged"]
-        assert_allclose(results.llf, desired.llf, rtol=1e-5)
+        start_params = 0.95 * np.asarray(self.true["params"])
+        assert model.loglike(start_params) < desired.llf - 5
+        results = model.fit(start_params, method="bfgs", maxiter=1000, disp=False)
+        assert_allclose(results.llf, desired.llf, rtol=1e-6)
 
     def test_summary(self):
         model, results = self.construct_model()
