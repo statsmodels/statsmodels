@@ -164,11 +164,16 @@ def test_fixed_params_all():
 
 
 def test_fixed_params_none_or_empty():
+    # None and {} fit the model without fixed parameters, as when
+    # fixed_params is not given
     endog = lake.copy()
     expected, _ = statespace(endog, order=(1, 0, 0))
     for fixed_params in [None, {}]:
-        p, _ = statespace(endog, order=(1, 0, 0), fixed_params=fixed_params)
-        assert_allclose(p.params, expected.params, rtol=1e-12)
+        p, res = statespace(endog, order=(1, 0, 0), fixed_params=fixed_params)
+        assert len(res.statespace_results.fixed_params) == 0
+        # The same fit, but two runs of the optimizer agree only up to its
+        # tolerance: on macOS they differed by 3e-11, relative
+        assert_allclose(p.params, expected.params, rtol=1e-6)
 
 
 @pytest.mark.parametrize(

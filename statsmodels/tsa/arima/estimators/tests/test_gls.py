@@ -746,7 +746,9 @@ def test_fixed_params_none_or_empty():
     expected = gls(endog, exog, **kwargs).parameters
     for fixed_params in [None, {}]:
         p = gls(endog, exog, fixed_params=fixed_params, **kwargs).parameters
-        assert_allclose(p.params, expected.params, rtol=1e-12)
+        # The same fit, but innovations_mle runs an optimizer, and two runs
+        # agree only up to its tolerance on some platforms, such as macOS
+        assert_allclose(p.params, expected.params, rtol=1e-6)
 
 
 @pytest.mark.parametrize(
