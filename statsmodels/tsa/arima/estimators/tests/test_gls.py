@@ -233,6 +233,7 @@ def test_brockwell_davis_example_662():
     assert_allclose(res.sigma2, 0.4571, atol=1e-3)
 
 
+@pytest.mark.slow
 @pytest.mark.low_precision(
     "Test against Example 6.6.3 in Brockwell and Davis (2016)"
 )
@@ -247,11 +248,16 @@ def test_brockwell_davis_example_663():
                0.081, 0.057, 0.092, -0.028, 0.183, -0.627]
     book_sigma2 = 12581
 
-    res, other = gls(
-        endog, exog, order=(0, 0, 12), include_constant=False, max_iter=100
-    )
-    assert other.converged
+    # Use a fixed number of iterations, since the number needed to converge
+    # depends on the versions of NumPy and SciPy
+    res = gls(
+        endog, exog, order=(0, 0, 12), include_constant=False, n_iter=10
+    ).parameters
 
+    # The book's estimates are rounded and are not the exact MLE (see the
+    # log-likelihoods below), so the tolerances are wider than the rounding:
+    # the level shift is compared relative to its standard error, and the MA
+    # parameters differ from the book by up to 0.016
     assert_allclose(res.exog_params, book_exog, atol=0.2 * book_exog_se)
     assert_allclose(res.ma_params, book_ma, atol=2e-2)
     assert_allclose(res.sigma2, book_sigma2, rtol=5e-3)
@@ -260,6 +266,10 @@ def test_brockwell_davis_example_663():
     llf_gls = mod.loglike(np.r_[res.exog_params, res.ma_params, res.sigma2])
     llf_book = mod.loglike(np.r_[book_exog, book_ma, book_sigma2])
     assert llf_gls >= llf_book
+    # Maximized log-likelihood from R: arima(endog, order=c(0, 0, 12),
+    # xreg=exog, include.mean=FALSE, method="ML"). The atol allows for the two
+    # optimizers stopping at slightly different points near the maximum
+    assert_allclose(llf_gls, -668.565248, atol=1e-3)
 
 
 def test_integrated():
