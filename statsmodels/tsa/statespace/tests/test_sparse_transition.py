@@ -184,7 +184,7 @@ def test_numpy_filter(k_endog, missing, intercept):
 @pytest.mark.parametrize("k_endog", [1, 3])
 def test_dtypes(k_endog, missing, dtype):
     mod = build(k_endog, dtype, missing)
-    res = mod.filter()
+    mod.filter()
     assert is_sparse(mod)
     res = mod.smooth()
     assert res.predicted_state_cov.dtype == dtype
