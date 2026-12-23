@@ -149,8 +149,4 @@ class InnovationsMLEModel(MLEModel):
         D = self.D
         if not np.all(np.isfinite(D)):
             return False
-        try:
-            eig = np.linalg.eigvals(D)
-        except np.linalg.LinAlgError:
-            return False
-        return bool(np.all(np.abs(eig) < 1 + tol))
+        return bool(np.all(np.abs(np.linalg.eigvals(D)) < 1 + tol))

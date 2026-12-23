@@ -2695,16 +2695,18 @@ def _tbats_select(
                     for name in arma_mod.param_names
                 ]
             )
-            for factor in (1.0, 1 - 1e-6, 0.999, 0.99):
-                shrunk = np.where(smoothing, factor * start, start)
-                if np.isfinite(arma_mod.loglike(shrunk)):
-                    start = shrunk
-                    break
-            starts = [np.r_[best.params, arma.arparams, arma.maparams], start]
+            shrunk = [
+                np.where(smoothing, factor * start, start)
+                for factor in (1.0, 1 - 1e-6, 0.999, 0.99)
+            ]
+            admissible = [x for x in shrunk if np.isfinite(arma_mod.loglike(x))]
+            starts = [np.r_[best.params, arma.arparams, arma.maparams]]
+            starts += admissible[:1]
             llfs = [arma_mod.loglike(start) for start in starts]
             res, value = fit(start_params=starts[int(np.argmax(llfs))], **spec)
-            if value < best_value:
-                best, best_value = res, value
+            best, best_value = min(
+                (best, best_value), (res, value), key=lambda pair: pair[1]
+            )
 
     if refit:
         # The parameters are admissible whatever the seed states

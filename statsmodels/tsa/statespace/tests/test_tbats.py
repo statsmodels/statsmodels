@@ -25,9 +25,16 @@ from statsmodels.tsa.statespace.mlemodel import MLEModel, MLEResults
 from statsmodels.tsa.statespace.tbats import (
     TBATSModel,
     TBATSResults,
+    _clip_arma,
     _innovations_errors,
     _innovations_errors_loop,
     _innovations_loglike,
+    _inv_box_cox,
+    _inv_box_cox_derivative,
+    _inv_box_cox_mean,
+    _plot_index,
+    _seeds_from_original,
+    _seeds_to_original,
     tbats_select,
 )
 
@@ -761,6 +768,8 @@ def test_plot_forecast(close_figures):
     fig, ax = plt.subplots()
     out = res.plot_forecast(12, alpha=0.1, ax=ax, method="simulated", rng=0)
     assert out is fig
+    fig = res.plot_forecast(6, figsize=(4, 3))
+    assert_allclose(fig.get_size_inches(), [4, 3])
     # Monthly periods
     endog, kwargs, params, seeds = _spec("elec_boxcox")
     index = pd.period_range("1995-01", periods=endog.size, freq="M")
@@ -1109,7 +1118,8 @@ def test_start_initialization_box_cox(name):
     )
     assert_allclose(mod.loglike(params), known.loglike(params), rtol=1e-12)
     res = mod.smooth(params)
-    assert_allclose(res.initial_state, expected, rtol=1e-12)
+    # The model transforms by exp(lmbda * log(x)), which rounds differently
+    assert_allclose(res.initial_state, expected, rtol=1e-10)
     # At the start parameters, they are the least squares seed states
     mod.update(mod.start_params)
     assert_allclose(mod._seed_states, mod._start_seeds, rtol=1e-12)
@@ -1176,9 +1186,9 @@ def test_tbats_select_harmonics():
     # A model with ARMA errors starts from the selected model, which it
     # nests, so it is worse by at most the penalty of its parameters
     last = candidates.iloc[-1]
-    if last["order"] != (0, 0):
-        best = candidates["aic"].iloc[:-1].min()
-        assert last["aic"] <= best + 2 * sum(last["order"])
+    assert last["order"] != (0, 0)
+    best = candidates["aic"].iloc[:-1].min()
+    assert last["aic"] <= best + 2 * sum(last["order"])
 
 
 @pytest.mark.parametrize(
@@ -1224,6 +1234,28 @@ def test_tbats_select_period_from_index():
         DATA["elec"][:40], index=pd.period_range("1950", periods=40, freq="Y")
     )
     assert_equal(len(_select_quick(annual).model.periods), 0)
+    # A frequency without a period, semi-monthly, has no seasonal period
+    semi = pd.Series(
+        DATA["elec"][:40], index=pd.date_range("2000", periods=40, freq="SME")
+    )
+    assert_equal(len(_select_quick(semi).model.periods), 0)
+
+
+def test_tbats_select_stops_adding_harmonics():
+    # The quarterly GDP has no period of 12, so a second harmonic does not
+    # lower the AIC
+    sel = _select_quick(DATA["macro"], periods=[12], trend=True, damped_trend=False)
+    assert_equal(list(sel.candidates["harmonics"]), [(1,), (2,)])
+
+
+def test_tbats_select_arma_without_periods():
+    rng = np.random.default_rng(0)
+    errors = rng.standard_normal(300)
+    noise = np.zeros(300)
+    for t in range(1, 300):
+        noise[t] = -0.7 * noise[t - 1] + errors[t]
+    sel = _select_quick(100 + noise, max_order=(1, 0))
+    assert sel.model.order == (1, 0)
 
 
 def test_tbats_select_repeated_periods():
@@ -1233,6 +1265,9 @@ def test_tbats_select_repeated_periods():
         )
     assert_equal(sel.model.periods, [12])
     assert sel.model.period_names == ["annual"]
+    with pytest.warns(ValueWarning, match="Repeated seasonal periods"):
+        sel = _select_quick(DATA["elec"], periods=[12, 12])
+    assert_equal(sel.model.periods, [12])
 
 
 def test_tbats_select_constant():
@@ -1247,6 +1282,66 @@ def test_tbats_select_few_observations():
     assert sel.results.df_model < endog.shape[0]
     with pytest.raises(ValueError, match="too few observations"):
         tbats_select(endog[:2])
+
+
+def test_helpers_log_transformation():
+    # The Box-Cox parameter 0 is the log transformation
+    x = np.array([-0.5, 0.0, 1.5])
+    assert_allclose(_seeds_to_original(x, 0), np.exp(x))
+    assert_allclose(_seeds_from_original(np.exp(x), 0), x)
+    assert_allclose(_inv_box_cox(x, 0.0), np.exp(x))
+    assert_allclose(_inv_box_cox_derivative(x, 0.0), np.exp(x))
+    assert_allclose(_inv_box_cox_mean(x, 0.1, 0.0), 1.05 * np.exp(x))
+    # The complex values of complex-step derivatives are not clipped
+    z = np.array([1e5 + 1e-20j])
+    assert _clip_arma(z) is z
+    index = pd.period_range("2000-01", periods=3, freq="M")
+    assert isinstance(_plot_index(index), pd.DatetimeIndex)
+    dates = index.to_timestamp()
+    assert _plot_index(dates) is dates
+
+
+def test_innovations_other_matrices():
+    mod = TBATSModel(DATA["elec"])
+    # Matrices other than w, F and g are those of the state space model
+    mod["obs_cov"] = np.array([[2.0]])
+    assert_allclose(mod["obs_cov"], 2.0)
+
+
+def test_univariate_and_finite_seeds():
+    with pytest.raises(ValueError, match="univariate"):
+        TBATSModel(np.ones((20, 2)))
+    mod = TBATSModel(
+        DATA["elec"], initialization_method="known", initial_state=[np.nan]
+    )
+    assert mod.loglike(mod.start_params) == -np.inf
+
+
+def test_pandas_box_cox_results():
+    endog, kwargs, params, seeds = _spec("elec_boxcox")
+    index = pd.period_range("1995-01", periods=endog.size, freq="M")
+    mod = TBATSModel(
+        pd.Series(endog, index=index),
+        initialization_method="known",
+        initial_state=seeds,
+        **kwargs,
+    )
+    res = mod.smooth(params)
+    fcast = res.forecast(3)
+    assert isinstance(fcast, pd.Series)
+    assert isinstance(res.simulate(3, anchor="end", rng=0), pd.Series)
+    sims = res.simulate(3, repetitions=2, anchor="end", rng=0)
+    assert isinstance(sims, pd.DataFrame)
+    adjusted = res.seasonally_adjusted
+    assert isinstance(adjusted, pd.Series)
+    assert adjusted.index.equals(index)
+    # Simulated in-sample predictions only
+    pred = res.get_prediction(
+        start=0, end=10, method="simulated", simulate_repetitions=50, rng=0
+    )
+    assert_equal(pred.predicted_mean.shape, (11,))
+    with pytest.raises(ValueError, match="alpha"):
+        res.get_forecast(3).conf_int(alpha=1.5)
 
 
 def test_keyword_only_options():
