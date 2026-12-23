@@ -2418,7 +2418,7 @@ def test_use_t_in_cov_kwds(use_t):
 @pytest.mark.parametrize("how", ["fit", "fit_cov", "cov_kwds", "robustcov"])
 def test_use_t_not_bool_warns(use_t, expected, how):
     # non-bool use_t was converted with bool() silently; it warns now and
-    # raises in 0.17.0
+    # raises after statsmodels 0.18 is released
     from scipy.stats import norm
 
     rng = np.random.default_rng(34)
@@ -2432,7 +2432,7 @@ def test_use_t_not_bool_warns(use_t, expected, how):
         "cov_kwds": lambda: mod.fit(cov_type="HC1", cov_kwds={"use_t": use_t}),
         "robustcov": lambda: res_nonrobust.get_robustcov_results("HC1", use_t=use_t),
     }[how]
-    with pytest.warns(FutureWarning, match="raised in statsmodels 0.17.0") as rec:
+    with pytest.warns(FutureWarning, match="raised after statsmodels 0.18") as rec:
         res = make()
     # the warning points to the caller of fit or get_robustcov_results
     assert [w.filename for w in rec] == [__file__]
@@ -2478,7 +2478,7 @@ def test_fit_unknown_kwargs_future_warning(model_class):
     with pytest.warns(FutureWarning, match=msg) as record:
         res = model.fit(cov_type="HC1", use_t=False, method="qr", extra=1, abc=2)
     assert len(record) == 1
-    assert "0.17.0: 'abc', 'extra'." in str(record[0].message)
+    assert "released: 'abc', 'extra'." in str(record[0].message)
     assert_allclose(res.params, res_ref.params, rtol=1e-12)
     assert_allclose(res.bse, res_ref.bse, rtol=1e-12)
 
@@ -2502,7 +2502,7 @@ def test_glsar_iterative_fit_history_no_warning():
     assert len(res.history["rho"]) == len(res.history["params"])
     assert_allclose(res.history["params"][-1], res.params, rtol=1e-12)
     # the unknown keywords of iterative_fit are those of fit
-    with pytest.warns(FutureWarning, match="0.17.0: 'extra'"):
+    with pytest.warns(FutureWarning, match="released: 'extra'"):
         GLSAR(endog, exog, rho=1).iterative_fit(maxiter=2, extra=1)
 
 
@@ -2903,9 +2903,9 @@ def test_burg_errors():
     [(2.5, 2), (np.float64(3.7), 3), ("2", 2), (True, 1), (np.True_, 1)],
 )
 def test_burg_order_not_integer_warns(order, expected):
-    # int() truncated these silently; they warn now and raise in 0.17.0
+    # int() truncated these silently; they warn now and raise after 0.18
     y = np.random.default_rng(31415).standard_normal(200)
-    with pytest.warns(FutureWarning, match="TypeError in statsmodels 0.17.0"):
+    with pytest.warns(FutureWarning, match="TypeError after statsmodels 0.18"):
         ar, sigma2 = burg(y, order)
     assert len(ar) == expected
     # the same estimates as the truncated integer order

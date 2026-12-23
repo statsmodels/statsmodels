@@ -20,6 +20,7 @@ from statsmodels.tools.docstring import Docstring, Parameter
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.tools import Bunch
 from statsmodels.tools.validation import is_int_like
+from statsmodels.tsa.base.mlemodel import _MLEModelBase
 from statsmodels.tsa.statespace.initialization import Initialization
 from statsmodels.tsa.statespace.mlemodel import (
     MLEModel,
@@ -224,9 +225,11 @@ class RecursiveLS(MLEModel):
         """
         kwargs = {"eval_env": eval_env}
         advance_eval_env(kwargs)
-        return super(MLEModel, cls).from_formula(formula, data, subset,
-                                                 constraints=constraints,
-                                                 **kwargs)
+        # Skip the from_formula of the MLE models, which raises, for the
+        # formula support of the base model
+        return super(_MLEModelBase, cls).from_formula(formula, data, subset,
+                                                      constraints=constraints,
+                                                      **kwargs)
 
     def clone(self, endog, exog=None, **kwargs):
         """

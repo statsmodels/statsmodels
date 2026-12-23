@@ -5998,3 +5998,25 @@ def test_mean_in_domain(family, checked):
     mod = GLM(np.ones(3), np.ones((3, 1)), family=family)
     assert mod._mean_in_domain(np.array([0.0, 1.0, 2.0]))
     assert mod._mean_in_domain(np.array([-1e-10, 1.0, 2.0])) is not checked
+
+
+@pytest.mark.parametrize("k_exog", [20, 25])
+@pytest.mark.parametrize("refit", [False, True])
+def test_regularized_no_df_resid(k_exog, refit):
+    # With at least as many variables as observations the full model has no
+    # residual degrees of freedom, so its Pearson scale cannot be estimated,
+    # but the regularized fit and the refit of the selected variables can
+    rng = np.random.default_rng(12461)
+    exog = rng.standard_normal((20, k_exog))
+    endog = 2 * exog[:, 0] + rng.standard_normal(20)
+    model = GLM(endog, exog)
+    assert model.df_resid == 0
+    res = model.fit_regularized(alpha=0.5, L1_wt=1.0, refit=refit)
+    selected = np.flatnonzero(res.params)
+    assert 0 < selected.size < 20
+    assert np.isnan(model.scale)
+    if refit:
+        res_selected = GLM(endog, exog[:, selected]).fit()
+        assert_allclose(res.params[selected], res_selected.params, rtol=1e-10)
+        assert_allclose(res.scale, res_selected.scale, rtol=1e-10)
+        assert_allclose(res.bse[selected], res_selected.bse, rtol=1e-10)

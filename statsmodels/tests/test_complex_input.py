@@ -1848,6 +1848,15 @@ DROPS_IMAGINARY = {
     "Gaussian.density xs",
     "Gaussian.density x",
 }
+# The complex data reach scipy.optimize.minimize as a complex objective, so what
+# follows the warning depends on SciPy. From SciPy 2.0 the line search of BFGS
+# can raise a ValueError, depending on the data and the BLAS. Only the warning
+# is tested
+OPTIMIZER_MAY_RAISE = {
+    "arima gls endog",
+    "arima gls exog",
+    "innovations_mle endog",
+}
 
 
 def _check_warnings(record, name, drops):
@@ -1865,7 +1874,12 @@ def _check_warnings(record, name, drops):
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_complex_input_warns(case, dtype):
     name, func = CASES[case]
-    raises = pytest.raises(RAISES[case]) if case in RAISES else nullcontext()
+    if case in RAISES:
+        raises = pytest.raises(RAISES[case])
+    elif case in OPTIMIZER_MAY_RAISE:
+        raises = suppress(ValueError)
+    else:
+        raises = nullcontext()
     with warnings.catch_warnings(record=True) as record, raises:
         warnings.simplefilter("always")
         func(_nonzero_imaginary(dtype))

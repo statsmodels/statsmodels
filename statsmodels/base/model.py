@@ -1037,19 +1037,29 @@ class LikelihoodModel(Model):
         # discrete L1 fit_regularized doens't reestimate AFAICS
         # RLM does not have method, disp nor warn_convergence keywords
         # OLS, WLS swallows extra kwds with **kwargs, but does not have method='nm'
+        dummy_kwds = dict(
+            maxiter=0,
+            disp=0,
+            method="nm",
+            skip_hessian=True,
+            warn_convergence=False,
+            start_params=params_full,
+        )
         try:
             # Note: addding full_output=False causes exceptions
-            res = self.fit(
-                maxiter=0,
-                disp=0,
-                method="nm",
-                skip_hessian=True,
-                warn_convergence=False,
-                start_params=params_full,
-            )
+            res = self.fit(**dummy_kwds)
             # we get a wrapper back
         except (TypeError, ValueError):
-            res = self.fit()
+            if hasattr(self, "scaletype") and self.df_resid <= 0:
+                # GLM: this fit cannot estimate a scale when the full model
+                # has no residual degrees of freedom, so it uses a fixed
+                # scale, and the results take the scale of the auxiliary
+                # fit. scaletype is reset as a fit without a scale leaves it.
+                res = self.fit(scale=1.0, **dummy_kwds)
+                self.scaletype = None
+                res._results.scale = res_constr.scale
+            else:
+                res = self.fit()
 
         # Warning: make sure we are not just changing the wrapper instead of
         # results #2400
