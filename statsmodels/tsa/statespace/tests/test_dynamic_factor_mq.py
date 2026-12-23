@@ -3236,6 +3236,31 @@ def test_start_params_nonstationary_factor_var():
     assert_allclose(start[cov_names], desired)
 
 
+@pytest.mark.parametrize("n_quarters", [3, 5, 6])
+def test_start_params_short_quarterly_series(n_quarters):
+    # With at most 5 quarterly observations, the regression of a quarterly
+    # variable on its factor and 4 lags has no residual degrees of freedom,
+    # while the restricted regression of the start values has some. The start
+    # value of the loading is the least squares coefficient of the quarterly
+    # data on the factor aggregated with the weights 1, 2, 3, 2, 1
+    endog_M = _ar1_factor_data(nobs=3 * n_quarters, k_endog=2)
+    endog_Q = _quarterly_series([0.5, -0.3, 0.8, 0.1, 0.4, -0.6][:n_quarters])
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        endog_M, endog_quarterly=endog_Q, factors=1, idiosyncratic_ar1=False
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        start = pd.Series(mod.start_params, index=mod.param_names)
+
+    factor = PCA(mod.endog[:, :2], ncomp=1, method="eig", normalize=False).factors
+    aggregated = np.convolve(factor[:, 0], [1, 2, 3, 2, 1])[: mod.nobs]
+    endog = mod.endog[:, 2]
+    observed = ~np.isnan(endog)
+    desired = aggregated[observed] @ endog[observed]
+    desired /= aggregated[observed] @ aggregated[observed]
+    assert_allclose(start["loading.0->q"], desired, rtol=1e-10)
+
+
 def test_loading_constraints():
     # The restrictions 2 A - B = 0, 3 A - C = 0, 2 A - D = 0 and A - E = 0 on
     # the loadings [A, B, C, D, E] of a quarterly variable, in the matrix

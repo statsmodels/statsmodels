@@ -2724,6 +2724,58 @@ def test_confint_poisson_exact_zero_count_array():
     assert_allclose(upp, [0.368887945411394, 0.876727306974232], rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "count, exposure, alpha, low, upp",
+    [
+        # R 4.6.2, ratesci 1.1.1: jeffreysci(count, exposure, distrib = "poi",
+        # level = 1 - alpha)$estimates. The lower limit is 0 for count 0.
+        (0, 1, 0.05, 0.0, 2.51194309365744),
+        (0, 2.5, 0.05, 0.0, 1.00477723746298),
+        (0, 10, 0.05, 0.0, 0.251194309365744),
+        (0, 400, 0.05, 0.0, 0.00627985773414361),
+        (0, 10, 0.1, 0.0, 0.192072941034706),
+        (1, 1, 0.05, 0.107897641311949, 4.67420180224807),
+        (1, 10, 0.05, 0.0107897641311949, 0.467420180224807),
+        (3, 10, 0.05, 0.0844934590338678, 0.800638213731466),
+    ],
+)
+def test_confint_poisson_jeffreys_r(count, exposure, alpha, low, upp):
+    # atol=0 so that the lower limit of 0 must be exactly 0
+    ci = confint_poisson(count, exposure, method="jeffreys", alpha=alpha)
+    assert_allclose(ci, (low, upp), rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("alternative", ["larger", "smaller"])
+def test_confint_poisson_jeffreys_zero_count_one_sided(alternative):
+    # R 4.6.2, ratesci 1.1.1: jeffreysci(0, 10, distrib = "poi",
+    # level = 0.9)$estimates, the two-sided limits at alpha = 0.1, is the one
+    # sided limit at alpha = 0.05
+    ci = confint_poisson(
+        0, 10, method="jeffreys", alpha=0.05, alternative=alternative
+    )
+    expected = {"larger": (0.0, 0.192072941034706), "smaller": (0.0, np.inf)}
+    assert_allclose(ci, expected[alternative], rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [bool, np.int8, np.uint8, np.intp, np.float32, np.float64],
+    ids=lambda dt: np.dtype(dt).name,
+)
+@pytest.mark.parametrize("container", [np.asarray, list, pd.Series])
+def test_confint_poisson_jeffreys_zero_count_array(container, dtype):
+    # the lower limit of the zero count is 0 and the others are unchanged, in
+    # arrays of counts of every dtype; float32 counts keep single precision
+    count = container(np.array([0, 1], dtype=dtype))
+    low, upp = confint_poisson(count, 10, method="jeffreys")
+    rtol = 1e-6 if dtype is np.float32 else 1e-12
+    assert_allclose(low, [0.0, 0.0107897641311949], rtol=rtol, atol=0)
+    assert_allclose(upp, [0.251194309365744, 0.467420180224807], rtol=rtol, atol=0)
+    if container is pd.Series:
+        assert isinstance(low, pd.Series)
+        assert low.index.equals(count.index)
+
+
 def test_tolerance_int_poisson_invalid_inputs_raises():
     with pytest.raises(ValueError, match="count must be non-negative"):
         smr.tolerance_int_poisson(-1, 10, prob=0.9, method="wald")
