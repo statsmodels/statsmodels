@@ -1092,6 +1092,37 @@ def test_tbats_select_fast_fit_kwargs():
     assert_allclose(sel.results.aic, expected.aic, rtol=1e-10)
 
 
+@pytest.mark.parametrize("name", ["elec_boxcox", "elec_arma21_boxcox"])
+def test_start_initialization_box_cox(name):
+    # With the Box-Cox transformation, the seed states are fixed on the scale
+    # of endog, and transformed with the Box-Cox parameter, as in
+    # forecast::tbats
+    endog, kwargs, params, _ = _spec(name)
+    mod = TBATSModel(endog, initialization_method="start", **kwargs)
+    lmbda0, lmbda = mod.start_params[0], params[0]
+    assert abs(lmbda - lmbda0) > 1e-3
+    base = lmbda0 * mod._start_seeds + 1
+    assert np.all(base > 0)
+    expected = (base ** (lmbda / lmbda0) - 1) / lmbda
+    known = TBATSModel(
+        endog, initialization_method="known", initial_state=expected, **kwargs
+    )
+    assert_allclose(mod.loglike(params), known.loglike(params), rtol=1e-12)
+    res = mod.smooth(params)
+    assert_allclose(res.initial_state, expected, rtol=1e-12)
+    # At the start parameters, they are the least squares seed states
+    mod.update(mod.start_params)
+    assert_allclose(mod._seed_states, mod._start_seeds, rtol=1e-12)
+    # The derivative with respect to lambda, by complex step
+    step = 1e-6
+    up, down = params.copy(), params.copy()
+    up[0] += step
+    down[0] -= step
+    numerical = (mod.loglike(up) - mod.loglike(down)) / (2 * step)
+    score = mod.score(params, approx_complex_step=True)
+    assert_allclose(score[0], numerical, rtol=1e-5)
+
+
 def test_tbats_select_candidate_initialization_invalid():
     with pytest.raises(ValueError, match="candidate_initialization"):
         tbats_select(DATA["macro"], candidate_initialization="known")

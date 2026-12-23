@@ -237,6 +237,8 @@ def _innovations_loglike(model, params, errors=_innovations_errors, update=True)
     fixed = model._fixed_seeds()
     if fixed is not None:
         x0 = np.asarray(fixed)
+        if not np.all(np.isfinite(x0)):
+            return -np.inf
         regressors = regressors[:, : x0.shape[0]]
     else:
         regressors = regressors[:, : model.k_seed_states]
@@ -263,6 +265,26 @@ def _plot_index(index):
     if isinstance(index, pd.PeriodIndex):
         return index.to_timestamp()
     return index
+
+
+def _seeds_to_original(seeds, lmbda):
+    # The inverse Box-Cox transformation of forecast::InvBoxCox, which keeps
+    # the sign of lmbda * x + 1, for the seed states of
+    # initialization_method="start"
+    if lmbda == 0:
+        return np.exp(seeds)
+    base = lmbda * seeds + 1
+    return np.sign(base) * np.abs(base) ** (1 / lmbda)
+
+
+def _seeds_from_original(values, lmbda):
+    # The Box-Cox transformation of forecast::BoxCox, which keeps the sign of
+    # x, as a function of lmbda that complex-step differentiation can use
+    with np.errstate(divide="ignore", invalid="ignore"):
+        if lmbda == 0:
+            return np.log(values)
+        powers = np.sign(values) * np.exp(lmbda * np.log(np.abs(values)))
+        return (powers - 1) / lmbda
 
 
 def _inv_box_cox(x, lmbda):
@@ -332,7 +354,10 @@ class TBATSModel(InnovationsMLEModel):
         concentrated with respect to them. "start" computes them by least
         squares once, at `start_params`, and keeps them fixed, as R's
         ``forecast::tbats`` does: estimates are closer to R's and fits are
-        faster, but the likelihood is lower. "known" uses `initial_state`.
+        faster, but the likelihood is lower. With the Box-Cox
+        transformation, as in R, they are fixed on the scale of `endog` and
+        transformed with the Box-Cox parameter of each evaluation. "known"
+        uses `initial_state`.
     initial_state : array_like, optional
         The initial states :math:`x_0`, in the order of ``state_names``:
         either the level, trend and seasonal states, with ARMA states that
@@ -595,8 +620,10 @@ class TBATSModel(InnovationsMLEModel):
 
         self._setup_matrices()
         # The seed states of initialization_method="start", computed once all
-        # of the model is set up
+        # of the model is set up, and with Box-Cox, their values on the scale
+        # of endog
         self._start_seeds = None
+        self._start_values = None
 
         self._init_keys += [
             "periods",
@@ -621,11 +648,19 @@ class TBATSModel(InnovationsMLEModel):
             self._update_matrices(self.start_params)
             self._start_seeds = np.real(self._compute_seed_states())
             self._seed_states = self._start_seeds
+            if self.box_cox:
+                lmbda = float(np.real(self._box_cox_lambda))
+                self._start_values = _seeds_to_original(self._start_seeds, lmbda)
 
     def _fixed_seeds(self):
-        # The seed states that do not depend on the parameters, or None
+        # The seed states that are not estimated at each set of parameters,
+        # or None
         if self.initialization_method == "known":
             return self.initial_state
+        if self._start_values is not None:
+            # As in forecast::tbats, the seed states are fixed on the scale of
+            # endog, and transformed with the current Box-Cox parameter
+            return _seeds_from_original(self._start_values, self._box_cox_lambda)
         return self._start_seeds
 
     def _get_init_kwds(self):
