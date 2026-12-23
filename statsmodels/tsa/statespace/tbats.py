@@ -530,42 +530,20 @@ class TBATSModel(InnovationsMLEModel):
 
         # Seasonal periods and harmonics
         self.seasonal = periods is not None
-        if self.seasonal:
-            periods = array_like(periods, "periods", ndim=1)
-            if periods.size == 0 or np.any(periods <= 2):
-                raise ValueError("Each seasonal period must be larger than 2.")
-            if harmonics is None:
-                raise ValueError("harmonics is required if periods is given.")
-            harmonics = array_like(harmonics, "harmonics", ndim=1, dtype=None)
-            if harmonics.shape != periods.shape or not all(
-                is_int_like(k) for k in harmonics
-            ):
-                raise ValueError("harmonics must have one integer for each period.")
-            harmonics = harmonics.astype(np.intp)
-            if np.any(harmonics < 1) or np.any(2 * harmonics >= periods):
-                raise ValueError(
-                    "Each number of harmonics k must be at least 1, with 2k "
-                    "smaller than its period."
-                )
-            if period_names is None:
-                if periods.size == 1:
-                    period_names = ["seasonal"]
-                else:
-                    period_names = [f"seasonal{i}" for i in range(1, periods.size + 1)]
-            period_names = [str(name) for name in period_names]
-            if len(period_names) != periods.size:
-                raise ValueError("period_names must have one name for each period.")
-        elif harmonics is not None or period_names is not None:
-            raise ValueError("harmonics and period_names require periods.")
-        else:
-            periods = np.empty(0)
-            harmonics = np.empty(0, dtype=np.intp)
-            period_names = []
+        periods, harmonics, period_names = self._check_seasonal(
+            periods, harmonics, period_names
+        )
         self.periods = periods
         self.harmonics = harmonics
         self.period_names = period_names
         self.k_periods = periods.size
-        self.k_harmonics = int(2 * np.sum(harmonics))
+        # The design, transition and gamma of each seasonal component
+        self._seasonal_blocks = [
+            self._seasonal_block(i, period, k)
+            for i, (period, k) in enumerate(self._period_specs())
+        ]
+        self.k_gamma = self._n_gamma * self.k_periods
+        self.k_harmonics = sum(block[0].size for block in self._seasonal_blocks)
 
         # State layout: level, trend, seasonal, AR and MA states
         self._level_state_offset = 0
@@ -658,6 +636,68 @@ class TBATSModel(InnovationsMLEModel):
                 lmbda = float(np.real(self._box_cox_lambda))
                 self._start_values = _seeds_to_original(self._start_seeds, lmbda)
 
+    def _check_seasonal(self, periods, harmonics, period_names):
+        # The periods, harmonics and names of the seasonal components
+        if periods is not None:
+            periods = array_like(periods, "periods", ndim=1)
+            if periods.size == 0 or np.any(periods <= 2):
+                raise ValueError("Each seasonal period must be larger than 2.")
+            if harmonics is None:
+                raise ValueError("harmonics is required if periods is given.")
+            harmonics = array_like(harmonics, "harmonics", ndim=1, dtype=None)
+            if harmonics.shape != periods.shape or not all(
+                is_int_like(k) for k in harmonics
+            ):
+                raise ValueError("harmonics must have one integer for each period.")
+            harmonics = harmonics.astype(np.intp)
+            if np.any(harmonics < 1) or np.any(2 * harmonics >= periods):
+                raise ValueError(
+                    "Each number of harmonics k must be at least 1, with 2k "
+                    "smaller than its period."
+                )
+            if period_names is None:
+                if periods.size == 1:
+                    period_names = ["seasonal"]
+                else:
+                    period_names = [f"seasonal{i}" for i in range(1, periods.size + 1)]
+            period_names = [str(name) for name in period_names]
+            if len(period_names) != periods.size:
+                raise ValueError("period_names must have one name for each period.")
+        elif harmonics is not None or period_names is not None:
+            raise ValueError("harmonics and period_names require periods.")
+        else:
+            periods = np.empty(0)
+            harmonics = np.empty(0, dtype=np.intp)
+            period_names = []
+        return periods, harmonics, period_names
+
+    # The seasonal components, trigonometric in TBATS
+    _n_gamma = 2
+    _name = "TBATS"
+
+    def _period_specs(self):
+        # The period and number of harmonics of each seasonal component
+        return list(zip(self.periods, self.harmonics, strict=True))
+
+    def _seasonal_block(self, i, period, k):
+        # The design and transition of the states of component i, ordered as
+        # s_1, ..., s_k, s*_1, ..., s*_k, and the index of their gamma
+        design, transition = _trigonometric_seasonal([period], [k])
+        index = np.repeat([2 * i, 2 * i + 1], k)
+        return design, transition, index
+
+    def _seasonal_state_names(self, name, k):
+        return [f"{name}.s{j}" for j in range(1, k + 1)] + [
+            f"{name}.s*{j}" for j in range(1, k + 1)
+        ]
+
+    def _gamma_names(self, name):
+        return [f"gamma1.{name}", f"gamma2.{name}"]
+
+    def _season_names(self):
+        # The seasonal part of the name of R
+        return [f"<{np.round(m, 2):g},{k}>" for m, k in self._period_specs()]
+
     def _fixed_seeds(self):
         # The seed states that are not estimated at each set of parameters,
         # or None
@@ -714,19 +754,18 @@ class TBATSModel(InnovationsMLEModel):
             self["w", 0, i] = 1.0
             self["F", i - 1 : i + 1, i] = 1.0
         if self.seasonal:
-            # The index of gamma1 or gamma2 of its period for each seasonal
-            # state, in the gamma parameters
+            # The index of the gamma of each seasonal state, in the gamma
+            # parameters, with -1 for a state without one
             self._gamma_index = np.concatenate(
-                [
-                    np.full(k, 2 * period + which)
-                    for period, k in enumerate(self.harmonics)
-                    for which in (0, 1)
-                ]
+                [index for _, _, index in self._seasonal_blocks]
             )
-            design, transition = _trigonometric_seasonal(self.periods, self.harmonics)
             s = slice(self._seasonal_state_offset, self._ar_state_offset)
-            self["w", 0, s] = design
-            self["F", s, s] = transition
+            self["w", 0, s] = np.concatenate(
+                [design for design, _, _ in self._seasonal_blocks]
+            )
+            self["F", s, s] = block_diag(
+                *[transition for _, transition, _ in self._seasonal_blocks]
+            )
         p, q = self.order
         for offset, n in ((self._ar_state_offset, p), (self._ma_state_offset, q)):
             if n:
@@ -740,9 +779,8 @@ class TBATSModel(InnovationsMLEModel):
         names = ["level"]
         if self.trend:
             names.append("trend")
-        for name, k in zip(self.period_names, self.harmonics, strict=True):
-            names += [f"{name}.s{j}" for j in range(1, k + 1)]
-            names += [f"{name}.s*{j}" for j in range(1, k + 1)]
+        for name, (_, k) in zip(self.period_names, self._period_specs(), strict=True):
+            names += self._seasonal_state_names(name, k)
         p, q = self.order
         names += [f"arma.d.L{i}" for i in range(p)]
         names += [f"arma.e.L{i}" for i in range(q)]
@@ -762,7 +800,7 @@ class TBATSModel(InnovationsMLEModel):
         if self.damped_trend:
             names.append("phi")
         for name in self.period_names:
-            names += [f"gamma1.{name}", f"gamma2.{name}"]
+            names += self._gamma_names(name)
         p, q = self.order
         names += [f"ar.L{i}" for i in range(1, p + 1)]
         names += [f"ma.L{i}" for i in range(1, q + 1)]
@@ -782,7 +820,7 @@ class TBATSModel(InnovationsMLEModel):
             scale.append(0.01)
         if self.damped_trend:
             scale.append(0.01)
-        scale += [1e-5] * 2 * self.k_periods
+        scale += [1e-5] * self.k_gamma
         scale += [0.1] * sum(self.order)
         if not self.concentrate_scale:
             scale.append(0.01)
@@ -827,7 +865,7 @@ class TBATSModel(InnovationsMLEModel):
             params.append(0.05)
         if self.damped_trend:
             params.append(0.98)
-        params += [0.001] * 2 * self.k_periods
+        params += [0.001] * self.k_gamma
         params += [0.0] * sum(self.order)
         if not self.concentrate_scale:
             params.append(1.0 if self.box_cox else np.nanvar(endog))
@@ -845,7 +883,7 @@ class TBATSModel(InnovationsMLEModel):
         if self.damped_trend:
             constrained[i] = _constrain_bound(unconstrained[i], *_PHI_BOUNDS)
             i += 1
-        i += 2 * self.k_periods
+        i += self.k_gamma
         p, q = self.order
         if p and self.enforce_stationarity:
             constrained[i : i + p] = constrain_stationary_univariate(
@@ -873,7 +911,7 @@ class TBATSModel(InnovationsMLEModel):
         if self.damped_trend:
             unconstrained[i] = _unconstrain_bound(constrained[i], *_PHI_BOUNDS)
             i += 1
-        i += 2 * self.k_periods
+        i += self.k_gamma
         p, q = self.order
         if p and self.enforce_stationarity:
             unconstrained[i : i + p] = unconstrain_stationary_univariate(
@@ -915,9 +953,9 @@ class TBATSModel(InnovationsMLEModel):
             phi = params[i]
             i += 1
         if self.seasonal:
-            # gamma1 and gamma2 of each period, for each of its harmonics
-            gamma = params[i : i + 2 * self.k_periods][self._gamma_index]
-            i += 2 * self.k_periods
+            # The gamma of each seasonal state, 0 for a state without one
+            gamma = np.append(params[i : i + self.k_gamma], 0)[self._gamma_index]
+            i += self.k_gamma
         p, q = self.order
         arma = params[i : i + p + q]
         i += p + q
@@ -1236,6 +1274,110 @@ class TBATSModel(InnovationsMLEModel):
         return res
 
 
+class BATSModel(TBATSModel):
+    r"""
+    BATS model: exponential smoothing with Box-Cox transformation, ARMA
+    errors, trend and seasonal components
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    endog : array_like
+        The observed time-series process :math:`y`.
+    periods : array_like of int, optional
+        The lengths of the seasonal periods, integers larger than 1. Each has
+        one seasonal state per season. Default is no seasonality.
+    **kwargs
+        The options of `TBATSModel` other than `harmonics`.
+
+    See Also
+    --------
+    TBATSModel
+        The model with trigonometric seasonal components, which allow periods
+        that are not integers and need fewer states for long periods.
+
+    Notes
+    -----
+    The model of De Livera, Hyndman and Snyder (2011) that `TBATSModel`
+    describes, with the seasonal component of period :math:`m_i`
+
+    .. math::
+
+        s^{(i)}_t = s^{(i)}_{t-m_i} + \gamma_i d_t
+
+    and :math:`s^{(i)}_{t-m_i}` in the measurement equation, as in
+    ``forecast::bats``. Its parameters are those of `TBATSModel` with one
+    ``gamma.<period name>`` for each period.
+    """
+
+    _n_gamma = 1
+    _name = "BATS"
+
+    def __init__(self, endog, periods=None, **kwargs):
+        if kwargs.get("harmonics") is not None:
+            raise TypeError("BATSModel has no harmonics.")
+        kwargs.pop("harmonics", None)
+        super().__init__(endog, periods, **kwargs)
+        self._init_keys.remove("harmonics")
+
+    def _check_seasonal(self, periods, harmonics, period_names):
+        if periods is None:
+            if period_names is not None:
+                raise ValueError("period_names requires periods.")
+            return np.empty(0), None, []
+        periods = array_like(periods, "periods", ndim=1)
+        if periods.size == 0 or np.any(periods < 2) or np.any(periods % 1):
+            raise ValueError("Each seasonal period must be an integer larger than 1.")
+        if period_names is None:
+            period_names = (
+                ["seasonal"]
+                if periods.size == 1
+                else [f"seasonal{i}" for i in range(1, periods.size + 1)]
+            )
+        period_names = [str(name) for name in period_names]
+        if len(period_names) != periods.size:
+            raise ValueError("period_names must have one name for each period.")
+        return periods, None, period_names
+
+    def _period_specs(self):
+        return [(m, int(m)) for m in self.periods]
+
+    def _seasonal_block(self, i, period, k):
+        # The states s_{t-1}, ..., s_{t-m}: s_{t-m} enters the measurement,
+        # and becomes s_t, with the gamma of the period
+        design = np.zeros(k)
+        design[-1] = 1.0
+        transition = np.zeros((k, k))
+        transition[0, -1] = 1.0
+        transition[1:, :-1] = np.eye(k - 1)
+        index = np.full(k, -1)
+        index[0] = i
+        return design, transition, index
+
+    def _seasonal_state_names(self, name, k):
+        return [f"{name}.L{j}" for j in range(k)]
+
+    def _compute_seed_states(self, complex_step=False):
+        # A constant can move between the level and the seasonal states of a
+        # period without changing the fit. As in forecast::bats, the seed
+        # states of each period sum to zero.
+        seeds = np.array(super()._compute_seed_states(complex_step=complex_step))
+        offset = self._seasonal_state_offset
+        for _, k in self._period_specs():
+            mean = seeds[offset : offset + k].mean()
+            seeds[offset : offset + k] -= mean
+            seeds[self._level_state_offset] += mean
+            offset += k
+        return seeds
+
+    def _gamma_names(self, name):
+        return [f"gamma.{name}"]
+
+    def _season_names(self):
+        return [",".join(f"{int(m)}" for m in self.periods)]
+
+
 class TBATSResults(MLEResults):
     """
     Results from fitting a TBATS model
@@ -1380,9 +1522,9 @@ class TBATSResults(MLEResults):
         if model.trend:
             out.append(current[:, model._trend_state_offset])
         offset = model._seasonal_state_offset
-        for k in model.harmonics:
-            out.append(current[:, offset : offset + k].sum(axis=1))
-            offset += 2 * k
+        for design, _, _ in model._seasonal_blocks:
+            out.append(current[:, offset : offset + design.size] @ design)
+            offset += design.size
         p, q = model.order
         if p + q:
             start = (
@@ -1424,12 +1566,11 @@ class TBATSResults(MLEResults):
         if model.seasonal:
             # x_{t-1} of period t is the predicted state of period t
             states = np.real(self.filter_results.predicted_state[:-1, :-1])
-            rows = []
-            offset = model._seasonal_state_offset
-            for k in model.harmonics:
-                rows += list(range(offset, offset + k))
-                offset += 2 * k
-            endog = endog - states[rows].sum(axis=0)
+            design = model[
+                "w", 0, model._seasonal_state_offset : model._ar_state_offset
+            ]
+            seasonal = states[model._seasonal_state_offset : model._ar_state_offset]
+            endog = endog - np.real(design) @ seasonal
         out = self._untransform(endog)
         if isinstance(self.data, PandasData):
             return pd.Series(out, index=self.data.row_labels, name=self.data.ynames)
@@ -1917,13 +2058,9 @@ class TBATSResults(MLEResults):
         elif model.trend:
             phi = "1"
         p, q = model.order
-        name = f"TBATS({lmbda}, {{{p},{q}}}, {phi}"
+        name = f"{model._name}({lmbda}, {{{p},{q}}}, {phi}"
         if model.seasonal:
-            seasons = ", ".join(
-                f"<{np.round(m, 2):g},{k}>"
-                for m, k in zip(model.periods, model.harmonics, strict=True)
-            )
-            name += f", {{{seasons}}}"
+            name += f", {{{', '.join(model._season_names())}}}"
         return name + ")"
 
     @Appender(MLEResults.summary.__doc__)
@@ -2412,10 +2549,6 @@ def tbats_select(
     >>> sel.candidates
     >>> fcast = sel.results.forecast(12)
     """
-    fast_fit = bool_like(fast_fit, "fast_fit")
-    n_jobs = int_like(n_jobs, "n_jobs")
-    if n_jobs == 0 or n_jobs < -1:
-        raise ValueError("n_jobs must be positive or -1.")
     return _tbats_select(
         endog,
         periods,
@@ -2434,6 +2567,107 @@ def tbats_select(
         candidate_initialization=candidate_initialization,
         fast_fit=fast_fit,
         n_jobs=n_jobs,
+    )
+
+
+def bats_select(
+    endog,
+    periods=None,
+    *,
+    box_cox=None,
+    trend=None,
+    damped_trend=None,
+    arma_errors=True,
+    max_order=(4, 2),
+    ic="aic",
+    initialization_method="concentrated",
+    candidate_initialization=None,
+    fast_fit=True,
+    n_jobs=1,
+    period_names=None,
+    fit_kwargs=None,
+    dates=None,
+    freq=None,
+):
+    """
+    Select the specification of a BATS model by an information criterion
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    endog : array_like
+        The observed time-series process :math:`y`, see `tbats_select`.
+    periods : array_like of int, optional
+        The lengths of the seasonal periods, integers of at least 2, smaller
+        than half the number of observations. Default is the period of the
+        frequency of a date index of `endog`, if it has one.
+    box_cox : bool, optional
+        See `tbats_select`.
+    trend : bool, optional
+        See `tbats_select`.
+    damped_trend : bool, optional
+        See `tbats_select`.
+    arma_errors : bool, optional
+        See `tbats_select`.
+    max_order : tuple of int, optional
+        See `tbats_select`.
+    ic : {"aic", "aicc", "bic", "hqic"}, optional
+        See `tbats_select`.
+    initialization_method : {"concentrated", "start"}, optional
+        See `tbats_select`.
+    candidate_initialization : {"concentrated", "start"}, optional
+        See `tbats_select`.
+    fast_fit : bool, optional
+        See `tbats_select`.
+    n_jobs : int, optional
+        See `tbats_select`.
+    period_names : list of str, optional
+        See `tbats_select`.
+    fit_kwargs : dict, optional
+        See `tbats_select`.
+    dates : array_like of datetime, optional
+        See `tbats_select`.
+    freq : str, optional
+        See `tbats_select`.
+
+    Returns
+    -------
+    TBATSSelectionResults
+        The selected `BATSModel` results and the candidates.
+
+    See Also
+    --------
+    BATSModel
+        The model.
+    tbats_select
+        The selection of a model with trigonometric seasonal components.
+
+    Notes
+    -----
+    The selection of ``forecast::bats`` in R, as `tbats_select` describes,
+    without the search for the number of harmonics: each seasonal period has
+    one state per season.
+    """
+    return _tbats_select(
+        endog,
+        periods,
+        box_cox=box_cox,
+        trend=trend,
+        damped_trend=damped_trend,
+        arma_errors=arma_errors,
+        max_harmonics=None,
+        max_order=max_order,
+        ic=ic,
+        initialization_method=initialization_method,
+        period_names=period_names,
+        fit_kwargs=fit_kwargs,
+        dates=dates,
+        freq=freq,
+        candidate_initialization=candidate_initialization,
+        fast_fit=fast_fit,
+        n_jobs=n_jobs,
+        model_class=BATSModel,
     )
 
 
@@ -2510,13 +2744,23 @@ def _tbats_select(
     freq,
     candidate_initialization,
     fast_fit,
-    n_jobs=1,
+    n_jobs,
+    model_class=None,
 ):
-    # The selection of tbats_select. candidate_initialization sets the seed
-    # states of the candidates, and fast_fit fits them by one loose
-    # Nelder-Mead optimizer; either refits the selected model.
+    # The selection of tbats_select and bats_select. candidate_initialization
+    # sets the seed states of the candidates, and fast_fit fits them by one
+    # loose Nelder-Mead optimizer; either refits the selected model.
     from statsmodels.tsa.arima.model import ARIMA
     from statsmodels.tsa.stattools import arma_order_select_ic
+
+    if model_class is None:
+        model_class = TBATSModel
+    # Trigonometric seasonal components, with harmonics to select
+    trigonometric = model_class is TBATSModel
+    fast_fit = bool_like(fast_fit, "fast_fit")
+    n_jobs = int_like(n_jobs, "n_jobs")
+    if n_jobs == 0 or n_jobs < -1:
+        raise ValueError("n_jobs must be positive or -1.")
 
     box_cox = bool_like(box_cox, "box_cox", optional=True)
     trend = bool_like(trend, "trend", optional=True)
@@ -2586,6 +2830,18 @@ def _tbats_select(
             res = mod.smooth([1.0], cov_type="none")
         columns = ["box_cox", "trend", "damped_trend", "harmonics", "order", ic]
         return TBATSSelectionResults(res, pd.DataFrame(columns=columns), ic)
+
+    # TBATS needs periods larger than 2 for one harmonic, BATS integers
+    def bad_periods(periods):
+        if trigonometric:
+            return np.any(periods <= 2)
+        return np.any(periods < 2) or np.any(periods % 1)
+
+    period_message = (
+        "Each seasonal period must be larger than 2."
+        if trigonometric
+        else "Each seasonal period must be an integer of at least 2."
+    )
     if periods is None:
         # The period of the frequency of the index, as R uses frequency(y)
         index_freq = data_model._index_freq
@@ -2596,12 +2852,12 @@ def _tbats_select(
                 period = freq_to_period(index_freq)
             except ValueError:
                 period = 1
-            if 2 < period < nobs / 2:
+            if not bad_periods(np.array([period])) and period < nobs / 2:
                 periods = [period]
     else:
         periods = array_like(periods, "periods", ndim=1)
-        if np.any(periods <= 2):
-            raise ValueError("Each seasonal period must be larger than 2.")
+        if bad_periods(periods):
+            raise ValueError(period_message)
         if np.any(periods >= nobs / 2):
             raise ValueError(
                 "Each seasonal period must be smaller than half the number of "
@@ -2622,6 +2878,7 @@ def _tbats_select(
     max_k = []
     if periods is not None:
         periods = np.asarray(periods, dtype=float)
+    if periods is not None and trigonometric:
         max_k = _distinct_harmonics(periods, np.ceil(periods / 2).astype(np.intp) - 1)
         if max_harmonics is not None:
             limit = array_like(max_harmonics, "max_harmonics", ndim=1, dtype=None)
@@ -2639,10 +2896,13 @@ def _tbats_select(
         raise ValueError("max_harmonics requires periods.")
 
     # The model checks the periods and their names
-    base = TBATSModel(
+    seasonal = {}
+    if trigonometric and periods is not None:
+        seasonal["harmonics"] = [1] * len(max_k)
+    base = model_class(
         endog,
         periods=periods,
-        harmonics=None if periods is None else [1] * len(max_k),
+        **seasonal,
         period_names=period_names,
         dates=dates,
         freq=freq,
@@ -2659,7 +2919,7 @@ def _tbats_select(
     candidates = []
 
     def fit(start_params=None, **spec):
-        mod = TBATSModel(
+        mod = model_class(
             endog,
             periods=periods,
             initialization_method=screen_initialization,
@@ -2677,7 +2937,9 @@ def _tbats_select(
             start_params = None
         res = mod.fit(start_params=start_params, **screen_kwargs)
         value = getattr(res, ic)
-        harmonics = None if periods is None else tuple(int(k) for k in mod.harmonics)
+        harmonics = None
+        if trigonometric and periods is not None:
+            harmonics = tuple(int(k) for k in mod.harmonics)
         candidates.append(
             {
                 "box_cox": mod.box_cox,
@@ -2694,7 +2956,7 @@ def _tbats_select(
         # The best model of a form (box_cox, trend, damped_trend), choosing
         # the harmonics of each period, and the rows of its candidates
         first = len(candidates)
-        if periods is None:
+        if not trigonometric or periods is None:
             res, value = fit(**spec)
         else:
             harmonics = [1] * len(max_k)
@@ -2757,12 +3019,12 @@ def _tbats_select(
                 "damped_trend": mod.damped_trend,
                 "order": order,
             }
-            if periods is not None:
+            if trigonometric and periods is not None:
                 spec["harmonics"] = list(mod.harmonics)
             # Start from the selected model, with the ARMA model of its
             # residuals or, if that fits worse, without ARMA errors, which is
             # the selected model. The ARMA parameters are the last ones.
-            arma_mod = TBATSModel(
+            arma_mod = model_class(
                 endog,
                 periods=periods,
                 initialization_method=screen_initialization,
@@ -2803,9 +3065,9 @@ def _tbats_select(
             "damped_trend": mod.damped_trend,
             "order": mod.order,
         }
-        if periods is not None:
+        if trigonometric and periods is not None:
             spec["harmonics"] = list(mod.harmonics)
-        final = TBATSModel(
+        final = model_class(
             endog,
             periods=periods,
             initialization_method=initialization_method,

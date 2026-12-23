@@ -379,14 +379,18 @@ its damping, the number of harmonics of each period and the ARMA order of the
 errors by an information criterion. Forecasts and prediction intervals are on
 the scale of the data, also with the Box-Cox transformation, and can be
 simulated.
+`BATSModel` and `bats_select` are the BATS model of the same paper, with one
+seasonal state per season of integer periods in place of the harmonics.
 
 .. autosummary::
    :toctree: generated/
 
    tbats.TBATSModel
+   tbats.BATSModel
    tbats.TBATSResults
    tbats.TBATSPredictionResults
    tbats.tbats_select
+   tbats.bats_select
    tbats.TBATSSelectionResults
 
 A very brief code snippet follows:

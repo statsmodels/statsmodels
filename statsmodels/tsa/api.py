@@ -11,6 +11,7 @@ __all__ = [
     "VECM",
     "ArmaProcess",
     "AutoReg",
+    "BATSModel",
     "DynamicFactor",
     "DynamicFactorMQ",
     "ETSModel",
@@ -32,6 +33,7 @@ __all__ = [
     "arima",
     "arma_generate_sample",
     "arma_order_select_ic",
+    "bats_select",
     "bds",
     "bk_filter",
     "block_jackknife",
@@ -69,7 +71,7 @@ __all__ = [
     "var",
     "x13_arima_analysis",
     "x13_arima_select_order",
-    "zivot_andrews"
+    "zivot_andrews",
 ]
 
 from statsmodels.graphics import tsaplots as graphics
@@ -95,7 +97,7 @@ from .statespace.dynamic_factor import DynamicFactor
 from .statespace.dynamic_factor_mq import DynamicFactorMQ
 from .statespace.sarimax import SARIMAX
 from .statespace.structural import UnobservedComponents
-from .statespace.tbats import TBATSModel, tbats_select
+from .statespace.tbats import BATSModel, TBATSModel, bats_select, tbats_select
 from .statespace.varmax import VARMAX
 from .stattools import (
     acf,

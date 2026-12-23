@@ -29,6 +29,7 @@ from statsmodels.tools.sm_exceptions import (
 from statsmodels.tsa.statespace._tbats import innovations_errors
 from statsmodels.tsa.statespace.mlemodel import MLEModel, MLEResults
 from statsmodels.tsa.statespace.tbats import (
+    BATSModel,
     TBATSModel,
     TBATSResults,
     _clip_arma,
@@ -42,6 +43,7 @@ from statsmodels.tsa.statespace.tbats import (
     _plot_index,
     _seeds_from_original,
     _seeds_to_original,
+    bats_select,
     tbats_select,
 )
 
@@ -51,6 +53,11 @@ with (RESULTS_PATH / "results_tbats_R.json").open(encoding="utf-8") as f:
     RESULTS_R = json.load(f)
 
 CASES = list(RESULTS_R)
+
+with (RESULTS_PATH / "results_bats_R.json").open(encoding="utf-8") as f:
+    RESULTS_BATS_R = json.load(f)
+
+BATS_CASES = ["usacc_trend", "usacc_bc_damped", "multi_7_30"]
 
 
 def _load_data():
@@ -1446,3 +1453,135 @@ def test_transform_params_large_arma():
     # Moderate values are unchanged
     params = mod.start_params
     assert_allclose(mod.transform_params(mod.untransform_params(params)), params)
+
+
+def _bats_spec(name):
+    # Data, model options, parameters and seed states of an R bats result
+    r = RESULTS_BATS_R[name]
+    endog = (
+        DATA["multi"]
+        if name == "multi_7_30"
+        else np.array(RESULTS_BATS_R["usacc"]["y"])
+    )
+    trend = r["beta"] is not None
+    damped = trend and r["phi"] is not None and r["phi"] != 1
+    box_cox = r["lambda"] is not None
+    params = [r["lambda"]] if box_cox else []
+    params += [r["alpha"]] + ([r["beta"]] if trend else [])
+    params += ([r["phi"]] if damped else []) + _as_list(r["gamma"])
+    kwargs = {
+        "periods": _as_list(r["periods"]),
+        "trend": trend,
+        "damped_trend": damped,
+        "box_cox": box_cox,
+    }
+    return endog, kwargs, np.array(params), np.array(r["seeds"])
+
+
+def _r_llf(r, nobs):
+    # forecast::bats reports n log(SSE) (with the Box-Cox Jacobian) as the
+    # likelihood
+    return -(r["likelihood"] + nobs * (np.log(2 * np.pi) + 1 - np.log(nobs))) / 2
+
+
+@pytest.mark.parametrize("name", BATS_CASES)
+def test_bats_r_known(name):
+    endog, kwargs, params, seeds = _bats_spec(name)
+    mod = BATSModel(endog, initialization_method="known", initial_state=seeds, **kwargs)
+    res = mod.smooth(params)
+    r = RESULTS_BATS_R[name]
+    assert res._model_name() == r["name"]
+    assert_allclose(res.llf, _r_llf(r, endog.shape[0]), rtol=1e-12)
+    assert_allclose(res.fittedvalues, r["fitted"], rtol=1e-9)
+    assert_allclose(res.forecast(12), r["forecast"], rtol=1e-9)
+
+
+@pytest.mark.parametrize("name", ["usacc_trend", "multi_7_30"])
+def test_bats_r_fit(name):
+    # The seed states are estimated by least squares, so the fit reaches at
+    # least the likelihood of R
+    endog, kwargs, _, _ = _bats_spec(name)
+    res = BATSModel(endog, **kwargs).fit(disp=False)
+    assert res.llf > _r_llf(RESULTS_BATS_R[name], endog.shape[0])
+    # As in R, the seed states of each period sum to zero, which does not
+    # change the likelihood
+    seeds = np.asarray(res.initial_state)
+    offset = 1 + kwargs["trend"]
+    for m in kwargs["periods"]:
+        assert_allclose(seeds[offset : offset + int(m)].sum(), 0, atol=1e-8)
+        offset += int(m)
+    shifted = seeds.copy()
+    shifted[0] -= 1.0
+    shifted[1 + kwargs["trend"] : 1 + kwargs["trend"] + int(kwargs["periods"][0])] += (
+        1.0
+    )
+    known = BATSModel(
+        endog, initialization_method="known", initial_state=shifted, **kwargs
+    )
+    assert_allclose(known.loglike(res.params), res.llf, rtol=1e-10)
+
+
+def test_bats_model():
+    endog, kwargs, params, _ = _bats_spec("usacc_trend")
+    mod = BATSModel(pd.Series(endog), period_names=["year"], **kwargs)
+    assert mod.param_names == ["alpha", "beta", "gamma.year"]
+    assert mod.state_names[2:4] == ["year.L0", "year.L1"]
+    assert mod.k_states == 15
+    res = mod.smooth(params)
+    assert list(res.components.columns[:3]) == ["level", "trend", "year"]
+    # The seasonal component is the oldest seasonal state
+    assert_allclose(
+        res.components["year"],
+        res.filter_results.predicted_state[13, 1:],
+    )
+    assert_allclose(
+        res.seasonally_adjusted,
+        endog - res.filter_results.predicted_state[13, :-1],
+    )
+    appended = res.append(endog[:12])
+    assert isinstance(appended.model, BATSModel)
+    assert_allclose(appended.params, res.params)
+    assert "BATS(1, {0,0}, 1, {12})" in str(res.summary())
+    no_season = BATSModel(endog).smooth([0.5])
+    assert no_season._model_name() == "BATS(1, {0,0}, -)"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"periods": [2.5]},
+        {"periods": [1]},
+        {"period_names": ["a"]},
+        {"periods": [12], "period_names": ["a", "b"]},
+    ],
+)
+def test_bats_model_invalid(kwargs):
+    with pytest.raises(ValueError):
+        BATSModel(DATA["elec"], **kwargs)
+
+
+def test_bats_model_no_harmonics():
+    with pytest.raises(TypeError, match="harmonics"):
+        BATSModel(DATA["elec"], periods=[12], harmonics=[2])
+
+
+def test_bats_select():
+    r = RESULTS_BATS_R["usacc"]
+    endog = pd.Series(r["y"], index=pd.period_range("1973-01", periods=72, freq="M"))
+    sel = bats_select(endog)
+    res = sel.results
+    assert isinstance(res.model, BATSModel)
+    assert_equal(res.model.periods, [12])
+    assert sel.candidates["harmonics"].isna().all()
+    # forecast::bats selects BATS(1, {0,0}, 0.848, {12}); its AIC counts
+    # the same parameters and seed states
+    nobs = endog.shape[0]
+    r_aic = r["aic"] + nobs * (np.log(2 * np.pi) + 1 - np.log(nobs))
+    assert res.aic < r_aic + 1e-6
+    quick = bats_select(endog, box_cox=False, trend=False, arma_errors=False)
+    assert quick.results._model_name() == "BATS(1, {0,0}, -, {12})"
+
+
+def test_bats_select_invalid():
+    with pytest.raises(ValueError, match="integer"):
+        bats_select(DATA["elec"], periods=[12.5])

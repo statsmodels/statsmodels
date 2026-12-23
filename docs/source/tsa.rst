@@ -241,8 +241,10 @@ state space framework.
    :toctree: generated/
 
    statespace.tbats.TBATSModel
+   statespace.tbats.BATSModel
    statespace.tbats.TBATSResults
    statespace.tbats.tbats_select
+   statespace.tbats.bats_select
 
 See the notebook `Exponential Smoothing
 <examples/notebooks/generated/exponential_smoothing.ipynb>`_
