@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 cur_dir = Path(__file__).resolve().parent
 
@@ -168,3 +169,51 @@ class ARResultsOLS:
             self.FVOLSn4start312 = np.hstack((fv[-1], pv[:8]))
             # n = 15, start = 312
             self.FVOLSn15start312 = np.hstack((fv[-1], pv[:19]))
+
+
+class ARResultsMLE:
+    """
+    Results of fitting an AR(9) model to the sunspot data using exact MLE
+
+    Results were taken from gretl.
+    """
+    def __init__(self, constant=True):
+        self.avobs = 300
+        if constant:
+
+            # NOTE: Stata's estimated parameters differ from gretl
+            filename = Path(cur_dir).joinpath("ARMLEConstantPredict.csv")
+            filename2 = Path(cur_dir).joinpath("results_ar_forecast_mle_dynamic.csv")
+            predictresults = np.loadtxt(filename, delimiter=",")
+            pv = predictresults[:, 1]
+            dynamicpv = pd.read_csv(filename2, skiprows=1, header=None).values
+
+            # cases - in sample predict
+            # start = 0 (fitted values)
+            self.FVMLEdefault = pv[:309]
+            # start=9
+            self.FVMLEstart9end308 = pv[9:309]
+            # start=100, end=309
+            self.FVMLEstart100end308 = pv[100:309]
+            # start = 0, end
+            self.FVMLEstart0end200 = pv[:201]
+            # n = 200, start = 200
+            self.FVMLEstart200end334 = pv[200:]
+            # start = 309, end=334 post-sample forecasting
+            self.FVMLEstart308end334 = pv[308:]
+            # end = 310, start = 9
+            self.FVMLEstart9end309 = pv[9:310]
+            # end = 301, start = 0
+            self.FVMLEstart0end301 = pv[:302]
+            # end = 312, start = 4
+            self.FVMLEstart4end312 = pv[4:313]
+            # end = 7, start = 2
+            self.FVMLEstart2end7 = pv[2:8]
+
+            self.fcdyn = dynamicpv[:, 0]
+            self.fcdyn2 = dynamicpv[:, 1]
+            self.fcdyn3 = dynamicpv[:, 2]
+            self.fcdyn4 = dynamicpv[:, 3]
+
+        else:
+            pass

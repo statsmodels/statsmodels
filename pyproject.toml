@@ -497,6 +497,8 @@ omit = [
     "*/print_version.py",
     # skip compatibility code
     "*/compat/*",
+    # Unused file
+    "*/results/gee_generate_tests.py",
     # Results for tests
     "*/tests/results/*",
     # Simulation checks
