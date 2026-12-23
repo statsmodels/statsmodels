@@ -33,12 +33,13 @@ once often conflicted inside the pytest-xdist workers. The step `Run tests
 is installed, with the same selection of slow tests as the job, and adds their
 coverage to the coverage of the job.
 
-A test needs the marker when it runs `joblib.Parallel` with `n_jobs` other than
-1, directly or through `statsmodels.tools.parallel.parallel_func`,
-`DistributedModel.fit` with `parallel_method="joblib"` or the kernel estimators
-with `efficient=True`. With `n_jobs=1`, joblib runs the work in the same
-process, so such a test needs no marker and keeps running in the job without
-joblib, where it tests the code used when joblib is not installed.
+A test needs the marker when it calls `joblib.Parallel`, directly or through
+`statsmodels.tools.parallel.parallel_func`, `DistributedModel.fit` with
+`parallel_method="joblib"` or the kernel estimators with `efficient=True`, also
+with `n_jobs=1`, where joblib runs the work in the same process. The parallel
+step of `python_314t_latest` uninstalls joblib and runs the nonparametric tests
+without selecting by marker, so the kernel estimators are also tested without
+joblib.
 
 ## Coverage
 
