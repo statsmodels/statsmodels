@@ -365,12 +365,10 @@ class TestArrayLike:
         a = array_like(x, "a", dtype=np.floating)
         assert a.dtype == complex
 
-    @pytest.mark.xfail(reason="Failing for now")
     def test_dot(self, use_pandas):
         data = gen_data(2, use_pandas)
-        a = array_like(data, "a")
-        assert not isinstance(a.T.dot(data), array_like)
-        assert not isinstance(a.T.dot(a), array_like)
+        a = array_like(data, "a", ndim=2)
+        assert type(a.T.dot(a)) is np.ndarray
 
     def test_slice(self, use_pandas):
         data = gen_data(2, use_pandas)

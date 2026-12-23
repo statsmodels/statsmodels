@@ -78,14 +78,13 @@ def test_confint_proportion(method, case):
     idx = res_binom_methods.index(probci_methods[method])
     res_low = res_binom[case].ci_low[idx]
     res_upp = res_binom[case].ci_upp[idx]
-    if np.isnan(res_low) or np.isnan(res_upp):
-        pytest.skip("Skipping due to NaN value")
-    if count in (0, nobs) and method == "jeffreys":
-        # maybe a bug or different corner case definition
-        pytest.skip("Skipping nobs 0 or count and jeffreys")
-    if method == "jeffreys" and nobs == 30:
-        # something is strange in extreme case e.g 0/30 or 1/30
-        pytest.skip("Skipping nobs is 30 and jeffreys due to extreme case problem")
+    if method == "jeffreys" and (nobs == 30 or np.isnan(res_low)):
+        # The reference is the highest density interval if nobs is 30, and nan
+        # for 190 of 200. Compare with the equal-tailed interval, whose limit is
+        # 0 or 1 if count is 0 or nobs.
+        beta = stats.beta(count + 0.5, nobs - count + 0.5)
+        res_low = 0 if count == 0 else beta.ppf(0.025)
+        res_upp = 1 if count == nobs else beta.ppf(0.975)
     ci = proportion_confint(count, nobs, alpha=0.05, method=method)
     # we impose that confint is in [0, 1]
     res_low = max(res_low, 0)

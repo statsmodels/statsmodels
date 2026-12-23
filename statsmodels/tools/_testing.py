@@ -123,8 +123,6 @@ def check_fitted(results):
     AssertionError
         If any of the checks fail.
     """
-    import pytest
-
     from statsmodels.discrete.discrete_model import DiscreteResults
 
     # ignore wrapper for isinstance check
@@ -133,12 +131,17 @@ def check_fitted(results):
     # possibly unwrap -- GEE has no wrapper
     results = getattr(results, "_results", results)
 
-    if isinstance(results, (GLMResults, DiscreteResults)):
-        pytest.skip(f"Not supported for {type(results)}")
-
     res = results
-    fitted = res.fittedvalues
-    assert_allclose(res.model.endog - fitted, res.resid, rtol=1e-12)
+    if isinstance(results, DiscreteResults):
+        # fittedvalues is the linear predictor
+        fitted = res.predict()
+    else:
+        fitted = res.fittedvalues
+    if isinstance(results, (GLMResults, DiscreteResults)):
+        resid = res.resid_response
+    else:
+        resid = res.resid
+    assert_allclose(res.model.endog - fitted, resid, rtol=1e-12)
     assert_allclose(fitted, res.predict(), rtol=1e-12)
 
 

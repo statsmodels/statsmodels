@@ -18,12 +18,9 @@ cur_dir = Path(__file__).parent.resolve()
 
 
 class Anes:
-    def __init__(self):
-        """r
-        Results are from Stata 11 (checked vs R nnet package).
-        """
-        self.nobs = 944
-
+    """
+    Results are from Stata 11 (checked vs R nnet package).
+    """
     def mnlogit_basezero():
         obj = Namespace()
         obj.nobs = 944
@@ -437,9 +434,6 @@ class Spector:
     """
     Results are from Stata 11
     """
-    def __init__(self):
-        self.nobs = 32
-
     def logit():
         obj = Namespace()
         obj.nobs = 32

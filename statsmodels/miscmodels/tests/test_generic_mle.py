@@ -27,10 +27,6 @@ class MyPareto(GenericLikelihoodModel):
         # start_params needs to be attribute
         self.start_params = np.array([1.5, self.endog.min() - 1.5, 1.0])
 
-    def pdf(self, x, b):
-        # copied from stats.distribution
-        return b * x ** (-b - 1)
-
     def loglike(self, params):
         return -self.nloglikeobs(params).sum(0)
 

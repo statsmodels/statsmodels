@@ -36,7 +36,6 @@ class CheckDynamicFactor:
         factor_order,
         cov_type="approx",
         included_vars=("dln_inv", "dln_inc", "dln_consump"),
-        demean=False,
         filter=True,
         **kwargs,
     ):
@@ -54,9 +53,6 @@ class CheckDynamicFactor:
         dta["dln_consump"] = np.log(dta["consump"]).diff()
 
         endog = dta.loc["1960-04-01":"1978-10-01", list(included_vars)]
-
-        if demean:
-            endog -= dta.iloc[1:][included_vars].mean()
 
         model = dynamic_factor.DynamicFactor(
             endog, k_factors=k_factors, factor_order=factor_order, **kwargs
@@ -123,18 +119,15 @@ class CheckDynamicFactor:
         results.plot_coefficients_of_determination()
 
     def test_no_enforce(self):
-        return
         # Test that nothing goes wrong when we do not enforce stationarity
-        # model, results = self.construct_model()
-        # params = model.untransform_params(self.true["params"])
-        # params[model._params_transition] = self.true["params"][model._params_transition]
-        # model.enforce_stationarity = False
-        # results = model.filter(params, transformed=False)
-        # model.enforce_stationarity = True
-        # assert_allclose(results.llf, self.results.llf, rtol=1e-5)
+        model, results = self.construct_model()
+        model.enforce_stationarity = False
+        params = model.untransform_params(self.true["params"])
+        actual = model.filter(params, transformed=False)
+        assert_allclose(actual.llf, results.llf, rtol=1e-5)
 
     def test_mle(self, init_powell=True):
-        model, results = self.construct_model()
+        model, desired = self.construct_model()
         with warnings.catch_warnings(record=True):
             warnings.simplefilter("always")
             start_params = model.start_params
@@ -143,8 +136,8 @@ class CheckDynamicFactor:
                 start_params = results.params
             results = model.fit(start_params, maxiter=1000, disp=False)
             results = model.fit(results.params, method="nm", maxiter=1000, disp=False)
-            if not results.llf > results.llf:
-                assert_allclose(results.llf, results.llf, rtol=1e-5)
+            if not results.llf > desired.llf:
+                assert_allclose(results.llf, desired.llf, rtol=1e-5)
 
     def test_loglike(self):
         model, results = self.construct_model()
@@ -482,29 +475,13 @@ class TestDynamicFactor_general_errors(CheckDynamicFactor):
         assert_allclose(bse[:3], self.true["var_oim"][:3], atol=1e-5)
         assert_allclose(bse[-10:], self.true["var_oim"][-10:], atol=3e-4)
 
-    @pytest.mark.skip(
-        "Known failure, no sequence of optimizers has been "
-        "found which can achieve the maximum."
-    )
     def test_mle(self):
-        # The following gets us to llf=546.53, which is still not good enough
-        # llf = 300.842477412
-        # res = mod.fit(method='lbfgs', maxiter=10000)
-        # llf = 460.26576722
-        # res = mod.fit(res.params, method='nm', maxiter=10000, maxfev=10000)
-        # llf = 542.245718508
-        # res = mod.fit(res.params, method='lbfgs', maxiter=10000)
-        # llf = 544.035160955
-        # res = mod.fit(res.params, method='nm', maxiter=10000, maxfev=10000)
-        # llf = 557.442240083
-        # res = mod.fit(res.params, method='lbfgs', maxiter=10000)
-        # llf = 558.199513262
-        # res = mod.fit(res.params, method='nm', maxiter=10000, maxfev=10000)
-        # llf = 559.049076604
-        # res = mod.fit(res.params, method='nm', maxiter=10000, maxfev=10000)
-        # llf = 559.049076604
-        # ...
-        pass
+        # From the default start_params, no sequence of optimizers was found
+        # that reaches the maximum, so start at the estimates of Stata
+        model, desired = self.construct_model()
+        results = model.fit(self.true["params"], maxiter=1000, disp=False)
+        assert results.mle_retvals["converged"]
+        assert_allclose(results.llf, desired.llf, rtol=1e-5)
 
     def test_summary(self):
         model, results = self.construct_model()

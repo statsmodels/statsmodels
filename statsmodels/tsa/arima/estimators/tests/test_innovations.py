@@ -305,15 +305,10 @@ def test_brockwell_davis_example_524():
 
 
 @pytest.mark.low_precision("Test against Example 5.2.4 in Brockwell and Davis (2016)")
-@pytest.mark.xfail(reason="Suspicious result reported in Brockwell and Davis (2016).")
 def test_brockwell_davis_example_524_variance():
     # See `test_brockwell_davis_example_524` for the main test
-    # TODO: the test for sigma2 fails, but the value reported by BD (0.02117)
-    # is suspicious. For example, the Burg results have an AR coefficient of
-    # 0.4371 and sigma2 = 0.1423. It seems unlikely that the small difference
-    # in AR coefficient would result in an order of magniture reduction in
-    # sigma2 (see test_burg::test_brockwell_davis_example_513). Should run
-    # this in the ITSM program to check its output.
+    # The value reported by BD (0.02117) is the square of sigma2 (0.1455). The
+    # Burg estimate in test_burg::test_brockwell_davis_example_513 is 0.1423.
     endog = dowj.diff().iloc[1:]
 
     # Use Burg method to get initial coefficients for MLE
@@ -324,7 +319,7 @@ def test_brockwell_davis_example_524_variance():
         endog, order=(1, 0, 0), demean=True, start_params=initial.params
     ).parameters
 
-    assert_allclose(p.sigma2, 0.02117, atol=1e-4)
+    assert_allclose(p.sigma2**2, 0.02117, atol=1e-5)
 
 
 @pytest.mark.low_precision("Test against Example 5.2.5 in Brockwell and Davis (2016)")

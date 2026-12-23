@@ -31,8 +31,6 @@ from statsmodels.tsa.statespace import (
 )
 from statsmodels.tsa.statespace.tests import test_dynamic_factor_mq_monte_carlo
 
-SKIP_MONTE_CARLO_TESTS = True
-
 
 def test_default():
     # Includes 2 monthly and 2 quarterly series
@@ -2171,18 +2169,6 @@ def test_ar6_no_quarterly():
     llf_dfm = mod_dfm.loglike(np.r_[1, params, 0.0])
     assert_allclose(llf_dfm, llf_ar)
 
-    # Monte Carlo-type test, skipped by default
-    if not SKIP_MONTE_CARLO_TESTS:
-        # Test for MLE fitting: this is a Monte Carlo test, which requires a
-        # large sample size; e.g., use nobs=10000 for atol=1e-2
-        res_dfm = mod_dfm.fit()
-        actual = res_dfm.params
-        # normalize loading = 1, which requires us to multiply std. dev. of
-        # factor (which is `actual[-2]`) by the estimated loading (`actual[0]`)
-        actual[-2] *= actual[0]
-        actual[0] = 1
-        assert_allclose(res_dfm.params[1:-1], params, atol=1e-2)
-
 
 def test_idiosyncratic_ar1_False():
     # Test the case with idiosyncratic_ar1=False (which is not tested in
@@ -2240,31 +2226,8 @@ def test_idiosyncratic_ar1_False():
     #   estimates of which are not modified to account for the updated design
     #   matrix within this iteration)
     #
-    # So instead, we'll just use a Monte Carlo-type test
-
-    # Monte Carlo-type test, skipped by default
-    if not SKIP_MONTE_CARLO_TESTS:
-        # Test for MLE fitting: this is a Monte Carlo test, which requires a
-        # quite large sample size; e.g., use nobs=50000 for atol=1e-1
-        res_dfm = mod_dfm.fit()
-        actual_dfm = res_dfm.params.copy()
-        # normalize loadings and factor std dev.
-        scalar = actual_dfm[0] / params_dfm[0]
-        actual_dfm[11] *= scalar
-        actual_dfm[:10] /= scalar
-        assert_allclose(actual_dfm, params_dfm, atol=1e-1)
-
-        res_dfm_ar1 = mod_dfm_ar1.fit()
-        actual_dfm_ar1 = res_dfm_ar1.params.copy()
-        # normalize loadings and factor std dev.
-        scalar = actual_dfm_ar1[0] / params_dfm[0]
-        actual_dfm_ar1[11] *= scalar
-        actual_dfm_ar1[:10] /= scalar
-        assert_allclose(actual_dfm_ar1, params_dfm_ar1, atol=1e-1)
-
-        # Check the methods against each other
-        desired = np.r_[actual_dfm_ar1[:12], actual_dfm_ar1[-10:]]
-        assert_allclose(actual_dfm, desired, atol=1e-1)
+    # So instead, there is a Monte Carlo-type test in
+    # dynamic_factor_mq_simulation_check.py
 
 
 def test_invalid_standardize_1d():

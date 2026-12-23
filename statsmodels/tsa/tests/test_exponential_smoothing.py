@@ -196,16 +196,6 @@ def austourists_model_fit(austourists):
     return mod, mod_args, mod_kwargs
 
 
-@pytest.fixture
-def oildata_model(oildata):
-    return ETSModel(
-        oildata,
-        error="add",
-        trend="add",
-        damped_trend=True,
-    )
-
-
 #
 # DATA
 #

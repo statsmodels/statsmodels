@@ -114,23 +114,13 @@ class CheckGenericMixinBase:
 
     @pytest.mark.thread_unsafe(reason="Model is mutable including using del")
     def test_zero_collinear(self):
-        # not completely generic yet
         if isinstance(self.results.model, (sm.GEE)):
-            pytest.skip("Not completely generic yet")
+            pytest.skip("GEE does not subclass LikelihoodModel")
 
         use_start_params = not isinstance(
             self.results.model, (sm.RLM, sm.OLS, sm.WLS, sm.GLM)
         )
         self.use_start_params = use_start_params  # attach for _get_constrained
-        keep_index = list(range(self.results.model.exog.shape[1]))
-        # index for params might include extra params
-        keep_index_p = list(range(self.results.params.shape[0]))
-        drop_index = []
-        for i in drop_index:
-            del keep_index[i]
-            del keep_index_p[i]
-
-        keep_index_p = list(range(self.results.params.shape[0]))
 
         # create collinear model
         mod2 = self.results.model
@@ -146,6 +136,8 @@ class CheckGenericMixinBase:
         if hasattr(mod, "k_extra") and mod.k_extra > 0:
             keep_index_p += list(range(k_vars, k_vars + mod.k_extra))
             k_extra = mod.k_extra
+        # the second copy of the columns
+        drop_index = list(range(k_vars // 2, k_vars))
 
         # TODO: Can we choose a test case without this issue?
         # If not, should we be getting this warning for all

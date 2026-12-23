@@ -5,6 +5,8 @@ The tests of many models use these checks, so each check has to pass for
 consistent results and to fail when one of the values it compares differs.
 """
 
+import copy
+
 import numpy as np
 import pytest
 
@@ -118,9 +120,15 @@ def test_check_fitted_detects_difference(ols, name):
 
 
 @pytest.mark.parametrize("model", ["glm", "logit"])
-def test_check_fitted_skips(data, model):
-    with pytest.raises(pytest.skip.Exception, match="Not supported"):
-        _testing.check_fitted(_binary(data, model))
+def test_check_fitted_binary(data, model):
+    res = _binary(data, model)._results
+    _testing.check_fitted(res)
+
+    # The check depends on the class, so alter the cache of a copy
+    altered = copy.copy(res)
+    altered._cache = {"resid_response": res.resid_response * 1.01}
+    with pytest.raises(AssertionError, match="Not equal to tolerance"):
+        _testing.check_fitted(altered)
 
 
 @pytest.mark.parametrize(

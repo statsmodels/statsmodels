@@ -499,25 +499,12 @@ class TestDFM(TestMultivariateVARKnown):
     test_against_KFAS = False
 
     @classmethod
-    def setup_class(cls, which="none", *args, **kwargs):
+    def setup_class(cls, *args, **kwargs):
         # Data
         dta = datasets.macrodata.load_pandas().data
         dta.index = pd.date_range(start="1959-01-01", end="2009-7-01", freq="QS")
         levels = dta[["realgdp", "realcons", "realinv"]]
         obs = np.log(levels).diff().iloc[1:] * 400
-
-        if which == "all":
-            obs.iloc[:50, :] = np.nan
-            obs.iloc[119:130, :] = np.nan
-        elif which == "partial":
-            obs.iloc[0:50, 0] = np.nan
-            obs.iloc[119:130, 0] = np.nan
-        elif which == "mixed":
-            obs.iloc[0:50, 0] = np.nan
-            obs.iloc[19:70, 1] = np.nan
-            obs.iloc[39:90, 2] = np.nan
-            obs.iloc[119:130, 0] = np.nan
-            obs.iloc[119:130, 2] = np.nan
 
         # Create the model with typical state space
         mod = mlemodel.MLEModel(obs, k_states=2, k_posdef=2, **kwargs)
@@ -552,23 +539,11 @@ class MultivariateVAR:
     """
 
     @classmethod
-    def setup_class(cls, missing="none", *args, **kwargs):
+    def setup_class(cls, *args, **kwargs):
         # Data
         dta = datasets.macrodata.load_pandas().data
         dta.index = pd.date_range(start="1959-01-01", end="2009-7-01", freq="QS")
         obs = np.log(dta[["realgdp", "realcons", "realinv"]]).diff().iloc[1:]
-
-        if missing == "all":
-            obs.iloc[0:50, :] = np.nan
-        elif missing == "partial":
-            obs.iloc[0:50, 0] = np.nan
-        elif missing == "mixed":
-            obs.iloc[0:50, 0] = np.nan
-            obs.iloc[19:70, 1] = np.nan
-            obs.iloc[39:90, 2] = np.nan
-            obs.iloc[119:130, 0] = np.nan
-            obs.iloc[119:130, 2] = np.nan
-            obs.iloc[-10:, :] = np.nan
 
         # Create the model
         mod = mlemodel.MLEModel(obs, k_states=3, k_posdef=3, **kwargs)
@@ -832,55 +807,6 @@ def test_simulation_smoothing_state_intercept_diffuse():
         initial_state_variates=np.zeros(1),
     )
     assert_equal(sim.simulated_state[0], intercept)
-
-
-def test_nan():
-    """
-    This is a very slow test to check that the distribution of simulated states
-    (from the posterior) is correct in the presense of NaN values. Here, it
-    checks the marginal distribution of the drawn states against the values
-    computed from the smoother and prints the result.
-
-    With the fixed simulation smoother, it prints:
-
-    True values:
-    [1.         0.66666667 0.66666667 1.        ]
-    [0.         0.95238095 0.95238095 0.        ]
-
-    Simulated values:
-    [1.         0.66699187 0.66456719 1.        ]
-    [0.       0.953608 0.953198 0.      ]
-
-    Previously, it would have printed:
-
-    True values:
-    [1.         0.66666667 0.66666667 1.        ]
-    [0.         0.95238095 0.95238095 0.        ]
-
-    Simulated values:
-    [1.         0.66666667 0.66666667 1.        ]
-    [0. 0. 0. 0.]
-    """
-    return
-    mod = sarimax.SARIMAX([1, np.nan, np.nan, 1], order=(1, 0, 0), trend="c")
-    res = mod.smooth([0, 0.5, 1.0])
-
-    rs = np.random.RandomState(1234)
-    sim = mod.simulation_smoother(rng=rs)
-
-    n = 1000000
-    out = np.zeros((n, mod.nobs))
-    for i in range(n):
-        sim.simulate()
-        out[i] = sim.simulated_state
-
-    print("True values:")
-    print(res.smoothed_state[0])
-    print(res.smoothed_state_cov[0, 0])
-    print()
-    print("Simulated values:")
-    print(np.mean(out, axis=0))
-    print(np.var(out, axis=0).round(6))
 
 
 @pytest.mark.parametrize(

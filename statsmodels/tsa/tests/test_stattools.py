@@ -24,7 +24,7 @@ from statsmodels.datasets import macrodata, modechoice, nile, randhie, sunspots
 from statsmodels.regression.linear_model import OLS, yule_walker
 
 # Remove imports when range unit root test gets an R implementation
-from statsmodels.tools._validation import array_like, bool_like
+from statsmodels.tools._validation import array_like
 from statsmodels.tools.sm_exceptions import (
     CollinearityWarning,
     ConvergenceWarning,
@@ -169,14 +169,6 @@ class TestADFConstantTrend(CheckADF):
         cls.critvalues = [-4.007, -3.437, -3.137]
 
 
-# FIXME: do not leave commented-out
-# class TestADFConstantTrendSquared(CheckADF):
-#    """
-#    """
-#    pass
-# TODO: get test values from R?
-
-
 class TestADFNoConstant(CheckADF):
     """"""
 
@@ -287,11 +279,6 @@ class TestACF(CheckCorrGram):
         assert_almost_equal(self.res1.qstat[:40], self.qstat, DECIMAL_3)
         # 3 decimal places because of stata rounding
 
-    # FIXME: enable/xfail/skip or delete
-    # def pvalue(self):
-    #    pass
-    # NOTE: should not need testing if Q stat is correct
-
     def test_result_object_true(self):
         with warnings.catch_warnings():
             warnings.simplefilter("error")
@@ -311,13 +298,12 @@ class TestACF(CheckCorrGram):
         assert_almost_equal(res.acf[1:41], self.acf, DECIMAL_8)
         assert_almost_equal(res.qstat[:40], self.qstat, DECIMAL_3)
 
-    @pytest.mark.parametrize("qstat", [True, False])
-    @pytest.mark.parametrize("alpha", [None, 0.05])
+    @pytest.mark.parametrize(
+        "qstat, alpha", [(True, None), (True, 0.05), (False, 0.05)]
+    )
     def test_result_object_true_always_four_fields(self, qstat, alpha):
         # AcfResult always has 4 fields regardless of which of qstat/alpha
         # were requested; unrequested fields are None rather than omitted.
-        if not (qstat or alpha):
-            pytest.skip("not a variable-arity case; acf always returns bare array")
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             res = acf(
@@ -1470,14 +1456,6 @@ def test_coint():
     y += const
     y = np.round(y, 4)
 
-    # FIXME: enable/xfail/skip or delete
-    for trend in []:  # ['c', 'ct', 'ctt', 'n']:
-        print("\n", trend)
-        print(coint(y[:, 0], y[:, 1], trend=trend, maxlag=4, autolag=None))
-        print(coint(y[:, 0], y[:, 1:3], trend=trend, maxlag=4, autolag=None))
-        print(coint(y[:, 0], y[:, 2:], trend=trend, maxlag=4, autolag=None))
-        print(coint(y[:, 0], y[:, 1:], trend=trend, maxlag=4, autolag=None))
-
     # results from Stata egranger
     res_egranger = {}
     # trend = 'ct'
@@ -1997,9 +1975,8 @@ class TestRUR:
         self.x = self.data.data["realgdp"].values
 
     # To be removed when range unit test gets an R implementation
-    def simple_rur(self, x, store=False):
+    def simple_rur(self, x):
         x = array_like(x, "x")
-        store = bool_like(store, "store")
 
         nobs = x.shape[0]
 
@@ -2083,18 +2060,7 @@ class TestRUR:
             "1%": inter_crit[0, 0],
         }
 
-        if store:
-            from statsmodels.stats.diagnostic import ResultsStore
-
-            rstore = ResultsStore()
-            rstore.nobs = nobs
-
-            rstore.H0 = "The series is not stationary"
-            rstore.HA = "The series is stationary"
-
-            return rur_stat, p_value, crit_dict, rstore
-        else:
-            return rur_stat, p_value, crit_dict
+        return rur_stat, p_value, crit_dict
 
     def test_fail_nonvector_input(self):
         with pytest.warns(InterpolationWarning):

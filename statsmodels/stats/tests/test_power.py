@@ -9,7 +9,6 @@ Created on Sat Mar 09 08:44:49 2013
 Author: Josef Perktold
 """
 
-from statsmodels.compat.platform import PLATFORM_OSX, PLATFORM_WIN
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 from statsmodels.compat.scipy import SP_LT_115
 
@@ -96,16 +95,6 @@ class CheckPowerMixin:
         kwds.update(self.kwds_extra)
         # kwds_extra are used as argument, but not as target for root
         for key in self.kwds:
-            if key == "alpha":
-                if (PLATFORM_WIN and isinstance(self, TestTTPowerOneS1)) or (
-                    PLATFORM_OSX
-                    and isinstance(self, (TestTTPowerOneS1, TestTTPowerTwoS1))
-                ):
-                    pytest.xfail(
-                        f"alpha test failing test {self.__class__} for key {key} on "
-                        f"recent SciPy on Windows and Darwin"
-                    )
-
             value = kwds[key]
             kwds[key] = None
             try:
@@ -125,7 +114,7 @@ class CheckPowerMixin:
     @pytest.mark.matplotlib
     def test_power_plot(self, close_figures):
         if self.cls in [smp.FTestPower, smp.FTestPowerF2]:
-            pytest.skip("skip FTestPower plot_power")
+            pytest.skip("plot_power does not support df_num")
         fig = plt.figure()
         ax = fig.add_subplot(2, 1, 1)
         fig = self.cls().plot_power(
