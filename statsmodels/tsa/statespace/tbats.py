@@ -45,7 +45,13 @@ from statsmodels.tsa.statespace.tools import (
 
 from ._tbats import innovations_errors as _compiled_innovations_errors
 from .innovations import InnovationsMLEModel
-from .kalman_filter import MEMORY_CONSERVE, MEMORY_NO_FORECAST
+from .kalman_filter import (
+    MEMORY_CONSERVE,
+    MEMORY_NO_FILTERED_COV,
+    MEMORY_NO_FORECAST,
+    MEMORY_NO_PREDICTED_COV,
+    MEMORY_NO_SMOOTHING,
+)
 from .mlemodel import (
     MLEModel,
     MLEResults,
@@ -1127,6 +1133,7 @@ class TBATSModel(InnovationsMLEModel):
         maxiter=None,
         restarts=1,
         method_kwargs=None,
+        conserve_memory=True,
         **kwargs,
     ):
         """
@@ -1156,6 +1163,17 @@ class TBATSModel(InnovationsMLEModel):
             example ``{"nm": {"xtol": 1e-6}}``. Optimizers without an entry
             use their default options. With one optimizer, its options can
             also be given in `kwargs`.
+        conserve_memory : bool, optional
+            Whether the results skip the Kalman smoother and do not store the
+            covariances of the states. Given the observations up to period t,
+            the state of period t is known exactly: smoothing does not change
+            the states, their filtered covariances are zero, and their
+            predicted covariances are all the variance of the next innovation
+            (unless `endog` has missing values). These (k_states, k_states,
+            nobs) arrays need almost all the memory of the results with long
+            seasonal periods. In-sample dynamic predictions and predictions
+            with `information_set` "filtered" or "smoothed" need
+            ``conserve_memory=False``. Default is True.
         **kwargs
             Passed to `MLEModel.fit` for each optimizer. ``return_params=True``
             is not supported. ``optim_complex_step`` is False unless given, so
@@ -1204,6 +1222,7 @@ class TBATSModel(InnovationsMLEModel):
             value = default_maxiter if maxiter is None else maxiter
             maxiters = dict.fromkeys(methods, value)
         restarts = int_like(restarts, "restarts")
+        conserve_memory = bool_like(conserve_memory, "conserve_memory")
         if restarts < 0:
             raise ValueError("restarts must be non-negative.")
         if kwargs.get("return_params", False):
@@ -1241,14 +1260,25 @@ class TBATSModel(InnovationsMLEModel):
             # optimizers are inf - inf; their line searches reject these
             # points
             invalid = "warn" if name in ("nm", "powell") else "ignore"
-            with np.errstate(invalid=invalid):
-                return MLEModel.fit(
-                    self,
-                    start_params=params,
-                    method=name,
-                    maxiter=maxiters[name],
-                    **options,
-                )
+            # Without smoothing, MLEModel.fit returns the filter results
+            saved = self.ssm.conserve_memory
+            if conserve_memory:
+                conserve = MEMORY_NO_FILTERED_COV | MEMORY_NO_SMOOTHING
+                if not self._has_missing:
+                    # The results rebuild them from the last one
+                    conserve |= MEMORY_NO_PREDICTED_COV
+                self.ssm.set_conserve_memory(saved | conserve)
+            try:
+                with np.errstate(invalid=invalid):
+                    return MLEModel.fit(
+                        self,
+                        start_params=params,
+                        method=name,
+                        maxiter=maxiters[name],
+                        **options,
+                    )
+            finally:
+                self.ssm.set_conserve_memory(saved)
 
         # Each optimizer starts from the best parameters so far: L-BFGS can
         # stop at parameters that are not admissible, after a step of its
@@ -1421,6 +1451,13 @@ class TBATSResults(MLEResults):
 
     def __init__(self, model, params, filter_results, cov_type=None, **kwargs):
         super().__init__(model, params, filter_results, cov_type, **kwargs)
+        if self.filter_results.memory_no_predicted_cov:
+            # Without missing values, every predicted covariance of the states
+            # is the variance of the next innovation, the last one: a view of
+            # it serves `extend` and `simulate` without storing them all
+            last = self.filter_results.predicted_state_cov[..., -1]
+            shape = last.shape + (self.filter_results.nobs + 1,)
+            self.predicted_state_cov = np.broadcast_to(last[..., None], shape)
 
         seeds = np.real(np.asarray(model._seed_states))
         names = model.state_names[: seeds.shape[0]]
@@ -1606,7 +1643,7 @@ class TBATSResults(MLEResults):
             prediction, or a date. See `MLEResults.predict`.
         information_set : {"predicted", "filtered", "smoothed"}, optional
             The information set to condition each prediction on. Default is
-            "predicted". See `MLEResults.predict`.
+            "predicted". See `get_prediction`.
         signal_only : bool, optional
             Whether to predict only the signal, without the innovation and
             the ARMA error. Default is False.
@@ -1708,7 +1745,8 @@ class TBATSResults(MLEResults):
             with `method` "exact".
         information_set : {"predicted", "filtered", "smoothed"}, optional
             The information set to condition each prediction on. Default is
-            "predicted". Only "predicted" with `method` "simulated".
+            "predicted". Only "predicted" with `method` "simulated", and with
+            the results of `fit` with ``conserve_memory=True``.
         signal_only : bool, optional
             Whether to predict only the signal, without the innovation and
             the ARMA error. Default is False. Only with `method` "exact".
@@ -1764,6 +1802,22 @@ class TBATSResults(MLEResults):
         predictions. The predicted mean does not change.
         """
         method = string_like(method, "method", options=("exact", "simulated"))
+        no_output = {
+            "filtered": self.filter_results.memory_no_filtered_cov,
+            "smoothed": self.smoothed_state is None,
+        }
+        if no_output.get(information_set, False):
+            raise ValueError(
+                f'information_set="{information_set}" requires results that '
+                "keep the filtered covariances and the smoother output, from "
+                "fit with conserve_memory=False or from smooth."
+            )
+        if dynamic is not False and self.filter_results.memory_no_predicted_cov:
+            raise ValueError(
+                "In-sample dynamic predictions require results that keep the "
+                "predicted covariances of the states, from fit with "
+                "conserve_memory=False or from smooth."
+            )
         bias_adjust = bool_like(bias_adjust, "bias_adjust")
         bootstrap = bool_like(bootstrap, "bootstrap")
         simulated = method == "simulated"

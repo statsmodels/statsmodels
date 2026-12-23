@@ -460,6 +460,12 @@ def test_loglike_missing_values():
     assert_allclose(mod.loglike(params), MLEModel.loglike(mod, params), rtol=1e-12)
     with pytest.raises(ValueError, match="missing values"):
         _innovations_loglike(mod, params)
+    # The predicted covariances change after the missing value, so the
+    # results keep them all
+    res = mod.fit(params, disp=0)
+    assert not res.filter_results.memory_no_predicted_cov
+    cov = res.predicted_state_cov
+    assert np.trace(cov[..., 11]) > np.trace(cov[..., 5])
 
 
 def test_innovations_errors_shapes():
@@ -919,6 +925,41 @@ def test_simulated_intervals_invalid():
         res.get_prediction(information_set="smoothed", method="simulated")
     with pytest.raises(ValueError, match="method"):
         res.get_forecast(3, method="bootstrap")
+
+
+def test_fit_conserve_memory():
+    endog, kwargs, params, _ = _spec("macro_damped")
+    mod = TBATSModel(endog, **kwargs)
+    res = mod.fit(params, disp=0)
+    # The results skip the smoother and the filtered covariances, and the
+    # model keeps its options
+    assert res.smoothed_state is None
+    assert res.filter_results.memory_no_filtered_cov
+    assert res.filter_results.memory_no_predicted_cov
+    assert mod.ssm.conserve_memory == 0
+    for information_set in ("filtered", "smoothed"):
+        with pytest.raises(ValueError, match="conserve_memory=False"):
+            res.predict(information_set=information_set)
+    with pytest.raises(ValueError, match="conserve_memory=False"):
+        res.predict(dynamic=10)
+    full = mod.fit(params, disp=0, conserve_memory=False)
+    assert full.smoothed_state is not None
+    assert_allclose(full.llf, res.llf)
+    assert_allclose(full.forecast(5), res.forecast(5))
+    assert_allclose(res.predicted_state_cov, full.predicted_state_cov, atol=1e-12)
+    assert_allclose(
+        res.get_forecast(5).conf_int(), full.get_forecast(5).conf_int(), rtol=1e-10
+    )
+    new = endog[-5:] if isinstance(endog, np.ndarray) else endog.iloc[-5:].values
+    assert_allclose(res.extend(new).llf, full.extend(new).llf)
+    # Given the observations up to t, the state of t is known exactly
+    assert_allclose(full.smoothed_state, full.filtered_state, atol=1e-8)
+    assert_allclose(
+        full.predict(information_set="smoothed"),
+        full.predict(information_set="filtered"),
+        atol=1e-8,
+    )
+    assert len(res.simulate(5, anchor="end")) == 5
 
 
 @pytest.mark.parametrize("initialization_method", ["concentrated", "start", "known"])
