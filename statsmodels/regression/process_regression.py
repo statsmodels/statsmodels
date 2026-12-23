@@ -927,8 +927,8 @@ class ProcessMLE(base.LikelihoodModel):
             .. deprecated:: 0.16.0
 
                Keyword arguments other than ``verbose`` and ``minim_opts``
-               are deprecated and will raise a TypeError in statsmodels
-               0.17.0. They were silently ignored.
+               are deprecated and will raise a TypeError after statsmodels
+               0.18 is released. They were silently ignored.
 
         Returns
         -------
@@ -940,8 +940,8 @@ class ProcessMLE(base.LikelihoodModel):
             warnings.warn(
                 "ProcessMLE.fit does not use the keyword arguments "
                 f"{', '.join(unknown)}, which are ignored. Unknown keyword "
-                "arguments are deprecated and will raise a TypeError in "
-                "statsmodels 0.17.0.",
+                "arguments are deprecated and will raise a TypeError after "
+                "statsmodels 0.18 is released.",
                 FutureWarning,
                 stacklevel=2,
             )

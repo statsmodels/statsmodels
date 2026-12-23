@@ -694,7 +694,7 @@ def test_fit_minim_opts():
     ],
 )
 def test_fit_unknown_kwargs_warn(kwargs, names):
-    # Unknown keywords were silently ignored; they will raise in 0.17.0.
+    # Unknown keywords were silently ignored; they will raise after 0.18.
     # verbose and minim_opts are used and do not warn.
     mod = ProcessMLE(*_fit_data())
     # BFGS stops close to its gradient tolerance, so whether the fits warn
@@ -713,7 +713,7 @@ def test_fit_unknown_kwargs_warn(kwargs, names):
     future = [w for w in rec if issubclass(w.category, FutureWarning)]
     assert len(future) == 1
     assert future[0].filename == __file__
-    assert "TypeError in statsmodels 0.17.0" in str(future[0].message)
+    assert "TypeError after statsmodels 0.18 is released" in str(future[0].message)
     # Still ignored: the same optimizer run
     assert_allclose(res.params, expected.params, rtol=1e-12)
 

@@ -15,13 +15,14 @@ from statsmodels.genmod.tests.results.results_distributed_gee import geepack
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, SingularMatrixWarning
 from statsmodels.tools.tools import add_constant
 
-pytestmark = pytest.mark.slow
-
-N_GROUPS, GROUP_SIZE, N_PARTS = 300, 4, 5
+# Every pass of a fit loops over the clusters in Python, so keep the data small.
+# With much fewer than 40 clusters per partition the Stationary fits diverge.
+N_GROUPS, GROUP_SIZE, N_PARTS = 120, 4, 3
 FAMILIES = {
     "gaussian": families.Gaussian,
     "poisson": families.Poisson,
     "binomial": families.Binomial,
+    "gamma": lambda: families.Gamma(link=families.links.Log()),
 }
 # GEE stops on the norm of the score, so converge the reference tightly
 FULL_FIT = dict(ctol=1e-12, maxiter=200)
@@ -37,6 +38,8 @@ def make_data(family, seed=0):
         endog = lin_pred + rng.normal(size=len(groups))
     elif family == "poisson":
         endog = rng.poisson(np.exp(lin_pred)).astype(float)
+    elif family == "gamma":
+        endog = rng.gamma(2.0, np.exp(lin_pred) / 2.0)
     else:
         endog = rng.binomial(1, 1 / (1 + np.exp(-lin_pred))).astype(float)
     return endog, exog, groups
@@ -61,16 +64,21 @@ def test_matches_gee_independence(family):
     endog, exog, groups = make_data(family)
     fam = FAMILIES[family]()
     full = GEE(endog, exog, groups, family=fam).fit(**FULL_FIT)
-    res = DistributedGEE(as_tuples(split(endog, exog, groups)), family=fam).fit()
+    mod = DistributedGEE(as_tuples(split(endog, exog, groups)), family=fam)
+    # the log link of gamma is not canonical, so its convergence is linear and
+    # the default ctol would leave a larger error
+    res = mod.fit(ctol=1e-10)
     assert res.converged
     assert_allclose(res.params, full.params, rtol=1e-10)
-    # the covariance is from the last pass, before its step of up to
-    # ctol=1e-8 standard errors
+    # the covariance is from the last pass, before its last step
     assert_allclose(res.cov_params(), full.cov_robust, rtol=1e-7)
     assert_allclose(res.bse, full.bse, rtol=1e-7)
     assert_allclose(res.pvalues, full.pvalues, rtol=1e-7)
     assert_allclose(res.conf_int(), full.conf_int(), rtol=1e-10)
-    assert_equal((res.nobs, res.num_group, res.n_partitions), (1200, 300, 5))
+    assert_allclose(res.scale, full.scale, rtol=1e-7)
+    if family in ("poisson", "binomial"):
+        assert_equal(res.scale, 1.0)
+    assert_equal((res.nobs, res.num_group, res.n_partitions), (480, 120, 3))
 
 
 def make_reference_data():
@@ -90,7 +98,7 @@ def make_reference_data():
     return endog, exog, groups
 
 
-@pytest.mark.parametrize("family", list(FAMILIES))
+@pytest.mark.parametrize("family", list(geepack))
 def test_matches_geepack(family):
     # With an independence working correlation the estimate and the robust
     # covariance converge to those of the full-data GEE, which geepack
@@ -243,7 +251,10 @@ POOLED = {
 }
 
 
-@pytest.mark.parametrize("family", ["poisson", "binomial"])
+# Poisson covers every structure in the fast runs
+@pytest.mark.parametrize(
+    "family", ["poisson", pytest.param("binomial", marks=pytest.mark.slow)]
+)
 @pytest.mark.parametrize("structure", list(POOLED))
 def test_pooled_dependence_matches_gee(structure, family):
     endog, exog, groups = make_data(family)
@@ -287,6 +298,11 @@ def test_exchangeable_bias_correction_not_pooled():
     )
     *_, dep_params, dep_stats = mod._first_pass()
     assert dep_stats is None
+    # each partition keeps the corrected estimate of its own GEE fit
+    for part, dep in zip(parts, dep_params, strict=True):
+        cov = cs.Exchangeable(bias_correction=True)
+        GEE(**part, family=families.Poisson(), cov_struct=cov).fit()
+        assert_allclose(dep, cov.dep_params, rtol=1e-10)
     assert len(set(dep_params)) == N_PARTS
     res = mod.fit(ctol=1e-10)
 
@@ -296,7 +312,10 @@ def test_exchangeable_bias_correction_not_pooled():
             super().update(params)
 
     plain = DistributedGEE(parts, family=families.Poisson(), cov_struct=Unpooled())
-    assert np.all(np.array(res.dep_params) > plain.fit(ctol=1e-10).dep_params)
+    plain_dep = plain.fit(ctol=1e-10).dep_params
+    assert len(set(plain_dep)) == N_PARTS
+    # and the refinement passes apply the correction
+    assert not np.any(np.isclose(res.dep_params, plain_dep, rtol=1e-3, atol=0))
 
 
 def test_overridden_update_not_pooled():
@@ -417,16 +436,6 @@ def test_use_t_too_few_groups():
         DistributedGEE([(endog[idx], exog[idx], groups[idx])]).fit(use_t=True)
 
 
-def test_convergence_warning():
-    endog, exog, groups = make_data("poisson")
-    mod = DistributedGEE(
-        as_tuples(split(endog, exog, groups)), family=families.Poisson()
-    )
-    with pytest.warns(ConvergenceWarning, match="did not converge in 1 passes"):
-        res = mod.fit(maxiter=1)
-    assert not res.converged
-
-
 def test_iterator_raises():
     endog, exog, groups = make_data("gaussian")
     parts = iter(as_tuples(split(endog, exog, groups)))
@@ -438,7 +447,7 @@ def test_overlapping_groups_raise():
     endog, exog, groups = make_data("gaussian")
     idx = np.arange(len(endog))
     # the cluster of the middle row is split across the two partitions
-    first, second = idx < 601, idx >= 601
+    first, second = idx < 241, idx >= 241
     parts = [
         (endog[first], exog[first], groups[first]),
         (endog[second], exog[second], groups[second]),
@@ -477,7 +486,7 @@ def test_changed_partition_count_raises():
         calls.append(1)
         return parts if len(calls) == 1 else parts[:-1]
 
-    with pytest.raises(ValueError, match="4 partitions, but 5"):
+    with pytest.raises(ValueError, match="2 partitions, but 3"):
         DistributedGEE(reader, family=families.Poisson()).fit()
 
 
@@ -521,8 +530,9 @@ def test_not_converged_inference_at_params():
     mod = DistributedGEE(
         as_tuples(split(endog, exog, groups)), family=families.Poisson()
     )
-    with pytest.warns(ConvergenceWarning):
+    with pytest.warns(ConvergenceWarning, match="did not converge in 1 passes"):
         res = mod.fit(maxiter=1)
+    assert not res.converged
     amat, _, cmat, _, _, _ = mod._refine_pass(res.params)
     assert_allclose(res.cov_params(), mod._sandwich(amat, cmat), rtol=1e-12)
 
@@ -530,7 +540,7 @@ def test_not_converged_inference_at_params():
 def test_pooled_dependence_with_partition_shift():
     # here a covariate left out of the model shifts across partitions
     rng = np.random.default_rng(0)
-    n_groups, size, n_parts = 200, 5, 4
+    n_groups, size, n_parts = 120, 5, 3
     groups = np.repeat(np.arange(n_groups), size)
     shift = np.repeat(np.linspace(-2, 2, n_parts), n_groups * size // n_parts)
     x = rng.normal(size=len(groups))
@@ -604,8 +614,8 @@ def test_reserved_keys_raise(key):
 
 def test_ctol_is_in_standard_errors():
     endog, exog, groups = make_data("poisson")
-    # Rescaled columns make every standard error about 30. The third pass
-    # moves the parameters by about 5e-9 standard errors but 2e-7 in absolute
+    # Rescaled columns make every standard error about 60. The third pass
+    # moves the parameters by about 3e-9 standard errors but 2e-7 in absolute
     # terms, so a step compared with ctol rather than ctol * bse would not
     # stop there.
     exog = exog * 1e-3
@@ -628,29 +638,6 @@ def test_ctol_is_in_standard_errors():
     assert np.any(np.abs(prev.params - before.params) > ctol * before.bse)
 
 
-@pytest.mark.parametrize("family", ["gaussian", "gamma", "poisson"])
-def test_scale_matches_gee(family):
-    if family == "gamma":
-        rng = np.random.default_rng(1)
-        groups = np.repeat(np.arange(N_GROUPS), GROUP_SIZE)
-        exog = add_constant(rng.normal(size=(len(groups), 2)))
-        mean = np.exp(exog @ [0.3, 0.4, -0.3])
-        endog = rng.gamma(2.0, mean / 2.0)
-        fam = families.Gamma(link=families.links.Log())
-    else:
-        endog, exog, groups = make_data(family)
-        fam = FAMILIES[family]()
-    full = GEE(endog, exog, groups, family=fam).fit(**FULL_FIT)
-    res = DistributedGEE(as_tuples(split(endog, exog, groups)), family=fam).fit()
-    assert res.converged
-    # the scale is from the last pass, before its step of up to 1e-8 se
-    assert_allclose(res.scale, full.scale, rtol=1e-7)
-    if family == "poisson":
-        assert_equal(res.scale, 1.0)
-    # the robust covariance does not depend on the scale
-    assert_allclose(res.bse, full.bse, rtol=1e-7)
-
-
 def test_missing_drop_matches_gee():
     rng = np.random.default_rng(2)
     groups = np.repeat(np.arange(60), 4)
@@ -667,29 +654,6 @@ def test_missing_drop_matches_gee():
     assert_allclose(res.params, full.params, rtol=1e-10)
     assert_allclose(res.bse, full.bse, rtol=1e-7)
     assert_allclose(res.scale, full.scale, rtol=1e-7)
-
-
-def test_one_partition_in_memory(monkeypatch):
-    endog, exog, groups = make_data("gaussian")
-    models = []
-
-    def spy_gee(*args, **kwargs):
-        # the previous partition's GEE must be freed before the next is built
-        assert all(ref() is None for ref in models)
-        model = GEE(*args, **kwargs)
-        models.append(weakref.ref(model))
-        return model
-
-    monkeypatch.setattr(distributed_gee, "GEE", spy_gee)
-    enabled = gc.isenabled()
-    gc.disable()
-    try:
-        DistributedGEE(as_tuples(split(endog, exog, groups))).fit(maxiter=2)
-    finally:
-        if enabled:
-            gc.enable()
-    # the first pass and at least one refinement pass
-    assert len(models) >= 2 * N_PARTS
 
 
 FREED = {
@@ -748,6 +712,7 @@ def test_partitions_freed_without_full_collection(monkeypatch, structure):
     assert collections == []
 
 
+@pytest.mark.slow
 def test_partition_in_another_cycle_is_collected(monkeypatch):
     # A cov_struct that keeps its model in another attribute forms a cycle
     # that unlinking does not break: the partition is then collected
@@ -757,6 +722,8 @@ def test_partition_in_another_cycle_is_collected(monkeypatch):
             self.kept = model
 
     endog, exog, groups = make_data("poisson")
+    # Each full collection is slow in a long test run. The large ctol stops
+    # after one refinement pass, so that each kind of pass runs once.
     models, collections = _spy_and_count(monkeypatch)
     enabled = gc.isenabled()
     gc.disable()
@@ -765,17 +732,16 @@ def test_partition_in_another_cycle_is_collected(monkeypatch):
             as_tuples(split(endog, exog, groups)),
             family=families.Poisson(),
             cov_struct=Keeping(),
-        ).fit()
+        ).fit(ctol=10)
     finally:
         if enabled:
             gc.enable()
-    assert len(models) >= 2 * N_PARTS
-    assert len(collections) == len(models)
+    assert len(models) == len(collections) == 2 * N_PARTS
     full = DistributedGEE(
         as_tuples(split(endog, exog, groups)),
         family=families.Poisson(),
         cov_struct=cs.Exchangeable(),
-    ).fit()
+    ).fit(ctol=10)
     assert_allclose(res.params, full.params, rtol=1e-12)
 
 

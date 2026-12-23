@@ -1489,3 +1489,88 @@ def test_cov_white_simple_freq_weights_correction():
     nobs = fweights.sum()
     expected = sw.cov_white_simple(res, use_correction=False)
     assert_allclose(cov, expected * nobs / (nobs - exog.shape[1]), rtol=1e-12)
+
+
+def _small_freq_weight_data():
+    x = np.array(
+        [18.0, 19.0, 20.0, 21.0, 22.0, 23.0, 24.0, 25.0, 26.0, 27.0, 28.0, 29.0]
+    )
+    endog = np.array(
+        [76.1, 77.0, 78.1, 78.2, 78.8, 79.7, 79.9, 81.1, 81.2, 81.8, 82.8, 83.5]
+    )
+    return endog, add_constant(x)
+
+
+def test_freq_weights_sum_below_nparams_raises():
+    # GH 8891: variance-style weights used as freq_weights can sum to less
+    # than the number of parameters. The Pearson scale was negative and
+    # nonrobust bse were NaN. The scale is estimated only for X2 and dev.
+    endog, exog = _small_freq_weight_data()
+    freq_weights = np.array(
+        [0.21, 0.15, 0.11, 0.0, 0.0, 0.11, 0.12, 0.15, 0.1, 0.2, 0.15, 0.4]
+    )
+    model = GLM(
+        endog, exog, family=sm.families.Gaussian(), freq_weights=freq_weights
+    )
+    with pytest.raises(ValueError, match="df_resid"):
+        model.fit()
+    with pytest.raises(ValueError, match="df_resid"):
+        model.fit(scale="dev")
+
+    res_fixed = model.fit(scale=1.0)
+    assert res_fixed.scale == 1.0
+    assert np.all(np.isfinite(res_fixed.bse))
+
+    # The same numbers as variance weights remain valid: df_resid counts rows.
+    res_var = GLM(
+        endog, exog, family=sm.families.Gaussian(), var_weights=freq_weights
+    ).fit()
+    assert res_var.scale > 0
+    assert np.all(np.isfinite(res_var.bse))
+
+    # Frequency weights whose sum exceeds the number of parameters still fit.
+    res_ok = GLM(
+        endog, exog, family=sm.families.Gaussian(), freq_weights=np.full(12, 0.3)
+    ).fit()
+    assert res_ok.df_resid > 0
+    assert res_ok.scale > 0
+    assert np.all(np.isfinite(res_ok.bse))
+
+
+@pytest.mark.parametrize("scale", [None, "x2", "dev"])
+def test_zero_df_resid_raises(scale):
+    # df_resid is zero when the frequency weights sum to the number of
+    # parameters, or with as many observations as parameters. The scale and
+    # the standard errors were infinite, with only a RuntimeWarning.
+    endog, exog = _small_freq_weight_data()
+    freq_weights = np.zeros(12)
+    freq_weights[:8] = 0.25  # sums to 2.0, exactly
+    model = GLM(
+        endog, exog, family=sm.families.Gaussian(), freq_weights=freq_weights
+    )
+    assert model.df_resid == 0
+    with pytest.raises(ValueError, match="df_resid"):
+        model.fit(scale=scale)
+
+    saturated = GLM(endog[:2], exog[:2], family=sm.families.Gaussian())
+    assert saturated.df_resid == 0
+    with pytest.raises(ValueError, match="df_resid"):
+        saturated.fit(scale=scale)
+
+    # A numeric scale is not estimated, so the fit stays valid.
+    res = model.fit(scale=1.0)
+    assert res.scale == 1.0
+    assert np.all(np.isfinite(res.bse))
+
+
+def test_poisson_small_freq_weights_fits():
+    # The default Poisson scale is 1, so a negative df_resid is not used.
+    endog, exog = _small_freq_weight_data()
+    res = GLM(
+        endog,
+        exog,
+        family=sm.families.Poisson(),
+        freq_weights=np.full(12, 0.04),
+    ).fit()
+    assert res.scale == 1.0
+    assert np.all(np.isfinite(res.bse))

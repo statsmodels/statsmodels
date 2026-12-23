@@ -284,3 +284,27 @@ class TestGLMBinomialCountConstrainedHC(TestGLMBinomialCountConstrained):
         cls.idx_p_uc = np.arange(k - 5)
         constraints = np.eye(k)[-5:]
         cls.res1 = cls.mod1.fit_constrained(constraints, cov_type="HC0")
+
+
+def test_fit_constrained_unconstrained_model_saturated():
+    # With as many observations as parameters, the unconstrained model has no
+    # residual degrees of freedom, while the constrained model has some. The
+    # results are those of the model with the restrictions substituted
+    rng = np.random.default_rng(0)
+    exog = add_constant(rng.standard_normal((4, 3)))
+    endog = rng.standard_normal(4)
+    mod = GLM(endog, exog)
+    assert mod.df_resid == 0
+    constraints = (np.array([[0, 1, -1, 0], [0, 0, 0, 1.0]]), np.zeros(2))
+    res = mod.fit_constrained(constraints)
+
+    reduced = GLM(endog, np.column_stack([exog[:, 0], exog[:, 1] + exog[:, 2]]))
+    res_reduced = reduced.fit()
+    params = res_reduced.params
+    assert_allclose(res.params, [params[0], params[1], params[1], 0], atol=1e-12)
+    bse = res_reduced.bse
+    assert_allclose(res.bse, [bse[0], bse[1], bse[1], 0], rtol=1e-10, atol=1e-12)
+    assert_allclose(res.scale, res_reduced.scale, rtol=1e-10)
+    assert_equal(res.df_resid, res_reduced.df_resid)
+    # the scale is estimated by default, as before
+    assert mod.scaletype is None

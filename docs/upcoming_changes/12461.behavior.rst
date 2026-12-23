@@ -1,0 +1,7 @@
+- ``GLM.fit`` with an estimated Pearson (``X2``) or deviance (``dev``) scale
+  now also raises a ``ValueError`` when the residual degrees of freedom are
+  zero, which happens when the frequency weights sum to the number of
+  parameters or there are as many observations as parameters. The scale and
+  the standard errors were infinite. A numeric ``scale`` and the default
+  scale of 1 of Poisson, Binomial and Negative Binomial are unchanged.
+  :issue:`8891`, :pr:`12461`
