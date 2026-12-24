@@ -20,7 +20,10 @@ import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import ModelWarning
+from statsmodels.tools.sm_exceptions import (
+    ModelWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 def _check_cov_type(kwargs):
@@ -133,7 +136,9 @@ class _ConditionalModel(base.LikelihoodModel):
                 f"Dropped {drops[0]} groups and {drops[1]} observations for "
                 f"{self._drop_reason}"
             )
-            warnings.warn(msg, ModelWarning, stacklevel=2)
+            warnings.warn(
+                msg, ModelWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         # This can be pre-computed
         if offset is not None:
@@ -258,7 +263,7 @@ class _ConditionalModel(base.LikelihoodModel):
                 "statsmodels 0.18 is released, use_t=True will raise a "
                 "NotImplementedError.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         rslt = super().fit(
             start_params=start_params,
@@ -406,7 +411,7 @@ class _ConditionalModel(base.LikelihoodModel):
             warnings.warn(
                 "Conditional models should not include an intercept",
                 ModelWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         advance_eval_env(kwargs)
         model = super().from_formula(
@@ -1046,7 +1051,7 @@ class ConditionalMNLogit(_ConditionalModel):
                     "start_param using random values, pass a Generator or "
                     "RandomState using the ``rng`` keyword argument. ",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 start_params = np.random.normal(size=q * c)
 

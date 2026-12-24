@@ -6,6 +6,7 @@ from scipy.linalg.blas import find_best_blas_type
 from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.numdiff import _get_epsilon, approx_fprime_cs
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa import arima_process
 from statsmodels.tsa.statespace.tools import prefix_dtype_map
 
@@ -218,7 +219,7 @@ def _warn_unused_prefix(prefix, func_name):
             f"prefix is not used by {func_name} and is deprecated. It will be "
             "removed after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
 

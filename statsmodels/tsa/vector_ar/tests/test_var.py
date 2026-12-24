@@ -26,7 +26,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tsa.base.datetools import dates_from_str
 from statsmodels.tsa.stattools import acovf
-from statsmodels.tsa.vector_ar import output, util, var_model
+from statsmodels.tsa.vector_ar import output, svar_model, util, var_model
 from statsmodels.tsa.vector_ar.hypothesis_test_results import (
     ErrorBand,
     ForecastInterval,
@@ -3573,3 +3573,27 @@ def test_exog_future_labels(call, how):
             actual = forecast(reordered.to_numpy())
     assert_allclose(actual, positional, rtol=1e-12)
     assert not np.allclose(positional, expected)
+
+
+@pytest.mark.parametrize("maxlags", [True, np.True_, 2.5, "1"])
+def test_maxlags_not_int_like(maxlags):
+    # These gave errors that did not name maxlags, or fitted 1 lag for True
+    y = np.random.default_rng(0).standard_normal((60, 2))
+    model = VAR(y)
+    svar = svar_model.SVAR(y, svar_type="B", B=np.array([["E", 0], ["E", "E"]]))
+    match = "maxlags must be integer_like"
+    with pytest.raises(TypeError, match=match):
+        model.fit(maxlags=maxlags)
+    with pytest.raises(TypeError, match=match):
+        model.fit(maxlags=maxlags, ic="aic")
+    with pytest.raises(TypeError, match=match):
+        model.select_order(maxlags=maxlags)
+    with pytest.raises(TypeError, match=match):
+        svar.fit(maxlags=maxlags)
+
+
+def test_maxlags_integral_float():
+    y = np.random.default_rng(0).standard_normal((60, 2))
+    res = VAR(y).fit(maxlags=2.0)
+    assert_equal(res.k_ar, 2)
+    assert_allclose(res.params, VAR(y).fit(maxlags=2).params, rtol=1e-12)

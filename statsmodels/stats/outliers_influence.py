@@ -23,6 +23,7 @@ from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     SingularMatrixWarning,
     SpecificationWarning,
+    _stacklevel_outside_statsmodels,
 )
 from statsmodels.tools.tools import maybe_unwrap_results
 
@@ -262,7 +263,7 @@ def variance_inflation_factor(exog, exog_idx, *, standardize=True):
             f"The design matrix is poorly conditioned (condition number={cond_num:.2e}). "
             "VIF calculations may be numerically unstable.",
             UserWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     x_i = working[:, exog_idx]
@@ -318,7 +319,7 @@ class _BaseInfluenceMixin:
             warnings.warn(
                 "Plot uses pearson residuals and exog hat matrix.",
                 SpecificationWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             res = _influence_plot(
                 self.results,
@@ -574,7 +575,7 @@ class MLEInfluence(_BaseInfluenceMixin):
             warnings.warn(
                 "hat matrix is not available, missing derivatives",
                 UserWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return None
 
@@ -902,8 +903,7 @@ class OLSInfluence(_BaseInfluenceMixin):
     For WLS, the hat matrix, the studentized residuals, Cook's distance,
     dffits and the LOOO measures are those of OLS on the whitened data,
     ``sqrt(w) * endog`` and ``sqrt(w) * exog``, so a LOOO regression is a WLS
-    without observation i. For positive weights, this matches R's
-    ``influence.measures`` for ``lm(..., weights=w)``. ``resid_press`` and
+    without observation i. ``resid_press`` and
     ``influence`` stay on the scale of endog, and so does ``ess_press``, which
     is the unweighted sum of squares of the PRESS residuals.
 

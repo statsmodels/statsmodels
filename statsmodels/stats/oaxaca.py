@@ -54,6 +54,7 @@ from scipy import stats
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._validation import array_like, float_like
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tools.tools import add_constant
 
 
@@ -567,7 +568,7 @@ class OaxacaBlinder:
                 'statsmodels 0.18 is released. Use "neumark", which selects the '
                 "same decomposition of Neumark (1988).",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             two_fold_type = "neumark"
         known_types = ("pooled", "neumark", "cotton", "reimers", "self_submitted")
@@ -578,7 +579,9 @@ class OaxacaBlinder:
                 "decomposition. It will raise a ValueError in statsmodels "
                 '0.18.0. Pass "pooled" for the pooled decomposition.'
             )
-            warnings.warn(msg, FutureWarning, stacklevel=2)
+            warnings.warn(
+                msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
         self.submitted_n = n
         self.submitted_conf = conf
         std_val = None

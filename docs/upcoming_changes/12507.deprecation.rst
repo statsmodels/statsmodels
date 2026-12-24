@@ -1,0 +1,6 @@
+- A value that is not a bool or the integer 0 or 1 is deprecated for ``zero``
+  of ``plot_acf``, ``plot_pacf`` and ``plot_accf_grid``, for ``use_t`` of
+  results, where None is also accepted, and for the boolean flags of the state
+  space filters, smoothers and simulation smoother. It has the same effect as
+  before with a ``FutureWarning``, and will raise a ``TypeError`` in statsmodels
+  0.18. :pr:`12507`

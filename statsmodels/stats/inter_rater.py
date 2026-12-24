@@ -18,7 +18,7 @@ to_table:
 TODO:
 standard errors and hypothesis tests for fleiss_kappa
 other statistics and tests,
-   in R package irr, SAS has more
+   SAS has more
 inconsistent internal naming, changed variable names as I added more
    functionality
 convenience functions to create required data format from raw data
@@ -30,7 +30,6 @@ Wikipedia: kappa's initially based on these two pages
     https://en.wikipedia.org/wiki/Fleiss%27_kappa
     https://en.wikipedia.org/wiki/Cohen's_kappa
 SAS-Manual : formulas for cohens_kappa, especially variances
-see also R package irr
 """
 
 from dataclasses import dataclass
@@ -49,6 +48,7 @@ from statsmodels.tools._validation import (
     string_like,
 )
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class ResultsBunch(dict):
@@ -341,7 +341,7 @@ def fleiss_kappa(table, method="fleiss"):
             "letters is deprecated and will raise a ValueError after "
             f"statsmodels 0.18 is released. Use method={full_name!r}.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         p_mean_exp = 1 / n_cat
     else:

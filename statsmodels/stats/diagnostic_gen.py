@@ -19,7 +19,10 @@ from statsmodels.stats.effect_size import (
 )
 from statsmodels.tools._validation import array_like
 from statsmodels.tools._validation.validation import _check_complex
-from statsmodels.tools.sm_exceptions import ModelWarning
+from statsmodels.tools.sm_exceptions import (
+    ModelWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,7 +181,7 @@ def test_chisquare_binning(
             warnings.warn(
                 "sum of expected and of observed differ, rescaling ``expected``",
                 ModelWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             expected = expected / n_expected * n_observed
         else:

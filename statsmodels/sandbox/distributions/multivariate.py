@@ -28,13 +28,13 @@ from scipy.special import gamma as sps_gamma, gammaln as sps_gammaln
 from scipy.stats import chi
 
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # mvstdnormcdf was importable from this module
 from .extras import _mvstdnormcdf, mvstdnormcdf  # noqa: F401
 
 
-def _deprecated(name, replacement=None, stacklevel=3):
-    # stacklevel 3: the caller of the deprecated function (4 when decorated)
+def _deprecated(name, replacement=None):
     if replacement is None:
         msg = (
             f"statsmodels.sandbox.distributions.multivariate.{name} is not used "
@@ -47,7 +47,7 @@ def _deprecated(name, replacement=None, stacklevel=3):
             "deprecated and will be removed in statsmodels 0.18.0. "
             f"Use {replacement} instead."
         )
-    warnings.warn(msg, FutureWarning, stacklevel=stacklevel)
+    warnings.warn(msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
 
 
 def chi2_pdf(x, df):
@@ -265,7 +265,7 @@ def multivariate_t_rvs(m, S, df=np.inf, n=1, rng=None):
 
 
     """
-    _deprecated("multivariate_t_rvs", "scipy.stats.multivariate_t.rvs", stacklevel=4)
+    _deprecated("multivariate_t_rvs", "scipy.stats.multivariate_t.rvs")
     return _multivariate_t_rvs(m, S, df=df, n=n, rng=rng)
 
 

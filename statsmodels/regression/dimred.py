@@ -8,7 +8,11 @@ import pandas as pd
 from statsmodels.base import model
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._validation import array_like, bool_like, is_int_like
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, MissingDataError
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    MissingDataError,
+    _stacklevel_outside_statsmodels,
+)
 
 
 class _DimReductionRegression(model.Model):
@@ -91,7 +95,9 @@ class SlicedInverseReg(_DimReductionRegression):
         # Sample size per slice
         if len(kwargs) > 0:
             msg = "SIR.fit does not take any extra keyword arguments"
-            warnings.warn(msg, RuntimeWarning, stacklevel=2)
+            warnings.warn(
+                msg, RuntimeWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         # A NumPy integer such as int8 keeps its dtype in the division and
         # overflows there
@@ -255,7 +261,9 @@ class SlicedInverseReg(_DimReductionRegression):
         """
         if len(kwargs) > 0:
             msg = "SIR.fit_regularized does not take keyword arguments"
-            warnings.warn(msg, RuntimeWarning, stacklevel=2)
+            warnings.warn(
+                msg, RuntimeWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         if pen_mat is None:
             raise ValueError("pen_mat is a required argument")
@@ -309,7 +317,9 @@ class SlicedInverseReg(_DimReductionRegression):
             g = self._regularized_grad(params.ravel())
             gn = np.sqrt(np.dot(g, g))
             msg = f"SIR.fit_regularized did not converge, |g|={gn:f}"
-            warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+            warnings.warn(
+                msg, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         results = DimReductionResults(self, params, eigs=None)
         return DimReductionResultsWrapper(results)
@@ -807,7 +817,9 @@ class CovarianceReduction(_DimReductionRegression):
             g = self.score(params.ravel())
             gn = np.sqrt(np.sum(g * g))
             msg = f"CovReduce optimization did not converge, |g|={gn:f}"
-            warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+            warnings.warn(
+                msg, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         results = DimReductionResults(self, params, eigs=None)
         results.llf = llf

@@ -20,15 +20,16 @@ import warnings
 
 import numpy as np
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 
 def _deprecated(name, replacement):
-    # stacklevel 3: the caller of the deprecated function or class
     warnings.warn(
         f"statsmodels.sandbox.tools.cross_val.{name} is deprecated and will be "
         f"removed in statsmodels 0.18.0. Use {replacement} "
         "instead.",
         FutureWarning,
-        stacklevel=3,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 

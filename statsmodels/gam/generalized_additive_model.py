@@ -18,6 +18,7 @@ import pandas as pd
 from scipy import optimize
 
 from statsmodels.base._penalized import PenalizedMixin
+from statsmodels.base.data import _match_extra_rows
 from statsmodels.base.optimizer import _basinhopping_rng
 import statsmodels.base.wrapper as wrap
 from statsmodels.discrete.discrete_model import Logit
@@ -45,6 +46,7 @@ from statsmodels.tools.sm_exceptions import (
     PerfectSeparationWarning,
     SpecificationWarning,
     ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 
@@ -130,7 +132,9 @@ def _transform_predict_exog(model, exog, model_spec):
 
                 if exog_index is None:
                     warnings.warn(
-                        "nan values have been dropped", ValueWarning, stacklevel=2
+                        "nan values have been dropped",
+                        ValueWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
                 else:
                     exog = exog.reindex(exog_index)
@@ -241,6 +245,9 @@ class GLMGamResults(GLMResults):
             design matrix for the prediction
         """
         if exog_smooth is not None:
+            exog_smooth = _match_extra_rows(
+                None, exog, {"exog_smooth": exog_smooth}, reference_name="exog.index"
+            )["exog_smooth"]
             exog_smooth = array_like(exog_smooth, "exog_smooth", dtype=np.floating)
         exog_index = None
         if transform is False:
@@ -300,6 +307,14 @@ class GLMGamResults(GLMResults):
 
                With multiple smooth variables and ``transform=True``, a 1-D
                array can now supply one observation in the fitted order.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired
+               with `exog` by position, with a
+               ``LabelMatchingWarning`` where matching by label would change the
+               result. After statsmodels 0.18 is released, it is matched by label,
+               as it is now with the option ``future.match_labels``.
         transform : bool, optional
             If transform is True, then the basis representation of the smooth
             term will be constructed from the provided ``exog_smooth``.
@@ -392,6 +407,14 @@ class GLMGamResults(GLMResults):
 
                With multiple smooth variables and ``transform=True``, a 1-D
                array can now supply one observation in the fitted order.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired
+               with `exog` by position, with a
+               ``LabelMatchingWarning`` where matching by label would change the
+               result. After statsmodels 0.18 is released, it is matched by label,
+               as it is now with the option ``future.match_labels``.
         transform : bool, optional
             If transform is True, then the basis representation of the smooth
             term will be constructed from the provided ``exog_smooth``.
@@ -652,6 +675,36 @@ class GLMGamResultsWrapper(GLMResultsWrapper):
 wrap.populate_wrapper(GLMGamResultsWrapper, GLMGamResults)
 
 
+def _match_smoother(func, endog, smoother):
+    """
+    Match the rows of the data of a smoother to the index of endog
+
+    Parameters
+    ----------
+    func : str
+        The name of the model, for the messages.
+    endog : array_like
+        The endog given to the model.
+    smoother : AdditiveGamSmoother
+        The smoother, whose data can be a pandas object.
+
+    Returns
+    -------
+    AdditiveGamSmoother
+        A copy of `smoother` with its rows in the order of `endog` if they
+        are matched to another order, else `smoother`.
+    """
+    labels = getattr(smoother, "_row_labels", None)
+    if labels is None or len(labels) != len(endog):
+        return smoother
+    position = np.arange(len(labels))
+    rows = _match_extra_rows(
+        func, endog, {"smoother": pd.Series(position, index=labels)}
+    )["smoother"]
+    rows = np.asarray(rows)
+    return smoother if np.array_equal(rows, position) else smoother._take_rows(rows)
+
+
 class GLMGam(PenalizedMixin, GLM):
     """
     Generalized Additive Models (GAM)
@@ -672,6 +725,14 @@ class GLMGam(PenalizedMixin, GLM):
         include a linear part.
     smoother : instance of additive smoother class
         Examples of smoother instances include Bsplines or CyclicCubicSplines.
+
+        .. deprecated:: 0.16.0
+
+           The smoother of a Series or DataFrame is paired
+           with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as it is now with the option ``future.match_labels``.
     alpha : float or sequence of float, optional
         Penalization weights for smooth terms. The length of the sequence
         needs to be the same as the number of smooth terms in the
@@ -741,7 +802,7 @@ class GLMGam(PenalizedMixin, GLM):
         # TODO: alternative is to take columns from combined exog
         self.exog_linear = exog_linear
 
-        self.smoother = smoother
+        self.smoother = smoother = _match_smoother(type(self).__name__, endog, smoother)
         self.k_smooths = smoother.k_variables
         self.alpha = self._check_alpha(alpha)
         penal = MultivariateGamPenalty(
@@ -1070,7 +1131,7 @@ class GLMGam(PenalizedMixin, GLM):
                 "and the effective degrees of freedom, edf, and so for "
                 "df_model, df_resid and the scale estimate.",
                 SpecificationWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         return res
 
@@ -1187,7 +1248,11 @@ class GLMGam(PenalizedMixin, GLM):
                     "Perfect separation or prediction detected, "
                     "parameter may not be identified"
                 )
-                warnings.warn(msg, category=PerfectSeparationWarning, stacklevel=3)
+                warnings.warn(
+                    msg,
+                    category=PerfectSeparationWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
             # TODO need atol, rtol
             # History starts with infinity and the initial deviance.
@@ -1523,6 +1588,14 @@ class LogitGam(PenalizedMixin, Logit):
     smoother : instance of additive smoother class
         Examples of smoother instances include Bsplines or
         CyclicCubicSplines.
+
+        .. deprecated:: 0.16.0
+
+           The smoother of a Series or DataFrame is paired
+           with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as it is now with the option ``future.match_labels``.
     alpha : float or sequence of float
         Penalization weights for smooth terms. The length of the sequence
         needs to be the same as the number of smooth terms in the
@@ -1542,7 +1615,7 @@ class LogitGam(PenalizedMixin, Logit):
         if not isinstance(alpha, Iterable):
             alpha = np.array([alpha] * len(smoother.smoothers))
 
-        self.smoother = smoother
+        self.smoother = smoother = _match_smoother(type(self).__name__, endog, smoother)
         self.alpha = alpha
         self.pen_weight = 1  # TODO: pen weight should not be defined here!!
         penal = MultivariateGamPenalty(smoother, alpha=alpha)

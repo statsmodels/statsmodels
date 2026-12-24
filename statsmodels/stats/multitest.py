@@ -584,7 +584,7 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     P-values of exactly 0 are an atom of the empirical distribution
     function. Their tail and local false discovery rates are 0, and the
     LCM starts at the proportion of p-values that are 0 and is fitted to
-    the positive p-values, as ``grenander`` in the R package fdrtool does.
+    the positive p-values.
 
     This method assumes that the p-values are independent, are uniformly
     distributed under the null, and have non-increasing densities under

@@ -32,7 +32,10 @@ from statsmodels.tools._validation import (
 from statsmodels.tools.docstring import Docstring, Parameter, remove_parameters
 from statsmodels.tools.docstring_helpers import Appender, Substitution
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tsa._lagselect import nested_lag_ols
 from statsmodels.tsa.ar_model import (
     AROrderSelectionResults,
@@ -200,7 +203,9 @@ def _format_order(
                 "dictionary.  Missing keys: "
             )
             msg += ", ".join([str(k) for k in missing]) + "."
-            warnings.warn(msg, SpecificationWarning, stacklevel=2)
+            warnings.warn(
+                msg, SpecificationWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         for key in exog_order:
             _check_order(exog_order[key], causal)

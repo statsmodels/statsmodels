@@ -9,7 +9,7 @@ from statsmodels.compat.numpy import inplace_reshape
 import numpy as np
 from scipy.linalg import lapack
 
-from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation import array_like, bool_like
 from statsmodels.tools._validation.validation import _to_float
 
 from . import tools
@@ -91,13 +91,16 @@ class OptionWrapper:
         # Value of this option
         self.mask_value = mask_value
 
+    def __set_name__(self, owner, name):
+        self.name = name
+
     def __get__(self, obj, objtype):
         # Return True / False based on whether the bit is set in the bitmask
         return bool(getattr(obj, self.mask_attribute, 0) & self.mask_value)
 
     def __set__(self, obj, value):
         mask_attribute_value = getattr(obj, self.mask_attribute, 0)
-        if bool(value):
+        if bool_like(value, self.name):
             value = mask_attribute_value | self.mask_value
         else:
             value = mask_attribute_value & ~self.mask_value

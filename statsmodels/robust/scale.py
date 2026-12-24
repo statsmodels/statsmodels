@@ -27,6 +27,7 @@ from statsmodels.tools._validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from . import norms
 from ._qn import _qn
@@ -572,7 +573,7 @@ def __getattr__(name):
             "is deprecated. It will be removed after statsmodels 0.18 is "
             "released. Use HuberScale() instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _DEPRECATED[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

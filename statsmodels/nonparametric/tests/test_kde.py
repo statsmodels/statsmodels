@@ -91,7 +91,7 @@ class TestKDEExceptions:
 
     @pytest.mark.parametrize("fft", [True, False])
     def test_unknown_bandwidth_exception(self, fft):
-        with pytest.raises(ValueError, match="Bandwidth bogus not understood"):
+        with pytest.raises(ValueError, match="bw must be one of"):
             self.kde.fit(bw="bogus", fft=fft)
 
 

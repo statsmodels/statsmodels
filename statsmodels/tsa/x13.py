@@ -22,6 +22,7 @@ from statsmodels.tools.sm_exceptions import (
     X13Error,
     X13NotFoundError,
     X13Warning,
+    _stacklevel_outside_statsmodels,
 )
 from statsmodels.tools.tools import Bunch
 
@@ -210,7 +211,7 @@ def run_spec(x12path, specpath, outname=None, meta=None, datameta=None):
             "The meta and datameta arguments of run_spec are deprecated and "
             "will be removed after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if meta and datameta:
         raise ValueError("Cannot specify both meta and datameta.")
@@ -289,10 +290,13 @@ def _check_errors(errors, rawspec_text):
     errors = errors[errors.find("spc:") + 4 :].strip()
     if errors and "ERROR" in errors:
         if rawspec_text is not None:
-            warn("User-provided rawspec file has errors. Please check.", stacklevel=2)
+            warn(
+                "User-provided rawspec file has errors. Please check.",
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         raise X13Error(errors)
     elif errors and "WARNING" in errors:
-        warn(errors, X13Warning, stacklevel=2)
+        warn(errors, X13Warning, stacklevel=_stacklevel_outside_statsmodels())
 
 
 def _convert_out_to_series(x, dates, name):
@@ -836,7 +840,7 @@ def x13_arima_analysis(
                         warn(
                             f"Failed to delete resource {path}",
                             IOWarning,
-                            stacklevel=2
+                            stacklevel=_stacklevel_outside_statsmodels()
                         )
 
     seasadj = _convert_out_to_series(seasadj, endog.index, "seasadj")

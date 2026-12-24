@@ -15,7 +15,11 @@ import numpy as np
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._validation import string_like
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.sm_exceptions import OutputWarning, SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    OutputWarning,
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch
 from statsmodels.tsa.filters.hp_filter import hpfilter
 from statsmodels.tsa.tsatools import lagmat
@@ -476,7 +480,7 @@ class UnobservedComponents(MLEModel):
                         f"Value of `{attribute}` may be overridden when the trend"
                         " component is specified using a model string.",
                         SpecificationWarning,
-                        stacklevel=2
+                        stacklevel=_stacklevel_outside_statsmodels()
                     )
                     setattr(self, attribute, False)
 
@@ -546,7 +550,7 @@ class UnobservedComponents(MLEModel):
                 "Trend component specified without level component;"
                 " deterministic level component added.",
                 SpecificationWarning,
-                stacklevel=2
+                stacklevel=_stacklevel_outside_statsmodels()
             )
             self.level = True
             self.stochastic_level = False
@@ -564,7 +568,7 @@ class UnobservedComponents(MLEModel):
                 "Specified model does not contain a stochastic element;"
                 " irregular component added.",
                 SpecificationWarning,
-                stacklevel=2
+                stacklevel=_stacklevel_outside_statsmodels()
             )
             self.irregular = True
 
@@ -1755,7 +1759,7 @@ class UnobservedComponentsResults(MLEResults):
                     " available in the parameters list, not as part"
                     " of the state vector.",
                     OutputWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             else:
                 offset = int(
