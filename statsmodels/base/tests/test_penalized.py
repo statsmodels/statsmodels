@@ -1139,3 +1139,40 @@ def test_glm_trim_no_df_resid():
     assert np.all(np.isfinite(res.bse[kept]))
     assert np.all(res.bse[kept] > 0)
     assert mod.scaletype is None
+
+
+@pytest.mark.parametrize("scale", [None, "X2", "dev", 2.0])
+@pytest.mark.parametrize("fam", [family.Gaussian, family.Poisson])
+def test_glm_trim_scale(fam, scale):
+    # The trimmed results have the scale of the refit: the fixed scale of the
+    # fit, or the scale estimated with the residual degrees of freedom of the
+    # kept variables. It was estimated with those of the full model, also if
+    # the scale was fixed.
+    rng = np.random.default_rng(20261224)
+    nobs = 50
+    exog = rng.standard_normal((nobs, 8))
+    linpred = exog[:, 0] + 0.8 * exog[:, 1]
+    if fam is family.Gaussian:
+        endog = linpred + rng.standard_normal(nobs)
+    else:
+        endog = rng.poisson(np.exp(0.5 * linpred))
+    penal = smpen.SCADSmoothed(0.2, c0=0.01)
+    mod = GLMPenalized(endog, exog, family=fam(), penal=penal)
+    res = mod.fit(method="bfgs", trim=0.01, scale=scale, disp=0)
+    keep = np.flatnonzero(res.params)
+    assert 0 < keep.size < 8
+
+    mu = fam().link.inverse(exog @ res.params)
+    df_resid = nobs - keep.size
+    if scale == 2.0:
+        expected = 2.0
+    elif scale is None and fam is family.Poisson:
+        expected = 1.0
+    elif scale == "dev":
+        expected = fam().deviance(endog, mu) / df_resid
+    else:
+        expected = np.sum((endog - mu) ** 2 / fam().variance(mu)) / df_resid
+    assert_allclose(res.scale, expected, rtol=1e-10)
+    res_keep = res.results_constrained
+    assert_allclose(res.bse[keep], res_keep.bse, rtol=1e-10)
+    assert_allclose(res.llf, res_keep.llf, rtol=1e-10)
