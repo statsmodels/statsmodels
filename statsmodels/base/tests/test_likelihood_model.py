@@ -7,6 +7,8 @@ with hand-computed statistics. A normal model without exog, which has
 closed-form maximum likelihood estimates, checks the models without exog.
 """
 
+from statsmodels.compat.python import PYTHON_IMPL_WASM
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
@@ -24,7 +26,9 @@ from statsmodels.discrete.discrete_model import (
     NegativeBinomial,
     Poisson,
 )
+from statsmodels.genmod import families
 from statsmodels.genmod.families import links
+from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.tools.sm_exceptions import (
     HessianInversionWarning,
     ValueWarning,
@@ -229,6 +233,31 @@ def test_no_cov_params_raises(data):
         res.t_test(np.eye(3))
     with pytest.raises(ValueError, match="need covariance of parameters"):
         res.wald_test(np.eye(3), scalar=True)
+
+
+class _FlatDirection(LikelihoodModel):
+    # the log-likelihood does not depend on the second parameter
+    def loglike(self, params):
+        return -0.5 * (params[0] - 1) ** 2
+
+    def score(self, params):
+        return np.array([1 - params[0], 0.0])
+
+    def hessian(self, params):
+        return np.array([[-1.0, 0.0], [0.0, 0.0]])
+
+
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="LinAlgError not raised on WASM")
+def test_newton_singular_hessian_skip_hessian(data):
+    # GH 12481: the inverse of the Hessian is not needed with skip_hessian
+    model = _FlatDirection(*data)
+    fit_kwds = dict(start_params=[0.0, 2.0], method="newton", disp=0)
+    res = model.fit(skip_hessian=True, **fit_kwds)
+    assert res.mle_retvals["converged"]
+    assert_allclose(res.params, [1.0, 2.0], rtol=1e-6)
+    assert res.normalized_cov_params is None
+    with pytest.raises(np.linalg.LinAlgError, match="Singular matrix"):
+        model.fit(**fit_kwds)
 
 
 def test_cov_params_arguments(res_generic):
@@ -733,3 +762,32 @@ def test_llr_mixin_beta_model():
     res.set_null_options()
     assert not hasattr(res, "res_null")
     assert_allclose(res.llnull, res_null.llf, rtol=1e-8)
+
+
+def _fit_use_t(data, kind, use_t):
+    endog, exog = data
+    if kind == "generic":
+        model = _PoissonGeneric(endog, exog)
+        return model.fit(method="newton", disp=0, use_t=use_t)
+    if kind == "poisson":
+        return Poisson(endog, exog).fit(disp=0, use_t=use_t)
+    return GLM(endog, exog, family=families.Poisson()).fit(use_t=use_t, cov_type=kind)
+
+
+@pytest.mark.parametrize("kind", ["generic", "poisson", "nonrobust", "HC0"])
+@pytest.mark.parametrize("use_t", [2, "False", "", 0.0])
+def test_use_t_not_bool_warns(data, kind, use_t):
+    with pytest.warns(FutureWarning, match="Passing use_t of type") as record:
+        res = _fit_use_t(data, kind, use_t)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    # converted as before
+    assert res.use_t is bool(use_t)
+
+
+@pytest.mark.parametrize("kind", ["generic", "poisson", "nonrobust", "HC0"])
+@pytest.mark.parametrize("use_t", [None, 0, 1, np.True_])
+def test_use_t_bool_like(data, kind, use_t):
+    # a FutureWarning is an error in the tests
+    res = _fit_use_t(data, kind, use_t)
+    assert res.use_t is bool(use_t)

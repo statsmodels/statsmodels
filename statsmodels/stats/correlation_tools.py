@@ -16,15 +16,21 @@ from scipy import sparse
 from scipy.optimize import fminbound
 from scipy.sparse.linalg import svds
 
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    match_by_labels,
+    string_like,
+)
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     IterationLimitWarning,
     SpecificationWarning,
+    _stacklevel_outside_statsmodels,
     iteration_limit_doc,
 )
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import array_like, bool_like, string_like
-from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
 def clip_evals(x, value=0):  # threshold=0, value=0):
@@ -124,7 +130,11 @@ def corr_nearest(corr, threshold=1e-15, n_fact=100):
             x_new = corr_clipped(x_new, threshold=threshold)
             break
     else:
-        warnings.warn(iteration_limit_doc, IterationLimitWarning, stacklevel=2)
+        warnings.warn(
+            iteration_limit_doc,
+            IterationLimitWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
     return x_new
 
@@ -324,7 +334,7 @@ def cov_nearest(
                 f"Diagonal elements below min_diag={min_diag!r} have been "
                 "raised to min_diag; the corresponding variances are changed.",
                 SpecificationWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             cov = cov.copy()
             k = cov.shape[0]
@@ -829,7 +839,7 @@ def corr_nearest_factor(
 
     References
     ----------
-    .. [*] R Borsdorf, N Higham, M Raydan (2010).  Computing a nearest
+    .. [1] R Borsdorf, N Higham, M Raydan (2010).  Computing a nearest
        correlation matrix with factor structure. SIAM J Matrix Anal Appl,
        31:5, 2603-2622.
        http://eprints.ma.man.ac.uk/1523/01/covered/MIMS_ep2009_87.pdf
@@ -1106,7 +1116,7 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
             "the future default, or minabs=1 / n to keep the current one, "
             "and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         minabs = 1.0 / float(ncol)
 
@@ -1253,7 +1263,7 @@ class MultivariateKernel:
                     "np.asarray(loc) to use the future bandwidth now and "
                     "silence this warning.",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 bw = bw_pandas
         bw *= 0.9 / loc_arr.shape[0] ** 0.2
@@ -1371,12 +1381,14 @@ def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
         https://arxiv.org/pdf/1507.08017.pdf
     """
 
+    m = match_by_labels(
+        exog, loc, groups, names=["exog", "loc", "groups"], func="kernel_covariance"
+    )
+    exog, loc, groups = m.arrays
     exog = array_like(exog, "exog", dtype=np.floating)
-    loc = array_like(loc, "loc", dtype=np.floating)
+    # 1-d loc is a single coordinate, a column
+    loc = array_like(loc, "loc", dtype=np.floating, mindim=2)
     groups = np.asarray(groups)
-
-    if loc.ndim == 1:
-        loc = loc[:, None]
 
     v = [exog.shape[0], loc.shape[0], len(groups)]
     if min(v) != max(v):
@@ -1427,7 +1439,9 @@ def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
                 "Effective sample size is 0.  The bandwidth may be too "
                 "small, or you are outside the range of your data."
             )
-            warnings.warn(msg, SpecificationWarning, stacklevel=2)
+            warnings.warn(
+                msg, SpecificationWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
             return np.nan * np.ones_like(cm)
 
         return cm / cw

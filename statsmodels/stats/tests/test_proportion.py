@@ -6,6 +6,7 @@ Author: Josef Perktold
 """
 
 import copy
+import dataclasses
 import pickle
 import warnings
 
@@ -20,6 +21,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels import option_context
 import statsmodels.stats.proportion as smprop
 from statsmodels.stats.proportion import (
     confint_proportions_2indep,
@@ -33,7 +35,10 @@ from statsmodels.stats.tests.results.results_proportion import (
     res_binom,
     res_binom_methods,
 )
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning
+from statsmodels.tools.sm_exceptions import (
+    HypothesisTestWarning,
+    LabelMatchingWarning,
+)
 from statsmodels.tools.testing import Holder
 
 probci_methods = {
@@ -73,19 +78,56 @@ def test_confint_proportion(method, case):
     idx = res_binom_methods.index(probci_methods[method])
     res_low = res_binom[case].ci_low[idx]
     res_upp = res_binom[case].ci_upp[idx]
-    if np.isnan(res_low) or np.isnan(res_upp):
-        pytest.skip("Skipping due to NaN value")
-    if count in (0, nobs) and method == "jeffreys":
-        # maybe a bug or different corner case definition
-        pytest.skip("Skipping nobs 0 or count and jeffreys")
-    if method == "jeffreys" and nobs == 30:
-        # something is strange in extreme case e.g 0/30 or 1/30
-        pytest.skip("Skipping nobs is 30 and jeffreys due to extreme case problem")
+    if method == "jeffreys" and (nobs == 30 or np.isnan(res_low)):
+        # The reference is the highest density interval if nobs is 30, and nan
+        # for 190 of 200. Compare with the equal-tailed interval, whose limit is
+        # 0 or 1 if count is 0 or nobs.
+        beta = stats.beta(count + 0.5, nobs - count + 0.5)
+        res_low = 0 if count == 0 else beta.ppf(0.025)
+        res_upp = 1 if count == nobs else beta.ppf(0.975)
     ci = proportion_confint(count, nobs, alpha=0.05, method=method)
     # we impose that confint is in [0, 1]
     res_low = max(res_low, 0)
     res_upp = min(res_upp, 1)
     assert_almost_equal(ci, [res_low, res_upp], decimal=6, err_msg=repr(case) + method)
+
+
+@pytest.mark.parametrize("nobs", [1, 10, 30, 200])
+def test_confint_proportion_jeffreys_boundary(nobs):
+    # When count is 0 or nobs, the Jeffreys interval contains the estimate,
+    # as in DescTools::BinomCI and astropy.stats.binom_conf_interval. The
+    # other limit still uses alpha / 2.
+    alpha = 0.05
+    upp0 = stats.beta.isf(alpha / 2, 0.5, nobs + 0.5)
+    low1 = stats.beta.ppf(alpha / 2, nobs + 0.5, 0.5)
+
+    low, upp = proportion_confint(0, nobs, alpha=alpha, method="jeffreys")
+    assert low == 0
+    assert_allclose(upp, upp0, rtol=1e-13)
+    low, upp = proportion_confint(nobs, nobs, alpha=alpha, method="jeffreys")
+    assert upp == 1
+    assert_allclose(low, low1, rtol=1e-13)
+
+    count = np.array([0, nobs // 2, nobs])
+    mid = count[1] + 0.5, nobs - count[1] + 0.5
+    expected_low = [0, stats.beta.ppf(alpha / 2, *mid), low1]
+    expected_upp = [upp0, stats.beta.isf(alpha / 2, *mid), 1]
+    if nobs == 1:
+        # count[1] is 0
+        expected_low[1] = 0
+    for cnt in (count, pd.Series(count)):
+        low, upp = proportion_confint(cnt, nobs, alpha=alpha, method="jeffreys")
+        assert_allclose(low, expected_low, rtol=1e-13)
+        assert_allclose(upp, expected_upp, rtol=1e-13)
+
+    ci = proportion_confint(
+        0, nobs, alpha=alpha, method="jeffreys", alternative="smaller"
+    )
+    assert_allclose(ci, [0, 1])
+    ci = proportion_confint(
+        nobs, nobs, alpha=alpha, method="jeffreys", alternative="larger"
+    )
+    assert_allclose(ci, [0, 1])
 
 
 @pytest.mark.parametrize("method", probci_methods)
@@ -232,6 +274,41 @@ def test_std_prop_array_like(convert):
         for low in [0.4, 0.3]
     ]
     assert_allclose(res[0], expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_std_prop_float_dtypes(dtype):
+    # float16 proportions are converted to double; their standard error was
+    # half precision
+    prop = np.array([0.15, 0.55], dtype=dtype)
+    p = prop.astype(np.float64)
+    expected = np.sqrt(p * (1 - p) / 40)
+    # float32 proportions keep their dtype, so p * (1 - p) is single precision
+    rtol = 1e-6 if dtype == np.float32 else 1e-13
+    assert_allclose(smprop.std_prop(prop, 40), expected, rtol=rtol)
+    assert_allclose(smprop.std_prop(prop[0], 40), expected[0], rtol=rtol)
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.intp, np.float32, np.float64])
+def test_std_prop_nobs_dtypes(dtype):
+    nobs = np.array([10, 40]).astype(dtype)
+    expected = [np.sqrt(0.2 * 0.8 / 10), np.sqrt(0.2 * 0.8 / 40)]
+    rtol = 1e-6 if dtype == np.float32 else 1e-14
+    assert_allclose(smprop.std_prop(0.2, nobs), expected, rtol=rtol)
+
+
+def test_std_prop_nullable(nullable_dtype):
+    # a Series of a nullable dtype gives the result of the float64 Series, with
+    # nan for the missing value, as a Series of a NumPy dtype
+    nobs = pd.Series([10.0, np.nan, 40.0], index=["a", "b", "c"])
+    res = smprop.std_prop(0.2, nobs.astype(nullable_dtype))
+    assert isinstance(res, pd.Series)
+    assert isinstance(res.dtype, np.dtype)
+    assert list(res.index) == ["a", "b", "c"]
+    expected = [np.sqrt(0.2 * 0.8 / 10), np.nan, np.sqrt(0.2 * 0.8 / 40)]
+    # Float32 is single precision
+    rtol = 1e-6 if nullable_dtype == "Float32" else 1e-14
+    assert_allclose(res, expected, rtol=rtol)
 
 
 def test_confint_multinomial_proportions():
@@ -2205,6 +2282,71 @@ def test_power_2indep_array_like(convert):
     assert_allclose(n, expected, rtol=1e-13)
 
 
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.intp, np.float32, np.float64])
+def test_power_2indep_nobs1_dtypes(dtype):
+    # Integer sample sizes are converted to double. nobs2 = ratio * nobs1
+    # overflowed for int8 nobs1.
+    nobs1 = np.array([50, 100]).astype(dtype)
+    res = power_proportions_2indep(-0.1, 0.3, nobs1, ratio=2)
+    assert_allclose(res.nobs1, [50, 100], rtol=1e-15)
+    assert_allclose(res.nobs2, [100, 200], rtol=1e-15)
+    expected_dtype = np.float32 if dtype == np.float32 else np.float64
+    assert res.nobs1.dtype == expected_dtype
+    assert res.nobs2.dtype == expected_dtype
+    # the square root of float32 nobs1 is single precision
+    rtol = 1e-6 if dtype == np.float32 else 1e-13
+    for i, n1 in enumerate([50.0, 100.0]):
+        expected = power_proportions_2indep(-0.1, 0.3, n1, ratio=2).power
+        assert_allclose(res.power[i], expected, rtol=rtol)
+
+
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_power_2indep_diff_float_dtypes(dtype):
+    # float16 values are converted to double; the standard errors and the
+    # sample size were computed in half precision
+    diff = np.array([-0.15, 0.15], dtype=dtype)
+    res = power_proportions_2indep(diff, 0.6, 80)
+    n = samplesize_proportions_2indep_onetail(diff, 0.6, 0.8)
+    rtol = 1e-6 if dtype == np.float32 else 1e-13
+    for i, d in enumerate(diff.astype(np.float64)):
+        expected = power_proportions_2indep(d, 0.6, 80)
+        for name in ["power", "p_pooled", "std_null", "std_alt"]:
+            assert_allclose(getattr(res, name)[i], getattr(expected, name), rtol=rtol)
+        expected = samplesize_proportions_2indep_onetail(d, 0.6, 0.8)
+        assert_allclose(n[i], expected, rtol=rtol)
+
+
+def test_power_2indep_results_types():
+    # scalars give scalar attributes, pandas input keeps its type and index
+    res = power_proportions_2indep(-0.1, 0.3, 50, ratio=2, alpha=0.1)
+    for name in ["power", "p_pooled", "nobs1", "nobs2", "alpha"]:
+        value = getattr(res, name)
+        assert np.ndim(value) == 0, name
+        assert not isinstance(value, np.ndarray), name
+    assert_allclose([res.nobs1, res.nobs2, res.alpha], [50, 100, 0.1], rtol=1e-15)
+
+    index = ["a", "b"]
+    nobs1 = pd.Series([50, 100], index=index)
+    alpha = pd.Series([0.05, 0.1], index=index)
+    res = power_proportions_2indep(-0.1, 0.3, nobs1, ratio=2, alpha=alpha)
+    for name, expected in [("nobs1", [50, 100]), ("nobs2", [100, 200])]:
+        value = getattr(res, name)
+        assert isinstance(value, pd.Series)
+        assert list(value.index) == index
+        assert_allclose(value, expected, rtol=1e-15)
+    assert isinstance(res.alpha, pd.Series)
+    assert list(res.alpha.index) == index
+
+    diff = pd.Series([-0.25, -0.15], index=index)
+    res = power_proportions_2indep(diff, 0.7, 80)
+    n = samplesize_proportions_2indep_onetail(diff, 0.7, 0.8)
+    for value in [res.p_pooled, res.std_null, res.std_alt, n]:
+        assert isinstance(value, pd.Series)
+        assert list(value.index) == index
+    expected = [samplesize_proportions_2indep_onetail(d, 0.7, 0.8) for d in diff]
+    assert_allclose(n, expected, rtol=1e-13)
+
+
 def test_power_2indep():
     # test against R
     pow_ = power_proportions_2indep(-0.25, 0.75, 76.70692)
@@ -2731,6 +2873,24 @@ def test_proportions_ztest_nonfinite_and_value_domain_raises():
         smprop.proportions_ztest([3, 5], [10, 10], value=2.0)
 
 
+@pytest.mark.parametrize(
+    "dtype", [bool, np.int8, np.uint8, np.intp, np.float32, np.float64]
+)
+def test_proportions_chisquare_dtypes(dtype):
+    # The table and the expected counts are double. The 2 x 2 table
+    # [[1, 1], [0, 2]] has the expected counts [[0.5, 1.5], [0.5, 1.5]], so
+    # the statistic is 2 * 0.5**2 / 0.5 + 2 * 0.5**2 / 1.5.
+    count = np.array([1, 0]).astype(dtype)
+    nobs = np.array([2, 2]).astype(dtype if dtype is not bool else np.int8)
+    chi2stat, pvalue, (table, expected) = smprop.proportions_chisquare(count, nobs)
+    assert table.dtype == np.float64
+    assert expected.dtype == np.float64
+    assert_allclose(table, [[1, 1], [0, 2]], rtol=1e-15)
+    assert_allclose(expected, [[0.5, 1.5], [0.5, 1.5]], rtol=1e-15)
+    assert_allclose(chi2stat, 4 / 3, rtol=1e-14)
+    assert_allclose(pvalue, stats.chi2.sf(4 / 3, 1), rtol=1e-13)
+
+
 @pytest.mark.parametrize("count, nobs", [(15, 50), ([15], [50]), (15, [50])])
 def test_proportions_chisquare_one_sample(count, nobs):
     # Without value a single sample has no null hypothesis. The statistic was
@@ -2745,6 +2905,42 @@ def test_proportions_chisquare_one_sample(count, nobs):
     zstat, pvalue_z = smprop.proportions_ztest(15, 50, value=0.2, prop_var=0.2)
     assert_allclose(chi2stat, zstat**2, rtol=1e-13)
     assert_allclose(pvalue, pvalue_z, rtol=1e-12)
+
+
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@pytest.mark.parametrize(
+    "func",
+    [
+        smprop.proportions_chisquare,
+        smprop.proportions_chisquare_allpairs,
+        smprop.proportions_chisquare_pairscontrol,
+    ],
+)
+def test_proportions_chisquare_complex_count_warns_once(func, dtype):
+    # The real part of a complex count is used, with the FutureWarning of the
+    # deprecation of complex data. The conversion to double also gave NumPy's
+    # ComplexWarning.
+    count = np.array([10 + 1j, 20, 35], dtype=dtype)
+    nobs = np.array([50.0, 50.0, 70.0])
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        res = func(count, nobs)
+    categories = {w.category for w in record}
+    assert categories == {FutureWarning}
+    assert all(str(w.message).startswith("count is complex") for w in record)
+    # the chi-square test of the table of the real counts, or of the pairs of
+    # its rows
+    table = np.column_stack((count.real, nobs - count.real)).astype(np.float64)
+    if func is smprop.proportions_chisquare:
+        chi2_ref = stats.chi2_contingency(table, correction=False)
+        assert_allclose(res[0], chi2_ref.statistic, rtol=1e-13)
+        assert_allclose(res[1], chi2_ref.pvalue, rtol=1e-13)
+    else:
+        pvals_ref = [
+            stats.chi2_contingency(table[list(pair)], correction=False).pvalue
+            for pair in res.all_pairs
+        ]
+        assert_allclose(res.pvals_raw, pvals_ref, rtol=1e-13)
 
 
 def test_proportions_chisquare_nonfinite_and_value_domain_raises():
@@ -3481,3 +3677,763 @@ def test_confint_2indep_ratio_score_count2_zero_no_runtime_warning():
         3, 6, 0, 9, value=low, compare="ratio", return_results=False
     )[1]
     assert_allclose(pvalue, 0.05, rtol=1e-6)
+
+
+# Labelled inputs. The functions whose pandas inputs were aligned by pandas,
+# partly or with nan, or raised, match them by label whatever the option
+# future.match_labels says (fixed sites); the others pair them by position with
+# a LabelMatchingWarning where matching by label changes the result, and match
+# them by label with the option on (warning sites). The expected values are
+# those of the inputs put in order by hand.
+OPTION = "future.match_labels"
+LAB = ["d", "b", "a", "c"]
+OTHER = ["w", "x", "y", "z"]
+PERMS = {2: [1, 0], 4: [2, 0, 3, 1]}
+COUNT = [3.0, 4.0, 5.0, 6.0]
+NOBS = [20.0, 25.0, 30.0, 40.0]
+COUNT2 = [7.0, 2.0, 9.0, 4.0]
+NOBS2 = [30.0, 15.0, 35.0, 22.0]
+PROP1 = [0.3, 0.6, 0.45, 0.2]
+PROP2 = [0.5, 0.2, 0.4, 0.35]
+ALPHA = [0.05, 0.1, 0.01, 0.2]
+LOW = [0.1, 0.15, 0.2, 0.05]
+UPP = [0.4, 0.5, 0.45, 0.35]
+TWO_SAMPLES = {"count1": COUNT, "nobs1": NOBS, "count2": COUNT2, "nobs2": NOBS2}
+
+
+def _partial(func, **kwargs):
+    def call(**args):
+        return func(**args, **kwargs)
+
+    return call
+
+
+FIXED_SITES = {
+    "proportion_effectsize": (
+        smprop.proportion_effectsize,
+        {"prop1": PROP1, "prop2": PROP2},
+    ),
+    "std_prop": (smprop.std_prop, {"prop": PROP1, "nobs": NOBS}),
+    "samplesize_confint_proportion": (
+        smprop.samplesize_confint_proportion,
+        {"proportion": PROP1, "half_length": [0.05, 0.1, 0.02, 0.08], "alpha": ALPHA},
+    ),
+    "binom_test": (
+        smprop.binom_test,
+        {"count": COUNT, "nobs": NOBS, "prop": PROP2},
+    ),
+    "binom_test larger": (
+        _partial(smprop.binom_test, alternative="larger"),
+        {"count": COUNT, "nobs": NOBS, "prop": PROP2},
+    ),
+    "binom_tost": (
+        smprop.binom_tost,
+        {"count": COUNT, "nobs": NOBS, "low": LOW, "upp": UPP},
+    ),
+    "binom_tost_reject_interval": (
+        smprop.binom_tost_reject_interval,
+        {"low": LOW, "upp": UPP, "nobs": NOBS, "alpha": ALPHA},
+    ),
+    "power_binom_tost": (
+        smprop.power_binom_tost,
+        {"low": LOW, "upp": UPP, "nobs": NOBS, "p_alt": [0.25, 0.3, 0.35, 0.2]},
+    ),
+    "power_ztost_prop": (
+        _partial(smprop.power_ztost_prop, nested_limits=False),
+        {
+            "low": LOW,
+            "upp": UPP,
+            "nobs": [200.0, 250.0, 300.0, 400.0],
+            "p_alt": [0.25, 0.3, 0.35, 0.2],
+        },
+    ),
+    "confint_proportions_2indep": (smprop.confint_proportions_2indep, TWO_SAMPLES),
+    "confint_proportions_2indep wald": (
+        _partial(smprop.confint_proportions_2indep, method="wald"),
+        TWO_SAMPLES,
+    ),
+    "score_test_proportions_2indep": (
+        smprop.score_test_proportions_2indep,
+        TWO_SAMPLES,
+    ),
+    "power_proportions_2indep": (
+        smprop.power_proportions_2indep,
+        {
+            "diff": [0.1, 0.2, 0.05, 0.15],
+            "prop2": PROP2,
+            "nobs1": NOBS,
+            "ratio": [1.0, 2.0, 0.5, 1.5],
+            "alpha": ALPHA,
+        },
+    ),
+    "samplesize_proportions_2indep_onetail": (
+        smprop.samplesize_proportions_2indep_onetail,
+        {
+            "diff": [0.1, 0.2, 0.05, 0.15],
+            "prop2": PROP2,
+            "power": [0.8, 0.9, 0.7, 0.6],
+            "ratio": [1.0, 2.0, 0.5, 1.5],
+            "alpha": ALPHA,
+        },
+    ),
+}
+WARNING_SITES = {
+    "proportion_confint": (smprop.proportion_confint, {"count": COUNT, "nobs": NOBS}),
+    "binom_test_reject_interval": (
+        smprop.binom_test_reject_interval,
+        {"value": PROP2, "nobs": NOBS, "alpha": ALPHA},
+    ),
+    "proportions_ztest": (
+        smprop.proportions_ztest,
+        {"count": [5.0, 12.0], "nobs": [83.0, 99.0]},
+    ),
+    "proportions_ztost": (
+        _partial(smprop.proportions_ztost, low=-0.1, upp=0.1),
+        {"count": [5.0, 12.0], "nobs": [83.0, 99.0]},
+    ),
+    "proportions_chisquare": (
+        smprop.proportions_chisquare,
+        {"count": COUNT, "nobs": NOBS, "value": [0.2, 0.25, 0.15, 0.3]},
+    ),
+    "proportions_chisquare_allpairs": (
+        lambda **kw: smprop.proportions_chisquare_allpairs(**kw).pvals_raw,
+        {"count": COUNT, "nobs": NOBS},
+    ),
+    "proportions_chisquare_pairscontrol": (
+        lambda **kw: smprop.proportions_chisquare_pairscontrol(**kw).pvals_raw,
+        {"count": COUNT, "nobs": NOBS},
+    ),
+    "test_proportions_2indep": (smprop.test_proportions_2indep, TWO_SAMPLES),
+    "tost_proportions_2indep": (
+        _partial(smprop.tost_proportions_2indep, low=-0.1, upp=0.1),
+        TWO_SAMPLES,
+    ),
+}
+
+
+def _series(values, index=None):
+    values = np.asarray(values, dtype=float)
+    index = LAB[: len(values)] if index is None else index
+    return pd.Series(values, index=index)
+
+
+def _labelled(values, index=None):
+    return {name: _series(v, index) for name, v in values.items()}
+
+
+def _arrays(values):
+    return {name: np.asarray(v, dtype=float) for name, v in values.items()}
+
+
+def _range(values):
+    return _labelled(values, pd.RangeIndex(len(next(iter(values.values())))))
+
+
+def _fields(result):
+    return [getattr(result, f.name) for f in dataclasses.fields(result)]
+
+
+def _assert_same(result, expected):
+    # the same types, labels and values
+    assert type(result) is type(expected)
+    if isinstance(expected, tuple):
+        assert len(result) == len(expected)
+        for res, exp in zip(result, expected, strict=True):
+            _assert_same(res, exp)
+    elif dataclasses.is_dataclass(expected):
+        for res, exp in zip(_fields(result), _fields(expected), strict=True):
+            _assert_same(res, exp)
+    elif isinstance(expected, pd.Series):
+        pd.testing.assert_series_equal(result, expected, rtol=1e-12)
+    elif isinstance(expected, (str, type(None))):
+        assert result == expected
+    else:
+        assert_allclose(result, expected, rtol=1e-12)
+
+
+def _assert_values(result, expected):
+    # the same values, whatever the types and labels
+    if isinstance(expected, tuple):
+        for res, exp in zip(result, expected, strict=True):
+            _assert_values(res, exp)
+    elif dataclasses.is_dataclass(expected):
+        for res, exp in zip(_fields(result), _fields(expected), strict=True):
+            _assert_values(res, exp)
+    elif not isinstance(expected, (str, type(None))):
+        assert_allclose(np.asarray(result), np.asarray(expected), rtol=1e-12)
+
+
+def _take(result, order):
+    # the elementwise parts of a result in another order
+    if isinstance(result, tuple) and hasattr(result, "_fields"):
+        return type(result)(*(_take(x, order) for x in result))
+    if isinstance(result, tuple):
+        return tuple(_take(x, order) for x in result)
+    if dataclasses.is_dataclass(result):
+        values = {
+            f.name: _take(getattr(result, f.name), order)
+            for f in dataclasses.fields(result)
+        }
+        return dataclasses.replace(result, **values)
+    if isinstance(result, pd.Series) and len(result) == len(order):
+        return result.iloc[order]
+    if isinstance(result, np.ndarray) and result.ndim and len(result) == len(order):
+        return result[order]
+    return result
+
+
+def _site_name(site):
+    return site.split(" ")[0]
+
+
+FIXED_ARGUMENTS = [(s, k) for s in FIXED_SITES for k in FIXED_SITES[s][1]]
+
+
+def _binomtest_accepts_arrays():
+    try:
+        stats.binomtest(np.array([3, 4]), n=10)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+# the two-sided binom_test passes arrays to scipy.stats.binomtest, which
+# accepts them only in recent versions of SciPy
+BINOMTEST_ACCEPTS_ARRAYS = _binomtest_accepts_arrays()
+
+
+def _fixed_site(site):
+    if site == "binom_test" and not BINOMTEST_ACCEPTS_ARRAYS:
+        pytest.skip("scipy.stats.binomtest does not accept arrays")
+    return FIXED_SITES[site]
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("site, name", FIXED_ARGUMENTS)
+def test_labels_fixed_reordered(site, name, option):
+    func, values = _fixed_site(site)
+    reordered = _labelled(values)
+    reordered[name] = reordered[name].iloc[::-1]
+    with option_context(OPTION, option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        expected = func(**_labelled(values))
+        result = func(**reordered)
+    _assert_values(expected, func(**_arrays(values)))
+    # The inputs were aligned by label with nan or with sorted labels, partly
+    # by position, or raised. The result has the order of the first input.
+    if name == next(iter(values)):
+        expected = _take(expected, [3, 2, 1, 0])
+    _assert_same(result, expected)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("site", list(FIXED_SITES))
+def test_labels_fixed_different(site, option):
+    func, values = _fixed_site(site)
+    first, name = list(values)[:2]
+    inputs = _labelled(values)
+    inputs[name] = _series(values[name], OTHER)
+    msg = f"{_site_name(site)}: {name}.index and {first}.index have different"
+    with option_context(OPTION, option), pytest.raises(ValueError, match=msg):
+        func(**inputs)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("site", list(FIXED_SITES))
+def test_labels_fixed_default_index(site, option):
+    # A default index is paired by position and has the labels of the others
+    func, values = _fixed_site(site)
+    name = list(values)[1]
+    inputs = _labelled(values)
+    inputs[name] = _series(values[name], pd.RangeIndex(4))
+    with option_context(OPTION, option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        expected = func(**_labelled(values))
+        result = func(**inputs)
+    _assert_same(result, expected)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("site", list(FIXED_SITES))
+def test_labels_fixed_shuffled_default_index(site, option):
+    # 0, ..., n - 1 in another order next to a default index are the same
+    # labels; the result has the order of the input that is not a default
+    # index
+    func, values = _fixed_site(site)
+    name = list(values)[1]
+    inputs = _range(values)
+    inputs[name] = inputs[name].iloc[PERMS[4]]
+    with option_context(OPTION, option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        expected = func(**_range(values))
+        result = func(**inputs)
+    _assert_same(result, _take(expected, PERMS[4]))
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("site", list(FIXED_SITES))
+def test_labels_fixed_single_value(site, option):
+    # A single labelled value broadcasts like a scalar, whatever its label
+    func, values = _fixed_site(site)
+    name = list(values)[1]
+    inputs = _labelled(values)
+    scalar = dict(inputs, **{name: values[name][0]})
+    inputs[name] = _series(values[name][:1], ["q"])
+    with option_context(OPTION, option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        expected = func(**scalar)
+        result = func(**inputs)
+    _assert_same(result, expected)
+
+
+@pytest.mark.parametrize("site", list(FIXED_SITES))
+def test_labels_fixed_unchanged(site):
+    # Arrays and identical labels are paired by position as before, without a
+    # warning, and with the option on they have the same values
+    func, values = _fixed_site(site)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        arrays = func(**_arrays(values))
+        labelled = func(**_labelled(values))
+        with option_context(OPTION, True):
+            arrays_on = func(**_arrays(values))
+            labelled_on = func(**_labelled(values))
+    _assert_same(arrays_on, arrays)
+    _assert_values(labelled, arrays)
+    _assert_values(labelled_on, arrays)
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_labels_fixed_output_type(option):
+    # The type of the result changes only with the option on
+    count = pd.Series([3.0, 8.0], index=["a", "b"])
+    nobs = pd.Series([10.0, 20.0], index=["b", "a"])
+    with option_context(OPTION, option):
+        res = smprop.binom_test(count, nobs, alternative="larger")
+    expected = stats.binom.sf([2.0, 7.0], [20.0, 10.0], 0.5)
+    if option:
+        _assert_same(res, pd.Series(expected, index=["a", "b"]))
+    else:
+        _assert_same(res, expected)
+
+
+def test_labels_fixed_values():
+    # binom_test raised, confint_proportions_2indep was half aligned
+    count = pd.Series([3.0, 8.0], index=["a", "b"])
+    nobs = pd.Series([20.0, 10.0], index=["b", "a"])
+    if BINOMTEST_ACCEPTS_ARRAYS:
+        res = smprop.binom_test(count, nobs)
+        expected = [stats.binomtest(3, 10).pvalue, stats.binomtest(8, 20).pvalue]
+        assert_allclose(res, expected, rtol=1e-13)
+
+    low, upp = smprop.confint_proportions_2indep(
+        pd.Series([10.0, 30.0], index=["a", "b"]),
+        pd.Series([50.0, 60.0], index=["a", "b"]),
+        pd.Series([15.0, 20.0], index=["b", "a"]),
+        pd.Series([55.0, 50.0], index=["a", "b"]),
+    )
+    expected = smprop.confint_proportions_2indep(
+        *(np.array(x) for x in ([10.0, 30.0], [50.0, 60.0], [20.0, 15.0], [55.0, 50.0]))
+    )
+    pd.testing.assert_series_equal(low, pd.Series(expected[0], index=["a", "b"]))
+    pd.testing.assert_series_equal(upp, pd.Series(expected[1], index=["a", "b"]))
+    assert_allclose(low, [-0.3222, 0.0157], atol=5e-5)
+
+    # different labels gave nan or a misleading error
+    msg = "prop2.index and diff.index have different labels"
+    with pytest.raises(ValueError, match=msg):
+        smprop.samplesize_proportions_2indep_onetail(
+            pd.Series([0.1, 0.2], index=["a", "b"]),
+            pd.Series([0.3, 0.4], index=["x", "y"]),
+            power=0.8,
+        )
+
+
+def test_labels_fixed_dataframe():
+    # The rows and the columns of DataFrames are matched
+    index, columns = ["a", "b", "c"], ["u", "v"]
+    prop = pd.DataFrame([[0.2, 0.5], [0.3, 0.8], [0.4, 0.6]], index, columns)
+    nobs = pd.DataFrame([[50.0, 200.0], [30.0, 80.0], [60.0, 90.0]], index, columns)
+    expected = smprop.std_prop(prop, nobs)
+    assert_allclose(expected, smprop.std_prop(prop.to_numpy(), nobs.to_numpy()))
+    res = smprop.std_prop(prop, nobs.iloc[[2, 0, 1], [1, 0]])
+    pd.testing.assert_frame_equal(res, expected, rtol=1e-13)
+    with pytest.raises(ValueError, match=r"nobs\.columns and prop\.columns"):
+        smprop.std_prop(prop, nobs.set_axis(["u", "w"], axis=1))
+
+
+def _frame_and_series(values):
+    # The first input as a DataFrame with the columns u and v, the second as a
+    # Series with the labels of the columns, and the others as scalars
+    first, second = list(values)[:2]
+    inputs = {name: v[0] for name, v in values.items()}
+    frame = np.c_[values[first], values[first][::-1]]
+    inputs[first] = pd.DataFrame(frame, index=LAB, columns=["u", "v"])
+    inputs[second] = _series(values[second][:2], ["u", "v"])
+    return inputs, first, second
+
+
+def _to_numpy(inputs):
+    return {
+        name: x.to_numpy() if isinstance(x, (pd.Series, pd.DataFrame)) else x
+        for name, x in inputs.items()
+    }
+
+
+def _leaves(result):
+    # the parts of a result, without the strings and None
+    if isinstance(result, tuple):
+        return [leaf for x in result for leaf in _leaves(x)]
+    if dataclasses.is_dataclass(result):
+        return [leaf for x in _fields(result) for leaf in _leaves(x)]
+    if isinstance(result, (str, type(None))):
+        return []
+    return [result]
+
+
+def _assert_frames(result):
+    # the elementwise results are DataFrames with the labels of the DataFrame
+    for leaf in _leaves(result):
+        if np.shape(leaf) == (4, 2):
+            assert isinstance(leaf, pd.DataFrame)
+            assert list(leaf.index) == LAB
+            assert list(leaf.columns) == ["u", "v"]
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("site", list(FIXED_SITES))
+def test_labels_fixed_series_columns(site, option):
+    # A Series next to a DataFrame is paired with the columns, as NumPy pairs
+    # a 1-d array with the last axis. pandas used to raise (a ufunc of a
+    # DataFrame and a Series) or to align them in some of the computations.
+    func, values = _fixed_site(site)
+    inputs, first, second = _frame_and_series(values)
+    expected = func(**_to_numpy(inputs))
+    reordered = dict(inputs, **{second: inputs[second].iloc[::-1]})
+    with option_context(OPTION, option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        result = func(**inputs)
+        result_reordered = func(**reordered)
+    _assert_values(result, expected)
+    _assert_values(result_reordered, expected)
+    if option:
+        _assert_frames(result)
+        _assert_frames(result_reordered)
+    other = dict(inputs, **{second: inputs[second].set_axis(["u", "w"])})
+    msg = f"{_site_name(site)}: {second}.index and {first}.columns have different"
+    with option_context(OPTION, option), pytest.raises(ValueError, match=msg):
+        func(**other)
+
+
+def _check_warning(record, site, text):
+    assert len(record) == 1
+    message = str(record[0].message)
+    assert message.startswith(f"{_site_name(site)} pairs labelled inputs by position")
+    assert text in message
+    # the warning points at the call in this file
+    assert record[0].filename == __file__
+
+
+@pytest.mark.parametrize("site", list(WARNING_SITES))
+def test_labels_warn_reordered(site):
+    func, values = WARNING_SITES[site]
+    name = list(values)[1]
+    reordered = _labelled(values)
+    reordered[name] = reordered[name].iloc[::-1]
+    by_position = _arrays(values)
+    by_position[name] = by_position[name][::-1]
+    with pytest.warns(LabelMatchingWarning) as record:
+        result = func(**reordered)
+    _check_warning(record, site, f"{name}.index has the labels of")
+    _assert_values(result, func(**by_position))
+    with option_context(OPTION, True), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        result = func(**reordered)
+        expected = func(**_labelled(values))
+    _assert_same(result, expected)
+    _assert_values(result, func(**_arrays(values)))
+
+
+@pytest.mark.parametrize("site", list(WARNING_SITES))
+def test_labels_warn_different(site):
+    func, values = WARNING_SITES[site]
+    name = list(values)[1]
+    inputs = _labelled(values)
+    inputs[name] = _series(values[name], OTHER[: len(values[name])])
+    with pytest.warns(LabelMatchingWarning) as record:
+        result = func(**inputs)
+    _check_warning(record, site, "which will raise a ValueError")
+    _assert_values(result, func(**_arrays(values)))
+    with option_context(OPTION, True), pytest.raises(ValueError, match="different"):
+        func(**inputs)
+
+
+@pytest.mark.parametrize("case", ["arrays", "labels", "default index"])
+@pytest.mark.parametrize("site", list(WARNING_SITES))
+def test_labels_warn_unchanged(site, case):
+    # The same result with either rule: no warning
+    func, values = WARNING_SITES[site]
+    if case == "arrays":
+        inputs = _arrays(values)
+    else:
+        inputs = _labelled(values)
+        if case == "default index":
+            name = list(values)[1]
+            inputs[name] = _series(values[name], pd.RangeIndex(len(values[name])))
+    expected = func(**_arrays(values))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        result = func(**inputs)
+        with option_context(OPTION, True):
+            result_on = func(**inputs)
+    _assert_values(result, expected)
+    _assert_values(result_on, expected)
+    if case == "arrays":
+        _assert_same(result_on, result)
+
+
+@pytest.mark.parametrize("site", list(WARNING_SITES))
+def test_labels_warn_shuffled_default_index(site):
+    func, values = WARNING_SITES[site]
+    name = list(values)[1]
+    perm = PERMS[len(values[name])]
+    inputs = _range(values)
+    inputs[name] = inputs[name].iloc[perm]
+    by_position = _arrays(values)
+    by_position[name] = by_position[name][perm]
+    with pytest.warns(LabelMatchingWarning, match="labels of"):
+        result = func(**inputs)
+    _assert_values(result, func(**by_position))
+    with option_context(OPTION, True):
+        result = func(**inputs)
+    # all inputs in the order of the shuffled labels
+    in_order = {k: v[perm] for k, v in _arrays(values).items()}
+    _assert_values(result, func(**in_order))
+
+
+@pytest.mark.parametrize(
+    "site",
+    [
+        "binom_test_reject_interval",
+        "test_proportions_2indep",
+        "tost_proportions_2indep",
+    ],
+)
+def test_labels_warn_series_columns(site):
+    # A Series next to a DataFrame is paired with the columns: by position as
+    # before, with a warning for labels in another order, and by label with
+    # the option on
+    func, values = WARNING_SITES[site]
+    inputs, first, second = _frame_and_series(values)
+    expected = func(**_to_numpy(inputs))
+    reordered = dict(inputs, **{second: inputs[second].iloc[::-1]})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        result = func(**inputs)
+        with option_context(OPTION, True):
+            result_on = func(**inputs)
+            result_reordered_on = func(**reordered)
+    _assert_same(result, expected)
+    _assert_values(result_on, expected)
+    _assert_values(result_reordered_on, expected)
+    _assert_frames(result_on)
+    _assert_frames(result_reordered_on)
+    with pytest.warns(LabelMatchingWarning) as record:
+        result = func(**reordered)
+    _check_warning(record, site, f"{second}.index has the labels of")
+    _assert_same(result, func(**_to_numpy(reordered)))
+
+
+def test_labels_warn_output_type():
+    # With the option on, elementwise results have the labels
+    count = pd.Series([3.0, 8.0], index=["a", "b"])
+    nobs = pd.Series([10.0, 20.0], index=["b", "a"])
+    with pytest.warns(LabelMatchingWarning, match="will be reordered"):
+        low, upp = smprop.proportion_confint(count, nobs, method="beta")
+    expected = smprop.proportion_confint([3.0, 8.0], [10.0, 20.0], method="beta")
+    pd.testing.assert_series_equal(low, pd.Series(expected[0], index=["a", "b"]))
+    with option_context(OPTION, True):
+        low, upp = smprop.proportion_confint(count.to_numpy(), nobs, method="beta")
+    expected = smprop.proportion_confint([3.0, 8.0], [10.0, 20.0], method="beta")
+    pd.testing.assert_series_equal(upp, pd.Series(expected[1], index=["b", "a"]))
+
+    with option_context(OPTION, True):
+        res = smprop.test_proportions_2indep(
+            count, nobs, count.iloc[::-1], nobs, return_results=False
+        )
+    expected = smprop.test_proportions_2indep(
+        [3.0, 8.0], [20.0, 10.0], [3.0, 8.0], [20.0, 10.0], return_results=False
+    )
+    for res_i, exp_i in zip(res, expected, strict=True):
+        pd.testing.assert_series_equal(res_i, pd.Series(exp_i, index=["a", "b"]))
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("index", [["a"], None])
+def test_labels_single_value_confint(index, option):
+    # A pandas input with a single value next to longer inputs broadcasts like
+    # a scalar, whatever its label, also with the option off; it used to raise
+    nobs = np.array([10.0, 20.0])
+    with option_context(OPTION, option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        res = smprop.proportion_confint(pd.Series([3.0], index=index), nobs)
+    _assert_same(res, smprop.proportion_confint(3.0, nobs))
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("index", [["a"], None])
+def test_labels_single_value_chisquare(index, option):
+    count, nobs = np.array([3.0, 8.0]), np.array([10.0, 20.0])
+    value = pd.Series([0.3], index=index)
+    with option_context(OPTION, option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        res = smprop.proportions_chisquare(count, nobs, value=value)
+    _assert_same(res, smprop.proportions_chisquare(count, nobs, value=0.3))
+
+
+def _frame(values):
+    return pd.DataFrame(np.c_[values, values[::-1]], index=LAB, columns=["u", "v"])
+
+
+_SERIES_OF_COLUMNS = {
+    "columns": ["u", "v"],
+    "reordered": ["v", "u"],
+    "default": pd.RangeIndex(2),
+}
+
+
+@pytest.mark.parametrize("method", ["normal", "beta", "binom_test"])
+@pytest.mark.parametrize("labels", list(_SERIES_OF_COLUMNS))
+def test_labels_confint_series_of_columns(labels, method):
+    # A Series count of the columns of a DataFrame nobs is paired with the
+    # columns by position with the option off, as NumPy pairs a 1-d array with
+    # the last axis. The result is labelled by count on the columns and
+    # numbered on the rows; it used to raise
+    count, nobs = _series(COUNT[:2], _SERIES_OF_COLUMNS[labels]), _frame(NOBS)
+    low, upp = smprop.proportion_confint(COUNT[:2], nobs.to_numpy(), method=method)
+    expected = (
+        pd.DataFrame(low, columns=count.index),
+        pd.DataFrame(upp, columns=count.index),
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        res_array = smprop.proportion_confint(count, nobs.to_numpy(), method=method)
+        if labels != "reordered":
+            res = smprop.proportion_confint(count, nobs, method=method)
+    if labels == "reordered":
+        text = "nobs.columns has the labels of count.index"
+        with pytest.warns(LabelMatchingWarning, match=text):
+            res = smprop.proportion_confint(count, nobs, method=method)
+    _assert_same(res, expected)
+    _assert_same(res_array, expected)
+    # by label with the option on; a default index is paired by position
+    with option_context(OPTION, True):
+        res_on = smprop.proportion_confint(count, nobs, method=method)
+    by_label = count.loc[["u", "v"]] if labels == "reordered" else count
+    expected_on = smprop.proportion_confint(
+        by_label.to_numpy(), nobs.to_numpy(), method=method
+    )
+    for result, values in zip(res_on, expected_on, strict=True):
+        frame = pd.DataFrame(values, index=LAB, columns=["u", "v"])
+        pd.testing.assert_frame_equal(result.loc[:, ["u", "v"]], frame)
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_labels_confint_broadcast_count(option):
+    # A pandas count broadcast to a larger shape by an array nobs labels the
+    # axes it spans; the others are numbered. It used to raise
+    nobs = np.array(NOBS)[:, None]
+    count = _series(COUNT)
+    with option_context(OPTION, option):
+        res = smprop.proportion_confint(count, nobs)
+        low_frame, _ = smprop.proportion_confint(_frame(COUNT).iloc[:1], nobs)
+    expected = smprop.proportion_confint(np.array(COUNT), nobs)
+    _assert_same(res, tuple(pd.DataFrame(x, columns=LAB) for x in expected))
+    expected = smprop.proportion_confint(np.array([[3.0, 6.0]]), nobs)[0]
+    _assert_same(low_frame, pd.DataFrame(expected, columns=["u", "v"]))
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pd.Series([0.2, 0.3], index=["u", "v"]),
+        pd.Series([0.3, 0.2], index=["v", "u"]),
+        pd.Series([0.2, 0.3]),
+        pd.DataFrame([[0.2, 0.3]], columns=["u", "v"]),
+        pd.DataFrame([[0.2], [0.3], [0.1], [0.25]], index=LAB),
+    ],
+    ids=["columns", "reordered", "default", "row", "column"],
+)
+def test_labels_chisquare_value_broadcast(value):
+    # A pandas value broadcasts against nobs as in NumPy with the option off,
+    # such as a Series of the columns of DataFrames count and nobs; it used to
+    # raise
+    count, nobs = _frame(COUNT), _frame(NOBS)
+    expected = smprop.proportions_chisquare(
+        count.to_numpy(), nobs.to_numpy(), value=value.to_numpy()
+    )
+    reordered = list(value.index) == ["v", "u"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        res_array = smprop.proportions_chisquare(
+            count.to_numpy(), nobs.to_numpy(), value=value
+        )
+        if not reordered:
+            res = smprop.proportions_chisquare(count, nobs, value=value)
+    if reordered:
+        with pytest.warns(LabelMatchingWarning, match="value.index has the labels"):
+            res = smprop.proportions_chisquare(count, nobs, value=value)
+    _assert_same(res, expected)
+    _assert_same(res_array, expected)
+
+
+@pytest.mark.parametrize("kind", [list, tuple])
+@pytest.mark.parametrize(
+    "count, nobs, value",
+    [
+        (3.0, 10.0, [0.3]),
+        ([3.0], [10.0], [0.3]),
+        ([3.0, 8.0], [10.0, 20.0], [0.3, 0.2]),
+        ([3.0, 8.0], [10.0, 20.0], [0.3]),
+    ],
+    ids=["one-scalar", "one", "two", "two-one-value"],
+)
+def test_chisquare_value_sequence(count, nobs, value, kind):
+    # value is array_like: a list or a tuple used to raise a TypeError
+    res = smprop.proportions_chisquare(count, nobs, value=kind(value))
+    _assert_same(res, smprop.proportions_chisquare(count, nobs, value=np.array(value)))
+    if len(value) == 2:
+        # observed 3, 7 and 8, 12 against expected 3, 7 and 4, 16: 4 cells less
+        # 1, and ddof 1 for the 2 samples, leave 2 degrees of freedom
+        assert_allclose(res[:2], [5.0, stats.chi2.sf(5.0, 2)], rtol=1e-12)
+
+
+_ZTESTS = {
+    "proportions_ztest": smprop.proportions_ztest,
+    "proportions_ztost": _partial(smprop.proportions_ztost, low=-0.1, upp=0.1),
+}
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("labels", ["reordered", "other"])
+@pytest.mark.parametrize("kind", ["DataFrame", "Series"])
+@pytest.mark.parametrize("site", list(_ZTESTS))
+def test_labels_ztest_more_than_two_samples(site, kind, labels, option):
+    # More than two samples raise NotImplementedError as before, without a
+    # LabelMatchingWarning first, or a ValueError for the labels instead
+    if kind == "DataFrame":
+        count = pd.DataFrame(
+            [[3.0, 4.0], [5.0, 6.0]], index=["a", "b"], columns=["u", "v"]
+        )
+        nobs = 10 * count.iloc[::-1, ::-1]
+        if labels == "other":
+            nobs = nobs.set_axis(["c", "d"]).set_axis(["w", "x"], axis=1)
+    else:
+        count = pd.Series([3.0, 4.0, 5.0], index=["a", "b", "c"])
+        nobs = 10 * count.iloc[::-1]
+        if labels == "other":
+            nobs = nobs.set_axis(["x", "y", "z"])
+    with option_context(OPTION, option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        with pytest.raises(NotImplementedError, match="more than two samples"):
+            _ZTESTS[site](count=count, nobs=nobs)

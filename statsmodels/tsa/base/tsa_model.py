@@ -9,6 +9,7 @@ from statsmodels.compat.pandas import (
 )
 
 import re
+from types import SimpleNamespace
 import warnings
 
 import numpy as np
@@ -32,8 +33,12 @@ from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.base.data import PandasData
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
+from statsmodels.tools._validation import (
+    is_default_index,
+    is_int_like,
+    match_by_labels,
+)
 from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import is_int_like
 
 _tsa_doc = """
     %(model)s
@@ -615,7 +620,7 @@ def get_prediction_index(
                 " `index` argument will only be used"
                 " internally.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         prediction_index = Index(index)
     # Now, if we *do not* have a supported index, but we were given some
@@ -844,7 +849,7 @@ class TimeSeriesModel(base.LikelihoodModel):
                             "No frequency information was provided, so inferred "
                             f"frequency {freqstr} will be used.",
                             ValueWarning,
-                            stacklevel=2,
+                            stacklevel=_stacklevel_outside_statsmodels(),
                         )
 
                 # Convert the passed freq to a pandas offset object
@@ -906,6 +911,26 @@ class TimeSeriesModel(base.LikelihoodModel):
                     " but `freq` argument was provided."
                 )
 
+        # An integer index with step 1 that does not start at zero is
+        # converted to the equivalent RangeIndex, so that forecasts and
+        # simulations can extend it (GH#8487)
+        if (
+            isinstance(index, Index)
+            and not isinstance(index, RangeIndex)
+            and is_int_index(index)
+            and len(index) > 0
+            and index[0] != 0
+        ):
+            _index = RangeIndex(index[0], index[-1] + 1)
+            if _index.equals(index):
+                index = _index
+                warnings.warn(
+                    "An unsupported integer index was provided and will be"
+                    " converted to a range index with the same values.",
+                    ValueWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+
         # Get attributes of the index
         has_index = index is not None
         date_index = isinstance(index, (DatetimeIndex, PeriodIndex))
@@ -936,7 +961,7 @@ class TimeSeriesModel(base.LikelihoodModel):
                 "cannot be generated. To use the model for forecasting, use on the "
                 "supported classes of index.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if date_index and not has_freq:
             warnings.warn(
@@ -944,7 +969,7 @@ class TimeSeriesModel(base.LikelihoodModel):
                 " associated frequency information and so will be"
                 " ignored when e.g., forecasting.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if date_index and not is_monotonic:
             warnings.warn(
@@ -952,7 +977,7 @@ class TimeSeriesModel(base.LikelihoodModel):
                 " monotonic and so will be ignored when e.g."
                 " forecasting.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if has_nonconsecutive_periods:
             warnings.warn(
@@ -963,7 +988,7 @@ class TimeSeriesModel(base.LikelihoodModel):
                 " CustomBusinessDay) if the gaps follow a calendar rule, or"
                 " reindex the data to consecutive periods.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         # Construct the internal index
@@ -1124,6 +1149,113 @@ class TimeSeriesModel(base.LikelihoodModel):
             index_generated=self._index_generated,
             data=self.data,
         )
+
+    def _match_new_exog(self, exog, nrows, name="exog", k_exog=None):
+        """
+        Match the labels of out-of-sample exog to the periods and the exog
+
+        Parameters
+        ----------
+        exog : array_like
+            Values of the exogenous variables in the periods after the end
+            of the sample, one row per period, as the user passed them.
+        nrows : int
+            The number of periods after the sample that `exog` must cover.
+            Its rows are matched only if it has this many.
+        name : str, optional
+            The name of the argument, used in messages.
+        k_exog : int, optional
+            The number of columns of `exog`, which are the last `k_exog`
+            columns of the exog of the model (before them, ARIMA holds its
+            trend). `exog` with another number of columns is returned
+            unchanged. None to leave the columns alone.
+
+        Returns
+        -------
+        exog
+            `exog` reordered to the periods and the exog of the model if its
+            labels are matched (see :func:`match_by_labels`), otherwise
+            `exog` itself.
+
+        Notes
+        -----
+        The rows are matched to the index of the forecasts, if the model
+        has a date index or a range index. A model whose index is the
+        default index (0, 1, ..., nobs - 1) has no labels: its forecast
+        index is then used only for `exog` whose index has its labels in
+        another order, so that other labels are paired by position. The
+        columns of a DataFrame are matched to the column names of the exog
+        of the model, if it had any.
+        """
+        if not isinstance(exog, (pd.Series, pd.DataFrame)):
+            return exog
+        if k_exog is not None and (exog.shape[1] if exog.ndim == 2 else 1) != k_exog:
+            # The check of the shape that follows raises
+            return exog
+        orig = self.data.orig_exog
+        columns = None
+        if k_exog is not None and isinstance(orig, pd.DataFrame):
+            columns = orig.columns[orig.shape[1] - k_exog :]
+        elif k_exog == 1 and isinstance(orig, pd.Series) and orig.name is not None:
+            columns = pd.Index([orig.name])
+        if (
+            columns is not None
+            and isinstance(exog, pd.DataFrame)
+            and exog.shape[1] == len(columns)
+        ):
+            exog = match_by_labels(
+                exog,
+                names=[name],
+                reference=columns,
+                reference_name="the exog names of the model",
+                axis=1,
+                stacklevel=None,
+            ).arrays[0]
+        if self._index_none or self._index_generated or len(exog) != nrows:
+            return exog
+        row_labels = self.data.row_labels
+        if row_labels is not None and not (
+            len(row_labels) == len(self._index) and row_labels.equals(self._index)
+        ):
+            # The index of the model is not the labels of its data (SARIMAX
+            # with simple differencing and an integer index), so the labels
+            # of its forecasts are not those of the periods after the sample
+            return exog
+        nobs = len(self.endog)
+        # get_prediction_index sets the predict_* attributes of the data it
+        # is given, which the results use, so it gets a stand-in. Without a
+        # forecast index, the rows are paired by position.
+        try:
+            index = get_prediction_index(
+                nobs,
+                nobs + nrows - 1,
+                nobs,
+                base_index=self._index,
+                silent=True,
+                index_none=self._index_none,
+                index_generated=self._index_generated,
+                data=SimpleNamespace(row_labels=self.data.row_labels),
+            )[3]
+        except (KeyError, TypeError, ValueError):
+            return exog
+        if index is None or len(index) != nrows:
+            return exog
+        if is_default_index(self._index):
+            labels = exog.index
+            same = (
+                labels.nlevels == 1
+                and labels.isin(index).all()
+                and index.isin(labels).all()
+            )
+            if not same:
+                return exog
+        return match_by_labels(
+            exog,
+            names=[name],
+            reference=index,
+            reference_name="the forecast index",
+            stacklevel=None,
+        ).arrays[0]
 
     def _get_exog_names(self):
         return self.data.xnames

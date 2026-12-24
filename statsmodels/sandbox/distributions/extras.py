@@ -23,6 +23,7 @@ from scipy.stats import distributions
 
 from statsmodels.distributions import skewt as _skewt
 from statsmodels.stats.moment_helpers import mc2mvsk, mvsk2mc
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 try:
     from scipy.stats._mvn import mvndst
@@ -54,9 +55,10 @@ def _deprecation_message(name, replacement):
 
 
 def _deprecated(name, replacement=None):
-    # stacklevel 3: the caller of the deprecated function or class
     warnings.warn(
-        _deprecation_message(name, replacement), FutureWarning, stacklevel=3
+        _deprecation_message(name, replacement),
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 
@@ -461,7 +463,9 @@ class _Transf_gen(distributions.rv_continuous):
         self.kls = kls  # (self.u_args, self.u_kwargs)
         # possible to freeze the underlying distribution
 
-        super().__init__(a=a, b=b, name=name, longname=longname)
+        super().__init__(
+            a=a, b=b, name=name, shapes=kls.shapes, longname=longname
+        )
 
     def _rvs(self, *args, size=None, random_state=None):
         # The variable is func of the underlying one, as in _cdf and _ppf
@@ -492,9 +496,7 @@ class Transf_gen(_Transf_gen):
        ``Transf_gen`` is deprecated and will be removed in statsmodels
        0.18.0. Use the distribution of the transformed variable in
        ``scipy.stats`` or, with SciPy >= 1.15, a transformation of
-       ``scipy.stats.make_distribution`` instead. It is known to pass no
-       shape parameters to the underlying distribution: they are taken as
-       loc and scale of the transformed distribution.
+       ``scipy.stats.make_distribution`` instead.
     """
 
     def __init__(self, kls, func, funcinv, *args, **kwargs):
@@ -1293,5 +1295,5 @@ def __getattr__(name):
         msg = _deprecation_message(name, replacement)
     else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    warnings.warn(msg, FutureWarning, stacklevel=2)
+    warnings.warn(msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
     return obj

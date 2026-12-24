@@ -16,14 +16,15 @@ import pandas as pd
 from scipy.linalg import qr
 
 from statsmodels.iolib.summary import d_or_f
-from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     bool_like,
     float_like,
+    int_like,
     is_int_like,
-    required_int_like,
     string_like,
 )
+from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.tsatools import freq_to_period
 
 if TYPE_CHECKING:
@@ -196,7 +197,7 @@ class DeterministicTerm(ABC):
             "extending. The index is set will contain the position relative "
             "to the data length.",
             UserWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         nobs = index.shape[0]
         return pd.RangeIndex(nobs + 1, nobs + steps + 1)
@@ -220,7 +221,7 @@ class TimeTrendDeterministicTerm(DeterministicTerm, ABC):
 
     def __init__(self, constant: bool = True, order: int = 0) -> None:
         self._constant = bool_like(constant, "constant")
-        self._order = required_int_like(order, "order")
+        self._order = int_like(order, "order")
         if self._order < 0:
             raise ValueError(f"order must be non-negative, got {self._order}.")
 
@@ -399,8 +400,8 @@ class Seasonality(DeterministicTerm):
     _is_dummy = True
 
     def __init__(self, period: int, initial_period: int = 1) -> None:
-        self._period = required_int_like(period, "period")
-        self._initial_period = required_int_like(initial_period, "initial_period")
+        self._period = int_like(period, "period")
+        self._initial_period = int_like(initial_period, "initial_period")
         if period < 2:
             raise ValueError("period must be >= 2")
         if not 1 <= self._initial_period <= period:
@@ -496,7 +497,7 @@ class FourierDeterministicTerm(DeterministicTerm, ABC):
     """Abstract Base Class for all Fourier Deterministic Terms"""
 
     def __init__(self, order: int) -> None:
-        self._order = required_int_like(order, "terms")
+        self._order = int_like(order, "terms")
 
     @property
     def order(self) -> int:
@@ -789,7 +790,7 @@ class CalendarFourier(CalendarDeterministicTerm, FourierDeterministicTerm):
     ) -> None:
         super().__init__(freq, map_start_anchored=map_start_anchored)
         FourierDeterministicTerm.__init__(self, order)
-        self._order = required_int_like(order, "terms")
+        self._order = int_like(order, "terms")
 
     @property
     def _columns(self) -> list[str]:
@@ -1357,9 +1358,9 @@ class DeterministicProcess:
         self._validate_index()
         period = float_like(period, "period", optional=True)
         self._constant = constant = bool_like(constant, "constant")
-        self._order = required_int_like(order, "order")
+        self._order = int_like(order, "order")
         self._seasonal = seasonal = bool_like(seasonal, "seasonal")
-        self._fourier = required_int_like(fourier, "fourier")
+        self._fourier = int_like(fourier, "fourier")
         additional_terms = tuple(additional_terms)
         self._cached_in_sample = None
         self._drop = bool_like(drop, "drop")
@@ -1374,7 +1375,7 @@ you can pass additional components using the additional_terms input.""")
             if period is None:
                 self._period = period = freq_to_period(self._index_freq)
         if seasonal:
-            period = required_int_like(period, "period")
+            period = int_like(period, "period")
             self._deterministic_terms.append(Seasonality(period))
         elif fourier:
             period = float_like(period, "period")
@@ -1519,7 +1520,7 @@ you can pass additional components using the additional_terms input.""")
                the forecast index. Before, it had the rows and index of the
                sample.
         """
-        steps = required_int_like(steps, "steps")
+        steps = int_like(steps, "steps")
         if self._retain_cols is None:
             self.in_sample()
         index = self._index
@@ -1686,8 +1687,8 @@ RangeIndex, and integral Indexes with a constant step can be extended \
 when producing out-of-sample forecasts.
 """)
         if type(self._index) is pd.RangeIndex or is_int_index(self._index):
-            start = required_int_like(start, "start")
-            stop = required_int_like(stop, "stop")
+            start = int_like(start, "start")
+            stop = int_like(stop, "stop")
             # Add 1 to ensure that the end point is inclusive
             stop += 1
             return self._range_from_range_index(start, stop)

@@ -10,9 +10,13 @@ import warnings
 import numpy as np
 
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, SpecificationWarning
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch, add_constant
-from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.estimators.burg import burg
 from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
@@ -193,7 +197,7 @@ def gls(
             " differenced to eliminate integration prior to GLS"
             " parameter estimation.",
             SpecificationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         endog = diff(
             endog,
@@ -397,7 +401,7 @@ def gls(
                 " reducing the required tolerance using the"
                 " `tolerance` argument.",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
     # Construct final results

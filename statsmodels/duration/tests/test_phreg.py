@@ -1140,6 +1140,30 @@ def test_predict_array_like(kind, pred_type):
     assert_allclose(pred.predicted_values, expected, rtol=1e-12)
 
 
+def test_model_predict_exog_dataframe_nan():
+    # PHReg.predict used a DataFrame exog as is: the standard errors were a
+    # Series, and the sum over the columns skipped NaN, which gave 0
+    time, status, exog, _, _, _ = _baseline_hazard_data()
+    res = PHReg(time, exog, status).fit(disp=0)
+    exog_nan = exog[:8].copy()
+    exog_nan[[2, 5], [0, 1]] = np.nan
+    frame = pd.DataFrame(exog_nan, columns=["x1", "x2"], index=np.arange(8) + 100)
+    kwds = {"cov_params": res.cov_params(), "pred_type": "lhr"}
+    pred = res.model.predict(res.params, exog=frame, **kwds)
+    se = np.sqrt(np.einsum("ij,jk,ik->i", exog_nan, res.cov_params(), exog_nan))
+    assert_equal(np.isnan(se), np.isin(np.arange(8), [2, 5]))
+    assert isinstance(pred.standard_errors, np.ndarray)
+    assert_allclose(pred.standard_errors, se, rtol=1e-12)
+    assert_allclose(pred.predicted_values, exog_nan @ res.params, rtol=1e-12)
+    # the ndarray exog and the results' predict
+    for expected in (
+        res.model.predict(res.params, exog=exog_nan, **kwds),
+        res.predict(exog=frame),
+    ):
+        assert_allclose(pred.standard_errors, expected.standard_errors, rtol=1e-12)
+        assert_allclose(pred.predicted_values, expected.predicted_values, rtol=1e-12)
+
+
 def test_predict_invalid_arguments():
     time, status, exog, _, _, _ = _baseline_hazard_data()
     res = PHReg(time, exog, status).fit(disp=0)

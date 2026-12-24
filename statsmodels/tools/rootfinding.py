@@ -13,7 +13,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy import optimize
 
-from statsmodels.tools.validation import is_int_like
+from statsmodels.tools._validation import is_int_like
 
 
 class BrentqExpandingInfo(NamedTuple):

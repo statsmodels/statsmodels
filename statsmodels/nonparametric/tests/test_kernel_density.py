@@ -578,6 +578,7 @@ class TestKDEMultivariate(KDETestBase):
     @pytest.mark.parametrize(
         "nobs, randomize", [(1001, False), (1010, False), (30, False), (30, True)]
     )
+    @pytest.mark.joblib
     def test_efficient_sub_samples_not_of_size_n_sub(self, nobs, randomize):
         # If n_sub does not divide nobs, a last block had nobs % n_sub
         # observations, possibly fewer than the variables, and the scale
@@ -629,6 +630,7 @@ class TestKDEMultivariate(KDETestBase):
 
     @pytest.mark.parametrize("bw", ["normal_reference", "cv_ml"])
     @pytest.mark.parametrize("var_type", ["cc", "co"])
+    @pytest.mark.joblib
     def test_efficient_rescales_block_bandwidth(self, var_type, bw):
         # The efficient bandwidth is the one of the sub-samples, rescaled from
         # n_sub to nobs with the rate n ** (-1 / (4 + q)) of a continuous and
@@ -658,6 +660,7 @@ class TestKDEMultivariate(KDETestBase):
         assert_allclose(dens.bw, bw_block * (data.shape[0] / n_sub) ** rate, rtol=1e-12)
 
     @pytest.mark.parametrize("return_median", [True, False])
+    @pytest.mark.joblib
     def test_efficient_aggregates_block_scale_factors(self, return_median):
         # The scale factor of a block is its bandwidth divided by
         # std * n_sub ** (-1 / 5), the efficient bandwidth is the median or
@@ -691,6 +694,7 @@ class TestKDEMultivariate(KDETestBase):
         expected = agg(scales) * np.std(x) * 90 ** (-1 / 5)
         assert_allclose(dens.bw, expected, rtol=1e-12)
 
+    @pytest.mark.joblib
     def test_efficient_randomize_return_only_bw(self):
         # With return_only_bw the bandwidth is the median of the bandwidths
         # of the sub-samples.  With randomize the n_res sub-samples are the
@@ -721,6 +725,7 @@ class TestKDEMultivariate(KDETestBase):
         # the shuffles give different sub-samples
         assert np.ptp(bw_sub) > 0.01
 
+    @pytest.mark.joblib
     def test_efficient_return_only_bw_of_blocks(self):
         # Without randomize the sub-samples are consecutive blocks of n_sub
         # rows
@@ -1001,6 +1006,7 @@ class TestKDEMultivariateConditional(KDETestBase):
         npt.assert_allclose(dens_efficient.bw, bw_expected, atol=0, rtol=1e-3)
 
     @pytest.mark.parametrize("bw", ["normal_reference", "cv_ml"])
+    @pytest.mark.joblib
     def test_efficient_rescales_block_bandwidth(self, bw):
         # As for KDEMultivariate: all blocks of the tiled data are the same
         # sample, so the efficient bandwidth is the bandwidth of a block
@@ -1052,7 +1058,9 @@ class TestKDEMultivariateConditional(KDETestBase):
     @pytest.mark.filterwarnings(
         "ignore:The normal reference bandwidths of this model will change:FutureWarning"
     )
-    @pytest.mark.parametrize("efficient", [False, True])
+    @pytest.mark.parametrize(
+        "efficient", [False, pytest.param(True, marks=pytest.mark.joblib)]
+    )
     def test_bw_default_is_normal_reference(self, efficient):
         # GH 3933: bw was documented as optional with the default
         # normal_reference, but was a required argument
@@ -1244,7 +1252,9 @@ def _efficient_kde_of_grids():
             ),
             id="conditional",
         ),
-        pytest.param(_efficient_kde_of_mixed_data, id="efficient"),
+        pytest.param(
+            _efficient_kde_of_mixed_data, id="efficient", marks=pytest.mark.joblib
+        ),
         pytest.param(
             lambda: KDEMultivariate(np.column_stack((HEAVY, GRID)), "cc", rng=0),
             id="continuous-kde",
@@ -1255,7 +1265,11 @@ def _efficient_kde_of_grids():
             ),
             id="continuous-conditional",
         ),
-        pytest.param(_efficient_kde_of_heavy_data, id="continuous-efficient"),
+        pytest.param(
+            _efficient_kde_of_heavy_data,
+            id="continuous-efficient",
+            marks=pytest.mark.joblib,
+        ),
     ],
 )
 def test_normal_reference_bw_warns(construct):
@@ -1287,7 +1301,7 @@ def test_normal_reference_bw_warns(construct):
             ),
             id="conditional",
         ),
-        pytest.param(_efficient_kde_of_grids, id="efficient"),
+        pytest.param(_efficient_kde_of_grids, id="efficient", marks=pytest.mark.joblib),
     ],
 )
 def test_normal_reference_warning_only_if_bandwidths_change(construct):
@@ -1472,6 +1486,7 @@ def test_cv_ml_bw_is_constrained_optimum():
 
 
 @pytest.mark.parametrize("var_type, upper", [("u", 0.75), ("o", 1.0)])
+@pytest.mark.joblib
 def test_efficient_normal_reference_bw_of_discrete_variable_in_range(var_type, upper):
     # The codes are on a large scale, so the bandwidths of the sub samples,
     # which the efficient estimation scales up to the full sample, are far
@@ -1492,6 +1507,7 @@ def test_efficient_normal_reference_bw_of_discrete_variable_in_range(var_type, u
 
 
 @pytest.mark.parametrize("bw", ["cv_ml", "cv_ls"])
+@pytest.mark.joblib
 def test_efficient_cv_bw_of_unordered_variable_scales_bound(bw):
     # The balanced sub samples of 60 observations have the bandwidth 3 / 4,
     # the bound of 4 levels, and the full sample of 300 observations has the
@@ -2341,7 +2357,7 @@ def test_kdemultivariate_invalid_bw_raises():
     data = np.tile(np.linspace(-2.0, 2.0, 50)[:, None], (1, 2))
     with pytest.raises(ValueError, match="bw must be positive"):
         KDEMultivariate(data, var_type="cc", bw=[-0.5, 0.5])
-    with pytest.raises(ValueError, match="bw must be one of"):
+    with pytest.raises(ValueError, match="bw must be one of: 'normal_reference'"):
         KDEMultivariate(data, var_type="cc", bw="bogus")
     dens = KDEMultivariate(data, var_type="cc", bw=[0.5, 0.5]).pdf([0, 0])
     assert dens > 0
@@ -2378,6 +2394,7 @@ def _randomized():
         pytest.param(
             lambda: KDEMultivariate(np.arange(20.0), "c", defaults=_randomized()),
             id="kde",
+            marks=pytest.mark.joblib,
         ),
         pytest.param(
             lambda: nparam.KDEMultivariateConditional(
@@ -2389,6 +2406,7 @@ def _randomized():
                 defaults=_randomized(),
             ),
             id="conditional",
+            marks=pytest.mark.joblib,
         ),
         pytest.param(
             lambda: nparam.KernelReg(
@@ -2399,6 +2417,7 @@ def _randomized():
                 defaults=_randomized(),
             ),
             id="kernelreg",
+            marks=pytest.mark.joblib,
         ),
         pytest.param(
             lambda: nparam.KernelCensoredReg(
@@ -2410,6 +2429,7 @@ def _randomized():
                 defaults=_randomized(),
             ),
             id="censored",
+            marks=pytest.mark.joblib,
         ),
         pytest.param(_test_reg_coef_c, id="testregcoefc"),
         pytest.param(lambda: _kernel_reg().sig_test([0], nboot=2), id="sig_test"),
@@ -2458,6 +2478,7 @@ def test_rng_warning_points_at_caller(construct):
                 defaults=nparam.EstimatorSettings(efficient=True, n_sub=10, n_jobs=1),
             ),
             id="kde-blocks",
+            marks=pytest.mark.joblib,
         ),
         pytest.param(
             lambda: nparam.KDEMultivariateConditional(

@@ -3,5 +3,5 @@
   They took the expanded design with one row per observation and threshold,
   and returned the probabilities ``P(y > c)`` of the thresholds, stacked into a
   1d array. Use ``fittedvalues`` for the stacked fitted probabilities.
-  ``fittedvalues``, ``resid``, ``get_prediction`` and ``get_margeff`` are
-  unchanged. :issue:`12194`, :pr:`12195`
+  ``fittedvalues``, ``resid`` and ``get_prediction`` are unchanged.
+  :issue:`12194`, :pr:`12195`

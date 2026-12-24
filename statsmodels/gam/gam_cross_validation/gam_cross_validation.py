@@ -12,6 +12,7 @@ import warnings
 import numpy as np
 
 from statsmodels.gam.smooth_basis import GenericSmoothers, UnivariateGenericSmoother
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class BaseCV(metaclass=ABCMeta):
@@ -300,7 +301,7 @@ class BasePenaltiesPathCV(metaclass=ABCMeta):  # noqa: B024
             "and will be removed after statsmodels 0.18 is released. Use "
             "MultivariateGAMCVPath instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self.alphas = alphas
         self.alpha_cv = None

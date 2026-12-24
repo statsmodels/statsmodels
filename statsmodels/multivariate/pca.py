@@ -7,14 +7,22 @@ Modified by Kevin Sheppard
 import numpy as np
 import pandas as pd
 
-from statsmodels.tools.sm_exceptions import EstimationWarning, ValueWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import (
+    EstimationWarning,
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
+
+# A residual sum of squares at most this multiple of the total sum of squares
+# is 0 up to rounding, so the components found so far span the data
+_SSR_ZERO_RTOL = 1000 * np.finfo(np.float64).eps
 
 
 def _norm(x):
@@ -233,7 +241,7 @@ class PCA:
 
     References
     ----------
-    .. [*] J. Bai and S. Ng, "Determining the number of factors in approximate
+    .. [1] J. Bai and S. Ng, "Determining the number of factors in approximate
        factor models," Econometrica, vol. 70, number 1, pp. 191-221, 2002
 
     Examples
@@ -324,7 +332,9 @@ class PCA:
                 "computed from data. The maximum number of components is "
                 "the minimum of the number of observations or variables"
             )
-            warnings.warn(warn, ValueWarning, stacklevel=2)
+            warnings.warn(
+                warn, ValueWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
             self._ncomp = min_dim
 
         # Workaround to avoid instance methods in __dict__
@@ -459,7 +469,9 @@ use one of the methods for adjusting data for missing-values."""
             warn = f"""\
 Many series are being down weighted by GLS. Of the {nvar} series, the GLS
 estimates are based on only {eff_series} (effective) series."""
-            warnings.warn(warn, EstimationWarning, stacklevel=2)
+            warnings.warn(
+                warn, EstimationWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         self.weights = weights
 
@@ -559,7 +571,7 @@ estimates are based on only {eff_series} (effective) series."""
         # Once the residual sum of squares is 0 up to rounding, the rank of
         # the data is reached, and further components would be fitted to the
         # rounding noise
-        ssr_zero = 1000 * np.finfo(np.float64).eps * (x**2).sum()
+        ssr_zero = _SSR_ZERO_RTOL * (x**2).sum()
         n_found = ncomp
         for i in range(ncomp):
             if (x**2).sum() <= ssr_zero:
@@ -676,7 +688,7 @@ estimates are based on only {eff_series} (effective) series."""
                     "This is the maximum number of components "
                     "that can be extracted.",
                     EstimationWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
                 self._ncomp = num_good
@@ -715,7 +727,7 @@ estimates are based on only {eff_series} (effective) series."""
         ess = self._ess
         # A residual sum of squares within rounding error of 0, as with all
         # components, is 0: its log would be the log of rounding noise
-        invalid = ess <= 1000 * np.finfo(np.float64).eps * self._tss
+        invalid = ess <= _SSR_ZERO_RTOL * self._tss
         if invalid.any():
             last_obs = (np.where(invalid)[0]).min()
             ess = ess[:last_obs]

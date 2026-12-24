@@ -11,6 +11,8 @@ import warnings
 
 import numpy as np
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 
 def pca(data, keepdim=0, normalize=0, demean=True):
     """principal components with eigenvector decomposition
@@ -60,7 +62,7 @@ def pca(data, keepdim=0, normalize=0, demean=True):
         "removed in statsmodels 0.18.0. Use "
         "statsmodels.multivariate.pca.PCA instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     x = np.array(data)
     # make copy so original does not change, maybe not necessary anymore
@@ -143,7 +145,7 @@ def pcasvd(data, keepdim=0, demean=True):
         "removed in statsmodels 0.18.0. Use "
         'statsmodels.multivariate.pca.PCA with method="svd" instead.',
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     nobs, nvars = data.shape
     # print nobs, nvars, keepdim

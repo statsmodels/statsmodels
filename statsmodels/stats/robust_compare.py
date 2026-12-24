@@ -8,7 +8,7 @@ Author: Josef Perktold
 
 import numpy as np
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     float_like,
     is_float_like,

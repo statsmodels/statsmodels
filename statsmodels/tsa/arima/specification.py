@@ -7,8 +7,13 @@ License: BSD-3
 import numpy as np
 import pandas as pd
 
+from statsmodels.tools._validation import (
+    PandasWrapper,
+    array_like,
+    is_int_like,
+    string_like,
+)
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.validation import array_like, string_like
 from statsmodels.tsa.arima.tools import standardize_lag_order, validate_basic
 from statsmodels.tsa.base.tsa_model import TimeSeriesModel
 from statsmodels.tsa.statespace.tools import (
@@ -262,6 +267,10 @@ class SARIMAXSpecification:
         self.enforce_stationarity = enforce_stationarity
         self.enforce_invertibility = enforce_invertibility
         self.concentrate_scale = concentrate_scale
+        # A NumPy integer such as int8 keeps its dtype in the time trend
+        # arithmetic and overflows there
+        if is_int_like(trend_offset, strict=True):
+            trend_offset = int(trend_offset)
         self.trend_offset = trend_offset
 
         # Validate that we were not given conflicting specifications
@@ -474,8 +483,9 @@ class SARIMAXSpecification:
             if exog is None:
                 exog = trend_data
             elif exog_is_pandas:
-                trend_data = pd.DataFrame(trend_data, index=exog.index,
-                                          columns=self.construct_trend_names())
+                trend_data = PandasWrapper(exog).wrap(
+                    trend_data, columns=self.construct_trend_names()
+                )
                 exog = pd.concat([trend_data, exog], axis=1)
             else:
                 exog = np.c_[trend_data, exog]

@@ -142,9 +142,6 @@ helper functions for kernel bandwidths
    bw_silverman
    select_bandwidth
 
-There are some examples for nonlinear functions in
-:mod:`statsmodels.nonparametric.dgp_examples`
-
 
 Asymmetric Kernels
 ------------------

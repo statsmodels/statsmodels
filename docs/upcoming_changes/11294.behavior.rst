@@ -1,5 +1,7 @@
-- :func:`~statsmodels.stats.diagnostic.linear_rainbow` now refits the
-  central subset with ``WLS`` or ``GLS`` (using subset weights or ``sigma``)
-  instead of unweighted ``OLS``. The statistic and the p-value change for
-  ``WLS`` and ``GLS`` results; ``OLS`` and ``GLSAR`` results are unchanged.
-  :pr:`11294`
+- :func:`~statsmodels.stats.diagnostic.linear_rainbow` of a ``WLS`` result, or
+  of a ``GLS`` result with a ``sigma``, is now the F test against the model
+  with one dummy variable for each observation outside the central subset. The
+  subset was fit by unweighted ``OLS`` before, so the test could reject a
+  correct linear model too rarely with unequal weights and too often with a
+  correlated ``sigma``. The results for ``OLS``, ``GLSAR`` and ``GLS`` without
+  ``sigma`` are unchanged. :pr:`11294`

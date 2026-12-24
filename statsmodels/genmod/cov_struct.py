@@ -15,14 +15,15 @@ import pandas as pd
 from scipy import linalg as spl
 
 from statsmodels.stats.correlation_tools import cov_nearest
+from statsmodels.tools._validation import array_like, bool_like, string_like
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     NotImplementedWarning,
     OutputWarning,
     SingularMatrixWarning,
+    _stacklevel_outside_statsmodels,
 )
-from statsmodels.tools.validation import bool_like, string_like
 
 
 class CovStruct:
@@ -83,6 +84,13 @@ class CovStruct:
         params : sequence of float
             Working values for the regression parameters.
         """
+        raise NotImplementedError
+
+    def _dep_stats(self):
+        """Additive cluster sums behind `update`, or None if not poolable."""
+
+    def _dep_params_from_stats(self, stats):
+        """Set `dep_params` from (possibly pooled) `_dep_stats` sums."""
         raise NotImplementedError
 
     def covariance_matrix(self, endog_expval, index):
@@ -178,7 +186,11 @@ class CovStruct:
                 cov_adjust += 1
                 msg = "At least one covariance matrix was not PSD "
                 msg += "and required projection."
-                warnings.warn(msg, SingularMatrixWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    SingularMatrixWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
         self.cov_adjust.append(cov_adjust)
 
@@ -188,7 +200,7 @@ class CovStruct:
                 "Unable to condition covariance matrix to an SPD "
                 "matrix using cov_nearest",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             vmat = np.diag(np.diag(vmat))
             vco = spl.cho_factor(vmat)
@@ -310,7 +322,9 @@ class Unstructured(CovStruct):
 
     @Appender(CovStruct.update.__doc__)
     def update(self, params):
+        self._dep_params_from_stats(self._dep_stats())
 
+    def _dep_stats(self):
         endog = self.model.endog_li
         varfunc = self.model.family.variance
         cached_means = self.model.cached_means
@@ -337,8 +351,12 @@ class Unstructured(CovStruct):
                 sw = np.ones(len(resid))
             csum[np.ix_(ix, ix)] += np.outer(sw, sw)
             cov[np.ix_(ix, ix)] += np.outer(sw * resid, sw * resid)
+        return csum, cov
+
+    def _dep_params_from_stats(self, stats):
+        csum, cov = stats
         ddof = self.model.ddof_scale
-        cov /= csum - ddof
+        cov = cov / (csum - ddof)
 
         sd = np.sqrt(np.diag(cov))
         cov /= np.outer(sd, sd)
@@ -356,6 +374,73 @@ class Unstructured(CovStruct):
             time positions.
         """
         return f"Estimated covariance structure:\n{self.dep_params}"
+
+
+class Fixed(Unstructured):
+    """
+    A fixed working correlation matrix given by the user.
+
+    As for `Unstructured`, a `time` argument of integer dtype must be
+    provided when creating the GEE. It gives the row and column of the
+    correlation matrix that belong to each observation. The correlation
+    matrix is not estimated.
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    corr : array_like
+        The working correlation matrix of the observations at all time
+        positions. It must be symmetric and positive definite, with ones on
+        the diagonal.
+
+    See Also
+    --------
+    Unstructured
+        Estimates the correlation matrix instead.
+    """
+
+    def __init__(self, corr):
+
+        super().__init__()
+        corr = array_like(corr, "corr", ndim=2)
+        if corr.shape[0] != corr.shape[1]:
+            raise ValueError("corr must be a square matrix")
+        if not np.allclose(corr, corr.T) or not np.allclose(np.diag(corr), 1):
+            raise ValueError("corr must be symmetric with ones on the diagonal")
+        # relative to rounding error, so that singular matrices are rejected
+        eigs = np.linalg.eigvalsh(corr)
+        if eigs[0] <= len(corr) * np.finfo(float).eps * eigs[-1]:
+            raise ValueError("corr must be positive definite")
+        self._corr = corr
+
+    @Appender(CovStruct.initialize.__doc__)
+    def initialize(self, model):
+
+        super().initialize(model)
+        time = self.model.time[:, 0]
+        if time.min() < 0 or time.max() >= self._corr.shape[0]:
+            raise ValueError(
+                f"time has a value outside 0, ..., {self._corr.shape[0] - 1}"
+            )
+        self.dep_params = self._corr.copy()
+
+    @Appender(CovStruct.update.__doc__)
+    def update(self, params):
+        # the correlation is fixed
+        pass
+
+    def summary(self):
+        """
+        Return a text summary of the fixed correlation matrix.
+
+        Returns
+        -------
+        str
+            The fixed correlation matrix of the observations at all time
+            positions.
+        """
+        return f"Fixed correlation structure:\n{self.dep_params}"
 
 
 class Exchangeable(CovStruct):
@@ -396,14 +481,18 @@ class Exchangeable(CovStruct):
 
     @Appender(CovStruct.update.__doc__)
     def update(self, params):
-
         if self.bias_correction:
             self._update_maee()
             return
 
-        endog = self.model.endog_li
+        self._dep_params_from_stats(self._dep_stats())
 
-        nobs = self.model.nobs
+    def _dep_stats(self):
+        if self.bias_correction:
+            # MAEE is not additive across clusters
+            return None
+
+        endog = self.model.endog_li
 
         varfunc = self.model.family.variance
 
@@ -433,7 +522,10 @@ class Exchangeable(CovStruct):
             fsum2 += (sw.sum() ** 2 - np.sum(sw * sw)) / 2
             ngrp = len(resid)
             n_pairs += 0.5 * ngrp * (ngrp - 1)
+        return scale, fsum1, residsq_sum, fsum2, n_pairs, self.model.nobs
 
+    def _dep_params_from_stats(self, stats):
+        scale, fsum1, residsq_sum, fsum2, n_pairs, nobs = stats
         ddof = self.model.ddof_scale
         scale /= fsum1 * (nobs - ddof) / float(nobs)
         residsq_sum /= scale
@@ -597,14 +689,13 @@ class Nested(CovStruct):
                 "weights not implemented for nested cov_struct, "
                 "using unweighted covariance estimate",
                 NotImplementedWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         # A bit of processing of the nest data
-        id_matrix = np.asarray(self.model.dep_data)
-        if id_matrix.ndim == 1:
-            id_matrix = id_matrix[:, None]
-        self.id_matrix = id_matrix
+        self.id_matrix = array_like(
+            self.model.dep_data, "dep_data", dtype=None, mindim=2
+        )
 
         endog = self.model.endog_li
         designx, ilabels = [], []
@@ -773,7 +864,7 @@ class Stationary(CovStruct):
             warnings.warn(
                 "grid=True will become default in a future version",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         self.max_lag = max_lag
@@ -798,6 +889,33 @@ class Stationary(CovStruct):
         else:
             self.update_nogrid(params)
 
+    def _dep_stats(self):
+        if self.grid:
+            return self._dep_stats_grid()
+        return self._dep_stats_nogrid()
+
+    def _dep_params_from_stats(self, stats):
+        if self.grid:
+            self._dep_params_from_stats_grid(stats)
+        else:
+            self._dep_params_from_stats_nogrid(stats)
+
+    def _dep_params_from_stats_grid(self, stats):
+        dep_params, ngrp = stats
+        # A lag without pairs has no information; it is not used by any group.
+        dep_params = dep_params / np.maximum(ngrp, 1)
+        dep_params /= dep_params[0]
+        self.dep_params = dep_params
+
+    def _dep_params_from_stats_nogrid(self, stats):
+        dep_params, dn, resid_ssq, resid_ssq_n = stats
+        dep_params = dep_params.copy()
+        i0 = np.flatnonzero(dn > 0)
+        dep_params[i0] /= dn[i0]
+        resid_msq = resid_ssq / resid_ssq_n
+        dep_params /= resid_msq
+        self.dep_params = dep_params
+
     def update_grid(self, params):
         """
         Update the dependence parameters for equally spaced data.
@@ -812,7 +930,9 @@ class Stationary(CovStruct):
         params : sequence of float
             Working values for the regression parameters.
         """
+        self._dep_params_from_stats_grid(self._dep_stats_grid())
 
+    def _dep_stats_grid(self):
         endog = self.model.endog_li
         cached_means = self.model.cached_means
         varfunc = self.model.family.variance
@@ -831,11 +951,7 @@ class Stationary(CovStruct):
                 v = resid[j:]
                 dep_params[j] += np.sum(resid[0:-j] * v) / len(v)
                 ngrp[j] += 1
-
-        # A lag without pairs has no information; it is not used by any group.
-        dep_params /= np.maximum(ngrp, 1)
-        dep_params /= dep_params[0]
-        self.dep_params = dep_params
+        return dep_params, ngrp
 
     def update_nogrid(self, params):
         """
@@ -851,7 +967,9 @@ class Stationary(CovStruct):
         params : sequence of float
             Working values for the regression parameters.
         """
+        self._dep_params_from_stats_nogrid(self._dep_stats_nogrid())
 
+    def _dep_stats_nogrid(self):
         endog = self.model.endog_li
         cached_means = self.model.cached_means
         varfunc = self.model.family.variance
@@ -885,12 +1003,7 @@ class Stationary(CovStruct):
             if len(ii) > 0:
                 dn[ii] += 1
                 dep_params[ii] += vs[ii] / vd[ii]
-
-        i0 = np.flatnonzero(dn > 0)
-        dep_params[i0] /= dn[i0]
-        resid_msq = resid_ssq / resid_ssq_n
-        dep_params /= resid_msq
-        self.dep_params = dep_params
+        return dep_params, dn, resid_ssq, resid_ssq_n
 
     @Appender(CovStruct.covariance_matrix.__doc__)
     def covariance_matrix(self, endog_expval, index):
@@ -1067,7 +1180,7 @@ class Autoregressive(CovStruct):
             warnings.warn(
                 "grid=True will become default in a future version",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         self.grid = bool(grid)
         if not self.grid:
@@ -1095,6 +1208,8 @@ class Autoregressive(CovStruct):
         self._order = []
         designx = []
         for time in model.time_li:
+            # differences of unsigned integer times wrap around
+            time = array_like(time, "time", dtype=np.floating)
             n = time.shape[0]
             dist = np.zeros((n, n))
             for j1 in range(n):
@@ -1125,7 +1240,7 @@ class Autoregressive(CovStruct):
                 "weights not implemented for autoregressive "
                 "cov_struct, using unweighted covariance estimate",
                 NotImplementedWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if self.grid:
@@ -1134,24 +1249,33 @@ class Autoregressive(CovStruct):
             self._update_nogrid(params)
 
     def _update_grid(self, params):
+        self._dep_params_from_stats(self._dep_stats())
+
+    def _dep_stats(self):
+        # only the grid estimator is a ratio of sums
+        if not self.grid:
+            return None
 
         cached_means = self.model.cached_means
-        scale = self.model.estimate_scale()
         varfunc = self.model.family.variance
         endog = self.model.endog_li
 
+        # the scale cancels in the ratio
         lag0, lag1 = 0.0, 0.0
         for i in range(self.model.num_group):
 
             expval, _ = cached_means[i]
-            stdev = np.sqrt(scale * varfunc(expval))
+            stdev = np.sqrt(varfunc(expval))
             resid = (endog[i] - expval) / stdev
 
             n = len(resid)
             if n > 1:
                 lag1 += np.sum(resid[0:-1] * resid[1:]) / (n - 1)
                 lag0 += np.sum(resid**2) / n
+        return lag0, lag1
 
+    def _dep_params_from_stats(self, stats):
+        lag0, lag1 = stats
         self.dep_params = lag1 / lag0
 
     def _update_nogrid(self, params):
@@ -1455,7 +1579,7 @@ class GlobalOddsRatio(CategoricalCovStruct):
                 "data. Use NominalIndependence with the robust covariance (the "
                 "default cov_type) instead.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         self.dep_params = 0.0
 
@@ -1469,7 +1593,7 @@ class GlobalOddsRatio(CategoricalCovStruct):
                 "weights not implemented for GlobalOddsRatio "
                 "cov_struct, using unweighted covariance estimate",
                 NotImplementedWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         # Need to restrict to between-subject pairs
@@ -1686,7 +1810,7 @@ class GlobalOddsRatio(CategoricalCovStruct):
             warnings.warn(
                 "dep_params became inf, resetting to 1",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
     def summary(self):
@@ -1962,7 +2086,7 @@ class Equivalence(CovStruct):
                 "rng is not used and will be removed after statsmodels 0.18 "
                 "is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         super().initialize(model)
@@ -1972,7 +2096,7 @@ class Equivalence(CovStruct):
                 "weights not implemented for equalence cov_struct, "
                 "using unweighted covariance estimate",
                 NotImplementedWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if not hasattr(self, "pairs"):
@@ -1991,7 +2115,7 @@ class Equivalence(CovStruct):
                             "equivalence class contains both variance "
                             "and covariance parameters",
                             OutputWarning,
-                            stacklevel=2,
+                            stacklevel=_stacklevel_outside_statsmodels(),
                         )
                     self._var_classes.add(lb)
                     self.dep_params[lb] = 1

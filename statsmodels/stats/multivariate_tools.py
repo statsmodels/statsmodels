@@ -14,7 +14,8 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 @dataclass(frozen=True, slots=True)
@@ -371,7 +372,6 @@ class CCStatsResult:  # noqa: PLW1641
 
 
 def _warn_df_model():
-    # stacklevel 3: the caller of __getattribute__ or __getitem__
     warnings.warn(
         "The model degrees of freedom of cc_stats, 'df_m' or df_model, are "
         "(k1 * k2 - k1) / 2, where k1 and k2 are the numbers of columns of x1 "
@@ -379,7 +379,7 @@ def _warn_df_model():
         "degrees of freedom. Use x1.shape[1] * x2.shape[1] for the future "
         "value.",
         FutureWarning,
-        stacklevel=3,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 

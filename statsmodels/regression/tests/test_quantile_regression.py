@@ -328,20 +328,6 @@ class TestParzeneHsheather(CheckModelResultsMixin):
         cls.res1, cls.res2 = setup_fun("par", "hsheather")
 
 
-# class TestTriangleBofinger(CheckModelResultsMixin):
-#    @classmethod
-#    def setup_class(cls):
-#        cls.res1, cls.res2 = setup_fun('tri', 'bofinger')
-
-# class TestTriangleChamberlain(CheckModelResultsMixin):
-#    @classmethod
-#    def setup_class(cls):
-#        cls.res1, cls.res2 = setup_fun('tri', 'chamberlain')
-
-# class TestTriangleHsheather(CheckModelResultsMixin):
-#    @classmethod
-#    def setup_class(cls):
-#        cls.res1, cls.res2 = setup_fun('tri', 'hsheather')
 
 
 # R 4.6.2, quantreg 6.1:
@@ -885,7 +871,7 @@ def test_fn_scale_equivariance(scale, q):
     ],
 )
 def test_fit_unknown_kwargs_warn(kwargs, names):
-    # Unknown keywords were silently ignored; they will raise in 0.17.0
+    # Unknown keywords were silently ignored; they will raise after 0.18
     rs = np.random.default_rng(30)
     X = sm.add_constant(rs.standard_normal(50))
     y = X @ np.array([1.0, 2.0]) + rs.standard_normal(50)
@@ -894,7 +880,7 @@ def test_fit_unknown_kwargs_warn(kwargs, names):
         res = QuantReg(y, X).fit(0.25, bandwidth_scale="resid", **kwargs)
     assert len(rec) == 1
     assert rec[0].filename == __file__
-    assert "TypeError in statsmodels 0.17.0" in str(rec[0].message)
+    assert "TypeError after statsmodels 0.18 is released" in str(rec[0].message)
     # Still ignored
     assert_allclose(res.params, expected.params, rtol=1e-12)
     assert_allclose(res.bse, expected.bse, rtol=1e-12)

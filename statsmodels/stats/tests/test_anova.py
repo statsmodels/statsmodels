@@ -941,16 +941,27 @@ def test_type1_large_mean_small_effect():
     np.testing.assert_allclose(table["sum_sq"], reference["sum_sq"], rtol=1e-10)
 
 
-def test_type1_inconsistent_rank():
-    # The fit truncates an independent column far below its cutoff in the
-    # original units. Normalization recovers that direction: these are
-    # different numerical models and must not be combined in one table.
+def test_type1_covariate_in_tiny_units():
+    # The fit truncated an independent column in tiny units, and the table
+    # raised because the decomposition, which scales the columns, found one
+    # more direction than the fit. The fit now also decides the rank on the
+    # scaled columns. The zero column adds no direction.
     data = nested_data(label_within=False)
-    data["tiny"] = 1e-100 * np.linspace(-1, 1, len(data))
+    covariate = np.linspace(-1, 1, len(data))
+    data["tiny"] = 1e-100 * covariate
     data["zero"] = 0.0
     res = fit_rank_deficient(ols, "y ~ tiny + zero", data)
-    with pytest.raises(ValueError, match="inconsistent with the fitted"):
-        anova_lm(res)
+    table = anova_lm(res)
+    nobs = len(data)
+    centered = covariate - covariate.mean()
+    y = data["y"].to_numpy() - data["y"].mean()
+    ss_tiny = (centered @ y) ** 2 / (centered @ centered)
+    ssr = y @ y - ss_tiny
+    np.testing.assert_allclose(table["df"], [1, 0, nobs - 2])
+    np.testing.assert_allclose(table["sum_sq"], [ss_tiny, 0, ssr], rtol=1e-10, atol=0)
+    np.testing.assert_allclose(
+        table.loc["tiny", "F"], ss_tiny / (ssr / (nobs - 2)), rtol=1e-10
+    )
 
 
 @pytest.mark.parametrize("scale", [1e-200, 1e-20, 1.0, 1e10])

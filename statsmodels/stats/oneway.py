@@ -19,9 +19,55 @@ from statsmodels.stats.base import LimitedIterationMixin
 # functions that use scipy.special instead of boost based function in stats
 from statsmodels.stats.power import ncf_cdf, ncf_ppf
 from statsmodels.stats.robust_compare import TrimmedMean, scale_transform
+from statsmodels.tools._validation import (
+    array_like,
+    float_like,
+    match_by_labels,
+    string_like,
+)
+from statsmodels.tools._validation.labels import _match_elementwise
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, float_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
+
+
+def _data_index(data):
+    """The index of data that are a Series or DataFrame, None otherwise"""
+    return data.index if isinstance(data, (pd.Series, pd.DataFrame)) else None
+
+
+def _match_groups(data, groups, func, always=False):
+    """
+    Pair the groups of data in long format with the observations of data
+
+    A Series of groups is paired with the index of Series or DataFrame data,
+    by label or by position (see match_by_labels), and returned as an array
+    that is paired by position with the data, so that the functions called
+    with it do not pair it again. Other groups are returned as given. Data and
+    groups of different lengths raise a ValueError.
+
+    The oneway functions match by label with ``always=True``: pandas aligned
+    the boolean Series that selects the data of each group with the data,
+    which raised an IndexingError for other labels and for a default index
+    next to labels. MultiComparison and pairwise_tukeyhsd pair by position
+    with a warning while the option is off.
+    """
+    if len(data) != len(groups):
+        raise ValueError(
+            f"data has {len(data):d} elements and groups has {len(groups):d}"
+        )
+    m = match_by_labels(
+        groups,
+        names=["groups"],
+        func=func,
+        reference=_data_index(data),
+        reference_name="data.index",
+        always=always,
+        stacklevel=None,
+    )
+    (groups,) = m.arrays
+    if isinstance(groups, (pd.Series, pd.DataFrame)):
+        groups = np.asarray(groups)
+    return groups
 
 
 def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
@@ -145,6 +191,14 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
     0.3765792117047725
 
     """
+    m = _match_elementwise(
+        means,
+        vars_,
+        nobs,
+        names=["means", "vars_", "nobs"],
+        func="effectsize_oneway",
+    )
+    means, vars_, nobs = m.arrays
     means = array_like(means, "means", dtype=np.floating, allow_complex=False)
     vars_ = array_like(vars_, "vars_", dtype=np.floating, allow_complex=False)
     nobs = array_like(nobs, "nobs", dtype=np.floating, allow_complex=False)
@@ -810,6 +864,14 @@ def anova_generic(
        released.
 
     """
+    m = _match_elementwise(
+        means,
+        variances,
+        nobs,
+        names=["means", "variances", "nobs"],
+        func="anova_generic",
+    )
+    means, variances, nobs = m.arrays
     nobs = array_like(nobs, "nobs", dtype=np.floating, mindim=0, allow_complex=False)
     means = array_like(means, "means", dtype=np.floating, mindim=0, allow_complex=False)
     variances = array_like(
@@ -913,6 +975,15 @@ def anova_oneway(
         If data is in long format, then groups is needed as indicator to which
         group or sample and observations belongs. The samples are ordered by
         the sorted unique values of ``groups``.
+
+        .. versionchanged:: 0.16.0
+
+           A Series ``groups`` is matched with a Series or DataFrame ``data``
+           by its index: the same labels in another order are reordered,
+           other labels raise a ``ValueError``, and a default index is paired
+           by position (see :ref:`labelled_inputs`). pandas raised an
+           ``IndexingError`` for other labels and for a default index next to
+           labels.
     use_var : {"unequal", "equal", "bf"}, optional
         `use_var` specified how to treat heteroscedasticity, unequal variance,
         across samples. Three approaches are available
@@ -990,7 +1061,7 @@ def anova_oneway(
     Simulation and Computation 26 (3): 1139-1145.
     doi:10.1080/03610919708813431.
     """
-    args = _oneway_samples(data, groups)
+    args = _oneway_samples(data, groups, "anova_oneway")
 
     nobs = np.array([len(x) for x in args], float)
     # n_groups = len(args)  # not used
@@ -1018,7 +1089,7 @@ def anova_oneway(
     return res
 
 
-def _oneway_samples(data, groups):
+def _oneway_samples(data, groups, func):
     """
     Split the data of a oneway comparison into a list of 1-d samples
 
@@ -1030,6 +1101,8 @@ def _oneway_samples(data, groups):
         outcome observations in long format.
     groups : array_like or Series or None
         Group membership of the observations in long format.
+    func : str
+        The name of the calling function, used in messages.
 
     Returns
     -------
@@ -1038,13 +1111,13 @@ def _oneway_samples(data, groups):
         `groups` in long format.
     """
     if groups is not None:
+        # groups are matched with the data by label, and then by position
+        groups = _match_groups(data, groups, func, always=True)
+        groups = array_like(groups, "groups", dtype=None, ndim=1)
         if isinstance(data, pd.DataFrame) and data.shape[1] == 1:
-            # keep the index, a Series of groups aligns with it as for a Series
             data = data.iloc[:, 0]
         if not isinstance(data, pd.Series):
             data = array_like(data, "data", dtype=None, ndim=1)
-        if not isinstance(groups, pd.Series):
-            groups = array_like(groups, "groups", dtype=None, ndim=1)
         data = [data[groups == uni] for uni in np.unique(groups)]
     elif isinstance(data, pd.DataFrame):
         # wide format, one sample per column
@@ -1196,12 +1269,12 @@ def icc_oneway(data, groups=None, alpha=0.05):
 
     References
     ----------
-    .. [*] Donner, Allan. 1986. "A Review of Inference Procedures for the
+    .. [1] Donner, Allan. 1986. "A Review of Inference Procedures for the
        Intraclass Correlation Coefficient in the One-Way Random Effects
        Model." International Statistical Review 54 (1): 67-82.
        https://doi.org/10.2307/1403259
-    .. [*] Searle, S. R. 1971. Linear Models. New York: Wiley.
-    .. [*] Thomas, J. D., and R. A. Hultquist. 1978. "Interval Estimation for
+    .. [2] Searle, S. R. 1971. Linear Models. New York: Wiley.
+    .. [3] Thomas, J. D., and R. A. Hultquist. 1978. "Interval Estimation for
        the Unbalanced Case of the One-Way Random Effects Model." The Annals
        of Statistics 6 (3): 582-587. https://doi.org/10.1214/aos/1176344202
 
@@ -1223,6 +1296,14 @@ def icc_oneway(data, groups=None, alpha=0.05):
     if not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     if groups is not None:
+        m = match_by_labels(
+            groups,
+            names=["groups"],
+            func="icc_oneway",
+            reference=_data_index(data),
+            reference_name="data.index",
+        )
+        groups = m.arrays[0]
         data = array_like(data, "data", ndim=1)
         groups = array_like(groups, "groups", ndim=1, dtype=None)
         if groups.shape != data.shape:
@@ -1523,6 +1604,15 @@ def equivalence_oneway(
         If data is in long format, then groups is needed as indicator to which
         group or sample and observations belongs. The samples are ordered by
         the sorted unique values of ``groups``.
+
+        .. versionchanged:: 0.16.0
+
+           A Series ``groups`` is matched with a Series or DataFrame ``data``
+           by its index: the same labels in another order are reordered,
+           other labels raise a ``ValueError``, and a default index is paired
+           by position (see :ref:`labelled_inputs`). pandas raised an
+           ``IndexingError`` for other labels and for a default index next to
+           labels.
     use_var : {"unequal", "equal", "bf"}, optional
         `use_var` specified how to treat heteroscedasticity, unequal variance,
         across samples. Three approaches are available
@@ -1567,6 +1657,8 @@ def equivalence_oneway(
     equivalence_scale_oneway
     """
 
+    if groups is not None:
+        groups = _match_groups(data, groups, "equivalence_oneway", always=True)
     # use anova to compute summary statistics and f-statistic
     res0 = anova_oneway(
         data,
@@ -1808,6 +1900,14 @@ def simulate_power_equivalence_oneway(
         `other`, `pvalue` and `reject`, each an ndarray with one row per
         Monte Carlo replication and one column per entry in `options_var`.
     """
+    m = match_by_labels(
+        means,
+        nobs,
+        vars_,
+        names=["means", "nobs", "vars_"],
+        func="simulate_power_equivalence_oneway",
+    )
+    means, nobs, vars_ = m.arrays
     if options_var is None:
         options_var = ["unequal", "equal", "bf"]
     if vars_ is not None:
@@ -1991,7 +2091,7 @@ def test_scale_oneway(
 
     xxd = [
         scale_transform(x, center=center, transform=transform, trim_frac=trim_frac_mean)
-        for x in _oneway_samples(data, groups)
+        for x in _oneway_samples(data, groups, "test_scale_oneway")
     ]
 
     res0 = anova_oneway(
@@ -2166,7 +2266,7 @@ def equivalence_scale_oneway(
     """
     xxd = [
         scale_transform(x, center=center, transform=transform, trim_frac=trim_frac_mean)
-        for x in _oneway_samples(data, groups)
+        for x in _oneway_samples(data, groups, "equivalence_scale_oneway")
     ]
 
     res0 = equivalence_oneway(

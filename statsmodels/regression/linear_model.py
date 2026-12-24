@@ -31,7 +31,7 @@ W. Green.  "Econometric Analysis," 5th ed., Pearson, 2003.
 """
 from __future__ import annotations
 
-from statsmodels.compat.numpy import inplace_reshape, np_matrix_rank
+from statsmodels.compat.numpy import inplace_reshape
 from statsmodels.compat.python import lrange, lzip
 
 from typing import TYPE_CHECKING, Literal, NamedTuple
@@ -42,23 +42,26 @@ from scipy import optimize, stats
 from scipy.linalg import cho_solve, cholesky, toeplitz
 from scipy.linalg.lapack import get_lapack_funcs
 
+from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
-from statsmodels.emplike.elregress import _ELRegOpts
+from statsmodels.emplike.descriptive import _inside_hull
+from statsmodels.emplike.elregress import (
+    _ELRegOpts,
+    _param_units,
+    _subset_impossible,
+    _subset_starts,
+)
 
 # need import in module instead of lazily to copy `__doc__`
 from statsmodels.regression._prediction import PredictionResults
 from statsmodels.tools._decorators import cache_readonly, cache_writable
-from statsmodels.tools._lstsq import QRSVD, default_rcond, numerical_rank
-from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.sm_exceptions import (
-    ConvergenceWarning,
-    InvalidTestWarning,
-    MissingDataError,
-    SingularMatrixWarning,
+from statsmodels.tools._lstsq import (
+    ScaledLstsq,
+    column_scaled_rank,
+    default_rcond,
 )
-from statsmodels.tools.tools import pinv_extended
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
@@ -67,7 +70,15 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation.validation import _to_float
+from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    InvalidTestWarning,
+    MissingDataError,
+    SingularMatrixWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 from . import _prediction as pred
 
@@ -103,7 +114,18 @@ _fit_regularized_doc = r"""
             The penalty weight.  If a scalar, the same penalty weight
             applies to all variables in the model.  If a vector, it
             must have the same length as `params`, and contains a
-            penalty weight for each coefficient.
+            penalty weight for each coefficient.  The index of a Series
+            is matched to the parameter names, see :ref:`labelled_inputs`.
+
+            .. versionchanged:: 0.16.0
+
+               For the elastic net of OLS with ``L1_wt`` greater than 0, a
+               Series whose labels are not integers is matched to the
+               parameter names, and a Series with one value is the weight
+               of every parameter. Before, both raised an exception.
+               For the elastic net with ``L1_wt`` greater than 0, an array
+               with one value is the weight of every parameter, as a scalar
+               is. Before, it raised an IndexError.
         L1_wt : float, optional
             The fraction of the penalty given to the L1 penalty term.
             Must be between 0 and 1 (inclusive).  If 0, the fit is a
@@ -373,14 +395,12 @@ class RegressionModel(base.LikelihoodModel):
             and np.ndim(self.endog) == 2
             and self.endog.shape[1] > 1
         ):
-            # the user's call is OLS/GLSAR -> WLS/GLS -> RegressionModel
-            stacklevel = 4 if isinstance(self, (OLS, GLSAR)) else 3
             warnings.warn(
                 "endog with more than one column is deprecated and will "
-                "raise a ValueError in statsmodels 0.17.0. Fit one model "
-                "for each column instead.",
+                "raise a ValueError after statsmodels 0.18 is released. Fit "
+                "one model for each column instead.",
                 FutureWarning,
-                stacklevel=stacklevel,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
     def _check_finite(self):
@@ -451,12 +471,18 @@ class RegressionModel(base.LikelihoodModel):
         The model degree of freedom.
 
         The dof is defined as the rank of the regressor matrix minus 1 if a
-        constant is included.
+        constant is included. Before the model is fit, the rank is computed
+        from the whitened regressors by the rule used in ``fit``, and it does
+        not fix the value used by ``fit``.
+
+        .. versionchanged:: 0.16.0
+
+           Before the model is fit, the rank is decided on the whitened
+           regressors with columns scaled to unit norm, as in ``fit``, and
+           reading this property no longer sets the value used by ``fit``.
         """
         if self._df_model is None:
-            if self.rank is None:
-                self.rank = np_matrix_rank(self.exog)
-            self._df_model = float(self.rank - self.k_constant)
+            return float(self._rank_before_fit() - self.k_constant)
         return self._df_model
 
     @df_model.setter
@@ -469,17 +495,29 @@ class RegressionModel(base.LikelihoodModel):
         The residual degree of freedom.
 
         The dof is defined as the number of observations minus the rank of
-        the regressor matrix.
+        the regressor matrix. Before the model is fit, the rank is computed
+        from the whitened regressors by the rule used in ``fit``, and it does
+        not fix the value used by ``fit``.
+
+        .. versionchanged:: 0.16.0
+
+           Before the model is fit, the rank is decided on the whitened
+           regressors with columns scaled to unit norm, as in ``fit``, and
+           reading this property no longer sets the value used by ``fit``.
         """
         if self._df_resid is None:
-            if self.rank is None:
-                self.rank = np_matrix_rank(self.exog)
-            self._df_resid = self.nobs - self.rank
+            return self.nobs - self._rank_before_fit()
         return self._df_resid
 
     @df_resid.setter
     def df_resid(self, value):
         self._df_resid = value
+
+    def _rank_before_fit(self):
+        # The rank by the rule of fit, set by fit and cached here until then
+        if self.rank is None:
+            self.rank = column_scaled_rank(self.wexog)
+        return self.rank
 
     def whiten(self, x):
         """
@@ -533,7 +571,7 @@ class RegressionModel(base.LikelihoodModel):
                 "The design matrix is collinear or nearly collinear, so the "
                 "normal equations cannot be solved accurately. Using pinv.",
                 SingularMatrixWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return None
 
@@ -617,7 +655,7 @@ class RegressionModel(base.LikelihoodModel):
             .. deprecated:: 0.16.0
 
                Other keyword arguments raise a ``FutureWarning``. They will
-               raise a ``TypeError`` in statsmodels 0.17.0.
+               raise a ``TypeError`` after statsmodels 0.18 is released.
 
         Returns
         -------
@@ -638,22 +676,34 @@ class RegressionModel(base.LikelihoodModel):
         design/exogenous variables to solve the least squares minimization.
 
         ``method="pinv"`` computes the pseudoinverse of the n x k whitened
-        design matrix from its singular value decomposition. It supports a
-        rank-deficient design, with a ``SingularMatrixWarning`` that the
-        parameters are not uniquely determined.
+        design matrix from the singular value decomposition of the design
+        with its columns scaled to unit norm. It supports a rank-deficient
+        design, with a ``SingularMatrixWarning`` that the parameters are not
+        uniquely determined.
 
         ``method="qr"`` computes the QR factorization of the n x k whitened
-        design matrix followed by the SVD of the k x k R factor. It returns
-        the same minimum-norm solution, covariance and pseudoinverse as
-        "pinv", and also stores the ``effects`` used by ``anova_lm``.
+        design matrix with its columns scaled to unit norm, followed by the
+        SVD of the k x k R factor. It returns the same minimum-norm solution,
+        covariance and pseudoinverse as "pinv", and also stores the
+        ``effects`` used by ``anova_lm``.
 
-        For "pinv" and "qr", a singular value of the design is treated as
-        zero if it is at most ``max(nobs, k) * eps`` times the largest
-        singular value, where ``eps`` is the machine precision. This is the
-        rule of ``numpy.linalg.matrix_rank``. The rank, ``rank``, is the
-        number of singular values above the cutoff and a
+        For "pinv" and "qr", a singular value of the design with its columns
+        scaled to unit norm is treated as zero if it is at most
+        ``max(nobs, k) * eps`` times the largest singular value, where ``eps``
+        is the machine precision. This is the rule of
+        ``numpy.linalg.matrix_rank`` applied to the scaled design, so the rank
+        does not depend on the units of the regressors. The rank, ``rank``,
+        is the number of singular values above the cutoff and a
         ``SingularMatrixWarning`` is issued if it is less than the number of
-        columns of the design.
+        columns of the design. The parameters, their covariance and
+        ``pinv_wexog`` are those of the unscaled design: the minimum-norm
+        solution if the design is rank-deficient.
+
+        .. versionchanged:: 0.16.0
+
+           The rank is decided on the design with its columns scaled to unit
+           norm, and the parameters are computed from the scaled design, so a
+           change of the units of a regressor does not change the rank.
 
         ``method="chol"`` forms the k x k cross product matrix of the whitened
         regressors and solves the normal equations ``X'X b = X'y`` with its
@@ -752,11 +802,13 @@ class RegressionModel(base.LikelihoodModel):
             names = ", ".join(repr(name) for name in unknown)
             warnings.warn(
                 "Unknown keyword arguments passed to fit are deprecated and "
-                f"will raise a TypeError in statsmodels 0.17.0: {names}.",
+                "will raise a TypeError after statsmodels 0.18 is released: "
+                f"{names}.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
-        # One rank rule for "pinv" and "qr": singular values at or below
+        # One rank rule for "pinv" and "qr": singular values of the design
+        # with columns scaled to unit norm at or below
         # rcond * max(singular values) are zero, see tools._lstsq
         rcond = default_rcond(*self.wexog.shape)
         self._pinv_wexog_lazy = False
@@ -768,35 +820,39 @@ class RegressionModel(base.LikelihoodModel):
                 method = "pinv"
 
         if method == "pinv":
-            pinv_wexog, singular_values = pinv_extended(self.wexog, rcond=rcond)
+            # SVD of the design with its columns scaled to unit norm, so that
+            # the rank does not depend on the units of the regressors
+            fact = ScaledLstsq(self.wexog, method="svd")
+            pinv_wexog = fact.pinv(rcond)
             self.pinv_wexog = pinv_wexog
             self.normalized_cov_params = np.dot(
                 pinv_wexog, np.transpose(pinv_wexog)
             )
-            self.wexog_singular_values = singular_values
-            self.rank = numerical_rank(singular_values, self.wexog.shape, rcond)
+            self.wexog_singular_values = fact.singular_values
+            self.rank = fact.rank(rcond)
 
             beta = np.dot(self.pinv_wexog, self.wendog)
 
         elif method == "qr":
-            # QR of the design, then the SVD of R. The covariance comes from
-            # the SVD and not from inv(R'R), which squares the condition number
-            qr_svd = QRSVD(self.wexog)
-            self.normalized_cov_params = qr_svd.cov_unscaled(rcond)
-            self.wexog_singular_values = qr_svd.singular_values
-            self.rank = qr_svd.rank(rcond)
+            # QR of the scaled design, then the SVD of R. The covariance comes
+            # from the SVD and not from inv(R'R), which squares the condition
+            # number
+            fact = ScaledLstsq(self.wexog, method="qr")
+            self.normalized_cov_params = fact.cov_unscaled(rcond)
+            self.wexog_singular_values = fact.singular_values
+            self.rank = fact.rank(rcond)
             # Needed for some covariance estimators, see GH #8157
-            self.pinv_wexog = qr_svd.pinv(rcond)
+            self.pinv_wexog = fact.pinv(rcond)
             # used in ANOVA
-            self.effects = qr_svd.effects(self.wendog)
-            beta = qr_svd.solve(self.wendog, rcond)
+            self.effects = fact.effects(self.wendog)
+            beta = fact.solve(self.wendog, rcond)
 
         if self.rank < self.wexog.shape[1]:
             warnings.warn(
                 "The design matrix is rank-deficient. "
                 "The model parameters are not uniquely determined.",
                 SingularMatrixWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if self._df_model is None:
@@ -1020,8 +1076,8 @@ class GLS(RegressionModel):
     .. deprecated:: 0.16.0
 
        An `endog` with more than one column raises a ``FutureWarning``. It
-       will raise a ``ValueError`` in statsmodels 0.17.0. Only the
-       parameters were computed for each column; most other results, such
+       will raise a ``ValueError`` after statsmodels 0.18 is released. Only
+       the parameters were computed for each column; most other results, such
        as ``bse``, ``rsquared`` and ``summary``, failed or pooled the
        columns. Fit one model for each column instead.
 
@@ -1085,6 +1141,9 @@ class GLS(RegressionModel):
     >>> print(gls_results.summary())
     """
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("sigma",)
+
     def __init__(
         self, endog, exog, sigma=None, missing="none", hasconst=None, **kwargs
     ):
@@ -1092,6 +1151,11 @@ class GLS(RegressionModel):
             self._check_kwargs(kwargs)
         # TODO: add options igls, for iterative fgls if sigma is None
         # TODO: default if sigma is none should be two-step GLS
+        from statsmodels.base.data import _match_extra_rows
+
+        sigma = _match_extra_rows(
+            type(self).__name__, endog, {"sigma": sigma}, kwargs, square=("sigma",)
+        )["sigma"]
         # The formula interface removes the rows with missing values from
         # endog and exog before the model is created, and missing_idx marks
         # them in the data that sigma refers to
@@ -1281,6 +1345,9 @@ class GLS(RegressionModel):
         refit=False,
         **kwargs,
     ):
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
         if not np.isscalar(alpha):
             alpha = np.asarray(alpha)
         # Need to adjust since RSS/n term in elastic net uses nominal
@@ -1351,8 +1418,8 @@ class WLS(RegressionModel):
     .. deprecated:: 0.16.0
 
        An `endog` with more than one column raises a ``FutureWarning``. It
-       will raise a ``ValueError`` in statsmodels 0.17.0. Only the
-       parameters were computed for each column; most other results, such
+       will raise a ``ValueError`` after statsmodels 0.18 is released. Only
+       the parameters were computed for each column; most other results, such
        as ``bse``, ``rsquared`` and ``summary``, failed or pooled the
        columns. Fit one model for each column instead.
 
@@ -1391,11 +1458,19 @@ class WLS(RegressionModel):
     <F test: F=array([[ 0.12733784]]), p=[[ 0.73577409]], df_denom=5, df_num=1>
     """
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("weights",)
+
     def __init__(
         self, endog, exog, weights=1.0, missing="none", hasconst=None, **kwargs
     ):
         if type(self) is WLS:
             self._check_kwargs(kwargs)
+        from statsmodels.base.data import _match_extra_rows
+
+        weights = _match_extra_rows(
+            type(self).__name__, endog, {"weights": weights}, kwargs
+        )["weights"]
         weights = array_like(
             weights, "weights", dtype=np.floating, mindim=None, allow_complex=False
         )
@@ -1526,6 +1601,9 @@ class WLS(RegressionModel):
         **kwargs,
     ):
         # Docstring attached below
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
         if not np.isscalar(alpha):
             alpha = np.asarray(alpha)
         # Need to adjust since RSS/n in elastic net uses nominal n in
@@ -1590,8 +1668,8 @@ class OLS(WLS):
     .. deprecated:: 0.16.0
 
        An `endog` with more than one column raises a ``FutureWarning``. It
-       will raise a ``ValueError`` in statsmodels 0.17.0. Only the
-       parameters were computed for each column; most other results, such
+       will raise a ``ValueError`` after statsmodels 0.18 is released. Only
+       the parameters were computed for each column; most other results, such
        as ``bse``, ``rsquared`` and ``summary``, failed or pooled the
        columns. Fit one model for each column instead.
 
@@ -1920,6 +1998,12 @@ class OLS(WLS):
         defaults = {"maxiter": 50, "cnvrg_tol": 1e-10, "zero_tol": 1e-8}
         defaults.update(kwargs)
 
+        if method == "sqrt_lasso" or L1_wt == 0:
+            # fit_elasticnet matches the labels of alpha for the elastic net
+            alpha = _match_alpha(
+                alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+            )
+
         if method == "sqrt_lasso":
             from statsmodels.base.elastic_net import (
                 RegularizedResults,
@@ -2087,8 +2171,8 @@ class GLSAR(GLS):
     .. deprecated:: 0.16.0
 
        An `endog` with more than one column raises a ``FutureWarning``. It
-       will raise a ``ValueError`` in statsmodels 0.17.0. Only the
-       parameters were computed for each column; most other results, such
+       will raise a ``ValueError`` after statsmodels 0.18 is released. Only
+       the parameters were computed for each column; most other results, such
        as ``bse``, ``rsquared`` and ``summary``, failed or pooled the
        columns. Fit one model for each column instead.
 
@@ -2504,7 +2588,9 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     except np.linalg.LinAlgError as err:
         if "Singular matrix" in str(err):
             warnings.warn(
-                "Matrix is singular. Using pinv.", SingularMatrixWarning, stacklevel=2
+                "Matrix is singular. Using pinv.",
+                SingularMatrixWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             rho = np.linalg.pinv(R) @ r[1:]
         else:
@@ -2526,7 +2612,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or inv:
         return YuleWalkerResult(rho, sigma, Rinv)
@@ -2548,8 +2634,9 @@ def burg(endog, order=1, demean=True):
 
            A non-integral float (such as ``2.5``), a str (such as ``"2"``)
            or a bool order emits a ``FutureWarning`` and is truncated by
-           ``int`` as before. It will raise a ``TypeError`` in statsmodels
-           0.17.0. An integral float such as ``2.0`` is still accepted.
+           ``int`` as before. It will raise a ``TypeError`` after statsmodels
+           0.18 is released. An integral float such as ``2.0`` is still
+           accepted.
     demean : bool, optional
         Flag indicating to subtract the mean from endog before estimation.
 
@@ -2610,9 +2697,9 @@ def burg(endog, order=1, demean=True):
         warnings.warn(
             f"order must be an integer, got {order!r}, which is converted to "
             f"{int_order} for now. A non-integral float, str or bool order "
-            "will raise a TypeError in statsmodels 0.17.0.",
+            "will raise a TypeError after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         order = int_order
     if order < 1:
@@ -2689,15 +2776,16 @@ def _constant_endog(model):
     return bool(endog.size and np.max(endog) == np.min(endog))
 
 
-def _validate_use_t(use_t, stacklevel):
+def _validate_use_t(use_t):
     """None or a bool, with a FutureWarning for other values"""
     if use_t is None or is_bool_like(use_t, strict=True):
         return bool_like(use_t, "use_t", optional=True, strict=True)
     warnings.warn(
         f"use_t must be a bool or None, got {use_t!r}. It is converted with "
-        "bool() for now. A TypeError will be raised in statsmodels 0.17.0.",
+        "bool() for now. A TypeError will be raised after statsmodels 0.18 "
+        "is released.",
         FutureWarning,
-        stacklevel=stacklevel + 1,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return bool(use_t)
 
@@ -2730,7 +2818,7 @@ class RegressionResults(base.LikelihoodModelResults):
 
            A value that is not a bool or None, such as ``1`` or ``"yes"``,
            emits a ``FutureWarning`` and is converted with ``bool``. It will
-           raise a ``TypeError`` in statsmodels 0.17.0.
+           raise a ``TypeError`` after statsmodels 0.18 is released.
     **kwargs
         Additional keyword arguments used to initialize the results.
 
@@ -2776,8 +2864,7 @@ class RegressionResults(base.LikelihoodModelResults):
     ):
         super().__init__(model, params, normalized_cov_params, scale)
 
-        # stacklevel 3: the caller of the model's fit
-        use_t = _validate_use_t(use_t, stacklevel=3)
+        use_t = _validate_use_t(use_t)
         self._cache = {}
         # model need not be a RegressionModel: GLM._fit_irls and GLMGam._fit_pirls
         # wrap start_params in a RegressionResults when maxiter == 0, and
@@ -2803,7 +2890,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 # TODO: we want to get rid of 'use_t' in cov_kwds
                 use_t_2 = cov_kwds.pop("use_t")
                 if use_t is None:
-                    use_t = _validate_use_t(use_t_2, stacklevel=3)
+                    use_t = _validate_use_t(use_t_2)
                 # TODO: warn or not?
             self.get_robustcov_results(
                 cov_type=cov_type, use_self=True, use_t=use_t, **cov_kwds
@@ -3372,7 +3459,7 @@ class RegressionResults(base.LikelihoodModelResults):
             warnings.warn(
                 "All residuals are 0, cannot compute normed residuals.",
                 RuntimeWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return self.wresid
         else:
@@ -3398,9 +3485,9 @@ class RegressionResults(base.LikelihoodModelResults):
         design must span a proper subspace of the full model's whitened design.
 
         Appending the restricted design must not change the numerical rank
-        of the full design. For nonzero designs, each block is divided by its
-        Frobenius norm before applying the same relative singular-value
-        cutoff rule as in OLS to the combined matrix.
+        of the full design. The rank of the combined matrix is decided by the
+        rule of ``fit``, on its columns scaled to unit norm, so that the units
+        of the regressors of either model do not matter.
 
         """
         if self.model.nobs != restricted.model.nobs or not np.array_equal(
@@ -3415,14 +3502,9 @@ class RegressionResults(base.LikelihoodModelResults):
         if restricted_rank == 0:
             return True
 
-        # Scale each design as a whole so that a change of units in one
-        # model cannot swamp the other at the shared relative rank cutoff.
         full = np.asarray(self.model.wexog, dtype=float)
         small = np.asarray(restricted.model.wexog, dtype=float)
-        combined = np.column_stack(
-            (full / np.linalg.norm(full), small / np.linalg.norm(small))
-        )
-        return QRSVD(combined).rank() == full_rank
+        return column_scaled_rank(np.column_stack((full, small))) == full_rank
 
     def _warn_if_not_nested(self, restricted):
         # F and LR comparisons also accept summaries without a design matrix.
@@ -3436,10 +3518,10 @@ class RegressionResults(base.LikelihoodModelResults):
                 "The restricted model is not nested in the full model. "
                 "The comparison is invalid.",
                 InvalidTestWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
-    def compare_lm_test(self, restricted, demean=True, use_lr=False):
+    def compare_lm_test(self, restricted, demean=True, use_lr=False, fix_psd=True):
         """
         Use Lagrange Multiplier test to test a set of linear restrictions.
 
@@ -3458,6 +3540,17 @@ class RegressionResults(base.LikelihoodModelResults):
             A flag indicating whether to estimate the covariance of the model
             scores using the unrestricted model. Setting this to True improves
             the power of the test.
+        fix_psd : bool, optional
+            Only used with two-way clustering. If True, the default, and the
+            two-way cluster covariance of the scores is not positive
+            definite, its negative eigenvalues and those that are zero up to
+            rounding error are set to zero and its pseudo-inverse is used, so
+            that the statistic is neither negative nor infinite. A positive
+            definite covariance is used as it is. If False, the covariance is
+            always used as it is, and the statistic can be negative. See
+            Notes.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -3480,6 +3573,8 @@ class RegressionResults(base.LikelihoodModelResults):
                of the whitened designs. Previously, unrelated regressors
                could pass if they were orthogonal to the full model's
                residuals, and the check depended on the scale of the data.
+        TypeError
+            If `fix_psd` is not a bool.
 
         Notes
         -----
@@ -3492,13 +3587,29 @@ class RegressionResults(base.LikelihoodModelResults):
            the Bartlett kernel was always used.
 
         With two-way clustering (``cov_type="cluster"`` with two columns of
-        groups) the covariance of the scores is the sum of the one-way
-        cluster covariances of the two groupings minus that of their
-        intersection (Cameron, Gelbach and Miller, 2011).
+        groups) the covariance of the scores is the sum
+        :math:`S_1 + S_2 - S_{12}` of the one-way cluster covariances of the
+        two groupings minus that of their intersection (Cameron, Gelbach and
+        Miller, 2011). This sum need not be positive semi-definite, and the
+        statistic can then be negative. With ``fix_psd=True`` the sum is
+        scaled to :math:`D^{-1/2}(S_1 + S_2 - S_{12})D^{-1/2}`, where
+        :math:`D` is the diagonal of :math:`S_1 + S_2 + S_{12}`, so that its
+        eigenvalues do not depend on the units of the regressors. If the
+        scaled sum has eigenvalues that are negative or zero up to rounding
+        error, at most :math:`10 k \\epsilon` with :math:`k` the number of
+        regressors and :math:`\\epsilon` the machine epsilon, they are set
+        to zero, as Cameron, Gelbach and Miller (2011) suggest for the
+        negative ones, and the pseudo-inverse of the result is used, so that
+        only the part of the scaled mean score in the space of the positive
+        eigenvalues enters the statistic. Eigenvalues that are zero up to
+        rounding error come from a singular covariance, for example when the
+        clusters of one grouping are nested in fewer clusters of the other
+        than there are regressors.
 
         .. versionchanged:: 0.16.0
 
-           Two-way clustering is supported; before, it raised.
+           Two-way clustering is supported, also with labels that are not
+           numbers, such as strings; before, it raised.
 
         The LM test examines whether the scores from the restricted model are
         0. If the null is true, and the restrictions are valid, then the
@@ -3514,6 +3625,7 @@ class RegressionResults(base.LikelihoodModelResults):
 
         import statsmodels.stats.sandwich_covariance as sw
 
+        fix_psd = bool_like(fix_psd, "fix_psd", strict=True)
         if not self._is_nested(restricted):
             raise ValueError("Restricted model is not nested by full model.")
 
@@ -3559,17 +3671,39 @@ class RegressionResults(base.LikelihoodModelResults):
             # are float after the conversion: use the integer group codes
             from statsmodels.tools.grouputils import combine_indices
 
+            s_inv = None
             if groups.ndim == 2:
                 # two-way: S(groups 0) + S(groups 1) - S(intersection),
                 # Cameron, Gelbach and Miller (2011)
-                s_cluster = (
-                    sw.S_crosssection(scores, combine_indices(groups[:, 0])[0])
-                    + sw.S_crosssection(scores, combine_indices(groups[:, 1])[0])
-                    - sw.S_crosssection(scores, combine_indices(groups)[0])
-                )
+                s_parts = [
+                    sw.S_crosssection(scores, codes)
+                    for codes in (
+                        combine_indices(groups[:, 0])[0],
+                        combine_indices(groups[:, 1])[0],
+                        # from the codes of the groupings, as combine_indices
+                        # cannot combine object arrays such as strings
+                        sw._combine_groups(groups[:, 0], groups[:, 1]),
+                    )
+                ]
+                s_cluster = s_parts[0] + s_parts[1] - s_parts[2]
+                if fix_psd:
+                    # scale by the diagonal of the sum of the three terms,
+                    # which are positive semi-definite: the eigenvalues then
+                    # do not depend on the units of the regressors, and
+                    # their rounding error is about k * eps
+                    scale = np.sqrt(sum(np.diag(part) for part in s_parts))
+                    eigval, eigvec = np.linalg.eigh(s_cluster / np.outer(scale, scale))
+                    keep = eigval > 10 * eigval.shape[0] * np.finfo(np.float64).eps
+                    if not keep.all():
+                        # set the negative eigenvalues (CGM, 2011) and those
+                        # that are zero up to rounding to zero, and use the
+                        # pseudo-inverse of the scaled sum
+                        eigvec = eigvec[:, keep] / scale[:, None]
+                        s_inv = n * (eigvec / eigval[keep]) @ eigvec.T
             else:
                 s_cluster = sw.S_crosssection(scores, combine_indices(groups)[0])
-            s_inv = inv(s_cluster / n)
+            if s_inv is None:
+                s_inv = inv(s_cluster / n)
         else:
             raise ValueError(
                 "Only nonrobust, HC, HAC and cluster are " + "currently connected"
@@ -3633,7 +3767,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 "F test for comparison is likely invalid with robust covariance, "
                 "proceeding anyway",
                 InvalidTestWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         ssr_full = self.ssr
@@ -3646,7 +3780,7 @@ class RegressionResults(base.LikelihoodModelResults):
         p_value = stats.f.sf(f_value, df_diff, df_full)
         return f_value, p_value, df_diff
 
-    def compare_lr_test(self, restricted, large_sample=False):
+    def compare_lr_test(self, restricted, large_sample=False, fix_psd=True):
         """
         Likelihood ratio test to test whether restricted model is correct.
 
@@ -3660,6 +3794,14 @@ class RegressionResults(base.LikelihoodModelResults):
         large_sample : bool, optional
             Flag indicating whether to use a heteroskedasticity robust version
             of the LR test, which is a modified LM test.
+        fix_psd : bool, optional
+            Only used with ``large_sample=True`` and two-way clustering, and
+            ignored otherwise: the standard test does not use the covariance
+            of the scores. If True, the default, the negative eigenvalues of
+            the two-way covariance of the scores are set to zero. See
+            `compare_lm_test`.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -3683,6 +3825,8 @@ class RegressionResults(base.LikelihoodModelResults):
         ValueError
             If ``large_sample=True`` and `compare_lm_test` rejects the
             restricted model as non-nested.
+        TypeError
+            If `fix_psd` is not a bool.
 
         Warns
         -----
@@ -3734,12 +3878,15 @@ class RegressionResults(base.LikelihoodModelResults):
         """
         # TODO: put into separate function, needs tests
 
+        fix_psd = bool_like(fix_psd, "fix_psd", strict=True)
         # See mailing list discussion October 17,
         if large_sample:
             # compare_lm_test always returns a plain 3-tuple (lm_value,
             # p_value, df_diff) today; unpack positionally so the result
             # here is self-consistent regardless of `large_sample`.
-            lrstat, lr_pvalue, lrdf = self.compare_lm_test(restricted, use_lr=True)
+            lrstat, lr_pvalue, lrdf = self.compare_lm_test(
+                restricted, use_lr=True, fix_psd=fix_psd
+            )
         else:
             self._warn_if_not_nested(restricted)
             has_robust1 = self.cov_type != "nonrobust"
@@ -3750,7 +3897,7 @@ class RegressionResults(base.LikelihoodModelResults):
                     "Likelihood Ratio test is likely invalid with robust covariance, "
                     "proceeding anyway",
                     InvalidTestWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
             llf_full = self.llf
@@ -3785,7 +3932,7 @@ class RegressionResults(base.LikelihoodModelResults):
 
                A value that is not a bool or None emits a ``FutureWarning``
                and is converted with ``bool``. It will raise a
-               ``TypeError`` in statsmodels 0.17.0.
+               ``TypeError`` after statsmodels 0.18 is released.
         **kwargs
             Required or optional arguments for robust covariance calculation.
             See Notes below.
@@ -3835,6 +3982,10 @@ class RegressionResults(base.LikelihoodModelResults):
 
           ``groups`` : array_like of int, required
             Integer-valued index of clusters or groups.
+
+            .. versionchanged:: 0.16.0
+
+               Negative integers are accepted. They raised a ValueError.
 
           ``use_correction``: bool, optional
             If True the sandwich covariance is calculated with a small
@@ -3916,6 +4067,13 @@ class RegressionResults(base.LikelihoodModelResults):
 
           ``time`` : array_like, required
             index of time periods
+          ``groups`` : array_like, optional
+            The panel unit of each observation. It is only used for the
+            degrees of freedom of ``df_correction``, and the observations can
+            be in any order.
+
+            .. versionadded:: 0.16.0
+
           ``maxlags`` : int, required
             number of lags to use
           ``kernel`` : callable or str, optional
@@ -3925,14 +4083,31 @@ class RegressionResults(base.LikelihoodModelResults):
             If False the sandwich covariance is calculated without small
             sample correction. If `use_correction = 'cluster'` (default),
             then the same small sample correction as in the case of
-            `covtype='cluster'` is used.
+            `covtype='cluster'` is used, with the time periods, the distinct
+            values of ``time``, as the clusters, not the panel units.
           ``df_correction`` : bool, optional
             The adjustment to df_resid, see cov_type 'cluster' above. The
             degrees of freedom are the number of panel units minus one, as in
-            Stata's ``xtscc``, where the number of units is one plus the number
-            of times ``time`` decreases from one observation to the next, so
-            the data have to be stacked by unit with ``time`` increasing within
-            each unit.
+            Stata's ``xtscc``. The units are the distinct values of ``groups``
+            if it is given. Otherwise, the number of units is one plus the
+            number of times ``time`` decreases from one observation to the
+            next, so the data have to be stacked by unit with ``time``
+            increasing within each unit. Without ``groups``, two consecutive
+            observations with the same ``time`` raise a ``ValueError`` if
+            ``time`` never decreases (data stacked by period), and issue a
+            ``FutureWarning`` otherwise.
+
+            .. versionchanged:: 0.16.0
+
+               Without ``groups``, two consecutive observations with the same
+               ``time`` raise a ``ValueError`` if ``time`` never decreases.
+               Such data, stacked by period, were counted as one unit, so that
+               the degrees of freedom were 0 and the F test, and with
+               ``use_t=True`` the p-values and confidence intervals, were nan.
+               If ``time`` also decreases, the number of units is counted as
+               before, with a ``FutureWarning``: this count is right only for
+               data stacked by unit, and such data without ``groups`` will
+               raise a ``ValueError`` after statsmodels 0.18 is released.
 
         - 'hac-panel': heteroscedasticity and autocorrelation robust standard
           errors in panel data. The data needs to be sorted in this case, the
@@ -3981,6 +4156,9 @@ class RegressionResults(base.LikelihoodModelResults):
         """
         from statsmodels.base.covtype import (
             _drop_missing_rows_cov_kwds,
+            _hac_groupsum_groups,
+            _hac_groupsum_n_groups,
+            _match_cov_kwds_rows,
             descriptions,
             normalize_cov_type,
         )
@@ -3988,6 +4166,7 @@ class RegressionResults(base.LikelihoodModelResults):
 
         cov_type = normalize_cov_type(cov_type)
 
+        kwargs = _match_cov_kwds_rows(self.model, kwargs)
         kwargs = _drop_missing_rows_cov_kwds(self.model, kwargs)
         if "kernel" in kwargs:
             kwargs["weights_func"] = kwargs.pop("kernel")
@@ -4008,7 +4187,7 @@ class RegressionResults(base.LikelihoodModelResults):
         res.cov_type = cov_type
         # use_t might already be defined by the class, and already set
 
-        use_t = _validate_use_t(use_t, stacklevel=2)
+        use_t = _validate_use_t(use_t)
         if use_t is None:
             use_t = self.use_t
         res.cov_kwds = {"use_t": use_t}  # store for information
@@ -4092,8 +4271,12 @@ class RegressionResults(base.LikelihoodModelResults):
                     # duplicate work
 
                     res.n_groups = n_groups = len(np.unique(groups))
+                # groups has been matched to the rows already
                 res.cov_params_default = sw.cov_cluster(
-                    self, groups, use_correction=use_correction, crv_type=crv_type
+                    self,
+                    np.asarray(groups),
+                    use_correction=use_correction,
+                    crv_type=crv_type,
                 )
             elif groups.ndim == 2:
                 if hasattr(groups, "values"):
@@ -4165,11 +4348,11 @@ class RegressionResults(base.LikelihoodModelResults):
             res.cov_kwds["use_correction"] = use_correction
             weights_func = kwargs.get("weights_func", sw.weights_bartlett)
             res.cov_kwds["weights_func"] = weights_func
+            groups = _hac_groupsum_groups(kwargs, self.model.endog.shape[0])
+            res.cov_kwds["groups"] = groups
             if adjust_df:
-                # need to find number of groups
-
-                tt = np.nonzero(time[1:] < time[:-1])[0] + 1
-                res.n_groups = n_groups = len(tt) + 1
+                # the number of panel units for the degrees of freedom
+                res.n_groups = n_groups = _hac_groupsum_n_groups(time, groups)
             res.cov_params_default = sw.cov_nw_groupsum(
                 self,
                 maxlags,
@@ -4619,7 +4802,7 @@ class OLSResults(RegressionResults):
 
            A value that is not a bool or None, such as ``1`` or ``"yes"``,
            emits a ``FutureWarning`` and is converted with ``bool``. It will
-           raise a ``TypeError`` in statsmodels 0.17.0.
+           raise a ``TypeError`` after statsmodels 0.18 is released.
     **kwargs
         Additional keyword arguments used to initialize the results.
 
@@ -4819,7 +5002,75 @@ class OLSResults(RegressionResults):
         ConvergenceWarning
             If the optimization over the nuisance parameters does not
             converge.  The statistic is then the smallest value found, which
-            may be too large, and the p-value may be too small.
+            may be too large, and the p-value may be too small.  Also if the
+            Newton iteration for the Lagrange multiplier does not converge at
+            the smallest value found, and no weights meet the hypothesis
+            there, unless no weights meet it for any nuisance parameters as
+            described in the notes.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic was returned without a warning.
+
+        Notes
+        -----
+        If every parameter is tested, the empirical likelihood ratio is 0
+        unless 0 is strictly inside the convex hull of the estimating
+        equations at `b0_vals`, since otherwise no positive weights on the
+        observations solve them.  The test statistic is then infinite: the
+        statistic is ``inf``, the p-value is 0 and the weights are nan.  A
+        linear program checks this when the Newton iteration for the
+        Lagrange multiplier does not converge.
+
+        If the only parameter that is not tested is the coefficient of a
+        constant column, positive weights meet the hypothesis only if their
+        covariance of each tested regressor with
+        ``endog - exog[:, param_nums] @ b0_vals`` is 0.  If the products of
+        the differences of pairs of observations of the two have a common
+        sign for some tested regressor, no weights do, and the statistic is
+        ``inf``, the p-value is 0 and the weights and the nuisance parameter
+        are nan.  For a single tested slope, these are the slopes outside
+        the range of the slopes between pairs of observations.
+
+        .. versionchanged:: 0.16.0
+
+           Such `b0_vals` gave a large finite statistic, which depended on
+           the iteration limit of the Newton iteration.
+
+        If no weights meet the hypothesis at the least squares estimates in
+        this case, the search also starts from the value of the constant
+        with the smallest statistic among values at which some weights do,
+        and the smaller minimum at which the Newton iteration converges is
+        used.  With stochastic regressors, whether weights meet the
+        hypothesis does not change between two consecutive values of the
+        differences above divided by the constant, and a linear program
+        checks a value between each pair, or between 64 pairs evenly spread
+        over them if there are more.  If every pair is checked and none
+        meets the hypothesis, the statistic is ``inf``.  For a single tested
+        slope, a value is added from weights that mix equal weights with the
+        pair of observations whose slope is the steepest of the needed sign.
+        With ``stochastic_exog=False`` and the constant column first, the
+        restrictions on the moments of the regressors make the equations
+        linear in the weights and the constant, and a linear program finds
+        a value, or shows that the statistic is ``inf``.
+
+        .. versionchanged:: 0.16.0
+
+           The search started from the least squares estimates only, and a
+           hypothesis that weights meet, such as a slope between the
+           smallest and the largest slope between pairs of observations,
+           could give a large statistic with a warning that the Newton
+           iteration did not converge.
+
+        The optimization over the nuisance parameters is run in units of
+        their least squares standard errors, so that the statistic does not
+        depend on the units of the data.
+
+        .. versionchanged:: 0.16.0
+
+           The optimization had absolute tolerances, so that it stopped far
+           from the minimum for data in small units and took steps of the
+           size of the parameters.
 
         Examples
         --------
@@ -4862,11 +5113,22 @@ class OLSResults(RegressionResults):
                 b0_vals=b0_vals,
                 stochastic_exog=stochastic_exog,
             )
+            est_vect = opt_fun_inst._est_vect
+            if not opt_fun_inst._converged and not _inside_hull(est_vect):
+                # the likelihood ratio is 0 outside the convex hull and on it
+                llr = np.inf
+                opt_fun_inst.new_weights = np.full(est_vect.shape[0], np.nan)
             # 1 - stats.chi2.cdf(llr, df) loses the upper tail
             pval = stats.chi2.sf(llr, len(param_nums))
             weights = opt_fun_inst.new_weights if return_weights else None
         else:
-            x0 = np.delete(params, param_nums)
+            # The search is over the nuisance parameters in units of their
+            # standard errors, so that its steps and tolerances do not depend
+            # on the units of the data
+            units = np.delete(
+                _param_units(self.model.endog, self.model.exog), param_nums
+            )
+            x0 = np.delete(params, param_nums) / units
             args = (
                 param_nums,
                 self.model.endog,
@@ -4877,32 +5139,93 @@ class OLSResults(RegressionResults):
                 b0_vals,
                 stochastic_exog,
             )
-            if method == "nm":
-                opt = optimize.fmin(
-                    opt_fun_inst._opt_nuis_regress,
-                    x0,
-                    maxfun=10000,
-                    maxiter=10000,
-                    full_output=1,
-                    disp=0,
-                    args=args,
+
+            def objective(scaled):
+                return opt_fun_inst._opt_nuis_regress(units * scaled, *args)
+
+            def search(start):
+                if method == "nm":
+                    opt = optimize.fmin(
+                        objective,
+                        start,
+                        maxfun=10000,
+                        maxiter=10000,
+                        full_output=1,
+                        disp=0,
+                    )
+                else:
+                    opt = optimize.fmin_powell(
+                        objective, start, full_output=1, disp=0
+                    )
+                # whether the Newton iteration converges at the minimum
+                objective(opt[0])
+                return opt, opt_fun_inst._converged
+
+            objective(x0)
+            start_converged = opt_fun_inst._converged
+            opt, converged = search(x0)
+            impossible = False
+            if not start_converged:
+                # No weights meet the hypothesis at the least squares
+                # estimates.  The search also starts from the best of the
+                # values of the constant at which some weights do, if this
+                # finds any, and the smaller minimum at which the Newton
+                # iteration converges is kept.
+                values, impossible = _subset_starts(
+                    self.model.endog,
+                    self.model.exog,
+                    param_nums,
+                    b0_vals,
+                    stochastic_exog,
                 )
-            else:
-                opt = optimize.fmin_powell(
-                    opt_fun_inst._opt_nuis_regress, x0, full_output=1, disp=0,
-                    args=args,
-                )
+                best = None
+                for value in values:
+                    value = np.atleast_1d(value / units)
+                    llr_value = objective(value)
+                    if opt_fun_inst._converged and (
+                        best is None or llr_value < best[1]
+                    ):
+                        best = (value, llr_value)
+                if best is not None:
+                    other, other_converged = search(best[0])
+                    if (other_converged, -other[1]) > (converged, -opt[1]):
+                        opt = other
             # the minimum and the warning flag, the last of the full output
             llr, warnflag = opt[1], opt[-1]
-            if warnflag:
-                name = "Nelder-Mead" if method == "nm" else "Powell"
-                warnings.warn(
-                    f"The {name} optimization over the nuisance parameters "
-                    "did not converge, so the statistic may be too large and "
-                    "the p-value too small.",
-                    ConvergenceWarning,
-                    stacklevel=2,
+            # the weights and the parameters at the minimum, not at the last
+            # point that was tried
+            objective(opt[0])
+            if not opt_fun_inst._converged and (
+                impossible
+                or _subset_impossible(
+                    self.model.endog, self.model.exog, param_nums, b0_vals
                 )
+            ):
+                # the Newton iteration fails for every value of the constant
+                llr = np.inf
+                opt_fun_inst.new_weights = np.full(len(self.model.endog), np.nan)
+                new_params = np.array(opt_fun_inst.new_params, dtype=float)
+                new_params[np.delete(np.arange(len(params)), param_nums)] = np.nan
+                opt_fun_inst.new_params = new_params
+            else:
+                if warnflag:
+                    name = "Nelder-Mead" if method == "nm" else "Powell"
+                    warnings.warn(
+                        f"The {name} optimization over the nuisance parameters "
+                        "did not converge, so the statistic may be too large and "
+                        "the p-value too small.",
+                        ConvergenceWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
+                if not opt_fun_inst._converged:
+                    warnings.warn(
+                        "The Newton iteration for the Lagrange multiplier did not "
+                        "converge at the minimum over the nuisance parameters, so "
+                        "the weights do not meet the hypothesis and the statistic "
+                        "may be wrong.",
+                        ConvergenceWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
 
             # 1 - stats.chi2.cdf(llr, df) loses the upper tail
             pval = stats.chi2.sf(llr, len(param_nums))
@@ -4928,7 +5251,7 @@ class OLSResults(RegressionResults):
                 "switch now, or result_object=False to keep the current "
                 "behavior and silence this warning.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if result_object or unpacks_unchanged:
             return ELTestResult(llr, pval, weights, nuisance_params)
@@ -5006,12 +5329,19 @@ class OLSResults(RegressionResults):
         (>50), the starting parameters of the interior minimization need
         to be changed.
 
+        .. versionchanged:: 0.16.0
+
+           The tolerance of the search for the limits is relative to the
+           standard error of the parameter.  It was absolute, so that the
+           limits were imprecise for data in small units.
         """
         r0 = stats.chi2.ppf(1 - sig, 1)
         if upper_bound is None:
             upper_bound = self.conf_int(0.01)[param_num][1]
         if lower_bound is None:
             lower_bound = self.conf_int(0.01)[param_num][0]
+        # the default tolerance of brenth in units of the standard error
+        xtol = 2e-12 * _param_units(self.model.endog, self.model.exog)[param_num]
 
         def f(b0):
             return (
@@ -5025,8 +5355,8 @@ class OLSResults(RegressionResults):
                 - r0
             )
 
-        lowerl = optimize.brenth(f, lower_bound, self.params[param_num])
-        upperl = optimize.brenth(f, self.params[param_num], upper_bound)
+        lowerl = optimize.brenth(f, lower_bound, self.params[param_num], xtol=xtol)
+        upperl = optimize.brenth(f, self.params[param_num], upper_bound, xtol=xtol)
         #  ^ Seems to be faster than brentq in most cases
         return (lowerl, upperl)
 

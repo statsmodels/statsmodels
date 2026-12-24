@@ -52,9 +52,10 @@ import numpy as np
 from scipy import stats
 
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools._validation import array_like, float_like
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import array_like, float_like
 
 
 class OaxacaBlinder:
@@ -89,7 +90,7 @@ class OaxacaBlinder:
 
         .. versionchanged:: 0.16.0
 
-            Other false values than False, such as 0 or numpy.False_, add a
+            Other false values than False, such as 0 or ``numpy.False_``, add a
             constant. They were treated like True. None is still treated
             like True.
     swap : bool, optional
@@ -423,7 +424,7 @@ class OaxacaBlinder:
 
             .. versionchanged:: 0.16.0
 
-                Other true values than True, such as 1 or numpy.True_, are
+                Other true values than True, such as 1 or ``numpy.True_``, are
                 no longer ignored.
         n : int, optional
             The number of iterations to use to calculate the bootstrapped
@@ -492,7 +493,7 @@ class OaxacaBlinder:
 
             .. versionchanged:: 0.16.0
 
-                Other true values than True, such as 1 or numpy.True_, are
+                Other true values than True, such as 1 or ``numpy.True_``, are
                 no longer ignored.
         two_fold_type : str, optional
             This method allows for the specific calculation of the
@@ -567,7 +568,7 @@ class OaxacaBlinder:
                 'statsmodels 0.18 is released. Use "neumark", which selects the '
                 "same decomposition of Neumark (1988).",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             two_fold_type = "neumark"
         known_types = ("pooled", "neumark", "cotton", "reimers", "self_submitted")
@@ -578,7 +579,9 @@ class OaxacaBlinder:
                 "decomposition. It will raise a ValueError in statsmodels "
                 '0.18.0. Pass "pooled" for the pooled decomposition.'
             )
-            warnings.warn(msg, FutureWarning, stacklevel=2)
+            warnings.warn(
+                msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
         self.submitted_n = n
         self.submitted_conf = conf
         std_val = None

@@ -2,7 +2,10 @@
 
 import warnings
 
-from statsmodels.tools.sm_exceptions import CacheWriteWarning
+from statsmodels.tools.sm_exceptions import (
+    CacheWriteWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 __all__ = [
     "ResettableCache",
@@ -81,11 +84,11 @@ def deprecated_alias(
             msg += f", will be removed in version {remove_version}"
 
     def fget(self):
-        warnings.warn(msg, warning, stacklevel=2)
+        warnings.warn(msg, warning, stacklevel=_stacklevel_outside_statsmodels())
         return getattr(self, new_name)
 
     def fset(self, value):
-        warnings.warn(msg, warning, stacklevel=2)
+        warnings.warn(msg, warning, stacklevel=_stacklevel_outside_statsmodels())
         setattr(self, new_name, value)
 
     res = property(fget=fget, fset=fset)
@@ -120,7 +123,9 @@ class CachedAttribute:
 
     def __set__(self, obj, value):
         errmsg = f"The attribute '{self.name}' cannot be overwritten"
-        warnings.warn(errmsg, CacheWriteWarning, stacklevel=2)
+        warnings.warn(
+            errmsg, CacheWriteWarning, stacklevel=_stacklevel_outside_statsmodels()
+        )
 
 
 class CachedWritableAttribute(CachedAttribute):

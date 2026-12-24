@@ -1,0 +1,6 @@
+- ``dep_data`` of ``GEE``, ``OrdinalGEE`` and ``NominalGEE``, the data of the
+  smoother of ``GLMGam`` and ``LogitGam``, ``exog_smooth`` in ``predict`` and
+  ``get_prediction`` of the GAM results, and the Series in a list of
+  ``groups`` in ``cov_kwds`` are paired by position and give a
+  ``LabelMatchingWarning`` where matching by label, which they will do after
+  statsmodels 0.18 is released, would change the result. :pr:`12499`

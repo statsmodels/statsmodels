@@ -4,7 +4,8 @@ import numpy as np
 from numpy import diag, diag_indices, dot, ones, r_, zeros
 from numpy.linalg import solve
 
-from statsmodels.tools.validation import array_like, int_like, string_like
+from statsmodels.tools._validation import array_like, int_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # def denton(indicator, benchmark, freq="aq", **kwargs):
 #    """
@@ -182,13 +183,11 @@ def dentonm(indicator, benchmark, freq="aq", **kwargs):
             "deprecated, and they will raise a TypeError after statsmodels "
             "0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     # check arrays and make 2d
-    indicator = array_like(indicator, "indicator")
-    if indicator.ndim == 1:
-        indicator = indicator[:, None]
+    indicator = array_like(indicator, "indicator", mindim=2)
     benchmark = array_like(benchmark, "benchmark", mindim=0)
     if benchmark.ndim == 1:
         benchmark = benchmark[:, None]

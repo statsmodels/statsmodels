@@ -20,13 +20,14 @@ from scipy import stats
 from scipy.stats import norm as Gaussian
 
 from statsmodels.tools import tools
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     float_like,
     int_like,
     is_int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from . import norms
 from ._qn import _qn
@@ -291,7 +292,7 @@ class Huber:
     ...        3.03, 3.10, 3.37, 3.4, 3.4, 3.4, 3.5, 3.6, 3.7, 3.7, 3.7, 3.7,
     ...        3.77, 5.28, 28.95])
     >>> sm.robust.scale.huber(chem_data)
-    (array(3.2054980819923693), array(0.67365260010478967))
+    (array(3.20549808), array(0.6736526))
     """
 
     def __init__(self, c=1.5, tol=1.0e-08, maxiter=1000, norm=None):
@@ -572,7 +573,7 @@ def __getattr__(name):
             "is deprecated. It will be removed after statsmodels 0.18 is "
             "released. Use HuberScale() instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _DEPRECATED[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

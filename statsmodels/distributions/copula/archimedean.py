@@ -13,9 +13,10 @@ import sys
 import numpy as np
 from scipy import integrate, optimize, stats
 
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from . import transforms
 from .copulas import Copula
@@ -159,7 +160,7 @@ class ArchimedeanCopula(Copula):
                 "u has different dimension than k_dim. "
                 "This will raise exception in future versions",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         return u

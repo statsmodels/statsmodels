@@ -1,0 +1,8 @@
+- The ``tolerance`` of the Kalman filter of state space models is
+  relative to the size of the predicted state covariance matrix, and
+  its default is 1e-26 instead of 1e-19: the filter has converged to
+  its steady state once the sum of the squared changes of the matrix
+  is less than ``tolerance`` times the sum of its squared elements.
+  Results of models whose filter converges change, mostly by rounding
+  errors, and by more for data in small units, such as logarithms of
+  GDP. :pr:`12381`

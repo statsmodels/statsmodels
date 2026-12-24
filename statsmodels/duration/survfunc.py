@@ -3,8 +3,8 @@ import pandas as pd
 from scipy.stats.distributions import chi2, norm
 
 from statsmodels.graphics import utils
-from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools._validation.labels import _match_to_first
 
 
 def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
@@ -222,6 +222,16 @@ def _checkargs(time, status, entry, freq_weights, exog):
         raise ValueError("the rows of exog should align with time")
 
 
+def _check_exog_finite(exog):
+    # The proportional hazards regressions drop the rows with NaN, but the
+    # kernel weights need every row, so missing values are not supported
+    if not np.isfinite(exog).all():
+        raise ValueError(
+            "exog contains NaN or infinite values. Missing values are not "
+            "supported; remove the observations with missing values first."
+        )
+
+
 class CumIncidenceRight:
     """
     Estimation and inference for a cumulative incidence function
@@ -258,7 +268,8 @@ class CumIncidenceRight:
        released.
     exog : array_like, optional
         Optional, if present used to account for violation of
-        independent censoring.
+        independent censoring.  Missing values are not supported: exog
+        must not contain NaN or infinite values.
 
         .. versionchanged:: 0.16.0
 
@@ -266,6 +277,14 @@ class CumIncidenceRight:
            risk and of failures at each time. Before, the number at risk at
            a tied time only included the last of the tied observations, so
            that the estimates were too large and could exceed 1.
+
+        .. versionchanged:: 0.16.0
+
+           NaN or infinite values (including ``pd.NA``) in exog raise a
+           ``ValueError``. Before, ``dimred=True`` raised an unclear
+           ``ValueError`` for NaN and a ``MissingDataError`` for infinite
+           values, and ``dimred=False`` returned cumulative incidences that
+           were NaN, or 0 with ``kernel="product"``.
     bw_factor : float, optional
         Band-width multiplier for kernel-based estimation.  Only
         used if exog is provided.  See Notes for the bandwidth of each
@@ -341,6 +360,15 @@ class CumIncidenceRight:
     proportional hazards regressions, so integer weights do not give the
     same estimate as repeating each row.
 
+    .. deprecated:: 0.16.0
+
+       Series or DataFrames `status`, `freq_weights` and `exog` are paired
+       with `time` by position, with a ``LabelMatchingWarning`` where
+       matching them by label would change the result. After statsmodels
+       0.18 is released, their index is matched to the index of `time`, as
+       it is now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     References
     ----------
     The Stata stcompet procedure:
@@ -373,6 +401,15 @@ class CumIncidenceRight:
     ):
 
         kernel = string_like(kernel, "kernel", options=("sum", "product"))
+        # The rows of the other inputs are the observations of time
+        status, freq_weights, exog = _match_to_first(
+            time,
+            status,
+            freq_weights,
+            exog,
+            names=["time", "status", "freq_weights", "exog"],
+            func="CumIncidenceRight",
+        ).arrays
         time = self.time = array_like(time, "time", dtype=None, allow_complex=False)
         _checkargs(time, status, None, freq_weights, None)
         status = self.status = np.asarray(status)
@@ -383,6 +420,7 @@ class CumIncidenceRight:
         if exog is not None:
             from ._kernel_estimates import _kernel_cumincidence
             exog = self.exog = array_like(exog, "exog", dtype=np.floating)
+            _check_exog_finite(exog)
             x = _kernel_cumincidence(time, status, exog, freq_weights, dimred,
                                      kernel, bw_factor)
             self.times = x[0]
@@ -431,7 +469,8 @@ class SurvfuncRight:
            time, which changed the estimate unless `time` was sorted.
     exog : array_like, optional
         Optional, if present used to account for violation of
-        independent censoring.
+        independent censoring.  Missing values are not supported: exog
+        must not contain NaN or infinite values.
 
         .. versionchanged:: 0.16.0
 
@@ -439,6 +478,12 @@ class SurvfuncRight:
            risk and of failures at each time. Before, each of the tied
            observations had its own number at risk, so that the estimates
            depended on the order of the tied observations.
+
+        .. versionchanged:: 0.16.0
+
+           NaN or infinite values (including ``pd.NA``) in exog raise a
+           ``ValueError``. Before, NaN raised an unclear ``IndexError``
+           and infinite values a ``MissingDataError``.
     bw_factor : float, optional
         Band-width multiplier for kernel-based estimation.  Only used
         if exog is provided.  See Notes for the bandwidth of each kernel.
@@ -530,12 +575,24 @@ class SurvfuncRight:
        The arguments are converted to arrays before they are checked. Before,
        a list `exog` raised an ``AttributeError``, and with lists `time` and
        `entry`, an entry time on or after the event time was not detected.
+       `exog` is converted to a floating dtype, so that a DataFrame whose
+       columns have different dtypes, for example float64 and bool, works
+       where it raised a ``TypeError``.
 
     .. versionchanged:: 0.16.0
 
        Complex ``time``, ``status``, ``entry`` or ``freq_weights`` with a nonzero
        imaginary part is deprecated and gives a ``FutureWarning``. It will raise a
        ``TypeError`` after statsmodels 0.18 is released.
+
+    .. deprecated:: 0.16.0
+
+       Series or DataFrames `status`, `entry`, `freq_weights` and `exog`
+       are paired with `time` by position, with a ``LabelMatchingWarning``
+       where matching them by label would change the result. After
+       statsmodels 0.18 is released, their index is matched to the index
+       of `time`, as it is now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
 
     References
     ----------
@@ -550,6 +607,16 @@ class SurvfuncRight:
                  kernel="sum"):
 
         kernel = string_like(kernel, "kernel", options=("sum", "product"))
+        # The rows of the other inputs are the observations of time
+        status, entry, freq_weights, exog = _match_to_first(
+            time,
+            status,
+            entry,
+            freq_weights,
+            exog,
+            names=["time", "status", "entry", "freq_weights", "exog"],
+            func="SurvfuncRight",
+        ).arrays
         # Convert before the checks, which need arrays
         time = self.time = array_like(time, "time", dtype=None, allow_complex=False)
         status = self.status = array_like(
@@ -561,7 +628,7 @@ class SurvfuncRight:
         entry = array_like(
             entry, "entry", dtype=None, optional=True, allow_complex=False
         )
-        exog = array_like(exog, "exog", dtype=None, optional=True)
+        exog = array_like(exog, "exog", dtype=np.floating, optional=True)
         _checkargs(time, status, entry, freq_weights, exog)
 
         if entry is not None:
@@ -571,6 +638,7 @@ class SurvfuncRight:
         if exog is not None:
             if entry is not None:
                 raise ValueError("exog and entry cannot both be present")
+            _check_exog_finite(exog)
             from ._kernel_estimates import _kernel_survfunc
             self.exog = exog
             x = _kernel_survfunc(time, status, exog, freq_weights, kernel,
@@ -958,8 +1026,26 @@ def survdiff(time, status, group, weight_type=None, strata=None,
        Complex ``entry`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+    .. deprecated:: 0.16.0
+
+       Series `status`, `group`, `strata` and `entry` are paired with `time`
+       by position, with a ``LabelMatchingWarning`` where matching them by
+       label would change the result. After statsmodels 0.18 is released,
+       their index is matched to the index of `time`, as it is now with the
+       option ``future.match_labels`` (see :ref:`labelled_inputs`).
     """
 
+    # The rows of the other inputs are the observations of time
+    status, group, strata, entry = _match_to_first(
+        time,
+        status,
+        group,
+        strata,
+        entry,
+        names=["time", "status", "group", "strata", "entry"],
+        func="survdiff",
+    ).arrays
     time = np.asarray(time)
     status = array_like(status, "status", dtype=np.floating)
     entry = array_like(
@@ -1043,12 +1129,14 @@ def _survdiff(time, status, group, weight_type, gr, entry=None,
 
     weights = None
     if weight_type is not None:
-        weight_type = weight_type.lower()
+        weight_type = string_like(
+            weight_type, "weight_type", options=("gb", "tw", "fh")
+        )
         if weight_type == "gb":
             weights = nrisk_tot
         elif weight_type == "tw":
             weights = np.sqrt(nrisk_tot)
-        elif weight_type == "fh":
+        else:  # weight_type == "fh"
             if "fh_p" not in kwargs:
                 msg = "weight_type type 'fh' requires specification of fh_p"
                 raise ValueError(msg)
@@ -1064,8 +1152,6 @@ def _survdiff(time, status, group, weight_type, gr, entry=None,
             weights = sp**fh_p
             weights = np.roll(weights, 1)
             weights[0] = 1
-        else:
-            raise ValueError("weight_type not implemented")
 
     dfs = len(gr) - 1
     r = np.vstack(nrisk) / np.clip(nrisk_tot, 1e-10, np.inf)[None, :]  # each line is timeseries of r's. line per group

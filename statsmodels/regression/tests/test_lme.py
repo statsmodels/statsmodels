@@ -4378,3 +4378,38 @@ def test_mixedlm_t_test_input_forms(t_test_res, r_matrix, restrictions):
 def test_mixedlm_t_test_invalid_r_matrix(t_test_res, r_matrix, error, message):
     with pytest.raises(error, match=message):
         t_test_res.t_test(r_matrix)
+
+
+@pytest.mark.parametrize("re_formula", [None, "~x"])
+def test_mixedlm_t_test_pairwise(re_formula):
+    rng = np.random.default_rng(2902)
+    n_group = 20
+    group = np.repeat(np.arange(n_group), 6)
+    x = rng.normal(size=group.size)
+    level = rng.choice(list("abc"), group.size)
+    y = (
+        1 + x + (level == "b") + 2 * (level == "c")
+        + rng.normal(size=n_group)[group] + rng.normal(size=group.size)
+    )
+    df = pd.DataFrame({"y": y, "x": x, "g": level, "grp": group})
+    res = MixedLM.from_formula(
+        "y ~ x + C(g)", df, groups="grp", re_formula=re_formula
+    ).fit()
+
+    pw = res.t_test_pairwise("C(g)", method="hs").result_frame
+
+    # Reference from the named fixed effects and their covariance
+    params = res.fe_params
+    cov = res.cov_params().loc[params.index, params.index]
+    b, c = "C(g)[T.b]", "C(g)[T.c]"
+    var_cb = cov.loc[b, b] + cov.loc[c, c] - 2 * cov.loc[b, c]
+    assert_allclose(
+        pw["coef"], [params[b], params[c], params[c] - params[b]], rtol=1e-8
+    )
+    assert_allclose(
+        pw["std err"],
+        np.sqrt([cov.loc[b, b], cov.loc[c, c], var_cb]),
+        rtol=1e-8,
+    )
+    by_name = res.t_test(f"{c} - {b} = 0")
+    assert_allclose(pw["coef"].iloc[2], by_name.effect[0], rtol=1e-8)

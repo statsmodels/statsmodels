@@ -11,8 +11,8 @@ import pandas as pd
 from scipy import integrate, stats
 
 from statsmodels.stats.correlation_tools import corr_clipped
-from statsmodels.tools.validation import array_like, bool_like
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation import array_like, bool_like
+from statsmodels.tools._validation.validation import _to_float
 
 pi2 = np.pi**2
 pi2i = 1. / pi2

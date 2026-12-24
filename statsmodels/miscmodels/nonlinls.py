@@ -10,7 +10,8 @@ import numpy as np
 from scipy import optimize
 
 from statsmodels.base.model import Model
-from statsmodels.tools.validation import int_like
+from statsmodels.tools._validation import int_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class Results:
@@ -138,7 +139,7 @@ class NonlinearLS(Model):  # or subclass a model
             "is released. If you rely on this class, please open an issue "
             "at https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self.endog = endog
         self.exog = exog

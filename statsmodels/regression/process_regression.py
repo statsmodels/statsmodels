@@ -25,15 +25,21 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    int_like,
+    string_like,
+)
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     MissingDataError,
     ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
-from statsmodels.tools.validation import array_like, bool_like, int_like
-from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
 class ProcessCovariance:
@@ -244,10 +250,9 @@ def _handle_missing(endog, exog, extra, missing, missing_idx):
     rows that a formula already dropped from endog and exog; the extra
     arrays still have these rows.
     """
-    if missing not in ("none", "drop", "raise"):
-        raise ValueError(
-            f"missing must be one of 'none', 'drop', or 'raise', got {missing!r}"
-        )
+    missing = string_like(
+        missing, "missing", options=("none", "drop", "raise"), lower=False
+    )
     if missing == "none":
         return endog, exog, extra
 
@@ -379,7 +384,20 @@ class ProcessMLE(base.LikelihoodModel):
        nonzero imaginary part is deprecated and gives a ``FutureWarning``. It will
        raise a ``TypeError`` after statsmodels 0.18 is released.
 
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame for ``exog_scale``, ``exog_smooth``, ``exog_noise``,
+       ``time`` or ``groups`` is paired with endog by position, with a
+       ``LabelMatchingWarning`` where matching by label would change the
+       result. After statsmodels 0.18 is released, it is matched by label,
+       as now with the option ``future.match_labels``, see
+       :ref:`labelled_inputs`.
+
     """
+
+    # inputs with one row for each observation, see Model._row_inputs; the
+    # other design matrices of from_formula have the rows of the data
+    _row_inputs = ("time", "groups")
 
     def __init__(
         self,
@@ -393,6 +411,7 @@ class ProcessMLE(base.LikelihoodModel):
         cov=None,
         **kwargs,
     ):
+        from statsmodels.base.data import _match_extra_rows
 
         exog_scale = _check_complex(exog_scale, "exog_scale")
         exog_smooth = _check_complex(exog_smooth, "exog_smooth")
@@ -407,6 +426,7 @@ class ProcessMLE(base.LikelihoodModel):
             "time": time,
             "groups": groups,
         }
+        extra = _match_extra_rows(type(self).__name__, endog, extra, kwargs)
         endog, exog, extra = _handle_missing(endog, exog, extra, missing, missing_idx)
         exog_scale = extra["exog_scale"]
         exog_smooth = extra["exog_smooth"]
@@ -613,10 +633,18 @@ class ProcessMLE(base.LikelihoodModel):
            were ignored, raise a TypeError.
         """
         if subset is not None:
-            warnings.warn("'subset' is ignored", ValueWarning, stacklevel=2)
+            warnings.warn(
+                "'subset' is ignored",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         if drop_cols is not None:
-            warnings.warn("'drop_cols' is ignored", ValueWarning, stacklevel=2)
+            warnings.warn(
+                "'drop_cols' is ignored",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         if isinstance(time, str):
             time = np.asarray(data[time])
@@ -927,8 +955,8 @@ class ProcessMLE(base.LikelihoodModel):
             .. deprecated:: 0.16.0
 
                Keyword arguments other than ``verbose`` and ``minim_opts``
-               are deprecated and will raise a TypeError in statsmodels
-               0.17.0. They were silently ignored.
+               are deprecated and will raise a TypeError after statsmodels
+               0.18 is released. They were silently ignored.
 
         Returns
         -------
@@ -940,10 +968,10 @@ class ProcessMLE(base.LikelihoodModel):
             warnings.warn(
                 "ProcessMLE.fit does not use the keyword arguments "
                 f"{', '.join(unknown)}, which are ignored. Unknown keyword "
-                "arguments are deprecated and will raise a TypeError in "
-                "statsmodels 0.17.0.",
+                "arguments are deprecated and will raise a TypeError after "
+                "statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if "verbose" in kwargs:
@@ -992,7 +1020,11 @@ class ProcessMLE(base.LikelihoodModel):
                     msg += f", |gradient|={np.sqrt(np.sum(f.jac**2)):.6f}"
                 if j < len(method) - 1:
                     msg += f", trying {method[j + 1]} next..."
-                warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    ConvergenceWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
             if np.isfinite(f.x).all():
                 start_params = f.x
@@ -1161,12 +1193,16 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         """
         if not transform:
             warnings.warn(
-                "'transform=False' is ignored in predict", ValueWarning, stacklevel=2
+                "'transform=False' is ignored in predict",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if len(args) > 0 or len(kwargs) > 0:
             warnings.warn(
-                "extra arguments ignored in 'predict'", ValueWarning, stacklevel=2
+                "extra arguments ignored in 'predict'",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         return self.model.predict(self.params, exog)

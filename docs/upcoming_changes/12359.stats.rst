@@ -1,0 +1,8 @@
+- ``DescStatUV.test_skew`` and ``DescStatUV.test_joint_skew_kurt`` no longer
+  return nan, with a ``ConvergenceWarning`` and a ``RuntimeWarning``, for data
+  with a variance of about 1 or less, and ``DescStatUV.ci_skew`` no longer
+  raises a ``ValueError`` for such data. The search over the nuisance mean
+  and variance in ``test_skew``, ``test_kurt`` and ``test_joint_skew_kurt``
+  keeps the variance positive and no longer depends on the location and
+  scale of the data. That dependence had also stopped ``test_kurt`` at too
+  large a statistic for some scales. :pr:`12359`

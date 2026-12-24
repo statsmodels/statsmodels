@@ -11,8 +11,11 @@ from statsmodels.genmod.families import links, varfuncs
 from statsmodels.genmod.generalized_linear_model import GLM
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import array_like, float_like, int_like
+from statsmodels.tools._validation import array_like, float_like, int_like
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 class QIFCovariance:
@@ -217,6 +220,15 @@ class QIF(base.Model):
     groups : array_like
         Labels indicating which group each observation belongs to.
         Observations in different groups should be independent.
+
+        .. deprecated:: 0.16.0
+
+           A Series is paired
+           with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
     family : Family, optional
         An instance of a GLM family. The default is Gaussian.
     cov_struct : QIFCovariance, optional
@@ -235,8 +247,12 @@ class QIF(base.Model):
     www.jstor.org/stable/2673612
     """
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("groups",)
+
     def __init__(self, endog, exog, groups, family=None,
                  cov_struct=None, missing="none", **kwargs):
+        from statsmodels.base.data import _match_extra_rows
 
         # Handle the family argument
         if family is None:
@@ -256,6 +272,9 @@ class QIF(base.Model):
                 "QIF: `cov_struct` must be a QIFCovariance instance")
         self.cov_struct = cov_struct
 
+        groups = _match_extra_rows(
+            type(self).__name__, endog, {"groups": groups}, kwargs
+        )["groups"]
         groups = np.asarray(groups)
 
         super().__init__(endog, exog, groups=groups,
@@ -595,7 +614,7 @@ class QIF(base.Model):
             warnings.warn(
                 f"QIF did not converge in maxiter={maxiter} iterations",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         vcov = np.dot(gn_deriv.T, np.dot(_ginv(cmat), gn_deriv))

@@ -3,7 +3,7 @@ from statsmodels.compat.scipy import dia_array, eye_array
 import numpy as np
 from scipy.sparse.linalg import spsolve
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     PandasWrapper,
     array_like,
     bool_like,
@@ -67,27 +67,27 @@ def hpfilter(x, lamb=1600, one_sided=False):
 
     Notes
     -----
-    The HP filter removes a smooth trend, `T`, from the data `x` by solving
+    The HP filter removes a smooth trend, `T`, from the data `x` by solving::
 
-    min sum((x[t] - T[t])**2 + lamb*((T[t+1] - T[t]) - (T[t] - T[t-1]))**2)
-     T   t
+        min sum((x[t] - T[t])**2 + lamb*((T[t+1] - T[t]) - (T[t] - T[t-1]))**2)
+         T   t
 
     Here we implemented the HP filter as a ridge-regression rule using
-    scipy.sparse. In this sense, the solution can be written as
+    scipy.sparse. In this sense, the solution can be written as::
 
-    T = inv(I + lamb*K'K)x
+        T = inv(I + lamb*K'K)x
 
     where I is a nobs x nobs identity matrix, and K is a (nobs-2) x nobs matrix
-    such that
+    such that::
 
-    K[i,j] = 1 if i == j or i == j + 2
-    K[i,j] = -2 if i == j + 1
-    K[i,j] = 0 otherwise
+        K[i,j] = 1 if i == j or i == j + 2
+        K[i,j] = -2 if i == j + 1
+        K[i,j] = 0 otherwise
 
-    The one-sided filter uses the state space form of the HP filter
+    The one-sided filter uses the state space form of the HP filter::
 
-    x[t] = T[t] + c[t],                  c[t] ~ N(0, 1)
-    T[t] = 2*T[t-1] - T[t-2] + e[t],     e[t] ~ N(0, 1/lamb)
+        x[t] = T[t] + c[t],                  c[t] ~ N(0, 1)
+        T[t] = 2*T[t-1] - T[t-2] + e[t],     e[t] ~ N(0, 1/lamb)
 
     The trend is the filtered state of the Kalman filter with an exact diffuse
     initialization. The one-sided trend at time t is identical to the last
@@ -103,14 +103,14 @@ def hpfilter(x, lamb=1600, one_sided=False):
 
     References
     ----------
-    Hodrick, R.J, and E. C. Prescott. 1980. "Postwar U.S. Business Cycles: An
-        Empirical Investigation." *Carnegie Mellon University discussion
-        paper no. 451*.
-    Ravn, M.O and H. Uhlig. 2002. "On Adjusting the Hodrick-Prescott
-        Filter for the Frequency of Observations." *The Review of Economics
-        and Statistics*, 84(2), 371-80.
-    Stock, J.H. and M.W. Watson. 1999. "Forecasting inflation." *Journal of
-        Monetary Economics*, 44(2), 293-335.
+    .. [1] Hodrick, R.J, and E. C. Prescott. 1980. "Postwar U.S. Business
+       Cycles: An Empirical Investigation." *Carnegie Mellon University
+       discussion paper no. 451*.
+    .. [2] Ravn, M.O and H. Uhlig. 2002. "On Adjusting the Hodrick-Prescott
+       Filter for the Frequency of Observations." *The Review of Economics
+       and Statistics*, 84(2), 371-80.
+    .. [3] Stock, J.H. and M.W. Watson. 1999. "Forecasting inflation."
+       *Journal of Monetary Economics*, 44(2), 293-335.
 
     Examples
     --------

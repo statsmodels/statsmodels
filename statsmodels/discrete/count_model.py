@@ -9,6 +9,7 @@ import warnings
 
 import numpy as np
 
+from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
 from statsmodels.discrete.discrete_model import (
@@ -27,12 +28,13 @@ from statsmodels.discrete.discrete_model import (
     _validate_l1_method,
 )
 from statsmodels.distributions import zigenpoisson, zinegbin, zipoisson
+from statsmodels.genmod.generalized_linear_model import _one_column_as_1d
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.numdiff import approx_fprime, approx_hess
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import array_like
 
 _doc_zi_params = """
     exog_infl : array_like or None, optional
@@ -65,6 +67,9 @@ class GenericZeroInflated(CountModel):
         A reference to the zero-inflated exogenous design.
     """
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("exog_infl", "offset", "exposure")
+
     # fit optimizes over log(alpha), the last parameter, if True, and returns
     # the zero-inflated Poisson estimate with alpha = 0 if that is better
     _fit_log_alpha = False
@@ -80,6 +85,11 @@ class GenericZeroInflated(CountModel):
         missing="none",
         **kwargs
     ):
+        from statsmodels.base.data import _match_extra_rows
+
+        exog_infl = _match_extra_rows(
+            type(self).__name__, endog, {"exog_infl": exog_infl}, kwargs
+        )["exog_infl"]
         super().__init__(
             endog, exog, offset=offset, exposure=exposure, missing=missing, **kwargs
         )
@@ -287,6 +297,9 @@ class GenericZeroInflated(CountModel):
     ):
 
         _validate_l1_method(method)
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
 
         if np.size(alpha) == 1 and alpha != 0:
             k_params = self.k_exog + self.k_inflate
@@ -521,6 +534,12 @@ class GenericZeroInflated(CountModel):
             Explanatory variables for the zero-inflation model.
             ``exog_infl`` has to be provided if ``exog`` was provided unless
             ``exog_infl`` in the model is only a constant.
+
+            .. versionchanged:: 0.16.0
+
+               A ValueError is raised if ``exog_infl`` is required but not
+               provided. The ``exog_infl`` of the model was used, which gave
+               wrong predictions or raised.
         offset : array_like, optional
             Offset is added to the linear predictor of the mean function with
             coefficient equal to 1.
@@ -558,6 +577,14 @@ class GenericZeroInflated(CountModel):
         -------
         ndarray
             The predicted values, whose interpretation depends on `which`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           An ``offset`` or ``exposure`` with one column, such as a one-column
+           DataFrame, is used as 1d. It gave an array with a column for each
+           row of the offset or exposure, or raised.
         """
         no_exog = False
         if exog is None:
@@ -570,6 +597,11 @@ class GenericZeroInflated(CountModel):
                 exog_infl = self.exog_infl
             elif self._no_exog_infl:
                 exog_infl = np.ones((len(exog), 1))
+            else:
+                raise ValueError(
+                    "exog_infl is required if exog is given and the model has "
+                    "an exog_infl"
+                )
         else:
             exog_infl = array_like(exog_infl, "exog_infl", dtype=np.floating)
             if exog_infl.ndim == 1 and self.k_inflate == 1:
@@ -583,7 +615,7 @@ class GenericZeroInflated(CountModel):
         else:
             exposure = np.log(
                 array_like(
-                    exposure,
+                    _one_column_as_1d(exposure, "exposure"),
                     "exposure",
                     dtype=np.floating,
                     mindim=None,
@@ -598,7 +630,11 @@ class GenericZeroInflated(CountModel):
                 offset = 0
         else:
             offset = array_like(
-                offset, "offset", dtype=np.floating, mindim=None, allow_complex=False
+                _one_column_as_1d(offset, "offset"),
+                "offset",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
             )
 
         params_infl = params[:self.k_inflate]
@@ -615,24 +651,27 @@ class GenericZeroInflated(CountModel):
         tmp_endog = self.model_main.endog
         tmp_offset = getattr(self.model_main, "offset", False)
         tmp_exposure = getattr(self.model_main, "exposure", False)
-        self.model_main.exog = exog
-        self.model_main.endog = np.zeros(exog.shape[0])
-        self.model_main.offset = offset
-        self.model_main.exposure = exposure
-        llf = self.model_main.loglikeobs(params_main)
-        self.model_main.exog = tmp_exog
-        self.model_main.endog = tmp_endog
-        # tmp_offset might be an array with elementwise equality testing
-        # if np.size(tmp_offset) == 1 and tmp_offset[0] == 'no':
-        if tmp_offset is False:
-            del self.model_main.offset
-        else:
-            self.model_main.offset = tmp_offset
-        # if np.size(tmp_exposure) == 1 and tmp_exposure[0] == 'no':
-        if tmp_exposure is False:
-            del self.model_main.exposure
-        else:
-            self.model_main.exposure = tmp_exposure
+        # restore the model also if loglikeobs raises
+        try:
+            self.model_main.exog = exog
+            self.model_main.endog = np.zeros(exog.shape[0])
+            self.model_main.offset = offset
+            self.model_main.exposure = exposure
+            llf = self.model_main.loglikeobs(params_main)
+        finally:
+            self.model_main.exog = tmp_exog
+            self.model_main.endog = tmp_endog
+            # tmp_offset might be an array with elementwise equality testing
+            # if np.size(tmp_offset) == 1 and tmp_offset[0] == 'no':
+            if tmp_offset is False:
+                del self.model_main.offset
+            else:
+                self.model_main.offset = tmp_offset
+            # if np.size(tmp_exposure) == 1 and tmp_exposure[0] == 'no':
+            if tmp_exposure is False:
+                del self.model_main.exposure
+            else:
+                self.model_main.exposure = tmp_exposure
         # end hack
 
         prob_zero = (1 - prob_main) + prob_main * np.exp(llf)
@@ -1352,7 +1391,12 @@ class ZeroInflatedResults(CountResults):
             first.
         row_labels : list of str, optional
             If row_labels are provided, then they will replace the
-            generated labels.
+            generated labels. They are not used if average is True.
+
+            .. versionchanged:: 0.16.0
+
+               row_labels are the index of ``summary_frame``. They were
+               ignored.
 
         Returns
         -------
@@ -1374,6 +1418,8 @@ class ZeroInflatedResults(CountResults):
         res = pred.get_prediction_delta(self, exog=exog, which=which,
                                         average=average,
                                         agg_weights=agg_weights,
+                                        transform=transform,
+                                        row_labels=row_labels,
                                         pred_kwds=pred_kwds)
         return res
 

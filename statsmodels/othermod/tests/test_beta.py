@@ -14,7 +14,7 @@ from statsmodels.formula._manager import HAVE_FORMULAIC, HAVE_PATSY, FormulaMana
 from statsmodels.iolib.summary import Summary
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.tools.numdiff import approx_fprime, approx_hess3
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, ValueWarning
 
 from .results import results_betareg as resultsb
 
@@ -156,11 +156,6 @@ def engine(request, monkeypatch):
     return request.param
 
 
-def check_same(a, b, eps, name):
-    assert np.allclose(a, b, rtol=0.01, atol=eps), \
-            ("different from expected", name, list(a), list(b))
-
-
 def assert_close(a, b, eps):
     assert np.allclose(a, b, rtol=0.01, atol=eps), (list(a), list(b))
 
@@ -207,8 +202,6 @@ class TestBetaModel:
         # note that we have to exp the phi results for now.
         assert_close(np.exp(rslt.params[-1:]),
                      expected_income_precision["Estimate"], 1e-3)
-        # yield check_same, rslt.tvalues[-1:],
-        #                   expected_income_precision['zvalue'], 0.1, "z-score"
         assert_close(rslt.pvalues[-1:],
                      expected_income_precision["Pr(>|z|)"], 1e-3)
 
@@ -228,10 +221,6 @@ class TestBetaModel:
                         expected_methylation_precision["Estimate"],
                         atol=1e-5, rtol=1e-10)
         #     expected_methylation_precision['Estimate']
-        # yield check_same, links.Logit()(rslt.params[-2:]),
-        #     expected_methylation_precision['Estimate'], 1e-3, "estimate"
-        # yield check_same, rslt.tvalues[-2:],
-        #     expected_methylation_precision['zvalue'], 0.1, "z-score"
 
     def test_precision_formula(self):
         m = BetaModel.from_formula(self.model, methylation,
@@ -721,7 +710,10 @@ class TestBetaIncome:
         # is needed because remove_data changes the model.
         formula = "I(food/income) ~ income + persons"
         exog_prec = FormulaManager().get_matrices("~ persons", income)
-        res = BetaModel.from_formula(formula, income, exog_precision=exog_prec).fit()
+        # Newton, as in setup_class: whether BFGS reports convergence on these
+        # data depends on the BLAS kernel
+        mod = BetaModel.from_formula(formula, income, exog_precision=exog_prec)
+        res = mod.fit(method="newton")
         params = np.asarray(res.params)
         new = pd.DataFrame({"income": [30.0, 50, 70, 90], "persons": [1, 2, 4, 6]})
         exog_new = np.column_stack([np.ones(4), new["income"], new["persons"]])
@@ -1193,7 +1185,13 @@ def test_score_hessian_factor_links(mean_link, precision_link):
 )
 def test_fit_matches_direct_mle(mean_link, precision_link):
     mod, params, loglike_obs = _link_case(mean_link, precision_link)
-    res = mod.fit()
+    # BFGS can stop where rounding of the log-likelihood prevents progress.
+    # Whether its gradient is then below the tolerance depends on the last
+    # bits of the start values, and so on the BLAS kernel. The estimate is
+    # checked against a second optimizer below.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = mod.fit()
 
     def nll(p):
         return -loglike_obs(p).sum()

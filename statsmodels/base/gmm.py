@@ -17,9 +17,12 @@ from scipy import optimize, stats
 from statsmodels.base.model import LikelihoodModelResults, Model
 import statsmodels.stats.sandwich_covariance as smcov
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like
 from statsmodels.tools.numdiff import approx_fprime
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import array_like
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 __all__ = ["GMM", "GMMResults"]
 
@@ -539,7 +542,7 @@ class GMM(Model):
                 f"converge: {msg}. The parameter estimates are not reliable; "
                 "use other optim_args, start values or optim_method.",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         return params
 

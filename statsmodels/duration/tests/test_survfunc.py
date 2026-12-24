@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 from scipy.stats import chi2
 
+from statsmodels import option_context
 from statsmodels.duration.hazard_regression import PHReg
 from statsmodels.duration.survfunc import (
     CumIncidenceRight,
@@ -14,6 +15,7 @@ from statsmodels.duration.survfunc import (
     plot_survfunc,
     survdiff,
 )
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 
 try:
     import matplotlib.pyplot as plt
@@ -170,8 +172,11 @@ def test_survdiff_invalid_weight_type():
     groups = np.r_[np.zeros(len(ti1)), np.ones(len(ti2))]
     with pytest.raises(ValueError, match="requires specification of fh_p"):
         survdiff(ti, st, groups, weight_type="fh")
-    with pytest.raises(ValueError, match="weight_type not implemented"):
+    with pytest.raises(ValueError, match="weight_type must be one of"):
         survdiff(ti, st, groups, weight_type="peto")
+    for weight_type in [1, False, b"gb"]:
+        with pytest.raises(TypeError, match="weight_type must be a string"):
+            survdiff(ti, st, groups, weight_type=weight_type)
     # weight_type is not case sensitive
     z, p = survdiff(ti, st, groups, weight_type="GB")
     assert_allclose([z, p], survdiff(ti, st, groups, weight_type="gb"), rtol=1e-12)
@@ -981,6 +986,27 @@ def test_survfunc_array_like_inputs(container):
         SurvfuncRight(times, status, exog=container(map(container, x[:-1])))
 
 
+@pytest.mark.parametrize(
+    "dtypes", [{"x": "float64", "d": "bool"}, {"x": "Int64", "d": "boolean"}]
+)
+def test_survfunc_exog_mixed_dtypes(dtypes):
+    # A DataFrame exog whose columns have different dtypes became an object
+    # array, and the proportional hazards regressions raised a TypeError
+    rng = np.random.default_rng(3405)
+    nobs = 50
+    time = rng.exponential(size=nobs)
+    status = (rng.random(nobs) < 0.8).astype(float)
+    x = pd.DataFrame(
+        {"x": rng.integers(-3, 4, size=nobs), "d": rng.random(nobs) < 0.5}
+    )
+    expected = SurvfuncRight(time, status, exog=x.astype(float))
+    result = SurvfuncRight(time, status, exog=x.astype(dtypes))
+    assert result.exog.dtype == np.float64
+    assert_allclose(result.exog, x.to_numpy(dtype=float))
+    assert_allclose(result.surv_times, expected.surv_times, rtol=1e-12)
+    assert_allclose(result.surv_prob, expected.surv_prob, rtol=1e-12)
+
+
 def test_survfunc_entry_3():
     # times = c(1, 2, 5, 6, 6, 6, 6, 6, 9)
     # status = c(0, 0, 1, 1, 1, 0, 1, 1, 0)
@@ -1712,3 +1738,168 @@ def test_kernel_cumincidence_integer_exog(dtype):
     assert len(result.cinc) == 2
     for k in range(2):
         assert_allclose(result.cinc[k], expected.cinc[k], rtol=1e-12)
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf])
+@pytest.mark.parametrize("container", [np.asarray, list, pd.DataFrame])
+@pytest.mark.parametrize(
+    "estimator, kwds",
+    [
+        ("cuminc", {"dimred": True}),
+        ("cuminc", {"dimred": True, "kernel": "product"}),
+        ("cuminc", {"dimred": False}),
+        ("cuminc", {"dimred": False, "kernel": "product"}),
+        ("survfunc", {}),
+        ("survfunc", {"kernel": "product"}),
+    ],
+)
+def test_kernel_exog_missing_raises(estimator, kwds, container, value):
+    # The proportional hazards regressions dropped the rows with NaN, so that
+    # their risk scores did not match the times: dimred=True raised an
+    # unclear ValueError and SurvfuncRight an IndexError. dimred=False
+    # returned NaN cumulative incidences, or 0 with the product kernel.
+    rng = np.random.default_rng(20261220)
+    n = 60
+    time = rng.exponential(1, n)
+    status = rng.integers(0, 3, n)
+    x = rng.standard_normal((n, 2))
+    x[5, 1] = value
+    exog = container(x.tolist() if container is list else x)
+    with pytest.raises(ValueError, match="exog contains NaN or infinite"):
+        if estimator == "cuminc":
+            CumIncidenceRight(time, status, exog=exog, **kwds)
+        else:
+            SurvfuncRight(time, (status > 0).astype(float), exog=exog, **kwds)
+
+
+# Labelled inputs. The other inputs are paired with time by position, with a
+# LabelMatchingWarning where matching their index to the index of time
+# changes the result, and matched with the option future.match_labels on.
+LABEL_INDEX = pd.Index([f"r{i}" for i in range(30)])
+LABEL_PERM = np.random.default_rng(1221).permutation(30)
+
+
+def _survival_label_data():
+    rng = np.random.default_rng(20261221)
+    time = np.round(rng.exponential(1.0, 30), 2) + 0.01
+    # Entry times before the times of both observations they are paired with
+    inverse = np.argsort(LABEL_PERM)
+    return {
+        "time": time,
+        "status": (rng.uniform(size=30) < 0.7).astype(float),
+        "entry": 0.9 * np.minimum(time, time[inverse]),
+        "freq_weights": rng.integers(1, 4, 30).astype(float),
+        "exog": rng.standard_normal((30, 2)),
+        "group": np.tile([0, 1], 15),
+        "strata": np.repeat([0, 1], 15),
+        "cause": np.tile([1.0, 2.0, 0.0], 10),
+    }
+
+
+def _survfunc_sites():
+    return {
+        "SurvfuncRight status": (
+            lambda d: SurvfuncRight(d["time"], d["status"]).surv_prob,
+            "status",
+        ),
+        "SurvfuncRight entry": (
+            lambda d: SurvfuncRight(d["time"], d["status"], entry=d["entry"]).surv_prob,
+            "entry",
+        ),
+        "SurvfuncRight freq_weights": (
+            lambda d: SurvfuncRight(
+                d["time"], d["status"], freq_weights=d["freq_weights"]
+            ).surv_prob,
+            "freq_weights",
+        ),
+        "SurvfuncRight exog": (
+            lambda d: SurvfuncRight(d["time"], d["status"], exog=d["exog"]).surv_prob,
+            "exog",
+        ),
+        "survdiff group": (
+            lambda d: np.array(survdiff(d["time"], d["status"], d["group"])),
+            "group",
+        ),
+        "survdiff strata": (
+            lambda d: np.array(
+                survdiff(d["time"], d["status"], d["group"], strata=d["strata"])
+            ),
+            "strata",
+        ),
+        "CumIncidenceRight status": (
+            lambda d: np.concatenate(CumIncidenceRight(d["time"], d["cause"]).cinc),
+            "cause",
+        ),
+    }
+
+
+def _survival_labelled(data, name, index, second=None):
+    out = dict(data)
+    out["time"] = pd.Series(data["time"], index=index)
+    value = data[name]
+    second = index if second is None else second
+    if value.ndim == 2:
+        out[name] = pd.DataFrame(value, index=second)
+    else:
+        out[name] = pd.Series(value, index=second)
+    return out
+
+
+@pytest.mark.parametrize("default", [False, True], ids=["labels", "default index"])
+@pytest.mark.parametrize("site", list(_survfunc_sites()))
+def test_labels_reordered(site, default):
+    func, name = _survfunc_sites()[site]
+    data = _survival_label_data()
+    index = None if default else LABEL_INDEX
+    labelled = _survival_labelled(data, name, index)
+    labelled[name] = labelled[name].iloc[LABEL_PERM]
+    positional = dict(data)
+    positional[name] = data[name][LABEL_PERM]
+    expected_off = func(positional)
+    func_name = site.split()[0]
+    with pytest.warns(LabelMatchingWarning, match=f"{func_name} pairs") as rec:
+        actual = func(labelled)
+    found = [w for w in rec if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+    assert_allclose(actual, expected_off, rtol=1e-12)
+    with option_context("future.match_labels", True):
+        actual = func(labelled)
+    expected = func(data)
+    assert_allclose(actual, expected, rtol=1e-12)
+    if name != "entry":
+        # The numbers at risk depend on the entry times, not on how they are
+        # paired with the times
+        assert not np.allclose(expected_off, expected)
+
+
+@pytest.mark.parametrize("site", list(_survfunc_sites()))
+def test_labels_different(site):
+    func, name = _survfunc_sites()[site]
+    data = _survival_label_data()
+    other = pd.Index([f"s{i}" for i in range(30)])
+    labelled = _survival_labelled(data, name, LABEL_INDEX, other)
+    with pytest.warns(LabelMatchingWarning, match="different labels"):
+        actual = func(labelled)
+    assert_allclose(actual, func(data), rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            func(labelled)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("case", ["identical", "default index", "array"])
+@pytest.mark.parametrize("site", list(_survfunc_sites()))
+def test_labels_unchanged(site, case, option):
+    func, name = _survfunc_sites()[site]
+    data = _survival_label_data()
+    if case == "identical":
+        labelled = _survival_labelled(data, name, LABEL_INDEX)
+    elif case == "default index":
+        labelled = _survival_labelled(data, name, LABEL_INDEX, pd.RangeIndex(30))
+    else:
+        labelled = dict(data)
+        labelled["time"] = pd.Series(data["time"], index=LABEL_INDEX)
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = func(labelled)
+    assert_allclose(actual, func(data), rtol=1e-12)

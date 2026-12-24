@@ -1,0 +1,3 @@
+- ``MICEData`` and ``MICEData.set_imputer`` raise ValueError for a
+  ``perturbation_method`` other than "gaussian" or "boot" when it is set.
+  It raised at the first update. :pr:`12348`

@@ -36,14 +36,15 @@ import statsmodels.robust.norms as rnorms
 import statsmodels.robust.scale as rscale
 import statsmodels.robust.tools as rtools
 from statsmodels.stats.covariance import corr_normal_scores, corr_rank
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from .scale import mad
 
@@ -371,7 +372,7 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
     cov : array_like, optional
         Covariance matrix used in computing distance.
         This is only used if cov_inv is None.
-    cov_inv : ndarray, optional
+    cov_inv : array_like, optional
         Inverse covariance matrix used in computing distance.
         One of cov and cov_inv needs to be provided.
     sqrt : bool, optional
@@ -395,10 +396,15 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
        Integer and boolean `cov` is converted to double. An int8 or uint8 `cov` raised a
        TypeError, as did a half precision `cov`, an object array of numbers and a
        DataFrame with pandas nullable dtypes, which are also converted to double.
+
+       A DataFrame `cov_inv` is used as an ndarray, so that the distances are an
+       ndarray. Before, they were a Series, with an object dtype for pandas
+       nullable dtypes.
     """
     # another option would be to allow also cov^{-0.5) as keyword
     x = array_like(data, "data", dtype=np.floating, mindim=0)
     if cov_inv is not None:
+        cov_inv = array_like(cov_inv, "cov_inv", dtype=np.floating, mindim=0)
         # einsum might be a bit faster
         d = (x * cov_inv.dot(x.T).T).sum(1)
     elif cov is not None:
@@ -829,7 +835,7 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
             "is treated as 0, no iteration, and will raise a ValueError after "
             "statsmodels 0.18 is released. Use maxiter=0 instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     eps = float_like(eps, "eps")
     zero_rows = np.flatnonzero(~np.any(x, axis=1))
@@ -975,7 +981,7 @@ def cov_tyler_regularized(
             "equal to the number of columns. It is deprecated and will be "
             "removed after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     x = array_like(data, "data", shape=(None, None))
     nobs, k_vars = x.shape
@@ -1121,7 +1127,7 @@ def cov_tyler_pairs_regularized(
         "statsmodels 0.18 is released. Use cov_tyler_regularized for a data "
         "array.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     x = data_iterator
     # x = np.asarray(data)
@@ -1350,7 +1356,7 @@ def weights_mvt(distance, df, k_vars):
         "weights_mvt is deprecated and will be removed after statsmodels 0.18 "
         "is released.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     w = (df + k_vars) / (df + distance)
     return w
@@ -1387,7 +1393,7 @@ def weights_quantile(distance, frac=0.5, rescale=None):
             "rescale has no effect. It is deprecated and will be removed after "
             "statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     distance = array_like(distance, "distance")
     frac = float_like(frac, "frac")
@@ -3014,7 +3020,7 @@ def __getattr__(name):
             "removed after statsmodels 0.18 is released. Only private "
             "functions of statsmodels return it.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _DEPRECATED[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -12,6 +12,7 @@ import numpy as np
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.arima.estimators.burg import burg
 from statsmodels.tsa.arima.estimators.gls import gls as estimate_gls
 from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
@@ -58,6 +59,15 @@ class ARIMA(sarimax.SARIMAX):
         negative integer, and s is an integer strictly greater than one. P and
         Q may either be integers or lists of positive integers specifying
         exactly which lag orders are included. The default is (0, 0, 0, 0).
+
+        .. versionchanged:: 0.16.0
+
+           A ``ValueWarning`` is raised if the model has a seasonal component
+           and the index is a timezone-aware ``DatetimeIndex`` with a
+           sub-daily frequency in a time zone with daylight saving time
+           transitions. The seasonal lags count observations, not hours of
+           the local clock, so across a transition a seasonal lag refers to
+           a different local time of day.
     trend : {'n', 'c', 't', 'ct', 'ctt'} or array_like, optional
         Parameter controlling the deterministic trend. Can be specified as a
         string where 'n' indicates no trend, 'c' indicates a constant term,
@@ -308,6 +318,12 @@ class ARIMA(sarimax.SARIMAX):
         method_kwargs : dict, optional
             Arguments to pass to the fit function for the parameter estimator
             described by the `method` argument.
+
+            .. versionchanged:: 0.16.0
+
+               The dictionary is not changed. Arguments of the model, such as
+               ``enforce_stationarity``, were added to it, so that a fit with
+               the same dictionary raised a ValueError.
         gls : bool, optional
             Whether or not to use generalized least squares (GLS) to estimate
             regression effects. The default is False if `method='statespace'`
@@ -388,9 +404,9 @@ class ARIMA(sarimax.SARIMAX):
                 f"{methods_with_fixed_params} can be used; got '{method}'."
             )
 
-        # Handle kwargs related to the fit method
-        if method_kwargs is None:
-            method_kwargs = {}
+        # Handle kwargs related to the fit method. A copy, so that the
+        # dictionary of the caller is not changed by the arguments added below
+        method_kwargs = {} if method_kwargs is None else dict(method_kwargs)
         required_kwargs = []
         if method == "statespace":
             required_kwargs = ["enforce_stationarity", "enforce_invertibility",
@@ -442,7 +458,7 @@ class ARIMA(sarimax.SARIMAX):
                     f"{msg} This is deprecated and will raise a ValueError"
                     " after statsmodels 0.18 is released.",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
             method_kwargs["start_params"] = start_params
@@ -493,7 +509,7 @@ class ARIMA(sarimax.SARIMAX):
                 warnings.warn('Provided `endog` series has been differenced'
                               ' to eliminate integration prior to parameter'
                               f' estimation by method "{method}".',
-                              stacklevel=2,)
+                              stacklevel=_stacklevel_outside_statsmodels(),)
                 endog = diff(
                     endog, k_diff=self._spec_arima.diff,
                     k_seasonal_diff=self._spec_arima.seasonal_diff,

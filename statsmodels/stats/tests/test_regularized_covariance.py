@@ -1,5 +1,6 @@
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_equal
+import pandas as pd
 import pytest
 
 from statsmodels.stats.regularized_covariance import (
@@ -115,3 +116,38 @@ def test_fit():
     # check that regularizing actually does something
     regcov.fit(alpha=0.5)
     assert_(np.sum(regcov.approx_inv_cov() == 0) > np.sum(inv == 0))
+
+
+@pytest.mark.parametrize("kind", ["DataFrame", "integer labels", "list"])
+def test_fit_array_like(kind):
+    # exog is converted to an ndarray. A DataFrame raised an
+    # InvalidIndexError or a KeyError in fit.
+    rng = np.random.default_rng(12345)
+    n, p = 200, 3
+    X = rng.standard_normal((n, p))
+    exog = {
+        "DataFrame": pd.DataFrame(X, columns=["a", "b", "c"]),
+        "integer labels": pd.DataFrame(X),
+        "list": X.tolist(),
+    }[kind]
+    regcov = RegularizedInvCovariance(exog)
+    assert isinstance(regcov.exog, np.ndarray)
+    # Without penalty, nodewise regression gives the inverse of X'X / n. The
+    # tolerance is that of the coordinate descent in fit_regularized.
+    regcov.fit()
+    assert_allclose(regcov.approx_inv_cov(), np.linalg.inv(X.T @ X / n), rtol=1e-6)
+    expected = RegularizedInvCovariance(X)
+    for alpha in (0.1, np.array([0.05, 0.1, 0.2])):
+        regcov.fit(alpha=alpha)
+        expected.fit(alpha=alpha)
+        assert_allclose(regcov.approx_inv_cov(), expected.approx_inv_cov(), rtol=1e-12)
+
+
+def test_fit_nullable(nullable_dtype):
+    rng = np.random.default_rng(12346)
+    exog = pd.DataFrame(rng.integers(0, 5, size=(100, 3)).astype(float))
+    expected = RegularizedInvCovariance(exog.to_numpy())
+    expected.fit(alpha=0.1)
+    regcov = RegularizedInvCovariance(exog.astype(nullable_dtype))
+    regcov.fit(alpha=0.1)
+    assert_allclose(regcov.approx_inv_cov(), expected.approx_inv_cov(), rtol=1e-12)

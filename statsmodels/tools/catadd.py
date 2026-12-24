@@ -4,6 +4,8 @@ import warnings
 
 import numpy as np
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 
 def add_indep(x, varnames, dtype=None):
     """
@@ -49,7 +51,7 @@ def add_indep(x, varnames, dtype=None):
         "add_indep is deprecated and will be removed after statsmodels 0.18 "
         "is released.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     # TODO: this needs tests for subclasses
 

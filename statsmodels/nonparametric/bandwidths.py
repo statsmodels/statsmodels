@@ -4,8 +4,7 @@ import numpy as np
 from scipy.stats import norm, scoreatpercentile
 
 from statsmodels.nonparametric import kde_kernels as kernels
-from statsmodels.tools.validation import float_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation import array_like, float_like, string_like
 
 
 def _select_sigma(x, percentile=25):
@@ -27,23 +26,22 @@ def _select_sigma(x, percentile=25):
 
     Returns
     -------
-    float
+    float or ndarray
         The smaller of the sample standard deviation and the normalized
-        inter-percentile range.
+        inter-percentile range, for each column if ``x`` is 2-d. The
+        standard deviation if the range is 0.
 
     References
     ----------
     Silverman (1986) p.47
     """
-    x = _check_complex(x, "x")
+    x = array_like(x, "x", dtype=np.floating, allow_complex=False)
     percentile, normalize = _normal_percentile_range(percentile)
-    iqr = scoreatpercentile(x, 100 - percentile) - scoreatpercentile(x, percentile)
+    upper = scoreatpercentile(x, 100 - percentile, axis=0)
+    iqr = upper - scoreatpercentile(x, percentile, axis=0)
     IQR = iqr / normalize
     std_dev = np.std(x, axis=0, ddof=1)
-    if IQR > 0:
-        return np.minimum(std_dev, IQR)
-    else:
-        return std_dev
+    return np.where(IQR > 0, np.minimum(std_dev, IQR), std_dev)
 
 
 def _normal_percentile_range(percentile):
@@ -130,14 +128,15 @@ def bw_scott(x, kernel=None):
     Parameters
     ----------
     x : array_like
-        Array for which to get the bandwidth
+        Array for which to get the bandwidth, 1-d, or 2-d with a variable in
+        each column
     kernel : CustomKernel instance, optional
         Unused
 
     Returns
     -------
-    bw : float
-        The estimate of the bandwidth
+    bw : float or ndarray
+        The estimate of the bandwidth, one for each column of a 2-d ``x``
 
     Notes
     -----
@@ -153,6 +152,13 @@ def bw_scott(x, kernel=None):
        Complex ``x`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+    .. versionchanged:: 0.16.0
+
+       The IQR of 2-d ``x`` is computed for each column, as the standard
+       deviation is, and no longer from all values together. pandas input
+       with missing values gives NaN, as an ndarray does, and a DataFrame
+       gives an ndarray.
 
     References
     ----------
@@ -172,14 +178,15 @@ def bw_silverman(x, kernel=None):
     Parameters
     ----------
     x : array_like
-        Array for which to get the bandwidth
+        Array for which to get the bandwidth, 1-d, or 2-d with a variable in
+        each column
     kernel : CustomKernel instance, optional
         Unused
 
     Returns
     -------
-    bw : float
-        The estimate of the bandwidth
+    bw : float or ndarray
+        The estimate of the bandwidth, one for each column of a 2-d ``x``
 
     Notes
     -----
@@ -195,6 +202,13 @@ def bw_silverman(x, kernel=None):
        Complex ``x`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+    .. versionchanged:: 0.16.0
+
+       The IQR of 2-d ``x`` is computed for each column, as the standard
+       deviation is, and no longer from all values together. pandas input
+       with missing values gives NaN, as an ndarray does, and a DataFrame
+       gives an ndarray.
 
     References
     ----------
@@ -217,15 +231,16 @@ def bw_normal_reference(x, kernel=None):
     Parameters
     ----------
     x : array_like
-        Array for which to get the bandwidth
+        Array for which to get the bandwidth, 1-d, or 2-d with a variable in
+        each column
     kernel : CustomKernel instance, optional
         Used to calculate the constant for the plug-in bandwidth.
         The default is a Gaussian kernel.
 
     Returns
     -------
-    bw : float
-        The estimate of the bandwidth
+    bw : float or ndarray
+        The estimate of the bandwidth, one for each column of a 2-d ``x``
 
     Notes
     -----
@@ -249,6 +264,13 @@ def bw_normal_reference(x, kernel=None):
        Complex ``x`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+    .. versionchanged:: 0.16.0
+
+       The IQR of 2-d ``x`` is computed for each column, as the standard
+       deviation is, and no longer from all values together. pandas input
+       with missing values gives NaN, as an ndarray does, and a DataFrame
+       gives an ndarray.
 
     References
     ----------
@@ -296,8 +318,8 @@ def select_bandwidth(x, bw, kernel, *, weights=None):
 
     Returns
     -------
-    bw : float
-        The estimate of the bandwidth
+    bw : float or ndarray
+        The estimate of the bandwidth, one for each column of a 2-d ``x``
 
     Other Parameters
     ----------------
@@ -328,14 +350,19 @@ def select_bandwidth(x, bw, kernel, *, weights=None):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+    .. versionchanged:: 0.16.0
+
+       The IQR of 2-d ``x`` is computed for each column, as the standard
+       deviation is, and no longer from all values together. pandas input
+       with missing values gives NaN, as an ndarray does, and a DataFrame
+       gives an ndarray.
+
     References
     ----------
     Akinshin, A. (2023) "Weighted quantile estimators." arXiv:2304.07265.
     Kish, L. (1965) Survey Sampling. New York: Wiley.
     """
-    bw = bw.lower()
-    if bw not in bandwidth_funcs:
-        raise ValueError(f"Bandwidth {bw} not understood")
+    bw = string_like(bw, "bw", options=tuple(bandwidth_funcs))
     if weights is None:
         bandwidth = bandwidth_funcs[bw](x, kernel)
     else:
@@ -356,7 +383,7 @@ def _weighted_bandwidth(x, bw, kernel, weights):
     """
     The rule of thumb bw with the weighted spread and effective nobs
     """
-    from statsmodels.tools.validation import array_like
+    from statsmodels.tools._validation import array_like
 
     x = array_like(x, "x", ndim=1)
     weights = array_like(weights, "weights", ndim=1, shape=x.shape)

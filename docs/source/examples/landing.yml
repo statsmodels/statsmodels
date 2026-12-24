@@ -41,6 +41,9 @@
   - img: ../_static/images/ols_cross_validation.png
     target: notebooks/generated/ols_cross_validation.html
     text: OLS Cross-Validation
+  - img: ../_static/images/theil_gls.png
+    target: notebooks/generated/theil_gls.html
+    text: Mixed Estimation with Stochastic Restrictions
 - header: Plotting
   id: plotting
   links:

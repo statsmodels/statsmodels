@@ -1600,6 +1600,44 @@ def test_plot_partregress_no_other_regressors(close_figures, empty):
     assert ax.get_ylabel() == "e(y | X)"
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("others", [["x2", "x3"], "x2 + x3"], ids=["list", "str"])
+@pytest.mark.parametrize(
+    "missing",
+    [{"y": 3}, {"y": 3, "x1": 5, "x3": 7}, {"y": 3, "x1": 3, "x3": 3}],
+    ids=["endog", "different-rows", "same-row"],
+)
+def test_plot_partregress_formula_missing(close_figures, others, missing):
+    # Formulas use only the rows without missing values in any variable, so
+    # the points and the slope are those of the complete-case regression
+    df = _partregress_frame()
+    for col, row in missing.items():
+        df.iloc[row, df.columns.get_loc(col)] = np.nan
+    complete = df.dropna()
+    cols = ["const", "x2", "x3"]
+    res = plot_partregress(
+        "y", "x1", others, data=df, obs_labels=False, result_object=True
+    )
+    (ax,) = res.fig.axes
+    xres = _ols_resid(complete.x1.to_numpy(), complete[cols].to_numpy())
+    yres = _ols_resid(complete.y.to_numpy(), complete[cols].to_numpy())
+    # The residuals are O(1); atol only guards entries that are rounding noise
+    assert_allclose(
+        ax.lines[0].get_xydata(), np.column_stack([xres, yres]), rtol=1e-7, atol=1e-10
+    )
+    full = complete[["x1"] + cols].to_numpy()
+    beta = np.linalg.lstsq(full, complete.y.to_numpy(), rcond=None)[0]
+    line = ax.lines[1].get_xydata()
+    assert_allclose(line[:, 1], beta[0] * line[:, 0], rtol=1e-7)
+    # The observation labels are the index of the rows used
+    res = plot_partregress("y", "x1", others, data=df, result_object=True)
+    texts = res.fig.axes[0].texts
+    assert [t.get_text() for t in texts] == list(complete.index)
+    for text, x, y in zip(texts, xres, yres, strict=True):
+        assert_allclose(text.xy, [x, y], rtol=1e-7, atol=1e-10)
+
+
 @pytest.mark.matplotlib
 def test_add_ellipse_and_lowess(close_figures):
     from statsmodels.graphics.regressionplots import add_ellipse, add_lowess

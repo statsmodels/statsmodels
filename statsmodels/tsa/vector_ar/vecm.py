@@ -12,10 +12,14 @@ from statsmodels.iolib.summary import Summary
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import default_rcond
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning, MissingDataError
+from statsmodels.tools._validation import array_like, int_like, is_int_like, string_like
+from statsmodels.tools._validation.validation import _to_float
+from statsmodels.tools.sm_exceptions import (
+    HypothesisTestWarning,
+    MissingDataError,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import pinv_extended
-from statsmodels.tools.validation import array_like, int_like, is_int_like, string_like
-from statsmodels.tools.validation.validation import _to_float
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.coint_tables import c_sja, c_sjt
 from statsmodels.tsa.tsatools import duplication_matrix, lagmat, vec
@@ -108,7 +112,7 @@ def select_order(
             "Other values are deprecated and will raise a ValueError after "
             "statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     maxlags = int_like(maxlags, "maxlags", optional=False)
     if maxlags < 0:
@@ -752,14 +756,14 @@ def coint_johansen(endog, det_order, k_ar_diff):
         warnings.warn(
             "Critical values are only available for a det_order of -1, 0, or 1.",
             category=HypothesisTestWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if endog.shape[1] > 12:  # todo: test with a time series of 13 variables
         warnings.warn(
             "Critical values are only available for time series "
             "with 12 variables at most.",
             category=HypothesisTestWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     def detrend(y, order):
@@ -1155,6 +1159,14 @@ class VECM(tsbase.TimeSeriesModel):
         self.y = self.endog.T
         self.exog_coint = exog_coint
         self.neqs = self.endog.shape[1]
+        # A NumPy integer such as int8 keeps its dtype in the index
+        # arithmetic and overflows there
+        if is_int_like(k_ar_diff, strict=True):
+            k_ar_diff = int(k_ar_diff)
+        if is_int_like(seasons, strict=True):
+            seasons = int(seasons)
+        if is_int_like(first_season, strict=True):
+            first_season = int(first_season)
         self.k_ar = k_ar_diff + 1
         self.k_ar_diff = k_ar_diff
         if coint_rank < 0:
@@ -1169,7 +1181,7 @@ class VECM(tsbase.TimeSeriesModel):
                 "A coint_rank larger than neqs is deprecated and will raise a "
                 "ValueError after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         self.coint_rank = coint_rank
         deterministic = string_like(

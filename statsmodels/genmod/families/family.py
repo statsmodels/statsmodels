@@ -15,8 +15,11 @@ import warnings
 import numpy as np
 from scipy import special, stats
 
-from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 from . import links as L, varfuncs as V
 
@@ -42,7 +45,7 @@ class _DeprecatedClassAttribute:
             f"{objtype.__name__}.{self._name} is not used. It is deprecated "
             "and will be removed after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return self._value
 
@@ -1661,7 +1664,7 @@ class NegativeBinomial(Family):
                 "Negative binomial dispersion parameter alpha not "
                 f"set. Using default value alpha={alpha}.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         self.alpha = 1.0 * alpha  # make it at least float
         if link is None:

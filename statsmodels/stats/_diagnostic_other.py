@@ -157,7 +157,8 @@ from scipy import stats
 
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class ResultsGeneric:
@@ -586,7 +587,7 @@ def lm_robust_subset(
             "0.18.0. Use score_deriv instead, the argument is the Hessian and "
             "not its inverse.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         score_deriv = score_deriv_inv
     for name, value in [("score_deriv", score_deriv), ("cov_score", cov_score)]:
@@ -957,7 +958,7 @@ def conditional_moment_test_regression(
         "conditional_moment_test_regression is deprecated and will be removed "
         "in statsmodels 0.18.0. Use conditional_moment_test_generic instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     # so far coded from memory
     nobs, k_constraints = mom_test.shape

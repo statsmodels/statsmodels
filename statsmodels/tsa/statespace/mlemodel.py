@@ -15,31 +15,37 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from scipy.stats import norm
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.eval_measures import aic, aicc, bic, hqic
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    is_int_like,
+    string_like,
+)
 from statsmodels.tools.numdiff import (
     approx_fprime,
     approx_fprime_cs,
     approx_hess3,
-    approx_hess_cs,
 )
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
     HessianInversionWarning,
     ModelWarning,
-    PrecisionWarning,
     ValueWarning,
 )
-from statsmodels.tools.tools import Bunch, pinv_extended
-from statsmodels.tools.validation import array_like, is_int_like, string_like
+from statsmodels.tools.tools import Bunch, _pinv_rank
+from statsmodels.tsa.base.mlemodel import (
+    _MLEModelBase,
+    _MLEResultsBase,
+    _relative_epsilon,
+)
 import statsmodels.tsa.base.prediction as pred
 import statsmodels.tsa.base.tsa_model as tsbase
-from statsmodels.tsa.stattools._stattools import breakvar_heteroskedasticity_test
 
 from .initialization import Initialization, _StationaryInitializationError
 from .kalman_filter import INVERT_UNIVARIATE, MEMORY_CONSERVE, SOLVE_LU
@@ -90,31 +96,6 @@ def _handle_args(names, defaults, *args, **kwargs):
     return tuple(output_args) + (kwargs,)
 
 
-def _relative_epsilon(params, s, floor=None):
-    """
-    Steps of numerical derivatives, relative to the parameters
-
-    Parameters
-    ----------
-    params : ndarray
-        Parameters at which the derivatives are evaluated.
-    s : float
-        Exponent of the steps, which are ``EPS**(1/s) * max(|params|, floor)``.
-    floor : ndarray, optional
-        Smallest scale of each step. The default, 0.1 for a parameter that is
-        zero and 0 for the others, makes the steps relative to the parameters.
-
-    Returns
-    -------
-    ndarray
-        The step of each parameter.
-    """
-    abs_params = np.abs(params)
-    if floor is None:
-        floor = np.where(abs_params > 0, 0.0, 0.1)
-    return np.finfo(float).eps ** (1.0 / s) * np.maximum(abs_params, floor)
-
-
 def _check_index(desired_index, dta, title="data"):
     given_index = None
     if isinstance(dta, (pd.Series, pd.DataFrame)):
@@ -139,25 +120,33 @@ def _check_index(desired_index, dta, title="data"):
             )
 
 
-def _pinv_rank(matrix):
-    # The pseudo-inverse of a matrix and its rank. The matrix of the free
-    # parameters is empty if every parameter is fixed (pinv_extended raises
-    # for it): its pseudo-inverse is empty and its rank 0.
-    if matrix.size == 0:
-        return np.zeros_like(matrix), 0
-    # Both are computed for the matrix scaled to a unit diagonal, so that they
-    # do not depend on the units of the parameters. Small singular values are
-    # cut off relative to the largest, which a parameter in large units would
-    # dominate. A parameter without information (a zero on the diagonal) is
-    # not scaled.
-    scale = np.sqrt(np.abs(np.diag(matrix)))
-    scale = np.where(scale > 0, scale, 1.0)
-    scale = np.outer(scale, scale)
-    pinv, singular_values = pinv_extended(matrix / scale)
-    return pinv / scale, np.linalg.matrix_rank(np.diag(singular_values))
+# The increase of the loglikelihood beyond an estimate that `fit` warns about
+# after a converged fit. Along a direction in which the estimate is d standard
+# errors from the maximum, the loglikelihood is lower by about d**2 / 2, so
+# that 0.01 is about 0.14 standard errors.
+_GAIN_TOLERANCE = 0.01
+
+# The convergence check uses a trial point that the transformation of the
+# parameters moves far from the step (see MLEModel._polish) only if the
+# increase of the loglikelihood there is at most _GAIN_RATIO times the
+# predicted increase. In 217 default fits of state space models, with the data
+# in units from 1e-3 to 1e3, the increases found without this limit were at
+# most 2.2 times the predicted increase. Near the bound of 1 of an
+# autoregressive coefficient, where the step moved it to -1 and the
+# loglikelihood there was evaluated inaccurately, the increase found was 106
+# times the predicted increase.
+_GAIN_RATIO = 10.0
+
+# The polish of a fit (see MLEModel.fit) takes at most _POLISH_STEPS steps of
+# the outer product of gradients, as long as they are predicted to increase
+# the loglikelihood by more than _POLISH_TOLERANCE, and then at most
+# _POLISH_MAXITER iterations of BFGS.
+_POLISH_STEPS = 20
+_POLISH_TOLERANCE = 1e-4
+_POLISH_MAXITER = 50
 
 
-class MLEModel(tsbase.TimeSeriesModel):
+class MLEModel(_MLEModelBase):
     r"""
     State space model for maximum likelihood estimation
 
@@ -211,10 +200,10 @@ class MLEModel(tsbase.TimeSeriesModel):
     _allow_complex_data = True
 
     def __init__(self, endog, k_states, exog=None, dates=None, freq=None, **kwargs):
-        # Initialize the model base
+        # Initialize the model base. The keyword arguments, stored to recreate
+        # the model, are for the state space representation, so that a
+        # "missing" among them is not the argument of the base class.
         super().__init__(endog=endog, exog=exog, dates=dates, freq=freq, missing="none")
-
-        # Store kwargs to recreate model
         self._init_kwargs = kwargs
 
         # Prepared the endog array: C-ordered, shape=(nobs x k_endog)
@@ -226,13 +215,6 @@ class MLEModel(tsbase.TimeSeriesModel):
 
         # Initialize the state-space representation
         self.initialize_statespace(**kwargs)
-
-        # Setup holder for fixed parameters
-        self._has_fixed_params = False
-        self._fixed_params = None
-        self._params_index = None
-        self._fixed_params_index = None
-        self._free_params_index = None
 
     def prepare_data(self):
         """
@@ -334,35 +316,6 @@ class MLEModel(tsbase.TimeSeriesModel):
                 kwds[key] = getattr(self.ssm, key)
 
         return kwds
-
-    def clone(self, endog, exog=None, **kwargs):
-        """
-        Clone state space model with new data and optionally new specification
-
-        Parameters
-        ----------
-        endog : array_like
-            The observed time-series process :math:`y`
-        exog : array_like, optional
-            Array of exogenous regressors, shaped nobs x k. Default is no
-            exogenous regressors.
-        **kwargs
-            Keyword arguments to pass to the new model class to change the
-            model specification.
-
-        Returns
-        -------
-        model : MLEModel subclass
-
-        Notes
-        -----
-        This method must be implemented
-        """
-        raise NotImplementedError(
-            "This method is not implemented in the base"
-            " class and must be set up by each specific"
-            " model."
-        )
 
     def _clone_from_init_kwds(self, endog, **kwargs):
         # Cannot make this the default, because there is extra work required
@@ -560,73 +513,6 @@ class MLEModel(tsbase.TimeSeriesModel):
     def tolerance(self, value):
         self.ssm.tolerance = value
 
-    def _validate_can_fix_params(self, param_names):
-        for param_name in param_names:
-            if param_name not in self.param_names:
-                raise ValueError(f'Invalid parameter name passed: "{param_name}".')
-
-    @contextlib.contextmanager
-    def fix_params(self, params):
-        """
-        Fix parameters to specific values (context manager)
-
-        Parameters
-        ----------
-        params : dict
-            Dictionary describing the fixed parameter values, of the form
-            `param_name: fixed_value`. See the `param_names` property for valid
-            parameter names.
-
-        Examples
-        --------
-        >>> mod = sm.tsa.SARIMAX(endog, order=(1, 0, 1))
-        >>> with mod.fix_params({'ar.L1': 0.5}):
-                res = mod.fit()
-        """
-        k_params = len(self.param_names)
-        # Initialization (this is done here rather than in the constructor
-        # because param_names may not be available at that point)
-        if self._fixed_params is None:
-            self._fixed_params = {}
-            self._params_index = dict(zip(self.param_names, np.arange(k_params), strict=True))
-
-        # Cache the current fixed parameters
-        cache_fixed_params = self._fixed_params.copy()
-        cache_has_fixed_params = self._has_fixed_params
-        cache_fixed_params_index = self._fixed_params_index
-        cache_free_params_index = self._free_params_index
-
-        # Validate parameter names and values
-        all_fixed_param_names = set(params.keys()) | set(self._fixed_params.keys())
-        self._validate_can_fix_params(all_fixed_param_names)
-
-        # Set the new fixed parameters, keeping the order as given by
-        # param_names
-        self._fixed_params.update(params)
-        self._fixed_params = {
-            name: self._fixed_params[name]
-            for name in self.param_names
-            if name in self._fixed_params
-        }
-
-        # Update associated values
-        self._has_fixed_params = True
-        self._fixed_params_index = [
-            self._params_index[key] for key in self._fixed_params
-        ]
-        self._free_params_index = list(
-            set(np.arange(k_params)).difference(self._fixed_params_index)
-        )
-
-        try:
-            yield
-        finally:
-            # Reset the fixed parameters
-            self._has_fixed_params = cache_has_fixed_params
-            self._fixed_params = cache_fixed_params
-            self._fixed_params_index = cache_fixed_params_index
-            self._free_params_index = cache_free_params_index
-
     def fit(
         self,
         start_params=None,
@@ -635,7 +521,7 @@ class MLEModel(tsbase.TimeSeriesModel):
         cov_type=None,
         cov_kwds=None,
         method="lbfgs",
-        maxiter=50,
+        maxiter=None,
         full_output=1,
         disp=5,
         callback=None,
@@ -645,6 +531,7 @@ class MLEModel(tsbase.TimeSeriesModel):
         optim_hessian=None,
         flags=None,
         low_memory=False,
+        polish=True,
         **kwargs,
     ):
         """
@@ -721,7 +608,12 @@ class MLEModel(tsbase.TimeSeriesModel):
             available arguments and for the list of explicit arguments that the
             basin-hopping solver supports.
         maxiter : int, optional
-            The maximum number of iterations to perform.
+            The maximum number of iterations to perform. The default is 500
+            for the method "lbfgs" and 50 for the other methods.
+
+            .. versionchanged:: 0.16.0
+
+               The default for "lbfgs" is 500. It was 50.
         full_output : bool, optional
             Set to True to have all available output in the Results object's
             mle_retvals attribute. The output is dependent on the solver.
@@ -765,8 +657,20 @@ class MLEModel(tsbase.TimeSeriesModel):
             not be available (including smoothed results and in-sample
             prediction), although out-of-sample forecasting is possible.
             Default is False.
+        polish : bool, optional
+            Whether to polish a fit with the method "lbfgs" that converged
+            short of the maximum of the loglikelihood, or that did not
+            converge, with steps of the outer product of gradients and BFGS
+            (see the Notes). Default is True. A fit that did not converge is
+            not polished if `maxiter` is given, and no fit is polished if
+            `return_params` is True.
+
+            .. versionadded:: 0.16.0
         **kwargs
-            Additional keyword arguments to pass to the optimizer.
+            Additional keyword arguments to pass to the optimizer, except
+            ``warn_convergence``, a bool, True by default. If it is False, no
+            ConvergenceWarning is issued, and a converged fit is only checked
+            if it can be polished (see the Notes).
 
         Returns
         -------
@@ -779,11 +683,124 @@ class MLEModel(tsbase.TimeSeriesModel):
         statsmodels.base.model.LikelihoodModel.fit
         statsmodels.tsa.statespace.mlemodel.MLEResults
         statsmodels.tsa.statespace.structural.UnobservedComponentsResults
+
+        Notes
+        -----
+        The default optimizer, L-BFGS-B, works on the untransformed parameters
+        (see `untransform_params`). Unless `optim_score` is given, it
+        approximates the gradient by forward differences with a step of
+        ``epsilon=1e-5``, and it stops when every element of the gradient of
+        the average negative loglikelihood is at most ``pgtol=1e-6``, when an
+        iteration reduces it by a fraction of at most ``factr=1e5`` times the
+        machine epsilon (see ``scipy.optimize.fmin_l_bfgs_b``), or after
+        ``maxiter=500`` iterations. These tolerances are smaller than those of
+        SciPy, ``pgtol=1e-5`` and ``factr=1e7``, but they also assume
+        parameters of order 1. Variances, intercepts, regression coefficients,
+        factor loadings and initial states are in the units of the data, so
+        that the fit can stop short of the maximum of the loglikelihood if the
+        innovations have a standard deviation far from 1, for example about
+        0.01 for growth rates as fractions, or 1000 for a series in large
+        units. It then often reports convergence. In small units the forward
+        differences are inaccurate, and in large units the gradient and the
+        change of the objective are small also far from the maximum.
+
+        ``mle_retvals["message"]`` gives the reason why the optimizer stopped.
+        A fit that stops short can often be improved:
+
+        - by rescaling the data, so that the innovations have a standard
+          deviation of about 1 to 10, for example growth rates in percent
+          rather than as fractions. Rescaling changes the loglikelihood only
+          by a constant;
+        - by fitting again starting from the estimate, ``start_params``
+          set to the estimated ``params``, possibly with another `method`
+          such as "bfgs" or "nm";
+        - with a larger `maxiter` and smaller ``pgtol`` and ``factr``.
+
+        After a fit with the method "lbfgs" or "bfgs" that converged, the
+        increase of the loglikelihood that remains is predicted from the
+        score g and the outer product of the scores of the observations A at
+        the estimate, as ``0.5 * g' A^+ g``. The prediction can be large also
+        at the maximum, for example if a variance is 0 or for initial states,
+        whose information the outer product of the scores does not estimate
+        well. So if it is above 0.01, a step towards the predicted maximum,
+        from the estimate and shortened up to 5 times, looks for a point with
+        a higher loglikelihood, and if one is higher by more than 0.01, the
+        fit is polished (see below) or, if it is not, a ConvergenceWarning is
+        issued. Near a bound, the transformation of the parameters (see
+        `transform_params`) can move them far from the step, to where the
+        loglikelihood may be evaluated inaccurately, so that such a point is
+        only used if it is higher by at most 10 times the predicted increase.
+        ``mle_retvals`` has the predicted increase as "predicted_gain" (nan if
+        a score is not finite) and the increase found as "found_gain" (nan if
+        the step was not tried or did not increase the loglikelihood). An
+        increase of 0.01 corresponds to about 0.14 standard errors in the
+        direction of the step. The check costs about one evaluation of the
+        score, and if the step is tried, a few evaluations of the
+        loglikelihood for each parameter. It is not done with
+        ``return_params=True``, nor with ``warn_convergence=False`` unless the
+        fit can be polished.
+
+        A fit with "lbfgs" that the check finds short of the maximum, or that
+        did not converge, is polished, unless ``polish=False`` or
+        ``return_params=True``, and unless `maxiter` is given for a fit that
+        did not converge. The polish takes up to 20 steps like the step of the
+        check, each from the point that the previous one found, as long as
+        the predicted increase is above 1e-4 and the step increases the
+        loglikelihood. A step is shortened until the transformation of the
+        parameters (see `transform_params`) moves them about as the step
+        intends, which it may not do near a bound. These steps do not depend
+        on the units of the parameters. Then up to 50 iterations of BFGS
+        start from the point reached, with the score that `optim_score` gives
+        as for the method "bfgs". The point with the highest loglikelihood is
+        the estimate, and it is checked again. A ConvergenceWarning is then
+        issued if the check finds a point higher by more than 0.01, and after
+        a fit that did not converge also if a score is not finite. A polish
+        costs about one evaluation of the score for each step and the
+        iterations of BFGS. ``mle_retvals`` and ``mle_settings`` keep the
+        results and settings of L-BFGS-B, such as "converged" and "message",
+        but "predicted_gain" and "found_gain" are those of the estimate. With
+        "lbfgs" and ``polish=True``, ``mle_retvals["polish"]`` is a dict with
+        "ran", whether the fit was polished, and, if it was, "steps", the
+        number of steps taken, "iterations" and "message" of BFGS,
+        "llf_before" and "llf_after", the loglikelihood before and after the
+        polish, and "converged", True if a score is finite and the check
+        finds no point higher by more than 0.01.
+
+        .. versionchanged:: 0.16.0
+
+           A converged fit with "lbfgs" or "bfgs" is checked, and
+           ``mle_retvals`` has the entries "message", "predicted_gain" and
+           "found_gain". A fit with "lbfgs" that is short of the maximum or
+           did not converge is polished, and ``mle_retvals`` has the entry
+           "polish".
+
+           The tolerances of "lbfgs" are ``pgtol=1e-6`` and ``factr=1e5``.
+           They were the defaults of ``scipy.optimize.fmin_l_bfgs_b``,
+           ``pgtol=1e-5`` and ``factr=1e7``, with which fits stopped short
+           of the maximum more often, mostly for data in large units.
+           Estimates of such fits change. Pass ``pgtol=1e-5, factr=1e7`` to
+           use the previous tolerances.
         """
+        # Passed on to LikelihoodModel.fit, which also uses it
+        warn_convergence = bool_like(
+            kwargs.get("warn_convergence", True), "warn_convergence"
+        )
+        # Only a fit with the default optimizer that returns results is
+        # polished (see the Notes)
+        polish = bool_like(polish, "polish") and method == "lbfgs" and not return_params
+        # A fit that stops at a maxiter that is given is not polished
+        polish_unconverged = polish and maxiter is None
         if start_params is None:
             start_params = self.start_params
             transformed = True
             includes_fixed = True
+
+        if maxiter is None:
+            maxiter = 500 if method == "lbfgs" else 50
+        # The stopping tolerances of L-BFGS-B (see the Notes)
+        if method == "lbfgs":
+            kwargs.setdefault("pgtol", 1e-6)
+            kwargs.setdefault("factr", 1e5)
 
         # Update the score method
         if optim_score is None and method == "lbfgs":
@@ -844,6 +861,10 @@ class MLEModel(tsbase.TimeSeriesModel):
             if optim_hessian is not None:
                 flags["hessian_method"] = optim_hessian
             fargs = (flags,)
+            if polish_unconverged:
+                # A fit that does not converge is polished, and the warning
+                # depends on the result
+                kwargs["warn_convergence"] = False
             mlefit = super().fit(
                 start_params,
                 method=method,
@@ -863,6 +884,67 @@ class MLEModel(tsbase.TimeSeriesModel):
             )
         # Otherwise construct the results class if desired
         else:
+            # A converged L-BFGS-B or BFGS fit can still be short of the
+            # maximum, and a fit with L-BFGS-B that is short or did not
+            # converge is polished (see the Notes)
+            retvals = mlefit.mle_retvals
+            check = (
+                isinstance(retvals, dict)
+                and mlefit.mle_settings["optimizer"] in ("lbfgs", "bfgs")
+                and (warn_convergence or polish)
+            )
+            converged = check and retvals.get("converged", False)
+            if check and (converged or polish_unconverged):
+                unconstrained = mlefit.params
+                params = self.handle_params(
+                    unconstrained, transformed=False, includes_fixed=False
+                )
+                llf = self.loglike(unconstrained, transformed=False)
+                predicted = found = np.nan
+                if converged:
+                    predicted, found = self._remaining_gain(params, unconstrained, llf)
+                polished = polish and (found > _GAIN_TOLERANCE or not converged)
+                info = {"ran": False}
+                if polished:
+                    unconstrained, info = self._polish(unconstrained, llf, flags)
+                    params = self.handle_params(
+                        unconstrained, transformed=False, includes_fixed=False
+                    )
+                    predicted, found = self._remaining_gain(
+                        params, unconstrained, info["llf_after"]
+                    )
+                    info["converged"] = bool(
+                        np.isfinite(predicted) and not found > _GAIN_TOLERANCE
+                    )
+                    mlefit.params = unconstrained
+                if polish:
+                    retvals["polish"] = info
+                if converged or polished:
+                    retvals["predicted_gain"] = predicted
+                    retvals["found_gain"] = found
+                if warn_convergence and converged and found > _GAIN_TOLERANCE:
+                    warnings.warn(
+                        "The optimizer reported convergence, but the estimate "
+                        "is short of the maximum of the loglikelihood, which "
+                        f"is higher by {found:.3g} at a point close to it "
+                        f"({predicted:.3g} predicted from the score). Fit "
+                        "again from the estimate, possibly with another "
+                        "method such as 'bfgs' or 'nm', or rescale the data; "
+                        "see the Notes of MLEModel.fit.",
+                        ConvergenceWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
+                elif warn_convergence and not converged and not info.get("converged"):
+                    # The warning of LikelihoodModel.fit, which was held back
+                    warnings.warn(
+                        "Maximum Likelihood optimization failed to converge. "
+                        "Check mle_retvals",
+                        ConvergenceWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
+            elif check and polish:
+                retvals["polish"] = {"ran": False}
+
             # Handle memory conservation option
             if low_memory:
                 conserve_memory = self.ssm.conserve_memory
@@ -897,64 +979,257 @@ class MLEModel(tsbase.TimeSeriesModel):
 
             return res
 
-    def fit_constrained(self, constraints, start_params=None, **fit_kwds):
+    def _remaining_gain(self, params, unconstrained, llf):
         """
-        Fit the model with some parameters subject to equality constraints.
+        Increase of the loglikelihood beyond an estimate, predicted and found
 
         Parameters
         ----------
-        constraints : dict
-            Dictionary of constraints, of the form `param_name: fixed_value`.
-            See the `param_names` property for valid parameter names.
-        start_params : array_like, optional
-            Initial guess of the solution for the loglikelihood maximization.
-            If None, the default is given by Model.start_params.
-        **fit_kwds : keyword arguments
-            fit_kwds are used in the optimization of the remaining parameters.
+        params : ndarray
+            The estimate, all parameters (transformed), including any fixed
+            parameters.
+        unconstrained : ndarray
+            The free parameters of the estimate, untransformed, as the
+            optimizer of `fit` returns them.
+        llf : float
+            The loglikelihood at the estimate.
 
         Returns
         -------
-        results : Results instance
+        predicted : float
+            The increase predicted by a quadratic model, ``0.5 * g' A^+ g``,
+            where g is the score of the free parameters and A the outer
+            product of the scores of the observations at `params`.
+        found : float
+            If `predicted` is above the tolerance, the increase at the first
+            of the points that increases the loglikelihood, of the steps ``t *
+            d`` from `unconstrained` with ``t = 1, 1/2, ..., 1/32``, where d
+            is the step ``A^+ g`` of the transformed parameters, mapped to the
+            untransformed parameters. A point that the transformation moves
+            far from the step (see `_polish`) is only used if the increase
+            there is at most _GAIN_RATIO times `predicted`. Otherwise, or if
+            none of them increases the loglikelihood, nan.
 
-        Examples
-        --------
-        >>> mod = sm.tsa.SARIMAX(endog, order=(1, 0, 1))
-        >>> res = mod.fit_constrained({'ar.L1': 0.5})
+        Notes
+        -----
+        The predicted increase is the Newton decrement with the outer product
+        of gradients estimate of the information. It is unit-free and also
+        does not depend on the parameterization. At a parameter on the
+        boundary of its space, such as a variance of 0, or for parameters
+        whose outer product of gradients is a poor estimate of the
+        information, such as initial states, it can be large although the
+        estimate is the maximum. So the increase is only reported as found
+        if a point that has it exists. The steps are taken in the
+        untransformed parameters of the optimizer, so that every point is
+        valid. Near a bound of the transformation, the mapped step can move
+        the parameters far beyond the step, for example an autoregressive
+        coefficient from 1 to -1, where the loglikelihood can be evaluated
+        inaccurately and far higher than at the maximum, or a variance near 0
+        to a larger one, where the loglikelihood can be higher. The polish
+        does not try such a point. The check uses it, unlike the polish, if
+        the increase there is at most _GAIN_RATIO times the predicted
+        increase, so that a real increase is reported and a spurious one,
+        which is far larger, is not.
         """
-        with self.fix_params(constraints):
-            res = self.fit(start_params, **fit_kwds)
-        return res
+        predicted, point, value = self._opg_step(
+            params,
+            unconstrained,
+            llf,
+            _GAIN_TOLERANCE,
+            linear=True,
+            max_ratio=_GAIN_RATIO,
+        )
+        self.update(params, transformed=True, includes_fixed=True)
+        found = np.nan if point is None else float(value - llf)
+        return predicted, found
+
+    def _opg_step(
+        self, params, unconstrained, llf, tolerance, linear=False, max_ratio=None
+    ):
+        # The step of `_remaining_gain`, tried if the predicted increase is
+        # above `tolerance`. Returns the predicted increase, the untransformed
+        # free parameters of the point found (None if there is none) and the
+        # loglikelihood there (nan if there is no point). With `linear`, a
+        # point is only used if the transformation moves the parameters about
+        # as the step intends (see `_polish`), or, if `max_ratio` is given, if
+        # the increase there is at most `max_ratio` times the predicted one.
+        k_params = len(params)
+        free = (
+            np.asarray(self._free_params_index)
+            if self._has_fixed_params
+            else np.arange(k_params)
+        )
+        # The loglikelihood of each observation is needed even if memory
+        # conservation does not store it
+        memory_no_likelihood = self.ssm.memory_no_likelihood
+        self.ssm.memory_no_likelihood = False
+        try:
+            score_obs = self.score_obs(params, transformed=True, includes_fixed=True)
+        finally:
+            self.ssm.memory_no_likelihood = memory_no_likelihood
+        score_obs = score_obs[:, free]
+        predicted = value = np.nan
+        point = None
+        # There is no prediction if a score is not finite, and no step if the
+        # transformation has no finite derivative at the estimate
+        if np.all(np.isfinite(score_obs)):
+            score = np.sum(score_obs, axis=0)
+            information = score_obs.T @ score_obs
+            step = _pinv_rank(information)[0] @ score
+            predicted = 0.5 * float(score @ step)
+        if predicted > tolerance:
+            # The Jacobian of the transformation of the free parameters, as
+            # the optimizer applies it, so that the step of the untransformed
+            # parameters gives the step of the transformed ones
+            constrain_kwargs = {"transformed": False, "includes_fixed": False}
+
+            def constrain(x):
+                return self.handle_params(x, **constrain_kwargs)[free]
+
+            jacobian = approx_fprime(unconstrained, constrain, centered=True)
+            if np.all(np.isfinite(jacobian)):
+                ustep = np.linalg.lstsq(jacobian, step, rcond=None)[0]
+                follows = None
+                if linear:
+                    start = params[free]
+
+                    def follows(point, t):
+                        # The difference to the point of the step, measured
+                        # by the outer product of the scores, is at most half
+                        # the length of the step
+                        error = constrain(point) - start - t * step
+                        return error @ information @ error <= predicted * t**2 / 2
+
+                max_gain = None if max_ratio is None else max_ratio * predicted
+                point, value = self._gain_along(
+                    unconstrained, ustep, llf, follows, max_gain
+                )
+        return predicted, point, value
+
+    def _gain_along(self, unconstrained, ustep, llf, follows=None, max_gain=None):
+        # The first of the points ``unconstrained + t * ustep``, t = 1, 1/2,
+        # ..., 1/32, where the loglikelihood is higher than `llf`, and the
+        # loglikelihood there, or None and nan. If `follows` is given, a point
+        # is only tried if ``follows(point, t)`` is True, or, if `max_gain` is
+        # given, it is also used if the loglikelihood there is higher than
+        # `llf` by at most `max_gain`. A trial point is only compared with the
+        # estimate, and it can be far from it, so that its warnings are of no
+        # interest, and a point where the model cannot be evaluated is
+        # skipped.
+        for t in 0.5 ** np.arange(6):
+            point = unconstrained + t * ustep
+            try:
+                with np.errstate(all="ignore"), warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    limited = follows is not None and not follows(point, t)
+                    if limited and max_gain is None:
+                        continue
+                    value = self.loglike(point, transformed=False, includes_fixed=False)
+            except (np.linalg.LinAlgError, ValueError):
+                continue
+            if limited and not value - llf <= max_gain:
+                continue
+            if np.isfinite(value) and value > llf:
+                return point, float(value)
+        return None, np.nan
+
+    def _polish(self, unconstrained, llf, flags):
+        """
+        Polish an estimate with steps of the outer product of gradients, BFGS
+
+        Parameters
+        ----------
+        unconstrained : ndarray
+            The free parameters of the estimate, untransformed, as the
+            optimizer of `fit` returns them.
+        llf : float
+            The loglikelihood at the estimate.
+        flags : dict
+            The flags of the loglikelihood and the score in `fit`.
+
+        Returns
+        -------
+        unconstrained : ndarray
+            The free parameters, untransformed, of the point with the highest
+            loglikelihood: the estimate, or a point of the polish.
+        info : dict
+            "ran" (True), "steps", the number of steps taken, "iterations"
+            and "message" of BFGS, and "llf_before" and "llf_after", the
+            loglikelihood at the estimate and at the point returned.
+
+        Notes
+        -----
+        The steps are those of `_remaining_gain`, each from the point that
+        the previous one found, as long as the predicted increase is above
+        _POLISH_TOLERANCE. They are Newton steps with the outer product of
+        gradients estimate of the information, which do not depend on the
+        units of the parameters, unlike the first steps of BFGS, which
+        follow the gradient. BFGS then starts from the point reached. A point
+        is only used if its loglikelihood is higher than that of the point
+        before.
+
+        The step is computed for the transformed parameters and mapped to
+        the untransformed ones with the Jacobian of the transformation. Near
+        a bound, where the Jacobian is small, the mapped step can move the
+        parameters far beyond the step, for example an autoregressive
+        coefficient from 1 to -1, where the loglikelihood can be evaluated
+        inaccurately. A point is therefore only tried if it differs from the
+        point of the step by at most half the length of the step, measured
+        with the outer product of the scores.
+        """
+        info = {"ran": True, "steps": 0, "llf_before": float(llf)}
+        # BFGS with the score that fit uses for it by default
+        bfgs_flags = dict(flags)
+        if bfgs_flags["score_method"] is None:
+            bfgs_flags["score_method"] = "approx"
+        iterations = []
+        point, value = None, np.nan
+        # The points of the polish and the trial points of BFGS can be far
+        # from the estimate, so that their warnings are of no interest, and
+        # the steps end at a point where the scores cannot be evaluated
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            for _ in range(_POLISH_STEPS):
+                params = self.handle_params(
+                    unconstrained, transformed=False, includes_fixed=False
+                )
+                try:
+                    _, point, value = self._opg_step(
+                        params, unconstrained, llf, _POLISH_TOLERANCE, linear=True
+                    )
+                except (np.linalg.LinAlgError, ValueError):
+                    break
+                if point is None:
+                    break
+                unconstrained, llf = point, value
+                info["steps"] += 1
+            point, value = None, np.nan
+            try:
+                bfgs = super().fit(
+                    unconstrained,
+                    method="bfgs",
+                    fargs=(bfgs_flags,),
+                    maxiter=_POLISH_MAXITER,
+                    full_output=True,
+                    disp=False,
+                    callback=iterations.append,
+                    skip_hessian=True,
+                    warn_convergence=False,
+                )
+                point = bfgs.params
+                value = self.loglike(point, transformed=False)
+                info["message"] = bfgs.mle_retvals["message"]
+            except (np.linalg.LinAlgError, ValueError) as exc:
+                info["message"] = f"{type(exc).__name__}: {exc}"
+        info["iterations"] = len(iterations)
+        if np.isfinite(value) and value > llf:
+            unconstrained, llf = point, value
+        info["llf_after"] = float(llf)
+        return unconstrained, info
 
     @property
     def _res_classes(self):
         return {"fit": (MLEResults, MLEResultsWrapper)}
-
-    def _wrap_results(
-        self,
-        params,
-        result,
-        return_raw,
-        cov_type=None,
-        cov_kwds=None,
-        results_class=None,
-        wrapper_class=None,
-    ):
-        if not return_raw:
-            # Wrap in a results object
-            result_kwargs = {}
-            if cov_type is not None:
-                result_kwargs["cov_type"] = cov_type
-            if cov_kwds is not None:
-                result_kwargs["cov_kwds"] = cov_kwds
-
-            if results_class is None:
-                results_class = self._res_classes["fit"][0]
-            if wrapper_class is None:
-                wrapper_class = self._res_classes["fit"][1]
-
-            res = results_class(self, params, result, **result_kwargs)
-            result = wrapper_class(res)
-        return result
 
     def filter(
         self,
@@ -1675,71 +1950,20 @@ class MLEModel(tsbase.TimeSeriesModel):
             self.nobs - self.ssm.loglikelihood_burn
         )
 
-    def _score_complex_step(self, params, **kwargs):
-        # the default epsilon can be too small
-        # inversion_method = INVERT_UNIVARIATE | SOLVE_LU
-        epsilon = _relative_epsilon(params, 2)
-        kwargs["transformed"] = True
-        kwargs["complex_step"] = True
-        return approx_fprime_cs(params, self.loglike, epsilon=epsilon, kwargs=kwargs)
+    @property
+    def _nobs_loglike(self):
+        return self.nobs - self.ssm.loglikelihood_burn
 
-    def _finite_difference_epsilon(self, params, s, centered=False, **kwargs):
-        """
-        Steps of finite-difference derivatives of the loglikelihood
-
-        The steps are ``EPS**(1/s) * max(|params|, floor)``, relative to the
-        parameters as given (`kwargs` are passed to `loglikeobs`). Steps
-        relative to a parameter that is zero, or close to zero, would be so
-        small that rounding errors dominate, so they are floored by the
-        smaller of 0.1 and the scale of the parameter in one observation, the
-        inverse of the root mean square of its scores. These scores are finite
-        differences with steps relative to the parameters (those of a
-        parameter of 0.1 for a parameter that is zero). Unlike a fixed floor of
-        0.1, this floor follows the units of the data. It only matters for
-        parameters below 0.1 in absolute value.
-        """
-        params = np.array(params, ndmin=1)
-        floor = np.full(params.shape, 0.1)
-        small = np.abs(params) < 0.1
-        if np.any(small):
-
-            def loglikeobs(small_params):
-                full_params = params.copy()
-                full_params[small] = small_params
-                return self.loglikeobs(full_params, **kwargs)
-
-            # The loglikelihood of each observation is needed even if memory
-            # conservation does not store it
-            memory_no_likelihood = self.ssm.memory_no_likelihood
-            self.ssm.memory_no_likelihood = False
-            try:
-                score_obs = approx_fprime(
-                    params[small],
-                    loglikeobs,
-                    epsilon=_relative_epsilon(params[small], 3 if centered else 2),
-                    centered=centered,
-                )
-            finally:
-                self.ssm.memory_no_likelihood = memory_no_likelihood
-            nobs = self.nobs - self.ssm.loglikelihood_burn
-            # A parameter that does not change the loglikelihood keeps 0.1
-            with np.errstate(divide="ignore"):
-                scale = np.sqrt(nobs / np.sum(score_obs**2, axis=0))
-            floor[small] = np.fmin(0.1, scale)
-        return _relative_epsilon(params, s, floor=floor)
-
-    def _score_finite_difference(self, params, approx_centered=False, **kwargs):
-        kwargs["transformed"] = True
-        epsilon = self._finite_difference_epsilon(
-            params, 3 if approx_centered else 2, centered=approx_centered, **kwargs
-        )
-        return approx_fprime(
-            params,
-            self.loglike,
-            epsilon=epsilon,
-            kwargs=kwargs,
-            centered=approx_centered,
-        )
+    @contextlib.contextmanager
+    def _loglikeobs_for_steps(self, params, **kwargs):
+        # The loglikelihood of each observation is needed even if memory
+        # conservation does not store it
+        memory_no_likelihood = self.ssm.memory_no_likelihood
+        self.ssm.memory_no_likelihood = False
+        try:
+            yield lambda params: self.loglikeobs(params, **kwargs)
+        finally:
+            self.ssm.memory_no_likelihood = memory_no_likelihood
 
     def _score_harvey(self, params, approx_complex_step=True, **kwargs):
         score_obs = self._score_obs_harvey(
@@ -2336,92 +2560,6 @@ class MLEModel(tsbase.TimeSeriesModel):
         """
         return -self.opg_information_matrix(params, **kwargs)
 
-    def _hessian_finite_difference(self, params, approx_centered=False, **kwargs):
-        params = np.array(params, ndmin=1)
-
-        warnings.warn(
-            "Calculation of the Hessian using finite differences"
-            " is usually subject to substantial approximation"
-            " errors.",
-            PrecisionWarning,
-            stacklevel=2,
-        )
-
-        if not approx_centered:
-            epsilon = self._finite_difference_epsilon(params, 3, **kwargs)
-        else:
-            epsilon = (
-                self._finite_difference_epsilon(params, 4, centered=True, **kwargs) / 2
-            )
-        hessian = approx_fprime(
-            params,
-            self._score_finite_difference,
-            epsilon=epsilon,
-            kwargs=kwargs,
-            centered=approx_centered,
-        )
-
-        return hessian / (self.nobs - self.ssm.loglikelihood_burn)
-
-    def _hessian_complex_step(self, params, **kwargs):
-        """
-        Hessian matrix computed by second-order complex-step differentiation
-        on the `loglike` function
-        """
-        params = np.array(params, ndmin=1)
-        kwargs["transformed"] = True
-        kwargs["complex_step"] = True
-        nobs = self.nobs - self.ssm.loglikelihood_burn
-        # The second derivatives difference complex-step first derivatives
-        # over real steps, which must be small relative to the scale on which
-        # the loglikelihood changes with a parameter. That scale depends on the
-        # units of the data (the variance of data in small units can be far
-        # below 0.1, the usual floor of the steps), so the floor is lowered to
-        # the scale of each parameter in one observation, the inverse of the
-        # root mean square of its scores. The loglikelihood of each
-        # observation is needed even if memory conservation does not store it.
-        memory_no_likelihood = self.ssm.memory_no_likelihood
-        self.ssm.memory_no_likelihood = False
-        try:
-            score_obs = approx_fprime_cs(
-                params,
-                self.loglikeobs,
-                epsilon=_relative_epsilon(params, 2),
-                kwargs=kwargs,
-            )
-        finally:
-            self.ssm.memory_no_likelihood = memory_no_likelihood
-        # A parameter that does not change the loglikelihood keeps the floor
-        with np.errstate(divide="ignore"):
-            scale = np.sqrt(nobs / np.sum(score_obs**2, axis=0))
-        epsilon = _relative_epsilon(params, 3, floor=np.fmin(0.1, scale))
-        hessian = approx_hess_cs(params, self.loglike, epsilon=epsilon, kwargs=kwargs)
-
-        return hessian / nobs
-
-    @property
-    def start_params(self):
-        """(array) Starting parameters for maximum likelihood estimation"""
-        if hasattr(self, "_start_params"):
-            return self._start_params
-        else:
-            raise NotImplementedError
-
-    @property
-    def param_names(self):
-        """
-        (list of str) List of human readable parameter names (for parameters
-        actually included in the model)
-        """
-        if hasattr(self, "_param_names"):
-            return self._param_names
-        else:
-            try:
-                names = [f"param.{i:d}" for i in range(len(self.start_params))]
-            except NotImplementedError:
-                names = []
-            return names
-
     @property
     def state_names(self):
         """(list of str) List of human readable names for unobserved states"""
@@ -2623,6 +2761,12 @@ class MLEModel(tsbase.TimeSeriesModel):
         exog : array or None
             A numpy array of shape (out_of_sample, k_exog) if the model
             contains an `exog` component, or None if it does not.
+
+        Notes
+        -----
+        The labels of a Series or DataFrame `exog` are matched to the dates
+        of the periods after the sample and to the exog names of the model
+        (see ``TimeSeriesModel._match_new_exog``).
         """
         k_exog = getattr(self, "k_exog", 0)
         if out_of_sample and k_exog > 0:
@@ -2633,6 +2777,7 @@ class MLEModel(tsbase.TimeSeriesModel):
                     " additional exogenous values via the"
                     " `exog` argument."
                 )
+            exog = self._match_new_exog(exog, out_of_sample, k_exog=k_exog)
             exog = array_like(exog, "exog", dtype=np.floating)
             required_exog_shape = (out_of_sample, self.k_exog)
             try:
@@ -2648,7 +2793,7 @@ class MLEModel(tsbase.TimeSeriesModel):
                 "Exogenous array provided, but additional data"
                 " is not required. `exog` argument ignored.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         return exog
@@ -2799,6 +2944,17 @@ class MLEModel(tsbase.TimeSeriesModel):
             Number of simulated paths to generate. Default is 1 simulated path.
         exog : array_like, optional
             New observations of exogenous regressors, if applicable.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the result. After statsmodels 0.18 is released, its index is
+               matched to the index of these periods (if the model has a date
+               or range index) and the columns of a DataFrame to the exog
+               names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
         extend_model : bool, optional
             Whether or not to extend the model to accommodate simulating
             periods outside of the sample. Default is to extend the model if
@@ -2913,9 +3069,9 @@ class MLEModel(tsbase.TimeSeriesModel):
 
         # Standardize the dimensions of the initial state
         if initial_state is not None:
-            initial_state = np.array(initial_state)
-            if initial_state.ndim < 2:
-                initial_state = np.atleast_2d(initial_state).T
+            initial_state = array_like(
+                initial_state, "initial_state", dtype=None, mindim=2
+            )
 
         # Construct a model that represents the simulation period
         end = min(self.nobs, iloc + nsimulations)
@@ -3039,6 +3195,17 @@ class MLEModel(tsbase.TimeSeriesModel):
         exog : array_like, optional
             New observations of exogenous regressors for out-of-sample periods,
             if applicable.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the result. After statsmodels 0.18 is released, its index is
+               matched to the index of these periods (if the model has a date
+               or range index) and the columns of a DataFrame to the exog
+               names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
         extend_model : bool, optional
             Whether or not to extend the model to accommodate calculating
             impulse responses in periods outside of the sample. Default is to
@@ -3206,13 +3373,8 @@ class MLEModel(tsbase.TimeSeriesModel):
                 irfs = pd.DataFrame(irfs, columns=self.endog_names)
         return irfs
 
-    @classmethod
-    def from_formula(cls, formula, data, subset=None):
-        """Not implemented for state space models"""
-        raise NotImplementedError
 
-
-class MLEResults(tsbase.TimeSeriesModelResults):
+class MLEResults(_MLEResultsBase):
     r"""
     Class to hold results from fitting a state space model
 
@@ -3274,29 +3436,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
     """
 
     def __init__(self, model, params, results, cov_type=None, cov_kwds=None, **kwargs):
-        self.data = model.data
-        scale = results.scale
-
-        tsbase.TimeSeriesModelResults.__init__(
-            self, model, params, normalized_cov_params=None, scale=scale
-        )
-
-        # Save the fixed parameters
-        self._has_fixed_params = self.model._has_fixed_params
-        self._fixed_params_index = self.model._fixed_params_index
-        self._free_params_index = self.model._free_params_index
-        # TODO: seems like maybe self.fixed_params should be the dictionary
-        # itself, not just the keys?
-        if self._has_fixed_params:
-            self._fixed_params = self.model._fixed_params.copy()
-            self.fixed_params = list(self._fixed_params.keys())
-        else:
-            self._fixed_params = None
-            self.fixed_params = []
-        self.param_names = [
-            f"{name} (fixed)" if name in self.fixed_params else name
-            for name in (self.data.param_names or [])
-        ]
+        super().__init__(model, params, scale=results.scale)
 
         # Save the state space representation output
         self.filter_results = results
@@ -3315,7 +3455,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                 " Some results objects, e.g., degrees of freedom,"
                 " expect only one of the two to be set.",
                 ModelWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         # This only excludes explicitly burned (usually approximate diffuse)
         # periods but does not exclude exact diffuse periods. This is
@@ -3627,62 +3767,6 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
         return res
 
-    @cache_readonly
-    def aic(self):
-        """
-        (float) Akaike Information Criterion
-        """
-        return aic(self.llf, self.nobs_effective, self.df_model)
-
-    @cache_readonly
-    def aicc(self):
-        """
-        (float) Akaike Information Criterion with small sample correction
-        """
-        return aicc(self.llf, self.nobs_effective, self.df_model)
-
-    @cache_readonly
-    def bic(self):
-        """
-        (float) Bayes Information Criterion
-        """
-        return bic(self.llf, self.nobs_effective, self.df_model)
-
-    def _cov_params_approx(self, approx_complex_step=True, approx_centered=False):
-        evaluated_hessian = self.nobs_effective * self.model.hessian(
-            params=self.params,
-            transformed=True,
-            includes_fixed=True,
-            method="approx",
-            approx_complex_step=approx_complex_step,
-            approx_centered=approx_centered,
-        )
-        # TODO: Case with "not approx_complex_step" is not hit in
-        # tests as of 2017-05-19
-
-        if len(self.fixed_params) > 0:
-            mask = np.ix_(self._free_params_index, self._free_params_index)
-            (tmp, rank) = _pinv_rank(evaluated_hessian[mask])
-            neg_cov = np.zeros_like(evaluated_hessian) * np.nan
-            neg_cov[mask] = tmp
-        else:
-            (neg_cov, rank) = _pinv_rank(evaluated_hessian)
-
-        self.model.update(self.params, transformed=True, includes_fixed=True)
-        if self._rank is None:
-            self._rank = rank
-        return -neg_cov
-
-    @cache_readonly
-    def cov_params_approx(self):
-        """
-        (array) The variance / covariance matrix. Computed using the numerical
-        Hessian approximated by complex step or finite differences methods.
-        """
-        return self._cov_params_approx(
-            self._cov_approx_complex_step, self._cov_approx_centered
-        )
-
     def _cov_params_oim(self, approx_complex_step=True, approx_centered=False):
         evaluated_hessian = self.nobs_effective * self.model.hessian(
             self.params,
@@ -3923,12 +4007,12 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
         where :math:`Q` is the state covariance matrix. Note that the Lütkepohl
         definitions do not apply to all state space models, and should be used
-        with care outside of SARIMAX and VARMAX models. See [Lütkepohl2007]_
+        with care outside of SARIMAX and VARMAX models. See [1]_
         for more details.
 
         References
         ----------
-        .. [Lütkepohl2007] Lütkepohl, Helmut. 2005. New Introduction to Multiple Time
+        .. [1] Lütkepohl, Helmut. 2005. New Introduction to Multiple Time
            Series Analysis. Berlin: Springer.
         """
         criteria = string_like(criteria, "criteria", options=("aic", "bic", "hqic"))
@@ -3983,15 +4067,6 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         return fittedvalues
 
     @cache_readonly
-    def hqic(self):
-        """
-        (float) Hannan-Quinn Information Criterion
-        """
-        # return (-2 * self.llf +
-        #         2 * np.log(np.log(self.nobs_effective)) * self.df_model)
-        return hqic(self.llf, self.nobs_effective, self.df_model)
-
-    @cache_readonly
     def llf_obs(self):
         """(float) The value of the log-likelihood function evaluated at `params`"""
         return self.filter_results.llf_obs
@@ -4008,34 +4083,6 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         evaluated
         """
         return self.filter_results.loglikelihood_burn
-
-    @cache_readonly
-    def mae(self):
-        """
-        (float) Mean absolute error
-        """
-        return np.mean(np.abs(self.resid))
-
-    @cache_readonly
-    def mse(self):
-        """
-        (float) Mean squared error
-        """
-        return self.sse / self.nobs
-
-    @cache_readonly
-    def pvalues(self):
-        """
-        (array) The p-values associated with the z-statistics of the
-        coefficients. Note that the coefficients are assumed to have a Normal
-        distribution
-        """
-        pvalues = np.zeros_like(self.zvalues) * np.nan
-        mask = np.ones_like(pvalues, dtype=bool)
-        mask[self._free_params_index] = True
-        mask &= ~np.isnan(self.zvalues)
-        pvalues[mask] = norm.sf(np.abs(self.zvalues[mask])) * 2
-        return pvalues
 
     @cache_readonly
     def resid(self):
@@ -4061,277 +4108,9 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                 "No supported index is available. The `states`"
                 " DataFrame uses a generated integer index",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         return self._states
-
-    @cache_readonly
-    def sse(self):
-        """
-        (float) Sum of squared errors
-        """
-        return np.sum(self.resid**2)
-
-    @cache_readonly
-    def zvalues(self):
-        """
-        (array) The z-statistics for the coefficients
-        """
-        return self.params / self.bse
-
-    def test_normality(self, method):
-        """
-        Test for normality of standardized residuals.
-
-        Null hypothesis is normality.
-
-        Parameters
-        ----------
-        method : {'jarquebera', None}
-            The statistical test for normality. Must be 'jarquebera' for
-            Jarque-Bera normality test. If None, an attempt is made to select
-            an appropriate test.
-
-        Returns
-        -------
-        output : ndarray
-            An array with `(test_statistic, pvalue, skew, kurtosis)` for each
-            endogenous variable, sized `(k_endog, 4)`.
-
-        See Also
-        --------
-        statsmodels.stats.stattools.jarque_bera
-            The Jarque-Bera test of normality.
-
-        Notes
-        -----
-        Let `d` = max(loglikelihood_burn, nobs_diffuse); this test is
-        calculated ignoring the first `d` residuals.
-
-        In the case of missing data, the maintained hypothesis is that the
-        data are missing completely at random. This test is then run on the
-        standardized residuals excluding those corresponding to missing
-        observations.
-        """
-        if method is None:
-            method = "jarquebera"
-        _ = string_like(method, "method", options=("jarquebera",))
-
-        if self.standardized_forecasts_error is None:
-            raise ValueError(
-                "Cannot compute test statistic when standardized"
-                " forecast errors have not been computed."
-            )
-
-        from statsmodels.stats.stattools import jarque_bera
-
-        d = np.maximum(self.loglikelihood_burn, self.nobs_diffuse)
-        output = []
-        for i in range(self.model.k_endog):
-            resid = self.filter_results.standardized_forecasts_error[i, d:]
-            mask = ~np.isnan(resid)
-            output.append(jarque_bera(resid[mask]))
-
-        return np.array(output)
-
-    def test_heteroskedasticity(self, method, alternative="two-sided", use_f=True):
-        r"""
-        Test for heteroskedasticity of standardized residuals
-
-        Tests whether the sum-of-squares in the first third of the sample is
-        significantly different than the sum-of-squares in the last third
-        of the sample. Analogous to a Goldfeld-Quandt test. The null hypothesis
-        is of no heteroskedasticity.
-
-        Parameters
-        ----------
-        method : {'breakvar', None}
-            The statistical test for heteroskedasticity. Must be 'breakvar'
-            for test of a break in the variance. If None, an attempt is
-            made to select an appropriate test.
-        alternative : {'increasing', 'decreasing', 'two-sided'}, optional
-            This specifies the alternative for the p-value calculation. Default
-            is two-sided.
-        use_f : bool, optional
-            Whether or not to compare against the asymptotic distribution
-            (chi-squared) or the approximate small-sample distribution (F).
-            Default is True (i.e., default is to compare against an F
-            distribution).
-
-        Returns
-        -------
-        output : ndarray
-            An array with `(test_statistic, pvalue)` for each endogenous
-            variable. The array is then sized `(k_endog, 2)`. If the method is
-            called as `het = res.test_heteroskedasticity()`, then `het[0]` is
-            an array of size 2 corresponding to the first endogenous variable,
-            where `het[0][0]` is the test statistic, and `het[0][1]` is the
-            p-value.
-
-        See Also
-        --------
-        statsmodels.tsa.stattools.breakvar_heteroskedasticity_test
-
-        Notes
-        -----
-        The null hypothesis is of no heteroskedasticity.
-
-        For :math:`h = [T/3]`, the test statistic is:
-
-        .. math::
-
-            H(h) = \sum_{t=T-h+1}^T  \tilde v_t^2
-            \Bigg / \sum_{t=d+1}^{d+1+h} \tilde v_t^2
-
-        where :math:`d` = max(loglikelihood_burn, nobs_diffuse) (usually
-        corresponding to diffuse initialization under either the approximate
-        or exact approach).
-
-        This statistic can be tested against an :math:`F(h,h)` distribution.
-        Alternatively, :math:`h H(h)` is asymptotically distributed according
-        to :math:`\chi_h^2`; this second test can be applied by passing
-        `use_f=False` as an argument.
-
-        See section 5.4 of [1]_ for the above formula and discussion, as well
-        as additional details.
-
-        TODO
-
-        - Allow specification of :math:`h`
-
-        References
-        ----------
-        .. [1] Harvey, Andrew C. 1990. *Forecasting, Structural Time Series*
-               *Models and the Kalman Filter.* Cambridge University Press.
-        """
-        method = "breakvar" if method is None else method
-        _ = string_like(method, "method", options=("breakvar",))
-
-        if self.standardized_forecasts_error is None:
-            raise ValueError(
-                "Cannot compute test statistic when standardized"
-                " forecast errors have not been computed."
-            )
-
-        # Store some values
-        resid = self.filter_results.standardized_forecasts_error
-        d = np.maximum(self.loglikelihood_burn, self.nobs_diffuse)
-        # This differs from self.nobs_effective because here we want to
-        # exclude exact diffuse periods, whereas self.nobs_effective only
-        # excludes explicitly burned (usually approximate diffuse) periods.
-        nobs_effective = self.nobs - d
-        h = int(np.round(nobs_effective / 3))
-
-        test_statistics = []
-        p_values = []
-        for i in range(self.model.k_endog):
-            _het_result = breakvar_heteroskedasticity_test(
-                resid[i, d:], subset_length=h, alternative=alternative, use_f=use_f
-            )
-            test_statistics.append(_het_result.statistic)
-            p_values.append(_het_result.pvalue)
-
-        output = np.c_[test_statistics, p_values]
-        return output
-
-    def test_serial_correlation(self, method, df_adjust=False, lags=None):
-        """
-        Ljung-Box test for no serial correlation of standardized residuals
-
-        Null hypothesis is no serial correlation.
-
-        Parameters
-        ----------
-        method : {'ljungbox', 'boxpierce', None}
-            The statistical test for serial correlation. If None, an attempt is
-            made to select an appropriate test.
-        df_adjust : bool, optional
-            If True, the degrees of freedom consumed by the model is subtracted
-            from the degrees-of-freedom used in the test so that the adjusted
-            dof for the statistics are lags - model_df. In an ARMA model, this
-            value is usually p+q where p is the AR order and q is the MA order.
-            When using df_adjust, it is not possible to use tests based on
-            fewer than model_df lags.
-        lags : int, array_like, or None, optional
-            If lags is an integer then this is taken to be the largest lag
-            that is included, the test result is reported for all smaller lag
-            length.
-            If lags is a list or array, then all lags are included up to the
-            largest lag in the list, however only the tests for the lags in the
-            list are reported.
-            If lags is None, then the default maxlag is min(10, nobs // 5) for
-            non-seasonal models and min(2*m, nobs // 5) for seasonal time
-            series where m is the seasonal period.
-
-        Returns
-        -------
-        output : ndarray
-            An array with `(test_statistic, pvalue)` for each endogenous
-            variable and each lag. The array is then sized
-            `(k_endog, 2, lags)`. If the method is called as
-            `ljungbox = res.test_serial_correlation()`, then `ljungbox[i]`
-            holds the results of the Ljung-Box test (as would be returned by
-            `statsmodels.stats.diagnostic.acorr_ljungbox`) for the `i` th
-            endogenous variable.
-
-        See Also
-        --------
-        statsmodels.stats.diagnostic.acorr_ljungbox
-            Ljung-Box test for serial correlation.
-
-        Notes
-        -----
-        Let `d` = max(loglikelihood_burn, nobs_diffuse); this test is
-        calculated ignoring the first `d` residuals.
-
-        Output is nan for any endogenous variable which has missing values.
-        """
-        if method is None:
-            method = "ljungbox"
-        method = string_like(
-            method, "method", options=("ljungbox", "boxpierce")
-        )
-
-        if self.standardized_forecasts_error is None:
-            raise ValueError(
-                "Cannot compute test statistic when standardized"
-                " forecast errors have not been computed."
-            )
-
-        from statsmodels.stats.diagnostic import acorr_ljungbox
-
-        d = np.maximum(self.loglikelihood_burn, self.nobs_diffuse)
-        # This differs from self.nobs_effective because here we want to
-        # exclude exact diffuse periods, whereas self.nobs_effective only
-        # excludes explicitly burned (usually approximate diffuse) periods.
-        nobs_effective = self.nobs - d
-        output = []
-
-        # Default lags for acorr_ljungbox is 40, but may not always have
-        # that many observations
-        if lags is None:
-            seasonal_periods = getattr(self.model, "seasonal_periods", 0)
-            if seasonal_periods:
-                lags = min(2 * seasonal_periods, nobs_effective // 5)
-            else:
-                lags = min(10, nobs_effective // 5)
-
-        model_df = 0
-        if df_adjust:
-            model_df = max(0, self.df_model - self.k_diffuse_states - 1)
-
-        cols = [2, 3] if method == "boxpierce" else [0, 1]
-        for i in range(self.model.k_endog):
-            results = acorr_ljungbox(
-                self.filter_results.standardized_forecasts_error[i][d:],
-                lags=lags,
-                boxpierce=(method == "boxpierce"),
-                model_df=model_df,
-            )
-            output.append(np.asarray(results)[:, cols].T)
-
-        output = np.c_[output]
-        return output
 
     def get_prediction(
         self,
@@ -4393,6 +4172,17 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             Optional index to use for the new results object.
         exog : array_like, optional
             New observations of exogenous regressors, if applicable.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of the forecasts (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
         extend_model : bool, optional
             Whether or not to extend the model to accommodate out-of-sample
             forecasting. Default is to extend the model if a new `exog` array
@@ -4759,6 +4549,17 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             Number of simulated paths to generate. Default is 1 simulated path.
         exog : array_like, optional
             New observations of exogenous regressors, if applicable.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the result. After statsmodels 0.18 is released, its index is
+               matched to the index of these periods (if the model has a date
+               or range index) and the columns of a DataFrame to the exog
+               names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
         extend_model : bool, optional
             Whether or not to extend the model to accommodate simulating
             periods outside of the sample. Default is to extend the model if
@@ -4882,9 +4683,9 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             # initialization): mean + L z, with L the lower triangular Cholesky
             # factor, where a pivot that is not positive (a singular matrix,
             # e.g. with states known exactly) gives a zero column
-            initial_state = np.array(initial_state)
-            if initial_state.ndim < 2:
-                initial_state = np.atleast_2d(initial_state).T
+            initial_state = array_like(
+                initial_state, "initial_state", dtype=None, mindim=2
+            )
             cov = self.predicted_state_cov[:, :, iloc]
             chol = np.zeros_like(cov)
             for j in range(len(cov)):
@@ -5000,8 +4801,9 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         return irfs
 
     def _apply(self, mod, refit=False, fit_kwargs=None):
-        if fit_kwargs is None:
-            fit_kwargs = {}
+        # A copy, so that the start parameters and covariance arguments set
+        # below do not change the dictionary of the caller
+        fit_kwargs = {} if fit_kwargs is None else dict(fit_kwargs)
 
         if refit:
             fit_kwargs.setdefault("start_params", self.params)
@@ -5587,6 +5389,12 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                `endog` is a named Series; it raised ValueError.
         exog : array_like, optional
             New observations of exogenous regressors, if applicable.
+
+            .. versionchanged:: 0.16.0
+
+               A pandas `exog` is accepted when the model's data are
+               ndarrays, as in `extend` and `apply`; it raised an
+               AttributeError.
         refit : bool, optional
             Whether to re-fit the parameters, based on the combined dataset.
             Default is False (so parameters from the current results object
@@ -5594,6 +5402,14 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         fit_kwargs : dict, optional
             Keyword arguments to pass to `fit` (if `refit=True`) or `filter` /
             `smooth`.
+
+            .. versionchanged:: 0.16.0
+
+               The dictionary is not changed. The covariance of these results
+               (without ``refit``) or their parameters (as ``start_params``,
+               with ``refit=True``) were added to it, so that a later call
+               with it could raise an error or, with ``refit=True``, report
+               that covariance instead of the one of the new fit.
         copy_initialization : bool, optional
             Whether or not to copy the initialization from the current results
             set to the new model. Default is False
@@ -5696,7 +5512,8 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         # Handle `exog`
         if exog is not None:
             _, exog = prepare_exog(exog)
-            _check_index(append_ix, exog, "`exog`")
+            if isinstance(self.model.data, PandasData):
+                _check_index(append_ix, exog, "`exog`")
 
             orig_exog = self.model.data.orig_exog
             if orig_exog is not None:
@@ -5744,6 +5561,12 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             New observations of exogenous regressors, if applicable.
         fit_kwargs : dict, optional
             Keyword arguments to pass to `filter` or `smooth`.
+
+            .. versionchanged:: 0.16.0
+
+               The dictionary is not changed. The covariance of these results
+               was added to it, so that a later call with it raised a
+               ValueError.
         **kwargs
             Keyword arguments may be used to modify model specification
             arguments when created the new model object.
@@ -5876,6 +5699,14 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         fit_kwargs : dict, optional
             Keyword arguments to pass to `fit` (if `refit=True`) or `filter` /
             `smooth`.
+
+            .. versionchanged:: 0.16.0
+
+               The dictionary is not changed. The covariance of these results
+               (without ``refit``) or their parameters (as ``start_params``,
+               with ``refit=True``) were added to it, so that a later call
+               with it could raise an error or, with ``refit=True``, report
+               that covariance instead of the one of the new fit.
         copy_initialization : bool, optional
             Whether or not to copy the initialization from the current results
             set to the new model. Default is False

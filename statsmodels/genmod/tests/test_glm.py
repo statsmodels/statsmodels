@@ -17,7 +17,7 @@ from numpy.testing import (
     assert_equal,
 )
 import pandas as pd
-from pandas.testing import assert_series_equal
+from pandas.testing import assert_index_equal, assert_series_equal
 import pytest
 from scipy import special, stats
 
@@ -90,6 +90,9 @@ class CheckModelResultsMixin:
         # new numpy would have copy method
         resid2 = copy.copy(self.res2.resids)
         resid2[:, 2] *= self.res1.family.link.deriv(self.res1.mu) ** 2
+        if isinstance(self.res1.model.family, sm.families.Binomial):
+            # the stored numbers of a model with counts also have n_trials ** 2
+            resid2[:, 2] /= self.res1.model.n_trials**2
 
         atol = float(10 ** (-self.decimal_resids))
         resid_a = self.res1.resid_anscombe_unscaled
@@ -437,16 +440,6 @@ class TestGlmGaussian(CheckModelResultsMixin):
         )
 
 
-# FIXME: enable or delete
-#    def setup_method(self):
-#        if skipR:
-#            raise SkipTest, "Rpy not installed."
-#        Gauss = r.gaussian
-#        self.res2 = RModel(self.data.endog, self.data.exog, r.glm, family=Gauss)
-#        self.res2.resids = np.array(self.res2.resid)[:,None]*np.ones((1,5))
-#        self.res2.null_deviance = 185008826 # taken from R. Rpy bug?
-
-
 class TestGlmGaussianGradient(TestGlmGaussian):
     @classmethod
     def setup_class(cls):
@@ -507,15 +500,6 @@ class TestGaussianLog(CheckModelResultsMixin):
         cls.res2 = GaussianLog()
 
 
-# FIXME: enable or delete
-#    def setup(cls):
-#        if skipR:
-#            raise SkipTest, "Rpy not installed"
-#        GaussLogLink = r.gaussian(link = "log")
-#        GaussLog_Res_R = RModel(cls.lny, cls.X, r.glm, family=GaussLogLink)
-#        cls.res2 = GaussLog_Res_R
-
-
 class TestGaussianInverse(CheckModelResultsMixin):
     @classmethod
     def setup_class(cls):
@@ -542,15 +526,6 @@ class TestGaussianInverse(CheckModelResultsMixin):
         from .results.results_glm import GaussianInverse
 
         cls.res2 = GaussianInverse()
-
-
-# FIXME: enable or delete
-#    def setup(cls):
-#        if skipR:
-#            raise SkipTest, "Rpy not installed."
-#        InverseLink = r.gaussian(link = "inverse")
-#        InverseLink_Res_R = RModel(cls.y_inv, cls.X, r.glm, family=InverseLink)
-#        cls.res2 = InverseLink_Res_R
 
 
 class TestGlmBinomial(CheckModelResultsMixin):
@@ -633,31 +608,83 @@ class TestGlmBinomial(CheckModelResultsMixin):
         assert_allclose(distr3.mean(), mu_prob * n, rtol=1e-13)
 
 
-# FIXME: enable/xfail/skip or delete
-# TODO:
-# Non-Canonical Links for the Binomial family require the algorithm to be
-# slightly changed
-# class TestGlmBinomialLog(CheckModelResultsMixin):
-#    pass
+X_BIN_COUNTS = np.array([-1.2, -0.8, -0.5, -0.1, 0.2, 0.4, 0.9, 1.3, 1.7, 2.1])
+N_BIN_COUNTS = np.array([5, 12, 8, 20, 15, 9, 30, 11, 7, 25])
+S_BIN_COUNTS = np.array([1, 3, 2, 8, 8, 5, 19, 8, 6, 22])
+# R 4.6.2, with glm.control(epsilon=1e-12):
+# fit <- glm(cbind(s, n - s) ~ x, family=binomial(link=<link>))
+# residuals(fit, type="working")
+RESID_WORKING_BIN_COUNTS = {
+    "logit": [
+        0.1754385201505778,
+        0.0316066173170285,
+        -0.2690135605706277,
+        -0.0151574416463294,
+        0.2068563164604505,
+        0.0847842081876113,
+        -0.1220657711095417,
+        -0.1111284271101976,
+        0.2554924064086891,
+        0.0567520892282787,
+    ],
+    "probit": [
+        0.10368523893859898,
+        0.01066943313302451,
+        -0.17229106349024684,
+        -0.01548680135676749,
+        0.12981158500508583,
+        0.05787905670504737,
+        -0.06116071258475842,
+        -0.05304205537546421,
+        0.14417901658761101,
+        0.00702190466566569,
+    ],
+    "cloglog": [
+        -0.09656459086163782,
+        -0.10993941570007311,
+        -0.28544286009485248,
+        -0.00925957800841888,
+        0.19579017012613423,
+        0.11953544885239635,
+        -0.00443435899147219,
+        -0.01401991901053623,
+        0.11614595786978010,
+        -0.06266064354727123,
+    ],
+}
 
-# class TestGlmBinomialLogit(CheckModelResultsMixin):
-#    pass
 
-# class TestGlmBinomialProbit(CheckModelResultsMixin):
-#    pass
+@pytest.mark.parametrize(
+    "link",
+    [
+        ("logit", sm.families.links.Logit),
+        ("probit", sm.families.links.Probit),
+        ("cloglog", sm.families.links.CLogLog),
+    ],
+    ids=lambda x: x[0],
+)
+def test_resid_working_binomial_counts(link):
+    # the working residuals of a model with several trials per observation
+    # are (y - mu) * g'(mu) with y the proportion, they have no n_trials
+    name, link_class = link
+    exog = add_constant(X_BIN_COUNTS)
+    endog = np.column_stack((S_BIN_COUNTS, N_BIN_COUNTS - S_BIN_COUNTS))
+    family = sm.families.Binomial(link=link_class())
+    res = GLM(endog, exog, family=family).fit(tol=1e-12)
+    resid_working = np.asarray(res.resid_working)
 
-# class TestGlmBinomialCloglog(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBinomialPower(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBinomialLoglog(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBinomialLogc(CheckModelResultsMixin):
-# TODO: need include logc link
-#    pass
+    # R's value; with tol=1e-12 here and epsilon=1e-12 in R the largest
+    # relative difference of the three links is 9e-8 (cloglog)
+    assert_allclose(resid_working, RESID_WORKING_BIN_COUNTS[name], rtol=1e-6)
+    # definition
+    prop = S_BIN_COUNTS / N_BIN_COUNTS
+    assert_allclose(
+        resid_working, (prop - res.mu) * family.link.deriv(res.mu), rtol=1e-12
+    )
+    # the same proportions with 3 times the counts have the same fit
+    res3 = GLM(3 * endog, exog, family=family).fit(tol=1e-12)
+    assert_allclose(res3.params, res.params, rtol=1e-8)
+    assert_allclose(np.asarray(res3.resid_working), resid_working, rtol=1e-8)
 
 
 class TestGlmBernoulli(CheckModelResultsMixin, CheckComparisonMixin):
@@ -719,28 +746,6 @@ class TestGlmBernoulli(CheckModelResultsMixin, CheckComparisonMixin):
         assert isinstance(cmd_r, str)
 
 
-# class TestGlmBernoulliIdentity(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBernoulliLog(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBernoulliProbit(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBernoulliCloglog(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBernoulliPower(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBernoulliLoglog(CheckModelResultsMixin):
-#    pass
-
-# class test_glm_bernoulli_logc(CheckModelResultsMixin):
-#    pass
-
-
 class TestGlmGamma(CheckModelResultsMixin):
 
     @classmethod
@@ -787,16 +792,6 @@ class TestGlmGammaLog(CheckModelResultsMixin):
         cls.res2 = res2
 
 
-# FIXME: enable or delete
-#    def setup(cls):
-#        if skipR:
-#            raise SkipTest, "Rpy not installed."
-#        cls.res2 = RModel(cls.data.endog, cls.data.exog, r.glm,
-#            family=r.Gamma(link="log"))
-#        cls.res2.null_deviance = 27.92207137420696 # From R (bug in rpy)
-#        cls.res2.bic = -154.1582089453923 # from Stata
-
-
 class TestGlmGammaIdentity(CheckModelResultsMixin):
     @classmethod
     def setup_class(cls):
@@ -814,15 +809,6 @@ class TestGlmGammaIdentity(CheckModelResultsMixin):
             fam = sm.families.Gamma(link=sm.families.links.Identity())
             cls.res1 = GLM(res2.endog, res2.exog, family=fam).fit()
         cls.res2 = res2
-
-
-# FIXME: enable or delete
-#    def setup(cls):
-#        if skipR:
-#            raise SkipTest, "Rpy not installed."
-#        cls.res2 = RModel(cls.data.endog, cls.data.exog, r.glm,
-#            family=r.Gamma(link="identity"))
-#        cls.res2.null_deviance = 27.92207137420696 # from R, Rpy bug
 
 
 class TestGlmPoisson(CheckModelResultsMixin, CheckComparisonMixin):
@@ -847,13 +833,6 @@ class TestGlmPoisson(CheckModelResultsMixin, CheckComparisonMixin):
         # compare with discrete, start close to save time
         modd = discrete.Poisson(cls.data.endog, cls.data.exog)
         cls.resd = modd.fit(start_params=cls.res1.params * 0.9, disp=False)
-
-
-# class TestGlmPoissonIdentity(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmPoissonPower(CheckModelResultsMixin):
-#    pass
 
 
 class TestGlmInvgauss(CheckModelResultsMixin):
@@ -906,16 +885,6 @@ class TestGlmInvgaussLog(CheckModelResultsMixin):
         cls.res2 = res2
 
 
-# FIXME: enable or delete
-#    def setup(cls):
-#        if skipR:
-#            raise SkipTest, "Rpy not installed."
-#        cls.res2 = RModel(cls.data.endog, cls.data.exog, r.glm,
-#            family=r.inverse_gaussian(link="log"))
-#        cls.res2.null_deviance = 335.1539777981053 # from R, Rpy bug
-#        cls.res2.llf = -12162.72308 # from Stata, R's has big rounding diff
-
-
 class TestGlmInvgaussIdentity(CheckModelResultsMixin):
     @classmethod
     def setup_class(cls):
@@ -937,16 +906,6 @@ class TestGlmInvgaussIdentity(CheckModelResultsMixin):
         from .results.results_glm import InvGaussIdentity
 
         cls.res2 = InvGaussIdentity()
-
-
-# FIXME: enable or delete
-#    def setup(cls):
-#        if skipR:
-#            raise SkipTest, "Rpy not installed."
-#        cls.res2 = RModel(cls.data.endog, cls.data.exog, r.glm,
-#            family=r.inverse_gaussian(link="identity"))
-#        cls.res2.null_deviance = 335.1539777981053 # from R, Rpy bug
-#        cls.res2.llf = -12163.25545    # from Stata, big diff with R
 
 
 class TestGlmNegbinomial(CheckModelResultsMixin):
@@ -982,28 +941,6 @@ class TestGlmNegbinomial(CheckModelResultsMixin):
         res2.aic_R += 2  # They do not count a degree of freedom for the scale
         cls.res2 = res2
         cls.has_edispersion = True
-
-
-# FIXME: enable or delete
-#    def setup_method(self):
-#        if skipR:
-#            raise SkipTest, "Rpy not installed"
-#        r.library('MASS')  # this does not work when done in rmodelwrap?
-#        self.res2 = RModel(self.data.endog, self.data.exog, r.glm,
-#                family=r.negative_binomial(1))
-#        self.res2.null_deviance = 27.8110469364343
-
-# FIXME: enable/xfail/skip or delete
-# class TestGlmNegbinomial_log(CheckModelResultsMixin):
-#    pass
-
-# FIXME: enable/xfail/skip or delete
-# class TestGlmNegbinomial_power(CheckModelResultsMixin):
-#    pass
-
-# FIXME: enable/xfail/skip or delete
-# class TestGlmNegbinomial_nbinom(CheckModelResultsMixin):
-#    pass
 
 
 class TestGlmPoissonOffset(CheckModelResultsMixin):
@@ -5000,6 +4937,33 @@ def test_glm_predict_offset_exposure_one_column(name, kind):
     assert_allclose(pred.predicted_mean, expected, rtol=1e-12)
 
 
+def test_glm_predict_offset_series():
+    # An offset Series is used by position. With which="linear", predict
+    # returned a Series with the offset's index, which results.predict then
+    # aligned with the index of exog, giving NaN.
+    rng = np.random.default_rng(3909)
+    n = 50
+    x = pd.DataFrame({"const": 1.0, "a": rng.standard_normal(n)})
+    y = pd.Series(rng.poisson(2.0, size=n))
+    res = GLM(y, x, family=sm.families.Poisson()).fit()
+    offset = rng.uniform(0.0, 0.5, size=n)
+    offset_series = pd.Series(offset, index=np.arange(100, 100 + n))
+
+    linpred = x.to_numpy() @ res.params.to_numpy() + offset
+    for which in ["linear", "mean", "var_unscaled"]:
+        # the Poisson mean and variance are both exp(linpred)
+        expected = linpred if which == "linear" else np.exp(linpred)
+        pred = res.model.predict(res.params, x, offset=offset_series, which=which)
+        assert type(pred) is np.ndarray
+        assert_allclose(pred, expected, rtol=1e-13)
+        pred = res.predict(x, offset=offset_series, which=which)
+        assert_index_equal(pred.index, x.index)
+        assert_allclose(pred, expected, rtol=1e-13)
+        pred = res.get_prediction(x, offset=offset_series, which=which).predicted
+        assert type(pred) is np.ndarray
+        assert_allclose(pred, expected, rtol=1e-13)
+
+
 def _offset_model_case(name, rng):
     """Fit a model that stores an offset or exposure, return result and kwds"""
     nobs = 200
@@ -5889,3 +5853,25 @@ def test_mean_in_domain(family, checked):
     mod = GLM(np.ones(3), np.ones((3, 1)), family=family)
     assert mod._mean_in_domain(np.array([0.0, 1.0, 2.0]))
     assert mod._mean_in_domain(np.array([-1e-10, 1.0, 2.0])) is not checked
+
+
+@pytest.mark.parametrize("k_exog", [20, 25])
+@pytest.mark.parametrize("refit", [False, True])
+def test_regularized_no_df_resid(k_exog, refit):
+    # With at least as many variables as observations the full model has no
+    # residual degrees of freedom, so its Pearson scale cannot be estimated,
+    # but the regularized fit and the refit of the selected variables can
+    rng = np.random.default_rng(12461)
+    exog = rng.standard_normal((20, k_exog))
+    endog = 2 * exog[:, 0] + rng.standard_normal(20)
+    model = GLM(endog, exog)
+    assert model.df_resid == 0
+    res = model.fit_regularized(alpha=0.5, L1_wt=1.0, refit=refit)
+    selected = np.flatnonzero(res.params)
+    assert 0 < selected.size < 20
+    assert np.isnan(model.scale)
+    if refit:
+        res_selected = GLM(endog, exog[:, selected]).fit()
+        assert_allclose(res.params[selected], res_selected.params, rtol=1e-10)
+        assert_allclose(res.scale, res_selected.scale, rtol=1e-10)
+        assert_allclose(res.bse[selected], res_selected.bse, rtol=1e-10)

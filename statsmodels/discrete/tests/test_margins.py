@@ -631,22 +631,34 @@ def test_margeff_atexog_array_wrong_shape(overall_margins_results):
 @pytest.mark.parametrize(
     "kwds, match",
     [
-        ({"at": "average"}, "not a valid option"),
-        ({"method": "elasticity"}, "not understood"),
+        ({"at": "average"}, "at must be one of: 'overall', 'mean'"),
+        ({"method": "elasticity"}, "method must be one of: 'dydx', 'eyex'"),
         ({"at": "median", "dummy": True}, "median not allowed"),
         ({"at": "zero", "count": True}, "zero not allowed"),
         ({"method": "eyex", "dummy": True}, "eyex not allowed"),
         ({"method": "dyex", "count": True}, "dyex not allowed"),
     ],
 )
-def test_margeff_invalid_options(overall_margins_results, kwds, match):
-    res = overall_margins_results["logit"]
+@pytest.mark.parametrize("model", ["logit", "gee_poisson"])
+def test_margeff_invalid_options(overall_margins_results, model, kwds, match):
+    res = overall_margins_results[model]
     with pytest.raises(ValueError, match=match):
         res.get_margeff(**kwds)
 
 
-def test_margeff_options_case_insensitive(overall_margins_results):
-    res = overall_margins_results["poisson"]
+@pytest.mark.parametrize("kwds", [{"at": None}, {"at": 1}, {"method": b"dydx"}])
+@pytest.mark.parametrize("model", ["logit", "gee_poisson"])
+def test_margeff_options_not_str_raise(overall_margins_results, model, kwds):
+    # an option that is not a string raised an AttributeError
+    res = overall_margins_results[model]
+    name = next(iter(kwds))
+    with pytest.raises(TypeError, match=f"{name} must be a string"):
+        res.get_margeff(**kwds)
+
+
+@pytest.mark.parametrize("model", ["poisson", "gee_poisson"])
+def test_margeff_options_case_insensitive(overall_margins_results, model):
+    res = overall_margins_results[model]
     marge = res.get_margeff(at="Median", method="EYDX")
     expected = res.get_margeff(at="median", method="eydx")
     assert_allclose(marge.margeff, expected.margeff, rtol=1e-12)

@@ -8,7 +8,8 @@ import numpy as np
 from scipy.stats import norm
 
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # margeff helper functions ####
 # NOTE: todo marginal effects for group 2
@@ -23,20 +24,28 @@ def _check_margeff_args(at, method):
     ----------
     at : str
         Value of the `at` option for marginal effects. See `get_margeff`
-        for the allowed values.
+        for the allowed values. The case is ignored.
     method : str
         Value of the `method` option for marginal effects. See
-        `get_margeff` for the allowed values.
+        `get_margeff` for the allowed values. The case is ignored.
+
+    Returns
+    -------
+    at : str
+        The value of `at` in lower case.
+    method : str
+        The value of `method` in lower case.
 
     Raises
     ------
+    TypeError
+        If `at` or `method` is not a string.
     ValueError
         If `at` or `method` is not one of the allowed values.
     """
-    if at not in ["overall", "mean", "median", "zero", "all"]:
-        raise ValueError(f"{at} not a valid option for `at`.")
-    if method not in ["dydx", "eyex", "dyex", "eydx"]:
-        raise ValueError(f"method is not understood.  Got {method}")
+    at = string_like(at, "at", options=("overall", "mean", "median", "zero", "all"))
+    method = string_like(method, "method", options=("dydx", "eyex", "dyex", "eydx"))
+    return at, method
 
 
 def _check_discrete_args(at, method):
@@ -634,7 +643,7 @@ def margeff():
         "and will be removed after statsmodels 0.18 is released. Use the "
         "get_margeff method of the results of a discrete model.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     raise NotImplementedError
 
@@ -698,7 +707,7 @@ class Margins:
             "released. Use the get_margeff method of the results of a "
             "discrete model.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self._cache = {}
         self.results = results
@@ -1100,9 +1109,7 @@ class DiscreteMargins:
         self._reset()  # always reset the cache when this is called
         # TODO: if at is not all or overall, we can also put atexog values
         # in summary table head
-        method = method.lower()
-        at = at.lower()
-        _check_margeff_args(at, method)
+        at, method = _check_margeff_args(at, method)
         self.margeff_options = dict(method=method, at=at)
         results = self.results
         model = results.model

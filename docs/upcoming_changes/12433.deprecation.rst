@@ -1,0 +1,6 @@
+- ``fit_regularized`` of ``OLS`` (ridge and square-root lasso), ``WLS``,
+  ``GLS``, ``GLM`` (ridge), ``MixedLM``, the discrete models, the
+  zero-inflated, truncated and censored models and ``HurdleCountModel`` warns
+  with ``LabelMatchingWarning`` where a Series ``alpha`` would be matched
+  differently to the parameter names; after statsmodels 0.18 is released it
+  will be matched by label. :pr:`12433`

@@ -17,9 +17,13 @@ from statsmodels.discrete.discrete_model import (
 )
 from statsmodels.formula.formulatools import advance_eval_env
 import statsmodels.regression.linear_model as lm
+from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import ModelWarning
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.sm_exceptions import (
+    ModelWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 def _check_cov_type(kwargs):
@@ -39,6 +43,9 @@ def _check_cov_type(kwargs):
 
 class _ConditionalModel(base.LikelihoodModel):
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("groups", "offset")
+
     _drop_reason = "having no within-group variance"
 
     def _drop_group(self, y):
@@ -50,6 +57,14 @@ class _ConditionalModel(base.LikelihoodModel):
 
         if "groups" not in kwargs:
             raise ValueError("'groups' is a required argument")
+        from statsmodels.base.data import _match_extra_rows
+
+        names = [name for name in ("groups", "offset") if name in kwargs]
+        kwargs.update(
+            _match_extra_rows(
+                type(self).__name__, endog, {k: kwargs[k] for k in names}, kwargs
+            )
+        )
         groups = array_like(kwargs["groups"], "groups", ndim=1, dtype=None)
         kwargs["groups"] = groups
         if kwargs.get("offset") is None:
@@ -121,7 +136,9 @@ class _ConditionalModel(base.LikelihoodModel):
                 f"Dropped {drops[0]} groups and {drops[1]} observations for "
                 f"{self._drop_reason}"
             )
-            warnings.warn(msg, ModelWarning, stacklevel=2)
+            warnings.warn(
+                msg, ModelWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         # This can be pre-computed
         if offset is not None:
@@ -200,7 +217,10 @@ class _ConditionalModel(base.LikelihoodModel):
         fargs : tuple, optional
             Extra arguments passed to the likelihood function, its score and
             its Hessian. The conditional models do not take any, so this is
-            only useful in a subclass that overrides these methods.
+            only useful in a subclass that overrides these methods. The
+            Hessian computed after the optimization, and so the covariance
+            of the parameters, uses `fargs`. The results do not keep
+            `fargs`, so ``llf`` evaluates the model without them.
         callback : callable, optional
             Called after each iteration, as callback(xk), where xk is
             the current parameter vector.
@@ -243,7 +263,7 @@ class _ConditionalModel(base.LikelihoodModel):
                 "statsmodels 0.18 is released, use_t=True will raise a "
                 "NotImplementedError.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         rslt = super().fit(
             start_params=start_params,
@@ -391,7 +411,7 @@ class _ConditionalModel(base.LikelihoodModel):
             warnings.warn(
                 "Conditional models should not include an intercept",
                 ModelWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         advance_eval_env(kwargs)
         model = super().from_formula(
@@ -884,6 +904,13 @@ class ConditionalMNLogit(_ConditionalModel):
     -----
     Equivalent to femlogit in Stata.
 
+    .. versionchanged:: 0.16.0
+
+       ``aic``, ``bic`` and ``info_criteria`` of the results count the
+       ``exog.shape[1] * (k_cat - 1)`` estimated parameters. They also counted
+       ``k_cat - 1`` intercepts, which the conditional model does not have.
+       ``k_params`` is the number of parameters; it was ``exog.shape[1]``.
+
     References
     ----------
     Gary Chamberlain (1980).  Analysis of covariance with qualitative
@@ -900,6 +927,8 @@ class ConditionalMNLogit(_ConditionalModel):
         self.k_cat = self.endog.max() + 1
         self.df_model = (self.k_cat - 1) * self.exog.shape[1]
         self.df_resid = self.nobs - self.df_model
+        # one parameter for each column of exog and category but the first
+        self.k_params = self.df_model
         self._ynames_map = {j: str(j) for j in range(self.k_cat)}
         self.J = self.k_cat  # Unfortunate name, needed for results
         self.K = self.exog.shape[1]  # for compatibility with MNLogit
@@ -951,7 +980,11 @@ class ConditionalMNLogit(_ConditionalModel):
         fargs : tuple, optional
             Extra arguments passed to the likelihood function, its score and
             its Hessian. The conditional models do not take any, so this is
-            only useful in a subclass that overrides these methods.
+            only useful in a subclass that overrides these methods. The
+            Hessian computed after the optimization, and so the covariance
+            of the parameters, uses `fargs`. The results do not keep
+            `fargs`, so ``llf`` and the statistics computed from it, such as
+            ``aic`` and ``bic``, evaluate the model without them.
         callback : callable, optional
             Called after each iteration, as callback(xk), where xk is
             the current parameter vector.
@@ -1016,9 +1049,9 @@ class ConditionalMNLogit(_ConditionalModel):
                     "for producing random values will be a new instance of a "
                     "numpy.random.Generator. To control the generation of "
                     "start_param using random values, pass a Generator or "
-                    "RandomState using the ``generator`` keyword argument. ",
+                    "RandomState using the ``rng`` keyword argument. ",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 start_params = np.random.normal(size=q * c)
 
@@ -1038,7 +1071,7 @@ class ConditionalMNLogit(_ConditionalModel):
         )
 
         rslt.params = rslt.params.reshape((self.exog.shape[1], -1))
-        rslt = MultinomialResults(self, rslt)
+        rslt = _ConditionalMNLogitResults(self, rslt)
 
         # Not clear what the null likelihood should be, there is no intercept
         # so the null model is not clearly defined.  This is needed for summary
@@ -1150,3 +1183,18 @@ class ConditionalResultsWrapper(lm.RegressionResultsWrapper):
 
 
 wrap.populate_wrapper(ConditionalResultsWrapper, ConditionalResults)
+
+
+class _ConditionalMNLogitResults(MultinomialResults):
+    """
+    Results of a conditional multinomial logit model.
+
+    The model has no intercepts, so ``df_model`` is the number of estimated
+    parameters, which ``aic``, ``bic`` and ``info_criteria`` count.
+    """
+
+    @cache_readonly
+    def _k_params_ic(self):
+        # MultinomialResults adds the J - 1 intercepts that df_model of MNLogit
+        # excludes
+        return self.df_model

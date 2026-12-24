@@ -5,6 +5,7 @@ Author: Samuel Scherrer
 from statsmodels.compat.platform import PLATFORM_32, PLATFORM_LINUX32
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
+import contextlib
 from itertools import product
 import json
 import pathlib
@@ -20,8 +21,10 @@ from numpy.testing import (
 )
 import pandas as pd
 import pytest
+from scipy.optimize import minimize
 import scipy.stats
 
+from statsmodels.datasets import nile
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.numdiff import approx_hess3, approx_hess_cs
@@ -38,7 +41,7 @@ from statsmodels.tsa.exponential_smoothing.base import (
     StateSpaceMLEModel,
     StateSpaceMLEResults,
 )
-from statsmodels.tsa.exponential_smoothing.ets import ETSModel
+from statsmodels.tsa.exponential_smoothing.ets import ETSModel, _BoxTransform
 from statsmodels.tsa.exponential_smoothing.initialization import (
     _initialization_heuristic,
     _initialization_simple,
@@ -192,16 +195,6 @@ def austourists_model_fit(austourists):
         damped_trend=True,
     )
     return mod, mod_args, mod_kwargs
-
-
-@pytest.fixture
-def oildata_model(oildata):
-    return ETSModel(
-        oildata,
-        error="add",
-        trend="add",
-        damped_trend=True,
-    )
 
 
 #
@@ -858,6 +851,30 @@ def test_prediction_results(austourists_model_fit):
     summary = pred.summary_frame()
     assert len(summary["mean"].values) == 1
     assert np.all(~np.isnan(summary["mean"]))
+
+
+def test_prediction_results_endog_out_of_sample(austourists, monkeypatch):
+    # The observed values of the predictions are NaN out of the sample. They
+    # were an uninitialized array times NaN, which warns if the memory holds
+    # a signaling NaN. Here np.empty fills its arrays with one
+    model = ETSModel(austourists, error="add", trend="add")
+    # alpha, beta, initial level and trend
+    res = model.smooth([0.3, 0.1, 30.0, 0.5], param_index="names")
+    empty = np.empty
+
+    def empty_signaling_nan(*args, **kwargs):
+        out = empty(*args, **kwargs)
+        if out.dtype == np.float64:
+            out.view(np.uint64)[...] = 0x7FF0000000000001
+        return out
+
+    monkeypatch.setattr(np, "empty", empty_signaling_nan)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        pred = res.get_prediction(start=64, end=71)
+    monkeypatch.undo()
+    assert_allclose(pred.endog[:4], austourists.iloc[-4:], rtol=1e-15)
+    assert np.isnan(pred.endog[4:]).all()
 
 
 @pytest.fixture
@@ -1694,6 +1711,84 @@ def test_cov_params_large_units(
     atol = 1e-8 * np.nanmax(np.abs(covs[0]))
     assert_allclose(covs[1], covs[0], rtol=1e-6, atol=atol)
     assert "singular" not in str(res.summary())
+
+
+def test_hessian_small_units(austourists, ets_austourists_fit_results_R):
+    # Rescaling the data by c rescales the initial states by c, the Hessian
+    # accordingly, and the loglikelihood by a constant. The steps of the
+    # numerical Hessians were at least those of a parameter of 0.1, far too
+    # large for the initial states of data in small units: for this model of
+    # data scaled by 1e-6, the complex-step Hessian was 0.14% off and the
+    # centered finite-difference Hessian 1.9% (now 1e-10 and 0.3%).
+    results_R = ets_austourists_fit_results_R[True][short_model_name("add", "add", "add")]
+    params = np.array(get_params_from_R(results_R))
+    hessians = {}
+    for scale in [1, 1e-6]:
+        model = ETSModel(
+            scale * np.asarray(austourists),
+            error="add",
+            trend="add",
+            damped_trend=True,
+            seasonal="add",
+            seasonal_periods=4,
+        )
+        d = np.array(
+            [scale if p.startswith("initial") else 1 for p in model.param_names]
+        )
+        for complex_step in [True, False]:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", PrecisionWarning)
+                hessian = model.hessian(
+                    params * d,
+                    approx_complex_step=complex_step,
+                    approx_centered=True,
+                )
+            hessians[scale, complex_step] = hessian * np.outer(d, d)
+    # The complex-step Hessian of the data in natural units is accurate to
+    # rounding. The numerical errors scale with the largest element.
+    expected = hessians[1, True]
+    for complex_step, tol in [(True, 1e-8), (False, 1e-2)]:
+        atol = tol * np.max(np.abs(expected))
+        assert_allclose(hessians[1e-6, complex_step], expected, rtol=0, atol=atol)
+
+
+@pytest.mark.parametrize(
+    "trend, seasonal, damped",
+    [("add", None, False), ("add", "mul", False), ("add", "mul", True)],
+)
+def test_hessian_multiplicative_error(
+    austourists,
+    oildata,
+    ets_austourists_fit_results_R,
+    ets_oildata_fit_results_R,
+    trend,
+    seasonal,
+    damped,
+):
+    # The loglikelihood of multiplicative errors has the term sum(log|yhat|).
+    # Its absolute value dropped the imaginary part of complex steps, so the
+    # complex-step score and Hessian, and the default covariance matrix, missed
+    # the derivatives of this term. The Hessian is compared at R's estimates
+    # with one from centered finite differences of loglike.
+    if seasonal:
+        data, results_R, seasonal_periods = austourists, ets_austourists_fit_results_R, 4
+    else:
+        data, results_R, seasonal_periods = oildata, ets_oildata_fit_results_R, None
+    results_R = results_R[damped][short_model_name("mul", trend, seasonal)]
+    params = np.array(get_params_from_R(results_R))
+    model = ETSModel(
+        data,
+        error="mul",
+        trend=trend,
+        damped_trend=damped,
+        seasonal=seasonal,
+        seasonal_periods=seasonal_periods,
+    )
+    hessian = model.hessian(params) * model.nobs
+    expected = approx_hess3(params, model.loglike)
+    # Here finite differences are accurate to 2e-5 of the largest element
+    atol = 1e-4 * np.max(np.abs(expected))
+    assert_allclose(hessian, expected, rtol=0, atol=atol)
 
 
 @pytest.mark.parametrize("dtype", [np.float32, ">f8", "<f8"])
@@ -3509,6 +3604,27 @@ def test_fit_after_fit_with_fixed_params(oildata, how, user_bounds):
     assert_allclose(res.llf, expected.llf, rtol=1e-10)
 
 
+def test_fit_constrained_every_param_fixed(oildata):
+    # With every parameter fixed, the covariance matrix is NaN with rank 0, as
+    # for the state space models, and the summary does not say that it could
+    # not be calculated or that it is singular
+    model = ETSModel(oildata, trend="add")
+    params = model.fit(disp=False, param_index="integer").params
+    res = model.fit_constrained(
+        dict(zip(model.param_names, params, strict=True)),
+        disp=False,
+        param_index="integer",
+    )
+    assert res.fixed_params == model.param_names
+    assert_allclose(res.params, params, rtol=1e-15)
+    assert np.isnan(np.asarray(res.cov_params())).all()
+    assert np.isnan(np.asarray(res.bse)).all()
+    assert "could not be calculated" not in res.cov_kwds["description"]
+    text = res.summary().as_text()
+    assert "could not be calculated" not in text
+    assert "singular" not in text
+
+
 def test_fit_after_initialization_method_change(austourists):
     # The initial states of a heuristic fit were added to the bounds, so an
     # estimated fit after set_initialization_method("estimated") kept them
@@ -3807,3 +3923,372 @@ def test_simulate_deprecated_random_state():
         rng=np.random.default_rng(7),
     )
     assert_allclose(pred.summary_frame(), desired.summary_frame())
+
+
+def test_fit_lbfgs_default_tolerances():
+    # With pgtol=1e-8 and factr=10, L-BFGS-B reaches the maximum of the
+    # loglikelihood, which Nelder-Mead finds from the estimate. With pgtol=1e-5
+    # and factr=1e7, the defaults before 0.16.0, it stopped about 0.08 short,
+    # with an initial level 38 lower.
+    endog = nile.load_pandas().data["volume"].to_numpy().astype(float)
+    model = ETSModel(endog)
+    res = model.fit(disp=False)
+    assert res.mle_settings["pgtol"] == 1e-8
+    assert res.mle_settings["factr"] == 10.0
+    desired = minimize(
+        lambda params: -model.loglike(params),
+        res.params,
+        method="Nelder-Mead",
+        options={"xatol": 1e-10, "fatol": 1e-12, "maxiter": 10000},
+    )
+    # The loglikelihood is compared in absolute terms: its level is
+    # arbitrary, and 1e-6 is well below the difference of 0.08
+    assert_allclose(res.llf, -desired.fun, rtol=0, atol=1e-6)
+    assert_allclose(res.params, desired.x, rtol=1e-4)
+    # Tolerances that are given are used
+    previous = model.fit(disp=False, pgtol=1e-5, factr=1e7)
+    assert previous.mle_settings["pgtol"] == 1e-5
+    assert previous.mle_settings["factr"] == 1e7
+    assert -desired.fun - previous.llf > 0.05
+
+
+# ETSModel.fit with a method other than L-BFGS-B (GH 8440, GH 8486). The
+# solvers that cannot take bounds optimize over unconstrained values that are
+# mapped to the bounds.
+
+_AAdA = dict(
+    error="add",
+    trend="add",
+    damped_trend=True,
+    seasonal="add",
+    seasonal_periods=4,
+)
+_ANA = dict(error="add", seasonal="add", seasonal_periods=4)
+_AAdN = dict(error="add", trend="add", damped_trend=True)
+
+# name: (data, model keywords, fixed parameters, methods compared with L-BFGS-B)
+# The gradient based solvers are slow, or do not converge, for the larger
+# models, so each case lists the solvers that are compared.
+_ROBUST = ("nm", "powell", "bfgs", "minimize", "basinhopping")
+_ALL = (*_ROBUST, "cg", "newton", "ncg")
+FIT_METHOD_CASES = {
+    "AAdA": ("austourists", _AAdA, {}, _ROBUST),
+    "MAM": (
+        "austourists",
+        dict(error="mul", trend="add", seasonal="mul", seasonal_periods=4),
+        {},
+        _ROBUST,
+    ),
+    "ANA": ("austourists", _ANA, {}, _ALL),
+    "MAdA-fixed-phi": (
+        "austourists",
+        dict(
+            error="mul",
+            trend="add",
+            damped_trend=True,
+            seasonal="add",
+            seasonal_periods=4,
+        ),
+        {"damping_trend": 0.9},
+        (*_ROBUST, "cg"),
+    ),
+    "AAdA-bounds": (
+        "austourists",
+        dict(
+            _AAdA,
+            bounds={
+                "smoothing_level": [0.2, 0.3],
+                "smoothing_trend": [0.001, 0.2],
+                "damping_trend": [0.85, 0.95],
+                "initial_level": [20, np.inf],
+                "initial_trend": [-np.inf, 2],
+            },
+        ),
+        {},
+        _ROBUST,
+    ),
+    "AAdN": ("oildata", _AAdN, {}, (*_ROBUST, "cg")),
+    "MNN": ("oildata", dict(error="mul"), {}, _ALL),
+}
+FIT_METHOD_PAIRS = [
+    (case, method)
+    for case, (_, _, _, methods) in FIT_METHOD_CASES.items()
+    for method in methods
+]
+FIT_METHOD_KWARGS = {
+    "nm": dict(xtol=1e-8, ftol=1e-12, maxfun=20000),
+    "powell": dict(xtol=1e-8, ftol=1e-12),
+    "bfgs": dict(gtol=1e-8),
+    "cg": dict(gtol=1e-8),
+    "newton": dict(tol=1e-10),
+    "ncg": dict(avextol=1e-10),
+    "minimize": dict(gtol=1e-8),
+    "basinhopping": dict(
+        niter=2, rng=0, minimizer={"method": "BFGS", "options": {"gtol": 1e-8}}
+    ),
+}
+
+
+def _fit_method_model(case, austourists, oildata):
+    data, kwargs, fixed, _ = FIT_METHOD_CASES[case]
+    endog = {"austourists": austourists, "oildata": oildata}[data]
+    return ETSModel(endog, **kwargs), fixed
+
+
+def _fit_context(model, fixed):
+    if fixed:
+        return model.fix_params(fixed)
+    return contextlib.nullcontext()
+
+
+def _assert_admissible(model, params, fixed):
+    # the traditional bounds of the smoothing parameters, if the user did not
+    # bound them, the bounds of the user and the fixed values
+    names = list(model.param_names)
+    params = pd.Series(np.asarray(params), index=names)
+    tol = 1e-12
+    bounds = model.bounds
+    alpha = params["smoothing_level"]
+    default = {
+        "smoothing_level": (0.0, 1.0),
+        "smoothing_trend": (0.0, alpha),
+        "smoothing_seasonal": (0.0, 1.0 - alpha),
+        "damping_trend": (0.8, 0.98),
+    }
+    for name in names:
+        if name in fixed:
+            assert params[name] == pytest.approx(fixed[name], rel=1e-12)
+        elif name in bounds:
+            lb, ub = bounds[name]
+            assert lb - tol <= params[name] <= ub + tol, name
+        elif name in default:
+            lb, ub = default[name]
+            assert lb - tol <= params[name] <= ub + tol, name
+
+
+@pytest.mark.filterwarnings(
+    "ignore:Method BFGS does not use Hessian information:RuntimeWarning"
+)
+@pytest.mark.parametrize("case, method", FIT_METHOD_PAIRS)
+def test_fit_method_matches_lbfgs(case, method, austourists, oildata):
+    # Each solver reaches the maximum that L-BFGS-B reaches, from start
+    # values close to it, and stays within the bounds
+    model, fixed = _fit_method_model(case, austourists, oildata)
+    with _fit_context(model, fixed):
+        desired = model.fit(disp=False, param_index="names")
+        start = np.asarray(desired.params) * 0.95
+        res = model.fit(
+            start,
+            disp=False,
+            method=method,
+            maxiter=200 if method in ("newton", "ncg") else 3000,
+            warn_convergence=False,
+            param_index="names",
+            **FIT_METHOD_KWARGS[method],
+        )
+        _assert_admissible(model, res.params, fixed)
+    assert res.mle_settings["optimizer"] == method
+    # The loglikelihood is compared in absolute terms through rtol: its level
+    # is arbitrary
+    assert_allclose(res.llf, desired.llf, rtol=1e-5)
+    # atol: smoothing parameters at a bound of 1e-4 or 1 - 1e-4 are only
+    # approached, and a relative tolerance is not meaningful for them
+    assert_allclose(res.params, desired.params, rtol=2e-3, atol=2e-3)
+    assert_allclose(res.bse, desired.bse, rtol=5e-2, atol=1e-3, equal_nan=True)
+
+
+@pytest.mark.filterwarnings(
+    "ignore:Method BFGS does not use Hessian information:RuntimeWarning"
+)
+@pytest.mark.parametrize("method", ["nm", "powell", "bfgs", "cg", "basinhopping"])
+@pytest.mark.parametrize("case", ["AAdA", "AAdA-bounds", "MAdA-fixed-phi"])
+def test_fit_method_stays_within_bounds(case, method, austourists, oildata):
+    # An early stop, from the default start values, must also be within the
+    # bounds. Without bounds, these solvers leave the admissible region and
+    # the likelihood is meaningless there (GH 8440).
+    model, fixed = _fit_method_model(case, austourists, oildata)
+    kwargs = {"niter": 1, "rng": 0} if method == "basinhopping" else {}
+    with _fit_context(model, fixed):
+        res = model.fit(
+            disp=False,
+            method=method,
+            maxiter=3,
+            warn_convergence=False,
+            param_index="names",
+            **kwargs,
+        )
+        _assert_admissible(model, res.params, fixed)
+        # the likelihood of the estimates is the one that the results report
+        assert_allclose(res.llf, model.loglike(res.params), rtol=1e-12)
+
+
+def test_fit_method_default_is_lbfgs(oildata):
+    model = ETSModel(oildata, **_AAdN)
+    res = model.fit(disp=False, param_index="names")
+    explicit = model.fit(disp=False, method="lbfgs", param_index="names")
+    assert res.mle_settings["optimizer"] == "lbfgs"
+    assert len(res.mle_settings["bounds"]) == len(res.mle_settings["start_params"])
+    assert res.mle_settings["approx_grad"]
+    assert res.mle_settings["pgtol"] == 1e-8
+    assert res.mle_settings["factr"] == 10.0
+    assert_array_equal(res.params, explicit.params)
+    assert res.llf == explicit.llf
+    assert_array_equal(
+        res.mle_settings["start_params"], explicit.mle_settings["start_params"]
+    )
+    assert res.mle_retvals["fcalls"] == explicit.mle_retvals["fcalls"]
+
+
+def test_fit_method_does_not_change_model(oildata):
+    model = ETSModel(oildata, bounds={"smoothing_level": [0.2, 0.9]}, **_AAdN)
+    bounds = {key: value.copy() for key, value in model.bounds.items()}
+    for method in ("nm", "bfgs"):
+        model.fit(
+            disp=False,
+            method=method,
+            maxiter=5,
+            warn_convergence=False,
+            param_index="names",
+        )
+        # the fit uses the log-likelihood, score and Hessian of the unconstrained
+        # values only while it runs
+        assert "score" not in vars(model)
+        assert "hessian" not in vars(model)
+        assert model.loglike != model._loglike_internal
+        assert model.bounds.keys() == bounds.keys()
+        assert_array_equal(model.bounds["smoothing_level"], [0.2, 0.9])
+    # and the fit with the default solver is the same as before
+    res = model.fit(disp=False, param_index="names")
+    assert_allclose(res.llf, model.loglike(res.params), rtol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["bfgs", "nm"])
+def test_fit_method_callback_retall_settings(method, austourists):
+    # callback, mle_settings["start_params"] and the iterations are in the
+    # parameters of the model (without the fixed ones), as with L-BFGS-B
+    model = ETSModel(austourists, **_AAdA)
+    calls = []
+    with model.fix_params({"damping_trend": 0.9}):
+        res = model.fit(
+            disp=False,
+            method=method,
+            callback=lambda x: calls.append(np.array(x)),
+            retall=True,
+            maxiter=100,
+            warn_convergence=False,
+            param_index="names",
+        )
+    allvecs = res.mle_retvals["allvecs"]
+    # the free parameters are the smoothing parameters except damping_trend,
+    # the initial level and trend and the first three initial seasonals
+    k_free = 3 + 2 + 3
+    assert len(calls) > 1
+    assert all(call.shape == (k_free,) for call in calls)
+    assert all(call.shape == (k_free,) for call in allvecs)
+    for call in calls + list(allvecs):
+        assert 0 < call[0] < 1  # smoothing_level
+        assert 0 < call[1] < 1  # smoothing_trend / smoothing_level
+        assert 0 < call[2] < 1  # smoothing_seasonal / (1 - smoothing_level)
+    assert res.mle_settings["start_params"].shape == (k_free,)
+    assert_allclose(res.mle_settings["start_params"], allvecs[0])
+    assert_allclose(res.mlefit.params, allvecs[-1])
+    assert_allclose(res.params["smoothing_level"], allvecs[-1][0])
+
+
+def test_fit_method_pandas_and_numpy(austourists):
+    pandas_res = ETSModel(austourists, **_ANA).fit(
+        disp=False, method="nm", param_index="names"
+    )
+    numpy_res = ETSModel(np.asarray(austourists), **_ANA).fit(disp=False, method="nm")
+    assert_allclose(np.asarray(pandas_res.params), numpy_res.params)
+    assert list(pandas_res.params.index) == list(
+        ETSModel(austourists, **_ANA).param_names
+    )
+    assert_allclose(pandas_res.llf, numpy_res.llf)
+
+
+def test_fit_method_return_params(oildata):
+    model = ETSModel(oildata, **_AAdN)
+    params = model.fit(disp=False, method="nm", return_params=True)
+    res = model.fit(disp=False, method="nm", param_index="names")
+    assert isinstance(params, np.ndarray)
+    assert_allclose(params, res.params)
+
+
+def test_fit_method_all_fixed(oildata):
+    # nothing to optimize, the method is validated and not used
+    model = ETSModel(oildata, **_AAdN)
+    fixed = dict(zip(model.param_names, [0.5, 0.1, 0.9, 100.0, 0.0], strict=True))
+    with model.fix_params(fixed):
+        res = model.fit(disp=False, method="nm", param_index="names")
+        with pytest.raises(ValueError, match="method must be one of"):
+            model.fit(disp=False, method="bad", param_index="names")
+    assert_allclose(res.params, list(fixed.values()))
+
+
+@pytest.mark.parametrize("method", ["bad", "L-BFGS-B", "", None, 1])
+def test_fit_invalid_method(method, oildata):
+    model = ETSModel(oildata, **_AAdN)
+    with pytest.raises((ValueError, TypeError), match="method"):
+        model.fit(disp=False, method=method, param_index="names")
+
+
+def test_fit_method_solver_keywords(oildata):
+    # the keywords of lbfgs are not valid for the other solvers
+    model = ETSModel(oildata, **_AAdN)
+    with pytest.raises(TypeError, match="no effect"):
+        model.fit(disp=False, method="nm", pgtol=1e-8, param_index="names")
+    res = model.fit(disp=False, method="nm", xtol=1e-3, param_index="names")
+    assert res.mle_settings["xtol"] == 1e-3
+
+
+@pytest.mark.filterwarnings(
+    "ignore:Unknown solver options:scipy.optimize.OptimizeWarning"
+)
+def test_fit_method_minimize(oildata):
+    model = ETSModel(oildata, **_AAdN)
+    desired = model.fit(disp=False, param_index="names")
+    for min_method in ("Nelder-Mead", "L-BFGS-B", "BFGS"):
+        res = model.fit(
+            np.asarray(desired.params) * 0.95,
+            disp=False,
+            method="minimize",
+            min_method=min_method,
+            param_index="names",
+        )
+        assert_allclose(res.llf, desired.llf, rtol=1e-5)
+
+
+def test_box_transform():
+    bounds = [
+        (0.0, 1.0),
+        (0.8, 0.98),
+        (-np.inf, np.inf),
+        (5.0, np.inf),
+        (-np.inf, -2.0),
+    ]
+    transform = _BoxTransform(bounds)
+    x = np.array([0.3, 0.9, 12.0, 7.5, -3.0])
+    z = transform.inverse(x)
+    assert_allclose(z[2], 12.0)
+    assert_allclose(transform.forward(z), x, rtol=1e-12)
+    # in the bounds for any value, also an extreme one
+    for value in (-1e3, -40.0, 0.0, 40.0, 1e3):
+        out = transform.forward(np.full(5, value))
+        assert np.all(np.isfinite(out))
+        assert np.all(out >= [0.0, 0.8, -np.inf, 5.0, -np.inf])
+        assert np.all(out <= [1.0, 0.98, np.inf, np.inf, -2.0])
+    # start values at a bound are moved into the interval, and the map is
+    # increasing with a derivative that is not zero there
+    start = transform.inverse(np.array([0.0, 0.98, 0.0, 5.0, -2.0]))
+    assert np.all(np.isfinite(start))
+    moved = transform.forward(start)
+    assert_allclose(moved[:2], [0.1, 0.8 + 0.9 * 0.18], rtol=1e-10)
+    assert moved[3] > 5.0
+    assert moved[4] < -2.0
+    # the derivative is not zero, increasing unless the coordinate has only an
+    # upper bound
+    step = 1e-6
+    derivative = (transform.forward(z + step) - transform.forward(z - step)) / 2e-6
+    assert np.all(derivative[:4] > 0)
+    assert derivative[4] < 0

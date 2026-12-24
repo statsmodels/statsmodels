@@ -13,8 +13,9 @@ from pandas.api.types import is_bool_dtype, is_integer_dtype
 from scipy.linalg import solve_sylvester
 from scipy.linalg.blas import find_best_blas_type
 
+from statsmodels.tools._validation import array_like, is_int_like
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.validation import array_like, is_int_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from . import (
     _cfa_simulation_smoother,
@@ -150,7 +151,7 @@ def set_mode(compatibility=None):
         "function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     if compatibility:
         raise NotImplementedError("Compatibility mode is only available in"
@@ -658,7 +659,7 @@ def constrain_stationary_univariate(unconstrained):
 
     References
     ----------
-    .. [*] Monahan, John F. 1984.
+    .. [1] Monahan, John F. 1984.
        "A Note on Enforcing Stationarity in
        Autoregressive-moving Average Models."
        Biometrika 71 (2) (August 1): 403-404.
@@ -694,7 +695,7 @@ def unconstrain_stationary_univariate(constrained):
 
     References
     ----------
-    .. [*] Monahan, John F. 1984.
+    .. [1] Monahan, John F. 1984.
        "A Note on Enforcing Stationarity in
        Autoregressive-moving Average Models."
        Biometrika 71 (2) (August 1): 403-404.
@@ -1010,7 +1011,7 @@ def constrain_stationary_multivariate_python(unconstrained, error_variance,
        "A Note on Reparameterizing a Vector Autoregressive Moving Average Model
        to Enforce Stationarity."
        Journal of Statistical Computation and Simulation 24 (2): 99-106.
-    .. [*] Ansley, Craig F, and Paul Newbold. 1979.
+    .. [2] Ansley, Craig F, and Paul Newbold. 1979.
        "Multivariate Partial Autocorrelations."
        In Proceedings of the Business and Economic Statistics Section, 349-53.
        American Statistical Association
@@ -1136,7 +1137,7 @@ def constrain_stationary_multivariate(unconstrained, variance,
        "A Note on Reparameterizing a Vector Autoregressive Moving Average Model
        to Enforce Stationarity."
        Journal of Statistical Computation and Simulation 24 (2): 99-106.
-    .. [*] Ansley, Craig F, and Paul Newbold. 1979.
+    .. [2] Ansley, Craig F, and Paul Newbold. 1979.
        "Multivariate Partial Autocorrelations."
        In Proceedings of the Business and Economic Statistics Section, 349-53.
        American Statistical Association
@@ -1268,7 +1269,7 @@ def _compute_multivariate_sample_acovf(endog, maxlag):
 
     References
     ----------
-    .. [*] Wei, William. 1990.
+    .. [1] Wei, William. 1990.
        Time Series Analysis : Univariate and Multivariate Methods. Boston:
        Pearson.
     """
@@ -1634,7 +1635,7 @@ def unconstrain_stationary_multivariate(constrained, error_variance):
 
     References
     ----------
-    .. [*] Ansley, Craig F., and Robert Kohn. 1986.
+    .. [1] Ansley, Craig F., and Robert Kohn. 1986.
        "A Note on Reparameterizing a Vector Autoregressive Moving Average Model
        to Enforce Stationarity."
        Journal of Statistical Computation and Simulation 24 (2): 99-106.
@@ -2576,68 +2577,3 @@ def get_impact_dates(previous_model, updated_model, impact_date=None,
     end = end + out_of_sample
 
     return start, end, prediction_index
-
-
-def _atleast_1d(ary):
-    """
-    Version of `np.atleast_1d`, copied from
-    https://github.com/numpy/numpy/blob/master/numpy/core/shape_base.py,
-    with the following modifications:
-
-    1. It allows for a `None` argument, and passes it directly through
-    2. It takes one input
-
-    Parameters
-    ----------
-    ary : array_like or None
-        The input array (or None) to be converted to an array with at least
-        one dimension.
-
-    Returns
-    -------
-    ret : ndarray or None
-        An array (or None, if the input was None) with `a.ndim >= 1`.
-    """
-    if ary is None:
-        return None
-    arr = np.asanyarray(ary)
-    if arr.ndim == 0:
-        return arr.reshape(1)
-    return arr
-
-
-def _atleast_2d(*arys):
-    """
-    Version of `np.atleast_2d`, copied from
-    https://github.com/numpy/numpy/blob/master/numpy/core/shape_base.py,
-    with the following modifications:
-
-    1. It allows for `None` arguments, and passes them directly through
-    2. Instead of creating new axis at the beginning, it creates it at the end
-
-    Parameters
-    ----------
-    *arys : array_like or None
-        One or more input arrays (or None) to be converted to arrays with
-        at least two dimensions.
-
-    Returns
-    -------
-    ret : list of ndarray or None
-        A list with an array (or None, if the corresponding input was None)
-        with `a.ndim >= 2` for each input.
-    """
-    res = []
-    for ary in arys:
-        if ary is None:
-            result = None
-        else:
-            arr = np.asanyarray(ary)
-            if arr.ndim == 0:
-                result = arr.reshape(1, 1)
-            elif arr.ndim == 1:
-                result = arr[:, np.newaxis]
-            else:
-                result = arr
-        res.append(result)
-    return res

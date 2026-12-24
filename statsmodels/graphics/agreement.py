@@ -7,7 +7,8 @@ License: BSD-3
 
 import numpy as np
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.labels import _match_to_first
 
 from . import utils
 
@@ -42,6 +43,14 @@ def mean_diff_plot(
            differences use the observations by position.
     m2 : array_like
         A 1-d array.
+
+        .. deprecated:: 0.16.0
+
+           A Series `m2` is paired with `m1` by position, with a
+           ``LabelMatchingWarning`` where matching it by label would change
+           the plot. After statsmodels 0.18 is released, its index is
+           matched to the index of `m1`, as it is now with the option
+           ``future.match_labels`` (see :ref:`labelled_inputs`).
     sd_limit : float, optional
         The limits of agreement expressed in terms of the standard deviation of
         the differences. If `md` is the mean of the differences, and `sd` is
@@ -101,6 +110,8 @@ def mean_diff_plot(
 
     .. plot:: plots/graphics-mean_diff_plot.py
     """
+    # The measurements are pairs of the same subjects
+    (m2,) = _match_to_first(m1, m2, names=["m1", "m2"], func="mean_diff_plot").arrays
     m1 = array_like(m1, "m1", ndim=1)
     m2 = array_like(m2, "m2", ndim=1)
     fig, ax = utils.create_mpl_ax(ax)

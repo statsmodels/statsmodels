@@ -27,8 +27,11 @@ import statsmodels.regression._tools as reg_tools
 import statsmodels.regression.linear_model as lm
 from statsmodels.robust import norms, scale
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._validation import string_like
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 __all__ = ["RLM"]
 
@@ -127,8 +130,6 @@ class RLM(base.LikelihoodModel):
     def _initialize(self):
         """
         Initialize the model for the IRLS fit
-
-        Resets the history and number of iterations.
         """
         self.pinv_wexog = np.linalg.pinv(self.exog)
         self.normalized_cov_params = np.dot(
@@ -394,7 +395,7 @@ class RLM(base.LikelihoodModel):
                     " last iteration produced a perfect fit of the "
                     "weighted data.",
                     ConvergenceWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 break
             self.weights = self.M.weights(wls_results.resid / self.scale)
@@ -647,7 +648,7 @@ class RLMResults(base.LikelihoodModelResults):
                 "It is deprecated and will be removed after statsmodels 0.18 "
                 "is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         top_left = [
             ("Dep. Variable:", None),

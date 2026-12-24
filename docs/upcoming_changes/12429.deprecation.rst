@@ -1,0 +1,6 @@
+- ``normal_power``, ``normal_power_het``, ``ttest_power_het``,
+  ``ttest_sample_size_one_tail``, ``NormalIndPower.power`` and
+  ``GofChisquarePower.power`` in ``statsmodels.stats.power`` pair labelled
+  inputs by position and give a ``LabelMatchingWarning`` where matching them by
+  label, which they will do after statsmodels 0.18 is released, would change
+  the result. :pr:`12429`

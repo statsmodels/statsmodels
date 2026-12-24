@@ -230,7 +230,7 @@ in review. Check before submitting:
   its allowed values. A check missing from code you are not otherwise
   changing is not, on its own, a reason for a pull request (see "What is
   worth a pull request"). Always
-  prefer the helpers in `statsmodels.tools.validation` to hand-written checks
+  prefer the helpers in `statsmodels.tools._validation` to hand-written checks
   (`isinstance`, `np.asarray`, `int(x)`, `if x not in (...)`), and use them
   consistently wherever an argument needs checking, so that the same kind of
   argument accepts the same values and raises the same error throughout the
@@ -238,9 +238,16 @@ in review. Check before submitting:
   - `array_like` for arrays, with the `ndim`, `shape` and `dtype` the code
     needs. Public array arguments accept `array_like` (lists, pandas
     objects); do not test a value that may be an array with `if x == 0`.
-  - `int_like` (or `required_int_like`), `float_like`, `bool_like`,
+  - `int_like`, `float_like`, `bool_like`,
     `string_like` (with `options` for a fixed set of strings) and `dict_like`
-    for other arguments.
+    for other arguments. Unless `optional=True`, the first four are typed to
+    return `int`, `float`, `bool` or `str`, not `... | None`, so no assert is
+    needed. Do not use `required_int_like`, which is deprecated.
+  - The helpers are internal: import them from `statsmodels.tools._validation`
+    (or its `validation` and `labels` modules), never from
+    `statsmodels.tools.validation`. That module is deprecated, warns on
+    import and only keeps the helpers it held in statsmodels 0.15 for
+    other packages. Do not add a helper to it.
   - `is_int_like`, `is_float_like` and `is_bool_like` to test a value without
     converting it, for example to tell an int from a sequence of ints. Do not
     use `isinstance(x, int)`, which accepts `True` and rejects NumPy integers.
@@ -271,7 +278,7 @@ in review. Check before submitting:
     input gives a deprecation `FutureWarning`. Keep complex input only
     where it is valid, such as parameters during complex step
     differentiation.
-  - `_to_float(x)` from `statsmodels.tools.validation.validation`
+  - `_to_float(x)` from `statsmodels.tools._validation.validation`
     where the type of the input must be kept: a pandas object whose index
     is used later, or a value that may be an array or a scalar and is
     returned the same way. It converts integer and boolean dtypes and the
@@ -285,10 +292,46 @@ in review. Check before submitting:
     a value that `array_like` does not convert. Do not pass the result of
     `_to_float` or `_check_complex` to `np.asarray` or `array_like`: that
     is one `array_like` call, with `allow_complex=False`.
+- Labelled inputs (required): code that pairs two or more inputs that can
+  carry pandas labels (rows of Series and DataFrames, DataFrame columns,
+  parameter names, the rows and columns of a covariance matrix) pairs them
+  through `match_by_labels` in `statsmodels.tools._validation`. Never call
+  `np.asarray` on each and pair them by position, and never rely on pandas
+  arithmetic to align them. The rule is in
+  `docs/source/labelled_inputs.rst`: the same labels in another order are
+  matched, different labels raise `ValueError`, a default index and arrays
+  are paired by position.
+  - Until statsmodels 0.18 is released, the rule applies only with
+    `statsmodels.set_option("future.match_labels", True)`. With the option
+    off the helper keeps the old pairing and issues a `LabelMatchingWarning`
+    where the result would change. After 0.18 the default becomes True.
+  - Pass `always=True` only where today's result is wrong (partial pandas
+    alignment, NaN from alignment, a raw pandas error), so there is nothing
+    to keep. Label array results with `wrap` only when `matched` is True.
+  - Functions that compute elementwise with their inputs (NumPy
+    broadcasting or pandas arithmetic) use the private `_match_elementwise`
+    and `_wrap_results` in `statsmodels/tools/_validation/labels.py` instead
+    of their own copy of these steps: they pair labels on the axes that
+    broadcasting pairs, use a single value as a scalar, prepare the inputs
+    so that pandas arithmetic pairs them by position, and point the warning
+    at the first caller outside statsmodels. Inputs with one row for each
+    row of a first input (exog next to endog, weights next to observations)
+    use `_match_to_first` there. `func=None` names the statsmodels function
+    that the user called, as `Class.method`, in the messages.
+  - Tests cover the same labels reordered, different labels and a default
+    index, with the option off (the warning and the old result) and on (the
+    matched result, or the `ValueError`), set with
+    `statsmodels.option_context`.
 - For the degenerate input that a change touches (empty, constant, NaN,
   rank-deficient design), raise a clear error or return NaN by a documented
   rule, and test it. Do not return a plausible number silently. Silence a
   warning only around the statement that causes it, not a whole function.
+- Every `warnings.warn` passes
+  `stacklevel=_stacklevel_outside_statsmodels()`, from
+  `statsmodels.tools.sm_exceptions`, so that the warning points at the code of
+  the user however deep the call is. Do not pass a number, or a level from one
+  function to another: `tools/tests/test_warning_stacklevel.py` fails on any
+  other value that is not listed in it with its reason.
 
 ## Testing conventions
 

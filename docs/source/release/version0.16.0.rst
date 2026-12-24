@@ -17,6 +17,19 @@ deprecations and enhancements that were merged into ``main`` after the
 ``v0.15.0`` tag (2026-08-27). Most changes correct results or error messages
 that were wrong or unhelpful in 0.15.0.
 
+.. important::
+
+   **Labelled pandas inputs will be matched by label.** Most functions that
+   pair two or more pandas inputs, such as two ``Series`` of counts or a
+   ``Series`` of weights next to a model's data, pair them by position and
+   ignore their labels. After statsmodels 0.18 is released, the same labels
+   in another order are matched by label and different labels raise a
+   ``ValueError``. Until then the old pairing stays the default, with a
+   ``LabelMatchingWarning`` wherever the new rule would change a result;
+   ``statsmodels.set_option("future.match_labels", True)``, or the
+   environment variable ``STATSMODELS_FUTURE_MATCH_LABELS=1``, turns the new
+   rule on now. See :ref:`labelled_inputs`.
+
 statsmodels 0.16.0 requires Python 3.11, NumPy 2.0, SciPy 1.14 and pandas
 2.2.3 or later. See `Minimum dependency versions raised`_ below.
 
@@ -1120,10 +1133,10 @@ Time series analysis
   This is now detected: ``filter`` raises a ``LinAlgError`` saying that the
   model is not stationary to numerical precision, and ``MLEModel.loglike``
   returns ``-inf``, as for the unit roots that already raised (:pr:`10611`).
-  Unit roots of this kind are rejected, and explosive roots farther from the
-  unit circle are not changed: for an AR(1) model the check applies up to a
-  coefficient of about ``1 + 6e-5``, while coefficients of ``1 + 1e-4`` or
-  ``1.2`` still give a negative initial variance and an ``llf`` of 0.0.
+  Unit roots of this kind are rejected: for an AR(1) model the check applies
+  up to a coefficient of about ``1 + 6e-5``. ``filter`` does not raise for
+  explosive roots farther from the unit circle, such as ``1 + 1e-4`` or
+  ``1.2``; the note of :pr:`11385` describes what they give.
   :issue:`5459`, :pr:`10747`
 - ``IRAnalysis.plot`` and ``IRAnalysis.plot_cum_effects`` ignored the
   argument ``plot_params``. It is now applied to the response curves, so that

@@ -22,6 +22,7 @@ import statsmodels
 from statsmodels.tools.sm_exceptions import (
     EstimationWarning,
     SpecificationWarning,
+    ValueWarning,
 )
 from statsmodels.tsa.statespace import (
     dynamic_factor,
@@ -2057,6 +2058,31 @@ def test_pandas_univariate_dateindex_repetitions():
     assert_allclose(actual, desired)
     assert_(actual.index.equals(desired.index))
     assert_(actual.columns.equals(desired.columns))
+
+
+def test_pandas_univariate_integer_index():
+    warning_text = (
+        "An unsupported integer index was provided and will be "
+        "converted to a range index with the same values."
+    )
+    index = pd.Index(np.arange(3, 15))
+    y = pd.DataFrame(data={0: np.arange(12)}, index=index)
+
+    # Ensure that the right warning is raised when the model is created
+    with pytest.warns(ValueWarning, match=warning_text):
+        mod = sarimax.SARIMAX(endog=y, order=(1, 0, 0))
+    forecaster = mod.smooth([0.5, 1.0])
+    simulations = forecaster.simulate(
+        nsimulations=5,
+        repetitions=2,
+        anchor="end"
+    )
+    # Assert that the index of the simulation is correct.
+    expected_index_values = np.arange(np.max(index)+1, np.max(index)+6)
+    assert np.all(simulations.index == expected_index_values)
+    # Forecasts extend the index as well (GH#8487)
+    forecast = forecaster.forecast(3)
+    assert forecast.index.equals(pd.RangeIndex(15, 18))
 
 
 def test_pandas_multivariate_rangeindex():

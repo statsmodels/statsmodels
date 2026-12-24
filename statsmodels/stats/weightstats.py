@@ -30,11 +30,13 @@ has only weights.
 """
 
 import numpy as np
+import pandas as pd
 from scipy import stats
 
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation import array_like, match_by_labels, string_like
+from statsmodels.tools._validation.labels import _match_elementwise
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 
 # Undocumented short forms accepted for backwards compatibility by
 # _tstat_generic, _tconfint_generic, _zstat_generic, _zstat_generic2,
@@ -65,6 +67,39 @@ def _replace_alternative_alias(alternative):
             removed_after="0.17",
         )
     return alternative
+
+
+def _index(data):
+    """The index of a Series or DataFrame, an Index itself, None for other data"""
+    if isinstance(data, pd.Index):
+        return data
+    return data.index if isinstance(data, (pd.Series, pd.DataFrame)) else None
+
+
+def _match_weights(weights, data, names, func):
+    """
+    Pair case weights with the rows of data by label or by position
+
+    The reference labels are the index of `data` (or `data` itself if it is
+    an Index), so that the data keep their order. `names` are the description
+    of the reference labels and the name of `weights`. pandas weights are
+    returned as an array, as DescrStatsW converts them, so that DescrStatsW
+    does not pair them again.
+    """
+    if weights is None:
+        return None
+    m = match_by_labels(
+        weights,
+        names=[names[1]],
+        func=func,
+        reference=_index(data),
+        reference_name=names[0],
+        stacklevel=None,
+    )
+    (weights,) = m.arrays
+    if isinstance(weights, (pd.Series, pd.DataFrame)):
+        weights = array_like(weights, "weights")
+    return weights
 
 
 class DescrStatsW:
@@ -153,6 +188,9 @@ class DescrStatsW:
     def __init__(self, data, weights=None, ddof=0):
 
         self.data = array_like(data, "data", dtype=None, allow_complex=False)
+        weights = _match_weights(
+            weights, data, ["data.index", "weights"], "DescrStatsW"
+        )
         if weights is None:
             self.weights = np.ones(self.data.shape[0])
         else:
@@ -173,8 +211,6 @@ class DescrStatsW:
         # Remember pandas labels, if any, so methods returning pandas objects
         # can use them instead of generic ones; see gh-771. Store the columns
         # as-is so a MultiIndex and the columns' name are preserved.
-        import pandas as pd
-
         self._data_name = None
         self._data_columns = None
         if isinstance(data, pd.DataFrame):
@@ -774,6 +810,9 @@ class DescrStatsW:
 
         """
         if not isinstance(other, self.__class__):
+            weights = _match_weights(
+                weights, other, ["other.index", "weights"], "DescrStatsW.get_compare"
+            )
             d2 = DescrStatsW(other, weights)
         else:
             d2 = other
@@ -835,6 +874,16 @@ def _tstat_generic(value1, value2, std_diff, dof, alternative, diff=0):
         deprecated=_ALTERNATIVE_ALIASES,
         removed_after="0.17",
     )
+    m = _match_elementwise(
+        value1,
+        value2,
+        std_diff,
+        diff,
+        names=["value1", "value2", "std_diff", "diff"],
+        func="_tstat_generic",
+        always=True,
+    )
+    value1, value2, std_diff, diff = m.arrays
     tstat = (value1 - value2 - diff) / std_diff
     if alternative == "two-sided":
         pvalue = stats.t.sf(np.abs(tstat), dof) * 2
@@ -888,6 +937,14 @@ def _tconfint_generic(mean, std_mean, dof, alpha, alternative):
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    m = _match_elementwise(
+        mean,
+        std_mean,
+        names=["mean", "std_mean"],
+        func="_tconfint_generic",
+        always=True,
+    )
+    mean, std_mean = m.arrays
 
     if alternative == "two-sided":
         tcrit = stats.t.ppf(1 - alpha / 2.0, dof)
@@ -949,6 +1006,16 @@ def _zstat_generic(value1, value2, std_diff, alternative, diff=0):
         deprecated=_ALTERNATIVE_ALIASES,
         removed_after="0.17",
     )
+    m = _match_elementwise(
+        value1,
+        value2,
+        std_diff,
+        diff,
+        names=["value1", "value2", "std_diff", "diff"],
+        func="_zstat_generic",
+        always=True,
+    )
+    value1, value2, std_diff, diff = m.arrays
     zstat = (value1 - value2 - diff) / std_diff
     if alternative == "two-sided":
         pvalue = stats.norm.sf(np.abs(zstat)) * 2
@@ -998,6 +1065,10 @@ def _zstat_generic2(value, std, alternative):
         deprecated=_ALTERNATIVE_ALIASES,
         removed_after="0.17",
     )
+    m = _match_elementwise(
+        value, std, names=["value", "std"], func="_zstat_generic2", always=True
+    )
+    value, std = m.arrays
     zstat = value / std
     if alternative == "two-sided":
         pvalue = stats.norm.sf(np.abs(zstat)) * 2
@@ -1049,6 +1120,14 @@ def _zconfint_generic(mean, std_mean, alpha, alternative):
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    m = _match_elementwise(
+        mean,
+        std_mean,
+        names=["mean", "std_mean"],
+        func="_zconfint_generic",
+        always=True,
+    )
+    mean, std_mean = m.arrays
 
     if alternative == "two-sided":
         zcrit = stats.norm.ppf(1 - alpha / 2.0)
@@ -1121,6 +1200,9 @@ class CompareMeans:
         CompareMeans
             A CompareMeans instance.
         """
+        func = "CompareMeans.from_data"
+        weights1 = _match_weights(weights1, data1, ["data1.index", "weights1"], func)
+        weights2 = _match_weights(weights2, data2, ["data2.index", "weights2"], func)
         return cls(
             DescrStatsW(data1, weights=weights1, ddof=ddof1),
             DescrStatsW(data2, weights=weights2, ddof=ddof2),
@@ -1647,6 +1729,10 @@ def ttest_ind(
     """
     if weights is None:
         weights = (None, None)
+    weights = (
+        _match_weights(weights[0], x1, ["x1.index", "weights[0]"], "ttest_ind"),
+        _match_weights(weights[1], x2, ["x2.index", "weights[1]"], "ttest_ind"),
+    )
     cm = CompareMeans(
         DescrStatsW(x1, weights=weights[0], ddof=0),
         DescrStatsW(x2, weights=weights[1], ddof=0),
@@ -1727,6 +1813,10 @@ def ttost_ind(
 
     """
 
+    weights = (
+        _match_weights(weights[0], x1, ["x1.index", "weights[0]"], "ttost_ind"),
+        _match_weights(weights[1], x2, ["x2.index", "weights[1]"], "ttost_ind"),
+    )
     # np.log of int8 data is half precision; pandas objects keep their index
     x1, x2 = _to_float(x1), _to_float(x2)
     if transform:
@@ -1766,6 +1856,14 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
     the thresholds given by low and upp.
 
     .. versionchanged:: 0.16.0
+
+       Series and DataFrames ``x1`` and ``x2`` are matched by their index and
+       columns (see :ref:`labelled_inputs`): the same labels in another order
+       are reordered to the first labels that are not a default index, other
+       labels raise a ``ValueError``, and a default index is paired by
+       position. pandas aligned them in ``x1 - x2``, which gave nan for other
+       labels or a default index next to labels, and a ``transform`` other
+       than ``np.log`` paired them by position.
 
        NumPy integer and boolean data are converted to double. The differences
        ``x1 - x2`` of unsigned integer data, such as uint8 scores, wrapped around,
@@ -1808,13 +1906,22 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
         )
+    # the pairs (and the columns of DataFrames) are matched by label
+    for axis in (1, 0):
+        m = match_by_labels(
+            x1, x2, names=["x1", "x2"], func="ttost_paired", axis=axis, always=True
+        )
+        x1, x2 = m.arrays
+    weights = _match_weights(
+        weights, m.labels, ["the index of x1 and x2", "weights"], "ttost_paired"
+    )
     if not (hasattr(x1, "shape") or hasattr(x2, "shape")):
-        # lists and tuples cannot be subtracted, one array is enough and
-        # pandas objects keep their index alignment in x1 - x2
+        # lists and tuples cannot be subtracted, one array is enough
         x1 = np.asarray(x1)
     # x1 - x2 of uint8 data wraps around, and np.log of int8 data is half
-    # precision; pandas objects keep their index
-    x1, x2 = _to_float(x1), _to_float(x2)
+    # precision. The data are used as arrays, as the pairs are matched: pandas
+    # would align a default index with labels in x1 - x2
+    x1, x2 = np.asarray(_to_float(x1)), np.asarray(_to_float(x2))
     if transform:
         if transform is np.log:
             # avoid hstack in special case

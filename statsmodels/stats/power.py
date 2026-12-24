@@ -38,9 +38,20 @@ import numpy as np
 from scipy import optimize, special, stats
 
 from statsmodels.graphics.utils import _import_mpl
+from statsmodels.tools._validation import (
+    PandasWrapper,
+    array_like,
+    float_like,
+    string_like,
+)
+from statsmodels.tools._validation.labels import (
+    _inputs_paired,
+    _match_elementwise,
+    _wrap_results,
+)
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.rootfinding import brentq_expanding
-from statsmodels.tools.validation import array_like, float_like, string_like
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # Undocumented short form accepted for backwards compatibility by
 # ttest_power, normal_power and normal_power_het. Deprecated in favor of
@@ -52,32 +63,6 @@ _ALTERNATIVE_ALIASES = {"2s": "two-sided"}
 # accuracy of the CDFLIB functions in scipy.special, which are used to compute
 # the power, or valid roots are rejected.
 _POWER_ROOT_TOL = 1e-4
-
-
-def _asarray_sequence(*args):
-    """
-    Convert lists and tuples to arrays, and integer data to double
-
-    Scalars, arrays and pandas objects keep their type, so that the results of
-    the arithmetic have the types of the arguments. Python arithmetic with
-    lists and tuples fails or repeats the sequence. NumPy integer and boolean
-    values are converted to double, since ``np.sqrt`` of int8 data is half
-    precision and products of small integers overflow.
-
-    Parameters
-    ----------
-    *args
-        The arguments to convert.
-
-    Returns
-    -------
-    tuple
-        The arguments, lists and tuples converted with ``np.asarray``, and
-        integer and boolean values converted to double.
-    """
-    return tuple(
-        _to_float(np.asarray(x) if isinstance(x, (list, tuple)) else x) for x in args
-    )
 
 
 def nct_cdf(x, df, nc):
@@ -296,9 +281,15 @@ def ncf_ppf(q, dfn, dfd, nc):
 
     Notes
     -----
-    This uses ``scipy.special.ncfdtri``.
+    This uses ``scipy.special.ncfdtri`` for ``q <= 0.5``. For ``q > 0.5`` the
+    survival function is inverted with ``scipy.stats.ncf.isf``, because
+    ``ncfdtri`` cannot resolve quantiles when ``q`` is close to 1.
 
     .. versionchanged:: 0.16.0
+
+       The quantiles for ``q > 0.5`` keep their accuracy when ``q`` is close to
+       1. ``ncfdtri`` returned a quantile that was too small, or a very large
+       number in old versions of SciPy, for ``q`` above about ``1 - 1e-10``.
 
        Complex ``q``, ``dfn``, ``dfd`` and ``nc`` with a nonzero imaginary part are
        deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
@@ -308,7 +299,18 @@ def ncf_ppf(q, dfn, dfd, nc):
     dfn = _check_complex(dfn, "dfn")
     dfd = _check_complex(dfd, "dfd")
     nc = _check_complex(nc, "nc")
-    return special.ncfdtri(dfn, dfd, nc, q)
+    res = special.ncfdtri(dfn, dfd, nc, q)
+    q_, dfn_, dfd_, nc_ = np.broadcast_arrays(q, dfn, dfd, nc)
+    upper = q_ > 0.5
+    if not upper.any():
+        return res
+    ppf = np.array(res, dtype=float)
+    ppf[upper] = stats.ncf.isf(1 - q_[upper], dfn_[upper], dfd_[upper], nc_[upper])
+    if np.ndim(res) == 0:
+        return ppf[()]
+    # assign in place to keep the type of the input, e.g. a pandas Series
+    res[:] = ppf
+    return res
 
 
 def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
@@ -324,6 +326,13 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
        Complex ``effect_size``, ``nobs``, ``alpha`` and ``df`` with a nonzero imaginary
        part are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
        after statsmodels 0.18 is released.
+
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. They used to be
+       aligned partly by label and partly by position, which gave wrong powers for
+       labels in another order and raised for a default index next to other labels. A
+       Series next to a DataFrame is paired with its columns, as NumPy pairs a 1-d array
+       with the last axis, and the result is a DataFrame. This used to raise for some of
+       the arguments.
 
     Parameters
     ----------
@@ -354,11 +363,27 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
     """
-    effect_size = _check_complex(effect_size, "effect_size")
-    nobs = _check_complex(nobs, "nobs")
-    alpha = _check_complex(alpha, "alpha")
-    df = _check_complex(df, "df")
-    effect_size, nobs, alpha, df = _asarray_sequence(effect_size, nobs, alpha, df)
+    match = _match_elementwise(
+        effect_size,
+        nobs,
+        alpha,
+        df,
+        names=["effect_size", "nobs", "alpha", "df"],
+        func="ttest_power",
+        always=True,
+    )
+    effect_size, nobs, alpha, df = match.arrays
+    # pandas input keeps its type, so that the power has its index
+    effect_size, nobs, alpha = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in ((effect_size, "effect_size"), (nobs, "nobs"), (alpha, "alpha"))
+    )
+    if df is not None:
+        df = PandasWrapper(df).wrap(
+            array_like(df, "df", dtype=np.floating, mindim=0, allow_complex=False)
+        )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     d = effect_size
@@ -399,7 +424,7 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
         # print crit_low, df, d*np.sqrt(nobs)
         # pow_ += stats.nct._cdf(crit_low, df, d*np.sqrt(nobs))
         pow_ += nct_cdf(crit_low, df, nc)
-    return pow_
+    return _wrap_results(match, pow_)
 
 
 def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
@@ -440,12 +465,23 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
     """
-    effect_size = _check_complex(effect_size, "effect_size")
-    nobs = _check_complex(nobs, "nobs")
-    alpha = _check_complex(alpha, "alpha")
-    sigma = _check_complex(sigma, "sigma")
-    effect_size, nobs, alpha, sigma = _asarray_sequence(
-        effect_size, nobs, alpha, sigma
+    match = _match_elementwise(
+        effect_size,
+        nobs,
+        alpha,
+        sigma,
+        names=["effect_size", "nobs", "alpha", "sigma"],
+        func="normal_power",
+    )
+    effect_size, nobs, alpha, sigma = match.arrays
+    effect_size, nobs, alpha, sigma = (
+        array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        for x, name in (
+            (effect_size, "effect_size"),
+            (nobs, "nobs"),
+            (alpha, "alpha"),
+            (sigma, "sigma"),
+        )
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -472,7 +508,7 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
     if alternative in ["two-sided", "smaller"]:
         crit = stats.norm.ppf(alpha_)
         pow_ += stats.norm.cdf(crit - d * np.sqrt(nobs) / sigma)
-    return pow_
+    return _wrap_results(match, pow_)
 
 
 def normal_power_het(
@@ -522,13 +558,32 @@ def normal_power_het(
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
     """
-    diff = _check_complex(diff, "diff")
-    nobs = _check_complex(nobs, "nobs")
-    alpha = _check_complex(alpha, "alpha")
-    std_null = _check_complex(std_null, "std_null")
-    std_alternative = _check_complex(std_alternative, "std_alternative")
-    diff, nobs, alpha, std_null, std_alternative = _asarray_sequence(
-        diff, nobs, alpha, std_null, std_alternative
+    match = _match_elementwise(
+        diff,
+        nobs,
+        alpha,
+        std_null,
+        std_alternative,
+        names=["diff", "nobs", "alpha", "std_null", "std_alternative"],
+        func="normal_power_het",
+    )
+    diff, nobs, alpha, std_null, std_alternative = match.arrays
+    diff, nobs, alpha, std_null = (
+        array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        for x, name in (
+            (diff, "diff"),
+            (nobs, "nobs"),
+            (alpha, "alpha"),
+            (std_null, "std_null"),
+        )
+    )
+    std_alternative = array_like(
+        std_alternative,
+        "std_alternative",
+        dtype=np.floating,
+        mindim=0,
+        optional=True,
+        allow_complex=False,
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -558,7 +613,7 @@ def normal_power_het(
     if alternative in ["two-sided", "smaller"]:
         crit = stats.norm.ppf(alpha_)
         pow_ += stats.norm.cdf(crit * std_ratio - d * np.sqrt(nobs) / std_alternative)
-    return pow_
+    return _wrap_results(match, pow_)
 
 
 def ttest_power_het(
@@ -667,6 +722,16 @@ def ttest_power_het(
     The pooled variance is not a scaled chi-square random variable with
     ``nobs - 2`` degrees of freedom if the variances differ.
     """
+    match = _match_elementwise(
+        diff,
+        nobs,
+        alpha,
+        std_null,
+        std_alternative,
+        names=["diff", "nobs", "alpha", "std_null", "std_alternative"],
+        func="ttest_power_het",
+    )
+    diff, nobs, alpha, std_null, std_alternative = match.arrays
     diff = array_like(diff, "diff", mindim=0)
     nobs = array_like(nobs, "nobs", mindim=0)
     alpha = array_like(alpha, "alpha", mindim=0)
@@ -707,7 +772,7 @@ def ttest_power_het(
         power = nct_sf(std_ratio * stats.t.isf(alpha_, df), df, nc)
     if alternative in ("two-sided", "smaller"):
         power = power + nct_cdf(std_ratio * stats.t.ppf(alpha_, df), df, nc)
-    return np.where(valid, power, np.nan)[()]
+    return _wrap_results(match, np.where(valid, power, np.nan)[()])
 
 
 def normal_sample_size_one_tail(diff, power, alpha, std_null=1.0, std_alternative=None):
@@ -756,22 +821,54 @@ def normal_sample_size_one_tail(diff, power, alpha, std_null=1.0, std_alternativ
        Complex ``diff``, ``power``, ``alpha``, ``std_null`` and ``std_alternative`` with
        a nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
+
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. ``diff``,
+       ``std_null`` and ``std_alternative`` used to be aligned by label, with nan for
+       labels that only some of them have, and ``power`` and ``alpha`` were paired with
+       them by position. A Series next to a DataFrame is paired with its columns, as
+       NumPy pairs a 1-d array with the last axis, and the result is a DataFrame. This
+       used to raise for some of the arguments.
     """
-    diff = _check_complex(diff, "diff")
-    power = _check_complex(power, "power")
-    alpha = _check_complex(alpha, "alpha")
-    std_null = _check_complex(std_null, "std_null")
-    std_alternative = _check_complex(std_alternative, "std_alternative")
-    diff, power, alpha, std_null, std_alternative = _asarray_sequence(
-        diff, power, alpha, std_null, std_alternative
+    match = _match_elementwise(
+        diff,
+        power,
+        alpha,
+        std_null,
+        std_alternative,
+        names=["diff", "power", "alpha", "std_null", "std_alternative"],
+        func="normal_sample_size_one_tail",
+        always=True,
+    )
+    diff, power, alpha, std_null, std_alternative = match.arrays
+    # pandas input keeps its type, so that the sample size has its index
+    diff, power, alpha, std_null = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in (
+            (diff, "diff"),
+            (power, "power"),
+            (alpha, "alpha"),
+            (std_null, "std_null"),
+        )
     )
     if std_alternative is None:
         std_alternative = std_null
+    else:
+        std_alternative = PandasWrapper(std_alternative).wrap(
+            array_like(
+                std_alternative,
+                "std_alternative",
+                dtype=np.floating,
+                mindim=0,
+                allow_complex=False,
+            )
+        )
 
     crit_power = stats.norm.isf(power)
     crit = stats.norm.isf(alpha)
     n1 = (np.maximum(crit * std_null - crit_power * std_alternative, 0) / diff) ** 2
-    return n1
+    return _wrap_results(match, n1)
 
 
 def ttest_sample_size_one_tail(
@@ -842,6 +939,16 @@ def ttest_sample_size_one_tail(
     the sample size is the root of the power equation that is found by a
     search that starts at the sample size of `normal_sample_size_one_tail`.
     """
+    match = _match_elementwise(
+        diff,
+        power,
+        alpha,
+        std_null,
+        std_alternative,
+        names=["diff", "power", "alpha", "std_null", "std_alternative"],
+        func="ttest_sample_size_one_tail",
+    )
+    diff, power, alpha, std_null, std_alternative = match.arrays
     diff = array_like(diff, "diff", mindim=0)
     power = array_like(power, "power", mindim=0)
     alpha = array_like(alpha, "alpha", mindim=0)
@@ -882,7 +989,7 @@ def ttest_sample_size_one_tail(
                 std_alternative[idx],
                 ddof,
             )
-    return nobs[()]
+    return _wrap_results(match, nobs[()])
 
 
 def _ttest_nobs_one_tail(diff, power, alpha, std_null, std_alternative, ddof):
@@ -978,14 +1085,36 @@ def ftest_anova_power(effect_size, nobs, alpha, k_groups=2, df=None):
        Complex ``effect_size``, ``nobs``, ``alpha``, ``k_groups`` and ``df`` with a
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
+
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. They used to be
+       aligned partly by label and partly by position, which gave wrong powers for
+       labels in another order and raised for a default index next to other labels. A
+       Series next to a DataFrame is paired with its columns, as NumPy pairs a 1-d array
+       with the last axis, and the result is a DataFrame. This used to raise for some of
+       the arguments.
     """
-    effect_size = _check_complex(effect_size, "effect_size")
-    nobs = _check_complex(nobs, "nobs")
-    alpha = _check_complex(alpha, "alpha")
-    k_groups = _check_complex(k_groups, "k_groups")
+    match = _match_elementwise(
+        effect_size,
+        nobs,
+        alpha,
+        k_groups,
+        names=["effect_size", "nobs", "alpha", "k_groups"],
+        func="ftest_anova_power",
+        always=True,
+    )
+    effect_size, nobs, alpha, k_groups = match.arrays
     df = _check_complex(df, "df")
-    effect_size, nobs, alpha, k_groups = _asarray_sequence(
-        effect_size, nobs, alpha, k_groups
+    # pandas input keeps its type, so that the power has its index
+    effect_size, nobs, alpha, k_groups = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in (
+            (effect_size, "effect_size"),
+            (nobs, "nobs"),
+            (alpha, "alpha"),
+            (k_groups, "k_groups"),
+        )
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -993,7 +1122,7 @@ def ftest_anova_power(effect_size, nobs, alpha, k_groups=2, df=None):
     df_denom = nobs - k_groups
     crit = stats.f.isf(alpha, df_num, df_denom)
     pow_ = ncf_sf(crit, df_num, df_denom, effect_size**2 * nobs)
-    return pow_
+    return _wrap_results(match, pow_)
 
 
 def ftest_power(effect_size, df2, df1, alpha, ncc=1):
@@ -1035,7 +1164,7 @@ def ftest_power(effect_size, df2, df1, alpha, ncc=1):
         nobs = df2 + df1 + ncc
 
     Set ncc=0 to match t-test, or f-test in LikelihoodModelResults.
-    ncc=1 matches the non-centrality parameter in R::pwr::pwr.f2.test
+    ncc=1 matches the non-centrality parameter of Cohen (1988)
 
     ftest_power with ncc=0 should also be correct for f_test in regression
     models, with df_num (df1) as number of constraints and d_denom (df2) as
@@ -1046,13 +1175,38 @@ def ftest_power(effect_size, df2, df1, alpha, ncc=1):
        Complex ``effect_size``, ``df2``, ``df1``, ``alpha`` and ``ncc`` with a nonzero
        imaginary part are deprecated and give a ``FutureWarning``. They will raise a
        ``TypeError`` after statsmodels 0.18 is released.
+
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. They used to be
+       aligned partly by label and partly by position, which gave wrong powers for
+       labels in another order and raised for a default index next to other labels. A
+       Series next to a DataFrame is paired with its columns, as NumPy pairs a 1-d array
+       with the last axis, and the result is a DataFrame. This used to raise for some of
+       the arguments.
     """
-    effect_size = _check_complex(effect_size, "effect_size")
-    df2 = _check_complex(df2, "df2")
-    df1 = _check_complex(df1, "df1")
-    alpha = _check_complex(alpha, "alpha")
+    match = _match_elementwise(
+        effect_size,
+        df2,
+        df1,
+        alpha,
+        ncc,
+        names=["effect_size", "df2", "df1", "alpha", "ncc"],
+        func="ftest_power",
+        always=True,
+    )
+    effect_size, df2, df1, alpha, ncc = match.arrays
     ncc = _check_complex(ncc, "ncc")
-    effect_size, df2, df1, alpha = _asarray_sequence(effect_size, df2, df1, alpha)
+    # pandas input keeps its type, so that the power has its index
+    effect_size, df2, df1, alpha = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in (
+            (effect_size, "effect_size"),
+            (df2, "df2"),
+            (df1, "df1"),
+            (alpha, "alpha"),
+        )
+    )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     df_num, df_denom = df1, df2
@@ -1061,7 +1215,7 @@ def ftest_power(effect_size, df2, df1, alpha, ncc=1):
     # pow_ = stats.ncf.sf(crit, df_num, df_denom, nc)
     # use scipy.special for ncf
     pow_ = ncf_sf(crit, df_num, df_denom, nc)
-    return pow_  # , crit, nc
+    return _wrap_results(match, pow_)
 
 
 def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
@@ -1111,7 +1265,7 @@ def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
         nobs = df_denom + df_num + ncc
 
     Set ncc=0 to match t-test, or f-test in LikelihoodModelResults.
-    ncc=1 matches the non-centrality parameter in R::pwr::pwr.f2.test
+    ncc=1 matches the non-centrality parameter of Cohen (1988)
 
     ftest_power with ncc=0 should also be correct for f_test in regression
     models, with df_num (df1) as number of constraints and d_denom (df2) as
@@ -1122,15 +1276,38 @@ def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
        Complex ``effect_size``, ``df_num``, ``df_denom``, ``alpha`` and ``ncc`` with a
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
+
+       pandas inputs are matched by label, see :ref:`labelled_inputs`. They used to be
+       aligned partly by label and partly by position, which gave wrong powers for
+       labels in another order and raised for a default index next to other labels. A
+       Series next to a DataFrame is paired with its columns, as NumPy pairs a 1-d array
+       with the last axis, and the result is a DataFrame. This used to raise for some of
+       the arguments.
     """
-    effect_size = _check_complex(effect_size, "effect_size")
-    df_num = _check_complex(df_num, "df_num")
-    df_denom = _check_complex(df_denom, "df_denom")
-    alpha = _check_complex(alpha, "alpha")
+    match = _match_elementwise(
+        effect_size,
+        df_num,
+        df_denom,
+        alpha,
+        ncc,
+        names=["effect_size", "df_num", "df_denom", "alpha", "ncc"],
+        func="ftest_power_f2",
+        always=True,
+    )
+    effect_size, df_num, df_denom, alpha, ncc = match.arrays
     ncc = _check_complex(ncc, "ncc")
-    # a list effect_size used to be repeated by the multiplication below
-    effect_size, df_num, df_denom, alpha = _asarray_sequence(
-        effect_size, df_num, df_denom, alpha
+    # a list effect_size used to be repeated by the multiplication below;
+    # pandas input keeps its type, so that the power has its index
+    effect_size, df_num, df_denom, alpha = (
+        PandasWrapper(x).wrap(
+            array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)
+        )
+        for x, name in (
+            (effect_size, "effect_size"),
+            (df_num, "df_num"),
+            (df_denom, "df_denom"),
+            (alpha, "alpha"),
+        )
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -1140,7 +1317,7 @@ def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
     # pow_ = stats.ncf.sf(crit, df_num, df_denom, nc)
     # use scipy.special for ncf
     pow_ = ncf_sf(crit, df_num, df_denom, nc)
-    return pow_
+    return _wrap_results(match, pow_)
 
 
 # class based implementation
@@ -1284,7 +1461,7 @@ class Power:
             warnings.warn(
                 "Warning: Effect size of 0 detected",
                 HypothesisTestWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             if key == "power":
                 return kwds["alpha"]
@@ -1348,7 +1525,7 @@ class Power:
             warnings.warn(
                 f"Warning: using default start_value for {key}",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         fit_kwds = self.start_bqexp[key]
@@ -1432,7 +1609,7 @@ class Power:
                 "returning nan instead. Solver details are stored in the "
                 "``cache_fit_res`` attribute.",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             val = np.nan
 
@@ -1582,6 +1759,13 @@ class TTestPower(Power):
            imaginary part are deprecated and give a ``FutureWarning``. They will raise a
            ``TypeError`` after statsmodels 0.18 is released.
 
+           pandas inputs are matched by label, see :ref:`labelled_inputs`. They used to
+           be aligned partly by label and partly by position, which gave wrong powers
+           for labels in another order and raised for a default index next to other
+           labels. A Series next to a DataFrame is paired with its columns, as NumPy
+           pairs a 1-d array with the last axis, and the result is a DataFrame. This
+           used to raise for some of the arguments.
+
         Parameters
         ----------
         effect_size : float
@@ -1608,11 +1792,22 @@ class TTestPower(Power):
             rejects the Null Hypothesis if the Alternative Hypothesis is true.
 
         """
+        match = _match_elementwise(
+            effect_size,
+            nobs,
+            alpha,
+            df,
+            names=["effect_size", "nobs", "alpha", "df"],
+            func="TTestPower.power",
+            always=True,
+        )
+        effect_size, nobs, alpha, df = match.arrays
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
         # for debugging
         # print 'calling ttest power with', (effect_size, nobs, alpha, df, alternative)
-        return ttest_power(effect_size, nobs, alpha, df=df, alternative=alternative)
+        res = ttest_power(effect_size, nobs, alpha, df=df, alternative=alternative)
+        return _wrap_results(match, res)
 
     # method is only added to have explicit keywords and docstring
     def solve_power(
@@ -1810,8 +2005,25 @@ class TTestIndPower(Power):
            ``RuntimeWarning``. A negative or NaN ``ratio`` raises a
            ``ValueError``.
 
+           pandas inputs are matched by label, see :ref:`labelled_inputs`. They used to
+           be aligned partly by label and partly by position, which gave wrong powers
+           for labels in another order and raised for a default index next to other
+           labels. A Series next to a DataFrame is paired with its columns, as NumPy
+           pairs a 1-d array with the last axis, and the result is a DataFrame. This
+           used to raise for some of the arguments.
+
         """
-        nobs1 = _check_complex(nobs1, "nobs1")
+        match = _match_elementwise(
+            effect_size,
+            nobs1,
+            alpha,
+            ratio,
+            df,
+            names=["effect_size", "nobs1", "alpha", "ratio", "df"],
+            func="TTestIndPower.power",
+            always=True,
+        )
+        effect_size, nobs1, alpha, ratio, df = match.arrays
         ratio = _check_complex(ratio, "ratio")
 
         # negative ratios have no sample-size interpretation and used to
@@ -1819,8 +2031,13 @@ class TTestIndPower(Power):
         _validate_ratio(ratio)
         if isinstance(ratio, (list, tuple)):
             ratio = np.asarray(ratio, dtype=float)
-        # nobs2 and df of NumPy integer nobs1 overflow
-        (nobs1,) = _asarray_sequence(nobs1)
+        # nobs2 and df of NumPy integer nobs1 overflow; pandas input keeps its
+        # type, so that the power has its index
+        nobs1 = PandasWrapper(nobs1).wrap(
+            array_like(
+                nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False
+            )
+        )
 
         is_one_sample = np.equal(ratio, 0)
         if np.any(is_one_sample):
@@ -1838,7 +2055,8 @@ class TTestIndPower(Power):
                 df = np.where(is_one_sample, nobs1 - 1, nobs1 - 1 + nobs2 - 1)
             res = ttest_power(effect_size, nobs, alpha, df=df, alternative=alternative)
             # return a scalar for scalar input
-            return res[()] if isinstance(res, np.ndarray) else res
+            res = res[()] if isinstance(res, np.ndarray) else res
+            return _wrap_results(match, res)
 
         nobs2 = nobs1 * ratio
         # pooled variance
@@ -1847,7 +2065,8 @@ class TTestIndPower(Power):
 
         nobs = 1.0 / (1.0 / nobs1 + 1.0 / nobs2)
         # print 'calling ttest power with', (effect_size, nobs, alpha, df, alternative)
-        return ttest_power(effect_size, nobs, alpha, df=df, alternative=alternative)
+        res = ttest_power(effect_size, nobs, alpha, df=df, alternative=alternative)
+        return _wrap_results(match, res)
 
     # method is only added to have explicit keywords and docstring
     def solve_power(
@@ -2036,14 +2255,24 @@ class NormalIndPower(Power):
         ValueError
             If ``ratio`` is negative or NaN.
         """
-        nobs1 = _check_complex(nobs1, "nobs1")
+        match = _match_elementwise(
+            effect_size,
+            nobs1,
+            alpha,
+            ratio,
+            names=["effect_size", "nobs1", "alpha", "ratio"],
+            func="NormalIndPower.power",
+        )
+        effect_size, nobs1, alpha, ratio = match.arrays
         ratio = _check_complex(ratio, "ratio")
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
         # a negative or NaN ratio used to fall into the one sample case below
         _validate_ratio(ratio)
         # nobs2 of NumPy integer nobs1 overflows
-        (nobs1,) = _asarray_sequence(nobs1)
+        nobs1 = array_like(
+            nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False
+        )
 
         ddof = self.ddof  # for correlation, ddof=3
 
@@ -2062,7 +2291,11 @@ class NormalIndPower(Power):
             nobs = 1.0 / (1.0 / (nobs1 - ddof) + 1.0 / (nobs2 - ddof))
         else:
             nobs = nobs1 - ddof
-        return normal_power(effect_size, nobs, alpha, alternative=alternative)
+        # the inputs are paired already, so that normal_power does not pair
+        # them again or warn
+        with _inputs_paired(not match.matched):
+            res = normal_power(effect_size, nobs, alpha, alternative=alternative)
+        return _wrap_results(match, res)
 
     # method is only added to have explicit keywords and docstring
     def solve_power(
@@ -2256,7 +2489,7 @@ class FTestPower(Power):
         sample size is given implicitly by df_num
 
         set ncc=0 to match t-test, or f-test in LikelihoodModelResults.
-        ncc=1 matches the non-centrality parameter in R::pwr::pwr.f2.test
+        ncc=1 matches the non-centrality parameter of Cohen (1988)
 
         ftest_power with ncc=0 should also be correct for f_test in regression
         models, with df_num and d_denom as defined there. (not verified yet)
@@ -2266,7 +2499,25 @@ class FTestPower(Power):
            Complex ``effect_size``, ``df_num``, ``df_denom``, ``alpha`` and ``ncc`` with
            a nonzero imaginary part are deprecated and give a ``FutureWarning``. They
            will raise a ``TypeError`` after statsmodels 0.18 is released.
+
+           pandas inputs are matched by label, see :ref:`labelled_inputs`. They used to
+           be aligned partly by label and partly by position, which gave wrong powers
+           for labels in another order and raised for a default index next to other
+           labels. A Series next to a DataFrame is paired with its columns, as NumPy
+           pairs a 1-d array with the last axis, and the result is a DataFrame. This
+           used to raise for some of the arguments.
         """
+        match = _match_elementwise(
+            effect_size,
+            df_num,
+            df_denom,
+            alpha,
+            ncc,
+            names=["effect_size", "df_num", "df_denom", "alpha", "ncc"],
+            func="FTestPower.power",
+            always=True,
+        )
+        effect_size, df_num, df_denom, alpha, ncc = match.arrays
         df_num = _check_complex(df_num, "df_num")
         df_denom = _check_complex(df_denom, "df_denom")
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -2276,7 +2527,7 @@ class FTestPower(Power):
 
         pow_ = ftest_power(effect_size, df_num, df_denom, alpha, ncc=ncc)
         # print effect_size, df_num, df_denom, alpha, pow_
-        return pow_
+        return _wrap_results(match, pow_)
 
     # method is only added to have explicit keywords and docstring
     def solve_power(
@@ -2359,7 +2610,9 @@ class FTestPower(Power):
         power = _check_complex(power, "power")
         if kwargs:
             if "nobs" in kwargs:
-                warnings.warn("nobs is not used", stacklevel=2)
+                warnings.warn(
+                    "nobs is not used", stacklevel=_stacklevel_outside_statsmodels()
+                )
             else:
                 raise ValueError(f"incorrect keyword(s) {kwargs}")
         return super().solve_power(
@@ -2445,7 +2698,7 @@ class FTestPowerF2(Power):
         The sample size is given implicitly by df_denom
 
         set ncc=0 to match t-test, or f-test in LikelihoodModelResults.
-        ncc=1 matches the non-centrality parameter in R::pwr::pwr.f2.test
+        ncc=1 matches the non-centrality parameter of Cohen (1988)
 
         ftest_power with ncc=0 should also be correct for f_test in regression
         models, with df_num and d_denom as defined there. (not verified yet)
@@ -2455,14 +2708,32 @@ class FTestPowerF2(Power):
            Complex ``effect_size``, ``df_num``, ``df_denom``, ``alpha`` and ``ncc`` with
            a nonzero imaginary part are deprecated and give a ``FutureWarning``. They
            will raise a ``TypeError`` after statsmodels 0.18 is released.
+
+           pandas inputs are matched by label, see :ref:`labelled_inputs`. They used to
+           be aligned partly by label and partly by position, which gave wrong powers
+           for labels in another order and raised for a default index next to other
+           labels. A Series next to a DataFrame is paired with its columns, as NumPy
+           pairs a 1-d array with the last axis, and the result is a DataFrame. This
+           used to raise for some of the arguments.
         """
+        match = _match_elementwise(
+            effect_size,
+            df_num,
+            df_denom,
+            alpha,
+            ncc,
+            names=["effect_size", "df_num", "df_denom", "alpha", "ncc"],
+            func="FTestPowerF2.power",
+            always=True,
+        )
+        effect_size, df_num, df_denom, alpha, ncc = match.arrays
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
         if np.any(np.asarray(df_num) <= 0) or np.any(np.asarray(df_denom) <= 0):
             raise ValueError("df_num and df_denom must be positive")
 
         pow_ = ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=ncc)
-        return pow_
+        return _wrap_results(match, pow_)
 
     # method is only added to have explicit keywords and docstring
     def solve_power(
@@ -2588,8 +2859,26 @@ class FTestAnovaPower(Power):
            Complex ``effect_size``, ``nobs``, ``alpha`` and ``k_groups`` with a nonzero
            imaginary part are deprecated and give a ``FutureWarning``. They will raise a
            ``TypeError`` after statsmodels 0.18 is released.
+
+           pandas inputs are matched by label, see :ref:`labelled_inputs`. They used to
+           be aligned partly by label and partly by position, which gave wrong powers
+           for labels in another order and raised for a default index next to other
+           labels. A Series next to a DataFrame is paired with its columns, as NumPy
+           pairs a 1-d array with the last axis, and the result is a DataFrame. This
+           used to raise for some of the arguments.
         """
-        return ftest_anova_power(effect_size, nobs, alpha, k_groups=k_groups)
+        match = _match_elementwise(
+            effect_size,
+            nobs,
+            alpha,
+            k_groups,
+            names=["effect_size", "nobs", "alpha", "k_groups"],
+            func="FTestAnovaPower.power",
+            always=True,
+        )
+        effect_size, nobs, alpha, k_groups = match.arrays
+        res = ftest_anova_power(effect_size, nobs, alpha, k_groups=k_groups)
+        return _wrap_results(match, res)
 
     # method is only added to have explicit keywords and docstring
     def solve_power(
@@ -2656,6 +2945,8 @@ class FTestAnovaPower(Power):
         k_groups = _check_complex(k_groups, "k_groups")
         # update start values for root finding
         if k_groups is not None:
+            # k_groups * 10 of a small integer k_groups wraps around
+            k_groups = _to_float(k_groups)
             self.start_ttp["nobs"] = k_groups * 10
             self.start_bqexp["nobs"] = {"low": k_groups * 2, "start_upp": k_groups * 10}
         # first attempt at special casing
@@ -2710,7 +3001,7 @@ class FTestAnovaPower(Power):
                 + "The power equation has no solution for the effect size in "
                 f"(1e-8, {upp}); returning nan.",
                 ConvergenceWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return np.nan
         if not r.converged:
@@ -2761,7 +3052,20 @@ class GofChisquarePower(Power):
         """
         from statsmodels.stats.gof import chisquare_power
 
-        return chisquare_power(effect_size, nobs, n_bins, alpha, ddof=ddof)
+        match = _match_elementwise(
+            effect_size,
+            nobs,
+            alpha,
+            n_bins,
+            names=["effect_size", "nobs", "alpha", "n_bins"],
+            func="GofChisquarePower.power",
+        )
+        effect_size, nobs, alpha, n_bins = match.arrays
+        # the inputs are paired already, and chisquare_power pairs them by
+        # position
+        with _inputs_paired(not match.matched):
+            res = chisquare_power(effect_size, nobs, n_bins, alpha, ddof=ddof)
+        return _wrap_results(match, res)
 
     # method is only added to have explicit keywords and docstring
     def solve_power(

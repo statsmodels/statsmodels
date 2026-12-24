@@ -14,9 +14,13 @@ import pandas as pd
 from scipy import stats
 
 from statsmodels.stats.base import LimitedIterationMixin
-from statsmodels.tools.sm_exceptions import InvalidTestWarning
-from statsmodels.tools.validation import float_like, string_like
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation import float_like, string_like
+from statsmodels.tools._validation.labels import _match_elementwise
+from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.sm_exceptions import (
+    InvalidTestWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,7 +161,11 @@ class CombineResults:
                 )
                 import warnings
 
-                warnings.warn(msg, InvalidTestWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    InvalidTestWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
                 crit = stats.norm.isf(alpha / 2)
                 self.ci_sample_distr = "normal"
 
@@ -405,9 +413,17 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
     It uses standardized mean difference with bias correction as effect size.
 
     Lists and tuples are converted to arrays, arrays and pandas objects are used
-    as they are and the results have the same type.
+    as they are and the results have the same type. Series and DataFrames are
+    matched by label (see :ref:`labelled_inputs`).
 
     .. versionchanged:: 0.16.0
+
+       Series and DataFrames are matched by their index: the same labels in
+       another order are reordered to the first labels that are not a default
+       index, other labels raise a ``ValueError``, and a default index is paired
+       by position. pandas aligned them, so that the results were in sorted
+       label order for labels in another order and nan for other labels or a
+       default index next to labels.
 
        NumPy integer and boolean sample sizes are converted to double. The bias
        correction of int8 and uint8 sample sizes overflowed, which gave wrong effect
@@ -450,6 +466,18 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
         Chapman & Hall/CRC Biostatistics Series.
         Boca Raton: CRC Press/Taylor & Francis Group.
     """
+    m = _match_elementwise(
+        mean1,
+        sd1,
+        nobs1,
+        mean2,
+        sd2,
+        nobs2,
+        names=["mean1", "sd1", "nobs1", "mean2", "sd2", "nobs2"],
+        func="effectsize_smd",
+        always=True,
+    )
+    mean1, sd1, nobs1, mean2, sd2, nobs2 = m.arrays
     mean1 = _check_complex(mean1, "mean1")
     sd1 = _check_complex(sd1, "sd1")
     nobs1 = _check_complex(nobs1, "nobs1")
@@ -486,7 +514,16 @@ def effectsize_2proportions(
     Parameters
     ----------
     count1, nobs1, count2, nobs2 : array_like
-        Data for two samples.
+        Data for two samples. Series and DataFrames are matched by label (see
+        :ref:`labelled_inputs`).
+
+        .. versionchanged:: 0.16.0
+
+           Series and DataFrames are matched by their index: the same labels
+           in another order are reordered to the first labels that are not a
+           default index, other labels raise a ``ValueError``, and a default
+           index is paired by position. Labels in another order, other labels
+           and a default index next to labels raised a pandas ``ValueError``.
     statistic : {"diff", "odds-ratio", "risk-ratio", "arcsin"}, optional
         Statistic for the comparison of two proportions.
         Effect sizes for "odds-ratio" and "risk-ratio" are in logarithm.
@@ -533,10 +570,16 @@ def effectsize_2proportions(
     log-odds-ratio and log-risk-ratio can be transformed back to ``odds-ratio`` and
     ``risk-ratio`` using ``exp`` function.
 
-    Lists and tuples are converted to arrays, arrays and pandas objects are used
-    as they are and the results have the same type.
+    Lists and tuples are converted to arrays, arrays and pandas objects keep
+    their type and the results have the same type. Integer and nullable data are
+    converted to double.
 
     .. versionchanged:: 0.16.0
+
+       Pandas nullable data, such as ``Int64``, give ``float64`` results instead
+       of ``Float64`` results. With ``statistic="arcsin"``, the variance of a
+       study with a missing count is finite, as it is for a nan in float data,
+       instead of missing.
 
        Complex ``count1``, ``nobs1``, ``count2`` and ``nobs2`` with a nonzero imaginary
        part are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
@@ -557,6 +600,16 @@ def effectsize_2proportions(
         Treatment Effect in Meta-Analysis with Zero Cells. Statistics in
         Medicine 28 (5): 721-38.
     """
+    m = _match_elementwise(
+        count1,
+        nobs1,
+        count2,
+        nobs2,
+        names=["count1", "nobs1", "count2", "nobs2"],
+        func="effectsize_2proportions",
+        always=True,
+    )
+    count1, nobs1, count2, nobs2 = m.arrays
     count1 = _check_complex(count1, "count1")
     nobs1 = _check_complex(nobs1, "nobs1")
     count2 = _check_complex(count2, "count2")
@@ -576,9 +629,10 @@ def effectsize_2proportions(
         removed_after="0.17",
     )
     # lists and tuples are converted so that the zero cell masks below work
-    # elementwise, arrays and pandas objects are used as they are
+    # elementwise, arrays and pandas objects keep their type, with integer and
+    # nullable data converted to double
     count1, nobs1, count2, nobs2 = (
-        np.asarray(v) if isinstance(v, (list, tuple)) else v
+        _to_float(np.asarray(v) if isinstance(v, (list, tuple)) else v)
         for v in (count1, nobs1, count2, nobs2)
     )
     if (np.any(np.asarray(count1) < 0)
@@ -674,6 +728,18 @@ def combine_effects(
             gave results that were arrays or wrong.
     variance : array_like
         Variance of mean or effect size measure for all samples.
+
+        .. versionchanged:: 0.16.0
+
+            Series and DataFrames `effect` and `variance` are matched by their
+            index: the same labels in another order are reordered to the
+            labels of `effect`, other labels raise a ``ValueError``, and a
+            default index is paired by position (see :ref:`labelled_inputs`).
+            pandas aligned them, so that other labels or a default index next
+            to labels gave a mean effect of 0 with ``method_re="dl"`` or
+            ``"chi2"`` and raised a ``ValueError`` otherwise, and the rows of
+            ``summary_frame`` mixed the two orders for labels in another
+            order.
     method_re : {"iterated", "pm", "chi2", "dl"}, optional
         Method that is used to compute the between random effects variance.
         "iterated" or "pm" uses Paule and Mandel method to iteratively
@@ -691,7 +757,7 @@ def combine_effects(
 
         .. versionchanged:: 0.16.0
 
-            Other false values than False, such as 0 or numpy.False_, here
+            Other false values than False, such as 0 or ``numpy.False_``, here
             and in the methods of the results give normal confidence
             intervals. They gave t intervals.
     alpha : float in (0, 1), optional
@@ -703,8 +769,9 @@ def combine_effects(
         .. versionchanged:: 0.16.0
 
             The iteration no longer returns 0 when it starts above the
-            solution of the estimating equation, and a negative
-            ``tau2_start`` raises ``ValueError``.
+            solution of the estimating equation, a negative ``tau2_start``
+            raises ``ValueError``, and a ``tau2_start`` that is not a real
+            number raises ``TypeError``.
 
     Returns
     -------
@@ -716,8 +783,7 @@ def combine_effects(
 
     Notes
     -----
-    Status: Basic functionality is verified, mainly compared to R metafor
-    package. However, API might still change.
+    Status: Basic functionality is verified. However, API might still change.
 
     This computes both fixed effects and random effects estimates. The
     random effects results depend on the method to estimate the RE variance.
@@ -784,6 +850,21 @@ def combine_effects(
         Boca Raton: CRC Press/Taylor & Francis Group.
     """
 
+    # no new local variable, since the results hold all local variables. A
+    # one-column DataFrame is a 1-d sample, also for the matching
+    effect, variance = _match_elementwise(
+        *(
+            v.iloc[:, 0] if isinstance(v, pd.DataFrame) and v.shape[1] == 1 else v
+            for v in (effect, variance)
+        ),
+        names=["effect", "variance"],
+        func="combine_effects",
+        reference=(
+            effect.index if isinstance(effect, (pd.Series, pd.DataFrame)) else None
+        ),
+        reference_name="effect.index",
+        always=True,
+    ).arrays
     # lists and tuples are converted so that the computations below work, arrays
     # and pandas objects are used as they are
     effect = _check_complex(effect, "effect")
@@ -895,6 +976,7 @@ def _fit_tau_iterative(eff, var_eff, tau2_start=0, atol=1e-5, maxiter=50):
     converged : bool
         True if iteration has converged.
     """
+    tau2_start = float_like(tau2_start, "tau2_start")
     if tau2_start < 0:
         raise ValueError(f"tau2_start must be non-negative, got {tau2_start}")
     tau2 = tau2_start
@@ -902,7 +984,7 @@ def _fit_tau_iterative(eff, var_eff, tau2_start=0, atol=1e-5, maxiter=50):
     converged = False
     for _ in range(maxiter):
         w = 1 / (var_eff + tau2)
-        m = w.dot(eff) / w.sum(0)
+        m = w.dot(eff) / w.sum(axis=0)
         resid_sq = (eff - m) ** 2
         q_w = w.dot(resid_sq)
         # estimating equation
@@ -910,7 +992,7 @@ def _fit_tau_iterative(eff, var_eff, tau2_start=0, atol=1e-5, maxiter=50):
         if np.allclose(ee, 0, atol=atol):
             if tau2 > 0 and ee < 0:
                 w0 = 1 / var_eff
-                m0 = w0.dot(eff) / w0.sum(0)
+                m0 = w0.dot(eff) / w0.sum(axis=0)
                 if w0.dot((eff - m0) ** 2) <= k - 1:
                     tau2 = 0.0
             converged = True
@@ -951,7 +1033,7 @@ def _fit_tau_mm(eff, var_eff, weights):
     """
     w = weights
 
-    m = w.dot(eff) / w.sum(0)
+    m = w.dot(eff) / w.sum(axis=0)
     resid_sq = (eff - m) ** 2
     q_w = w.dot(resid_sq)
     w_t = w.sum()

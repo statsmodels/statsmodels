@@ -22,7 +22,8 @@ import warnings
 import numpy as np
 from scipy import stats
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def distance_indicators(x, epsilon=None, distance=1.5):
@@ -76,7 +77,7 @@ def distance_indicators(x, epsilon=None, distance=1.5):
             f"x must be 1-D. Passing an array with {x.ndim} dimensions is "
             f"deprecated. {future}",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     if epsilon is not None and epsilon <= 0:

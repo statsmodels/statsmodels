@@ -6,10 +6,8 @@ License: BSD-3
 
 Notes
 -----
-Almost fully verified against R or Gretl, not all options are the same.
 In many cases of Lagrange multiplier tests both the LM test and the F test are
-returned. In some but not all cases, R has the option to choose the test
-statistic. Some alternative test statistic results have not been verified.
+returned. Some alternative test statistic results have not been verified.
 
 TODO
 * refactor to store intermediate results
@@ -44,15 +42,17 @@ from statsmodels.stats._lilliefors import (
     lilliefors,
 )
 from statsmodels.stats._results_store import ResultsStore
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     dict_like,
     float_like,
     int_like,
     is_int_like,
+    match_by_labels,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.tsatools import lagmat
 
 __all__ = [
@@ -166,8 +166,8 @@ class NonNestedTestResult(NamedTuple):
 
 
 def _check_same_whitening(results_x, results_z):
-    # the Cox test combines the whitened data of the two models, which needs
-    # both models to whiten the data in the same way
+    # the non-nested tests combine the whitened data of the two models, which
+    # needs both models to whiten the data in the same way
     model_x = results_x.model
     model_z = results_z.model
     data = np.column_stack((model_x.endog, model_x.exog, model_z.exog))
@@ -322,7 +322,7 @@ def compare_cox(
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or store:
         return NonNestedTestResult(q, pval, res)
@@ -374,15 +374,36 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
     res_store : ResultsStore, optional
         Intermediate results. Returned if store is True.
 
+    Raises
+    ------
+    TypeError
+        If the results do not come from linear regression models.
+    ValueError
+        If the models are nested, have different dependent variables or
+        numbers of observations, or whiten the data in different ways.
+
     Notes
     -----
     From description in Greene, section 8.3.3. Matches results for Example
     8.3, Greene.
 
-    The auxiliary regression is an unweighted ``OLS`` regression of ``endog``
-    on the fitted values of ``results_x`` and the ``exog`` of ``results_z``.
-    The weights of ``WLS``, ``GLS`` and ``GLSAR`` results enter the test only
-    through the fitted values.
+    The auxiliary regression is an ``OLS`` regression of the whitened
+    ``endog`` on the whitened fitted values of ``results_x`` and the whitened
+    ``exog`` of ``results_z``. For ``OLS`` results these are the data and the
+    fitted values themselves. Both models must whiten the data in the same
+    way, for example ``WLS`` models with the same weights, ``GLS`` models with
+    the same ``sigma`` or ``GLSAR`` models with the same ``rho``. ``GLSAR``
+    results of ``iterative_fit`` estimate ``rho`` for each model, so fit the
+    second model with the ``rho`` of the first, for example
+    ``GLSAR(y, exog_z, rho=res_x.model.rho).fit()``.
+
+    .. versionchanged:: 0.16.0
+
+        The auxiliary regression used the data before whitening, so the
+        weights of ``WLS``, ``GLS`` and ``GLSAR`` results entered the test
+        only through the fitted values. The statistic and the p-value change
+        for these results, and models that whiten the data in different ways
+        raise a ``ValueError``. ``OLS`` results are unchanged.
 
     Tests of non-nested hypothesis might not provide unambiguous answers.
     The test should be performed in both directions and it is possible
@@ -397,9 +418,10 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
     result_object = bool_like(result_object, "result_object", optional=True)
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="J comparison"))
-    y = results_x.model.endog
-    z = results_z.model.exog
-    yhat_x = results_x.fittedvalues
+    _check_same_whitening(results_x, results_z)
+    y = results_x.model.wendog
+    z = results_z.model.wexog
+    yhat_x = results_x.model.whiten(results_x.fittedvalues)
     res_zx = OLS(y, np.column_stack((yhat_x, z))).fit()
     tstat = res_zx.tvalues[0]
     pval = res_zx.pvalues[0]
@@ -422,7 +444,7 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or store:
         return NonNestedTestResult(tstat, pval, res)
@@ -714,6 +736,10 @@ def pesaran_timmermann(actual, predicted, alternative="two-sided"):
        of Predictive Performance." Journal of Business & Economic Statistics
        10, no. 4 (1992): 461-465.
     """
+    m = match_by_labels(
+        actual, predicted, names=["actual", "predicted"], func="pesaran_timmermann"
+    )
+    actual, predicted = m.arrays
     actual = array_like(actual, "actual", ndim=1)
     predicted = array_like(predicted, "predicted", ndim=1)
     alternative = string_like(
@@ -816,6 +842,14 @@ def compare_encompassing(results_x, results_z, cov_type="nonrobust", cov_kwds=No
         The denominator degree of freedom is the number of observations minus
         the number of variables in the nesting model.
 
+    Raises
+    ------
+    TypeError
+        If the results do not come from linear regression models.
+    ValueError
+        If the models are nested, have different dependent variables or
+        numbers of observations, or whiten the data in different ways.
+
     Notes
     -----
     The null is that the fit produced using x is the same as the fit
@@ -835,16 +869,29 @@ def compare_encompassing(results_x, results_z, cov_type="nonrobust", cov_kwds=No
     that nests the two. The Wald tests are performed by using an OLS
     regression.
 
-    The regressions use the ``endog`` and ``exog`` of the models without
-    weights, so the test ignores the weights of ``WLS``, ``GLS`` and
-    ``GLSAR`` results.
+    The regressions use the whitened data of the models, ``wendog`` and
+    ``wexog``. For ``OLS`` results these are ``endog`` and ``exog``. For
+    ``WLS``, ``GLS`` and ``GLSAR`` results the nesting model has the same
+    weights, ``sigma`` or ``rho`` as the two models, which must whiten the
+    data in the same way. ``GLSAR`` results of ``iterative_fit`` estimate
+    ``rho`` for each model, so fit the second model with the ``rho`` of the
+    first, for example ``GLSAR(y, exog_z, rho=res_x.model.rho).fit()``.
+
+    .. versionchanged:: 0.16.0
+
+        The regressions used the data before whitening, which ignored the
+        weights of ``WLS``, ``GLS`` and ``GLSAR`` results. The statistics and
+        the p-values change for these results, and models that whiten the data
+        in different ways raise a ``ValueError``. ``OLS`` results are
+        unchanged.
     """
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="Testing encompassing"))
+    _check_same_whitening(results_x, results_z)
 
-    y = results_x.model.endog
-    x = results_x.model.exog
-    z = results_z.model.exog
+    y = results_x.model.wendog
+    x = results_x.model.wexog
+    z = results_z.model.wexog
 
     def _test_nested(endog, a, b, cov_est, cov_kwds):
         err = b - a @ np.linalg.lstsq(a, b, rcond=None)[0]
@@ -897,7 +944,7 @@ def _warn_non_integer(value, name):
             f"{name} will raise a ValueError in statsmodels 0.18.0. Pass "
             f"integer {name} to silence this warning.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
 
@@ -1009,8 +1056,8 @@ def acorr_ljungbox(
 
     References
     ----------
-    .. [*] Greene, W. "Econometric Analysis," 5th ed., Pearson, 2003.
-    .. [*] J. Carlos Escanciano, Ignacio N. Lobato
+    .. [1] Greene, W. "Econometric Analysis," 5th ed., Pearson, 2003.
+    .. [2] J. Carlos Escanciano, Ignacio N. Lobato
           "An automatic Portmanteau test for serial correlation".
           Volume 151, 2009.
 
@@ -1032,7 +1079,7 @@ def acorr_ljungbox(
             "acorr_ljungbox always returns a DataFrame. Remove the return_df "
             "argument to silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     x = array_like(x, "x")
     period = int_like(period, "period", optional=True)
@@ -1279,6 +1326,10 @@ def acorr_lm(
     cov_kwds = {} if cov_kwds is None else cov_kwds
     cov_kwds = dict_like(cov_kwds, "cov_kwds")
     result_object = bool_like(result_object, "result_object", optional=True)
+    # A NumPy integer such as int8 keeps its dtype when it is subtracted from
+    # the number of observations and overflows there
+    if is_int_like(ddof, strict=True):
+        ddof = int(ddof)
     nobs = resid.shape[0]
     if period is not None and nlags is None:
         maxlag = min(nobs // 5, 2 * period)
@@ -1324,7 +1375,7 @@ def acorr_lm(
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or store:
         return LMTestResult(lm, lmpval, fval, fpval, res_store)
@@ -1392,10 +1443,6 @@ def het_arch(
         pvalue for F test
     res_store : ResultsStore, optional
         Intermediate results. Returned if store is True.
-
-    Notes
-    -----
-    verified against R:FinTS::ArchTest
     """
     resid = array_like(resid, "resid", ndim=1)
     return acorr_lm(
@@ -1540,7 +1587,7 @@ def acorr_breusch_godfrey(
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or store:
         return LMTestResult(lm, lmpval, fval, fpval, res_store)
@@ -1610,11 +1657,6 @@ def het_breuschpagan(resid, exog_het, robust=True):
     exaggerates the significance of results in small or moderately large
     samples. In this case the F-statistic is preferable.
 
-    **Verification**
-
-    Chisquare test statistic is exactly (<1e-13) the same result as bptest
-    in R-stats with defaults (studentize=True).
-
     **Implementation**
 
     This is calculated using the generic formula for LM test using $R^2$
@@ -1632,6 +1674,10 @@ def het_breuschpagan(resid, exog_het, robust=True):
     .. [3] Koenker, R. (1981). "A note on studentizing a test for
        heteroskedasticity". Journal of Econometrics 17 (1): 107-112.
     """
+    m = match_by_labels(
+        resid, exog_het, names=["resid", "exog_het"], func="het_breuschpagan"
+    )
+    resid, exog_het = m.arrays
     x = array_like(exog_het, "exog_het", ndim=2)
     _check_het_test(x, "The Breusch-Pagan")
     y = array_like(resid, "resid", ndim=1) ** 2
@@ -1683,6 +1729,8 @@ def het_white(resid, exog, interaction_terms=True):
     .. [1] Greene, William H. Econometric analysis. 5th Edition. Pearson Education, 2002.
     .. [2] Damodar N. Gujarati, Basic Econometrics, section 11.5. Pg 387.
     """
+    m = match_by_labels(resid, exog, names=["resid", "exog"], func="het_white")
+    resid, exog = m.arrays
     x = array_like(exog, "exog", ndim=2)
     y = array_like(resid, "resid", ndim=2, shape=(x.shape[0], 1))
     _check_het_test(x, "White's heteroskedasticity")
@@ -1839,6 +1887,8 @@ def het_goldfeldquandt(
        released.
     """
     result_object = bool_like(result_object, "result_object", optional=True)
+    m = match_by_labels(y, x, names=["y", "x"], func="het_goldfeldquandt")
+    y, x = m.arrays
     x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
     y = array_like(y, "y", dtype=np.floating, allow_complex=False)  # **2
     if x.ndim != 2:
@@ -1950,7 +2000,7 @@ F-statistic ={fval:8.4f} and p-value ={fpval:8.4f}"""
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or store:
         return GoldfeldQuandtResult(fval, fpval, ordering, res)
@@ -2252,8 +2302,10 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
 
     Notes
     -----
-    This test assumes residuals are homoskedastic and may reject a correct
-    linear specification if the residuals are heteroskedastic.
+    For results without weights or ``sigma`` (``OLS``, ``GLSAR`` and ``GLS``
+    with ``sigma=None``), this test assumes residuals are homoskedastic and
+    may reject a correct linear specification if the residuals are
+    heteroskedastic.
 
     The subset model of a ``WLS`` result is a ``WLS`` model with the weights
     of the observations in the subset, and that of a ``GLS`` result is a
@@ -2265,11 +2317,12 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
 
     .. versionchanged:: 0.16.0
 
-        The subset model of a ``WLS`` or ``GLS`` result was estimated by OLS,
-        which ignored the weights or ``sigma`` of the model, although the sum
-        of squared residuals of the full sample is weighted. The statistic and
-        the p-value change for results of ``WLS`` and ``GLS`` but not for those
-        of ``OLS`` and ``GLSAR``.
+        The subset model of a ``WLS`` result, or of a ``GLS`` result with a
+        ``sigma``, was estimated by OLS, which ignored the weights or
+        ``sigma``, although the sum of squared residuals of the full sample is
+        weighted. The statistic and the p-value of these results change in
+        general; those of ``OLS``, ``GLSAR`` and ``GLS`` without ``sigma`` do
+        not.
 
     When ``use_distance`` is True the observations are ordered by their
     Mahalanobis distance to the centroid of ``exog``. Using the centroid (the
@@ -2345,7 +2398,7 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
                 "observation, so that the rainbow test no longer depends on "
                 "the order of the observations (Utts, 1982).",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         from scipy.spatial.distance import cdist
 
@@ -2442,6 +2495,8 @@ def linear_lm(resid, exog, func=None):
         def func(x):
             return np.power(x, 2)
 
+    m = match_by_labels(resid, exog, names=["resid", "exog"], func="linear_lm")
+    resid, exog = m.arrays
     exog = array_like(exog, "exog", dtype=np.floating)
     exog_aux = np.column_stack((exog, func(exog[:, 1:])))
 
@@ -2499,10 +2554,12 @@ def spec_white(resid, exog):
 
     References
     ----------
-    .. [*] White, H. (1980). A heteroskedasticity-consistent covariance matrix
+    .. [1] White, H. (1980). A heteroskedasticity-consistent covariance matrix
        estimator and a direct test for heteroscedasticity. Econometrica, 48:
        817-838.
     """
+    m = match_by_labels(resid, exog, names=["resid", "exog"], func="spec_white")
+    resid, exog = m.arrays
     x = array_like(exog, "exog", ndim=2)
     e = array_like(resid, "resid", ndim=1)
     if x.shape[1] < 2 or not np.any(np.ptp(x, 0) == 0.0):
@@ -2728,8 +2785,6 @@ def breaks_hansen(olsresults):
     According to Greene, distribution of test statistics depends on nvar but
     not on nobs.
 
-    Test statistic is verified against R:strucchange
-
     References
     ----------
     Greene section 7.5.1, notation follows Greene
@@ -2777,8 +2832,6 @@ def breaks_cusumolsresid(resid, ddof=0):
 
     Notes
     -----
-    Tested against R:structchange.
-
     Not clear: Assumption 2 in Ploberger, Kramer assumes that exog x have
     asymptotically zero mean, x.mean(0) = [1, 0, 0, ..., 0]
     Is this really necessary? I do not see how it can affect the test statistic

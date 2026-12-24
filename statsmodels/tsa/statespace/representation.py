@@ -9,8 +9,8 @@ from statsmodels.compat.numpy import inplace_reshape
 import numpy as np
 from scipy.linalg import lapack
 
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation import array_like, bool_like
+from statsmodels.tools._validation.validation import _to_float
 
 from . import tools
 from .initialization import Initialization, _StationaryInitializationError
@@ -91,13 +91,16 @@ class OptionWrapper:
         # Value of this option
         self.mask_value = mask_value
 
+    def __set_name__(self, owner, name):
+        self.name = name
+
     def __get__(self, obj, objtype):
         # Return True / False based on whether the bit is set in the bitmask
         return bool(getattr(obj, self.mask_attribute, 0) & self.mask_value)
 
     def __set__(self, obj, value):
         mask_attribute_value = getattr(obj, self.mask_attribute, 0)
-        if bool(value):
+        if bool_like(value, self.name):
             value = mask_attribute_value | self.mask_value
         else:
             value = mask_attribute_value & ~self.mask_value
@@ -284,7 +287,7 @@ class Representation:
 
     References
     ----------
-    .. [*] Durbin, James, and Siem Jan Koopman. 2012.
+    .. [1] Durbin, James, and Siem Jan Koopman. 2012.
        Time Series Analysis by State Space Methods: Second Edition.
        Oxford University Press.
     """
@@ -682,9 +685,7 @@ class Representation:
         This method does not allow replacing a time-varying system matrix with
         a time-invariant one (or vice-versa). If that is required, use `clone`.
         """
-        endog = array_like(endog, "endog", dtype=np.floating)
-        if endog.ndim == 1:
-            endog = endog[:, np.newaxis]
+        endog = array_like(endog, "endog", dtype=np.floating, mindim=2)
         nobs = len(endog)
 
         if start is None:

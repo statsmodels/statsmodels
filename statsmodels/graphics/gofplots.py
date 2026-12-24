@@ -9,8 +9,9 @@ from scipy import stats
 from statsmodels.distributions import ECDF
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import array_like, string_like
 
 from . import utils
 
@@ -27,11 +28,14 @@ class ProbPlot:
     Parameters
     ----------
     data : array_like
-        A 1d data array.
+        A 1d data array. NaN values are ignored: only the other values are
+        used, and `nobs` is their number.
 
         .. versionchanged:: 0.16.0
            A list is accepted and a single column is treated as a 1d array.
            Data with more than one column raise a ValueError.
+           NaN values are ignored; previously they were kept as the largest
+           values and counted in `nobs`.
     dist : callable, optional
         Compare x against dist. A scipy.stats or statsmodels distribution. The
         default is scipy.stats.distributions.norm (a standard normal). Can be
@@ -204,6 +208,8 @@ class ProbPlot:
     ):
 
         data = array_like(data, "data", ndim=1)
+        # missing values are ignored, as in R's qqnorm
+        data = data[~np.isnan(data)]
         self.data = data
         self.a = a
         self.nobs = data.shape[0]
@@ -383,7 +389,7 @@ class ProbPlot:
                 "deprecated and will raise a ValueError after statsmodels 0.18 "
                 'is released. Use line="45" or line="r".',
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if other is not None:
             check_other = isinstance(other, ProbPlot)
@@ -637,11 +643,13 @@ def qqplot(
     Parameters
     ----------
     data : array_like
-        A 1d data array.
+        A 1d data array. NaN values are ignored.
 
         .. versionchanged:: 0.16.0
            A list is accepted and a single column is treated as a 1d array.
            Data with more than one column raise a ValueError.
+           NaN values are ignored; previously they were kept as the largest
+           values and counted in the number of observations.
     dist : callable, optional
         Comparison distribution. The default is
         scipy.stats.distributions.norm (a standard normal).
@@ -794,6 +802,9 @@ def qqplot_2samples(
        created using the default parameters. Therefore, it is recommended to use
        `ProbPlot` instance if fine-grained control is needed in the computation
        of the quantiles.
+
+    .. versionchanged:: 0.16.0
+       NaN values in `data1` and `data2` are ignored, as in `ProbPlot`.
 
     Examples
     --------
@@ -1103,10 +1114,7 @@ def _do_plot(x, y, dist=None, line=None, ax=None, fmt="b", step=False, **kwargs)
     else:
         ax.plot(*args, **plot_style)
     if line:
-        if line not in ["r", "q", "45", "s"]:
-            msg = f"{line} option for line not understood"
-            raise ValueError(msg)
-
+        line = string_like(line, "line", options=("r", "q", "45", "s"), lower=False)
         qqline(ax, line, x=x, y=y, dist=dist)
 
     return fig, ax

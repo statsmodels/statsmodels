@@ -35,7 +35,6 @@ from statsmodels.compat.numpy import np_matrix_rank
 from statsmodels.compat.python import lzip
 
 from collections import defaultdict
-import inspect
 from types import SimpleNamespace
 import warnings
 
@@ -60,7 +59,7 @@ from statsmodels.discrete.discrete_margins import (
     _transform_names,
     margeff_cov_with_se,
 )
-from statsmodels.formula._manager import FormulaManager
+from statsmodels.formula._manager import FormulaManager, _match_constraint_labels
 from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.genmod import cov_struct as cov_structs, families
 from statsmodels.genmod.families import varfuncs
@@ -75,6 +74,13 @@ from statsmodels.graphics._regressionplots_doc import (
 # used for wrapper:
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly, cached_data
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    is_float_like,
+    string_like,
+)
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
@@ -84,14 +90,17 @@ from statsmodels.tools.sm_exceptions import (
     SingularMatrixWarning,
     SpecificationWarning,
     ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
-from statsmodels.tools.validation import (
-    array_like,
-    bool_like,
-    is_float_like,
-    string_like,
+
+_COV_TYPES = (
+    "robust",
+    "naive",
+    "bias_reduced",
+    "kauermann_carroll",
+    "fay_graubard",
+    "morel_bokossa_neerchal",
 )
-from statsmodels.tools.validation.validation import _check_complex
 
 
 class ParameterConstraint:
@@ -254,13 +263,23 @@ _gee_init_doc = """
            ``ValueError``.
     dep_data : array_like, optional
         Additional data passed to the dependence structure.
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame is paired
+           with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as it is now with the option ``future.match_labels``.
     constraint : tuple of ndarray, optional
         If provided, the constraint is a tuple (L, R) such that the
         model parameters are estimated under the constraint L *
         param = R, where L is a q x p matrix and R is a
         q-dimensional vector.  If constraint is provided, a score
         test is performed to compare the constrained model to the
-        unconstrained model.
+        unconstrained model. The columns of a DataFrame L are matched to
+        the names of exog, and the index of a pandas R to the index of a
+        DataFrame L, see :ref:`labelled_inputs`.
 
         .. versionchanged:: 0.16.0
            With an offset, the fitted values and residuals no longer count
@@ -368,6 +387,8 @@ _gee_fit_doc = """
         A vector of starting values for the regression
         coefficients.  If None, a default is chosen.  With a
         constraint, the values are projected onto the constraint.
+        The index of a Series is matched to the parameter names, see
+        :ref:`labelled_inputs`.
 
         .. versionchanged:: 0.16.0
            With a constraint, the starting values of all regression
@@ -674,6 +695,9 @@ def _check_args(endog, exog, groups, time, offset, exposure):
 
 class GEE(GLM):
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("groups", "time", "offset", "exposure", "weights")
+
     __doc__ = (
         "    Marginal Regression Model using Generalized Estimating "
         "Equations.\n"
@@ -720,6 +744,24 @@ class GEE(GLM):
 
         if type(self) is GEE:
             self._check_kwargs(kwargs)
+        from statsmodels.base.data import _match_extra_rows
+
+        extras = _match_extra_rows(
+            type(self).__name__,
+            endog,
+            {
+                "groups": groups,
+                "time": time,
+                "offset": offset,
+                "exposure": exposure,
+                "weights": weights,
+                "dep_data": dep_data,
+            },
+            kwargs,
+        )
+        groups, time = extras["groups"], extras["time"]
+        offset, exposure = extras["offset"], extras["exposure"]
+        weights, dep_data = extras["weights"], extras["dep_data"]
         if family is not None:
             if not isinstance(family.link, tuple(family.safe_links)):
                 msg = (
@@ -731,7 +773,7 @@ class GEE(GLM):
                         family.link.__class__.__name__, family.__class__.__name__
                     ),
                     DomainWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
         groups = np.asarray(groups)  # in case groups is pandas
@@ -843,6 +885,13 @@ class GEE(GLM):
         if constraint is not None:
             if len(constraint) != 2:
                 raise ValueError("GEE: `constraint` must be a 2-tuple.")
+            constraint = _match_constraint_labels(
+                tuple(constraint),
+                self.exog_names,
+                type(self).__name__,
+                "constraint",
+                to_numpy=False,
+            )
             if constraint[0].shape[1] != self.exog.shape[1]:
                 raise ValueError(
                     "GEE: the left hand side of the constraint must have "
@@ -1139,19 +1188,25 @@ class GEE(GLM):
             raise ValueError(msg)
         if self.exog.shape[1] == submod.exog.shape[1]:
             msg = "Model and submodel have the same number of variables"
-            warnings.warn(msg, SpecificationWarning, stacklevel=2)
+            warnings.warn(
+                msg, SpecificationWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
         if not isinstance(self.family, type(submod.family)):
             msg = "Model and submodel have different GLM families."
-            warnings.warn(msg, SpecificationWarning, stacklevel=2)
+            warnings.warn(
+                msg, SpecificationWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
         if not isinstance(self.cov_struct, type(submod.cov_struct)):
             warnings.warn(
                 "Model and submodel have different GEE covariance structures.",
                 SpecificationWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if not np.equal(self.weights, submod.weights).all():
             msg = "Model and submodel should have the same weights."
-            warnings.warn(msg, SpecificationWarning, stacklevel=2)
+            warnings.warn(
+                msg, SpecificationWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         # Get the positions of the submodel variables in the
         # parent model
@@ -1177,7 +1232,9 @@ class GEE(GLM):
         _, score = self._update_mean_params()
         if score is None:
             msg = "Singular matrix encountered in GEE score test"
-            warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+            warnings.warn(
+                msg, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
             return None
 
         if not hasattr(self, "ddof_scale"):
@@ -1711,7 +1768,7 @@ class GEE(GLM):
         use_t=False,
     ):
 
-        cov_type = cov_type.lower()
+        cov_type = string_like(cov_type, "cov_type", options=_COV_TYPES)
         k_params = self.nobs - self.df_resid
         if use_t and self.num_group <= k_params:
             raise ValueError(
@@ -1746,6 +1803,9 @@ class GEE(GLM):
         if start_params is None:
             mean_params = self._starting_params()
         else:
+            start_params = base._match_params(
+                self, start_params, f"{type(self).__name__}.fit"
+            )
             start_params = array_like(start_params, "start_params", ndim=1)
             if (
                 self.constraint is not None
@@ -1769,7 +1829,7 @@ class GEE(GLM):
                 warnings.warn(
                     "Singular matrix encountered in GEE update",
                     ConvergenceWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 break
             mean_params += update
@@ -1803,7 +1863,7 @@ class GEE(GLM):
             warnings.warn(
                 "Iteration limit reached prior to convergence",
                 IterationLimitWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         bcov, ncov, _ = self._covmat()
@@ -1811,7 +1871,7 @@ class GEE(GLM):
             warnings.warn(
                 "Estimated covariance structure for GEE estimates is singular",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return None
         bc_cov = kc_cov = fg_cov = mbn_cov = None
@@ -1831,7 +1891,7 @@ class GEE(GLM):
                 warnings.warn(
                     "Unable to estimate constrained GEE parameters.",
                     ConvergenceWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 return None
 
@@ -1840,7 +1900,7 @@ class GEE(GLM):
                 warnings.warn(
                     "Unable to estimate constrained GEE parameters.",
                     ConvergenceWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 return None
 
@@ -1850,7 +1910,7 @@ class GEE(GLM):
                     warnings.warn(
                         "Unable to estimate constrained GEE parameters.",
                         ConvergenceWarning,
-                        stacklevel=2,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
                     return None
             if kc_cov is not None:
@@ -1859,7 +1919,7 @@ class GEE(GLM):
                     warnings.warn(
                         "Unable to estimate constrained GEE parameters.",
                         ConvergenceWarning,
-                        stacklevel=2,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
                     return None
             if fg_cov is not None:
@@ -1961,7 +2021,9 @@ class GEE(GLM):
         except np.linalg.LinAlgError:
             update = np.dot(np.linalg.pinv(hm), sn)
             msg = "Encountered singularity in regularized GEE update"
-            warnings.warn(msg, SingularMatrixWarning, stacklevel=2)
+            warnings.warn(
+                msg, SingularMatrixWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
         hm *= self.estimate_scale()
 
         return update, hm
@@ -2087,7 +2149,11 @@ class GEE(GLM):
             update, hm = self._update_regularized(mean_params, pen_wt, scad_param, eps)
             if update is None:
                 msg = "Singular matrix encountered in regularized GEE update"
-                warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    ConvergenceWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
                 break
             if itr > miniter and np.sqrt(np.sum(update**2)) < ctol:
                 converged = True
@@ -2101,7 +2167,9 @@ class GEE(GLM):
 
         if not converged:
             msg = "GEE.fit_regularized did not converge"
-            warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+            warnings.warn(
+                msg, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         mean_params[np.abs(mean_params) < ztol] = 0
 
@@ -2159,7 +2227,7 @@ class GEE(GLM):
             warnings.warn(
                 "Singular matrix encountered in GEE score test",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return None, None
 
@@ -2255,6 +2323,37 @@ class GEE(GLM):
             )
         return margeff
 
+    def _qic_penalty(self, params, scale, cov_params):
+        """Reduced params, means and trace of the QIC penalty."""
+
+        varfunc = self.family.variance
+
+        if self.constraint is not None:
+            # params and cov_params are those of the full model, as in the
+            # results. The fit uses the design reduced by the constraint, with
+            # params = param0 + lhs0 @ reduced params and lhs0' param0 = 0.
+            lhs0 = self.constraint.lhs0
+            params = np.dot(lhs0.T, params)
+            cov_params = np.dot(lhs0.T, np.dot(cov_params, lhs0))
+
+        means = []
+        omega = 0.0
+        # omega^-1 is the model-based covariance assuming independence,
+        # omega = D' V^-1 D with V = scale * diag(varfunc(mean))
+
+        for i in range(self.num_group):
+            lpr = np.dot(self.exog_li[i], params)
+            if self.offset_li is not None:
+                lpr += self.offset_li[i]
+            expval = self.family.link.inverse(lpr)
+            means.append(expval)
+            dmat = self.mean_deriv(self.exog_li[i], lpr)
+            omega += np.dot(dmat.T, dmat / varfunc(expval)[:, None]) / scale
+
+        means = np.concatenate(means)
+
+        return params, means, np.trace(np.dot(omega, cov_params))
+
     def qic(self, params, scale, cov_params, n_step=1000):
         """
         Returns quasi-information criteria and quasi-likelihood values.
@@ -2323,31 +2422,8 @@ class GEE(GLM):
                estimating equations.  Biometrics (57) 1.
         """
 
+        params, means, trace = self._qic_penalty(params, scale, cov_params)
         varfunc = self.family.variance
-
-        if self.constraint is not None:
-            # params and cov_params are those of the full model, as in the
-            # results. The fit uses the design reduced by the constraint, with
-            # params = param0 + lhs0 @ reduced params and lhs0' param0 = 0.
-            lhs0 = self.constraint.lhs0
-            params = np.dot(lhs0.T, params)
-            cov_params = np.dot(lhs0.T, np.dot(cov_params, lhs0))
-
-        means = []
-        omega = 0.0
-        # omega^-1 is the model-based covariance assuming independence,
-        # omega = D' V^-1 D with V = scale * diag(varfunc(mean))
-
-        for i in range(self.num_group):
-            lpr = np.dot(self.exog_li[i], params)
-            if self.offset_li is not None:
-                lpr += self.offset_li[i]
-            expval = self.family.link.inverse(lpr)
-            means.append(expval)
-            dmat = self.mean_deriv(self.exog_li[i], lpr)
-            omega += np.dot(dmat.T, dmat / varfunc(expval)[:, None]) / scale
-
-        means = np.concatenate(means)
 
         # The quasi-likelihood, use change of variables so the integration is
         # from -1 to 1.
@@ -2367,7 +2443,7 @@ class GEE(GLM):
 
         # the number of parameters that are not fixed by a constraint
         qicu = -2 * ql + 2 * len(params)
-        qic = -2 * ql + 2 * np.trace(np.dot(omega, cov_params))
+        qic = -2 * ql + 2 * trace
 
         return ql, qic, qicu
 
@@ -2378,11 +2454,11 @@ class _ExpandedMeanModel:
 
     The predict methods of OrdinalGEE and NominalGEE return the
     probabilities of all categories, with one row per observation. The
-    fitted values, the prediction results and the marginal effects use the
-    mean of the expanded design, with one indicator row per observation and
-    threshold (OrdinalGEE) or category except the largest (NominalGEE),
-    which GLM.predict returns. For other GEE models the view behaves as the
-    model.
+    fitted values, the prediction results, and the marginal effects of a
+    binary response, use the mean of the expanded design, with one indicator
+    row per observation and threshold (OrdinalGEE) or category except the
+    largest (NominalGEE), which GLM.predict returns. For other GEE models
+    the view behaves as the model.
     """
 
     def __init__(self, model):
@@ -2438,9 +2514,9 @@ class GEEResults(GLMResults):
                 "regularized is not used and is deprecated. It will be removed "
                 "after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
-        cov_type = cov_type.lower()
+        cov_type = string_like(cov_type, "cov_type", options=_COV_TYPES)
         super().__init__(
             model, params, normalized_cov_params=cov_params, scale=scale, use_t=use_t
         )
@@ -2459,19 +2535,6 @@ class GEEResults(GLMResults):
         # subclasses can set it through attr_kwds
         if not (hasattr(self, "cov_type") and hasattr(self, "cov_params_default")):
             self.cov_type = cov_type  # keep alias
-            covariance_type = self.cov_type.lower()
-            allowed_covariances = [
-                "robust",
-                "naive",
-                "bias_reduced",
-                "kauermann_carroll",
-                "fay_graubard",
-                "morel_bokossa_neerchal",
-            ]
-            if covariance_type not in allowed_covariances:
-                msg = "GEE: `cov_type` must be one of " + ", ".join(allowed_covariances)
-                raise ValueError(msg)
-
             if cov_type == "robust":
                 cov = self.cov_robust
             elif cov_type == "naive":
@@ -2716,7 +2779,7 @@ class GEEResults(GLMResults):
                 "QIC values obtained using scale=None are not "
                 "appropriate for comparing models",
                 ModelWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if scale is None:
@@ -2727,6 +2790,59 @@ class GEEResults(GLMResults):
         )
 
         return qic, qicu
+
+    def cic(self, scale=None):
+        """
+        Return the correlation information criterion (CIC).
+
+        Parameters
+        ----------
+        scale : float, optional
+            The scale parameter. If None, the scale estimate of the fit is
+            used and a ``ModelWarning`` is issued, since CIC values obtained
+            with different scale estimates cannot be compared.
+
+        Returns
+        -------
+        float
+            The CIC. Smaller values indicate a better working correlation
+            structure.
+
+        See Also
+        --------
+        GEEResults.qic : The QIC and QICu information criteria.
+
+        Notes
+        -----
+        The CIC of [HinWang2009]_ is :math:`\\mathrm{tr}(\\Omega_I V_R)`, where
+        :math:`\\Omega_I` is the model-based information of the mean
+        parameters under working independence and :math:`V_R` is the robust
+        covariance matrix of the fit, whatever ``cov_type`` is. It is half
+        the penalty of the QIC and does not contain the quasi-likelihood.
+        Compare models that have the same mean structure and differ in the
+        working correlation, using a common scale parameter.
+
+        .. versionadded:: 0.16.0
+
+        References
+        ----------
+        .. [HinWang2009] L.-Y. Hin and Y.-G. Wang (2009).  Working-correlation-
+               structure identification in generalized estimating equations.
+               Statistics in Medicine 28 (4), 642-658.
+        """
+
+        if scale is None:
+            warnings.warn(
+                "CIC values obtained using scale=None are not "
+                "appropriate for comparing models",
+                ModelWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            scale = self.scale
+
+        _, _, trace = self.model._qic_penalty(self.params, scale, self.cov_robust)
+
+        return trace
 
     def get_influence(self):
         """
@@ -2987,6 +3103,16 @@ class GEEResults(GLMResults):
            ``NotImplementedError``. They are not available for such a model
            with an offset.
 
+        .. versionchanged:: 0.16.0
+
+           For an ``OrdinalGEE`` with more than two categories, the marginal
+           effects are those of the probabilities of all categories, with
+           one column per category, as for ``OrderedModel``. They had rows
+           for the indicators of the thresholds, and the effect of a
+           covariate was the derivative of ``P(y > c)`` averaged over the
+           thresholds ``c``. They are not available for such a model with an
+           offset.
+
         Parameters
         ----------
         at : {"overall", "mean", "median", "zero", "all"}, optional
@@ -3052,7 +3178,9 @@ class GEEResults(GLMResults):
 
         if self.model.constraint is not None:
             warnings.warn(
-                "marginal effects ignore constraints", ValueWarning, stacklevel=2
+                "marginal effects ignore constraints",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         return GEEMargins(self, (at, method, atexog, dummy, count))
@@ -3307,6 +3435,19 @@ class _MulticategoryGEE:
         )
         return params, exog, offset
 
+    def _margeff_exog(self):
+        # A binary response has one indicator row per observation, and its
+        # marginal effects are those of the mean of the expanded design, as
+        # for a binomial GEE. With more categories the marginal effects are
+        # those of the probabilities of all categories, evaluated on the
+        # original covariates, as for MNLogit and OrderedModel.
+        if self.ncut == 1:
+            return super()._margeff_exog()
+        if self.offset is not None:
+            raise NotImplementedError("Margins with offset are not available.")
+        exog, _ = self._exog_fit()
+        return array_like(exog, "exog", ndim=2), self.ncut + 1
+
 
 class OrdinalGEE(_MulticategoryGEE, GEE):
 
@@ -3335,6 +3476,11 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
     .. versionchanged:: 0.16.0
 
        A 1d ``time`` is accepted, as documented. It raised an
+       ``IndexError``.
+
+    .. versionchanged:: 0.16.0
+
+       A 1d ``exog`` is used as one covariate, as in GEE. It raised an
        ``IndexError``.
 
     .. versionchanged:: 0.16.0
@@ -3376,6 +3522,24 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         **kwargs,
     ):
         update_dep = bool_like(update_dep, "update_dep")
+        from statsmodels.base.data import _match_extra_rows
+
+        # before endog is expanded to one row for each category
+        extras = _match_extra_rows(
+            type(self).__name__,
+            endog,
+            {
+                "groups": groups,
+                "time": time,
+                "offset": offset,
+                "weights": weights,
+                "dep_data": dep_data,
+            },
+            kwargs,
+        )
+        groups, time = extras["groups"], extras["time"]
+        offset, weights = extras["offset"], extras["weights"]
+        dep_data = extras["dep_data"]
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
         # An offset with one column, such as df[["off"]], is used as a 1d
@@ -3463,6 +3627,7 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         """
 
         exog = _check_complex(exog, "exog")
+        exog = _exog_as_column(exog)
         self.endog_orig = endog.copy()
         self.exog_orig = exog.copy()
         self.groups_orig = groups.copy()
@@ -3481,9 +3646,7 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         endog = np.asarray(endog)
         groups = np.asarray(groups)
         # One row per observation, as in GEE
-        time = array_like(time, "time", dtype=None, maxdim=2)
-        if time.ndim == 1:
-            time = time[:, None]
+        time = array_like(time, "time", dtype=None, mindim=2, maxdim=2)
         offset = np.asarray(offset)
 
         # The unique outcomes, except the greatest one.
@@ -3637,26 +3800,87 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
                 "Some predicted probabilities are negative, because the "
                 "intercepts of the thresholds are not decreasing.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         return prob
+
+    def _probs_and_dens(self, params, exog):
+        # The probabilities of all categories, for the original covariates
+        # and without an offset, and the derivatives of P(y > c) with respect
+        # to their linear predictors. Unlike predict, it accepts complex
+        # params, for the complex step derivatives of the margins.
+        lin_pred = np.dot(exog, params[self.ncut :])[:, None] + params[: self.ncut]
+        link = self.family.link
+        # P(y > c) is 1 below the smallest category and 0 for the largest
+        ones = np.ones((exog.shape[0], 1))
+        prob_larger = np.column_stack((ones, link.inverse(lin_pred), 0 * ones))
+        dens = np.column_stack((0 * ones, link.inverse_deriv(lin_pred), 0 * ones))
+        return -np.diff(prob_larger, axis=1), dens
 
     def _derivative_exog(
         self, params, exog, transform="dydx", dummy_idx=None, count_idx=None
     ):
-        # The marginal effects are those of the mean of the expanded design,
-        # not of the probabilities that predict returns
-        return GEE._derivative_exog(
-            _ExpandedMeanModel(self), params, exog, transform, dummy_idx, count_idx
-        )
+        if self.ncut == 1:
+            # The marginal effects are those of the mean of the expanded
+            # design, as for a binomial GEE, not of the probabilities that
+            # predict returns
+            return GEE._derivative_exog(
+                _ExpandedMeanModel(self), params, exog, transform, dummy_idx, count_idx
+            )
+
+        # P_j = F(a_{j-1} + x'b) - F(a_j + x'b), so that
+        # dP_j / dx = (f(a_{j-1} + x'b) - f(a_j + x'b)) b. exog has one row
+        # per observation, see _margeff_exog. The result has one row per
+        # observation, and the effects of the covariates on each category in
+        # turn, as OrderedModel._derivative_exog.
+        prob, dens = self._probs_and_dens(params, exog)
+        dprob = dens[:, :-1] - dens[:, 1:]
+        margeff = dprob[:, None, :] * params[self.ncut :][None, :, None]
+        if "ex" in transform:
+            margeff *= exog[:, :, None]
+        if "ey" in transform:
+            margeff /= prob[:, None, :]
+
+        # predict for the helpers, which also accepts complex params
+        view = SimpleNamespace(predict=lambda p, x: self._probs_and_dens(p, x)[0])
+        if count_idx is not None:
+            margeff = _get_count_effects(
+                margeff, exog, count_idx, transform, view, params
+            )
+        if dummy_idx is not None:
+            margeff = _get_dummy_effects(
+                margeff, exog, dummy_idx, transform, view, params
+            )
+        return margeff.reshape(exog.shape[0], -1, order="F")
 
     def _derivative_predict(self, params, exog, transform="dydx"):
-        # The derivative of the mean of the expanded design with respect to
-        # the parameters, for the standard errors of the marginal effects of
-        # dummy and count regressors
-        return GLM._derivative_predict(
-            _ExpandedMeanModel(self), params, exog, transform
+        # The derivative of the probabilities with respect to the parameters,
+        # for the standard errors of the marginal effects of dummy and count
+        # regressors
+        if self.ncut == 1:
+            # the derivative of the mean of the expanded design
+            return GLM._derivative_predict(
+                _ExpandedMeanModel(self), params, exog, transform
+            )
+
+        # dP(y > c_l) / da_k = f_l I(k == l) and dP(y > c_l) / db = f_l x,
+        # with P(y > c) of 1 and 0 and f of 0 below the smallest and for the
+        # largest category. Then P_j = P(y > c_{j-1}) - P(y > c_j). The
+        # shape is (nobs, ncut + 1, ncut + k), as
+        # OrderedModel._derivative_predict.
+        prob, dens = self._probs_and_dens(params, exog)
+        eye = np.vstack((np.zeros(self.ncut), np.eye(self.ncut), np.zeros(self.ncut)))
+        dlarger = np.concatenate(
+            (
+                dens[:, :, None] * eye[None, :, :],
+                dens[:, :, None] * exog[:, None, :],
+            ),
+            axis=2,
         )
+        dmat = dlarger[:, :-1] - dlarger[:, 1:]
+        if "ey" in transform:
+            dmat /= prob[:, :, None]
+        return dmat
 
     def _starting_params(self):
         exposure = getattr(self, "exposure", None)
@@ -3695,7 +3919,9 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         )
         if rslt is None:
             warnings.warn(
-                "GEE updates did not converge", ConvergenceWarning, stacklevel=2
+                "GEE updates did not converge",
+                ConvergenceWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return None
 
@@ -3718,53 +3944,12 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         return OrdinalGEEResultsWrapper(ord_rslt)
 
 
-_ordinal_margeff_deprecation = """\
-.. deprecated:: 0.16.0
-
-   For a response with more than two categories, the marginal effects
-   are deprecated and will raise ``NotImplementedError`` after
-   statsmodels 0.18 is released. They have rows for the indicators of
-   the thresholds, and the effect of a covariate is the derivative of
-   ``P(y > c)`` averaged over the thresholds ``c``, not its effect on
-   the probability of a category. The marginal effects of a binary
-   response do not change.
-"""
-
-
-def _ordinal_margeff_doc():
-    # The docstring of GEEResults.get_margeff with the deprecation after its
-    # summary line. Docstrings are None under python -OO.
-    doc = inspect.cleandoc(GEEResults.get_margeff.__doc__ or "")
-    summary, _, rest = doc.partition("\n\n")
-    return f"{summary}\n\n{_ordinal_margeff_deprecation}\n{rest}"
-
-
 class OrdinalGEEResults(_MulticategoryGEEResults):
 
     __doc__ = (
         "This class summarizes the fit of a marginal regression model "
         "for an ordinal response using GEE.\n" + _gee_results_doc
     )
-
-    def get_margeff(
-        self, at="overall", method="dydx", atexog=None, dummy=False, count=False
-    ):
-        if len(self.model.endog_values) > 2:
-            warnings.warn(
-                "get_margeff of OrdinalGEE with more than two response "
-                "categories is deprecated and will raise NotImplementedError "
-                "after statsmodels 0.18 is released. The marginal effects "
-                "include the threshold indicators, and the effect of a "
-                "covariate is the derivative of P(y > c) averaged over the "
-                "thresholds c.",
-                FutureWarning,
-                stacklevel=2,
-            )
-        return super().get_margeff(
-            at=at, method=method, atexog=atexog, dummy=dummy, count=count
-        )
-
-    get_margeff.__doc__ = _ordinal_margeff_doc()
 
     def plot_distribution(self, ax=None, exog_values=None):
         """
@@ -3940,6 +4125,16 @@ def _level_names(levels):
     return names
 
 
+def _exog_as_column(exog):
+    # OrdinalGEE and NominalGEE use a 1d exog as one covariate, as GEE does.
+    # The name of a Series is the name of the covariate, as in GEE.
+    if np.ndim(exog) != 1:
+        return exog
+    if isinstance(exog, pd.Series) and exog.name is not None:
+        return exog.to_frame()
+    return array_like(exog, "exog", ndim=2, dtype=None)
+
+
 class OrdinalGEEResultsWrapper(GEEResultsWrapper):
     pass
 
@@ -3988,6 +4183,11 @@ _gee_nominal_notes = (
 
     .. versionchanged:: 0.16.0
 
+       A 1d ``exog`` is used as one covariate, as in GEE. It raised an
+       ``IndexError``.
+
+    .. versionchanged:: 0.16.0
+
        The values of the response in the parameter names have one
        decimal, or as many as are needed to tell them apart. With one
        decimal, values such as 1.0 and 1.04 gave the same names.
@@ -4031,6 +4231,24 @@ class NominalGEE(_MulticategoryGEE, GEE):
         **kwargs,
     ):
         update_dep = bool_like(update_dep, "update_dep")
+        from statsmodels.base.data import _match_extra_rows
+
+        # before endog is expanded to one row for each category
+        extras = _match_extra_rows(
+            type(self).__name__,
+            endog,
+            {
+                "groups": groups,
+                "time": time,
+                "offset": offset,
+                "weights": weights,
+                "dep_data": dep_data,
+            },
+            kwargs,
+        )
+        groups, time = extras["groups"], extras["time"]
+        offset, weights = extras["offset"], extras["weights"]
+        dep_data = extras["dep_data"]
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
         # An offset with one column, such as df[["off"]], is used as a 1d
@@ -4129,6 +4347,7 @@ class NominalGEE(_MulticategoryGEE, GEE):
         """
 
         exog = _check_complex(exog, "exog")
+        exog = _exog_as_column(exog)
         self.endog_orig = endog.copy()
         self.exog_orig = exog.copy()
         self.groups_orig = groups.copy()
@@ -4147,9 +4366,7 @@ class NominalGEE(_MulticategoryGEE, GEE):
         endog = np.asarray(endog)
         groups = np.asarray(groups)
         # One row per observation, as in GEE
-        time = array_like(time, "time", dtype=None, maxdim=2)
-        if time.ndim == 1:
-            time = time[:, None]
+        time = array_like(time, "time", dtype=None, mindim=2, maxdim=2)
         offset = np.asarray(offset)
 
         # The unique outcomes, except the greatest one.
@@ -4360,7 +4577,7 @@ class NominalGEE(_MulticategoryGEE, GEE):
             warnings.warn(
                 "Offset/exposure ignored for the multinomial family",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         lpr = np.dot(exog, params)
@@ -4391,19 +4608,6 @@ class NominalGEE(_MulticategoryGEE, GEE):
         dmat -= expval[:, None] * (bmat * expval_mb) / denom[:, None] ** 2
 
         return dmat
-
-    def _margeff_exog(self):
-        # A binary response has one indicator row per observation, and its
-        # marginal effects are those of P(smallest category), as for a
-        # binomial GEE. With more categories the marginal effects are those
-        # of the probabilities of all categories, evaluated on the original
-        # covariates, as for MNLogit.
-        if self.ncut == 1:
-            return super()._margeff_exog()
-        if self.offset is not None:
-            raise NotImplementedError("Margins with offset are not available.")
-        exog, _ = self._exog_fit()
-        return array_like(exog, "exog", ndim=2), self.ncut + 1
 
     def _category_probs(self, params, exog):
         # The probabilities of all categories, the reference category last,
@@ -4503,7 +4707,9 @@ class NominalGEE(_MulticategoryGEE, GEE):
         )
         if rslt is None:
             warnings.warn(
-                "GEE updates did not converge", ConvergenceWarning, stacklevel=2
+                "GEE updates did not converge",
+                ConvergenceWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return None
 
@@ -4762,17 +4968,18 @@ class GEEMargins:
     ----------
     margeff : ndarray
         The marginal effects of the regressors that are not constant, with
-        shape (k_effects,). For a NominalGEE with more than two categories
-        the shape is (k_effects, k_categories), with the categories in the
-        order of ``model.endog_values``. If `at` is "all", the shape has
-        the number of observations as additional first dimension.
+        shape (k_effects,). For an OrdinalGEE or a NominalGEE with more than
+        two categories the shape is (k_effects, k_categories), with the
+        categories in the order of ``model.endog_values``. If `at` is "all",
+        the shape has the number of observations as additional first
+        dimension.
     margeff_se : ndarray
         The standard errors of the marginal effects, by the delta method,
         with the shape of `margeff`. Not available if `at` is "all".
     margeff_cov : ndarray
         The covariance of the marginal effects, by the delta method, stacked
-        by category for a NominalGEE with more than two categories. Not
-        available if `at` is "all".
+        by category for an OrdinalGEE or a NominalGEE with more than two
+        categories. Not available if `at` is "all".
     margeff_options : dict
         The values of `method` and `at`.
     """
@@ -5017,9 +5224,7 @@ class GEEMargins:
         self._reset()  # always reset the cache when this is called
         # TODO: if at is not all or overall, we can also put atexog values
         # in summary table head
-        method = method.lower()
-        at = at.lower()
-        _check_margeff_args(at, method)
+        at, method = _check_margeff_args(at, method)
         self.margeff_options = dict(method=method, at=at)
         results = self.results
         model = results.model

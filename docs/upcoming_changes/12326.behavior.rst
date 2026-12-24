@@ -1,0 +1,7 @@
+- ``BSplines`` and ``get_knots_bsplines`` leave out missing values (NaN or
+  ``pd.NA``) when they compute the knots, as R's ``splines::bs`` does, and
+  the basis of ``BSplines`` is NaN only in the rows where ``x`` is missing.
+  The knots and the whole basis were NaN. ``GLMGam`` with
+  ``missing="drop"`` now fits the complete cases, where it raised that all
+  observations were dropped; the default still raises
+  ``MissingDataError``. :pr:`12326`

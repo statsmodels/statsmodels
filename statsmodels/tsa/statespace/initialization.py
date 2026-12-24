@@ -9,8 +9,11 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import is_int_like
+from statsmodels.tools._validation import array_like, is_int_like
+from statsmodels.tools.sm_exceptions import (
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 from . import tools
 
@@ -331,9 +334,19 @@ class Initialization:
            Time Series Analysis by State Space Methods: Second Edition.
            Oxford University Press.
         """
-        # Standardize the input
-        a = tools._atleast_1d(a)
-        Pstar, Pinf, A, R0, Q0 = tools._atleast_2d(Pstar, Pinf, A, R0, Q0)
+        # Standardize the input: a is at least 1-d, the matrices at least 2-d,
+        # a 1-d matrix is a column
+        a = array_like(a, "a", dtype=None, optional=True)
+        Pstar, Pinf, A, R0, Q0 = (
+            array_like(x, name, dtype=None, mindim=2, optional=True)
+            for x, name in (
+                (Pstar, "Pstar"),
+                (Pinf, "Pinf"),
+                (A, "A"),
+                (R0, "R0"),
+                (Q0, "Q0"),
+            )
+        )
 
         # Validate the diffuse component
         if Pstar is not None and (R0 is not None or Q0 is not None):
@@ -638,7 +651,7 @@ class Initialization:
                         "Constant values provided, but they are"
                         " ignored in exact diffuse initialization.",
                         SpecificationWarning,
-                        stacklevel=2,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
             elif initialization_type == "approximate_diffuse":
                 if approximate_diffuse_variance is None:

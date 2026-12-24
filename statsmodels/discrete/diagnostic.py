@@ -19,8 +19,11 @@ from statsmodels.discrete._diagnostics_count import (
     test_poisson_zeros,
 )
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.sm_exceptions import ModelWarning
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import (
+    ModelWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 class CountDiagnostic:
@@ -117,7 +120,7 @@ class CountDiagnostic:
         Prob(y_i = k | x) are aggregated over observations ``i``.
 
         """
-        from statsmodels.tools.validation import string_like
+        from statsmodels.tools._validation import string_like
 
         if method is not None:
             try:
@@ -128,7 +131,7 @@ class CountDiagnostic:
                     "Any other value will raise a ValueError after "
                     "statsmodels 0.18 is released.",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         kwds = {}
         if bin_edges is not None:
@@ -298,7 +301,7 @@ class PoissonDiagnostic(CountDiagnostic):
                Analysis 40 (1): 75-96.
                https://doi.org/10.1016/S0167-9473(01)00104-9.
         """
-        from statsmodels.tools.validation import string_like
+        from statsmodels.tools._validation import string_like
 
         method = string_like(method, "method", options=("prob", "broek"))
         if method == "prob":
@@ -306,7 +309,7 @@ class PoissonDiagnostic(CountDiagnostic):
                 warnings.warn(
                     'exog_infl is only used if method = "broek"',
                     ModelWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             res = test_poisson_zeros(self.results)
         elif method == "broek":
@@ -314,10 +317,12 @@ class PoissonDiagnostic(CountDiagnostic):
                 res = test_poisson_zeroinflation_broek(self.results)
             else:
                 exog_infl = array_like(
-                    exog_infl, "exog_infl", dtype=np.floating, allow_complex=False
+                    exog_infl,
+                    "exog_infl",
+                    dtype=np.floating,
+                    mindim=2,
+                    allow_complex=False,
                 )
-                if exog_infl.ndim == 1:
-                    exog_infl = exog_infl[:, None]
                 res = test_poisson_zeroinflation_jh(self.results, exog_infl=exog_infl)
 
         return res

@@ -39,9 +39,10 @@ from scipy.linalg import block_diag
 from statsmodels.base.gmm import GMM
 from statsmodels.regression.linear_model import WLS
 from statsmodels.stats.contrast import ContrastResults
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.docstring import indent
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _mom_olsex(params, model):
@@ -184,9 +185,6 @@ class _TEGMMGeneric1(GMM):
         super().__init__(endog, None, None)
         self.results_select = res_select
         self.__dict__.update(kwargs)
-
-        # there is no exog, set xnames so it is not None
-        self.data.xnames = []
 
         # need information about decomposition of parameters
         if res_select is None:
@@ -622,6 +620,11 @@ class TreatmentEffect:
         # Note _cov_type is only for preliminary estimators,
         # cov in GMM always corresponds to HC0
         self.__dict__.update(kwds)  # currently not used
+        from statsmodels.base.covtype import _match_model_rows
+
+        treatment = _match_model_rows(
+            model, {"treatment": treatment}, "TreatmentEffect"
+        )["treatment"]
         self.treatment = array_like(treatment, "treatment", ndim=1)
         if not np.isin(self.treatment, [0, 1]).all():
             raise ValueError(
@@ -852,7 +855,7 @@ class TreatmentEffect:
             "statsmodels 0.18 is released. Create the outcome model and fit "
             "the selection model, then pass both to TreatmentEffect.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         raise NotImplementedError
 

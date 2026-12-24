@@ -26,50 +26,19 @@ from statsmodels.regression.linear_model import (
     RegressionResults,
 )
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.docstring_helpers import Appender, Substitution
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     int_like,
-    is_bool_like,
     is_int_like,
     string_like,
 )
+from statsmodels.tools.docstring_helpers import Appender, Substitution
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # Target number of float64 values in each work array of the batched fit.
 # Windows are processed in groups so that memory use does not grow with nobs.
 _BATCH_SIZE = 2**18
-
-
-def _bool_like_deprecated(value, name, optional=False):
-    """
-    Convert a bool argument, warning for values that are not bools
-
-    True, False, NumPy bools and the integers 0 and 1 are bools, and None is
-    allowed if `optional`. Anything else that Python converts to a bool,
-    such as a string, warns and is converted as before; it will raise a
-    TypeError in statsmodels 0.17.0.
-    """
-    if optional and value is None:
-        return None
-    if is_bool_like(value):
-        return bool(value)
-    legacy = value
-    if callable(getattr(legacy, "squeeze", None)):
-        legacy = legacy.squeeze()
-    try:
-        legacy = bool(legacy)
-    except Exception as exc:
-        extra = " or None" if optional else ""
-        raise TypeError(f"{name} must be a bool{extra}") from exc
-    warnings.warn(
-        f"Passing {name} of type {type(value).__name__} is deprecated and "
-        f"will raise a TypeError in statsmodels 0.17.0. Pass {name}={legacy} "
-        "as a bool instead.",
-        FutureWarning,
-        stacklevel=3,
-    )
-    return legacy
 
 
 def _batched_inverse(a):
@@ -107,8 +76,8 @@ def strip4(line):
 
     .. deprecated:: 0.16.0
 
-       strip4 is a helper used to build docstrings and will be removed in
-       statsmodels 0.17.0.
+       strip4 is a helper used to build docstrings and will be removed after
+       statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -122,9 +91,10 @@ def strip4(line):
         space, otherwise ``line`` unchanged.
     """
     warnings.warn(
-        "strip4 is deprecated and will be removed in statsmodels 0.17.0.",
+        "strip4 is deprecated and will be removed after statsmodels 0.18 is "
+        "released.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return _strip4(line)
 
@@ -207,7 +177,7 @@ expanding : bool, optional
     .. deprecated:: 0.16.0
 
        Values other than True, False, a NumPy bool, 0 and 1 are deprecated
-       and will raise a TypeError in statsmodels 0.17.0. They were
+       and will raise a TypeError in statsmodels 0.18. They were
        converted to a bool, so that the string "False" was True.
 """
 
@@ -308,7 +278,7 @@ class RollingWLS:
                 "regressors in the model and less than window"
             )
 
-        expanding = _bool_like_deprecated(expanding, "expanding")
+        expanding = bool_like(expanding, "expanding")
         self._expanding = expanding
         if not expanding and self._window > nobs:
             raise ValueError(
@@ -704,7 +674,7 @@ class RollingWLS:
 
                Values other than True, False, None, a NumPy bool, 0 and 1
                are deprecated and will raise a TypeError in statsmodels
-               0.17.0. They were used as given.
+               0.18. They were used as given.
         params_only : bool, optional
             Flag indicating that only parameters should be computed. Avoids
             calculating all other statistics or performing inference.
@@ -712,7 +682,7 @@ class RollingWLS:
             .. deprecated:: 0.16.0
 
                Values other than True, False, a NumPy bool, 0 and 1 are
-               deprecated and will raise a TypeError in statsmodels 0.17.0.
+               deprecated and will raise a TypeError in statsmodels 0.18.
                They were converted to a bool, so that the string "False"
                was True.
 
@@ -736,8 +706,8 @@ class RollingWLS:
         cov_type = string_like(
             cov_type, "cov_type", options=("nonrobust", "HCCM", "HC0"), lower=False
         )
-        use_t = _bool_like_deprecated(use_t, "use_t", optional=True)
-        params_only = _bool_like_deprecated(params_only, "params_only")
+        use_t = bool_like(use_t, "use_t", optional=True)
+        params_only = bool_like(params_only, "params_only")
         reset = int_like(reset, "reset", optional=True)
         reset = self._y.shape[0] if reset is None else reset
         if reset < 1:
@@ -878,7 +848,7 @@ class RollingOLS(RollingWLS):
         missing="drop",
         expanding=False
     ):
-        expanding = _bool_like_deprecated(expanding, "expanding")
+        expanding = bool_like(expanding, "expanding")
         super().__init__(
             endog,
             exog,

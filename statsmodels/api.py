@@ -38,6 +38,7 @@ __all__ = [
     "QuantRegSmoothed",
     "RecursiveLS",
     "SurvfuncRight",
+    "TheilGLS",
     "TruncatedLFGeneralizedPoisson",
     "TruncatedLFNegativeBinomialP",
     "TruncatedLFPoisson",
@@ -57,6 +58,7 @@ __all__ = [
     "formula",
     "gam",
     "genmod",
+    "get_option",
     "graphics",
     "impute_ros",
     "iolib",
@@ -64,11 +66,13 @@ __all__ = [
     "load_pickle",
     "multivariate",
     "nonparametric",
+    "option_context",
     "qqline",
     "qqplot",
     "qqplot_2samples",
     "regression",
     "robust",
+    "set_option",
     "show_versions",
     "stats",
     "test",
@@ -85,6 +89,7 @@ from statsmodels._version import (
 
 from . import datasets, distributions, iolib, regression, robust, tools
 from .__init__ import test
+from ._options import get_option, option_context, set_option
 from .discrete.conditional_models import (
     ConditionalLogit,
     ConditionalMNLogit,
@@ -143,6 +148,7 @@ from .multivariate.pca import PCA
 from .nonparametric import api as nonparametric
 from .regression.linear_model import GLS, GLSAR, OLS, WLS
 from .regression.mixed_linear_model import MixedLM, VCSpec
+from .regression.penalized import TheilGLS
 from .regression.quantile_regression import QuantReg, QuantRegSmoothed
 from .regression.recursive_ls import RecursiveLS
 from .robust.robust_linear_model import RLM

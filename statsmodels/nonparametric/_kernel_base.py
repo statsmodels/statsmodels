@@ -14,8 +14,9 @@ import warnings
 import numpy as np
 from scipy import optimize, spatial
 
+from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 try:
     import joblib
@@ -262,11 +263,9 @@ class GenericKDE:
                 raise ValueError("bw must be positive, or 0 for discrete variables")
         else:
             # The user specified a bandwidth selection method
-            if bw not in ("normal_reference", "cv_ml", "cv_ls"):
-                raise ValueError(
-                    f"bw must be one of 'normal_reference', 'cv_ml', or "
-                    f"'cv_ls', got {bw!r}"
-                )
+            bw = string_like(
+                bw, "bw", options=("normal_reference", "cv_ml", "cv_ls"), lower=False
+            )
             self._bw_method = bw
             # Workaround to avoid instance methods in __dict__
             if bw == "normal_reference":
@@ -304,7 +303,7 @@ class GenericKDE:
 
         References
         ----------
-        See the user guide for the np package in R.
+        See the user guide for the np package.
         In the notes on bwscaling option in npreg, npudens, npcdens there is
         a discussion on the measure of dispersion
         """
@@ -560,8 +559,11 @@ class GenericKDE:
         normal reference bandwidths and do not warn.
         """
         if self._normal_reference_changes():
-            # the __init__ methods are wrapped by deprecate_kwarg
-            warnings.warn(NORMAL_REFERENCE_MSG, FutureWarning, stacklevel=4)
+            warnings.warn(
+                NORMAL_REFERENCE_MSG,
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
     def _get_bw_bounds(self):
         """
@@ -1036,7 +1038,7 @@ def _adjust_data(data, k_vars, name):
             f"of shape ({nobs}, {k_vars}), for example np.column_stack of the "
             "variables, to keep the current result and silence this warning.",
             FutureWarning,
-            stacklevel=4,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     return _adjust_shape(arr, k_vars)
 
@@ -1208,7 +1210,6 @@ def pairwise_product_kernel(
 def initialize_generator(
     entropy: int | np.random.RandomState | np.random.Generator | None,
     warn: bool = True,
-    stacklevel: int = 4,
 ) -> np.random.Generator | np.random.RandomState:
     """
     Handle seed transformation to a NumPy random generator object
@@ -1235,9 +1236,6 @@ def initialize_generator(
         Whether to warn if `entropy` is None.  A caller that does not use
         the generator passes False, because the change of the default
         does not change its results.
-    stacklevel : int, optional
-        The stack level of the warning.  The default 4 is the caller of
-        an ``__init__`` method that is wrapped by ``deprecate_kwarg``.
 
     Returns
     -------
@@ -1253,7 +1251,7 @@ def initialize_generator(
                 "default behavior will switch to using an entropy initialized "
                 "numpy.random.Generator.",
                 FutureWarning,
-                stacklevel=stacklevel,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         return np.random.mtrand._rand
     return check_random_state(entropy)

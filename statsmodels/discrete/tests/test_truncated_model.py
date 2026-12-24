@@ -1,4 +1,3 @@
-from statsmodels.compat.scipy import SP_LT_116
 
 import contextlib
 import pickle
@@ -41,6 +40,10 @@ from .results import (
     results_truncated_st as results_ts,
 )
 from .results.results_discrete import RandHIE
+from .test_count_model import (
+    _check_term_tests_use_formula_params,
+    _term_test_data,
+)
 from .test_discrete import (
     CheckL1Compatability,
     CheckLikelihoodModelL1,
@@ -72,15 +75,15 @@ class CheckResults:
         model = self.res1.model
         alpha = np.ones(len(self.res1.params))
 
+        # trim_mode "auto" sets parameters to zero when the solver stops close to
+        # but not at the optimum, which depends on the version of SciPy
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=ConvergenceWarning)
             # This does not catch all Convergence warnings, why?
-            res_reg = model.fit_regularized(alpha=alpha * 0.01, disp=0)
-
-        if self.__class__.__name__ == "TestTruncatedLFPoissonModel" and not SP_LT_116:
-            pytest.xfail(
-                "TruncatedLFPoissonModel fails regularized fit when using SciPy 1.16+"
+            res_reg = model.fit_regularized(
+                alpha=alpha * 0.01, disp=0, trim_mode="off"
             )
+
         assert_allclose(res_reg.params, self.res1.params, rtol=1e-3, atol=5e-3)
         assert_allclose(res_reg.bse, self.res1.bse, rtol=1e-3, atol=5e-3)
 
@@ -147,13 +150,6 @@ class TestTruncatedLFPoisson_predict:
     def test_var(self):
         v = self.res.predict(which="var").mean()
         assert_allclose(v, self.endog.var(), atol=2e-1, rtol=2e-1)
-        return
-        assert_allclose(
-            (self.res.predict().mean() * self.res._dispersion_factor.mean()),
-            self.endog.var(),
-            atol=5e-2,
-            rtol=5e-2,
-        )
 
     def test_predict_prob(self):
         res = self.res
@@ -188,13 +184,6 @@ class TestTruncatedNBP_predict:
     def test_var(self):
         v = self.res.predict(which="var").mean()
         assert_allclose(v, self.endog.var(), atol=1e-1, rtol=1e-2)
-        return
-        assert_allclose(
-            (self.res.predict().mean() * self.res._dispersion_factor.mean()),
-            self.endog.var(),
-            atol=5e-2,
-            rtol=5e-2,
-        )
 
     def test_predict_prob(self):
         res = self.res
@@ -2138,3 +2127,22 @@ def test_predict_array_exposure(model_class, which, count_data_exposure):
     # model exposure is used by default
     mod_exposure = model_class(endog, exog, exposure=exposure)
     assert_allclose(mod_exposure.predict(params, which=which, **kwds), expected)
+
+
+def test_hurdle_formula_term_tests_use_count_params():
+    # The parameters start with the zero model's, the term slices of the
+    # formula start at the first column of the count model's exog.
+    df = _term_test_data()
+    res = HurdleCountModel.from_formula("cnt ~ x + C(g)", df).fit(disp=0)
+    assert res.params.index[0].startswith("zm_")
+    _check_term_tests_use_formula_params(res)
+
+
+@pytest.mark.parametrize("name", ["dist", "zerodist"])
+def test_hurdle_invalid_dist_raises(name):
+    endog, exog = _simulate_negbin_counts()
+    with pytest.raises(ValueError, match=f"{name} must be one of"):
+        HurdleCountModel(endog, exog, **{name: "Poisson"})
+    for value in [None, 1, b"poisson"]:
+        with pytest.raises(TypeError, match=f"{name} must be a string"):
+            HurdleCountModel(endog, exog, **{name: value})

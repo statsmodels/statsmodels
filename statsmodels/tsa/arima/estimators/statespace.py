@@ -6,8 +6,8 @@ License: BSD-3
 """
 import numpy as np
 
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.tools import Bunch, add_constant
-from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
@@ -57,6 +57,10 @@ def statespace(endog, exog=None, order=(0, 0, 0),
         parameters are computed using the Hannan-Rissanen method.
     fit_kwargs : dict, optional
         Arguments to pass to the state space model's `fit` method.
+
+        .. versionchanged:: 0.16.0
+
+           The dictionary is not changed. ``disp=0`` was added to it.
 
     Returns
     -------
@@ -123,8 +127,9 @@ def statespace(endog, exog=None, order=(0, 0, 0),
                   enforce_stationarity=spec.enforce_stationarity,
                   enforce_invertibility=spec.enforce_invertibility,
                   concentrate_scale=spec.concentrate_scale)
-    if fit_kwargs is None:
-        fit_kwargs = {}
+    # A copy, so that the default disp does not change the dictionary of the
+    # caller
+    fit_kwargs = {} if fit_kwargs is None else dict(fit_kwargs)
     fit_kwargs.setdefault("disp", 0)
     res_ss = mod.fit(start_params=start_params, **fit_kwargs)
 

@@ -730,3 +730,48 @@ def test_robust_kurtosis_invalid_percentile_bands_raises():
     # defaults remain valid
     kr1, kr2, kr3, kr4 = robust_kurtosis(x)
     assert np.isfinite([kr1, kr2, kr3, kr4]).all()
+
+
+# A single observation has no kurtosis: the measures are NaN, with
+# RuntimeWarnings from 0 / 0 and the mean of an empty tail
+_ONE_OBS = pytest.mark.filterwarnings("ignore::RuntimeWarning")
+
+
+@pytest.mark.parametrize(
+    "shape, axis",
+    [
+        ((40, 1), 0),
+        pytest.param((40, 1), 1, marks=_ONE_OBS),
+        pytest.param((40, 1), -1, marks=_ONE_OBS),
+        ((40, 1), None),
+        pytest.param((1, 40), 0, marks=_ONE_OBS),
+        ((1, 40), 1),
+        ((1, 40), None),
+        ((40, 1, 1), 0),
+        pytest.param((40, 1, 1), 2, marks=_ONE_OBS),
+    ],
+)
+def test_robust_kurtosis_axis_column_row(shape, axis):
+    # An (n, 1) column or a (1, n) row was flattened whatever the axis, so
+    # axis=1 on a column gave the measures of the column, and axis=0 gave
+    # scalars. Now each 1-D slice along axis gives its own measures, as in
+    # robust_skewness.
+    rng = np.random.default_rng(20261220)
+    y = rng.standard_t(5, size=shape)
+    kr = robust_kurtosis(y, axis=axis)
+
+    if axis is None:
+        slices = y.reshape((1, -1))
+        out_shape = ()
+    else:
+        slices = np.moveaxis(y, axis, -1).reshape((-1, shape[axis]))
+        out_shape = tuple(int(s) for s in np.delete(np.array(shape), axis))
+    expected = np.array([robust_kurtosis(s) for s in slices])
+    for i in range(4):
+        assert np.shape(kr[i]) == out_shape
+        assert_allclose(kr[i], expected[:, i].reshape(out_shape), rtol=1e-12)
+        if slices.shape[1] == 1:
+            assert np.isnan(kr[i]).all()
+    # kr1 is the excess kurtosis of each slice
+    excess = stats.kurtosis(slices, axis=1, fisher=True)
+    assert_allclose(kr[0], excess.reshape(out_shape), rtol=1e-12)
