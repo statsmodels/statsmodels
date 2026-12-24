@@ -22,6 +22,7 @@ from statsmodels.tools.sm_exceptions import (
     NotImplementedWarning,
     OutputWarning,
     SingularMatrixWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 
@@ -185,7 +186,11 @@ class CovStruct:
                 cov_adjust += 1
                 msg = "At least one covariance matrix was not PSD "
                 msg += "and required projection."
-                warnings.warn(msg, SingularMatrixWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    SingularMatrixWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
         self.cov_adjust.append(cov_adjust)
 
@@ -195,7 +200,7 @@ class CovStruct:
                 "Unable to condition covariance matrix to an SPD "
                 "matrix using cov_nearest",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             vmat = np.diag(np.diag(vmat))
             vco = spl.cho_factor(vmat)
@@ -684,7 +689,7 @@ class Nested(CovStruct):
                 "weights not implemented for nested cov_struct, "
                 "using unweighted covariance estimate",
                 NotImplementedWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         # A bit of processing of the nest data
@@ -860,7 +865,7 @@ class Stationary(CovStruct):
             warnings.warn(
                 "grid=True will become default in a future version",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         self.max_lag = max_lag
@@ -1176,7 +1181,7 @@ class Autoregressive(CovStruct):
             warnings.warn(
                 "grid=True will become default in a future version",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         self.grid = bool(grid)
         if not self.grid:
@@ -1236,7 +1241,7 @@ class Autoregressive(CovStruct):
                 "weights not implemented for autoregressive "
                 "cov_struct, using unweighted covariance estimate",
                 NotImplementedWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if self.grid:
@@ -1575,7 +1580,7 @@ class GlobalOddsRatio(CategoricalCovStruct):
                 "data. Use NominalIndependence with the robust covariance (the "
                 "default cov_type) instead.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         self.dep_params = 0.0
 
@@ -1589,7 +1594,7 @@ class GlobalOddsRatio(CategoricalCovStruct):
                 "weights not implemented for GlobalOddsRatio "
                 "cov_struct, using unweighted covariance estimate",
                 NotImplementedWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         # Need to restrict to between-subject pairs
@@ -1806,7 +1811,7 @@ class GlobalOddsRatio(CategoricalCovStruct):
             warnings.warn(
                 "dep_params became inf, resetting to 1",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
     def summary(self):
@@ -2082,7 +2087,7 @@ class Equivalence(CovStruct):
                 "rng is not used and will be removed after statsmodels 0.18 "
                 "is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         super().initialize(model)
@@ -2092,7 +2097,7 @@ class Equivalence(CovStruct):
                 "weights not implemented for equalence cov_struct, "
                 "using unweighted covariance estimate",
                 NotImplementedWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if not hasattr(self, "pairs"):
@@ -2111,7 +2116,7 @@ class Equivalence(CovStruct):
                             "equivalence class contains both variance "
                             "and covariance parameters",
                             OutputWarning,
-                            stacklevel=2,
+                            stacklevel=_stacklevel_outside_statsmodels(),
                         )
                     self._var_classes.add(lb)
                     self.dep_params[lb] = 1

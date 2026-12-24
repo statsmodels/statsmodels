@@ -66,6 +66,7 @@ from statsmodels.tools.sm_exceptions import (
     PerfectSeparationError,
     PerfectSeparationWarning,
     SpecificationWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 try:
@@ -354,7 +355,11 @@ class DiscreteModel(base.LikelihoodModel):
                     "Perfect separation or prediction detected, "
                     "parameter may not be identified"
                 )
-                warnings.warn(msg, PerfectSeparationWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    PerfectSeparationWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
     @Appender(base.LikelihoodModel.fit.__doc__)
     def fit(
@@ -1437,7 +1442,7 @@ class CountModel(DiscreteModel):
         warnings.warn(
             "Inverting hessian failed, no bse or cov_params available",
             HessianInversionWarning,
-            stacklevel=4,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     def _poisson_model(self):
@@ -2467,7 +2472,7 @@ class GeneralizedPoisson(CountModel):
                 warnings.warn(
                     'Parameter "use_transparams" is ignored',
                     RuntimeWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             self._transparams = False
 
@@ -3714,7 +3719,7 @@ class MNLogit(MultinomialModel):
                 "Passing an offset is deprecated and will raise a ValueError "
                 "after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         super().__init__(endog, exog, check_rank=check_rank, **kwargs)
 
@@ -5491,7 +5496,7 @@ class NegativeBinomialP(CountModel):
             warnings.warn(
                 'Parameter "use_transparams" is ignored',
                 RuntimeWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         use_lnalpha = use_transparams and method not in ["newton", "ncg"]
         self._transparams = False
@@ -6710,7 +6715,7 @@ class OrderedResults(DiscreteResults):
             "statsmodels 0.18 is released. Use "
             "statsmodels.miscmodels.ordinal_model.OrderedModel.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         super().__init__(
             model, mlefit, cov_type=cov_type, cov_kwds=cov_kwds, use_t=use_t
@@ -6984,7 +6989,9 @@ class MultinomialResults(DiscreteResults):
             except TypeError:
                 ynames[i] = str(ynames[i])
         if issue_warning:
-            warnings.warn(msg, SpecificationWarning, stacklevel=2)
+            warnings.warn(
+                msg, SpecificationWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         return ynames
 

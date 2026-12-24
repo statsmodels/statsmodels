@@ -26,6 +26,7 @@ from statsmodels.tools._validation import (
 )
 from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.linalg import transf_constraints
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # Obtain b splines from patsy
 
@@ -207,7 +208,7 @@ def compute_all_knots(x, df, degree):
         "will be removed after statsmodels 0.18 is released. Use "
         "get_knots_bsplines instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     order = degree + 1
     n_inner_knots = df - order
@@ -253,7 +254,7 @@ def make_bsplines_basis(x, df, degree):
         "and will be removed after statsmodels 0.18 is released. Use "
         "BSplines instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", FutureWarning)
@@ -534,7 +535,7 @@ def make_poly_basis(x, degree, intercept=True):
         "make_poly_basis is not used in statsmodels. It is deprecated and "
         "will be removed after statsmodels 0.18 is released.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
     if intercept:

@@ -45,6 +45,7 @@ from statsmodels.tools.sm_exceptions import (
     PerfectSeparationWarning,
     SpecificationWarning,
     ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 
@@ -130,7 +131,9 @@ def _transform_predict_exog(model, exog, model_spec):
 
                 if exog_index is None:
                     warnings.warn(
-                        "nan values have been dropped", ValueWarning, stacklevel=2
+                        "nan values have been dropped",
+                        ValueWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
                 else:
                     exog = exog.reindex(exog_index)
@@ -1070,7 +1073,7 @@ class GLMGam(PenalizedMixin, GLM):
                 "and the effective degrees of freedom, edf, and so for "
                 "df_model, df_resid and the scale estimate.",
                 SpecificationWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         return res
 
@@ -1187,7 +1190,11 @@ class GLMGam(PenalizedMixin, GLM):
                     "Perfect separation or prediction detected, "
                     "parameter may not be identified"
                 )
-                warnings.warn(msg, category=PerfectSeparationWarning, stacklevel=3)
+                warnings.warn(
+                    msg,
+                    category=PerfectSeparationWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
             # TODO need atol, rtol
             # History starts with infinity and the initial deviance.

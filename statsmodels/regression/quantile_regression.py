@@ -39,7 +39,11 @@ from statsmodels.regression.linear_model import (
 from statsmodels.tools._decorators import cache_readonly, cache_writable
 from statsmodels.tools._validation import array_like, float_like, int_like, string_like
 from statsmodels.tools._validation.validation import _to_float
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, IterationLimitWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    IterationLimitWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 class QuantReg(RegressionModel):
@@ -233,7 +237,7 @@ class QuantReg(RegressionModel):
                 "which are ignored. Unknown keyword arguments are deprecated "
                 "and will raise a TypeError after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         q = float_like(q, "q")
         if not 0 < q < 1:
@@ -254,7 +258,7 @@ class QuantReg(RegressionModel):
                 "bandwidth, which is deprecated and will be removed in "
                 "statsmodels 0.18.0.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             bandwidth_scale = "resid"
         elif bandwidth_scale == "endog":
@@ -263,7 +267,7 @@ class QuantReg(RegressionModel):
                 "in statsmodels 0.18.0. The residuals give the scale used by "
                 "R's quantreg and Koenker (2005).",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         vcov, kernel, bandwidth = _check_kernel_cov_options(vcov, kernel, bandwidth)
@@ -319,7 +323,7 @@ class QuantReg(RegressionModel):
                         warnings.warn(
                             "Convergence cycle detected",
                             ConvergenceWarning,
-                            stacklevel=2,
+                            stacklevel=_stacklevel_outside_statsmodels(),
                         )
                         break
 
@@ -327,7 +331,7 @@ class QuantReg(RegressionModel):
             warnings.warn(
                 "Maximum number of iterations (" + str(max_iter) + ") reached.",
                 IterationLimitWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         e = endog - np.dot(exog, beta)
@@ -1163,7 +1167,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
                 "The mean check loss changed by more than 1e-6 (relative) in "
                 "the last stage. Check mle_retvals.",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         cov, sparsity, h = _kernel_cov(

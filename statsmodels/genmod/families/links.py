@@ -9,6 +9,7 @@ import scipy.stats
 
 from statsmodels.tools._validation import array_like
 from statsmodels.tools._validation.validation import _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 FLOAT_EPS = np.finfo(float).eps
 
@@ -21,7 +22,7 @@ def _warn_extra_ignored(extra, name):
             "is deprecated and will raise a TypeError after statsmodels 0.18 "
             "is released.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
 
@@ -935,7 +936,7 @@ class CDFLink(Logit):
             "deriv2_numdiff is deprecated and will be removed after "
             "statsmodels 0.18 is released. Use deriv2.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         p = np.atleast_1d(p)
         # Note: special function for norm.ppf does not support complex

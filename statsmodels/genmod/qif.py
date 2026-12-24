@@ -12,7 +12,10 @@ from statsmodels.genmod.generalized_linear_model import GLM
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import array_like, float_like, int_like
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 class QIFCovariance:
@@ -595,7 +598,7 @@ class QIF(base.Model):
             warnings.warn(
                 f"QIF did not converge in maxiter={maxiter} iterations",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         vcov = np.dot(gn_deriv.T, np.dot(_ginv(cmat), gn_deriv))

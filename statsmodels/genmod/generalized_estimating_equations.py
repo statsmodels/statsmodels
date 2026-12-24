@@ -90,6 +90,7 @@ from statsmodels.tools.sm_exceptions import (
     SingularMatrixWarning,
     SpecificationWarning,
     ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 
@@ -754,7 +755,7 @@ class GEE(GLM):
                         family.link.__class__.__name__, family.__class__.__name__
                     ),
                     DomainWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
         groups = np.asarray(groups)  # in case groups is pandas
@@ -1169,19 +1170,25 @@ class GEE(GLM):
             raise ValueError(msg)
         if self.exog.shape[1] == submod.exog.shape[1]:
             msg = "Model and submodel have the same number of variables"
-            warnings.warn(msg, SpecificationWarning, stacklevel=2)
+            warnings.warn(
+                msg, SpecificationWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
         if not isinstance(self.family, type(submod.family)):
             msg = "Model and submodel have different GLM families."
-            warnings.warn(msg, SpecificationWarning, stacklevel=2)
+            warnings.warn(
+                msg, SpecificationWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
         if not isinstance(self.cov_struct, type(submod.cov_struct)):
             warnings.warn(
                 "Model and submodel have different GEE covariance structures.",
                 SpecificationWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if not np.equal(self.weights, submod.weights).all():
             msg = "Model and submodel should have the same weights."
-            warnings.warn(msg, SpecificationWarning, stacklevel=2)
+            warnings.warn(
+                msg, SpecificationWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         # Get the positions of the submodel variables in the
         # parent model
@@ -1207,7 +1214,9 @@ class GEE(GLM):
         _, score = self._update_mean_params()
         if score is None:
             msg = "Singular matrix encountered in GEE score test"
-            warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+            warnings.warn(
+                msg, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
             return None
 
         if not hasattr(self, "ddof_scale"):
@@ -1802,7 +1811,7 @@ class GEE(GLM):
                 warnings.warn(
                     "Singular matrix encountered in GEE update",
                     ConvergenceWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 break
             mean_params += update
@@ -1836,7 +1845,7 @@ class GEE(GLM):
             warnings.warn(
                 "Iteration limit reached prior to convergence",
                 IterationLimitWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         bcov, ncov, _ = self._covmat()
@@ -1844,7 +1853,7 @@ class GEE(GLM):
             warnings.warn(
                 "Estimated covariance structure for GEE estimates is singular",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return None
         bc_cov = kc_cov = fg_cov = mbn_cov = None
@@ -1864,7 +1873,7 @@ class GEE(GLM):
                 warnings.warn(
                     "Unable to estimate constrained GEE parameters.",
                     ConvergenceWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 return None
 
@@ -1873,7 +1882,7 @@ class GEE(GLM):
                 warnings.warn(
                     "Unable to estimate constrained GEE parameters.",
                     ConvergenceWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 return None
 
@@ -1883,7 +1892,7 @@ class GEE(GLM):
                     warnings.warn(
                         "Unable to estimate constrained GEE parameters.",
                         ConvergenceWarning,
-                        stacklevel=2,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
                     return None
             if kc_cov is not None:
@@ -1892,7 +1901,7 @@ class GEE(GLM):
                     warnings.warn(
                         "Unable to estimate constrained GEE parameters.",
                         ConvergenceWarning,
-                        stacklevel=2,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
                     return None
             if fg_cov is not None:
@@ -1994,7 +2003,9 @@ class GEE(GLM):
         except np.linalg.LinAlgError:
             update = np.dot(np.linalg.pinv(hm), sn)
             msg = "Encountered singularity in regularized GEE update"
-            warnings.warn(msg, SingularMatrixWarning, stacklevel=2)
+            warnings.warn(
+                msg, SingularMatrixWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
         hm *= self.estimate_scale()
 
         return update, hm
@@ -2120,7 +2131,11 @@ class GEE(GLM):
             update, hm = self._update_regularized(mean_params, pen_wt, scad_param, eps)
             if update is None:
                 msg = "Singular matrix encountered in regularized GEE update"
-                warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    ConvergenceWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
                 break
             if itr > miniter and np.sqrt(np.sum(update**2)) < ctol:
                 converged = True
@@ -2134,7 +2149,9 @@ class GEE(GLM):
 
         if not converged:
             msg = "GEE.fit_regularized did not converge"
-            warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+            warnings.warn(
+                msg, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         mean_params[np.abs(mean_params) < ztol] = 0
 
@@ -2192,7 +2209,7 @@ class GEE(GLM):
             warnings.warn(
                 "Singular matrix encountered in GEE score test",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return None, None
 
@@ -2479,7 +2496,7 @@ class GEEResults(GLMResults):
                 "regularized is not used and is deprecated. It will be removed "
                 "after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         cov_type = cov_type.lower()
         super().__init__(
@@ -2757,7 +2774,7 @@ class GEEResults(GLMResults):
                 "QIC values obtained using scale=None are not "
                 "appropriate for comparing models",
                 ModelWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if scale is None:
@@ -2814,7 +2831,7 @@ class GEEResults(GLMResults):
                 "CIC values obtained using scale=None are not "
                 "appropriate for comparing models",
                 ModelWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             scale = self.scale
 
@@ -3156,7 +3173,9 @@ class GEEResults(GLMResults):
 
         if self.model.constraint is not None:
             warnings.warn(
-                "marginal effects ignore constraints", ValueWarning, stacklevel=2
+                "marginal effects ignore constraints",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         return GEEMargins(self, (at, method, atexog, dummy, count))
@@ -3769,7 +3788,7 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
                 "Some predicted probabilities are negative, because the "
                 "intercepts of the thresholds are not decreasing.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         return prob
 
@@ -3888,7 +3907,9 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         )
         if rslt is None:
             warnings.warn(
-                "GEE updates did not converge", ConvergenceWarning, stacklevel=2
+                "GEE updates did not converge",
+                ConvergenceWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return None
 
@@ -4537,7 +4558,7 @@ class NominalGEE(_MulticategoryGEE, GEE):
             warnings.warn(
                 "Offset/exposure ignored for the multinomial family",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         lpr = np.dot(exog, params)
@@ -4667,7 +4688,9 @@ class NominalGEE(_MulticategoryGEE, GEE):
         )
         if rslt is None:
             warnings.warn(
-                "GEE updates did not converge", ConvergenceWarning, stacklevel=2
+                "GEE updates did not converge",
+                ConvergenceWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return None
 
