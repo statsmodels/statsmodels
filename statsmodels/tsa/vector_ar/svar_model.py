@@ -234,10 +234,15 @@ class SVAR(tsbase.TimeSeriesModel):
             The optimizer that maximizes the log-likelihood of the structural
             parameters, see the method argument of
             statsmodels.base.model.LikelihoodModel.fit. The default is
-            'bfgs'. The tolerances of 'nm' are absolute (``xtol`` and
-            ``ftol`` are 1e-4 by default), so with small entries in A or B
-            it can stop short of the maximum while reporting convergence.
-            `solver_kwargs` passes such options to the optimizer.
+            'bfgs'. The estimates of any other solver are the start values
+            of a final 'bfgs' fit, which moves them to the maximum if the
+            solver stopped short of it.
+
+            .. versionchanged:: 0.16.0
+
+               The final 'bfgs' fit was added. 'nm', 'ncg' and 'powell' could
+               report convergence far from the maximum, since their
+               tolerances are not relative to the entries of A and B.
         override : bool, optional
             If True, returns estimates of A and B without checking
             order or rank condition
@@ -662,9 +667,23 @@ class SVAR(tsbase.TimeSeriesModel):
         else:  # TODO: change to a warning?
             print("Order/rank conditions have not been checked")
 
+        if solver != "bfgs":
+            # Other solvers can stop short of the maximum and report
+            # convergence. Their estimates are the start values of bfgs, which
+            # uses the analytical score and issues the warnings.
+            first = {"skip_hessian": True, "warn_convergence": False}
+            mlefit = super().fit(
+                start_params=start_params,
+                method=solver,
+                maxiter=maxiter,
+                disp=False,
+                **{**solver_kwargs, **first},
+            )
+            start_params = mlefit.params
+            solver_kwargs = {k: v for k, v in solver_kwargs.items() if k in first}
         mlefit = super().fit(
             start_params=start_params,
-            method=solver,
+            method="bfgs",
             maxiter=maxiter,
             disp=False,
             **solver_kwargs,
