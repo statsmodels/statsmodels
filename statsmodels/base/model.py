@@ -1158,9 +1158,8 @@ class LikelihoodModel(Model):
         is a linear combination of the preceding columns that are kept, up to
         the tolerance `tol`, is dropped. The model is then fit to the columns
         that are kept, and the results are returned for the original design.
-        Dropped columns are reported like R's ``lm``: their coefficients,
-        standard errors, test statistics, p-values and confidence intervals
-        are NaN.
+        The coefficients, standard errors, test statistics, p-values and
+        confidence intervals of the dropped columns are NaN.
 
         .. versionadded:: 0.16.0
 
@@ -1212,10 +1211,9 @@ class LikelihoodModel(Model):
         -----
         Which columns of a set of collinear columns are dropped depends on the
         order of the columns: only the last column of each linear dependency
-        is dropped. This is the rule of R's ``lm`` and of Stata's ``regress``.
-        Reordering the columns can change which column is dropped and changes
-        the coefficients of the columns that are kept, but not the fitted
-        values, the residuals or the degrees of freedom.
+        is dropped. Reordering the columns can change which column is dropped
+        and changes the coefficients of the columns that are kept, but not the
+        fitted values, the residuals or the degrees of freedom.
 
         The estimates of the kept columns are those of the model fit to the
         kept columns only. The degrees of freedom, ``df_model`` and
