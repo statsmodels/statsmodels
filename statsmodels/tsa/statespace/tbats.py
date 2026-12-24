@@ -20,6 +20,15 @@ from statsmodels.iolib.table import SimpleTable
 from statsmodels.iolib.tableformatting import fmt_params
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import QRSVD
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    dict_like,
+    float_like,
+    int_like,
+    is_int_like,
+    string_like,
+)
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.parallel import parallel_func
 from statsmodels.tools.rng_qrng import check_random_state
@@ -28,15 +37,6 @@ from statsmodels.tools.sm_exceptions import (
     EstimationWarning,
     SpecificationWarning,
     ValueWarning,
-)
-from statsmodels.tools.validation import (
-    array_like,
-    bool_like,
-    dict_like,
-    float_like,
-    int_like,
-    is_int_like,
-    string_like,
 )
 from statsmodels.tsa.statespace.tools import (
     constrain_stationary_univariate,
