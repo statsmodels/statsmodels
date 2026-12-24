@@ -2795,6 +2795,8 @@ class ETSResults(base.StateSpaceMLEResults):
         # Wrap data / squeeze where appropriate
         return self.model._wrap_data(y, start, end_dynamic, index=index)
 
+    # renamed here too, so that the warning points at the call of this method
+    @deprecate_kwarg("random_state", "rng")
     def get_prediction(
         self,
         start=None,

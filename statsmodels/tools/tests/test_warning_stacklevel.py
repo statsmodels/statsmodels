@@ -41,6 +41,7 @@ from statsmodels.tools.sm_exceptions import (
     _public_entry,
     _stacklevel_outside_statsmodels,
 )
+from statsmodels.tsa.exponential_smoothing.ets import ETSModel
 from statsmodels.tsa.holtwinters import ExponentialSmoothing
 from statsmodels.tsa.statespace.mlemodel import MLEModel
 from statsmodels.tsa.statespace.structural import UnobservedComponents
@@ -192,6 +193,17 @@ def _pandas_decorator():
     res.simulate(3, random_state=1)
 
 
+def _keyword_passed_on():
+    # get_prediction passes its keywords to simulate, which renames them
+    res = ETSModel(ENDOG).fit(disp=False)
+    res.get_prediction(
+        start=50,
+        method="simulated",
+        simulate_repetitions=2,
+        random_state=np.random.RandomState(1),
+    )
+
+
 def _import_module():
     importlib.import_module("statsmodels.tools.sequences")
 
@@ -283,6 +295,13 @@ def _cython():
             "'random_state' keyword is deprecated",
             "res.simulate(3, random_state=1)",
             id="pandas-decorator",
+        ),
+        pytest.param(
+            _keyword_passed_on,
+            FutureWarning,
+            "'random_state' keyword is deprecated",
+            "res.get_prediction(",
+            id="keyword-passed-on",
         ),
         pytest.param(
             _import_module,
