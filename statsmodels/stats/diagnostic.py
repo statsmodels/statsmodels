@@ -2233,6 +2233,16 @@ def linear_harvey_collier(res, order_by=None, skip=None):
     -----
     This test is a t-test that the mean of the recursive ols residuals is zero.
     Calculating the recursive residuals might take some time for large samples.
+
+    The recursive residuals are those of the whitened data of the model,
+    ``wendog`` and ``wexog``, which are ``endog`` and ``exog`` for ``OLS``.
+
+    .. versionchanged:: 0.16.0
+
+        The test used the data before whitening, which ignored the weights of
+        ``WLS``, the ``sigma`` of ``GLS`` and the autocorrelation of
+        ``GLSAR`` results. The statistic and the p-value change for these
+        results.
     """
     # I think this has different ddof than
     # B.H. Baltagi, Econometrics, 2011, chapter 8
@@ -2643,6 +2653,20 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
 
     Notes
     -----
+    The recursion uses the whitened data of the model, ``wendog`` and
+    ``wexog``, whose errors are uncorrelated and have the same variance if the
+    model is correct. For ``OLS`` results these are ``endog`` and ``exog``. For
+    ``WLS``, ``GLS`` and ``GLSAR`` results, the residuals and the predictions
+    are those of the whitened endogenous variable, and the parameters are the
+    recursive estimates of the model. ``GLSAR`` has no whitened data for the
+    first observations, one for each autoregressive lag, which are left out.
+
+    .. versionchanged:: 0.16.0
+
+        The recursion used the data before whitening, which ignored the
+        weights of ``WLS``, the ``sigma`` of ``GLS`` and the autocorrelation
+        of ``GLSAR`` results. The returned arrays change for these results.
+
     It produces same recursive residuals as other version. This version updates
     the inverse of the X'X matrix and does not require matrix inversion during
     updating. looks efficient but no timing
@@ -2668,11 +2692,16 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     """
     if not isinstance(res, RegressionResultsWrapper):
         raise TypeError("res a regression results instance")
-    y = res.model.endog
-    x = res.model.exog
+    # the errors of the whitened data have the same variance
+    y = res.model.wendog
+    x = res.model.wexog
     # intialize with skip observations
     if order_by is not None:
-        order_by = _check_order_by(order_by, y.shape[0])
+        nobs_orig = res.model.endog.shape[0]
+        order_by = _check_order_by(order_by, nobs_orig)
+        # GLSAR has no whitened data for the first observations
+        order_by = order_by - (nobs_orig - y.shape[0])
+        order_by = order_by[order_by >= 0]
         x = x[order_by]
         y = y[order_by]
 

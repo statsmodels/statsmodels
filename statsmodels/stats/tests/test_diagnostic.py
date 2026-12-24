@@ -3972,3 +3972,44 @@ def test_ddof_numpy_int_scalar(func, int_type):
     res = func(resid, nlags=3, ddof=int_type(2), result_object=True)
     assert_allclose(res.lm, expected.lm, rtol=1e-12)
     assert_allclose(res.lmpval, expected.lmpval, rtol=1e-12)
+
+
+@pytest.mark.parametrize("sort", [False, True])
+@pytest.mark.parametrize("kind", ["WLS", "GLS", "GLSAR"])
+def test_recursive_residuals_whitened(kind, sort):
+    # The recursive residuals used endog and exog before whitening, so
+    # weights, sigma and rho were ignored. The test is that of OLS on the
+    # data transformed by hand
+    rs = np.random.default_rng(20261224)
+    nobs = 60
+    x = add_constant(rs.standard_normal((nobs, 2)))
+    y = x.sum(1) + rs.standard_normal(nobs)
+    order = np.argsort(x[:, 1]) if sort else np.arange(nobs)
+    if kind == "WLS":
+        weights = rs.uniform(0.1, 5, nobs)
+        res = WLS(y, x, weights=weights).fit()
+        root = np.sqrt(weights)
+        yw, xw, order_w = y * root, x * root[:, None], order
+    elif kind == "GLS":
+        sigma = 0.5 ** np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+        res = GLS(y, x, sigma=sigma).fit()
+        # the inverse of the lower triangular Cholesky factor of sigma
+        root = np.linalg.inv(np.linalg.cholesky(sigma))
+        yw, xw, order_w = root @ y, root @ x, order
+    else:
+        res = GLSAR(y, x, rho=np.array([0.5, 0.2])).fit()
+        yw = y[2:] - 0.5 * y[1:-1] - 0.2 * y[:-2]
+        xw = x[2:] - 0.5 * x[1:-1] - 0.2 * x[:-2]
+        order_w = order[order >= 2] - 2
+    ref = OLS(yw[order_w], xw[order_w]).fit()
+    order_by = order if sort else None
+
+    result = smsdia.recursive_olsresiduals(res, order_by=order_by)
+    expected = smsdia.recursive_olsresiduals(ref)
+    for actual, desired in zip(result, expected, strict=True):
+        assert_allclose(actual, desired, rtol=1e-8, atol=1e-10)
+    if not sort:
+        # the last recursive estimate is that of the full sample
+        assert_allclose(result[1][-1], res.params, rtol=1e-8)
+    hc = smsdia.linear_harvey_collier(res, order_by=order_by)
+    assert_allclose(hc, smsdia.linear_harvey_collier(ref), rtol=1e-7)
