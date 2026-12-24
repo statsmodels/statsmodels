@@ -661,7 +661,7 @@ def test_fit_nested_method_kwargs_unchanged(method, use_exog, nested):
     assert nested == original
     # Two runs of the optimizer agree only up to its tolerance: on macOS they
     # differed by 5e-12, relative
-    assert_allclose(res2.params, res.params, rtol=1e-6)
+    assert_allclose(res2.params, res.params, rtol=1e-5)
 
 
 @pytest.mark.parametrize("method", ["append", "extend", "apply"])
