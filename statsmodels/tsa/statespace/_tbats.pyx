@@ -6,6 +6,9 @@ One-step errors of the innovations state space form of TBATS
 The compiled version of ``statsmodels.tsa.statespace.tbats.
 _innovations_errors_loop``, for float64 only. Complex values, of
 complex-step differentiation, use the Kalman filter.
+
+Private: the only caller is ``TBATSModel.loglike``, which passes arrays of
+the required type and layout.
 """
 import numpy as np
 
@@ -14,7 +17,7 @@ cimport numpy as np
 np.import_array()
 
 
-def innovations_errors(
+def _innovations_errors(
     const double[::1] y,
     const double[::1] w,
     const double[:, ::1] F,
@@ -22,24 +25,27 @@ def innovations_errors(
     const double[::1] x0,
 ):
     """
-    innovations_errors(y, w, F, g, x0)
+    _innovations_errors(y, w, F, g, x0)
 
     One-step errors of an innovations state space model
 
     The recursion e_t = y_t - w' x_{t-1}, x_t = F x_{t-1} + g e_t.
 
+    Every array must be float64 and C-contiguous; nothing is converted, and
+    any other dtype or layout raises a ValueError (from the typed memoryviews).
+
     Parameters
     ----------
-    y : ndarray
-        The observations, without missing values, shape (nobs,).
-    w : ndarray
-        The measurement vector, shape (k,).
-    F : ndarray
+    y : ndarray[float64]
+        The observations, without missing values, shape (nobs,), C-contiguous.
+    w : ndarray[float64]
+        The measurement vector, shape (k,), C-contiguous.
+    F : ndarray[float64]
         The transition matrix, shape (k, k), C-contiguous.
-    g : ndarray
-        The persistence vector, shape (k,).
-    x0 : ndarray
-        The initial state, shape (k,).
+    g : ndarray[float64]
+        The persistence vector, shape (k,), C-contiguous.
+    x0 : ndarray[float64]
+        The initial state, shape (k,), C-contiguous.
 
     Returns
     -------

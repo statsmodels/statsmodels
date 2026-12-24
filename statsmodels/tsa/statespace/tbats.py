@@ -44,7 +44,7 @@ from statsmodels.tsa.statespace.tools import (
     unconstrain_stationary_univariate,
 )
 
-from ._tbats import innovations_errors as _compiled_innovations_errors
+from ._tbats import _innovations_errors as _compiled_innovations_errors
 from .innovations import InnovationsMLEModel
 from .kalman_filter import (
     MEMORY_CONSERVE,
@@ -214,7 +214,7 @@ def _innovations_loglike(model, params, errors=_innovations_errors, update=True)
     errors : callable, optional
         The recursion of the errors: `_innovations_errors` (default),
         `_innovations_errors_loop` or the compiled
-        `_tbats.innovations_errors`, which takes C-contiguous float64 arrays.
+        `_tbats._innovations_errors`, which takes C-contiguous float64 arrays.
     update : bool, optional
         Whether to put the parameters into the matrices of the model and to
         check that it is admissible. False if the caller has done it.

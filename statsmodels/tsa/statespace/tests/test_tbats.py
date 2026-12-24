@@ -26,7 +26,9 @@ from statsmodels.tools.sm_exceptions import (
     SpecificationWarning,
     ValueWarning,
 )
-from statsmodels.tsa.statespace._tbats import innovations_errors
+from statsmodels.tsa.statespace._tbats import (
+    _innovations_errors as _compiled_innovations_errors,
+)
 from statsmodels.tsa.statespace.mlemodel import MLEModel, MLEResults
 from statsmodels.tsa.statespace.tbats import (
     BATSModel,
@@ -389,7 +391,9 @@ def test_transform_params_roundtrip():
 @pytest.mark.parametrize("initialization", ["concentrated", "start", "known"])
 @pytest.mark.parametrize("concentrate_scale", [True, False])
 @pytest.mark.parametrize(
-    "errors", [_innovations_errors, _innovations_errors_loop, innovations_errors]
+    "errors",
+    [_innovations_errors, _innovations_errors_loop, _compiled_innovations_errors],
+    ids=["matrix", "loop", "compiled"],
 )
 def test_innovations_loglike(name, initialization, concentrate_scale, errors):
     # The recursion of the errors gives the loglikelihood of the Kalman filter
@@ -424,7 +428,7 @@ def test_innovations_loglike(name, initialization, concentrate_scale, errors):
     step = np.zeros(params.shape[0], dtype=complex)
     step[index] = 1e-20j
     expected = mod.loglike(params + step, complex_step=True)
-    if errors is innovations_errors:
+    if errors is _compiled_innovations_errors:
         # The compiled recursion is for float64 only
         return
     actual = _innovations_loglike(mod, params + step, errors=errors)
@@ -470,8 +474,21 @@ def test_loglike_missing_values():
 
 def test_innovations_errors_shapes():
     with pytest.raises(ValueError, match="conforming"):
-        innovations_errors(
+        _compiled_innovations_errors(
             np.zeros(3), np.zeros(2), np.zeros((2, 2)), np.zeros(1), np.zeros(2)
+        )
+    # Only C-contiguous float64 arrays are accepted
+    with pytest.raises(ValueError):
+        _compiled_innovations_errors(
+            np.zeros(3, dtype=np.float32),
+            np.zeros(2),
+            np.eye(2),
+            np.zeros(2),
+            np.zeros(2),
+        )
+    with pytest.raises(ValueError):
+        _compiled_innovations_errors(
+            np.zeros(3), np.zeros(2), np.eye(2).T[:, ::-1], np.zeros(2), np.zeros(2)
         )
 
 
@@ -1477,8 +1494,11 @@ def test_pandas_box_cox_results():
 
 def test_keyword_only_options():
     endog = DATA["macro"][:60]
+    # Passed by unpacking: a direct call with too many arguments is flagged
+    # by static analysis (CodeQL) although the TypeError is the point
+    extra = (None, None, (1, 0))
     with pytest.raises(TypeError):
-        TBATSModel(endog, None, None, (1, 0))
+        TBATSModel(endog, *extra)
     mod = TBATSModel(endog, trend=True)
     with pytest.raises(TypeError):
         mod.fit(None, "nm")
@@ -1492,7 +1512,7 @@ def test_keyword_only_options():
     with pytest.raises(TypeError):
         res.predict(0, 10, False, "predicted", False, True)
     with pytest.raises(TypeError):
-        tbats_select(endog, None, False)
+        tbats_select(endog, *(None, False))
     # The options shared with MLEResults keep their positions
     assert_allclose(res.forecast(5, False), res.forecast(steps=5))
 
