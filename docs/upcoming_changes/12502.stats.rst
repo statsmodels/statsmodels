@@ -1,0 +1,4 @@
+- The deprecated ``loggammaexpg`` and ``Transf_gen`` in
+  ``statsmodels.sandbox.distributions.extras`` pass the shape parameters to
+  the underlying distribution. The methods of ``loggammaexpg`` always raised a
+  ``TypeError``. :pr:`12502`
