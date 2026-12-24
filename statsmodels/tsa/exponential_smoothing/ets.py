@@ -762,7 +762,7 @@ class ETSModel(base.StateSpaceMLEModel):
                         "statsmodels 0.18 is released. Pass an array of "
                         "length seasonal_periods instead.",
                         FutureWarning,
-                        stacklevel=3,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
                 elif seasonal.shape in ((1, m), (m, 1)):
                     # A single row or column is used as a 1-d array (a row
@@ -3077,7 +3077,7 @@ class PredictionResults:
                     "deprecated and will raise a ValueError after statsmodels "
                     "0.18 is released.",
                     FutureWarning,
-                    stacklevel=3,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         self.method = method
 

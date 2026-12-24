@@ -620,7 +620,7 @@ def get_prediction_index(
                 " `index` argument will only be used"
                 " internally.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         prediction_index = Index(index)
     # Now, if we *do not* have a supported index, but we were given some
@@ -849,7 +849,7 @@ class TimeSeriesModel(base.LikelihoodModel):
                             "No frequency information was provided, so inferred "
                             f"frequency {freqstr} will be used.",
                             ValueWarning,
-                            stacklevel=2,
+                            stacklevel=_stacklevel_outside_statsmodels(),
                         )
 
                 # Convert the passed freq to a pandas offset object
@@ -928,7 +928,7 @@ class TimeSeriesModel(base.LikelihoodModel):
                     "An unsupported integer index was provided and will be"
                     " converted to a range index with the same values.",
                     ValueWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
         # Get attributes of the index
@@ -961,7 +961,7 @@ class TimeSeriesModel(base.LikelihoodModel):
                 "cannot be generated. To use the model for forecasting, use on the "
                 "supported classes of index.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if date_index and not has_freq:
             warnings.warn(
@@ -969,7 +969,7 @@ class TimeSeriesModel(base.LikelihoodModel):
                 " associated frequency information and so will be"
                 " ignored when e.g., forecasting.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if date_index and not is_monotonic:
             warnings.warn(
@@ -977,7 +977,7 @@ class TimeSeriesModel(base.LikelihoodModel):
                 " monotonic and so will be ignored when e.g."
                 " forecasting.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if has_nonconsecutive_periods:
             warnings.warn(
@@ -988,7 +988,7 @@ class TimeSeriesModel(base.LikelihoodModel):
                 " CustomBusinessDay) if the gaps follow a calendar rule, or"
                 " reindex the data to consecutive periods.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         # Construct the internal index

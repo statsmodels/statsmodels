@@ -1439,7 +1439,7 @@ class KalmanFilter(Representation):
                 "direct is not used by impulse_responses and is deprecated. It"
                 " will be removed after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         # We need to add an additional step, since the first simulated value
@@ -2788,13 +2788,17 @@ def _check_dynamic(dynamic, start, end, nobs):
         raise ValueError("Dynamic prediction cannot begin prior to the"
                          " first observation in the sample.")
     elif dynamic >= end:
-        warn("Dynamic prediction specified to begin after the end of"
-             " prediction, and so has no effect.", ValueWarning, stacklevel=2)
+        warn(
+            "Dynamic prediction specified to begin after the end of"
+            " prediction, and so has no effect.",
+            ValueWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
         return None, 0
     elif dynamic >= nobs:
         warn("Dynamic prediction specified to begin during"
              " out-of-sample forecasting period, and so has no"
-             " effect.", ValueWarning, stacklevel=2)
+             " effect.", ValueWarning, stacklevel=_stacklevel_outside_statsmodels())
         return None, 0
 
     # Get the total size of the desired dynamic forecasting component

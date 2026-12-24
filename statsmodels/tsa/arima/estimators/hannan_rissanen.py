@@ -11,7 +11,10 @@ from scipy.signal import lfilter
 
 from statsmodels.regression.linear_model import OLS, yule_walker
 from statsmodels.tools._validation.validation import _check_complex
-from statsmodels.tools.sm_exceptions import EstimationWarning
+from statsmodels.tools.sm_exceptions import (
+    EstimationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.params import SARIMAXParams
@@ -371,7 +374,7 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
                     "non-stationary or non-invertible parameters. The "
                     "estimates from the second step are returned instead.",
                     EstimationWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
     # TODO: Gomez and Maravall (2001) or Gomez (1998)
