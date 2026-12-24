@@ -72,14 +72,18 @@ def _initial_value(name: str, option: _Option) -> Any:
             f"which is not one of {exc}. The default {name}={option.default!r} "
             "is used.",
             RuntimeWarning,
-            stacklevel=2,
+            # fixed: _initial_value only runs while statsmodels/__init__.py
+            # imports this module, and the level counts from here to the
+            # import statement of the user
+            stacklevel=4,
         )
         return option.default
 
 
-_VALUES: dict[str, Any] = {
-    name: _initial_value(name, option) for name, option in _REGISTRY.items()
-}
+_VALUES: dict[str, Any] = {}
+# a loop, as a comprehension adds a frame on some versions of Python
+for _name, _option in _REGISTRY.items():
+    _VALUES[_name] = _initial_value(_name, _option)
 
 
 def _check_name(name: Any) -> str:

@@ -134,7 +134,7 @@ def _check_complex(obj, name):
         "Complex data with a nonzero imaginary part are deprecated and will "
         "raise a TypeError after statsmodels 0.18 is released.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return obj
 
@@ -880,7 +880,7 @@ def required_int_like(value: Any, name: str, strict: bool = False) -> int:
         "0.18 is released. Use int_like, which is typed to return an int "
         "unless optional=True.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return int_like(value, name, optional=False, strict=strict)
 

@@ -16,6 +16,7 @@ import pandas as pd
 from statsmodels.tools._validation import is_int_like, match_by_labels, string_like
 from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.data import _to_pandas
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 HAVE_PATSY = False
 HAVE_FORMULAIC = False
@@ -106,7 +107,7 @@ def _check_data(data):
             "deprecated and will be removed in a future version of statsmodels. "
             "DataFrames are the only supported data structure.",
             DeprecationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
 
@@ -842,7 +843,11 @@ class FormulaManager:
             else:
                 _eval_env = eval_env
                 if isinstance(eval_env, patsy.eval.EvalEnvironment):
-                    warnings.warn(EVAL_ENV_WARNING, FutureWarning, stacklevel=2)
+                    warnings.warn(
+                        EVAL_ENV_WARNING,
+                        FutureWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
                 elif not is_int_like(eval_env, strict=True):
                     raise TypeError("context (eval_env) must be an int or a dict.")
             if prediction and not isinstance(formula, patsy.design_info.DesignInfo):
@@ -900,7 +905,11 @@ class FormulaManager:
                 from patsy.eval import EvalEnvironment
 
                 if isinstance(eval_env, EvalEnvironment):
-                    warnings.warn(EVAL_ENV_WARNING, FutureWarning, stacklevel=2)
+                    warnings.warn(
+                        EVAL_ENV_WARNING,
+                        FutureWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
 
                     ns = eval_env._namespaces
                     _eval_env = {}
