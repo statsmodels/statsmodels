@@ -436,10 +436,10 @@ class Factor(Model):
            always random, the optimizer ran once, and the order of the
            columns was that of an eigen decomposition, not sorted.
         """
-        method = self.method.lower()
+        method = string_like(self.method, "method", options=("pa", "ml"))
         if method == "pa":
             return self._fit_pa(maxiter=maxiter, tol=tol)
-        elif method == "ml":
+        else:  # method == "ml"
             if rng is not None:
                 rng = check_random_state(rng)
             max_restarts = int_like(max_restarts, "max_restarts")
@@ -448,9 +448,6 @@ class Factor(Model):
                     f"max_restarts must be nonnegative, got {max_restarts}"
                 )
             return self._fit_ml(start, em_iter, opt_method, opt, rng, max_restarts)
-        else:
-            msg = f"Unknown factor extraction approach '{self.method}'"
-            raise ValueError(msg)
 
     def _fit_pa(self, maxiter=50, tol=1e-8):
         """
@@ -1015,18 +1012,22 @@ class FactorResults:
         --------
         factor_rotation : subpackage that implements rotation methods
         """
-        if method not in [
-            "varimax",
-            "quartimax",
-            "biquartimax",
-            "equamax",
-            "oblimin",
-            "parsimax",
-            "parsimony",
-            "biquartimin",
-            "promax",
-        ]:
-            raise ValueError(f"Unknown rotation method {method}")
+        method = string_like(
+            method,
+            "method",
+            options=(
+                "varimax",
+                "quartimax",
+                "biquartimax",
+                "equamax",
+                "oblimin",
+                "parsimax",
+                "parsimony",
+                "biquartimin",
+                "promax",
+            ),
+            lower=False,
+        )
 
         if method in [
             "varimax",

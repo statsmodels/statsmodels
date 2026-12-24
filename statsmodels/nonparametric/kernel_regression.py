@@ -356,11 +356,9 @@ class KernelReg(GenericKDE):
             return bw
         else:
             # The user specified a bandwidth selection method e.g., 'cv_ls'
-            if bw not in ("cv_ls", "aic", "normal_reference"):
-                raise ValueError(
-                    f"bw must be one of 'cv_ls', 'aic' or 'normal_reference', "
-                    f"got {bw!r}"
-                )
+            bw = string_like(
+                bw, "bw", options=("cv_ls", "aic", "normal_reference"), lower=False
+            )
             self._bw_method = bw
             X = np.std(self.exog, axis=0)
             h0 = 1.06 * X * self.nobs ** (-1.0 / (4 + self.k_vars))

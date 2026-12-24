@@ -25,7 +25,12 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools._validation import array_like, bool_like, int_like
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    int_like,
+    string_like,
+)
 from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.rng_qrng import check_random_state
@@ -244,10 +249,9 @@ def _handle_missing(endog, exog, extra, missing, missing_idx):
     rows that a formula already dropped from endog and exog; the extra
     arrays still have these rows.
     """
-    if missing not in ("none", "drop", "raise"):
-        raise ValueError(
-            f"missing must be one of 'none', 'drop', or 'raise', got {missing!r}"
-        )
+    missing = string_like(
+        missing, "missing", options=("none", "drop", "raise"), lower=False
+    )
     if missing == "none":
         return endog, exog, extra
 

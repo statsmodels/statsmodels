@@ -1137,6 +1137,15 @@ def test_handle_data_errors():
         sm_data.handle_missing(rng.standard_normal(5), missing="omit")
 
 
+@pytest.mark.parametrize("missing", [None, 1, b"drop"])
+def test_missing_not_a_string(missing):
+    x = np.arange(5.0)
+    with pytest.raises(TypeError, match="missing must be a string"):
+        sm_data.handle_data(x, x, missing=missing)
+    with pytest.raises(TypeError, match="missing must be a string"):
+        sm_data.handle_missing(x, missing=missing)
+
+
 def test_data_class_factory_patsy():
     patsy = pytest.importorskip("patsy")
     df = pd.DataFrame({"y": [1.0, 2.0, 4.0, 3.0], "x": [0.5, 1.0, 2.5, 2.0]})

@@ -14,7 +14,7 @@ import warnings
 import numpy as np
 from scipy import optimize, spatial
 
-from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
 
 try:
@@ -262,11 +262,9 @@ class GenericKDE:
                 raise ValueError("bw must be positive, or 0 for discrete variables")
         else:
             # The user specified a bandwidth selection method
-            if bw not in ("normal_reference", "cv_ml", "cv_ls"):
-                raise ValueError(
-                    f"bw must be one of 'normal_reference', 'cv_ml', or "
-                    f"'cv_ls', got {bw!r}"
-                )
+            bw = string_like(
+                bw, "bw", options=("normal_reference", "cv_ml", "cv_ls"), lower=False
+            )
             self._bw_method = bw
             # Workaround to avoid instance methods in __dict__
             if bw == "normal_reference":

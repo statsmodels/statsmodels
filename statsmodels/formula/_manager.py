@@ -391,11 +391,9 @@ class _FormulaOption:
 
     @formula_engine.setter
     def formula_engine(self, value: Literal["patsy", "formulaic"]) -> None:
-        if value not in self._allowed_options:
-            allowed = " or ".join(self._allowed_options)
-            raise ValueError(f"Invalid formula engine option. Must be {allowed}.")
-
-        self._formula_engine = value
+        self._formula_engine = string_like(
+            value, "formula_engine", options=self._allowed_options, lower=False
+        )
 
     @property
     def ordering(self):
@@ -411,11 +409,12 @@ class _FormulaOption:
 
     @ordering.setter
     def ordering(self, value: str):
-        if value not in ("degree", "sort", "none", "legacy"):
-            raise ValueError(
-                "Invalid ordering option. Must be 'degree', 'sort', 'none', or 'legacy'."
-            )
-        self._ordering = value
+        self._ordering = string_like(
+            value,
+            "ordering",
+            options=("degree", "sort", "none", "legacy"),
+            lower=False,
+        )
 
 
 class _Default:

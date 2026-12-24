@@ -1129,12 +1129,14 @@ def _survdiff(time, status, group, weight_type, gr, entry=None,
 
     weights = None
     if weight_type is not None:
-        weight_type = weight_type.lower()
+        weight_type = string_like(
+            weight_type, "weight_type", options=("gb", "tw", "fh")
+        )
         if weight_type == "gb":
             weights = nrisk_tot
         elif weight_type == "tw":
             weights = np.sqrt(nrisk_tot)
-        elif weight_type == "fh":
+        else:  # weight_type == "fh"
             if "fh_p" not in kwargs:
                 msg = "weight_type type 'fh' requires specification of fh_p"
                 raise ValueError(msg)
@@ -1150,8 +1152,6 @@ def _survdiff(time, status, group, weight_type, gr, entry=None,
             weights = sp**fh_p
             weights = np.roll(weights, 1)
             weights[0] = 1
-        else:
-            raise ValueError("weight_type not implemented")
 
     dfs = len(gr) - 1
     r = np.vstack(nrisk) / np.clip(nrisk_tot, 1e-10, np.inf)[None, :]  # each line is timeseries of r's. line per group
