@@ -384,7 +384,20 @@ class ProcessMLE(base.LikelihoodModel):
        nonzero imaginary part is deprecated and gives a ``FutureWarning``. It will
        raise a ``TypeError`` after statsmodels 0.18 is released.
 
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame for ``exog_scale``, ``exog_smooth``, ``exog_noise``,
+       ``time`` or ``groups`` is paired with endog by position, with a
+       ``LabelMatchingWarning`` where matching by label would change the
+       result. After statsmodels 0.18 is released, it is matched by label,
+       as now with the option ``future.match_labels``, see
+       :ref:`labelled_inputs`.
+
     """
+
+    # inputs with one row for each observation, see Model._row_inputs; the
+    # other design matrices of from_formula have the rows of the data
+    _row_inputs = ("time", "groups")
 
     def __init__(
         self,
@@ -398,6 +411,7 @@ class ProcessMLE(base.LikelihoodModel):
         cov=None,
         **kwargs,
     ):
+        from statsmodels.base.data import _match_extra_rows
 
         exog_scale = _check_complex(exog_scale, "exog_scale")
         exog_smooth = _check_complex(exog_smooth, "exog_smooth")
@@ -412,6 +426,7 @@ class ProcessMLE(base.LikelihoodModel):
             "time": time,
             "groups": groups,
         }
+        extra = _match_extra_rows(type(self).__name__, endog, extra, kwargs)
         endog, exog, extra = _handle_missing(endog, exog, extra, missing, missing_idx)
         exog_scale = extra["exog_scale"]
         exog_smooth = extra["exog_smooth"]
