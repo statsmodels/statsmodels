@@ -1,0 +1,4 @@
+- ``ProcessMLE.covariance`` and the ``covariance`` method of its results pair
+  the rows of ``time`` and of the scale and smooth data by position and give a
+  ``LabelMatchingWarning`` where matching by label, which they will do after
+  statsmodels 0.18 is released, would change the result. :pr:`12522`
