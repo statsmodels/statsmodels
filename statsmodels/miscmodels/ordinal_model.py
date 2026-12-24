@@ -89,6 +89,15 @@ class OrderedModel(GenericLikelihoodModel):
     offset : array_like, optional
         Offset is added to the linear prediction with coefficient equal to 1.
         1-d with one value for each observation.
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame is paired
+           with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
     distr : {"probit", "logit"} or distribution instance, optional
         The default is currently 'probit' which uses the normal distribution
         and corresponds to an ordered Probit model. The distribution is
@@ -146,8 +155,15 @@ class OrderedModel(GenericLikelihoodModel):
     """
 
     _formula_max_endog = np.inf
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("offset",)
 
     def __init__(self, endog, exog, offset=None, distr="probit", **kwds):
+        from statsmodels.base.data import _match_extra_rows
+
+        offset = _match_extra_rows(
+            type(self).__name__, endog, {"offset": offset}, kwds
+        )["offset"]
 
         if distr == "probit":
             self.distr = stats.norm

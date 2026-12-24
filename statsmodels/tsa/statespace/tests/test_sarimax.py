@@ -4237,3 +4237,43 @@ def test_ndarray_endog_with_dates(freq):
     fcast_pd = res_pd.forecast(3)
     assert fcast_pd.index.equals(expected_index)
     assert_allclose(fcast.to_numpy(), fcast_pd.to_numpy())
+
+
+@pytest.mark.parametrize("rounding", [False, True])
+@pytest.mark.parametrize("order", [(3, 0, 1), (4, 1, 1), (6, 0, 2)])
+def test_start_params_collinear_lags(order, rounding, monkeypatch):
+    # The residuals that stand in for the MA terms are those of an AR(2 q)
+    # model. All q lags of them are linear combinations of the lags of endog
+    # if p >= 3 q. Whether the zero singular values were dropped depended on the
+    # rounding, which differs between platforms: the starting parameters were
+    # huge on Windows ARM64 and Pyodide, and the AR part was set to zero with a
+    # warning.
+    p, d, q = order
+    rng = np.random.default_rng(20261224)
+    if rounding:
+        # errors of a few units in the last place, as on another platform
+        pinv = np.linalg.pinv
+
+        def pinv_rounding(a, **kwargs):
+            ulps = rng.integers(-16, 17, size=a.shape)
+            return pinv(a * (1 + ulps * np.finfo(float).eps), **kwargs)
+
+        monkeypatch.setattr(np.linalg, "pinv", pinv_rounding)
+    for _ in range(20):
+        endog = rng.standard_normal(200)
+        if d:
+            endog = np.cumsum(endog)
+        mod = sarimax.SARIMAX(endog, order=order, enforce_invertibility=False)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", EstimationWarning)
+            ar, ma = np.split(mod.start_params[:-1], [p])
+        # The starting parameters with the smallest norm are orthogonal to the
+        # combinations of the columns that are zero
+        y = np.diff(endog) if d else endog
+        x = np.column_stack([y[2 * q - i : -i] for i in range(1, 2 * q + 1)])
+        ar_long = np.linalg.lstsq(x, y[2 * q :], rcond=None)[0]
+        for i in range(q):
+            combination = np.zeros(p)
+            combination[i] = 1
+            combination[i + 1 : i + 1 + 2 * q] = -ar_long
+            assert_allclose(ma[i], combination @ ar, atol=1e-10)

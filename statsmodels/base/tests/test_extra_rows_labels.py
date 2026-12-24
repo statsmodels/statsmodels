@@ -20,7 +20,10 @@ import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from statsmodels.gam.generalized_additive_model import GLMGam, LogitGam
 from statsmodels.gam.smooth_basis import BSplines, CubicSplines, CyclicCubicSplines
+from statsmodels.genmod.qif import QIFAutoregressive
+from statsmodels.miscmodels.ordinal_model import OrderedModel
 from statsmodels.othermod.betareg import BetaModel
+from statsmodels.regression.process_regression import ProcessMLE
 from statsmodels.sandbox.regression.gmm import IV2SLS
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 from statsmodels.treatment.treatment_effects import TreatmentEffect
@@ -110,8 +113,64 @@ def _logit_gam(d, smooth):
     return LogitGam(d["binary"], smoother, 1.0).fit(method="newton", disp=0).params
 
 
+def _ordered(d, offset):
+    mod = OrderedModel(d["count"].clip(upper=2), d["exog"][["x1"]], offset=offset)
+    return mod.fit(method="bfgs", disp=0).params
+
+
+def _qif(d, groups):
+    mod = sm.QIF(d["mixed"], d["exog"], groups, cov_struct=QIFAutoregressive())
+    return mod.fit().params
+
+
+def _process(name):
+    # the log-likelihood at fixed parameters
+    def loglike(d, value):
+        kwds = {
+            "exog_scale": d["exog"][["x1"]],
+            "exog_smooth": d["exog"][["x1"]],
+            "exog_noise": d["exog"][["x1"]],
+            "time": d["weights"],
+            "groups": d["groups"],
+        }
+        kwds[name] = value
+        mod = ProcessMLE(d["endog"], d["exog"][["const"]], **kwds)
+        return mod.loglike(np.array([0.1, 0.2, 0.3, 0.4]))
+
+    return loglike
+
+
 # name: (input name, builder of the input from the data, fit with the input)
 CASES = {
+    "Logit-offset": (
+        "offset",
+        lambda d: d["weights"],
+        lambda d, v: sm.Logit(d["binary"], d["exog"], offset=v).fit(disp=0).params,
+    ),
+    "Probit-offset": (
+        "offset",
+        lambda d: d["weights"].to_frame(),
+        lambda d, v: sm.Probit(d["binary"], d["exog"], offset=v).fit(disp=0).params,
+    ),
+    "OrderedModel-offset": ("offset", lambda d: d["weights"], _ordered),
+    "QIF-groups": ("groups", lambda d: d["groups"], _qif),
+    "ProcessMLE-time": ("time", lambda d: d["weights"], _process("time")),
+    "ProcessMLE-groups": ("groups", lambda d: d["groups"], _process("groups")),
+    "ProcessMLE-exog_scale": (
+        "exog_scale",
+        lambda d: d["exog"][["x2"]],
+        _process("exog_scale"),
+    ),
+    "ProcessMLE-exog_smooth": (
+        "exog_smooth",
+        lambda d: d["exog"][["x2"]],
+        _process("exog_smooth"),
+    ),
+    "ProcessMLE-exog_noise": (
+        "exog_noise",
+        lambda d: d["exog"][["x2"]],
+        _process("exog_noise"),
+    ),
     "GEE-dep_data": (
         "dep_data",
         lambda d: d["groups"],
@@ -437,7 +496,110 @@ def _cluster_ways_glm(d, groups):
     return _poisson(d).fit(cov_type="cluster", cov_kwds=cov_kwds).bse
 
 
+FORMULA_CASES = {
+    "Logit": (
+        "weights",
+        lambda df, v: smf.logit("b ~ x1", df, offset=v).fit(disp=0).params,
+    ),
+    "OrderedModel": (
+        "weights",
+        lambda df, v: (
+            OrderedModel.from_formula("c ~ x1", df, offset=v)
+            .fit(method="bfgs", disp=0)
+            .params
+        ),
+    ),
+    "QIF": (
+        "groups",
+        lambda df, v: sm.QIF.from_formula("y ~ x1", groups=v, data=df).fit().bse,
+    ),
+    "ProcessMLE": (
+        "weights",
+        lambda df, v: ProcessMLE.from_formula(
+            "y ~ 1",
+            df,
+            scale_formula="0 + x1",
+            smooth_formula="0 + x1",
+            time=v,
+            groups="g",
+        ).loglike(np.array([0.1, 0.2, 0.3])),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(FORMULA_CASES))
+@pytest.mark.parametrize("option", [False, True])
+def test_formula_missing(data, case, option):
+    # matched to the rows of the data, including a row with a missing value
+    name, fit = FORMULA_CASES[case]
+    levels = pd.Categorical(data["count"].clip(upper=2), ordered=True)
+    df = data["exog"].assign(
+        y=data["mixed"], b=data["binary"], c=levels, g=data["groups"]
+    )
+    df.loc["r5", "x1"] = np.nan
+    value = data[name]
+    perm = value.iloc[data["perm"]]
+    by_position = _quiet(fit, df, perm.to_numpy())
+    matched = _quiet(fit, df, value.to_numpy())
+    assert not np.allclose(by_position, matched)
+    with option_context("future.match_labels", option):
+        assert_allclose(_quiet(fit, df, value), matched, rtol=1e-7)
+        if option:
+            assert_allclose(_quiet(fit, df, perm), matched, rtol=1e-7)
+        else:
+            with pytest.warns(LabelMatchingWarning) as rec:
+                assert_allclose(np.asarray(fit(df, perm)), by_position, rtol=1e-7)
+            assert len([w for w in rec if w.category is LabelMatchingWarning]) == 1
+            assert rec[0].filename == __file__
+
+
+def test_mnlogit_offset_not_matched(data):
+    # MNLogit ignores the offset, so its order does not change the result
+    perm = data["weights"].iloc[data["perm"]]
+    with pytest.warns(FutureWarning, match="offset is ignored") as rec:
+        sm.MNLogit(data["count"].clip(upper=2), data["exog"], offset=perm)
+    assert not [w for w in rec if w.category is LabelMatchingWarning]
+
+
+@pytest.mark.parametrize("formula", [False, True])
+@pytest.mark.parametrize("option", [False, True])
+def test_prediction_weights_new_exog(data, option, formula):
+    # weights are matched to the rows of the exog of the prediction
+    if formula:
+        df = data["exog"].assign(y=data["endog"])
+        res = smf.ols("y ~ x1", df).fit()
+        new = df.iloc[:4]
+    else:
+        res = sm.OLS(data["endog"], data["exog"]).fit()
+        new = data["exog"].iloc[:4]
+    weights = pd.Series([1.0, 4.0, 16.0, 2.0], index=new.index)
+
+    def se_obs(w):
+        return res.get_prediction(new, weights=w).se_obs
+
+    matched = _quiet(se_obs, weights.to_numpy())
+    with option_context("future.match_labels", option):
+        assert_allclose(_quiet(se_obs, weights), matched)
+        if option:
+            assert_allclose(_quiet(se_obs, weights.iloc[::-1]), matched)
+        else:
+            with pytest.warns(LabelMatchingWarning, match="get_prediction") as rec:
+                result = se_obs(weights.iloc[::-1])
+            assert len(rec) == 1
+            assert rec[0].filename == __file__
+            assert_allclose(result, se_obs(weights.to_numpy()[::-1]))
+        # one weight for all rows and exog without labels
+        expected = _quiet(se_obs, 4.0)
+        assert_allclose(_quiet(se_obs, pd.Series([4.0], index=["z"])), expected)
+
+
 ROW_CASES = {
+    "OLS.get_prediction-weights": (
+        lambda d: d["weights"],
+        lambda d, v: (
+            sm.OLS(d["endog"], d["exog"]).fit().get_prediction(weights=v).se_obs
+        ),
+    ),
     "GLMGam.predict-exog_smooth": (lambda d: d["exog"]["x2"], _gam_predict),
     "OLS.fit-groups-list": (lambda d: d["groups"], _cluster_ways),
     "GLM.fit-groups-list": (lambda d: d["groups"], _cluster_ways_glm),
