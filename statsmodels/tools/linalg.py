@@ -93,7 +93,7 @@ def stationary_solve(r, b):
             "The Toeplitz correlation matrix or one of its leading submatrices "
             "is singular, the solution is NaN.",
             SingularMatrixWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return np.full(b.shape, np.nan)
 
