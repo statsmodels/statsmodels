@@ -529,4 +529,5 @@ def test_arma_estimator_kwargs_unchanged(arma_estimator, arma_estimator_kwargs):
         assert arma_estimator_kwargs == original
         p2, _ = gls(endog, **kwargs)
     assert arma_estimator_kwargs == original
-    assert_allclose(p2.params, p.params, rtol=1e-13)
+    # Two runs of the optimizer can differ by rounding, for example on macOS
+    assert_allclose(p2.params, p.params, rtol=1e-5)

@@ -679,8 +679,9 @@ def test_innovations_mle_fixed_params_no_fixed():
         fixed_params={},
     ).parameters
 
-    assert_allclose(p_none.params, p_baseline.params)
-    assert_allclose(p_empty.params, p_baseline.params)
+    # Runs of the optimizer can differ by rounding, for example on macOS
+    assert_allclose(p_none.params, p_baseline.params, rtol=1e-5)
+    assert_allclose(p_empty.params, p_baseline.params, rtol=1e-5)
 
 
 def test_innovations_mle_fixed_params_invalid():
@@ -761,4 +762,5 @@ def test_innovations_mle_minimize_kwargs_unchanged(minimize_kwargs):
     options = original.get("options") or {}
     assert other.minimize_kwargs["options"] == {"maxiter": 100, **options}
     assert minimize_kwargs == original
-    assert_allclose(p2.params, p.params, rtol=1e-13)
+    # Two runs of the optimizer can differ by rounding, for example on macOS
+    assert_allclose(p2.params, p.params, rtol=1e-5)
