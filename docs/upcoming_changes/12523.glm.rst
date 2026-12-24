@@ -1,0 +1,3 @@
+- ``df_resid`` and ``df_model`` of ``fit_constrained`` of ``GLM``, ``Poisson``
+  and the other discrete models are those of the constrained model. They were
+  wrong if ``exog`` was collinear or had more columns than rows. :pr:`12523`
