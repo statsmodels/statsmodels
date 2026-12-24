@@ -411,6 +411,16 @@ def test_common_level_restricted_analytic():
     assert_equal(res.nobs_diffuse, 1)
 
 
+def simulate_without_variation(ssm):
+    sim = ssm.simulation_smoother()
+    sim.simulate(
+        measurement_disturbance_variates=np.zeros(ssm.nobs * ssm.k_endog),
+        state_disturbance_variates=np.zeros(ssm.nobs * ssm.k_posdef),
+        initial_state_variates=np.zeros(ssm.k_states),
+    )
+    return sim
+
+
 class CheckSSMResults:
     atol = 1e-14
     rtol = 1e-07
@@ -448,12 +458,12 @@ class CheckSSMResults:
 
     def test_forecasts(self, rtol_diffuse=None):
         actual = self.results_a.forecasts
-        desired = self.results_a.forecasts
+        desired = self.results_b.forecasts
         self.check_object(actual, desired, rtol_diffuse)
 
     def test_forecasts_error(self, rtol_diffuse=None):
         actual = self.results_a.forecasts_error
-        desired = self.results_a.forecasts_error
+        desired = self.results_b.forecasts_error
         self.check_object(actual, desired, rtol_diffuse)
 
     def test_forecasts_error_cov(self, rtol_diffuse=None):
@@ -543,12 +553,6 @@ class CheckSSMResults:
 
     # - Smoothed intermediate tests ------------------------------------------
 
-    @pytest.mark.skip("This is not computed in the univariate method or by KFAS.")
-    def test_smoothing_error(self, rtol_diffuse=None):
-        actual = self.results_a.smoothing_error
-        desired = self.results_b.smoothing_error
-        self.check_object(actual, desired, rtol_diffuse)
-
     def test_scaled_smoothed_estimator(self, rtol_diffuse=1e-5):
         actual = self.results_a.scaled_smoothed_estimator
         desired = self.results_b.scaled_smoothed_estimator
@@ -596,22 +600,25 @@ class CheckSSMResults:
 
     # - Simulation smoother results tests ------------------------------------
 
-    @pytest.mark.xfail(reason="No sim_a attribute", raises=AttributeError, strict=True)
-    def test_simulation_smoothed_state(self):
-        assert_allclose(self.sim_a.simulated_state, self.sim_a.simulated_state)
+    # Without random variation, the simulations are the smoothed values
 
-    @pytest.mark.xfail(reason="No sim_a attribute", raises=AttributeError, strict=True)
+    def test_simulation_smoothed_state(self):
+        assert_allclose(
+            self.sim_a.simulated_state, self.results_a.smoothed_state, atol=1e-10
+        )
+
     def test_simulation_smoothed_measurement_disturbance(self):
         assert_allclose(
             self.sim_a.simulated_measurement_disturbance,
-            self.sim_a.simulated_measurement_disturbance,
+            self.results_a.smoothed_measurement_disturbance,
+            atol=1e-10,
         )
 
-    @pytest.mark.xfail(reason="No sim_a attribute", raises=AttributeError, strict=True)
     def test_simulation_smoothed_state_disturbance(self):
         assert_allclose(
             self.sim_a.simulated_state_disturbance,
-            self.sim_a.simulated_state_disturbance,
+            self.results_a.smoothed_state_disturbance,
+            atol=1e-10,
         )
 
 
@@ -652,6 +659,12 @@ class CheckApproximateDiffuseMixin:
         )
         assert_equal(self.results_b.initial_diffuse_state_cov, None)
 
+    def test_smoothing_error(self):
+        # This is not computed by KFAS
+        actual = self.results_a.smoothing_error
+        desired = self.results_b.smoothing_error
+        self.check_object(actual, desired, None)
+
 
 class CheckKFASMixin:
     """
@@ -668,6 +681,12 @@ class CheckKFASMixin:
 
         # Set some attributes that KFAS does not compute
         cls.results_b.smoothed_state_autocov = None
+
+        # KFAS has the forecasts of the multivariate method, but the errors of
+        # the univariate method
+        cls.results_b.forecasts = None
+        # KFAS sets the errors of missing observations to 0
+        cls.results_b.forecasts_error[np.isnan(cls.ssm.endog)] = np.nan
 
         # Remove the Kalman gain matrix since KFAS computes it using the
         # non-univariate method
@@ -701,6 +720,7 @@ class CheckVAR1(CheckSSMResults):
         if filter_univariate:
             cls.ssm.filter_univariate = True
         cls.results_a = cls.ssm.smooth()
+        cls.sim_a = simulate_without_variation(cls.ssm)
         cls.d = cls.results_a.nobs_diffuse
 
     def test_nobs_diffuse(self):
@@ -887,6 +907,7 @@ class CheckDFM(CheckSSMResults):
         if filter_univariate:
             cls.ssm.filter_univariate = True
         cls.results_a = cls.ssm.smooth()
+        cls.sim_a = simulate_without_variation(cls.ssm)
         cls.d = cls.results_a.nobs_diffuse
 
     def test_nobs_diffuse(self):
@@ -934,6 +955,7 @@ class CheckDFMCollapsed(CheckSSMResults):
             cls.ssm.filter_univariate = True
         cls.ssm.filter_collapsed = True
         cls.results_a = cls.ssm.smooth()
+        cls.sim_a = simulate_without_variation(cls.ssm)
         cls.d = cls.results_a.nobs_diffuse
 
     def test_nobs_diffuse(self):
@@ -952,13 +974,6 @@ class TestDFMCollapsed_Approx(CheckApproximateDiffuseMixin, CheckDFMCollapsed):
     approximate_diffuse_variance = 1e9
 
 
-# FIXME: do not leave this commented-out
-# Note: we cannot test against KFAS, since it does not support collapsed
-# filtering
-# class TestDFMCollapsed_KFAS(CheckKFASMixin, TestDFMCollapsed):
-#     results_path = os.path.join(
-#         current_path, 'results', '')
-
 # - TODO: additional tests ---------------------------------------------------
 # - Local level model, above
 # - Local linear trend model, above
@@ -967,7 +982,11 @@ class TestDFMCollapsed_Approx(CheckApproximateDiffuseMixin, CheckDFMCollapsed):
 # - simulation smoother
 
 
-@pytest.mark.xfail
+@pytest.mark.xfail(
+    reason="Exact diffuse initialization of an irrelevant state is not stable",
+    raises=AssertionError,
+    strict=True,
+)
 def test_irrelevant_state():
     # This test records a case in which exact diffuse initialization leads to
     # numerical problems, because the existence of an irrelevant state

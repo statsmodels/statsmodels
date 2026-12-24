@@ -694,8 +694,6 @@ def tolerance_int_poisson(
 
     Notes
     -----
-    Verified against R package tolerance `poistol.int`.
-
     .. versionchanged:: 0.16.0
 
        Complex ``count``, ``exposure``, ``prob``, ``exposure_new`` and ``alpha`` with a

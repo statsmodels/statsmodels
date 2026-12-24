@@ -27,6 +27,7 @@ from statsmodels.regression.linear_model import (
     RegressionResultsWrapper,
 )
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tools.tools import _ensure_2d
 
 _MOVED = {
@@ -50,8 +51,7 @@ def _warn_deprecated(name, replacement=None):
             f"{prefix} is deprecated and will be removed in statsmodels "
             f"0.18.0. Use {replacement} instead."
         )
-    # stacklevel 3: the caller of the deprecated function or class
-    warnings.warn(msg, FutureWarning, stacklevel=3)
+    warnings.warn(msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
 
 
 class IV2SLS(LikelihoodModel):
@@ -717,7 +717,7 @@ def maxabs(x):
         "removed in statsmodels 0.18.0. Use "
         "numpy.max(numpy.abs(x)) instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return _base_gmm._maxabs(x)
 
@@ -730,7 +730,7 @@ def __getattr__(name):
             f"{new_path}.{name}. The old location is deprecated and will be "
             "removed in statsmodels 0.18.0.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return getattr(_MOVED[name], name)
     if name == "results_class_dict":
@@ -739,7 +739,7 @@ def __getattr__(name):
             "by statsmodels and is deprecated. It will be removed in "
             "statsmodels 0.18.0.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _base_gmm._results_class_dict
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

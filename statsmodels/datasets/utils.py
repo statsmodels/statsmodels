@@ -14,6 +14,7 @@ import numpy as np
 from pandas import Index, read_csv, read_stata
 
 from statsmodels.tools._validation import is_int_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def webuse(data, baseurl="https://www.stata-press.com/data/r11/", as_df=None):
@@ -56,7 +57,7 @@ def webuse(data, baseurl="https://www.stata-press.com/data/r11/", as_df=None):
             "deprecated and will be removed after statsmodels 0.18 is "
             "released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     url = urljoin(baseurl, data+".dta")
     return read_stata(url)
@@ -511,7 +512,7 @@ def check_internet(url=None):
         "deprecated and will be removed after statsmodels 0.18 is released. "
         "Open the url with urllib.request.urlopen instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return _check_internet(url)
 

@@ -132,7 +132,10 @@ from statsmodels.tools._validation import (
     string_like,
 )
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import maybe_unwrap_results
 
 _mice_data_example_1 = """
@@ -308,7 +311,7 @@ class MICEData:
                 f"variables and {'is' if one else 'are'} dropped. "
                 f"{'It is' if one else 'They are'} not in MICEData.data.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         self.history_callback = history_callback
@@ -1385,7 +1388,7 @@ def _check_use_t(use_t, method):
             "now, or use_t=False to keep the normal distribution and silence "
             "this warning.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         use_t = False
     return use_t
@@ -1434,7 +1437,7 @@ def _restriction_inverse(cov, k):
             "covariance of constraints does not have full rank. The number "
             f"of constraints is {k:d}, but rank is {rank:d}",
             ValueWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         k = rank
     return np.linalg.pinv(cov), k

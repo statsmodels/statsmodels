@@ -29,7 +29,11 @@ from statsmodels.tools._validation import (
 from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.docstring import Docstring, remove_parameters
 from statsmodels.tools.docstring_helpers import Appender, Substitution
-from statsmodels.tools.sm_exceptions import EstimationWarning, SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    EstimationWarning,
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tsa.arima_process import arma2ma
 from statsmodels.tsa.base import tsa_model
 from statsmodels.tsa.base.prediction import PredictionResults
@@ -258,7 +262,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
                 'When using deterministic, trend must be "n" and '
                 "seasonal must be False.",
                 SpecificationWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         self._lags, self._hold_back = self._check_lags(
             lags, int_like(hold_back, "hold_back", optional=True)
@@ -490,7 +494,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
                     f"number of parameters in the model. Covariance matrix "
                     f"has not been adjusted for the sample size.",
                     EstimationWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         res = AutoRegResults(
             self,
@@ -1374,7 +1378,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
                 'model_df="regressors" to keep the current one and silence '
                 "this warning.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             model_df = "regressors"
         if isinstance(model_df, str):

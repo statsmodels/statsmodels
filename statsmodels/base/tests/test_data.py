@@ -27,17 +27,6 @@ from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning, MissingDataError
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 
-# FIXME: do not leave commented-out, enable or move/remove
-# class TestDates:
-#    @classmethod
-#    def setup_class(cls):
-#        nrows = 10
-#        cls.dates_result = cls.dates_results = rs.random(nrows)
-#
-#    def test_dates(self):
-#        np.testing.assert_equal(data.wrap_output(self.dates_input, 'dates'),
-#                                self.dates_result)
-
 
 class TestArrays:
     @classmethod
@@ -1146,6 +1135,15 @@ def test_handle_data_errors():
         sm_data.handle_data({"y": [1.0, 2.0]}, None)
     with pytest.raises(ValueError, match="missing must be one of"):
         sm_data.handle_missing(rng.standard_normal(5), missing="omit")
+
+
+@pytest.mark.parametrize("missing", [None, 1, b"drop"])
+def test_missing_not_a_string(missing):
+    x = np.arange(5.0)
+    with pytest.raises(TypeError, match="missing must be a string"):
+        sm_data.handle_data(x, x, missing=missing)
+    with pytest.raises(TypeError, match="missing must be a string"):
+        sm_data.handle_missing(x, missing=missing)
 
 
 def test_data_class_factory_patsy():

@@ -283,17 +283,8 @@ def check_cop_rvs(cop, rvs=None, nobs=2000, k=10, use_pdf=True, rng=None):
 
     freq = freq.ravel()
     count_pdf = count_pdf.ravel()
-    mask = count_pdf < 2
-    if mask.sum() > 5:
-        cp = count_pdf[mask]
-        cp = np.concatenate([cp, [nobs - cp.sum()]])
-        fr = freq[mask]
-        cp = np.concatenate([fr, [nobs - fr.sum()]])
-    else:
-        fr = freq.ravel()
-        cp = count_pdf.ravel()
 
-    chi2_test = stats.chisquare(freq.ravel(), count_pdf.ravel())
+    chi2_test = stats.chisquare(freq, count_pdf)
     return chi2_test, rvs
 
 
@@ -1491,10 +1482,6 @@ class CheckCopula:
     )
     pdf_u = None
     cdf_u = None
-
-    def _est_visualization(self):
-        sample = self.copula.rvs(10000)
-        assert sample.shape == (10000, 2)
         # h = sns.jointplot(sample[:, 0], sample[:, 1], kind='hex')
         # h.set_axis_labels('X1', 'X2', fontsize=16)
 
@@ -1558,7 +1545,7 @@ class CheckModernCopula(CheckCopula):
         assert isinstance(rvs, np.ndarray)
         assert np.issubdtype(rvs.dtype, np.float64)
 
-    @pytest.mark.parametrize("seed", ["random_state", "generator", "qmc", 0])
+    @pytest.mark.parametrize("seed", ["random_state", "generator", 0])
     def test_seed(self, seed):
         if seed == "random_state":
             seed1 = np.random.RandomState(0)
@@ -1566,13 +1553,6 @@ class CheckModernCopula(CheckCopula):
         elif seed == "generator":
             seed1 = np.random.default_rng(0)
             seed2 = 0
-        elif seed == "qmc":
-            if not hasattr(stats, "qmc"):
-                pytest.skip("QMC not available")
-            else:
-                pytest.xfail("QMC not working")
-            seed1 = stats.qmc.Halton(2)
-            seed2 = stats.qmc.Halton(2)
         else:
             seed1 = 0
             seed2 = np.random.default_rng(0)
@@ -1828,7 +1808,8 @@ class TestStudentTCopula(CheckModernCopula):
     ]
 
     def test_cdf(self):
-        pytest.skip("Not implemented.")
+        with pytest.raises(NotImplementedError):
+            self.copula.cdf(self.u)
 
     def test_rvs(self):
         super().test_rvs()

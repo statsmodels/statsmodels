@@ -2793,7 +2793,7 @@ class MLEModel(_MLEModelBase):
                 "Exogenous array provided, but additional data"
                 " is not required. `exog` argument ignored.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         return exog
@@ -3455,7 +3455,7 @@ class MLEResults(_MLEResultsBase):
                 " Some results objects, e.g., degrees of freedom,"
                 " expect only one of the two to be set.",
                 ModelWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         # This only excludes explicitly burned (usually approximate diffuse)
         # periods but does not exclude exact diffuse periods. This is
@@ -4108,7 +4108,7 @@ class MLEResults(_MLEResultsBase):
                 "No supported index is available. The `states`"
                 " DataFrame uses a generated integer index",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         return self._states
 

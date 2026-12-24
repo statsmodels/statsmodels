@@ -69,7 +69,10 @@ from statsmodels.tools._validation import (
     string_like,
 )
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 # Gauss-Legendre weights
 glw = [
@@ -242,7 +245,7 @@ def _check_which(which, linear):
             "statsmodels 0.18.0. Use which='linear' instead of linear=True "
             "and which='mean' instead of linear=False.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         if which != "mean":
             raise ValueError("linear and which cannot both be set")
@@ -263,7 +266,7 @@ def _check_prior_sd(value, name):
             f"{name} must be a float. A str or a bool is deprecated and will "
             "raise a TypeError after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=4,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     value = float_like(value, name)
     if value == 0 or np.isnan(value):
@@ -274,7 +277,7 @@ def _check_prior_sd(value, name):
             "absolute value, which is deprecated and will raise a ValueError "
             "after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=4,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         value = -value
     return value
@@ -728,7 +731,11 @@ class _BayesMixedGLM(base.Model):
             if not r.success:
                 gnorm = np.sqrt(np.sum(r.jac**2))
                 msg = f"Laplace fitting did not converge, |gradient|={gnorm:.6f}"
-                warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    ConvergenceWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
             hess = approx_fprime(r.x, grad)
             cov = np.linalg.inv(hess)
@@ -1149,7 +1156,9 @@ class _VariationalBayesMixedGLM:
             )
             if not mm.success:
                 warnings.warn(
-                    "VB fitting did not converge", ConvergenceWarning, stacklevel=2
+                    "VB fitting did not converge",
+                    ConvergenceWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         finally:
             self.verbose = verbose_save

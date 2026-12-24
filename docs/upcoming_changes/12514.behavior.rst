@@ -1,0 +1,6 @@
+- Warnings issued by statsmodels point at the line of the calling code, not at a
+  line inside statsmodels or in a library that statsmodels calls, such as SciPy.
+  With the default filters, Python shows a warning once for each line, so the
+  same warning can now appear once for each calling line. A filter on the
+  ``module`` of a statsmodels warning no longer matches; filter on the category
+  or the message instead. :pr:`12514`

@@ -9,6 +9,7 @@ from numpy.lib.recfunctions import structured_to_unstructured
 import pandas as pd
 
 from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 try:
     import polars as pl
@@ -104,7 +105,7 @@ def interpret_data(data, colnames=None, rownames=None):
         "0.18 is released. Use the values, columns and index of the "
         "DataFrame directly.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     if isinstance(data, np.ndarray):
         values = np.asarray(data)

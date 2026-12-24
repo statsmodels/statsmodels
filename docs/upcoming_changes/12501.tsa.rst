@@ -1,0 +1,3 @@
+- ``NewsResults.summary_impacts`` shows a single impacted variable or impact
+  date in the title of a table without rows, as in a table with rows, and not
+  as a column. :pr:`12501`

@@ -1107,10 +1107,6 @@ class TestGEE:
             assert_almost_equal(mdf.params, cf[j], decimal=6)
             assert_almost_equal(mdf.standard_errors(), se[j], decimal=6)
 
-        # FIXME: do not leave commented-out
-        # Check for run-time exceptions in summary
-        # print(mdf.summary())
-
     def test_autoregressive(self):
 
         dep_params_true = [0, 0.589208623896, 0.559823804948]
@@ -4730,6 +4726,50 @@ def test_autoregressive_no_right_bracket(ratio):
         model.fit(scale=1.0)
 
 
+@pytest.mark.parametrize(
+    "time, dist_func",
+    [
+        ([0, 1, 1, 2], None),
+        # two columns, identical rows
+        ([[0, 0], [1, 2], [1, 2], [2, 3]], None),
+        # distinct times that dist_func does not tell apart
+        ([0, 1, 1.25, 2], lambda x, y: np.abs(np.floor(x) - np.floor(y)).sum()),
+    ],
+    ids=["1d", "2d", "dist_func"],
+)
+def test_autoregressive_tied_times(time, dist_func):
+    # Observations at distance 0 have a working correlation of 1, so that
+    # the working correlation matrix is singular and there is no estimate.
+    # Only the second of the three groups has a tie.
+    rng = np.random.default_rng(92713)
+    time = np.asarray(time, dtype=float)
+    distinct = time.copy()
+    distinct[:] = np.arange(4).reshape((4,) + (1,) * (time.ndim - 1))
+    time = np.concatenate((distinct, time, distinct))
+    groups = np.repeat(["a", "b", "c"], 4)
+    exog = np.column_stack((np.ones(12), rng.standard_normal(12)))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(12)
+
+    ar = cov_struct.Autoregressive(grid=False, dist_func=dist_func)
+    model = gee.GEE(endog, exog, groups, time=time, cov_struct=ar)
+    cmat = 0.5 ** ar._dist[1]
+    assert np.linalg.matrix_rank(cmat) == 3
+    match = r"distinct times within each group.* 1 group\(s\), for example group b,"
+    with pytest.raises(ValueError, match=match):
+        model.fit()
+
+    # dep_params is not estimated, so that ties do not matter: with the
+    # initial value of 0 the fit is least squares
+    ar = cov_struct.Autoregressive(grid=False, dist_func=dist_func)
+    model = gee.GEE(
+        endog, exog, groups, time=time, cov_struct=ar, update_dep=False
+    )
+    result = model.fit()
+    assert_allclose(
+        result.params, np.linalg.lstsq(exog, endog, rcond=None)[0], rtol=1e-10
+    )
+
+
 def test_autoregressive_equal_objective():
     # With a perfect fit all residuals are zero, so the objective is flat and
     # there is no interior minimum.
@@ -6886,3 +6926,56 @@ def test_margeff_ordinal_offset():
     res = _ordinal_margeff_model(offset=offset).fit()
     with pytest.raises(NotImplementedError, match="Margins with offset"):
         res.get_margeff()
+
+
+@pytest.mark.parametrize(
+    "cov_type, error, match",
+    [
+        ("bogus", ValueError, "cov_type must be one of"),
+        (None, TypeError, "cov_type must be a string"),
+        (b"naive", TypeError, "cov_type must be a string"),
+    ],
+)
+def test_invalid_cov_type_raises(cov_type, error, match):
+    rng = np.random.default_rng(20261224)
+    exog = np.column_stack((np.ones(40), rng.standard_normal(40)))
+    endog = rng.standard_normal(40)
+    model = gee.GEE(endog, exog, groups=np.arange(40) // 4)
+    with pytest.raises(error, match=match):
+        model.fit(cov_type=cov_type)
+    params = model.fit().params
+    with pytest.raises(error, match=match):
+        gee.GEEResults(model, params, np.eye(2), 1.0, cov_type=cov_type)
+
+
+def test_nested_dep_data_none_raises():
+    rng = np.random.default_rng(20261224)
+    endog = rng.standard_normal(40)
+    with pytest.raises(TypeError, match="dep_data must be array_like"):
+        gee.GEE(
+            endog,
+            np.ones((40, 1)),
+            groups=np.arange(40) // 4,
+            cov_struct=cov_struct.Nested(),
+        )
+
+
+@pytest.mark.parametrize("kind", ["list", "Series"])
+def test_nested_dep_data_1d(kind):
+    # a 1-d dep_data is one column
+    rng = np.random.default_rng(20261224)
+    exog = np.column_stack((np.ones(40), rng.standard_normal(40)))
+    endog = rng.standard_normal(40) + np.repeat(rng.standard_normal(10), 4)
+    groups = np.arange(40) // 4
+    sub = np.arange(40) // 2
+    dep_data = sub.tolist() if kind == "list" else pd.Series(sub)
+
+    def fit(data):
+        model = gee.GEE(
+            endog, exog, groups=groups, cov_struct=cov_struct.Nested(), dep_data=data
+        )
+        return model.fit()
+
+    result, expected = fit(dep_data), fit(sub[:, None])
+    assert_allclose(result.params, expected.params, rtol=1e-12)
+    assert_allclose(result.bse, expected.bse, rtol=1e-12)

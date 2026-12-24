@@ -42,7 +42,6 @@ class TestSVAR:
         B = np.asarray([["E", 0, 0], [0, "E", 0], [0, 0, "E"]], dtype="U")
         results = SVAR(data, svar_type="AB", A=A, B=B).fit(maxlags=3)
         cls.res1 = results
-        # cls.res2 = results_svar.SVARdataResults()
         from .results import results_svar_st
 
         cls.res2 = results_svar_st.results_svar1_small
@@ -939,6 +938,20 @@ def test_svar_solver(solver):
     gap_end = ref["loglike_hat"] - model.loglike(theta)
     assert gap_start > 1.0
     assert gap_end < 0.05 * gap_start
+
+
+@pytest.mark.parametrize("solver", ["nm", "ncg", "powell", "cg", "newton"])
+def test_svar_solver_reaches_maximum(solver):
+    # From the default start values, all these solvers stopped short of the
+    # maximum of this model with small entries in B. nm and ncg reported
+    # convergence there, with log-likelihoods more than 100 too low.
+    ref = results_svar_vars.ab
+    model = SVAR(_macro_data(), svar_type="AB", A=_UNIT_LOWER, B=_DIAG)
+    # whether bfgs reports convergence depends on the platform
+    with warns_or_none(ConvergenceWarning, match="Maximum Likelihood optim"):
+        res = model.fit(maxlags=3, solver=solver)
+    assert_allclose(res.A, ref["A"], rtol=1e-3)
+    assert_allclose(np.abs(res.B), np.abs(ref["B"]), rtol=1e-3)
 
 
 def test_svar_solver_invalid():

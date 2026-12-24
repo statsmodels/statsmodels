@@ -10,6 +10,8 @@ import warnings
 
 import numpy as np
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 
 class StandardizeTransform:
     """
@@ -53,7 +55,7 @@ class StandardizeTransform:
             "StandardizeTransform is deprecated and will be removed after "
             "statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         data = np.asarray(data)
         self.mean = data.mean(0)
