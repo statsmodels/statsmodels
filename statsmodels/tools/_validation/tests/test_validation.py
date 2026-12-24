@@ -2,6 +2,7 @@ from collections import OrderedDict
 from decimal import Decimal
 from enum import IntEnum
 from fractions import Fraction
+from functools import partial
 import sys
 from types import MappingProxyType
 import typing
@@ -11,6 +12,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from statsmodels.regression.linear_model import OLS
+from statsmodels.stats.power import NormalIndPower
 from statsmodels.tools._validation import (
     PandasWrapper,
     array_like,
@@ -29,6 +32,7 @@ from statsmodels.tools._validation.validation import (
     _right_squeeze,
     _to_float,
 )
+from statsmodels.tsa.stattools import acf
 
 
 @pytest.fixture(params=[True, False])
@@ -1038,7 +1042,8 @@ def _check_flag(flag, stacklevel=None):
 
 
 def test_bool_like_stacklevel():
-    # The default points at the caller of bool_like, here _check_flag
+    # The default points at the first caller outside statsmodels. Test modules
+    # count as user code, so that is _check_flag
     with pytest.warns(FutureWarning, match="Passing flag of type str") as record:
         _check_flag("yes")
     assert len(record) == 1
@@ -1078,7 +1083,8 @@ NUMBER_LIKE = pytest.mark.parametrize(
 
 @NUMBER_LIKE
 def test_number_like_stacklevel(func, value, expected):
-    # The default points at the caller of the conversion, here _check_number
+    # The default points at the first caller outside statsmodels. Test modules
+    # count as user code, so that is _check_number
     with pytest.warns(FutureWarning, match="Passing number of type ndarray") as record:
         _check_number(func, value)
     assert len(record) == 1
@@ -1099,6 +1105,45 @@ def test_number_like_stacklevel_keyword_only(func, value, expected):
     # The positional arguments end before stacklevel
     with pytest.raises(TypeError):
         func(value, "number", False, False, 3)
+
+
+SERIES = np.random.default_rng(0).standard_normal(50)
+
+
+@pytest.mark.parametrize(
+    "func, name",
+    [
+        (partial(acf, SERIES, fft="yes"), "fft"),
+        (partial(acf, SERIES, nlags=np.array([3])), "nlags"),
+        (partial(acf, SERIES, alpha=np.array([0.05])), "alpha"),
+        # conf_int checks alpha in a helper that it calls
+        (
+            partial(
+                OLS(SERIES, np.ones(50)).fit().get_prediction().conf_int,
+                alpha=np.array([0.05]),
+            ),
+            "alpha",
+        ),
+        (
+            partial(
+                NormalIndPower().power,
+                0.5,
+                nobs1=20,
+                alpha=0.05,
+                alternative="2s",
+            ),
+            "alternative",
+        ),
+    ],
+    ids=["bool_like", "int_like", "float_like", "float_like-nested", "string_like"],
+)
+def test_warning_points_at_user_code(func, name):
+    # Functions of statsmodels that check their arguments, directly or in
+    # another function of statsmodels: the warning shows the line of the user
+    line = sys._getframe().f_lineno + 2
+    with pytest.warns(FutureWarning, match=name) as record:
+        func()
+    assert {(w.filename, w.lineno) for w in record} == {(__file__, line)}
 
 
 @pytest.mark.parametrize(
