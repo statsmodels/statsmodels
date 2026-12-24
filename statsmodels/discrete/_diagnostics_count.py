@@ -14,7 +14,11 @@ from statsmodels.discrete.discrete_model import Poisson
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.base import LimitedIterationMixin
-from statsmodels.tools.sm_exceptions import InvalidTestWarning, SingularMatrixWarning
+from statsmodels.tools.sm_exceptions import (
+    InvalidTestWarning,
+    SingularMatrixWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 def _combine_bins(edge_index, x):
@@ -248,7 +252,9 @@ def test_chisquare_prob(results, probs, bin_edges=None):
         # TODO: Warning shows up in Monte Carlo loop, skip for now
 
         warnings.warn(
-            "auxiliary model is rank deficient", SingularMatrixWarning, stacklevel=2
+            "auxiliary model is rank deficient",
+            SingularMatrixWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     statistic = chi2_stat
@@ -508,7 +514,7 @@ def _test_poisson_dispersion_generic(
         ex_list.append(score_obs)
 
     if exog_new_control is not None:
-        ex_list.append(score_obs)
+        ex_list.append(exog_new_control)
 
     if len(ex_list) > 1:
         ex = np.column_stack(ex_list)
@@ -628,7 +634,9 @@ def test_poisson_zeroinflation_jh(results_poisson, exog_infl=None):
         import warnings
 
         warnings.warn(
-            "Test is only valid if model is Poisson", InvalidTestWarning, stacklevel=2
+            "Test is only valid if model is Poisson",
+            InvalidTestWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     nobs = results_poisson.model.endog.shape[0]

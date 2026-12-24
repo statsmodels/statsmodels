@@ -1,0 +1,8 @@
+- With ``freq_weights`` that differ within a panel unit,
+  ``cov_type="hac-panel"`` of ``GLM`` without lags and without
+  ``use_correction="cluster"`` counts the distinct units for
+  ``df_correction`` and issues a ``FutureWarning``. A frequency weight of a
+  unit stands for identical copies of the whole unit, so the number of units
+  is not defined for such weights, and this will raise a ``ValueError`` after
+  statsmodels 0.18 is released. Give every row of a unit the same weight, use
+  ``cov_type="hac-groupsum"``, or pass ``df_correction=False``. :issue:`2827`, :pr:`12362`

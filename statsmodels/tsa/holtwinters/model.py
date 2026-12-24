@@ -28,7 +28,7 @@ from scipy.special import inv_boxcox
 from scipy.stats import boxcox
 
 from statsmodels.base.optimizer import _basinhopping_rng
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     dict_like,
@@ -39,17 +39,16 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.base.tsa_model import TimeSeriesModel
 from statsmodels.tsa.exponential_smoothing.ets import (
     _initialization_heuristic,
     _initialization_simple,
 )
-from statsmodels.tsa.holtwinters import (
-    _exponential_smoothers as smoothers,
-    _smoothers as py_smoothers,
-)
+from statsmodels.tsa.holtwinters import _exponential_smoothers as smoothers
 from statsmodels.tsa.holtwinters._exponential_smoothers import HoltWintersArgs
-from statsmodels.tsa.holtwinters._smoothers import (
+from statsmodels.tsa.holtwinters._smoothers import PY_SMOOTHERS as _PY_SMOOTHERS
+from statsmodels.tsa.holtwinters._transform import (
     to_restricted,
     to_unrestricted,
 )
@@ -71,17 +70,27 @@ SMOOTHERS = {
     (None, None): smoothers.holt__,
 }
 
-PY_SMOOTHERS = {
-    ("mul", "add"): py_smoothers.holt_win_add_mul_dam,
-    ("mul", "mul"): py_smoothers.holt_win_mul_mul_dam,
-    ("mul", None): py_smoothers.holt_win__mul,
-    ("add", "add"): py_smoothers.holt_win_add_add_dam,
-    ("add", "mul"): py_smoothers.holt_win_mul_add_dam,
-    ("add", None): py_smoothers.holt_win__add,
-    (None, "add"): py_smoothers.holt_add_dam,
-    (None, "mul"): py_smoothers.holt_mul_dam,
-    (None, None): py_smoothers.holt__,
+# Names that ExponentialSmoothing does not use. They are deprecated and kept
+# until statsmodels 0.18 is released. PY_SMOOTHERS is the pure-Python twin of
+# SMOOTHERS, kept in _smoothers as the reference for testing the Cython
+# smoothers.
+_DEPRECATED = {
+    "PY_SMOOTHERS": _PY_SMOOTHERS,
 }
+
+
+def __getattr__(name):
+    if name in _DEPRECATED:
+        warnings.warn(
+            f"statsmodels.tsa.holtwinters.model.{name} is not used by "
+            "ExponentialSmoothing and is deprecated. It will be removed after "
+            "statsmodels 0.18 is released. ExponentialSmoothing uses the "
+            "smoothers in SMOOTHERS.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return _DEPRECATED[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def opt_wrapper(func):
@@ -226,8 +235,7 @@ class ExponentialSmoothing(TimeSeriesModel):
     -----
     This is a full implementation of the holt winters exponential smoothing as
     per [1]_. This includes all the unstable methods as well as the stable
-    methods. The implementation of the library covers the functionality of the
-    R library as much as possible whilst still being Pythonic.
+    methods.
 
     See the notebook `Exponential Smoothing
     <../examples/notebooks/generated/exponential_smoothing.html>`__
@@ -467,7 +475,7 @@ class ExponentialSmoothing(TimeSeriesModel):
                 '"initial_seasonal.<j>" for j=0,...,m-1, where m is '
                 "seasonal_periods, to fix the initial seasonal values.",
                 FutureWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if "smoothing_level" in values:
@@ -561,7 +569,7 @@ class ExponentialSmoothing(TimeSeriesModel):
                     "make the average effect zero, as for longer seasons. "
                     "Pass both values to keep the current result.",
                     FutureWarning,
-                    stacklevel=4,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 return
             # The last value makes the average effect zero: the values sum
@@ -923,7 +931,9 @@ class ExponentialSmoothing(TimeSeriesModel):
                 "Model has no free parameters to estimate. Set "
                 "optimized=False to suppress this warning"
             )
-            warnings.warn(message, EstimationWarning, stacklevel=3)
+            warnings.warn(
+                message, EstimationWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
             data = data.unpack_parameters(params)
             data.params = params
             data.mask = sel
@@ -1017,7 +1027,7 @@ class ExponentialSmoothing(TimeSeriesModel):
             warnings.warn(
                 "Optimization failed to converge. Check mle_retvals.",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         params[sel] = res.x
 
@@ -1103,9 +1113,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         -----
         This is a full implementation of the holt winters exponential smoothing
         as per [1]_. This includes all the unstable methods as well as the
-        stable methods. The implementation of the library covers the
-        functionality of the R library as much as possible whilst still
-        being Pythonic.
+        stable methods.
 
         The parameters are ordered
 

@@ -842,17 +842,6 @@ def test_var_to_vecm():
             )
 
 
-# Commented out since JMulTi shows the same det. terms for both VEC & VAR repr.
-# def test_var_rep_det():
-#     for ds in datasets:
-#         for dt in dt_s_list:
-#             if dt != "n":
-#                 err_msg = build_err_msg(ds, dt, "VAR repr. deterministic")
-#                 obtained = 0  # not implemented since the same values as VECM
-#                 desired = results_ref[ds][dt]["est"]["VAR deterministic"]
-#                 assert_allclose(obtained, desired, rtol, atol, False, err_msg)
-
-
 def test_log_like():
     for ds in datasets:
         for dt in ds.dt_s_list:
@@ -2392,6 +2381,73 @@ def test_llf_real(deterministic, k_ar_diff, coint_rank, seasons, expected):
     assert_allclose(res.llf, gauss, rtol=1e-9)
 
 
+@pytest.mark.parametrize("k_ar_diff", [0, 3])
+@pytest.mark.parametrize("coint_rank", [0, 1, 2])
+@pytest.mark.parametrize("deterministic", ["n", "ci", "cili"])
+def test_vecm_fit_reparameterized(k_ar_diff, coint_rank, deterministic):
+    # GH 9081: the model of an invertible linear transformation of the data
+    # is the transformed model. The moment matrices of the residuals were
+    # inverted, which squares the condition number of about 2e6 of this
+    # transformation, and the fitted values were off by up to 2e3 relative
+    # and the log-likelihood by up to 1.1 relative. The West German
+    # interest and inflation data are also used for the JMulTi references.
+    endog = e6.load_pandas().data[["Dp", "R"]].to_numpy()
+    transform = np.array([[1.0, 1.0], [0.0, 1e-6]])
+    kwargs = {
+        "k_ar_diff": k_ar_diff,
+        "coint_rank": coint_rank,
+        "deterministic": deterministic,
+    }
+    expected = VECM(endog, **kwargs).fit()
+    actual = VECM(endog @ transform, **kwargs).fit()
+    recovered = np.linalg.solve(transform.T, actual.fittedvalues.T).T
+    assert_allclose(recovered, expected.fittedvalues, rtol=1e-6)
+    log_jacobian = np.linalg.slogdet(transform)[1]
+    assert_allclose(actual.llf + actual.nobs * log_jacobian, expected.llf, rtol=1e-8)
+
+
+@pytest.mark.parametrize("scale", [1e-8, 1e-4, 1e4, 1e8])
+def test_vecm_change_measurement_units(scale):
+    # GH 9081: measuring the inflation in other units only rescales the
+    # estimates. The moment matrices of the residuals were inverted, and the
+    # fitted values were off by 5e-11 to 5e-3 relative.
+    endog = e6.load_pandas().data[["Dp", "R"]].to_numpy()
+    units = np.array([scale, 1.0])
+    kwargs = {"k_ar_diff": 3, "coint_rank": 1, "deterministic": "cili"}
+    expected = VECM(endog, **kwargs).fit()
+    actual = VECM(endog * units, **kwargs).fit()
+    assert_allclose(actual.fittedvalues / units, expected.fittedvalues, rtol=1e-11)
+    # The first row of beta is normalized to 1
+    assert_allclose(actual.beta * units[:, None] / scale, expected.beta, rtol=1e-11)
+    assert_allclose(actual.alpha * scale / units[:, None], expected.alpha, rtol=1e-11)
+    gamma_units = np.outer(units, 1 / np.tile(units, 3))
+    assert_allclose(actual.gamma / gamma_units, expected.gamma, rtol=1e-11)
+    sigma_units = np.outer(units, units)
+    assert_allclose(actual.sigma_u / sigma_units, expected.sigma_u, rtol=1e-11)
+    # the log of the Jacobian of the change of units
+    llf = actual.llf + actual.nobs * np.log(scale)
+    assert_allclose(llf, expected.llf, rtol=1e-11)
+
+
+@pytest.mark.parametrize("case", ["duplicate", "zero", "lags"])
+def test_vecm_singular_short_run_regressors(case):
+    # An exogenous constant next to the constant of deterministic="co", a
+    # zero exogenous variable and more short-run regressors than
+    # observations do not identify the short-run coefficients. The rank is
+    # checked explicitly, not by a failing factorization.
+    endog = e6.load_pandas().data[["Dp", "R"]].to_numpy()
+    nobs = endog.shape[0]
+    if case == "duplicate":
+        model = VECM(endog, exog=np.ones((nobs, 1)), deterministic="co")
+    elif case == "zero":
+        model = VECM(endog, exog=np.zeros((nobs, 1)))
+    else:
+        # 5 observations and 12 lagged differences
+        model = VECM(endog[:12], k_ar_diff=6)
+    with pytest.raises(np.linalg.LinAlgError, match="Singular matrix"):
+        model.fit()
+
+
 @pytest.mark.parametrize("coint_rank", [5, 7])
 def test_vecm_coint_rank_above_neqs(coint_rank):
     # A coint_rank above neqs was accepted silently: the model is the one
@@ -2825,3 +2881,24 @@ def test_vecm_missing_exog_coint_raise_and_length():
     assert_allclose(res.det_coef_coint, expected.det_coef_coint, rtol=1e-12)
     with pytest.raises(ValueError, match="exog_coint must have as many rows"):
         VECM(endog, exog_coint=exog_coint[1:], missing="drop")
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+@pytest.mark.parametrize("name", ["k_ar_diff", "seasons", "first_season"])
+def test_options_numpy_int_scalar(name, int_type):
+    # A NumPy integer kept its dtype in the index arithmetic. With 200
+    # observations int8 overflowed and uint8 wrapped around, so that fit or
+    # predict raised
+    rng = np.random.default_rng(1)
+    trend = np.cumsum(rng.standard_normal(200))
+    data = trend[:, None] * [1.0, 1.0, 0.5] + rng.standard_normal((200, 3))
+    options = {"k_ar_diff": 2, "seasons": 4, "first_season": 1}
+    expected = VECM(data, coint_rank=1, deterministic="co", **options).fit()
+    options[name] = int_type(options[name])
+    res = VECM(data, coint_rank=1, deterministic="co", **options).fit()
+    assert_allclose(res.alpha, expected.alpha, rtol=1e-12)
+    assert_allclose(res.beta, expected.beta, rtol=1e-12)
+    assert_allclose(res.gamma, expected.gamma, rtol=1e-12)
+    assert_allclose(res.det_coef, expected.det_coef, rtol=1e-12)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(res.predict(steps=3), expected.predict(steps=3), rtol=1e-12)

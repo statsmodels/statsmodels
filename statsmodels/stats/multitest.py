@@ -12,6 +12,7 @@ from typing import NamedTuple
 import numpy as np
 
 from statsmodels.stats._knockoff import RegressionFDR
+from statsmodels.tools._validation.validation import _to_float
 
 __all__ = [
     "LocalFDRCorrectionResult",
@@ -24,7 +25,7 @@ __all__ = [
     "multipletests",
 ]
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
@@ -440,12 +441,18 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
     are also available in the function ``multipletests``, as ``method="fdr_bh"`` and
     ``method="fdr_by"``, respectively.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``pvals`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     See Also
     --------
     multipletests
 
     """
-    pvals = np.asarray(pvals)
+    pvals = array_like(pvals, "pvals", dtype=np.floating, mindim=0, allow_complex=False)
     if pvals.ndim != 1:
         raise ValueError("pvals must be 1-dimensional, that is of shape (n,)")
     # alpha == 1 is allowed here: fdrcorrection_twostage legitimately calls
@@ -577,7 +584,7 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     P-values of exactly 0 are an atom of the empirical distribution
     function. Their tail and local false discovery rates are 0, and the
     LCM starts at the proportion of p-values that are 0 and is fitted to
-    the positive p-values, as ``grenander`` in the R package fdrtool does.
+    the positive p-values.
 
     This method assumes that the p-values are independent, are uniformly
     distributed under the null, and have non-increasing densities under
@@ -585,20 +592,20 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
 
     References
     ----------
-    .. [*] U Grenander (1956). On the theory of mortality measurement: part
+    .. [1] U Grenander (1956). On the theory of mortality measurement: part
        II. Scandinavian Actuarial Journal, 39, 125-153.
 
-    .. [*] B Efron, R Tibshirani, J D Storey, and V Tusher (2001). Empirical
+    .. [2] B Efron, R Tibshirani, J D Storey, and V Tusher (2001). Empirical
        Bayes analysis of a microarray experiment. Journal of the American
        Statistical Association, 96:456, 1151-1160.
 
-    .. [*] B Efron (2007). Size, Power and False Discovery Rates. The
+    .. [3] B Efron (2007). Size, Power and False Discovery Rates. The
        Annals of Statistics, 35:4, 1351-1377.
 
-    .. [*] K Strimmer (2008). A unified approach to false discovery rate
+    .. [4] K Strimmer (2008). A unified approach to false discovery rate
        estimation. BMC Bioinformatics, 9, 303.
 
-    .. [*] J A Soloff, D Xiang, and W Fithian (2024). The edge of
+    .. [5] J A Soloff, D Xiang, and W Fithian (2024). The edge of
        discovery: Controlling the local false discovery rate at the
        margin. The Annals of Statistics, 52:2, 580-601.
 
@@ -709,6 +716,10 @@ def fdrcorrection_twostage(
 
            Boolean maxiter is used as documented. True and False were
            used as maxiter=1 and maxiter=0.
+
+       Complex ``pvals`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     iter : None, optional
         Removed keyword that is kept only for backwards compatibility.
         Passing anything other than the default ``None`` raises a
@@ -866,9 +877,15 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
     fdr : ndarray
         A vector of FDR values
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer `zscores` are converted to double. They raised a UFuncTypeError.
+
     References
     ----------
-    .. [*] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
+    .. [1] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
        Model.  Statistical Science 23:1, 1-22.
 
     Examples
@@ -899,6 +916,9 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
     if nbins < 2:
         raise ValueError(f"nbins must be a positive integer >= 2, got {nbins}")
 
+    zscores = _to_float(
+        np.asarray(zscores) if isinstance(zscores, (list, tuple)) else zscores
+    )
     # Bins for Poisson modeling of the marginal Z-score density
     minz = min(zscores)
     maxz = max(zscores)
@@ -989,7 +1009,7 @@ class NullDistribution:
 
     References
     ----------
-    .. [*] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
+    .. [1] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
        Model.  Statistical Science 23:1, 1-22.
 
     Notes
@@ -997,6 +1017,12 @@ class NullDistribution:
     See also:
 
     http://nipy.org/nipy/labs/enn.html#nipy.algorithms.statistics.empirical_pvalue.NormalEmpiricalNull.fdr
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``zscores`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(
@@ -1008,6 +1034,7 @@ class NullDistribution:
         estimate_scale=True,
         estimate_null_proportion=False,
     ):
+        zscores = array_like(zscores, "zscores", dtype=np.floating, allow_complex=False)
 
         # Extract the null z-scores
         ii = np.flatnonzero((zscores >= null_lb) & (zscores <= null_ub))

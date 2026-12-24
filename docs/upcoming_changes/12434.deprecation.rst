@@ -1,0 +1,9 @@
+- ``t_test``, ``f_test``, ``wald_test``, ``cov_params`` (``r_matrix`` and
+  ``other``), ``fit_constrained`` of ``GLM`` and the count models, the
+  constraints of ``RecursiveLS`` and ``GEE``, ``MixedLMResults.t_test``, the
+  MICE tests and ``mv_test`` (``contrast_L`` and the index of ``transform_M``)
+  warn with ``LabelMatchingWarning`` when the columns of a DataFrame
+  restriction matrix are the parameter names in another order or other names,
+  or the index of ``q_matrix`` does not follow the rows of the restriction
+  matrix; after statsmodels 0.18 is released they will be matched by label.
+  String and dict constraints are unchanged. :pr:`12434`

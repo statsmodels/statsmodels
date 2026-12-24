@@ -211,6 +211,11 @@ def do(
     )
 
     if parallel:
+        # The kernels inherit the environment. Without a limit, each kernel
+        # starts one BLAS thread per CPU, and cells that call BLAS in a loop
+        # are so slow that they reach the timeout.
+        for var in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"):
+            os.environ.setdefault(var, "1")
         with futures.ProcessPoolExecutor() as pool:
             for dst in pool.map(func, nbs):
                 print(f"Finished {dst}")

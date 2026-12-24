@@ -5,6 +5,7 @@ Author: Josef Perktold
 """
 
 from statsmodels.stats._multicomp import MultiComparison, TukeyHSDResults, tukeyhsd
+from statsmodels.stats.oneway import _match_groups
 
 __all__ = ["MultiComparison", "TukeyHSDResults", "tukeyhsd"]
 
@@ -83,5 +84,6 @@ def pairwise_tukeyhsd(endog, groups, alpha=0.05, use_var="equal"):
 
     """
 
+    groups = _match_groups(endog, groups, "pairwise_tukeyhsd")
     return MultiComparison(endog, groups).tukeyhsd(alpha=alpha,
                                                    use_var=use_var)

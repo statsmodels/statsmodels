@@ -1,5 +1,6 @@
 from statsmodels.compat.scipy import SP_LT_116
 
+import re
 import warnings
 
 import numpy as np
@@ -100,18 +101,20 @@ Standard errors in parentheses.
         assert_equal(desired, actual)
 
     def test_summarycol_float_format(self):
-        # Test for latex output of summary_col object
+        # Test for latex output of summary_col object. Two decimals: the
+        # parameters of y I are exactly 7.75 and -0.75, which one decimal
+        # rounds up or down depending on the rounding error of the fit.
         desired = r"""
-==========================
-                y I   y II
---------------------------
-const          7.7   12.4
-               (1.1) (3.2)
-x1             -0.7  -1.6
-               (0.2) (0.7)
-R-squared      0.8   0.6
-R-squared Adj. 0.7   0.5
-==========================
+============================
+                y I    y II
+----------------------------
+const          7.75   12.42
+               (1.11) (3.19)
+x1             -0.75  -1.58
+               (0.24) (0.68)
+R-squared      0.77   0.64
+R-squared Adj. 0.69   0.52
+============================
 Standard errors in
 parentheses.
 """
@@ -121,13 +124,13 @@ parentheses.
         y2 = [8, 5, 0, 12, 4]
         reg1 = OLS(y1, x).fit()
         reg2 = OLS(y2, x).fit()
-        actual = summary_col([reg1, reg2], float_format="%0.1f").as_text()
+        actual = summary_col([reg1, reg2], float_format="%0.2f").as_text()
         actual = f"{actual}\n"
 
-        starred = summary_col([reg1, reg2], stars=True, float_format="%0.1f")
-        assert "7.7***" in str(starred)
-        assert "12.4**" in str(starred)
-        assert "12.4***" not in str(starred)
+        starred = summary_col([reg1, reg2], stars=True, float_format="%0.2f")
+        assert "7.75***" in str(starred)
+        assert "12.42**" in str(starred)
+        assert "12.42***" not in str(starred)
 
         assert_equal(_rstrip_txt(actual), desired)
 
@@ -736,7 +739,7 @@ def test_summary_params_model_without_param_names():
     df = pd.DataFrame(rng.standard_normal((60, 3)), columns=["a", "b", "c"])
     df.iloc[:6, 0] = np.nan
     imp = mice.MICEData(df, rng=7)
-    res = mice.MICE("a ~ b + c", OLS, imp).fit(2, 2)
+    res = mice.MICE("a ~ b + c", OLS, imp).fit(2, 2, use_t=False)
     tab = summary_params(res)
     assert list(tab.index) == ["Intercept", "b", "c"]
     expected = np.column_stack([res.params, res.bse, res.tvalues,
@@ -1115,3 +1118,70 @@ def test_summarycol_fixed_effects_before_info_dict():
         "R-squared Adj.",
         "N",
     ]
+
+
+def _info_table(res):
+    # the model information table of summary2 as a dict of label to text
+    table = res.summary2().tables[0].values
+    left = dict(zip(table[:, 0], table[:, 1], strict=True))
+    right = dict(zip(table[:, 2], table[:, 3], strict=True))
+    return left | right
+
+
+def _penalized_results(model):
+    # results with effective degrees of freedom, which are not integers
+    from statsmodels.gam.api import BSplines, GLMGam
+    from statsmodels.regression.penalized import TheilGLS
+
+    rng = np.random.default_rng(20261221)
+    nobs = 60
+    if model == "GLMGam":
+        x = np.sort(rng.uniform(0, 1, nobs))
+        y = np.sin(4 * x) + rng.normal(0, 0.3, nobs)
+        smoother = BSplines(x, df=[8], degree=[3], constraints="center")
+        return GLMGam(y, np.ones((nobs, 1)), smoother=smoother, alpha=[0.5]).fit()
+    exog = add_constant(rng.standard_normal((nobs, 3)))
+    y = exog @ [1.0, 0.5, 0.5, 0.2] + rng.standard_normal(nobs)
+    return TheilGLS(y, exog, r_matrix=[[0, 1, -1, 0]]).fit(pen_weight=1.0)
+
+
+@pytest.mark.parametrize("model", ["GLMGam", "TheilGLS"])
+def test_summary2_fractional_df(model):
+    # summary2 shows degrees of freedom that are not integers with two
+    # decimals, as summary does. Before, they were truncated to integers.
+    from statsmodels.iolib.summary import d_or_f
+
+    res = _penalized_results(model)
+    info = _info_table(res)
+    for label, df in [("Df Model:", res.df_model), ("Df Residuals:", res.df_resid)]:
+        # not an integer, also when rounded to two decimals
+        assert 0.01 < df % 1 < 0.99
+        assert info[label] == f"{df:.2f}"
+        assert info[label] == d_or_f(df).strip()
+
+
+def test_summary2_fractional_df_as_summary():
+    # the same text as in GLMGam.summary (TheilGLS.summary has its own
+    # format with four significant digits)
+    res = _penalized_results("GLMGam")
+    info = _info_table(res)
+    text = res.summary().as_text()
+    for label in ["Df Model:", "Df Residuals:"]:
+        match = re.search(rf"{re.escape(label)}\s+(\S+)", text)
+        assert match.group(1) == info[label]
+
+
+def test_summary2_integer_df():
+    # integer degrees of freedom are shown as integers, as before
+    from statsmodels.iolib.summary2 import summary_model
+
+    rng = np.random.default_rng(20261221)
+    exog = add_constant(rng.standard_normal((40, 2)))
+    y = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(40)
+    res = OLS(y, exog).fit()
+    info = summary_model(res)
+    assert info["Df Model:"] == "     2"
+    assert info["Df Residuals:"] == "    37"
+    info = _info_table(res)
+    assert info["Df Model:"] == "2"
+    assert info["Df Residuals:"] == "37"

@@ -2,7 +2,7 @@
 Author: Terence L van Zyl
 Modified: Kevin Sheppard
 """
-from statsmodels.compat.pandas import MONTH_END, infer_freq
+from statsmodels.compat.pandas import infer_freq
 from statsmodels.compat.pytest import pytest_warns
 from statsmodels.compat.scipy import BASINHOPPING_RNG
 
@@ -26,8 +26,8 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tsa.exponential_smoothing.ets import ETSModel
+import statsmodels.tsa.holtwinters as hw
 from statsmodels.tsa.holtwinters import (
-    PY_SMOOTHERS,
     SMOOTHERS,
     ExponentialSmoothing,
     Holt,
@@ -38,7 +38,10 @@ from statsmodels.tsa.holtwinters._exponential_smoothers import (
     _test_to_restricted,
 )
 from statsmodels.tsa.holtwinters._smoothers import (
+    PY_SMOOTHERS,
     HoltWintersArgs as PyHoltWintersArgs,
+)
+from statsmodels.tsa.holtwinters._transform import (
     to_restricted,
     to_unrestricted,
 )
@@ -121,7 +124,7 @@ def ses():
     for i in range(1, 1200):
         y[i] = y[i - 1] + e[i] - 0.2 * e[i - 1]
     y = y[200:]
-    index = pd.date_range("2000-1-1", periods=y.shape[0], freq=MONTH_END)
+    index = pd.date_range("2000-1-1", periods=y.shape[0], freq="ME")
     return pd.Series(y, index=index, name="y")
 
 
@@ -365,18 +368,17 @@ class TestHoltWinters:
         ).fit(start_params=self.start_params)
         assert_almost_equal(fit1.forecast(4), [61.3083, 37.3730, 46.9652, 51.5578], 3)
 
-    # FIXME: this is passing 2019-05-22 on some platforms; what has changed?
-    @pytest.mark.xfail(reason="Optimizer does not converge", strict=False)
-    def test_forecast(self):
-        fit1 = ExponentialSmoothing(
-            self.aust,
-            seasonal_periods=4,
-            trend="add",
-            seasonal="add",
-        ).fit(method="bh", use_brute=True)
-        assert_almost_equal(
-            fit1.forecast(steps=4), [60.9542, 36.8505, 46.1628, 50.1272], 3
+    def test_forecast_basinhopping(self):
+        mod = ExponentialSmoothing(
+            self.aust, seasonal_periods=4, trend="add", seasonal="add"
         )
+        rng = np.random.default_rng(0)
+        fit1 = mod.fit(
+            method="bh", use_brute=True, minimize_kwargs={BASINHOPPING_RNG: rng}
+        )
+        fit2 = mod.fit()
+        assert_allclose(fit1.sse, fit2.sse, rtol=1e-6)
+        assert_allclose(fit1.forecast(4), fit2.forecast(4), rtol=1e-4)
 
     def test_simple_exp_smoothing(self):
         fit1 = SimpleExpSmoothing(
@@ -1190,6 +1192,28 @@ def test_equivalence_cython_python_model_usage(hw_twin_case):
     err_cy = cy_func(unrestricted[sel], cy_hw_args)
     _assert_hw_twins_agree(err_py, err_cy, y)
     _assert_hw_twins_agree(err_py, full_residuals(p), y)
+
+
+def test_py_smoothers_deprecated():
+    match = "holtwinters.PY_SMOOTHERS is not used by ExponentialSmoothing"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        from_package = hw.PY_SMOOTHERS
+    # the warning points at the caller
+    assert rec[0].filename == __file__
+    match = "holtwinters.model.PY_SMOOTHERS is not used by ExponentialSmoothing"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        from_model = hw_model.PY_SMOOTHERS
+    assert rec[0].filename == __file__
+    # both names give the Python twin, keyed as SMOOTHERS
+    assert from_package is PY_SMOOTHERS
+    assert from_model is PY_SMOOTHERS
+    assert set(PY_SMOOTHERS) == set(SMOOTHERS)
+    assert "PY_SMOOTHERS" not in hw.__all__
+    # other names still raise
+    with pytest.raises(AttributeError, match="has no attribute 'not_a_name'"):
+        hw.not_a_name  # noqa: B018
+    with pytest.raises(ImportError, match="cannot import name 'not_a_name'"):
+        from statsmodels.tsa.holtwinters.model import not_a_name  # noqa: F401
 
 
 def test_direct_holt_add():
@@ -2360,7 +2384,7 @@ def test_forecast_index_types(ses, index_typ):
     if index_typ == "period":
         index = pd.period_range("2000-1-1", periods=nobs + 36, freq="M")
     elif index_typ == "date_range":
-        index = pd.date_range("2000-1-1", periods=nobs + 36, freq=MONTH_END)
+        index = pd.date_range("2000-1-1", periods=nobs + 36, freq="ME")
     elif index_typ == "range":
         index = pd.RangeIndex(nobs + 36)
         kwargs["seasonal_periods"] = 12

@@ -1,0 +1,8 @@
+- The documentation has the pages of all example notebooks again. Notebooks
+  that reached the time limit of the documentation build, such as
+  ``statespace_varmax``, were missing. :pr:`12484`
+- The pages of results classes list cached attributes with a link and a
+  summary instead of the complete docstring. The ``missing`` parameter of
+  ``Poisson``, ``GeneralizedPoisson`` and ``NegativeBinomialP`` and the
+  method ``DescStatUV.test_kurt`` are documented again, and broken links in
+  the ``formulas`` and ``local_projections`` notebooks are fixed. :pr:`12484`

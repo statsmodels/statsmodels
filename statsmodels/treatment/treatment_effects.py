@@ -39,8 +39,10 @@ from scipy.linalg import block_diag
 from statsmodels.base.gmm import GMM
 from statsmodels.regression.linear_model import WLS
 from statsmodels.stats.contrast import ContrastResults
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.docstring import indent
-from statsmodels.tools.validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _mom_olsex(params, model):
@@ -94,7 +96,16 @@ def ate_ipw(endog, tind, prob, weighted=True, probt=None):
         Potential outcome mean for the untreated (control) group.
     pom1 : float
         Potential outcome mean for the treated group.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    endog = _check_complex(endog, "endog")
     w1 = (tind / prob)
     w0 = (1. - tind) / (1. - prob)
 
@@ -174,9 +185,6 @@ class _TEGMMGeneric1(GMM):
         super().__init__(endog, None, None)
         self.results_select = res_select
         self.__dict__.update(kwargs)
-
-        # there is no exog, set xnames so it is not None
-        self.data.xnames = []
 
         # need information about decomposition of parameters
         if res_select is None:
@@ -573,7 +581,14 @@ class TreatmentEffect:
         The model class should contain endog and exog for the outcome model.
     treatment : array_like
         One-dimensional indicator array for observations with treatment (1)
-        or without (0).
+        or without (0). A boolean indicator (True for treatment) is accepted.
+
+        .. versionchanged:: 0.16.0
+
+           Any other value, for example a treatment coded 1 and 2 or a missing
+           value, raises a ValueError. Before, such a treatment was accepted,
+           and ``ipw``, ``aipw`` and ``aipw_wls`` gave wrong estimates without
+           a warning for a treatment coded, for example, 1 and 2.
     results_select : results instance, optional
         The results instance for the treatment or selection model. It is
         required by all methods except ``ra``.
@@ -605,7 +620,17 @@ class TreatmentEffect:
         # Note _cov_type is only for preliminary estimators,
         # cov in GMM always corresponds to HC0
         self.__dict__.update(kwds)  # currently not used
+        from statsmodels.base.covtype import _match_model_rows
+
+        treatment = _match_model_rows(
+            model, {"treatment": treatment}, "TreatmentEffect"
+        )["treatment"]
         self.treatment = array_like(treatment, "treatment", ndim=1)
+        if not np.isin(self.treatment, [0, 1]).all():
+            raise ValueError(
+                "treatment must be coded 1 for treated and 0 for untreated "
+                "observations (or True and False)"
+            )
         self.treat_mask = treat_mask = (self.treatment == 1)
         ps_bounds = array_like(ps_bounds, "ps_bounds", shape=(2,))
         if not 0 < ps_bounds[0] < ps_bounds[1] < 1:
@@ -830,7 +855,7 @@ class TreatmentEffect:
             "statsmodels 0.18 is released. Create the outcome model and fit "
             "the selection model, then pass both to TreatmentEffect.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         raise NotImplementedError
 

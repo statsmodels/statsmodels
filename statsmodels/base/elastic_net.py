@@ -1,10 +1,17 @@
 import numpy as np
+import pandas as pd
+from pandas.api.types import is_integer_dtype
 
 from statsmodels.base.l1_slsqp import fit_l1_slsqp
 from statsmodels.base.model import Results
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools._validation import (
+    array_like,
+    is_default_index,
+    match_by_labels,
+    string_like,
+)
 
 """
 Elastic net regularization.
@@ -41,6 +48,64 @@ def _nobs(model):
     expanded data.
     """
     return getattr(model, "wnobs", model.nobs)
+
+
+def _match_alpha(alpha, names, func, lookup=False):
+    """
+    Match the labels of a Series of penalty weights to the parameter names
+
+    Parameters
+    ----------
+    alpha : object
+        The penalty weight as given to ``fit_regularized``. Only a Series is
+        changed.
+    names : list
+        The names of the parameters that the weights belong to.
+    func : str
+        The name of the method, used in messages.
+    lookup : bool, optional
+        True if the fit reads the weights with ``alpha[k]``, which looks up
+        the label ``k`` of a Series. Such a Series with labels that are not
+        integers raised a ``KeyError``, and one with integer labels was read
+        by label, which is matching by label if the names are 0, 1, ...,
+        k - 1. In these cases it is matched by label regardless of the
+        option ``future.match_labels``. Otherwise a Series with integer
+        labels is returned unchanged unless it is matched, so that it is
+        read by label as before.
+
+    Returns
+    -------
+    object
+        `alpha` if it is not a Series. A Series with one value is the weight
+        of every parameter if there is more than one parameter, returned as
+        an array, or as a scalar if `lookup` is True. Other Series are paired
+        with the parameters by label or by position (see
+        ``match_by_labels``) and returned as an ndarray, except as described
+        under `lookup`.
+    """
+    if not isinstance(alpha, pd.Series):
+        return alpha
+    names = pd.Index(names)
+    if len(alpha) == 1 and len(names) != 1:
+        # one weight for all of the parameters, as an array of length 1 is,
+        # or as a scalar where alpha[k] is read
+        return alpha.iloc[0] if lookup else alpha.to_numpy()
+    # alpha[k] raises for labels that are not integers, and is the same as
+    # matching by label for the names 0, 1, ..., k - 1
+    integer_labels = is_integer_dtype(alpha.index.dtype)
+    match = match_by_labels(
+        alpha,
+        names=["alpha"],
+        func=func,
+        reference=names,
+        reference_name="the parameter names",
+        always=lookup and (not integer_labels or is_default_index(names)),
+        stacklevel=None,
+    )
+    alpha = match.arrays[0]
+    if lookup and integer_labels and not match.matched:
+        return alpha
+    return alpha.to_numpy()
 
 
 def _gen_npfuncs(k, L1_wt, alpha, loglike_kwds, score_kwds, hess_kwds):
@@ -272,7 +337,21 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
         The penalty weight.  If a scalar, the same penalty weight
         applies to all variables in the model.  If a vector, it
         must have the same length as `params`, and contains a
-        penalty weight for each coefficient.
+        penalty weight for each coefficient.  The index of a Series is
+        matched to the parameter names, see :ref:`labelled_inputs`.
+
+        .. versionchanged:: 0.16.0
+
+           For coordinate descent, a Series whose labels are not integers
+           is matched to the parameter names, and a Series with one value
+           is the weight of every parameter. Before, both raised an
+           exception.
+
+        .. versionchanged:: 0.16.0
+
+           An array with one value is the weight of every parameter, as a
+           scalar is. Before, it raised an IndexError with coordinate
+           descent.
     L1_wt : float, optional
         The fraction of the penalty given to the L1 penalty term.
         Must be between 0 and 1 (inclusive).  If 0, the fit is
@@ -426,16 +505,32 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     score_kwds = {} if score_kwds is None else score_kwds
     hess_kwds = {} if hess_kwds is None else hess_kwds
 
-    if np.isscalar(alpha):
-        alpha = alpha * np.ones(k_exog)
-
     method = string_like(
         method,
         "method",
         options=("coord_descent", "elastic_net", "l1_slsqp"),
         lower=False,
     )
-    if method in ("coord_descent", "elastic_net"):
+    coord_descent = method in ("coord_descent", "elastic_net")
+    alpha = _match_alpha(
+        alpha,
+        model.exog_names,
+        f"{type(model).__name__}.fit_regularized",
+        lookup=coord_descent,
+    )
+    if (
+        not np.isscalar(alpha)
+        and not isinstance(alpha, pd.Series)
+        and np.size(alpha) == 1
+        and k_exog != 1
+    ):
+        # an array with one value is the weight of every parameter, as a
+        # scalar and a Series with one value are
+        alpha = np.asarray(alpha).ravel()[0]
+    if np.isscalar(alpha):
+        alpha = alpha * np.ones(k_exog)
+
+    if coord_descent:
         params, itr, converged = _coord_descent(
             model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
             zero_tol, check_step, loglike_kwds, score_kwds, hess_kwds)

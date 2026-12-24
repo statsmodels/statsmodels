@@ -9,11 +9,11 @@ Created on Sat Mar 09 08:44:49 2013
 Author: Josef Perktold
 """
 
-from statsmodels.compat.platform import PLATFORM_OSX, PLATFORM_WIN
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 from statsmodels.compat.scipy import SP_LT_115
 
 import copy
+import warnings
 
 import numpy as np
 from numpy.testing import (
@@ -24,12 +24,16 @@ from numpy.testing import (
 )
 import pandas as pd
 import pytest
+from scipy import integrate, stats
 
+from statsmodels import option_context
 import statsmodels.stats.power as smp
+from statsmodels.stats.tests.results import results_ttest_power_het
 from statsmodels.stats.tests.test_weightstats import Holder
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     HypothesisTestWarning,
+    LabelMatchingWarning,
     ValueWarning,
 )
 from statsmodels.tools.testing import warns_or_none
@@ -91,16 +95,6 @@ class CheckPowerMixin:
         kwds.update(self.kwds_extra)
         # kwds_extra are used as argument, but not as target for root
         for key in self.kwds:
-            if key == "alpha":
-                if (PLATFORM_WIN and isinstance(self, TestTTPowerOneS1)) or (
-                    PLATFORM_OSX
-                    and isinstance(self, (TestTTPowerOneS1, TestTTPowerTwoS1))
-                ):
-                    pytest.xfail(
-                        f"alpha test failing test {self.__class__} for key {key} on "
-                        f"recent SciPy on Windows and Darwin"
-                    )
-
             value = kwds[key]
             kwds[key] = None
             try:
@@ -120,7 +114,7 @@ class CheckPowerMixin:
     @pytest.mark.matplotlib
     def test_power_plot(self, close_figures):
         if self.cls in [smp.FTestPower, smp.FTestPowerF2]:
-            pytest.skip("skip FTestPower plot_power")
+            pytest.skip("plot_power does not support df_num")
         fig = plt.figure()
         ax = fig.add_subplot(2, 1, 1)
         fig = self.cls().plot_power(
@@ -1409,6 +1403,285 @@ def test_alternative_deprecated_alias(power_func):
         power_func("bogus")
 
 
+def _ttest_power_het_integral(diff, nobs, alpha, s0, s1, df, alternative):
+    # Conditional on V=v, T1 > c iff
+    # Z > (c*s0*sqrt(v/df) - diff*sqrt(nobs))/s1. Integrate this normal
+    # probability against chi-square(df), without any noncentral-t routines.
+    tail_alpha = alpha / 2 if alternative == "two-sided" else alpha
+    lower = stats.t.ppf(tail_alpha, df)
+    upper = stats.t.isf(tail_alpha, df)
+
+    def integrand(v):
+        scale = s0 * np.sqrt(v / df)
+        shift = diff * np.sqrt(nobs)
+        probability = 0.0
+        if alternative != "smaller":
+            probability += stats.norm.sf((upper * scale - shift) / s1)
+        if alternative != "larger":
+            probability += stats.norm.cdf((lower * scale - shift) / s1)
+        return probability * stats.chi2.pdf(v, df)
+
+    result, error = integrate.quad(integrand, 0, np.inf, epsabs=1e-11, epsrel=1e-11)
+    assert error < 1e-10
+    return result
+
+
+@pytest.mark.parametrize("alternative", ["larger", "smaller", "two-sided"])
+@pytest.mark.parametrize("scales", [(1.0, 2.0), (2.0, 1.0)])
+@pytest.mark.parametrize(
+    "diff,nobs,alpha,ddof",
+    [(0.3, 10, 0.05, 1), (-0.2, 30, 0.1, 17.5), (0.0, 50, 0.01, 1), (0.4, 12, 0.05, 0)],
+)
+def test_ttest_power_het_integral(alternative, scales, diff, nobs, alpha, ddof):
+    s0, s1 = scales
+    df = nobs - ddof
+    expected = _ttest_power_het_integral(diff, nobs, alpha, s0, s1, df, alternative)
+    actual = smp.ttest_power_het(diff, nobs, alpha, s0, s1, alternative, ddof=ddof)
+    # atol, the absolute error of the quadrature
+    assert_allclose(actual, expected, rtol=1e-8, atol=1e-10)
+
+
+@pytest.mark.parametrize("alternative", ["larger", "smaller", "two-sided"])
+@pytest.mark.parametrize("diff", [-0.3, 0.0, 0.3])
+@pytest.mark.parametrize("ddof", [1, 17.5])
+def test_ttest_power_het_equal_scales(alternative, diff, ddof):
+    # exact for equal scales, the power of the t-test with df = nobs - ddof
+    expected = smp.ttest_power(diff / 2, 30, 0.05, df=30 - ddof, alternative=alternative)
+    for s1 in (None, 2.0):
+        actual = smp.ttest_power_het(diff, 30, 0.05, 2, s1, alternative, ddof=ddof)
+        assert_allclose(actual, expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("alternative", ["larger", "smaller", "two-sided"])
+@pytest.mark.parametrize("scales", [(1.0, 2.0), (2.0, 1.0)])
+def test_ttest_power_het_normal_limit(alternative, scales):
+    # with 1e7 degrees of freedom the power is that of the normal test
+    s0, s1 = scales
+    nobs = 1e7
+    diff = np.array([-0.3, 0, 0.3]) * np.sqrt(30 / nobs)
+    expected = smp.normal_power_het(diff, nobs, 0.05, s0, s1, alternative)
+    actual = smp.ttest_power_het(diff, nobs, 0.05, s0, s1, alternative)
+    # the correction of order 1 / df is relatively larger in the far tail,
+    # where the power is 4e-7. SciPy before 1.15 computes that tail of the
+    # noncentral t distribution to only about 3e-4 relative, 1e-10 absolute;
+    # atol 1e-9 covers it and is far below any power of interest.
+    assert_allclose(actual, expected, rtol=2e-5, atol=1e-9)
+
+
+@pytest.mark.parametrize("alternative", ["larger", "smaller", "two-sided"])
+def test_ttest_power_het_broadcast_and_scale(alternative):
+    diff = np.array([[-0.2], [0.3]])
+    nobs = np.array([10, 30, 50])
+    alpha = np.array([0.01, 0.05, 0.1])
+    s0, s1 = np.array([1, 2, 1]), np.array([2, 1, 1])
+    actual = smp.ttest_power_het(diff, nobs, alpha, s0, s1, alternative)
+    expected = np.array(
+        [
+            [
+                _ttest_power_het_integral(d, n, a, x, y, n - 1, alternative)
+                for n, a, x, y in zip(nobs, alpha, s0, s1, strict=True)
+            ]
+            for d in diff[:, 0]
+        ]
+    )
+    # SciPy 1.14's CDFLIB nctdtr differs from quadrature by up to 8e-10
+    # in the small one-sided probabilities here, including on CPython.
+    assert_allclose(actual, expected, rtol=1e-8, atol=1e-9)
+    # lists and pandas objects give the same result
+    res = smp.ttest_power_het(
+        diff.tolist(), pd.Series(nobs), list(alpha), s0, pd.Series(s1), alternative
+    )
+    assert isinstance(res, np.ndarray)
+    assert_allclose(res, actual, rtol=1e-14)
+    scaled = smp.ttest_power_het(7 * diff, nobs, alpha, 7 * s0, 7 * s1, alternative)
+    assert_allclose(actual, scaled, rtol=1e-12)
+
+
+def test_ttest_power_het_symmetry():
+    diff = np.array([0.1, 0.3, 0.5])
+    for s0, s1 in [(1, 2), (2, 1)]:
+        upper = smp.ttest_power_het(diff, 20, 0.05, s0, s1, "larger")
+        lower = smp.ttest_power_het(-diff, 20, 0.05, s0, s1, "smaller")
+        assert_allclose(upper, lower, rtol=1e-6, atol=1e-10)
+        positive = smp.ttest_power_het(diff, 20, 0.05, s0, s1)
+        negative = smp.ttest_power_het(-diff, 20, 0.05, s0, s1)
+        assert_allclose(positive, negative, rtol=1e-6, atol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "n1, n2, sd1, sd2, diff, power_sim",
+    results_ttest_power_het.pooled_ttest_power,
+)
+def test_ttest_power_het_pooled_two_sample(n1, n2, sd1, sd2, diff, power_sim):
+    # The pooled two-sample t-test with unequal group variances, the power is
+    # an approximation. The relative errors of the simulated power are below
+    # 0.5%, those of the approximation up to 1.3%. A normal test statistic
+    # with the critical value of the t distribution is off by up to 7%.
+    nobs = n1 + n2
+    std_alternative = np.sqrt(nobs * (sd1**2 / n1 + sd2**2 / n2))
+    var_pooled = ((n1 - 1) * sd1**2 + (n2 - 1) * sd2**2) / (nobs - 2)
+    std_null = np.sqrt(nobs * var_pooled * (1 / n1 + 1 / n2))
+    power = smp.ttest_power_het(diff, nobs, 0.05, std_null, std_alternative, ddof=2)
+    assert_allclose(power, power_sim, rtol=0.02)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("name", ["nobs", "std_null", "std_alternative"])
+@pytest.mark.parametrize("value", [0, -1, -np.inf, np.inf, np.nan])
+@pytest.mark.parametrize("alternative", ["larger", "smaller", "two-sided"])
+def test_ttest_power_het_invalid_values_nan(name, value, alternative):
+    # the power is nan elementwise for invalid values, as in ttest_power
+    kwds = dict(diff=0.3, nobs=20, alpha=0.05, std_null=1.0, std_alternative=2.0)
+    expected = smp.ttest_power_het(**kwds, alternative=alternative)
+    kwds[name] = [kwds[name], value]
+    actual = smp.ttest_power_het(**kwds, alternative=alternative)
+    assert np.isfinite(actual[0])
+    assert_allclose(actual[0], expected, rtol=1e-14)
+    assert np.isnan(actual[1])
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_ttest_power_het_df_not_positive_nan():
+    # df = nobs - ddof must be positive
+    power = smp.ttest_power_het(0.3, [20, 2, 1.5, 1], 0.05, 1, 2, ddof=1.5)
+    assert np.all(np.isfinite(power[:2]))
+    assert np.all(np.isnan(power[2:]))
+    power = smp.ttest_power_het(0.3, [0.5, 0], 0.05, 1, 2, ddof=0)
+    assert np.isfinite(power[0])
+    assert np.isnan(power[1])
+    # nan in diff propagates
+    power = smp.ttest_power_het([0.3, np.nan], 20, 0.05, 1, 2)
+    assert np.isfinite(power[0])
+    assert np.isnan(power[1])
+    # scalar arguments give a scalar
+    assert isinstance(smp.ttest_power_het(0.3, 20, 0.05, 1, 2), float)
+
+
+def test_ttest_power_het_invalid_alpha_ddof_alternative():
+    for alpha in (0, 1, -0.1, 1.1, np.nan, [0.05, 1.0]):
+        with pytest.raises(ValueError, match="alpha must be in the range"):
+            smp.ttest_power_het(0.3, 20, alpha)
+    for ddof in (-1, -1e-8, np.inf, np.nan):
+        with pytest.raises(ValueError, match="ddof must be non-negative and finite"):
+            smp.ttest_power_het(0.3, 20, 0.05, ddof=ddof)
+    for ddof in ("1", [1, 2]):
+        with pytest.raises(TypeError, match="ddof must be float_like"):
+            smp.ttest_power_het(0.3, 20, 0.05, ddof=ddof)
+    with pytest.raises(ValueError, match="alternative must be one of"):
+        smp.ttest_power_het(0.3, 20, 0.05, alternative="bogus")
+
+
+@pytest.mark.parametrize("power", [0.5, 0.8, 0.95])
+@pytest.mark.parametrize("effect_size", [0.2, 0.5, 1.2])
+def test_ttest_sample_size_one_tail_equal_scales(power, effect_size):
+    # equal scales, the sample size of the one-sided t-test
+    expected = smp.TTestPower().solve_power(
+        effect_size=effect_size, alpha=0.05, power=power, alternative="larger"
+    )
+    nobs = smp.ttest_sample_size_one_tail(2 * effect_size, power, 0.05, 2)
+    assert_allclose(nobs, expected, rtol=1e-6)
+    nobs = smp.ttest_sample_size_one_tail(-2 * effect_size, power, 0.05, 2, 2)
+    assert_allclose(nobs, expected, rtol=1e-6)
+    # the t-test needs more observations than the normal test
+    assert nobs > smp.normal_sample_size_one_tail(effect_size, power, 0.05)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("ddof", [0, 1, 2, 3.5])
+def test_ttest_sample_size_one_tail_roundtrip(ddof):
+    diff = np.array([[0.3], [-0.6], [2.0]])
+    power = np.array([0.5, 0.8, 0.9, 0.95])
+    std_null = np.array([1.0, 1.0, 2.0, 0.5])
+    std_alternative = np.array([1.0, 2.0, 1.0, 1.5])
+    nobs = smp.ttest_sample_size_one_tail(
+        diff, power, 0.05, std_null, std_alternative, ddof=ddof
+    )
+    assert nobs.shape == (3, 4)
+    assert np.all(nobs > ddof + 1)
+    for alternative, sign in [("larger", 1), ("smaller", -1)]:
+        mask = np.broadcast_to(sign * diff > 0, nobs.shape)
+        power_nobs = smp.ttest_power_het(
+            diff, nobs, 0.05, std_null, std_alternative, alternative, ddof=ddof
+        )
+        assert_allclose(power_nobs[mask], np.broadcast_to(power, nobs.shape)[mask])
+    # lists give the same result, a scalar a scalar
+    res = smp.ttest_sample_size_one_tail(
+        diff.tolist(), list(power), 0.05, list(std_null), list(std_alternative), ddof=ddof
+    )
+    assert_allclose(res, nobs, rtol=1e-14)
+    res = smp.ttest_sample_size_one_tail(0.3, 0.8, 0.05, 1.0, 2.0, ddof=ddof)
+    assert isinstance(res, float)
+    assert_allclose(res, nobs[0, 1], rtol=1e-14)
+
+
+def test_ttest_sample_size_one_tail_small_df():
+    # The power for one degree of freedom, nobs = ddof + 1, is 0.4126 for
+    # diff = 2 and ddof = 2. It is at least the target power for all sample
+    # sizes, and the sample size is ddof + 1.
+    for power in [0.1, 0.4]:
+        nobs = smp.ttest_sample_size_one_tail(2.0, power, 0.05, ddof=2)
+        assert_allclose(nobs, 3, rtol=1e-15)
+    # The sample size of the normal test is below ddof + 1, that of the
+    # t-test above it
+    nobs_normal = smp.normal_sample_size_one_tail(2.0, 0.5, 0.05)
+    nobs = smp.ttest_sample_size_one_tail(2.0, 0.5, 0.05, ddof=2)
+    assert nobs_normal < 3 < nobs
+    assert_allclose(smp.ttest_power_het(2.0, nobs, 0.05, ddof=2, alternative="larger"), 0.5)
+    # If std_null is larger than std_alternative, then the power first
+    # decreases with the sample size. It is 0.0407 at nobs = 2 and has a
+    # minimum of 0.0202 at about nobs = 7.4. The sample size is the root on
+    # the increasing part of the power curve, here below the sample size of
+    # the normal test.
+    target = 0.0305
+    nobs = smp.ttest_sample_size_one_tail(0.3, target, 0.05, 2, 1)
+    assert 7.4 < nobs < smp.normal_sample_size_one_tail(0.3, target, 0.05, 2, 1)
+    power = smp.ttest_power_het(0.3, nobs * np.array([1, 1.1, 2]), 0.05, 2, 1, "larger")
+    assert_allclose(power[0], target)
+    assert np.all(np.diff(power) > 0)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("diff", 0),
+        ("diff", np.nan),
+        ("diff", np.inf),
+        ("std_null", 0),
+        ("std_null", -1),
+        ("std_null", np.inf),
+        ("std_null", np.nan),
+        ("std_alternative", 0),
+        ("std_alternative", -1),
+        ("std_alternative", np.inf),
+        ("std_alternative", np.nan),
+    ],
+)
+def test_ttest_sample_size_one_tail_invalid_values_nan(name, value):
+    kwds = dict(diff=0.5, power=0.8, alpha=0.05, std_null=1.0, std_alternative=2.0)
+    expected = smp.ttest_sample_size_one_tail(**kwds)
+    kwds[name] = [kwds[name], value]
+    nobs = smp.ttest_sample_size_one_tail(**kwds)
+    assert_allclose(nobs[0], expected, rtol=1e-14)
+    assert np.isnan(nobs[1])
+
+
+def test_ttest_sample_size_one_tail_raises():
+    for value in (0, 1, -0.1, np.nan, [0.8, 1.0]):
+        with pytest.raises(ValueError, match="power must be in the range"):
+            smp.ttest_sample_size_one_tail(0.5, value, 0.05)
+        with pytest.raises(ValueError, match="alpha must be in the range"):
+            smp.ttest_sample_size_one_tail(0.5, 0.8, value)
+    for ddof in (-1, np.inf, np.nan):
+        with pytest.raises(ValueError, match="ddof must be non-negative and finite"):
+            smp.ttest_sample_size_one_tail(0.5, 0.8, 0.05, ddof=ddof)
+    # also if there is no sample size to compute
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        smp.ttest_sample_size_one_tail(0, 0.8, 1.5)
+    with pytest.raises(ValueError, match="ddof must be non-negative and finite"):
+        smp.ttest_sample_size_one_tail(0, 0.8, 0.05, ddof=-1)
+
+
 @pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
 @pytest.mark.parametrize("nobs", [5, 20, 50.5, 200])
 def test_ttest_ind_power_ratio_zero_is_one_sample(alternative, nobs):
@@ -1571,6 +1844,49 @@ def test_ttest_ind_power_ratio_series_result():
     assert isinstance(res, pd.Series)
     assert_allclose(res.to_numpy(), POWER_RATIO_R["two-sided"][1:], rtol=1e-6)
     assert list(res.index) == ["b", "c"]
+
+
+@pytest.mark.parametrize(
+    "func, kwds, arg",
+    [
+        (smp.ttest_power, {"effect_size": 0.3, "nobs": 40, "alpha": 0.05}, "nobs"),
+        (smp.ttest_power, {"effect_size": 0.3, "nobs": 40, "alpha": 0.05}, "df"),
+        (
+            smp.ftest_anova_power,
+            {"effect_size": 0.3, "nobs": 40, "alpha": 0.05, "k_groups": 3},
+            "k_groups",
+        ),
+        (
+            smp.ftest_power,
+            {"effect_size": 0.3, "df2": 40, "df1": 3, "alpha": 0.05},
+            "df1",
+        ),
+        (
+            smp.ftest_power_f2,
+            {"effect_size": 0.1, "df_num": 3, "df_denom": 40, "alpha": 0.05},
+            "df_denom",
+        ),
+        (
+            smp.normal_sample_size_one_tail,
+            {"diff": 0.3, "power": 0.8, "alpha": 0.05, "std_null": 1.0},
+            "std_alternative",
+        ),
+        (
+            smp.TTestIndPower().power,
+            {"effect_size": 0.3, "nobs1": 40, "alpha": 0.05},
+            "nobs1",
+        ),
+    ],
+)
+def test_power_pandas_argument_keeps_index(func, kwds, arg):
+    # integer pandas input is converted to double and keeps its type, so that
+    # the result has its index
+    values = pd.Series([30, 40, 50], index=list("abc"), dtype=np.int8)
+    res = func(**{**kwds, arg: values})
+    expected = [func(**{**kwds, arg: float(value)}) for value in values]
+    assert isinstance(res, pd.Series)
+    assert list(res.index) == ["a", "b", "c"]
+    assert_allclose(res.to_numpy(), expected, rtol=1e-12)
 
 
 @pytest.mark.parametrize("bad", [-1, -1e-10, np.nan, [0.5, -1.0], [1.0, np.nan]])
@@ -2043,6 +2359,8 @@ def test_ncf_functions(convert):
         # small positive nc, which is not the central F distribution
         (30.0, 20, 0.5, 2.58857548467828861e-8),
         (60.0, 100, 0.5, 2.00108488503259645e-27),
+        # 1 - cdf returned 0.0 here, #11684
+        (453.51790614753963, 30, 2.0, 9.9999999999976344154e-26),
     ],
 )
 def test_ncf_sf_upper_tail(x, dfd, nc, expected):
@@ -2068,6 +2386,66 @@ def test_ncf_sf_nc_sequence(nc):
     # the comparison nc == 0 needs an array, not a list or a tuple
     expected = [2.6128192243443702e-37, 1.3841058819707835982e-28]
     assert_allclose(smp.ncf_sf(100.0, 5, 100, nc), expected, rtol=1e-10, atol=0)
+
+
+@pytest.mark.parametrize(
+    "q, dfn, dfd, nc, expected",
+    [
+        # 70-digit reference values (mpmath: the survival function as a
+        # Poisson mixture of regularized incomplete beta functions, solved
+        # for 1 - q with q the double). ncfdtri is off by 8e-8 at
+        # q = 1 - 1e-10 and by 5e-2 at the largest double below 1, and
+        # returns 1e100 from q = 1 - 1e-10 on in SciPy 1.14, #11684
+        (0.9, 5, 30, 2.0, 2.8283966091941907598),
+        (0.999, 5, 30, 2.0, 7.3854046619558199417),
+        (0.9999999999, 5, 30, 2.0, 38.111694075465117663),
+        (0.99999999999999, 5, 30, 2.0, 77.294241900963418072),
+        (0.9999999999999999, 5, 30, 2.0, 107.14182777038221047),
+        (0.99, 3, 10, 1.0, 8.5398848069344506384),
+        (0.999999999999, 2, 20, 30.0, 788.93498698186309137),
+        (0.999999999999, 10, 100, 10.0, 17.971237006607493527),
+        (0.75, 4, 12, 0.5, 1.744919109195778581),
+    ],
+)
+def test_ncf_ppf_upper_tail(q, dfn, dfd, nc, expected):
+    res = smp.ncf_ppf(q, dfn, dfd, nc)
+    assert isinstance(res, float)
+    assert_allclose(res, expected, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("convert", [list, np.asarray, pd.Series])
+def test_ncf_ppf_both_tails(convert):
+    # q <= 0.5 goes through ncfdtri, which is only accurate to about 1e-5 in
+    # SciPy 1.14, and q > 0.5 through the survival function
+    res = smp.ncf_ppf(convert([0.05, 0.5, 0.9, 0.9999999999]), 5, 30, 2.0)
+    assert isinstance(res, pd.Series if convert is pd.Series else np.ndarray)
+    res = np.asarray(res)
+    assert_allclose(res[:2], [0.32629368715073358927, 1.2646483431750017652], rtol=5e-5)
+    assert_allclose(res[2:], [2.8283966091941907598, 38.111694075465117663], rtol=1e-12)
+
+
+def test_ncf_ppf_broadcast_and_dataframe():
+    # the rows of q hold both tails, the columns are two noncentralities
+    q = np.array([[0.1], [0.9]])
+    res = smp.ncf_ppf(q, 5, 30, np.array([2.0, 10.0]))
+    expected = [
+        [0.45949204371324430432, 1.2914425142992417459],
+        [2.8283966091941907598, 5.5571190403257998788],
+    ]
+    assert_allclose(res[0], expected[0], rtol=5e-5)
+    assert_allclose(res[1], expected[1], rtol=1e-12)
+    frame = pd.DataFrame({"a": [0.05, 0.9], "b": [0.5, 0.9999999999]}, index=["x", "y"])
+    res = smp.ncf_ppf(frame, 5, 30, 2.0)
+    assert isinstance(res, pd.DataFrame)
+    assert_array_equal(res.index, frame.index)
+    assert_array_equal(res.columns, frame.columns)
+    assert_allclose(res.loc["y"], [2.8283966091941907598, 38.111694075465117663], rtol=1e-12)
+
+
+def test_ncf_ppf_boundaries():
+    # q = 1 is inf, also in SciPy 1.14, where ncfdtri returns nan
+    res = smp.ncf_ppf([0.0, 1.0, 1.5, -0.1, np.nan], 5, 30, 2.0)
+    assert_array_equal(res, [0.0, np.inf, np.nan, np.nan, np.nan])
 
 
 @pytest.mark.parametrize(
@@ -2097,3 +2475,508 @@ def test_solve_power_ratio_no_solution(power_class, solution):
     res = pw.solve_power(0.5, 40, 0.05, 0.6, ratio=None)
     assert_allclose(res, solution, rtol=1e-6)
     assert_allclose(pw.power(0.5, 40, 0.05, ratio=res), 0.6, rtol=1e-6)
+
+
+# Labelled inputs. The functions whose pandas inputs were aligned partly by
+# label and partly by position match them by label whatever the option
+# future.match_labels says (fixed sites); the others pair them by position
+# with a LabelMatchingWarning where matching by label changes the result, and
+# match them by label with the option on (warning sites). The expected values
+# are those of the inputs put in order by hand.
+LAB = ["d", "b", "a", "c"]
+PERM = [2, 0, 3, 1]
+OPTION = "future.match_labels"
+ES = [0.2, 0.5, 0.3, 0.8]
+NOBS = [50.0, 200.0, 30.0, 80.0]
+ALPHA = [0.05, 0.1, 0.01, 0.2]
+STD_NULL = [1.0, 1.2, 0.9, 1.5]
+STD_ALT = [1.1, 0.9, 1.3, 2.0]
+POWERS = [0.8, 0.9, 0.7, 0.6]
+DF1 = [1.0, 2.0, 3.0, 4.0]
+DF = [40.0, 150.0, 25.0, 70.0]
+NCC = [1.0, 0.0, 1.0, 2.0]
+GROUPS = [2.0, 3.0, 4.0, 5.0]
+STD_KW = {
+    "diff": ES,
+    "nobs": NOBS,
+    "alpha": ALPHA,
+    "std_null": STD_NULL,
+    "std_alternative": STD_ALT,
+}
+SAMPLE_KW = {
+    "diff": ES,
+    "power": POWERS,
+    "alpha": ALPHA,
+    "std_null": STD_NULL,
+    "std_alternative": STD_ALT,
+}
+
+FIXED_SITES = {
+    "ttest_power": (
+        smp.ttest_power,
+        {"effect_size": ES, "nobs": NOBS, "alpha": ALPHA, "df": DF},
+    ),
+    "ftest_anova_power": (
+        smp.ftest_anova_power,
+        {"effect_size": ES, "nobs": NOBS, "alpha": ALPHA, "k_groups": GROUPS},
+    ),
+    "ftest_power": (
+        smp.ftest_power,
+        {"effect_size": ES, "df2": NOBS, "df1": DF1, "alpha": ALPHA, "ncc": NCC},
+    ),
+    "ftest_power_f2": (
+        smp.ftest_power_f2,
+        {
+            "effect_size": ES,
+            "df_num": DF1,
+            "df_denom": NOBS,
+            "alpha": ALPHA,
+            "ncc": NCC,
+        },
+    ),
+    "normal_sample_size_one_tail": (smp.normal_sample_size_one_tail, SAMPLE_KW),
+    "TTestPower.power": (
+        smp.TTestPower().power,
+        {"effect_size": ES, "nobs": NOBS, "alpha": ALPHA, "df": DF},
+    ),
+    "TTestIndPower.power": (
+        smp.TTestIndPower().power,
+        {"effect_size": ES, "nobs1": NOBS, "alpha": ALPHA, "ratio": [1.0, 2, 0.5, 3]},
+    ),
+    "TTestIndPower.power ratio=0": (
+        smp.TTestIndPower().power,
+        {
+            "effect_size": ES,
+            "nobs1": NOBS,
+            "alpha": ALPHA,
+            "ratio": [1.0, 2, 0, 3],
+            "df": DF,
+        },
+    ),
+    "FTestPower.power": (
+        smp.FTestPower().power,
+        {
+            "effect_size": ES,
+            "df_num": NOBS,
+            "df_denom": DF1,
+            "alpha": ALPHA,
+            "ncc": NCC,
+        },
+    ),
+    "FTestPowerF2.power": (
+        smp.FTestPowerF2().power,
+        {
+            "effect_size": ES,
+            "df_num": DF1,
+            "df_denom": NOBS,
+            "alpha": ALPHA,
+            "ncc": NCC,
+        },
+    ),
+    "FTestAnovaPower.power": (
+        smp.FTestAnovaPower().power,
+        {"effect_size": ES, "nobs": NOBS, "alpha": ALPHA, "k_groups": GROUPS},
+    ),
+}
+WARNING_SITES = {
+    "normal_power": (
+        smp.normal_power,
+        {"effect_size": ES, "nobs": NOBS, "alpha": ALPHA, "sigma": STD_NULL},
+    ),
+    "normal_power_het": (smp.normal_power_het, STD_KW),
+    "ttest_power_het": (smp.ttest_power_het, STD_KW),
+    "ttest_sample_size_one_tail": (smp.ttest_sample_size_one_tail, SAMPLE_KW),
+    "NormalIndPower.power": (
+        smp.NormalIndPower().power,
+        {"effect_size": ES, "nobs1": NOBS, "alpha": ALPHA, "ratio": [1.0, 2, 0, 3]},
+    ),
+    "GofChisquarePower.power": (
+        smp.GofChisquarePower().power,
+        {"effect_size": ES, "nobs": NOBS, "alpha": ALPHA, "n_bins": GROUPS},
+    ),
+}
+FIXED_ARGUMENTS = [
+    (site, name) for site in FIXED_SITES for name in FIXED_SITES[site][1]
+]
+
+
+def _series(values, index=LAB):
+    return pd.Series(np.asarray(values, dtype=float), index=index)
+
+
+def _labelled(values, index=LAB):
+    return {name: _series(v, index) for name, v in values.items()}
+
+
+def _arrays(values):
+    return {name: np.asarray(v, dtype=float) for name, v in values.items()}
+
+
+def _second(values):
+    # the input that is changed: the second, a sample size or degrees of freedom
+    return list(values)[1]
+
+
+def _assert_same(result, expected):
+    if isinstance(expected, pd.Series):
+        pd.testing.assert_series_equal(result, expected, rtol=1e-13)
+    else:
+        assert type(result) is type(expected)
+        assert_allclose(result, expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("site, name", FIXED_ARGUMENTS)
+def test_labels_fixed_reordered(site, name, option):
+    func, values = FIXED_SITES[site]
+    reordered = _labelled(values)
+    reordered[name] = reordered[name].iloc[::-1]
+    with option_context(OPTION, option), warnings.catch_warnings():
+        warnings.simplefilter("error")
+        expected = func(**_labelled(values))
+        result = func(**reordered)
+    assert_allclose(np.asarray(expected), func(**_arrays(values)), rtol=1e-13)
+    # The inputs used to be aligned partly by label and partly by position.
+    # The result has the order of the first input.
+    order = [LAB.index(label) for label in reordered[next(iter(values))].index]
+    _assert_same(result, expected.iloc[order])
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("site", list(FIXED_SITES))
+def test_labels_fixed_different(site, option):
+    func, values = FIXED_SITES[site]
+    name = _second(values)
+    inputs = _labelled(values)
+    inputs[name] = _series(values[name], ["w", "x", "y", "z"])
+    func_name = site.split(" ")[0]
+    msg = f"{func_name}: {name}.index and {next(iter(values))}.index have different"
+    with option_context(OPTION, option), pytest.raises(ValueError, match=msg):
+        func(**inputs)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("site", list(FIXED_SITES))
+def test_labels_fixed_default_index(site, option):
+    # A default index is paired by position and has the labels of the others;
+    # it used to raise a broadcast error
+    func, values = FIXED_SITES[site]
+    name = _second(values)
+    inputs = _labelled(values)
+    inputs[name] = _series(values[name], pd.RangeIndex(4))
+    with option_context(OPTION, option), warnings.catch_warnings():
+        warnings.simplefilter("error")
+        expected = func(**_labelled(values))
+        result = func(**inputs)
+    _assert_same(result, expected)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("site", list(FIXED_SITES))
+def test_labels_fixed_shuffled_default_index(site, option):
+    # 0, ..., n - 1 in another order next to a default index are the same
+    # labels; the result has the order of the first input that is not a
+    # default index
+    func, values = FIXED_SITES[site]
+    name = _second(values)
+    inputs = _labelled(values, pd.RangeIndex(4))
+    inputs[name] = inputs[name].iloc[PERM]
+    with option_context(OPTION, option), warnings.catch_warnings():
+        warnings.simplefilter("error")
+        expected = func(**_labelled(values, pd.RangeIndex(4)))
+        result = func(**inputs)
+    _assert_same(result, expected.iloc[PERM])
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("site", list(FIXED_SITES))
+def test_labels_fixed_single_value(site, option):
+    # A single labelled value broadcasts like a scalar, whatever its label
+    func, values = FIXED_SITES[site]
+    name = _second(values)
+    inputs = _labelled(values)
+    scalar = dict(inputs, **{name: values[name][0]})
+    inputs[name] = _series(values[name][:1], ["q"])
+    with option_context(OPTION, option), warnings.catch_warnings():
+        warnings.simplefilter("error")
+        expected = func(**scalar)
+        result = func(**inputs)
+    _assert_same(result, expected)
+
+
+@pytest.mark.parametrize("site", list(FIXED_SITES))
+def test_labels_fixed_default_index_length(site):
+    # Default indexes of different lengths are paired by position and raise;
+    # pandas used to align them with nan for the missing labels
+    func, values = FIXED_SITES[site]
+    name = _second(values)
+    inputs = _labelled(values, pd.RangeIndex(4))
+    inputs[name] = inputs[name].iloc[:3]
+    with pytest.raises(ValueError):
+        func(**inputs)
+
+
+@pytest.mark.parametrize("site", list(FIXED_SITES))
+def test_labels_fixed_unchanged(site):
+    # Arrays and identical labels are paired by position as before, without a
+    # warning, also with the option on
+    func, values = FIXED_SITES[site]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        arrays = func(**_arrays(values))
+        labelled = func(**_labelled(values))
+        with option_context(OPTION, True):
+            arrays_on = func(**_arrays(values))
+            labelled_on = func(**_labelled(values))
+    assert isinstance(arrays, np.ndarray)
+    _assert_same(arrays_on, arrays)
+    expected = pd.Series(arrays, index=LAB)
+    _assert_same(labelled_on, expected)
+    _assert_same(labelled, expected)
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_labels_fixed_output_type(option):
+    # The type of the result changes only with the option on
+    alpha = pd.Series([0.05, 0.1], index=["a", "b"])
+    with option_context(OPTION, option):
+        res = smp.ttest_power(0.3, 50.0, alpha)
+    expected = smp.ttest_power(0.3, 50.0, alpha.to_numpy())
+    if option:
+        _assert_same(res, pd.Series(expected, index=["a", "b"]))
+    else:
+        _assert_same(res, expected)
+
+
+def test_labels_fixed_dataframe():
+    # The rows and the columns of DataFrames are matched
+    index, columns = ["a", "b", "c"], ["u", "v"]
+    effect_size = pd.DataFrame([[0.2, 0.5], [0.3, 0.8], [0.4, 0.6]], index, columns)
+    nobs = pd.DataFrame([[50.0, 200.0], [30.0, 80.0], [60.0, 90.0]], index, columns)
+    expected = smp.ttest_power(effect_size, nobs, 0.05)
+    assert_allclose(
+        expected, smp.ttest_power(effect_size.to_numpy(), nobs.to_numpy(), 0.05)
+    )
+    res = smp.ttest_power(effect_size, nobs.iloc[[2, 0, 1], [1, 0]], 0.05)
+    pd.testing.assert_frame_equal(res, expected, rtol=1e-13)
+    with pytest.raises(ValueError, match=r"nobs\.columns and effect_size\.columns"):
+        smp.ttest_power(effect_size, nobs.set_axis(["u", "w"], axis=1), 0.05)
+
+
+def test_labels_fixed_values():
+    # The example of the documentation: by label, not half aligned
+    es = pd.Series([0.2, 0.5], index=["a", "b"])
+    nobs1 = pd.Series([200.0, 50.0], index=["b", "a"])
+    res = smp.TTestIndPower().power(es, nobs1, 0.05)
+    expected = smp.TTestIndPower().power(np.array([0.2, 0.5]), [50.0, 200.0], 0.05)
+    pd.testing.assert_series_equal(res, pd.Series(expected, index=["a", "b"]))
+    # nobs1 = 50 and 200 per group, with the power of the pooled t-test
+    # from the noncentral t distribution
+    df = 2 * np.array([50.0, 200.0]) - 2
+    nc = np.array([0.2, 0.5]) * np.sqrt(np.array([50.0, 200.0]) / 2)
+    crit = stats.t.isf(0.025, df)
+    power = stats.nct.sf(crit, df, nc) + stats.nct.cdf(-crit, df, nc)
+    assert_allclose(res, power, rtol=1e-6)
+
+
+def _frame_and_series(site, values):
+    # The first input as a DataFrame with the columns u and v, the second as a
+    # Series with the labels of the columns, and the others as scalars
+    first, second = list(values)[:2]
+    inputs = {name: v[0] for name, v in values.items()}
+    if site.endswith("ratio=0"):
+        inputs["ratio"] = 0.0
+    frame = np.c_[values[first], values[first][::-1]]
+    inputs[first] = pd.DataFrame(frame, index=LAB, columns=["u", "v"])
+    inputs[second] = _series(values[second][:2], ["u", "v"])
+    return inputs, first, second
+
+
+def _to_numpy(inputs):
+    return {
+        name: x.to_numpy() if isinstance(x, (pd.Series, pd.DataFrame)) else x
+        for name, x in inputs.items()
+    }
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("site", list(FIXED_SITES))
+def test_labels_fixed_series_columns(site, option):
+    # A Series next to a DataFrame is paired with the columns, as NumPy pairs
+    # a 1-d array with the last axis, and the result is a DataFrame with the
+    # labels of the DataFrame. Depending on the argument, pandas used to raise
+    # (a ufunc of a DataFrame and a Series) or to align them.
+    func, values = FIXED_SITES[site]
+    inputs, first, second = _frame_and_series(site, values)
+    expected = func(**_to_numpy(inputs))
+    expected = pd.DataFrame(expected, index=LAB, columns=["u", "v"])
+    reordered = dict(inputs, **{second: inputs[second].iloc[::-1]})
+    with option_context(OPTION, option), warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = func(**inputs)
+        result_reordered = func(**reordered)
+    pd.testing.assert_frame_equal(result, expected, rtol=1e-13)
+    pd.testing.assert_frame_equal(result_reordered, expected, rtol=1e-13)
+    other = dict(inputs, **{second: inputs[second].set_axis(["u", "w"])})
+    func_name = site.split(" ")[0]
+    msg = f"{func_name}: {second}.index and {first}.columns have different"
+    with option_context(OPTION, option), pytest.raises(ValueError, match=msg):
+        func(**other)
+
+
+def _check_warning(record, func_name, text):
+    assert len(record) == 1
+    message = str(record[0].message)
+    assert message.startswith(f"{func_name} pairs labelled inputs by position")
+    assert text in message
+    # the warning points at the call in this file
+    assert record[0].filename == __file__
+
+
+@pytest.mark.parametrize("site", list(WARNING_SITES))
+def test_labels_warn_reordered(site):
+    func, values = WARNING_SITES[site]
+    name = _second(values)
+    reordered = _labelled(values)
+    reordered[name] = reordered[name].iloc[::-1]
+    by_position = _arrays(values)
+    by_position[name] = by_position[name][::-1]
+    with pytest.warns(LabelMatchingWarning) as record:
+        result = func(**reordered)
+    func_name = site.split(" ")[0]
+    _check_warning(record, func_name, f"{name}.index has the labels of")
+    _assert_same(result, func(**by_position))
+    with option_context(OPTION, True), warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = func(**reordered)
+    _assert_same(result, pd.Series(func(**_arrays(values)), index=LAB))
+
+
+@pytest.mark.parametrize("site", list(WARNING_SITES))
+def test_labels_warn_different(site):
+    func, values = WARNING_SITES[site]
+    name = _second(values)
+    inputs = _labelled(values)
+    inputs[name] = _series(values[name], ["w", "x", "y", "z"])
+    with pytest.warns(LabelMatchingWarning) as record:
+        result = func(**inputs)
+    _check_warning(record, site, "which will raise a ValueError")
+    _assert_same(result, func(**_arrays(values)))
+    with option_context(OPTION, True), pytest.raises(ValueError, match="different"):
+        func(**inputs)
+
+
+@pytest.mark.parametrize("case", ["arrays", "labels", "default index"])
+@pytest.mark.parametrize("site", list(WARNING_SITES))
+def test_labels_warn_unchanged(site, case):
+    # The same result with either rule: no warning, and the type of the result
+    # changes only with the option on
+    func, values = WARNING_SITES[site]
+    if case == "arrays":
+        inputs = _arrays(values)
+    else:
+        inputs = _labelled(values)
+        if case == "default index":
+            name = _second(values)
+            inputs[name] = _series(values[name], pd.RangeIndex(4))
+    expected = func(**_arrays(values))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = func(**inputs)
+        with option_context(OPTION, True):
+            result_on = func(**inputs)
+    _assert_same(result, expected)
+    if case != "arrays":
+        expected = pd.Series(expected, index=LAB)
+    _assert_same(result_on, expected)
+
+
+@pytest.mark.parametrize("site", list(WARNING_SITES))
+def test_labels_warn_shuffled_default_index(site):
+    func, values = WARNING_SITES[site]
+    name = _second(values)
+    inputs = _labelled(values, pd.RangeIndex(4))
+    inputs[name] = inputs[name].iloc[PERM]
+    by_position = _arrays(values)
+    by_position[name] = by_position[name][PERM]
+    with pytest.warns(LabelMatchingWarning, match="labels of"):
+        result = func(**inputs)
+    _assert_same(result, func(**by_position))
+    with option_context(OPTION, True):
+        result = func(**inputs)
+    expected = func(**_arrays(values))[PERM]
+    _assert_same(result, pd.Series(expected, index=PERM))
+
+
+@pytest.mark.parametrize("site", list(WARNING_SITES))
+def test_labels_warn_series_columns(site):
+    # A Series next to a DataFrame is paired with the columns: by position as
+    # before, with a warning for labels in another order, and by label with
+    # the option on
+    func, values = WARNING_SITES[site]
+    inputs, first, second = _frame_and_series(site, values)
+    expected = func(**_to_numpy(inputs))
+    reordered = dict(inputs, **{second: inputs[second].iloc[::-1]})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = func(**inputs)
+        with option_context(OPTION, True):
+            result_on = func(**inputs)
+            result_reordered_on = func(**reordered)
+    _assert_same(result, expected)
+    expected_on = pd.DataFrame(expected, index=LAB, columns=["u", "v"])
+    pd.testing.assert_frame_equal(result_on, expected_on, rtol=1e-13)
+    pd.testing.assert_frame_equal(result_reordered_on, expected_on, rtol=1e-13)
+    with pytest.warns(LabelMatchingWarning) as record:
+        result = func(**reordered)
+    func_name = site.split(" ")[0]
+    _check_warning(record, func_name, f"{second}.index has the labels of")
+    _assert_same(result, func(**_to_numpy(reordered)))
+
+
+def test_labels_solve_power():
+    # solve_power for the power passes the inputs to power
+    es = _series(ES)
+    nobs1 = _series(NOBS)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = smp.TTestIndPower().solve_power(es, nobs1.iloc[::-1], 0.05)
+    expected = smp.TTestIndPower().power(ES, np.array(NOBS), 0.05)
+    _assert_same(res, pd.Series(expected, index=LAB))
+
+    with pytest.warns(LabelMatchingWarning) as record:
+        res = smp.NormalIndPower().solve_power(es, nobs1.iloc[::-1], 0.05)
+    _check_warning(record, "NormalIndPower.power", "nobs1.index has the labels of")
+    _assert_same(res, smp.NormalIndPower().power(ES, np.array(NOBS[::-1]), 0.05))
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("option", [False, True])
+def test_labels_plot_power(close_figures, option):
+    # plot_power passes the inputs to power: by label for TTestIndPower, and
+    # for NormalIndPower by position with a warning or by label with the option
+    nobs = _series(NOBS)
+    ratio = _series([1.0, 2.0, 0.5, 3.0])
+    reordered = ratio.iloc[::-1]
+    with option_context(OPTION, option), warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fig = smp.TTestIndPower().plot_power(
+            nobs=nobs, effect_size=[0.3], ratio=reordered
+        )
+    expected = smp.TTestIndPower().power(0.3, np.array(NOBS), 0.05, ratio=ratio)
+    assert_allclose(fig.axes[0].lines[0].get_ydata(), expected, rtol=1e-13)
+
+    with option_context(OPTION, option), warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        fig = smp.NormalIndPower().plot_power(
+            nobs=nobs, effect_size=[0.3, 0.5], ratio=reordered
+        )
+    assert len(rec) == (0 if option else 2)
+    for w in rec:
+        assert w.category is LabelMatchingWarning
+        assert w.filename == __file__
+    for line, es in zip(fig.axes[0].lines, [0.3, 0.5], strict=True):
+        ratio_used = ratio.to_numpy() if option else reordered.to_numpy()
+        expected = smp.NormalIndPower().power(es, np.array(NOBS), 0.05, ratio_used)
+        assert_allclose(line.get_ydata(), expected, rtol=1e-13)

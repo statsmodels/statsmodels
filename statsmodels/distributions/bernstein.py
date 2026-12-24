@@ -20,8 +20,9 @@ from statsmodels.distributions.tools import (
     prob2cdf_grid,
 )
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like, int_like, is_int_like
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, int_like, is_int_like
 
 
 class BernsteinDistribution:
@@ -48,10 +49,20 @@ class BernsteinDistribution:
         Total number of bins in the grid.
     _grid : _Grid
         Instance with grid helper methods and attributes.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``cdf_grid`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(self, cdf_grid):
-        self.cdf_grid = cdf_grid = np.asarray(cdf_grid)
+        self.cdf_grid = cdf_grid = array_like(
+            cdf_grid, "cdf_grid", dtype=np.floating, allow_complex=False
+        )
         self.k_dim = cdf_grid.ndim
         self.k_grid = cdf_grid.shape
         self.k_grid_product = np.prod([i - 1 for i in self.k_grid])
@@ -105,12 +116,9 @@ class BernsteinDistribution:
         its last grid point 1, where it holds for all observations, so
         that the cdf is one at the upper corner of the unit hypercube.
         """
-        data = array_like(data, "data", maxdim=2)
+        data = array_like(data, "data", mindim=2, maxdim=2)
         if np.any(data < 0) or np.any(data > 1):
             raise ValueError("data needs to be in [0, 1]")
-
-        if data.ndim == 1:
-            data = data[:, None]
 
         k_dim = data.shape[1]
         if is_int_like(k_bins):
@@ -175,7 +183,7 @@ class BernsteinDistribution:
         currently the bernstein polynomials will be evaluated in a fully
         vectorized computation.
         """
-        x = np.asarray(x)
+        x = array_like(x, "x", dtype=np.floating)
         if x.ndim == 1 and self.k_dim == 1:
             x = x[:, None]
         cdf_ = _eval_bernstein_dd(x, self.cdf_grid)
@@ -212,7 +220,7 @@ class BernsteinDistribution:
         currently the bernstein polynomials will be evaluated in a fully
         vectorized computation.
         """
-        x = np.asarray(x)
+        x = array_like(x, "x", dtype=np.floating)
         if x.ndim == 1 and self.k_dim == 1:
             x = x[:, None]
         # TODO: check usage of k_grid_product. Should this go into eval?
@@ -347,7 +355,7 @@ class BernsteinDistributionBV(BernsteinDistribution):
         ndarray
             Cdf values evaluated at `x`.
         """
-        cdf_ = _eval_bernstein_2d(x, self.cdf_grid)
+        cdf_ = _eval_bernstein_2d(_to_float(x), self.cdf_grid)
         return cdf_
 
     def pdf(self, x):
@@ -367,7 +375,7 @@ class BernsteinDistributionBV(BernsteinDistribution):
             Pdf values evaluated at `x`.
         """
         # TODO: check usage of k_grid_product. Should this go into eval?
-        pdf_ = self.k_grid_product * _eval_bernstein_2d(x, self.prob_grid)
+        pdf_ = self.k_grid_product * _eval_bernstein_2d(_to_float(x), self.prob_grid)
         return pdf_
 
 
@@ -378,6 +386,14 @@ class BernsteinDistributionUV(BernsteinDistribution):
     ----------
     cdf_grid : array_like
         cdf values on a equal spaced grid of the unit interval [0, 1].
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``cdf_grid`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def cdf(self, x, method="binom"):

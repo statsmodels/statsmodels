@@ -1,0 +1,3 @@
+- ``leybourne`` with ``method="mle"`` no longer warns that the ARIMA fit did not
+  converge if the fit is at the maximum of the likelihood and the optimizer only
+  lost precision. :pr:`12513`

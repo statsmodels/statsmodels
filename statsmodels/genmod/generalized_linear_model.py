@@ -26,10 +26,12 @@ import warnings
 
 import numpy as np
 from numpy.linalg import LinAlgError
+import pandas as pd
 
 from statsmodels.base import _prediction_inference as pred
 import statsmodels.base._parameter_inference as pinfer
 from statsmodels.base._prediction_inference import PredictionResultsMean
+from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
 from statsmodels.graphics._regressionplots_doc import (
@@ -44,6 +46,13 @@ from statsmodels.tools._decorators import (
     cached_data,
     cached_value,
 )
+from statsmodels.tools._validation import (
+    array_like,
+    float_like,
+    is_float_like,
+    match_by_labels,
+    string_like,
+)
 from statsmodels.tools.data import _as_array_with_name
 from statsmodels.tools.docstring import Docstring
 from statsmodels.tools.docstring_helpers import Appender
@@ -51,14 +60,10 @@ from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     DomainWarning,
     HessianInversionWarning,
+    LabelMatchingWarning,
     PerfectSeparationWarning,
     SpecificationWarning,
-)
-from statsmodels.tools.validation import (
-    array_like,
-    float_like,
-    is_float_like,
-    string_like,
+    _stacklevel_outside_statsmodels,
 )
 
 # need import in module instead of lazily to copy `__doc__`
@@ -146,7 +151,17 @@ class GLM(base.LikelihoodModel):
         degree of freedom.
     df_resid : float
         Residual degrees of freedom is equal to the number of observation n
-        minus the number of regressors p.
+        minus the number of regressors p. With frequency weights this uses
+        the sum of the weights in place of n.
+
+        .. versionchanged:: 0.16.0
+
+           A Pearson or deviance scale raises a ``ValueError`` when
+           ``df_resid`` is zero or negative. Frequency weights that sum to
+           no more than the number of parameters gave an infinite or
+           negative scale, and the standard errors were infinite or NaN. A
+           numeric ``scale``, and the default scale of 1 for Poisson,
+           Binomial and Negative Binomial, are unchanged.
     endog : ndarray
         See Notes.  Note that `endog` is a reference to the data so that if
         data is already an array and it is changed, then `endog` changes
@@ -284,8 +299,34 @@ class GLM(base.LikelihoodModel):
 
     Both frequency and variance weights are verified for all basic results with
     nonrobust or heteroscedasticity robust ``cov_type``. Other robust
-    covariance types have not yet been verified, and at least the small sample
-    correction is currently not based on the correct total frequency count.
+    covariance types have not yet been verified with variance weights, and
+    issue a ``SpecificationWarning``. With frequency weights, the robust
+    covariance types and their small sample corrections, which are based on
+    the total frequency count, are those of the data with each row repeated
+    by its weight, the copies in the cluster and the period of the row. The
+    HAC covariances take the rows of a time series as consecutive periods,
+    and a copy of a row cannot be a later period. Therefore
+    ``cov_type="HAC"`` with lags requires the same weight in all rows, and
+    ``cov_type="hac-panel"`` the same weight in all rows of a panel unit,
+    which then stands for as many identical units: the results are those of
+    the data with each unit repeated by its weight as new units. Other
+    frequency weights raise a ``ValueError`` there, for "hac-panel" only with
+    lags or the cluster correction; its df correction then counts the
+    distinct units with a ``FutureWarning``. Without lags, "HAC" is the White
+    covariance and accepts any frequency weights.
+    ``cov_type="hac-groupsum"``, which sums the scores within periods,
+    accepts any frequency weights.
+
+    .. versionchanged:: 0.16.0
+
+       The small sample corrections of the robust covariance types are based
+       on the total frequency count. They were based on the number of rows,
+       except for ``cov_type="cluster"``. With frequency weights,
+       ``cov_type="hac-groupsum"`` gives the standard errors of the data with
+       repeated rows (they were too small), "HAC" with lags and "hac-panel"
+       raise a ``ValueError`` for weights that the time series cannot
+       repeat, and the robust covariance types no longer issue a
+       ``SpecificationWarning``.
 
     Currently, all residuals are not weighted by frequency, although they may
     incorporate ``n_trials`` for ``Binomial`` and ``var_weights``
@@ -316,6 +357,28 @@ class GLM(base.LikelihoodModel):
        The ``DomainWarning`` for ``endog`` outside of the support was added.
        Before, such data were fit without a warning.
 
+    .. versionchanged:: 0.16.0
+
+       A Pearson or deviance scale raises a ``ValueError`` when
+       ``df_resid`` is zero or negative. Frequency weights that sum to no
+       more than the number of parameters gave an infinite or negative
+       scale, and the standard errors were infinite or NaN. A numeric
+       ``scale``, and the default scale of 1 for Poisson, Binomial and
+       Negative Binomial, are unchanged.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean ``offset``, ``exposure``, ``freq_weights`` and
+       ``var_weights``, also the ``exposure`` of ``predict``, are converted
+       to double. The log of a small integer exposure, such as int8, was
+       computed in half precision, the products of the weights overflowed,
+       and unsigned ``var_weights`` wrapped around in the log-likelihood.
+
+       Complex ``offset``, ``exposure``, ``freq_weights`` and ``var_weights``, also the
+       ``exposure`` of ``predict``, with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
+
     WARNING: Log-likelihood and deviance are not valid in models where
     scale is equal to 1 (i.e., ``Binomial``, ``NegativeBinomial``, and
     ``Poisson``). If variance weights are specified, then results such as
@@ -324,6 +387,10 @@ class GLM(base.LikelihoodModel):
     and statistics based on it, such AIC or likelihood ratio tests, are not
     appropriate.
     """
+
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("offset", "exposure", "freq_weights", "var_weights")
+
     # Maximum number of endogenous variables when using a formula
     _formula_max_endog = 2
 
@@ -361,6 +428,21 @@ class GLM(base.LikelihoodModel):
 
         if type(self) is GLM:
             self._check_kwargs(kwargs, ["n_trials"])
+        from statsmodels.base.data import _match_extra_rows
+
+        extras = _match_extra_rows(
+            type(self).__name__,
+            endog,
+            {
+                "offset": offset,
+                "exposure": exposure,
+                "freq_weights": freq_weights,
+                "var_weights": var_weights,
+            },
+            kwargs,
+        )
+        offset, exposure = extras["offset"], extras["exposure"]
+        freq_weights, var_weights = extras["freq_weights"], extras["var_weights"]
 
         if (family is not None) and not isinstance(
             family.link, tuple(family.safe_links)
@@ -373,7 +455,7 @@ class GLM(base.LikelihoodModel):
                     f"{type(family).__name__} family."
                 ),
                 DomainWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         self._exposure_name = None
@@ -1284,6 +1366,13 @@ class GLM(base.LikelihoodModel):
         The default scale for Binomial, Poisson and Negative Binomial
         families is 1.  The default for the other families is Pearson's
         Chi-Square estimate divided by ``df_resid``.
+
+        .. versionchanged:: 0.16.0
+
+           The Pearson (``X2``) and deviance (``dev``) estimates raise a
+           ``ValueError`` when ``df_resid`` is zero or negative. They were
+           infinite or negative, and the standard errors were infinite or
+           NaN. A numeric scale and the default scale of 1 are unchanged.
         """
         if not self.scaletype:
             if isinstance(
@@ -1302,6 +1391,7 @@ class GLM(base.LikelihoodModel):
             if scaletype == "x2":
                 return self._estimate_x2_scale(mu)
             else:  # scaletype == "dev"
+                self._check_df_resid_for_scale()
                 return self.family.deviance(
                     self.endog, mu, self.var_weights, self.freq_weights, 1.0
                 ) / (self.df_resid)
@@ -1310,10 +1400,24 @@ class GLM(base.LikelihoodModel):
                 f"Scale {self.scaletype} with type {type(self.scaletype)} not understood"
             )
 
+    def _check_df_resid_for_scale(self):
+        # Pearson and deviance scales divide by df_resid. A negative value
+        # makes the scale negative and the standard errors NaN, and zero
+        # makes both infinite.
+        if self.df_resid <= 0:
+            raise ValueError(
+                "df_resid is not positive, so the Pearson or deviance scale "
+                "cannot be estimated. This happens when the observations, "
+                "or the freq_weights, sum to no more than the number of "
+                "parameters. Use var_weights when the weights are not "
+                "frequencies, or pass a numeric scale."
+            )
+
     def _estimate_x2_scale(self, mu):
         # endog of a Binomial model with (successes, failures) columns is the
         # proportion of successes, so the squared residuals are weighted by
         # the number of trials, as in pearson_chi2
+        self._check_df_resid_for_scale()
         resid = np.power(self.endog - mu, 2) * self.iweights * self.n_trials
         return np.sum(resid / self.family.variance(mu)) / self.df_resid
 
@@ -1408,6 +1512,13 @@ class GLM(base.LikelihoodModel):
            ``df[["log_pop"]]``, is used as a 1d array. Before, the
            prediction was an array of shape (nobs, nobs), or a
            ``DataFrame`` offset raised a ``ValueError``.
+
+        .. versionchanged:: 0.16.0
+
+           With an ``offset`` Series, ``which="linear"`` returns an ndarray,
+           as the other values of ``which`` do. Before, it returned a Series
+           with the index of the offset, and the results' ``predict``
+           returned NaN where that index differed from the index of ``exog``.
         """
         # Use fit offset if appropriate
         if offset is None and exog is None and self._has_offset:
@@ -1415,7 +1526,13 @@ class GLM(base.LikelihoodModel):
         elif offset is None:
             offset = 0.0
         else:
-            offset = _one_column_as_1d(offset, "offset")
+            offset = array_like(
+                _one_column_as_1d(offset, "offset"),
+                "offset",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
+            )
 
         if exposure is not None and not isinstance(
             self.family.link, families.links.Log
@@ -1429,7 +1546,13 @@ class GLM(base.LikelihoodModel):
         elif exposure is None:
             exposure = 0.0
         else:
-            exposure = np.asarray(_one_column_as_1d(exposure, "exposure"))
+            exposure = array_like(
+                _one_column_as_1d(exposure, "exposure"),
+                "exposure",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
+            )
             if np.any(exposure <= 0):
                 raise ValueError(
                     "exposure must be positive, got non-positive values"
@@ -1441,6 +1564,8 @@ class GLM(base.LikelihoodModel):
         )
         if exog is None:
             exog = self.exog
+        else:
+            exog = array_like(exog, "exog", dtype=np.floating)
 
         linpred = np.dot(exog, params) + offset + exposure
 
@@ -1542,7 +1667,7 @@ class GLM(base.LikelihoodModel):
                 f"{support}. The log-likelihood, the deviance and the "
                 "results based on them are not valid.",
                 DomainWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
     def _setup_binomial(self, n_trials=None):
@@ -1585,6 +1710,8 @@ class GLM(base.LikelihoodModel):
         ----------
         start_params : array_like, optional
             Initial guess of the solution for the log-likelihood maximization.
+            The index of a Series is matched to the parameter names, see
+            :ref:`labelled_inputs`.
             The default is family-specific and is given by the
             ``family.starting_mu(endog)``. If start_params is given then the
             initial mean will be calculated as ``np.dot(exog, start_params)``.
@@ -1732,6 +1859,9 @@ class GLM(base.LikelihoodModel):
             if not scale > 0:
                 raise ValueError(f"scale must be positive, got {scale}")
         self.scaletype = scale
+        start_params = base._match_params(
+            self, start_params, f"{type(self).__name__}.fit"
+        )
 
         if method.lower() == "irls":
             if cov_type.lower() == "eim":
@@ -1845,7 +1975,7 @@ class GLM(base.LikelihoodModel):
             warnings.warn(
                 "Inverting hessian failed, no bse or cov_params available",
                 HessianInversionWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             if rslt.normalized_cov_params is not None:
                 cov_p = rslt.normalized_cov_params / scale
@@ -2016,7 +2146,11 @@ class GLM(base.LikelihoodModel):
                     "Perfect separation or prediction detected, "
                     "parameter may not be identified"
                 )
-                warnings.warn(msg, category=PerfectSeparationWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    category=PerfectSeparationWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
             # a halved step is shorter than the step of IRLS, so the change of
             # the deviance does not show that the iteration converged
             converged = not halved and _check_convergence(
@@ -2082,7 +2216,16 @@ class GLM(base.LikelihoodModel):
             must have the same length as `params`, and contains a
             penalty weight for each coefficient.  The default is 0, which
             applies no penalty and gives the unpenalized maximum likelihood
-            estimate.
+            estimate.  The index of a Series is matched to the parameter
+            names, see :ref:`labelled_inputs`.
+
+            .. versionchanged:: 0.16.0
+
+               With ``method="elastic_net"`` and ``L1_wt`` greater than 0, a
+               Series whose labels are not integers is matched to the
+               parameter names, and a Series or an array with one value is
+               the weight of every parameter. Before, these raised an
+               exception.
         start_params : array_like, optional
             Starting values for `params`.
 
@@ -2290,6 +2433,10 @@ class GLM(base.LikelihoodModel):
             start_params = self._regularized_start_params()
 
         if method == "elastic_net" and kwargs.get("L1_wt", 1) == 0:
+            # fit_elasticnet matches the labels of alpha for the other fits
+            alpha = _match_alpha(
+                alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+            )
             return self._fit_ridge(alpha, start_params, opt_method)
 
         from statsmodels.base.elastic_net import fit_elasticnet
@@ -2328,13 +2475,22 @@ class GLM(base.LikelihoodModel):
         )
 
         self.mu = self.predict(result.params)
-        self.scale = self.estimate_scale(self.mu)
+        try:
+            self.scale = self.estimate_scale(self.mu)
+        except ValueError:
+            if self.df_resid > 0:
+                raise
+            # The full model has no residual degrees of freedom, which is
+            # common in a regularized fit with at least as many variables as
+            # observations, so a Pearson or deviance scale cannot be
+            # estimated. The results do not use this scale.
+            self.scale = np.nan
 
         if not result.converged:
             warnings.warn(
                 "Regularized fitting did not converge",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         return result
@@ -2384,7 +2540,9 @@ class GLM(base.LikelihoodModel):
             # mr.jac is None or a list for some methods of minimize
             ngrad = np.sqrt(np.sum(grad(params) ** 2))
             msg = f"GLM ridge optimization may have failed, |grad|={ngrad:f}"
-            warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+            warnings.warn(
+                msg, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         results = RegularizedResults(self, params)
         results = RegularizedResultsWrapper(results)
@@ -2430,7 +2588,12 @@ class GLM(base.LikelihoodModel):
         from statsmodels.formula._manager import FormulaManager
 
         # same pattern as in base.LikelihoodModel.t_test
-        lc = FormulaManager().get_linear_constraints(constraints, self.exog_names)
+        lc = FormulaManager().get_linear_constraints(
+            constraints,
+            self.exog_names,
+            func=f"{type(self).__name__}.fit_constrained",
+            names="constraints",
+        )
         R, q = lc.constraint_matrix, lc.constraint_values
 
         # TODO: add start_params option, need access to tranformation
@@ -2439,7 +2602,14 @@ class GLM(base.LikelihoodModel):
             self, R, q, start_params=start_params, fit_kwds=fit_kwds
         )
         # create dummy results Instance, TODO: wire up properly
-        res = self.fit(start_params=params, maxiter=0)  # we get a wrapper back
+        # Its scale is replaced by the scale of the constrained fit below, so
+        # it is not estimated. The unconstrained model can have no residual
+        # degrees of freedom when the constrained model has some.
+        res = self.fit(start_params=params, maxiter=0, scale=1.0)
+        # the default scale type, as the dummy fit left it before, and the
+        # scale of the results, as _fit_zeros sets it
+        self.scaletype = None
+        self.scale = res_constr.scale
         res._results.params = params
         res._results.cov_params_default = cov
         cov_type = fit_kwds.get("cov_type", "nonrobust")
@@ -2495,6 +2665,16 @@ class GLM(base.LikelihoodModel):
 # (it is None under python -OO).
 _score_test_doc = Docstring(inspect.cleandoc(pinfer.score_test.__doc__ or ""))
 _score_test_doc.remove_parameters(["r_matrix", "scale"])
+if _score_test_doc._ds is not None:
+    # GLMResults.score_test matches the rows of a pandas exog_extra
+    for _param in _score_test_doc._ds["Parameters"]:
+        if _param.name == "exog_extra":
+            # at the end of the first paragraph
+            _end = _param.desc.index("") if "" in _param.desc else len(_param.desc)
+            _param.desc[_end:_end] = [
+                "The index of a pandas exog_extra is matched to the row labels",
+                "of the model, see :ref:`labelled_inputs`.",
+            ]
 
 
 class GLMResults(base.LikelihoodModelResults):
@@ -2591,16 +2771,6 @@ class GLMResults(base.LikelihoodModelResults):
 
         # temporary warning
         ct = (cov_type == "nonrobust") or (cov_type.upper().startswith("HC"))
-        if self.model._has_freq_weights and not ct:
-
-            from statsmodels.tools.sm_exceptions import SpecificationWarning
-
-            warnings.warn(
-                "cov_type not fully supported with freq_weights",
-                SpecificationWarning,
-                stacklevel=2,
-            )
-
         if self.model._has_var_weights and not ct:
 
             from statsmodels.tools.sm_exceptions import SpecificationWarning
@@ -2608,7 +2778,7 @@ class GLMResults(base.LikelihoodModelResults):
             warnings.warn(
                 "cov_type not fully supported with var_weights",
                 SpecificationWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if cov_type == "nonrobust":
@@ -2621,8 +2791,9 @@ class GLMResults(base.LikelihoodModelResults):
         else:
             if cov_kwds is None:
                 cov_kwds = {}
+            # self.use_t is a bool, the flag is checked only once
             get_robustcov_results(
-                self, cov_type=cov_type, use_self=True, use_t=use_t, **cov_kwds
+                self, cov_type=cov_type, use_self=True, use_t=self.use_t, **cov_kwds
             )
 
     @cached_data
@@ -2637,9 +2808,11 @@ class GLMResults(base.LikelihoodModelResults):
     def resid_pearson(self):
         """
         Pearson residuals.  The Pearson residuals are defined as
-        (`endog` - `mu`)/sqrt(VAR(`mu`)) where VAR is the distribution
-        specific variance function.  See sm.families.family and
-        sm.families.varfuncs for more information.
+        sqrt(`n_trials` * `var_weights`) * (`endog` - `mu`)/sqrt(VAR(`mu`))
+        where VAR is the distribution specific variance function, `n_trials`
+        is the number of trials for the Binomial family and 1 for other
+        families, and `var_weights` are the variance weights.  See
+        sm.families.family and sm.families.varfuncs for more information.
         """
         return (
             np.sqrt(self._n_trials)
@@ -2652,13 +2825,18 @@ class GLMResults(base.LikelihoodModelResults):
     def resid_working(self):
         """
         Working residuals.  The working residuals are defined as
-        `resid_response`/link'(`mu`).  See sm.family.links for the
+        (`endog` - `mu`) * link'(`mu`).  See sm.family.links for the
         derivatives of the link functions.  They are defined analytically.
+
+        For the Binomial family `endog` is the proportion of successes, so
+        the working residuals do not depend on the number of trials.
+
+        .. versionchanged:: 0.16.0
+
+           The working residuals of a Binomial model with more than one trial
+           per observation were `n_trials` ** 2 times too large.
         """
-        # Isn't self.resid_response is already adjusted by _n_trials?
-        val = self.resid_response * self.family.link.deriv(self.mu)
-        val *= self._n_trials
-        return val
+        return (self._endog - self.mu) * self.family.link.deriv(self.mu)
 
     @cached_data
     def resid_anscombe(self):
@@ -2998,7 +3176,7 @@ class GLMResults(base.LikelihoodModelResults):
             if not isinstance(f, fl):
                 msg = "QAIC is only valid for Binomial, Poisson and "
                 msg += "Negative Binomial families."
-                warnings.warn(msg, stacklevel=2)
+                warnings.warn(msg, stacklevel=_stacklevel_outside_statsmodels())
             llf = self.llf_scaled(scale=1)
             return -2 * llf / scale + 2 * k_params
 
@@ -3031,6 +3209,14 @@ class GLMResults(base.LikelihoodModelResults):
             .. versionchanged:: 0.16.0
 
                Without exog, the stored offset and exposure are now used.
+
+            .. versionchanged:: 0.16.0
+
+               A Series that is one row of exog, with the names of the
+               explanatory variables as its index, gives one prediction,
+               labelled by the name of the Series or by position. Before, the
+               prediction was labelled with the index of the Series, so that
+               ``summary_frame`` had one row per explanatory variable.
         exposure : array_like, optional
             Exposure time values, only can be used with the log link
             function.
@@ -3127,15 +3313,18 @@ class GLMResults(base.LikelihoodModelResults):
             )
 
             pred_kwds["which"] = "mean"
-            res = pred.get_prediction_glm(
-                self,
-                exog=exog,
-                transform=transform,
-                row_labels=row_labels,
-                linpred=res_linpred,
-                link=self.model.family.link,
-                pred_kwds=pred_kwds,
-            )
+            with warnings.catch_warnings():
+                # the linear prediction warned about the labels of the inputs
+                warnings.simplefilter("ignore", LabelMatchingWarning)
+                res = pred.get_prediction_glm(
+                    self,
+                    exog=exog,
+                    transform=transform,
+                    row_labels=row_labels,
+                    linpred=res_linpred,
+                    link=self.model.family.link,
+                    pred_kwds=pred_kwds,
+                )
         else:
             # new generic version, if 'which' is specified
 
@@ -3169,6 +3358,7 @@ class GLMResults(base.LikelihoodModelResults):
         k_constraints=None,
         observed=True,
         *,
+        demean: bool | None = None,
         return_object: bool | None = None,
     ):
 
@@ -3176,14 +3366,24 @@ class GLMResults(base.LikelihoodModelResults):
             warnings.warn(
                 "score test has not been verified with freq_weights",
                 UserWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if self.model._has_var_weights is True:
             warnings.warn(
                 "score test has not been verified with var_weights",
                 UserWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
+
+        if isinstance(exog_extra, (pd.Series, pd.DataFrame)):
+            exog_extra = match_by_labels(
+                exog_extra,
+                names=["exog_extra"],
+                func=f"{type(self).__name__}.score_test",
+                reference=self.model.data.row_labels,
+                reference_name="the rows of the model",
+                stacklevel=None,
+            ).arrays[0]
 
         # We need to temporarily change model.df_resid for scale computation
         # TODO: find a nicer way. gh #7840
@@ -3191,20 +3391,22 @@ class GLMResults(base.LikelihoodModelResults):
         self.model.df_resid = self.df_resid
         if k_constraints is not None:
             self.model.df_resid += k_constraints
-        res = pinfer.score_test(
-            self,
-            exog_extra=exog_extra,
-            params_constrained=params_constrained,
-            hypothesis=hypothesis,
-            cov_type=cov_type,
-            cov_kwds=cov_kwds,
-            k_constraints=k_constraints,
-            scale=None,
-            observed=observed,
-            return_object=return_object,
-        )
-
-        self.model.df_resid = mod_df_resid
+        try:
+            res = pinfer.score_test(
+                self,
+                exog_extra=exog_extra,
+                params_constrained=params_constrained,
+                hypothesis=hypothesis,
+                cov_type=cov_type,
+                cov_kwds=cov_kwds,
+                k_constraints=k_constraints,
+                scale=None,
+                observed=observed,
+                demean=demean,
+                return_object=return_object,
+            )
+        finally:
+            self.model.df_resid = mod_df_resid
         return res
 
     def _hat_weights(self, observed, scale=None, warn=True):
@@ -3233,7 +3435,7 @@ class GLMResults(base.LikelihoodModelResults):
                     "the mean. The expected information is used instead. Use "
                     "observed=False to avoid this warning.",
                     SpecificationWarning,
-                    stacklevel=3,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             return eim, True
         return np.maximum(weights, 0), False
@@ -3374,7 +3576,9 @@ class GLMResults(base.LikelihoodModelResults):
             scale = 1.0
             if self.scale != 1.0:
                 msg = "using scale=1, no exess dispersion in distribution"
-                warnings.warn(msg, UserWarning, stacklevel=2)
+                warnings.warn(
+                    msg, UserWarning, stacklevel=_stacklevel_outside_statsmodels()
+                )
         else:
             scale = self.scale
 
@@ -3477,7 +3681,10 @@ class GLMResults(base.LikelihoodModelResults):
         if getattr(self.model, "offset", None) is not None:
             raise NotImplementedError("Margins with offset are not available.")
         if np.any(self.model.var_weights != 1) or np.any(self.model.freq_weights != 1):
-            warnings.warn("weights are not taken into account by margeff", stacklevel=2)
+            warnings.warn(
+                "weights are not taken into account by margeff",
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         from statsmodels.discrete.discrete_margins import DiscreteMargins
 
         return DiscreteMargins(self, (at, method, atexog, dummy, count))

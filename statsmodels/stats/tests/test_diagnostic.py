@@ -1384,6 +1384,39 @@ def test_spec_white_error():
         smsdia.spec_white(rs.standard_normal(100), rs.standard_normal((100, 2)))
 
 
+def test_het_white_badly_scaled_regressors():
+    # The auxiliary regression of het_white includes the squares of the
+    # regressors. With GDP in dollars its rank was decided on the unscaled
+    # design, which was treated as rank-deficient, and het_white returned a
+    # negative LM statistic with a nan p-value. GH 9465
+    rng = np.random.default_rng(20261222)
+    nobs = 1000
+    gdp = np.exp(rng.uniform(np.log(1e9), np.log(2e13), nobs))
+    rate = rng.uniform(0.0, 0.15, nobs)
+    exog = np.column_stack([np.ones(nobs), gdp, rate])
+    endog = 2.0 + 3e-13 * gdp - 4.0 * rate
+    endog += rng.standard_normal(nobs) * (1 + 5 * rate)
+    scale = np.linalg.norm(exog, axis=0)
+    resid = endog - exog @ (
+        np.linalg.lstsq(exog / scale, endog, rcond=None)[0] / scale
+    )
+    lm, lm_pvalue, fval, f_pvalue = smsdia.het_white(resid, exog)
+    # n R^2 of the squared residuals on the scaled White regressors
+    white = np.column_stack(
+        [np.ones(nobs), gdp, rate, gdp**2, gdp * rate, rate**2]
+    )
+    white /= np.linalg.norm(white, axis=0)
+    e2 = resid**2
+    fitted = white @ np.linalg.lstsq(white, e2, rcond=None)[0]
+    rsquared = 1 - np.sum((e2 - fitted) ** 2) / np.sum((e2 - e2.mean()) ** 2)
+    df_model, df_resid = 5, nobs - 6
+    fval_expected = rsquared / df_model / ((1 - rsquared) / df_resid)
+    assert_allclose(lm, nobs * rsquared, rtol=1e-8)
+    assert_allclose(lm_pvalue, stats.chi2.sf(nobs * rsquared, df_model), rtol=1e-6)
+    assert_allclose(fval, fval_expected, rtol=1e-8)
+    assert_allclose(f_pvalue, stats.f.sf(fval_expected, df_model, df_resid), rtol=1e-6)
+
+
 def test_linear_lm_direct():
     rs = np.random.RandomState(38342002)
     endog = rs.standard_normal(500)
@@ -1416,18 +1449,6 @@ def test_linear_lm_func():
     fval = (res.ssr - resid_aug @ resid_aug) / 2 / (resid_aug @ resid_aug / (nobs - 5))
     assert_allclose(ftest.fvalue, fval, rtol=1e-10)
     assert_allclose(ftest.pvalue, stats.f.sf(fval, 2, nobs - 5), rtol=1e-10)
-
-
-# TODO: make this a test or move/remove
-def grangertest():
-    # > gt = grangertest(ginv, ggdp, order=4)
-    # > gt
-    # Granger causality test
-    #
-    # Model 1: ggdp ~ Lags(ggdp, 1:4) + Lags(ginv, 1:4)
-    # Model 2: ggdp ~ Lags(ggdp, 1:4)
-
-    dict(fvalue=1.589672703015157, pvalue=0.178717196987075, df=(198, 193))
 
 
 @pytest.mark.smoke
@@ -2675,7 +2696,10 @@ def test_rainbow_weighted_dummy_regression(model, order, frac):
         "wls": (WLS, {"weights": weights}),
         "gls-none": (GLS, {}),
         "gls-diagonal": (GLS, {"sigma": 1 / weights}),
-        "gls-dense": (GLS, {"sigma": 0.5**distances / np.sqrt(np.outer(weights, weights))}),
+        "gls-dense": (
+            GLS,
+            {"sigma": 0.5**distances / np.sqrt(np.outer(weights, weights))},
+        ),
     }[model]
 
     rainbow_kwds = {"frac": frac}
@@ -2706,6 +2730,76 @@ def test_rainbow_weighted_dummy_regression(model, order, frac):
     expected = (res.ssr - res_dummies.ssr) / df_num / (res_dummies.ssr / df_denom)
     assert_allclose(fstat, expected, rtol=1e-10)
     assert_allclose(pvalue, stats.f.sf(expected, df_num, df_denom), rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["glsar", "gls-scalar", "wls-missing-drop", "gls-diagonal-missing-drop"],
+)
+def test_rainbow_weighted_branches(case):
+    # GLSAR results use the OLS subset model, a scalar sigma does not change
+    # the test and missing="drop" removes the same rows from the weights and
+    # from sigma as from the data
+    rng = np.random.default_rng(20261130)
+    nobs = 60
+    x = rng.standard_normal((nobs, 2))
+    exog = add_constant(x)
+    weights = np.exp(rng.standard_normal(nobs))
+    # AR(1) errors with coefficient 0.6
+    innov = rng.standard_normal(nobs)
+    errors = np.zeros(nobs)
+    errors[0] = innov[0]
+    for i in range(1, nobs):
+        errors[i] = 0.6 * errors[i - 1] + innov[i]
+    y = 1 + x[:, 0] - x[:, 1] + errors
+
+    if case == "glsar":
+        res = GLSAR(y, exog, rho=1).iterative_fit(3)
+        fstat, pvalue = smsdia.linear_rainbow(res)
+        # Values of the OLS subset model, which is what a GLSAR result has
+        # always used (they are the values before the weights and sigma of
+        # the model were used). They pin that these results do not change.
+        assert_allclose(fstat, 0.5071896289662811, rtol=1e-10)
+        assert_allclose(pvalue, 0.962638900132765, rtol=1e-10)
+        return
+
+    keep = np.ones(nobs, dtype=bool)
+    if case == "gls-scalar":
+        mod_class, kwds = GLS, {"sigma": 2.5}
+        res = GLS(y, exog, sigma=2.5).fit()
+        fstat, pvalue = smsdia.linear_rainbow(res)
+    else:
+        y_missing = y.copy()
+        y_missing[[3, 17, 40, 41]] = np.nan
+        keep = ~np.isnan(y_missing)
+        if case == "wls-missing-drop":
+            mod_class, kwds = WLS, {"weights": weights[keep]}
+            res = WLS(y_missing, exog, weights=weights, missing="drop").fit()
+        else:
+            mod_class, kwds = GLS, {"sigma": 1 / weights[keep]}
+            res = GLS(y_missing, exog, sigma=1 / weights, missing="drop").fit()
+        fstat, pvalue = smsdia.linear_rainbow(res)
+
+    # F test against the model with a dummy variable for each observation
+    # outside the central subset of the observations that were not dropped
+    y_used = y[keep]
+    exog_used = exog[keep]
+    nobs_used = y_used.shape[0]
+    lowidx = int(np.ceil(0.25 * nobs_used))
+    uppidx = int(np.floor(lowidx + 0.5 * nobs_used))
+    outside = np.r_[0:lowidx, uppidx:nobs_used]
+    dummies = (np.arange(nobs_used)[:, None] == outside).astype(float)
+    res_full = mod_class(y_used, exog_used, **kwds).fit()
+    res_dummies = mod_class(y_used, np.column_stack([exog_used, dummies]), **kwds).fit()
+    df_num = outside.shape[0]
+    df_denom = res_dummies.df_resid
+    expected = (res_full.ssr - res_dummies.ssr) / df_num / (res_dummies.ssr / df_denom)
+    assert_allclose(fstat, expected, rtol=1e-10)
+    assert_allclose(pvalue, stats.f.sf(expected, df_num, df_denom), rtol=1e-10)
+    if case == "gls-scalar":
+        # a scalar sigma scales the model and does not change the test
+        ols_res = OLS(y, exog).fit()
+        assert_allclose(fstat, smsdia.linear_rainbow(ols_res)[0], rtol=1e-10)
 
 
 # Reference values from R 4.5.3. The data are generated by _rainbow_data
@@ -3377,9 +3471,25 @@ def _cox_data(seed, case, nobs=60):
     return y, add_constant(x[:, :2]), add_constant(x[:, [0, 2]]), weights
 
 
+def _nonnested_test(func, res_x, res_z):
+    # the statistic and the p-value, for compare_encompassing of both models
+    # and with the degrees of freedom
+    if func is smsdia.compare_encompassing:
+        return func(res_x, res_z).to_numpy()
+    return np.array(func(res_x, res_z, result_object=True)[:2])
+
+
+NONNESTED_TESTS = [
+    smsdia.compare_cox,
+    smsdia.compare_j,
+    smsdia.compare_encompassing,
+]
+
+
+@pytest.mark.parametrize("func", NONNESTED_TESTS)
 @pytest.mark.parametrize("model", ["wls", "gls-diagonal", "gls-dense", "glsar"])
-def test_compare_cox_whitened(model):
-    # The Cox test of WLS, GLS and GLSAR results is the Cox test of OLS on the
+def test_nonnested_whitened(model, func):
+    # The tests of WLS, GLS and GLSAR results are the tests of OLS on the
     # whitened data, whose sums of squared residuals are those of the results
     y, exog_x, exog_z, weights = _cox_data(20261131, "wls")
     nobs = y.shape[0]
@@ -3400,11 +3510,10 @@ def test_compare_cox_whitened(model):
         (res_x, res_z, ols_x, ols_z),
         (res_z, res_x, ols_z, ols_x),
     ]:
-        result = smsdia.compare_cox(res_a, res_b, result_object=True)
-        expected = smsdia.compare_cox(ols_a, ols_b, result_object=True)
+        result = _nonnested_test(func, res_a, res_b)
+        expected = _nonnested_test(func, ols_a, ols_b)
         # rtol: the whitened data of the OLS fits are rounded differently
-        assert_allclose(result.statistic, expected.statistic, rtol=1e-10)
-        assert_allclose(result.pvalue, expected.pvalue, rtol=1e-10)
+        assert_allclose(result, expected, rtol=1e-10)
 
 
 # Reference values from R 4.5.3 with lmtest 0.9.40. The data are generated by
@@ -3459,9 +3568,100 @@ def test_compare_cox_weighted_r_reference(case, reverse, statistic, pvalue):
     assert_allclose(result.pvalue, pvalue, rtol=1e-12)
 
 
+# Reference values from R 4.5.3 with lmtest 0.9.40, from the data and the
+# whitening of test_compare_cox_weighted_r_reference, where e holds the
+# whitened variables: yw, the columns c, a and b of Xw, and z of Zw:
+#   fm1 <- lm(yw ~ 0 + c + a + b, data = e)
+#   fm2 <- lm(yw ~ 0 + c + a + z, data = e)
+#   encomptest(fm1, fm2); jtest(fm1, fm2)
+# encomptest(lm(y ~ x1 + x2, d, weights = w), lm(y ~ x1 + x3, d, weights = w))
+# gives the values of "wls" too; jtest ignores the weights of a weighted lm.
+# The rows are "M1 vs. ME" and "M2 vs. ME" of encomptest, and
+# "M1 + fitted(M2)" and "M2 + fitted(M1)" of jtest.
+@pytest.mark.parametrize(
+    "case, encompassing, jtest",
+    [
+        (
+            "wls",
+            [
+                [0.876806779797885, 0.35309851439873, 1, 56],
+                [2.30090372479487, 0.134923967484783, 1, 56],
+            ],
+            [
+                [0.936379613083223, 0.35309851439873],
+                [1.51687300878975, 0.134923967484783],
+            ],
+        ),
+        (
+            "gls",
+            [
+                [0.370904901816821, 0.544974276220276, 1, 56],
+                [0.867611336453899, 0.355615858026157, 1, 56],
+            ],
+            [
+                [0.609019623507169, 0.544974276220281],
+                [0.931456567132305, 0.355615858026158],
+            ],
+        ),
+        (
+            "glsar",
+            [
+                [1.05299099400641, 0.309311298565846, 1, 55],
+                [9.05692330211589, 0.00394439151659648, 1, 55],
+            ],
+            [
+                [1.02615349436933, 0.30931129856585],
+                [3.00947226305807, 0.00394439151659651],
+            ],
+        ),
+    ],
+    ids=["wls", "gls-dense", "glsar"],
+)
+def test_compare_encompassing_j_weighted_r_reference(case, encompassing, jtest):
+    seed, data = (20261284, "gls") if case == "gls" else (20261189, "wls")
+    y, exog_x, exog_z, weights = _cox_data(seed, data)
+    obs = np.arange(y.shape[0])
+    mod_class, kwds = {
+        "wls": (WLS, {"weights": weights}),
+        "gls": (GLS, {"sigma": 0.5 ** np.abs(np.subtract.outer(obs, obs))}),
+        "glsar": (GLSAR, {"rho": 0.5}),
+    }[case]
+    res_x = mod_class(y, exog_x, **kwds).fit()
+    res_z = mod_class(y, exog_z, **kwds).fit()
+
+    # rtol: the p-values differ by up to 1.3e-12 between platforms
+    result = smsdia.compare_encompassing(res_x, res_z)
+    assert_allclose(result, encompassing, rtol=1e-10)
+    result = [
+        smsdia.compare_j(res_z, res_x, result_object=True)[:2],
+        smsdia.compare_j(res_x, res_z, result_object=True)[:2],
+    ]
+    assert_allclose(result, jtest, rtol=1e-10)
+
+
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0", "HC3"])
+def test_compare_encompassing_wls_direct(cov_type):
+    # the test of a WLS result is the Wald test in the WLS model with the
+    # same weights that nests the two models
+    y, exog_x, exog_z, weights = _cox_data(20261131, "wls")
+    exog = np.column_stack([exog_x, exog_z[:, 2]])
+    res = WLS(y, exog, weights=weights).fit(cov_type=cov_type)
+    # x is tested by the coefficient of x3, z by the coefficient of x2
+    expected = []
+    for idx in (3, 2):
+        test = res.wald_test(np.eye(4)[[idx]], use_f=True, scalar=True)
+        expected.append([test.statistic, test.pvalue, test.df_num, test.df_denom])
+
+    res_x = WLS(y, exog_x, weights=weights).fit()
+    res_z = WLS(y, exog_z, weights=weights).fit()
+    result = smsdia.compare_encompassing(res_x, res_z, cov_type=cov_type)
+    assert_allclose(result, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("func", NONNESTED_TESTS)
 @pytest.mark.parametrize("case", ["wls-weights", "ols-wls", "glsar-rho", "glsar-order"])
-def test_compare_cox_different_whitening(case):
-    # the Cox test needs both models to whiten the data in the same way
+def test_nonnested_different_whitening(case, func):
+    # the tests need both models to whiten the data in the same way
     y, exog_x, exog_z, weights = _cox_data(20261131, "wls")
     rho = np.array([0.5])
     res_x, res_z = {
@@ -3480,12 +3680,13 @@ def test_compare_cox_different_whitening(case):
     res_z = res_z.fit()
     msg = "the two models must whiten the data in the same way"
     with pytest.raises(ValueError, match=msg):
-        smsdia.compare_cox(res_x, res_z, result_object=False)
+        func(res_x, res_z)
     with pytest.raises(ValueError, match=msg):
-        smsdia.compare_cox(res_z, res_x, result_object=False)
+        func(res_z, res_x)
 
 
-def test_compare_cox_glsar_iterative_fit():
+@pytest.mark.parametrize("func", NONNESTED_TESTS)
+def test_nonnested_glsar_iterative_fit(func):
     # GLSAR results of iterative_fit estimate rho for each model, so two of
     # them whiten the data in different ways; the second model fit with the
     # rho of the first whitens the data in the same way
@@ -3493,7 +3694,7 @@ def test_compare_cox_glsar_iterative_fit():
     res_x = GLSAR(y, exog_x, rho=1).iterative_fit(maxiter=10)
     res_z_own_rho = GLSAR(y, exog_z, rho=1).iterative_fit(maxiter=10)
     with pytest.raises(ValueError, match=r"rho=res_x\.model\.rho"):
-        smsdia.compare_cox(res_x, res_z_own_rho, result_object=True)
+        func(res_x, res_z_own_rho)
 
     res_z = GLSAR(y, exog_z, rho=res_x.model.rho).fit()
     ols_x = OLS(res_x.model.wendog, res_x.model.wexog).fit()
@@ -3502,11 +3703,10 @@ def test_compare_cox_glsar_iterative_fit():
         (res_x, res_z, ols_x, ols_z),
         (res_z, res_x, ols_z, ols_x),
     ]:
-        result = smsdia.compare_cox(res_a, res_b, result_object=True)
-        expected = smsdia.compare_cox(ols_a, ols_b, result_object=True)
+        result = _nonnested_test(func, res_a, res_b)
+        expected = _nonnested_test(func, ols_a, ols_b)
         # rtol: the whitened data of the OLS fits are rounded differently
-        assert_allclose(result.statistic, expected.statistic, rtol=1e-10)
-        assert_allclose(result.pvalue, expected.pvalue, rtol=1e-10)
+        assert_allclose(result, expected, rtol=1e-10)
 
 
 def test_compare_cox_whitening_rounding():
@@ -3758,3 +3958,17 @@ def test_compare_vuong_inconsistent_llf(vuong_models):
 
     with pytest.raises(ValueError, match="does not add up"):
         smsdia.compare_vuong(FakeResults(vuong_models["logit"]), vuong_models["probit"])
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+@pytest.mark.parametrize(
+    "func", [smsdia.acorr_lm, smsdia.het_arch], ids=["acorr_lm", "het_arch"]
+)
+def test_ddof_numpy_int_scalar(func, int_type):
+    # A NumPy integer ddof kept its dtype when it was subtracted from the
+    # number of observations. With 300 observations int8 and uint8 overflowed
+    resid = np.random.default_rng(13).standard_normal(300)
+    expected = func(resid, nlags=3, ddof=2, result_object=True)
+    res = func(resid, nlags=3, ddof=int_type(2), result_object=True)
+    assert_allclose(res.lm, expected.lm, rtol=1e-12)
+    assert_allclose(res.lmpval, expected.lmpval, rtol=1e-12)

@@ -10,11 +10,19 @@ from typing import ClassVar
 import warnings
 
 import numpy as np
+import pandas as pd
 from scipy import stats
 
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.moment_helpers import cov2corr
-from statsmodels.tools.validation import array_like, bool_like, float_like, int_like
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    float_like,
+    int_like,
+    match_by_labels,
+)
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 # shortcut function
@@ -98,6 +106,17 @@ def test_mvmean(data, mean_null=0, return_results=True):
        ``mean_null`` of the wrong shape or too few observations raise a
        ``ValueError`` instead of an unrelated error or a meaningless result.
     """
+    if isinstance(mean_null, pd.Series) and mean_null.shape[0] == 1:
+        # a scalar for all variables
+        mean_null = mean_null.to_numpy()
+    m = match_by_labels(
+        data,
+        mean_null,
+        names=["data", "mean_null"],
+        func="test_mvmean",
+        axis=[1, 0],
+    )
+    data, mean_null = m.arrays
     x = array_like(data, "data", ndim=2)
     return_results = bool_like(return_results, "return_results")
     nobs, k_vars = x.shape
@@ -165,6 +184,10 @@ def test_mvmean_2indep(data1, data2):
        Too few observations raise a ``ValueError`` instead of an unrelated
        error or a NaN result.
     """
+    m = match_by_labels(
+        data1, data2, names=["data1", "data2"], func="test_mvmean_2indep", axis=1
+    )
+    data1, data2 = m.arrays
     x1 = array_like(data1, "x1", ndim=2)
     x2 = array_like(data2, "x2", ndim=2)
     nobs1, k_vars = x1.shape
@@ -223,7 +246,7 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
 
         .. versionchanged:: 0.16.0
 
-            Other false values than False, such as 0 or numpy.False_, give
+            Other false values than False, such as 0 or ``numpy.False_``, give
             the pointwise interval. They gave the simultaneous interval.
 
     Returns
@@ -260,6 +283,15 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
     Statistical Analysis. 6th ed. Upper Saddle River, N.J: Pearson Prentice
     Hall.
     """
+    # the columns of lin_transf, or the elements of a 1-d one, are the variables
+    m = match_by_labels(
+        data,
+        lin_transf,
+        names=["data", "lin_transf"],
+        func="confint_mvmean",
+        axis=[1, 0 if np.ndim(lin_transf) == 1 else 1],
+    )
+    data, lin_transf = m.arrays
     x = array_like(data, "data", ndim=2)
     nobs, k_vars = x.shape
     mean = x.mean(0)
@@ -305,7 +337,7 @@ def confint_mvmean_fromstats(
 
         .. versionchanged:: 0.16.0
 
-            Other false values than False, such as 0 or numpy.False_, give
+            Other false values than False, such as 0 or ``numpy.False_``, give
             the pointwise interval. They gave the simultaneous interval.
     ddof : {0, 1}, optional
         The denominator of `cov` is ``nobs - ddof``: 1 for the sample
@@ -366,8 +398,17 @@ def confint_mvmean_fromstats(
     ddof = int_like(ddof, "ddof", optional=True)
     if ddof not in (None, 0, 1):
         raise ValueError(f"ddof must be 0, 1 or None, got {ddof}")
+    m = match_by_labels(
+        mean,
+        cov,
+        lin_transf,
+        names=["mean", "cov", "lin_transf"],
+        func="confint_mvmean_fromstats",
+        axis=[0, (0, 1), 0 if np.ndim(lin_transf) == 1 else 1],
+    )
+    mean, cov, lin_transf = m.arrays
     mean = np.asarray(mean)
-    cov = np.asarray(cov)
+    cov = array_like(cov, "cov", dtype=np.floating)
     k_vars = len(mean)
     if lin_transf is None:
         lin_transf = np.eye(k_vars)
@@ -384,7 +425,7 @@ def confint_mvmean_fromstats(
                 "for the future behavior, or ddof=0 to keep the current one, "
                 "and silence this warning.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             ddof = 0
         # quadratic form of the sample covariance, denominator nobs - 1
@@ -512,6 +553,10 @@ def test_cov(cov, nobs, cov_null):
     """
     # using Stata formulas where cov_sample use nobs in denominator
     # Bartlett 1954 has fewer terms
+    m = match_by_labels(
+        cov, cov_null, names=["cov", "cov_null"], func="test_cov", axis=(0, 1)
+    )
+    cov, cov_null = m.arrays
     cov = array_like(cov, "cov", ndim=2)
     nobs = int_like(nobs, "nobs")
     if nobs < 2:
@@ -567,6 +612,14 @@ def test_cov_spherical(cov, nobs):
         Result object with ``statistic, pvalue`` and other attributes like
         ``df``.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Bartlett, M. S. 1954. “A Note on the Multiplying Factors for Various Χ2
@@ -586,7 +639,7 @@ def test_cov_spherical(cov, nobs):
 
     # unchanged Stata formula, but denom is cov cancels, AFAICS
     # Bartlett 1954 correction factor in IIIc
-    cov = np.asarray(cov)
+    cov = array_like(cov, "cov", dtype=np.floating, allow_complex=False)
     k = cov.shape[0]
 
     statistic = nobs - 1 - (2 * k**2 + k + 2) / (6 * k)
@@ -625,6 +678,14 @@ def test_cov_diagonal(cov, nobs):
         Result object with ``statistic, pvalue`` and other attributes like
         ``df``.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Rencher, Alvin C., and William F. Christensen. 2012. Methods of
@@ -637,7 +698,7 @@ def test_cov_diagonal(cov, nobs):
     """
     if not np.all(np.greater(nobs, 0)):
         raise ValueError(f"nobs must be positive, got {nobs}")
-    cov = np.asarray(cov)
+    cov = array_like(cov, "cov", dtype=np.floating, allow_complex=False)
     k = cov.shape[0]
     R = cov2corr(cov)
 
@@ -716,6 +777,14 @@ def test_cov_blockdiagonal(cov, nobs, block_len):
         Result object with ``statistic, pvalue`` and other attributes like
         ``df``.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Rencher, Alvin C., and William F. Christensen. 2012. Methods of
@@ -728,7 +797,7 @@ def test_cov_blockdiagonal(cov, nobs, block_len):
     """
     if not np.all(np.greater(nobs, 0)):
         raise ValueError(f"nobs must be positive, got {nobs}")
-    cov = np.asarray(cov)
+    cov = array_like(cov, "cov", dtype=np.floating, allow_complex=False)
     cov_blocks = _get_blocks(cov, block_len)[0]
     k = cov.shape[0]
     k_blocks = [c.shape[0] for c in cov_blocks]
@@ -826,6 +895,11 @@ def test_cov_oneway(cov_list, nobs_list):
 
     where :math:`\Sigma_i` is the covariance of sample `i`.
 
+    .. versionchanged:: 0.16.0
+
+       ``nobs_list`` is converted to double. The sums and products of int8, uint8 and
+       int16 sample sizes overflowed and gave a wrong statistic.
+
     Parameters
     ----------
     cov_list : list of array_like
@@ -866,6 +940,12 @@ def test_cov_oneway(cov_list, nobs_list):
        ``b - M``, which gave an F statistic that was too small and a p-value
        that was too large.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov_list`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Box, G. E. P. 1949. "A General Distribution Theory for a Class of
@@ -879,12 +959,26 @@ def test_cov_oneway(cov_list, nobs_list):
     StataCorp, L. P. Stata Multivariate Statistics: Reference Manual.
     Stata Press Publication.
     """
-    if np.any(np.asarray(nobs_list) <= 0):
+    # integer sample sizes overflow in the sums and squares below
+    nobs_list = array_like(nobs_list, "nobs_list", dtype=np.floating, ndim=1)
+    if np.any(nobs_list <= 0):
         raise ValueError(
             f"nobs must be positive in all samples, got {nobs_list}"
         )
+    if not isinstance(cov_list, np.ndarray):
+        cov_list = list(cov_list)
+        m = match_by_labels(
+            *cov_list,
+            names=[f"cov_list[{i}]" for i in range(len(cov_list))],
+            func="test_cov_oneway",
+            axis=(0, 1),
+        )
+        cov_list = list(m.arrays)
     # Note stata uses nobs in cov, this uses nobs - 1
-    cov_list = [np.asarray(cov) for cov in cov_list]
+    cov_list = [
+        array_like(cov, "cov_list", dtype=np.floating, allow_complex=False)
+        for cov in cov_list
+    ]
     m = len(cov_list)
     if m < 2:
         raise ValueError(f"test_cov_oneway needs at least two samples, got {m}")

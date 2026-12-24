@@ -4,15 +4,13 @@ News for state space models
 Author: Chad Fulton
 License: BSD-3
 """
-from statsmodels.compat.pandas import FUTURE_STACK
-
 import numpy as np
 import pandas as pd
 
 from statsmodels.iolib.summary import Summary
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.iolib.tableformatting import fmt_params
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._validation import string_like
 
 
 class NewsResults:
@@ -498,7 +496,7 @@ class NewsResults:
         # tolerance are left out, so that a date or variable whose impacts
         # are all within the tolerance selects no rows rather than raising a
         # KeyError
-        s = self.weights.stack(level=[0, 1], **FUTURE_STACK)
+        s = self.weights.stack(level=[0, 1], future_stack=True)
         df = s.rename("weight").to_frame()
         if len(self.updates_iloc):
             df["forecast (prev)"] = self.update_forecasts
@@ -524,7 +522,7 @@ class NewsResults:
 
     @property
     def _revision_grouped_impacts(self):
-        s = self.revision_grouped_impacts.stack(**FUTURE_STACK)
+        s = self.revision_grouped_impacts.stack(future_stack=True)
         df = s.rename("impact").to_frame()
         df = df.reindex(["revision date", "revised variable", "impact"],
                         axis=1)
@@ -607,7 +605,7 @@ class NewsResults:
     def _get_revision_details_by_impact(self, key=None):
         # The revision_details_by_impact table, with the rows of `key`
         # selected as in _get_details_by_impact
-        weights = self.revision_weights.stack(level=[0, 1], **FUTURE_STACK)
+        weights = self.revision_weights.stack(level=[0, 1], future_stack=True)
         df = pd.concat([
             self.revised.reindex(weights.index),
             self.revised_prev.rename("observed (prev)").reindex(weights.index),
@@ -695,7 +693,7 @@ class NewsResults:
         example, viewing the details of data updates on a particular variable
         or date of interest.
         """
-        s = self.weights.stack(level=[0, 1], **FUTURE_STACK)
+        s = self.weights.stack(level=[0, 1], future_stack=True)
         df = s.rename("weight").to_frame()
         if len(self.updates_iloc):
             df["forecast (prev)"] = self.update_forecasts
@@ -787,7 +785,7 @@ class NewsResults:
         allows, for example, viewing the details of data revisions on a
         particular variable or date of interest.
         """
-        weights = self.revision_weights.stack(level=[0, 1], **FUTURE_STACK)
+        weights = self.revision_weights.stack(level=[0, 1], future_stack=True)
 
         df = pd.concat([
             self.revised_prev.rename("observed (prev)").reindex(weights.index),
@@ -865,12 +863,15 @@ class NewsResults:
         """
         return self._get_impacts()
 
-    def _get_impacts(self, key=None):
+    def _get_impacts(self, key=None, tolerance=None):
         # The impacts table. The rows of `key` (a tuple of impact dates and
         # impacted variables, as for MultiIndex.get_locs) are selected before
         # the rows within the tolerance are left out, so that a date or
         # variable whose impacts are all within the tolerance selects no rows
-        # rather than raising a KeyError
+        # rather than raising a KeyError. The default `tolerance` is that of
+        # the results, and a negative one keeps all rows.
+        if tolerance is None:
+            tolerance = self.tolerance
 
         # Summary of impacts
         impacts = pd.concat([
@@ -899,7 +900,7 @@ class NewsResults:
             impacts = impacts.iloc[impacts.index.get_locs(key)]
 
         tmp = np.abs(impacts[["impact of revisions", "impact of news"]])
-        mask = (tmp > self.tolerance).any(axis=1)
+        mask = (tmp > tolerance).any(axis=1)
 
         return impacts[mask]
 
@@ -965,11 +966,17 @@ class NewsResults:
             s[1] = np.s_[impacted_variable]
         s = tuple(s)
         impacts = self._get_impacts(key=s)
+        # The labels of a table without rows are those of the selected impacts
+        # that are within the tolerance
+        labels = impacts.index
+        if len(labels) == 0:
+            labels = self._get_impacts(key=s, tolerance=-1).index
 
         # Make the first index level the groupby level
         groupby = groupby.lower().replace("_", " ")
         if groupby == "impacted variable":
             impacts.index = impacts.index.swaplevel(1, 0)
+            labels = labels.swaplevel(1, 0)
         elif groupby != "impact date":
             raise ValueError('Invalid groupby for impacts table. Valid options'
                              ' are "impact date" or "impacted variable".'
@@ -977,14 +984,11 @@ class NewsResults:
         impacts = impacts.sort_index()
 
         # Drop the non-groupby level if there's only one value
-        tmp_index = impacts.index.remove_unused_levels()
-        k_vars = len(tmp_index.levels[1])
+        values = labels.unique(level=1)
         removed_level = None
-        if sparsify and k_vars == 1:
-            name = tmp_index.names[1]
-            value = tmp_index.levels[1][0]
-            removed_level = f"{name} = {value}"
-            impacts.index = tmp_index.droplevel(1)
+        if sparsify and len(values) == 1:
+            removed_level = f"{labels.names[1]} = {values[0]}"
+            impacts.index = impacts.index.droplevel(1)
             impacts = impacts.map(
                 lambda num: "" if pd.isna(num) else float_format % num)
             impacts = impacts.reset_index()
@@ -1176,7 +1180,7 @@ class NewsResults:
         # rounding errors and is shown as 1.0 or 0. (The grouped revisions
         # have no weight.)
         weights = self.weights if source == "news" else self.revision_weights
-        weights = weights.stack(level=[0, 1], **FUTURE_STACK)
+        weights = weights.stack(level=[0, 1], future_stack=True)
         scales = np.abs(weights).groupby(level=[1, 3]).max()
         pairs = pd.MultiIndex.from_arrays([details.index.get_level_values(3),
                                            details.index.get_level_values(1)])
@@ -1770,7 +1774,7 @@ class NewsResults:
             # Drop the all-NaN rows, as stack did before pandas 3
             impacts = (impacts.unstack("update date")
                               .groupby(groupby).sum(min_count=1)
-                              .stack("update date", **FUTURE_STACK)
+                              .stack("update date", future_stack=True)
                               .dropna(how="all")
                               .swaplevel()
                               .sort_index())

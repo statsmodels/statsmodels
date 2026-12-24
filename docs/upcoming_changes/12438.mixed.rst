@@ -1,0 +1,5 @@
+- ``impute_ros`` matches the censorship with the index of the observations and
+  returns the observations in their input order. pandas aligned them: the same
+  labels in another order gave the observations in sorted label order, and
+  other labels or a default index raised a misleading error about missing
+  values. :pr:`12438`

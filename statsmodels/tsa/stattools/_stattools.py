@@ -19,21 +19,23 @@ from scipy.signal import correlate
 from statsmodels.regression.linear_model import OLS, yule_walker
 from statsmodels.stats._results_store import ResultsStore
 from statsmodels.stats.base import LimitedIterationMixin
-from statsmodels.tools.sm_exceptions import (
-    CollinearityWarning,
-    InfeasibleTestError,
-    InterpolationWarning,
-    MissingDataError,
-    ValueWarning,
-)
-from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
     string_like,
 )
+from statsmodels.tools._validation.labels import _match_to_first
+from statsmodels.tools.sm_exceptions import (
+    CollinearityWarning,
+    InfeasibleTestError,
+    InterpolationWarning,
+    MissingDataError,
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
+from statsmodels.tools.tools import add_constant
 from statsmodels.tsa._bds import bds
 from statsmodels.tsa._innovations import innovations_algo, innovations_filter
 from statsmodels.tsa._lagselect import nested_lag_ols
@@ -613,7 +615,7 @@ def adfuller(
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object:
         return ADFullerResult(
@@ -1239,7 +1241,7 @@ def acf(
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or same_arity_as_legacy:
         return AcfResult(acf, confint, qstat_vals, pvalue)
@@ -1885,7 +1887,18 @@ def ccovf(x, y, adjusted=True, demean=True, fft=True):
         is the covariance between {x[k], x[k+1], ..., x[n]} and
         {y[0], y[1], ..., y[m-k]}, where n and m are the lengths of x and y,
         respectively.
+
+    Notes
+    -----
+    .. deprecated:: 0.16.0
+
+       Series `x` and `y` are paired by position, with a
+       ``LabelMatchingWarning`` where matching them by label would change
+       the result. After statsmodels 0.18 is released, the index of `y` is
+       matched to the index of `x`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
     """
+    (y,) = _match_to_first(x, y, names=["x", "y"], func="ccovf").arrays
     x = array_like(x, "x", ndim=1)
     y = array_like(y, "y", ndim=1)
     adjusted = bool_like(adjusted, "adjusted")
@@ -2018,11 +2031,20 @@ def ccf(
 
        Returns NaN when either series is constant.
 
+    .. deprecated:: 0.16.0
+
+       Series `x` and `y` are paired by position, with a
+       ``LabelMatchingWarning`` where matching them by label would change
+       the result. After statsmodels 0.18 is released, the index of `y` is
+       matched to the index of `x`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
+
     References
     ----------
     .. [1] Brockwell and Davis, 2016. Introduction to Time Series and
        Forecasting, 3rd edition, p. 242.
     """
+    (y,) = _match_to_first(x, y, names=["x", "y"], func="ccf").arrays
     x = array_like(x, "x", ndim=1)
     y = array_like(y, "y", ndim=1)
     adjusted = bool_like(adjusted, "adjusted")
@@ -2365,6 +2387,14 @@ def pccf(
     The confidence intervals use the asymptotic standard deviation
     1/sqrt(n), following Wei (2006, Section 11.2) [1]_.
 
+    .. deprecated:: 0.16.0
+
+       Series `x` and `y` are paired by position, with a
+       ``LabelMatchingWarning`` where matching them by label would change
+       the result. After statsmodels 0.18 is released, the index of `y` is
+       matched to the index of `x`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
+
     References
     ----------
     .. [1] Wei, W. W. S. (2006). Time Series Analysis:
@@ -2392,6 +2422,7 @@ def pccf(
     >>> result_with_ci.confint.shape
     (5, 2)
     """
+    (y,) = _match_to_first(x, y, names=["x", "y"], func="pccf").arrays
     x = array_like(x, "x", ndim=1)
     y = array_like(y, "y", ndim=1)
     nlags = int_like(nlags, "nlags", optional=True)
@@ -2739,6 +2770,12 @@ def breakvar_heteroskedasticity_test(
     See section 5.4 of [1]_ for the above formula and discussion, as well
     as additional details.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``resid`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Harvey, Andrew C. 1990. *Forecasting, Structural Time Series*
@@ -2759,9 +2796,7 @@ def breakvar_heteroskedasticity_test(
         },
         removed_after="0.17",
     )
-    squared_resid = np.asarray(resid, dtype=float) ** 2
-    if squared_resid.ndim == 1:
-        squared_resid = squared_resid.reshape(-1, 1)
+    squared_resid = array_like(resid, "resid", mindim=2) ** 2
     nobs = len(resid)
 
     length = float_like(subset_length, "subset_length")
@@ -2784,7 +2819,7 @@ def breakvar_heteroskedasticity_test(
                 f"Later subset of data for variable {i:d}"
                 " has too few non-missing observations to"
                 " calculate test statistic.",
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             numer_squared_sum[i] = np.nan
 
@@ -2797,7 +2832,7 @@ def breakvar_heteroskedasticity_test(
                 f"Early subset of data for variable {i:d}"
                 " has too few non-missing observations to"
                 " calculate test statistic.",
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             denom_squared_sum[i] = np.nan
 
@@ -3176,6 +3211,14 @@ def coint(
     Auxiliary regressions. Not implemented yet, currently assumes no nans
     and no gaps in time series.
 
+    .. deprecated:: 0.16.0
+
+       A Series `y0` and a Series or DataFrame `y1` are paired by position,
+       with a ``LabelMatchingWarning`` where matching them by label would
+       change the result. After statsmodels 0.18 is released, the index of
+       `y1` is matched to the index of `y0`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
+
     References
     ----------
     .. [1] MacKinnon, J.G. 1994  "Approximate Asymptotic Distribution Functions
@@ -3185,6 +3228,7 @@ def coint(
        Queen's University, Dept of Economics Working Papers 1227.
        http://ideas.repec.org/p/qed/wpaper/1227.html
     """
+    (y1,) = _match_to_first(y0, y1, names=["y0", "y1"], func="coint").arrays
     y0 = array_like(y0, "y0")
     y1 = array_like(y1, "y1", ndim=2)
     trend = string_like(trend, "trend", options=("c", "n", "ct", "ctt"))
@@ -3201,7 +3245,7 @@ def coint(
             "CointResult. Remove the return_results argument to silence "
             "this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     nobs, k_vars = y1.shape
@@ -3227,7 +3271,7 @@ def coint(
             "y0 and y1 are (almost) perfectly colinear."
             "Cointegration test is not reliable in this case.",
             CollinearityWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         # Edge case where series are too similar
         res_adf = (-np.inf,)
@@ -3574,6 +3618,15 @@ def diebold_mariano_test(
        long-run variance is not positive, which only happens with
        ``kernel="uniform"``.
 
+    .. deprecated:: 0.16.0
+
+       Series `y`, `forecast_a` and `forecast_b` are paired by position,
+       with a ``LabelMatchingWarning`` where matching them by label would
+       change the result. After statsmodels 0.18 is released, the indexes
+       of the forecasts are matched to the index of `y`, as they are now
+       with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     References
     ----------
 
@@ -3607,6 +3660,13 @@ def diebold_mariano_test(
     >>> res.statistic, res.pvalue  # doctest: +SKIP
     """
 
+    forecast_a, forecast_b = _match_to_first(
+        y,
+        forecast_a,
+        forecast_b,
+        names=["y", "forecast_a", "forecast_b"],
+        func="diebold_mariano_test",
+    ).arrays
     y = array_like(y, "y", ndim=1, dtype=float)
     forecast_a = array_like(forecast_a, "forecast_a", ndim=1, dtype=float)
     forecast_b = array_like(forecast_b, "forecast_b", ndim=1, dtype=float)
@@ -3862,6 +3922,15 @@ def clark_west_test(
     :math:`\\sqrt{T / (T - 1)}`, since the HAC estimator divides by
     :math:`T`.
 
+    .. deprecated:: 0.16.0
+
+       Series `y`, `forecast_restricted` and `forecast_unrestricted` are
+       paired by position, with a ``LabelMatchingWarning`` where matching
+       them by label would change the result. After statsmodels 0.18 is
+       released, the indexes of the forecasts are matched to the index of
+       `y`, as they are now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     References
     ----------
     .. [1] Clark, Todd E., and Kenneth D. West. "Approximately normal tests
@@ -3898,6 +3967,13 @@ def clark_west_test(
     >>> print(f"{dm.statistic:.3f}, {dm.pvalue:.4f}")
     1.251, 0.1056
     """
+    forecast_restricted, forecast_unrestricted = _match_to_first(
+        y,
+        forecast_restricted,
+        forecast_unrestricted,
+        names=["y", "forecast_restricted", "forecast_unrestricted"],
+        func="clark_west_test",
+    ).arrays
     y = array_like(y, "y", ndim=1, dtype=float)
     forecast_restricted = array_like(
         forecast_restricted, "forecast_restricted", ndim=1, dtype=float
@@ -4207,13 +4283,13 @@ def kpss(
         warnings.warn(
             warn_msg.format(direction="smaller"),
             InterpolationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     elif p_value == pvals[0]:
         warnings.warn(
             warn_msg.format(direction="greater"),
             InterpolationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     crit_dict = {"10%": crit[0], "5%": crit[1], "2.5%": crit[2], "1%": crit[3]}
@@ -4239,7 +4315,7 @@ def kpss(
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object:
         return KPSSResult(kpss_stat, p_value, nlags, crit_dict, rstore)
@@ -4511,7 +4587,7 @@ look-up table. The actual p-value is {direction} than the p-value returned.
         warnings.warn(
             warn_msg.format(direction=direction),
             InterpolationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     crit_dict = {
@@ -4540,7 +4616,7 @@ look-up table. The actual p-value is {direction} than the p-value returned.
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object:
         return RURResult(rur_stat, p_value, crit_dict, rstore)

@@ -102,7 +102,7 @@ test = [
     "pytest-xdist",
     "pytest-cov",
     "coverage[toml]",
-    "matplotlib>=3",
+    "matplotlib>=3.8.4",
     "colorama",
     "joblib",
     "jinja2",
@@ -402,6 +402,15 @@ addopts = "--strict --durations=30 --randomly-dont-reset-seed"
 testpaths = "statsmodels"
 xfail_strict = true
 empty_parameter_set_mark = "fail_at_collect"
+# pytest-run-parallel runs a test in several threads at once. The options of
+# statsmodels are global, so that a test that changes them would change them
+# for the other threads: such a test runs in one thread.
+thread_unsafe_functions = [
+    "statsmodels.option_context",
+    "statsmodels.set_option",
+    "statsmodels._options.option_context",
+    "statsmodels._options.set_option",
+]
 filterwarnings = [
     "ignore:`formatargspec`:DeprecationWarning:statsmodels",
     "ignore:Using or importing:DeprecationWarning",
@@ -410,6 +419,8 @@ filterwarnings = [
     "ignore:The locs attribute was deprecated in Matplotlib:DeprecationWarning:pandas",
     "error:Support for multi-dimensional:DeprecationWarning",
     "error:Mutating unit root tests is deprecated:FutureWarning",
+    # statsmodels imports the validation helpers from tools._validation
+    "error:statsmodels.tools.validation is deprecated:FutureWarning",
     "error:The defaults? of leybourne.run will change:FutureWarning",
     "error:Lag selection has changed:DeprecationWarning",
     "error:More than 20 figures have been opened:RuntimeWarning:",
@@ -436,6 +447,9 @@ filterwarnings = [
     "error:the 'seed' keyword is deprecated:FutureWarning:",
     "error:the 'center' keyword is deprecated:FutureWarning:",
     "error:Unpacking:FutureWarning:",
+    # From match_by_labels: a test passes arrays, sets the option
+    # future.match_labels or expects the warning
+    "error:.*pairs labelled inputs by position:FutureWarning:",
     # Never name a statsmodels warning class here. pytest imports the classes
     # in this list before coverage starts, so every line that runs on import
     # in statsmodels.tools would read as missed. The next three messages come

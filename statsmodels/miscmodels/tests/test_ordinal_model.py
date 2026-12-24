@@ -2,6 +2,7 @@
 Test  for ordinal models
 """
 
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -10,9 +11,10 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels.base.model import LikelihoodModelResults
 from statsmodels.discrete.discrete_model import Logit
 from statsmodels.iolib.summary import Summary
-from statsmodels.miscmodels.ordinal_model import OrderedModel
+from statsmodels.miscmodels.ordinal_model import OrderedModel, OrderedResults
 from statsmodels.tools.sm_exceptions import (
     HessianInversionWarning,
     SpecificationWarning,
@@ -1055,3 +1057,333 @@ def test_llnull_offset(distr, llf_r, llnull_r):
     mod_null = OrderedModel(y, None, offset=offset, distr=distr)
     res_null = mod_null.fit(method="bfgs", disp=False)
     assert_allclose(res.llnull, res_null.llf, rtol=1e-8)
+
+
+def _ordered_results_at(model, params, cov):
+    # results of the model at the given params and covariance
+    mlefit = LikelihoodModelResults(model, params, normalized_cov_params=cov)
+    return OrderedResults(model, mlefit)
+
+
+_UCLA_LEVELS = ["unlikely", "somewhat likely", "very likely"]
+_UCLA_VARS = ["pared", "public", "gpa"]
+# The links of the marginal effects tests. The density of cloglog, unlike
+# those of logit and probit, is not symmetric, so that f(t - x b) differs
+# from f(x b - t).
+_MARGEFF_DISTR = {"logit": "logit", "probit": "probit", "cloglog": stats.gumbel_l}
+_MARGEFF_DISTR_PARAMS = [
+    pytest.param(distr, id=name) for name, distr in _MARGEFF_DISTR.items()
+]
+
+
+def _ucla_results_polr(distr):
+    # OrderedModel at the estimates and the covariance of R's polr, see
+    # ordered_margeff_ucla.R. OrderedModel has the thresholds t_0 and
+    # log(t_j - t_{j-1}), and the covariance of polr, whose thresholds are
+    # t, is transformed by the delta method, which is exact for the delta
+    # method standard errors of the marginal effects.
+    path = Path(__file__).parent / "results" / "ordered_margeff_ucla_params.csv"
+    ref = pd.read_csv(path)
+    ref = ref.loc[ref["distr"] == distr]
+    coefs = ref["param"].to_numpy()
+    cov = ref[[f"cov{i}" for i in range(1, 6)]].to_numpy()
+    thresh = coefs[3:]
+    jac = np.eye(5)
+    jac[4, 3:] = [-1, 1] / np.diff(thresh)
+    data = pd.read_csv(Path(__file__).parent / "results" / "ologit_ucla.csv")
+    endog = pd.Categorical(data["apply"], categories=_UCLA_LEVELS, ordered=True)
+    model = OrderedModel(
+        pd.Series(endog, name="apply"), data[_UCLA_VARS], distr=_MARGEFF_DISTR[distr]
+    )
+    params = np.r_[coefs[:3], thresh[0], np.log(np.diff(thresh))]
+    return _ordered_results_at(model, params, jac @ cov @ jac.T)
+
+
+def _ucla_cases():
+    path = Path(__file__).parent / "results" / "ordered_margeff_ucla.csv"
+    ref = pd.read_csv(path)
+    keys = ["distr", "at", "method", "dummy"]
+    return [
+        pytest.param(
+            dict(zip(keys, key, strict=True)), group, id="-".join(map(str, key))
+        )
+        for key, group in ref.groupby(keys, sort=False)
+    ]
+
+
+@pytest.mark.parametrize("case, ref", _ucla_cases())
+def test_margeff_polr(case, ref):
+    # The marginal effects of marginaleffects in R, see ordered_margeff_ucla.R
+    res = _ucla_results_polr(case["distr"])
+    marg = res.get_margeff(at=case["at"], method=case["method"], dummy=case["dummy"])
+    assert marg.margeff.shape == (3, 3)
+    rows = [_UCLA_VARS.index(term) for term in ref["term"]]
+    cols = ref["level"].to_numpy()
+    # rtol: R differentiates gpa by central differences with step 1e-4,
+    # and the effects with respect to the parameters by Richardson
+    # extrapolation. The changes of the dummies and their standard errors
+    # are exact up to that extrapolation. The standard errors of gpa nest
+    # the two differences, and agree with those of central differences of
+    # the analytic effects here to about 1e-7.
+    se_rtol = 1e-8 if case["dummy"] else 5e-6
+    assert_allclose(marg.margeff[rows, cols], ref["estimate"], rtol=1e-8)
+    assert_allclose(marg.margeff_se[rows, cols], ref["std_error"], rtol=se_rtol)
+    if case["method"] == "dydx":
+        # the probabilities sum to one, so that the effects sum to zero.
+        # atol: zero up to rounding, the effects are about 0.1.
+        assert_allclose(marg.margeff.sum(1), 0, atol=1e-12)
+
+
+@pytest.fixture(scope="module")
+def binary_logit():
+    # A binary OrderedModel with the logit link is Logit with the constant
+    # minus the threshold, P(y = 1) = F(x b - t). The OrderedModel results
+    # are at the estimates and covariance of Logit. The regressors are two
+    # continuous, a dummy and a count variable.
+    rng = np.random.default_rng(7831)
+    nobs = 300
+    exog = np.column_stack(
+        [
+            rng.uniform(0.5, 2, size=(nobs, 2)),
+            rng.integers(0, 2, size=nobs),
+            rng.integers(0, 5, size=nobs),
+        ]
+    ).astype(float)
+    linpred = exog @ [0.4, -0.3, 0.5, 0.1] - 0.3
+    endog = (rng.uniform(size=nobs) < 1 / (1 + np.exp(-linpred))).astype(float)
+    res_logit = Logit(endog, add_constant(exog, prepend=False)).fit(disp=0, tol=1e-12)
+    sign = np.r_[np.ones(4), -1]
+    params = np.asarray(res_logit.params) * sign
+    cov = np.asarray(res_logit.cov_params()) * np.outer(sign, sign)
+    model = OrderedModel(endog, exog, distr="logit")
+    return _ordered_results_at(model, params, cov), res_logit
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"at": at} for at in ["overall", "mean", "median", "zero"]]
+    + [{"method": method} for method in ["eyex", "dyex", "eydx"]]
+    + [{"dummy": True, "count": True}, {"atexog": {0: 1.0}}],
+)
+def test_margeff_binary_logit(binary_logit, kwargs):
+    # The effects on P(y = 1) are those of Logit, those on P(y = 0) have the
+    # opposite sign, except for the elasticities
+    res, res_logit = binary_logit
+    marg = res.get_margeff(**kwargs)
+    marg_logit = res_logit.get_margeff(**kwargs)
+    assert marg.margeff.shape == (4, 2)
+    # rtol: Logit differentiates its analytic effects with complex steps,
+    # OrderedModel with finite differences
+    assert_allclose(marg.margeff[:, 1], marg_logit.margeff, rtol=1e-10)
+    assert_allclose(marg.margeff_se[:, 1], marg_logit.margeff_se, rtol=1e-6)
+    if "ey" not in kwargs.get("method", "dydx"):
+        assert_allclose(marg.margeff[:, 0], -marg_logit.margeff, rtol=1e-10)
+        assert_allclose(marg.margeff_se[:, 0], marg_logit.margeff_se, rtol=1e-6)
+
+
+@pytest.fixture(scope="module")
+def four_levels():
+    # four levels, regressors: a continuous, a dummy and a count variable
+    rng = np.random.default_rng(8443)
+    nobs = 400
+    exog = np.column_stack(
+        [
+            rng.standard_normal(nobs),
+            rng.integers(0, 2, size=nobs),
+            rng.integers(0, 5, size=nobs),
+        ]
+    ).astype(float)
+    latent = exog @ [0.8, -0.6, 0.3] + rng.logistic(size=nobs)
+    endog = np.digitize(latent, [-0.5, 0.8, 2.0])
+    return endog, exog
+
+
+@pytest.mark.parametrize("distr", _MARGEFF_DISTR_PARAMS)
+def test_derivative_predict(four_levels, distr):
+    # the analytic derivative of the probabilities with respect to params
+    from statsmodels.tools.numdiff import approx_fprime
+
+    endog, exog = four_levels
+    model = OrderedModel(endog, exog, distr=distr)
+    # at the estimates, where no probability is zero up to rounding, which
+    # some are for cloglog at other params, so that their log is -inf
+    params = np.asarray(model.fit(method="bfgs", disp=0).params)
+    for transform in ["dydx", "eydx"]:
+        deriv = model._derivative_predict(params, exog, transform)
+        assert deriv.shape == (len(endog), 4, 6)
+
+        def func(params, transform=transform):
+            prob = model.predict(params, exog)
+            return (np.log(prob) if transform == "eydx" else prob).ravel()
+
+        expected = approx_fprime(params, func, centered=True)
+        # rtol: central differences. atol: derivatives close to zero have
+        # an absolute error of about 1e-10, the largest is about 0.5.
+        assert_allclose(deriv.reshape(-1, 6), expected, rtol=1e-6, atol=1e-9)
+
+
+def _effects_by_differences(model, params, exog, method="dydx", discrete=True):
+    # The effects at each row of exog, (nobs, k_vars, k_levels), by central
+    # differences of predict, or for discrete=True by the changes of the
+    # dummy in column 1 from 0 to 1 and of the count in column 2 from x - 1
+    # to x + 1. For method "eydx" the differences are those of log predict.
+    h = 1e-6
+    out = []
+    for col in range(exog.shape[1]):
+        lo, hi = exog.copy(), exog.copy()
+        if discrete and col == 1:
+            lo[:, col], hi[:, col], step = 0, 1, 1
+        elif discrete and col == 2:
+            lo[:, col] -= 1
+            hi[:, col] += 1
+            step = 2
+        else:
+            lo[:, col] -= h
+            hi[:, col] += h
+            step = 2 * h
+        prob_lo, prob_hi = model.predict(params, lo), model.predict(params, hi)
+        if method == "eydx":
+            prob_lo, prob_hi = np.log(prob_lo), np.log(prob_hi)
+        out.append((prob_hi - prob_lo) / step)
+    return np.stack(out, axis=1)
+
+
+@pytest.mark.parametrize(
+    "at, method, discrete, atexog",
+    [
+        ("overall", "dydx", False, False),
+        ("overall", "dydx", True, False),
+        ("all", "dydx", True, False),
+        ("all", "eydx", True, False),
+        ("mean", "eydx", True, False),
+        ("overall", "dydx", True, True),
+        ("overall", "eydx", True, True),
+    ],
+)
+@pytest.mark.parametrize("distr", _MARGEFF_DISTR_PARAMS)
+def test_margeff_numerical(four_levels, distr, at, method, discrete, atexog):
+    # The effects are the derivatives of the probabilities, or their changes
+    # for the dummy and count variables, at each observation, at the mean or
+    # averaged over the rows of exog or of a 2-d atexog. Their covariance is
+    # J V J' with J the derivative of the effects with respect to params.
+    # Both are checked against numerical differences of predict.
+    from statsmodels.tools.numdiff import approx_fprime
+
+    endog, exog = four_levels
+    res = OrderedModel(endog, exog, distr=distr).fit(method="bfgs", disp=0)
+    params = np.asarray(res.params)
+    kwargs = {}
+    if atexog:
+        rng = np.random.default_rng(1234)
+        nobs = 50
+        exog = np.column_stack(
+            [
+                rng.standard_normal(nobs),
+                rng.integers(0, 2, size=nobs),
+                rng.integers(0, 5, size=nobs),
+            ]
+        ).astype(float)
+        kwargs["atexog"] = exog
+    elif at == "mean":
+        exog = exog.mean(0, keepdims=True)
+
+    def effects(params):
+        eff = _effects_by_differences(res.model, params, exog, method, discrete)
+        return eff if at == "all" else eff.mean(0)
+
+    marg = res.get_margeff(
+        at=at, method=method, dummy=discrete, count=discrete, **kwargs
+    )
+    # rtol: central differences. atol: the effects at single observations
+    # close to zero have a rounding error of about 1e-10, the largest are
+    # about 0.3.
+    assert_allclose(marg.margeff, effects(params), rtol=1e-7, atol=1e-9)
+    if at != "all":
+        # epsilon: the effects are themselves differences with step 1e-6,
+        # whose rounding error dominates with the default step of about 6e-6
+        jac = approx_fprime(
+            params, lambda p: effects(p).ravel("F"), epsilon=1e-3, centered=True
+        )
+        cov = jac @ np.asarray(res.cov_params()) @ jac.T
+        # rtol: nested numerical differences. atol: covariances close to
+        # zero have an absolute error of about 1e-9, the largest is about
+        # 1e-3.
+        atol = 1e-5 * np.abs(cov).max()
+        assert_allclose(marg.margeff_cov, cov, rtol=1e-4, atol=atol)
+        se = np.sqrt(np.diag(cov)).reshape(3, 4, order="F")
+        assert_allclose(marg.margeff_se, se, rtol=1e-5)
+
+
+def test_margeff_summary():
+    res = _ucla_results_polr("logit")
+    marg = res.get_margeff()
+    ynames = [f"apply={level}" for level in _UCLA_LEVELS]
+    frame = marg.summary_frame(alpha=0.1)
+    assert list(frame.index.get_level_values("endog")) == list(np.repeat(ynames, 3))
+    assert list(frame.index.get_level_values("exog")) == _UCLA_VARS * 3
+    # the columns of each level are those of its column of the results
+    ci_frame = marg.conf_int(0.1)
+    expected = np.column_stack(
+        [
+            a.ravel("F")
+            for a in [
+                marg.margeff,
+                marg.margeff_se,
+                marg.tvalues,
+                marg.pvalues,
+                ci_frame[:, 0],
+                ci_frame[:, 1],
+            ]
+        ]
+    )
+    assert_allclose(frame.to_numpy(), expected, rtol=1e-12)
+
+    assert_allclose(marg.tvalues, marg.margeff / marg.margeff_se, rtol=1e-12)
+    assert_allclose(marg.pvalues, 2 * stats.norm.sf(np.abs(marg.tvalues)), rtol=1e-12)
+    ci = marg.conf_int()
+    assert ci.shape == (3, 2, 3)
+    q = stats.norm.ppf(0.975)
+    assert_allclose(ci[:, 0], marg.margeff - q * marg.margeff_se, rtol=1e-12)
+    assert_allclose(ci[:, 1], marg.margeff + q * marg.margeff_se, rtol=1e-12)
+
+    # One table per level: a header with the name of the level in its first
+    # cell, then one row per variable. The effect is printed with 4 decimals
+    # and the other columns with 3, so each is compared with the value
+    # rounded to half a unit of the last digit.
+    table = marg.summary(alpha=0.1).tables[1].data
+    block = len(_UCLA_VARS) + 1
+    assert len(table) == len(ynames) * block
+    for eq, yname in enumerate(ynames):
+        header, *rows = table[eq * block : (eq + 1) * block]
+        assert [cell.strip() for cell in header] == [
+            yname,
+            "dy/dx",
+            "std err",
+            "z",
+            "P>|z|",
+            "[0.05",
+            "0.95]",
+        ]
+        assert [row[0].strip() for row in rows] == _UCLA_VARS
+        cells = np.asarray([row[1:] for row in rows], dtype=float)
+        assert_allclose(cells[:, 0], marg.margeff[:, eq], rtol=0, atol=5e-5)
+        assert_allclose(cells[:, 1], marg.margeff_se[:, eq], rtol=0, atol=5e-4)
+        assert_allclose(cells[:, 2], marg.tvalues[:, eq], rtol=0, atol=5e-4)
+        assert_allclose(cells[:, 3], marg.pvalues[:, eq], rtol=0, atol=5e-4)
+        assert_allclose(cells[:, 4:], ci_frame[:, :, eq], rtol=0, atol=5e-4)
+
+
+def test_margeff_raises():
+    data = ds.df
+    exog = data[_UCLA_VARS]
+    offset = np.linspace(-0.2, 0.2, len(data))
+    mod = OrderedModel(data["apply"], exog, offset=offset, distr="logit")
+    res = mod.fit(method="bfgs", disp=0)
+    with pytest.raises(NotImplementedError, match="Margins with offset"):
+        res.get_margeff()
+    res = OrderedModel(data["apply"], None, distr="logit").fit(method="bfgs", disp=0)
+    with pytest.raises(ValueError, match="without explanatory variables"):
+        res.get_margeff()
+    marg = _ucla_results_polr("logit").get_margeff(at="all")
+    with pytest.raises(ValueError, match="Only margeff are available"):
+        marg.summary_frame()

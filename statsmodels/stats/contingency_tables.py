@@ -36,7 +36,14 @@ from scipy import stats
 from statsmodels import iolib
 from statsmodels.tools import sm_exceptions
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import array_like, float_like, string_like
+from statsmodels.tools._validation import (
+    array_like,
+    float_like,
+    match_by_labels,
+    string_like,
+)
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _make_df_square(table):
@@ -44,7 +51,10 @@ def _make_df_square(table):
     Reindex a pandas DataFrame so that it becomes square
 
     The row and column indices contain the same values, in the same
-    order.  The row and column index are extended to achieve this.
+    order.  The row and column index are extended to achieve this. The
+    union of the labels is sorted, or, if the labels cannot be sorted, in
+    the order of first appearance: the row labels, then the column labels
+    that are not row labels.
 
     Parameters
     ----------
@@ -64,8 +74,13 @@ def _make_df_square(table):
 
     # If the table is not square, make it square
     if not table.index.equals(table.columns):
-        ix = list(set(table.index) | set(table.columns))
-        ix.sort()
+        # the order of first appearance does not depend on hashing
+        ix = list(dict.fromkeys([*table.index, *table.columns]))
+        try:
+            ix = sorted(ix)
+        except TypeError:
+            # for example strings and integers
+            pass
         table = table.reindex(index=ix, columns=ix, fill_value=0)
 
     # Ensures that the rows and columns are in the same order.
@@ -146,6 +161,12 @@ class Table:
     distributed, with each unit being classified with respect to two
     categorical variables.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``table`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Definitions of residuals:
@@ -154,8 +175,9 @@ class Table:
 
     def __init__(self, table, shift_zeros=True):
 
+        table = _check_complex(table, "table")
         self.table_orig = table
-        self.table = np.asarray(table, dtype=np.float64)
+        self.table = array_like(table, "table")
 
         _check_cell_counts(self.table)
 
@@ -275,6 +297,23 @@ class Table:
 
         if col_scores is None:
             col_scores = np.arange(self.table.shape[1])
+        # the scores are paired with the rows and columns of the table
+        if isinstance(self.table_orig, pd.DataFrame):
+            func = f"{type(self).__name__}.test_ordinal_association"
+            row_scores = match_by_labels(
+                row_scores,
+                names=["row_scores"],
+                func=func,
+                reference=self.table_orig.index,
+                reference_name="the rows of the table",
+            ).arrays[0]
+            col_scores = match_by_labels(
+                col_scores,
+                names=["col_scores"],
+                func=func,
+                reference=self.table_orig.columns,
+                reference_name="the columns of the table",
+            ).arrays[0]
         row_scores = np.asarray(row_scores)
         col_scores = np.asarray(col_scores)
 
@@ -289,6 +328,10 @@ class Table:
                 "The length of `col_scores` must match the second dimension of `table`."
             )
             raise ValueError(msg)
+
+        # the squares of small integer scores wrap around
+        row_scores = array_like(row_scores, "row_scores", dtype=np.floating)
+        col_scores = array_like(col_scores, "col_scores", dtype=np.floating)
 
         # The test statistic
         statistic = np.dot(row_scores, np.dot(self.table, col_scores))
@@ -507,6 +550,16 @@ class SquareTable(Table):
     missing.  Otherwise the table should be provided in a square form,
     with the (implicit) row and column categories appearing in the
     same order.
+
+    If the row and column labels differ, the categories of the square
+    table are their union, sorted, or, if the labels cannot be sorted, in
+    the order of first appearance: the row labels, then the column labels
+    that are not row labels.
+
+    .. versionchanged:: 0.16.0
+
+       Labels that cannot be sorted, such as strings and integers, raised
+       a TypeError.
     """
 
     def __init__(self, table, shift_zeros=True):
@@ -555,8 +608,7 @@ class SquareTable(Table):
 
         Notes
         -----
-        The implementation is based on the SAS documentation. R includes
-        it in `mcnemar.test` if the table is not 2 by 2.  However a more
+        The implementation is based on the SAS documentation. A more
         direct generalization of the McNemar test to larger tables is
         provided by the homogeneity test (TableSymmetry.homogeneity).
 
@@ -660,7 +712,7 @@ class SquareTable(Table):
             warnings.warn(
                 "Unable to invert covariance matrix",
                 sm_exceptions.SingularMatrixWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             b = _Bunch()
             b.statistic = np.nan
@@ -1122,10 +1174,21 @@ class StratifiedTable:
     undefined. Their logarithms, standard errors, and confidence
     intervals may consequently contain infinite or undefined values.
     These calculations may also generate NumPy RuntimeWarnings.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``tables`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(self, tables, shift_zeros=False):
 
+        if isinstance(tables, np.ndarray):
+            tables = _check_complex(tables, "tables")
+        else:
+            # a list of 2x2 tables, which as an array would be read as 2x2xn
+            tables = list(_check_complex(tables, "tables"))
         if isinstance(tables, np.ndarray):
             sp = tables.shape
             if (len(sp) != 3) or (sp[0] != 2) or (sp[1] != 2):
@@ -1135,6 +1198,12 @@ class StratifiedTable:
             if any(np.asarray(x).shape != (2, 2) for x in tables):
                 m = "If `tables` is a list, all of its elements should be 2x2"
                 raise ValueError(m)
+            # the rows and the columns of the tables are paired
+            names = [f"tables[{i}]" for i in range(len(tables))]
+            for axis in (1, 0):
+                tables = match_by_labels(
+                    *tables, names=names, func="StratifiedTable", axis=axis
+                ).arrays
 
             # Create a data cube
             table = np.dstack(tables).astype(np.float64)
@@ -1233,7 +1302,7 @@ class StratifiedTable:
         ----------
         correction : bool, optional
             If True, use the continuity correction when calculating the
-            test statistic. As in R's ``mantelhaen.test``, the correction of
+            test statistic. The correction of
             0.5 is applied only if ``|sum(a - E(a))| >= 0.5``, where the sum
             is over the strata and ``E(a)`` is the expected count of the
             upper left cell under the null hypothesis. Otherwise the
@@ -1811,7 +1880,7 @@ def mcnemar(table, exact=True, correction=True):
         test statistic for large sample sizes.
     correction : bool, optional
         If True, then a continuity correction is used for the chisquare
-        distribution (if exact is False.) As in R's ``mcnemar.test``, the
+        distribution (if exact is False.) The
         correction is not applied if the two off-diagonal counts are equal.
 
         .. versionchanged:: 0.16.0
@@ -1847,7 +1916,7 @@ def mcnemar(table, exact=True, correction=True):
     identical, except for continuity correction.
 
     If both off-diagonal counts are 0, there is nothing to test. The
-    statistic and the p-value are nan (0 / 0, as in R) if exact is False,
+    statistic and the p-value are nan (0 / 0) if exact is False,
     with or without the correction, and the p-value is 1 if exact is True.
     """
 
@@ -1970,6 +2039,12 @@ def cochrans_q(x, return_object=None):
     The Null hypothesis of the test is that all treatments have the
     same effect.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     https://en.wikipedia.org/wiki/Cochran_test
@@ -1984,10 +2059,10 @@ def cochrans_q(x, return_object=None):
             ".pvalue and .df. Stop passing return_object to silence this "
             "warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
-    x = np.asarray(x, dtype=np.float64)
+    x = array_like(x, "x")
     gruni = np.unique(x)
     N, k = x.shape
     if k < 2:

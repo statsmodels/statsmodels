@@ -1,0 +1,10 @@
+- ``TheilGLS`` in ``statsmodels.regression.penalized``, also available as
+  ``sm.TheilGLS``, estimates a linear regression with stochastic linear
+  restrictions on the parameters, the mixed estimation of Theil and
+  Goldberger. The restrictions can be given as arrays or by name as in
+  ``t_test``. ``fit`` takes the penalization weight, a "data-prior" or
+  "sandwich" covariance and an optional known scale. ``select_pen_weight``
+  chooses the weight by AIC, AICc, BIC, GCV or leave-one-out
+  cross-validation. ``TheilGLSResults`` reports the effective degrees of
+  freedom, the hat matrix, the shares of sample and prior information and
+  Theil's compatibility test. :pr:`12352`

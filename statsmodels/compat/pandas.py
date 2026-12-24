@@ -12,12 +12,9 @@ from pandas import testing
 from pandas.api.types import is_numeric_dtype
 from pandas.tseries import offsets as frequencies
 from pandas.tseries.frequencies import to_offset
-from pandas.util._decorators import (
-    cache_readonly,
-    deprecate_kwarg as pd_deprecate_kwarg,
-)
+from pandas.util._decorators import deprecate_kwarg as pd_deprecate_kwarg
 
-from statsmodels.tools.docstring_helpers import Appender, Substitution
+from statsmodels.tools.docstring_helpers import Substitution
 
 if TYPE_CHECKING:
     from typing import TypeAlias
@@ -26,18 +23,12 @@ if TYPE_CHECKING:
 FuncType: TypeAlias = Callable[..., Any]
 F = TypeVar("F", bound=FuncType)
 __all__ = [
-    "FUTURE_STACK",
-    "MONTH_END",
     "PD_LT_3",
     "PD_LT_3_1_0",
-    "QUARTER_END",
-    "YEAR_END",
-    "Appender",
     "Substitution",
     "assert_frame_equal",
     "assert_index_equal",
     "assert_series_equal",
-    "cache_readonly",
     "call_cached_func",
     "data_klasses",
     "deprecate_kwarg",
@@ -49,7 +40,6 @@ __all__ = [
     "is_numeric_dtype",
     "make_dataframe",
     "testing",
-    "to_numpy",
     "to_period_offset",
 ]
 
@@ -199,23 +189,6 @@ def make_dataframe(generator=None):
     return pd.DataFrame(data)
 
 
-def to_numpy(po: pd.DataFrame | pd.Series | pd.Index) -> np.ndarray:
-    """
-    Convert a pandas object to a NumPy array
-
-    Parameters
-    ----------
-    po : DataFrame, Series or Index
-        A pandas object.
-
-    Returns
-    -------
-    ndarray
-        A numpy array
-    """
-    return po.to_numpy()
-
-
 def get_cached_func(cached_prop):
     """
     Get the underlying function of a cached property
@@ -270,12 +243,6 @@ def get_cached_doc(cached_prop) -> str | None:
         The docstring of the underlying function.
     """
     return get_cached_func(cached_prop).__doc__
-
-
-MONTH_END = "ME"
-QUARTER_END = "QE"
-YEAR_END = "YE"
-FUTURE_STACK = {"future_stack": True}
 
 
 def to_period_offset(freq):

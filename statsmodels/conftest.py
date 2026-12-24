@@ -169,6 +169,36 @@ def close_figures():
     close()
 
 
+@pytest.fixture(
+    params=[
+        "Float64",
+        "Float32",
+        "Int64",
+        "UInt8",
+        "double[pyarrow]",
+        "int64[pyarrow]",
+    ]
+)
+def nullable_dtype(request):
+    """
+    A pandas dtype that holds missing values as ``pd.NA``
+
+    The masked dtypes of pandas and the pyarrow dtypes. The pyarrow dtypes are
+    skipped if pyarrow is not installed. Each holds small non-negative
+    integers exactly, so tests use such values stored as float64 and convert
+    them with ``astype``, which turns NaN into NA. The result is then compared
+    with the result of the float64 data, for example
+
+    def test_some_function(nullable_dtype):
+        x = pd.Series([1.0, 3.0, np.nan, 2.0])
+        expected = some_function(x)
+        assert_allclose(some_function(x.astype(nullable_dtype)), expected)
+    """
+    if "pyarrow" in request.param:
+        pytest.importorskip("pyarrow")
+    return request.param
+
+
 # This is a special hook that converts all xfail marks to have strict=False
 # instead of strict=True. This is useful to have for Pyodide tests, where
 # some tests will consistently xfail due to missing functionality (such as

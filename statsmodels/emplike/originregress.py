@@ -23,12 +23,33 @@ import numpy as np
 from scipy import optimize
 from scipy.stats import chi2
 
-from statsmodels.emplike.descriptive import EmpLikeTestResult
+from statsmodels.emplike.descriptive import (
+    EmpLikeTestResult,
+    _check_test_values,
+    _int_positions,
+    _legacy_arg,
+)
+from statsmodels.emplike.elregress import _param_units
 from statsmodels.regression.linear_model import OLS, RegressionResults
+from statsmodels.tools._validation import array_like, bool_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # When descriptive merged, this will be changed
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import array_like, bool_like
+
+
+def _legacy_slope_position(param_nums):
+    """
+    Return the position of the first slope for param_nums=[True]
+
+    The intercept was prepended to param_nums, so a single True tested the
+    first slope.  Other bools tested the intercept or failed.
+    """
+    param_nums = np.asarray(param_nums)
+    # item raises a ValueError unless param_nums holds a single value
+    if param_nums.dtype.kind != "b" or not param_nums.item():
+        raise TypeError("param_nums is not a single True")
+    return np.ones(1, dtype=np.intp)
 
 
 class ELOriginRegress:
@@ -74,6 +95,14 @@ class ELOriginRegress:
         -------
         OriginResults
             Empirical likelihood regression results class.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The search for the parameters is run in units of their least
+           squares standard errors.  It had absolute tolerances, so that the
+           parameters depended on the units of the data.
         """
         exog_with = add_constant(self.exog, prepend=True)
         restricted_model = OLS(self.endog, exog_with)
@@ -97,16 +126,53 @@ class ELOriginRegress:
             as returned by `fit`.
         exog : array_like, optional
             Exogenous variables to use for the prediction.  If None,
-            the exog attached to the model is used.
+            the exog attached to the model is used.  The column of ones
+            of the intercept is prepended when exog has one column fewer
+            than params.  An exog with as many columns as params is used
+            as given when one of its columns has a single nonzero value,
+            such as the column of ones from ``add_constant`` or a single
+            row, as when the exog of the model includes a column of ones.
+            A 1-D exog is a single regressor.
+
+            .. versionchanged:: 0.16.0
+
+               The column of ones is prepended whatever the values in
+               exog.  A regressor with a single value, as in one new row,
+               was taken for the intercept, and the prediction raised a
+               ``ValueError`` or, for a scalar exog, returned params times
+               the scalar.
 
         Returns
         -------
         ndarray
             The predicted values, exog @ params.
         """
+        params = array_like(params, "params", dtype=np.floating, maxdim=2)
         if exog is None:
             exog = self.exog
-        return np.dot(add_constant(exog, prepend=True), params)
+        # a scalar is a single observation
+        exog = array_like(exog, "exog", dtype=np.floating, maxdim=2)
+        if exog.ndim == 1:
+            exog = exog[:, None]
+        nparams = params.shape[0]
+        ncols = exog.shape[1]
+        if ncols == nparams - 1:
+            # a regressor with a single value, as in one new row, is not the
+            # model's constant
+            exog = add_constant(exog, prepend=True, has_constant="add")
+            return np.dot(exog, params)
+        if ncols == nparams:
+            # the column of ones is in exog: as add_constant finds it, a
+            # column with a single nonzero value
+            const = (np.ptp(exog, axis=0) == 0) & np.all(exog != 0, axis=0)
+            if const.any():
+                return np.dot(exog, params)
+        missing = " and no constant column" if ncols == nparams else ""
+        raise ValueError(
+            f"exog must have {nparams - 1} columns, or {nparams} columns that "
+            f"include a constant column such as the column of ones, to match "
+            f"the {nparams} params; got {ncols} columns{missing}"
+        )
 
 
 class OriginResults(RegressionResults):
@@ -150,6 +216,12 @@ class OriginResults(RegressionResults):
     require an estimate of the covariance matrix will not function.  Instead
     use el_test and conf_int_el to conduct inference.
 
+    The results' model is the OLS model of endog on exog with a column of
+    ones prepended. The `exog` passed to `predict` needs this column too,
+    unlike the `exog` given to ELOriginRegress: use
+    ``fitted.predict(sm.add_constant(exog, prepend=True, has_constant="add"))``,
+    or ELOriginRegress.predict, which takes `exog` without the column.
+
     Examples
     --------
     >>> import numpy as np
@@ -158,13 +230,13 @@ class OriginResults(RegressionResults):
     >>> model = sm.emplike.ELOriginRegress(data.endog, data.exog)
     >>> fitted = model.fit()
     >>> fitted.params #  0 is the intercept term.
-    array([0.        , 0.00351813])
+    array([0.        , 0.0035185...])
 
-    >>> fitted.el_test(np.array([.0034]), np.array([1]), result_object=True)
-    EmpLikeTestResult(llr=np.float64(3.66965032979...),
-                      pvalue=np.float64(0.05541180812...), weights=None)
+    >>> res = fitted.el_test(np.array([.0034]), np.array([1]), result_object=True)
+    >>> res.llr, res.pvalue
+    (np.float64(3.66966...), np.float64(0.0554112...))
     >>> fitted.conf_int_el(1)
-    (0.00339718711176..., 0.00363731501748...)
+    (0.0033971873..., 0.0036373147...)
 
     # No covariance matrix so normal inference is not valid
     >>> fitted.conf_int()
@@ -228,6 +300,20 @@ class OriginResults(RegressionResults):
                The p-value used one degree of freedom for each regressor,
                which made it too large when only some of several slopes
                were tested.
+
+            .. versionchanged:: 0.16.0
+
+               ``param_nums`` must hold distinct integer positions of the
+               slopes, and ``b0_vals`` one value for each of them, or a
+               ``TypeError`` or ``ValueError`` is raised.  A position that
+               refers to the intercept, such as -3 with two regressors,
+               tested the intercept, and ``b0_vals=None`` returned nan.
+
+            .. deprecated:: 0.16.0
+
+               ``param_nums=[True]``, which tested the first slope,
+               issues a ``FutureWarning`` and will raise a ``TypeError``
+               after statsmodels 0.18 is released.
         method : {"nm", "powell"}, optional
             Can either be 'nm' for Nelder-Mead or 'powell' for Powell.  The
             optimization method that optimizes over nuisance parameters.
@@ -248,6 +334,12 @@ class OriginResults(RegressionResults):
         return_weights : bool, optional
             If true, returns the weights that optimize the likelihood
             ratio at b0_vals.  Default is False.
+
+            .. deprecated:: 0.16.0
+
+               Values other than True, False, 0 and 1 issue a
+               ``FutureWarning`` and will raise a ``TypeError`` after
+               statsmodels 0.18 is released.
         result_object : bool, optional
             Flag indicating whether to return the results as an
             ``EmpLikeTestResult`` NamedTuple instead of a plain tuple. When
@@ -285,9 +377,36 @@ class OriginResults(RegressionResults):
 
             Otherwise (the deprecated default), the plain ``(llr, pvalue)``
             tuple.
+
+        Notes
+        -----
+        If every slope is tested, the empirical likelihood ratio is 0 unless
+        0 is strictly inside the convex hull of the estimating equations at
+        `b0_vals` and an intercept of 0, since otherwise no positive weights
+        on the observations solve them.  The test statistic is then
+        infinite: ``llr`` is ``inf``, the p-value is 0 and the weights are
+        nan.
+
+        .. versionchanged:: 0.16.0
+
+           Such `b0_vals` gave a large finite statistic, which depended on
+           the iteration limit of the Newton iteration for the Lagrange
+           multiplier.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         stochastic_exog = bool_like(stochastic_exog, "stochastic_exog")
+        return_weights = bool_like(return_weights, "return_weights")
+        param_nums = _legacy_arg(
+            param_nums,
+            "param_nums",
+            _int_positions,
+            _legacy_slope_position,
+            "integer positions",
+        )
+        # position 0 is the intercept, which is restricted to 0
+        b0_vals, param_nums = _check_test_values(
+            b0_vals, param_nums, len(self.params), first=1
+        )
         b0_vals = np.hstack((0, b0_vals))
         param_nums = np.hstack((0, param_nums))
         test_res = self.model.fit().el_test(
@@ -316,7 +435,7 @@ class OriginResults(RegressionResults):
                 "switch now, or result_object=False to keep the current "
                 "behavior and silence this warning.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if result_object or return_weights:
             return EmpLikeTestResult(llr_res, pval, weights)
@@ -365,9 +484,19 @@ class OriginResults(RegressionResults):
             The lower confidence limit.
         upperl : float
             The upper confidence limit.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The tolerance of the search for the limits is relative to the
+           standard error of the parameter.  It was absolute, so that the
+           limits were imprecise for data in small units.
         """
         r0 = chi2.ppf(1 - sig, 1)
         param_num = np.array([param_num])
+        # the default tolerance of brentq in units of the standard error
+        xtol = 2e-12 * _param_units(self.model.endog, self.model.exog)[param_num[0]]
         if upper_bound is None:
             ci = np.asarray(self.model.fit().conf_int(.0001))
             upper_bound = (np.squeeze(ci[param_num])[1])
@@ -387,6 +516,6 @@ class OriginResults(RegressionResults):
             return val.llr - r0
 
         _param = np.squeeze(self.params[param_num])
-        lowerl = optimize.brentq(f, np.squeeze(lower_bound), _param)
-        upperl = optimize.brentq(f, _param, np.squeeze(upper_bound))
+        lowerl = optimize.brentq(f, np.squeeze(lower_bound), _param, xtol=xtol)
+        upperl = optimize.brentq(f, _param, np.squeeze(upper_bound), xtol=xtol)
         return (lowerl, upperl)

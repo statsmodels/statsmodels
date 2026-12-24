@@ -9,7 +9,8 @@ from statsmodels.compat.numpy import inplace_reshape
 import numpy as np
 from scipy.linalg import lapack
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like, bool_like
+from statsmodels.tools._validation.validation import _to_float
 
 from . import tools
 from .initialization import Initialization, _StationaryInitializationError
@@ -90,13 +91,16 @@ class OptionWrapper:
         # Value of this option
         self.mask_value = mask_value
 
+    def __set_name__(self, owner, name):
+        self.name = name
+
     def __get__(self, obj, objtype):
         # Return True / False based on whether the bit is set in the bitmask
         return bool(getattr(obj, self.mask_attribute, 0) & self.mask_value)
 
     def __set__(self, obj, value):
         mask_attribute_value = getattr(obj, self.mask_attribute, 0)
-        if bool(value):
+        if bool_like(value, self.name):
             value = mask_attribute_value | self.mask_value
         else:
             value = mask_attribute_value & ~self.mask_value
@@ -283,7 +287,7 @@ class Representation:
 
     References
     ----------
-    .. [*] Durbin, James, and Siem Jan Koopman. 2012.
+    .. [1] Durbin, James, and Siem Jan Koopman. 2012.
        Time Series Analysis by State Space Methods: Second Edition.
        Oxford University Press.
     """
@@ -681,9 +685,7 @@ class Representation:
         This method does not allow replacing a time-varying system matrix with
         a time-invariant one (or vice-versa). If that is required, use `clone`.
         """
-        endog = np.atleast_1d(endog)
-        if endog.ndim == 1:
-            endog = endog[:, np.newaxis]
+        endog = array_like(endog, "endog", dtype=np.floating, mindim=2)
         nobs = len(endog)
 
         if start is None:
@@ -942,9 +944,17 @@ class Representation:
            by the next run. The filter kept using the data, and its missing
            values, from the first run, or raised an error if there were more
            observations.
+
+        .. versionchanged:: 0.16.0
+
+           Integer and boolean `endog` is converted to double. With small integer
+           `endog` and system matrices, such as int8, the model was filtered in single
+           precision.
         """
         if not isinstance(endog, np.ndarray):
             raise ValueError("Invalid endogenous array; must be an ndarray.")
+        # small integer endog and system matrices would select single precision
+        endog = _to_float(endog)
 
         # Make sure we have a 2-dimensional array
         # Note: reshaping a 1-dim array into a 2-dim array by changing the

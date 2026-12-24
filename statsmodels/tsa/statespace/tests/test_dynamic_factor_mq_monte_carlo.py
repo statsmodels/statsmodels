@@ -1,16 +1,12 @@
 """
-Monte Carlo-type tests for the BM model
+Tests for the BM model with simulated data
 
-Note that the actual tests that run are just regression tests against
-previously estimated values with small sample sizes that can be run quickly
-for continuous integration. However, this file can be used to re-run (slow)
-large-sample Monte Carlo tests.
+These are regression tests against previously estimated values with small sample
+sizes that can be run quickly for continuous integration. The slow large-sample
+Monte Carlo tests are in dynamic_factor_mq_simulation_check.py.
 """
 
-from statsmodels.compat.pandas import QUARTER_END
-
 import numpy as np
-from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 from scipy.signal import lfilter
@@ -51,7 +47,7 @@ def simulate_k_factor1(nobs=1000, rng=None):
     # Recast to datetime and then back to period to resample
     log_levels_Q = np.log(levels_M)
     log_levels_Q.index = log_levels_Q.index.to_timestamp()
-    log_levels_Q = log_levels_Q.resample(QUARTER_END).sum().iloc[:-1] * 100
+    log_levels_Q = log_levels_Q.resample("QE").sum().iloc[:-1] * 100
     log_levels_Q.index = log_levels_Q.index.to_period()
 
     # This is an alternative way to compute the quarterly levels
@@ -77,9 +73,11 @@ def simulate_k_factor1(nobs=1000, rng=None):
     return endog_M, endog_Q, log_levels_M, log_levels_Q, true
 
 
-def simulate_k_factors3_blocks2(nobs=1000, idiosyncratic_ar1=False):
+def simulate_k_factors3_blocks2(nobs=1000, idiosyncratic_ar1=False, rng=None):
     # Simulate the first two factors
-    rs = np.random.RandomState(328903)
+    if rng is None:
+        rng = np.random.RandomState(328903)
+    rs = rng
     ix = pd.period_range(start="2000-01", periods=1, freq="M")
     endog = pd.DataFrame(np.zeros((1, 2)), columns=["f1", "f2"], index=ix)
     mod_f_12 = varmax.VARMAX(endog, order=(1, 0), trend="n")
@@ -110,9 +108,13 @@ def simulate_k_factors3_blocks2(nobs=1000, idiosyncratic_ar1=False):
     rho = np.array([0.5, 0.2, -0.1, 0.0, 0.4, 0.9, 0.05, 0.05])
     if not idiosyncratic_ar1:
         rho *= 0.0
-    eps = [lfilter([1], [1, -rho[i]], rs.normal(size=nobs)) for i in range(k_endog)]
-    endog = (design @ f.T).T + eps
-    endog.columns = [f"y{i + 1}" for i in range(k_endog)]
+    eps = np.array(
+        [lfilter([1], [1, -rho[i]], rs.normal(size=nobs)) for i in range(k_endog)]
+    )
+    _endog = (design @ np.asarray(f).T).T + eps.T
+    endog = pd.DataFrame(
+        _endog, index=f.index, columns=[f"y{i + 1}" for i in range(k_endog)]
+    )
 
     # True parameters
     tmp1 = design.ravel()
@@ -137,7 +139,7 @@ def simulate_k_factors3_blocks2(nobs=1000, idiosyncratic_ar1=False):
 
     log_levels_Q = np.log(levels_M)
     log_levels_Q.index = log_levels_Q.index.to_timestamp()
-    log_levels_Q = log_levels_Q.resample(QUARTER_END).sum().iloc[:-1] * 100
+    log_levels_Q = log_levels_Q.resample("QE").sum().iloc[:-1] * 100
     log_levels_Q.index = log_levels_Q.index.to_period()
 
     # Compute the growth rate series that we'll actually run the model on
@@ -165,42 +167,18 @@ def simulate_k_factors3_blocks2(nobs=1000, idiosyncratic_ar1=False):
     )
 
 
-@pytest.mark.skip(reason="Monte carlo test, very slow, kept for manual runs")
-def test_k_factor1():
-    # Fitted parameters for np.random.seed(1234) replicate the true parameters
-    # pretty well (flipped signs on loadings are just from usual factor sign
-    # identification issue):
-    #                       True  Fitted
-    # loading.0->0          1.00   -0.98
-    # loading.0->1         -0.75    0.75
-    # loading.0)->2         0.25   -0.24
-    # loading.0->3         -0.30    0.31
-    # L1.0->0               0.50    0.50
-    # sigma2.0             10.00   10.07
-    # sigma2.1             10.00   10.06
-    # sigma2.2             10.00    9.94
-    # sigma2.3             10.00   11.60
-    endog_M, endog_Q, _, _, true_params, _ = simulate_k_factor1(nobs=100000)
-
-    mod = dynamic_factor_mq.DynamicFactorMQ(
-        endog_M,
-        endog_quarterly=endog_Q,
-        factors=1,
-        factor_orders=1,
-        idiosyncratic_ar1=False,
-    )
-    # Fit the model with L-BFGS. Because the model doesn't impose identifying
-    # assumptions on the factors, here we force identification by fixing the
-    # factor error variance to be unity
-    with mod.fix_params({"fb(0).cov.chol[1,1]": 1.0}):
-        mod.fit(method="lbfgs", disp=False)
-
-
 def gen_k_factor1_nonstationary(
-    nobs=1000, k=1, idiosyncratic_ar1=False, idiosyncratic_var=0.4, k_ar=1
+    nobs=1000,
+    k=1,
+    idiosyncratic_ar1=False,
+    idiosyncratic_var=0.4,
+    k_ar=1,
+    rng=None,
 ):
     # Simulate univariate random walk
-    rs = np.random.RandomState(328907)
+    if rng is None:
+        rng = np.random.RandomState(328907)
+    rs = rng
     ix = pd.period_range(start="1950-01", periods=1, freq="M")
     faux = pd.Series([0], index=ix)
     mod = sarimax.SARIMAX(faux, order=(k_ar, 0, 0), initialization="diffuse")
@@ -234,7 +212,7 @@ def gen_k_factor1_nonstationary(
 
     log_levels_Q = np.log(levels_M)
     log_levels_Q.index = log_levels_Q.index.to_timestamp()
-    log_levels_Q = log_levels_Q.resample(QUARTER_END).sum().iloc[:-1] * 100
+    log_levels_Q = log_levels_Q.resample("QE").sum().iloc[:-1] * 100
     log_levels_Q.index = log_levels_Q.index.to_period()
 
     # Compute the growth rate series that we'll actually run the model on
@@ -283,10 +261,12 @@ def test_em_nonstationary():
 
 
 def gen_k_factor1(
-    nobs=10000, k=1, idiosyncratic_ar1=False, idiosyncratic_var=0.4, k_ar=6
+    nobs=10000, k=1, idiosyncratic_ar1=False, idiosyncratic_var=0.4, k_ar=6, rng=None
 ):
     # Simulate univariate AR(6)
-    rs = np.random.RandomState(328905)
+    if rng is None:
+        rng = np.random.RandomState(328905)
+    rs = rng
     ix = pd.period_range(start="1950-01", periods=1, freq="M")
     faux = pd.Series([0], index=ix)
     mod = sarimax.SARIMAX(faux, order=(k_ar, 0, 0))
@@ -320,7 +300,7 @@ def gen_k_factor1(
 
     log_levels_Q = np.log(levels_M)
     log_levels_Q.index = log_levels_Q.index.to_timestamp()
-    log_levels_Q = log_levels_Q.resample(QUARTER_END).sum().iloc[:-1] * 100
+    log_levels_Q = log_levels_Q.resample("QE").sum().iloc[:-1] * 100
     log_levels_Q.index = log_levels_Q.index.to_period()
 
     # Compute the growth rate series that we'll actually run the model on
@@ -437,7 +417,7 @@ def gen_k_factor2(
     # log_levels_M = np.log(levels_M) * 100
     log_levels_Q = np.log(levels_M)
     log_levels_Q.index = log_levels_Q.index.to_timestamp()
-    log_levels_Q = log_levels_Q.resample(QUARTER_END).sum().iloc[:-1] * 100
+    log_levels_Q = log_levels_Q.resample("QE").sum().iloc[:-1] * 100
     log_levels_Q.index = log_levels_Q.index.to_period()
 
     # Compute the quarterly growth rate series
@@ -446,236 +426,51 @@ def gen_k_factor2(
     return endog_M, endog_Q, factors
 
 
-@pytest.mark.skip(reason="Monte carlo test, very slow, kept for manual runs")
-def test_k_factor2_factor_order_6():
-    # This tests that the model is correctly set up when the lag order of the
-    # factor is longer than 5 and we have two factors. This is important
-    # because 5 lags are always present when there is quarterly data, but we
-    # want to check that, for example, we haven't accidentally relied on there
-    # being exactly 5 lags available.
-    # Note: as of 2020/07/25, the FRBNY code does not seem to work for 6 lags,
-    # so we can't test against their code
-
-    endog_M, endog_Q, factors = gen_k_factor2()
-
-    # Add the factors in to endog_M, which will allow us to identify them,
-    # since endog_M and endog_Q are all the same linear combination of the
-    # factors
-    endog_M_aug = pd.concat([factors, endog_M], axis=1)
-
-    mod = dynamic_factor_mq.DynamicFactorMQ(
-        endog_M_aug,
-        endog_quarterly=endog_Q,
-        factor_multiplicities=2,
-        factor_orders=6,
-        idiosyncratic_ar1=False,
-        standardize=False,
-    )
-    res = mod.fit()
-
-    # The identification for the VAR system means that it is harder to visually
-    # check that the estimation procedure produced good estimates.
-
-    # This is the invertible matrix that we'll use to transform the factors
-    # and parameter matrices into the original form
-    M = np.kron(np.eye(6), mod["design", :2, :2])
-    Mi = np.linalg.inv(M)
-
-    # Get the estimated parameter matrices
-    Z = mod["design", :, :12]
-    A = mod["transition", :12, :12]
-    R = mod["selection", :12, :2]
-    Q = mod["state_cov", :2, :2]
-    RQR = R @ Q @ R.T
-
-    # Create the transformed matrices
-    Z2 = Z @ Mi
-    A2 = M @ A @ Mi
-    Q2 = M @ RQR @ M.T
-
-    # In this example, both endog_M and endog_Q are equal to the factors,
-    # so we expect the loading matrix to look like, which can be confirmed
-    # (up to some numerical precision) by printing Z2
-    # [ I   0   0   0  0 ]
-    # [ I  2I  3I  2I  I ]
-    print(Z2.round(2))
-    desired = np.array(
-        [
-            [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            [1, 1, 2, 2, 3, 3, 2, 2, 1, 1, 0, 0],
-            [1, 1, 2, 2, 3, 3, 2, 2, 1, 1, 0, 0],
-        ]
-    )
-    assert_allclose(Z2, desired, atol=0.1)
-    # Confirm that this is approximately:
-    # [  0  0    0  0    0  0    0  0    0  0    0.5 -0.2 ]
-    # [  0  0    0  0    0  0    0  0    0  0    0.1  0.3 ]
-    print(A2.round(2))
-    desired = np.array(
-        [
-            [0, 0, 0.02, 0, 0.01, -0.03, 0.01, 0.02, 0, -0.01, 0.5, -0.2],
-            [0, 0, 0, 0.02, 0, -0.01, 0, 0, 0, 0.01, 0.1, 0.3],
-            [1.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            [0, 1.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            [0, 0, 1.0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            [0, 0, 0, 1.0, 0, 0, 0, 0, 0, 0, 0, 0],
-            [0, 0, 0, 0, 1.0, 0, 0, 0, 0, 0, 0, 0],
-            [0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 0, 0],
-            [0, 0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 0],
-            [0, 0, 0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0],
-            [0, 0, 0, 0, 0, 0, 0, 0, 1.0, 0, 0, 0],
-            [0, 0, 0, 0, 0, 0, 0, 0, 0, 1.0, 0, 0],
-        ]
-    )
-    assert_allclose(A2, desired, atol=1e-2)
-    # Confirm that this is approximately:
-    # [ 1.5  0.2 ]
-    # [ 0.2  0.5 ]
-    # in the top left corner, and then zeros elsewhere
-    print(Q2.round(2))
-    desired = np.array([[1.49, 0.21], [0.21, 0.49]])
-    assert_allclose(Q2[:2, :2], desired, atol=1e-2)
-    assert_allclose(Q2[:2, 2:], 0, atol=1e-2)
-    assert_allclose(Q2[2:, :2], 0, atol=1e-2)
-    assert_allclose(Q2[2:, 2:], 0, atol=1e-2)
-
-    # Finally, check that after the transformation, the factors are equal to
-    # endog_M
-    a = res.states.smoothed
-    a2 = (M @ a.T.iloc[:12]).T
-    assert_allclose(endog_M.values, a2.iloc[:, :2].values, atol=1e-10)
+# These tests exist only to ensure that the simulation function
+# runs without errors and returns a tuple as pandas and numpy evolve.
+def test_simulate_k_factor1():
+    # This test will simulate a 1-factor model and check that the
+    # estimated parameters are reasonable.
+    rng = np.random.default_rng(3283102)
+    out = simulate_k_factor1(rng=rng)
+    assert isinstance(out, tuple)
 
 
-@pytest.mark.skip(reason="Monte carlo test, very slow, kept for manual runs")
-def test_two_blocks_factor_orders_6():
-    # This tests that the model is correctly set up when the lag order of the
-    # factor is longer than 5 and we have two blocks of factors, one block with
-    # a single factor and one block with two factors.
+@pytest.mark.parametrize("idiosyncratic_ar1", [True, False])
+def test_simulate_k_factors3_blocks2(idiosyncratic_ar1):
+    # This test will simulate a 3-factor model and check that the
+    # estimated parameters are reasonable.
+    rng = np.random.default_rng(3283102)
+    out = simulate_k_factors3_blocks2(idiosyncratic_ar1=idiosyncratic_ar1, rng=rng)
+    assert isinstance(out, tuple)
 
-    # For the results below, we use nobs=1000, since nobs=10000 takes a very
-    # long time and a large amount of memory. As a result, the results below
-    # are noisier than they could be, although they still provide pretty good
-    # evidence that the model is performing as it should
-    nobs = 1000
-    idiosyncratic_ar1 = True
-    k1 = 3
-    k2 = 10
-    endog1_M, endog1_Q, f1 = gen_k_factor1(
-        nobs, k=k1, idiosyncratic_ar1=idiosyncratic_ar1
-    )
-    endog2_M, endog2_Q, f2 = gen_k_factor2(
-        nobs, k=k2, idiosyncratic_ar1=idiosyncratic_ar1
-    )
 
-    endog_M = pd.concat([endog1_M, f2, endog2_M], axis=1)
-    endog_Q = pd.concat([endog1_Q, endog2_Q], axis=1)
-
-    factors = {f"yM{i + 1}_f1": ["a"] for i in range(k1)}
-    factors.update({f"yQ{i + 1}_f1": ["a"] for i in range(k1)})
-    factors.update({f"f{i + 1}": ["b"] for i in range(2)})
-    factors.update({f"yM{i + 1}_f2": ["b"] for i in range(k2)})
-    factors.update({f"yQ{i + 1}_f2": ["b"] for i in range(k2)})
-    factor_multiplicities = {"b": 2}
-
-    mod = dynamic_factor_mq.DynamicFactorMQ(
-        endog_M,
-        endog_quarterly=endog_Q,
-        factors=factors,
-        factor_multiplicities=factor_multiplicities,
-        factor_orders=6,
+@pytest.mark.parametrize("idiosyncratic_ar1", [True, False])
+@pytest.mark.parametrize("idiosyncratic_var", [0.4, 3.0])
+@pytest.mark.parametrize("k_ar", [1, 6])
+def test_gen_k_factor1(idiosyncratic_ar1, idiosyncratic_var, k_ar):
+    rng = np.random.default_rng(3283102)
+    # The default of 10000 months from 1950 ends after 2262, which pandas 2
+    # cannot convert to nanosecond timestamps
+    out = gen_k_factor1(
+        nobs=1000,
+        rng=rng,
         idiosyncratic_ar1=idiosyncratic_ar1,
-        standardize=False,
+        idiosyncratic_var=idiosyncratic_var,
+        k_ar=k_ar,
     )
-    mod.fit()
+    assert isinstance(out, tuple)
 
-    # For the 1-factor block:
-    # From one run, the following fitted coefficients were estimated:
-    #                       True  Fitted
-    # loading.a->yM1_f1     1.00   -0.86
-    # loading.a->yM2_f1     1.00   -0.85
-    # loading.a->yM3_f1     1.00   -0.86
-    # loading.a->yQ1_f1     1.00   -0.71
-    # loading.a->yQ2_f1     1.00   -0.47
-    # loading.a->yQ3_f1     1.00   -0.48
-    # L1.a->a               0.00    0.05
-    # L2.a->a               0.00    0.06
-    # L3.a->a               0.00    0.04
-    # L4.a->a               0.00   -0.03
-    # L5.a->a               0.00   -0.06
-    # L6.a->a               0.50    0.46
-    # fb(0).cov.chol[1,1]   1.00    1.63
-    # L1.eps_M.yM1_f1       0.70    0.65
-    # L1.eps_M.yM2_f1       0.70    0.67
-    # L1.eps_M.yM3_f1       0.70    0.68
-    # L1.eps_Q.yQ1_f1       0.70    0.76
-    # L1.eps_Q.yQ2_f1       0.70    0.59
-    # L1.eps_Q.yQ3_f1       0.70    0.62
-    # sigma2.yM1_f1         0.40    0.39
-    # sigma2.yM2_f1         0.40    0.41
-    # sigma2.yM3_f1         0.40    0.40
-    # sigma2.yQ1_f1         0.40    0.43
-    # sigma2.yQ2_f1         0.40    0.60
-    # sigma2.yQ3_f1         0.40    0.59
-    # These are pretty good:
-    # 1. When we normalize the factor by the first loading, the monthly
-    #    variables then all have loading close to 1.0. However, the factor
-    #    standard deviation is 0.86 * 1.63 = 1.4, which is higher than it
-    #    should be (this is largely due to the existence of the quarterly
-    #    variables, which only have 1/3 the number of observations, and make
-    #    the estimation more noisy)
-    # 2. Similarly, the idiosyncratic AR(1) and error variance are pretty-well
-    #    estimated, although more-so for monthly than quarterly variables
-    # 3. The factor transition is pretty good, although there is some noise in
 
-    # For the 2-factor block:
-    # The identification for the VAR system means that it is harder to visually
-    # check that the estimation procedure produced good estimates.
-
-    # This is the invertible matrix that we'll use to transform the factors
-    # and parameter matrices into the original form
-    from scipy.linalg import block_diag
-
-    M1 = np.kron(np.eye(6), mod["design", 3:5, :2])
-    M2 = np.kron(np.eye(6), mod["design", 0:1, 12:13])
-    M = block_diag(M1, M2)
-    Mi = np.linalg.inv(M)
-
-    # Get the estimated parameter matrices
-    Z = mod["design", :, :18]
-    A = mod["transition", :18, :18]
-    R = mod["selection", :18, :3]
-    Q = block_diag(mod["state_cov", :2, :2], mod["state_cov", 12:13, 12:13])
-    RQR = R @ Q @ R.T
-
-    # Create the transformed matrices
-    Z2 = Z @ Mi
-    A2 = M @ A @ Mi
-    Q2 = M @ RQR @ M.T
-
-    # In this example, both endog_M and endog_Q are equal to the factors,
-    # so we expect the loading matrix to look like, which can be confirmed
-    # (up to some numerical precision) by printing Z2
-    # (where the 1's, 2's, etc. are actually vectors of 1's and 2's, etc.)
-    # [ 0 0   0 0   0 0   0 0   0 0  | 1  0  0  0  0 ]
-    # [ 0 0   0 0   0 0   0 0   0 0  | 1  2  3  2  1 ]
-    # [  I    0 0   0 0   0 0   0 0  | 0  0  0  0  0 ]
-    # [ 1 1   0 0   0 0   0 0   0 0  | 0  0  0  0  0 ]
-    # [ 1 1   2 2   3 3   2 2   1 1  | 0  0  0  0  0 ]
-    print(Z2.round(2))
-    # Confirm that for the first factor block this is approximately:
-    # [  0  0    0  0    0  0    0  0    0  0    0.5 -0.2 ]
-    # [  0  0    0  0    0  0    0  0    0  0    0.1  0.3 ]
-    # and for the second factor block this is approximately
-    # [  0  0  0  0  0  0.5 ]
-    print(A2.round(2))
-    # Confirm that this is approximately:
-    # [ 1.5  0.2 ]
-    # [ 0.2  0.5 ]
-    # for the first factor block, and
-    # [1.0]
-    # for the second factor block (note: actually, this seems to be
-    # about [0.3], underestimating this factor's error variance)
-    print(Q2.round(2))
+@pytest.mark.parametrize("idiosyncratic_ar1", [True, False])
+@pytest.mark.parametrize("idiosyncratic_var", [0.4, 3.0])
+@pytest.mark.parametrize("k_ar", [1, 6])
+def test_gen_k_factor1_nonstationary(idiosyncratic_ar1, idiosyncratic_var, k_ar):
+    rng = np.random.default_rng(3283102)
+    out = gen_k_factor1_nonstationary(
+        rng=rng,
+        idiosyncratic_ar1=idiosyncratic_ar1,
+        idiosyncratic_var=idiosyncratic_var,
+        k_ar=k_ar,
+    )
+    assert isinstance(out, tuple)

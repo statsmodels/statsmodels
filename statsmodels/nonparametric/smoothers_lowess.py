@@ -11,7 +11,7 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
@@ -19,6 +19,8 @@ from statsmodels.tools.validation import (
     is_bool_like,
     string_like,
 )
+from statsmodels.tools._validation.labels import _match_to_first
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from ._smoothers_lowess import lowess as _lowess
 
@@ -31,7 +33,7 @@ def _number(value, name, validator):
             f"{int(value)} for now. A bool {name} will raise a TypeError "
             "after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         value = int(value)
     return validator(value, name)
@@ -208,6 +210,14 @@ def lowess(
        as 0 or 1 as before. It will raise a ``TypeError`` after statsmodels
        0.18 is released.
 
+    .. deprecated:: 0.16.0
+
+       A Series `exog` is paired with `endog` by position, with a
+       ``LabelMatchingWarning`` where matching it by label would change the
+       result. After statsmodels 0.18 is released, its index is matched to
+       the index of `endog`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
+
     References
     ----------
     Cleveland, W.S. (1979) "Robust Locally Weighted Regression
@@ -240,6 +250,10 @@ def lowess(
 
     """
 
+    # The rows of exog are the observations of endog
+    (exog,) = _match_to_first(
+        endog, exog, names=["endog", "exog"], func="lowess"
+    ).arrays
     endog = array_like(endog, "endog", mindim=0, shape=(None,))
     exog = array_like(exog, "exog", mindim=0, shape=(None,))
     # xvals is converted to float before it is passed to _lowess

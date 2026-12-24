@@ -11,6 +11,9 @@ import warnings
 
 import numpy as np
 
+from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 from . import utils
 
 
@@ -52,6 +55,14 @@ def plot_corr(dcorr, xnames=None, ynames=None, title=None, normcolor=False,
         If `ax` is None, the created figure.  Otherwise the figure to which
         `ax` is connected.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``dcorr`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     >>> import numpy as np
@@ -65,6 +76,7 @@ def plot_corr(dcorr, xnames=None, ynames=None, title=None, normcolor=False,
 
     .. plot:: plots/graphics_correlation_plot_corr.py
     """
+    dcorr = array_like(dcorr, "dcorr", dtype=np.floating, allow_complex=False)
     if ax is None:
         create_colorbar = True
     else:
@@ -209,7 +221,7 @@ def plot_corr_grid(dcorrs, titles=None, ncols=None, normcolor=False, xnames=None
                 "the range of all matrices, from the smallest to the largest "
                 f"value. To get this now, use normcolor=({vmin}, {vmax}).",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
     if ynames is None:
         ynames = xnames

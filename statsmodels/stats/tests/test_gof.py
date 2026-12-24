@@ -895,3 +895,93 @@ def test_chisquare_effectsize_axis_none():
     res = chisquare_effectsize(p0, p1, axis=None)
     expected = np.sqrt(_effectsize_1d(p0.ravel(), p1.ravel(), None))
     assert_allclose(res, expected, rtol=1e-12)
+
+
+FREQ = np.array([1048.0, 660, 510, 420, 362])
+PROBS = np.array([1020.0, 690, 510, 420, 360]) / 3000
+
+
+@pytest.mark.parametrize(
+    "f_obs, f_exp",
+    [
+        (np.array([3.0, 7, 12]), np.array([[7.0], [8.0], [7.0]])),
+        (np.array([3.0, 7, 12]), np.array([[7.0, 8.0, 7.0]])),
+        (FREQ[:, None], 3000 * PROBS),
+        (FREQ[:, None], 3000 * np.column_stack([PROBS, PROBS])),
+    ],
+)
+def test_chisquare_f_exp_adds_samples(f_obs, f_exp):
+    # f_exp was broadcast to samples that f_obs does not have, and gave one
+    # statistic for each bin or for each column of f_exp
+    msg = "f_exp with shape .* does not broadcast to the shape"
+    with pytest.raises(ValueError, match=msg):
+        chisquare(f_obs, f_exp)
+
+
+def test_chisquare_f_exp_broadcast():
+    # f_exp that broadcasts to the shape of f_obs
+    f_obs = np.column_stack([FREQ, FREQ[::-1]])
+    stat, pval = chisquare(f_obs, 3000 * PROBS[:, None])
+    for i in range(2):
+        ref = stats.chisquare(f_obs[:, i], 3000 * PROBS)
+        assert_allclose([stat[i], pval[i]], ref, rtol=1e-12)
+    # the same expected count in each bin
+    stat, pval = chisquare(FREQ, np.array([600.0]))
+    assert_allclose([stat, pval], stats.chisquare(FREQ), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "observed, expected, axis",
+    [
+        (np.array([3.0, 7, 12]), np.array([[7.0], [8.0], [7.0]]), 0),
+        (np.array([3.0, 7, 12]), np.array([[0.3, 0.4, 0.3]]), 0),
+        (FREQ[:, None], np.column_stack([PROBS, PROBS]), 0),
+        (FREQ[None, :], np.vstack([PROBS, PROBS]), 1),
+    ],
+)
+def test_powerdiscrepancy_expected_adds_series(observed, expected, axis):
+    # expected was broadcast to series that observed does not have
+    msg = "expected with shape .* does not broadcast to the shape"
+    with pytest.raises(ValueError, match=msg):
+        powerdiscrepancy(observed, expected, axis=axis)
+
+
+@pytest.mark.parametrize("axis", [0, 1, -1, -2])
+@pytest.mark.parametrize("lambd", [0, 1, 2 / 3])
+def test_powerdiscrepancy_single_series_1d_expected(axis, lambd):
+    # a 1-d expected holds the bins of each series of a 2-d observed, also
+    # of a single series. A single column gave one statistic for each bin,
+    # a single row raised an AxisError
+    observed = FREQ[:, None] if axis in (0, -2) else FREQ[None, :]
+    stat, pval = powerdiscrepancy(observed, PROBS, lambd=lambd, axis=axis)
+    expected = PROBS[:, None] if axis in (0, -2) else PROBS[None, :]
+    stat2, pval2 = powerdiscrepancy(observed, expected, lambd=lambd, axis=axis)
+    assert stat.shape == pval.shape == (1,)
+    assert_allclose(stat, stat2, rtol=1e-13)
+    assert_allclose(pval, pval2, rtol=1e-13)
+    ref = stats.power_divergence(FREQ, FREQ.sum() * PROBS, lambda_=lambd)
+    assert_allclose([stat[0], pval[0]], ref, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "probs1, axis",
+    [
+        (PROBS[:, None], 0),
+        (PROBS[:, None], 1),
+        (np.vstack([PROBS, PROBS[::-1]]), 0),
+        (np.vstack([PROBS, PROBS[::-1]]), -2),
+    ],
+)
+def test_chisquare_effectsize_broadcast_bins(probs1, axis):
+    # the bins of probs0 were broadcast over axis and gave a wrong effect
+    # size for each element of the other axis
+    msg = "probs0 and probs1 must have the same length in axis"
+    with pytest.raises(ValueError, match=msg):
+        chisquare_effectsize(PROBS[::-1], probs1, axis=axis)
+
+
+def test_chisquare_effectsize_broadcast_series():
+    # probs0 with one series is the null for each series of probs1
+    probs1 = np.column_stack([PROBS[::-1], PROBS])
+    res = chisquare_effectsize(PROBS[:, None], probs1, axis=0)
+    assert_allclose(res, [chisquare_effectsize(PROBS, PROBS[::-1]), 0], atol=1e-15)

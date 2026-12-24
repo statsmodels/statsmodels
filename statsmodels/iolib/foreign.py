@@ -10,7 +10,8 @@ import warnings
 import numpy as np
 
 from statsmodels.iolib.openfile import get_file_obj
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def savetxt(fname, X, names=None, fmt="%.18e", delimiter=" "):
@@ -168,7 +169,7 @@ def savetxt(fname, X, names=None, fmt="%.18e", delimiter=" "):
             "deprecated and will raise a ValueError after statsmodels 0.18 "
             "is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     # `fmt` can be a string with multiple insertion points or a list of formats.
@@ -198,7 +199,7 @@ def savetxt(fname, X, names=None, fmt="%.18e", delimiter=" "):
             "not used is deprecated and will raise a TypeError after "
             "statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     if isinstance(fmt, str):

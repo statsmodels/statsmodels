@@ -757,19 +757,11 @@ class TestGLS_alt_sigma(CheckRegressionResults):
                 sigma=np.ones((n - 1, n - 1)),
             )
 
-    @pytest.mark.skip("Test does not raise but should")
     def test_singular_sigma(self):
+        # A sigma that is singular only up to rounding error does not raise
         n = len(self.endog)
-        sigma = np.ones((n, n)) + np.diag(np.ones(n))
-        sigma[0, 1] = sigma[1, 0] = 2
-        assert np.linalg.matrix_rank(sigma) == n - 1
         with pytest.raises(np.linalg.LinAlgError):
-            GLS(self.endog, self.exog, sigma=sigma)
-
-
-# FIXME: do not leave commented-out, use or move/remove
-#    def check_confidenceintervals(self, conf1, conf2):
-#        assert_almost_equal(conf1, conf2, DECIMAL_4)
+            GLS(self.endog, self.exog, sigma=np.ones((n, n)))
 
 
 class TestLM:
@@ -935,7 +927,10 @@ class TestLM:
             "frame": pd.DataFrame({"g1": g1, "g2": g2}),
         }[form]
         res_full = self.res1_full.get_robustcov_results("cluster", groups=groups)
-        LMstat_OLS = res_full.compare_lm_test(self.res1_restricted, demean=demean)
+        # S has a negative eigenvalue here; fix_psd=False keeps S as it is
+        LMstat_OLS = res_full.compare_lm_test(
+            self.res1_restricted, demean=demean, fix_psd=False
+        )
         assert_allclose(LMstat_OLS[0], LMstat, rtol=1e-10)
         assert_allclose(LMstat_OLS[1], chi2.sf(LMstat, 2), rtol=1e-10)
         assert LMstat_OLS[2] == 2
@@ -1004,6 +999,260 @@ def test_compare_lm_test_hac(nested_ols):
     assert df_diff == 1
 
 
+def _two_way_cluster_ols(k_exog, scale=1.0):
+    # 8 x 5 crossed clusters. The two-way cluster covariance S(g) + S(t) -
+    # S(g and t) of the demeaned scores of the restricted model, and that of
+    # the scores of the full model (use_lr), have negative eigenvalues, one
+    # for k_exog=3 and two for k_exog=5, and the statistic with this S is
+    # negative. For k_exog=3, S of the scores not demeaned is positive
+    # definite. scale changes the units of the first regressor.
+    nobs = 40
+    groups = np.column_stack([np.repeat(np.arange(8), 5), np.arange(nobs) % 5])
+    if k_exog == 3:
+        rng = np.random.default_rng(0)
+        x = np.column_stack(
+            [rng.integers(0, 10, (nobs, 2)).astype(float), np.ones(nobs)]
+        )
+        y = rng.integers(0, 10, nobs).astype(float)
+        cols = [2, 0]
+    else:
+        rng = np.random.default_rng(3)
+        x = np.column_stack([rng.standard_normal((nobs, 4)), np.ones(nobs)])
+        y = x[:, :2] @ [0.5, -0.5] + rng.standard_normal(nobs)
+        cols = [4, 0, 1]
+    x[:, 0] *= scale
+    full = OLS(y, x).fit(cov_type="cluster", cov_kwds={"groups": groups})
+    restricted = OLS(y, x[:, cols]).fit()
+    return full, restricted, groups
+
+
+def _cluster_score_cov(full, restricted, groups, demean, use_lr=False):
+    # mean score of the restricted model, and cluster covariance of the
+    # scores (those of the full model with use_lr) from their group sums,
+    # written out; two-way: S(g) + S(t) - S(g and t) (Cameron, Gelbach and
+    # Miller, 2011), and the diagonal of S(g) + S(t) + S(g and t)
+    s = (full.model.wexog * restricted.wresid[:, None]).mean(0)
+    resid = full.wresid if use_lr else restricted.wresid
+    scores = full.model.wexog * resid[:, None]
+    if demean:
+        scores = scores - scores.mean(0)
+
+    def one_way(codes):
+        sums = np.array([scores[codes == c].sum(0) for c in np.unique(codes)])
+        return sums.T @ sums
+
+    if groups.ndim == 1:
+        return s, one_way(groups), None
+    both = groups[:, 0] * (groups[:, 1].max() + 1) + groups[:, 1]
+    parts = [one_way(groups[:, 0]), one_way(groups[:, 1]), one_way(both)]
+    s_mat = parts[0] + parts[1] - parts[2]
+    return s, s_mat, np.diag(parts[0] + parts[1] + parts[2])
+
+
+def _lm_positive_part(s, s_mat, diag, nobs):
+    # n^2 t' R_+^+ t, with R = S / sqrt(d d') and t = s / sqrt(d) scaled by
+    # the diagonal d of S(g) + S(t) + S(g and t), and R_+ the positive part
+    # of R, from the SVD R = U diag(sv) V': the singular vectors u_j and v_j
+    # of a positive eigenvalue are equal, those of a negative one have
+    # opposite signs
+    scale = np.sqrt(diag)
+    u, sv, vt = np.linalg.svd(s_mat / np.outer(scale, scale))
+    positive = np.sum(u * vt.T, axis=0) > 0
+    return nobs**2 * np.sum((vt[positive] @ (s / scale)) ** 2 / sv[positive])
+
+
+@pytest.mark.thread_unsafe(reason="Checks warnings")
+@pytest.mark.parametrize("fix_psd", ["default", True, False])
+@pytest.mark.parametrize("use_lr", [False, True], ids=["lm", "lr"])
+@pytest.mark.parametrize("k_exog", [3, 5])
+def test_compare_lm_test_two_way_not_psd(k_exog, use_lr, fix_psd):
+    # S has negative eigenvalues. By default and with fix_psd=True the
+    # negative eigenvalues of S scaled to R = S / sqrt(d d') are set to zero
+    # (Cameron, Gelbach and Miller, 2011) and the pseudo-inverse is used, so
+    # the statistic is that of the scaled mean score projected on the space
+    # of the positive eigenvalues of R; fix_psd=False uses S as it is.
+    # compare_lr_test(large_sample=True) is compare_lm_test(use_lr=True).
+    full, restricted, groups = _two_way_cluster_ols(k_exog)
+    s, s_mat, diag = _cluster_score_cov(
+        full, restricted, groups, demean=not use_lr, use_lr=use_lr
+    )
+    eigval = np.linalg.eigvalsh(s_mat)
+    assert eigval.min() < -1e-6 * eigval.max()
+    nobs = full.nobs
+    as_is = nobs * s @ np.linalg.solve(s_mat / nobs, s)
+    assert as_is < 0
+    if fix_psd is False:
+        expected = as_is
+    else:
+        expected = _lm_positive_part(s, s_mat, diag, nobs)
+    kwargs = {} if fix_psd == "default" else {"fix_psd": fix_psd}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        if use_lr:
+            res = full.compare_lr_test(restricted, large_sample=True, **kwargs)
+        else:
+            res = full.compare_lm_test(restricted, **kwargs)
+    df_diff = k_exog - restricted.model.exog.shape[1]
+    assert_allclose(res[0], expected, rtol=1e-10)
+    assert_allclose(res[1], chi2.sf(expected, df_diff), rtol=1e-10)
+    assert res[2] == df_diff
+
+
+@pytest.mark.parametrize("fix_psd", [True, False])
+@pytest.mark.parametrize("demean", [True, False])
+def test_compare_lm_test_two_way_units(demean, fix_psd):
+    # The first regressor in units 1e6 times larger gives the same statistic,
+    # whether S is not positive semi-definite (demeaned scores) or positive
+    # definite. The smallest eigenvalue of S is then 3e-16 times the
+    # largest, at the level of rounding error, but that of the scaled S is
+    # not, so a positive definite S is used as it is.
+    # rtol: S is computed in other units and inverted with cond(S) = 3e15
+    full, restricted, _ = _two_way_cluster_ols(3)
+    expected = full.compare_lm_test(restricted, demean=demean, fix_psd=fix_psd)
+    full, restricted, _ = _two_way_cluster_ols(3, scale=1e6)
+    res = full.compare_lm_test(restricted, demean=demean, fix_psd=fix_psd)
+    assert_allclose(res, expected, rtol=1e-8)
+    assert (res[0] >= 0) == (fix_psd or not demean)
+
+
+def test_compare_lm_test_two_way_collinear_pd():
+    # A firm-by-year panel with year and year**2. The smallest eigenvalue of
+    # S is at the level of rounding error of the largest, but S scaled by
+    # the diagonal of S(g) + S(t) + S(g and t) is positive definite with a
+    # smallest eigenvalue well above its rounding error, so fix_psd=True
+    # uses S as it is.
+    rng = np.random.default_rng(2)
+    nobs = 20 * 31
+    year = np.tile(np.arange(1990, 2021), 20).astype(float)
+    x = np.column_stack([np.ones(nobs), year, year**2, rng.standard_normal(nobs)])
+    y = rng.standard_normal(nobs)
+    groups = np.column_stack([np.repeat(np.arange(20), 31), np.arange(nobs) % 31])
+    full = OLS(y, x).fit(cov_type="cluster", cov_kwds={"groups": groups})
+    restricted = OLS(y, x[:, :3]).fit()
+    _, s_mat, diag = _cluster_score_cov(full, restricted, groups, demean=True)
+    eigval = np.linalg.eigvalsh(s_mat)
+    assert abs(eigval[0]) < 1e-13 * eigval[-1]
+    scale = np.sqrt(diag)
+    eigval = np.linalg.eigvalsh(s_mat / np.outer(scale, scale))
+    assert 1e-13 < eigval[0] < 1e-10
+    res = full.compare_lm_test(restricted)
+    assert_equal(res, full.compare_lm_test(restricted, fix_psd=False))
+
+
+@pytest.mark.thread_unsafe(reason="Checks warnings")
+@pytest.mark.parametrize("use_lr", [False, True], ids=["lm", "lr"])
+def test_compare_lm_test_two_way_singular(use_lr):
+    # The clusters of the second grouping are nested in the three of the
+    # first, so that S(g) + S(t) - S(g and t) = S(g), positive semi-definite
+    # with rank 2 < 6 regressors, since the scores add to zero. The
+    # eigenvalues of the scaled S that are zero up to rounding are set to
+    # zero, and the statistic is n^2 t' R^+ t, with R = S(g) / sqrt(d d')
+    # and t = s / sqrt(d), d the diagonal of S(g) + 2 S(t), here from the
+    # SVD of the scaled group sums. It was inf, a huge number or a
+    # LinAlgError.
+    rng = np.random.default_rng(3)
+    nobs = 60
+    x = np.column_stack([rng.standard_normal((nobs, 5)), np.ones(nobs)])
+    y = x[:, :2] @ [0.5, -0.3] + rng.standard_normal(nobs)
+    groups = np.column_stack([np.repeat(np.arange(3), 20), np.repeat(np.arange(12), 5)])
+    full = OLS(y, x).fit(cov_type="cluster", cov_kwds={"groups": groups})
+    restricted = OLS(y, x[:, [5, 0, 1]]).fit()
+    s = x.T @ restricted.wresid / nobs
+    scores = x * (full.wresid if use_lr else restricted.wresid)[:, None]
+    if not use_lr:
+        scores = scores - s
+    sums_g = np.array([scores[groups[:, 0] == c].sum(0) for c in range(3)])
+    sums_t = np.array([scores[groups[:, 1] == c].sum(0) for c in range(12)])
+    scale = np.sqrt((sums_g**2).sum(0) + 2 * (sums_t**2).sum(0))
+    _, sv, vt = np.linalg.svd(sums_g / scale, full_matrices=False)
+    assert sv[2] < 1e-12 * sv[0]
+    expected = nobs**2 * np.sum((vt[:2] @ (s / scale)) ** 2 / sv[:2] ** 2)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        if use_lr:
+            res = full.compare_lr_test(restricted, large_sample=True)
+        else:
+            res = full.compare_lm_test(restricted)
+    assert_allclose(res[0], expected, rtol=1e-10)
+    assert_allclose(res[1], chi2.sf(expected, 3), rtol=1e-10)
+    assert res[2] == 3
+
+
+@pytest.mark.thread_unsafe(reason="Checks warnings")
+@pytest.mark.parametrize("fix_psd", [False, True])
+@pytest.mark.parametrize("two_way", [True, False])
+def test_compare_lm_test_cluster_psd_fix_psd(fix_psd, two_way):
+    # fix_psd changes nothing when the two-way covariance is positive
+    # definite (scores not demeaned) and with one-way clustering
+    full, restricted, groups = _two_way_cluster_ols(3)
+    demean = not two_way
+    if not two_way:
+        groups = groups[:, 0]
+        full = full.model.fit(cov_type="cluster", cov_kwds={"groups": groups})
+    s, s_mat, _ = _cluster_score_cov(full, restricted, groups, demean=demean)
+    assert np.linalg.eigvalsh(s_mat).min() > 0
+    nobs = full.nobs
+    expected = nobs * s @ np.linalg.solve(s_mat / nobs, s)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        default = full.compare_lm_test(restricted, demean=demean)
+        lm = full.compare_lm_test(restricted, demean=demean, fix_psd=fix_psd)
+    assert_allclose(default[0], expected, rtol=1e-10)
+    assert_allclose(default[1], chi2.sf(expected, 1), rtol=1e-10)
+    assert_equal(lm, default)
+
+
+@pytest.mark.thread_unsafe(reason="Issues and checks warnings")
+@pytest.mark.parametrize("fix_psd", [False, True])
+def test_compare_lr_test_small_sample_ignores_fix_psd(fix_psd):
+    # the exact LR test does not use the covariance of the scores
+    full, restricted, _ = _two_way_cluster_ols(3)
+    with pytest.warns(InvalidTestWarning, match="robust covariance"):
+        expected = full.compare_lr_test(restricted)
+    with pytest.warns(InvalidTestWarning, match="robust covariance") as record:
+        lr = full.compare_lr_test(restricted, fix_psd=fix_psd)
+    assert all(issubclass(w.category, InvalidTestWarning) for w in record)
+    assert_equal(tuple(lr), tuple(expected))
+
+
+@pytest.mark.parametrize("labels", ["year", "both", "object_array"])
+@pytest.mark.parametrize("use_lr", [False, True], ids=["lm", "lr"])
+def test_compare_lm_test_two_way_object_labels(labels, use_lr):
+    # Groups with strings raised a TypeError in combine_indices, "Cannot
+    # change data-type for array of references". The integer codes of the
+    # labels, in sorted order, give the same statistic.
+    full, restricted, groups = _two_way_cluster_ols(3)
+    firms = np.array([f"f{i}" for i in range(8)])[groups[:, 0]]
+    years = np.array(list("vwxyz"))[groups[:, 1]]
+    frame = pd.DataFrame({"firm": groups[:, 0], "year": years})
+    if labels == "both":
+        frame["firm"] = firms
+    elif labels == "object_array":
+        frame = frame.to_numpy()
+        assert frame.dtype == object
+    full_labels = full.model.fit(cov_type="cluster", cov_kwds={"groups": frame})
+    if use_lr:
+        expected = full.compare_lr_test(restricted, large_sample=True)
+        res = full_labels.compare_lr_test(restricted, large_sample=True)
+    else:
+        expected = full.compare_lm_test(restricted)
+        res = full_labels.compare_lm_test(restricted)
+    assert_equal(tuple(res), tuple(expected))
+    assert_equal(full_labels.cov_params(), full.cov_params())
+
+
+@pytest.mark.parametrize("fix_psd", ["junk", 1, None])
+@pytest.mark.parametrize("method", ["lm", "lr-large-sample", "lr"])
+def test_compare_lm_lr_test_fix_psd_not_bool(method, fix_psd):
+    full, restricted, _ = _two_way_cluster_ols(3)
+    with pytest.raises(TypeError, match="fix_psd must be a bool"):
+        if method == "lm":
+            full.compare_lm_test(restricted, fix_psd=fix_psd)
+        else:
+            large_sample = method == "lr-large-sample"
+            full.compare_lr_test(restricted, large_sample=large_sample, fix_psd=fix_psd)
+
+
 @pytest.mark.parametrize(
     "cov_type, cov_kwds",
     [
@@ -1062,7 +1311,8 @@ def test_compare_nesting_matches_ols_rank(nested_ols, method, scale):
     full = OLS(y, design).fit(method=method)
     restricted = OLS(y, z).fit(method=method)
 
-    # Fit OLS on the same block-scaled design used for the nesting check.
+    # OLS on the combined design finds the extra direction, and the nesting
+    # check decides the rank of the combined design by the same rule.
     combined = np.column_stack(
         (design / np.linalg.norm(design), z / np.linalg.norm(z))
     )
@@ -1355,9 +1605,6 @@ class TestWLS_GLS(CheckRegressionResults):
         cls.res1 = WLS(endog, exog, weights=1 / sigma).fit()
         cls.res2 = GLS(endog, exog, sigma=sigma).fit()
 
-    def check_confidenceintervals(self, conf1, conf2):  # FIXME: never called
-        assert_almost_equal(conf1, conf2(), DECIMAL_4)
-
 
 def test_wls_missing():
     from statsmodels.datasets.ccard import load
@@ -1381,9 +1628,6 @@ class TestWLS_OLS(CheckRegressionResults):
         cls.res1 = OLS(endog, exog).fit()
         cls.res2 = WLS(endog, exog).fit()
 
-    def check_confidenceintervals(self, conf1, conf2):  # FIXME: never called
-        assert_almost_equal(conf1, conf2(), DECIMAL_4)
-
 
 class TestGLS_OLS(CheckRegressionResults):
     @classmethod
@@ -1394,27 +1638,6 @@ class TestGLS_OLS(CheckRegressionResults):
         exog = add_constant(exog, prepend=False)
         cls.res1 = GLS(endog, exog).fit()
         cls.res2 = OLS(endog, exog).fit()
-
-    def check_confidenceintervals(self, conf1, conf2):  # FIXME: never called
-        assert_almost_equal(conf1, conf2(), DECIMAL_4)
-
-
-# FIXME: do not leave this commented-out sitting here
-# TODO: test AR
-# why the two-stage in AR?
-# class TestAR:
-#     from statsmodels.datasets.sunspots import load
-#     data = load()
-#     model = AR(data.endog, rho=4).fit()
-#     R_res = RModel(data.endog, aic="FALSE", order_max=4)#
-
-#     def test_params(self):
-#         assert_almost_equal(self.model.rho,
-#         pass
-
-#     def test_order(self):
-# In R this can be defined or chosen by minimizing the AIC if aic=True
-#        pass
 
 
 class TestYuleWalker:
@@ -1638,9 +1861,6 @@ class TestDataDimensions(CheckRegressionResults):
         cls.mod2 = OLS(cls.endog_n_one, cls.exog_n_one)
         cls.mod2.df_model += 1
         cls.res2 = cls.mod2.fit()
-
-    def check_confidenceintervals(self, conf1, conf2):  # FIXME: never called
-        assert_almost_equal(conf1, conf2(), DECIMAL_4)
 
 
 class TestGLS_large_data(TestDataDimensions):
@@ -2160,7 +2380,7 @@ def test_use_t_in_cov_kwds(use_t):
 @pytest.mark.parametrize("how", ["fit", "fit_cov", "cov_kwds", "robustcov"])
 def test_use_t_not_bool_warns(use_t, expected, how):
     # non-bool use_t was converted with bool() silently; it warns now and
-    # raises in 0.17.0
+    # raises after statsmodels 0.18 is released
     from scipy.stats import norm
 
     rng = np.random.default_rng(34)
@@ -2174,7 +2394,7 @@ def test_use_t_not_bool_warns(use_t, expected, how):
         "cov_kwds": lambda: mod.fit(cov_type="HC1", cov_kwds={"use_t": use_t}),
         "robustcov": lambda: res_nonrobust.get_robustcov_results("HC1", use_t=use_t),
     }[how]
-    with pytest.warns(FutureWarning, match="raised in statsmodels 0.17.0") as rec:
+    with pytest.warns(FutureWarning, match="raised after statsmodels 0.18") as rec:
         res = make()
     # the warning points to the caller of fit or get_robustcov_results
     assert [w.filename for w in rec] == [__file__]
@@ -2220,7 +2440,7 @@ def test_fit_unknown_kwargs_future_warning(model_class):
     with pytest.warns(FutureWarning, match=msg) as record:
         res = model.fit(cov_type="HC1", use_t=False, method="qr", extra=1, abc=2)
     assert len(record) == 1
-    assert "0.17.0: 'abc', 'extra'." in str(record[0].message)
+    assert "released: 'abc', 'extra'." in str(record[0].message)
     assert_allclose(res.params, res_ref.params, rtol=1e-12)
     assert_allclose(res.bse, res_ref.bse, rtol=1e-12)
 
@@ -2244,7 +2464,7 @@ def test_glsar_iterative_fit_history_no_warning():
     assert len(res.history["rho"]) == len(res.history["params"])
     assert_allclose(res.history["params"][-1], res.params, rtol=1e-12)
     # the unknown keywords of iterative_fit are those of fit
-    with pytest.warns(FutureWarning, match="0.17.0: 'extra'"):
+    with pytest.warns(FutureWarning, match="released: 'extra'"):
         GLSAR(endog, exog, rho=1).iterative_fit(maxiter=2, extra=1)
 
 
@@ -2645,9 +2865,9 @@ def test_burg_errors():
     [(2.5, 2), (np.float64(3.7), 3), ("2", 2), (True, 1), (np.True_, 1)],
 )
 def test_burg_order_not_integer_warns(order, expected):
-    # int() truncated these silently; they warn now and raise in 0.17.0
+    # int() truncated these silently; they warn now and raise after 0.18
     y = np.random.default_rng(31415).standard_normal(200)
-    with pytest.warns(FutureWarning, match="TypeError in statsmodels 0.17.0"):
+    with pytest.warns(FutureWarning, match="TypeError after statsmodels 0.18"):
         ar, sigma2 = burg(y, order)
     assert len(ar) == expected
     # the same estimates as the truncated integer order
@@ -3537,6 +3757,40 @@ def test_glshet_weights_and_link(use_link):
     )
 
 
+@pytest.mark.thread_unsafe(reason="Issues and checks warnings")
+@pytest.mark.parametrize("use_link", [False, True])
+@pytest.mark.parametrize("pandas_data", ["endog", "all"])
+def test_glshet_iterative_fit_pandas(use_link, pandas_data):
+    # with a pandas endog the updated weights were a Series, and whitening
+    # them raised "Multi-dimensional indexing ... is no longer supported"
+    from statsmodels.genmod.families import links
+    from statsmodels.regression.feasible_gls import GLSHet
+
+    rng = np.random.default_rng(0)
+    nobs = 100
+    z = rng.uniform(1, 3, nobs)
+    exog = add_constant(rng.standard_normal(nobs))
+    exog_var = add_constant(z)
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(nobs) * z
+    link = links.Log() if use_link else None
+    with pytest.warns(FutureWarning, match="GLSHet is deprecated"):
+        expected = GLSHet(endog, exog, exog_var=exog_var, link=link)
+    expected = expected.iterative_fit(maxiter=3)
+
+    index = pd.RangeIndex(10, 10 + nobs)
+    endog = pd.Series(endog, index=index, name="y")
+    if pandas_data == "all":
+        exog = pd.DataFrame(exog, index=index, columns=["const", "x"])
+        exog_var = pd.DataFrame(exog_var, index=index, columns=["const", "z"])
+    with pytest.warns(FutureWarning, match="GLSHet is deprecated"):
+        mod = GLSHet(endog, exog, exog_var=exog_var, link=link)
+    res = mod.iterative_fit(maxiter=3)
+    assert isinstance(res.model.weights, np.ndarray)
+    assert_allclose(res.model.weights, expected.model.weights, rtol=1e-10)
+    assert_allclose(np.asarray(res.params), expected.params, rtol=1e-10)
+    assert_allclose(np.asarray(res.bse), expected.bse, rtol=1e-10)
+
+
 @pytest.mark.parametrize("use_sigma", [False, True])
 def test_glshet2_fit(use_sigma):
     # GLSHet2.fit written out: GLS with sigma, OLS of the squared GLS
@@ -3563,6 +3817,110 @@ def test_glshet2_fit(use_sigma):
     assert_allclose(res.results_residual_regression.params, gamma, rtol=1e-10)
     assert_allclose(res.model.weights, weights, rtol=1e-10)
     assert_allclose(res.params, _lstsq_weighted(endog, exog, weights), rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "form",
+    ["list", "tuple", np.int8, np.uint8, np.intp, np.float32, "series", "frame"],
+)
+@pytest.mark.parametrize("cls_name", ["GLSHet", "GLSHet2"])
+def test_glshet_exog_var_forms(cls_name, form):
+    # exog_var is converted to an array, a 1-d exog_var is a single column
+    from statsmodels.regression import feasible_gls
+
+    rng = np.random.default_rng(141421)
+    nobs = 120
+    x = rng.uniform(0.5, 3, nobs)
+    exog = add_constant(x)
+    endog = exog @ [1.0, 2.0] + np.sqrt(0.2 + x**2) * rng.standard_normal(nobs)
+    # integer values, so that every dtype holds them exactly
+    z = np.round(4 * x**2)
+    if form == "list":
+        exog_var = z.tolist()
+    elif form == "tuple":
+        exog_var = tuple(z.tolist())
+    elif form == "series":
+        exog_var = pd.Series(z, index=np.arange(10, 10 + nobs), name="z")
+    elif form == "frame":
+        exog_var = pd.DataFrame({"z": z})
+    else:
+        exog_var = z.astype(form)
+
+    def fit(value):
+        cls = getattr(feasible_gls, cls_name)
+        with pytest.warns(FutureWarning, match=f"{cls_name} is deprecated"):
+            mod = cls(endog, exog, value)
+        res = mod.iterative_fit(2) if cls_name == "GLSHet" else mod.fit()
+        return mod, res
+
+    mod, res = fit(exog_var)
+    _, expected = fit(z[:, None])
+    assert isinstance(mod.exog_var, np.ndarray)
+    assert mod.exog_var.shape == (nobs, 1)
+    # the variance regression of the second step, written out
+    params_first = _lstsq_weighted(endog, exog, np.ones(nobs))
+    resid2 = (endog - exog @ params_first) ** 2
+    gamma = np.linalg.lstsq(z[:, None], resid2, rcond=None)[0]
+    # the dtype of exog_var is kept, so the variance regression on a float32
+    # exog_var is in single precision
+    rtol = 1e-6 if form is np.float32 else 1e-10
+    assert_allclose(res.results_residual_regression.params, gamma, rtol=rtol)
+    assert_allclose(res.params, expected.params, rtol=rtol)
+    assert_allclose(res.bse, expected.bse, rtol=rtol)
+
+
+def test_glshet_without_exog_var():
+    # without exog_var a single iteration is the WLS fit with the given
+    # weights; updating the weights needs exog_var
+    from statsmodels.regression.feasible_gls import GLSHet
+
+    rng = np.random.default_rng(173205)
+    nobs = 80
+    exog = add_constant(rng.standard_normal(nobs))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(nobs)
+    weights = rng.uniform(0.5, 2.0, nobs)
+    with pytest.warns(FutureWarning, match="GLSHet is deprecated"):
+        mod = GLSHet(endog, exog, weights=weights)
+    assert mod.exog_var is None
+    res = mod.iterative_fit(1)
+    assert_allclose(res.params, _lstsq_weighted(endog, exog, weights), rtol=1e-10)
+    with pytest.raises(ValueError, match="exog_var is required"):
+        mod.iterative_fit(2)
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ([1.0, 2.0], [[1.0], [2.0]]),
+        ((1, 2), [[1], [2]]),
+        ([[1, 2], [3, 4]], [[1, 2], [3, 4]]),
+        (2.0, [[2.0]]),
+        (np.asarray(2.0), [[2.0]]),
+        (pd.Series([1.0, 2.0], index=[3, 4]), [[1.0], [2.0]]),
+    ],
+)
+def test_atleast_2dcols(value, expected):
+    from statsmodels.regression.feasible_gls import atleast_2dcols
+
+    with pytest.warns(FutureWarning, match="atleast_2dcols is deprecated") as record:
+        res = atleast_2dcols(value)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    expected = np.asarray(expected)
+    assert isinstance(res, np.ndarray)
+    assert res.shape == expected.shape
+    assert res.dtype == expected.dtype
+    assert_equal(res, expected)
+
+
+def test_atleast_2dcols_none_raises():
+    from statsmodels.regression.feasible_gls import atleast_2dcols
+
+    with (
+        pytest.warns(FutureWarning, match="atleast_2dcols is deprecated"),
+        pytest.raises(TypeError, match="x must be array_like, not None"),
+    ):
+        atleast_2dcols(None)
 
 
 def test_ols_wls_fixed_scale():
@@ -4851,6 +5209,122 @@ def test_ill_conditioned_full_rank_not_flagged(method):
         warnings.simplefilter("error", SingularMatrixWarning)
         mod.fit(method=method)
     assert mod.rank == k
+
+
+def _gdp_in_dollars_data(nobs, seed):
+    # A cross-country regression with GDP in current US dollars next to a
+    # constant and a rate. The column norms differ by about 1e13, and so do
+    # the singular values of the design, but the design is far from
+    # rank-deficient once its columns are scaled to unit norm.
+    rng = np.random.default_rng(seed)
+    gdp = np.exp(rng.uniform(np.log(1e9), np.log(2e13), nobs))
+    rate = rng.uniform(0.0, 0.15, nobs)
+    exog = np.column_stack([np.ones(nobs), gdp, rate])
+    endog = 2.0 + 3e-13 * gdp - 4.0 * rate + rng.standard_normal(nobs)
+    return endog, exog
+
+
+def _scaled_lstsq(exog, endog):
+    # least squares from the design with columns scaled to unit norm, which
+    # is well conditioned in these tests
+    scale = np.linalg.norm(exog, axis=0)
+    return np.linalg.lstsq(exog / scale, endog, rcond=None)[0] / scale
+
+
+@pytest.mark.parametrize("method", ["pinv", "qr"])
+def test_rank_of_badly_scaled_design(method):
+    # The rank was decided on the singular values of the unscaled design. With
+    # GDP in dollars the smallest is about 1e-14 times the largest, below the
+    # cutoff max(nobs, k) * eps, and the design was treated as having rank 1
+    # with all parameters wrong. GH 9465
+    nobs = 1000
+    endog, exog = _gdp_in_dollars_data(nobs, 20261222)
+    mod = OLS(endog, exog)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", SingularMatrixWarning)
+        res = mod.fit(method=method)
+    assert mod.rank == 3
+    assert res.df_model == 2
+    assert res.df_resid == nobs - 3
+    assert_allclose(res.params, _scaled_lstsq(exog, endog), rtol=1e-10)
+    scale = np.linalg.norm(exog, axis=0)
+    scaled = exog / scale
+    cov = np.linalg.inv(scaled.T @ scaled) / np.outer(scale, scale)
+    assert_allclose(res.normalized_cov_params, cov, rtol=1e-10)
+    # a change of units only rescales the parameters and standard errors
+    units = np.array([1.0, 1e-9, 100.0])
+    res_units = OLS(endog, exog * units).fit(method=method)
+    assert res_units.model.rank == 3
+    assert_allclose(res_units.params, res.params / units, rtol=1e-10)
+    assert_allclose(res_units.bse, res.bse / units, rtol=1e-10)
+
+
+@pytest.mark.parametrize("method", ["pinv", "qr"])
+def test_rank_deficient_badly_scaled_design_min_norm(method):
+    # The constant equals the sum of the two group dummies, GDP in dollars is
+    # not collinear with them. The rank is 3, and the parameters are the
+    # minimum-norm solution of the unscaled design: the group means and the
+    # slope are identified, and the constant is a third of the sum of the two
+    # group means.
+    nobs = 1000
+    rng = np.random.default_rng(20261223)
+    group = rng.integers(0, 2, nobs).astype(float)
+    gdp = np.exp(rng.uniform(np.log(1e9), np.log(2e13), nobs))
+    exog = np.column_stack([np.ones(nobs), group, 1 - group, gdp])
+    endog = 1.0 + 0.5 * group + 3e-13 * gdp + rng.standard_normal(nobs)
+    mod = OLS(endog, exog)
+    with pytest.warns(SingularMatrixWarning):
+        res = mod.fit(method=method)
+    assert mod.rank == 3
+    assert res.df_resid == nobs - 3
+    mean1, mean2, slope = _scaled_lstsq(exog[:, 1:], endog)
+    const = (mean1 + mean2) / 3
+    expected = np.array([const, mean1 - const, mean2 - const, slope])
+    assert_allclose(res.params, expected, rtol=1e-10)
+
+
+def test_df_before_fit_uses_rank_of_fit():
+    # The degrees of freedom read before fit used the rank of the unscaled
+    # and unweighted exog, and fit then kept them. GH 9465
+    nobs = 1000
+    endog, exog = _gdp_in_dollars_data(nobs, 20261224)
+    mod = OLS(endog, exog)
+    assert mod.df_model == 2
+    assert mod.df_resid == nobs - 3
+    res = mod.fit()
+    assert (res.df_model, res.df_resid) == (2, nobs - 3)
+    # A group that has weight zero has a dummy that is zero in the whitened
+    # design, which fit treats as rank-deficient
+    rng = np.random.default_rng(20261225)
+    group = (np.arange(nobs) % 4 == 0).astype(float)
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs), group])
+    endog = exog @ [1.0, 2.0, 3.0] + rng.standard_normal(nobs)
+    mod = WLS(endog, exog, weights=1.0 - group)
+    df_before = (mod.df_model, mod.df_resid)
+    with pytest.warns(SingularMatrixWarning):
+        res = mod.fit()
+    assert mod.rank == 2
+    assert df_before == (1, nobs - 2)
+    assert (res.df_model, res.df_resid) == df_before
+
+
+def test_compare_nested_badly_scaled_regressors():
+    # The nesting check decided the rank of the combined design of the two
+    # models on its unscaled columns, and with GDP in dollars it warned that
+    # nested models were not nested
+    nobs = 1000
+    endog, exog = _gdp_in_dollars_data(nobs, 20261226)
+    full = OLS(endog, exog).fit()
+    restricted = OLS(endog, exog[:, :2]).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fval, _, df_diff = full.compare_f_test(restricted)
+        lr, _, _ = full.compare_lr_test(restricted)
+    assert df_diff == 1
+    ssr_full = np.sum((endog - exog @ _scaled_lstsq(exog, endog)) ** 2)
+    ssr_restr = np.sum((endog - exog[:, :2] @ _scaled_lstsq(exog[:, :2], endog)) ** 2)
+    assert_allclose(fval, (ssr_restr - ssr_full) / (ssr_full / (nobs - 3)), rtol=1e-8)
+    assert_allclose(lr, nobs * np.log(ssr_restr / ssr_full), rtol=1e-8)
 
 
 @pytest.mark.parametrize("value", [0.0, 101.37, 123.456])

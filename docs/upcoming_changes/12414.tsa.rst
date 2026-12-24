@@ -1,0 +1,1 @@
+- Time series models now convert an integer index with step 1 that does not start at zero (for example ``3, 4, ..., 14``) to the equivalent :class:`pandas.RangeIndex`, with a ``ValueWarning``, so that forecasts and simulations extend it. Before, the index was not supported and forecasting raised ``ValueError``. :issue:`8487`, :pr:`12414`

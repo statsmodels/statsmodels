@@ -7,10 +7,13 @@ weight times its sign, and the score of a zero parameter is not larger than
 its penalty weight.
 """
 
+from contextlib import nullcontext
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
 
+from statsmodels.base.l1_solvers_common import do_trim_params
 from statsmodels.discrete.count_model import ZeroInflatedPoisson
 from statsmodels.discrete.discrete_model import (
     GeneralizedPoisson,
@@ -116,7 +119,53 @@ def test_l1_qc_verbose(logit_model):
     messages = [str(r.message) for r in record]
     qc = [m for m in messages if "QC check did not pass" in m]
     assert len(qc) == 1
+    # the first line of the header was overwritten by the second
+    lines = qc[0].splitlines()
+    header = lines.index("------ verbose QC printout -----------------")
+    assert lines[header + 1] == "------ Recall the problem was rescaled by 1 / nobs ---"
     assert "|passed    |alpha     |fprime    |param     |" in qc[0]
     # one row for each parameter
     rows = [r for r in qc[0].splitlines() if r.startswith(("|True", "|False"))]
     assert len(rows) == len(ALPHA)
+
+
+@pytest.mark.parametrize(
+    "params, expected",
+    [
+        # close to the minimum, [0.9, 0.0]
+        ([0.9, 1e-6], [0.9, 0.0]),
+        # the unpenalized optimum, where the score of both params is 0
+        ([1.0, 0.05], None),
+    ],
+    ids=["minimum", "stopped-early"],
+)
+def test_do_trim_params_auto(params, expected):
+    # The objective is ((params - [1, 0.05]) ** 2).sum() / 2
+    params = np.array(params)
+    if expected is None:
+        ctx = pytest.warns(ConvergenceWarning, match="are not a minimum")
+    else:
+        ctx = nullcontext()
+    with ctx:
+        res, trimmed = do_trim_params(
+            params.copy(),
+            k_params=2,
+            alpha=np.full(2, 0.1),
+            score=lambda x: x - np.array([1.0, 0.05]),
+            passed=True,
+            trim_mode="auto",
+            size_trim_tol=1e-4,
+            auto_trim_tol=0.01,
+        )
+    assert_allclose(res, params if expected is None else expected, rtol=0)
+    assert_allclose(trimmed, [False, expected is not None])
+
+
+def test_l1_slsqp_no_trim_if_stopped_early(logit_model):
+    # With a small alpha slsqp stops at the unpenalized optimum, where all
+    # scores are 0. All params were set to 0 without a warning.
+    params = logit_model.fit(disp=0, tol=1e-12).params
+    with pytest.warns(ConvergenceWarning, match="are not a minimum"):
+        res = logit_model.fit_regularized(start_params=params, alpha=1e-4, disp=0)
+    assert_allclose(res.params, params, rtol=1e-4)
+    assert not res.mle_retvals["trimmed"].any()

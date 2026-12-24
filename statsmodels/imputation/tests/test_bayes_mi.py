@@ -1,12 +1,18 @@
 import copy
+from types import SimpleNamespace
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+from scipy import stats
 
+from statsmodels import option_context
 import statsmodels.api as sm
 from statsmodels.imputation.bayes_mi import MI, BayesGaussMI
+from statsmodels.imputation.tests.results import results_barnard_rubin
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 
 
 def test_pat_all_patterns():
@@ -57,7 +63,7 @@ def test_pat_six_variables():
 
     # The analysis through MI has finite estimates
     mi = MI(bm, sm.OLS, lambda d: (d[:, 0], d[:, 1:]), burn=0, nrep=3, skip=1)
-    r = mi.fit()
+    r = mi.fit(use_t=False)
     assert np.isfinite(r.params).all()
     assert np.isfinite(r.bse).all()
 
@@ -252,7 +258,7 @@ def test_MI():
         rs = np.random.RandomState(2342)
         imp = BayesGaussMI(x.copy(), rng=rs)
         mi = MI(imp, sm.OLS, model_args_fn, burn=0)
-        r = mi.fit()
+        r = mi.fit(use_t=False)
         r.summary()  # smoke test
         # TODO: why does the test tolerance need to be so slack?
         # There is unexpected variation across versions
@@ -324,7 +330,7 @@ MI_COV_HC1 = [
 def test_MI_rubin_rules():
     imp = FixedImputer(_fixed_datasets())
     mi = MI(imp, sm.OLS, _endog_exog, burn=0, nrep=3, skip=0)
-    r = mi.fit(results_cb=lambda res: res)
+    r = mi.fit(results_cb=lambda res: res, use_t=False)
 
     assert_allclose(r.params, MI_PARAMS, rtol=1e-10)
     assert_allclose(r.cov_params(), MI_COV, rtol=1e-10)
@@ -339,6 +345,145 @@ def test_MI_rubin_rules():
     assert_allclose(table["FMI"].to_numpy(dtype=float), MI_LAMBDA, rtol=1e-10)
 
 
+class OLSNoDfResid:
+    """OLS as an analysis model whose results have no df_resid"""
+
+    def __init__(self, model):
+        self.model = model
+
+    @classmethod
+    def from_formula(cls, formula, data):
+        return cls(sm.OLS.from_formula(formula, data))
+
+    def fit(self):
+        res = self.model.fit()
+        return SimpleNamespace(params=res.params, cov_params=res.cov_params)
+
+
+def _mi_imputed_datasets(model):
+    imp = FixedImputer(results_barnard_rubin.imputed_datasets())
+    return MI(imp, model, lambda d: (d,), formula="y ~ x1 + x2", burn=0, nrep=5, skip=0)
+
+
+@pytest.mark.parametrize("complete_df", [True, False])
+def test_MI_barnard_rubin(complete_df):
+    # use_t=True gives t inference with the Barnard-Rubin degrees of freedom
+    # and the fraction of missing information with the df term, using the
+    # df_resid of OLS (57) or, if the results have none, the large-sample
+    # degrees of freedom.
+    res = results_barnard_rubin
+    expected = res.dfcom_57 if complete_df else res.dfcom_inf
+    mi = _mi_imputed_datasets(sm.OLS if complete_df else OLSNoDfResid)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        r = mi.fit(use_t=True)
+
+    assert r.use_t
+    assert_allclose(r.params, res.params, rtol=1e-10)
+    assert_allclose(r.bse, res.bse, rtol=1e-10)
+    assert_allclose(r.lambda_, res.lam, rtol=1e-10)
+    assert_allclose(r.df_resid, expected["dfcom"], rtol=1e-15)
+    assert_allclose(r.df_resid_inference, expected["df"], rtol=1e-10)
+    assert_allclose(r.fmi, expected["fmi"], rtol=1e-10)
+    assert_allclose(r.pvalues, expected["pvalues"], rtol=1e-10)
+    assert_allclose(r.conf_int(), expected["conf_int_95"], rtol=1e-10)
+    assert_allclose(r.conf_int(0.1), expected["conf_int_90"], rtol=1e-10)
+    if complete_df:
+        table = r.summary().tables[1]
+        pvalues = table["P>|t|"].to_numpy(dtype=float)
+        assert_allclose(pvalues, expected["pvalues"], rtol=1e-10)
+        fmi = table["FMI"].to_numpy(dtype=float)
+        assert_allclose(fmi, expected["fmi"], rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_t", ["no", 1])
+def test_MI_use_t_invalid(use_t):
+    mi = _mi_imputed_datasets(sm.OLS)
+    with pytest.raises(TypeError, match="use_t must be a bool"):
+        mi.fit(use_t=use_t)
+
+
+@pytest.mark.parametrize("use_t", [None, False])
+def test_MI_use_t_normal(use_t):
+    # use_t=False keeps the normal distribution and the FMI without the df
+    # term; the default does the same with a FutureWarning
+    res = results_barnard_rubin
+    mi = _mi_imputed_datasets(sm.OLS)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        r = mi.fit(use_t=use_t)
+    if use_t is None:
+        assert len(record) == 1
+        assert record[0].category is FutureWarning
+        assert "After statsmodels 0.18 is released" in str(record[0].message)
+        assert record[0].filename == __file__
+    else:
+        assert len(record) == 0
+
+    assert not r.use_t
+    assert not hasattr(r, "df_resid_inference")
+    assert_allclose(r.fmi, res.lam, rtol=1e-10)
+    assert_allclose(r.lambda_, res.lam, rtol=1e-10)
+    params, bse = np.asarray(res.params), np.asarray(res.bse)
+    assert_allclose(r.pvalues, 2 * stats.norm.sf(np.abs(params / bse)), rtol=1e-9)
+    q = stats.norm.ppf(0.975) * bse
+    expected = np.column_stack([params - q, params + q])
+    assert_allclose(r.conf_int(), expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("hypothesis", list(results_barnard_rubin.contrasts))
+def test_MI_t_test_rubin(hypothesis):
+    # With use_t=True, a t test of one restriction has the Barnard-Rubin
+    # degrees of freedom of its estimates in the fits (mice::pool.scalar).
+    # It returned one p-value for the degrees of freedom of each parameter.
+    expected = results_barnard_rubin.contrasts[hypothesis]
+    r = _mi_imputed_datasets(sm.OLS).fit(use_t=True)
+    t = r.t_test(hypothesis)
+    assert t.distribution == "t"
+    assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
+    assert_allclose(t.sd, [[expected["sd"]]], rtol=1e-10)
+    assert_allclose(t.df_denom, [expected["df_57"]], rtol=1e-10)
+    assert np.shape(t.pvalue) == ()
+    assert_allclose(t.pvalue, expected["pvalue_57"], rtol=1e-9)
+    assert_allclose(t.conf_int(), [expected["conf_int_57"]], rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_t", [True, False])
+@pytest.mark.parametrize("hypothesis", list(results_barnard_rubin.d1))
+def test_MI_f_test_d1(hypothesis, use_t):
+    # An F test of two or more restrictions is D1 with the degrees of freedom
+    # of Reiter (2007), as mice::D1, whatever use_t
+    expected = results_barnard_rubin.d1[hypothesis]
+    r = _mi_imputed_datasets(sm.OLS).fit(use_t=use_t)
+    for f in (r.f_test(hypothesis), r.wald_test(hypothesis, use_f=True)):
+        assert f.distribution == "F"
+        assert_allclose(f.fvalue, expected["F"], rtol=1e-10)
+        assert f.df_num == expected["df_num"]
+        assert_allclose(f.df_denom, expected["df_57"], rtol=1e-10)
+        assert_allclose(f.pvalue, expected["pvalue_57"], rtol=1e-9)
+
+
+def test_MI_tests_normal():
+    # With use_t=False, t_test and wald_test use the pooled covariance with
+    # the normal and the chi-square distribution.  t_test raised an
+    # AttributeError.
+    res = results_barnard_rubin
+    expected = res.contrasts["Intercept - x1 = 1"]
+    r = _mi_imputed_datasets(sm.OLS).fit(use_t=False)
+    t = r.t_test("Intercept - x1 = 1")
+    z = expected["tvalue"]
+    assert t.distribution == "norm"
+    assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
+    assert_allclose(t.sd, [[expected["sd"]]], rtol=1e-10)
+    assert_allclose(t.pvalue, 2 * stats.norm.sf(abs(z)), rtol=1e-9)
+    b = np.asarray(res.params)[1:]
+    stat = b @ np.linalg.solve(r.cov_params()[1:, 1:], b)
+    w = r.wald_test("x1 = 0, x2 = 0")
+    assert w.distribution == "chi2"
+    assert_allclose(w.statistic, stat, rtol=1e-10)
+    assert_allclose(w.pvalue, stats.chi2.sf(stat, 2), rtol=1e-9)
+
+
 @pytest.mark.parametrize("how", ["fit_args", "fit_kwds"])
 def test_MI_fit_args_fit_kwds(how):
     # OLS.fit(method, cov_type) through fit_args, or cov_type through fit_kwds
@@ -348,7 +493,7 @@ def test_MI_fit_args_fit_kwds(how):
         kwds = {"fit_kwds": lambda d: {"cov_type": "HC1"}}
     imp = FixedImputer(_fixed_datasets())
     mi = MI(imp, sm.OLS, _endog_exog, burn=0, nrep=3, skip=0, **kwds)
-    r = mi.fit()
+    r = mi.fit(use_t=False)
     assert_allclose(r.params, MI_PARAMS, rtol=1e-10)
     assert_allclose(r.cov_params(), MI_COV_HC1, rtol=1e-10)
 
@@ -366,7 +511,7 @@ def test_MI_xfunc():
         skip=0,
         xfunc=lambda d: d * np.r_[1.0, 1.0, 2.0],
     )
-    r = mi.fit()
+    r = mi.fit(use_t=False)
     scale = np.r_[1.0, 1.0, 0.5]
     assert_allclose(r.params, np.asarray(MI_PARAMS) * scale, rtol=1e-10)
     assert_allclose(r.cov_params(), np.outer(scale, scale) * MI_COV, rtol=1e-10)
@@ -403,7 +548,7 @@ def test_MI_stat():
         rs = np.random.RandomState(2342)
         imp = BayesGaussMI(x.copy(), rng=rs)
         mi = MI(imp, sm.OLS, model_args, nrep=100, skip=10)
-        r = mi.fit()
+        r = mi.fit(use_t=False)
 
         # Check the SE
         d = np.abs(r.bse[0] - exp[j]) / exp[j]
@@ -435,7 +580,7 @@ def test_mi_formula():
     def results_cb(x):
         return x
 
-    r = mi.fit(results_cb=results_cb)
+    r = mi.fit(results_cb=results_cb, use_t=False)
     r.summary()  # smoke test
     # TODO: why does the test tolerance need to be so slack?
     # There is unexpected variation across versions
@@ -451,3 +596,118 @@ def test_mi_formula():
     assert_allclose(r.cov_params(), c, 0.3, 0)
 
     assert_equal(len(r.results), 20)
+
+
+# Labelled priors. The rows and columns of mean_prior and cov_prior are paired
+# with the columns of data by position, with a LabelMatchingWarning where
+# matching them by label changes the result, and matched with the option
+# future.match_labels on.
+LABEL_COLUMNS = ["a", "b", "c"]
+LABEL_ORDER = ["c", "a", "b"]
+
+
+def _bayes_label_data():
+    rng = np.random.default_rng(20261221)
+    data = rng.standard_normal((40, 3)) @ np.array(
+        [[1.0, 0.5, 0.2], [0.0, 1.0, 0.4], [0.0, 0.0, 1.0]]
+    )
+    data[rng.uniform(size=(40, 3)) < 0.15] = np.nan
+    mean_prior = np.array([[2.0, 0.3, 0.1], [0.3, 1.0, 0.2], [0.1, 0.2, 3.0]])
+    cov_prior = np.array([[1.0, 0.1, 0.0], [0.1, 2.0, 0.4], [0.0, 0.4, 1.5]])
+    return data, mean_prior, cov_prior
+
+
+def _bayes_label_update(data, mean_prior, cov_prior):
+    imp = BayesGaussMI(
+        data, mean_prior=mean_prior, cov_prior=cov_prior, rng=np.random.default_rng(1)
+    )
+    imp.update()
+    return np.r_[
+        np.asarray(imp.mean_prior).ravel(),
+        np.asarray(imp.cov_prior).ravel(),
+        imp.mean,
+        imp.cov.ravel(),
+    ]
+
+
+def _frame(values, labels=LABEL_COLUMNS):
+    return pd.DataFrame(values, index=labels, columns=labels)
+
+
+@pytest.mark.parametrize("data_type", ["DataFrame", "default columns", "ndarray"])
+def test_priors_labels_reordered(data_type):
+    data, mean_prior, cov_prior = _bayes_label_data()
+    labels, order = LABEL_COLUMNS, LABEL_ORDER
+    if data_type == "default columns":
+        labels, order = [0, 1, 2], [2, 0, 1]
+    frame = pd.DataFrame(data, columns=labels)
+    if data_type == "ndarray":
+        # Without columns, the priors are matched to each other
+        frame = data
+        mean_prior_l = _frame(mean_prior)
+    else:
+        mean_prior_l = _frame(mean_prior, labels).loc[order, order]
+    cov_prior_l = _frame(cov_prior, labels).loc[order, order]
+    positional = _bayes_label_update(
+        data, mean_prior_l.to_numpy(), cov_prior_l.to_numpy()
+    )
+    with pytest.warns(LabelMatchingWarning, match="BayesGaussMI pairs") as rec:
+        actual = _bayes_label_update(frame, mean_prior_l, cov_prior_l)
+    found = [w for w in rec if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+    assert_allclose(actual, positional, rtol=1e-12)
+    expected = _bayes_label_update(data, mean_prior, cov_prior)
+    with option_context("future.match_labels", True):
+        actual = _bayes_label_update(frame, mean_prior_l, cov_prior_l)
+    assert_allclose(actual, expected, rtol=1e-12)
+    assert not np.allclose(positional, expected)
+
+
+def test_priors_labels_different():
+    data, mean_prior, cov_prior = _bayes_label_data()
+    frame = pd.DataFrame(data, columns=LABEL_COLUMNS)
+    other = _frame(mean_prior, ["x", "y", "z"])
+    with pytest.warns(LabelMatchingWarning, match="different labels"):
+        actual = _bayes_label_update(frame, other, cov_prior)
+    assert_allclose(actual, _bayes_label_update(data, mean_prior, cov_prior))
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            _bayes_label_update(frame, other, cov_prior)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("case", ["identical", "default index", "arrays", "none"])
+def test_priors_labels_unchanged(case, option):
+    data, mean_prior, cov_prior = _bayes_label_data()
+    frame = pd.DataFrame(data, columns=LABEL_COLUMNS)
+    if case == "identical":
+        priors = _frame(mean_prior), _frame(cov_prior)
+    elif case == "default index":
+        priors = pd.DataFrame(mean_prior), pd.DataFrame(cov_prior)
+    elif case == "arrays":
+        priors = mean_prior, cov_prior
+    else:
+        priors = None, None
+        mean_prior = cov_prior = np.eye(3)
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = _bayes_label_update(frame, *priors)
+    assert_allclose(actual, _bayes_label_update(data, mean_prior, cov_prior))
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+def test_cov_prior_df_numpy_int_scalar(int_type):
+    # A NumPy integer cov_prior_df kept its dtype when the number of
+    # observations was added. With 300 observations int8 and uint8 overflowed
+    rng = np.random.default_rng(9)
+    x = rng.standard_normal((300, 3))
+    x[:, 1] += x[:, 0]
+    x[rng.uniform(size=300) < 0.2, 1] = np.nan
+    expected = BayesGaussMI(x, cov_prior_df=3, rng=np.random.default_rng(12))
+    imp = BayesGaussMI(x, cov_prior_df=int_type(3), rng=np.random.default_rng(12))
+    for _ in range(3):
+        expected.update()
+        imp.update()
+    assert_allclose(imp.mean, expected.mean, rtol=1e-12)
+    assert_allclose(imp.cov, expected.cov, rtol=1e-12)
+    assert_allclose(imp.data, expected.data, rtol=1e-12)

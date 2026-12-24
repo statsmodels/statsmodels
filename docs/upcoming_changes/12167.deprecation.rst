@@ -1,7 +1,3 @@
-- Indexing the second return value of ``power_ztost_prop`` warns with a
-  FutureWarning. It is a tuple that contains the tuple ``(k_low, k_upp, z_low,
-  z_upp)``; in statsmodels 0.18.0 it will be that tuple. Unpacking the return
-  value does not warn. :pr:`12167`
 - ``statsmodels.stats.proportion.PairedNamConfintResult``, which no public
   function returns, is deprecated and will be removed in statsmodels 0.18.0.
   :pr:`12167`

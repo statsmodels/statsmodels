@@ -18,6 +18,7 @@ License: BSD (3-clause)
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 from fractions import Fraction
+import warnings
 
 import numpy as np
 from numpy.testing import (
@@ -30,6 +31,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels import option_context
 from statsmodels.stats.weightstats import (
     CompareMeans,
     DescrStatsW,
@@ -40,6 +42,7 @@ from statsmodels.stats.weightstats import (
     ztest,
     ztost,
 )
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 from statsmodels.tools.testing import Holder
 
 
@@ -49,19 +52,6 @@ class CheckExternalMixin:
     @classmethod
     def get_descriptives(cls, ddof=0):
         cls.descriptive = DescrStatsW(cls.data, cls.weights, ddof)
-
-    # TODO: not a test, belongs elsewhere?
-    @classmethod
-    def save_data(cls, fname="data.csv"):
-        # Utility to get data into another package.
-        df = pd.DataFrame(index=np.arange(len(cls.weights)))
-        df["weights"] = cls.weights
-        if cls.data.ndim == 1:
-            df["data1"] = cls.data
-        else:
-            for k in range(cls.data.shape[1]):
-                df[f"data{k + 1:d}"] = cls.data[:, k]
-        df.to_csv(fname)
 
     def test_mean(self):
         mn = self.descriptive.mean
@@ -1472,3 +1462,264 @@ def test_quantile_without_label_attributes(ndim):
     first = result if ndim == 1 else result["col1"]
     assert result.index.name == "p"
     assert_allclose(first.to_numpy(), [1.5, 3.5])
+
+
+# Labelled inputs, see docs/source/labelled_inputs.rst. Weights are paired
+# with the rows of their data by position, with a LabelMatchingWarning where
+# matching by label would differ, and by label with the option
+# future.match_labels. The samples of ttost_paired and the inputs of the
+# private generic tests are always matched by label.
+
+LABELS = ["s3", "s1", "s5", "s2", "s6", "s4"]
+OTHER = ["u", "v", "w", "x", "y", "z"]
+LX1 = np.array([1.2, 0.4, 2.5, 1.9, 0.7, 1.4])
+LX2 = np.array([0.3, 1.1, 0.8, -0.2, 0.9, 0.5])
+LW = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+# positions and, in the case "shuffled default", labels: int64 as pandas
+# creates integer labels, also where the default integer of NumPy is int32
+PERM = np.array([2, 0, 5, 1, 4, 3], dtype=np.int64)
+
+
+def _flat(res):
+    if isinstance(res, tuple):
+        return np.hstack([_flat(r) for r in res])
+    return np.ravel(np.asarray(res, dtype=float))
+
+
+def _frame(x1, x2):
+    # 2-d data with the index of x1
+    if isinstance(x1, pd.Series):
+        return pd.DataFrame({"p": x1, "q": np.asarray(x2)}, index=x1.index)
+    return np.column_stack([x1, x2])
+
+
+def _compare_ttest(other, weights):
+    return DescrStatsW(LX1).get_compare(other, weights=weights).ttest_ind()
+
+
+WEIGHT_SITES = {
+    "DescrStatsW": lambda x1, x2, w: (
+        DescrStatsW(x1, weights=w).mean,
+        DescrStatsW(x1, weights=w).var,
+    ),
+    "DescrStatsW 2-d": lambda x1, x2, w: DescrStatsW(_frame(x1, x2), weights=w).mean,
+    "DescrStatsW.get_compare": lambda x1, x2, w: _compare_ttest(x1, w),
+    "ttest_ind weights[0]": lambda x1, x2, w: ttest_ind(x1, LX2, weights=(w, None)),
+    "ttest_ind weights[1]": lambda x1, x2, w: ttest_ind(LX2, x1, weights=(None, w)),
+    "ttost_ind": lambda x1, x2, w: ttost_ind(x1, x1 - 0.5, -1, 1, weights=(w, w)),
+    "CompareMeans.from_data": lambda x1, x2, w: CompareMeans.from_data(
+        x1, x1 - 0.5, weights1=w, weights2=w
+    ).ttest_ind(),
+    "ttost_paired": lambda x1, x2, w: ttost_paired(x1, x2, -1, 1, weights=w),
+}
+
+
+def _weight_cases():
+    # data index, weights, weights paired by position, weights paired by
+    # label (None: raises), whether the option off warns
+    w = pd.Series(LW, index=LABELS)
+    default = pd.RangeIndex(6)
+    return {
+        "identical": (LABELS, w, LW, LW, False),
+        "reordered": (LABELS, w.iloc[PERM], LW[PERM], LW, True),
+        "different": (LABELS, w.set_axis(OTHER), LW, None, True),
+        "default index": (LABELS, w.reset_index(drop=True), LW, LW, False),
+        "shuffled default": (
+            default,
+            pd.Series(LW[PERM], index=PERM),
+            LW[PERM],
+            LW,
+            True,
+        ),
+        "default data": (default, w, LW, LW, False),
+        "ndarray": (LABELS, LW, LW, LW, False),
+        "ndarray data": (None, w, LW, LW, False),
+    }
+
+
+WEIGHT_CASES = _weight_cases()
+
+
+def _data(index):
+    if index is None:
+        return LX1, LX2
+    return pd.Series(LX1, index=index), pd.Series(LX2, index=index)
+
+
+@pytest.mark.parametrize("case", list(WEIGHT_CASES))
+@pytest.mark.parametrize("site", list(WEIGHT_SITES))
+def test_weights_labels_option_off(site, case):
+    func = WEIGHT_SITES[site]
+    index, weights, by_position, _, warns = WEIGHT_CASES[case]
+    x1, x2 = _data(index)
+    expected = _flat(func(LX1, LX2, by_position))
+    if warns:
+        with pytest.warns(LabelMatchingWarning, match="pairs labelled") as record:
+            result = func(x1, x2, weights)
+        assert all(r.filename == __file__ for r in record)
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            result = func(x1, x2, weights)
+    assert_allclose(_flat(result), expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("case", list(WEIGHT_CASES))
+@pytest.mark.parametrize("site", list(WEIGHT_SITES))
+def test_weights_labels_option_on(site, case):
+    func = WEIGHT_SITES[site]
+    index, weights, _, by_label, _ = WEIGHT_CASES[case]
+    x1, x2 = _data(index)
+    with option_context("future.match_labels", True):
+        if by_label is None:
+            with pytest.raises(ValueError, match="different labels"):
+                func(x1, x2, weights)
+            return
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            result = func(x1, x2, weights)
+    assert_allclose(_flat(result), _flat(func(LX1, LX2, by_label)), rtol=1e-13)
+
+
+def _pair_cases():
+    # x1, x2, then the values of x1 and x2 matched by hand and their labels,
+    # the reference labels (None: raises)
+    x1 = pd.Series(LX1, index=LABELS)
+    x2 = pd.Series(LX2, index=LABELS)
+    labels = pd.Index(LABELS)
+    return {
+        "identical": (x1, x2, LX1, LX2, labels),
+        "reordered": (x1, x2.iloc[PERM], LX1, LX2, labels),
+        "different": (x1, x2.set_axis(OTHER), None, None, None),
+        "default index": (x1, x2.reset_index(drop=True), LX1, LX2, labels),
+        "default first": (x1.reset_index(drop=True), x2, LX1, LX2, labels),
+        # the first labels that are not a default index are the reference
+        "shuffled default": (
+            pd.Series(LX1),
+            pd.Series(LX2[PERM], index=PERM),
+            LX1[PERM],
+            LX2[PERM],
+            pd.Index(PERM),
+        ),
+        "ndarray": (x1, LX2, LX1, LX2, labels),
+        "arrays": (LX1, LX2, LX1, LX2, None),
+    }
+
+
+PAIR_CASES = _pair_cases()
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize("transform", [None, stats.rankdata])
+@pytest.mark.parametrize("case", list(PAIR_CASES))
+def test_ttost_paired_labels(case, transform, match_labels):
+    # the samples are matched by label whatever the option
+    x1, x2, values1, values2, _ = PAIR_CASES[case]
+    with option_context("future.match_labels", match_labels):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            if values1 is None:
+                with pytest.raises(ValueError, match="different labels"):
+                    ttost_paired(x1, x2, -1, 1, transform=transform)
+                return
+            result = ttost_paired(x1, x2, -1, 1, transform=transform)
+    expected = ttost_paired(values1, values2, -1, 1, transform=transform)
+    assert_allclose(_flat(result), _flat(expected), rtol=1e-13)
+
+
+def _generic_calls():
+    from statsmodels.stats import weightstats as ws
+
+    # each pairs a labelled value (x1) with a second labelled input (x2), and
+    # an array (LW) by position
+    return {
+        "_tstat_generic": lambda x1, x2: ws._tstat_generic(
+            x1, x2, LW, 5, "two-sided", diff=0.1
+        ),
+        "_zstat_generic": lambda x1, x2: ws._zstat_generic(
+            x1, x2, LW, "larger", diff=0.1
+        ),
+        "_zstat_generic2": lambda x1, x2: ws._zstat_generic2(x1, x2 + 2, "smaller"),
+        "_tconfint_generic": lambda x1, x2: ws._tconfint_generic(
+            x1, x2 + 2, 5, 0.05, "two-sided"
+        ),
+        "_zconfint_generic": lambda x1, x2: ws._zconfint_generic(
+            x1, x2 + 2, 0.05, "two-sided"
+        ),
+    }
+
+
+GENERIC_CALLS = _generic_calls()
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize("case", list(PAIR_CASES))
+@pytest.mark.parametrize("name", list(GENERIC_CALLS))
+def test_generic_tests_labels(name, case, match_labels):
+    # The inputs are matched by label whatever the option; the results are
+    # Series with the reference labels if an input is a Series, and arrays
+    # otherwise
+    func = GENERIC_CALLS[name]
+    x1, x2, values1, values2, labels = PAIR_CASES[case]
+    with option_context("future.match_labels", match_labels):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            if values1 is None:
+                with pytest.raises(ValueError, match="different labels"):
+                    func(x1, x2)
+                return
+            result = func(x1, x2)
+    expected = func(values1, values2)
+    assert_allclose(_flat(result), _flat(expected), rtol=1e-13)
+    if labels is None:
+        assert isinstance(result[0], np.ndarray)
+    else:
+        assert isinstance(result[0], pd.Series)
+        pd.testing.assert_index_equal(result[0].index, labels)
+
+
+def test_ttost_paired_labels_regression():
+    # pandas aligned x1 - x2 with a union, which gave nan for a default index
+    # next to labels and for other labels
+    x1 = pd.Series(LX1, index=LABELS)
+    expected = ttost_paired(LX1, LX2, -1, 1)[0]
+    assert_allclose(ttost_paired(x1, pd.Series(LX2), -1, 1)[0], expected, rtol=1e-13)
+    with pytest.raises(ValueError, match=r"ttost_paired: x2\.index and x1\.index"):
+        ttost_paired(x1, pd.Series(LX2, index=OTHER), -1, 1)
+
+
+def test_weights_labels_warning_text():
+    x1 = pd.Series(LX1, index=LABELS)
+    weights = pd.Series(LW, index=LABELS).iloc[PERM]
+    msg = (
+        r"ttest_ind pairs labelled inputs by position\..*weights\[0\]\.index "
+        r"has the labels of x1\.index in another order and will be reordered"
+    )
+    with pytest.warns(LabelMatchingWarning, match=msg):
+        ttest_ind(x1, LX2, weights=(weights, None))
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize(
+    "columns, expected",
+    [
+        (["p", "q"], [0, 1]),
+        (["q", "p"], [1, 0]),
+        ([0, 1], [0, 1]),
+        (["p", "r"], None),
+    ],
+)
+def test_ttost_paired_labels_columns(columns, expected, match_labels):
+    # the columns of DataFrames are matched as their index; pandas aligned
+    # them in x1 - x2
+    x1 = pd.DataFrame({"p": LX1, "q": LX2}, index=LABELS)
+    values2 = np.column_stack([LX2[::-1], 0.5 * LX1])
+    x2 = pd.DataFrame(values2, index=LABELS, columns=columns)
+    with option_context("future.match_labels", match_labels):
+        if expected is None:
+            with pytest.raises(ValueError, match=r"x2\.columns and x1\.columns"):
+                ttost_paired(x1, x2, -1, 1)
+            return
+        result = ttost_paired(x1, x2, -1, 1)
+    desired = ttost_paired(x1.to_numpy(), values2[:, expected], -1, 1)
+    assert_allclose(_flat(result), _flat(desired), rtol=1e-13)

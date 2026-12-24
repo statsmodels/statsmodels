@@ -7,6 +7,4 @@
   convergence and False is the two-stage method. They gave the results of
   ``maxiter=1`` and ``maxiter=0``. :pr:`12171`
 - ``anova_lm`` raises NotImplementedError for ``robust`` with a Type I table or
-  a comparison of models, where it was ignored, and ValueError for a ``robust``
-  other than None, "hc0", "hc1", "hc2" and "hc3" with every table type.
-  :pr:`12171`
+  a comparison of models, where it was ignored. :pr:`12171`

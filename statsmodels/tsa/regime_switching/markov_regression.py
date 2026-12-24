@@ -9,6 +9,8 @@ import pandas as pd
 
 from statsmodels.base.data import _make_exog_names
 import statsmodels.base.wrapper as wrap
+from statsmodels.tools._validation.labels import _match_to_first
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tsa.regime_switching import markov_switching
 
 
@@ -30,6 +32,18 @@ class MarkovRegression(markov_switching.MarkovSwitching):
     exog : array_like, optional
         Array of exogenous regressors, shaped (nobs, k), or (nobs,) for a
         single regressor.
+
+        .. deprecated:: 0.16.0
+
+           With a trend, a Series or DataFrame is paired with the
+           observations of `endog` by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, its index is matched
+           to the index of `endog`, as it is now with the option
+           ``future.match_labels`` (see :ref:`labelled_inputs`). Without a
+           trend, it is matched to the index of `endog` as for other
+           models: the same labels in another order are reordered, and
+           other labels raise a ``ValueError``.
     order : int, optional
         The order of the model describes the dependence of the likelihood on
         previous regimes. It is used by subclasses such as
@@ -46,6 +60,15 @@ class MarkovRegression(markov_switching.MarkovSwitching):
 
            Raises ``MissingDataError`` if ``exog_tvtp`` contains NaN or inf.
            The ``missing`` option does not apply to ``exog_tvtp``.
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame is paired with the observations of `endog`
+           by position, with a ``LabelMatchingWarning`` where matching by
+           label would change the result. After statsmodels 0.18 is
+           released, its index is matched to the index of `endog`, as it is
+           now with the option ``future.match_labels`` (see
+           :ref:`labelled_inputs`).
     switching_trend : bool or sequence of bool, optional
         If a boolean, sets whether or not all trend coefficients are
         switching across regimes. If a sequence, should be of length equal
@@ -123,14 +146,20 @@ class MarkovRegression(markov_switching.MarkovSwitching):
                  missing="none"):
 
         # Properties
-        from statsmodels.tools.validation import string_like
+        from statsmodels.tools._validation import string_like
         self.trend = string_like(trend, "trend", options=("n", "c", "ct", "t"))
         self.switching_trend = switching_trend
         self.switching_exog = switching_exog
         self.switching_variance = switching_variance
 
-        # Exogenous data
-        self.k_exog, exog = markov_switching.prepare_exog(exog)
+        # Exogenous data. With a trend, exog is combined with it into an
+        # array below, so its rows are matched to endog here; without one,
+        # the model data match it to endog.
+        if exog is not None and self.trend != "n":
+            (exog,) = _match_to_first(
+                endog, exog, names=["endog", "exog"], func=type(self).__name__
+            ).arrays
+        self.k_exog, exog = markov_switching.prepare_exog(_to_float(exog))
 
         # Trend
         nobs = len(endog)

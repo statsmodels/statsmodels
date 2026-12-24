@@ -8,8 +8,8 @@ import numpy as np
 import pandas as pd
 from scipy import linalg, stats
 
+from statsmodels.tools._validation import array_like, int_like, is_int_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, int_like, is_int_like
 import statsmodels.tsa.tsatools as tsa
 
 #
@@ -302,7 +302,15 @@ def acf_to_acorr(acf):
     -------
     ndarray
         Autocorrelation function with the same shape as `acf`.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `acf` are converted to double. The autocorrelations of int8
+       and uint8 autocovariances were computed in half precision.
     """
+    acf = array_like(acf, "acf", dtype=np.floating, mindim=0)
     diag = np.diag(acf[0])
     # numpy broadcasting sufficient
     return acf / np.sqrt(np.outer(diag, diag))

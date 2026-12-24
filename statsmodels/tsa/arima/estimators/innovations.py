@@ -11,9 +11,14 @@ import numpy as np
 from scipy.linalg import toeplitz
 from scipy.optimize import minimize
 
-from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tools._validation import int_like
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import int_like
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.estimators.hannan_rissanen import (
     _validate_fixed_params,
@@ -138,11 +143,18 @@ def innovations(endog, ma_order=0, demean=True, *, ar_order=0, m=None):
     This procedure assumes that the series is stationary. The estimates may
     imply a non-stationary or non-invertible process.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Brockwell, Peter J., and Richard A. Davis. 2016.
        Introduction to Time Series and Forecasting. Springer.
     """
+    endog = _check_complex(endog, "endog")
     spec = max_spec = SARIMAXSpecification(
         endog, ar_order=ar_order, ma_order=ma_order
     )
@@ -313,7 +325,13 @@ def innovations_mle(
         MA polynomial must be invertible. If not provided, default starting
         parameters are computed using the Hannan-Rissanen method.
     minimize_kwargs : dict, optional
-        Arguments to pass to scipy.optimize.minimize.
+        Arguments to pass to scipy.optimize.minimize. The default ``maxiter``
+        in its ``options`` is 100.
+
+        .. versionchanged:: 0.16.0
+
+           The dictionary and its ``options`` are not changed. ``options``
+           with ``maxiter=100`` was added to them.
     fixed_params : dict, optional
         Dictionary of parameter names and fixed values. Keys must be valid
         AR or MA parameter names as returned by
@@ -362,11 +380,23 @@ def innovations_mle(
     TODO: add support for secondary optimization that does not enforce
           stationarity / invertibility, starting from first step's parameters
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+    .. versionchanged:: 0.16.0
+
+       A ``ConvergenceWarning`` is given when the optimizer does not report
+       success.
+
     References
     ----------
     .. [1] Brockwell, Peter J., and Richard A. Davis. 2016.
        Introduction to Time Series and Forecasting. Springer.
     """
+    endog = _check_complex(endog, "endog")
     spec = SARIMAXSpecification(
         endog,
         order=order,
@@ -394,7 +424,7 @@ def innovations_mle(
             " eliminate integration prior to ARMA parameter"
             " estimation.",
             SpecificationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         endog = diff(
             endog,
@@ -485,15 +515,22 @@ def innovations_mle(
     # Untransform the starting parameters, retaining only the free indices
     unconstrained_start_params = spec.unconstrain_params(start_params)[free_ix]
 
-    # Perform the minimization
-    if minimize_kwargs is None:
-        minimize_kwargs = {}
-    if "options" not in minimize_kwargs:
-        minimize_kwargs["options"] = {}
+    # Perform the minimization. Copies, so that the default maxiter does not
+    # change the dictionaries of the caller
+    minimize_kwargs = {} if minimize_kwargs is None else dict(minimize_kwargs)
+    options = minimize_kwargs.get("options")
+    minimize_kwargs["options"] = {} if options is None else dict(options)
     minimize_kwargs["options"].setdefault("maxiter", 100)
     minimize_results = minimize(obj, unconstrained_start_params, **minimize_kwargs)
-
-    # TODO: show warning if convergence failed.
+    if not minimize_results.success:
+        warnings.warn(
+            "Maximum likelihood optimization failed to converge:"
+            f" {minimize_results.message} Check"
+            " `other_results.minimize_results`, or increase `maxiter` in"
+            ' `minimize_kwargs["options"]`.',
+            ConvergenceWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
     # Reverse the transformation to get the optimal parameters
     full = np.zeros(len(param_names))

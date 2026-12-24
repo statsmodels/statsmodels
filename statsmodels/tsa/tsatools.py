@@ -11,14 +11,19 @@ from pandas import DataFrame
 from pandas.tseries import offsets
 from pandas.tseries.frequencies import to_offset
 
-from statsmodels.tools.data import _is_recarray, _is_using_pandas
-from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
+    PandasWrapper,
     array_like,
     bool_like,
     int_like,
     is_int_like,
     string_like,
+)
+from statsmodels.tools._validation.validation import _to_float
+from statsmodels.tools.data import _is_recarray, _is_using_pandas
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 if TYPE_CHECKING:
@@ -268,7 +273,7 @@ def add_lag(x, col=None, lags=1, drop=False, insert=True):
             warnings.warn(
                 "insert > number of variables, inserting at the last position",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         ins_idx = insert
 
@@ -314,9 +319,15 @@ def detrend(x, order=1, axis=0):
        data used to detrend along axis 0. An `axis` that is out of range
        for `x` warns and is used as axis 0, as before. It will raise after
        statsmodels 0.18 is released.
+
+    .. versionchanged:: 0.16.0
+       With ``order=0``, a NaN in a Series or DataFrame makes every value of
+       the series that holds it NaN, as for an ndarray and for ``order >= 1``.
+       The mean of the other values was subtracted.
     """
     order = int_like(order, "order")
     axis = int_like(axis, "axis")
+    x = _to_float(x)
     if x.ndim > 2:
         raise NotImplementedError("x.ndim > 2 is not implemented until it is needed")
     ndim = max(x.ndim, 1)
@@ -328,7 +339,7 @@ def detrend(x, order=1, axis=0):
             "and is used as axis 0. It will raise after statsmodels 0.18 is "
             "released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         axis = 0
 
@@ -339,8 +350,9 @@ def detrend(x, order=1, axis=0):
     if order < 0:
         raise ValueError(f"order must be non-negative, got {order}")
     if order == 0:
-        # Special case demean
-        resid = x - x.mean(axis=0)
+        # Special case demean. The NumPy mean propagates NaN, as the
+        # regression of order >= 1 does, also for pandas input
+        resid = x - np.asarray(x).mean(axis=0)
     else:
         trends = np.vander(np.arange(float(nobs)), N=order + 1)
         beta = np.linalg.pinv(trends).dot(x)
@@ -441,6 +453,12 @@ def lagmat(
     be 'forward' or 'both' since it is not possible to consistently extend
     index values.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     >>> from statsmodels.tsa.tsatools import lagmat
@@ -472,7 +490,7 @@ def lagmat(
        [ 5.,  6.,  3.,  4.,  1.,  2.]])
 
     """
-    if np.isscalar(maxlag):
+    if np.ndim(maxlag) == 0:
         maxlag = int_like(maxlag, "maxlag")
         if maxlag < 0:
             raise ValueError(f"`maxlag` must be non-negative. Got {maxlag}.")
@@ -507,10 +525,9 @@ def lagmat(
     original = string_like(original, "original", options=("ex", "sep", "in"))
 
     orig = x
-    x = array_like(x, "x", ndim=2, dtype=None)
+    x = array_like(x, "x", ndim=2, dtype=None, allow_complex=False)
     is_pandas = _is_using_pandas(orig, None) and use_pandas
     trim = "none" if trim is None else trim
-    trim = trim.lower()
     if is_pandas and trim in ("none", "backward"):
         raise ValueError(
             "trim cannot be 'none' or 'backward' when used on Series or DataFrames"
@@ -554,7 +571,7 @@ def lagmat(
         for lag in lag_indices:
             lag_str = str(lag)
             columns.extend([str(col) + ".L." + lag_str for col in x_columns])
-        lm = DataFrame(lm[:stopobs], index=x.index, columns=columns)
+        lm = PandasWrapper(x).wrap(lm[:stopobs], columns=columns)
         lags = lm.iloc[startobs:]
         if original in ("sep", "ex"):
             leads = lags[x_columns]
@@ -645,7 +662,7 @@ def lagmat2ds(x, maxlag0, maxlagex=None, dropex=0, trim="forward", use_pandas=Fa
             lagsli.append(lags.iloc[:, dropex : maxlagex + 1])
         return pd.concat(lagsli, axis=1)
     elif is_pandas:
-        x = np.asanyarray(x)
+        x = array_like(x, "x", dtype=np.floating)
 
     lagsli = [lagmat(x[:, 0], maxlag, trim=trim, original="in")[:, : maxlag0 + 1]]
     for k in range(1, nvar):
@@ -871,7 +888,7 @@ def unintegrate_levels(x, d):
         "If you rely on this function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     d = int_like(d, "d")
     x = x[:d]
@@ -916,7 +933,7 @@ def unintegrate(x, levels):
         "If you rely on this function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return _unintegrate(x, levels)
 
@@ -952,13 +969,22 @@ def freq_to_period(freq: str | offsets.DateOffset) -> int:
     is honored for sub-daily frequencies only; calendar frequencies keep
     their standard period, e.g. "2W" still maps to 52. Business
     month/quarter/year frequencies (e.g. "BME", "BQS", "BYE") map to the
-    same period as their calendar counterparts.
+    same period as their calendar counterparts. Sub-second frequencies
+    (milli-, micro- and nanoseconds) are not supported.
+
+    .. versionchanged:: 0.16.0
+
+       Millisecond frequencies ("ms") raise ValueError instead of being
+       read as month start ("MS") and mapped to 12.
     """
     if not isinstance(freq, offsets.BaseOffset):
         freq = to_offset(freq)  # go ahead and standardize
     assert isinstance(freq, offsets.BaseOffset)
     n = getattr(freq, "n", 1)
-    freq = freq.rule_code.upper()
+    # Keep the sub-second rule codes as they are: upper-cased, "ms"
+    # (millisecond) would become "MS" (month start).
+    rule_code = freq.rule_code
+    freq = rule_code if rule_code in ("ms", "us", "ns") else rule_code.upper()
     # Business month/quarter/year rules (BME, BQS, BYE, CBMS, ...) share
     # the seasonal period of their calendar counterparts, so reduce them
     # to the corresponding calendar rule (ME, QS, YE, MS) before mapping.

@@ -11,6 +11,9 @@ import warnings
 import numpy as np
 from scipy import integrate, optimize, stats
 
+from statsmodels.tools._validation import float_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 
 def _var_normal(norm):
     """
@@ -297,7 +300,16 @@ def scale_bias_cov_biw(c, k_vars):
         Scale bias correction term.
     breakdown_point : float
         Breakdown point computed as scale bias divided by max rho.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       `c` is converted to float. With an int8 or uint8 `c` the results were
+       wrong.
     """
+    # small integer types overflow in the powers of c
+    c = float_like(c, "c")
     p = k_vars  # alias for formula
     chip, chip2, chip4, chip6 = stats.chi2.cdf(c**2, [p, p + 2, p + 4, p + 6])
     b = p / 2 * chip2 - p * (p + 2) / (2 * c**2) * chip4
@@ -565,7 +577,7 @@ def __getattr__(name):
             "released. Use tukeybiweight_mvmean_eff for the tuning constant "
             "of the multivariate biweight M-estimator.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _DEPRECATED[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

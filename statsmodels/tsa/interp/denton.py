@@ -1,10 +1,11 @@
 import warnings
 
 import numpy as np
-from numpy import asarray, diag, diag_indices, dot, ones, r_, zeros
+from numpy import diag, diag_indices, dot, ones, r_, zeros
 from numpy.linalg import solve
 
-from statsmodels.tools.validation import int_like, string_like
+from statsmodels.tools._validation import array_like, int_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # def denton(indicator, benchmark, freq="aq", **kwargs):
 #    """
@@ -140,6 +141,12 @@ def dentonm(indicator, benchmark, freq="aq", **kwargs):
     sum(X) = A, for each period.  Where X is the benchmarked series, I is
     the indicator, and A is the benchmark.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``indicator`` or ``benchmark`` with a nonzero imaginary part is
+       deprecated and gives a ``FutureWarning``. It will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
+
     References
     ----------
     Bloem, A.M, Dippelsman, R.J. and Maehle, N.O.  2001 Quarterly National
@@ -176,14 +183,12 @@ def dentonm(indicator, benchmark, freq="aq", **kwargs):
             "deprecated, and they will raise a TypeError after statsmodels "
             "0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     # check arrays and make 2d
-    indicator = asarray(indicator)
-    if indicator.ndim == 1:
-        indicator = indicator[:, None]
-    benchmark = asarray(benchmark)
+    indicator = array_like(indicator, "indicator", mindim=2)
+    benchmark = array_like(benchmark, "benchmark", mindim=0)
     if benchmark.ndim == 1:
         benchmark = benchmark[:, None]
     if benchmark.ndim != 2 or benchmark.shape[1] != 1:

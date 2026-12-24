@@ -1,0 +1,4 @@
+- Added the argument ``method`` to ``ETSModel.fit``, which selects the solver as
+  in the ``fit`` method of the other likelihood models. The default is
+  ``"lbfgs"``, as before. The parameters stay within their bounds with every
+  solver. :issue:`8440`, :pr:`8486`, :pr:`12481`

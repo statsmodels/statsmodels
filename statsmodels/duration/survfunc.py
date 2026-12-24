@@ -3,7 +3,8 @@ import pandas as pd
 from scipy.stats.distributions import chi2, norm
 
 from statsmodels.graphics import utils
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools._validation.labels import _match_to_first
 
 
 def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
@@ -221,6 +222,16 @@ def _checkargs(time, status, entry, freq_weights, exog):
         raise ValueError("the rows of exog should align with time")
 
 
+def _check_exog_finite(exog):
+    # The proportional hazards regressions drop the rows with NaN, but the
+    # kernel weights need every row, so missing values are not supported
+    if not np.isfinite(exog).all():
+        raise ValueError(
+            "exog contains NaN or infinite values. Missing values are not "
+            "supported; remove the observations with missing values first."
+        )
+
+
 class CumIncidenceRight:
     """
     Estimation and inference for a cumulative incidence function
@@ -243,16 +254,22 @@ class CumIncidenceRight:
     title : str, optional
         Optional title used for plots and summary output.
     freq_weights : array_like, optional
-        Optional frequency weights
+        Optional frequency weights.  With `exog`, they are only used to
+        average the local estimates, see Notes.
 
         .. versionchanged:: 0.16.0
 
            With `exog`, each weight is used for its own observation. Before,
            the weights were used in the order of the observations sorted by
            time, which changed the estimate unless `time` was sorted.
+
+       Complex ``time`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     exog : array_like, optional
         Optional, if present used to account for violation of
-        independent censoring.
+        independent censoring.  Missing values are not supported: exog
+        must not contain NaN or infinite values.
 
         .. versionchanged:: 0.16.0
 
@@ -260,15 +277,39 @@ class CumIncidenceRight:
            risk and of failures at each time. Before, the number at risk at
            a tied time only included the last of the tied observations, so
            that the estimates were too large and could exceed 1.
+
+        .. versionchanged:: 0.16.0
+
+           NaN or infinite values (including ``pd.NA``) in exog raise a
+           ``ValueError``. Before, ``dimred=True`` raised an unclear
+           ``ValueError`` for NaN and a ``MissingDataError`` for infinite
+           values, and ``dimred=False`` returned cumulative incidences that
+           were NaN, or 0 with ``kernel="product"``.
     bw_factor : float, optional
         Band-width multiplier for kernel-based estimation.  Only
-        used if exog is provided.
+        used if exog is provided.  See Notes for the bandwidth of each
+        kernel.
     dimred : bool, optional
         If True, proportional hazards regression models are used to
         reduce exog to two columns by predicting overall events and
-        censoring in two separate models.  If False, exog is used
+        censoring in two separate models.  The kernel weights of every
+        cause use these two columns.  If False, exog is used
         directly for calculating kernel weights without dimension
         reduction.
+
+        .. versionchanged:: 0.16.0
+
+           The two models are fit to the events of any cause and to the
+           censoring. Before, they were fit to the events of the first cause
+           and to the censoring or the events of any other cause, so that
+           with two or more causes the estimates change. With one cause, the
+           estimates are unchanged.
+    kernel : {"sum", "product"}, optional
+        The kernel for kernel-based estimation, the sum (the default) or
+        the product of a Gaussian kernel in each predictor.  Only used if
+        exog is provided.  See Notes.
+
+        .. versionadded:: 0.16.0
 
     Attributes
     ----------
@@ -297,6 +338,37 @@ class CumIncidenceRight:
     approach removes bias resulting from dependent censoring when the
     censoring becomes independent conditioned on the columns of exog.
 
+    The local estimates weight each observation by a kernel of the
+    differences ``d1, ..., dp`` between its predictors and the predictors
+    of the point.  The predictors are two standardized risk scores if
+    dimred is True, and the p columns of exog otherwise.
+    ``kernel="sum"`` uses ``exp(-d1**2 / h**2) + ... + exp(-dp**2 / h**2)``,
+    the sum of a Gaussian kernel in each predictor, with bandwidth
+    ``h = bw_factor * n**(-1/3)``, where n is the number of observations.
+    ``kernel="product"`` divides the columns of exog by their standard
+    deviations if dimred is False, and uses
+    ``exp(-(d1**2 + ... + dp**2) / h**2)``, the product of the Gaussian
+    kernels, with bandwidth ``h = bw_factor * n**(-1/(4 + p))``.
+    See `SurvfuncRight` for the connection to Zeng (2004) and the
+    trade-off between the two kernels.  The smaller bandwidths of Zeng
+    (2004), multiples of ``n**(-1/3)``, are the undersmoothing needed for
+    root-n inference on the averaged estimate, and with exog these
+    estimates report no standard errors (`cinc_se` is NaN).
+
+    With exog, the frequency weights are only used to average the local
+    estimates.  They do not change the kernel weights, the bandwidth or the
+    proportional hazards regressions, so integer weights do not give the
+    same estimate as repeating each row.
+
+    .. deprecated:: 0.16.0
+
+       Series or DataFrames `status`, `freq_weights` and `exog` are paired
+       with `time` by position, with a ``LabelMatchingWarning`` where
+       matching them by label would change the result. After statsmodels
+       0.18 is released, their index is matched to the index of `time`, as
+       it is now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     References
     ----------
     The Stata stcompet procedure:
@@ -323,11 +395,23 @@ class CumIncidenceRight:
             freq_weights=None,
             exog=None,
             bw_factor=1.,
-            dimred=True
+            dimred=True,
+            *,
+            kernel="sum",
     ):
 
+        kernel = string_like(kernel, "kernel", options=("sum", "product"))
+        # The rows of the other inputs are the observations of time
+        status, freq_weights, exog = _match_to_first(
+            time,
+            status,
+            freq_weights,
+            exog,
+            names=["time", "status", "freq_weights", "exog"],
+            func="CumIncidenceRight",
+        ).arrays
+        time = self.time = array_like(time, "time", dtype=None, allow_complex=False)
         _checkargs(time, status, None, freq_weights, None)
-        time = self.time = np.asarray(time)
         status = self.status = np.asarray(status)
         if freq_weights is not None:
             freq_weights = self.freq_weights = np.asarray(freq_weights)
@@ -335,15 +419,10 @@ class CumIncidenceRight:
 
         if exog is not None:
             from ._kernel_estimates import _kernel_cumincidence
-            exog = self.exog = np.asarray(exog)
-            nobs = exog.shape[0]
-            kw = nobs**(-1/3.0) * bw_factor
-
-            def kfunc(x):
-                return np.exp(-x ** 2 / kw ** 2).sum(1)
-
-            x = _kernel_cumincidence(time, status, exog, kfunc, freq_weights,
-                                     dimred)
+            exog = self.exog = array_like(exog, "exog", dtype=np.floating)
+            _check_exog_finite(exog)
+            x = _kernel_cumincidence(time, status, exog, freq_weights, dimred,
+                                     kernel, bw_factor)
             self.times = x[0]
             self.cinc = x[1]
             self.cinc_se = np.full_like(x[1], np.nan)
@@ -380,7 +459,8 @@ class SurvfuncRight:
     title : str, optional
         Optional title used for plots and summary output.
     freq_weights : array_like, optional
-        Optional frequency weights
+        Optional frequency weights.  With `exog`, they are only used to
+        average the local estimates, see Notes.
 
         .. versionchanged:: 0.16.0
 
@@ -389,7 +469,8 @@ class SurvfuncRight:
            time, which changed the estimate unless `time` was sorted.
     exog : array_like, optional
         Optional, if present used to account for violation of
-        independent censoring.
+        independent censoring.  Missing values are not supported: exog
+        must not contain NaN or infinite values.
 
         .. versionchanged:: 0.16.0
 
@@ -397,9 +478,21 @@ class SurvfuncRight:
            risk and of failures at each time. Before, each of the tied
            observations had its own number at risk, so that the estimates
            depended on the order of the tied observations.
+
+        .. versionchanged:: 0.16.0
+
+           NaN or infinite values (including ``pd.NA``) in exog raise a
+           ``ValueError``. Before, NaN raised an unclear ``IndexError``
+           and infinite values a ``MissingDataError``.
     bw_factor : float, optional
         Band-width multiplier for kernel-based estimation.  Only used
-        if exog is provided.
+        if exog is provided.  See Notes for the bandwidth of each kernel.
+    kernel : {"sum", "product"}, optional
+        The kernel for kernel-based estimation, the sum (the default) or
+        the product of a Gaussian kernel in each of the two risk scores.
+        Only used if exog is provided.  See Notes.
+
+        .. versionadded:: 0.16.0
 
     Attributes
     ----------
@@ -438,13 +531,68 @@ class SurvfuncRight:
     averaged.  This procedure gives an estimate of the marginal
     survival function that accounts for dependent censoring as long as
     the censoring becomes independent when conditioning on the
-    covariates in exog.  See Zeng et al. (2004) for details.
+    covariates in exog.  See Zeng (2004) for details.
+
+    The local estimate around a point is a Kaplan-Meier estimate in which
+    each observation has a kernel weight.  Two proportional hazards
+    regressions on exog, one for the events and one for the censoring,
+    reduce exog to two risk scores (their linear predictors).  The kernel
+    weight of an observation depends on the differences ``d1`` and ``d2``
+    between its scores and the scores of the point:
+
+    * ``kernel="sum"`` uses ``exp(-d1**2 / h**2) + exp(-d2**2 / h**2)``, the
+      sum of a Gaussian kernel in each score, with bandwidth
+      ``h = bw_factor * n**(-1/3)``, where n is the number of observations.
+    * ``kernel="product"`` divides the two scores by their standard
+      deviations, and uses ``exp(-(d1**2 + d2**2) / h**2)``, the product of
+      the two Gaussian kernels, with bandwidth ``h = bw_factor * n**(-1/6)``.
+      This is the rate ``n**(-1/(4 + d))`` for ``d = 2`` predictors, which
+      balances the bias and the variance of the local estimates.
+
+    Zeng (2004) uses the product kernel, on scores that are not
+    standardized, with bandwidths that are multiples of ``n**(-1/3)``;
+    ``bw_factor = n**(-1/6)`` gives that rate with ``kernel="product"``.
+    That smaller bandwidth is the undersmoothing needed for root-n
+    inference on the averaged estimate, and with exog these estimates
+    report no standard errors (`surv_prob_se` is NaN).
+    The sum kernel gives an observation that is close to the point in one
+    score only about half of the largest weight, so its local estimates
+    are not local in both scores at once.  In simulations with dependent
+    censoring, the product kernel had a smaller bias over most of the
+    curve, but more variance late in the curve, where few observations
+    remain at risk, and the rate ``n**(-1/3)`` gave a larger error there
+    than ``n**(-1/6)``.  The sum kernel averages over more neighbours,
+    which gives it less variance, but in the middle of the curve its bias
+    shrank only slowly as n grew.
+
+    With exog, the frequency weights are only used to average the local
+    estimates.  They do not change the kernel weights, the bandwidth or the
+    proportional hazards regressions, so integer weights do not give the
+    same estimate as repeating each row.
 
     .. versionchanged:: 0.16.0
 
        The arguments are converted to arrays before they are checked. Before,
        a list `exog` raised an ``AttributeError``, and with lists `time` and
        `entry`, an entry time on or after the event time was not detected.
+       `exog` is converted to a floating dtype, so that a DataFrame whose
+       columns have different dtypes, for example float64 and bool, works
+       where it raised a ``TypeError``.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``time``, ``status``, ``entry`` or ``freq_weights`` with a nonzero
+       imaginary part is deprecated and gives a ``FutureWarning``. It will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
+    .. deprecated:: 0.16.0
+
+       Series or DataFrames `status`, `entry`, `freq_weights` and `exog`
+       are paired with `time` by position, with a ``LabelMatchingWarning``
+       where matching them by label would change the result. After
+       statsmodels 0.18 is released, their index is matched to the index
+       of `time`, as it is now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
 
     References
     ----------
@@ -455,16 +603,32 @@ class SurvfuncRight:
     """
 
     def __init__(self, time, status, entry=None, title=None,
-                 freq_weights=None, exog=None, bw_factor=1.):
+                 freq_weights=None, exog=None, bw_factor=1., *,
+                 kernel="sum"):
 
+        kernel = string_like(kernel, "kernel", options=("sum", "product"))
+        # The rows of the other inputs are the observations of time
+        status, entry, freq_weights, exog = _match_to_first(
+            time,
+            status,
+            entry,
+            freq_weights,
+            exog,
+            names=["time", "status", "entry", "freq_weights", "exog"],
+            func="SurvfuncRight",
+        ).arrays
         # Convert before the checks, which need arrays
-        time = self.time = array_like(time, "time", dtype=None)
-        status = self.status = array_like(status, "status", dtype=None)
-        freq_weights = self.freq_weights = array_like(
-            freq_weights, "freq_weights", dtype=None, optional=True
+        time = self.time = array_like(time, "time", dtype=None, allow_complex=False)
+        status = self.status = array_like(
+            status, "status", dtype=None, allow_complex=False
         )
-        entry = array_like(entry, "entry", dtype=None, optional=True)
-        exog = array_like(exog, "exog", dtype=None, optional=True)
+        freq_weights = self.freq_weights = array_like(
+            freq_weights, "freq_weights", dtype=None, optional=True, allow_complex=False
+        )
+        entry = array_like(
+            entry, "entry", dtype=None, optional=True, allow_complex=False
+        )
+        exog = array_like(exog, "exog", dtype=np.floating, optional=True)
         _checkargs(time, status, entry, freq_weights, exog)
 
         if entry is not None:
@@ -474,15 +638,11 @@ class SurvfuncRight:
         if exog is not None:
             if entry is not None:
                 raise ValueError("exog and entry cannot both be present")
+            _check_exog_finite(exog)
             from ._kernel_estimates import _kernel_survfunc
             self.exog = exog
-            nobs = exog.shape[0]
-            kw = nobs**(-1/3.0) * bw_factor
-
-            def kfunc(x):
-                return np.exp(-x ** 2 / kw ** 2).sum(1)
-
-            x = _kernel_survfunc(time, status, exog, kfunc, freq_weights)
+            x = _kernel_survfunc(time, status, exog, freq_weights, kernel,
+                                 bw_factor)
             self.surv_prob = x[0]
             self.surv_times = x[1]
             self.surv_prob_se = np.full(x[1].shape, np.nan)
@@ -563,10 +723,10 @@ class SurvfuncRight:
         treated as equal to 1 - `p`.  If the estimated survival function
         equals 1 - `p` at an event time, for example 1/2 at the sixth of
         12 distinct uncensored event times for ``p=0.5``, that time is not
-        the quantile and the next event time is returned.  R
-        (``survival::quantile.survfit``) returns the midpoint of the two
-        event times in this case.  For the uncensored times 1, ..., 12
-        and ``p=0.5`` the median is 7 here and 6.5 in R.  The result is
+        the quantile and the next event time is returned, not the midpoint
+        of the two event times that some definitions use.  For the
+        uncensored times 1, ..., 12 and ``p=0.5`` the median is 7, and the
+        midpoint would be 6.5.  The result is
         nan if the survival function never gets below 1 - `p`, for example
         if all observations after the last time at which the curve is above
         1 - `p` are censored.
@@ -747,11 +907,11 @@ class SurvfuncRight:
         The band follows Hall and Wellner (1980) and Klein and
         Moeschberger (2003), eqs. 4.4.4-4.4.5, with the total sample size
         ``n`` (the sum of ``freq_weights`` if given), the Greenwood
-        variance and the critical value 1.3581.  It agrees with the
-        Hall-Wellner helper functions of the R package ``km.ci`` at
-        ``k = 1.3581``.  ``km.ci(..., method="loghall")`` uses a critical
-        value that depends on the range of times covered by the band
-        (1.3364 for the ``bmt`` ALL group), so its limits differ slightly.
+        variance and the critical value 1.3581, the limit of the critical
+        value for a band over the whole range of times.  Implementations
+        that use a critical value that depends on the range of times
+        covered by the band (1.3364 for the ``bmt`` ALL group) give
+        slightly different limits.
 
         With left truncation (``entry`` is given), ``n`` is still the
         number of records (the sum of ``freq_weights`` if given), which
@@ -841,6 +1001,12 @@ def survdiff(time, status, group, weight_type=None, strata=None,
     entry : array_like, optional
         Entry times to handle left truncation. The subject is not in
         the risk set on or before the entry time.
+
+        .. versionchanged:: 0.16.0
+
+           With `strata`, each stratum uses the entry times of its own
+           subjects. Before, `strata` and `entry` together raised an
+           ``IndexError``.
     **kwargs
         Only `fh_p`, the exponent of the Fleming-Harrington weights, which
         is required if `weight_type` is "fh".
@@ -852,10 +1018,39 @@ def survdiff(time, status, group, weight_type=None, strata=None,
         groups minus 1 degrees of freedom.
     pvalue : float
         The p-value for the chi^2 test
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``entry`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+    .. deprecated:: 0.16.0
+
+       Series `status`, `group`, `strata` and `entry` are paired with `time`
+       by position, with a ``LabelMatchingWarning`` where matching them by
+       label would change the result. After statsmodels 0.18 is released,
+       their index is matched to the index of `time`, as it is now with the
+       option ``future.match_labels`` (see :ref:`labelled_inputs`).
     """
 
+    # The rows of the other inputs are the observations of time
+    status, group, strata, entry = _match_to_first(
+        time,
+        status,
+        group,
+        strata,
+        entry,
+        names=["time", "status", "group", "strata", "entry"],
+        func="survdiff",
+    ).arrays
     time = np.asarray(time)
-    status = np.asarray(status)
+    status = array_like(status, "status", dtype=np.floating)
+    entry = array_like(
+        entry, "entry", dtype=np.floating, optional=True, allow_complex=False
+    )
     group = np.asarray(group)
 
     gr = np.unique(group)
@@ -864,14 +1059,15 @@ def survdiff(time, status, group, weight_type=None, strata=None,
         obs, var = _survdiff(time, status, group, weight_type, gr,
                              entry, **kwargs)
     else:
-        strata = np.asarray(strata)
+        strata = array_like(strata, "strata", dtype=None)
         stu = np.unique(strata)
         obs, var = 0., 0.
         for st in stu:
             # could be more efficient?
             ii = (strata == st)
+            entry1 = None if entry is None else entry[ii]
             obs1, var1 = _survdiff(time[ii], status[ii], group[ii],
-                                   weight_type, gr, entry, **kwargs)
+                                   weight_type, gr, entry1, **kwargs)
             obs += obs1
             var += var1
 
@@ -933,12 +1129,14 @@ def _survdiff(time, status, group, weight_type, gr, entry=None,
 
     weights = None
     if weight_type is not None:
-        weight_type = weight_type.lower()
+        weight_type = string_like(
+            weight_type, "weight_type", options=("gb", "tw", "fh")
+        )
         if weight_type == "gb":
             weights = nrisk_tot
         elif weight_type == "tw":
             weights = np.sqrt(nrisk_tot)
-        elif weight_type == "fh":
+        else:  # weight_type == "fh"
             if "fh_p" not in kwargs:
                 msg = "weight_type type 'fh' requires specification of fh_p"
                 raise ValueError(msg)
@@ -954,8 +1152,6 @@ def _survdiff(time, status, group, weight_type, gr, entry=None,
             weights = sp**fh_p
             weights = np.roll(weights, 1)
             weights[0] = 1
-        else:
-            raise ValueError("weight_type not implemented")
 
     dfs = len(gr) - 1
     r = np.vstack(nrisk) / np.clip(nrisk_tot, 1e-10, np.inf)[None, :]  # each line is timeseries of r's. line per group

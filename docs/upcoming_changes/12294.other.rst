@@ -1,0 +1,4 @@
+- Models with ``missing="none"`` (the default) raise ``MissingDataError``
+  for ``pd.NA`` in a pandas ``exog`` DataFrame with nullable dtypes (such as
+  ``Float64``, ``Int64`` and pyarrow dtypes), as they do for NaN; they raised
+  ``TypeError`` before. :issue:`12267`, :pr:`12294`

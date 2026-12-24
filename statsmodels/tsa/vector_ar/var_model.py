@@ -24,15 +24,19 @@ from statsmodels.graphics.utils import _import_mpl
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import default_rcond
-from statsmodels.tools.linalg import logdet_symm
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import OutputWarning, SingularMatrixWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     float_like,
     int_like,
     is_int_like,
     string_like,
+)
+from statsmodels.tools.linalg import logdet_symm
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import (
+    OutputWarning,
+    SingularMatrixWarning,
+    _stacklevel_outside_statsmodels,
 )
 from statsmodels.tsa._lagselect import nested_lag_ols
 from statsmodels.tsa.base.tsa_model import (
@@ -409,7 +413,7 @@ def var_loglike(resid, omega, nobs):
             "resid has no effect and will be removed after statsmodels 0.18 "
             "is released. Pass resid=None to silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     logdet = logdet_symm(np.asarray(omega))
     neqs = len(omega)
@@ -875,6 +879,12 @@ class VAR(TimeSeriesModel):
             selection, which defaults to round(12 * (nobs / 100) ** (1 / 4)),
             reduced to the largest lag order that can be estimated. See
             select_order.
+
+            .. versionchanged:: 0.16.0
+
+               A value that is not an integer, for example True or 2.5, raises a
+               TypeError. A float with an integral value, for example 2.0, is
+               used as an integer.
         method : {'ols'}, optional
             Estimation method to use
 
@@ -924,6 +934,9 @@ class VAR(TimeSeriesModel):
            the model's ``exog_names`` wrong and pandas results raise an
            error.
         """
+        # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
+        # and overflows there
+        maxlags = int_like(maxlags, "maxlags", optional=True)
         lags = maxlags
         trend = string_like(
             trend, "trend", options=("c", "ct", "ctt", "n"), lower=False
@@ -936,7 +949,7 @@ class VAR(TimeSeriesModel):
                 'OLS. Values other than "ols" are deprecated and will raise a '
                 "ValueError after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if maxlags is not None:
             if maxlags < 0:
@@ -1051,7 +1064,7 @@ class VAR(TimeSeriesModel):
                 "The design matrix is rank-deficient. "
                 "The VAR parameters are not uniquely determined.",
                 SingularMatrixWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         resid = y_sample - np.dot(z, params)
 
@@ -1103,7 +1116,8 @@ class VAR(TimeSeriesModel):
             .. versionchanged:: 0.16.0
 
                maxlags=0 with trend "n" and no exog raises a ValueError. It
-               raised a KeyError.
+               raised a KeyError. A value that is not an integer, for
+               example True or 2.5, raises a TypeError.
         trend : {"n", "c", "ct", "ctt"}, optional
             * "n" - no deterministic terms
             * "c" - constant term
@@ -1121,6 +1135,9 @@ class VAR(TimeSeriesModel):
             lag orders considered, at most one warning is raised for the
             whole call, rather than one per affected lag order.
         """
+        # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
+        # and overflows there
+        maxlags = int_like(maxlags, "maxlags", optional=True)
         ntrend = len(trend) if trend.startswith("c") else 0
         max_estimable = (self.n_totobs - self.neqs - ntrend) // (1 + self.neqs)
         if maxlags is None:
@@ -1174,7 +1191,7 @@ class VAR(TimeSeriesModel):
                     "parameters are not uniquely determined for those "
                     "models.",
                     SingularMatrixWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
         selected_orders = {k: np.array(v).argmin() + p_min for k, v in ics.items()}
@@ -1285,13 +1302,17 @@ class VARProcess:
             observations to start the autoregressive process.
             If offset is not None, then exog of the model are used if they were
             provided in the model
-        offset : ndarray or None, optional
+        offset : array_like or None, optional
             If not None, then offset is added as an observation specific
             intercept to the autoregression. If it is None and either trend
             (including intercept) or exog were used in the VAR model, then
             the linear predictor of those components will be used as offset.
             This should have the same number of rows as steps, and the same
             number of columns as endogenous variables (neqs).
+
+            .. versionchanged:: 0.16.0
+
+               A DataFrame or a list is accepted. They raised an error.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             Source of random numbers used for the simulation. If `rng` is
             None, a new ``Generator`` is created using fresh entropy from
@@ -1338,6 +1359,7 @@ class VARProcess:
             else:
                 offset = self.intercept
         else:
+            offset = array_like(offset, "offset", dtype=np.floating)
             steps_ = offset.shape[0]
 
         # default, but over written if exog or offset are used
@@ -1513,12 +1535,29 @@ class VARProcess:
 
         Parameters
         ----------
-        y : ndarray (p x k)
+        y : array_like (p x k)
+            The observations before the forecast period, from the oldest to
+            the most recent. At least p rows; the last p are used.
+
+            .. versionchanged:: 0.16.0
+
+               A DataFrame or a list is accepted. They raised an error.
         steps : int
         exog_future : array_like, optional
             Future values of the exogenous variables, including any trend
             and constant terms, needed to produce forecasts of `steps`
             periods ahead.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
 
         Returns
         -------
@@ -1537,6 +1576,7 @@ class VARProcess:
            Forecasts of a VARProcess with at most an intercept work. They
            raised an AttributeError.
         """
+        y = array_like(y, "y", dtype=np.floating, ndim=2)
         if not isinstance(self, VARResults):
             if exog_future is not None or self.k_trend > 1 or self.k_exog_user:
                 raise ValueError(
@@ -1557,6 +1597,11 @@ class VARProcess:
                 "Please provide an exog_future argument to the forecast method."
             )
 
+        if exog_future is not None and steps > 0:
+            # The rows of exog_future are the periods after the sample
+            exog_future = self.model._match_new_exog(
+                exog_future, steps, "exog_future", self.k_exog_user
+            )
         exog_future = array_like(exog_future, "exog_future", optional=True, ndim=2)
         if exog_future is not None:
             if exog_future.shape[0] != steps:
@@ -1631,7 +1676,7 @@ steps ({steps}) observations.
 
         Parameters
         ----------
-        y : ndarray or None
+        y : array_like or None
             The initial values to use for the forecasts. If None,
             the last k_ar values of the original endogenous variables are
             used. A VARProcess that is not estimation results needs y.
@@ -1639,7 +1684,8 @@ steps ({steps}) observations.
             .. versionchanged:: 0.16.0
 
                None uses the last k_ar observations. It raised an
-               AttributeError.
+               AttributeError. A DataFrame or a list is accepted. They
+               raised an error.
         steps : int
             Number of steps ahead to forecast
         alpha : float, optional
@@ -1648,6 +1694,17 @@ steps ({steps}) observations.
             Forecast values of the exogenous variables. Should include
             constant, trend, etc. as needed, including extrapolating out
             of sample.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
 
         Returns
         -------
@@ -2168,7 +2225,7 @@ class VARResults(VARProcess):
                 warnings.warn(
                     "forecast cov takes parameter uncertainty into account",
                     OutputWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             elif self.k_trend == 0 and self.k_exog_user == 1:
                 raise ValueError(
@@ -2182,7 +2239,7 @@ class VARResults(VARProcess):
                     "deprecated and will raise a ValueError after statsmodels "
                     '0.18 is released. Use method="mse" instead.',
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         else:
             raise ValueError("method has to be either 'mse' or 'auto'")

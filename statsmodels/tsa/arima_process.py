@@ -26,14 +26,15 @@ import warnings
 import numpy as np
 from scipy import linalg, optimize, signal
 
-from statsmodels.tools.docstring import Docstring, Parameter
-from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     int_like,
     is_int_like,
     string_like,
 )
+from statsmodels.tools.docstring import Docstring, Parameter
+from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 __all__ = [
     "arma2ar",
@@ -118,7 +119,7 @@ def _require_1d(*names):
                     "dimensions is deprecated and will raise a ValueError after "
                     "statsmodels 0.18 is released.",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             return result
 
@@ -250,7 +251,7 @@ def arma_acovf(ar, ma, nobs=10, sigma2=1, dtype=None):
 
     References
     ----------
-    .. [*] Brockwell, Peter J., and Richard A. Davis. 2009. Time Series:
+    .. [1] Brockwell, Peter J., and Richard A. Davis. 2009. Time Series:
         Theory and Methods. 2nd ed. 1991. New York, NY: Springer.
     """
     if dtype is None:
@@ -408,9 +409,8 @@ def arma_pacf(ar, ma, lags=10):
 _PERIODOGRAM_NORMALIZATIONS = ("sqrt(2pi)", "2pi")
 
 
-def _periodogram_normalization(normalization, func, stacklevel):
-    # Validate normalization, and warn if it is omitted. stacklevel is the
-    # stacklevel of the warning in the caller of this function.
+def _periodogram_normalization(normalization, func):
+    # Validate normalization, and warn if it is omitted
     normalization = string_like(
         normalization,
         "normalization",
@@ -426,7 +426,7 @@ def _periodogram_normalization(normalization, func, stacklevel):
             'normalization="sqrt(2pi)" to keep the current result and '
             "silence this warning.",
             FutureWarning,
-            stacklevel=stacklevel + 1,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         normalization = "sqrt(2pi)"
     return normalization
@@ -518,10 +518,7 @@ def arma_periodogram(ar, ma, worN=None, whole=0, *, normalization=None):
         if worN < 1:
             raise ValueError(f"worN must be a positive integer, got {worN}")
     w, h = signal.freqz(ma, ar, worN=worN, whole=whole)
-    # The caller is 3 frames up, as _require_1d wraps this function
-    normalization = _periodogram_normalization(
-        normalization, "arma_periodogram", stacklevel=3
-    )
+    normalization = _periodogram_normalization(normalization, "arma_periodogram")
     scale = 2 * np.pi if normalization == "2pi" else np.sqrt(2 * np.pi)
     sd = np.abs(h) ** 2 / scale
     if np.any(np.isnan(h)):
@@ -531,8 +528,7 @@ def arma_periodogram(ar, ma, worN=None, whole=0, *, normalization=None):
         warnings.warn(
             "Warning: nan in frequency response h, maybe a unit root",
             RuntimeWarning,
-            # 3 skips the wrapper of _require_1d
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     return w, sd
 
@@ -1056,6 +1052,21 @@ _generate_sample_doc.replace_block("Notes", [])
 _generate_sample_doc.replace_block("Examples", [])
 
 
+def _poly_from_roots(roots):
+    """
+    Coefficients 1 to p of the polynomial with constant 1 and the given roots
+
+    Complex roots in conjugate pairs give a polynomial with real coefficients,
+    so the imaginary parts that rounding leaves are dropped.
+    """
+    poly = np.polynomial.polynomial.Polynomial.fromroots(roots)
+    coefs = poly.coef[1:] / poly.coef[0]
+    roots = np.asarray(roots)
+    if np.array_equal(np.sort_complex(roots), np.sort_complex(np.conj(roots))):
+        coefs = coefs.real
+    return coefs
+
+
 class ArmaProcess:
     r"""
     Theoretical properties of an ARMA process for specified lag-polynomials
@@ -1182,14 +1193,12 @@ class ArmaProcess:
         True
         """
         if arroots is not None and len(arroots):
-            arpoly = np.polynomial.polynomial.Polynomial.fromroots(arroots)
-            arcoefs = arpoly.coef[1:] / arpoly.coef[0]
+            arcoefs = _poly_from_roots(arroots)
         else:
             arcoefs = []
 
         if maroots is not None and len(maroots):
-            mapoly = np.polynomial.polynomial.Polynomial.fromroots(maroots)
-            macoefs = mapoly.coef[1:] / mapoly.coef[0]
+            macoefs = _poly_from_roots(maroots)
         else:
             macoefs = []
 
@@ -1354,7 +1363,7 @@ class ArmaProcess:
     def periodogram(self, nobs=None, *, normalization=None):
         nobs = self._check_lags(nobs, "nobs")
         normalization = _periodogram_normalization(
-            normalization, "ArmaProcess.periodogram", stacklevel=2
+            normalization, "ArmaProcess.periodogram"
         )
         return arma_periodogram(
             self.ar, self.ma, worN=nobs, normalization=normalization

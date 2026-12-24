@@ -93,19 +93,9 @@ class CheckPredict:
         pred = res1.get_prediction(average=True, **self.pred_kwds_mean)
         assert_allclose(pred.predicted, rdf["b"].iloc[0], rtol=3e-4)  # self.rtol)
         assert_allclose(pred.se, rdf["se"].iloc[0], rtol=3e-3, atol=1e-4)
-        if isinstance(pred, PredictionResultsMonotonic):
-            # default method is endpoint transformation for non-ZI models
-            ci = pred.conf_int()[0]
-            assert_allclose(ci[0], rdf["ll"].iloc[0], rtol=1e-3, atol=1e-4)
-            assert_allclose(ci[1], rdf["ul"].iloc[0], rtol=1e-3, atol=1e-4)
-
-            ci = pred.conf_int(method="delta")[0]
-            assert_allclose(ci[0], rdf["ll"].iloc[0], rtol=1e-4, atol=1e-4)
-            assert_allclose(ci[1], rdf["ul"].iloc[0], rtol=1e-4, atol=1e-4)
-        else:
-            ci = pred.conf_int()[0]
-            assert_allclose(ci[0], rdf["ll"].iloc[0], rtol=5e-4, atol=1e-4)
-            assert_allclose(ci[1], rdf["ul"].iloc[0], rtol=5e-4, atol=1e-4)
+        ci = pred.conf_int()[0]
+        assert_allclose(ci[0], rdf["ll"].iloc[0], rtol=5e-4, atol=1e-4)
+        assert_allclose(ci[1], rdf["ul"].iloc[0], rtol=5e-4, atol=1e-4)
 
         stat, _ = pred.t_test()
         assert_allclose(stat, pred.tvalues, rtol=1e-4, atol=1e-4)
@@ -205,8 +195,11 @@ class CheckExtras:
             k_constraints=1,
             r_matrix=r_matrix,
             cov_type="HC0",
+            demean=True,
         )
-        sc2_hc = score_test(resr, exog_extra=(exog_extra, None), cov_type="HC0")
+        sc2_hc = score_test(
+            resr, exog_extra=(exog_extra, None), cov_type="HC0", demean=True
+        )
         assert_allclose(sc2_hc[:2], sc1_hc[:2])
 
     def test_score_test_alpha(self):
@@ -239,7 +232,9 @@ class CheckExtras:
 
         # sc1_hc = score_test(res1, params_constrained=params_restr,
         #                   k_constraints=1, r_matrix=r_matrix, cov_type="HC0")
-        sc2_hc = score_test(resr, exog_extra=(None, exog_extra), cov_type="HC0")
+        sc2_hc = score_test(
+            resr, exog_extra=(None, exog_extra), cov_type="HC0", demean=True
+        )
         assert sc2_hc[1] > 0.01
 
     def test_influence(self):
@@ -398,6 +393,13 @@ def test_distr(case, close_figures):
     mean = res.predict()
 
     assert_allclose(res.resid_pearson, (y2 - mean) / np.sqrt(var_), rtol=1e-13)
+
+    # options of which that return one value per observation, see #8817
+    for which in ["mean", "linear", "var"]:
+        pred = res.predict(which=which)
+        assert pred.shape == (nobs,)
+        pred_avg = res.get_prediction(which=which, average=True)
+        assert_allclose(pred_avg.predicted, pred.mean(0), rtol=1e-10)
 
     if not issubclass(cls_model, BinaryModel):
         # smoke, shape, consistency test

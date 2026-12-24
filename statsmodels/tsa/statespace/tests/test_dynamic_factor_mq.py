@@ -5,14 +5,10 @@ These test standard that the state space model is set up as desired, that
 expected exceptions are raised, etc.
 """
 
-from statsmodels.compat.pandas import (
-    MONTH_END,
-    QUARTER_END,
-    assert_frame_equal,
-    assert_series_equal,
-)
+from statsmodels.compat.pandas import assert_frame_equal, assert_series_equal
 
 import re
+import warnings
 
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_equal
@@ -27,6 +23,8 @@ from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     EstimationWarning,
     HessianInversionWarning,
+    MissingDataError,
+    ValueWarning,
 )
 from statsmodels.tsa.statespace import (
     dynamic_factor,
@@ -34,8 +32,6 @@ from statsmodels.tsa.statespace import (
     sarimax,
 )
 from statsmodels.tsa.statespace.tests import test_dynamic_factor_mq_monte_carlo
-
-SKIP_MONTE_CARLO_TESTS = True
 
 
 def test_default():
@@ -1450,7 +1446,7 @@ def test_invalid_model_specification():
         dta, index=pd.period_range(start="2000", periods=10, freq="M")
     )
     dta_date_M = pd.DataFrame(
-        dta, index=pd.date_range(start="2000", periods=10, freq=MONTH_END)
+        dta, index=pd.date_range(start="2000", periods=10, freq="ME")
     )
     dta_period_Q = pd.DataFrame(
         dta, index=pd.period_range(start="2000", periods=10, freq="Q")
@@ -1571,15 +1567,15 @@ def test_invalid_model_specification():
 @pytest.mark.parametrize(
     "freq_Q",
     [
-        QUARTER_END,
-        f"{QUARTER_END}-DEC",
-        f"{QUARTER_END}-JAN",
+        "QE",
+        "QE-DEC",
+        "QE-JAN",
         "QS",
         "QS-DEC",
         "QS-APR",
     ],
 )
-@pytest.mark.parametrize("freq_M", [MONTH_END, "MS"])
+@pytest.mark.parametrize("freq_M", ["ME", "MS"])
 def test_date_indexes(freq_M, freq_Q):
     # Test that using either PeriodIndex or DatetimeIndex for monthly or
     # quarterly data, with a variety of DatetimeIndex frequencies, works
@@ -1841,6 +1837,60 @@ def test_em_convergence_flag_after_revert(monkeypatch):
 
     assert res.mle_retvals.iter < 10
     assert res.mle_retvals.converged is False
+
+
+def test_fit_lbfgs_default_maxiter_polished():
+    # With the default maxiter, a fit with "lbfgs" that does not converge is
+    # polished, as by MLEModel.fit. Here, with data in small units that are
+    # not standardized, L-BFGS-B ends with a failed line search about 1.2
+    # short of the maximum. fit passed maxiter=500 on, which MLEModel.fit
+    # took as given, so that the fit was not polished and warned
+    endog = _ar1_factor_data(nobs=30, k_endog=3) * 1e-4
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        endog, standardize=False, idiosyncratic_ar1=False
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit(method="lbfgs")
+    assert not res.mle_retvals["converged"]
+    assert_equal(res.mle_settings["maxiter"], 500)
+    polish = res.mle_retvals["polish"]
+    assert polish["ran"]
+    assert polish["converged"]
+    # The maximum, which BFGS finds from the estimate. The tolerance is well
+    # below the difference of 1.2 without the polish
+    desired = mod.fit(
+        start_params=res.params,
+        method="bfgs",
+        gtol=1e-9,
+        maxiter=1000,
+        warn_convergence=False,
+    )
+    assert_allclose(res.llf, desired.llf, rtol=0, atol=1e-3)
+
+    # A maxiter that is given is passed on: the fit is not polished, and it
+    # warns
+    with pytest.warns(ConvergenceWarning, match="failed to converge"):
+        res_given = mod.fit(method="lbfgs", maxiter=500)
+    assert_equal(res_given.mle_retvals["polish"], {"ran": False})
+    assert_allclose(res_given.llf, polish["llf_before"], rtol=1e-13)
+    assert desired.llf - res_given.llf > 1
+
+
+def test_fit_default_maxiter_em_and_other_methods():
+    # The EM algorithm, the default method, stops after 500 iterations by
+    # default (a negative tolerance is never reached), and the methods other
+    # than "lbfgs" also have the default 500, not the 50 of MLEModel.fit
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        _ar1_factor_data(nobs=30, k_endog=3), idiosyncratic_ar1=False
+    )
+    msg = r"EM reached maximum number of iterations \(500\)"
+    with pytest.warns(ConvergenceWarning, match=msg):
+        res = mod.fit(tolerance=-1.0)
+    assert_equal(res.mle_retvals.iter, 500)
+    assert_equal(res.mle_settings.maxiter, 500)
+    res = mod.fit(method="bfgs", warn_convergence=False)
+    assert_equal(res.mle_settings["maxiter"], 500)
 
 
 @pytest.mark.filterwarnings("ignore:Log-likelihood decreased")
@@ -2121,18 +2171,6 @@ def test_ar6_no_quarterly():
     llf_dfm = mod_dfm.loglike(np.r_[1, params, 0.0])
     assert_allclose(llf_dfm, llf_ar)
 
-    # Monte Carlo-type test, skipped by default
-    if not SKIP_MONTE_CARLO_TESTS:
-        # Test for MLE fitting: this is a Monte Carlo test, which requires a
-        # large sample size; e.g., use nobs=10000 for atol=1e-2
-        res_dfm = mod_dfm.fit()
-        actual = res_dfm.params
-        # normalize loading = 1, which requires us to multiply std. dev. of
-        # factor (which is `actual[-2]`) by the estimated loading (`actual[0]`)
-        actual[-2] *= actual[0]
-        actual[0] = 1
-        assert_allclose(res_dfm.params[1:-1], params, atol=1e-2)
-
 
 def test_idiosyncratic_ar1_False():
     # Test the case with idiosyncratic_ar1=False (which is not tested in
@@ -2190,31 +2228,8 @@ def test_idiosyncratic_ar1_False():
     #   estimates of which are not modified to account for the updated design
     #   matrix within this iteration)
     #
-    # So instead, we'll just use a Monte Carlo-type test
-
-    # Monte Carlo-type test, skipped by default
-    if not SKIP_MONTE_CARLO_TESTS:
-        # Test for MLE fitting: this is a Monte Carlo test, which requires a
-        # quite large sample size; e.g., use nobs=50000 for atol=1e-1
-        res_dfm = mod_dfm.fit()
-        actual_dfm = res_dfm.params.copy()
-        # normalize loadings and factor std dev.
-        scalar = actual_dfm[0] / params_dfm[0]
-        actual_dfm[11] *= scalar
-        actual_dfm[:10] /= scalar
-        assert_allclose(actual_dfm, params_dfm, atol=1e-1)
-
-        res_dfm_ar1 = mod_dfm_ar1.fit()
-        actual_dfm_ar1 = res_dfm_ar1.params.copy()
-        # normalize loadings and factor std dev.
-        scalar = actual_dfm_ar1[0] / params_dfm[0]
-        actual_dfm_ar1[11] *= scalar
-        actual_dfm_ar1[:10] /= scalar
-        assert_allclose(actual_dfm_ar1, params_dfm_ar1, atol=1e-1)
-
-        # Check the methods against each other
-        desired = np.r_[actual_dfm_ar1[:12], actual_dfm_ar1[-10:]]
-        assert_allclose(actual_dfm, desired, atol=1e-1)
+    # So instead, there is a Monte Carlo-type test in
+    # dynamic_factor_mq_simulation_check.py
 
 
 def test_invalid_standardize_1d():
@@ -3186,6 +3201,107 @@ def test_start_params_nonstationary_factor_var():
     assert_allclose(start[cov_names], desired)
 
 
+@pytest.mark.parametrize("n_quarters", [3, 5, 6])
+def test_start_params_short_quarterly_series(n_quarters):
+    # With at most 5 quarterly observations, the regression of a quarterly
+    # variable on its factor and 4 lags has no residual degrees of freedom,
+    # while the restricted regression of the start values has some. The start
+    # value of the loading is the least squares coefficient of the quarterly
+    # data on the factor aggregated with the weights 1, 2, 3, 2, 1
+    endog_M = _ar1_factor_data(nobs=3 * n_quarters, k_endog=2)
+    endog_Q = _quarterly_series([0.5, -0.3, 0.8, 0.1, 0.4, -0.6][:n_quarters])
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        endog_M, endog_quarterly=endog_Q, factors=1, idiosyncratic_ar1=False
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        start = pd.Series(mod.start_params, index=mod.param_names)
+
+    factor = PCA(mod.endog[:, :2], ncomp=1, method="eig", normalize=False).factors
+    aggregated = np.convolve(factor[:, 0], [1, 2, 3, 2, 1])[: mod.nobs]
+    endog = mod.endog[:, 2]
+    observed = ~np.isnan(endog)
+    desired = aggregated[observed] @ endog[observed]
+    desired /= aggregated[observed] @ aggregated[observed]
+    assert_allclose(start["loading.0->q"], desired, rtol=1e-10)
+
+
+@pytest.mark.parametrize("idiosyncratic_ar1", [True, False])
+@pytest.mark.parametrize(
+    "name, k_observed, standardize",
+    [("q", 1, True), ("q", 0, True), ("q", 0, False), ("y1", 1, True)],
+    ids=["one-quarter", "no-quarter", "no-quarter-raw", "one-month"],
+)
+def test_unobserved_variable_raises(name, k_observed, standardize, idiosyncratic_ar1):
+    # A variable without observed values, or with one observed value, which
+    # has no standard deviation, cannot be estimated. It raised for dropped
+    # observations, non-finite data or a singular matrix.
+    endog_M = _ar1_factor_data(nobs=24, k_endog=2)
+    endog_Q = _quarterly_series([0.5, -0.3, 0.8, 0.1, 0.4, -0.6, 0.2, -0.1])
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        endog_M, endog_quarterly=endog_Q, idiosyncratic_ar1=idiosyncratic_ar1
+    )
+    params = mod.start_params
+
+    unobserved = np.r_[0:3, 3 + k_observed : 24]
+    if name == "q":
+        endog_Q.iloc[unobserved[unobserved < 8]] = np.nan
+    else:
+        endog_M.iloc[unobserved, 0] = np.nan
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "These variables have a single", ValueWarning)
+        mod = dynamic_factor_mq.DynamicFactorMQ(
+            endog_M,
+            endog_quarterly=endog_Q,
+            idiosyncratic_ar1=idiosyncratic_ar1,
+            standardize=standardize,
+        )
+    assert np.isnan(mod.endog[:, mod.endog_names.index(name)]).all()
+    match = rf"have no observed values in the model: \['{name}'\]"
+    with pytest.raises(MissingDataError, match=match):
+        _ = mod.start_params
+    with pytest.raises(MissingDataError, match=match):
+        mod.fit()
+    with pytest.raises(MissingDataError, match=match):
+        mod.fit_em(start_params=params)
+
+    # The variable is missing in the Kalman filter, which needs no data for it
+    assert np.isfinite(mod.loglike(params))
+
+
+@pytest.mark.parametrize("use_pandas", [True, False])
+def test_single_observation_warns(use_pandas):
+    # The standard deviation of one observation is not defined, and the
+    # observation was treated as missing without a warning
+    endog_M = _ar1_factor_data(nobs=24, k_endog=3)
+    endog_M.iloc[4:, 0] = np.nan
+    endog_M.iloc[:23, 2] = np.nan
+    names = ["y1", "y2", "y3"]
+    endog = endog_M.set_axis(names, axis=1) if use_pandas else endog_M.to_numpy()
+    with pytest.warns(ValueWarning, match=r"treated as missing: \['y3'\]") as record:
+        mod = dynamic_factor_mq.DynamicFactorMQ(endog)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert np.isnan(mod.endog[:, 2]).all()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        # The observation is used, or there is none
+        for standardize in (False, (np.zeros(3), np.ones(3))):
+            mod = dynamic_factor_mq.DynamicFactorMQ(endog, standardize=standardize)
+            assert_allclose(mod.endog[-1, 2], endog_M.iloc[-1, 2])
+        endog_M.iloc[-1, 2] = np.nan
+        dynamic_factor_mq.DynamicFactorMQ(endog_M)
+
+        # Extending a model with one new period keeps its standardization
+        endog = _ar1_factor_data(nobs=24, k_endog=2)
+        mod = dynamic_factor_mq.DynamicFactorMQ(endog.iloc[:23])
+        res = mod.smooth(mod.start_params)
+        res.append(endog.iloc[23:])
+        res.extend(endog.iloc[23:])
+        res.forecast(1)
+
+
 def test_loading_constraints():
     # The restrictions 2 A - B = 0, 3 A - C = 0, 2 A - D = 0 and A - E = 0 on
     # the loadings [A, B, C, D, E] of a quarterly variable, in the matrix
@@ -3534,8 +3650,10 @@ def test_fit_em_full_output_and_summary():
     assert "EM Iterations" not in str(res_short.summary())
 
 
-def _two_block_results():
-    endog = _ar1_factor_data()
+def _two_block_results(use_pandas=True):
+    # The names y1, y2 and y3 of the columns of the DataFrame are also the
+    # default names of the variables of an ndarray
+    endog = _ar1_factor_data(use_pandas=use_pandas)
     factors = {"y1": ["g", "b"], "y2": ["g", "b"], "y3": ["g"]}
     mod = dynamic_factor_mq.DynamicFactorMQ(
         endog, factors=factors, idiosyncratic_ar1=False
@@ -3543,33 +3661,41 @@ def _two_block_results():
     return endog, factors, mod.smooth(mod.start_params)
 
 
-def test_coefficients_of_determination_property():
+@pytest.mark.parametrize("use_pandas", [True, False])
+def test_coefficients_of_determination_property(use_pandas):
     # With one factor and a constant, R-squared is the squared correlation
     # of the variable and the (smoothed) factor; NaN if the variable does not
-    # load on the factor
-    endog, factors, res = _two_block_results()
+    # load on the factor. Without pandas data, the variables have the default
+    # names (this raised an AttributeError)
+    endog, factors, res = _two_block_results(use_pandas)
     actual = res.coefficients_of_determination
 
-    smoothed = res.factors.smoothed
+    endog = np.asarray(endog)
+    smoothed = np.asarray(res.factors.smoothed)
+    endog_names = ["y1", "y2", "y3"]
     desired = np.full((3, 2), np.nan)
-    for i, endog_name in enumerate(endog.columns):
+    for i, endog_name in enumerate(endog_names):
         for j, factor_name in enumerate(["g", "b"]):
             if factor_name in factors[endog_name]:
-                corr = np.corrcoef(endog[endog_name], smoothed[factor_name])
+                corr = np.corrcoef(endog[:, i], smoothed[:, j])
                 desired[i, j] = corr[0, 1] ** 2
-    assert_equal(actual.index.tolist(), endog.columns.tolist())
+    assert_equal(actual.index.tolist(), endog_names)
     assert_equal(actual.columns.tolist(), ["g", "b"])
     assert_allclose(actual, desired)
 
 
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("use_pandas", [True, False])
 @pytest.mark.parametrize("endog_labels", [True, False])
 @pytest.mark.parametrize("method", ["individual", "joint"])
-def test_plot_coefficients_of_determination_labels(close_figures, method, endog_labels):
+def test_plot_coefficients_of_determination_labels(
+    close_figures, method, endog_labels, use_pandas
+):
     # One panel per factor ("individual") or one panel ("joint"), with a bar
     # for the R-squared of each variable; only the last panel has the names
-    # of the variables, and only with endog_labels=True
-    endog, _, res = _two_block_results()
+    # of the variables, and only with endog_labels=True. Without pandas data,
+    # the names are the default names (this raised an AttributeError)
+    _, _, res = _two_block_results(use_pandas)
     fig = res.plot_coefficients_of_determination(
         method=method, endog_labels=endog_labels
     )
@@ -3586,7 +3712,7 @@ def test_plot_coefficients_of_determination_labels(close_figures, method, endog_
         assert all(label.get_text() == "" for label in ax.get_xticklabels())
     labels = [label.get_text() for label in fig.axes[-1].get_xticklabels()]
     if endog_labels:
-        assert_equal(labels, endog.columns.tolist())
+        assert_equal(labels, ["y1", "y2", "y3"])
     else:
         assert all(label == "" for label in labels)
 
@@ -3619,6 +3745,94 @@ def test_results_factors_filtered_and_smoothed(method):
         assert_allclose(
             factors.smoothed_cov.to_numpy().ravel(), res_df.smoothed_state_cov[0, 0]
         )
+
+
+def _two_block_lag_results(method, use_pandas):
+    # Two factors, which are two of the seven states (g, L1.g, b, L1.b and
+    # three idiosyncratic states), at fixed parameters
+    endog = _ar1_factor_data(use_pandas=use_pandas)
+    factors = {"y1": ["g", "b"], "y2": ["g", "b"], "y3": ["g"]}
+    mod = dynamic_factor_mq.DynamicFactorMQ(endog, factors=factors, factor_orders=2)
+    params = dynamic_factor_mq.DynamicFactorMQ(
+        _ar1_factor_data(), factors=factors, factor_orders=2
+    ).start_params
+    return getattr(mod, method)(params)
+
+
+@pytest.mark.parametrize("method", ["filter", "smooth"])
+def test_results_factors_ndarray(method):
+    # Without pandas data, the factor estimates are ndarrays with the values
+    # of those of the same data in a DataFrame, and the covariance matrices
+    # have the shape (nobs, k_factors, k_factors) (this raised an
+    # AttributeError)
+    res = _two_block_lag_results(method, use_pandas=False)
+    res_pd = _two_block_lag_results(method, use_pandas=True)
+    names = ["g", "b"]
+    assert_equal(res.model.factor_names, names)
+    assert_equal(res.model.k_states, 7)
+
+    factors = res.factors
+    factors_pd = res_pd.factors
+    periods = res_pd.model._index
+    which = ["filtered"] if method == "filter" else ["filtered", "smoothed"]
+    for name in which:
+        assert isinstance(factors[name], np.ndarray)
+        assert_allclose(factors[name], factors_pd[name][names], rtol=1e-12)
+        cov_pd = factors_pd[f"{name}_cov"]
+        desired = [cov_pd.xs(period, level=1).loc[names, names] for period in periods]
+        assert_equal(factors[f"{name}_cov"].shape, (len(periods), 2, 2))
+        assert_allclose(factors[f"{name}_cov"], np.stack(desired), rtol=1e-12)
+    if method == "filter":
+        assert factors.smoothed is None
+        assert factors.smoothed_cov is None
+
+
+@pytest.mark.parametrize("which", ["filtered", "smoothed"])
+@pytest.mark.parametrize("method", ["individual", "joint", "cumulative"])
+def test_coefficients_of_determination_ndarray(method, which):
+    # Without pandas data, the R-squared values are those of the same data in
+    # a DataFrame, whose columns have the default names y1, y2 and y3 of the
+    # variables (this raised an AttributeError)
+    res = _two_block_lag_results("smooth", use_pandas=False)
+    res_pd = _two_block_lag_results("smooth", use_pandas=True)
+    actual = res.get_coefficients_of_determination(method=method, which=which)
+    desired = res_pd.get_coefficients_of_determination(method=method, which=which)
+    if method == "joint":
+        assert_series_equal(actual, desired, rtol=1e-12)
+    else:
+        assert_frame_equal(actual, desired, rtol=1e-12)
+        # NaN only where a variable does not load on a factor
+        nan = [[False, False], [False, False], [False, True]]
+        assert_equal(np.isnan(actual.to_numpy()), nan)
+
+
+@pytest.mark.parametrize("method", ["individual", "joint", "cumulative"])
+@pytest.mark.parametrize("use_frame", [False, True], ids=["series", "frame"])
+def test_coefficients_of_determination_single_variable(use_frame, method):
+    # One variable in a Series or a one-column DataFrame: R-squared is the
+    # squared correlation of the variable and the factor, with the name of the
+    # variable as the index (this raised a TypeError)
+    endog = _ar1_factor_data(k_endog=1)["y1"]
+    if use_frame:
+        endog = endog.to_frame()
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        endog, idiosyncratic_ar1=False, standardize=False
+    )
+    # loading, factor AR(1) coefficient, Cholesky factor of the factor
+    # variance, idiosyncratic variance
+    res = mod.smooth([0.5, 0.5, 1.0, 2.0])
+    actual = res.get_coefficients_of_determination(method=method)
+
+    corr = np.corrcoef(np.squeeze(endog.to_numpy()), res.factors.smoothed["0"])
+    desired = corr[0, 1] ** 2
+    # The variance of the noise keeps R-squared clearly below 1
+    assert desired < 0.95
+    assert_equal(actual.index.tolist(), ["y1"])
+    if method == "joint":
+        assert_allclose(actual, [desired])
+    else:
+        assert_equal(actual.columns.tolist(), ["0"])
+        assert_allclose(actual, [[desired]])
 
 
 def test_news_common_states():
@@ -3757,8 +3971,8 @@ def test_init_t0_standardize(case):
             index = endog.index
             index_t0 = pd.period_range(start="1999-12", periods=13, freq="M")
         elif case == "datetime":
-            index = pd.date_range(start="2000-01-31", periods=12, freq=MONTH_END)
-            index_t0 = pd.date_range(start="1999-12-31", periods=13, freq=MONTH_END)
+            index = pd.date_range(start="2000-01-31", periods=12, freq="ME")
+            index_t0 = pd.date_range(start="1999-12-31", periods=13, freq="ME")
         elif case == "range":
             index = pd.RangeIndex(12)
         else:
@@ -3782,7 +3996,7 @@ def test_init_t0_standardize(case):
 
 def test_init_t0_datetime_index_without_freq():
     endog = _ar1_factor_data(nobs=12)
-    dates = pd.date_range(start="2000-01-31", periods=13, freq=MONTH_END)
+    dates = pd.date_range(start="2000-01-31", periods=13, freq="ME")
     endog.index = pd.DatetimeIndex(dates.delete(5))
     with pytest.raises(ValueError, match="requires a date index with a frequency"):
         dynamic_factor_mq.DynamicFactorMQ(endog, init_t0=True)
@@ -4161,6 +4375,121 @@ def test_factor_orders_zero_quarterly(idiosyncratic_ar1):
     assert_allclose(res_em.params[names], res1_em.params[names], rtol=1e-10)
     # The iteration changed the parameters, so that the test discriminates
     assert_(np.abs(res_em.params[names] - params[names]).max() > 0.1)
+
+
+@pytest.mark.parametrize(
+    "values, factor_multiplicities, factor_names",
+    [
+        (["global"] * 3, None, ["global"]),
+        (["global"] * 6, None, ["global"]),
+        (["ab"] * 3, None, ["ab"]),
+        (["g"] * 3, None, ["g"]),
+        (
+            ["global", ["global", "local"], "global", ("global", "local")],
+            {"global": 2},
+            ["global.1", "global.2", "local"],
+        ),
+    ],
+    ids=["global-3", "global-6", "two-letters", "one-letter", "mixed"],
+)
+def test_factors_dict_str_value(values, factor_multiplicities, factor_names):
+    # A str value in a `factors` dictionary is the name of one factor, as a
+    # list with that name is. It was split into its characters: "global" for
+    # three variables raised "Number of factors (6) cannot be greater than",
+    # and for six variables gave the factors g, l, o, b, a and l
+    endog = _ar1_factor_data(nobs=30, k_endog=len(values))
+    factors = dict(zip(endog.columns, values, strict=True))
+    factors_list = {
+        name: [value] if isinstance(value, str) else value
+        for name, value in factors.items()
+    }
+    kwargs = {"factor_multiplicities": factor_multiplicities}
+    mod = dynamic_factor_mq.DynamicFactorMQ(endog, factors=factors, **kwargs)
+    mod_list = dynamic_factor_mq.DynamicFactorMQ(endog, factors=factors_list, **kwargs)
+    assert_equal(mod.factor_names, factor_names)
+    assert_equal(mod.k_factors, len(factor_names))
+    assert_equal(mod.param_names, mod_list.param_names)
+    assert_frame_equal(mod.endog_factor_map, mod_list.endog_factor_map)
+    assert_series_equal(mod.factor_block_orders, mod_list.factor_block_orders)
+    params = mod_list.start_params
+    assert_allclose(mod.start_params, params, rtol=1e-12)
+    res = mod.smooth(params)
+    res_list = mod_list.smooth(params)
+    assert_allclose(res.llf, res_list.llf, rtol=1e-12)
+    assert_allclose(res.smoothed_state, res_list.smoothed_state, rtol=1e-12)
+
+
+@pytest.mark.parametrize("values", [["", "f", "f"], [""] * 3], ids=["one", "all"])
+def test_factors_dict_empty_str_value(values):
+    # An empty str names no factor, so that its variable is mapped to no
+    # factor, as with an empty list; it gave a factor named ""
+    endog = _ar1_factor_data(nobs=30, k_endog=3)
+    factors = dict(zip(endog.columns, values, strict=True))
+    msg = "Each observed variable must be mapped to at least one factor"
+    with pytest.raises(ValueError, match=msg):
+        dynamic_factor_mq.DynamicFactorMQ(endog, factors=factors)
+
+
+def test_factors_dict_empty_str_in_list():
+    # A list with an empty str names the factor "", which is the model with
+    # one global factor
+    endog = _ar1_factor_data(nobs=30, k_endog=3)
+    factors = {name: [""] for name in endog.columns}
+    mod = dynamic_factor_mq.DynamicFactorMQ(endog, factors=factors)
+    mod_global = dynamic_factor_mq.DynamicFactorMQ(endog, factors=1)
+    assert_equal(mod.factor_names, [""])
+    params = mod_global.start_params
+    assert_allclose(mod.start_params, params, rtol=1e-12)
+    assert_allclose(mod.loglike(params), mod_global.loglike(params), rtol=1e-12)
+
+
+@pytest.mark.parametrize("position", ["first", "last"])
+def test_factor_orders_empty_block(position):
+    # An empty factor block, (), contains no factors and adds nothing to the
+    # model; it is deprecated. It gave two RuntimeWarnings when the model was
+    # created, and the starting parameters failed with an UnboundLocalError
+    # (first block) or a shape mismatch (last block)
+    endog = _ar1_factor_data(nobs=30, k_endog=3)
+    blocks = [((), 1), (("0",), 1)]
+    if position == "last":
+        blocks.reverse()
+    with pytest.warns(FutureWarning, match=r"The factor block \(\) in") as record:
+        mod = dynamic_factor_mq.DynamicFactorMQ(endog, factor_orders=dict(blocks))
+    assert_equal([warning.category for warning in record], [FutureWarning])
+    match = r"the factor block \(\), which contains no factors"
+    with pytest.raises(ValueError, match=match):
+        _ = mod.start_params
+    with pytest.raises(ValueError, match=match):
+        mod.fit(disp=False)
+
+    # With given parameters, it is the model without the empty block
+    mod1 = dynamic_factor_mq.DynamicFactorMQ(endog, factor_orders=1)
+    params = mod1.start_params
+    res = mod.smooth(params)
+    res1 = mod1.smooth(params)
+    assert_allclose(res.llf, res1.llf, rtol=1e-12)
+    assert_allclose(res.smoothed_state, res1.smoothed_state, rtol=1e-12)
+
+
+def test_factor_orders_empty_block_order_zero():
+    # With quarterly variables, an empty block of order 0 gives the starting
+    # parameters and the fit of the model without it (and the FutureWarning)
+    endog = _ar1_factor_data(nobs=30, k_endog=3)
+    quarterly = _quarterly_series(np.sin(np.arange(10.0)))
+    with pytest.warns(FutureWarning, match=r"The factor block \(\) in"):
+        mod = dynamic_factor_mq.DynamicFactorMQ(
+            endog, endog_quarterly=quarterly, factor_orders={(): 0, ("0",): 1}
+        )
+    mod1 = dynamic_factor_mq.DynamicFactorMQ(
+        endog, endog_quarterly=quarterly, factor_orders=1
+    )
+    assert_allclose(mod.start_params, mod1.start_params, rtol=1e-12)
+    with pytest.warns(ConvergenceWarning, match="EM reached maximum"):
+        res = mod.fit(maxiter=2, disp=False)
+    with pytest.warns(ConvergenceWarning, match="EM reached maximum"):
+        res1 = mod1.fit(maxiter=2, disp=False)
+    assert_allclose(res.params.to_numpy(), res1.params.to_numpy(), rtol=1e-10)
+    assert_allclose(res.llf, res1.llf, rtol=1e-12)
 
 
 @pytest.mark.parametrize(

@@ -35,7 +35,9 @@ import numpy as np
 import pandas as pd
 from pandas import Index, MultiIndex
 
+from statsmodels.tools._validation import array_like
 import statsmodels.tools.data as data_util
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def combine_indices(groups, prefix="", sep=".", return_labels=False):
@@ -157,12 +159,16 @@ def group_sums(x, group, use_bincount=True):
     Both code paths previously disagreed on orientation (``use_bincount``
     returned ``(n_features, n_groups)``). They now both return
     ``(n_groups, n_features)`` so indexing by group id works (GH9921).
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    x = np.asarray(x)
+    x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
     group = np.asarray(group).squeeze()
-    if x.ndim == 1:
-        x = x[:, None]
-    elif x.ndim > 2 and use_bincount:
+    if x.ndim > 2 and use_bincount:
         raise ValueError("not implemented yet")
 
     if use_bincount:
@@ -220,7 +226,7 @@ def group_sums_dummy(x, group_dummy):
         "0.18 is released. Use the matrix product np.asarray(x).T @ "
         "group_dummy instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     x = np.asarray(x)
     # A matrix product: * is element-wise for ndarrays and scipy sparse arrays
@@ -455,7 +461,7 @@ class Group:
             "statsmodels 0.18 is released. Create the Group from a tuple of "
             "the group labels instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         if isinstance(other, Group):
             other = other.group
@@ -610,7 +616,7 @@ class GroupSorted(Group):
             "statsmodels 0.18 is released. Compute the positions from "
             "groupidx instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         low, upp = np.asarray(self.groupidx).T
         lag_idx = upp - lag
@@ -852,7 +858,7 @@ class Grouping:
             "Grouping.reindex is deprecated and will be removed after "
             "statsmodels 0.18 is released. Create a new Grouping instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         # NOTE: this is not of much use if the rest of the data does not change
         if index is None:

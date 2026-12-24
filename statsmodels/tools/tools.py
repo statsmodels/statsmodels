@@ -7,8 +7,10 @@ from numpy.lib.array_utils import normalize_axis_index
 import pandas as pd
 import scipy.linalg
 
+from statsmodels.tools._validation import array_like, int_like, string_like
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.validation import array_like, int_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def asstr2(s):
@@ -36,7 +38,7 @@ def asstr2(s):
         "asstr2 is deprecated and will be removed after statsmodels 0.18 is "
         'released. Use str, or bytes.decode("latin1") for bytes.',
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     if isinstance(s, str):
         return s
@@ -77,18 +79,19 @@ def drop_missing(y, x=None, axis=1):
 
     .. versionchanged:: 0.16.0
        A negative `axis` works. It used to raise an error.
+
+       A scalar `y` is used as a single observation, it raised an error before.
+       None raises a ``TypeError``. A DataFrame with a nullable dtype, such as
+       ``Float64``, that holds missing values can be used, it raised a
+       ``TypeError`` before.
     """
-    y = np.asarray(y)
-    if y.ndim == 1:
-        y = y[:, None]
+    y = array_like(y, "y", dtype=None, mindim=2)
     axis = normalize_axis_index(int_like(axis, "axis", strict=True), 2)
     # ``axis`` is reduced when looking for missing values, so the observations
     # that are kept must be selected along the other axis.
     keep_axis = 1 - axis
     if x is not None:
-        x = np.array(x)
-        if x.ndim == 1:
-            x = x[:, None]
+        x = array_like(x, "x", dtype=None, mindim=2)
         keepidx = np.logical_and(~np.isnan(y).any(axis), ~np.isnan(x).any(axis))
         return (
             np.compress(keepidx, y, axis=keep_axis),
@@ -238,7 +241,7 @@ def pinv_extended(x, rcond=1e-15):
     -----
     Code adapted from numpy.
     """
-    x = np.asarray(x)
+    x = array_like(x, "x", dtype=np.floating)
     x = x.conjugate()
     u, s, vt = np.linalg.svd(x, False)
     s_orig = np.copy(s)
@@ -288,6 +291,32 @@ def _pinv_extended_scaled(x):
     return pinv / scale, singular_values
 
 
+def _pinv_rank(x):
+    """
+    Pseudo-inverse and rank of a square matrix scaled to a unit diagonal
+
+    Parameters
+    ----------
+    x : ndarray
+        The square matrix to invert, such as the information matrix of the
+        free parameters, which is empty if every parameter is fixed.
+
+    Returns
+    -------
+    ndarray
+        The pseudo-inverse of `x`, see `_pinv_extended_scaled`. An empty
+        matrix for an empty `x`.
+    int
+        The rank of `x`, decided from the singular values of the scaled
+        matrix. 0 for an empty `x`.
+    """
+    # pinv_extended raises for an empty matrix
+    if x.size == 0:
+        return np.zeros_like(x), 0
+    pinv, singular_values = _pinv_extended_scaled(x)
+    return pinv, np.linalg.matrix_rank(np.diag(singular_values))
+
+
 def recipr(x):
     """
     Reciprocal of an array with entries less than or equal to 0 set to 0
@@ -302,8 +331,16 @@ def recipr(x):
     ndarray
         The array with 0-filled reciprocals.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     """
-    x = np.asarray(x)
+    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
     out = np.zeros_like(x, dtype=np.float64)
     nans = np.isnan(x.flat)
     pos = ~nans
@@ -327,8 +364,16 @@ def recipr0(x):
     ndarray
         The array with 0-filled reciprocals.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     """
-    x = np.asarray(x)
+    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
     out = np.zeros_like(x, dtype=np.float64)
     nans = np.isnan(x.flat)
     non_zero = ~nans
@@ -388,7 +433,14 @@ def fullrank(x, r=None):
     If the rank of x is known it can be specified as r -- no check
     is made to ensure that this really is the rank of x.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     """
+    x = array_like(x, "x", dtype=np.floating, allow_complex=False)
     if r is None:
         r = np.linalg.matrix_rank(x)
 
@@ -460,7 +512,15 @@ def nan_dot(A, B):
     .. versionchanged:: 0.16.0
 
        Two 1d arrays are accepted. They raised a TypeError.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `A` and `B` are converted to double. Two integer arrays
+       raised a ValueError, and two boolean arrays gave a boolean result.
     """
+    # A floating A makes the product floating, so that it does not overflow
+    # and can hold the nan of nan * nonzero
+    A = _to_float(A)
     # Find out who should be nan due to nan * nonzero
     should_be_nan_1 = np.dot(np.isnan(A), (B != 0))
     should_be_nan_2 = np.dot((A != 0), np.isnan(B))

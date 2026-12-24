@@ -47,7 +47,9 @@ import warnings
 import numpy as np
 from scipy import special, stats
 
-from statsmodels.tools.validation import float_like
+from statsmodels.tools._validation import float_like
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 doc_params = """\
 Parameters
@@ -58,6 +60,12 @@ Parameters
         (m, 1) for m points.
     sample : array_like
         1-d sample from which the kernel estimate is computed.
+
+        .. versionchanged:: 0.16.0
+
+           Complex ``x`` and ``sample`` with a nonzero imaginary part are
+           deprecated and give a ``FutureWarning``. They will raise a
+           ``TypeError`` after statsmodels 0.18 is released.
     bw : float
         Bandwidth parameter, there is currently no default value for it.
         ``bw`` has to be positive.
@@ -123,6 +131,10 @@ def pdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
            on both axes, the evaluation points and the sample. Previously a
            sample with more than ``batch_size * 1000`` observations raised an
            error. A single-element ``x`` now always returns a scalar.
+
+       Complex ``x`` and ``sample`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
 
     Returns
     -------
@@ -243,6 +255,10 @@ def cdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
            on both axes, the evaluation points and the sample. Previously a
            sample with more than ``batch_size * 1000`` observations raised an
            error. A single-element ``x`` now always returns a scalar.
+
+       Complex ``x`` and ``sample`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
 
     Returns
     -------
@@ -394,7 +410,7 @@ def _check_bw(bw):
             f"bw={float(bw)}. After statsmodels 0.18 is released, a bool will "
             "raise a TypeError. Pass a positive float instead.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         bw = float(bw)
     bw = float_like(bw, "bw")
@@ -441,7 +457,7 @@ def _warn_deprecated_kernel(name, replacement):
         f"{name} is not used. It is deprecated and will be removed after "
         f"statsmodels 0.18 is released. Use {replacement} instead.",
         FutureWarning,
-        stacklevel=3,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 
@@ -547,7 +563,7 @@ def _check_weights_sum(weights):
             "their sum, which changes the estimate. Divide the weights by "
             "their sum to get that estimate now and to avoid this warning.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
 
@@ -560,6 +576,8 @@ def _beta_pdf(sample, a, b):
 
 def kernel_pdf_beta(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Beta kernel for density, pdf, estimation
     return _beta_pdf(sample, x / bw + 1, (1 - x) / bw + 1)
 
@@ -587,6 +605,8 @@ kernel_pdf_beta.__doc__ = f"""\
 
 def kernel_cdf_beta(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Beta kernel for cumulative distribution, cdf, estimation
     return stats.beta.sf(sample, x / bw + 1, (1 - x) / bw + 1)
 
@@ -614,6 +634,8 @@ kernel_cdf_beta.__doc__ = f"""\
 
 def kernel_pdf_beta2(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Beta kernel for density, pdf, estimation with boundary corrections
 
     # a = 2 * bw**2 + 2.5 -
@@ -681,6 +703,8 @@ kernel_pdf_beta2.__doc__ = f"""\
 
 def kernel_cdf_beta2(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Beta kernel for cdf estimation with boundary correction
 
     # a = 2 * bw**2 + 2.5 -
@@ -739,6 +763,8 @@ kernel_cdf_beta2.__doc__ = f"""\
 
 def kernel_pdf_gamma(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Gamma kernel for density, pdf, estimation
     pdfi = stats.gamma.pdf(sample, x / bw + 1, scale=bw)
     return pdfi
@@ -767,6 +793,8 @@ kernel_pdf_gamma.__doc__ = f"""\
 
 def kernel_cdf_gamma(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Gamma kernel for cumulative distribution, cdf, estimation
     # The cdf estimate is the mean of the probability that a variable with the
     # kernel distribution at x exceeds the sample points, see cdf_kernel_asym.
@@ -797,6 +825,8 @@ kernel_cdf_gamma.__doc__ = f"""\
 
 def kernel_pdf_gamma2(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Gamma kernel for density, pdf, estimation with boundary correction
     if np.size(x) == 1:
         # without vectorizing, easier to read
@@ -844,6 +874,8 @@ kernel_pdf_gamma2.__doc__ = f"""\
 
 def kernel_cdf_gamma2(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Gamma kernel for cdf estimation with boundary correction
     if np.size(x) == 1:
         # without vectorizing
@@ -1024,6 +1056,8 @@ def _recipinvgauss_kernel(x, sample, bw, method):
 
 def kernel_pdf_invgamma(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Inverse gamma kernel for density, pdf, estimation
     at_zero, x = _split_at_zero(x)
     pdf = stats.invgamma.pdf(sample, 1 / bw + 1, scale=x / bw)
@@ -1052,6 +1086,8 @@ kernel_pdf_invgamma.__doc__ = f"""\
 
 def kernel_cdf_invgamma(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Inverse gamma kernel for cumulative distribution, cdf, estimation
     at_zero, x = _split_at_zero(x)
     cdf = stats.invgamma.sf(sample, 1 / bw + 1, scale=x / bw)
@@ -1079,6 +1115,8 @@ kernel_cdf_invgamma.__doc__ = f"""\
 
 def kernel_pdf_invgauss(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Inverse gaussian kernel for density, pdf, estimation
     at_zero, x = _split_at_zero(x)
     m = x
@@ -1146,6 +1184,8 @@ def kernel_pdf_invgauss_(x, sample, bw):
 
 def kernel_cdf_invgauss(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Inverse gaussian kernel for cumulative distribution, cdf, estimation
     at_zero, x = _split_at_zero(x)
     m = x
@@ -1175,6 +1215,8 @@ kernel_cdf_invgauss.__doc__ = f"""\
 
 def kernel_pdf_recipinvgauss(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Reciprocal inverse gaussian kernel for density, pdf, estimation
     return _recipinvgauss_kernel(x, sample, bw, "pdf")
 
@@ -1260,6 +1302,8 @@ def kernel_pdf_recipinvgauss_(x, sample, bw):
 
 def kernel_cdf_recipinvgauss(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Reciprocal inverse gaussian kernel for cdf estimation
     return _recipinvgauss_kernel(x, sample, bw, "sf")
 
@@ -1292,6 +1336,8 @@ kernel_cdf_recipinvgauss.__doc__ = f"""\
 
 def kernel_pdf_bs(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Birnbaum Saunders (normal) kernel for density, pdf, estimation
     at_zero, x = _split_at_zero(x)
     pdf = stats.fatiguelife.pdf(sample, bw, scale=x)
@@ -1320,6 +1366,8 @@ kernel_pdf_bs.__doc__ = f"""\
 
 def kernel_cdf_bs(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Birnbaum Saunders (normal) kernel for cdf estimation
     at_zero, x = _split_at_zero(x)
     cdf = stats.fatiguelife.sf(sample, bw, scale=x)
@@ -1350,6 +1398,8 @@ kernel_cdf_bs.__doc__ = f"""\
 
 def kernel_pdf_lognorm(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Log-normal kernel for density, pdf, estimation
 
     # need shape-scale parameterization for scipy
@@ -1389,6 +1439,8 @@ kernel_pdf_lognorm.__doc__ = f"""\
 
 def kernel_cdf_lognorm(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Log-normal kernel for cumulative distribution, cdf, estimation
 
     # need shape-scale parameterization for scipy
@@ -1468,6 +1520,8 @@ def kernel_pdf_lognorm_(x, sample, bw):
 
 def kernel_pdf_weibull(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Weibull kernel for density, pdf, estimation
 
     # need shape-scale parameterization for scipy
@@ -1500,6 +1554,8 @@ kernel_pdf_weibull.__doc__ = f"""\
 
 def kernel_cdf_weibull(x, sample, bw):
     bw = _check_bw(bw)
+    x = _check_complex(x, "x")
+    sample = _check_complex(sample, "sample")
     # Weibull kernel for cumulative distribution, cdf, estimation
 
     # need shape-scale parameterization for scipy

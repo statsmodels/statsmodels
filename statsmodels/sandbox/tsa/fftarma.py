@@ -34,6 +34,7 @@ import numpy as np
 from numpy import fft
 
 from statsmodels.graphics.utils import _import_mpl
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # from try_var_convolve import maxabs
 from statsmodels.tsa.arima_process import ArmaProcess
@@ -85,7 +86,7 @@ class ArmaFft(ArmaProcess):
             '(periodogram with normalization="2pi", acovf) or '
             "scipy.signal.lfilter instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         # duplicates now that are subclassing ArmaProcess
         super().__init__(ar, ma)
@@ -446,7 +447,7 @@ def spdar1(ar, w):
         "statsmodels.tsa.arima_process.arma_periodogram with "
         'normalization="2pi" instead.',
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     if np.ndim(ar) == 0:
         rho = ar

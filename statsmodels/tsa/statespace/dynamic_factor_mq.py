@@ -4,7 +4,7 @@ Dynamic factor model
 Author: Chad Fulton
 License: BSD-3
 """
-from statsmodels.compat.pandas import MONTH_END, QUARTER_END
+from statsmodels.compat.pandas import deprecate_kwarg
 
 from collections import OrderedDict
 from copy import deepcopy
@@ -22,10 +22,16 @@ from statsmodels.iolib.tableformatting import fmt_params
 from statsmodels.multivariate.pca import PCA
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import int_like, is_int_like, string_like
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, EstimationWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    EstimationWarning,
+    MissingDataError,
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import int_like, is_int_like, string_like
 from statsmodels.tsa.statespace import initialization, mlemodel
 from statsmodels.tsa.statespace._quarterly_ar1 import QuarterlyAR1
 from statsmodels.tsa.statespace.kalman_filter import FILTER_UNIVARIATE
@@ -161,7 +167,8 @@ class DynamicFactorMQStates(dict):
         (global) factors, or a dictionary with:
 
         - keys : names of endogenous variables
-        - values : lists of factor names.
+        - values : lists of factor names, or a single factor name as a
+          non-empty str.
 
         If this is an integer, then the factor names will be 0, 1, ....
     factor_orders : int or dict
@@ -369,6 +376,13 @@ class DynamicFactorMQStates(dict):
             else:
                 factor_names = [f"{i}" for i in range(int(factors))]
             factors = dict.fromkeys(endog_names, factor_names[:])
+        else:
+            # A single factor name may be given as a string. An empty string
+            # names no factor, so that its variable is reported below as
+            # mapped to no factor, as an empty list is
+            factors = {name: [value] if isinstance(value, str) and value
+                       else value
+                       for name, value in factors.items()}
         _factor_names = []
         for val in factors.values():
             _factor_names.extend(val)
@@ -383,6 +397,15 @@ class DynamicFactorMQStates(dict):
         # Apply the factor multiplicities
         factors, factor_orders = self._apply_factor_multiplicities(
             factors, factor_orders, factor_multiplicities)
+
+        # The keys of `factor_orders` are now tuples, and the only empty one
+        # is (): a block without factors, which adds nothing to the model
+        if () in factor_orders:
+            warn("The factor block () in `factor_orders` contains no factors"
+                 " and adds nothing to the model. An empty factor block is"
+                 " deprecated and will raise a ValueError after statsmodels"
+                 " 0.18 is released. Remove it from `factor_orders`.",
+                 FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
 
         # Save the (potentially expanded) variables
         self.factors = factors
@@ -409,9 +432,11 @@ class DynamicFactorMQStates(dict):
                 .set_index("factor"))
         # `block_loading_counts`: block -> average of (# loading on factor)
         # across each factor in the block
+        # (NaN for an empty block, without the warnings of an empty mean)
         block_loading_counts = {
             block: np.atleast_1d(
                 self.loading_counts.loc[list(block), "count"]).mean(axis=0)
+            if block else np.nan
             for block in factor_orders}
         ix = pd.Index(block_loading_counts.keys(), tupleize_cols=False,
                       name="block")
@@ -616,10 +641,7 @@ class DynamicFactorMQStates(dict):
         # collect the keys, in order, without duplicates.)
         factor_names = {}
         for value in factors.values():
-            if isinstance(value, str):
-                factor_names[value] = 0
-            else:
-                factor_names.update(dict.fromkeys(value, 0))
+            factor_names.update(dict.fromkeys(value, 0))
         factor_names = list(factor_names.keys())
         k_factors = len(factor_names)
 
@@ -754,11 +776,19 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         the names of (global) factors, or a dictionary with:
 
         - keys : names of endogenous variables
-        - values : lists (or tuples) of factor names.
+        - values : lists (or tuples) of factor names, or a single factor name
+          as a non-empty str.
 
         If this is an integer, then the factor names will be 0, 1, .... The
         default is a single factor that loads on all variables. Note that there
         cannot be more factors specified than there are monthly variables.
+
+        .. versionchanged:: 0.16.0
+
+           A str value in the dictionary is the name of one factor. It was
+           split into its characters, so that "global" gave the factors "g",
+           "l", "o", "b" and "a". An empty str, which names no factor, raises
+           a ValueError as an empty list does.
     factor_orders : int or dict, optional
         Integer describing the order of the vector autoregression (VAR)
         governing all factor block dynamics or dictionary with:
@@ -777,6 +807,14 @@ class DynamicFactorMQ(mlemodel.MLEModel):
            A negative order, or an order of 0 with only monthly variables,
            raises a ValueError. Such models could not be used, and raised
            other errors when they were created or used.
+
+        .. deprecated:: 0.16.0
+
+           An empty factor block, the key (), contains no factors and adds
+           nothing to the model. It is deprecated and will raise a ValueError
+           after statsmodels 0.18 is released. With an empty block of a
+           nonzero order, computing the starting parameters raises a
+           ValueError that names the block; it failed with other errors.
     factor_multiplicities : int or dict, optional
         This argument provides a convenient way to specify multiple factors
         that load identically on variables. For example, one may want two
@@ -982,6 +1020,12 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     where :math:`\bar y_i` is the sample mean and :math:`s_i` is the sample
     standard deviation (with ddof=1) of the observed values of variable
     :math:`i`.
+
+    A variable with a single observed value has no standard deviation, so
+    with standardization that value is treated as missing and a
+    ``ValueWarning`` is given. The starting parameters and the EM algorithm
+    need at least one observed value of each variable, and raise a
+    ``MissingDataError`` otherwise.
 
     By default, if standardization is applied prior to estimation, results such
     as in-sample predictions, out-of-sample forecasts, and the computation of
@@ -1444,6 +1488,21 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             stats = pd.DataFrame(endog)
             endog_mean = stats.mean(axis=0)
             endog_std = stats.std(axis=0)
+            single = [
+                name
+                for name, count in zip(endog_names, stats.count(), strict=True)
+                if count == 1
+            ]
+            if single:
+                warn(
+                    "These variables have a single observed value, which is"
+                    f" treated as missing: {single}. The standard deviation"
+                    " that standardizes them is not defined. Use"
+                    " standardize=False, or pass the means and standard"
+                    " deviations as `standardize`, to use the value.",
+                    ValueWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
             if not endog_is_pandas:
                 endog_mean = endog_mean.to_numpy()
                 endog_std = endog_std.to_numpy()
@@ -1661,8 +1720,8 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             # Combine the datasets
             quarterly_resamp = endog_quarterly.copy()
             quarterly_resamp.index = quarterly_resamp.index.to_timestamp()
-            quarterly_resamp = quarterly_resamp.resample(QUARTER_END).first()
-            quarterly_resamp = quarterly_resamp.resample(MONTH_END).first()
+            quarterly_resamp = quarterly_resamp.resample("QE").first()
+            quarterly_resamp = quarterly_resamp.resample("ME").first()
             quarterly_resamp.index = quarterly_resamp.index.to_period()
 
             endog = pd.concat([endog_monthly, quarterly_resamp], axis=1)
@@ -1742,9 +1801,6 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     def _get_endog_names(self, truncate=None, as_string=None):
         if truncate is None:
             truncate = False if as_string is False or self.k_endog == 1 else 24
-        if as_string is False and truncate is not False:
-            raise ValueError("Can only truncate endog names if they"
-                             " are returned as a string.")
         if as_string is None:
             as_string = truncate is not False
 
@@ -1954,9 +2010,26 @@ class DynamicFactorMQ(mlemodel.MLEModel):
 
         return param_names
 
+    def _check_observed_variables(self):
+        # The starting parameters and the EM algorithm need data for each
+        # variable
+        unobserved = np.all(np.isnan(self.endog), axis=0)
+        if np.any(unobserved):
+            names = np.atleast_1d(self.endog_names)[unobserved].tolist()
+            raise MissingDataError(
+                "The parameters cannot be estimated because these variables"
+                f" have no observed values in the model: {names}. With"
+                " standardize=True, this includes a variable with a single"
+                " observed value, for example a quarterly variable with one"
+                " quarter of data, since its standard deviation is not"
+                " defined and so its standardized value is missing. Add"
+                " observations of these variables or remove them."
+            )
+
     @property
     def start_params(self):
         """(array) Starting parameters for maximum likelihood estimation"""
+        self._check_observed_variables()
         params = np.zeros(self.k_params, dtype=np.float64)
 
         # (1) estimate factors one at a time, where the first step uses
@@ -1999,9 +2072,10 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             factor_ix = self._s.endog_factor_iloc[i]
             factor_exog = lagmat(factors[:, factor_ix], 4, original="in")
             mod_glm = GLM(self.endog[:, i], factor_exog, missing="drop")
-            # The scale is 0 / 0 without residual degrees of freedom, not used
-            with np.errstate(divide="ignore", invalid="ignore"):
-                res_glm = mod_glm.fit_constrained(self.loading_constraints(i))
+            # The scale is not used, so it is fixed. It cannot be estimated
+            # without residual degrees of freedom, as with a short series
+            res_glm = mod_glm.fit_constrained(self.loading_constraints(i),
+                                              scale=1.0)
             loadings += res_glm.params[:len(factor_ix)].tolist()
             resid.append(res_glm.resid_response)
         params[self._p["loadings"]] = loadings
@@ -2042,16 +2116,25 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                     np.reshape(block_factor_ar,
                                (block.k_factors, block.k_factors,
                                 block.factor_order)), (2, 0, 1))
+            else:
+                # An empty block (deprecated) has no autoregression to start
+                raise ValueError("Starting parameters cannot be computed for"
+                                 " the factor block (), which contains no"
+                                 " factors. Remove it from `factor_orders`.")
 
             # Test for stationarity
             stationary = is_invertible([1] + list(-coefficient_matrices))
 
             # Check for stationarity
             if not stationary:
-                warn("Non-stationary starting factor autoregressive"
-                     " parameters found for factor block"
-                     f" {block.factor_names}. Using zeros as starting"
-                     " parameters.", EstimationWarning, stacklevel=2)
+                warn(
+                    "Non-stationary starting factor autoregressive"
+                    " parameters found for factor block"
+                    f" {block.factor_names}. Using zeros as starting"
+                    " parameters.",
+                    EstimationWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
                 block_factor_ar[:] = 0
                 cov_factor = np.diag(factors_endog.std(axis=0))
                 block_factor_cov = (
@@ -2397,7 +2480,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         return self._loading_constraints[i]
 
     def fit(self, start_params=None, transformed=True, includes_fixed=False,
-            cov_type="none", cov_kwds=None, method="em", maxiter=500,
+            cov_type="none", cov_kwds=None, method="em", maxiter=None,
             tolerance=1e-6, em_initialization=True, mstep_method=None,
             full_output=1, disp=False, callback=None, return_params=False,
             optim_score=None, optim_complex_step=None, optim_hessian=None,
@@ -2471,7 +2554,16 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             available arguments and for the list of explicit arguments that the
             basin-hopping solver supports.
         maxiter : int, optional
-            The maximum number of iterations to perform.
+            The maximum number of iterations to perform. The default is 500,
+            except for the method "lbfgs", which uses the default of
+            `MLEModel.fit` (also 500). As there, a fit with "lbfgs" that does
+            not converge is then polished, which it is not if `maxiter` is
+            given (see the Notes of `MLEModel.fit`).
+
+            .. versionchanged:: 0.16.0
+
+               The default is None. A fit with "lbfgs" that does not converge
+               is polished.
         tolerance : float, optional
             Tolerance to use for convergence checking when using the EM
             algorithm. To set the tolerance for other methods, pass
@@ -2567,6 +2659,10 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         `llf_decrease_action` and `llf_decrease_tolerance` are used only with
         the EM algorithm.
         """
+        # MLEModel.fit polishes a fit with "lbfgs" that does not converge only
+        # if maxiter is not given, so that its default is left to it
+        if maxiter is None and method != "lbfgs":
+            maxiter = 500
         if method == "em":
             return self.fit_em(
                 start_params=start_params, transformed=transformed,
@@ -2751,6 +2847,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         if low_memory:
             raise ValueError("Cannot fit using the EM algorithm when using"
                              " low_memory option.")
+        self._check_observed_variables()
 
         if start_params is None:
             start_params = self.start_params
@@ -2853,12 +2950,15 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                                     " block of quarterly variables")
 
                 if len(switch_init) > 0:
-                    warn("Non-stationary parameters found at EM iteration"
-                         f" {i + 1}, which is not compatible with"
-                         " stationary initialization. Initialization was"
-                         " switched to diffuse for the following: "
-                         f" {switch_init}, and fitting was restarted.",
-                         EstimationWarning, stacklevel=2)
+                    warn(
+                        "Non-stationary parameters found at EM iteration"
+                        f" {i + 1}, which is not compatible with"
+                        " stationary initialization. Initialization was"
+                        " switched to diffuse for the following: "
+                        f" {switch_init}, and fitting was restarted.",
+                        EstimationWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
                     # The model's initialization is restored after the restart
                     base_init = self.ssm.initialization
                     self.ssm.initialization = init
@@ -2886,7 +2986,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                      f" Reverting to the results from EM iteration {i}"
                      " (prior to the decrease) and returning the solution.",
                      EstimationWarning,
-                     stacklevel=2)
+                     stacklevel=_stacklevel_outside_statsmodels())
                 # Terminated iteration
                 i -= 1
                 terminate = True
@@ -2895,7 +2995,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                     warn(f"Log-likelihood decreased at EM iteration {i + 1},"
                          " which can indicate numerical issues.",
                          EstimationWarning,
-                         stacklevel=2)
+                         stacklevel=_stacklevel_outside_statsmodels())
                 llf.append(new_llf)
                 params.append(out[1])
                 if em_initialization:
@@ -2932,7 +3032,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                  f" convergence criterion={delta:.5g}"
                  f" (while specified tolerance was {tolerance:.5g})",
                  ConvergenceWarning,
-                 stacklevel=2)
+                 stacklevel=_stacklevel_outside_statsmodels())
 
         # If `disp` is not False, display the final iteration
         if disp:
@@ -3390,6 +3490,8 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             results_wrapper_class=results_wrapper_class,
             low_memory=low_memory, **kwargs)
 
+    # renamed here too, so that the warning points at the call of this method
+    @deprecate_kwarg("random_state", "rng")
     def simulate(self, params, nsimulations, measurement_shocks=None,
                  state_shocks=None, initial_state=None, anchor=None,
                  repetitions=None, exog=None, extend_model=None,
@@ -3503,7 +3605,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                 # pd.DataFrame (k_endog > 1, replications=None)
                 # [or]
                 # pd.DataFrame with MultiIndex (replications > 0)
-                elif len(shape) == 2:
+                else:
                     sim = (sim.multiply(self._endog_std, axis=1, level=0)
                               .add(self._endog_mean, axis=1, level=0))
             # 1-dim array (k_endog=1, replications=None)
@@ -3624,10 +3726,10 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                 # pd.DataFrame (k_endog > 1)
                 # [or]
                 # pd.DataFrame with MultiIndex (replications > 0)
-                elif len(shape) == 2:
+                else:
                     irfs = irfs.multiply(self._endog_std, axis=1, level=0)
-            # 1-dim array (k_endog=1)
-            elif len(shape) == 1 or len(shape) == 2:
+            # ndarray, 1-dim (k_endog=1) or 2-dim
+            else:
                 irfs = irfs * self._endog_std
 
         return irfs
@@ -3683,20 +3785,42 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             - `smoothed_cov`: a DataFrame with the smoothed estimates of the
               covariance matrix of the factors, or None if the results do not
               include smoothed output
+
+            If the data are not pandas objects, the estimates are ndarrays, as
+            in `states`: the estimates of the factors have the shape (nobs,
+            k_factors) and those of the covariance matrix (nobs, k_factors,
+            k_factors), with the factors in the order of the factor names.
+
+            .. versionchanged:: 0.16.0
+
+               The results of data that are not pandas objects have factor
+               estimates. They raised an AttributeError.
         """
-        out = None
-        if self.model.k_factors > 0:
-            iloc = self.model._s.factors_L1
+        iloc = self.model._s.factors_L1
+        if isinstance(self.data, PandasData):
             ix = np.array(self.model.state_names)[iloc].tolist()
-            out = Bunch(
-                filtered=self.states.filtered.loc[:, ix],
-                filtered_cov=self.states.filtered_cov.loc[np.s_[ix, :], ix],
-                smoothed=None, smoothed_cov=None)
-            if self.smoothed_state is not None:
-                out.smoothed = self.states.smoothed.loc[:, ix]
-            if self.smoothed_state_cov is not None:
-                out.smoothed_cov = (
-                    self.states.smoothed_cov.loc[np.s_[ix, :], ix])
+
+            def mean(states):
+                return states.loc[:, ix]
+
+            def cov(states):
+                return states.loc[np.s_[ix, :], ix]
+        else:
+            def mean(states):
+                return states[:, iloc]
+
+            def cov(states):
+                return states[:, iloc[:, None], iloc]
+
+        states = self.states
+        out = Bunch(
+            filtered=mean(states.filtered),
+            filtered_cov=cov(states.filtered_cov),
+            smoothed=None, smoothed_cov=None)
+        if self.smoothed_state is not None:
+            out.smoothed = mean(states.smoothed)
+        if self.smoothed_state_cov is not None:
+            out.smoothed_cov = cov(states.smoothed_cov)
         return out
 
     def get_coefficients_of_determination(self, method="individual",
@@ -3727,7 +3851,15 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             DataFrame with observed variables as the index and factors as the
             columns, with NaN for the factors that a variable does not load
             on. If method='joint', will be a Pandas Series with observed
-            variables as the index.
+            variables as the index. If the data are not pandas objects, the
+            observed variables are named as in `endog_names` of the model
+            ("y1", "y2", ..., or "y" for a single variable).
+
+            .. versionchanged:: 0.16.0
+
+               The results of data that are not pandas objects, and of a
+               single variable in a pandas Series or DataFrame, have R-squared
+               values. They raised an AttributeError and a TypeError.
 
         See Also
         --------
@@ -3744,17 +3876,21 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
 
         k_endog = self.model.k_endog
         k_factors = self.model.k_factors
-        ef_map = self.model._s.endog_factor_map
-        endog_names = self.model.endog_names
+        ef_map = self.model._s.endog_factor_map.to_numpy()
+        # A list also for a single variable, whose name is a str
+        endog_names = self.model._get_endog_names(as_string=False)
         factor_names = self.model.factor_names
+        # The factors in the order of the factor names, which is that of the
+        # columns of `endog_factor_map`
+        factors = np.asarray(self.factors[which])
 
         if method == "individual":
             coefficients = np.zeros((k_endog, k_factors))
 
             for i in range(k_factors):
-                exog = add_constant(self.factors[which].iloc[:, i])
+                exog = add_constant(factors[:, i])
                 for j in range(k_endog):
-                    if ef_map.iloc[j, i]:
+                    if ef_map[j, i]:
                         endog = self.filter_results.endog[j]
                         coefficients[j, i] = (
                             OLS(endog, exog, missing="drop").fit().rsquared)
@@ -3765,25 +3901,24 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                                         columns=factor_names)
         elif method == "joint":
             coefficients = np.zeros((k_endog,))
-            exog = add_constant(self.factors[which])
+            exog = add_constant(factors)
             for j in range(k_endog):
                 endog = self.filter_results.endog[j]
-                ix = np.r_[True, ef_map.iloc[j]].tolist()
-                X = exog.loc[:, ix]
+                X = exog[:, np.r_[True, ef_map[j]]]
                 coefficients[j] = (
                     OLS(endog, X, missing="drop").fit().rsquared)
             coefficients = pd.Series(coefficients, index=endog_names)
-        elif method == "cumulative":
+        else:
             coefficients = np.zeros((k_endog, k_factors))
-            exog = add_constant(self.factors[which])
+            exog = add_constant(factors)
             for j in range(k_endog):
                 endog = self.filter_results.endog[j]
 
                 for i in range(k_factors):
-                    if self.model._s.endog_factor_map.iloc[j, i]:
-                        ix = np.r_[True, ef_map.iloc[j, :i + 1],
+                    if ef_map[j, i]:
+                        ix = np.r_[True, ef_map[j, :i + 1],
                                    [False] * (k_factors - i - 1)]
-                        X = exog.loc[:, ix.astype(bool).tolist()]
+                        X = exog[:, ix.astype(bool)]
                         coefficients[j, i] = (
                             OLS(endog, X, missing="drop").fit().rsquared)
                     else:
@@ -3892,7 +4027,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                     ax.xaxis.set_ticklabels([])
 
                 plot_idx += 1
-        elif method == "joint":
+        else:
             ax = fig.add_subplot(1, 1, 1)
             ax.set_ylim((0, 1))
             ax.set(title=r"$R^2$ - regression on all loaded factors",
@@ -4152,15 +4287,12 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                 news_results.total_impacts * endog_std)
             news_results.update_impacts = (
                 news_results.update_impacts * endog_std)
-            if news_results.revision_impacts is not None:
-                news_results.revision_impacts = (
-                    news_results.revision_impacts * endog_std)
-            if news_results.revision_detailed_impacts is not None:
-                news_results.revision_detailed_impacts = (
-                    news_results.revision_detailed_impacts * endog_std)
-            if news_results.revision_grouped_impacts is not None:
-                news_results.revision_grouped_impacts = (
-                    news_results.revision_grouped_impacts * endog_std)
+            news_results.revision_impacts = (
+                news_results.revision_impacts * endog_std)
+            news_results.revision_detailed_impacts = (
+                news_results.revision_detailed_impacts * endog_std)
+            news_results.revision_grouped_impacts = (
+                news_results.revision_grouped_impacts * endog_std)
 
             # Update forecasts
             for name in ["prev_impacted_forecasts", "news", "revisions",

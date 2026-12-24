@@ -10,7 +10,9 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from statsmodels.tools.validation import float_like, string_like
+from statsmodels.base.model import _exog_is_one_column, _exog_row_labels
+from statsmodels.tools._validation import array_like, float_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 # this is similar to ContrastResults after t_test, partially copied, adjusted
@@ -498,6 +500,13 @@ def _get_exog_predict(self, exog=None, transform=True, row_labels=None):
     """
 
     # prepare exog and row_labels, based on base Results.predict
+    if not (transform and hasattr(self.model, "formula")):
+        # the formula matches the columns by name
+        from statsmodels.base.model import _match_predict_exog
+
+        exog = _match_predict_exog(
+            self.model, exog, f"{type(self).__name__}.get_prediction"
+        )
     if transform and hasattr(self.model, "formula") and exog is not None:
         from statsmodels.formula._manager import FormulaManager
 
@@ -508,14 +517,12 @@ def _get_exog_predict(self, exog=None, transform=True, row_labels=None):
 
     if exog is not None:
         if row_labels is None:
-            row_labels = getattr(exog, "index", None)
-            if callable(row_labels):
-                row_labels = None
+            row_labels = _exog_row_labels(
+                exog, one_row=not _exog_is_one_column(self.model)
+            )
 
-        exog = np.asarray(exog)
-        if exog.ndim == 1 and (
-            self.model.exog.ndim == 1 or self.model.exog.shape[1] == 1
-        ):
+        exog = array_like(exog, "exog", dtype=np.floating)
+        if exog.ndim == 1 and _exog_is_one_column(self.model):
             exog = exog[:, None]
         exog = np.atleast_2d(exog)  # needed in count model shape[1]
     else:
@@ -524,6 +531,20 @@ def _get_exog_predict(self, exog=None, transform=True, row_labels=None):
         if row_labels is None:
             row_labels = getattr(self.model.data, "row_labels", None)
     return exog, row_labels
+
+
+def _match_pred_kwds(self, pred_kwds, exog):
+    # offset and exposure are matched to the rows of exog as given, or of the
+    # model without exog, except for models created from a formula
+    if not pred_kwds or hasattr(self.model, "formula"):
+        return pred_kwds
+    from statsmodels.base.model import _match_predict_rows, _predict_row_labels
+
+    return _match_predict_rows(
+        pred_kwds,
+        _predict_row_labels(self.model, exog),
+        f"{type(self).__name__}.get_prediction",
+    )
 
 
 def get_prediction_glm(
@@ -581,6 +602,7 @@ def get_prediction_glm(
     # prepare exog and row_labels, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
+    exog_given = exog
     exog, row_labels = _get_exog_predict(
         self,
         exog=exog,
@@ -590,6 +612,7 @@ def get_prediction_glm(
 
     if pred_kwds is None:
         pred_kwds = {}
+    pred_kwds = _match_pred_kwds(self, pred_kwds, exog_given)
 
     predicted_mean = self.model.predict(
         self.params, None if use_model_exog else exog, **pred_kwds
@@ -658,9 +681,15 @@ def get_prediction_linear(
         Some models can take additional keyword arguments, such as offset or
         additional exog in multi-part models.
         See the predict method of the model for the details.
-    index : slice or array-index, optional
+    index : array_like of int, optional
         Is used to select rows and columns of cov_params, if the prediction
-        function only depends on a subset of parameters.
+        function only depends on a subset of parameters. If None, the first
+        ``exog.shape[1]`` parameters are selected when there are more
+        parameters than columns of exog, and all parameters otherwise.
+
+        .. versionchanged:: 0.16.0
+
+           `index` is used. Before, it was replaced by the default.
 
     Returns
     -------
@@ -673,6 +702,7 @@ def get_prediction_linear(
     # prepare exog and row_labels, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
+    exog_given = exog
     exog, row_labels = _get_exog_predict(
         self,
         exog=exog,
@@ -682,13 +712,12 @@ def get_prediction_linear(
 
     if pred_kwds is None:
         pred_kwds = {}
+    pred_kwds = _match_pred_kwds(self, pred_kwds, exog_given)
 
     k1 = exog.shape[1]
-    if len(self.params) > k1:
+    if index is None and len(self.params) > k1:
         # TODO: we allow endpoint transformation only for the first link
         index = np.arange(k1)
-    else:
-        index = None
     # get linear prediction and standard errors
     covb = self.cov_params(column=index)
     var_pred = (exog * np.dot(covb, exog.T).T).sum(1)
@@ -763,6 +792,7 @@ def get_prediction_monotonic(
     # prepare exog and row_labels, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
+    exog_given = exog
     exog, row_labels = _get_exog_predict(
         self,
         exog=exog,
@@ -772,6 +802,7 @@ def get_prediction_monotonic(
 
     if pred_kwds is None:
         pred_kwds = {}
+    pred_kwds = _match_pred_kwds(self, pred_kwds, exog_given)
 
     if link is None:
         link = self.model.family.link
@@ -852,8 +883,8 @@ def get_prediction_delta(
         their original form. Otherwise, you'd need to log the data
         first.
     row_labels : list of str, optional
-        If row_labels are provided, then they will replace the generated
-        labels.
+        The labels of the predictions, which are the index of
+        ``summary_frame``. They are not used if average is True.
     pred_kwds : dict, optional
         Some models can take additional keyword arguments, such as offset or
         additional exog in multi-part models.
@@ -867,15 +898,12 @@ def get_prediction_delta(
         tables for the prediction of the mean and of new observations.
     """
 
-    # prepare exog and row_labels, based on base Results.predict
+    # prepare exog, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
-    exog, row_labels = _get_exog_predict(
-        self,
-        exog=exog,
-        transform=transform,
-        row_labels=row_labels,
-    )
+    exog_given = exog
+    exog, _ = _get_exog_predict(self, exog=exog, transform=transform)
+    pred_kwds = _match_pred_kwds(self, pred_kwds, exog_given)
     if agg_weights is None:
         agg_weights = np.array(1.0)
 
@@ -891,7 +919,8 @@ def get_prediction_delta(
 
     nlpm = self._get_wald_nonlinear(f_pred)
     # TODO: currently returns NonlinearDeltaCov
-    res = PredictionResultsDelta(nlpm)
+    # the average is not a prediction for each row
+    res = PredictionResultsDelta(nlpm, row_labels=None if average else row_labels)
     return res
 
 
@@ -989,6 +1018,9 @@ def get_prediction(
         else:
             # the columns of exog, which do not need the exog of the model
             # that remove_data deletes
+            # offset and exposure are matched to exog before it becomes an
+            # array
+            pred_kwds = _match_pred_kwds(self, pred_kwds, exog)
             exog, row_labels = _get_exog_predict(
                 self, exog=exog, transform=transform, row_labels=row_labels
             )
@@ -1011,7 +1043,10 @@ def get_prediction(
             # defaulting to log link for count models
             import warnings
 
-            warnings.warn("using default log-link in get_prediction", stacklevel=2)
+            warnings.warn(
+                "using default log-link in get_prediction",
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
             from statsmodels.genmod.families import links
 
             link = links.Log()
@@ -1057,25 +1092,35 @@ def params_transform_univariate(
     cov_params : ndarray
         Covariance matrix of the parameter estimates.
     link : instance of link function, optional
-        The link function used to transform the parameters. If neither
-        link nor transform are provided, the log link is used.
+        The link function whose inverse transforms the parameters, for
+        example ``links.Log()`` for ``exp(params)``. If neither `link` nor
+        `transform` is provided, the log link is used.
     transform : instance of link function, optional
         Alias for `link`. Not used if `link` is provided.
+
+        .. versionchanged:: 0.16.0
+
+           `transform` is used if `link` is None. Before, it was ignored,
+           and `transform` without `link` raised AttributeError.
     row_labels : list of str, optional
         If row_labels are provided, then they will replace the generated
-        labels.
+        labels. If None and `params` has an index, such as a pandas Series,
+        then its index is used.
 
     Returns
     -------
     PredictionResultsMean
-        The transformed prediction results instance that can be used to
-        calculate confidence intervals for the transformed parameters.
+        The transformed parameters ``link.inverse(params)``, their standard
+        errors by the delta method, and confidence intervals that transform
+        the endpoints of the confidence intervals of `params` based on the
+        normal distribution.
     """
 
     from statsmodels.genmod.families import links
 
-    if link is None and transform is None:
-        link = links.Log()
+    if link is None:
+        # transform is an alias of link
+        link = links.Log() if transform is None else transform
 
     if row_labels is None and hasattr(params, "index"):
         row_labels = params.index

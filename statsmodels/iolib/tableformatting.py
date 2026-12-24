@@ -7,6 +7,8 @@ models.
 import copy
 import warnings
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 gen_fmt = {
     "data_fmts": ["%s", "%s", "%s", "%s", "%s"],
     "empty_cell": "",
@@ -171,7 +173,7 @@ def __getattr__(name):
             "statsmodels and is deprecated. It will be removed after "
             "statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _DEPRECATED[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

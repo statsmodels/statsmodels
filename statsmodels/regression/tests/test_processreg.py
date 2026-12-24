@@ -8,7 +8,7 @@ import inspect
 import warnings
 
 import numpy as np
-from numpy.testing import assert_allclose, assert_equal
+from numpy.testing import assert_allclose, assert_array_equal, assert_equal
 import pandas as pd
 import pytest
 import scipy.stats
@@ -694,20 +694,26 @@ def test_fit_minim_opts():
     ],
 )
 def test_fit_unknown_kwargs_warn(kwargs, names):
-    # Unknown keywords were silently ignored; they will raise in 0.17.0.
+    # Unknown keywords were silently ignored; they will raise after 0.18.
     # verbose and minim_opts are used and do not warn.
     mod = ProcessMLE(*_fit_data())
+    # BFGS stops close to its gradient tolerance, so whether the fits warn
+    # that they did not converge depends on rounding (on Windows and Pyodide)
     with warnings.catch_warnings():
         warnings.simplefilter("error", FutureWarning)
+        warnings.simplefilter("ignore", ConvergenceWarning)
         expected = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, verbose=False)
     match = f"keyword arguments {names}, which"
-    with pytest.warns(FutureWarning, match=match) as rec:
-        res = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, **kwargs)
-    # The fit can also warn that it did not converge, as it does on Windows
+    # pytest.warns records the ConvergenceWarning and emits it again on exit,
+    # where this filter ignores it
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        with pytest.warns(FutureWarning, match=match) as rec:
+            res = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, **kwargs)
     future = [w for w in rec if issubclass(w.category, FutureWarning)]
     assert len(future) == 1
     assert future[0].filename == __file__
-    assert "TypeError in statsmodels 0.17.0" in str(future[0].message)
+    assert "TypeError after statsmodels 0.18 is released" in str(future[0].message)
     # Still ignored: the same optimizer run
     assert_allclose(res.params, expected.params, rtol=1e-12)
 
@@ -743,6 +749,104 @@ class _DoubledCovariance(GaussianCovariance):
     # which covariance the model uses
     def get_cov(self, time, sc, sm):
         return 2 * super().get_cov(time, sc, sm)
+
+
+# Whether BFGS reports convergence in a replication depends on the platform.
+# The bootstrap and the hand-written replications fit the same models, which
+# is compared exactly. Where BFGS stops depends on rounding in the linear
+# algebra of the platform (on macOS one estimate differs by 1e-7 relative), so
+# the estimates are compared to the accuracy of BFGS and not to rounding
+@pytest.mark.filterwarnings("ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning")
+@pytest.mark.parametrize(
+    "method, rng_type, noise, cov, nrep",
+    [
+        ("bfgs", np.random.default_rng, False, None, 3),
+        ("bfgs", np.random.RandomState, True, _DoubledCovariance, 2),
+        (None, np.random.default_rng, False, None, 2),
+    ],
+)
+def test_bootstrap_resamples_groups(method, rng_type, noise, cov, nrep, monkeypatch):
+    # The bootstrap of the base class resampled single observations, which
+    # repeats time points within a group, and its default method "nm" is not
+    # a method of ProcessMLE.fit
+    rng = np.random.default_rng(20261219)
+    y, x_mean, x_sc, x_sm, x_no, time, groups = setup1(50, model1, noise, rng=rng)
+    cov = None if cov is None else cov()
+    res = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups, cov=cov).fit(
+        method="bfgs"
+    )
+
+    # Hand-written group bootstrap: draw the groups with replacement and
+    # number them, so that a group drawn twice enters as two groups
+    rng = rng_type(912)
+    labels = np.unique(groups)
+    expected = []
+    hand_models = []
+    for _ in range(nrep):
+        pick = rng.choice(labels, size=len(labels))
+        idx = np.concatenate([np.flatnonzero(groups == g) for g in pick])
+        new_groups = np.repeat(np.arange(len(pick)), 5)
+        mod = ProcessMLE(
+            y[idx],
+            x_mean[idx],
+            x_sc[idx],
+            x_sm[idx],
+            x_no[idx] if noise else None,
+            time[idx],
+            new_groups,
+            cov=cov,
+        )
+        expected.append(mod.fit(method=method).params)
+        hand_models.append(mod)
+    expected = np.array(expected)
+
+    models = []
+    fit = ProcessMLE.fit
+
+    def fit_spy(self, *args, **kwargs):
+        models.append(self)
+        return fit(self, *args, **kwargs)
+
+    monkeypatch.setattr(ProcessMLE, "fit", fit_spy)
+    mean, std, params = res.bootstrap(nrep=nrep, method=method, rng=rng_type(912))
+    # atol is the accuracy of BFGS for an estimate that is close to zero
+    tol = {"rtol": 1e-5, "atol": 1e-5}
+    assert_allclose(params, expected, **tol)
+    assert_allclose(mean, expected.mean(0), **tol)
+    assert_allclose(std, expected.std(0), **tol)
+    assert res.bootstrap_results is params
+
+    assert len(models) == nrep
+    for mod, hand in zip(models, hand_models, strict=True):
+        for name in ("endog", "exog", "exog_scale", "exog_smooth", "time", "groups"):
+            assert_array_equal(getattr(mod, name), getattr(hand, name))
+        if noise:
+            assert_array_equal(mod.exog_noise, hand.exog_noise)
+    n_repeated = 0
+    for mod in models:
+        assert mod.cov is res.model.cov
+        assert mod.endog.shape == (50,)
+        assert len(np.unique(mod.groups)) == 10
+        for g in np.unique(mod.groups):
+            # five observations at distinct time points
+            assert len(np.unique(mod.time[mod.groups == g])) == 5
+        # groups drawn more than once
+        n_repeated += 10 - len(np.unique(mod.endog[::5]))
+    assert n_repeated > 0
+
+
+def test_bootstrap_options(capsys):
+    res = ProcessMLE(*_fit_data()).fit(method="bfgs")
+    assert capsys.readouterr().out == ""
+    _, _, params = res.bootstrap(nrep=1, method="bfgs", disp=True, store=False, rng=0)
+    # disp prints the log-likelihood and the norm of the score
+    out = capsys.readouterr().out.split()
+    assert out[0] == "L="
+    assert "|G|=" in out
+    assert params.shape == (1, res.params.shape[0])
+    assert not hasattr(res, "bootstrap_results")
+    with pytest.raises(ValueError, match="nrep must be a positive"):
+        res.bootstrap(nrep=0)
 
 
 def _formula_data(nobs=40):
@@ -1081,4 +1185,11 @@ def test_exog_length_mismatch(missing):
     arrays = _missing_arrays(1, False)
     arrays["exog"] = arrays["exog"][:-1]
     with pytest.raises(ValueError, match="different sizes"):
+        ProcessMLE(**arrays, missing=missing)
+
+
+@pytest.mark.parametrize("missing", [None, 1, b"drop"])
+def test_missing_not_a_string_raises(missing):
+    arrays = _missing_arrays(1, False)
+    with pytest.raises(TypeError, match="missing must be a string"):
         ProcessMLE(**arrays, missing=missing)

@@ -35,7 +35,6 @@ from .covariance import (
     corr_rank,
     transform_corr_normal,
 )
-from .descriptivestats import Describe
 from .diagnostic import (
     acorr_breusch_godfrey,
     acorr_ljungbox,
@@ -193,7 +192,6 @@ __all__ = [
     "AnovaRM",
     "CompareMeans",
     "DescrStatsW",
-    "Describe",
     "FTestAnovaPower",
     "FTestPower",
     "FactoredPSDMatrix",

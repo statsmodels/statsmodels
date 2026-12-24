@@ -1,3 +1,6 @@
+from pathlib import Path
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal
 import pandas as pd
@@ -7,7 +10,10 @@ from scipy import stats
 import statsmodels.formula
 from statsmodels.formula._manager import HAVE_FORMULAIC, HAVE_PATSY
 from statsmodels.multivariate.manova import MANOVA
-from statsmodels.multivariate.multivariate_ols import MultivariateTestResults
+from statsmodels.multivariate.multivariate_ols import (
+    MultivariateTestResults,
+    multivariate_stats,
+)
 from statsmodels.tools import add_constant
 
 ENGINES = (["patsy"] if HAVE_PATSY else []) + (["formulaic"] if HAVE_FORMULAIC else [])
@@ -147,6 +153,74 @@ def test_manova_hotelling_lawley_small_sample(rhs, term, expected):
         # One hypothesis row: all four statistics have the same exact F test
         assert_allclose(stat["F Value"].to_numpy(float), expected[3], rtol=1e-8)
         assert_allclose(stat["Pr > F"].to_numpy(float), expected[4], rtol=1e-8)
+
+
+@pytest.mark.parametrize("n", [0.5, 1.5, 2, 7.5, 40])
+@pytest.mark.parametrize("q", [1, 2, 4])
+@pytest.mark.parametrize("p", [1, 2, 3, 5])
+def test_hotelling_lawley_den_df_mckeon(p, q, n):
+    # McKeon's denominator degrees of freedom, n = (df_resid - p - 1) / 2 > 0
+    b = (p + 2 * n) * (q + 2 * n) / 2 / (2 * n + 1) / (n - 1)
+    den_df = 4 + (p * q + 2) / (b - 1)
+    eigenvals = np.linspace(0.2, 0.6, min(p, q))
+    trace = np.sum(eigenvals / (1 - eigenvals))
+    f_value = den_df / (p * q) * trace / ((den_df - 2) / 2 / n)
+
+    df_resid = round(2 * n + p + 1)
+    stat = multivariate_stats(eigenvals, p, q, df_resid)
+    hotelling = stat.loc["Hotelling-Lawley trace"]
+    assert_allclose(hotelling["Value"], trace, rtol=1e-12)
+    assert_allclose(hotelling["Num DF"], p * q, rtol=1e-12)
+    assert_allclose(hotelling["Den DF"], den_df, rtol=1e-12)
+    assert_allclose(hotelling["F Value"], f_value, rtol=1e-12)
+    if min(p, q) == 1:
+        assert_allclose(hotelling["Den DF"], 2 * n + 2, rtol=1e-12)
+
+
+# R 4.6.2 on results/manova_hl.csv (simulated: a covariate x, a factor g with
+# three levels and three responses that depend on x):
+#   d <- read.csv("manova_hl.csv")
+#   f <- manova(cbind(y0, y1, y2) ~ g + x, d)
+#   summary(f, test = test)$stats["x", ]  # x is entered last
+# for test = "Wilks", "Pillai", "Hotelling-Lawley" and "Roy". All four have
+# F 9.950330485612 with 3 and 54 degrees of freedom, p-value 2.53015784225261e-05
+def test_manova_one_row_hypothesis_df():
+    path = Path(__file__).parent / "results" / "manova_hl.csv"
+    data = pd.read_csv(path)
+    stat = MANOVA.from_formula("y0 + y1 + y2 ~ x + g", data).mv_test()["x"]["stat"]
+    value = [0.643999540873617, 0.356000459126383, 0.552796138089556, 0.552796138089556]
+    assert_allclose(stat["Value"].to_numpy(float), value, rtol=1e-12)
+    assert_allclose(stat["Num DF"].to_numpy(float), 3, rtol=1e-14)
+    # n = (df_resid - p - 1) / 2 = (56 - 3 - 1) / 2: the Hotelling-Lawley trace
+    # has 2 n + 2 = 54 denominator degrees of freedom, as the other statistics
+    assert_allclose(stat["Den DF"].to_numpy(float), 54, rtol=1e-14)
+    assert_allclose(stat["F Value"].to_numpy(float), 9.950330485612, rtol=1e-12)
+    assert_allclose(stat["Pr > F"].to_numpy(float), 2.53015784225261e-05, rtol=1e-11)
+
+
+def test_mv_test_hotelling_lawley_n_one():
+    # df_resid = 9 - 4 = p + 3 gives n = 1, where McKeon's formula divided by
+    # n - 1 = 0. The denominator degrees of freedom are its limit 4, and the
+    # F value is 4 / (p q) times the trace
+    rng = np.random.default_rng(5938)
+    x = rng.standard_normal(9)
+    endog = 0.3 * x[:, None] + rng.standard_normal((9, 2))
+    data = pd.DataFrame({"y0": endog[:, 0], "y1": endog[:, 1], "x": x})
+    data["g"] = np.repeat(["a", "b", "c"], 3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = MANOVA.from_formula("y0 + y1 ~ x + g", data).mv_test()
+    for term, q in [("Intercept", 1), ("x", 1), ("g", 2)]:
+        hotelling = res[term]["stat"].loc["Hotelling-Lawley trace"]
+        assert_allclose(hotelling["Num DF"], 2 * q, rtol=1e-14)
+        assert_allclose(hotelling["Den DF"], 4, rtol=1e-14)
+        expected = 4 / (2 * q) * hotelling["Value"]
+        assert_allclose(hotelling["F Value"], expected, rtol=1e-12)
+    # The F test of the one-row hypothesis is exact, the same for all four
+    stat = res["x"]["stat"]
+    wilks = stat.loc["Wilks' lambda", "F Value"]
+    assert_allclose(stat["F Value"].to_numpy(float), wilks, rtol=1e-12)
+    assert_allclose(stat["Den DF"].to_numpy(float), 4, rtol=1e-14)
 
 
 def test_manova_no_formula():

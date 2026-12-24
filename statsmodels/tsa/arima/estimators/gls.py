@@ -10,7 +10,12 @@ import warnings
 import numpy as np
 
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, SpecificationWarning
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch, add_constant
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.estimators.burg import burg
@@ -138,11 +143,25 @@ def gls(
     ARIMA(p, 1, q) model. After a second difference the column is zero and
     cannot be estimated.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` and ``exog`` whose imaginary part is 0 are used as real data.
+       Previously the complex arithmetic of the ARMA steps could leave small imaginary
+       parts, so that the result depended on the BLAS. Complex data with a nonzero
+       imaginary part are deprecated and give a ``FutureWarning``. They will raise a
+       ``TypeError`` after statsmodels 0.18 is released.
+
     References
     ----------
     .. [1] Brockwell, Peter J., and Richard A. Davis. 2016.
        Introduction to Time Series and Forecasting. Springer.
     """
+    # Complex data whose imaginary part is 0 are real data. Convert them here,
+    # since the ARMA steps below can leave imaginary parts of rounding size in
+    # complex arithmetic, which depend on the BLAS
+    endog = _check_complex(endog, "endog")
+    exog = _check_complex(exog, "exog")
+
     # Handle n_iter
     if n_iter is not None:
         max_iter = n_iter
@@ -178,7 +197,7 @@ def gls(
             " differenced to eliminate integration prior to GLS"
             " parameter estimation.",
             SpecificationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         endog = diff(
             endog,
@@ -382,7 +401,7 @@ def gls(
                 " reducing the required tolerance using the"
                 " `tolerance` argument.",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
     # Construct final results

@@ -19,8 +19,9 @@ from scipy.stats import rankdata
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.multivariate.pca import PCA
 from statsmodels.nonparametric.kernel_density import KDEMultivariate
+from statsmodels.tools._validation import array_like, int_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, int_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from . import utils
 
@@ -478,7 +479,7 @@ def hdrboxplot(
         else:
             labels = np.arange(len(data))
 
-    data = np.asarray(data)
+    data = array_like(data, "data", dtype=np.floating)
     if xdata is None:
         xdata = np.arange(data.shape[1])
 
@@ -509,7 +510,7 @@ def hdrboxplot(
             "deviation. Pass bw explicitly to silence this warning, "
             f"bw={ks_gaussian.bw.tolist()} to keep the current bandwidths.",
             FutureWarning,
-            stacklevel=4,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     # Boundaries of the n-variate space
@@ -822,7 +823,7 @@ def fboxplot(
 
         plot_opts["cmap_outliers"] = rainbow_r
 
-    data = np.asarray(data)
+    data = array_like(data, "data", dtype=np.floating)
     if xdata is None:
         xdata = np.arange(data.shape[1])
 
@@ -986,7 +987,7 @@ def rainbowplot(data, xdata=None, depth=None, method="MBD", ax=None, cmap=None):
 
         cmap = rainbow_r
 
-    data = np.asarray(data)
+    data = array_like(data, "data", dtype=np.floating)
     if xdata is None:
         xdata = np.arange(data.shape[1])
 

@@ -148,11 +148,54 @@ def test_get_knots_bsplines_given_knots(df, bounds):
     assert_allclose(all_knots, expected, rtol=1e-15)
 
 
+@pytest.mark.parametrize("degree, df", [(3, 8), (2, 4), (3, 4)])
+@pytest.mark.parametrize("bounds", [(None, None), (-5, 15), (-5, None), (None, 15)])
+def test_get_knots_bsplines_spacing_equal_bounds(bounds, degree, df):
+    # With spacing="equal", the interior knots split [lower_bound,
+    # upper_bound] into n_inner + 1 equal parts, and degree more knots with
+    # the same spacing follow beyond each bound. The bounds were ignored
+    # before. Without bounds, they are the range of x as before.
+    rng = np.random.default_rng(20261219)
+    x = rng.uniform(0.5, 9.5, size=80)
+    lower = x.min() if bounds[0] is None else bounds[0]
+    upper = x.max() if bounds[1] is None else bounds[1]
+    kwds = {"lower_bound": bounds[0], "upper_bound": bounds[1]}
+    n_inner = df - degree - 1
+    grid = np.linspace(lower, upper, n_inner + 2)
+    step = (upper - lower) / (n_inner + 1)
+    extend = step * np.arange(1, degree + 1)
+    expected = np.r_[lower - extend[::-1], grid, upper + extend]
+    all_knots = get_knots_bsplines(x, df=df, degree=degree, spacing="equal", **kwds)
+    # atol: a knot near zero is a difference of numbers of the size of the
+    # bounds
+    assert_allclose(all_knots, expected, rtol=1e-13, atol=1e-13 * (upper - lower))
+
+
 def test_get_knots_bsplines_all_knots():
     # all_knots are returned as given, all other options are ignored
     all_knots = np.array([0.0, 0.0, 0.0, 0.3, 1.0, 1.0, 1.0])
     res = get_knots_bsplines(np.linspace(0, 1, 20), df=3, all_knots=all_knots)
     assert res is all_knots
+
+
+# 20 values with two missing, and the knots of splines::bs(x, df = 6,
+# intercept = TRUE) of R 4.6.2, which leaves out the missing values: the
+# boundary knots are the range of the 18 valid values, and the interior knots
+# their quantiles 1/3 and 2/3
+X_MISSING = [6.05, 5.56, 9.23, np.nan, 4.75, 7.07, 6.89, 4.55, 8.78, 6.05]
+X_MISSING += [5.22, np.nan, 0.08, 5.91, 0.87, 6.07, 1.44, 8.51, 0.75, 8.41]
+R_BS_KNOTS = [0.08] * 4 + [5.0633333333333326, 6.3433333333333319] + [9.23] * 4
+
+
+@pytest.mark.parametrize("spacing", ["quantile", "equal"])
+def test_get_knots_bsplines_missing(spacing):
+    # missing values are left out. The bounds and the knots were NaN.
+    x = np.array(X_MISSING)
+    knots = get_knots_bsplines(x, df=6, degree=3, spacing=spacing)
+    expected = get_knots_bsplines(x[~np.isnan(x)], df=6, degree=3, spacing=spacing)
+    assert_allclose(knots, expected, rtol=1e-15)
+    if spacing == "quantile":
+        assert_allclose(knots, R_BS_KNOTS, rtol=1e-14)
 
 
 @pytest.mark.parametrize(
@@ -170,12 +213,26 @@ def test_get_knots_bsplines_all_knots():
         ({"knots": [[0.3, 0.5]]}, "knots must be 1 dimensional"),
         ({"knots": [-0.5, 0.5]}, "fall below lower bound"),
         ({"knots": [0.5, 1.5]}, "fall above upper bound"),
+        # knots with spacing="equal" never worked (UnboundLocalError)
+        ({"knots": [0.3, 0.5], "spacing": "equal"}, "Use all_knots to give all"),
+        (
+            {"df": 6, "degree": 3, "knots": [0.3, 0.5], "spacing": "equal"},
+            'knots cannot be used with spacing="equal"',
+        ),
     ],
 )
 def test_get_knots_bsplines_invalid(kwds, match):
     x = np.linspace(0, 1, 20)
     with pytest.raises(ValueError, match=match):
         get_knots_bsplines(x, **kwds)
+
+
+@pytest.mark.parametrize("name", ["lower_bound", "upper_bound"])
+@pytest.mark.parametrize("value", ["0.5", [0.0, 1.0]])
+def test_get_knots_bsplines_bound_type(name, value):
+    x = np.linspace(0, 1, 20)
+    with pytest.raises(TypeError, match=f"{name} must be float_like"):
+        get_knots_bsplines(x, df=6, spacing="equal", **{name: value})
 
 
 def test_univariate_polynomial_smoother():
@@ -295,12 +352,69 @@ def test_bsplines_bounds_per_variable():
             bs.transform(np.array([point]))
 
 
+def test_bsplines_bounds_equal_spacing():
+    # With spacing="equal" the knots are equally spaced over the bounds, here
+    # 2 interior knots in [-1, 4] (spacing 5 / 3) and 1 interior knot in the
+    # range [10, 20] of the second column (spacing 5), with 3 more knots
+    # beyond each bound
+    x = np.column_stack((np.linspace(1, 3, 40), np.linspace(10, 20, 40)))
+    knot_kwds = [
+        {"spacing": "equal", "lower_bound": -1, "upper_bound": 4},
+        {"spacing": "equal"},
+    ]
+    bs = BSplines(x, df=[6, 5], degree=[3, 3], knot_kwds=knot_kwds)
+    knots1 = np.linspace(-6, 9, 10)
+    knots2 = np.linspace(-5, 35, 9)
+    assert_allclose(bs.smoothers[0].knots, knots1, rtol=1e-14)
+    assert_allclose(bs.smoothers[1].knots, knots2, rtol=1e-14)
+
+    # predictions inside the bounds use the B-splines on these knots
+    new = np.array([[-1, 10], [0.5, 12], [3.5, 18], [4, 20]])
+    first = BSpline.design_matrix(new[:, 0], knots1, 3).toarray()[:, 1:]
+    second = BSpline.design_matrix(new[:, 1], knots2, 3).toarray()[:, 1:]
+    assert_allclose(bs.transform(new), np.column_stack((first, second)), rtol=1e-12)
+
+    # interior knots and spacing="equal" never worked
+    knot_kwds[0] = {"spacing": "equal", "knots": [2.0]}
+    with pytest.raises(ValueError, match='knots cannot be used with spacing="equal"'):
+        BSplines(x, df=[5, 5], degree=[3, 3], knot_kwds=knot_kwds)
+
+
 def test_bsplines_all_knots():
     x = np.linspace(1, 3, 40)
     all_knots = np.r_[[1.0] * 4, 1.5, 2.0, 2.5, [3.0] * 4]
     bs = BSplines(x, df=7, degree=3, knot_kwds=[{"all_knots": all_knots}])
     design = BSpline.design_matrix(x, all_knots, 3).toarray()
     assert_allclose(bs.basis, design[:, 1:], rtol=1e-12, atol=1e-15)
+
+
+def test_bsplines_missing():
+    # NaN is a missing value, as in R's splines::bs. The knots of a variable
+    # are those of its valid values, and its basis is NaN only in the rows
+    # where it is NaN. The knots were NaN, and with them the whole basis.
+    rng = np.random.default_rng(12267)
+    x = rng.uniform(0, 10, size=(60, 2))
+    x[[4, 9], 0] = np.nan
+    x[17, 1] = np.nan
+    bs = BSplines(x, df=[6, 5], degree=[3, 2])
+    for j, (df, degree) in enumerate([(6, 3), (5, 2)]):
+        valid = ~np.isnan(x[:, j])
+        expected = BSplines(x[valid, j], df=df, degree=degree)
+        basis = bs.basis[:, bs.mask[j]]
+        assert_equal(np.isnan(basis).any(axis=1), ~valid)
+        assert np.isnan(basis[~valid]).all()
+        assert_allclose(basis[valid], expected.basis, rtol=1e-13)
+        assert_allclose(bs.smoothers[j].knots, expected.smoothers[0].knots, rtol=1e-15)
+        assert_allclose(
+            bs.penalty_matrices[j], expected.penalty_matrices[0], rtol=1e-13
+        )
+    # the first row of splines::bs(x, df = 6, intercept = TRUE) of R 4.6.2,
+    # and its NaN rows; atol for the basis functions that are 0 at x[0]
+    bs = BSplines(np.array(X_MISSING), df=6, degree=3, include_intercept=True)
+    row = [0, 0.00050264715859433065, 0.29060314251560154, 0.66567031699247081]
+    row += [0.043223893333333416, 0]
+    assert_allclose(bs.basis[0], row, rtol=1e-12, atol=1e-15)
+    assert_equal(np.isnan(bs.basis).all(axis=1), np.isnan(X_MISSING))
 
 
 @pytest.mark.parametrize("kind", ["frame", "series", "array"])
@@ -322,6 +436,31 @@ def test_bsplines_variable_names_from_pandas(kind):
     ]
     assert bs.col_names == col_names
     expected = BSplines(np.asarray(x), df=df, degree=degree)
+    assert_allclose(bs.basis, expected.basis, rtol=1e-15)
+
+
+@pytest.mark.parametrize("kind", ["unnamed_series", "int_name_series", "int_frame"])
+def test_bsplines_variable_names_unnamed_and_int_labels(kind):
+    # an unnamed Series gets the name of an ndarray, x0, and integer labels
+    # are used as str, as the same labels given as str. Both raised a
+    # TypeError when the names of the basis columns were created.
+    rng = np.random.default_rng(12267)
+    arr = rng.uniform(size=(40, 2))
+    if kind == "unnamed_series":
+        x, x_expected, names = pd.Series(arr[:, 0]), arr[:, 0], ["x0"]
+    elif kind == "int_name_series":
+        # a column of a DataFrame with integer labels
+        x, x_expected = pd.DataFrame(arr)[1], pd.Series(arr[:, 1], name="1")
+        names = ["1"]
+    else:
+        x, x_expected = pd.DataFrame(arr), pd.DataFrame(arr, columns=["0", "1"])
+        names = ["0", "1"]
+    df = [5, 6][: len(names)]
+    degree = [3] * len(names)
+    bs = BSplines(x, df=df, degree=degree)
+    expected = BSplines(x_expected, df=df, degree=degree)
+    assert bs.variable_names == names
+    assert bs.col_names == expected.col_names
     assert_allclose(bs.basis, expected.basis, rtol=1e-15)
 
 

@@ -24,6 +24,7 @@ Statistics. 14:3, 643-656.
 import warnings
 
 import numpy as np
+import pandas as pd
 
 # from elregress import ElReg
 from scipy import optimize
@@ -31,9 +32,112 @@ from scipy.stats import chi2
 
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.tools import add_constant
-from statsmodels.tools.sm_exceptions import IterationLimitWarning
+from statsmodels.tools._validation import array_like, float_like, int_like
+from statsmodels.tools._validation.labels import _match_to_first
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    IterationLimitWarning,
+    _stacklevel_outside_statsmodels,
+)
 
-from .descriptive import _OptFuncts
+from .descriptive import (
+    _check_test_values,
+    _legacy_arg,
+    _legacy_number,
+    _OptFuncts,
+    _warn_newton,
+)
+from .elregress import _param_units
+
+
+def _match_observations(endog, exog, censors):
+    """
+    Match the rows of exog and censors to the index of endog
+
+    Only Series and DataFrames with one row for each row of exog are
+    matched. Other forms are left to the checks of emplikeAFT.
+    """
+    try:
+        nobs = len(exog)
+    except TypeError:
+        return exog, censors
+
+    def fits(value):
+        return isinstance(value, (pd.Series, pd.DataFrame)) and len(value) == nobs
+
+    new_exog, new_censors = _match_to_first(
+        endog if fits(endog) else None,
+        exog if fits(exog) else None,
+        censors if fits(censors) else None,
+        names=["endog", "exog", "censors"],
+        func="emplikeAFT",
+    ).arrays
+    return (
+        new_exog if fits(exog) else exog,
+        new_censors if fits(censors) else censors,
+    )
+
+
+def _legacy_float_array(value, kinds="biuf"):
+    """
+    Convert value to a float array if the kind of its dtype is in kinds
+
+    Arrays of other kinds, such as strings, failed.
+    """
+    value = np.asarray(value)
+    if value.dtype.kind not in kinds:
+        raise TypeError(f"value has dtype {value.dtype}")
+    return value.astype(float)
+
+
+def _legacy_column(value, nobs, arrays_only=False, kinds="biuf"):
+    """
+    Reshape endog or censors with nobs values to 1-d, as reshape did
+
+    endog had to be an ndarray, which was reshaped to (nobs, 1).  censors
+    was converted with np.asarray first, and boolean censors failed.
+    """
+    if arrays_only and not isinstance(value, np.ndarray):
+        raise TypeError("value is not an ndarray")
+    return _legacy_float_array(value, kinds).reshape(nobs)
+
+
+def _legacy_exog(exog):
+    """
+    Reshape an ndarray exog with more than 2 dimensions to (nobs, -1)
+
+    nobs is the size of its first dimension, as reshape did.  Other objects
+    have no reshape method.
+    """
+    if not isinstance(exog, np.ndarray):
+        raise TypeError("exog is not an ndarray")
+    return _legacy_float_array(exog).reshape(exog.shape[0], -1)
+
+
+def _legacy_row(b0_vals):
+    """
+    Return a row of b0_vals, such as a (1, k) array, as a 1-d array
+
+    The values were assigned to the tested parameters, which drops leading
+    dimensions of size 1.
+    """
+    b0_vals = np.asarray(b0_vals, dtype=float)
+    if any(size != 1 for size in b0_vals.shape[:-1]):
+        raise ValueError("b0_vals is not a row")
+    return b0_vals.reshape(-1)
+
+
+def _legacy_maxiter(maxiter):
+    """
+    Return a positive maxiter that is not an integer, such as 30.5 or inf
+
+    The EM ran while its iteration count was below maxiter.  Bools and
+    one-element arrays were used as the number they hold.
+    """
+    maxiter = _legacy_number(maxiter, sequences=False)
+    if not maxiter > 0:
+        raise ValueError("maxiter is not positive")
+    return maxiter
 
 
 class _CallableParams(np.ndarray):
@@ -47,7 +151,7 @@ class _CallableParams(np.ndarray):
             "raise a TypeError after statsmodels 0.18 is released.  Use "
             "AFTResults.params instead of AFTResults.params().",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return self.view(np.ndarray)
 
@@ -99,8 +203,11 @@ class OptAFT(_OptFuncts):
         est_vect = self.model.uncens_exog * (
             self.model.uncens_endog - np.dot(self.model.uncens_exog, test_params)
         )
-        eta_star = self._modif_newton(
-            np.zeros(self.model.nvar), est_vect, self.model._fit_weights
+        eta_star, self._converged = self._modif_newton(
+            np.zeros(self.model.nvar),
+            est_vect,
+            self.model._fit_weights,
+            return_converged=True,
         )
         denom = np.sum(self.model._fit_weights) + np.dot(eta_star, est_vect.T)
         self.new_weights = self.model._fit_weights / denom
@@ -186,7 +293,9 @@ class OptAFT(_OptFuncts):
             surv_point_mat = np.dot(
                 F.reshape(-1, 1), 1.0 / survivalprob[survidx].reshape(1, -1)
             )
-            surv_point_mat = add_constant(surv_point_mat)
+            # the column of ones is prepended even if a column is constant, as
+            # every column is for equal weights F
+            surv_point_mat = add_constant(surv_point_mat, has_constant="add")
             summed_wts = np.cumsum(surv_point_mat, axis=1)
             wts = summed_wts[np.int_(np.arange(uncens_nobs)), numcensbelow[uncensored]]
             # ^E step
@@ -211,7 +320,7 @@ class OptAFT(_OptFuncts):
             warnings.warn(
                 "The EM reached the maximum number of iterations",
                 IterationLimitWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         return -2 * (llike - llikemax)
 
@@ -242,15 +351,41 @@ class emplikeAFT:
 
     Parameters
     ----------
-    endog : ndarray
+    endog : array_like
         Response variables that are subject to random censoring
 
-    exog : ndarray
+    exog : array_like
         Matrix of covariates
 
     censors : array_like
         Array with entries 0 or 1.  0 indicates a response was
         censored.
+
+        .. versionchanged:: 0.16.0
+
+           ``endog``, ``exog`` and ``censors`` can be pandas objects or
+           lists, and a boolean ``censors`` is accepted; they raised.
+           ``censors`` with values other than 0 and 1, and ``endog`` or
+           ``censors`` without one value for each row of ``exog``, raise a
+           ``ValueError``.
+
+        .. deprecated:: 0.16.0
+
+           An ndarray ``endog``, or a ``censors``, that holds one value for
+           each row of ``exog`` in a shape other than 1-d or a column, such
+           as a (1, nobs) row, and an ndarray ``exog`` with more than 2
+           dimensions, which was reshaped to (nobs, -1), issue a
+           ``FutureWarning`` and will raise a ``ValueError`` after
+           statsmodels 0.18 is released.
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame `exog` and a Series `censors` are paired
+           with `endog` by position, with a ``LabelMatchingWarning`` where
+           matching them by label would change the result. After
+           statsmodels 0.18 is released, their index is matched to the
+           index of `endog`, as it is now with the option
+           ``future.match_labels`` (see :ref:`labelled_inputs`).
 
     Attributes
     ----------
@@ -288,13 +423,47 @@ class emplikeAFT:
 
     The last observation is assumed to be uncensored which makes
     estimation and inference possible.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `censors` are converted to double. Unsigned integer
+       censors, such as uint8, sorted tied observations in the wrong order,
+       and boolean censors raised a ``TypeError``.
     """
 
     def __init__(self, endog, exog, censors):
-        self.nobs = np.shape(exog)[0]
+        # The rows of exog and censors are the observations of endog
+        exog, censors = _match_observations(endog, exog, censors)
+        exog = _legacy_arg(
+            exog,
+            "exog",
+            lambda val: array_like(val, "exog", ndim=2),
+            _legacy_exog,
+            "a 2-d array",
+        )
+        self.nobs = nobs = exog.shape[0]
+        endog = _legacy_arg(
+            endog,
+            "endog",
+            lambda val: array_like(val, "endog", ndim=1, shape=(nobs,)),
+            lambda val: _legacy_column(val, nobs, arrays_only=True),
+            "a 1-d array with one value for each row of exog",
+        )
+        censors = _legacy_arg(
+            censors,
+            "censors",
+            lambda val: array_like(val, "censors", ndim=1, shape=(nobs,)),
+            lambda val: _legacy_column(val, nobs, kinds="iuf"),
+            "a 1-d array with one value for each row of exog",
+        )
+        if not np.all((censors == 0) | (censors == 1)):
+            raise ValueError("censors must contain only 0 and 1")
         self.endog = endog.reshape(self.nobs, 1)
         self.exog = exog.reshape(self.nobs, -1)
-        self.censors = np.asarray(censors).reshape(self.nobs, 1)
+        # the censors are negated to sort them, so they must be signed
+        self.censors = array_like(
+            censors, "censors", dtype=np.floating, mindim=None
+        ).reshape(self.nobs, 1)
         self.nvar = self.exog.shape[1]
         idx = np.lexsort((-self.censors[:, 0], self.endog[:, 0]))
         self.endog = self.endog[idx]
@@ -433,6 +602,8 @@ class emplikeAFT:
         """
         if exog is None:
             exog = self.exog
+        else:
+            exog = array_like(exog, "exog", dtype=np.floating, mindim=None)
         return np.dot(exog, params)
 
 
@@ -479,23 +650,70 @@ class AFTResults(OptAFT):
         b0_vals : array_like
             The values of the parameters to be tested, one for each entry
             of ``param_nums``.
+
+            .. deprecated:: 0.16.0
+
+               A single value used for several entries of ``param_nums``,
+               and a row such as a (1, k) array, issue a
+               ``FutureWarning`` and will raise a ``ValueError`` after
+               statsmodels 0.18 is released.
         param_nums : array_like of int
-            Which parameters to be tested
+            Which parameters to be tested, as distinct positions.
+
+            .. versionchanged:: 0.16.0
+
+               ``param_nums`` must hold distinct integer positions of the
+               parameters, or a ``TypeError`` or ``ValueError`` is raised.
+               An empty ``param_nums`` returned a p-value of nan.
         ftol : float, optional
-            The function tolerance for the EM optimization.
-            Default is ``10**-5``
+            The function tolerance for the EM optimization.  Must be less
+            than inf.  Default is ``10**-5``
         maxiter : int, optional
-            How many iterations to use in the EM algorithm.  Default is 30
+            How many iterations to use in the EM algorithm.  Must be
+            positive.  Default is 30
 
             .. versionchanged:: 0.16.0
 
                maxiter is used when every parameter is tested.  That test
                used at most 25 iterations, whatever maxiter was.
 
+            .. versionchanged:: 0.16.0
+
+               A ``maxiter`` that is not positive or a ``ftol`` of nan or
+               inf raises a ``ValueError`` or a ``TypeError``; they
+               returned an infinite statistic.  A positive ``maxiter``
+               that is not an integer, such as 30.5 or ``np.inf``, bools,
+               and ``ftol`` or ``maxiter`` given as a one-element array
+               issue a ``FutureWarning`` and will raise a ``TypeError``
+               after statsmodels 0.18 is released.
+
         Returns
         -------
         test_results : tuple of float
             -2 times the log-likelihood ratio and the p-value of the test.
+
+        Warns
+        -----
+        ConvergenceWarning
+            If the Nelder-Mead optimization over the parameters that are
+            not tested does not converge.  The statistic is then the
+            smallest value found, which may be too large, and the p-value
+            may be too small.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic was returned without a warning.
+
+        ConvergenceWarning
+            If the Newton iteration for the Lagrange multiplier of the last
+            M step does not converge at the minimum over the parameters
+            that are not tested, so that the weights do not meet the
+            hypothesis.
+
+            .. versionchanged:: 0.16.0
+
+               The statistic, which is then not an empirical likelihood
+               ratio statistic, was returned without a warning.
 
         Notes
         -----
@@ -506,6 +724,52 @@ class AFTResults(OptAFT):
         valid.  This usually occurs when the optimization over the nuisance
         parameters selects parameter values that yield a log-likelihood
         ratio close to infinity.
+
+        If every parameter is tested, the empirical likelihood ratio is 0
+        unless 0 is strictly inside the convex hull of the estimating
+        equations of the uncensored observations at `b0_vals`, since
+        otherwise no positive weights on them solve the equations.  The test
+        statistic is then infinite: it is ``inf`` and the p-value is 0.
+
+        .. versionchanged:: 0.16.0
+
+           Such `b0_vals` gave a large finite statistic, which depended on
+           the iteration limit of the Newton iteration for the Lagrange
+           multiplier.
+
+        The statistic is also infinite if only the intercept is not tested
+        and ``OLSResults.el_test`` of the uncensored observations finds that
+        no weights meet `b0_vals` for any intercept, for example a single
+        slope outside the range of the slopes between pairs of them.
+
+        .. versionchanged:: 0.16.0
+
+           Such `b0_vals` gave a large finite statistic, which depended on
+           the iteration limit of the Newton iteration.
+
+        The optimization over the parameters that are not tested is run in
+        units of their least squares standard errors in the uncensored
+        observations, so that the statistic does not depend on the units of
+        the data.
+
+        .. versionchanged:: 0.16.0
+
+           The optimization had absolute tolerances, so that it stopped far
+           from the minimum for data in small units.
+
+        The EM starts from the empirical likelihood weights of
+        ``OLSResults.el_test`` of the uncensored observations, or from equal
+        weights if its Newton iteration does not converge.  If no weights
+        meet the hypothesis at the estimates of the parameters that are not
+        tested, the search over them also starts from those of that test,
+        at which weights do, and the smaller minimum at which the Newton
+        iteration converges is used.
+
+        .. versionchanged:: 0.16.0
+
+           The EM started from the weights of that test also when they did
+           not meet the hypothesis, which could be negative or not sum to 1,
+           and the search started from the estimates only.
 
         Examples
         --------
@@ -520,13 +784,42 @@ class AFTResults(OptAFT):
         Test that the slope is 0
 
         >>> res.test_beta([0], [1])
-        (np.float64(4.62348780567...), np.float64(0.03153704919...))
+        (np.float64(4.6234877...), np.float64(0.0315370...))
 
         Test the intercept and the slope jointly
 
         >>> res.test_beta([3.5, -0.035], [0, 1])
         (np.float64(11.8067966721...), np.float64(0.00273015106...))
         """
+        b0_vals = _legacy_arg(
+            b0_vals,
+            "b0_vals",
+            lambda val: array_like(val, "b0_vals", ndim=1),
+            _legacy_row,
+            "a 1-d array",
+        )
+        b0_vals, param_nums = _check_test_values(
+            b0_vals, param_nums, self.model.nvar, broadcast=True
+        )
+        ftol = _legacy_arg(
+            ftol,
+            "ftol",
+            lambda val: float_like(val, "ftol"),
+            lambda val: _legacy_number(val, sequences=False),
+            "a float",
+        )
+        if not ftol < np.inf:
+            # nan and inf stop the EM before its first iteration
+            raise ValueError(f"ftol must be less than inf, got {ftol}")
+        maxiter = _legacy_arg(
+            maxiter,
+            "maxiter",
+            lambda val: int_like(val, "maxiter"),
+            _legacy_maxiter,
+            "a positive integer",
+        )
+        if not maxiter > 0:
+            raise ValueError(f"maxiter must be positive, got {maxiter}")
         censors = self.model.censors
         endog = self.model.endog
         exog = self.model.exog
@@ -535,17 +828,39 @@ class AFTResults(OptAFT):
         uncens_endog = endog[uncensored]
         uncens_exog = exog[uncensored, :]
         reg_model = OLS(uncens_endog, uncens_exog).fit()
-        llr, pval, new_weights = reg_model.el_test(
-            b0_vals, param_nums, return_weights=True, result_object=False
-        )  # Needs to be changed
+        with warnings.catch_warnings():
+            # the weights only start the EM, whose result is checked
+            warnings.filterwarnings(
+                "ignore", "The Newton iteration", category=ConvergenceWarning
+            )
+            llr, pval, new_weights, el_params = reg_model.el_test(
+                b0_vals,
+                param_nums,
+                return_weights=True,
+                ret_params=True,
+                result_object=True,
+            )
         km = self.model._make_km(endog, censors).flatten()  # when merged
         uncens_nobs = self.model.uncens_nobs
         F = np.asarray(new_weights).reshape(uncens_nobs)
+        # whether the Newton iteration of the uncensored test converged, so
+        # that its weights meet the hypothesis
+        start_converged = (
+            np.all(F > 0) and np.all(np.isfinite(F)) and abs(F.sum() - 1) <= 1e-8
+        )
         # Step 0 ^
         params = np.array(self.params)
         survidx = np.where(censors == 0)
         survidx = survidx[0] - np.arange(len(survidx[0]))
         numcensbelow = np.int_(np.cumsum(1 - censors))
+        if llr == np.inf and np.isnan(F).all():
+            # The test of the uncensored observations found that no weights
+            # meet b0_vals, with any nuisance parameters, and the EM has the
+            # same estimating equations
+            return np.inf, 0.0
+        if not start_converged:
+            # The weights only start the EM, which needs positive weights
+            F = np.full(uncens_nobs, 1.0 / uncens_nobs)
         if len(param_nums) == len(params):
             llr = self._EM_test(
                 [],
@@ -564,33 +879,65 @@ class AFTResults(OptAFT):
             )
             return llr, chi2.sf(llr, self.model.nvar)
         else:
-            x0 = np.delete(params, param_nums)
-            try:
-                res = optimize.fmin(
-                    self._EM_test,
-                    x0,
-                    (
-                        params,
-                        param_nums,
-                        b0_vals,
-                        F,
-                        survidx,
-                        uncens_nobs,
-                        numcensbelow,
-                        km,
-                        uncensored,
-                        censored,
-                        maxiter,
-                        ftol,
-                    ),
-                    full_output=1,
-                    disp=0,
-                )
+            # The search is over the nuisance parameters in units of their
+            # standard errors, so that its steps and tolerances do not depend
+            # on the units of the data
+            units = np.delete(_param_units(uncens_endog, uncens_exog), param_nums)
+            x0 = np.delete(params, param_nums) / units
+            args = (
+                params,
+                param_nums,
+                b0_vals,
+                F,
+                survidx,
+                uncens_nobs,
+                numcensbelow,
+                km,
+                uncensored,
+                censored,
+                maxiter,
+                ftol,
+            )
 
-                llr = res[1]
-                return llr, chi2.sf(llr, len(param_nums))
+            def objective(scaled):
+                return self._EM_test(units * scaled, *args)
+
+            def search(start):
+                res = optimize.fmin(objective, start, full_output=1, disp=0)
+                # whether the Newton iteration converges at the minimum
+                objective(res[0])
+                return res, self._converged
+
+            try:
+                objective(x0)
+                x0_converged = self._converged
+                res, converged = search(x0)
+                if not x0_converged and start_converged:
+                    # The uncensored test found weights that meet the
+                    # hypothesis at its nuisance parameters, which the EM
+                    # has as well, since its estimating equations are those
+                    # of the uncensored observations.  The search also
+                    # starts there, and the smaller minimum at which the
+                    # Newton iteration converges is kept.
+                    start = np.delete(np.ravel(el_params), param_nums) / units
+                    other, other_converged = search(start)
+                    if (other_converged, -other[1]) > (converged, -res[1]):
+                        res, converged = other, other_converged
             except np.linalg.LinAlgError:
                 return np.inf, 0
+            # the minimum and the warning flag, the last of the output
+            llr, warnflag = res[1], res[-1]
+            if warnflag:
+                warnings.warn(
+                    "The Nelder-Mead optimization over the nuisance "
+                    "parameters did not converge, so the statistic may "
+                    "be too large and the p-value too small.",
+                    ConvergenceWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+            if not converged:
+                _warn_newton("the nuisance parameters")
+            return llr, chi2.sf(llr, len(param_nums))
 
     def ci_beta(self, param_num, beta_high, beta_low, sig=0.05):
         """
@@ -636,13 +983,23 @@ class AFTResults(OptAFT):
 
         If the user desires to verify the success of the optimization,
         it is recommended to test the limits using test_beta.
+
+        .. versionchanged:: 0.16.0
+
+           The tolerance of the search for the limits is relative to the
+           standard error of the parameter in the uncensored observations.
+           It was absolute, so that the limits were imprecise for data in
+           small units.
         """
         params = np.asarray(self.params)
         self.r0 = chi2.ppf(1 - sig, 1)
+        # the default tolerance of brentq in units of the standard error
+        units = _param_units(self.model.uncens_endog, self.model.uncens_exog)
+        xtol = 2e-12 * units[param_num]
         ll = optimize.brentq(
-            self._ci_limits_beta, beta_low, params[param_num], (param_num)
+            self._ci_limits_beta, beta_low, params[param_num], (param_num), xtol=xtol
         )
         ul = optimize.brentq(
-            self._ci_limits_beta, params[param_num], beta_high, (param_num)
+            self._ci_limits_beta, params[param_num], beta_high, (param_num), xtol=xtol
         )
         return ll, ul

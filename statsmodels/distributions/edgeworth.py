@@ -6,7 +6,8 @@ from scipy import special
 from scipy.special import factorial
 from scipy.stats import rv_continuous
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # TODO:
 # * actually solve (31) of Blinnikov & Moessner
@@ -88,7 +89,7 @@ def cumulant_from_moments(momt, n):
         "statsmodels 0.18 is released. Use "
         "statsmodels.stats.moment_helpers.mnc2cum or mc2cum instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     if n < 1:
         raise ValueError(f"Expected a positive integer. Got {n} instead.")
@@ -145,8 +146,8 @@ class ExpandedNormal(rv_continuous):
     Notes
     -----
     With k cumulants, the density is the normal density times a sum of Hermite
-    polynomials, which contains all terms of the Edgeworth series up to order
-    n**(-(k - 2) / 2). The expansion is for the density of a continuous
+    polynomials, which contains all terms of the Edgeworth series [1]_, [2]_,
+    [3]_ up to order n**(-(k - 2) / 2). The expansion is for the density of a continuous
     variable: for a discrete one, such as the Poisson distribution, it
     approximates the probability mass function by a density.
 
@@ -184,12 +185,12 @@ class ExpandedNormal(rv_continuous):
 
     References
     ----------
-    .. [*] E.A. Cornish and R.A. Fisher, Moments and cumulants in the
+    .. [1] E.A. Cornish and R.A. Fisher, Moments and cumulants in the
          specification of distributions, Revue de l'Institut Internat.
          de Statistique. 5: 307 (1938), reprinted in
          R.A. Fisher, Contributions to Mathematical Statistics. Wiley, 1950.
-    .. [*] https://en.wikipedia.org/wiki/Edgeworth_series
-    .. [*] S. Blinnikov and R. Moessner, Expansions for nearly Gaussian
+    .. [2] https://en.wikipedia.org/wiki/Edgeworth_series
+    .. [3] S. Blinnikov and R. Moessner, Expansions for nearly Gaussian
         distributions, Astron. Astrophys. Suppl. Ser. 130, 193 (1998)
     """
 
@@ -209,7 +210,9 @@ class ExpandedNormal(rv_continuous):
         r = (r - self._mu) / self._sigma
         if r[(np.imag(r) == 0) & (np.abs(r) < 4)].any():
             mesg = f"PDF has zeros at {r} "
-            warnings.warn(mesg, RuntimeWarning, stacklevel=2)
+            warnings.warn(
+                mesg, RuntimeWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         kwds.update({"name": name, "momtype": 0})  # use pdf, not ppf in self.moment()
         super().__init__(**kwds)

@@ -1,4 +1,3 @@
-from statsmodels.compat.pandas import MONTH_END
 from statsmodels.compat.pytest import pytest_warns
 
 from itertools import product
@@ -235,13 +234,13 @@ def test_forecast_inferred_freq():
     # integer labels, with a warning.
     rng = np.random.default_rng(20261121)
     y = np.exp(np.cumsum(0.01 + 0.01 * rng.standard_normal(120)))
-    index = pd.date_range("2000-01-31", periods=120, freq=MONTH_END)
+    index = pd.date_range("2000-01-31", periods=120, freq="ME")
     no_freq = pd.DatetimeIndex(list(index))
     assert no_freq.freq is None
     res = ThetaModel(pd.Series(y, index=no_freq)).fit()
     expected = ThetaModel(pd.Series(y, index=index)).fit()
     assert res.model.period == 12
-    fcast_index = pd.date_range(index[-1], periods=8, freq=MONTH_END)[1:]
+    fcast_index = pd.date_range(index[-1], periods=8, freq="ME")[1:]
     with pytest_warns(None):
         fcast = res.forecast(7)
         components = res.forecast_components(7)

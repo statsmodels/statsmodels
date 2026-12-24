@@ -7,7 +7,9 @@ import warnings
 import numpy as np
 import scipy.stats
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.validation import _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 FLOAT_EPS = np.finfo(float).eps
 
@@ -20,7 +22,7 @@ def _warn_extra_ignored(extra, name):
             "is deprecated and will raise a TypeError after statsmodels 0.18 "
             "is released.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
 
@@ -29,6 +31,17 @@ class Link:
     A generic link function for one-parameter exponential family.
 
     `Link` does nothing, but lays out the methods expected of any subclass.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean arguments of the link methods are converted to double where
+       the integer dtype changed the result. When the methods were called directly with
+       small integer arrays, such as int8, exp and log in ``inverse`` and its
+       derivatives were half precision, integer powers overflowed in ``Power`` and in
+       the derivatives of ``NegativeBinomial``, and negatives of unsigned values wrapped
+       around. Fits of GLM and GEE are not affected.
     """
 
     def __call__(self, p):
@@ -157,6 +170,13 @@ class Logit(Link):
     -----
     call and derivative use a private method _clean to trim p by
     machine epsilon so that p is in (0,1)
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean arguments of ``inverse`` and ``inverse_deriv`` are converted
+       to double. Small integer arrays, such as int8 or uint8, gave results in half
+       precision, or with values that overflowed or wrapped around. Fits of GLM and GEE
+       are not affected.
     """
 
     def _clean(self, p):
@@ -214,7 +234,7 @@ class Logit(Link):
         -----
         g^(-1)(z) = exp(z)/(1+exp(z))
         """
-        z = np.asarray(z)
+        z = array_like(z, "z", dtype=np.floating, mindim=0)
         t = np.exp(-z)
         return 1.0 / (1.0 + t)
 
@@ -253,6 +273,7 @@ class Logit(Link):
         g^(-1)'(z) : ndarray
             The value of the derivative of the inverse of the logit function
         """
+        z = _to_float(z)
         t = np.exp(z)
         return t / (1 + t) ** 2
 
@@ -290,6 +311,12 @@ class Power(Link):
     Sqrt = Power(power=.5)
     InverseSquared = Power(power=-2.)
     Identity = Power(power=1.)
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean arguments of the link function are converted to double. Small
+       integer arrays, such as int8 or uint8, gave results in half precision, or with
+       values that overflowed or wrapped around. Fits of GLM and GEE are not affected.
     """
 
     def __init__(self, power=1.0):
@@ -313,6 +340,7 @@ class Power(Link):
         -----
         g(p) = p**power
         """
+        p = _to_float(p)
         if self.power == 1:
             return p
         else:
@@ -500,10 +528,18 @@ class Log(Link):
     -----
     call and derivatives call a private method _clean to trim the data by
     machine epsilon so that p is in (eps, inf).
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean arguments of ``__call__``, ``deriv2``, ``inverse`` and
+       ``inverse_deriv`` are converted to double. Small integer arrays, such as int8
+       or uint8, gave results in half precision, or with values that overflowed or
+       wrapped around. Fits of GLM and GEE are not affected.
     """
 
     def _clean(self, x):
-        return np.clip(x, FLOAT_EPS, np.inf)
+        # np.clip of an integer Series keeps a small integer dtype
+        return np.clip(_to_float(x), FLOAT_EPS, np.inf)
 
     def __call__(self, p, **extra):
         """
@@ -553,6 +589,7 @@ class Log(Link):
         -----
         g^{-1}(z) = exp(z)
         """
+        z = _to_float(z)
         return np.exp(z)
 
     def deriv(self, p):
@@ -612,6 +649,7 @@ class Log(Link):
             The value of the derivative of the inverse of the log function,
             the exponential function
         """
+        z = _to_float(z)
         return np.exp(z)
 
 
@@ -623,6 +661,13 @@ class LogC(Link):
     -----
     call and derivatives call a private method _clean to trim the data by
     machine epsilon so that p is in (eps, 1 - eps).
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean arguments of ``inverse`` and its derivatives are converted to
+       double. Small integer arrays, such as int8 or uint8, gave results in half
+       precision, or with values that overflowed or wrapped around. Fits of GLM and GEE
+       are not affected.
     """
 
     def _clean(self, x):
@@ -676,7 +721,8 @@ class LogC(Link):
         -----
         g^{-1}(z) = 1 - exp(z)
         """
-        return 1 - np.exp(z)
+        z = _to_float(z)
+        return -np.expm1(z)
 
     def deriv(self, p):
         """
@@ -736,6 +782,7 @@ class LogC(Link):
             The value of the derivative of the inverse of the log-complement
             function.
         """
+        z = _to_float(z)
         return -np.exp(z)
 
     def inverse_deriv2(self, z):
@@ -753,6 +800,7 @@ class LogC(Link):
             The value of the second derivative of the inverse of the
             log-complement function.
         """
+        z = _to_float(z)
         return -np.exp(z)
 
 
@@ -888,7 +936,7 @@ class CDFLink(Logit):
             "deriv2_numdiff is deprecated and will be removed after "
             "statsmodels 0.18 is released. Use deriv2.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         p = np.atleast_1d(p)
         # Note: special function for norm.ppf does not support complex
@@ -948,6 +996,13 @@ class Probit(CDFLink):
     g(p) = scipy.stats.norm.ppf(p)
 
     Probit is CDFLink with the default dbn=scipy.stats.norm.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean arguments of ``inverse_deriv2`` are converted to double.
+       Small integer arrays, such as int8 or uint8, gave results in half precision, or
+       with values that overflowed or wrapped around. Fits of GLM and GEE are not
+       affected.
     """
 
     def inverse_deriv2(self, z):
@@ -974,7 +1029,7 @@ class Probit(CDFLink):
         -----
         This is the derivative of the pdf in a CDFLink
         """
-        z = array_like(z, "z", dtype=None, mindim=0)
+        z = array_like(z, "z", dtype=np.floating, mindim=0)
         return -z * self.dbn.pdf(z)
 
     def deriv2(self, p):
@@ -1006,6 +1061,13 @@ class Cauchy(CDFLink):
     g(p) = scipy.stats.cauchy.ppf(p)
 
     Cauchy is CDFLink with dbn=scipy.stats.cauchy.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean arguments of ``inverse_deriv2`` are converted to double.
+       Small integer arrays, such as int8 or uint8, gave results in half precision, or
+       with values that overflowed or wrapped around. Fits of GLM and GEE are not
+       affected.
     """
 
     def __init__(self):
@@ -1050,7 +1112,7 @@ class Cauchy(CDFLink):
             The value of the second derivative of the inverse of the
             Cauchy link function
         """
-        z = array_like(z, "z", dtype=None, mindim=0)
+        z = array_like(z, "z", dtype=np.floating, mindim=0)
         return -2 * z / (np.pi * (z**2 + 1) ** 2)
 
 
@@ -1066,6 +1128,13 @@ class CLogLog(Logit):
     .. versionchanged:: 0.16.0
         Improved numerical accuracy for small probabilities using ``log1p``
         and ``expm1``.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean arguments of ``inverse`` and ``inverse_deriv`` are converted
+       to double. Small integer arrays, such as int8 or uint8, gave results in half
+       precision, or with values that overflowed or wrapped around. Fits of GLM and GEE
+       are not affected.
     """
 
     def __call__(self, p):
@@ -1108,6 +1177,7 @@ class CLogLog(Logit):
         -----
         g^(-1)(`z`) = 1-exp(-exp(`z`))
         """
+        z = _to_float(z)
         return -np.expm1(-np.exp(z))
 
     def deriv(self, p):
@@ -1165,6 +1235,7 @@ class CLogLog(Logit):
         g^(-1)'(z) : ndarray
             The derivative of the inverse of the CLogLog link function
         """
+        z = _to_float(z)
         return np.exp(z - np.exp(z))
 
 
@@ -1174,6 +1245,15 @@ class LogLog(Logit):
 
     LogLog inherits from Logit in order to have access to its _clean method
     for the link and its derivative.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean arguments of ``inverse`` and its derivatives are converted to
+       double. Small integer arrays, such as int8 or uint8, gave results in half
+       precision, or with values that overflowed or wrapped around. Fits of GLM and GEE
+       are not affected.
     """
 
     def __call__(self, p):
@@ -1221,7 +1301,7 @@ class LogLog(Logit):
         -----
         g^(-1)(`z`) = exp(-exp(-`z`))
         """
-        z = array_like(z, "z", dtype=None, mindim=0)
+        z = array_like(z, "z", dtype=np.floating, mindim=0)
         return np.exp(-np.exp(-z))
 
     def deriv(self, p):
@@ -1282,7 +1362,7 @@ class LogLog(Logit):
         g^(-1)'(z) : ndarray
             The derivative of the inverse of the LogLog link function
         """
-        z = array_like(z, "z", dtype=None, mindim=0)
+        z = array_like(z, "z", dtype=np.floating, mindim=0)
         return np.exp(-np.exp(-z) - z)
 
     def inverse_deriv2(self, z):
@@ -1304,7 +1384,7 @@ class LogLog(Logit):
         g^(-1)''(z) : ndarray
             The second derivative of the inverse of the LogLog link function
         """
-        z = array_like(z, "z", dtype=None, mindim=0)
+        z = array_like(z, "z", dtype=np.floating, mindim=0)
         return self.inverse_deriv(z) * (np.exp(-z) - 1)
 
 
@@ -1318,6 +1398,15 @@ class NegativeBinomial(Link):
         Alpha is the ancillary parameter of the Negative Binomial link
         function. It is assumed to be nonstochastic.  The default value is 1.
         Permissible values are usually assumed to be in (.01, 2).
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean arguments of the link function, ``inverse`` and the
+       derivatives are converted to double. Small integer arrays, such as int8 or uint8,
+       gave results in half precision, or with values that overflowed or wrapped around.
+       Fits of GLM and GEE are not affected.
     """
 
     def __init__(self, alpha=1.0):
@@ -1372,8 +1461,8 @@ class NegativeBinomial(Link):
         -----
         g^(-1)(z) = exp(z)/(alpha*(1-exp(z)))
         """
-        z = array_like(z, "z", dtype=None, mindim=0)
-        return -1 / (self.alpha * (1 - np.exp(-z)))
+        z = array_like(z, "z", dtype=np.floating, mindim=0)
+        return 1 / (self.alpha * np.expm1(-z))
 
     def deriv(self, p):
         """
@@ -1398,7 +1487,7 @@ class NegativeBinomial(Link):
         -----
         g'(p) = 1/(p+alpha*p^2)
         """
-        p = array_like(p, "p", dtype=None, mindim=0)
+        p = array_like(p, "p", dtype=np.floating, mindim=0)
         return 1 / (p + self.alpha * p**2)
 
     def deriv2(self, p):
@@ -1425,7 +1514,7 @@ class NegativeBinomial(Link):
         -----
         g''(p) = -(1+2*alpha*p)/(p+alpha*p^2)^2
         """
-        p = array_like(p, "p", dtype=None, mindim=0)
+        p = array_like(p, "p", dtype=np.floating, mindim=0)
         numer = -(1 + 2 * self.alpha * p)
         denom = (p + self.alpha * p**2) ** 2
         return numer / denom
@@ -1445,5 +1534,5 @@ class NegativeBinomial(Link):
             The value of the derivative of the inverse of the negative
             binomial link
         """
-        t = np.exp(z)
-        return t / (self.alpha * (1 - t) ** 2)
+        z = _to_float(z)
+        return np.exp(z) / (self.alpha * np.expm1(z) ** 2)

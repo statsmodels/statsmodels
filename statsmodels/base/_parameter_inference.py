@@ -12,7 +12,8 @@ import numpy as np
 from scipy import linalg, stats
 
 from statsmodels.stats.base import LimitedIterationMixin
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools._validation import array_like, bool_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,7 +164,9 @@ def _full_rank_exog_extra(exog, exog_extra, tol=1e-7):
         columns of `exog_extra` are in the span of `exog`.
     """
     # a 1-d exog_extra is a single column
-    exog_extra = array_like(exog_extra, "exog_extra", dtype=None, maxdim=2, ndim=2)
+    exog_extra = array_like(
+        exog_extra, "exog_extra", dtype=np.floating, maxdim=2, ndim=2
+    )
     if exog_extra.shape[0] != exog.shape[0]:
         raise ValueError(
             "exog_extra must have the same number of rows as exog, "
@@ -203,6 +206,7 @@ def score_test(
     scale=None,
     observed=True,
     *,
+    demean: bool | None = None,
     return_object: bool | None = None,
 ):
     """score test for restrictions or for omitted variables
@@ -292,7 +296,14 @@ def score_test(
            such as MNLogit tests the parameters of the extra columns in all
            equations. Before, it tested the wrong parameters.
     cov_kwds : dict, optional
-        Keyword arguments for the specified `cov_type`.
+        Not used. The cov_types of the score test, "nonrobust" and "HC0",
+        have no options.
+
+        .. deprecated:: 0.16.0
+
+            This parameter has no effect and will be removed after
+            statsmodels 0.18 is released. Passing a value other than None
+            gives a FutureWarning.
     k_constraints : int, optional
         Number of constraints that were used in the estimation of params
         restricted relative to the number of exog in the model.
@@ -312,6 +323,19 @@ def score_test(
         information matrix is used. This currently only applies to GLM where
         EIM is available.
         Warning: This option might still change.
+    demean : bool, optional
+        Whether the covariance of the score for cov_type "HC0" centers the
+        scores of the observations at their mean. If True, it is nobs times
+        the sample covariance of score_obs, with divisor nobs - 1. If False,
+        it is the uncentered outer product of score_obs, which gives the
+        regression-based robust score statistic, see Notes. Not used for
+        cov_type "nonrobust". The default, None, is the same as True and
+        gives a FutureWarning when the "HC0" statistic is computed: after
+        statsmodels 0.18 is released, the default changes to False. Pass
+        False to use the uncentered statistic now, or True to keep the
+        centered statistic.
+
+        .. versionadded:: 0.16.0
     return_object : bool, optional
         No longer used. ``score_test`` always returns a ``ScoreTestResult``,
         which unpacks as the ``(statistic, pvalue)`` tuple this function has
@@ -349,11 +373,18 @@ def score_test(
 
     cov_type is 'HC0'
 
-    The covariance matrix of the score is nobs times the sample covariance
-    of score_obs, that is, the outer product of the scores of the
-    observations centered at their mean and divided by nobs - 1. The
-    statistic is (nobs - 1) / nobs times the robust score statistic that
-    uses the centered outer product of the scores. Under the null
+    The covariance matrix of the score is computed from score_obs, the
+    scores of the observations at the constrained estimates. With
+    ``demean=True``, it is nobs times the sample covariance of score_obs,
+    that is, the outer product of the scores of the observations centered
+    at their mean and divided by nobs - 1. The statistic is (nobs - 1) /
+    nobs times the robust score statistic that uses the centered outer
+    product of the scores. With ``demean=False``, it is the uncentered
+    outer product of the scores. For omitted variables, the statistic is
+    then the regression-based robust score statistic of Wooldridge (1991):
+    nobs minus the sum of squared residuals of the regression of a column
+    of ones on the scores of the parameters of `exog_extra` after
+    projecting out the scores of the estimated parameters. Under the null
     hypothesis the mean of the scores converges to zero, and the centered
     and the uncentered outer product have the same limit.
 
@@ -398,10 +429,17 @@ def score_test(
         `exog_extra` are redundant. A ValueError is raised if all columns
         are redundant, if `exog_extra` has nan or infinite values or if it
         does not have as many rows as `exog`.
+
+    References
+    ----------
+    .. [1] Wooldridge, J. M. (1991). On the application of robust,
+       regression-based diagnostics to models of conditional means and
+       conditional variances. Journal of Econometrics, 47(1), 5-46.
     """
     hypothesis = string_like(
         hypothesis, "hypothesis", options=("joint", "separate"), lower=False
     )
+    demean = bool_like(demean, "demean", optional=True, strict=True)
     if return_object is not None:
         warnings.warn(
             "return_object has no effect and will be removed after "
@@ -409,7 +447,16 @@ def score_test(
             "ScoreTestResult. Stop passing return_object to silence this "
             "warning.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    if cov_kwds is not None:
+        warnings.warn(
+            "cov_kwds has no effect and will be removed after statsmodels "
+            "0.18 is released. The cov_types of score_test, nonrobust and "
+            "HC0, have no options. Stop passing cov_kwds to silence this "
+            "warning.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     # TODO: we are computing unnecessary things for cov_type nonrobust
     if hasattr(self, "_results"):
@@ -473,9 +520,9 @@ def score_test(
                 # redundant columns are replaced by a basis, GH#5364
                 exog_extra, k_extra = _full_rank_exog_extra(model.exog, exog_extra)
             else:
-                exog_extra = np.asarray(exog_extra)
-                if exog_extra.ndim == 1:
-                    exog_extra = exog_extra[:, None]
+                exog_extra = array_like(
+                    exog_extra, "exog_extra", dtype=np.floating, mindim=2
+                )
                 k_extra = exog_extra.shape[1]
             ex = np.column_stack((model.exog, exog_extra))
 
@@ -540,8 +587,24 @@ def score_test(
     if cov_type == "nonrobust":
         cov_score_test = -hessian
     elif cov_type.upper() == "HC0":
+        if demean is None:
+            warnings.warn(
+                'score_test with cov_type="HC0" uses the covariance of the '
+                "scores centered at their mean (demean=True). After "
+                "statsmodels 0.18 is released, the default changes to the "
+                "uncentered outer product of the scores (demean=False), the "
+                "regression-based robust score statistic. Pass demean=False "
+                "to use it now, or demean=True to keep the current statistic, "
+                "to silence this warning.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            demean = True
         hinv = -np.linalg.inv(hessian)
-        cov_score = nobs * np.cov(score_obs.T)
+        if demean:
+            cov_score = nobs * np.cov(score_obs.T)
+        else:
+            cov_score = score_obs.T @ score_obs
         # temporary to try out
         lm = _lm_robust(score, r_matrix, hinv, cov_score)
         return lm
@@ -574,7 +637,7 @@ def score_test(
                 "raise an exception after statsmodels 0.18 is released. Use "
                 "the results of fit_constrained instead.",
                 FutureWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         else:
             # covariance of the score at the constrained estimates,
@@ -628,11 +691,13 @@ def _scorehess_extra(
     k_mean = exog_o1.shape[1]
     k_prec = exog_o2.shape[1]
     if exog_extra is not None:
+        exog_extra = array_like(exog_extra, "exog_extra", dtype=np.floating)
         exog = np.column_stack((exog_o1, exog_extra))
     else:
         exog = exog_o1
 
     if exog2_extra is not None:
+        exog2_extra = array_like(exog2_extra, "exog2_extra", dtype=np.floating)
         exog2 = np.column_stack((exog_o2, exog2_extra))
     else:
         exog2 = exog_o2

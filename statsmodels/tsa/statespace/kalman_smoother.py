@@ -10,8 +10,11 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools.sm_exceptions import OutputWarning
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._validation import string_like
+from statsmodels.tools.sm_exceptions import (
+    OutputWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tsa.statespace import initialization, tools
 from statsmodels.tsa.statespace.kalman_filter import (
     FILTER_UNIVARIATE,
@@ -393,7 +396,7 @@ class KalmanSmoother(KalmanFilter):
                         "filtering will raise a ValueError, as it does when "
                         "the smooth_univariate attribute is set.",
                         FutureWarning,
-                        stacklevel=2,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
                     continue
                 setattr(self, name, kwargs[name])
@@ -522,7 +525,7 @@ class KalmanSmoother(KalmanFilter):
                     " deprecated. It will be removed after statsmodels 0.18"
                     " is released.",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
         # Run the filter
@@ -542,7 +545,7 @@ class KalmanSmoother(KalmanFilter):
                     "smoothing), and it is ignored. After statsmodels 0.18 "
                     "is released, this will raise a ValueError.",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 smooth_method = None
 
@@ -880,7 +883,7 @@ class SmootherResults(FilterResults):
                 " `smoothed_measurement_disturbance_cov` describes the"
                 " transformed disturbances C_t^{-1} eps_t rather than eps_t."
                 " `smoothed_measurement_disturbance` is unaffected.",
-                OutputWarning, stacklevel=2)
+                OutputWarning, stacklevel=_stacklevel_outside_statsmodels())
 
         # Diffuse objects
         self.scaled_smoothed_diffuse_estimator = None
@@ -1417,7 +1420,7 @@ class SmootherResults(FilterResults):
                 " deprecated. It will be removed after statsmodels 0.18 is"
                 " released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         # Handle `t`

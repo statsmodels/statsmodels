@@ -1,0 +1,4 @@
+- ``DiscretizedCount`` with ``add_scale=True`` works for base distributions
+  with a shape parameter ``s`` (``lognorm``, ``powerlognorm``, ``mielke``,
+  ``dpareto_lognorm``), which raised SyntaxError; the added scale parameter
+  is called ``scale`` for them. :pr:`12255`

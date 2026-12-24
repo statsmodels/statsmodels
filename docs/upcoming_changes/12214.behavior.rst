@@ -1,0 +1,7 @@
+- ``corr_nearest_factor`` now finds the nearest factor structure. Its
+  optimizer used the gradient of the previous iterate and its starting
+  values scaled every row of the factor to unit norm, so that fits could
+  be far from the target while ``Converged`` was True (errors near 1 for
+  a target with an exact one-factor structure) or stop at ``maxiter``.
+  Results change; exact one-, two- and three-factor structures are now
+  recovered. :pr:`12214`

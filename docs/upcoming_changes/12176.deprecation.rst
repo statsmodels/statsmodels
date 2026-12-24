@@ -6,6 +6,5 @@
   FutureWarning: in statsmodels 0.18.0 it will be k1 * k2, the hypothesis
   degrees of freedom, instead of (k1 * k2 - k1) / 2. :pr:`12176`
 - ``OaxacaBlinder.two_fold`` warns with a FutureWarning for an unknown
-  ``two_fold_type``, which runs the pooled decomposition. In statsmodels 0.18.0
-  "neumark" will select the decomposition of Neumark, as "nuemark" does, and
-  other unknown values will raise ValueError. :pr:`12176`
+  ``two_fold_type``, which runs the pooled decomposition. Unknown values will
+  raise ValueError in statsmodels 0.18.0. :pr:`12176`

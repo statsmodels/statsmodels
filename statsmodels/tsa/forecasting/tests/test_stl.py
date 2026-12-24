@@ -1,5 +1,3 @@
-from statsmodels.compat.pandas import MONTH_END
-
 from contextlib import nullcontext
 import datetime as dt
 import re
@@ -31,7 +29,7 @@ from statsmodels.tsa.tests._contract import series_forms
 def data(request):
     rs = np.random.RandomState(987654321)
     err = rs.standard_normal(500)
-    index = pd.date_range("1980-1-1", freq=MONTH_END, periods=500)
+    index = pd.date_range("1980-1-1", freq="ME", periods=500)
     fourier = Fourier(12, 1)
     terms = fourier.in_sample(index)
     det = np.squeeze(np.asarray(terms @ np.array([[2], [1]])))
@@ -632,7 +630,7 @@ def test_get_prediction_dynamic_numpy_bool(dynamic, expected):
     t = np.arange(96)
     y = pd.Series(
         10 + np.sin(2 * np.pi * t / 12) + np.cumsum(0.3 * rng.standard_normal(96)),
-        index=pd.date_range("2000-01-01", periods=96, freq=MONTH_END),
+        index=pd.date_range("2000-01-01", periods=96, freq="ME"),
     )
     res = STLForecast(y, AutoReg, model_kwargs={"lags": 2}, period=12).fit()
     pred = res.get_prediction(start=40, end=80, dynamic=dynamic).predicted_mean

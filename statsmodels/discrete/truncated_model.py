@@ -1,5 +1,6 @@
 __all__ = [
     "HurdleCountModel",
+    "TruncatedLFGeneralizedPoisson",
     "TruncatedLFNegativeBinomialP",
     "TruncatedLFPoisson",
 ]
@@ -8,8 +9,10 @@ from copy import deepcopy
 import warnings
 
 import numpy as np
+from scipy import optimize
 from scipy.linalg import block_diag
 
+from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
 from statsmodels.discrete.discrete_model import (
@@ -30,15 +33,15 @@ from statsmodels.distributions.discrete import (
 )
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.numdiff import approx_hess
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
     string_like,
 )
+from statsmodels.tools.numdiff import approx_hess
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 
 class TruncatedLFGeneric(CountModel):
@@ -223,18 +226,23 @@ class TruncatedLFGeneric(CountModel):
         """
         return self.score_obs(params).sum(0)
 
+    def _get_start_params(self):
+        # estimates of the untruncated model for the truncated counts
+        offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
+        if np.size(offset) == 1 and offset == 0:
+            offset = None
+        model = self.model_main.__class__(self.endog, self.exog,
+                                          offset=offset)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", category=ConvergenceWarning)
+            start_params = model.fit(disp=0).params
+        return start_params
+
     def fit(self, start_params=None, method="bfgs", maxiter=35,
             full_output=1, disp=1, callback=None,
             cov_type="nonrobust", cov_kwds=None, use_t=None, **kwargs):
         if start_params is None:
-            offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
-            if np.size(offset) == 1 and offset == 0:
-                offset = None
-            model = self.model_main.__class__(self.endog, self.exog,
-                                              offset=offset)
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", category=ConvergenceWarning)
-                start_params = model.fit(disp=0).params
+            start_params = self._get_start_params()
 
         # Todo: check how we can to this in __init__
         k_params = self.df_model + 1 + self.k_extra
@@ -268,6 +276,9 @@ class TruncatedLFGeneric(CountModel):
             alpha=0, trim_mode="auto", auto_trim_tol=0.01, size_trim_tol=1e-4,
             qc_tol=0.03, **kwargs):
 
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
         if np.size(alpha) == 1 and alpha != 0:
             # do not penalize the extra parameter if alpha is a scalar
             alpha = alpha * np.concatenate(
@@ -659,6 +670,18 @@ class TruncatedLFGeneralizedPoisson(TruncatedLFGeneric):
         the support of the distribution. pmf(k) = 0 for k <= truncation.
         Observations with ``endog <= truncation`` are dropped from the
         data of the model.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       ``fit`` starts at the estimates of the truncated Poisson model and the
+       ``alpha`` that maximizes the log-likelihood given these estimates when
+       ``start_params`` is not given. It started at the estimates of the
+       untruncated generalized Poisson model with ``p=1`` fitted to the
+       truncated counts, so that the default fit could fail to converge or
+       stop at a negative ``alpha`` outside of the parameter space, for
+       example for counts that are not overdispersed.
     """.format(
            params=base._model_params_doc,
            extra_params="""offset : array_like, optional
@@ -699,6 +722,35 @@ class TruncatedLFGeneralizedPoisson(TruncatedLFGeneric):
         self.result_class_wrapper = TruncatedLFGenericResultsWrapper
         self.result_class_reg = L1TruncatedLFGenericResults
         self.result_class_reg_wrapper = L1TruncatedLFGenericResultsWrapper
+
+    def _get_start_params(self):
+        # The generic start values are the estimates of the untruncated model
+        # with p=1, whatever the model's p, fitted to the truncated counts.
+        # That fit underestimates alpha, and its negative estimate can be
+        # outside of the parameter space, where 1 + alpha * mu**(p - 1) and
+        # mu + alpha * mu**(p - 1) * y are positive. Start at the truncated
+        # Poisson estimates, and the alpha that maximizes the log-likelihood
+        # given these estimates.
+        model = TruncatedLFPoisson(
+            self.endog,
+            self.exog,
+            offset=getattr(self, "offset", None),
+            exposure=self._exposure_main(),
+            truncation=self.truncation,
+        )
+        start_params = model.fit(method="newton", disp=0).params
+        mu = self.model_main.predict(start_params)
+        pm1 = self.model_main.parameterization
+        # the parameter space is alpha > lower, the log-likelihood goes to
+        # -inf at lower; alpha = 10 is a variance of 121 times the mean for
+        # mu = 1
+        lower = -1 / max(np.max(mu**pm1), np.max(self.endog * mu ** (pm1 - 1)))
+        res = optimize.minimize_scalar(
+            lambda alpha: -self.loglike(np.append(start_params, alpha)),
+            bounds=(lower, 10),
+            method="bounded",
+        )
+        return np.append(start_params, res.x)
 
 
 class _RCensoredGeneric(CountModel):
@@ -862,6 +914,9 @@ class _RCensoredGeneric(CountModel):
             alpha=0, trim_mode="auto", auto_trim_tol=0.01, size_trim_tol=1e-4,
             qc_tol=0.03, **kwargs):
 
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
         if np.size(alpha) == 1 and alpha != 0:
             k_params = self.exog.shape[1]
             alpha = alpha * np.ones(k_params)
@@ -997,6 +1052,12 @@ class HurdleCountModel(CountModel):
        parameters of the zero model. Before, they were named ``x1``, ``x2``,
        ... and ``zm_x1``, ``zm_x2``, ... instead of the column names.
 
+    .. versionchanged:: 0.16.0
+
+       A ``dist`` or ``zerodist`` that is not one of the values above raises
+       a ``ValueError``, or a ``TypeError`` if it is not a string. Before,
+       it raised a ``NotImplementedError``.
+
     References
     ----------
     not yet
@@ -1064,10 +1125,10 @@ class HurdleCountModel(CountModel):
             self.k_exog = exog.shape[1]
 
     def _initialize(self, dist, zerodist, p, pzero):
-        if (dist not in ["poisson", "negbin"] or
-                zerodist not in ["poisson", "negbin"]):
-            raise NotImplementedError('dist and zerodist must be "poisson",'
-                                      '"negbin"')
+        dist = string_like(dist, "dist", options=("poisson", "negbin"), lower=False)
+        zerodist = string_like(
+            zerodist, "zerodist", options=("poisson", "negbin"), lower=False
+        )
 
         if zerodist == "poisson":
             self.model1 = _RCensored(self.endog, self.exog, model=Poisson)
@@ -1248,7 +1309,9 @@ class HurdleCountModel(CountModel):
             parameters. For example, a hurdle model with 3 exog variables,
             ``zerodist="poisson"`` and ``dist="negbin"`` takes an `alpha` of
             length 7, whose last entry is the weight on the main model's
-            shape parameter.
+            shape parameter. The index of a Series is matched to the names
+            of the parameters of the fitted model, see
+            :ref:`labelled_inputs`.
         trim_mode : {'auto', 'size', 'off'}, optional
             If not 'off', trim (set to zero) parameters that would have been
             zero if the solver reached the theoretical minimum.
@@ -1332,6 +1395,13 @@ class HurdleCountModel(CountModel):
 
         k_zero = self._k_zero
         k_params = k_zero + self.k_exog + self.k_extra2
+        # the names of the parameters of the fitted model
+        names = ["zm_" + name for name in self.model1.exog_names]
+        alpha = _match_alpha(
+            alpha,
+            names + list(self.model2.exog_names),
+            f"{type(self).__name__}.fit_regularized",
+        )
         if np.size(alpha) == 1:
             # Do not penalize extra parameters if alpha is a scalar
             alpha = float_like(alpha, "alpha") * np.concatenate([

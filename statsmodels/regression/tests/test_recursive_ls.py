@@ -273,6 +273,27 @@ def test_mean_squares(const):
         assert_allclose(res.mse_total, np.var(endog, ddof=1), rtol=1e-10)
 
 
+
+@pytest.mark.parametrize(
+    "dtype",
+    [np.bool_, np.int8, np.uint8, np.intp, np.float32],
+    ids=lambda dt: np.dtype(dt).name,
+)
+def test_integer_data(dtype):
+    # Integer and boolean data are converted to double. Without a constant,
+    # rsquared uses the uncentered total sum of squares, which overflowed for
+    # small integer types
+    rng = np.random.default_rng(1218)
+    high = 1 if dtype is np.bool_ else 100
+    y = rng.integers(0, high, 100, endpoint=True)
+    x = rng.integers(0, high, (100, 2), endpoint=True)
+    res = RecursiveLS(y.astype(dtype), x.astype(dtype)).fit()
+    expected = RecursiveLS(y.astype(float), x.astype(float)).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_allclose(res.uncentered_tss, expected.uncentered_tss, rtol=1e-10)
+    assert_allclose(res.rsquared, expected.rsquared, rtol=1e-10)
+    assert_allclose(res.llf, expected.llf, rtol=1e-10)
+
 def _missing_data(missing):
     rng = np.random.default_rng(1234)
     n = 50
@@ -1220,3 +1241,176 @@ def test_get_prediction_docstring_parameters():
         elif name != "self":
             expected.append(name)
     assert documented == expected
+
+
+def _clone_data(use_pandas):
+    rng = np.random.default_rng(20261221)
+    nobs = 70
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    endog = exog @ np.array([1.0, 0.5]) + rng.standard_normal(nobs)
+    if use_pandas:
+        index = pd.date_range("2000-01-01", periods=nobs, freq="MS")
+        endog = pd.Series(endog, index=index, name="y")
+        exog = pd.DataFrame(exog, index=index, columns=["const", "x1"])
+    return endog, exog
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize("constraints", [None, "x1 = 0.4"])
+def test_clone(use_pandas, constraints):
+    endog, exog = _clone_data(use_pandas)
+    mod = RecursiveLS(endog[:60], exog[:60], constraints=constraints)
+    res = mod.fit()
+    clone = mod.clone(endog[:60], exog=exog[:60])
+    assert isinstance(clone, RecursiveLS)
+    assert clone.constraints == constraints
+    assert_allclose(clone.fit().params, res.params, rtol=1e-12)
+    # The constraints of the clone can be changed
+    other = mod.clone(endog[:60], exog=exog[:60], constraints=None)
+    expected = RecursiveLS(endog[:60], exog[:60]).fit()
+    assert_allclose(other.fit().params, expected.params, rtol=1e-12)
+    with pytest.raises(ValueError, match="requires specifying a new exogenous"):
+        mod.clone(endog[:60])
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_append_extend(use_pandas):
+    # The coefficients after appending or extending are those of the whole
+    # sample. append reruns the recursions on all observations, extend
+    # continues them from the end of the sample and keeps its scale.
+    endog, exog = _clone_data(use_pandas)
+    res = RecursiveLS(endog[:60], exog[:60]).fit()
+    full = RecursiveLS(endog, exog).fit()
+    for refit in [False, True]:
+        appended = res.append(endog[60:], exog=exog[60:], refit=refit)
+        assert_allclose(appended.params, full.params, rtol=1e-12)
+        assert_allclose(appended.cov_params(), full.cov_params(), rtol=1e-12)
+        assert_allclose(appended.llf, full.llf, rtol=1e-12)
+        assert_allclose(appended.resid_recursive, full.resid_recursive, atol=1e-12)
+    extended = res.extend(endog[60:], exog=exog[60:])
+    assert extended.nobs == 10
+    assert_allclose(extended.params, full.params, rtol=1e-12)
+    assert_allclose(extended.filtered_state, full.filtered_state[:, 60:], rtol=1e-12)
+    assert_allclose(
+        extended.cov_params(),
+        full.cov_params() * res.scale / full.scale,
+        rtol=1e-10,
+    )
+    assert_allclose(
+        extended.resid_recursive, full.resid_recursive[60:], rtol=1e-10, atol=1e-12
+    )
+    # The exog of the forecast periods are the values of the last two
+    # observations, whose labels are not those of the forecast periods
+    new_exog = np.asarray(exog[-2:])
+    assert_allclose(
+        extended.forecast(2, exog=new_exog),
+        full.forecast(2, exog=new_exog),
+        rtol=1e-12,
+    )
+    if use_pandas:
+        pd.testing.assert_index_equal(appended.fittedvalues.index, endog.index)
+        pd.testing.assert_index_equal(extended.fittedvalues.index, endog.index[60:])
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize("constraints", [None, "x1 = 0.4"])
+def test_apply(use_pandas, constraints):
+    endog, exog = _clone_data(use_pandas)
+    res = RecursiveLS(endog[:60], exog[:60], constraints=constraints).fit()
+    expected = RecursiveLS(endog[10:], exog[10:], constraints=constraints).fit()
+    for refit in [False, True]:
+        applied = res.apply(endog[10:], exog=exog[10:], refit=refit)
+        assert_allclose(applied.params, expected.params, rtol=1e-12)
+        assert_allclose(applied.cov_params(), expected.cov_params(), rtol=1e-12)
+        assert_allclose(applied.llf, expected.llf, rtol=1e-12)
+    with pytest.raises(TypeError, match="fit_kwargs must be empty"):
+        res.apply(endog[10:], exog=exog[10:], fit_kwargs={"disp": False})
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_simulate_exog(use_pandas):
+    # Without shocks, a simulation from the last predicted state with the
+    # exog of the new periods is the forecast
+    endog, exog = _clone_data(use_pandas)
+    res = RecursiveLS(endog[:60], exog[:60]).fit()
+    expected = res.forecast(3, exog=exog[60:63])
+    sim = res.simulate(
+        3,
+        anchor="end",
+        exog=exog[60:63],
+        measurement_shocks=np.zeros((3, 1)),
+        initial_state=res.predicted_state[:, -1],
+    )
+    assert_allclose(np.asarray(sim).ravel(), np.asarray(expected), rtol=1e-12)
+    if use_pandas:
+        pd.testing.assert_index_equal(sim.index, endog.index[60:63])
+    # With shocks, the mean and the variance of many simulations are those of
+    # the forecasts
+    sims = res.simulate(
+        3,
+        anchor="end",
+        exog=exog[60:63],
+        repetitions=20000,
+        rng=np.random.default_rng(20261221),
+    )
+    sims = np.asarray(sims).reshape(3, -1)
+    forecast = res.get_forecast(3, exog=exog[60:63])
+    se = np.sqrt(np.asarray(forecast.var_pred_mean))
+    assert_allclose(sims.mean(axis=1), np.asarray(expected), atol=0.05 * se.max())
+    assert_allclose(sims.std(axis=1), se, rtol=0.03)
+
+
+def test_append_extend_constraints():
+    endog, exog = _clone_data(False)
+    res = RecursiveLS(endog[:60], exog[:60], constraints="x1 = 0.4").fit()
+    with pytest.raises(NotImplementedError, match="append observations"):
+        res.append(endog[60:], exog=exog[60:])
+    with pytest.raises(NotImplementedError, match="extend the results"):
+        res.extend(endog[60:], exog=exog[60:])
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize("constraints", [None, "x1 = 0.4"])
+@pytest.mark.parametrize("anchor", ["start", 30, 57, "end"])
+def test_simulate_moments(use_pandas, constraints, anchor):
+    # From the anchor on, the coefficients are those predicted there, so the
+    # simulations have the mean x_t' a and the variance scale + x_t' P x_t,
+    # where a and P are the predicted state and its covariance at the anchor.
+    # Without constraints these are the moments of the dynamic predictions
+    # and of the forecasts. Simulations that go past the end of the sample
+    # use the exog of the new periods.
+    endog, exog = _clone_data(use_pandas)
+    res = RecursiveLS(endog[:60], exog[:60], constraints=constraints).fit()
+    iloc = {"start": 0, "end": 60}.get(anchor, anchor)
+    nsim = 6
+    new = exog[60 : iloc + nsim] if iloc + nsim > 60 else None
+    sims = res.simulate(
+        nsim, anchor=anchor, exog=new, repetitions=5000, rng=np.random.default_rng(0)
+    )
+    if use_pandas:
+        index = endog.index[iloc : iloc + nsim]
+        pd.testing.assert_index_equal(sims.index, index)
+    sims = np.asarray(sims).reshape(nsim, -1)
+    x = np.asarray(exog)[iloc : iloc + nsim]
+    a = res.predicted_state[:, iloc]
+    cov = res.predicted_state_cov[:, :, iloc]
+    mean = x @ a
+    var = res.scale + np.einsum("ti,ij,tj->t", x, cov, x)
+    assert_allclose(sims.mean(axis=1), mean, atol=0.05 * np.sqrt(var.max()))
+    assert_allclose(sims.var(axis=1), var, rtol=0.07)
+    if constraints is not None:
+        # The coefficient of x1 is 0.4 in all simulations after the start
+        if iloc > 0:
+            assert_allclose(cov[1], 0, atol=1e-10)
+            assert_allclose(a[1], 0.4, rtol=1e-10)
+        return
+    if iloc == 60:
+        pred = res.get_forecast(nsim, exog=new)
+    elif iloc > 0:
+        pred = res.get_prediction(
+            start=iloc, end=iloc + nsim - 1, dynamic=0, exog=new
+        )
+    else:
+        return
+    assert_allclose(np.asarray(pred.predicted_mean), mean, rtol=1e-10)
+    assert_allclose(np.asarray(pred.var_pred_mean), var, rtol=1e-10)

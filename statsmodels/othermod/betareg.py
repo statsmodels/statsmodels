@@ -28,7 +28,8 @@ from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval
 from statsmodels.genmod import families
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 LOGIT_LINK = families.links.Logit()
 LOG_LINK = families.links.Log()
@@ -95,6 +96,8 @@ class BetaModel(GenericLikelihoodModel):
         .. versionchanged:: 0.16.0
 
            Lists and 1d arrays are accepted. Before, they raised an
+           exception. A DataFrame with boolean columns, here and in
+           ``predict``, is converted to double. Before, it raised an
            exception.
     link : a link instance, optional
         Any link in sm.families.links for mean, should have range in
@@ -139,6 +142,9 @@ class BetaModel(GenericLikelihoodModel):
 
     """
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("exog_precision",)
+
     def __init__(
         self,
         endog,
@@ -148,6 +154,11 @@ class BetaModel(GenericLikelihoodModel):
         link_precision=LOG_LINK,
         **kwds,
     ):
+        from statsmodels.base.data import _match_extra_rows
+
+        exog_precision = _match_extra_rows(
+            type(self).__name__, endog, {"exog_precision": exog_precision}, kwds
+        )["exog_precision"]
         # Only the default exog_precision, a column of ones, is known to be
         # a constant precision for new rows of exog
         self._default_exog_precision = exog_precision is None
@@ -156,6 +167,10 @@ class BetaModel(GenericLikelihoodModel):
             extra_names = ["precision"]
         elif hasattr(exog_precision, "columns"):
             extra_names = [f"precision-{zc}" for zc in exog_precision.columns]
+            # Boolean columns, such as dummies, would make an object or
+            # boolean array. The frame is kept, so that the data handling
+            # aligns its rows.
+            exog_precision = exog_precision.astype(np.float64)
         else:
             exog_precision = array_like(exog_precision, "exog_precision", ndim=2)
             extra_names = [
@@ -175,7 +190,7 @@ class BetaModel(GenericLikelihoodModel):
                 "only be a ValueError. Catch ValueError instead of "
                 "AssertionError.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             raise _EndogRangeError("endog must be in the open interval (0, 1)")
         if self.exog_precision is None:
@@ -283,7 +298,14 @@ class BetaModel(GenericLikelihoodModel):
         ValueError is raised.
         """
         if exog_precision is not None:
-            return exog_precision
+            # also boolean columns, such as dummies, of a DataFrame
+            return array_like(
+                exog_precision,
+                "exog_precision",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
+            )
         exog_prec = self.exog_precision
         if exog is None:
             return exog_prec
@@ -304,7 +326,7 @@ class BetaModel(GenericLikelihoodModel):
             "for new data. After statsmodels 0.18 is released, this will raise "
             "a ValueError.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return exog_prec
 
@@ -345,6 +367,10 @@ class BetaModel(GenericLikelihoodModel):
         -----
         .. versionchanged:: 0.16.0
 
+           A complex `exog_precision` is deprecated and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels
+           0.18 is released.
+
            If `exog` is given and `exog_precision` is None, then a model
            created without `exog_precision`, whose precision is a
            constant, uses that constant for the rows of `exog`. Before, the
@@ -373,7 +399,7 @@ class BetaModel(GenericLikelihoodModel):
                 f'which="{which}" is deprecated and will be removed after '
                 f'statsmodels 0.18 is released. Use which="{new_which}" instead.',
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             which = new_which
 
@@ -381,6 +407,8 @@ class BetaModel(GenericLikelihoodModel):
         if which in ["mean", "linear"]:
             if exog is None:
                 exog = self.exog
+            else:
+                exog = array_like(exog, "exog", dtype=np.floating, mindim=None)
             params_mean = params[:k_mean]
             # Zparams = params[k_mean:]
             linpred = np.dot(exog, params_mean)

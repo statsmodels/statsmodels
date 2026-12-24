@@ -9,8 +9,6 @@ Notes:
    one-step, step-up and step-down procedures
  - FDR does not look really better then Bonferoni in the MC examples that I tried
 update:
- - now tested against R, stats and multtest,
-   I have all of their methods for p-value correction
  - getting Hommel was impossible until I found reference for pvalue correction
  - now, since I have p-values correction, some of the original tests (rej/norej)
    implementation is not really needed anymore. I think I keep it for reference.
@@ -73,8 +71,12 @@ from scipy.stats import studentized_range
 from statsmodels.graphics import utils
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats._dunnett_t3 import _dunnett_t3
-from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import float_like, string_like
+from statsmodels.stats.oneway import _match_groups
+from statsmodels.tools._validation import array_like, float_like, string_like
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 class _GroupsStats:
@@ -437,7 +439,7 @@ class TukeyHSDResults:
 
         References
         ----------
-        .. [*] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
+        .. [1] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
                Hoboken, NJ: John Wiley & Sons, 1987.
 
         Examples
@@ -563,14 +565,19 @@ class MultiComparison:
         If group_order does not contain all labels that are in groups, then
         only those observations are kept that have a label in group_order.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     """
 
     def __init__(self, data, groups, group_order=None):
-        if len(data) != len(groups):
-            raise ValueError(
-                f"data has {len(data):d} elements and groups has {len(groups):d}"
-            )
-        self.data = np.asarray(data)
+        groups = _match_groups(data, groups, "MultiComparison")
+        self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
         self.groups = groups = np.asarray(groups)
 
         # Allow for user-provided sorting of groups
@@ -597,7 +604,7 @@ class MultiComparison:
                 warnings.warn(
                     "group_order does not contain all groups: dropping observations",
                     ValueWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
                 mask_keep = self.groupintlab != -999
@@ -633,7 +640,7 @@ class MultiComparison:
             "and will be removed in statsmodels 0.18.0. Use scipy.stats.rankdata "
             "instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self._getranks()
 
@@ -667,7 +674,7 @@ class MultiComparison:
             "and will be removed in statsmodels 0.18.0. Use "
             "MultiComparison.allpairtest with scipy.stats.mannwhitneyu instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self._getranks()
         tot = self.nobs
@@ -1202,6 +1209,8 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
 
     if df is None:
         df = nobs_all - 1
+    # n_means * df of a small integer df wraps around
+    df = array_like(df, "df", dtype=np.floating, mindim=0)
 
     if np.size(df) == 1:  # assumes balanced samples with df = n - 1, n_i = n
         df_total = n_means * df
@@ -1300,7 +1309,7 @@ def _simultaneous_ci(q_crit, var, groupnobs, pairindices=None):
 
     References
     ----------
-    .. [*] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
+    .. [1] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
            Hoboken, NJ: John Wiley & Sons, 1987.)
     """
     # Set initial variables

@@ -324,20 +324,6 @@ class TestParzeneHsheather(CheckModelResultsMixin):
         cls.res1, cls.res2 = setup_fun("par", "hsheather")
 
 
-# class TestTriangleBofinger(CheckModelResultsMixin):
-#    @classmethod
-#    def setup_class(cls):
-#        cls.res1, cls.res2 = setup_fun('tri', 'bofinger')
-
-# class TestTriangleChamberlain(CheckModelResultsMixin):
-#    @classmethod
-#    def setup_class(cls):
-#        cls.res1, cls.res2 = setup_fun('tri', 'chamberlain')
-
-# class TestTriangleHsheather(CheckModelResultsMixin):
-#    @classmethod
-#    def setup_class(cls):
-#        cls.res1, cls.res2 = setup_fun('tri', 'hsheather')
 
 
 # R 4.6.2, quantreg 6.1:
@@ -753,7 +739,7 @@ def test_fit_invalid_options_raise():
     ],
 )
 def test_fit_unknown_kwargs_warn(kwargs, names):
-    # Unknown keywords were silently ignored; they will raise in 0.17.0
+    # Unknown keywords were silently ignored; they will raise after 0.18
     rs = np.random.default_rng(30)
     X = sm.add_constant(rs.standard_normal(50))
     y = X @ np.array([1.0, 2.0]) + rs.standard_normal(50)
@@ -762,7 +748,7 @@ def test_fit_unknown_kwargs_warn(kwargs, names):
         res = QuantReg(y, X).fit(0.25, bandwidth_scale="resid", **kwargs)
     assert len(rec) == 1
     assert rec[0].filename == __file__
-    assert "TypeError in statsmodels 0.17.0" in str(rec[0].message)
+    assert "TypeError after statsmodels 0.18 is released" in str(rec[0].message)
     # Still ignored
     assert_allclose(res.params, expected.params, rtol=1e-12)
     assert_allclose(res.bse, expected.bse, rtol=1e-12)
@@ -1065,6 +1051,37 @@ def test_smoothed_invalid_fit_options(kwargs, message):
     endog, exog = _engel()
     with pytest.raises(ValueError, match=message):
         QuantRegSmoothed(endog, exog).fit(**kwargs)
+
+
+@pytest.mark.parametrize("disp", [0, False])
+def test_smoothed_fit_disp(disp, capsys):
+    # disp=0 is the idiom of the fit methods of other models; it raised
+    # "got multiple values for keyword argument"
+    endog, exog = _engel()
+    mod = QuantRegSmoothed(endog, exog)
+    res = mod.fit(disp=disp)
+    assert capsys.readouterr().out == ""
+    res_disp = mod.fit(disp=True)
+    # the optimizer prints a message in each stage
+    assert capsys.readouterr().out != ""
+    assert_allclose(res_disp.params, res.params, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("skip_hessian", False),
+        ("cov_type", "HC0"),
+        ("cov_kwds", {}),
+        ("use_t", True),
+    ],
+)
+def test_smoothed_fit_covariance_options(name, value):
+    # The covariance is the kernel estimate. cov_type and use_t were
+    # accepted and ignored, skip_hessian raised "got multiple values"
+    endog, exog = _engel()
+    with pytest.raises(TypeError, match=f"{name} is not an option of fit"):
+        QuantRegSmoothed(endog, exog).fit(**{name: value})
 
 
 @pytest.mark.parametrize("q", [0, 1, 1.5])

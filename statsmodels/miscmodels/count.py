@@ -38,7 +38,8 @@ from statsmodels.base.model import (
     GenericLikelihoodModel,
     GenericLikelihoodModelResults,
 )
-from statsmodels.tools.validation import array_like, bool_like
+from statsmodels.tools._validation import array_like, bool_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def maxabs(arr1, arr2):
@@ -64,7 +65,7 @@ def maxabs(arr1, arr2):
         "maxabs is deprecated and will be removed after statsmodels 0.18 is "
         "released. Use statsmodels.tools.eval_measures.maxabs instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return np.max(np.abs(arr1 - arr2))
 
@@ -92,7 +93,7 @@ def maxabsrel(arr1, arr2):
         "maxabsrel is deprecated and will be removed after statsmodels 0.18 "
         "is released. Use np.max(np.abs(arr2 / arr1 - 1)) instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return np.max(np.abs(arr2 / arr1 - 1))
 
@@ -246,7 +247,7 @@ class PoissonGMLE(GenericLikelihoodModel):
                 "predict_distribution method of the results instance returned "
                 "by fit.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             params = self.result.params
         params = array_like(params, "params", ndim=1)
@@ -292,8 +293,6 @@ class PoissonOffsetGMLE(GenericLikelihoodModel):
         # let them be none in case user wants to use inheritance
         offset = array_like(offset, "offset", optional=True)
         if offset is not None:
-            if offset.ndim == 1:
-                offset = offset[:, None]  # need column
             # passed to the data handling so that rows with missing values
             # are also dropped from the offset
             kwds["offset"] = offset.ravel()

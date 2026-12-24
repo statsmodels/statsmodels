@@ -19,7 +19,13 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import RegressionResultsWrapper
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import bool_like, string_like
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    int_like,
+    match_by_labels,
+    string_like,
+)
 
 __docformat__ = "restructuredtext en"
 
@@ -43,15 +49,30 @@ hypotheses : list of tuple, optional
         (1 by k_exog, the number of independent variables) is required.
         If a str or a sequence of str, the linear constraints written in
         terms of exog_names, for example ``"x1 = x2"``, which the formula
-        engine converts to a contrast matrix.
+        engine converts to a contrast matrix. The columns of a DataFrame are
+        matched to exog_names, see :ref:`labelled_inputs`.
 
-    transform_M : ndarray, str or sequence of str, optional
+        .. versionchanged:: 0.16.0
+
+           A DataFrame whose column labels are not strings, such as the
+           default labels 0, 1, ..., is used as the matrix L. Before, it
+           raised a ValueError.
+
+    transform_M : ndarray, DataFrame, str or sequence of str, optional
         Left hand side transform matrix.
         If `None` or left out, it is set to a k_endog by k_endog
         identity matrix (i.e., do not transform y matrix).
         If a str or a sequence of str, the linear combinations written in
         terms of endog_names, one column of M for each, for example
-        ``"y1 - y2"``.
+        ``"y1 - y2"``. The index of a DataFrame is matched to endog_names,
+        see :ref:`labelled_inputs`.
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame is used as the matrix M. Before, a DataFrame whose
+           column labels are strings was read as linear combinations and
+           used transposed, so that one that is not square raised, and
+           other DataFrames raised.
 
     constant_C : ndarray, optional
         Right-hand side constant matrix.
@@ -97,7 +118,7 @@ def _multivariate_ols_fit(endog, exog, method="svd", tolerance=1e-8):
 
     References
     ----------
-    .. [*] https://support.sas.com/documentation/cdl/en/statug/63033/HTML/default/viewer.htm#statug_introreg_sect012.htm
+    .. [1] https://support.sas.com/documentation/cdl/en/statug/63033/HTML/default/viewer.htm#statug_introreg_sect012.htm
     """
     y = endog
     x = exog
@@ -187,13 +208,17 @@ def multivariate_stats(eigenvals,
        degrees of freedom. They were s (s n + 1), so that its F value and
        p-value were wrong unless s = 2.
 
+       `r_err_sscp` and `r_contrast` are converted to int. With uint8 values
+       and `r_err_sscp` smaller than `r_contrast` the results were wrong.
+
     References
     ----------
-    .. [*] https://support.sas.com/documentation/cdl/en/statug/63033/HTML/default/viewer.htm#statug_introreg_sect012.htm
+    .. [1] https://support.sas.com/documentation/cdl/en/statug/63033/HTML/default/viewer.htm#statug_introreg_sect012.htm
     """
     v = df_resid
-    p = r_err_sscp
-    q = r_contrast
+    # unsigned ranks wrap around in p - q
+    p = int_like(r_err_sscp, "r_err_sscp")
+    q = int_like(r_contrast, "r_contrast")
     s = np.min([p, q])
     ind = eigenvals > tolerance
     # n_e = ind.sum()
@@ -248,9 +273,11 @@ def multivariate_stats(eigenvals,
 
     U = results.loc["Hotelling-Lawley trace", "Value"]
     if n > 0:
-        b = (p + 2*n) * (q + 2*n) / 2 / (2*n + 1) / (n - 1)
+        # McKeon's 4 + (p q + 2) / (b - 1) with
+        # b = (p + 2 n) (q + 2 n) / (2 (2 n + 1) (n - 1)), written without
+        # the division by n - 1. It is 2 n + 2 if s = 1, and 4 if n = 1
         df1 = p * q
-        df2 = 4 + (p*q + 2) / (b - 1)
+        df2 = 4 + 2*(p*q + 2)*(2*n + 1)*(n - 1) / (p*q + 2 + 2*n*(p + q + 1))
         c = (df2 - 2) / 2 / n
         F = df2 / df1 * U / c
     else:
@@ -377,7 +404,7 @@ def _multivariate_test(hypotheses, exog_names, endog_names, fn):
 
     References
     ----------
-    .. [*] https://support.sas.com/documentation/cdl/en/statug/63033/HTML
+    .. [1] https://support.sas.com/documentation/cdl/en/statug/63033/HTML
            /default/viewer.htm#statug_introreg_sect012.htm
     """
 
@@ -398,14 +425,29 @@ def _multivariate_test(hypotheses, exog_names, endog_names, fn):
             raise ValueError("hypotheses must be a tuple of length 2, 3 or 4."
                              f" len(hypotheses)={len(hypo):d}")
         mgr = FormulaManager()
-        if any(isinstance(j, str) for j in L):
-            L = mgr.get_linear_constraints(L, variable_names=exog_names).constraint_matrix
-        else:
-            if not isinstance(L, np.ndarray) or len(L.shape) != 2:
-                raise ValueError("Contrast matrix L must be a 2-d array!")
-            if L.shape[1] != k_xvar:
-                raise ValueError("Contrast matrix L should have the same "
-                                 f"number of columns as exog! {L.shape[1]:d} != {k_xvar:d}")
+        if isinstance(L, pd.DataFrame) or any(isinstance(j, str) for j in L):
+            # the columns of a DataFrame L are matched to exog_names, also
+            # if they are not strings
+            L = mgr.get_linear_constraints(
+                L, variable_names=exog_names, func="mv_test", names="contrast_L"
+            ).constraint_matrix
+        elif not isinstance(L, np.ndarray) or len(L.shape) != 2:
+            raise ValueError("Contrast matrix L must be a 2-d array!")
+        if L.shape[1] != k_xvar:
+            raise ValueError("Contrast matrix L should have the same "
+                             f"number of columns as exog! {L.shape[1]:d} != {k_xvar:d}")
+        if isinstance(M, pd.DataFrame):
+            # a DataFrame is the matrix M, not linear combinations given by
+            # its column labels; its rows belong to endog_names
+            M = match_by_labels(
+                M,
+                names=["transform_M"],
+                func="mv_test",
+                reference=pd.Index(endog_names),
+                reference_name="endog_names",
+                stacklevel=None,
+            ).arrays[0]
+            M = np.asarray(M)
         if M is None:
             M = np.eye(k_yvar)
         elif any(isinstance(j, str) for j in M):
@@ -750,7 +792,7 @@ class MultivariateLS(_MultivariateOLS):
         if exog is None:
             exog = self.exog
         else:
-            exog = np.asarray(exog)
+            exog = array_like(exog, "exog", dtype=np.floating)
         return exog @ params
 
 

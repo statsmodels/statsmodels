@@ -5,7 +5,10 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 from contextlib import contextmanager, nullcontext
 from math import erfc, sqrt
+import os
 from pathlib import Path
+import subprocess
+import sys
 import warnings
 
 import numpy as np
@@ -108,6 +111,72 @@ def test_SquareTable_nonsquare_ndarray():
     # only a DataFrame is made square, the categories of an ndarray are unknown
     with pytest.raises(ValueError, match="table must be square"):
         ctab.SquareTable(np.ones((2, 3)))
+
+
+def test_SquareTable_nonsquare_sorted_labels():
+    # labels that can be sorted are sorted
+    df = pd.DataFrame([[1, 2], [3, 4]], index=["c", "a"], columns=["b", "a"])
+    tab = ctab.SquareTable(df, shift_zeros=False)
+    assert list(tab.table_orig.index) == ["a", "b", "c"]
+    assert list(tab.table_orig.columns) == ["a", "b", "c"]
+    assert_equal(tab.table, [[4, 3, 0], [0, 0, 0], [2, 1, 0]])
+
+
+def test_SquareTable_unsortable_labels():
+    # the union of string and integer labels could not be sorted and raised
+    # a TypeError, with a message that depended on the hash seed
+    tab = ctab.SquareTable(pd.DataFrame(np.eye(3), index=list("abc")), False)
+    labels = ["a", "b", "c", 0, 1, 2]
+    assert list(tab.table_orig.index) == labels
+    assert list(tab.table_orig.columns) == labels
+    expected = np.zeros((6, 6))
+    expected[[0, 1, 2], [3, 4, 5]] = 1
+    assert_equal(tab.table, expected)
+    # the row labels, then the column labels that are not row labels
+    df = pd.DataFrame(np.ones((2, 3)), index=["b", 1], columns=[2, "b", "a"])
+    tab = ctab.SquareTable(df, shift_zeros=False)
+    assert list(tab.table_orig.index) == ["b", 1, 2, "a"]
+    assert list(tab.table_orig.columns) == ["b", 1, 2, "a"]
+
+
+def test_Table2x2_mcnemar_unsortable_labels():
+    # the columns are put in the order of the row labels
+    df = pd.DataFrame([[5, 3], [2, 7]], index=["a", 1], columns=[1, "a"])
+    table = np.array([[3, 5], [7, 2]])
+    assert_allclose(
+        ctab.Table2x2(df).oddsratio, ctab.Table2x2(table).oddsratio, rtol=1e-14
+    )
+    res, expected = ctab.mcnemar(df), ctab.mcnemar(table)
+    assert_allclose(
+        [res.statistic, res.pvalue], [expected.statistic, expected.pvalue], rtol=1e-14
+    )
+
+
+UNSORTABLE_LABELS = """
+import numpy as np
+import pandas as pd
+import statsmodels.stats.contingency_tables as ctab
+
+df = pd.DataFrame(np.eye(3), index=list("abc"), columns=[0, "b", 2])
+print(list(ctab.SquareTable(df).table_orig.index))
+"""
+
+
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="no subprocesses in Pyodide")
+def test_SquareTable_unsortable_labels_hash_seed():
+    # the order of the labels does not depend on the hashes of strings
+    printed = []
+    for seed in ["0", "1"]:
+        proc = subprocess.run(
+            [sys.executable, "-c", UNSORTABLE_LABELS],
+            env={**os.environ, "PYTHONHASHSEED": seed},
+            capture_output=True,
+            timeout=300,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr.decode()
+        printed.append(proc.stdout.decode().strip().splitlines()[-1])
+    assert printed == ["['a', 'b', 'c', 0, 2]"] * 2
 
 
 def test_cumulative_odds():

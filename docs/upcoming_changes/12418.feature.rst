@@ -1,0 +1,8 @@
+- Global options with :func:`statsmodels.set_option`,
+  :func:`statsmodels.get_option` and :func:`statsmodels.option_context`, also
+  in ``statsmodels.api``. The first option, ``future.match_labels``, can also
+  be set with the environment variable ``STATSMODELS_FUTURE_MATCH_LABELS``.
+  With it, inputs that carry pandas labels are paired by one rule: the same
+  labels in another order are matched, different labels raise a
+  ``ValueError``, and a default index and arrays are paired by position. See
+  :ref:`labelled_inputs`. :pr:`12418`

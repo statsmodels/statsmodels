@@ -1,11 +1,6 @@
 """tests for some time series analysis functions"""
 
-from statsmodels.compat.pandas import (
-    QUARTER_END,
-    YEAR_END,
-    assert_frame_equal,
-    assert_series_equal,
-)
+from statsmodels.compat.pandas import assert_frame_equal, assert_series_equal
 
 import warnings
 
@@ -610,9 +605,9 @@ class TestLagmat:
 
 
 freqs = [
-    YEAR_END,
-    f"{YEAR_END}-MAR",
-    QUARTER_END,
+    "YE",
+    "YE-MAR",
+    "QE",
     "QS",
     "QS-APR",
     "W",
@@ -707,6 +702,23 @@ def test_freq_to_period_unsupported_offset(freq):
         tools.freq_to_period(freq)
 
 
+@pytest.mark.parametrize("freq", ["ms", "2ms", pd.offsets.Milli()])
+def test_freq_to_period_millisecond_not_month_start(freq):
+    # Milliseconds ("ms") are not month start ("MS"), which maps to 12
+    with pytest.raises(ValueError, match="freq ms not understood"):
+        tools.freq_to_period(freq)
+    assert_equal(tools.freq_to_period("MS"), 12)
+
+
+def test_freq_to_period_millisecond_seasonal_decompose():
+    # A millisecond index has no default period; it was decomposed with
+    # the monthly period 12
+    idx = pd.date_range("2000-01-01", periods=48, freq="ms")
+    y = pd.Series(np.arange(48.0), index=idx)
+    with pytest.raises(ValueError, match="freq ms not understood"):
+        seasonal_decompose(y)
+
+
 class TestDetrend:
     @classmethod
     def setup_class(cls):
@@ -777,6 +789,29 @@ class TestDetrend:
             detrended,
             pd.DataFrame(detrended.values, columns=columns, index=index),
         )
+
+    @pytest.mark.parametrize("form", ["series", "dataframe", "dataframe-axis-1"])
+    def test_detrend_order_0_pandas_nan(self, form):
+        # A NaN makes its column NaN for pandas input as for an ndarray, and as
+        # with order >= 1. The pandas mean of order=0 skipped the NaN.
+        values = np.array(
+            [[1.0, 3.0], [4.0, 0.0], [np.nan, 6.0], [8.0, 2.0], [5.0, 7.0]]
+        )
+        axis = 0
+        if form == "series":
+            values = values[:, 0]
+            value = pd.Series(values, index=list("abcde"), name="one")
+        else:
+            value = pd.DataFrame(values, index=list("abcde"), columns=["one", "two"])
+            if form == "dataframe-axis-1":
+                values, value, axis = values.T, value.T, 1
+        expected = tools.detrend(values, order=0, axis=axis)
+        res = tools.detrend(value, order=0, axis=axis)
+        assert type(res) is type(value)
+        pd.testing.assert_index_equal(res.index, value.index)
+        if form != "series":
+            pd.testing.assert_index_equal(res.columns, value.columns)
+        assert_allclose(np.asarray(res), expected, rtol=1e-12)
 
     def test_detrend_dim_too_large(self):
         with pytest.raises(NotImplementedError):
@@ -973,6 +1008,15 @@ def test_detrend_input_forms(form):
         pd.testing.assert_index_equal(res.index, value.index)
     if form == "dataframe":
         assert list(res.columns) == ["x"]
+
+
+def test_lagmat_0d_array_maxlag():
+    # A 0-d array was used as a list with a single lag
+    x = np.arange(10.0)
+    assert_equal(stattools.lagmat(x, np.array(3)), stattools.lagmat(x, 3))
+    assert_equal(stattools.lagmat(x, np.array(0)), stattools.lagmat(x, 0))
+    with pytest.raises(ValueError, match="`maxlag` must be non-negative"):
+        stattools.lagmat(x, np.array(-1))
 
 
 def test_lagmat_negative_maxlag():

@@ -1,5 +1,3 @@
-from statsmodels.compat.pandas import MONTH_END, QUARTER_END, YEAR_END
-
 import warnings
 
 import numpy as np
@@ -260,7 +258,7 @@ class TestDecompose:
             -45,
             184,
         ]
-        index = pd.date_range(start="1/1/1951", periods=len(data), freq=QUARTER_END)
+        index = pd.date_range(start="1/1/1951", periods=len(data), freq="QE")
         df = pd.DataFrame(data, index=index)
         cls.data = df
         df = df.copy()
@@ -388,7 +386,7 @@ class TestDecompose:
         res_add = seasonal_decompose(self.data, period=4)
         freq_override_data = self.data.copy()
         freq_override_data.index = pd.date_range(
-            start="1/1/1951", periods=len(freq_override_data), freq=YEAR_END
+            start="1/1/1951", periods=len(freq_override_data), freq="YE"
         )
         res_add_override = seasonal_decompose(freq_override_data, period=4)
 
@@ -926,14 +924,14 @@ def test_extrapolate_trend_all_points(extrapolate_trend, form):
 
 def test_seasonal_decompose_too_short():
     rs = np.random.RandomState(43437241)
-    dates = pd.date_range("2000-01-31", periods=4, freq=QUARTER_END)
+    dates = pd.date_range("2000-01-31", periods=4, freq="QE")
     y = np.sin(np.arange(4) / 4 * 2 * np.pi)
     y += rs.standard_normal(y.size)
     y = pd.Series(y, name="y", index=dates)
     with pytest.raises(ValueError):
         seasonal_decompose(y)
 
-    dates = pd.date_range("2000-01-31", periods=12, freq=MONTH_END)
+    dates = pd.date_range("2000-01-31", periods=12, freq="ME")
     y = np.sin(np.arange(12) / 12 * 2 * np.pi)
     y += rs.standard_normal(y.size)
     y = pd.Series(y, name="y", index=dates)
@@ -984,7 +982,7 @@ def test_seasonal_decompose_smoke():
     seasonal_decompose(x, period=4)
 
     data = pd.DataFrame(
-        x, pd.date_range(start="1/1/1951", periods=len(x), freq=QUARTER_END)
+        x, pd.date_range(start="1/1/1951", periods=len(x), freq="QE")
     )
 
     seasonal_decompose(data)

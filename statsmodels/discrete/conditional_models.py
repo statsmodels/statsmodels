@@ -7,7 +7,7 @@ import itertools
 import warnings
 
 import numpy as np
-from scipy.special import logsumexp
+from scipy.special import expit, logsumexp
 
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
@@ -17,9 +17,13 @@ from statsmodels.discrete.discrete_model import (
 )
 from statsmodels.formula.formulatools import advance_eval_env
 import statsmodels.regression.linear_model as lm
+from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import ModelWarning
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.sm_exceptions import (
+    ModelWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 def _check_cov_type(kwargs):
@@ -39,6 +43,9 @@ def _check_cov_type(kwargs):
 
 class _ConditionalModel(base.LikelihoodModel):
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("groups", "offset")
+
     _drop_reason = "having no within-group variance"
 
     def _drop_group(self, y):
@@ -50,6 +57,14 @@ class _ConditionalModel(base.LikelihoodModel):
 
         if "groups" not in kwargs:
             raise ValueError("'groups' is a required argument")
+        from statsmodels.base.data import _match_extra_rows
+
+        names = [name for name in ("groups", "offset") if name in kwargs]
+        kwargs.update(
+            _match_extra_rows(
+                type(self).__name__, endog, {k: kwargs[k] for k in names}, kwargs
+            )
+        )
         groups = array_like(kwargs["groups"], "groups", ndim=1, dtype=None)
         kwargs["groups"] = groups
         if kwargs.get("offset") is None:
@@ -121,7 +136,9 @@ class _ConditionalModel(base.LikelihoodModel):
                 f"Dropped {drops[0]} groups and {drops[1]} observations for "
                 f"{self._drop_reason}"
             )
-            warnings.warn(msg, ModelWarning, stacklevel=2)
+            warnings.warn(
+                msg, ModelWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         # This can be pre-computed
         if offset is not None:
@@ -200,7 +217,10 @@ class _ConditionalModel(base.LikelihoodModel):
         fargs : tuple, optional
             Extra arguments passed to the likelihood function, its score and
             its Hessian. The conditional models do not take any, so this is
-            only useful in a subclass that overrides these methods.
+            only useful in a subclass that overrides these methods. The
+            Hessian computed after the optimization, and so the covariance
+            of the parameters, uses `fargs`. The results do not keep
+            `fargs`, so ``llf`` evaluates the model without them.
         callback : callable, optional
             Called after each iteration, as callback(xk), where xk is
             the current parameter vector.
@@ -243,7 +263,7 @@ class _ConditionalModel(base.LikelihoodModel):
                 "statsmodels 0.18 is released, use_t=True will raise a "
                 "NotImplementedError.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         rslt = super().fit(
             start_params=start_params,
@@ -391,7 +411,7 @@ class _ConditionalModel(base.LikelihoodModel):
             warnings.warn(
                 "Conditional models should not include an intercept",
                 ModelWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         advance_eval_env(kwargs)
         model = super().from_formula(
@@ -425,6 +445,17 @@ class ConditionalLogit(_ConditionalModel):
     missing : {'none', 'drop', 'raise'}, optional
         If 'none', no nan checking is done. If 'drop', any observations
         with nans are dropped. If 'raise', an error is raised.
+
+    Notes
+    -----
+    The conditional likelihood of a group sums over all subsets of its
+    observations with the observed number of events. The sum is computed in
+    logs by a recursion over the observations of the group, so that groups
+    of any size can be used.
+
+    .. versionchanged:: 0.16.0
+
+       Groups of about 1000 or more observations raised a RecursionError.
     """
 
     def __init__(self, endog, exog, missing="none", **kwargs):
@@ -437,6 +468,53 @@ class ConditionalLogit(_ConditionalModel):
 
         self.K = self.exog.shape[1]
         # i.e., self.k_params, for compatibility with MNLogit
+
+        offsets = getattr(self, "_offset_grp", None)
+        self._pair_contrasts = [None] * self._n_groups
+        for grp, size in enumerate(self._groupsize):
+            if size == 2:
+                success = int(self._endog_grp[grp][0] == 0)
+                failure = 1 - success
+                x = self._exog_grp[grp]
+                offset_diff = 0.0
+                if offsets is not None:
+                    ofs = offsets[grp]
+                    offset_diff = ofs[success] - ofs[failure]
+                self._pair_contrasts[grp] = x[success] - x[failure], offset_diff
+
+        # The likelihood of a group with one event is a softmax over its
+        # observations. Batch these very common small groups by group size.
+        single_groups = collections.defaultdict(list)
+        self._unbatched_groups = []
+        for g, size in enumerate(self._groupsize):
+            if self._n1[g] == 1:
+                single_groups[size].append(g)
+            else:
+                self._unbatched_groups.append(g)
+
+        self._single_batches = []
+        for size, groups in single_groups.items():
+            # Bound each design/offset batch to about 512 KiB for float64.
+            batch_size = 65536 // (size * (self.K + 1))
+            if len(groups) == 1 or batch_size < 2:
+                self._unbatched_groups.extend(groups)
+                continue
+            for start in range(0, len(groups), batch_size):
+                indices = groups[start : start + batch_size]
+                design, offsets_batch = [], []
+                for g in indices:
+                    reference = np.argmax(np.asarray(self._endog_grp[g]))
+                    exog = self._exog_grp[g]
+                    design.append(exog - exog[reference])
+                    if offsets is not None:
+                        offset = offsets[g]
+                        offsets_batch.append(offset - offset[reference])
+                    else:
+                        offsets_batch.append(np.zeros(size))
+                self._single_batches.append(
+                    (np.asarray(design), np.asarray(offsets_batch))
+                )
+        self._unbatched_groups.sort()
 
     def loglike(self, params):
         """
@@ -454,8 +532,12 @@ class ConditionalLogit(_ConditionalModel):
             groups.
         """
 
+        params = array_like(params, "params", ndim=1)
         ll = 0
-        for g in range(len(self._endog_grp)):
+        for design, offset in self._single_batches:
+            linear = design @ params + offset
+            ll -= logsumexp(linear, axis=1).sum()
+        for g in self._unbatched_groups:
             ll += self.loglike_grp(g, params)
 
         return ll
@@ -475,100 +557,103 @@ class ConditionalLogit(_ConditionalModel):
             The score vector at `params`, summed over all groups.
         """
 
+        params = array_like(params, "params", ndim=1)
         score = 0
-        for g in range(self._n_groups):
+        for design, offset in self._single_batches:
+            linear = design @ params + offset
+            shifted = linear - np.max(linear, axis=1, keepdims=True)
+            weights = np.exp(shifted)
+            weights /= weights.sum(axis=1, keepdims=True)
+            score -= np.einsum("ij,ijk->k", weights, design)
+        for g in self._unbatched_groups:
             score += self.score_grp(g, params)
 
         return score
 
-    def _denom(self, grp, params, ofs=None):
+    def _group_log_weights(self, grp, params):
+        x = self._exog_grp[grp]
+        n_selected = int(self._n1[grp])
+        sign = 1
+        if n_selected > len(x) - n_selected:
+            # Selecting failures with negated weights gives the same likelihood.
+            sign = -1
+            n_selected = len(x) - n_selected
 
-        if ofs is None:
-            ofs = 0
+        eta = sign * (x @ params)
+        offsets = getattr(self, "_offset_grp", None)
+        if offsets is not None:
+            ofs = sign * offsets[grp]
+            offset_center = self._log_weight_center(ofs, n_selected)
+            eta = eta + (ofs - offset_center)
 
-        exb = np.exp(np.dot(self._exog_grp[grp], params) + ofs)
+        eta = eta - self._log_weight_center(eta, n_selected)
+        selected = np.asarray(self._endog_grp[grp]) == (sign == 1)
+        return x, eta, n_selected, selected, sign
 
-        # In the recursions, f may be called multiple times with the
-        # same arguments, so we memoize the results.
-        memo = {}
+    @staticmethod
+    def _log_weight_center(values, n_selected):
+        # The largest value controls the singleton normalizer. With more than
+        # one selection, keep ordinary weights near zero even with an outlier.
+        if n_selected == 1:
+            return values.max()
+        return np.clip(0, values.min(), values.max())
 
-        def f(t, k):
-            if t < k:
-                return 0
-            if k == 0:
-                return 1
+    def _log_normalizer(self, eta, n_selected, x=None):
+        if n_selected == 1:
+            # eta is shifted to a maximum of 0, the weights do not overflow.
+            # scipy's logsumexp is slow for the many small groups of matched
+            # data.
+            weights = np.exp(eta)
+            total = weights.sum()
+            mean = None if x is None else weights @ x / total
+            return np.log(total), mean
 
-            try:
-                return memo[(t, k)]
-            except KeyError:
-                pass
+        log_mass = np.full(n_selected + 1, -np.inf, dtype=eta.dtype)
+        log_mass[0] = 0
+        if x is not None:
+            mean = np.zeros((n_selected + 1, self.k_params), dtype=eta.dtype)
 
-            v = f(t - 1, k) + f(t - 1, k - 1) * exb[t - 1]
-            memo[(t, k)] = v
+        nobs = len(eta)
+        for t, log_weight in enumerate(eta, 1):
+            # Retain reachable counts that can still reach the final subset size.
+            lower = max(1, n_selected - nobs + t)
+            upper = min(t, n_selected)
+            count = slice(lower, upper + 1)
+            previous = slice(lower - 1, upper)
+            skip = log_mass[count]
+            take = log_mass[previous] + log_weight
+            total = np.logaddexp(skip, take)
+            if x is not None:
+                # Propagate the conditional mean of the covariate sum.
+                mean[count] = (
+                    np.exp(skip - total)[:, None] * mean[count]
+                    + np.exp(take - total)[:, None] * (mean[previous] + x[t - 1])
+                )
+            log_mass[count] = total
 
-            return v
-
-        return f(self._groupsize[grp], self._n1[grp])
-
-    def _denom_grad(self, grp, params, ofs=None):
-
-        if ofs is None:
-            ofs = 0
-
-        ex = self._exog_grp[grp]
-        exb = np.exp(np.dot(ex, params) + ofs)
-
-        # s may be called multiple times in the recursions with the
-        # same arguments, so memoize the results.
-        memo = {}
-
-        def s(t, k):
-
-            if t < k:
-                return 0, np.zeros(self.k_params)
-            if k == 0:
-                return 1, 0
-
-            try:
-                return memo[(t, k)]
-            except KeyError:
-                pass
-
-            h = exb[t - 1]
-            a, b = s(t - 1, k)
-            c, e = s(t - 1, k - 1)
-            d = c * h * ex[t - 1, :]
-
-            u, v = a + c * h, b + d + e * h
-            memo[(t, k)] = (u, v)
-
-            return u, v
-
-        return s(self._groupsize[grp], self._n1[grp])
+        return log_mass[n_selected], None if x is None else mean[n_selected]
 
     def loglike_grp(self, grp, params):
+        pair = self._pair_contrasts[grp]
+        if pair is not None:
+            contrast, offset_diff = pair
+            delta = contrast @ params + offset_diff
+            return -np.logaddexp(0, -delta)
 
-        ofs = None
-        if hasattr(self, "offset"):
-            ofs = self._offset_grp[grp]
-
-        llg = np.dot(self._xy[grp], params)
-
-        if ofs is not None:
-            llg += self._endofs[grp]
-
-        llg -= np.log(self._denom(grp, params, ofs))
-
-        return llg
+        _, eta, n_selected, selected, _ = self._group_log_weights(grp, params)
+        log_z, _ = self._log_normalizer(eta, n_selected)
+        return eta[selected].sum() - log_z
 
     def score_grp(self, grp, params):
+        pair = self._pair_contrasts[grp]
+        if pair is not None:
+            contrast, offset_diff = pair
+            delta = contrast @ params + offset_diff
+            return expit(-delta) * contrast
 
-        ofs = 0
-        if hasattr(self, "offset"):
-            ofs = self._offset_grp[grp]
-
-        d, h = self._denom_grad(grp, params, ofs)
-        return self._xy[grp] - h / d
+        x, eta, n_selected, selected, sign = self._group_log_weights(grp, params)
+        _, mean = self._log_normalizer(eta, n_selected, x=x)
+        return sign * (x[selected].sum(axis=0) - mean)
 
 
 class ConditionalPoisson(_ConditionalModel):
@@ -819,6 +904,13 @@ class ConditionalMNLogit(_ConditionalModel):
     -----
     Equivalent to femlogit in Stata.
 
+    .. versionchanged:: 0.16.0
+
+       ``aic``, ``bic`` and ``info_criteria`` of the results count the
+       ``exog.shape[1] * (k_cat - 1)`` estimated parameters. They also counted
+       ``k_cat - 1`` intercepts, which the conditional model does not have.
+       ``k_params`` is the number of parameters; it was ``exog.shape[1]``.
+
     References
     ----------
     Gary Chamberlain (1980).  Analysis of covariance with qualitative
@@ -835,6 +927,8 @@ class ConditionalMNLogit(_ConditionalModel):
         self.k_cat = self.endog.max() + 1
         self.df_model = (self.k_cat - 1) * self.exog.shape[1]
         self.df_resid = self.nobs - self.df_model
+        # one parameter for each column of exog and category but the first
+        self.k_params = self.df_model
         self._ynames_map = {j: str(j) for j in range(self.k_cat)}
         self.J = self.k_cat  # Unfortunate name, needed for results
         self.K = self.exog.shape[1]  # for compatibility with MNLogit
@@ -886,7 +980,11 @@ class ConditionalMNLogit(_ConditionalModel):
         fargs : tuple, optional
             Extra arguments passed to the likelihood function, its score and
             its Hessian. The conditional models do not take any, so this is
-            only useful in a subclass that overrides these methods.
+            only useful in a subclass that overrides these methods. The
+            Hessian computed after the optimization, and so the covariance
+            of the parameters, uses `fargs`. The results do not keep
+            `fargs`, so ``llf`` and the statistics computed from it, such as
+            ``aic`` and ``bic``, evaluate the model without them.
         callback : callable, optional
             Called after each iteration, as callback(xk), where xk is
             the current parameter vector.
@@ -951,9 +1049,9 @@ class ConditionalMNLogit(_ConditionalModel):
                     "for producing random values will be a new instance of a "
                     "numpy.random.Generator. To control the generation of "
                     "start_param using random values, pass a Generator or "
-                    "RandomState using the ``generator`` keyword argument. ",
+                    "RandomState using the ``rng`` keyword argument. ",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 start_params = np.random.normal(size=q * c)
 
@@ -973,7 +1071,7 @@ class ConditionalMNLogit(_ConditionalModel):
         )
 
         rslt.params = rslt.params.reshape((self.exog.shape[1], -1))
-        rslt = MultinomialResults(self, rslt)
+        rslt = _ConditionalMNLogitResults(self, rslt)
 
         # Not clear what the null likelihood should be, there is no intercept
         # so the null model is not clearly defined.  This is needed for summary
@@ -1085,3 +1183,18 @@ class ConditionalResultsWrapper(lm.RegressionResultsWrapper):
 
 
 wrap.populate_wrapper(ConditionalResultsWrapper, ConditionalResults)
+
+
+class _ConditionalMNLogitResults(MultinomialResults):
+    """
+    Results of a conditional multinomial logit model.
+
+    The model has no intercepts, so ``df_model`` is the number of estimated
+    parameters, which ``aic``, ``bic`` and ``info_criteria`` count.
+    """
+
+    @cache_readonly
+    def _k_params_ic(self):
+        # MultinomialResults adds the J - 1 intercepts that df_model of MNLogit
+        # excludes
+        return self.df_model

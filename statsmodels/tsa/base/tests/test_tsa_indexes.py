@@ -10,12 +10,7 @@ Author: Chad Fulton
 License: BSD-3
 """
 
-from statsmodels.compat.pandas import (
-    MONTH_END,
-    QUARTER_END,
-    YEAR_END,
-    is_int_index,
-)
+from statsmodels.compat.pandas import is_int_index
 
 import contextlib
 import datetime as dt
@@ -49,7 +44,7 @@ base_date_indexes = [
     pd.date_range(start="1950-01-01", periods=nobs, freq="W"),
     pd.date_range(start="1950-01-01", periods=nobs, freq="MS"),
     pd.date_range(start="1950-01-01", periods=nobs, freq="QS"),
-    pd.date_range(start="1950-01-01", periods=nobs, freq=YEAR_END),
+    pd.date_range(start="1950-01-01", periods=nobs, freq="YE"),
     # (some more complicated frequencies)
     pd.date_range(start="1950-01-01", periods=nobs, freq=TWO_QE_DEC),
     pd.date_range(start="1950-01-01", periods=nobs, freq="2QS"),
@@ -115,11 +110,17 @@ supported_date_indexes = (
     + series_timestamp_indexes
 )
 
-# Unsupported (but still valid) indexes
-unsupported_indexes = [
-    # Non-incrementing-from-zero indexes
+# Non-incrementing-from-zero indexes in increasing order with step 1.
+not_starting_from_zero_int_indexes = [
     (np.arange(1, nobs + 1), None),
+]
+
+# Unsupported (but still valid) indexes
+other_unsupported_indexes = [
+    # Reverse order index
     (np.arange(nobs)[::-1], None),
+    # Integer index with a step other than 1
+    (np.arange(1, 2 * nobs + 1, 2), None),
     # Float indexes, even if they increment from zero
     (np.arange(nobs) * 1.0, None),
     # Non-date-string indexes
@@ -127,6 +128,10 @@ unsupported_indexes = [
     # Non-date-object indexes
     ([str, 1, "a", -30.1, {}], None),
 ]
+
+unsupported_indexes = (
+    not_starting_from_zero_int_indexes + other_unsupported_indexes
+)
 
 # Unsupported date indexes (i.e., those without inferrable frequency)
 unsupported_date_indexes = [
@@ -446,6 +451,30 @@ def test_instantiation_valid():
 
         # Unsupported (but valid) indexes, should all give warnings
         message = (
+            "An unsupported integer index was provided and will be "
+            "converted to a range index with the same values."
+        )
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+
+            for ix, _ in not_starting_from_zero_int_indexes:
+                endog = base_endog.copy()
+                endog.index = ix
+                mod = tsa_model.TimeSeriesModel(endog)
+                assert_equal(
+                    isinstance(mod._index, (pd.Index, pd.RangeIndex)), True
+                )
+                assert_equal(mod._index_none, False)
+                assert_equal(mod._index_dates, False)
+                assert_equal(mod._index_generated, False)
+                assert_equal(mod._index_freq, None)
+                assert_equal(mod.data.dates, None)
+                assert_equal(mod.data.freq, None)
+
+                assert_equal(str(w[0].message), message)
+
+        # Unsupported (but valid) indexes, should all give warnings
+        message = (
             "An unsupported index was provided. As a result, forecasts "
             "cannot be generated. To use the model for forecasting, use "
             "on the supported classes of index."
@@ -453,7 +482,7 @@ def test_instantiation_valid():
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
 
-            for ix, _ in unsupported_indexes:
+            for ix, _ in other_unsupported_indexes:
                 endog = base_endog.copy()
                 endog.index = ix
                 mod = tsa_model.TimeSeriesModel(endog)
@@ -1429,6 +1458,13 @@ SUPPORTED_INDEXES = {
         pd.Index(np.arange(4, 8, dtype=np.int64)),
         None,
     ),
+    # An integer index with step 1 is converted to a RangeIndex (GH#8487)
+    "integer-from-one": (
+        pd.Index(np.arange(1, 7, dtype=np.int64)),
+        "converted to a range index",
+        pd.RangeIndex(start=5, stop=9),
+        None,
+    ),
 }
 # index of 6 observations and the expected ValueWarning
 UNSUPPORTED_INDEXES = {
@@ -1444,10 +1480,6 @@ UNSUPPORTED_INDEXES = {
             ]
         ),
         "A date index has been provided, but it has no associated frequency",
-    ),
-    "integer-from-one": (
-        pd.Index(np.arange(1, 7, dtype=np.int64)),
-        "An unsupported index was provided",
     ),
     "integer-with-step": (
         pd.Index(np.arange(0, 12, 2, dtype=np.int64)),
@@ -1525,7 +1557,7 @@ def test_autoreg_prediction_labels(case):
     assert res.forecast(2).index.equals(expected[2:])
 
 
-ME_INDEX = pd.date_range("2000-01-31", periods=6, freq=MONTH_END)
+ME_INDEX = pd.date_range("2000-01-31", periods=6, freq="ME")
 
 
 @pytest.mark.parametrize(
@@ -1551,23 +1583,23 @@ ME_INDEX = pd.date_range("2000-01-31", periods=6, freq=MONTH_END)
             pd.period_range("2001Q2", "2002Q2", freq="Q"),
         ),
         (
-            pd.date_range("2000-03-31", periods=8, freq=QUARTER_END),
+            pd.date_range("2000-03-31", periods=8, freq="QE"),
             "2001Q2",
             "2001Q4",
-            pd.date_range("2001-06-30", periods=3, freq=QUARTER_END),
+            pd.date_range("2001-06-30", periods=3, freq="QE"),
         ),
         (
             ME_INDEX,
             dt.datetime(2000, 2, 29),
             pd.Timestamp("2000-07-31"),
-            pd.date_range("2000-02-29", "2000-07-31", freq=MONTH_END),
+            pd.date_range("2000-02-29", "2000-07-31", freq="ME"),
         ),
         # The index is extended until it reaches a date between two dates
         (
             ME_INDEX,
             "2000-02-29",
             "2000-08-15",
-            pd.date_range("2000-02-29", "2000-08-31", freq=MONTH_END),
+            pd.date_range("2000-02-29", "2000-08-31", freq="ME"),
         ),
     ],
 )
@@ -1641,17 +1673,17 @@ def test_prediction_key_errors(index, start, end, error, match):
             True,
         ),
         (
-            pd.date_range("2000-01-31", periods=5, freq=MONTH_END),
+            pd.date_range("2000-01-31", periods=5, freq="ME"),
             "2000-08-15",
             7,
-            pd.date_range("2000-01-31", periods=8, freq=MONTH_END),
+            pd.date_range("2000-01-31", periods=8, freq="ME"),
             True,
         ),
         (
-            pd.date_range("2000-03-31", periods=8, freq=QUARTER_END),
+            pd.date_range("2000-03-31", periods=8, freq="QE"),
             "2001Q2",
             5,
-            pd.date_range("2000-03-31", periods=6, freq=QUARTER_END),
+            pd.date_range("2000-03-31", periods=6, freq="QE"),
             False,
         ),
     ],
@@ -1825,9 +1857,8 @@ def test_dates_list_with_freq(freq, dates, expected):
         ("Q", "Q-DEC"),
         ("2Q", "2Q"),
         ("Y", "Y"),
-        # Offset aliases and offsets, which were already accepted. YEAR_END
-        # is "Y" before pandas 2.2, which would repeat the ID of the case above
-        pytest.param("Y", YEAR_END, id="Y-YEAR_END"),
+        # Offset aliases and offsets, which were already accepted
+        ("Y", "YE"),
         ("M", pd.offsets.MonthEnd()),
         ("D", "D"),
         ("W", "W"),
@@ -2063,8 +2094,8 @@ OOS_END_KEYS = [
     ("date", "MS", "2000-01-01", 24, "2002Q2", "2002-06-01"),
     ("date", "MS", "2000-01-01", 24, "2002", "2002-12-01"),
     ("date", "MS", "2000-01-01", 24, "2002-03", "2002-03-01"),
-    ("date", MONTH_END, "2000-01-31", 24, "2002Q2", "2002-06-30"),
-    ("date", MONTH_END, "2000-01-31", 24, "2002-03", "2002-03-31"),
+    ("date", "ME", "2000-01-31", 24, "2002Q2", "2002-06-30"),
+    ("date", "ME", "2000-01-31", 24, "2002-03", "2002-03-31"),
     # daily data that end on 2002-09-26
     ("date", "D", "2000-01-01", 1000, "2003-06", "2003-06-30"),
     ("date", "D", "2000-01-01", 1000, "2002Q4", "2002-12-31"),
@@ -2078,8 +2109,8 @@ OOS_END_KEYS = [
     ("date", "QS", "2000-01-01", 12, "2003", "2003-10-01"),
     ("date", "QS", "2000-01-01", 12, "2003Q2", "2003-04-01"),
     ("date", "QS", "2000-01-01", 12, "2003-05", "2003-07-01"),
-    ("date", QUARTER_END, "2000-03-31", 12, "2003", "2003-12-31"),
-    ("date", QUARTER_END, "2000-03-31", 12, "2003Q2", "2003-06-30"),
+    ("date", "QE", "2000-03-31", 12, "2003", "2003-12-31"),
+    ("date", "QE", "2000-03-31", 12, "2003Q2", "2003-06-30"),
     # periods: a finer key is the period that contains it
     ("period", "M", "2000-01", 24, "2002Q2", "2002-06"),
     ("period", "M", "2000-01", 24, "2002", "2002-12"),
@@ -2454,7 +2485,7 @@ def test_quarter_string_key_single_date(index, loc):
         (pd.date_range("2000-01-01", periods=800, freq="D"), "1999Q4"),
         (pd.date_range("2000-01-01", periods=12, freq="QS"), "1999Q4"),
         # Year-end dates have no date in the second quarter
-        (pd.date_range("1999-12-31", periods=6, freq=YEAR_END), "2001Q2"),
+        (pd.date_range("1999-12-31", periods=6, freq="YE"), "2001Q2"),
     ],
 )
 def test_quarter_string_key_without_dates(index, key):

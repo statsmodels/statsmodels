@@ -1,4 +1,6 @@
-- ``TheilGLS``, ``TheilRegressionResults``, ``next_odd`` and the
-  ``coef_restriction_*`` functions of
-  ``statsmodels.sandbox.regression.penalized`` are not used by statsmodels and
-  are deprecated; they will be removed in statsmodels 0.18.0. :pr:`11877`
+- ``TheilGLS`` and ``TheilRegressionResults`` of
+  ``statsmodels.sandbox.regression.penalized`` are deprecated; use
+  ``statsmodels.regression.penalized.TheilGLS`` and ``TheilGLSResults``. The
+  ``next_odd`` and ``coef_restriction_*`` functions of that module are not used
+  by statsmodels and are deprecated. All will be removed in statsmodels 0.18.0.
+  :pr:`11877`, :pr:`12352`

@@ -18,7 +18,7 @@ to_table:
 TODO:
 standard errors and hypothesis tests for fleiss_kappa
 other statistics and tests,
-   in R package irr, SAS has more
+   SAS has more
 inconsistent internal naming, changed variable names as I added more
    functionality
 convenience functions to create required data format from raw data
@@ -30,7 +30,6 @@ Wikipedia: kappa's initially based on these two pages
     https://en.wikipedia.org/wiki/Fleiss%27_kappa
     https://en.wikipedia.org/wiki/Cohen's_kappa
 SAS-Manual : formulas for cohens_kappa, especially variances
-see also R package irr
 """
 
 from dataclasses import dataclass
@@ -41,13 +40,15 @@ import numpy as np
 from scipy import stats  # get rid of this? need only norm.sf
 
 from statsmodels.stats.base import LimitedIterationMixin
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     float_like,
     int_like,
+    match_by_labels,
     string_like,
 )
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class ResultsBunch(dict):
@@ -125,7 +126,7 @@ def aggregate_raters(data, n_cat=None):
     categories : ndarray, (n_category_levels,)
         Contains the category levels.
     """
-    data = np.asarray(data)
+    data = array_like(data, "data", dtype=None)
     n_rows = data.shape[0]
     if n_cat is None:
         # I could add int conversion (reverse_index) to np.unique
@@ -300,7 +301,7 @@ def fleiss_kappa(table, method="fleiss"):
     """
 
     method = string_like(method, "method")
-    table = 1.0 * np.asarray(table)
+    table = array_like(table, "table", dtype=np.floating, mindim=0)
     if table.ndim != 2:
         # without the 2-d check a 1-d table crashed with a bare
         # "not enough values to unpack" from the shape assignment
@@ -340,7 +341,7 @@ def fleiss_kappa(table, method="fleiss"):
             "letters is deprecated and will raise a ValueError after "
             f"statsmodels 0.18 is released. Use method={full_name!r}.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         p_mean_exp = 1 / n_cat
     else:
@@ -866,6 +867,23 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
     >>> print(f"{cohens_kappa(table_rare, return_results=False):.4f}")
     0.0658
     '''
+    # the columns (the categories of the second rater) are paired with the
+    # rows, and the weights with both
+    m = match_by_labels(
+        table, table, names=["table", "table"], func="cohens_kappa", axis=[0, 1]
+    )
+    by_rows, by_columns = m.arrays
+    table = by_rows if by_rows is not table else by_columns
+    if weights is not None and m.labels is not None:
+        axis = (0, 1) if np.ndim(weights) == 2 else 0
+        weights = match_by_labels(
+            weights,
+            names=["weights"],
+            func="cohens_kappa",
+            reference=m.labels,
+            reference_name="the categories of table",
+            axis=axis,
+        ).arrays[0]
     table = array_like(table, "table", shape=(None, None))  # avoid integer division
     if table.shape[0] != table.shape[1]:
         raise ValueError(

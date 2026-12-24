@@ -25,11 +25,20 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    int_like,
+    string_like,
+)
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.numdiff import approx_fprime
+from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     MissingDataError,
     ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 
@@ -241,10 +250,9 @@ def _handle_missing(endog, exog, extra, missing, missing_idx):
     rows that a formula already dropped from endog and exog; the extra
     arrays still have these rows.
     """
-    if missing not in ("none", "drop", "raise"):
-        raise ValueError(
-            f"missing must be one of 'none', 'drop', or 'raise', got {missing!r}"
-        )
+    missing = string_like(
+        missing, "missing", options=("none", "drop", "raise"), lower=False
+    )
     if missing == "none":
         return endog, exog, extra
 
@@ -368,7 +376,28 @@ class ProcessMLE(base.LikelihoodModel):
     **kwargs
         Additional keyword arguments passed to the model constructor.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``exog_scale``, ``exog_smooth``, ``exog_noise`` or ``time`` with a
+       nonzero imaginary part is deprecated and gives a ``FutureWarning``. It will
+       raise a ``TypeError`` after statsmodels 0.18 is released.
+
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame for ``exog_scale``, ``exog_smooth``, ``exog_noise``,
+       ``time`` or ``groups`` is paired with endog by position, with a
+       ``LabelMatchingWarning`` where matching by label would change the
+       result. After statsmodels 0.18 is released, it is matched by label,
+       as now with the option ``future.match_labels``, see
+       :ref:`labelled_inputs`.
+
     """
+
+    # inputs with one row for each observation, see Model._row_inputs; the
+    # other design matrices of from_formula have the rows of the data
+    _row_inputs = ("time", "groups")
 
     def __init__(
         self,
@@ -382,7 +411,11 @@ class ProcessMLE(base.LikelihoodModel):
         cov=None,
         **kwargs,
     ):
+        from statsmodels.base.data import _match_extra_rows
 
+        exog_scale = _check_complex(exog_scale, "exog_scale")
+        exog_smooth = _check_complex(exog_smooth, "exog_smooth")
+        exog_noise = _check_complex(exog_noise, "exog_noise")
         missing = kwargs.get("missing", "none")
         # Model.from_formula sets missing_idx for rows already dropped from endog/exog
         missing_idx = kwargs.pop("missing_idx", None)
@@ -393,11 +426,13 @@ class ProcessMLE(base.LikelihoodModel):
             "time": time,
             "groups": groups,
         }
+        extra = _match_extra_rows(type(self).__name__, endog, extra, kwargs)
         endog, exog, extra = _handle_missing(endog, exog, extra, missing, missing_idx)
         exog_scale = extra["exog_scale"]
         exog_smooth = extra["exog_smooth"]
         exog_noise = extra["exog_noise"]
         time = extra["time"]
+        time = _check_complex(time, "time")
         groups = extra["groups"]
         # The rows with missing values are already dropped
         kwargs["missing"] = "none"
@@ -418,10 +453,14 @@ class ProcessMLE(base.LikelihoodModel):
         # The model keeps these as given; they are indexed by position below,
         # so pandas objects are converted
         self.time = np.asarray(self.time)
-        self.exog_scale = np.asarray(self.exog_scale)
-        self.exog_smooth = np.asarray(self.exog_smooth)
+        self.exog_scale = array_like(self.exog_scale, "exog_scale", dtype=np.floating)
+        self.exog_smooth = array_like(
+            self.exog_smooth, "exog_smooth", dtype=np.floating
+        )
         if self._has_noise:
-            self.exog_noise = np.asarray(self.exog_noise)
+            self.exog_noise = array_like(
+                self.exog_noise, "exog_noise", dtype=np.floating
+            )
 
         # Create parameter names
         xnames = []
@@ -594,10 +633,18 @@ class ProcessMLE(base.LikelihoodModel):
            were ignored, raise a TypeError.
         """
         if subset is not None:
-            warnings.warn("'subset' is ignored", ValueWarning, stacklevel=2)
+            warnings.warn(
+                "'subset' is ignored",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         if drop_cols is not None:
-            warnings.warn("'drop_cols' is ignored", ValueWarning, stacklevel=2)
+            warnings.warn(
+                "'drop_cols' is ignored",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         if isinstance(time, str):
             time = np.asarray(data[time])
@@ -908,8 +955,8 @@ class ProcessMLE(base.LikelihoodModel):
             .. deprecated:: 0.16.0
 
                Keyword arguments other than ``verbose`` and ``minim_opts``
-               are deprecated and will raise a TypeError in statsmodels
-               0.17.0. They were silently ignored.
+               are deprecated and will raise a TypeError after statsmodels
+               0.18 is released. They were silently ignored.
 
         Returns
         -------
@@ -921,10 +968,10 @@ class ProcessMLE(base.LikelihoodModel):
             warnings.warn(
                 "ProcessMLE.fit does not use the keyword arguments "
                 f"{', '.join(unknown)}, which are ignored. Unknown keyword "
-                "arguments are deprecated and will raise a TypeError in "
-                "statsmodels 0.17.0.",
+                "arguments are deprecated and will raise a TypeError after "
+                "statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if "verbose" in kwargs:
@@ -973,7 +1020,11 @@ class ProcessMLE(base.LikelihoodModel):
                     msg += f", |gradient|={np.sqrt(np.sum(f.jac**2)):.6f}"
                 if j < len(method) - 1:
                     msg += f", trying {method[j + 1]} next..."
-                warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    ConvergenceWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
             if np.isfinite(f.x).all():
                 start_params = f.x
@@ -1044,8 +1095,8 @@ class ProcessMLE(base.LikelihoodModel):
             # exp(), so it silently returned wrong (and sometimes
             # NaN-producing, via a negative "ds" in GaussianCovariance.
             # get_cov) results for any non-formula-constructed model.
-            sca = np.exp(np.dot(scale_data, scale_params))
-            smo = np.exp(np.dot(smooth_data, smooth_params))
+            sca = np.exp(np.dot(_to_float(scale_data), scale_params))
+            smo = np.exp(np.dot(_to_float(smooth_data), smooth_params))
         else:
             mgr = FormulaManager()
             sc = mgr.get_matrices(self.data.scale_model_spec, scale_data, pandas=False)
@@ -1089,7 +1140,7 @@ class ProcessMLE(base.LikelihoodModel):
         if len(params) > exog.shape[1]:
             params = params[0 : exog.shape[1]]
 
-        return np.dot(exog, params)
+        return np.dot(_to_float(exog), params)
 
 
 class ProcessMLEResults(base.GenericLikelihoodModelResults):
@@ -1142,12 +1193,16 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         """
         if not transform:
             warnings.warn(
-                "'transform=False' is ignored in predict", ValueWarning, stacklevel=2
+                "'transform=False' is ignored in predict",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if len(args) > 0 or len(kwargs) > 0:
             warnings.warn(
-                "extra arguments ignored in 'predict'", ValueWarning, stacklevel=2
+                "extra arguments ignored in 'predict'",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         return self.model.predict(self.params, exog)
@@ -1227,6 +1282,91 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         return self.model.covariance(
             time, self.scale_params, self.smooth_params, scale_data, smooth_data
         )
+
+    def bootstrap(self, nrep=100, method=None, disp=False, store=True, rng=None):
+        """
+        Group bootstrap to get mean and variance of the estimator
+
+        Parameters
+        ----------
+        nrep : int, optional
+            Number of bootstrap replications.
+        method : str or list of str, optional
+            The optimization method or methods of ``ProcessMLE.fit`` for the
+            replications. The default is the default of ``fit``.
+        disp : bool, optional
+            If true, then the log-likelihood and the norm of the score are
+            printed at each evaluation of the optimizations (``verbose`` in
+            ``fit``).
+        store : bool, optional
+            If true, then parameter estimates for all bootstrap iterations
+            are attached in self.bootstrap_results.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            If `rng` is None, a new ``Generator`` is created using fresh
+            entropy from the operating system. If `rng` is an int or array
+            of ints, a new ``Generator`` is created, seeded with `rng`. If
+            `rng` is already a ``Generator`` or ``RandomState`` instance,
+            that instance is used.
+
+        Returns
+        -------
+        mean : ndarray
+            Mean of parameter estimates over bootstrap replications.
+        std : ndarray
+            Standard deviation of parameter estimates over bootstrap
+            replications.
+        results : ndarray
+            Parameter estimates for each bootstrap replication, one row per
+            replication.
+
+        Notes
+        -----
+        The observations of a group are dependent and the groups are
+        independent, so each replication resamples whole groups: it draws as
+        many groups as the model has, with replacement, and fits the model
+        to the observations of the drawn groups. A group that is drawn more
+        than once enters as that many groups. The replications use the
+        covariance model of this model and the default start values of
+        ``fit``.
+
+        .. versionchanged:: 0.16.0
+
+           The groups are resampled. Before, the observations were resampled
+           as if they were independent, which repeats time points within a
+           group, and the default method ``"nm"`` is not a method of ``fit``,
+           so that the bootstrap raised an exception.
+        """
+        nrep = int_like(nrep, "nrep")
+        if nrep < 1:
+            raise ValueError("nrep must be a positive integer")
+        disp = bool_like(disp, "disp")
+        store = bool_like(store, "store")
+        rng = check_random_state(rng)
+        model = self.model
+        codes, labels = pd.factorize(np.asarray(model.groups))
+        n_groups = len(labels)
+        group_rows = [np.flatnonzero(codes == k) for k in range(n_groups)]
+        results = []
+        for _ in range(nrep):
+            rows = [group_rows[k] for k in rng.choice(n_groups, size=n_groups)]
+            idx = np.concatenate(rows)
+            groups = np.repeat(np.arange(n_groups), [len(ix) for ix in rows])
+            exog_noise = model.exog_noise[idx] if model._has_noise else None
+            mod = type(model)(
+                model.endog[idx],
+                model.exog[idx],
+                model.exog_scale[idx],
+                model.exog_smooth[idx],
+                exog_noise,
+                model.time[idx],
+                groups,
+                cov=model.cov,
+            )
+            results.append(mod.fit(method=method, verbose=disp).params)
+        results = np.array(results)
+        if store:
+            self.bootstrap_results = results
+        return results.mean(0), results.std(0), results
 
     def summary(self, yname=None, xname=None, title=None, alpha=0.05):
         """

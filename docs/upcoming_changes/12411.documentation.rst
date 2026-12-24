@@ -1,0 +1,4 @@
+- The ``fargs`` descriptions of ``ConditionalLogit.fit``,
+  ``ConditionalPoisson.fit`` and ``ConditionalMNLogit.fit`` say that the
+  covariance of the parameters uses ``fargs`` and that ``llf`` is evaluated
+  without them. :pr:`12411`

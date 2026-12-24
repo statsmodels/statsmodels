@@ -13,9 +13,12 @@ import scipy
 from statsmodels.base.model import Model
 from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.iolib import summary2
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning
+from statsmodels.tools._validation import array_like, bool_like, int_like
+from statsmodels.tools.sm_exceptions import (
+    HypothesisTestWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import array_like, bool_like, int_like
 
 from .multivariate_ols import _summary_table, multivariate_stats
 
@@ -394,7 +397,7 @@ class CanCorr(Model):
             "variable and a formula without an intercept. Create the model "
             "from the endog and exog variables instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         # the call of the parent's from_formula adds a stack frame
         advance_eval_env(kwargs)

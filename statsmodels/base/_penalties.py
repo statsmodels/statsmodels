@@ -21,6 +21,8 @@ penalties do not belong here).
 
 import numpy as np
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 
 class Penalty:
     """
@@ -100,7 +102,10 @@ class NonePenalty(Penalty):
         if kwds:
             import warnings
 
-            warnings.warn("keyword arguments are be ignored", stacklevel=2)
+            warnings.warn(
+                "keyword arguments are ignored",
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
     def func(self, params):
         if params.ndim == 2:
