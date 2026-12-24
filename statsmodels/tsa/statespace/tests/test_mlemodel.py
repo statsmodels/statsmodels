@@ -4879,7 +4879,7 @@ def test_fit_converged_short_of_maximum_warns(fixed):
     assert_allclose(retvals["predicted_gain"], 0.5 * score @ cov @ score, rtol=1e-6)
     # The increase found is no more than the distance to the maximum, which
     # BFGS finds from the estimate
-    kwargs = {"method": "bfgs", "gtol": 1e-8, "maxiter": 1000, "disp": False}
+    kwargs = {"method": "bfgs", "gtol": 1e-7, "maxiter": 1000, "disp": False}
     if fixed:
         desired = mod.fit_constrained(
             {"ma.L1": -0.2}, start_params=res.params[free], **kwargs
