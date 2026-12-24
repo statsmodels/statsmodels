@@ -667,10 +667,18 @@ class DiscreteModel(base.LikelihoodModel):
 
 class BinaryModel(DiscreteModel):
     _continuous_ok = False
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("offset",)
 
     def __init__(self, endog, exog, offset=None, check_rank=True, **kwargs):
         # unconditional check, requires no extra kwargs added by subclasses
         self._check_kwargs(kwargs)
+        if self._row_inputs:
+            from statsmodels.base.data import _match_extra_rows
+
+            offset = _match_extra_rows(
+                type(self).__name__, endog, {"offset": offset}, kwargs
+            )["offset"]
         super().__init__(endog, exog, offset=offset, check_rank=check_rank, **kwargs)
         if not issubclass(self.__class__, MultinomialModel):
             if not np.all((self.endog >= 0) & (self.endog <= 1)):
@@ -909,6 +917,8 @@ class BinaryModel(DiscreteModel):
 
 
 class MultinomialModel(BinaryModel):
+    # the offset is ignored
+    _row_inputs = ()
 
     def _handle_data(self, endog, exog, missing, hasconst, **kwargs):
         if data_tools._is_using_ndarray_type(endog, None):
@@ -3032,6 +3042,15 @@ class Logit(BinaryModel):
     {base._model_params_doc}
     offset : array_like, optional
         Offset is added to the linear prediction with coefficient equal to 1.
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame is paired
+           with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
     {base._missing_param_doc + _check_rank_doc}
 
     Attributes
@@ -3344,6 +3363,15 @@ class Probit(BinaryModel):
     {base._model_params_doc}
     offset : array_like, optional
         Offset is added to the linear prediction with coefficient equal to 1.
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame is paired
+           with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
     {base._missing_param_doc + _check_rank_doc}
 
     Attributes
