@@ -51,6 +51,7 @@ from statsmodels.tools._validation.labels import (
 )
 from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.rootfinding import brentq_expanding
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # Undocumented short form accepted for backwards compatibility by
 # ttest_power, normal_power and normal_power_het. Deprecated in favor of
@@ -1460,7 +1461,7 @@ class Power:
             warnings.warn(
                 "Warning: Effect size of 0 detected",
                 HypothesisTestWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             if key == "power":
                 return kwds["alpha"]
@@ -1524,7 +1525,7 @@ class Power:
             warnings.warn(
                 f"Warning: using default start_value for {key}",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         fit_kwds = self.start_bqexp[key]
@@ -1608,7 +1609,7 @@ class Power:
                 "returning nan instead. Solver details are stored in the "
                 "``cache_fit_res`` attribute.",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             val = np.nan
 
@@ -2609,7 +2610,9 @@ class FTestPower(Power):
         power = _check_complex(power, "power")
         if kwargs:
             if "nobs" in kwargs:
-                warnings.warn("nobs is not used", stacklevel=2)
+                warnings.warn(
+                    "nobs is not used", stacklevel=_stacklevel_outside_statsmodels()
+                )
             else:
                 raise ValueError(f"incorrect keyword(s) {kwargs}")
         return super().solve_power(
@@ -2998,7 +3001,7 @@ class FTestAnovaPower(Power):
                 + "The power equation has no solution for the effect size in "
                 f"(1e-8, {upp}); returning nan.",
                 ConvergenceWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return np.nan
         if not r.converged:

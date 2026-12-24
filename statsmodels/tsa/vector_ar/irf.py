@@ -10,6 +10,7 @@ import scipy.linalg as L
 
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import bool_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 import statsmodels.tsa.tsatools as tsa
 from statsmodels.tsa.vector_ar import plotting, util
 from statsmodels.tsa.vector_ar.hypothesis_test_results import ErrorBand
@@ -32,7 +33,7 @@ def _check_component(component, n_components):
             "are deprecated and will raise a ValueError after statsmodels 0.18 "
             "is released.",
             FutureWarning,
-            stacklevel=4,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     return component
 

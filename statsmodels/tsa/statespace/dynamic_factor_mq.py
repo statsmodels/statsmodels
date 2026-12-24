@@ -4,6 +4,8 @@ Dynamic factor model
 Author: Chad Fulton
 License: BSD-3
 """
+from statsmodels.compat.pandas import deprecate_kwarg
+
 from collections import OrderedDict
 from copy import deepcopy
 from warnings import warn
@@ -22,7 +24,11 @@ from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import int_like, is_int_like, string_like
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, EstimationWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    EstimationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch
 from statsmodels.tsa.statespace import initialization, mlemodel
 from statsmodels.tsa.statespace._quarterly_ar1 import QuarterlyAR1
@@ -397,7 +403,7 @@ class DynamicFactorMQStates(dict):
                  " and adds nothing to the model. An empty factor block is"
                  " deprecated and will raise a ValueError after statsmodels"
                  " 0.18 is released. Remove it from `factor_orders`.",
-                 FutureWarning, stacklevel=3)
+                 FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
 
         # Save the (potentially expanded) variables
         self.factors = factors
@@ -2081,10 +2087,14 @@ class DynamicFactorMQ(mlemodel.MLEModel):
 
             # Check for stationarity
             if not stationary:
-                warn("Non-stationary starting factor autoregressive"
-                     " parameters found for factor block"
-                     f" {block.factor_names}. Using zeros as starting"
-                     " parameters.", EstimationWarning, stacklevel=2)
+                warn(
+                    "Non-stationary starting factor autoregressive"
+                    " parameters found for factor block"
+                    f" {block.factor_names}. Using zeros as starting"
+                    " parameters.",
+                    EstimationWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
                 block_factor_ar[:] = 0
                 cov_factor = np.diag(factors_endog.std(axis=0))
                 block_factor_cov = (
@@ -2899,12 +2909,15 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                                     " block of quarterly variables")
 
                 if len(switch_init) > 0:
-                    warn("Non-stationary parameters found at EM iteration"
-                         f" {i + 1}, which is not compatible with"
-                         " stationary initialization. Initialization was"
-                         " switched to diffuse for the following: "
-                         f" {switch_init}, and fitting was restarted.",
-                         EstimationWarning, stacklevel=2)
+                    warn(
+                        "Non-stationary parameters found at EM iteration"
+                        f" {i + 1}, which is not compatible with"
+                        " stationary initialization. Initialization was"
+                        " switched to diffuse for the following: "
+                        f" {switch_init}, and fitting was restarted.",
+                        EstimationWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
                     # The model's initialization is restored after the restart
                     base_init = self.ssm.initialization
                     self.ssm.initialization = init
@@ -2932,7 +2945,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                      f" Reverting to the results from EM iteration {i}"
                      " (prior to the decrease) and returning the solution.",
                      EstimationWarning,
-                     stacklevel=2)
+                     stacklevel=_stacklevel_outside_statsmodels())
                 # Terminated iteration
                 i -= 1
                 terminate = True
@@ -2941,7 +2954,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                     warn(f"Log-likelihood decreased at EM iteration {i + 1},"
                          " which can indicate numerical issues.",
                          EstimationWarning,
-                         stacklevel=2)
+                         stacklevel=_stacklevel_outside_statsmodels())
                 llf.append(new_llf)
                 params.append(out[1])
                 if em_initialization:
@@ -2978,7 +2991,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                  f" convergence criterion={delta:.5g}"
                  f" (while specified tolerance was {tolerance:.5g})",
                  ConvergenceWarning,
-                 stacklevel=2)
+                 stacklevel=_stacklevel_outside_statsmodels())
 
         # If `disp` is not False, display the final iteration
         if disp:
@@ -3436,6 +3449,8 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             results_wrapper_class=results_wrapper_class,
             low_memory=low_memory, **kwargs)
 
+    # renamed here too, so that the warning points at the call of this method
+    @deprecate_kwarg("random_state", "rng")
     def simulate(self, params, nsimulations, measurement_shocks=None,
                  state_shocks=None, initial_state=None, anchor=None,
                  repetitions=None, exog=None, extend_model=None,

@@ -21,6 +21,7 @@ from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     HessianInversionWarning,
+    _stacklevel_outside_statsmodels,
 )
 import statsmodels.tsa.base.tsa_model as tsbase
 import statsmodels.tsa.tsatools as tsa
@@ -308,7 +309,7 @@ class SVAR(tsbase.TimeSeriesModel):
                 'Values other than "ols" are deprecated and will raise a '
                 "ValueError after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if s_method is not None and not (
             isinstance(s_method, str) and s_method.lower() == "mle"
@@ -319,14 +320,14 @@ class SVAR(tsbase.TimeSeriesModel):
                 'than "mle" are deprecated and will raise a ValueError after '
                 "statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if maxfun is not None:
             warnings.warn(
                 "maxfun is ignored and deprecated, and will be removed after "
                 "statsmodels 0.18 is released. Use maxiter.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         solver_kwargs = dict_like(solver_kwargs, "solver_kwargs", optional=True) or {}
         reserved = sorted(
@@ -1160,7 +1161,7 @@ class SVARResults(SVARProcess, VARResults):
                 "estimates of A and B is singular and their covariance cov_ab "
                 "does not exist. It is NaN.",
                 HessianInversionWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return np.full((n_free, n_free), np.nan)
         inv_sigma = npl.inv(p @ p.T)
@@ -1280,7 +1281,7 @@ class SVARResults(SVARProcess, VARResults):
                 f"{n_not_converged} of {repl} Monte Carlo replications. The "
                 "error bands include these replications.",
                 ConvergenceWarning,
-                stacklevel=4,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         return ma_coll
 
@@ -1375,7 +1376,7 @@ class SVARResults(SVARProcess, VARResults):
                 "structural responses. It is deprecated and will raise a "
                 "ValueError after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         neqs = self.neqs
         k_ar = self.k_ar
@@ -1447,7 +1448,7 @@ class SVARResults(SVARProcess, VARResults):
                 f"{n_not_converged} of {repl} Monte Carlo replications. The "
                 "error bands include these replications.",
                 ConvergenceWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         ma_sort = np.sort(ma_coll, axis=0)  # sort to get quantiles

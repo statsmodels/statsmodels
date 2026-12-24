@@ -38,6 +38,7 @@ from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     MissingDataError,
     ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 
@@ -617,10 +618,18 @@ class ProcessMLE(base.LikelihoodModel):
            were ignored, raise a TypeError.
         """
         if subset is not None:
-            warnings.warn("'subset' is ignored", ValueWarning, stacklevel=2)
+            warnings.warn(
+                "'subset' is ignored",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         if drop_cols is not None:
-            warnings.warn("'drop_cols' is ignored", ValueWarning, stacklevel=2)
+            warnings.warn(
+                "'drop_cols' is ignored",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         if isinstance(time, str):
             time = np.asarray(data[time])
@@ -947,7 +956,7 @@ class ProcessMLE(base.LikelihoodModel):
                 "arguments are deprecated and will raise a TypeError after "
                 "statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if "verbose" in kwargs:
@@ -996,7 +1005,11 @@ class ProcessMLE(base.LikelihoodModel):
                     msg += f", |gradient|={np.sqrt(np.sum(f.jac**2)):.6f}"
                 if j < len(method) - 1:
                     msg += f", trying {method[j + 1]} next..."
-                warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    ConvergenceWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
             if np.isfinite(f.x).all():
                 start_params = f.x
@@ -1165,12 +1178,16 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         """
         if not transform:
             warnings.warn(
-                "'transform=False' is ignored in predict", ValueWarning, stacklevel=2
+                "'transform=False' is ignored in predict",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if len(args) > 0 or len(kwargs) > 0:
             warnings.warn(
-                "extra arguments ignored in 'predict'", ValueWarning, stacklevel=2
+                "extra arguments ignored in 'predict'",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         return self.model.predict(self.params, exog)

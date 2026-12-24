@@ -10,6 +10,7 @@ import scipy.linalg
 from statsmodels.tools._validation import array_like, int_like, string_like
 from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.data import _is_using_pandas
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def asstr2(s):
@@ -37,7 +38,7 @@ def asstr2(s):
         "asstr2 is deprecated and will be removed after statsmodels 0.18 is "
         'released. Use str, or bytes.decode("latin1") for bytes.',
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     if isinstance(s, str):
         return s

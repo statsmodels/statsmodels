@@ -29,6 +29,7 @@ from statsmodels.genmod import families
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 LOGIT_LINK = families.links.Logit()
 LOG_LINK = families.links.Log()
@@ -189,7 +190,7 @@ class BetaModel(GenericLikelihoodModel):
                 "only be a ValueError. Catch ValueError instead of "
                 "AssertionError.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             raise _EndogRangeError("endog must be in the open interval (0, 1)")
         if self.exog_precision is None:
@@ -325,7 +326,7 @@ class BetaModel(GenericLikelihoodModel):
             "for new data. After statsmodels 0.18 is released, this will raise "
             "a ValueError.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return exog_prec
 
@@ -398,7 +399,7 @@ class BetaModel(GenericLikelihoodModel):
                 f'which="{which}" is deprecated and will be removed after '
                 f'statsmodels 0.18 is released. Use which="{new_which}" instead.',
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             which = new_which
 

@@ -23,6 +23,7 @@ from scipy.stats import distributions
 
 from statsmodels.distributions import skewt as _skewt
 from statsmodels.stats.moment_helpers import mc2mvsk, mvsk2mc
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 try:
     from scipy.stats._mvn import mvndst
@@ -54,9 +55,10 @@ def _deprecation_message(name, replacement):
 
 
 def _deprecated(name, replacement=None):
-    # stacklevel 3: the caller of the deprecated function or class
     warnings.warn(
-        _deprecation_message(name, replacement), FutureWarning, stacklevel=3
+        _deprecation_message(name, replacement),
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 
@@ -1293,5 +1295,5 @@ def __getattr__(name):
         msg = _deprecation_message(name, replacement)
     else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    warnings.warn(msg, FutureWarning, stacklevel=2)
+    warnings.warn(msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
     return obj

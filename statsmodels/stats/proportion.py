@@ -34,7 +34,10 @@ from statsmodels.tools._validation.labels import (
     _wrap_results,
 )
 from statsmodels.tools._validation.validation import _check_complex, _to_float
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning
+from statsmodels.tools.sm_exceptions import (
+    HypothesisTestWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 FLOAT_INFO = np.finfo(float)
 
@@ -1135,7 +1138,11 @@ def _power_ztost(
     if np.any(k_low > k_upp):  # vectorize
         import warnings
 
-        warnings.warn("no overlap, power is zero", HypothesisTestWarning, stacklevel=2)
+        warnings.warn(
+            "no overlap, power is zero",
+            HypothesisTestWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     std_alt = np.sqrt(var_alt)
     z_low = (k_low - mean_alt - continuity[0] * 0.5 / nobs) / std_alt
     z_upp = (k_upp - mean_alt + continuity[1] * 0.5 / nobs) / std_alt
@@ -1583,8 +1590,7 @@ class _ZtostCritLimits(tuple):
             "get it now, or nested_limits=True to keep the tuple of length one "
             "and silence this warning.",
             FutureWarning,
-            # the caller of the special method
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     def __getitem__(self, index):
@@ -4351,7 +4357,7 @@ class PairedNamConfintResult(_PairedNamConfintResult):
             "PairedNamConfintResult is deprecated and will be removed in "
             "statsmodels 0.18.0. No public function returns it.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
 

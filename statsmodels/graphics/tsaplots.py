@@ -10,6 +10,7 @@ import pandas as pd
 from statsmodels.graphics import utils
 from statsmodels.tools._validation import array_like, bool_like, is_int_like
 from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.stattools import acf, ccf, pacf, pccf
 
 if TYPE_CHECKING:
@@ -879,7 +880,7 @@ def _warn_ylabel_name(func, x, ylabel):
             'released. Pass ylabel to choose the label (ylabel="" keeps the '
             "y-axis unlabeled).",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
 

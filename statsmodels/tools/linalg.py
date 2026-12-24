@@ -8,7 +8,10 @@ __all__ = ["logdet_symm", "matrix_sqrt", "stationary_solve", "transf_constraints
 
 from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools._validation import array_like
-from statsmodels.tools.sm_exceptions import SingularMatrixWarning
+from statsmodels.tools.sm_exceptions import (
+    SingularMatrixWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 def logdet_symm(m, check_symm=False):
@@ -239,7 +242,7 @@ def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=None)
             "removed after statsmodels 0.18 is released. Use "
             "scipy.linalg.null_space instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     # see also scipy.linalg null_space
     u, s, v = np.linalg.svd(mat)
@@ -259,7 +262,7 @@ def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=None)
             "mat has negative eigenvalues. The square root is computed from "
             "its absolute value.",
             SingularMatrixWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     if nullspace:

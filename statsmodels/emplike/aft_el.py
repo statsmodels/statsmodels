@@ -37,6 +37,7 @@ from statsmodels.tools._validation.labels import _match_to_first
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     IterationLimitWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 from .descriptive import (
@@ -150,7 +151,7 @@ class _CallableParams(np.ndarray):
             "raise a TypeError after statsmodels 0.18 is released.  Use "
             "AFTResults.params instead of AFTResults.params().",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return self.view(np.ndarray)
 
@@ -319,7 +320,7 @@ class OptAFT(_OptFuncts):
             warnings.warn(
                 "The EM reached the maximum number of iterations",
                 IterationLimitWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         return -2 * (llike - llikemax)
 
@@ -932,7 +933,7 @@ class AFTResults(OptAFT):
                     "parameters did not converge, so the statistic may "
                     "be too large and the p-value too small.",
                     ConvergenceWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             if not converged:
                 _warn_newton("the nuisance parameters")

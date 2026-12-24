@@ -10,6 +10,7 @@ from statsmodels.distributions import ECDF
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tools.tools import add_constant
 
 from . import utils
@@ -388,7 +389,7 @@ class ProbPlot:
                 "deprecated and will raise a ValueError after statsmodels 0.18 "
                 'is released. Use line="45" or line="r".',
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if other is not None:
             check_other = isinstance(other, ProbPlot)

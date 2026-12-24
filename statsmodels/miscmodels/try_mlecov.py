@@ -14,6 +14,7 @@ from scipy.linalg import toeplitz
 
 from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.tools._validation import int_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.arima_process import (
     ArmaProcess,
     arma_acovf,
@@ -25,7 +26,7 @@ def _warn_deprecated(name, alternative):
         f"{name} is deprecated and will be removed after statsmodels 0.18 is "
         f"released. {alternative}",
         FutureWarning,
-        stacklevel=3,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 
@@ -308,7 +309,7 @@ class MLEGLS(GenericLikelihoodModel):
             "is released. If you rely on this class, please open an issue "
             "at https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         nar = int_like(kwargs.get("nar"), "nar", optional=True)
         nma = int_like(kwargs.get("nma"), "nma", optional=True)

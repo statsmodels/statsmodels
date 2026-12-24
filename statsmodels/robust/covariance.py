@@ -44,6 +44,7 @@ from statsmodels.tools._validation import (
     string_like,
 )
 from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from .scale import mad
 
@@ -834,7 +835,7 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
             "is treated as 0, no iteration, and will raise a ValueError after "
             "statsmodels 0.18 is released. Use maxiter=0 instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     eps = float_like(eps, "eps")
     zero_rows = np.flatnonzero(~np.any(x, axis=1))
@@ -980,7 +981,7 @@ def cov_tyler_regularized(
             "equal to the number of columns. It is deprecated and will be "
             "removed after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     x = array_like(data, "data", shape=(None, None))
     nobs, k_vars = x.shape
@@ -1126,7 +1127,7 @@ def cov_tyler_pairs_regularized(
         "statsmodels 0.18 is released. Use cov_tyler_regularized for a data "
         "array.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     x = data_iterator
     # x = np.asarray(data)
@@ -1355,7 +1356,7 @@ def weights_mvt(distance, df, k_vars):
         "weights_mvt is deprecated and will be removed after statsmodels 0.18 "
         "is released.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     w = (df + k_vars) / (df + distance)
     return w
@@ -1392,7 +1393,7 @@ def weights_quantile(distance, frac=0.5, rescale=None):
             "rescale has no effect. It is deprecated and will be removed after "
             "statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     distance = array_like(distance, "distance")
     frac = float_like(frac, "frac")
@@ -3019,7 +3020,7 @@ def __getattr__(name):
             "removed after statsmodels 0.18 is released. Only private "
             "functions of statsmodels return it.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _DEPRECATED[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

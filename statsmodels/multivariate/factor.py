@@ -15,6 +15,7 @@ from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     EstimationWarning,
     SpecificationWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 from .factor_rotation import promax, rotate_factors
@@ -137,14 +138,17 @@ def _check_args_1(endog, n_factor, corr, nobs):
             "Both endog and corr are provided, endog will be used for factor "
             "analysis.",
             SpecificationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     if n_factor <= 0:
         raise ValueError(f"n_factor must be larger than 0! {n_factor:d} < 0")
 
     if nobs is not None and endog is not None:
-        warnings.warn("nobs is ignored when endog is provided", stacklevel=2)
+        warnings.warn(
+            "nobs is ignored when endog is provided",
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
 
 def _check_args_2(endog, n_factor, corr, nobs, k_endog):
@@ -689,13 +693,19 @@ class Factor(Model):
             start = self._pack(self._rotate(load, uniq), uniq)
             r = minimize(nloglike, start, jac=nscore, method=opt_method, options=opt)
         if not r.success:
-            warnings.warn("Fitting did not converge", ConvergenceWarning, stacklevel=2)
+            warnings.warn(
+                "Fitting did not converge",
+                ConvergenceWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         par = r.x
         uniq, load = self._unpack(par)
 
         if uniq.min() < 1e-10:
             warnings.warn(
-                "Some uniquenesses are nearly zero", EstimationWarning, stacklevel=2
+                "Some uniquenesses are nearly zero",
+                EstimationWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         # Rotate solution to satisfy IC3 of Bai and Li, sign the factors and

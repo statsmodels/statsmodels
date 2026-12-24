@@ -4,6 +4,7 @@ import warnings
 import numpy as np
 
 from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def forrt(X, m=None):
@@ -41,7 +42,7 @@ def forrt(X, m=None):
         "removed after statsmodels 0.18 is released. Use "
         "y = np.fft.rfft(X, m) / m and np.r_[y.real, y[1:-1].imag].",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     if m is None:
         m = len(X)
@@ -76,7 +77,7 @@ def revrt(X, m=None):
         "removed after statsmodels 0.18 is released. Use "
         "np.fft.irfft(X[:m // 2 + 1] + 1j * np.r_[0, X[m // 2 + 1:], 0]) * m.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     if m is None:
         m = len(X)
@@ -120,7 +121,7 @@ def silverman_transform(bw, M, RANGE):
         "transform of the Gaussian kernel at the frequencies j / RANGE is "
         "np.exp(-2 * (np.pi * bw * j / RANGE) ** 2).",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     J = np.arange(M / 2 + 1)
     FAC1 = 2 * (np.pi * bw / RANGE) ** 2
@@ -162,7 +163,7 @@ def counts(x, v):
         "removed after statsmodels 0.18 is released. Use "
         "np.bincount(np.digitize(x, v), minlength=len(v)).",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     idx = np.digitize(x, v)
     return np.bincount(idx, minlength=len(v))
@@ -206,7 +207,7 @@ def kdesum(x, axis=0):
         "removed after statsmodels 0.18 is released. Use "
         "x.shape[axis] * x - x.sum(axis=axis, keepdims=True).",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     x = array_like(x, "x", dtype=None)
     if axis is None:

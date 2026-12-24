@@ -14,7 +14,11 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools._validation import array_like, int_like, is_int_like, string_like
 from statsmodels.tools._validation.validation import _to_float
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning, MissingDataError
+from statsmodels.tools.sm_exceptions import (
+    HypothesisTestWarning,
+    MissingDataError,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import pinv_extended
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.coint_tables import c_sja, c_sjt
@@ -108,7 +112,7 @@ def select_order(
             "Other values are deprecated and will raise a ValueError after "
             "statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     maxlags = int_like(maxlags, "maxlags", optional=False)
     if maxlags < 0:
@@ -752,14 +756,14 @@ def coint_johansen(endog, det_order, k_ar_diff):
         warnings.warn(
             "Critical values are only available for a det_order of -1, 0, or 1.",
             category=HypothesisTestWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if endog.shape[1] > 12:  # todo: test with a time series of 13 variables
         warnings.warn(
             "Critical values are only available for time series "
             "with 12 variables at most.",
             category=HypothesisTestWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     def detrend(y, order):
@@ -1177,7 +1181,7 @@ class VECM(tsbase.TimeSeriesModel):
                 "A coint_rank larger than neqs is deprecated and will raise a "
                 "ValueError after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         self.coint_rank = coint_rank
         deterministic = string_like(

@@ -12,6 +12,7 @@ from scipy import stats
 
 from statsmodels.base.model import _exog_is_one_column, _exog_row_labels
 from statsmodels.tools._validation import array_like, float_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 # this is similar to ContrastResults after t_test, partially copied, adjusted
@@ -1042,7 +1043,10 @@ def get_prediction(
             # defaulting to log link for count models
             import warnings
 
-            warnings.warn("using default log-link in get_prediction", stacklevel=2)
+            warnings.warn(
+                "using default log-link in get_prediction",
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
             from statsmodels.genmod.families import links
 
             link = links.Log()
