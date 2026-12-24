@@ -2,9 +2,12 @@ import warnings
 
 import numpy as np
 
-from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._validation import array_like, is_int_like, string_like
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import add_constant
 import statsmodels.tsa._leybourne
 from statsmodels.tsa.stattools._stattools import lagmat, pacf
@@ -29,6 +32,37 @@ class _ChangingDefault:
 
 _RUN_ARLAGS = _ChangingDefault(1, None)
 _RUN_METHOD = _ChangingDefault("mle", "ols")
+
+
+def _fit_arima(arima):
+    """
+    Fit the ARIMA(p, 1, 1) model of method="mle" by BFGS
+
+    BFGS can report a loss of precision at the maximum of the likelihood: the
+    increase that its gradient predicts is smaller than the rounding error of
+    the likelihood, but the gradient is above the tolerance, as for the trend
+    when the MA coefficient is -1. Such a fit is not warned about.
+    """
+    message = "Maximum Likelihood optimization failed to converge"
+    with warnings.catch_warnings():
+        # warned about below
+        warnings.filterwarnings("ignore", message, ConvergenceWarning)
+        res = arima.fit(method_kwargs={"method": "bfgs", "maxiter": 500})
+    retvals = res.mle_retvals
+    if not retvals["converged"]:
+        # the increase of the loglikelihood that a Newton step with the
+        # inverse Hessian of BFGS predicts, the gradient and the Hessian
+        # being those of the average over the observations
+        grad = retvals["gopt"]
+        gain = 0.5 * arima.nobs * grad @ retvals["Hinv"] @ grad
+        # warnflag 2 is the loss of precision
+        if retvals["warnflag"] != 2 or not gain <= 1e-6:
+            warnings.warn(
+                f"{message}. Check mle_retvals",
+                ConvergenceWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+    return res
 
 
 class LeybourneMcCabeStationarity:
@@ -214,7 +248,9 @@ class LeybourneMcCabeStationarity:
                With 'mle', the ARIMA model is fit by BFGS. The fit by
                L-BFGS-B used before could stop short of the maximum of the
                likelihood, at a saddle point or before it converged, and the
-               statistic of such data changes.
+               statistic of such data changes. A ``ConvergenceWarning`` is not
+               given if BFGS reports a loss of precision where the
+               loglikelihood cannot be increased by more than about 1e-6.
 
             .. deprecated:: 0.16.0
 
@@ -349,7 +385,7 @@ class LeybourneMcCabeStationarity:
             # BFGS, with the score by complex-step differentiation. The
             # default L-BFGS-B fit, with a forward-difference score, can stop
             # at a saddle point of the likelihood or before it converges
-            arfit = arima.fit(method_kwargs={"method": "bfgs", "maxiter": 500})
+            arfit = _fit_arima(arima)
             resids = arfit.resid
             arcoeffs = []
             if arlags > 0:
