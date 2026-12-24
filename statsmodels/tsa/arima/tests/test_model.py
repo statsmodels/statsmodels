@@ -914,7 +914,8 @@ def test_arima_return_params_statespace():
     mod = ARIMA(y, x, order=(1, 0, 0))
     params = mod.fit(return_params=True)
     assert isinstance(params, np.ndarray)
-    assert_allclose(params, mod.fit().params, rtol=1e-12)
+    # Two runs of the optimizer can differ by rounding, for example on macOS
+    assert_allclose(params, mod.fit().params, rtol=1e-5)
 
 
 def test_arima_low_memory_non_statespace_method():

@@ -679,8 +679,9 @@ def test_innovations_mle_fixed_params_no_fixed():
         fixed_params={},
     ).parameters
 
-    assert_allclose(p_none.params, p_baseline.params)
-    assert_allclose(p_empty.params, p_baseline.params)
+    # Runs of the optimizer can differ by rounding, for example on macOS
+    assert_allclose(p_none.params, p_baseline.params, rtol=1e-5)
+    assert_allclose(p_empty.params, p_baseline.params, rtol=1e-5)
 
 
 def test_innovations_mle_fixed_params_invalid():
