@@ -49,6 +49,7 @@ from statsmodels.base.model import LikelihoodModel
 import statsmodels.base.wrapper as wrap
 from statsmodels.distributions import genpoisson_p
 from statsmodels.formula._manager import FormulaManager
+from statsmodels.genmod.generalized_linear_model import _one_column_as_1d
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools import data as data_tools, tools
 from statsmodels.tools._decorators import cache_readonly
@@ -1201,12 +1202,13 @@ class CountModel(DiscreteModel):
             exposure=exposure,
             **kwargs,
         )
+        # ndim=1 uses a single column, such as df[["off"]], as 1d
         if exposure is not None:
             self.exposure = array_like(
                 self.exposure,
                 "exposure",
                 dtype=np.floating,
-                mindim=None,
+                ndim=1,
                 allow_complex=False,
             )
             self.exposure = np.log(self.exposure)
@@ -1215,7 +1217,7 @@ class CountModel(DiscreteModel):
                 self.offset,
                 "offset",
                 dtype=np.floating,
-                mindim=None,
+                ndim=1,
                 allow_complex=False,
             )
         self._check_inputs(self.offset, self.exposure, self.endog)
@@ -1251,7 +1253,7 @@ class CountModel(DiscreteModel):
         if exposure is not None:
             exposure = np.log(
                 array_like(
-                    exposure,
+                    _one_column_as_1d(exposure, "exposure"),
                     "exposure",
                     dtype=np.floating,
                     mindim=None,
@@ -1259,7 +1261,7 @@ class CountModel(DiscreteModel):
                 )
             )
         if offset is not None:
-            offset = np.asarray(offset)
+            offset = np.asarray(_one_column_as_1d(offset, "offset"))
 
         # get defaults
         if exog is None:
@@ -1315,6 +1317,12 @@ class CountModel(DiscreteModel):
         -----
         If exposure is specified, then it will be logged by the method.
         The user does not need to log it first.
+
+        .. versionchanged:: 0.16.0
+
+           An ``offset`` or ``exposure`` with one column, such as a one-column
+           DataFrame, is used as 1d. It gave an array with a column for each
+           row of the offset or exposure.
         """
         exog, offset, exposure = self._get_predict_arrays(
             exog=exog, offset=offset, exposure=exposure
@@ -2154,6 +2162,14 @@ class Poisson(CountModel):
         -------
         array
             Fitted values at exog.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           An ``offset`` or ``exposure`` with one column, such as a one-column
+           DataFrame, is used as 1d. It gave an array with a column for each
+           row of the offset or exposure.
         """
         # Note docstring is reused by other count models
 
