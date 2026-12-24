@@ -49,6 +49,7 @@ from statsmodels.base.model import LikelihoodModel
 import statsmodels.base.wrapper as wrap
 from statsmodels.distributions import genpoisson_p
 from statsmodels.formula._manager import FormulaManager
+from statsmodels.genmod.generalized_linear_model import _one_column_as_1d
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools import data as data_tools, tools
 from statsmodels.tools._decorators import cache_readonly
@@ -676,7 +677,9 @@ class BinaryModel(DiscreteModel):
             # exog and offset. A scalar offset broadcasts and is valid.
             # A pandas offset is converted, so that the linear predictor,
             # and with it the probabilities, are not pandas objects.
-            offset_ = array_like(self.offset, "offset", mindim=0, maxdim=1)
+            offset_ = array_like(
+                _one_column_as_1d(self.offset, "offset"), "offset", mindim=0, maxdim=1
+            )
             self.offset = offset_
             if offset_.ndim > 0 and offset_.shape[0] != self.endog.shape[0]:
                 raise ValueError("offset is not the same length as endog")
@@ -710,6 +713,11 @@ class BinaryModel(DiscreteModel):
             to 1. If offset is not provided and exog is None, uses the
             model's offset if present. If not, uses 0 as the default value.
 
+            .. versionchanged:: 0.16.0
+
+               An offset with one column, such as a one-column DataFrame, is
+               used as 1d. It raised a ValueError.
+
         Returns
         -------
         ndarray
@@ -721,7 +729,9 @@ class BinaryModel(DiscreteModel):
         elif offset is None:
             offset = 0.0
         else:
-            offset = array_like(offset, "offset", mindim=0, maxdim=1)
+            offset = array_like(
+                _one_column_as_1d(offset, "offset"), "offset", mindim=0, maxdim=1
+            )
 
         if exog is None:
             exog = self.exog
