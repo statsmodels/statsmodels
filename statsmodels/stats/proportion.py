@@ -2093,8 +2093,9 @@ def proportions_chisquare(count, nobs, value=None):
     Recent version of scipy.stats have a chisquare test for independence in
     contingency tables.
 
-    This function provides an interface to the chisquare tests for
-    proportions, without the option for Yates continuity correction.
+    This function provides a similar interface to chisquare tests as
+    ``prop.test`` in R, however without the option for Yates continuity
+    correction.
 
     count can be the count for the number of events for a single proportion,
     or the counts for several independent proportions. If value is given, then

@@ -3733,10 +3733,10 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         decrease, so that a probability can be negative.
 
         For the logit and probit links, :math:`P(y \\le c_j \\mid x) =
-        F(-a_j - x^\\prime b)`. ``OrderedModel`` writes this as
-        :math:`F(\\zeta_j - x^\\prime \\beta)`, so that its thresholds are
-        :math:`\\zeta_j = -a_j` and its coefficients are
-        :math:`\\beta = b`. Other software can write it as
+        F(-a_j - x^\\prime b)`. ``OrderedModel`` and R's ``MASS::polr``
+        write this as :math:`F(\\zeta_j - x^\\prime \\beta)`, so that their
+        thresholds are :math:`\\zeta_j = -a_j` and their coefficients are
+        :math:`\\beta = b`. R's ``multgee::ordLORgee`` writes it as
         :math:`F(\\beta_{j0} + x^\\prime \\beta)`, so that
         :math:`\\beta_{j0} = -a_j` and :math:`\\beta = -b`. With the
         ``OrdinalIndependence`` working covariance and the logit link, the

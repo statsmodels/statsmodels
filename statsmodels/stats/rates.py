@@ -429,6 +429,8 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     - "sqrt-a" based on Anscombe square root transformation of counts + 3/8.
     - "sqrt-centcc" will likely be dropped. anscombe with continuity corrected
       center.
+      (Similar to R survival cipoisson, but without the 3/8 right shift of
+      the confidence interval).
 
     sqrt-cent is the same as sqrt-a, using a different computation, will be
     deleted.
