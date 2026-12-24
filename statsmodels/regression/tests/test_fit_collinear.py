@@ -673,7 +673,10 @@ def test_pickle_and_remove_data(df):
     assert_array_equal(res2.aliased, res.aliased)
     assert_equal(res2.aliased_names, ["x3"])
     assert_allclose(np.asarray(res2.bse), np.asarray(res.bse), rtol=1e-14)
-    assert res2.summary().as_text() == res.summary().as_text()
+    # not the first table, which has the time of the call
+    smry, smry2 = res.summary(), res2.summary()
+    assert smry2.tables[1].as_text() == smry.tables[1].as_text()
+    assert smry2.extra_txt == smry.extra_txt
     tt = res2.t_test("x1 = 0")
     assert_allclose(tt.tvalue, res.t_test("x1 = 0").tvalue, rtol=1e-14)
 
