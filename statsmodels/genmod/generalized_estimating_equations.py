@@ -4412,6 +4412,10 @@ class NominalGEE(_MulticategoryGEE, GEE):
 
         return endog_out, exog_out, groups_out, time_out, offset_out
 
+    # A probability depends on the linear predictors of all categories, so its
+    # confidence interval is not a transformation of that of a linear predictor
+    _use_endpoint = False
+
     def predict(self, params, exog=None, exposure=None, offset=None, which="mean"):
         """
         Return the predicted category probabilities or linear predictors.
