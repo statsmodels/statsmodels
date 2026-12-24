@@ -26,6 +26,8 @@ from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     EstimationWarning,
     MissingDataError,
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
 from statsmodels.tools.tools import Bunch
 from statsmodels.tsa.statespace import initialization, mlemodel
@@ -1018,9 +1020,10 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     :math:`i`.
 
     A variable with a single observed value has no standard deviation, so
-    with standardization that value is treated as missing. The starting
-    parameters and the EM algorithm need at least one observed value of each
-    variable, and raise a ``MissingDataError`` otherwise.
+    with standardization that value is treated as missing and a
+    ``ValueWarning`` is given. The starting parameters and the EM algorithm
+    need at least one observed value of each variable, and raise a
+    ``MissingDataError`` otherwise.
 
     By default, if standardization is applied prior to estimation, results such
     as in-sample predictions, out-of-sample forecasts, and the computation of
@@ -1483,6 +1486,21 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             stats = pd.DataFrame(endog)
             endog_mean = stats.mean(axis=0)
             endog_std = stats.std(axis=0)
+            single = [
+                name
+                for name, count in zip(endog_names, stats.count(), strict=True)
+                if count == 1
+            ]
+            if single:
+                warn(
+                    "These variables have a single observed value, which is"
+                    f" treated as missing: {single}. The standard deviation"
+                    " that standardizes them is not defined. Use"
+                    " standardize=False, or pass the means and standard"
+                    " deviations as `standardize`, to use the value.",
+                    ValueWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
             if not endog_is_pandas:
                 endog_mean = endog_mean.to_numpy()
                 endog_std = endog_std.to_numpy()

@@ -24,6 +24,7 @@ from statsmodels.tools.sm_exceptions import (
     EstimationWarning,
     HessianInversionWarning,
     MissingDataError,
+    ValueWarning,
 )
 from statsmodels.tsa.statespace import (
     dynamic_factor,
@@ -3247,12 +3248,14 @@ def test_unobserved_variable_raises(name, k_observed, standardize, idiosyncratic
         endog_Q.iloc[unobserved[unobserved < 8]] = np.nan
     else:
         endog_M.iloc[unobserved, 0] = np.nan
-    mod = dynamic_factor_mq.DynamicFactorMQ(
-        endog_M,
-        endog_quarterly=endog_Q,
-        idiosyncratic_ar1=idiosyncratic_ar1,
-        standardize=standardize,
-    )
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "These variables have a single", ValueWarning)
+        mod = dynamic_factor_mq.DynamicFactorMQ(
+            endog_M,
+            endog_quarterly=endog_Q,
+            idiosyncratic_ar1=idiosyncratic_ar1,
+            standardize=standardize,
+        )
     assert np.isnan(mod.endog[:, mod.endog_names.index(name)]).all()
     match = rf"have no observed values in the model: \['{name}'\]"
     with pytest.raises(MissingDataError, match=match):
@@ -3264,6 +3267,39 @@ def test_unobserved_variable_raises(name, k_observed, standardize, idiosyncratic
 
     # The variable is missing in the Kalman filter, which needs no data for it
     assert np.isfinite(mod.loglike(params))
+
+
+@pytest.mark.parametrize("use_pandas", [True, False])
+def test_single_observation_warns(use_pandas):
+    # The standard deviation of one observation is not defined, and the
+    # observation was treated as missing without a warning
+    endog_M = _ar1_factor_data(nobs=24, k_endog=3)
+    endog_M.iloc[4:, 0] = np.nan
+    endog_M.iloc[:23, 2] = np.nan
+    names = ["y1", "y2", "y3"]
+    endog = endog_M.set_axis(names, axis=1) if use_pandas else endog_M.to_numpy()
+    with pytest.warns(ValueWarning, match=r"treated as missing: \['y3'\]") as record:
+        mod = dynamic_factor_mq.DynamicFactorMQ(endog)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert np.isnan(mod.endog[:, 2]).all()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        # The observation is used, or there is none
+        for standardize in (False, (np.zeros(3), np.ones(3))):
+            mod = dynamic_factor_mq.DynamicFactorMQ(endog, standardize=standardize)
+            assert_allclose(mod.endog[-1, 2], endog_M.iloc[-1, 2])
+        endog_M.iloc[-1, 2] = np.nan
+        dynamic_factor_mq.DynamicFactorMQ(endog_M)
+
+        # Extending a model with one new period keeps its standardization
+        endog = _ar1_factor_data(nobs=24, k_endog=2)
+        mod = dynamic_factor_mq.DynamicFactorMQ(endog.iloc[:23])
+        res = mod.smooth(mod.start_params)
+        res.append(endog.iloc[23:])
+        res.extend(endog.iloc[23:])
+        res.forecast(1)
 
 
 def test_loading_constraints():
