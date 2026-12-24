@@ -324,7 +324,7 @@ class LeastSquares(RobustNorm):
 
                 \rho(z) = \frac{z^2}{2}
         """
-        z = np.asarray(z)
+        z = array_like(z, "z", dtype=np.floating, mindim=0)
         return z**2 * 0.5
 
     def psi(self, z):
