@@ -23,6 +23,7 @@ from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     EstimationWarning,
     HessianInversionWarning,
+    MissingDataError,
 )
 from statsmodels.tsa.statespace import (
     dynamic_factor,
@@ -3222,6 +3223,47 @@ def test_start_params_short_quarterly_series(n_quarters):
     desired = aggregated[observed] @ endog[observed]
     desired /= aggregated[observed] @ aggregated[observed]
     assert_allclose(start["loading.0->q"], desired, rtol=1e-10)
+
+
+@pytest.mark.parametrize("idiosyncratic_ar1", [True, False])
+@pytest.mark.parametrize(
+    "name, k_observed, standardize",
+    [("q", 1, True), ("q", 0, True), ("q", 0, False), ("y1", 1, True)],
+    ids=["one-quarter", "no-quarter", "no-quarter-raw", "one-month"],
+)
+def test_unobserved_variable_raises(name, k_observed, standardize, idiosyncratic_ar1):
+    # A variable without observed values, or with one observed value, which
+    # has no standard deviation, cannot be estimated. It raised for dropped
+    # observations, non-finite data or a singular matrix.
+    endog_M = _ar1_factor_data(nobs=24, k_endog=2)
+    endog_Q = _quarterly_series([0.5, -0.3, 0.8, 0.1, 0.4, -0.6, 0.2, -0.1])
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        endog_M, endog_quarterly=endog_Q, idiosyncratic_ar1=idiosyncratic_ar1
+    )
+    params = mod.start_params
+
+    unobserved = np.r_[0:3, 3 + k_observed : 24]
+    if name == "q":
+        endog_Q.iloc[unobserved[unobserved < 8]] = np.nan
+    else:
+        endog_M.iloc[unobserved, 0] = np.nan
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        endog_M,
+        endog_quarterly=endog_Q,
+        idiosyncratic_ar1=idiosyncratic_ar1,
+        standardize=standardize,
+    )
+    assert np.isnan(mod.endog[:, mod.endog_names.index(name)]).all()
+    match = rf"have no observed values in the model: \['{name}'\]"
+    with pytest.raises(MissingDataError, match=match):
+        _ = mod.start_params
+    with pytest.raises(MissingDataError, match=match):
+        mod.fit()
+    with pytest.raises(MissingDataError, match=match):
+        mod.fit_em(start_params=params)
+
+    # The variable is missing in the Kalman filter, which needs no data for it
+    assert np.isfinite(mod.loglike(params))
 
 
 def test_loading_constraints():
