@@ -424,7 +424,7 @@ def innovations_mle(
             " eliminate integration prior to ARMA parameter"
             " estimation.",
             SpecificationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         endog = diff(
             endog,

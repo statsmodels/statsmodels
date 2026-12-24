@@ -7310,6 +7310,44 @@ def _binary_offset_data():
     return endog, exog, offset
 
 
+@pytest.mark.parametrize("kind", ["ndarray", "DataFrame"])
+@pytest.mark.parametrize("model", [Logit, Probit])
+def test_binary_model_offset_one_column(model, kind):
+    # An offset with one column is used as 1d, as in GLM and the count models.
+    # It raised a ValueError.
+    endog, exog, offset = _binary_offset_data()
+
+    def column(value):
+        value = value[:, None]
+        return pd.DataFrame(value, columns=["off"]) if kind == "DataFrame" else value
+
+    expected = model(endog, exog, offset=offset).fit(disp=0)
+    mod = model(endog, exog, offset=column(offset))
+    assert mod.offset.shape == (60,)
+    res = mod.fit(disp=0)
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_allclose(res.bse, expected.bse, rtol=1e-10)
+
+    # another offset in predict
+    for which in ["mean", "linear", "var"]:
+        pred = res.predict(exog[:5], offset=column(offset[5:10]), which=which)
+        desired = expected.predict(exog[:5], offset=offset[5:10], which=which)
+        assert pred.shape == (5,)
+        assert_allclose(pred, desired, rtol=1e-10)
+    pred = res.get_prediction(exog[:5], offset=column(offset[5:10]))
+    desired = expected.get_prediction(exog[:5], offset=offset[5:10])
+    assert_allclose(pred.summary_frame(), desired.summary_frame(), rtol=1e-10)
+
+    # missing values are dropped with the rows of the other data
+    offset[[5, 17]] = np.nan
+    res = model(endog, exog, offset=column(offset), missing="drop").fit(disp=0)
+    expected = model(endog, exog, offset=offset, missing="drop").fit(disp=0)
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+
+    with pytest.raises(ValueError, match="offset must have ndim <= 1"):
+        model(endog, exog, offset=np.ones((60, 2)))
+
+
 @pytest.mark.parametrize("model", [Logit, Probit])
 def test_binary_model_offset_missing_drop(model):
     # The missing value handling drops the same rows from endog, exog and

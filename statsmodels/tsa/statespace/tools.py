@@ -15,6 +15,7 @@ from scipy.linalg.blas import find_best_blas_type
 
 from statsmodels.tools._validation import array_like, is_int_like
 from statsmodels.tools.data import _is_using_pandas
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from . import (
     _cfa_simulation_smoother,
@@ -150,7 +151,7 @@ def set_mode(compatibility=None):
         "function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     if compatibility:
         raise NotImplementedError("Compatibility mode is only available in"

@@ -24,7 +24,10 @@ from statsmodels.tools._validation import (
     float_like,
     int_like,
 )
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 _UNSUPPORTED = ("weights", "constraint")
 _RESERVED = ("family", "cov_struct", "missing", "update_dep")
@@ -482,7 +485,7 @@ class DistributedGEE:
             warnings.warn(
                 f"The refinement did not converge in {maxiter} passes.",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             # inference at the returned params, not before the last step
             amat, _, cmat, pearson, dep_params, _ = self._refine_pass(params, dep_stats)

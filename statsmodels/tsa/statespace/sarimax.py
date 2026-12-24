@@ -467,8 +467,12 @@ class SARIMAX(MLEModel):
         # Without exogenous regressors there are no coefficients to vary, so
         # the model is the one without time-varying regression
         if self.time_varying_regression and self._spec.k_exog == 0:
-            warn("time_varying_regression has no effect without exog and is"
-                 " set to False.", SpecificationWarning, stacklevel=2)
+            warn(
+                "time_varying_regression has no effect without exog and is"
+                " set to False.",
+                SpecificationWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
             self.time_varying_regression = False
 
         # Lag polynomials
@@ -1073,7 +1077,7 @@ class SARIMAX(MLEModel):
                      f" for {warning_description}."
                      " All parameters except for variances will be set to"
                      " zeros.", EstimationWarning,
-                     stacklevel=2)
+                     stacklevel=_stacklevel_outside_statsmodels())
                 # Typically this will be raised if there are not enough
                 # observations for the `lagmat` calls.
                 params = np.zeros(k_trend + k_ar + k_ma, dtype=endog.dtype)
@@ -1172,7 +1176,7 @@ class SARIMAX(MLEModel):
         if invalid_ar:
             warn("Non-stationary starting autoregressive parameters"
                  " found. Using zeros as starting parameters.",
-                 EstimationWarning, stacklevel=2)
+                 EstimationWarning, stacklevel=_stacklevel_outside_statsmodels())
             params_ar *= 0
 
         # If we have estimated non-invertible start parameters but enforce
@@ -1185,7 +1189,7 @@ class SARIMAX(MLEModel):
         if invalid_ma:
             warn("Non-invertible starting MA parameters found."
                  " Using zeros as starting parameters.",
-                 EstimationWarning, stacklevel=2)
+                 EstimationWarning, stacklevel=_stacklevel_outside_statsmodels())
             params_ma *= 0
 
         # Seasonal Parameters
@@ -1205,7 +1209,7 @@ class SARIMAX(MLEModel):
         if invalid_seasonal_ar:
             warn("Non-stationary starting seasonal autoregressive"
                  " Using zeros as starting parameters.",
-                 EstimationWarning, stacklevel=2)
+                 EstimationWarning, stacklevel=_stacklevel_outside_statsmodels())
             params_seasonal_ar *= 0
 
         # If we have estimated non-invertible start parameters but enforce
@@ -1218,7 +1222,7 @@ class SARIMAX(MLEModel):
         if invalid_seasonal_ma:
             warn("Non-invertible starting seasonal moving average"
                  " Using zeros as starting parameters.",
-                 EstimationWarning, stacklevel=2)
+                 EstimationWarning, stacklevel=_stacklevel_outside_statsmodels())
             params_seasonal_ma *= 0
 
         # Variances

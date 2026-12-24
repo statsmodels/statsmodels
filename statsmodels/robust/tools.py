@@ -12,6 +12,7 @@ import numpy as np
 from scipy import integrate, optimize, stats
 
 from statsmodels.tools._validation import float_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _var_normal(norm):
@@ -576,7 +577,7 @@ def __getattr__(name):
             "released. Use tukeybiweight_mvmean_eff for the tuning constant "
             "of the multivariate biweight M-estimator.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _DEPRECATED[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -39,6 +39,7 @@ import numpy as np
 
 from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools._validation.labels import _match_to_first
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from ._kernel_base import (
     EstimatorSettings,
@@ -139,8 +140,7 @@ def _check_kernels(**kertypes):
                 "will raise a ValueError after statsmodels 0.18 is released. "
                 f"Use {valid[0]!r} or {valid[1]!r}.",
                 FutureWarning,
-                # the __init__ methods are wrapped by deprecate_kwarg
-                stacklevel=4,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
 
@@ -356,11 +356,9 @@ class KernelReg(GenericKDE):
             return bw
         else:
             # The user specified a bandwidth selection method e.g., 'cv_ls'
-            if bw not in ("cv_ls", "aic", "normal_reference"):
-                raise ValueError(
-                    f"bw must be one of 'cv_ls', 'aic' or 'normal_reference', "
-                    f"got {bw!r}"
-                )
+            bw = string_like(
+                bw, "bw", options=("cv_ls", "aic", "normal_reference"), lower=False
+            )
             self._bw_method = bw
             X = np.std(self.exog, axis=0)
             h0 = 1.06 * X * self.nobs ** (-1.0 / (4 + self.k_vars))
@@ -599,8 +597,11 @@ class KernelReg(GenericKDE):
                     return np.linalg.solve(scaled, V / scale) / scale
         future = self._local_linear_ridge(M, V, nobs)
         if not np.allclose(future, coef, rtol=1e-8, atol=1e-8 * np.abs(coef).max()):
-            # called by the estimators, which fit and cv_loo call
-            warnings.warn(self._singular_ll_msg, FutureWarning, stacklevel=4)
+            warnings.warn(
+                self._singular_ll_msg,
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         return coef
 
     @staticmethod
@@ -685,11 +686,10 @@ class KernelReg(GenericKDE):
             else:
                 self.aic_hurvich(self.bw)
         if any(str(w.message) == self._singular_ll_msg for w in record):
-            # called by __init__, which is wrapped by deprecate_kwarg
             warnings.warn(
                 self._singular_bw_msg.format(self._bw_method),
                 FutureWarning,
-                stacklevel=4,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
     def aic_hurvich(self, bw, func=None):
@@ -741,7 +741,7 @@ class KernelReg(GenericKDE):
                 "func is not used and will be removed after statsmodels 0.18 "
                 "is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         # the estimators of KernelReg, KernelCensoredReg does not take the
         # censoring into account in the criterion
@@ -1125,7 +1125,7 @@ class KernelReg(GenericKDE):
         if rng is None:
             # the bootstrap of the test uses the generator: warn here, so
             # that the warning points at the caller of sig_test
-            rng = initialize_generator(None, stacklevel=3)
+            rng = initialize_generator(None)
         ix_cont, ix_ord, ix_unord = _get_type_pos(self.var_type)
         if not np.any(ix_cont[var_pos]) and var_pos.size > 1:
             # TestRegCoefD sets all tested variables to the same level, which
@@ -1135,7 +1135,7 @@ class KernelReg(GenericKDE):
                 "and will raise a ValueError after statsmodels 0.18 is "
                 "released.  Test one discrete variable at a time.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if np.any(ix_cont[var_pos]):
             if np.any(ix_ord[var_pos]) or np.any(ix_unord[var_pos]):
@@ -1250,12 +1250,10 @@ class KernelReg(GenericKDE):
         start *= self.nobs ** (-1.0 / (4 + self.k_vars))
         future = self._normal_reference()
         if not np.allclose(start[ix_cont], future[ix_cont], rtol=1e-10, atol=0):
-            # called by _compute_reg_bw and _compute_efficient, which __init__
-            # calls, wrapped by deprecate_kwarg
             warnings.warn(
                 self._search_start_msg.format(self._bw_method),
                 FutureWarning,
-                stacklevel=5,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
     def _compute_efficient(self, bw):
@@ -1428,13 +1426,12 @@ class KernelCensoredReg(KernelReg):
             reg_type, "reg_type", options=("ll", "lc"), lower=False
         )
         if self.reg_type == "lc":
-            # __init__ is wrapped by deprecate_kwarg
             warnings.warn(
                 'reg_type="lc" is deprecated and will raise a ValueError after '
                 "statsmodels 0.18 is released.  Only the local linear "
                 'estimator, reg_type="ll", is implemented.',
                 FutureWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         self.ckertype = ckertype
         self.okertype = okertype

@@ -14,6 +14,7 @@ from statsmodels.tools._validation import (
     int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.filters.filtertools import convolution_filter
 from statsmodels.tsa.tsatools import freq_to_period
 
@@ -267,7 +268,7 @@ def seasonal_decompose(
             "`extrapolate_trend='freq'` is deprecated and will be "
             "removed in 0.17, use `extrapolate_trend='period'` instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         extrapolate_trend = "period"
 

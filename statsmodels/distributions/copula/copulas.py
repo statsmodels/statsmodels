@@ -21,6 +21,7 @@ from scipy import stats
 from statsmodels.graphics import utils
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class CopulaDistribution:
@@ -488,7 +489,9 @@ class Copula(ABC):
             import warnings
 
             warnings.warn(
-                "Plotting 2-dimensional Copula.", RuntimeWarning, stacklevel=2
+                "Plotting 2-dimensional Copula.",
+                RuntimeWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         n_samples = 100

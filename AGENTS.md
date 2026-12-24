@@ -326,6 +326,12 @@ in review. Check before submitting:
   rank-deficient design), raise a clear error or return NaN by a documented
   rule, and test it. Do not return a plausible number silently. Silence a
   warning only around the statement that causes it, not a whole function.
+- Every `warnings.warn` passes
+  `stacklevel=_stacklevel_outside_statsmodels()`, from
+  `statsmodels.tools.sm_exceptions`, so that the warning points at the code of
+  the user however deep the call is. Do not pass a number, or a level from one
+  function to another: `tools/tests/test_warning_stacklevel.py` fails on any
+  other value that is not listed in it with its reason.
 
 ## Testing conventions
 

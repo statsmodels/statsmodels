@@ -18,6 +18,7 @@ import numpy as np
 from scipy.interpolate import Rbf, interp1d
 
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class TableDist:
@@ -145,7 +146,7 @@ class TableDist:
             "critv_bounds is deprecated and will be removed in statsmodels "
             "0.18.0.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         if self.signcrit > 0:  # increasing
             return self.crit_table[:, [0, 1]]

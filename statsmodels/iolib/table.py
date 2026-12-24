@@ -96,6 +96,7 @@ from statsmodels.tools._validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _csv_labels(value, name):
@@ -110,7 +111,7 @@ def _csv_labels(value, name):
             "deprecated and will raise a TypeError after statsmodels 0.18 is "
             f"released. Pass {name} as a sequence of str.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     try:
         return tuple(str(val) for val in value)
@@ -162,7 +163,7 @@ def csv2st(csvfile, headers=False, stubs=False, title=None):
             "title must be a str or None. Any other type is deprecated and "
             "will raise a TypeError after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     rows = list()
     with Path(csvfile).open(encoding="utf-8") as fh:
@@ -343,7 +344,7 @@ class SimpleTable(list):
                     f"statsmodels 0.18 is released. Pass {name} as a sequence "
                     "of str.",
                     FutureWarning,
-                    stacklevel=3,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         if _has_items(headers):
             self.insert_header_row(0, headers, dec_below="header_dec_below")
@@ -378,7 +379,7 @@ class SimpleTable(list):
                 "idx that is a bool is deprecated and will raise a TypeError "
                 "after statsmodels 0.18 is released. Pass an int.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             idx = int(idx)
         idx = int_like(idx, "idx", strict=True)
@@ -395,7 +396,7 @@ class SimpleTable(list):
                     "deprecated and will raise a TypeError after statsmodels "
                     "0.18 is released.",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         row = self._Row(row, datatype=datatype, table=self)
         if datatype == "data":
@@ -514,7 +515,7 @@ class SimpleTable(list):
             "statsmodels 0.18 is released. Use statsmodels.iolib.table.pad "
             "instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return pad(s, width, align)
 

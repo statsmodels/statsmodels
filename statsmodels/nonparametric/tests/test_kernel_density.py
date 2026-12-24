@@ -2357,7 +2357,7 @@ def test_kdemultivariate_invalid_bw_raises():
     data = np.tile(np.linspace(-2.0, 2.0, 50)[:, None], (1, 2))
     with pytest.raises(ValueError, match="bw must be positive"):
         KDEMultivariate(data, var_type="cc", bw=[-0.5, 0.5])
-    with pytest.raises(ValueError, match="bw must be one of"):
+    with pytest.raises(ValueError, match="bw must be one of: 'normal_reference'"):
         KDEMultivariate(data, var_type="cc", bw="bogus")
     dens = KDEMultivariate(data, var_type="cc", bw=[0.5, 0.5]).pdf([0, 0])
     assert dens > 0

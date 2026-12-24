@@ -13,6 +13,7 @@ import numpy as np
 
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from . import stattools as stt
 
@@ -54,7 +55,7 @@ class TsaDescriptive:
             "released. If you rely on this class, please open an issue at "
             "https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self.data = data
         self.label = label

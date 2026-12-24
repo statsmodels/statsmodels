@@ -33,7 +33,10 @@ from statsmodels.tools._validation import (
     float_like,
     string_like,
 )
-from statsmodels.tools.sm_exceptions import SingularMatrixWarning
+from statsmodels.tools.sm_exceptions import (
+    SingularMatrixWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import pinv_extended
 
 __all__ = ["CompatibilityTestResult", "TheilGLS", "TheilGLSResults"]
@@ -592,7 +595,7 @@ class TheilGLS(GLS):
                 "rank-deficient. The model parameters are not uniquely "
                 "determined.",
                 SingularMatrixWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         params = pinv_aug @ np.concatenate((self.wendog, pen_endog))
         # pinv_aug = A^+ [X', L'] with L = pen_exog

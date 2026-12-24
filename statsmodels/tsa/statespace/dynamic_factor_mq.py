@@ -4,6 +4,8 @@ Dynamic factor model
 Author: Chad Fulton
 License: BSD-3
 """
+from statsmodels.compat.pandas import deprecate_kwarg
+
 from collections import OrderedDict
 from copy import deepcopy
 from warnings import warn
@@ -22,7 +24,13 @@ from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import int_like, is_int_like, string_like
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, EstimationWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    EstimationWarning,
+    MissingDataError,
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch
 from statsmodels.tsa.statespace import initialization, mlemodel
 from statsmodels.tsa.statespace._quarterly_ar1 import QuarterlyAR1
@@ -397,7 +405,7 @@ class DynamicFactorMQStates(dict):
                  " and adds nothing to the model. An empty factor block is"
                  " deprecated and will raise a ValueError after statsmodels"
                  " 0.18 is released. Remove it from `factor_orders`.",
-                 FutureWarning, stacklevel=3)
+                 FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
 
         # Save the (potentially expanded) variables
         self.factors = factors
@@ -1013,6 +1021,12 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     standard deviation (with ddof=1) of the observed values of variable
     :math:`i`.
 
+    A variable with a single observed value has no standard deviation, so
+    with standardization that value is treated as missing and a
+    ``ValueWarning`` is given. The starting parameters and the EM algorithm
+    need at least one observed value of each variable, and raise a
+    ``MissingDataError`` otherwise.
+
     By default, if standardization is applied prior to estimation, results such
     as in-sample predictions, out-of-sample forecasts, and the computation of
     the "news"  are reported in the scale of the original data (i.e., the model
@@ -1474,6 +1488,21 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             stats = pd.DataFrame(endog)
             endog_mean = stats.mean(axis=0)
             endog_std = stats.std(axis=0)
+            single = [
+                name
+                for name, count in zip(endog_names, stats.count(), strict=True)
+                if count == 1
+            ]
+            if single:
+                warn(
+                    "These variables have a single observed value, which is"
+                    f" treated as missing: {single}. The standard deviation"
+                    " that standardizes them is not defined. Use"
+                    " standardize=False, or pass the means and standard"
+                    " deviations as `standardize`, to use the value.",
+                    ValueWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
             if not endog_is_pandas:
                 endog_mean = endog_mean.to_numpy()
                 endog_std = endog_std.to_numpy()
@@ -1981,9 +2010,26 @@ class DynamicFactorMQ(mlemodel.MLEModel):
 
         return param_names
 
+    def _check_observed_variables(self):
+        # The starting parameters and the EM algorithm need data for each
+        # variable
+        unobserved = np.all(np.isnan(self.endog), axis=0)
+        if np.any(unobserved):
+            names = np.atleast_1d(self.endog_names)[unobserved].tolist()
+            raise MissingDataError(
+                "The parameters cannot be estimated because these variables"
+                f" have no observed values in the model: {names}. With"
+                " standardize=True, this includes a variable with a single"
+                " observed value, for example a quarterly variable with one"
+                " quarter of data, since its standard deviation is not"
+                " defined and so its standardized value is missing. Add"
+                " observations of these variables or remove them."
+            )
+
     @property
     def start_params(self):
         """(array) Starting parameters for maximum likelihood estimation"""
+        self._check_observed_variables()
         params = np.zeros(self.k_params, dtype=np.float64)
 
         # (1) estimate factors one at a time, where the first step uses
@@ -2081,10 +2127,14 @@ class DynamicFactorMQ(mlemodel.MLEModel):
 
             # Check for stationarity
             if not stationary:
-                warn("Non-stationary starting factor autoregressive"
-                     " parameters found for factor block"
-                     f" {block.factor_names}. Using zeros as starting"
-                     " parameters.", EstimationWarning, stacklevel=2)
+                warn(
+                    "Non-stationary starting factor autoregressive"
+                    " parameters found for factor block"
+                    f" {block.factor_names}. Using zeros as starting"
+                    " parameters.",
+                    EstimationWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
                 block_factor_ar[:] = 0
                 cov_factor = np.diag(factors_endog.std(axis=0))
                 block_factor_cov = (
@@ -2797,6 +2847,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         if low_memory:
             raise ValueError("Cannot fit using the EM algorithm when using"
                              " low_memory option.")
+        self._check_observed_variables()
 
         if start_params is None:
             start_params = self.start_params
@@ -2899,12 +2950,15 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                                     " block of quarterly variables")
 
                 if len(switch_init) > 0:
-                    warn("Non-stationary parameters found at EM iteration"
-                         f" {i + 1}, which is not compatible with"
-                         " stationary initialization. Initialization was"
-                         " switched to diffuse for the following: "
-                         f" {switch_init}, and fitting was restarted.",
-                         EstimationWarning, stacklevel=2)
+                    warn(
+                        "Non-stationary parameters found at EM iteration"
+                        f" {i + 1}, which is not compatible with"
+                        " stationary initialization. Initialization was"
+                        " switched to diffuse for the following: "
+                        f" {switch_init}, and fitting was restarted.",
+                        EstimationWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
                     # The model's initialization is restored after the restart
                     base_init = self.ssm.initialization
                     self.ssm.initialization = init
@@ -2932,7 +2986,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                      f" Reverting to the results from EM iteration {i}"
                      " (prior to the decrease) and returning the solution.",
                      EstimationWarning,
-                     stacklevel=2)
+                     stacklevel=_stacklevel_outside_statsmodels())
                 # Terminated iteration
                 i -= 1
                 terminate = True
@@ -2941,7 +2995,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                     warn(f"Log-likelihood decreased at EM iteration {i + 1},"
                          " which can indicate numerical issues.",
                          EstimationWarning,
-                         stacklevel=2)
+                         stacklevel=_stacklevel_outside_statsmodels())
                 llf.append(new_llf)
                 params.append(out[1])
                 if em_initialization:
@@ -2978,7 +3032,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                  f" convergence criterion={delta:.5g}"
                  f" (while specified tolerance was {tolerance:.5g})",
                  ConvergenceWarning,
-                 stacklevel=2)
+                 stacklevel=_stacklevel_outside_statsmodels())
 
         # If `disp` is not False, display the final iteration
         if disp:
@@ -3436,6 +3490,8 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             results_wrapper_class=results_wrapper_class,
             low_memory=low_memory, **kwargs)
 
+    # renamed here too, so that the warning points at the call of this method
+    @deprecate_kwarg("random_state", "rng")
     def simulate(self, params, nsimulations, measurement_shocks=None,
                  state_shocks=None, initial_state=None, anchor=None,
                  repetitions=None, exog=None, extend_model=None,

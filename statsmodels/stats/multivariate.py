@@ -22,6 +22,7 @@ from statsmodels.tools._validation import (
     int_like,
     match_by_labels,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 # shortcut function
@@ -424,7 +425,7 @@ def confint_mvmean_fromstats(
                 "for the future behavior, or ddof=0 to keep the current one, "
                 "and silence this warning.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             ddof = 0
         # quadratic form of the sample covariance, denominator nobs - 1

@@ -1427,7 +1427,7 @@ def test_kernelreg_invalid_bw_raises():
     # producing an absurd bandwidth (~9.7e6)
     y = np.linspace(-1.0, 1.0, 50)
     x = np.linspace(-2.0, 2.0, 50)[:, None]
-    with pytest.raises(ValueError, match="bw must be one of"):
+    with pytest.raises(ValueError, match="bw must be one of: 'cv_ls'"):
         KernelReg(y, x, "c", bw="bogus")
     # negative and nan bandwidths were accepted and produced a nan fit
     x2 = np.column_stack((x, x))

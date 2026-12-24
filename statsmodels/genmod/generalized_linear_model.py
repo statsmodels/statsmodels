@@ -63,6 +63,7 @@ from statsmodels.tools.sm_exceptions import (
     LabelMatchingWarning,
     PerfectSeparationWarning,
     SpecificationWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 # need import in module instead of lazily to copy `__doc__`
@@ -456,7 +457,7 @@ class GLM(base.LikelihoodModel):
                     f"{type(family).__name__} family."
                 ),
                 DomainWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         self._exposure_name = None
@@ -1668,7 +1669,7 @@ class GLM(base.LikelihoodModel):
                 f"{support}. The log-likelihood, the deviance and the "
                 "results based on them are not valid.",
                 DomainWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
     def _setup_binomial(self, n_trials=None):
@@ -1976,7 +1977,7 @@ class GLM(base.LikelihoodModel):
             warnings.warn(
                 "Inverting hessian failed, no bse or cov_params available",
                 HessianInversionWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             if rslt.normalized_cov_params is not None:
                 cov_p = rslt.normalized_cov_params / scale
@@ -2147,7 +2148,11 @@ class GLM(base.LikelihoodModel):
                     "Perfect separation or prediction detected, "
                     "parameter may not be identified"
                 )
-                warnings.warn(msg, category=PerfectSeparationWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    category=PerfectSeparationWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
             # a halved step is shorter than the step of IRLS, so the change of
             # the deviance does not show that the iteration converged
             converged = not halved and _check_convergence(
@@ -2487,7 +2492,7 @@ class GLM(base.LikelihoodModel):
             warnings.warn(
                 "Regularized fitting did not converge",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         return result
@@ -2537,7 +2542,9 @@ class GLM(base.LikelihoodModel):
             # mr.jac is None or a list for some methods of minimize
             ngrad = np.sqrt(np.sum(grad(params) ** 2))
             msg = f"GLM ridge optimization may have failed, |grad|={ngrad:f}"
-            warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+            warnings.warn(
+                msg, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         results = RegularizedResults(self, params)
         results = RegularizedResultsWrapper(results)
@@ -2773,7 +2780,7 @@ class GLMResults(base.LikelihoodModelResults):
             warnings.warn(
                 "cov_type not fully supported with var_weights",
                 SpecificationWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if cov_type == "nonrobust":
@@ -2786,8 +2793,9 @@ class GLMResults(base.LikelihoodModelResults):
         else:
             if cov_kwds is None:
                 cov_kwds = {}
+            # self.use_t is a bool, the flag is checked only once
             get_robustcov_results(
-                self, cov_type=cov_type, use_self=True, use_t=use_t, **cov_kwds
+                self, cov_type=cov_type, use_self=True, use_t=self.use_t, **cov_kwds
             )
 
     @cached_data
@@ -3170,7 +3178,7 @@ class GLMResults(base.LikelihoodModelResults):
             if not isinstance(f, fl):
                 msg = "QAIC is only valid for Binomial, Poisson and "
                 msg += "Negative Binomial families."
-                warnings.warn(msg, stacklevel=2)
+                warnings.warn(msg, stacklevel=_stacklevel_outside_statsmodels())
             llf = self.llf_scaled(scale=1)
             return -2 * llf / scale + 2 * k_params
 
@@ -3360,13 +3368,13 @@ class GLMResults(base.LikelihoodModelResults):
             warnings.warn(
                 "score test has not been verified with freq_weights",
                 UserWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if self.model._has_var_weights is True:
             warnings.warn(
                 "score test has not been verified with var_weights",
                 UserWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if isinstance(exog_extra, (pd.Series, pd.DataFrame)):
@@ -3429,7 +3437,7 @@ class GLMResults(base.LikelihoodModelResults):
                     "the mean. The expected information is used instead. Use "
                     "observed=False to avoid this warning.",
                     SpecificationWarning,
-                    stacklevel=3,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             return eim, True
         return np.maximum(weights, 0), False
@@ -3570,7 +3578,9 @@ class GLMResults(base.LikelihoodModelResults):
             scale = 1.0
             if self.scale != 1.0:
                 msg = "using scale=1, no exess dispersion in distribution"
-                warnings.warn(msg, UserWarning, stacklevel=2)
+                warnings.warn(
+                    msg, UserWarning, stacklevel=_stacklevel_outside_statsmodels()
+                )
         else:
             scale = self.scale
 
@@ -3673,7 +3683,10 @@ class GLMResults(base.LikelihoodModelResults):
         if getattr(self.model, "offset", None) is not None:
             raise NotImplementedError("Margins with offset are not available.")
         if np.any(self.model.var_weights != 1) or np.any(self.model.freq_weights != 1):
-            warnings.warn("weights are not taken into account by margeff", stacklevel=2)
+            warnings.warn(
+                "weights are not taken into account by margeff",
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         from statsmodels.discrete.discrete_margins import DiscreteMargins
 
         return DiscreteMargins(self, (at, method, atexog, dummy, count))

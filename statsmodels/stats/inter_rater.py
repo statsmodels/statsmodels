@@ -48,6 +48,7 @@ from statsmodels.tools._validation import (
     string_like,
 )
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class ResultsBunch(dict):
@@ -340,7 +341,7 @@ def fleiss_kappa(table, method="fleiss"):
             "letters is deprecated and will raise a ValueError after "
             f"statsmodels 0.18 is released. Use method={full_name!r}.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         p_mean_exp = 1 / n_cat
     else:
@@ -497,7 +498,7 @@ def krippendorff_alpha(data, level="nominal"):
     If all ratings of the subjects with at least two ratings have the same
     value, the agreement is perfect but alpha is 0 / 0 and ``nan`` is
     returned, for example for ``[[1, 1], [1, 1]]``, while ``[[1, 1], [2, 2]]``
-    gives 1.
+    gives 1. R's ``irr::kripp.alpha`` returns 1 in that case.
 
     The ratings are held in a matrix of subjects by distinct values and in
     matrices of distinct values by distinct values. Memory and time therefore
@@ -532,7 +533,7 @@ def krippendorff_alpha(data, level="nominal"):
     >>> round(krippendorff_alpha(data, level="interval"), 3)
     0.849
 
-    Subjects are in rows. Data with raters in rows has to be
+    Subjects are in rows. Data with raters in rows, as used by R, has to be
     transposed. Here 6 subjects are rated by 3 raters. The transposed matrix
     is accepted as 3 subjects with 6 ratings each and gives a different alpha
     without an error.

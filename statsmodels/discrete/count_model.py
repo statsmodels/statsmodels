@@ -28,6 +28,7 @@ from statsmodels.discrete.discrete_model import (
     _validate_l1_method,
 )
 from statsmodels.distributions import zigenpoisson, zinegbin, zipoisson
+from statsmodels.genmod.generalized_linear_model import _one_column_as_1d
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import array_like
@@ -579,6 +580,14 @@ class GenericZeroInflated(CountModel):
         -------
         ndarray
             The predicted values, whose interpretation depends on `which`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           An ``offset`` or ``exposure`` with one column, such as a one-column
+           DataFrame, is used as 1d. It gave an array with a column for each
+           row of the offset or exposure, or raised.
         """
         no_exog = False
         if exog is None:
@@ -609,7 +618,7 @@ class GenericZeroInflated(CountModel):
         else:
             exposure = np.log(
                 array_like(
-                    exposure,
+                    _one_column_as_1d(exposure, "exposure"),
                     "exposure",
                     dtype=np.floating,
                     mindim=None,
@@ -624,7 +633,11 @@ class GenericZeroInflated(CountModel):
                 offset = 0
         else:
             offset = array_like(
-                offset, "offset", dtype=np.floating, mindim=None, allow_complex=False
+                _one_column_as_1d(offset, "offset"),
+                "offset",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
             )
 
         params_infl = params[:self.k_inflate]

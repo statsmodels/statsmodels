@@ -13,7 +13,7 @@ from warnings import warn
 import numpy as np
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
-from statsmodels.tools._validation import is_bool_like, is_int_like
+from statsmodels.tools._validation import bool_like, is_bool_like, is_int_like
 from statsmodels.tools.sm_exceptions import ValueWarning
 
 from . import tools
@@ -207,6 +207,15 @@ class KalmanFilter(Representation):
     than explicit matrix inversion) is used. If only SOLVE_CHOLESKY had been
     set, then the Cholesky decomposition method would *always* be used, even in
     the case of 1-dimensional data.
+
+    .. deprecated:: 0.16.0
+
+       Setting a boolean flag, such as ``filter_univariate``, or one of the
+       flags of the smoothers and of the simulation smoother, to a value that
+       is not a bool or the integer 0 or 1 gives a ``FutureWarning``, and will
+       raise a ``TypeError`` in statsmodels 0.18. This also applies to the
+       keyword arguments of the constructor and of the ``set_*`` methods that
+       set these flags.
     """
 
     filter_methods = [
@@ -288,7 +297,7 @@ class KalmanFilter(Representation):
 
     @memory_no_forecast.setter
     def memory_no_forecast(self, value):
-        if bool(value):
+        if bool_like(value, "memory_no_forecast"):
             self.memory_no_forecast_mean = True
             self.memory_no_forecast_cov = True
         else:
@@ -308,7 +317,7 @@ class KalmanFilter(Representation):
 
     @memory_no_predicted.setter
     def memory_no_predicted(self, value):
-        if bool(value):
+        if bool_like(value, "memory_no_predicted"):
             self.memory_no_predicted_mean = True
             self.memory_no_predicted_cov = True
         else:
@@ -328,7 +337,7 @@ class KalmanFilter(Representation):
 
     @memory_no_filtered.setter
     def memory_no_filtered(self, value):
-        if bool(value):
+        if bool_like(value, "memory_no_filtered"):
             self.memory_no_filtered_mean = True
             self.memory_no_filtered_cov = True
         else:
@@ -1439,7 +1448,7 @@ class KalmanFilter(Representation):
                 "direct is not used by impulse_responses and is deprecated. It"
                 " will be removed after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         # We need to add an additional step, since the first simulated value
@@ -2788,13 +2797,17 @@ def _check_dynamic(dynamic, start, end, nobs):
         raise ValueError("Dynamic prediction cannot begin prior to the"
                          " first observation in the sample.")
     elif dynamic >= end:
-        warn("Dynamic prediction specified to begin after the end of"
-             " prediction, and so has no effect.", ValueWarning, stacklevel=2)
+        warn(
+            "Dynamic prediction specified to begin after the end of"
+            " prediction, and so has no effect.",
+            ValueWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
         return None, 0
     elif dynamic >= nobs:
         warn("Dynamic prediction specified to begin during"
              " out-of-sample forecasting period, and so has no"
-             " effect.", ValueWarning, stacklevel=2)
+             " effect.", ValueWarning, stacklevel=_stacklevel_outside_statsmodels())
         return None, 0
 
     # Get the total size of the desired dynamic forecasting component

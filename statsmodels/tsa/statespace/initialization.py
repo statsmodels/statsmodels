@@ -10,7 +10,10 @@ import warnings
 import numpy as np
 
 from statsmodels.tools._validation import array_like, is_int_like
-from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 from . import tools
 
@@ -648,7 +651,7 @@ class Initialization:
                         "Constant values provided, but they are"
                         " ignored in exact diffuse initialization.",
                         SpecificationWarning,
-                        stacklevel=2,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
             elif initialization_type == "approximate_diffuse":
                 if approximate_diffuse_variance is None:

@@ -14,6 +14,10 @@ import pytest
 from scipy import special, stats
 
 import statsmodels.api as sm
+from statsmodels.discrete.truncated_model import (
+    TruncatedLFNegativeBinomialP,
+    TruncatedLFPoisson,
+)
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.numdiff import approx_fprime, approx_hess
 from statsmodels.tools.sm_exceptions import (
@@ -1715,3 +1719,115 @@ def test_zi_formula_term_tests_use_count_params(with_exog_infl):
     res = mod.fit(disp=0, maxiter=500)
     assert res.params.index[0].startswith("inflate_")
     _check_term_tests_use_formula_params(res)
+
+
+_COUNT_MODELS = [
+    pytest.param(sm.Poisson, id="Poisson"),
+    pytest.param(sm.NegativeBinomial, id="NB"),
+    pytest.param(sm.NegativeBinomialP, id="NBP"),
+    pytest.param(sm.GeneralizedPoisson, id="GenPoisson"),
+    pytest.param(sm.ZeroInflatedPoisson, id="ZIP"),
+    pytest.param(sm.ZeroInflatedNegativeBinomialP, id="ZINBP"),
+    pytest.param(sm.ZeroInflatedGeneralizedPoisson, id="ZIGP"),
+    pytest.param(TruncatedLFPoisson, id="TruncPoisson"),
+    pytest.param(TruncatedLFNegativeBinomialP, id="TruncNB"),
+]
+
+
+def _count_data(model_class):
+    rng = np.random.default_rng(20261224)
+    nobs = 300
+    exog = sm.add_constant(rng.standard_normal(nobs))
+    offset = rng.uniform(0, 0.5, nobs)
+    mu = np.exp(exog @ [0.8, 0.3] + offset)
+    endog = rng.poisson(mu * rng.gamma(4, 1 / 4, nobs))
+    if model_class in (TruncatedLFPoisson, TruncatedLFNegativeBinomialP):
+        endog = np.maximum(endog, 1)
+    else:
+        endog[rng.uniform(size=nobs) < 0.2] = 0
+    return endog, exog, offset
+
+
+def _column(values, kind):
+    if kind == "array":
+        return values[:, None]
+    return pd.DataFrame({"value": values})
+
+
+@pytest.mark.parametrize("kind", ["array", "frame"])
+@pytest.mark.parametrize("name", ["offset", "exposure"])
+@pytest.mark.parametrize("model_class", _COUNT_MODELS)
+def test_offset_exposure_one_column(model_class, name, kind):
+    # One column is used as the 1d array. It raised a broadcasting error.
+    endog, exog, offset = _count_data(model_class)
+    value = offset if name == "offset" else np.exp(offset)
+
+    mod = model_class(endog, exog, **{name: _column(value, kind)})
+    assert getattr(mod, name).shape == endog.shape
+    ref = model_class(endog, exog, **{name: value})
+    params = np.full(len(ref.exog_names), 0.1)
+    assert_allclose(mod.loglike(params), ref.loglike(params), rtol=1e-13)
+    assert_allclose(mod.score(params), ref.score(params), rtol=1e-13)
+
+
+@pytest.mark.parametrize("name", ["offset", "exposure"])
+@pytest.mark.parametrize(
+    "model_class, family",
+    [
+        (sm.Poisson, sm.families.Poisson()),
+        (sm.NegativeBinomial, sm.families.NegativeBinomial),
+    ],
+    ids=["Poisson", "NB"],
+)
+def test_offset_exposure_one_column_fit_vs_glm(model_class, family, name):
+    # The fit with a one-column offset has the mean parameters of GLM
+    endog, exog, offset = _count_data(model_class)
+    value = offset if name == "offset" else np.exp(offset)
+    res = model_class(endog, exog, **{name: value[:, None]}).fit(
+        method="newton", disp=0
+    )
+    if model_class is sm.NegativeBinomial:
+        family = family(alpha=res.params[-1])
+    res_glm = sm.GLM(endog, exog, family=family, offset=offset).fit()
+    assert_allclose(res.params[:2], res_glm.params, rtol=1e-6)
+
+
+@pytest.mark.parametrize("kind", ["array", "frame"])
+@pytest.mark.parametrize("name", ["offset", "exposure"])
+@pytest.mark.parametrize("model_class", _COUNT_MODELS)
+def test_predict_offset_exposure_one_column(model_class, name, kind):
+    # Prediction with one column returned an nobs by nobs array
+    endog, exog, offset = _count_data(model_class)
+    value = offset if name == "offset" else np.exp(offset)
+    mod = model_class(endog, exog)
+    k_infl = getattr(mod, "k_inflate", 0)
+    params = np.zeros(len(mod.exog_names))
+    params[k_infl : k_infl + 2] = [0.8, 0.3]
+    if len(params) > k_infl + 2:
+        params[k_infl + 2 :] = 0.1
+    linpred = exog @ [0.8, 0.3] + offset
+
+    kwds = {name: _column(value, kind), "which": "linear"}
+    pred = mod.predict(params, exog=exog, **kwds)
+    assert_allclose(pred, linpred, rtol=1e-13)
+
+
+@pytest.mark.parametrize("name", ["offset", "exposure"])
+def test_offset_exposure_two_columns_raises(name):
+    endog, exog, offset = _count_data(sm.Poisson)
+    value = np.exp(offset)
+    with pytest.raises(ValueError, match=f"{name} is required to have ndim 1"):
+        sm.Poisson(endog, exog, **{name: np.column_stack([value, value])})
+
+
+def test_offset_one_column_missing_drop():
+    endog, exog, offset = _count_data(sm.Poisson)
+    frame = pd.DataFrame({"offset": offset})
+    frame.iloc[[3, 50], 0] = np.nan
+    res = sm.Poisson(endog, exog, offset=frame, missing="drop").fit(disp=0)
+    keep = frame["offset"].notna().to_numpy()
+    res_glm = sm.GLM(
+        endog[keep], exog[keep], family=sm.families.Poisson(), offset=offset[keep]
+    ).fit()
+    assert_allclose(res.params, res_glm.params, rtol=1e-6)
+    assert_allclose(res.predict(), res_glm.predict(), rtol=1e-6)

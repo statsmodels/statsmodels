@@ -33,7 +33,10 @@ from statsmodels.tools._validation import (
     match_by_labels,
 )
 from statsmodels.tools._validation.validation import _check_complex
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 class EmpLikeTestResult(NamedTuple):
@@ -74,7 +77,7 @@ def _warn_not_converged(warnflag, optimizer, nuisance):
             f"The {optimizer} optimization over {nuisance} did not converge, "
             "so the statistic may be too large and the p-value too small.",
             ConvergenceWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
 
@@ -91,7 +94,7 @@ def _warn_newton(nuisance):
         f"the minimum over {nuisance}, so the weights do not meet the "
         "hypothesis and the statistic may be wrong.",
         ConvergenceWarning,
-        stacklevel=3,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 
@@ -120,7 +123,7 @@ def _warn_return_weights(name):
         "to switch now, or result_object=False to keep the current behavior "
         "and silence this warning.",
         FutureWarning,
-        stacklevel=3,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 
@@ -164,7 +167,7 @@ def _legacy_arg(value, name, convert, legacy, expected):
         f"{type(error).__name__} after statsmodels 0.18 is released.  Pass "
         f"{expected} instead.",
         FutureWarning,
-        stacklevel=3,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return converted
 
@@ -253,7 +256,7 @@ def _check_test_values(b0_vals, param_nums, nparams, first=0, broadcast=False):
             "deprecated and will raise a ValueError after statsmodels 0.18 is "
             "released.  Pass one value for each entry of param_nums.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         b0_vals = np.repeat(b0_vals, param_nums.size)
     if b0_vals.size != param_nums.size:
@@ -2571,7 +2574,7 @@ class DescStatMV(_OptFuncts):
                     "converge, so the statistic may be too small and the "
                     "p-value too large.",
                     ConvergenceWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             denom = 1 + np.dot(eta_star, est_vect.T)
             self.new_weights = 1 / nobs * 1 / denom

@@ -11,7 +11,10 @@ from statsmodels.tools._validation import (
     int_like,
     string_like,
 )
-from statsmodels.tools.sm_exceptions import EstimationWarning
+from statsmodels.tools.sm_exceptions import (
+    EstimationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch
 
 ArrayLike1D = np.ndarray | pd.Series | list[float]
@@ -201,7 +204,7 @@ def arma_order_select_ic(
             f"their information criteria are NaN. Orders (p, q): {orders}. "
             f"{first}",
             EstimationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     dfs = [pd.DataFrame(res, columns=ma_range, index=ar_range) for res in results]

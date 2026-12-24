@@ -12,17 +12,18 @@ import warnings
 
 import numpy as np
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 from . import kernels
 
 
 def _deprecated(name, replacement):
-    # stacklevel 3: the caller of the deprecated class
     warnings.warn(
         f"statsmodels.sandbox.nonparametric.smoothers.{name} is deprecated and "
         "will be removed in statsmodels 0.18.0. Use "
         f"{replacement} instead.",
         FutureWarning,
-        stacklevel=3,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 

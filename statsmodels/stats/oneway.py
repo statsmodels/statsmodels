@@ -706,8 +706,8 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
     inverting the cdf of the noncentral F distribution. Confidence intervals
     for other effect sizes are computed by endpoint transformation.
 
-    Some software divides the noncentrality by ``df2`` instead of `nobs`. These
-    confidence intervals can be replicated with
+    R package ``effectsize`` does not compute the confidence intervals in the
+    same way. Their confidence intervals can be replicated with
 
     >>> ci_nc = confint_noncentrality(f_stat, (df1, df2), alpha=0.1)
     >>> ci_es = smo._fstat2effectsize(ci_nc / df1, (df1, df2))

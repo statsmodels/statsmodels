@@ -3,6 +3,7 @@ import warnings
 import numpy as np
 
 from statsmodels.tools._validation import array_like, float_like, int_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from . import _tables
 
@@ -2111,7 +2112,7 @@ class StudentT(RobustNorm):
                     "c=2.3849 / np.sqrt(df) for the future default, to silence "
                     "this warning.",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         self.c = c
         self.df = df_

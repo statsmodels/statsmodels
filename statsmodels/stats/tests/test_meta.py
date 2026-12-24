@@ -254,6 +254,28 @@ def test_effectsize_2proportions_pandas_input(zero_correction):
     assert_allclose(var_eff.to_numpy(), var_array)
 
 
+@pytest.mark.parametrize("statistic", ["diff", "arcsin"])
+@pytest.mark.parametrize("zero_correction", [None, "tac"])
+def test_effectsize_2proportions_nullable(nullable_dtype, statistic, zero_correction):
+    # nullable data give float64 Series, with the same values as float data,
+    # also for a study with a missing count
+    args = [
+        pd.Series(a, dtype=np.float64)
+        for a in (
+            [1.0, 3.0, np.nan],
+            [20.0, 40.0, 30.0],
+            [1.0, 2.0, 4.0],
+            [60.0, 40.0, 25.0],
+        )
+    ]
+    kwds = {"statistic": statistic, "zero_correction": zero_correction}
+    expected = effectsize_2proportions(*args, **kwds)
+    result = effectsize_2proportions(*(a.astype(nullable_dtype) for a in args), **kwds)
+    for res, exp in zip(result, expected, strict=True):
+        assert res.dtype == np.float64
+        assert_allclose(res, exp, rtol=1e-12)
+
+
 class TestEffSmdMeta:
 
     @classmethod

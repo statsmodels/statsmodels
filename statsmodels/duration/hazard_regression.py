@@ -36,7 +36,10 @@ from statsmodels.tools._validation import (
 from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 _predict_docstring = """
     Returns predicted values from the proportional hazards
@@ -951,7 +954,7 @@ class PHReg(model.LikelihoodModel):
                 warnings.warn(
                     "PHReg formulas should not include any '0' or '1' terms",
                     SpecificationWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         advance_eval_env(kwargs)
         mod = super().from_formula(
@@ -2277,7 +2280,7 @@ class PHReg(model.LikelihoodModel):
                 "statsmodels 0.18 is released, a scale other than 1 will "
                 "raise a ValueError.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         surv = self.surv
@@ -2761,7 +2764,7 @@ class rv_discrete_float:
                 "After statsmodels 0.18 is released, a value of n other "
                 f"than {n_dist} will raise a ValueError.",
                 FutureWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         n = n_dist
         rng = check_random_state(rng, deprecated=True)

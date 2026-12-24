@@ -20,7 +20,10 @@ from statsmodels.discrete._diagnostics_count import (
 )
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import array_like
-from statsmodels.tools.sm_exceptions import ModelWarning
+from statsmodels.tools.sm_exceptions import (
+    ModelWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 class CountDiagnostic:
@@ -128,7 +131,7 @@ class CountDiagnostic:
                     "Any other value will raise a ValueError after "
                     "statsmodels 0.18 is released.",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         kwds = {}
         if bin_edges is not None:
@@ -306,7 +309,7 @@ class PoissonDiagnostic(CountDiagnostic):
                 warnings.warn(
                     'exog_infl is only used if method = "broek"',
                     ModelWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             res = test_poisson_zeros(self.results)
         elif method == "broek":

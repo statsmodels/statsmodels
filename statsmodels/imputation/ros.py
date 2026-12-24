@@ -19,7 +19,10 @@ import pandas as pd
 from scipy import stats
 
 from statsmodels.tools._validation import array_like, match_by_labels
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 def _ros_sort(df, observations, censorship):
@@ -507,7 +510,7 @@ def _do_ros(df, observations, censorship, transform_in, transform_out):
             f"uncensored observation; the imputed values of {n_dropped} of the "
             f"{n_censored} censored observations are NaN.",
             ValueWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     # restore the input order and index, with NaN in the dropped rows

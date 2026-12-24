@@ -1052,6 +1052,12 @@ class HurdleCountModel(CountModel):
        parameters of the zero model. Before, they were named ``x1``, ``x2``,
        ... and ``zm_x1``, ``zm_x2``, ... instead of the column names.
 
+    .. versionchanged:: 0.16.0
+
+       A ``dist`` or ``zerodist`` that is not one of the values above raises
+       a ``ValueError``, or a ``TypeError`` if it is not a string. Before,
+       it raised a ``NotImplementedError``.
+
     References
     ----------
     not yet
@@ -1122,10 +1128,10 @@ class HurdleCountModel(CountModel):
             self.k_exog = exog.shape[1]
 
     def _initialize(self, dist, zerodist, p, pzero):
-        if (dist not in ["poisson", "negbin"] or
-                zerodist not in ["poisson", "negbin"]):
-            raise NotImplementedError('dist and zerodist must be "poisson",'
-                                      '"negbin"')
+        dist = string_like(dist, "dist", options=("poisson", "negbin"), lower=False)
+        zerodist = string_like(
+            zerodist, "zerodist", options=("poisson", "negbin"), lower=False
+        )
 
         if zerodist == "poisson":
             self.model1 = _RCensored(self.endog, self.exog, model=Poisson)

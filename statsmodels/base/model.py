@@ -41,6 +41,7 @@ from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     HessianInversionWarning,
     ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
 from statsmodels.tools.tools import nan_dot, recipr
 
@@ -321,7 +322,9 @@ class Model:
         if kwargs_invalid:
             msg = "unknown kwargs " + repr(kwargs_invalid)
             if error is False:
-                warnings.warn(msg, ValueWarning, stacklevel=2)
+                warnings.warn(
+                    msg, ValueWarning, stacklevel=_stacklevel_outside_statsmodels()
+                )
             else:
                 raise ValueError(msg)
 
@@ -843,7 +846,7 @@ class LikelihoodModel(Model):
                 "whether the optimizer converged. This argument will be removed "
                 "in a future version.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             full_output = True
 
@@ -933,7 +936,7 @@ class LikelihoodModel(Model):
                 warnings.warn(
                     "Inverting hessian failed, no bse or cov_params available",
                     HessianInversionWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 Hinv = None
 
@@ -950,7 +953,7 @@ class LikelihoodModel(Model):
                     "Maximum Likelihood optimization failed to "
                     "converge. Check mle_retvals",
                     ConvergenceWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
         mlefit.mle_settings = optim_settings
@@ -1657,7 +1660,9 @@ class GenericLikelihoodModel(LikelihoodModel):
             else:
                 # I do not want to raise after we have already fit()
                 warnings.warn(
-                    "more exog_names than parameters", ValueWarning, stacklevel=2
+                    "more exog_names than parameters",
+                    ValueWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
         results_class = getattr(self, "results_class", GenericLikelihoodModelResults)
@@ -1757,7 +1762,9 @@ class Results:
             if orig_exog_len > len(exog) and not is_dict:
                 if exog_index is None:
                     warnings.warn(
-                        "nan values have been dropped", ValueWarning, stacklevel=2
+                        "nan values have been dropped",
+                        ValueWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
                 else:
                     exog = exog.reindex(exog_index)
@@ -2097,12 +2104,21 @@ class LikelihoodModelResults(Results):
 
     @property
     def use_t(self):
-        """Flag indicating to use the Student's distribution in inference"""
+        """
+        Flag indicating to use the Student's distribution in inference
+
+        .. deprecated:: 0.16.0
+
+           Setting a value that is not a bool, None or the integer 0 or 1
+           gives a ``FutureWarning``, and will raise a ``TypeError`` in
+           statsmodels 0.18.
+        """
         return self._use_t
 
     @use_t.setter
     def use_t(self, value):
-        self._use_t = bool(value)
+        # None uses the normal distribution, like False
+        self._use_t = bool(bool_like(value, "use_t", optional=True))
 
     @cached_value
     def llf(self):
@@ -2694,7 +2710,7 @@ class LikelihoodModelResults(Results):
                     f"rank. The number of constraints is {int(J):d}, but "
                     f"rank is {J_:d}",
                     ValueWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 J = J_
 
@@ -3704,11 +3720,14 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
             warnings.warn(
                 "df_model + k_constant + k_extra differs from k_params",
                 UserWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if self.df_resid != self.nobs - k_params:
-            warnings.warn("df_resid differs from nobs - k_params", stacklevel=2)
+            warnings.warn(
+                "df_resid differs from nobs - k_params",
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
     def get_prediction(
         self,

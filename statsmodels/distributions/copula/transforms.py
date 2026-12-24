@@ -14,6 +14,7 @@ from scipy.special import expm1, gamma
 
 from statsmodels.tools._validation import array_like
 from statsmodels.tools._validation.validation import _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class Transforms:
@@ -187,7 +188,7 @@ class TransfFrank(Transforms):
             "is_completly_monotonic is deprecated and will be removed in a "
             "future release.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         # range of theta for which it is copula for d>2 (more than 2 rvs)
         return theta > 0 & theta < 1
@@ -395,7 +396,7 @@ class TransfClayton(Transforms):
             "is_completly_monotonic is deprecated and will be removed in a "
             "future release.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return theta > 0
 
@@ -509,7 +510,7 @@ class TransfGumbel(Transforms):
             "is_completly_monotonic is deprecated and will be removed in a "
             "future release.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return theta > 1
 

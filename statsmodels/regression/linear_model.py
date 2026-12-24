@@ -77,6 +77,7 @@ from statsmodels.tools.sm_exceptions import (
     InvalidTestWarning,
     MissingDataError,
     SingularMatrixWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 from . import _prediction as pred
@@ -401,14 +402,12 @@ class RegressionModel(base.LikelihoodModel):
             and np.ndim(self.endog) == 2
             and self.endog.shape[1] > 1
         ):
-            # the user's call is OLS/GLSAR -> WLS/GLS -> RegressionModel
-            stacklevel = 4 if isinstance(self, (OLS, GLSAR)) else 3
             warnings.warn(
                 "endog with more than one column is deprecated and will "
                 "raise a ValueError after statsmodels 0.18 is released. Fit "
                 "one model for each column instead.",
                 FutureWarning,
-                stacklevel=stacklevel,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
     def _check_finite(self):
@@ -579,7 +578,7 @@ class RegressionModel(base.LikelihoodModel):
                 "The design matrix is collinear or nearly collinear, so the "
                 "normal equations cannot be solved accurately. Using pinv.",
                 SingularMatrixWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return None
 
@@ -813,7 +812,7 @@ class RegressionModel(base.LikelihoodModel):
                 "will raise a TypeError after statsmodels 0.18 is released: "
                 f"{names}.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         # One rank rule for "pinv" and "qr": singular values of the design
         # with columns scaled to unit norm at or below
@@ -869,7 +868,7 @@ class RegressionModel(base.LikelihoodModel):
                     f" The columns {', '.join(names)} are collinear with "
                     "preceding columns, fit_collinear drops them."
                 )
-            warnings.warn(msg, SingularMatrixWarning, stacklevel=2)
+            warnings.warn(msg, SingularMatrixWarning, stacklevel=_stacklevel_outside_statsmodels())
 
         if self._df_model is None:
             self._df_model = float(self.rank - self.k_constant)
@@ -2610,7 +2609,9 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     except np.linalg.LinAlgError as err:
         if "Singular matrix" in str(err):
             warnings.warn(
-                "Matrix is singular. Using pinv.", SingularMatrixWarning, stacklevel=2
+                "Matrix is singular. Using pinv.",
+                SingularMatrixWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             rho = np.linalg.pinv(R) @ r[1:]
         else:
@@ -2632,7 +2633,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or inv:
         return YuleWalkerResult(rho, sigma, Rinv)
@@ -2719,7 +2720,7 @@ def burg(endog, order=1, demean=True):
             f"{int_order} for now. A non-integral float, str or bool order "
             "will raise a TypeError after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         order = int_order
     if order < 1:
@@ -2796,7 +2797,7 @@ def _constant_endog(model):
     return bool(endog.size and np.max(endog) == np.min(endog))
 
 
-def _validate_use_t(use_t, stacklevel):
+def _validate_use_t(use_t):
     """None or a bool, with a FutureWarning for other values"""
     if use_t is None or is_bool_like(use_t, strict=True):
         return bool_like(use_t, "use_t", optional=True, strict=True)
@@ -2805,7 +2806,7 @@ def _validate_use_t(use_t, stacklevel):
         "bool() for now. A TypeError will be raised after statsmodels 0.18 "
         "is released.",
         FutureWarning,
-        stacklevel=stacklevel + 1,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return bool(use_t)
 
@@ -2884,8 +2885,7 @@ class RegressionResults(base.LikelihoodModelResults):
     ):
         super().__init__(model, params, normalized_cov_params, scale)
 
-        # stacklevel 3: the caller of the model's fit
-        use_t = _validate_use_t(use_t, stacklevel=3)
+        use_t = _validate_use_t(use_t)
         self._cache = {}
         # model need not be a RegressionModel: GLM._fit_irls and GLMGam._fit_pirls
         # wrap start_params in a RegressionResults when maxiter == 0, and
@@ -2911,7 +2911,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 # TODO: we want to get rid of 'use_t' in cov_kwds
                 use_t_2 = cov_kwds.pop("use_t")
                 if use_t is None:
-                    use_t = _validate_use_t(use_t_2, stacklevel=3)
+                    use_t = _validate_use_t(use_t_2)
                 # TODO: warn or not?
             self.get_robustcov_results(
                 cov_type=cov_type, use_self=True, use_t=use_t, **cov_kwds
@@ -3486,7 +3486,7 @@ class RegressionResults(base.LikelihoodModelResults):
             warnings.warn(
                 "All residuals are 0, cannot compute normed residuals.",
                 RuntimeWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return self.wresid
         else:
@@ -3545,7 +3545,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 "The restricted model is not nested in the full model. "
                 "The comparison is invalid.",
                 InvalidTestWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
     def compare_lm_test(self, restricted, demean=True, use_lr=False, fix_psd=True):
@@ -3794,7 +3794,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 "F test for comparison is likely invalid with robust covariance, "
                 "proceeding anyway",
                 InvalidTestWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         ssr_full = self.ssr
@@ -3924,7 +3924,7 @@ class RegressionResults(base.LikelihoodModelResults):
                     "Likelihood Ratio test is likely invalid with robust covariance, "
                     "proceeding anyway",
                     InvalidTestWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
             llf_full = self.llf
@@ -4214,7 +4214,7 @@ class RegressionResults(base.LikelihoodModelResults):
         res.cov_type = cov_type
         # use_t might already be defined by the class, and already set
 
-        use_t = _validate_use_t(use_t, stacklevel=2)
+        use_t = _validate_use_t(use_t)
         if use_t is None:
             use_t = self.use_t
         res.cov_kwds = {"use_t": use_t}  # store for information
@@ -5242,7 +5242,7 @@ class OLSResults(RegressionResults):
                         "did not converge, so the statistic may be too large and "
                         "the p-value too small.",
                         ConvergenceWarning,
-                        stacklevel=2,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
                 if not opt_fun_inst._converged:
                     warnings.warn(
@@ -5251,7 +5251,7 @@ class OLSResults(RegressionResults):
                         "the weights do not meet the hypothesis and the statistic "
                         "may be wrong.",
                         ConvergenceWarning,
-                        stacklevel=2,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
 
             # 1 - stats.chi2.cdf(llr, df) loses the upper tail
@@ -5278,7 +5278,7 @@ class OLSResults(RegressionResults):
                 "switch now, or result_object=False to keep the current "
                 "behavior and silence this warning.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if result_object or unpacks_unchanged:
             return ELTestResult(llr, pval, weights, nuisance_params)

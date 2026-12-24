@@ -5,7 +5,10 @@ Holds common functions for l1 solvers.
 import numpy as np
 
 from statsmodels.tools._validation import string_like
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 def qc_results(params, alpha, score, qc_tol, qc_verbose=False):
@@ -67,7 +70,9 @@ def qc_results(params, alpha, score, qc_tol, qc_verbose=False):
 
         import warnings
 
-        warnings.warn(message, ConvergenceWarning, stacklevel=2)
+        warnings.warn(
+            message, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+        )
 
     return passed
 
@@ -146,7 +151,9 @@ def do_trim_params(
             "Could not trim params automatically due to failed QC check. "
             "Trimming using trim_mode == 'size' will still work."
         )
-        warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+        warnings.warn(
+            msg, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+        )
         trimmed = np.array([False] * k_params)
     elif trim_mode == "auto" and passed:
         untrimmed = params.copy()
@@ -168,7 +175,9 @@ def do_trim_params(
                 "other start_params. Trimming using trim_mode == 'size' will "
                 "still work."
             )
-            warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+            warnings.warn(
+                msg, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
             params = untrimmed
             trimmed = [False] * k_params
     else:  # trim_mode == "size"
