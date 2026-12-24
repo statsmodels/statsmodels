@@ -818,11 +818,12 @@ def S_hac_simple(x, nlags=None, weights_func=weights_bartlett):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+       A scalar ``x`` is used as a single observation, it raised an
+       ``IndexError`` before.
+
     """
 
-    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
-    if x.ndim == 1:
-        x = x[:, None]
+    x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
     n_periods = x.shape[0]
     nlags = int_like(nlags, "nlags", optional=True)
     if nlags is not None and nlags < 0:
@@ -868,10 +869,10 @@ def S_white_simple(x):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+       A scalar ``x`` gives a (1, 1) array instead of a scalar.
+
     """
-    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
-    if x.ndim == 1:
-        x = x[:, None]
+    x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
     return np.dot(x.T, x)
 
 

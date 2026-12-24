@@ -260,6 +260,17 @@ def test_S_hac_white_simple_one_dimensional():
     assert_allclose(sw.S_white_simple(x), [[x @ x]], rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "func", [sw.S_hac_simple, sw.S_white_simple], ids=["hac", "white"]
+)
+@pytest.mark.parametrize("x", [3, 1.5, np.float32(2.0)])
+def test_S_hac_white_simple_scalar(func, x):
+    # a scalar is one observation of one variable
+    result = func(x)
+    assert result.shape == (1, 1)
+    assert_allclose(result, [[float(x) ** 2]], rtol=1e-12)
+
+
 @pytest.mark.parametrize("nlags", [0, 1, 4])
 def test_cov_hac_uniform_weights(nlags):
     # HAC with the truncated uniform kernel against the quadratic form
