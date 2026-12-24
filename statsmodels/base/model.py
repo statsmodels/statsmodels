@@ -1058,11 +1058,10 @@ class LikelihoodModel(Model):
             if hasattr(self, "scaletype") and self.df_resid <= 0:
                 # GLM: this fit cannot estimate a scale when the full model
                 # has no residual degrees of freedom, so it uses a fixed
-                # scale, and the results take the scale of the auxiliary
-                # fit. scaletype is reset as a fit without a scale leaves it.
+                # scale, which is replaced below. scaletype is reset as a fit
+                # without a scale leaves it.
                 res = self.fit(scale=1.0, **dummy_kwds)
                 self.scaletype = None
-                res._results.scale = res_constr.scale
             else:
                 res = self.fit()
 
@@ -1074,6 +1073,9 @@ class LikelihoodModel(Model):
             # GLM problem, see #2399,
             # TODO: remove from model if not needed anymore
             res.model.scale = res._results.scale = res_constr.model.scale
+        elif hasattr(self, "scaletype"):
+            # GLM fits with an optimizer do not set model.scale
+            res._results.scale = res_constr.scale
 
         if hasattr(res_constr, "mle_retvals"):
             res._results.mle_retvals = res_constr.mle_retvals
