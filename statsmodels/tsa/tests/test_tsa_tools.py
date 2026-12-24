@@ -1010,6 +1010,15 @@ def test_detrend_input_forms(form):
         assert list(res.columns) == ["x"]
 
 
+def test_lagmat_0d_array_maxlag():
+    # A 0-d array was used as a list with a single lag
+    x = np.arange(10.0)
+    assert_equal(stattools.lagmat(x, np.array(3)), stattools.lagmat(x, 3))
+    assert_equal(stattools.lagmat(x, np.array(0)), stattools.lagmat(x, 0))
+    with pytest.raises(ValueError, match="`maxlag` must be non-negative"):
+        stattools.lagmat(x, np.array(-1))
+
+
 def test_lagmat_negative_maxlag():
     # The message said that maxlag must be greater than 0, but 0 is allowed
     x = np.arange(10.0)
