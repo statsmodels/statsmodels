@@ -1165,7 +1165,7 @@ def kdensity(
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or retgrid:
         # `grid` is always computed, so it is returned even when
@@ -1335,7 +1335,7 @@ def kdensityfft(
             "will raise NotImplementedError after statsmodels 0.18 is "
             'released. Use kernel="gau", or KDEUnivariate with fft=False.',
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if weights is not None:
         warnings.warn(
@@ -1344,7 +1344,7 @@ def kdensityfft(
             "statsmodels 0.18 is released. Use KDEUnivariate with "
             "fft=False for a weighted estimate.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     if callable(bw):
@@ -1406,7 +1406,7 @@ def kdensityfft(
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or retgrid:
         # `grid` is always computed, so it is returned even when

@@ -75,7 +75,10 @@ from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats._dunnett_t3 import _dunnett_t3
 from statsmodels.stats.oneway import _match_groups
 from statsmodels.tools._validation import array_like, float_like, string_like
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 class _GroupsStats:
@@ -603,7 +606,7 @@ class MultiComparison:
                 warnings.warn(
                     "group_order does not contain all groups: dropping observations",
                     ValueWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
                 mask_keep = self.groupintlab != -999
@@ -639,7 +642,7 @@ class MultiComparison:
             "and will be removed in statsmodels 0.18.0. Use scipy.stats.rankdata "
             "instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self._getranks()
 
@@ -673,7 +676,7 @@ class MultiComparison:
             "and will be removed in statsmodels 0.18.0. Use "
             "MultiComparison.allpairtest with scipy.stats.mannwhitneyu instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self._getranks()
         tot = self.nobs

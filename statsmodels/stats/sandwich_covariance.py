@@ -118,7 +118,10 @@ from statsmodels.tools._validation import (
     string_like,
 )
 from statsmodels.tools.grouputils import combine_indices, group_sums
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 __all__ = [
     "cov_cluster",
@@ -972,7 +975,7 @@ def cov_crosssection_0(results, group):
         "cov_crosssection_0 is deprecated and will be removed in statsmodels "
         "0.18.0. Use cov_cluster instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
     # TODO: currently used version of groupsums requires 2d resid
@@ -1460,7 +1463,7 @@ def _check_panel_use_correction(use_correction):
             "ValueError in statsmodels 0.18.0. Use False for no correction, or "
             '"hac" or "cluster".',
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
 

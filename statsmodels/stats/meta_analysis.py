@@ -17,7 +17,10 @@ from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.tools._validation import float_like, string_like
 from statsmodels.tools._validation.labels import _match_elementwise
 from statsmodels.tools._validation.validation import _check_complex, _to_float
-from statsmodels.tools.sm_exceptions import InvalidTestWarning
+from statsmodels.tools.sm_exceptions import (
+    InvalidTestWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,7 +161,11 @@ class CombineResults:
                 )
                 import warnings
 
-                warnings.warn(msg, InvalidTestWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    InvalidTestWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
                 crit = stats.norm.isf(alpha / 2)
                 self.ci_sample_distr = "normal"
 

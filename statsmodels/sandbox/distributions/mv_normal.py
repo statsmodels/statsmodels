@@ -18,18 +18,19 @@ import warnings
 import numpy as np
 from scipy import special
 
-# mvstdtprob and mvnormcdf were importable from this module
 from statsmodels.sandbox.distributions.multivariate import (  # noqa: F401
     _mvstdtprob,
     mvstdtprob,
 )
 from statsmodels.tools.rng_qrng import check_random_state
 
+# mvstdtprob and mvnormcdf were importable from this module
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 from .extras import _mvnormcdf, mvnormcdf  # noqa: F401
 
 
 def _deprecated(name, replacement=None):
-    # stacklevel 3: the caller of the deprecated function or class
     if replacement is None:
         msg = (
             f"statsmodels.sandbox.distributions.mv_normal.{name} is not used by "
@@ -42,7 +43,7 @@ def _deprecated(name, replacement=None):
             "and will be removed in statsmodels 0.18.0. Use "
             f"{replacement} instead."
         )
-    warnings.warn(msg, FutureWarning, stacklevel=3)
+    warnings.warn(msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
 
 
 _MVN = "scipy.stats.multivariate_normal"

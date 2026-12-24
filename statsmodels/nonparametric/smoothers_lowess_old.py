@@ -14,6 +14,8 @@ import warnings
 import numpy as np
 from numpy.linalg import lstsq
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 
 def lowess(endog, exog, frac=2.0 / 3, it=3):
     """
@@ -119,7 +121,7 @@ def lowess(endog, exog, frac=2.0 / 3, it=3):
         "function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     x = exog
 

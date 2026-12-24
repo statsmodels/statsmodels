@@ -43,6 +43,7 @@ from statsmodels.tools._validation import (
     string_like,
 )
 from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _make_df_square(table):
@@ -712,7 +713,7 @@ class SquareTable(Table):
             warnings.warn(
                 "Unable to invert covariance matrix",
                 sm_exceptions.SingularMatrixWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             b = _Bunch()
             b.statistic = np.nan
@@ -2059,7 +2060,7 @@ def cochrans_q(x, return_object=None):
             ".pvalue and .df. Stop passing return_object to silence this "
             "warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     x = array_like(x, "x")

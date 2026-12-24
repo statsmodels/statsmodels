@@ -54,6 +54,7 @@ from statsmodels.tools._validation import (
     match_by_labels,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.tsatools import lagmat
 
 __all__ = [
@@ -323,7 +324,7 @@ def compare_cox(
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or store:
         return NonNestedTestResult(q, pval, res)
@@ -423,7 +424,7 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or store:
         return NonNestedTestResult(tstat, pval, res)
@@ -902,7 +903,7 @@ def _warn_non_integer(value, name):
             f"{name} will raise a ValueError in statsmodels 0.18.0. Pass "
             f"integer {name} to silence this warning.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
 
@@ -1037,7 +1038,7 @@ def acorr_ljungbox(
             "acorr_ljungbox always returns a DataFrame. Remove the return_df "
             "argument to silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     x = array_like(x, "x")
     period = int_like(period, "period", optional=True)
@@ -1333,7 +1334,7 @@ def acorr_lm(
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or store:
         return LMTestResult(lm, lmpval, fval, fpval, res_store)
@@ -1549,7 +1550,7 @@ def acorr_breusch_godfrey(
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or store:
         return LMTestResult(lm, lmpval, fval, fpval, res_store)
@@ -1967,7 +1968,7 @@ F-statistic ={fval:8.4f} and p-value ={fpval:8.4f}"""
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or store:
         return GoldfeldQuandtResult(fval, fpval, ordering, res)
@@ -2365,7 +2366,7 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
                 "observation, so that the rainbow test no longer depends on "
                 "the order of the observations (Utts, 1982).",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         from scipy.spatial.distance import cdist
 
