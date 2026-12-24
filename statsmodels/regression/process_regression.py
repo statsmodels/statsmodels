@@ -29,6 +29,7 @@ from statsmodels.tools._validation import (
     array_like,
     bool_like,
     int_like,
+    match_by_labels,
     string_like,
 )
 from statsmodels.tools._validation.validation import _check_complex, _to_float
@@ -488,6 +489,11 @@ class ProcessMLE(base.LikelihoodModel):
                 xnames += [f"Noise{j:d}" for j in range(self.exog_noise.shape[1])]
 
         self.data.param_names = xnames
+        # The labels that covariance matches the columns of its data to
+        self._extra_columns = {
+            "scale": getattr(exog_scale, "columns", None),
+            "smooth": getattr(exog_smooth, "columns", None),
+        }
 
         if cov is None:
             cov = GaussianCovariance()
@@ -1085,7 +1091,9 @@ class ProcessMLE(base.LikelihoodModel):
 
         .. deprecated:: 0.16.0
 
-           The rows of pandas inputs are paired by position, with a
+           The rows of pandas inputs are paired by position, and so are the
+           columns of the scale and smooth data with those of `exog_scale` and
+           `exog_smooth` of a model without formulas, with a
            ``LabelMatchingWarning`` where matching by label would change the
            result. After statsmodels 0.18 is released, they are matched by
            label, as now with the option ``future.match_labels``, see
@@ -1097,8 +1105,20 @@ class ProcessMLE(base.LikelihoodModel):
         """
         from statsmodels.base.data import _match_extra_rows
 
-        # the first pandas input has the reference labels
         rows = {"time": time, "scale": scale_data, "smooth": smooth_data}
+        if not hasattr(self.data, "scale_model_spec"):
+            # a formula takes the columns by name
+            for name, columns in getattr(self, "_extra_columns", {}).items():
+                if columns is not None:
+                    rows[name] = match_by_labels(
+                        rows[name],
+                        names=[name],
+                        func=f"{type(self).__name__}.covariance",
+                        reference=columns,
+                        reference_name=f"the columns of exog_{name} of the model",
+                        axis=1,
+                    ).arrays[0]
+        # the first pandas input has the reference labels
         labelled = (
             name
             for name, value in rows.items()
@@ -1265,7 +1285,9 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
 
         .. deprecated:: 0.16.0
 
-           The rows of pandas inputs are paired by position, with a
+           The rows of pandas inputs are paired by position, and so are the
+           columns of the scale and smooth data with those of `exog_scale` and
+           `exog_smooth` of a model without formulas, with a
            ``LabelMatchingWarning`` where matching by label would change the
            result. After statsmodels 0.18 is released, they are matched by
            label, as now with the option ``future.match_labels``, see
