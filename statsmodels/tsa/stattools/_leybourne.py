@@ -3,7 +3,12 @@ import warnings
 import numpy as np
 
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools._validation import array_like, is_int_like, string_like
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    is_int_like,
+    string_like,
+)
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     _stacklevel_outside_statsmodels,
@@ -194,7 +199,14 @@ class LeybourneMcCabeStationarity:
         return arlags
 
     def run(
-        self, x, arlags=_RUN_ARLAGS, regression="c", method=_RUN_METHOD, varest="var94"
+        self,
+        x,
+        arlags=_RUN_ARLAGS,
+        regression="c",
+        method=_RUN_METHOD,
+        varest="var94",
+        *,
+        rescale=None,
     ):
         """
         Leybourne-McCabe stationarity test
@@ -273,6 +285,28 @@ class LeybourneMcCabeStationarity:
                coefficient theta and at 1 / theta, the fit could end at
                either, and the statistic depended on which one.
 
+        rescale : bool, optional
+            Whether the ARIMA model of method 'mle' is fit to ``x`` less its
+            first value, divided by the standard deviation of its first
+            differences. The statistic should not depend on the units or the
+            level of ``x``, but it does if the model is fit to ``x`` itself:
+            the optimizer can stop at another point, the approximate diffuse
+            initialization, with a variance of 1e6, has an effect if the
+            values of ``x`` are large, and the first residual, which is in
+            the variance of 'var99', is the first value of ``x``. If not
+            given, the model is fit to ``x`` and, with ``method="mle"``, a
+            ``FutureWarning`` is issued. It has no effect with method 'ols',
+            which does not depend on the units or the level.
+
+            .. versionadded:: 0.16.0
+
+            .. deprecated:: 0.16.0
+
+               The default will change to True after statsmodels 0.18 is
+               released. Set ``rescale=True`` to switch now, or
+               ``rescale=False`` to keep the current result and silence the
+               warning.
+
         Returns
         -------
         lmstat : float
@@ -336,6 +370,7 @@ class LeybourneMcCabeStationarity:
             for name, value in (("arlags", arlags), ("method", method))
             if isinstance(value, _ChangingDefault)
         ]
+        default_method = isinstance(method, _ChangingDefault)
         if changing:
             current = " and ".join(f"{name}={val.current!r}" for name, val in changing)
             future = " and ".join(f"{name}={val.future!r}" for name, val in changing)
@@ -360,6 +395,19 @@ class LeybourneMcCabeStationarity:
         varest = string_like(
             varest, "varest", options=("var94", "var99"), lower=False
         )
+        rescale = bool_like(rescale, "rescale", optional=True, strict=True)
+        # if method is not given, the warning above is about method="ols"
+        if rescale is None and method == "mle" and not default_method:
+            warnings.warn(
+                "The statistic of leybourne with method='mle' depends on the units "
+                "and the level of x, since the ARIMA model is fit to x itself. The "
+                "default of rescale will change to True after statsmodels 0.18 is "
+                "released, and the statistic then does not depend on them. Set "
+                "rescale=True to switch now, or rescale=False to keep the current "
+                "result and silence this warning.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         x = array_like(x, "x", dtype=None, maxdim=2, ndim=2, shape=(None, 1))
         # determine AR order if not specified
         if arlags is None:
@@ -379,14 +427,19 @@ class LeybourneMcCabeStationarity:
 
             from statsmodels.tsa.arima.model import ARIMA
 
+            endog, scale = x, 1.0
+            if rescale:
+                # the scale is 1 if the differences are constant
+                scale = np.std(np.diff(x, axis=0)) or 1.0
+                endog = (x - x[0]) / scale
             arima = ARIMA(
-                x, order=(arlags, 1, 1), trend=reg, enforce_invertibility=False
+                endog, order=(arlags, 1, 1), trend=reg, enforce_invertibility=False
             )
             # BFGS, with the score by complex-step differentiation. The
             # default L-BFGS-B fit, with a forward-difference score, can stop
             # at a saddle point of the likelihood or before it converges
             arfit = _fit_arima(arima)
-            resids = arfit.resid
+            resids = arfit.resid * scale
             arcoeffs = []
             if arlags > 0:
                 arcoeffs = arfit.arparams
@@ -426,9 +479,23 @@ class LeybourneMcCabeStationarity:
         lmpval, cvdict = self.__leybourne_crit(lmstat, regression)
         return lmstat, lmpval, arlags, cvdict
 
-    def __call__(self, x, arlags=None, regression="c", method="ols", varest="var94"):
+    def __call__(
+        self,
+        x,
+        arlags=None,
+        regression="c",
+        method="ols",
+        varest="var94",
+        *,
+        rescale=None,
+    ):
         return self.run(
-            x, arlags=arlags, regression=regression, method=method, varest=varest
+            x,
+            arlags=arlags,
+            regression=regression,
+            method=method,
+            varest=varest,
+            rescale=rescale,
         )
 
 
