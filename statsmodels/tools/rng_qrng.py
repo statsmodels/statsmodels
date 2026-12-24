@@ -6,6 +6,7 @@ import numpy as np
 from scipy import stats
 
 from statsmodels.tools._validation import is_int_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def check_random_state(seed=None, deprecated=False, warn=True):
@@ -68,7 +69,7 @@ def check_random_state(seed=None, deprecated=False, warn=True):
                 f"will raise a TypeError in statsmodels 0.18. Pass seed={legacy} "
                 "as an int instead.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             seed = legacy
         else:
@@ -84,7 +85,7 @@ def check_random_state(seed=None, deprecated=False, warn=True):
                     "it to np.random.RandomState. To continue using RandomState, directly "
                     "pass a RandomState instance.",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             return np.random.RandomState(seed)
         else:

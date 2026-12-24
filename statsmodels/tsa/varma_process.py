@@ -35,6 +35,7 @@ import numpy as np
 from scipy import signal
 
 from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.tsatools import lagmat
 
 
@@ -48,7 +49,7 @@ def _deprecated(name, alternative=None):
     )
     if alternative is not None:
         msg += f" Use {alternative} instead."
-    warnings.warn(msg, FutureWarning, stacklevel=3)
+    warnings.warn(msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
 
 
 def varfilter(x, a):
@@ -516,7 +517,7 @@ class _Var:
             "this class, please open an issue at "
             "https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self.y = y
         self.nobs, self.nvars = y.shape

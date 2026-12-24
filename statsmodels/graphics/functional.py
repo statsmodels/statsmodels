@@ -21,6 +21,7 @@ from statsmodels.multivariate.pca import PCA
 from statsmodels.nonparametric.kernel_density import KDEMultivariate
 from statsmodels.tools._validation import array_like, int_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from . import utils
 
@@ -509,7 +510,7 @@ def hdrboxplot(
             "deviation. Pass bw explicitly to silence this warning, "
             f"bw={ks_gaussian.bw.tolist()} to keep the current bandwidths.",
             FutureWarning,
-            stacklevel=4,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     # Boundaries of the n-variate space

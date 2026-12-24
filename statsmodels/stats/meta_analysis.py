@@ -17,7 +17,10 @@ from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.tools._validation import float_like, string_like
 from statsmodels.tools._validation.labels import _match_elementwise
 from statsmodels.tools._validation.validation import _check_complex, _to_float
-from statsmodels.tools.sm_exceptions import InvalidTestWarning
+from statsmodels.tools.sm_exceptions import (
+    InvalidTestWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,7 +161,11 @@ class CombineResults:
                 )
                 import warnings
 
-                warnings.warn(msg, InvalidTestWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    InvalidTestWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
                 crit = stats.norm.isf(alpha / 2)
                 self.ci_sample_distr = "normal"
 
@@ -563,10 +570,16 @@ def effectsize_2proportions(
     log-odds-ratio and log-risk-ratio can be transformed back to ``odds-ratio`` and
     ``risk-ratio`` using ``exp`` function.
 
-    Lists and tuples are converted to arrays, arrays and pandas objects are used
-    as they are and the results have the same type.
+    Lists and tuples are converted to arrays, arrays and pandas objects keep
+    their type and the results have the same type. Integer and nullable data are
+    converted to double.
 
     .. versionchanged:: 0.16.0
+
+       Pandas nullable data, such as ``Int64``, give ``float64`` results instead
+       of ``Float64`` results. With ``statistic="arcsin"``, the variance of a
+       study with a missing count is finite, as it is for a nan in float data,
+       instead of missing.
 
        Complex ``count1``, ``nobs1``, ``count2`` and ``nobs2`` with a nonzero imaginary
        part are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
@@ -616,9 +629,10 @@ def effectsize_2proportions(
         removed_after="0.17",
     )
     # lists and tuples are converted so that the zero cell masks below work
-    # elementwise, arrays and pandas objects are used as they are
+    # elementwise, arrays and pandas objects keep their type, with integer and
+    # nullable data converted to double
     count1, nobs1, count2, nobs2 = (
-        np.asarray(v) if isinstance(v, (list, tuple)) else v
+        _to_float(np.asarray(v) if isinstance(v, (list, tuple)) else v)
         for v in (count1, nobs1, count2, nobs2)
     )
     if (np.any(np.asarray(count1) < 0)
@@ -635,8 +649,7 @@ def effectsize_2proportions(
         # treatment arm continuity correction, Sweeting et al 2004 and
         # Ruecker et al 2009, section 3.2: the constants added to the cells of
         # each arm are proportional to the size of that arm and add up to one
-        # nobs1 + nobs2 of small integer sample sizes wraps around
-        nobs_t = _to_float(nobs1) + _to_float(nobs2)
+        nobs_t = nobs1 + nobs2
         cc1 = nobs1 / nobs_t
         cc2 = nobs2 / nobs_t
     elif zero_correction == "clip":

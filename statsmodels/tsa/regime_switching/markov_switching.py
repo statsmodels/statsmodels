@@ -26,7 +26,11 @@ from statsmodels.tools.numdiff import (
     approx_hess_cs,
 )
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import EstimationWarning, MissingDataError
+from statsmodels.tools.sm_exceptions import (
+    EstimationWarning,
+    MissingDataError,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch, _pinv_extended_scaled
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.regime_switching._hamilton_filter import (
@@ -1664,7 +1668,7 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
                     " estimated in EM iteration; probabilities have"
                     " been re-scaled to continue estimation.",
                     EstimationWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 regime_transition[i] /= 1 + delta + 1e-6
 

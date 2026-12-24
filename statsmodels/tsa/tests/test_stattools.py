@@ -5212,7 +5212,9 @@ class TestLeybourneMcCabe:
         assert record[0].filename == __file__
         with warnings.catch_warnings():
             warnings.simplefilter("error", FutureWarning)
-            expected = leybourne.run(mdl, **({"arlags": 1, "method": "mle"} | given))
+            expected = leybourne.run(
+                mdl, **({"arlags": 1, "method": "mle", "rescale": False} | given)
+            )
         assert res[2] == expected[2]
         assert_allclose(res[0:2], expected[0:2], rtol=1e-10)
 
@@ -5240,7 +5242,7 @@ class TestLeybourneMcCabe:
     def test_baa_results(self):
         mdl_file = Path(self.run_dir).joinpath("BAA.csv")
         mdl = np.asarray(pd.read_csv(mdl_file))
-        res = leybourne(mdl, regression="ct", method="mle")
+        res = leybourne(mdl, regression="ct", method="mle", rescale=False)
         assert_allclose(res[0:3], [1.67762, 0.0000, 3], rtol=1e-4, atol=1e-4)
         res = leybourne(mdl, regression="ct")
         assert_allclose(res[0:3], [5.4757, 0.0000, 3], rtol=1e-4, atol=1e-4)
@@ -5248,21 +5250,21 @@ class TestLeybourneMcCabe:
     def test_dbaa_results(self):
         mdl_file = Path(self.run_dir).joinpath("DBAA.csv")
         mdl = np.asarray(pd.read_csv(mdl_file))
-        res = leybourne(mdl, method="mle")
+        res = leybourne(mdl, method="mle", rescale=False)
         assert_allclose(res[0:3], [0.096537, 0.602520, 2], rtol=1e-4, atol=1e-4)
-        res = leybourne(mdl, regression="ct", method="mle")
+        res = leybourne(mdl, regression="ct", method="mle", rescale=False)
         assert_allclose(res[0:3], [0.097723, 0.170909, 2], rtol=1e-4, atol=1e-4)
 
     def test_dsp500_results(self):
         mdl_file = Path(self.run_dir).joinpath("DSP500.csv")
         mdl = np.asarray(pd.read_csv(mdl_file))
-        res = leybourne(mdl, method="mle")
+        res = leybourne(mdl, method="mle", rescale=False)
         assert_allclose(res[0:3], [0.3118, 0.1256, 0], rtol=1e-4, atol=1e-4)
         # The likelihood has the same maximum at the MA coefficient
         # theta = -0.98779 and at 1 / theta, with the variance scaled by
         # theta ** 2. var99 uses |theta|, and the fit ends at the invertible
         # root. The earlier reference, 0.306886, was at the other one.
-        res = leybourne(mdl, varest="var99", method="mle")
+        res = leybourne(mdl, varest="var99", method="mle", rescale=False)
         assert_allclose(res[0:3], [0.314522, 0.123480, 0], rtol=1e-4, atol=1e-4)
 
     @pytest.mark.parametrize(
@@ -5292,7 +5294,7 @@ class TestLeybourneMcCabe:
 
         monkeypatch.setattr(ARIMA, "fit", recording_fit)
         mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath(f"{name}.csv")))
-        leybourne(mdl, arlags=arlags, regression=regression, method="mle")
+        leybourne(mdl, arlags=arlags, regression=regression, method="mle", rescale=False)
         assert_allclose(fits[-1].llf, llf, rtol=1e-8)
 
     @pytest.mark.parametrize(
@@ -5311,7 +5313,12 @@ class TestLeybourneMcCabe:
         from statsmodels.tsa.arima.model import ARIMA
 
         mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath(f"{name}.csv")))
-        kwargs = dict(arlags=arlags, regression=regression, method="mle")
+        kwargs = {
+            "arlags": arlags,
+            "regression": regression,
+            "method": "mle",
+            "rescale": False,
+        }
         fits = []
         fit = ARIMA.fit
 
@@ -5371,24 +5378,126 @@ class TestLeybourneMcCabe:
         # The statistic at the maximum of the likelihood of the ARIMA(3, 1, 1)
         # model, loglikelihood 21.9926605, which BFGS and Nelder-Mead fits
         # from many starts reach. The MA coefficient is -1 there, where BFGS
-        # can end with a loss of precision and a ConvergenceWarning. The
-        # earlier reference, 0.024083 (p-value 0.943151), is not at this
-        # maximum. Since the default of leybourne(x) became method="ols", the
-        # test ran two-stage least squares against it and always failed (it
-        # was marked xfail).
+        # can end with a loss of precision, which leybourne does not warn
+        # about. The earlier reference, 0.024083 (p-value 0.943151), is not
+        # at this maximum. Since the default of leybourne(x) became
+        # method="ols", the test ran two-stage least squares against it and
+        # always failed (it was marked xfail).
         fits = self._record_arima_fits(monkeypatch)
         mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("DUN.csv")))
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", ConvergenceWarning)
-            res = leybourne(mdl, regression="ct", method="mle")
+            warnings.simplefilter("error", ConvergenceWarning)
+            res = leybourne(mdl, regression="ct", method="mle", rescale=False)
         assert_allclose(fits[-1].llf, 21.9926605, rtol=1e-8)
         assert_allclose(res[0:2], [0.025114, 0.932499], rtol=1e-4)
         assert res[2] == 3
 
+    def test_mle_loss_of_precision_not_warned(self):
+        # As for DUN, BFGS ends with a loss of precision at the maximum, with
+        # an MA coefficient of -1, and leybourne warned that the fit did not
+        # converge. The reference is the statistic with the AR coefficient of
+        # a Nelder-Mead fit of the ARIMA(1, 1, 1) model
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("DBAA.csv")))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ConvergenceWarning)
+            # of the starting values of the ARIMA model
+            warnings.filterwarnings("ignore", "Non-stationary", EstimationWarning)
+            res = leybourne(mdl, arlags=1, regression="ct", method="mle", rescale=False)
+        assert_allclose(res[0], 0.0720975, rtol=1e-5)
+
+    @pytest.mark.parametrize("failure", ["scale", "maxiter"])
+    def test_mle_not_converged_warns(self, monkeypatch, failure):
+        # A fit that did not reach the maximum is warned about, once
+        from statsmodels.tsa.arima.model import ARIMA
+
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("DUN.csv")))
+        if failure == "scale":
+            # BFGS loses precision far from the maximum in these units
+            mdl = mdl * 1e-3
+        else:
+            fit = ARIMA.fit
+
+            def one_iteration(self, *args, method_kwargs, **kwargs):
+                method_kwargs = dict(method_kwargs, maxiter=1)
+                return fit(self, *args, method_kwargs=method_kwargs, **kwargs)
+
+            monkeypatch.setattr(ARIMA, "fit", one_iteration)
+        with pytest.warns(ConvergenceWarning, match="failed to converge") as record:
+            leybourne(mdl, regression="ct", method="mle", rescale=False)
+        assert len(record) == 1
+        assert record[0].filename == __file__
+
+    @pytest.mark.parametrize("varest", ["var94", "var99"])
+    @pytest.mark.parametrize(
+        "name, regression, desired",
+        [
+            ("BAA", "ct", 1.67759),
+            ("DUN", "ct", 0.0251142),
+            ("DSP500", "c", 0.311764),
+            ("nile", "c", 1.292113),
+        ],
+    )
+    def test_mle_rescale(self, name, regression, desired, varest):
+        # The statistic does not depend on the units and the level of the data.
+        # The fit to the data themselves gave 0.119 for DUN / 1000, 5.44 for
+        # BAA / 1000 and 0.485 for nile * 1000, and the variance of var99
+        # included the first value of the data.
+        if name == "nile":
+            mdl = nile.load().data["volume"].to_numpy(dtype=float)
+        else:
+            mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath(f"{name}.csv")))
+        kwargs = {
+            "regression": regression,
+            "method": "mle",
+            "varest": varest,
+            "rescale": True,
+        }
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            expected = leybourne(mdl, **kwargs)
+            for data in (mdl * 1e-3, mdl * 1e3, mdl + 1e4):
+                res = leybourne(data, **kwargs)
+                assert_allclose(res[:2], expected[:2], rtol=1e-3)
+                assert res[2] == expected[2]
+        if varest == "var94":
+            # the maximum of the likelihood, see the tests above for the
+            # Schwert data
+            assert_allclose(expected[0], desired, rtol=1e-4)
+
+    def test_mle_rescale_var99(self):
+        # The innovations and the MA coefficient of an ARMA model of the
+        # differences, which has the same likelihood and no initial level
+        from statsmodels.tsa.arima.model import ARIMA
+
+        mdl = nile.load().data["volume"].to_numpy(dtype=float)
+        res = leybourne(mdl, arlags=0, method="mle", varest="var99", rescale=True)
+        diff = np.diff(mdl)
+        diff_res = ARIMA(diff / diff.std(), order=(0, 0, 1), trend="n").fit()
+        var99 = abs(diff_res.maparams[0]) * np.sum(diff_res.resid**2) / len(mdl)
+        partial_sums = np.cumsum(mdl - mdl.mean()) / diff.std()
+        assert_allclose(res[0], np.mean(partial_sums**2) / len(mdl) / var99, rtol=1e-3)
+
+    def test_mle_rescale_default_deprecated(self):
+        mdl = nile.load().data["volume"]
+        with pytest.warns(FutureWarning, match="default of rescale will") as record:
+            res = leybourne(mdl, method="mle")
+        assert len(record) == 1
+        assert record[0].filename == __file__
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            expected = leybourne(mdl, method="mle", rescale=False)
+            # no effect with method="ols"
+            res_ols = leybourne(mdl)
+            res_ols_rescale = leybourne(mdl, rescale=True)
+        assert_allclose(res[:2], expected[:2], rtol=1e-12)
+        assert_allclose(res_ols[:2], res_ols_rescale[:2], rtol=1e-12)
+        with pytest.raises(TypeError, match="rescale must be a bool"):
+            leybourne(mdl, rescale="yes")
+
     def test_sp500_results(self):
         mdl_file = Path(self.run_dir).joinpath("SP500.csv")
         mdl = np.asarray(pd.read_csv(mdl_file))
-        res = leybourne(mdl, arlags=4, regression="ct", method="mle")
+        res = leybourne(mdl, arlags=4, regression="ct", method="mle", rescale=False)
         assert_allclose(res[0:2], [1.87628, 0.0000], rtol=1e-4, atol=1e-4)
         res = leybourne(mdl, arlags=4, regression="ct")
         assert_allclose(res[0:2], [1.9053, 0.0000], rtol=1e-4, atol=1e-4)
@@ -5413,7 +5522,7 @@ class TestLeybourneMcCabe:
         # (it was marked xfail).
         fits = self._record_arima_fits(monkeypatch)
         mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("UN.csv")))
-        res = leybourne(mdl, method="mle", varest="var99")
+        res = leybourne(mdl, method="mle", rescale=False, varest="var99")
         assert_allclose(fits[-1].llf, 26.3459807, rtol=1e-7)
         assert_allclose(res[0], 285.8215, rtol=2e-3)
         # atol: the statistic is beyond the table of critical values, and

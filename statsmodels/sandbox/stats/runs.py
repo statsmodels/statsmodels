@@ -14,6 +14,7 @@ from scipy import stats
 from scipy.special import comb
 
 from statsmodels.stats import runs as _runs
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 _MOVED = ("Runs", "runstest_1samp", "runstest_2samp")
 
@@ -253,5 +254,5 @@ def __getattr__(name):
             )
     else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    warnings.warn(msg, FutureWarning, stacklevel=2)
+    warnings.warn(msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
     return obj

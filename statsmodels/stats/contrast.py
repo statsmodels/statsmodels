@@ -11,7 +11,10 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.stats.multitest import multipletests
 from statsmodels.tools._validation import array_like, bool_like, float_like
 from statsmodels.tools._validation.validation import _check_complex
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning
+from statsmodels.tools.sm_exceptions import (
+    HypothesisTestWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import clean0, fullrank
 
 
@@ -881,7 +884,7 @@ def t_test_pairwise(
             "removed after statsmodels 0.18 is released. Remove ignore "
             "from the call to silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     mgr = FormulaManager()
@@ -916,7 +919,7 @@ def t_test_pairwise(
             "coding, they compare the levels at the reference levels of the "
             "other factors.",
             HypothesisTestWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     cat = mgr.get_factor_categories(factor, model_spec)
     # cat = model_spec.encoder_state[factor][1]["categories"]

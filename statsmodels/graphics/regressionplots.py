@@ -30,6 +30,7 @@ from statsmodels.nonparametric.smoothers_lowess import lowess
 from statsmodels.regression.linear_model import GLS, OLS, WLS
 from statsmodels.tools._validation import array_like, bool_like
 from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tools.tools import maybe_unwrap_results
 
 from ._regressionplots_doc import (
@@ -664,7 +665,7 @@ def plot_partregress(
             "switch now, or result_object=False to keep the current "
             "behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     # PartRegressPlotResult has exactly the same length and contents as the
     # legacy (fig, coords) tuple, so it unpacks and indexes identically and
@@ -1102,7 +1103,7 @@ def _influence_plot(
             "them is deprecated and will raise a TypeError after statsmodels 0.18 "
             "is released.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     infl = influence
     fig, ax = utils.create_mpl_ax(ax)

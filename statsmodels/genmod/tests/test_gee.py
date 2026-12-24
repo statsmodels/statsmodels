@@ -6882,3 +6882,56 @@ def test_margeff_ordinal_offset():
     res = _ordinal_margeff_model(offset=offset).fit()
     with pytest.raises(NotImplementedError, match="Margins with offset"):
         res.get_margeff()
+
+
+@pytest.mark.parametrize(
+    "cov_type, error, match",
+    [
+        ("bogus", ValueError, "cov_type must be one of"),
+        (None, TypeError, "cov_type must be a string"),
+        (b"naive", TypeError, "cov_type must be a string"),
+    ],
+)
+def test_invalid_cov_type_raises(cov_type, error, match):
+    rng = np.random.default_rng(20261224)
+    exog = np.column_stack((np.ones(40), rng.standard_normal(40)))
+    endog = rng.standard_normal(40)
+    model = gee.GEE(endog, exog, groups=np.arange(40) // 4)
+    with pytest.raises(error, match=match):
+        model.fit(cov_type=cov_type)
+    params = model.fit().params
+    with pytest.raises(error, match=match):
+        gee.GEEResults(model, params, np.eye(2), 1.0, cov_type=cov_type)
+
+
+def test_nested_dep_data_none_raises():
+    rng = np.random.default_rng(20261224)
+    endog = rng.standard_normal(40)
+    with pytest.raises(TypeError, match="dep_data must be array_like"):
+        gee.GEE(
+            endog,
+            np.ones((40, 1)),
+            groups=np.arange(40) // 4,
+            cov_struct=cov_struct.Nested(),
+        )
+
+
+@pytest.mark.parametrize("kind", ["list", "Series"])
+def test_nested_dep_data_1d(kind):
+    # a 1-d dep_data is one column
+    rng = np.random.default_rng(20261224)
+    exog = np.column_stack((np.ones(40), rng.standard_normal(40)))
+    endog = rng.standard_normal(40) + np.repeat(rng.standard_normal(10), 4)
+    groups = np.arange(40) // 4
+    sub = np.arange(40) // 2
+    dep_data = sub.tolist() if kind == "list" else pd.Series(sub)
+
+    def fit(data):
+        model = gee.GEE(
+            endog, exog, groups=groups, cov_struct=cov_struct.Nested(), dep_data=data
+        )
+        return model.fit()
+
+    result, expected = fit(dep_data), fit(sub[:, None])
+    assert_allclose(result.params, expected.params, rtol=1e-12)
+    assert_allclose(result.bse, expected.bse, rtol=1e-12)

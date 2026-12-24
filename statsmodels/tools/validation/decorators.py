@@ -14,13 +14,14 @@ import warnings
 import numpy as np
 
 import statsmodels.tools._validation.validation as v
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 warnings.warn(
     "statsmodels.tools.validation.decorators is deprecated and will be "
     "removed in statsmodels 0.18.0. Convert the argument in the function "
     "instead, for example with numpy.asarray.",
     FutureWarning,
-    stacklevel=2,
+    stacklevel=_stacklevel_outside_statsmodels(),
 )
 
 

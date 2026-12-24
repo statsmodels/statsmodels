@@ -1,0 +1,10 @@
+- :func:`~statsmodels.stats.diagnostic.compare_j` and
+  :func:`~statsmodels.stats.diagnostic.compare_encompassing` have been changed
+  to perform their regressions on the whitened endogenous/exogenous
+  (``wendog``, ``wexog``) variables of WLS, GLS, and GLSAR models, consistent
+  with ``compare_cox`` (:pr:`11350`). Before, ``compare_encompassing`` had
+  ignored the weights while ``compare_j`` had only used them in the fitted
+  values. The statistics and p-values differ for WLS, GLS, and GLSAR but not
+  for OLS results. Comparisons of two models which have been whitened
+  differently (like OLS and WLS, or differently whitened WLS) now raise a
+  ``ValueError`` instead of returning numbers as before. :pr:`12493`

@@ -33,6 +33,7 @@ from statsmodels.tools.sm_exceptions import (
     InterpolationWarning,
     MissingDataError,
     ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
 from statsmodels.tools.tools import add_constant
 from statsmodels.tsa._bds import bds
@@ -614,7 +615,7 @@ def adfuller(
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object:
         return ADFullerResult(
@@ -1240,7 +1241,7 @@ def acf(
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or same_arity_as_legacy:
         return AcfResult(acf, confint, qstat_vals, pvalue)
@@ -2818,7 +2819,7 @@ def breakvar_heteroskedasticity_test(
                 f"Later subset of data for variable {i:d}"
                 " has too few non-missing observations to"
                 " calculate test statistic.",
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             numer_squared_sum[i] = np.nan
 
@@ -2831,7 +2832,7 @@ def breakvar_heteroskedasticity_test(
                 f"Early subset of data for variable {i:d}"
                 " has too few non-missing observations to"
                 " calculate test statistic.",
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             denom_squared_sum[i] = np.nan
 
@@ -3244,7 +3245,7 @@ def coint(
             "CointResult. Remove the return_results argument to silence "
             "this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     nobs, k_vars = y1.shape
@@ -3270,7 +3271,7 @@ def coint(
             "y0 and y1 are (almost) perfectly colinear."
             "Cointegration test is not reliable in this case.",
             CollinearityWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         # Edge case where series are too similar
         res_adf = (-np.inf,)
@@ -4282,13 +4283,13 @@ def kpss(
         warnings.warn(
             warn_msg.format(direction="smaller"),
             InterpolationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     elif p_value == pvals[0]:
         warnings.warn(
             warn_msg.format(direction="greater"),
             InterpolationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     crit_dict = {"10%": crit[0], "5%": crit[1], "2.5%": crit[2], "1%": crit[3]}
@@ -4314,7 +4315,7 @@ def kpss(
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object:
         return KPSSResult(kpss_stat, p_value, nlags, crit_dict, rstore)
@@ -4586,7 +4587,7 @@ look-up table. The actual p-value is {direction} than the p-value returned.
         warnings.warn(
             warn_msg.format(direction=direction),
             InterpolationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     crit_dict = {
@@ -4615,7 +4616,7 @@ look-up table. The actual p-value is {direction} than the p-value returned.
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object:
         return RURResult(rur_stat, p_value, crit_dict, rstore)

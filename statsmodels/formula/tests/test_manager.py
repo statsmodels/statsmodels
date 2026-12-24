@@ -179,7 +179,7 @@ def test_get_matrices_model_spec_any_ordering(data, ordering, monkeypatch):
 
 
 def test_engine_options_err():
-    with pytest.raises(ValueError, match="Invalid formula engine option"):
+    with pytest.raises(ValueError, match="formula_engine must be one of"):
         statsmodels.formula.options.formula_engine = "unknown"
 
 
@@ -1018,15 +1018,24 @@ def test_is_categorical(engine, lhs, expected):
 
 
 def test_engine_options_err_message():
-    allowed = " or ".join(ENGINES)
-    with pytest.raises(ValueError, match=f"Must be {allowed}\\.$"):
+    allowed = ", ".join(f"'{engine}'" for engine in ENGINES)
+    with pytest.raises(ValueError, match=f"must be one of: {allowed}$"):
         statsmodels.formula.options.formula_engine = "unknown"
 
 
 def test_engine_options_order_err_message():
-    match = "Must be 'degree', 'sort', 'none', or 'legacy'\\.$"
+    match = "ordering must be one of: 'degree', 'sort', 'none', 'legacy'$"
     with pytest.raises(ValueError, match=match):
         statsmodels.formula.options.ordering = "unknown"
+
+
+@pytest.mark.parametrize("option", ["formula_engine", "ordering"])
+@pytest.mark.parametrize("value", [None, 1, b"sort"])
+def test_engine_options_not_a_string(option, value):
+    before = getattr(statsmodels.formula.options, option)
+    with pytest.raises(TypeError, match=f"{option} must be a string"):
+        setattr(statsmodels.formula.options, option, value)
+    assert getattr(statsmodels.formula.options, option) == before
 
 
 def test_engine_error_types(engine, data):
@@ -1231,7 +1240,7 @@ def test_engine_selection_on_import():
     assert "patsy is not installed" in results["no-patsy-env-patsy"][1]
     assert results["no-patsy-option"] == [
         "ValueError",
-        "Invalid formula engine option. Must be formulaic.",
+        "formula_engine must be one of: 'formulaic'",
     ]
     assert results["no-patsy-manager"] == [
         "ImportError",

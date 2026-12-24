@@ -21,7 +21,10 @@ from statsmodels.tools._validation import (
 )
 from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.data import _is_recarray, _is_using_pandas
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 if TYPE_CHECKING:
     from statsmodels.tools.typing import NDArray
@@ -270,7 +273,7 @@ def add_lag(x, col=None, lags=1, drop=False, insert=True):
             warnings.warn(
                 "insert > number of variables, inserting at the last position",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         ins_idx = insert
 
@@ -336,7 +339,7 @@ def detrend(x, order=1, axis=0):
             "and is used as axis 0. It will raise after statsmodels 0.18 is "
             "released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         axis = 0
 
@@ -885,7 +888,7 @@ def unintegrate_levels(x, d):
         "If you rely on this function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     d = int_like(d, "d")
     x = x[:d]
@@ -930,7 +933,7 @@ def unintegrate(x, levels):
         "If you rely on this function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return _unintegrate(x, levels)
 

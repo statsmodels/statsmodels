@@ -32,7 +32,10 @@ import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import PandasWrapper, array_like, string_like
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 class OrderedModel(GenericLikelihoodModel):
@@ -247,7 +250,9 @@ class OrderedModel(GenericLikelihoodModel):
         if not isinstance(distr, stats.rv_continuous):
             name = getattr(distr, "name", type(distr).__name__)
             msg = f"{name} is not a scipy.stats distribution."
-            warnings.warn(msg, RuntimeWarning, stacklevel=2)
+            warnings.warn(
+                msg, RuntimeWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         labels = None
         is_pandas = False
@@ -259,7 +264,7 @@ class OrderedModel(GenericLikelihoodModel):
                         "risk of capturing a wrong order for the "
                         "categories. ordered == True preferred.",
                         SpecificationWarning,
-                        stacklevel=2,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
 
                 endog_name = endog.name

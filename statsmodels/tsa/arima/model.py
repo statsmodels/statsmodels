@@ -13,6 +13,7 @@ import pandas as pd
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.arima.estimators.burg import burg
 from statsmodels.tsa.arima.estimators.gls import gls as estimate_gls
 from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
@@ -469,7 +470,7 @@ class ARIMA(sarimax.SARIMAX):
                     f"{msg} This is deprecated and will raise a ValueError"
                     " after statsmodels 0.18 is released.",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
             method_kwargs["start_params"] = start_params
@@ -522,7 +523,7 @@ class ARIMA(sarimax.SARIMAX):
                 warnings.warn('Provided `endog` series has been differenced'
                               ' to eliminate integration prior to parameter'
                               f' estimation by method "{method}".',
-                              stacklevel=2,)
+                              stacklevel=_stacklevel_outside_statsmodels(),)
                 endog = diff(
                     endog, k_diff=self._spec_arima.diff,
                     k_seasonal_diff=self._spec_arima.seasonal_diff,

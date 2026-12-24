@@ -1,5 +1,6 @@
 import warnings
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.holtwinters._smoothers import PY_SMOOTHERS as _PY_SMOOTHERS
 from statsmodels.tsa.holtwinters.model import (
     SMOOTHERS,
@@ -34,7 +35,7 @@ def __getattr__(name):
             "statsmodels 0.18 is released. ExponentialSmoothing uses the "
             "smoothers in SMOOTHERS.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _DEPRECATED[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -22,6 +22,7 @@ import numpy as np
 from scipy.special import erf
 
 from statsmodels.tools._validation.validation import _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # TODO:
 # - make sure we only receive int input for wang-ryzin and aitchison-aitken
@@ -425,7 +426,7 @@ def d_gaussian(h, Xi, x):
         "d_gaussian is deprecated and will be removed after statsmodels 0.18 "
         "is released.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return (Xi - x) * gaussian(h, Xi, x) / h**2
 

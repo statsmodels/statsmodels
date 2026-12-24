@@ -32,6 +32,7 @@ from statsmodels.emplike.descriptive import (
 from statsmodels.emplike.elregress import _param_units
 from statsmodels.regression.linear_model import OLS, RegressionResults
 from statsmodels.tools._validation import array_like, bool_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # When descriptive merged, this will be changed
 from statsmodels.tools.tools import add_constant
@@ -434,7 +435,7 @@ class OriginResults(RegressionResults):
                 "switch now, or result_object=False to keep the current "
                 "behavior and silence this warning.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if result_object or return_weights:
             return EmpLikeTestResult(llr_res, pval, weights)

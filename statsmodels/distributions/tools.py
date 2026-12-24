@@ -13,6 +13,7 @@ from scipy import interpolate, stats
 
 from statsmodels.tools._validation import string_like
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # helper functions to work on a grid of cdf and pdf, histogram
 
@@ -72,7 +73,7 @@ def _warn_deprecated(name):
         f"{name} is deprecated and will be removed after statsmodels 0.18 "
         "is released. Nothing in statsmodels uses it.",
         FutureWarning,
-        stacklevel=3,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 
@@ -265,7 +266,7 @@ def _nearest_matrix_margins(mat, maxiter=100, tol=1e-8):
         warnings.warn(
             "Iterations did not converge, maxiter reached",
             ConvergenceWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     return pc
 

@@ -162,7 +162,7 @@ def test_nobs_ignored_with_endog():
 def test_unknown_fa_method_error():
     # Test raise error if an unkonwn FA method is specified in fa.method
     mod = Factor(X.iloc[:, 1:-1], 2, method="ab")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="method must be one of"):
         mod.fit()
 
 
@@ -588,7 +588,7 @@ def test_rotate_unknown_method_keeps_state(first):
         res.rotate(first)
     loadings = res.loadings.copy()
     text = res.summary().as_text()
-    with pytest.raises(ValueError, match="Unknown rotation method"):
+    with pytest.raises(ValueError, match="method must be one of"):
         res.rotate("foo")
     assert res.rotation_method == first
     assert_equal(res.loadings, loadings)
@@ -1049,8 +1049,24 @@ def test_factor_scoring_transform(method):
 
 def test_rotate_unknown_method_raises():
     res = Factor(X.iloc[:, 1:-1], 2).fit()
-    with pytest.raises(ValueError, match="Unknown rotation method"):
+    with pytest.raises(ValueError, match="method must be one of"):
         res.rotate("unknown")
+
+
+@pytest.mark.parametrize("method", [None, 1, b"varimax"])
+def test_rotate_method_not_a_string_raises(method):
+    res = Factor(X.iloc[:, 1:-1], 2).fit()
+    loadings = res.loadings.copy()
+    with pytest.raises(TypeError, match="method must be a string"):
+        res.rotate(method)
+    assert_equal(res.loadings, loadings)
+
+
+@pytest.mark.parametrize("method", [None, 1, b"pa"])
+def test_fa_method_not_a_string_raises(method):
+    mod = Factor(X.iloc[:, 1:-1], 2, method=method)
+    with pytest.raises(TypeError, match="method must be a string"):
+        mod.fit()
 
 
 def test_str_is_summary():

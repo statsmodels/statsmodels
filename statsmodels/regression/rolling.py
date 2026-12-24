@@ -34,6 +34,7 @@ from statsmodels.tools._validation import (
     string_like,
 )
 from statsmodels.tools.docstring_helpers import Appender, Substitution
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # Target number of float64 values in each work array of the batched fit.
 # Windows are processed in groups so that memory use does not grow with nobs.
@@ -93,7 +94,7 @@ def strip4(line):
         "strip4 is deprecated and will be removed after statsmodels 0.18 is "
         "released.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return _strip4(line)
 
@@ -277,7 +278,7 @@ class RollingWLS:
                 "regressors in the model and less than window"
             )
 
-        expanding = bool_like(expanding, "expanding", stacklevel=3)
+        expanding = bool_like(expanding, "expanding")
         self._expanding = expanding
         if not expanding and self._window > nobs:
             raise ValueError(
@@ -705,8 +706,8 @@ class RollingWLS:
         cov_type = string_like(
             cov_type, "cov_type", options=("nonrobust", "HCCM", "HC0"), lower=False
         )
-        use_t = bool_like(use_t, "use_t", optional=True, stacklevel=3)
-        params_only = bool_like(params_only, "params_only", stacklevel=3)
+        use_t = bool_like(use_t, "use_t", optional=True)
+        params_only = bool_like(params_only, "params_only")
         reset = int_like(reset, "reset", optional=True)
         reset = self._y.shape[0] if reset is None else reset
         if reset < 1:
@@ -847,7 +848,7 @@ class RollingOLS(RollingWLS):
         missing="drop",
         expanding=False
     ):
-        expanding = bool_like(expanding, "expanding", stacklevel=3)
+        expanding = bool_like(expanding, "expanding")
         super().__init__(
             endog,
             exog,

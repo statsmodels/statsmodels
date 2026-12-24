@@ -20,6 +20,7 @@ from statsmodels.regression.penalized import (
     TheilGLS as _TheilGLS,
     TheilGLSResults as _TheilGLSResults,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _warn_deprecated(name, replacement=None):
@@ -34,7 +35,7 @@ def _warn_deprecated(name, replacement=None):
             f"{prefix} is deprecated and will be removed in statsmodels "
             f"0.18.0. Use {replacement} instead."
         )
-    warnings.warn(msg, FutureWarning, stacklevel=3)
+    warnings.warn(msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
 
 
 class TheilRegressionResults(_TheilGLSResults):

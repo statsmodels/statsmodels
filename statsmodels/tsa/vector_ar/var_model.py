@@ -33,7 +33,11 @@ from statsmodels.tools._validation import (
 )
 from statsmodels.tools.linalg import logdet_symm
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import OutputWarning, SingularMatrixWarning
+from statsmodels.tools.sm_exceptions import (
+    OutputWarning,
+    SingularMatrixWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tsa._lagselect import nested_lag_ols
 from statsmodels.tsa.base.tsa_model import (
     TimeSeriesModel,
@@ -409,7 +413,7 @@ def var_loglike(resid, omega, nobs):
             "resid has no effect and will be removed after statsmodels 0.18 "
             "is released. Pass resid=None to silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     logdet = logdet_symm(np.asarray(omega))
     neqs = len(omega)
@@ -945,7 +949,7 @@ class VAR(TimeSeriesModel):
                 'OLS. Values other than "ols" are deprecated and will raise a '
                 "ValueError after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if maxlags is not None:
             if maxlags < 0:
@@ -1060,7 +1064,7 @@ class VAR(TimeSeriesModel):
                 "The design matrix is rank-deficient. "
                 "The VAR parameters are not uniquely determined.",
                 SingularMatrixWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         resid = y_sample - np.dot(z, params)
 
@@ -1187,7 +1191,7 @@ class VAR(TimeSeriesModel):
                     "parameters are not uniquely determined for those "
                     "models.",
                     SingularMatrixWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
         selected_orders = {k: np.array(v).argmin() + p_min for k, v in ics.items()}
@@ -2221,7 +2225,7 @@ class VARResults(VARProcess):
                 warnings.warn(
                     "forecast cov takes parameter uncertainty into account",
                     OutputWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             elif self.k_trend == 0 and self.k_exog_user == 1:
                 raise ValueError(
@@ -2235,7 +2239,7 @@ class VARResults(VARProcess):
                     "deprecated and will raise a ValueError after statsmodels "
                     '0.18 is released. Use method="mse" instead.',
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         else:
             raise ValueError("method has to be either 'mse' or 'auto'")

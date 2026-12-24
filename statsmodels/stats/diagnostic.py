@@ -52,6 +52,7 @@ from statsmodels.tools._validation import (
     match_by_labels,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.tsatools import lagmat
 
 __all__ = [
@@ -165,8 +166,8 @@ class NonNestedTestResult(NamedTuple):
 
 
 def _check_same_whitening(results_x, results_z):
-    # the Cox test combines the whitened data of the two models, which needs
-    # both models to whiten the data in the same way
+    # the non-nested tests combine the whitened data of the two models, which
+    # needs both models to whiten the data in the same way
     model_x = results_x.model
     model_z = results_z.model
     data = np.column_stack((model_x.endog, model_x.exog, model_z.exog))
@@ -321,7 +322,7 @@ def compare_cox(
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or store:
         return NonNestedTestResult(q, pval, res)
@@ -373,15 +374,36 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
     res_store : ResultsStore, optional
         Intermediate results. Returned if store is True.
 
+    Raises
+    ------
+    TypeError
+        If the results do not come from linear regression models.
+    ValueError
+        If the models are nested, have different dependent variables or
+        numbers of observations, or whiten the data in different ways.
+
     Notes
     -----
     From description in Greene, section 8.3.3. Matches results for Example
     8.3, Greene.
 
-    The auxiliary regression is an unweighted ``OLS`` regression of ``endog``
-    on the fitted values of ``results_x`` and the ``exog`` of ``results_z``.
-    The weights of ``WLS``, ``GLS`` and ``GLSAR`` results enter the test only
-    through the fitted values.
+    The auxiliary regression is an ``OLS`` regression of the whitened
+    ``endog`` on the whitened fitted values of ``results_x`` and the whitened
+    ``exog`` of ``results_z``. For ``OLS`` results these are the data and the
+    fitted values themselves. Both models must whiten the data in the same
+    way, for example ``WLS`` models with the same weights, ``GLS`` models with
+    the same ``sigma`` or ``GLSAR`` models with the same ``rho``. ``GLSAR``
+    results of ``iterative_fit`` estimate ``rho`` for each model, so fit the
+    second model with the ``rho`` of the first, for example
+    ``GLSAR(y, exog_z, rho=res_x.model.rho).fit()``.
+
+    .. versionchanged:: 0.16.0
+
+        The auxiliary regression used the data before whitening, so the
+        weights of ``WLS``, ``GLS`` and ``GLSAR`` results entered the test
+        only through the fitted values. The statistic and the p-value change
+        for these results, and models that whiten the data in different ways
+        raise a ``ValueError``. ``OLS`` results are unchanged.
 
     Tests of non-nested hypothesis might not provide unambiguous answers.
     The test should be performed in both directions and it is possible
@@ -396,9 +418,10 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
     result_object = bool_like(result_object, "result_object", optional=True)
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="J comparison"))
-    y = results_x.model.endog
-    z = results_z.model.exog
-    yhat_x = results_x.fittedvalues
+    _check_same_whitening(results_x, results_z)
+    y = results_x.model.wendog
+    z = results_z.model.wexog
+    yhat_x = results_x.model.whiten(results_x.fittedvalues)
     res_zx = OLS(y, np.column_stack((yhat_x, z))).fit()
     tstat = res_zx.tvalues[0]
     pval = res_zx.pvalues[0]
@@ -421,7 +444,7 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or store:
         return NonNestedTestResult(tstat, pval, res)
@@ -514,9 +537,11 @@ def compare_vuong(results1, results2, correction="none", alternative="two-sided"
 
     which is asymptotically standard normal under the null hypothesis [1]_.
     Vuong's original definition of :math:`\hat{\omega}^2` divides by :math:`n`
-    instead of :math:`n - 1`, which gives a statistic that is larger than the
-    one here by the factor :math:`\sqrt{n / (n - 1)}`. The difference is
-    asymptotically negligible.
+    instead of :math:`n - 1`. The difference is asymptotically negligible and
+    the version here is the one used by the ``vuong`` function of the R
+    package pscl. The ``vuongtest`` function of the R package nonnest2 divides
+    by :math:`n`, so that its statistic is larger than the one here by the
+    factor :math:`\sqrt{n / (n - 1)}`.
 
     The corrected versions are the Schwarz and Akaike type corrections of
     Section 6 of [1]_, see also [2]_ for their use in practice. They replace
@@ -817,6 +842,14 @@ def compare_encompassing(results_x, results_z, cov_type="nonrobust", cov_kwds=No
         The denominator degree of freedom is the number of observations minus
         the number of variables in the nesting model.
 
+    Raises
+    ------
+    TypeError
+        If the results do not come from linear regression models.
+    ValueError
+        If the models are nested, have different dependent variables or
+        numbers of observations, or whiten the data in different ways.
+
     Notes
     -----
     The null is that the fit produced using x is the same as the fit
@@ -836,16 +869,29 @@ def compare_encompassing(results_x, results_z, cov_type="nonrobust", cov_kwds=No
     that nests the two. The Wald tests are performed by using an OLS
     regression.
 
-    The regressions use the ``endog`` and ``exog`` of the models without
-    weights, so the test ignores the weights of ``WLS``, ``GLS`` and
-    ``GLSAR`` results.
+    The regressions use the whitened data of the models, ``wendog`` and
+    ``wexog``. For ``OLS`` results these are ``endog`` and ``exog``. For
+    ``WLS``, ``GLS`` and ``GLSAR`` results the nesting model has the same
+    weights, ``sigma`` or ``rho`` as the two models, which must whiten the
+    data in the same way. ``GLSAR`` results of ``iterative_fit`` estimate
+    ``rho`` for each model, so fit the second model with the ``rho`` of the
+    first, for example ``GLSAR(y, exog_z, rho=res_x.model.rho).fit()``.
+
+    .. versionchanged:: 0.16.0
+
+        The regressions used the data before whitening, which ignored the
+        weights of ``WLS``, ``GLS`` and ``GLSAR`` results. The statistics and
+        the p-values change for these results, and models that whiten the data
+        in different ways raise a ``ValueError``. ``OLS`` results are
+        unchanged.
     """
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="Testing encompassing"))
+    _check_same_whitening(results_x, results_z)
 
-    y = results_x.model.endog
-    x = results_x.model.exog
-    z = results_z.model.exog
+    y = results_x.model.wendog
+    x = results_x.model.wexog
+    z = results_z.model.wexog
 
     def _test_nested(endog, a, b, cov_est, cov_kwds):
         err = b - a @ np.linalg.lstsq(a, b, rcond=None)[0]
@@ -898,7 +944,7 @@ def _warn_non_integer(value, name):
             f"{name} will raise a ValueError in statsmodels 0.18.0. Pass "
             f"integer {name} to silence this warning.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
 
@@ -1033,7 +1079,7 @@ def acorr_ljungbox(
             "acorr_ljungbox always returns a DataFrame. Remove the return_df "
             "argument to silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     x = array_like(x, "x")
     period = int_like(period, "period", optional=True)
@@ -1329,7 +1375,7 @@ def acorr_lm(
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or store:
         return LMTestResult(lm, lmpval, fval, fpval, res_store)
@@ -1541,7 +1587,7 @@ def acorr_breusch_godfrey(
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or store:
         return LMTestResult(lm, lmpval, fval, fpval, res_store)
@@ -1954,7 +2000,7 @@ F-statistic ={fval:8.4f} and p-value ={fpval:8.4f}"""
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or store:
         return GoldfeldQuandtResult(fval, fpval, ordering, res)
@@ -2352,7 +2398,7 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
                 "observation, so that the rainbow test no longer depends on "
                 "the order of the observations (Utts, 1982).",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         from scipy.spatial.distance import cdist
 

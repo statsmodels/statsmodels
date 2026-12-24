@@ -10,7 +10,10 @@ import numpy as np
 from scipy import stats
 
 from statsmodels.tools._validation import array_like, float_like, int_like
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 def durbin_watson(resids, axis=0):
@@ -106,8 +109,12 @@ def omni_normtest(resids, axis=0):
     n = resids.shape[axis]
     if n < 8:
         from warnings import warn
-        warn(f"omni_normtest is not valid with less than 8 observations; {int(n):d} "
-             "samples were given.", ValueWarning, stacklevel=2)
+        warn(
+            f"omni_normtest is not valid with less than 8 observations; {int(n):d} "
+            "samples were given.",
+            ValueWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
         # one nan for each series along axis, as normaltest returns, and a
         # scalar for 1-d data
         shape = tuple(np.delete(resids.shape, axis))
@@ -716,7 +723,7 @@ def _medcouple_nlogn(X, eps1=2**-52, eps2=2**-1022):
             "medcouple is undefined for input with less than 3 elements. "
             "Returning NaN."
         )
-        warn(msg, ValueWarning, stacklevel=2)
+        warn(msg, ValueWarning, stacklevel=_stacklevel_outside_statsmodels())
         return np.nan
 
     if n < 10:
@@ -726,7 +733,7 @@ def _medcouple_nlogn(X, eps1=2**-52, eps2=2**-1022):
             "for small datasets (N < 10). Results may be unstable. Consider "
             "using use_fast=False for accuracy."
         )
-        warn(msg, UserWarning, stacklevel=2)
+        warn(msg, UserWarning, stacklevel=_stacklevel_outside_statsmodels())
 
     Z = np.sort(X)[::-1]
     n2 = (n - 1) // 2
