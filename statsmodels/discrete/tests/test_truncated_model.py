@@ -2136,3 +2136,13 @@ def test_hurdle_formula_term_tests_use_count_params():
     res = HurdleCountModel.from_formula("cnt ~ x + C(g)", df).fit(disp=0)
     assert res.params.index[0].startswith("zm_")
     _check_term_tests_use_formula_params(res)
+
+
+@pytest.mark.parametrize("name", ["dist", "zerodist"])
+def test_hurdle_invalid_dist_raises(name):
+    endog, exog = _simulate_negbin_counts()
+    with pytest.raises(ValueError, match=f"{name} must be one of"):
+        HurdleCountModel(endog, exog, **{name: "Poisson"})
+    for value in [None, 1, b"poisson"]:
+        with pytest.raises(TypeError, match=f"{name} must be a string"):
+            HurdleCountModel(endog, exog, **{name: value})
