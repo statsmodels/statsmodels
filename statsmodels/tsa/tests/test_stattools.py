@@ -5371,19 +5371,54 @@ class TestLeybourneMcCabe:
         # The statistic at the maximum of the likelihood of the ARIMA(3, 1, 1)
         # model, loglikelihood 21.9926605, which BFGS and Nelder-Mead fits
         # from many starts reach. The MA coefficient is -1 there, where BFGS
-        # can end with a loss of precision and a ConvergenceWarning. The
-        # earlier reference, 0.024083 (p-value 0.943151), is not at this
-        # maximum. Since the default of leybourne(x) became method="ols", the
-        # test ran two-stage least squares against it and always failed (it
-        # was marked xfail).
+        # can end with a loss of precision, which leybourne does not warn
+        # about. The earlier reference, 0.024083 (p-value 0.943151), is not
+        # at this maximum. Since the default of leybourne(x) became
+        # method="ols", the test ran two-stage least squares against it and
+        # always failed (it was marked xfail).
         fits = self._record_arima_fits(monkeypatch)
         mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("DUN.csv")))
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", ConvergenceWarning)
+            warnings.simplefilter("error", ConvergenceWarning)
             res = leybourne(mdl, regression="ct", method="mle")
         assert_allclose(fits[-1].llf, 21.9926605, rtol=1e-8)
         assert_allclose(res[0:2], [0.025114, 0.932499], rtol=1e-4)
         assert res[2] == 3
+
+    def test_mle_loss_of_precision_not_warned(self):
+        # As for DUN, BFGS ends with a loss of precision at the maximum, with
+        # an MA coefficient of -1, and leybourne warned that the fit did not
+        # converge. The reference is the statistic with the AR coefficient of
+        # a Nelder-Mead fit of the ARIMA(1, 1, 1) model
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("DBAA.csv")))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ConvergenceWarning)
+            # of the starting values of the ARIMA model
+            warnings.filterwarnings("ignore", "Non-stationary", EstimationWarning)
+            res = leybourne(mdl, arlags=1, regression="ct", method="mle")
+        assert_allclose(res[0], 0.0720975, rtol=1e-5)
+
+    @pytest.mark.parametrize("failure", ["scale", "maxiter"])
+    def test_mle_not_converged_warns(self, monkeypatch, failure):
+        # A fit that did not reach the maximum is warned about, once
+        from statsmodels.tsa.arima.model import ARIMA
+
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("DUN.csv")))
+        if failure == "scale":
+            # BFGS loses precision far from the maximum in these units
+            mdl = mdl * 1e-3
+        else:
+            fit = ARIMA.fit
+
+            def one_iteration(self, *args, method_kwargs, **kwargs):
+                method_kwargs = dict(method_kwargs, maxiter=1)
+                return fit(self, *args, method_kwargs=method_kwargs, **kwargs)
+
+            monkeypatch.setattr(ARIMA, "fit", one_iteration)
+        with pytest.warns(ConvergenceWarning, match="failed to converge") as record:
+            leybourne(mdl, regression="ct", method="mle")
+        assert len(record) == 1
+        assert record[0].filename == __file__
 
     def test_sp500_results(self):
         mdl_file = Path(self.run_dir).joinpath("SP500.csv")
