@@ -26,7 +26,9 @@ from statsmodels.discrete.discrete_model import (
     NegativeBinomial,
     Poisson,
 )
+from statsmodels.genmod import families
 from statsmodels.genmod.families import links
+from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.tools.sm_exceptions import (
     HessianInversionWarning,
     ValueWarning,
@@ -760,3 +762,32 @@ def test_llr_mixin_beta_model():
     res.set_null_options()
     assert not hasattr(res, "res_null")
     assert_allclose(res.llnull, res_null.llf, rtol=1e-8)
+
+
+def _fit_use_t(data, kind, use_t):
+    endog, exog = data
+    if kind == "generic":
+        model = _PoissonGeneric(endog, exog)
+        return model.fit(method="newton", disp=0, use_t=use_t)
+    if kind == "poisson":
+        return Poisson(endog, exog).fit(disp=0, use_t=use_t)
+    return GLM(endog, exog, family=families.Poisson()).fit(use_t=use_t, cov_type=kind)
+
+
+@pytest.mark.parametrize("kind", ["generic", "poisson", "nonrobust", "HC0"])
+@pytest.mark.parametrize("use_t", [2, "False", "", 0.0])
+def test_use_t_not_bool_warns(data, kind, use_t):
+    with pytest.warns(FutureWarning, match="Passing use_t of type") as record:
+        res = _fit_use_t(data, kind, use_t)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    # converted as before
+    assert res.use_t is bool(use_t)
+
+
+@pytest.mark.parametrize("kind", ["generic", "poisson", "nonrobust", "HC0"])
+@pytest.mark.parametrize("use_t", [None, 0, 1, np.True_])
+def test_use_t_bool_like(data, kind, use_t):
+    # a FutureWarning is an error in the tests
+    res = _fit_use_t(data, kind, use_t)
+    assert res.use_t is bool(use_t)
