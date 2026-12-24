@@ -27,14 +27,14 @@ from statsmodels.regression.linear_model import (
 )
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import default_rcond, numerical_rank
-from statsmodels.tools.sm_exceptions import SingularMatrixWarning
-from statsmodels.tools.tools import pinv_extended
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import SingularMatrixWarning
+from statsmodels.tools.tools import pinv_extended
 
 __all__ = ["CompatibilityTestResult", "TheilGLS", "TheilGLSResults"]
 

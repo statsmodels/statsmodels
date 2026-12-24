@@ -12,14 +12,18 @@
 # serve to show the default.
 import contextlib
 from pathlib import Path
+import pydoc
 import sys
+from types import SimpleNamespace
 
 from jinja2 import Environment, FileSystemLoader
+from numpydoc.docscrape_sphinx import SphinxDocString
 from numpydoc.xref import DEFAULT_LINKS
 from packaging.version import parse
 import yaml
 
 from statsmodels import __version__
+from statsmodels.tools._decorators import cache_readonly
 
 # -- Monkey Patch ----------------------------------------------------------
 #  Monkey patch contextlib.contextmanager.__doc__ to avoid noise
@@ -451,11 +455,11 @@ nbsphinx_execute = "never"
 # Example configuration for intersphinx: refer to the Python standard library.
 # Example configuration for intersphinx: refer to the Python standard library.
 intersphinx_mapping = {
-    "numpy": ("https://docs.scipy.org/doc/numpy/", None),
+    "numpy": ("https://numpy.org/doc/stable/", None),
     "python": ("https://docs.python.org/3/", None),
     "pydagogue": ("https://matthew-brett.github.io/pydagogue/", None),
-    "matplotlib": ("https://matplotlib.org/", None),
-    "scipy": ("https://docs.scipy.org/doc/scipy/reference/", None),
+    "matplotlib": ("https://matplotlib.org/stable/", None),
+    "scipy": ("https://docs.scipy.org/doc/scipy/", None),
     "pandas": ("https://pandas.pydata.org/pandas-docs/stable/", None),
 }
 
@@ -493,6 +497,42 @@ extlinks = {
 }
 
 autosectionlabel_prefix_document = True
+
+# The pages of PCA and pca differ only in case, and labels are lower case
+suppress_warnings = [
+    "autosectionlabel.generated/statsmodels.multivariate.pca.pca",
+]
+
+
+_numpydoc_process_param = SphinxDocString._process_param
+
+
+def process_param(self, param, desc, fake_autosummary):
+    """
+    List cache_readonly attributes of a class like its properties.
+
+    numpydoc lists a property as a link with the summary of its docstring. It
+    does not recognize cache_readonly, and inserts the complete docstring in
+    the page of the class, where section titles are errors. Descriptions
+    written in the Attributes section of a class are kept.
+    """
+    name = param.strip()
+    attr = getattr(self._obj, name, None)
+    if (
+        fake_autosummary
+        and isinstance(attr, cache_readonly)
+        and list(desc) == pydoc.getdoc(attr).splitlines()
+    ):
+        attr = property(attr.func, doc=attr.__doc__)
+        self = SimpleNamespace(
+            _obj=SimpleNamespace(**{name: attr}),
+            _name=getattr(self, "_name", ""),
+            _escape_args_and_kwargs=self._escape_args_and_kwargs,
+        )
+    return _numpydoc_process_param(self, param, desc, fake_autosummary)
+
+
+SphinxDocString._process_param = process_param
 
 
 def rstjinja(app, docname, source):

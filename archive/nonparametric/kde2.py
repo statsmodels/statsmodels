@@ -2,7 +2,7 @@ from statsmodels.compat.python import lzip
 
 import numpy as np
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
 
 from . import kernels
 

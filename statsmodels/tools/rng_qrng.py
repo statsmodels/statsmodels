@@ -5,7 +5,7 @@ import warnings
 import numpy as np
 from scipy import stats
 
-from statsmodels.tools.validation import is_int_like
+from statsmodels.tools._validation import is_int_like
 
 
 def check_random_state(seed=None, deprecated=False, warn=True):
@@ -40,12 +40,11 @@ def check_random_state(seed=None, deprecated=False, warn=True):
 
     .. versionchanged:: 0.16.0
 
-       An integer seed is checked with
-       :func:`~statsmodels.tools.validation.is_int_like` (``strict=True``).
-       Any other scalar that ``int`` converts, such as a float (``2.5`` was
-       the seed 2), a string such as ``"3"`` or a bool, is deprecated: it
-       gives the same generator as before with a ``FutureWarning`` and will
-       raise a ``TypeError`` in statsmodels 0.18.
+       An integer seed is an ``int``, a NumPy integer or another type with
+       ``__index__``. Any other scalar that ``int`` converts, such as a
+       float (``2.5`` was the seed 2), a string such as ``"3"`` or a bool,
+       is deprecated: it gives the same generator as before with a
+       ``FutureWarning`` and will raise a ``TypeError`` in statsmodels 0.18.
     """
     if hasattr(stats, "qmc") and isinstance(seed, stats.qmc.QMCEngine):
         return seed

@@ -3,9 +3,9 @@ import warnings
 import numpy as np
 from scipy.linalg.blas import find_best_blas_type
 
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.numdiff import _get_epsilon, approx_fprime_cs
-from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa import arima_process
 from statsmodels.tsa.statespace.tools import prefix_dtype_map
 

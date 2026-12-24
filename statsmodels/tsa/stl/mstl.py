@@ -27,8 +27,8 @@ import numpy as np
 import pandas as pd
 from scipy.stats import boxcox
 
-from statsmodels.tools.validation import array_like, is_int_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation import array_like, is_int_like
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tsa.seasonal._seasonal import DecomposeResult
 from statsmodels.tsa.stl._stl import STL
 from statsmodels.tsa.tsatools import freq_to_period

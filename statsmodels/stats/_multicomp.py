@@ -9,8 +9,6 @@ Notes:
    one-step, step-up and step-down procedures
  - FDR does not look really better then Bonferoni in the MC examples that I tried
 update:
- - now tested against R, stats and multtest,
-   I have all of their methods for p-value correction
  - getting Hommel was impossible until I found reference for pvalue correction
  - now, since I have p-values correction, some of the original tests (rej/norej)
    implementation is not really needed anymore. I think I keep it for reference.
@@ -74,8 +72,8 @@ from statsmodels.graphics import utils
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats._dunnett_t3 import _dunnett_t3
 from statsmodels.stats.oneway import _match_groups
+from statsmodels.tools._validation import array_like, float_like, string_like
 from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import array_like, float_like, string_like
 
 
 class _GroupsStats:
@@ -438,7 +436,7 @@ class TukeyHSDResults:
 
         References
         ----------
-        .. [*] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
+        .. [1] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
                Hoboken, NJ: John Wiley & Sons, 1987.
 
         Examples
@@ -951,9 +949,9 @@ class MultiComparison:
         is conservative.
 
         The critical values are computed using the degrees of freedom of
-        each pair without rounding. ``dunnettT3Test`` in the R package
-        PMCMRplus rounds the degrees of freedom to integers, so its p-values
-        differ, especially if the degrees of freedom are small.
+        each pair without rounding. The p-values of software that rounds the
+        degrees of freedom to integers differ, especially if the degrees of
+        freedom are small.
 
         Pairs with undefined statistics, for example the pairs of a group
         with a single observation or of two groups with zero variance, have
@@ -1308,7 +1306,7 @@ def _simultaneous_ci(q_crit, var, groupnobs, pairindices=None):
 
     References
     ----------
-    .. [*] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
+    .. [1] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
            Hoboken, NJ: John Wiley & Sons, 1987.)
     """
     # Set initial variables

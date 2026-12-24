@@ -104,7 +104,7 @@ def is_default_index(index: Any) -> bool:
     Examples
     --------
     >>> import pandas as pd
-    >>> from statsmodels.tools.validation import is_default_index
+    >>> from statsmodels.tools._validation import is_default_index
     >>> is_default_index(pd.RangeIndex(3)), is_default_index(pd.Index([0, 1, 2]))
     (True, True)
     >>> is_default_index(pd.RangeIndex(1, 4)), is_default_index(pd.Index([2, 0, 1]))
@@ -365,7 +365,7 @@ def match_by_labels(
     >>> import numpy as np
     >>> import pandas as pd
     >>> import statsmodels.api as sm
-    >>> from statsmodels.tools.validation import match_by_labels
+    >>> from statsmodels.tools._validation import match_by_labels
     >>> def difference(x, y):
     ...     m = match_by_labels(x, y, names=["x", "y"], func="difference")
     ...     x, y = m.arrays

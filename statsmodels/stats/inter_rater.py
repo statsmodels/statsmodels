@@ -18,7 +18,7 @@ to_table:
 TODO:
 standard errors and hypothesis tests for fleiss_kappa
 other statistics and tests,
-   in R package irr, SAS has more
+   SAS has more
 inconsistent internal naming, changed variable names as I added more
    functionality
 convenience functions to create required data format from raw data
@@ -30,7 +30,6 @@ Wikipedia: kappa's initially based on these two pages
     https://en.wikipedia.org/wiki/Fleiss%27_kappa
     https://en.wikipedia.org/wiki/Cohen's_kappa
 SAS-Manual : formulas for cohens_kappa, especially variances
-see also R package irr
 """
 
 from dataclasses import dataclass
@@ -41,14 +40,14 @@ import numpy as np
 from scipy import stats  # get rid of this? need only norm.sf
 
 from statsmodels.stats.base import LimitedIterationMixin
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     float_like,
     int_like,
     match_by_labels,
     string_like,
 )
+from statsmodels.tools.rng_qrng import check_random_state
 
 
 class ResultsBunch(dict):
@@ -498,7 +497,7 @@ def krippendorff_alpha(data, level="nominal"):
     If all ratings of the subjects with at least two ratings have the same
     value, the agreement is perfect but alpha is 0 / 0 and ``nan`` is
     returned, for example for ``[[1, 1], [1, 1]]``, while ``[[1, 1], [2, 2]]``
-    gives 1. R's ``irr::kripp.alpha`` returns 1 in that case.
+    gives 1.
 
     The ratings are held in a matrix of subjects by distinct values and in
     matrices of distinct values by distinct values. Memory and time therefore
@@ -533,7 +532,7 @@ def krippendorff_alpha(data, level="nominal"):
     >>> round(krippendorff_alpha(data, level="interval"), 3)
     0.849
 
-    Subjects are in rows. Data with raters in rows, as used by R, has to be
+    Subjects are in rows. Data with raters in rows has to be
     transposed. Here 6 subjects are rated by 3 raters. The transposed matrix
     is accepted as 3 subjects with 6 ratings each and gives a different alpha
     without an error.

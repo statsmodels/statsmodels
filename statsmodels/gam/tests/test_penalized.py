@@ -132,16 +132,6 @@ class TestGLMPenalizedPLS5(CheckGAMMixin):
         # need correction for difference in scale denominator
         cls.covp_corrfact = 1.0025464444310588
 
-    def _test_cov_robust(self):
-        # TODO: HC0 differs from Theil sandwich, difference is large
-        res1 = self.res1
-        res2 = self.res2
-        pw = res1.model.pen_weight
-        res1 = res1.model.fit(pen_weight=pw, cov_type="HC0")
-        assert_allclose(
-            np.asarray(res1.cov_params()), res2.Ve * self.covp_corrfact, rtol=1e-4
-        )
-
 
 class TestGAM5Pirls(CheckGAMMixin):
 
@@ -582,10 +572,6 @@ class TestGAMMPGBS(CheckGAMMixin):
             alpha=(self.alpha0).tolist(),
         ).fit(use_t=True)
 
-    @classmethod
-    def _init(cls):
-        pass
-
     def test_edf(self):
         res1 = self.res1
         res2 = self.res2
@@ -733,10 +719,6 @@ class TestGAMMPGBSPoisson(CheckGAMMixin):
 
         cls.rtol_fitted = 1e-8
         cls.covp_corrfact = 1  # not needed
-
-    @classmethod
-    def _init(cls):
-        pass
 
     def test_edf(self):
         res1 = self.res1

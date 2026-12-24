@@ -12,7 +12,7 @@ import warnings
 import numpy as np
 
 from statsmodels.graphics.utils import _import_mpl
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
 
 from . import stattools as stt
 

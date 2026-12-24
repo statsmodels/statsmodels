@@ -46,6 +46,13 @@ from statsmodels.tools._decorators import (
     cached_data,
     cached_value,
 )
+from statsmodels.tools._validation import (
+    array_like,
+    float_like,
+    is_float_like,
+    match_by_labels,
+    string_like,
+)
 from statsmodels.tools.data import _as_array_with_name
 from statsmodels.tools.docstring import Docstring
 from statsmodels.tools.docstring_helpers import Appender
@@ -56,13 +63,6 @@ from statsmodels.tools.sm_exceptions import (
     LabelMatchingWarning,
     PerfectSeparationWarning,
     SpecificationWarning,
-)
-from statsmodels.tools.validation import (
-    array_like,
-    float_like,
-    is_float_like,
-    match_by_labels,
-    string_like,
 )
 
 # need import in module instead of lazily to copy `__doc__`

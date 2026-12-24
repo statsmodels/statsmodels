@@ -111,9 +111,8 @@ class CheckGenericMixinBase:
 
     @pytest.mark.thread_unsafe(reason="Model is mutable including using del")
     def test_fit_collinear(self):
-        # not completely generic yet
         if isinstance(self.results.model, (sm.GEE)):
-            pytest.skip("Not completely generic yet")
+            pytest.skip("GEE does not support fit_collinear")
 
         use_start_params = not isinstance(
             self.results.model, (sm.RLM, sm.OLS, sm.WLS, sm.GLM)

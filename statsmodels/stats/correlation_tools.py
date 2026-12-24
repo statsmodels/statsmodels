@@ -16,6 +16,13 @@ from scipy import sparse
 from scipy.optimize import fminbound
 from scipy.sparse.linalg import svds
 
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    match_by_labels,
+    string_like,
+)
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     IterationLimitWarning,
@@ -23,13 +30,6 @@ from statsmodels.tools.sm_exceptions import (
     iteration_limit_doc,
 )
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import (
-    array_like,
-    bool_like,
-    match_by_labels,
-    string_like,
-)
-from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 
 def clip_evals(x, value=0):  # threshold=0, value=0):
@@ -834,7 +834,7 @@ def corr_nearest_factor(
 
     References
     ----------
-    .. [*] R Borsdorf, N Higham, M Raydan (2010).  Computing a nearest
+    .. [1] R Borsdorf, N Higham, M Raydan (2010).  Computing a nearest
        correlation matrix with factor structure. SIAM J Matrix Anal Appl,
        31:5, 2603-2622.
        http://eprints.ma.man.ac.uk/1523/01/covered/MIMS_ep2009_87.pdf

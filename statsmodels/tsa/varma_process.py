@@ -34,7 +34,7 @@ import warnings
 import numpy as np
 from scipy import signal
 
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tsa.tsatools import lagmat
 
 

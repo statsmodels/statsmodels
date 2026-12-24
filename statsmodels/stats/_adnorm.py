@@ -9,7 +9,7 @@ import warnings
 import numpy as np
 from scipy import stats
 
-from statsmodels.tools.validation import array_like, bool_like, int_like
+from statsmodels.tools._validation import array_like, bool_like, int_like
 
 
 def anderson_statistic(x, dist="norm", fit=True, params=(), axis=0):

@@ -1837,7 +1837,7 @@ The following Pull Requests were merged since the last release:
 - :pr:`10137`: BUG: Ensure not implemented options raise
 - :pr:`10138`: TST: Re-enable test
 - :pr:`10139`: BUG: Fix bugs found in full scan
-- :pr:`10140`: ENH: Warn users if exog is singular in *LS
+- :pr:`10140`: ENH: Warn users if exog is singular in \*LS
 - :pr:`10141`: BUG: Fix small bugs
 - :pr:`10142`: TST: Change warning class on fit_collinear
 - :pr:`10143`: BUG: Correct size of cancorr returns

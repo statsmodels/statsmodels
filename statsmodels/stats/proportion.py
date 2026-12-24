@@ -20,8 +20,7 @@ from scipy import optimize, stats
 
 from statsmodels.stats.base import AllPairsResults, LimitedIterationMixin
 from statsmodels.stats.weightstats import _zstat_generic2
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     PandasWrapper,
     array_like,
     bool_like,
@@ -29,12 +28,13 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.labels import (
+from statsmodels.tools._validation.labels import (
     _inputs_paired,
     _match_elementwise,
     _wrap_results,
 )
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 
 FLOAT_INFO = np.finfo(float)
 
@@ -302,7 +302,7 @@ def proportion_confint(
     which has discrete steps. The two-sided p-value is not monotone in the
     proportion, so that the set of proportions that the test does not reject
     can have gaps. The interval is the smallest interval that contains all of
-    them, as in the R package exactci.
+    them.
 
     .. versionchanged:: 0.16.0
 
@@ -314,9 +314,9 @@ def proportion_confint(
 
     References
     ----------
-    .. [*] https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval
+    .. [1] https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval
 
-    .. [*] Brown, Lawrence D.; Cai, T. Tony; DasGupta, Anirban (2001).
+    .. [2] Brown, Lawrence D.; Cai, T. Tony; DasGupta, Anirban (2001).
        "Interval Estimation for a Binomial Proportion", Statistical
        Science 16 (2): 101-133. doi:10.1214/ss/1009213286.
     """
@@ -2093,9 +2093,8 @@ def proportions_chisquare(count, nobs, value=None):
     Recent version of scipy.stats have a chisquare test for independence in
     contingency tables.
 
-    This function provides a similar interface to chisquare tests as
-    ``prop.test`` in R, however without the option for Yates continuity
-    correction.
+    This function provides an interface to the chisquare tests for
+    proportions, without the option for Yates continuity correction.
 
     count can be the count for the number of events for a single proportion,
     or the counts for several independent proportions. If value is given, then
@@ -2690,10 +2689,6 @@ def confint_proportions_paired(table, method="newcomb", alpha=0.05):
 
     The interval always lies within ``[-1, 1]`` and has positive width even
     when all pairs are concordant. The Wald interval is not bounded.
-
-    The results have been verified against the R packages ``ratesci``
-    (``moverpairci`` with Wilson base and the phi correction) and
-    ``PropCIs`` (``diffpropci.Wald.mp``).
 
     .. versionchanged:: 0.16.0
 

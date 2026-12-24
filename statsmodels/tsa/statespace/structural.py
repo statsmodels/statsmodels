@@ -13,10 +13,10 @@ from warnings import warn
 import numpy as np
 
 import statsmodels.base.wrapper as wrap
+from statsmodels.tools._validation import string_like
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import OutputWarning, SpecificationWarning
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import string_like
 from statsmodels.tsa.filters.hp_filter import hpfilter
 from statsmodels.tsa.tsatools import lagmat
 

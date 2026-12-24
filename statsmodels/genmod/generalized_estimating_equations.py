@@ -74,6 +74,13 @@ from statsmodels.graphics._regressionplots_doc import (
 # used for wrapper:
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly, cached_data
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    is_float_like,
+    string_like,
+)
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
@@ -84,13 +91,6 @@ from statsmodels.tools.sm_exceptions import (
     SpecificationWarning,
     ValueWarning,
 )
-from statsmodels.tools.validation import (
-    array_like,
-    bool_like,
-    is_float_like,
-    string_like,
-)
-from statsmodels.tools.validation.validation import _check_complex
 
 
 class ParameterConstraint:
@@ -253,6 +253,14 @@ _gee_init_doc = """
            ``ValueError``.
     dep_data : array_like, optional
         Additional data passed to the dependence structure.
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame is paired
+           with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as it is now with the option ``future.match_labels``.
     constraint : tuple of ndarray, optional
         If provided, the constraint is a tuple (L, R) such that the
         model parameters are estimated under the constraint L *
@@ -740,12 +748,13 @@ class GEE(GLM):
                 "offset": offset,
                 "exposure": exposure,
                 "weights": weights,
+                "dep_data": dep_data,
             },
             kwargs,
         )
         groups, time = extras["groups"], extras["time"]
         offset, exposure = extras["offset"], extras["exposure"]
-        weights = extras["weights"]
+        weights, dep_data = extras["weights"], extras["dep_data"]
         if family is not None:
             if not isinstance(family.link, tuple(family.safe_links)):
                 msg = (
@@ -3507,11 +3516,18 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         extras = _match_extra_rows(
             type(self).__name__,
             endog,
-            {"groups": groups, "time": time, "offset": offset, "weights": weights},
+            {
+                "groups": groups,
+                "time": time,
+                "offset": offset,
+                "weights": weights,
+                "dep_data": dep_data,
+            },
             kwargs,
         )
         groups, time = extras["groups"], extras["time"]
         offset, weights = extras["offset"], extras["weights"]
+        dep_data = extras["dep_data"]
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
         # An offset with one column, such as df[["off"]], is used as a 1d
@@ -3736,10 +3752,10 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         decrease, so that a probability can be negative.
 
         For the logit and probit links, :math:`P(y \\le c_j \\mid x) =
-        F(-a_j - x^\\prime b)`. ``OrderedModel`` and R's ``MASS::polr``
-        write this as :math:`F(\\zeta_j - x^\\prime \\beta)`, so that their
-        thresholds are :math:`\\zeta_j = -a_j` and their coefficients are
-        :math:`\\beta = b`. R's ``multgee::ordLORgee`` writes it as
+        F(-a_j - x^\\prime b)`. ``OrderedModel`` writes this as
+        :math:`F(\\zeta_j - x^\\prime \\beta)`, so that its thresholds are
+        :math:`\\zeta_j = -a_j` and its coefficients are
+        :math:`\\beta = b`. Other software can write it as
         :math:`F(\\beta_{j0} + x^\\prime \\beta)`, so that
         :math:`\\beta_{j0} = -a_j` and :math:`\\beta = -b`. With the
         ``OrdinalIndependence`` working covariance and the logit link, the
@@ -4207,11 +4223,18 @@ class NominalGEE(_MulticategoryGEE, GEE):
         extras = _match_extra_rows(
             type(self).__name__,
             endog,
-            {"groups": groups, "time": time, "offset": offset, "weights": weights},
+            {
+                "groups": groups,
+                "time": time,
+                "offset": offset,
+                "weights": weights,
+                "dep_data": dep_data,
+            },
             kwargs,
         )
         groups, time = extras["groups"], extras["time"]
         offset, weights = extras["offset"], extras["weights"]
+        dep_data = extras["dep_data"]
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
         # An offset with one column, such as df[["off"]], is used as a 1d

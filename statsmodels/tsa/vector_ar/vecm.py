@@ -12,10 +12,10 @@ from statsmodels.iolib.summary import Summary
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import default_rcond
+from statsmodels.tools._validation import array_like, int_like, is_int_like, string_like
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning, MissingDataError
 from statsmodels.tools.tools import pinv_extended
-from statsmodels.tools.validation import array_like, int_like, is_int_like, string_like
-from statsmodels.tools.validation.validation import _to_float
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.coint_tables import c_sja, c_sjt
 from statsmodels.tsa.tsatools import duplication_matrix, lagmat, vec

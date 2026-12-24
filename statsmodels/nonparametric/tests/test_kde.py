@@ -278,17 +278,6 @@ def test_density_cos2_closed_form():
     npt.assert_allclose(kde.evaluate(kde.support), expected, rtol=1e-12)
 
 
-# FIXME: enable/xfail/skip or delete
-# NOTE: This is a knownfailure due to a definitional difference of Cosine kernel
-# class TestKDECosine(CheckKDE):
-#    @classmethod
-#    def setup_class(cls):
-#        res1 = KDE(Xi)
-#        res1.fit(kernel="cos", fft=False, bw="silverman")
-#        cls.res1 = res1
-#        cls.res_density = KDEResults["cos_d"]
-
-
 # weighted estimates taken from matlab so we can allow len(weights) != gridsize
 class TestKdeWeights(CheckKDE):
 
@@ -352,17 +341,8 @@ class CheckKDEWeights:
 
     decimal_density = 7
 
-    @pytest.mark.xfail(
-        reason="Not almost equal to 7 decimals", raises=AssertionError, strict=True
-    )
-    def test_density(self):
-        npt.assert_almost_equal(
-            self.res1.density, self.res_density, self.decimal_density
-        )
-
     def test_evaluate(self):
-        if self.kernel_name == "cos":
-            pytest.skip("Cosine kernel fails against Stata")
+        # The reference density is at x, not on the grid of density
         kde_vals = [self.res1.evaluate(xi) for xi in self.x]
         kde_vals = np.squeeze(kde_vals)  # kde_vals is a "column_list"
         npt.assert_almost_equal(kde_vals, self.res_density, self.decimal_density)
@@ -435,24 +415,23 @@ class TestKDEWBiw(CheckKDEWeights):
 
 class TestKDEWCos(CheckKDEWeights):
     kernel_name = "cos"
+    # The cosine kernel of Stata is "cos2"
     res_kernel_name = "x_cos_wd"
+
+    def test_evaluate(self):
+        # closed form, the kernel is pi / 4 * cos(pi * u / 2) on [-1, 1]
+        x = np.asarray(self.x)
+        weights = np.asarray(KDEWResults["weights"])
+        u = (x[:, None] - x) / self.res1.bw
+        kern = np.where(np.abs(u) <= 1, np.pi / 4 * np.cos(np.pi * u / 2), 0)
+        expected = kern @ weights / (weights.sum() * self.res1.bw)
+        kde_vals = np.squeeze([self.res1.evaluate(xi) for xi in x])
+        npt.assert_allclose(kde_vals, expected, rtol=1e-10)
 
 
 class TestKDEWCos2(CheckKDEWeights):
     kernel_name = "cos2"
     res_kernel_name = "x_cos_wd"
-
-
-class _TestKDEWRect(CheckKDEWeights):
-    # TODO in docstring but not in kernel_switch
-    kernel_name = "rect"
-    res_kernel_name = "x_rec_wd"
-
-
-class _TestKDEWPar(CheckKDEWeights):
-    # TODO in docstring but not implemented in kernels
-    kernel_name = "par"
-    res_kernel_name = "x_par_wd"
 
 
 ALL_KERNELS = ["gau", "epa", "uni", "tri", "biw", "triw", "cos", "cos2", "tric"]

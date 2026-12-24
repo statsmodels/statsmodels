@@ -13,10 +13,10 @@ import numpy as np
 from pandas import DataFrame, MultiIndex, Series, isnull
 
 from statsmodels.tools._decorators import cache_readonly, cache_writable
+from statsmodels.tools._validation import match_by_labels
+from statsmodels.tools._validation.validation import _to_float
 import statsmodels.tools.data as data_util
 from statsmodels.tools.sm_exceptions import MissingDataError
-from statsmodels.tools.validation import match_by_labels
-from statsmodels.tools.validation.validation import _to_float
 
 # The start of the error for endog and exog with different labels, which was
 # the whole message before they were matched by label
@@ -926,7 +926,7 @@ def _match_extra_rows(
     ]
     if not names:
         return extras
-    from statsmodels.tools.validation import match_by_labels
+    from statsmodels.tools._validation import match_by_labels
 
     axes = [
         (0, 1) if name in square and np.ndim(extras[name]) == 2 else 0

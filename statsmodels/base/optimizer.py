@@ -15,8 +15,8 @@ import numpy as np
 from scipy import optimize
 
 from statsmodels.nonparametric._kernel_base import initialize_generator
+from statsmodels.tools._validation import bool_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import bool_like, string_like
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

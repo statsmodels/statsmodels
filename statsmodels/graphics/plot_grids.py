@@ -15,7 +15,7 @@ TODO: update script to use sharex, sharey, and visible=False
 import numpy as np
 from scipy import stats
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
 
 from . import utils
 

@@ -15,6 +15,7 @@ import pandas as pd
 from scipy import linalg as spl
 
 from statsmodels.stats.correlation_tools import cov_nearest
+from statsmodels.tools._validation import array_like, bool_like, string_like
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
@@ -22,7 +23,6 @@ from statsmodels.tools.sm_exceptions import (
     OutputWarning,
     SingularMatrixWarning,
 )
-from statsmodels.tools.validation import array_like, bool_like, string_like
 
 
 class CovStruct:

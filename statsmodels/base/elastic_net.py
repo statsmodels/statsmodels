@@ -6,7 +6,7 @@ from statsmodels.base.l1_slsqp import fit_l1_slsqp
 from statsmodels.base.model import Results
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     is_default_index,
     match_by_labels,

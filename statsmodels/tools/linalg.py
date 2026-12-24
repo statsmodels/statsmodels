@@ -7,8 +7,8 @@ import numpy as np
 __all__ = ["logdet_symm", "matrix_sqrt", "stationary_solve", "transf_constraints"]
 
 from statsmodels.tools._lstsq import default_rcond
+from statsmodels.tools._validation import array_like
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning
-from statsmodels.tools.validation import array_like
 
 
 def logdet_symm(m, check_symm=False):
@@ -122,7 +122,7 @@ def transf_constraints(constraints):
     API not stable and will most likely change.
 
     The code for this function was taken from patsy spline handling, and
-    corresponds to the reparameterization used by Wood in R's mgcv package.
+    corresponds to the reparameterization used by Wood (2006).
 
     See Also
     --------

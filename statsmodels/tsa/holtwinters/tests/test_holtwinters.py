@@ -368,18 +368,17 @@ class TestHoltWinters:
         ).fit(start_params=self.start_params)
         assert_almost_equal(fit1.forecast(4), [61.3083, 37.3730, 46.9652, 51.5578], 3)
 
-    # FIXME: this is passing 2019-05-22 on some platforms; what has changed?
-    @pytest.mark.xfail(reason="Optimizer does not converge", strict=False)
-    def test_forecast(self):
-        fit1 = ExponentialSmoothing(
-            self.aust,
-            seasonal_periods=4,
-            trend="add",
-            seasonal="add",
-        ).fit(method="bh", use_brute=True)
-        assert_almost_equal(
-            fit1.forecast(steps=4), [60.9542, 36.8505, 46.1628, 50.1272], 3
+    def test_forecast_basinhopping(self):
+        mod = ExponentialSmoothing(
+            self.aust, seasonal_periods=4, trend="add", seasonal="add"
         )
+        rng = np.random.default_rng(0)
+        fit1 = mod.fit(
+            method="bh", use_brute=True, minimize_kwargs={BASINHOPPING_RNG: rng}
+        )
+        fit2 = mod.fit()
+        assert_allclose(fit1.sse, fit2.sse, rtol=1e-6)
+        assert_allclose(fit1.forecast(4), fit2.forecast(4), rtol=1e-4)
 
     def test_simple_exp_smoothing(self):
         fit1 = SimpleExpSmoothing(

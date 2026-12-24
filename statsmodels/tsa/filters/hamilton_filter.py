@@ -9,7 +9,7 @@ Hamilton, J. D. (2018). Why You Should Never Use the Hodrick-Prescott Filter.
 
 import numpy as np
 
-from statsmodels.tools.validation import PandasWrapper, array_like, int_like
+from statsmodels.tools._validation import PandasWrapper, array_like, int_like
 from statsmodels.tsa.ar_model import AutoReg
 from statsmodels.tsa.filters.filtertools import CycleTrendResult
 

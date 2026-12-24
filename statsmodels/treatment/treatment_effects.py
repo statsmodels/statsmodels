@@ -39,9 +39,9 @@ from scipy.linalg import block_diag
 from statsmodels.base.gmm import GMM
 from statsmodels.regression.linear_model import WLS
 from statsmodels.stats.contrast import ContrastResults
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.docstring import indent
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _check_complex
 
 
 def _mom_olsex(params, model):

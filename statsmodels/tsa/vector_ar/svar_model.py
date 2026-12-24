@@ -15,13 +15,13 @@ import numpy.linalg as npl
 from numpy.linalg import slogdet
 
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import dict_like, int_like, string_like
 from statsmodels.tools.numdiff import approx_hess
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     HessianInversionWarning,
 )
-from statsmodels.tools.validation import dict_like, is_int_like, string_like
 import statsmodels.tsa.base.tsa_model as tsbase
 import statsmodels.tsa.tsatools as tsa
 from statsmodels.tsa.vector_ar import util
@@ -186,6 +186,12 @@ class SVAR(tsbase.TimeSeriesModel):
         maxlags : int, optional
             The number of lags of the VAR, 1 if not given. If `ic` is given,
             the maximum number of lags to check for order selection.
+
+            .. versionchanged:: 0.16.0
+
+               A value that is not an integer, for example True or 2.5, raises a
+               TypeError. A float with an integral value, for example 2.0, is
+               used as an integer.
         method : {'ols'}, optional
             Estimation method to use
 
@@ -334,8 +340,7 @@ class SVAR(tsbase.TimeSeriesModel):
             )
         # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
         # and overflows there
-        if is_int_like(maxlags, strict=True):
-            maxlags = int(maxlags)
+        maxlags = int_like(maxlags, "maxlags", optional=True)
         lags = maxlags
         if ic is not None:
             selections = VAR(self.endog).select_order(maxlags=maxlags, trend=trend)

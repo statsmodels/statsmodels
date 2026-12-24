@@ -6,10 +6,8 @@ License: BSD-3
 
 Notes
 -----
-Almost fully verified against R or Gretl, not all options are the same.
 In many cases of Lagrange multiplier tests both the LM test and the F test are
-returned. In some but not all cases, R has the option to choose the test
-statistic. Some alternative test statistic results have not been verified.
+returned. Some alternative test statistic results have not been verified.
 
 TODO
 * refactor to store intermediate results
@@ -44,7 +42,7 @@ from statsmodels.stats._lilliefors import (
     lilliefors,
 )
 from statsmodels.stats._results_store import ResultsStore
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     dict_like,
@@ -516,11 +514,9 @@ def compare_vuong(results1, results2, correction="none", alternative="two-sided"
 
     which is asymptotically standard normal under the null hypothesis [1]_.
     Vuong's original definition of :math:`\hat{\omega}^2` divides by :math:`n`
-    instead of :math:`n - 1`. The difference is asymptotically negligible and
-    the version here is the one used by the ``vuong`` function of the R
-    package pscl. The ``vuongtest`` function of the R package nonnest2 divides
-    by :math:`n`, so that its statistic is larger than the one here by the
-    factor :math:`\sqrt{n / (n - 1)}`.
+    instead of :math:`n - 1`, which gives a statistic that is larger than the
+    one here by the factor :math:`\sqrt{n / (n - 1)}`. The difference is
+    asymptotically negligible.
 
     The corrected versions are the Schwarz and Akaike type corrections of
     Section 6 of [1]_, see also [2]_ for their use in practice. They replace
@@ -1014,8 +1010,8 @@ def acorr_ljungbox(
 
     References
     ----------
-    .. [*] Greene, W. "Econometric Analysis," 5th ed., Pearson, 2003.
-    .. [*] J. Carlos Escanciano, Ignacio N. Lobato
+    .. [1] Greene, W. "Econometric Analysis," 5th ed., Pearson, 2003.
+    .. [2] J. Carlos Escanciano, Ignacio N. Lobato
           "An automatic Portmanteau test for serial correlation".
           Volume 151, 2009.
 
@@ -1401,10 +1397,6 @@ def het_arch(
         pvalue for F test
     res_store : ResultsStore, optional
         Intermediate results. Returned if store is True.
-
-    Notes
-    -----
-    verified against R:FinTS::ArchTest
     """
     resid = array_like(resid, "resid", ndim=1)
     return acorr_lm(
@@ -1618,11 +1610,6 @@ def het_breuschpagan(resid, exog_het, robust=True):
     In the general description of LM test, Greene mentions that this test
     exaggerates the significance of results in small or moderately large
     samples. In this case the F-statistic is preferable.
-
-    **Verification**
-
-    Chisquare test statistic is exactly (<1e-13) the same result as bptest
-    in R-stats with defaults (studentize=True).
 
     **Implementation**
 
@@ -2521,7 +2508,7 @@ def spec_white(resid, exog):
 
     References
     ----------
-    .. [*] White, H. (1980). A heteroskedasticity-consistent covariance matrix
+    .. [1] White, H. (1980). A heteroskedasticity-consistent covariance matrix
        estimator and a direct test for heteroscedasticity. Econometrica, 48:
        817-838.
     """
@@ -2752,8 +2739,6 @@ def breaks_hansen(olsresults):
     According to Greene, distribution of test statistics depends on nvar but
     not on nobs.
 
-    Test statistic is verified against R:strucchange
-
     References
     ----------
     Greene section 7.5.1, notation follows Greene
@@ -2801,8 +2786,6 @@ def breaks_cusumolsresid(resid, ddof=0):
 
     Notes
     -----
-    Tested against R:structchange.
-
     Not clear: Assumption 2 in Ploberger, Kramer assumes that exog x have
     asymptotically zero mean, x.mean(0) = [1, 0, 0, ..., 0]
     Is this really necessary? I do not see how it can affect the test statistic

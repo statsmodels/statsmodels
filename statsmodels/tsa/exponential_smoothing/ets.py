@@ -150,6 +150,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+from scipy import special
 from scipy.stats import norm, rv_continuous, rv_discrete
 from scipy.stats.distributions import rv_frozen
 
@@ -159,11 +160,7 @@ from statsmodels.iolib.summary import forg
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.iolib.tableformatting import fmt_params
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import HessianInversionWarning
-from statsmodels.tools.tools import Bunch, _pinv_extended_scaled
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     int_like,
@@ -171,6 +168,11 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.numdiff import approx_fprime, approx_hess
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import HessianInversionWarning
+from statsmodels.tools.tools import Bunch, _pinv_extended_scaled
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.exponential_smoothing import base
 import statsmodels.tsa.exponential_smoothing._ets_smooth as smooth
@@ -230,6 +232,92 @@ from statsmodels.tsa.tsatools import freq_to_period
 #   already satisfy this normalization, so they are used as they are. The
 #   covariance of the parameters is computed for the m - 1 free initial
 #   seasonals and mapped back to all m.
+
+
+_FIT_METHODS = (
+    "lbfgs",
+    "newton",
+    "nm",
+    "bfgs",
+    "powell",
+    "cg",
+    "ncg",
+    "basinhopping",
+    "minimize",
+)
+
+
+class _BoxTransform:
+    """
+    Smooth bijection from R^k onto the box defined by the parameter bounds
+
+    The admissible set of the free parameters of an ETS model is a box in the
+    coordinates used by `ETSModel.fit` (smoothing parameters, with beta and
+    gamma replaced by beta/alpha and gamma/(1-alpha) unless the user bounds
+    them, damping parameter and initial states). Solvers other than L-BFGS-B
+    do not take bounds, so they optimize over unconstrained values `z` and
+    the model is evaluated at ``x = forward(z)``.
+
+    A coordinate with two finite bounds uses a scaled logistic function. A
+    coordinate with only a lower (upper) bound uses the bound plus (minus) a
+    softplus function, and a coordinate without bounds is not changed.
+
+    Parameters
+    ----------
+    bounds : sequence of tuple
+        The (lower, upper) bounds of each coordinate. A bound is infinite if
+        the coordinate has none on that side.
+    """
+
+    # z is infinite at a bound, and the logistic function is flat near it, so
+    # that a solver cannot move away from a start value close to a bound (the
+    # default start values of the smoothing parameters and phi are). The start
+    # values of a coordinate with two bounds are moved at least this fraction
+    # of the interval from them. The distance from the only bound of the
+    # other coordinates is at least ``_margin_one_sided``.
+    _margin = 0.1
+    _margin_one_sided = 1e-8
+
+    def __init__(self, bounds):
+        bounds = np.asarray(bounds, dtype=float).reshape(-1, 2)
+        self.lb = bounds[:, 0]
+        self.ub = bounds[:, 1]
+        finite_lb = np.isfinite(self.lb)
+        finite_ub = np.isfinite(self.ub)
+        self._both = finite_lb & finite_ub
+        self._lower = finite_lb & ~finite_ub
+        self._upper = ~finite_lb & finite_ub
+
+    def forward(self, z):
+        """Map unconstrained values to the box"""
+        z = np.asarray(z, dtype=float)
+        x = z.copy()
+        both = self._both
+        lb, ub = self.lb[both], self.ub[both]
+        x[both] = np.clip(lb + (ub - lb) * special.expit(z[both]), lb, ub)
+        lower = self._lower
+        x[lower] = self.lb[lower] + np.logaddexp(0.0, z[lower])
+        upper = self._upper
+        x[upper] = self.ub[upper] - np.logaddexp(0.0, z[upper])
+        return x
+
+    def inverse(self, x):
+        """Map values in the box to unconstrained values"""
+        x = np.asarray(x, dtype=float)
+        z = x.copy()
+        eps = self._margin
+        both = self._both
+        lb, ub = self.lb[both], self.ub[both]
+        u = np.clip((x[both] - lb) / (ub - lb), eps, 1 - eps)
+        z[both] = special.logit(u)
+        # the inverse of the softplus function, log(exp(d) - 1)
+        lower = self._lower
+        d = np.maximum(x[lower] - self.lb[lower], self._margin_one_sided)
+        z[lower] = d + np.log(-np.expm1(-d))
+        upper = self._upper
+        d = np.maximum(self.ub[upper] - x[upper], self._margin_one_sided)
+        z[upper] = d + np.log(-np.expm1(-d))
+        return z
 
 
 class ETSModel(base.StateSpaceMLEModel):
@@ -1098,6 +1186,7 @@ class ETSModel(base.StateSpaceMLEModel):
         callback=None,
         return_params=False,
         param_index=None,
+        method="lbfgs",
         **kwargs,
     ):
         r"""
@@ -1109,7 +1198,9 @@ class ETSModel(base.StateSpaceMLEModel):
         constructor, also the initial states
         :math:`l_{-1}, b_{-1}, s_{-1}, \ldots, s_{-m}`.
 
-        The fit is performed using the L-BFGS algorithm.
+        By default, the fit is performed using the L-BFGS algorithm, which
+        keeps the parameters within their bounds. Other solvers can be chosen
+        with `method`.
 
         .. versionchanged:: 0.16.0
 
@@ -1184,14 +1275,29 @@ class ETSModel(base.StateSpaceMLEModel):
 
                The default "integer" index is deprecated and will change to
                "names". Pass "names" to use the future default now.
+        method : str, optional
+            The solver of the optimization, as in
+            :meth:`statsmodels.base.model.LikelihoodModel.fit`: one of
+            "lbfgs" (the default), "newton", "nm", "bfgs", "powell", "cg",
+            "ncg", "basinhopping" and "minimize". The parameters stay within
+            their bounds with each solver, see Notes.
+
+            .. versionadded:: 0.16.0
         **kwargs
-            Additional keyword arguments to pass to the optimizer.
+            Additional keyword arguments to pass to the optimizer. The
+            optional arguments of each solver are listed in the Notes of
+            :meth:`statsmodels.base.model.LikelihoodModel.fit`.
 
         Returns
         -------
         results : ETSResults or ndarray
             The fitted model results, or the array of fitted parameters if
             `return_params` is True.
+
+        See Also
+        --------
+        statsmodels.base.model.LikelihoodModel.fit : The solvers, their options
+            and the optimization output.
 
         Notes
         -----
@@ -1217,8 +1323,38 @@ class ETSModel(base.StateSpaceMLEModel):
            They were ``pgtol=1e-5`` and ``factr=1e7``, the defaults of
            ``scipy.optimize.fmin_l_bfgs_b``, with which fits stopped short of
            the maximum more often.
+
+        The other solvers cannot take bounds, so they minimize the negative
+        log-likelihood over unconstrained values that are mapped to the
+        bounds: a scaled logistic function if a parameter has a lower and an
+        upper bound, a softplus function if it has only one of them, and the
+        parameter itself if it has none. The estimated parameters are always
+        within the bounds, and a parameter that is at a bound with L-BFGS-B
+        is only approached. The solvers use central finite difference
+        approximations of the gradient and the Hessian of the log-likelihood
+        in the unconstrained values. `callback` and ``mle_retvals["allvecs"]``
+        (with ``retall=True``) are in the parameters of the model, as with
+        L-BFGS-B, but the other entries of ``mle_retvals``, such as the
+        gradient, are in the unconstrained values. The covariance of the
+        parameters is computed at the estimated parameters in the same way for
+        every solver.
+
+        The logistic function is flat near the bounds, so the start value of a
+        parameter that has two bounds is moved to at least a tenth of the
+        width of its interval from them, for example the default start value
+        of `damping_trend`. The log-likelihood of ETS models can have several
+        local maxima, and the other solvers may stop at another one than
+        L-BFGS-B, or fail to converge, for example "newton" if the start
+        values are not close to the maximum. Check
+        ``mle_retvals["converged"]`` and compare the log-likelihood with the
+        L-BFGS-B fit.
+
+        .. versionchanged:: 0.16.0
+
+           Added the argument `method`.
         """
         param_index = self._check_param_index(param_index, not return_params)
+        method = string_like(method, "method", options=_FIT_METHODS)
 
         if start_params is None:
             start_params = self.start_params
@@ -1256,7 +1392,7 @@ class ETSModel(base.StateSpaceMLEModel):
             is_fixed = np.zeros(self._k_params_internal, dtype=np.int64)
             fixed_values = np.empty_like(internal_start_params)
             params_without_fixed = []
-            kwargs["bounds"] = []
+            free_bounds = []
             for i in range(self._k_params_internal):
                 if bounds[i][0] == bounds[i][1]:
                     is_fixed[i] = True
@@ -1268,20 +1404,36 @@ class ETSModel(base.StateSpaceMLEModel):
                     )
                 else:
                     params_without_fixed.append(internal_start_params[i])
-                    kwargs["bounds"].append(bounds[i])
+                    free_bounds.append(bounds[i])
             params_without_fixed = np.asarray(params_without_fixed)
 
             # pre-allocate memory for smoothing results
             yhat = np.zeros(self.nobs)
             xhat = np.zeros((self.nobs, self._k_states_internal))
 
-            kwargs["approx_grad"] = True
-            # Tighter than the defaults of SciPy (see the Notes)
-            kwargs.setdefault("pgtol", 1e-8)
-            kwargs.setdefault("factr", 10.0)
-            with self.use_internal_loglike():
+            if method == "lbfgs":
+                transform = None
+                kwargs["bounds"] = free_bounds
+                kwargs["approx_grad"] = True
+                # Tighter than the defaults of SciPy (see the Notes)
+                kwargs.setdefault("pgtol", 1e-8)
+                kwargs.setdefault("factr", 10.0)
+                fit_start_params = params_without_fixed
+                fit_callback = callback
+            else:
+                # The solver cannot take bounds: optimize over unconstrained
+                # values that are mapped to the bounds
+                transform = _BoxTransform(free_bounds)
+                fit_start_params = transform.inverse(params_without_fixed)
+                fit_callback = callback
+                if callback is not None:
+
+                    def fit_callback(z, *args):
+                        return callback(transform.forward(z), *args)
+
+            with self.use_internal_loglike(transform=transform):
                 mlefit = super().fit(
-                    params_without_fixed,
+                    fit_start_params,
                     fargs=(
                         yhat,
                         xhat,
@@ -1291,14 +1443,26 @@ class ETSModel(base.StateSpaceMLEModel):
                         use_gamma_star,
                         derive_last_seasonal,
                     ),
-                    method="lbfgs",
+                    method=method,
                     maxiter=maxiter,
                     full_output=full_output,
                     disp=disp,
-                    callback=callback,
+                    callback=fit_callback,
                     skip_hessian=True,
                     **kwargs,
                 )
+            if transform is not None:
+                # report the parameters of the model, not the unconstrained ones
+                mlefit.params = transform.forward(mlefit.params)
+                # the start values that were used, as for L-BFGS-B
+                mlefit.mle_settings["start_params"] = transform.forward(
+                    fit_start_params
+                )
+                retvals = mlefit.mle_retvals
+                if isinstance(retvals, dict) and "allvecs" in retvals:
+                    retvals["allvecs"] = [
+                        transform.forward(z) for z in retvals["allvecs"]
+                    ]
             # convert params back
             # first, insert fixed params
             fitted_params = np.empty_like(internal_start_params)
@@ -1415,13 +1579,46 @@ class ETSModel(base.StateSpaceMLEModel):
         return logL
 
     @contextlib.contextmanager
-    def use_internal_loglike(self):
+    def use_internal_loglike(self, transform=None):
+        """
+        Use the log-likelihood of the internal parameters, for the fit
+
+        Parameters
+        ----------
+        transform : _BoxTransform, optional
+            If given, the parameters are unconstrained values that are
+            mapped to the internal parameters by this transformation. The
+            score and the Hessian, which the solvers call, are then central
+            finite difference derivatives of the log-likelihood with respect
+            to them.
+        """
         external_loglike = self.loglike
-        self.loglike = self._loglike_internal
+        if transform is None:
+            self.loglike = self._loglike_internal
+            try:
+                yield
+            finally:
+                self.loglike = external_loglike
+            return
+
+        def loglike(z, *args):
+            return self._loglike_internal(transform.forward(z), *args)
+
+        def score(z, *args):
+            grad = approx_fprime(z, loglike, args=args, centered=True)
+            return np.atleast_1d(grad)
+
+        def hessian(z, *args):
+            return np.atleast_2d(approx_hess(z, loglike, args=args))
+
+        self.loglike = loglike
+        self.score = score
+        self.hessian = hessian
         try:
             yield
         finally:
             self.loglike = external_loglike
+            del self.score, self.hessian
 
     @contextlib.contextmanager
     def _use_copy_of_bounds(self):

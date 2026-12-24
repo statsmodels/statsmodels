@@ -14,8 +14,8 @@ import warnings
 import numpy as np
 from scipy import optimize, spatial
 
+from statsmodels.tools._validation import array_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like
 
 try:
     import joblib
@@ -304,7 +304,7 @@ class GenericKDE:
 
         References
         ----------
-        See the user guide for the np package in R.
+        See the user guide for the np package.
         In the notes on bwscaling option in npreg, npudens, npcdens there is
         a discussion on the measure of dispersion
         """

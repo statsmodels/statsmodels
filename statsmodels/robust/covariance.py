@@ -36,14 +36,14 @@ import statsmodels.robust.norms as rnorms
 import statsmodels.robust.scale as rscale
 import statsmodels.robust.tools as rtools
 from statsmodels.stats.covariance import corr_normal_scores, corr_rank
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 
 from .scale import mad
 
@@ -600,9 +600,8 @@ def cov_ogk(
 
     Notes
     -----
-    Compared to R: In robustbase covOGK the default scale and location are
-    given by tau_scale with normalization but ddof=0.
-    CovOGK of R package rrcov does not agree with this in the default options.
+    The default options of other implementations differ, for example they can
+    use a normalized tau_scale with ddof=0 for the scale and location.
 
     .. versionchanged:: 0.16.0
 
@@ -2267,8 +2266,8 @@ class CovDetMCD:
 
     The correction to the scale to take account of trimming in the reweighting
     estimator is based on the chisquare tail probability.
-    This differs from CovMcd in R which uses the observed fraction of
-    observations above the metric trimming threshold.
+    Other implementations use the observed fraction of observations above the
+    metric trimming threshold.
 
     .. versionchanged:: 0.16.0
 

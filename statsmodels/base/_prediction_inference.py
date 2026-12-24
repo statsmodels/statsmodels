@@ -11,7 +11,7 @@ import pandas as pd
 from scipy import stats
 
 from statsmodels.base.model import _exog_is_one_column, _exog_row_labels
-from statsmodels.tools.validation import array_like, float_like, string_like
+from statsmodels.tools._validation import array_like, float_like, string_like
 
 
 # this is similar to ContrastResults after t_test, partially copied, adjusted

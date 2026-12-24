@@ -39,11 +39,6 @@ from statsmodels.stats.nonparametric import (
 from statsmodels.tools.testing import Holder
 
 
-def _expand_table(table):
-    """expand a 2 by 2 contingency table to observations"""
-    return np.repeat([[1, 1], [1, 0], [0, 1], [0, 0]], table.ravel(), axis=0)
-
-
 def test_mcnemar_exact():
     f_obs1 = np.array([[101, 121], [59, 33]])
     f_obs2 = np.array([[101, 70], [59, 33]])

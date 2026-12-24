@@ -69,7 +69,7 @@ class MANOVA(Model):
 
     References
     ----------
-    .. [*] ftp://public.dhe.ibm.com/software/analytics/spss/documentation/
+    .. [1] ftp://public.dhe.ibm.com/software/analytics/spss/documentation/
        statistics/20.0/en/client/Manuals/IBM_SPSS_Statistics_Algorithms.pdf
     """
     _formula_max_endog = None
@@ -139,10 +139,9 @@ class MANOVA(Model):
         the default treatment coding, the test of ``A`` in ``A * B`` is a
         test of the effect of ``A`` at the reference level of ``B``. Sum or
         Helmert coding, for example ``C(A, Sum) * C(B, Sum)``, gives the
-        type III tests of R's ``car::Anova(..., type=3)`` with ``contr.sum``
-        contrasts. For balanced data these equal the sequential tests of R's
-        ``summary(manova(...))``. The test of the interaction does not
-        depend on the coding.
+        type III tests. For balanced data these equal the sequential, or
+        type I, tests. The test of the interaction does not depend on the
+        coding.
         """
         if hypotheses is None:
             if (
