@@ -122,7 +122,7 @@ class TransfFrank(Transforms):
             Value(s) of the inverse generator function at `phi`.
         """
         theta = _to_float(theta)
-        phi = np.asarray(phi)
+        phi = array_like(phi, "phi", dtype=np.floating, mindim=0)
         return -np.log1p(np.exp(-phi) * expm1(-theta)) / theta
 
     def deriv(self, t, theta):
@@ -556,7 +556,7 @@ class TransfIndep(Transforms):
         ndarray
             Value(s) of the inverse generator function at `phi`.
         """
-        phi = np.asarray(phi)
+        phi = array_like(phi, "phi", dtype=np.floating, mindim=0)
         return np.exp(-phi)
 
     def deriv(self, t, *args):
@@ -568,10 +568,13 @@ class TransfIndep(Transforms):
         return 1. / t**2
 
     def deriv2_inverse(self, phi, *args):
+        phi = array_like(phi, "phi", dtype=np.floating, mindim=0)
         return np.exp(-phi)
 
     def deriv3_inverse(self, phi, *args):
+        phi = array_like(phi, "phi", dtype=np.floating, mindim=0)
         return -np.exp(-phi)
 
     def deriv4_inverse(self, phi, *args):
+        phi = array_like(phi, "phi", dtype=np.floating, mindim=0)
         return np.exp(-phi)
