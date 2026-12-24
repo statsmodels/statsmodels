@@ -565,7 +565,7 @@ def iqr(x1, x2, axis=0):
     positions ``round((n - 1) * 0.75)`` and ``round((n - 1) * 0.25)`` of the
     ``n`` sorted errors ``x1 - x2``, where the rounding of a tie is to the
     even integer. There is no interpolation. This equals the difference
-    between the quartiles of R's ``IQR(type = 7)`` and of ``numpy.percentile``
+    between the quartiles of ``numpy.percentile``
     with the default method if ``n = 1 (mod 4)``, where both positions are
     integers. For other ``n``, for example 6 or 10, the results generally
     differ.

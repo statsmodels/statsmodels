@@ -304,7 +304,7 @@ class GenericKDE:
 
         References
         ----------
-        See the user guide for the np package in R.
+        See the user guide for the np package.
         In the notes on bwscaling option in npreg, npudens, npcdens there is
         a discussion on the measure of dispersion
         """

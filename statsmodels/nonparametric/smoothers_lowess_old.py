@@ -1,5 +1,5 @@
 """
-Univariate lowess function, like in R.
+Univariate lowess function.
 
 References
 ----------

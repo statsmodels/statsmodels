@@ -7092,9 +7092,7 @@ class MultinomialResults(DiscreteResults):
         in ``endog``, for example integers, floats, booleans or strings, and
         not their string representation. This differs from ``names``, which
         are always strings. Integer valued floats are converted to integers
-        if they can be represented exactly. The levels of a factor in R, and
-        so the labels of the columns of the predicted probabilities of
-        ``nnet::multinom``, are always strings.
+        if they can be represented exactly.
 
         .. versionchanged:: 0.16.0
 

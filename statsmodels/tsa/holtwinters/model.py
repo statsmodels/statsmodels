@@ -234,8 +234,7 @@ class ExponentialSmoothing(TimeSeriesModel):
     -----
     This is a full implementation of the holt winters exponential smoothing as
     per [1]_. This includes all the unstable methods as well as the stable
-    methods. The implementation of the library covers the functionality of the
-    R library as much as possible whilst still being Pythonic.
+    methods.
 
     See the notebook `Exponential Smoothing
     <../examples/notebooks/generated/exponential_smoothing.html>`__
@@ -1111,9 +1110,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         -----
         This is a full implementation of the holt winters exponential smoothing
         as per [1]_. This includes all the unstable methods as well as the
-        stable methods. The implementation of the library covers the
-        functionality of the R library as much as possible whilst still
-        being Pythonic.
+        stable methods.
 
         The parameters are ordered
 

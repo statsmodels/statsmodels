@@ -139,10 +139,9 @@ class MANOVA(Model):
         the default treatment coding, the test of ``A`` in ``A * B`` is a
         test of the effect of ``A`` at the reference level of ``B``. Sum or
         Helmert coding, for example ``C(A, Sum) * C(B, Sum)``, gives the
-        type III tests of R's ``car::Anova(..., type=3)`` with ``contr.sum``
-        contrasts. For balanced data these equal the sequential tests of R's
-        ``summary(manova(...))``. The test of the interaction does not
-        depend on the coding.
+        type III tests. For balanced data these equal the sequential, or
+        type I, tests. The test of the interaction does not depend on the
+        coding.
         """
         if hypotheses is None:
             if (
