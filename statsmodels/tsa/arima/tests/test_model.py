@@ -690,13 +690,15 @@ def test_append_apply_refit_fit_kwargs_unchanged(method):
     refit = getattr(res, method)(new_endog, refit=True, fit_kwargs=fit_kwargs)
     assert fit_kwargs == {"transformed": True}
     desired = getattr(res, method)(new_endog, refit=True)
-    assert_allclose(refit.params, desired.params, rtol=1e-13)
-    assert_allclose(refit.bse, desired.bse, rtol=1e-13)
+    # Two runs of the optimizer can differ by rounding, for example on macOS.
+    # Other start parameters change the estimates by more than 1e-7
+    assert_allclose(refit.params, desired.params, rtol=1e-8)
+    assert_allclose(refit.bse, desired.bse, rtol=1e-8)
     # The start parameters are those of the results the method is called on
     refit = getattr(other, method)(new_endog, refit=True, fit_kwargs=fit_kwargs)
     assert fit_kwargs == {"transformed": True}
     desired = getattr(other, method)(new_endog, refit=True)
-    assert_allclose(refit.params, desired.params, rtol=1e-13)
+    assert_allclose(refit.params, desired.params, rtol=1e-8)
 
 
 def test_nonstationary_gls_error():
@@ -1167,8 +1169,10 @@ def test_fit_start_params_too_long_deprecated(includes_fixed):
         mod, start_params=start_params, includes_fixed=includes_fixed, disp=0
     )
     assert res.params.shape == (5,)
-    assert_allclose(res.params, expected.params, rtol=1e-12)
-    assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-12)
+    # Two runs of the optimizer can differ by rounding, for example on macOS.
+    # Other start parameters change the estimates by more than 1e-7
+    assert_allclose(res.params, expected.params, rtol=1e-8)
+    assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-8)
 
 
 @pytest.mark.parametrize(
@@ -1184,7 +1188,9 @@ def test_fit_start_params_fixed_deprecated(includes_fixed, start_params, expecte
             res = mod.fit(start_params=start_params, includes_fixed=includes_fixed)
         expected = mod.fit(start_params=expected_start, includes_fixed=includes_fixed)
     assert res.params.shape == (3,)
-    assert_allclose(res.params, expected.params, rtol=1e-12)
+    # Two runs of the optimizer can differ by rounding, for example on macOS.
+    # Other start parameters change the estimates by more than 1e-7
+    assert_allclose(res.params, expected.params, rtol=1e-8)
 
 
 @pytest.mark.parametrize(
@@ -1305,9 +1311,12 @@ def test_fit_method_kwargs_unchanged(method, method_kwargs, start_params):
     res = mod.fit(**kwargs)
     assert method_kwargs == original
     desired = mod.fit(**{**kwargs, "method_kwargs": dict(original)})
-    assert_allclose(res.params, desired.params, rtol=1e-13)
+    # Two runs of the optimizer can differ by rounding, for example on macOS,
+    # and by more with the numerical derivatives of innovations_mle
+    rtol = 1e-5 if method == "innovations_mle" else 1e-8
+    assert_allclose(res.params, desired.params, rtol=rtol)
     res = mod.fit(**kwargs)
-    assert_allclose(res.params, desired.params, rtol=1e-13)
+    assert_allclose(res.params, desired.params, rtol=rtol)
 
 
 def test_fit_method_kwargs_fixed_params_not_kept():
