@@ -59,6 +59,7 @@ from statsmodels.tools._validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.docstring import Docstring, indent
 from statsmodels.tools.docstring_helpers import Appender, Substitution
 from statsmodels.tools.numdiff import approx_fprime_cs
@@ -3094,7 +3095,7 @@ class Logit(BinaryModel):
                   \\text{Prob}\\left(Y=1|x\\right)=
                   \\frac{e^{x^{\\prime}\\beta}}{1+e^{x^{\\prime}\\beta}}
         """
-        X = np.asarray(X)
+        X = array_like(X, "X", dtype=np.floating, mindim=0)
         return 1 / (1 + np.exp(-X))
 
     def pdf(self, X):
@@ -3118,7 +3119,7 @@ class Logit(BinaryModel):
 
         .. math:: \\lambda\\left(x^{\\prime}\\beta\\right)=\\frac{e^{-x^{\\prime}\\beta}}{\\left(1+e^{-x^{\\prime}\\beta}\\right)^{2}}
         """
-        X = np.asarray(X)
+        X = array_like(X, "X", dtype=np.floating, mindim=0)
         return np.exp(-X) / (1 + np.exp(-X)) ** 2
 
     @cache_readonly
@@ -3409,7 +3410,7 @@ class Probit(BinaryModel):
         -----
         This function is just an alias for scipy.stats.norm.cdf
         """
-        return stats.norm._cdf(X)
+        return stats.norm._cdf(_to_float(X))
 
     def pdf(self, X):
         """
@@ -3429,7 +3430,7 @@ class Probit(BinaryModel):
         -----
         This function is just an alias for scipy.stats.norm.pdf
         """
-        X = np.asarray(X)
+        X = array_like(X, "X", dtype=np.floating, mindim=0)
         return stats.norm._pdf(X)
 
     def loglike(self, params):
