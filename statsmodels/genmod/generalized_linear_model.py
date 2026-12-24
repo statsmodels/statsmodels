@@ -2784,8 +2784,9 @@ class GLMResults(base.LikelihoodModelResults):
         else:
             if cov_kwds is None:
                 cov_kwds = {}
+            # self.use_t is a bool, the flag is checked only once
             get_robustcov_results(
-                self, cov_type=cov_type, use_self=True, use_t=use_t, **cov_kwds
+                self, cov_type=cov_type, use_self=True, use_t=self.use_t, **cov_kwds
             )
 
     @cached_data

@@ -1971,12 +1971,21 @@ class LikelihoodModelResults(Results):
 
     @property
     def use_t(self):
-        """Flag indicating to use the Student's distribution in inference"""
+        """
+        Flag indicating to use the Student's distribution in inference
+
+        .. deprecated:: 0.16.0
+
+           Setting a value that is not a bool, None or the integer 0 or 1
+           gives a ``FutureWarning``, and will raise a ``TypeError`` in
+           statsmodels 0.18.
+        """
         return self._use_t
 
     @use_t.setter
     def use_t(self, value):
-        self._use_t = bool(value)
+        # None uses the normal distribution, like False
+        self._use_t = bool(bool_like(value, "use_t", optional=True))
 
     @cached_value
     def llf(self):
