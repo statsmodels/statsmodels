@@ -92,6 +92,15 @@ from statsmodels.tools.sm_exceptions import (
     ValueWarning,
 )
 
+_COV_TYPES = (
+    "robust",
+    "naive",
+    "bias_reduced",
+    "kauermann_carroll",
+    "fay_graubard",
+    "morel_bokossa_neerchal",
+)
+
 
 class ParameterConstraint:
     """
@@ -1750,7 +1759,7 @@ class GEE(GLM):
         use_t=False,
     ):
 
-        cov_type = cov_type.lower()
+        cov_type = string_like(cov_type, "cov_type", options=_COV_TYPES)
         k_params = self.nobs - self.df_resid
         if use_t and self.num_group <= k_params:
             raise ValueError(
@@ -2490,7 +2499,7 @@ class GEEResults(GLMResults):
                 FutureWarning,
                 stacklevel=2,
             )
-        cov_type = cov_type.lower()
+        cov_type = string_like(cov_type, "cov_type", options=_COV_TYPES)
         super().__init__(
             model, params, normalized_cov_params=cov_params, scale=scale, use_t=use_t
         )
@@ -2509,19 +2518,6 @@ class GEEResults(GLMResults):
         # subclasses can set it through attr_kwds
         if not (hasattr(self, "cov_type") and hasattr(self, "cov_params_default")):
             self.cov_type = cov_type  # keep alias
-            covariance_type = self.cov_type.lower()
-            allowed_covariances = [
-                "robust",
-                "naive",
-                "bias_reduced",
-                "kauermann_carroll",
-                "fay_graubard",
-                "morel_bokossa_neerchal",
-            ]
-            if covariance_type not in allowed_covariances:
-                msg = "GEE: `cov_type` must be one of " + ", ".join(allowed_covariances)
-                raise ValueError(msg)
-
             if cov_type == "robust":
                 cov = self.cov_robust
             elif cov_type == "naive":

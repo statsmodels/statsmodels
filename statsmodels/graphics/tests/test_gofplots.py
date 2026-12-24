@@ -810,8 +810,18 @@ class TestProbPlotDrawn:
     @pytest.mark.parametrize("method", ["qqplot", "ppplot", "probplot"])
     @pytest.mark.parametrize("line", ["junk", "R"])
     def test_unknown_line(self, close_figures, data, method, line):
-        with pytest.raises(ValueError, match=f"{line} option for line not understood"):
+        with pytest.raises(ValueError, match="line must be one of"):
             getattr(ProbPlot(data), method)(line=line)
+
+    @pytest.mark.parametrize("line", [45, True, b"r"])
+    def test_line_not_a_string(self, close_figures, data, line):
+        with pytest.raises(TypeError, match="line must be a string"):
+            ProbPlot(data).qqplot(line=line)
+
+    @pytest.mark.parametrize("line", [None, False, ""])
+    def test_falsy_line_draws_no_line(self, close_figures, data, line):
+        fig = ProbPlot(data).qqplot(line=line)
+        assert len(fig.axes[0].lines) == 1
 
     @pytest.mark.parametrize("other_is_probplot", [False, True])
     def test_ppplot_other(self, close_figures, data, other, other_is_probplot):

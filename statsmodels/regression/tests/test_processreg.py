@@ -1186,3 +1186,10 @@ def test_exog_length_mismatch(missing):
     arrays["exog"] = arrays["exog"][:-1]
     with pytest.raises(ValueError, match="different sizes"):
         ProcessMLE(**arrays, missing=missing)
+
+
+@pytest.mark.parametrize("missing", [None, 1, b"drop"])
+def test_missing_not_a_string_raises(missing):
+    arrays = _missing_arrays(1, False)
+    with pytest.raises(TypeError, match="missing must be a string"):
+        ProcessMLE(**arrays, missing=missing)

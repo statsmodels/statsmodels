@@ -1113,10 +1113,7 @@ def _do_plot(x, y, dist=None, line=None, ax=None, fmt="b", step=False, **kwargs)
     else:
         ax.plot(*args, **plot_style)
     if line:
-        if line not in ["r", "q", "45", "s"]:
-            msg = f"{line} option for line not understood"
-            raise ValueError(msg)
-
+        line = string_like(line, "line", options=("r", "q", "45", "s"), lower=False)
         qqline(ax, line, x=x, y=y, dist=dist)
 
     return fig, ax

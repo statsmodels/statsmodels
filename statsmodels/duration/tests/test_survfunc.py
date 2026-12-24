@@ -172,8 +172,11 @@ def test_survdiff_invalid_weight_type():
     groups = np.r_[np.zeros(len(ti1)), np.ones(len(ti2))]
     with pytest.raises(ValueError, match="requires specification of fh_p"):
         survdiff(ti, st, groups, weight_type="fh")
-    with pytest.raises(ValueError, match="weight_type not implemented"):
+    with pytest.raises(ValueError, match="weight_type must be one of"):
         survdiff(ti, st, groups, weight_type="peto")
+    for weight_type in [1, False, b"gb"]:
+        with pytest.raises(TypeError, match="weight_type must be a string"):
+            survdiff(ti, st, groups, weight_type=weight_type)
     # weight_type is not case sensitive
     z, p = survdiff(ti, st, groups, weight_type="GB")
     assert_allclose([z, p], survdiff(ti, st, groups, weight_type="gb"), rtol=1e-12)

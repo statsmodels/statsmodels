@@ -13,7 +13,7 @@ import numpy as np
 from pandas import DataFrame, MultiIndex, Series, isnull
 
 from statsmodels.tools._decorators import cache_readonly, cache_writable
-from statsmodels.tools._validation import match_by_labels
+from statsmodels.tools._validation import match_by_labels, string_like
 from statsmodels.tools._validation.validation import _to_float
 import statsmodels.tools.data as data_util
 from statsmodels.tools.sm_exceptions import MissingDataError
@@ -805,10 +805,9 @@ def _make_exog_names(exog):
 
 def handle_missing(endog, exog=None, missing="none", **kwargs):
     klass = handle_data_class_factory(endog, exog)
-    if missing not in ("none", "drop", "raise"):
-        raise ValueError(
-            f"missing must be one of 'none', 'drop', or 'raise', got {missing!r}"
-        )
+    missing = string_like(
+        missing, "missing", options=("none", "drop", "raise"), lower=False
+    )
     if missing == "none":
         ret_dict = dict(endog=endog, exog=exog)
         ret_dict.update(kwargs)
@@ -856,10 +855,9 @@ def handle_data_class_factory(endog, exog):
 
 
 def handle_data(endog, exog, missing="none", hasconst=None, **kwargs):
-    if missing not in ("none", "drop", "raise"):
-        raise ValueError(
-            f"missing must be one of 'none', 'drop', or 'raise', got {missing!r}"
-        )
+    missing = string_like(
+        missing, "missing", options=("none", "drop", "raise"), lower=False
+    )
 
     # Convert Polars objects to pandas
     endog = data_util._to_pandas(endog)

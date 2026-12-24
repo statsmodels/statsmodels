@@ -688,10 +688,9 @@ class Nested(CovStruct):
             )
 
         # A bit of processing of the nest data
-        id_matrix = np.asarray(self.model.dep_data)
-        if id_matrix.ndim == 1:
-            id_matrix = id_matrix[:, None]
-        self.id_matrix = id_matrix
+        self.id_matrix = array_like(
+            self.model.dep_data, "dep_data", dtype=None, mindim=2
+        )
 
         endog = self.model.endog_li
         designx, ilabels = [], []
