@@ -1,0 +1,3 @@
+- ``DynamicFactorMQ`` with ``standardize=True`` gives a ``ValueWarning`` that
+  names the variables with a single observed value. The value has no standard
+  deviation and was treated as missing without a warning. :pr:`12516`

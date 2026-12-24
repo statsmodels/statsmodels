@@ -27,6 +27,8 @@ from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     EstimationWarning,
+    MissingDataError,
+    ValueWarning,
     _stacklevel_outside_statsmodels,
 )
 from statsmodels.tools.tools import Bunch
@@ -1019,6 +1021,12 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     standard deviation (with ddof=1) of the observed values of variable
     :math:`i`.
 
+    A variable with a single observed value has no standard deviation, so
+    with standardization that value is treated as missing and a
+    ``ValueWarning`` is given. The starting parameters and the EM algorithm
+    need at least one observed value of each variable, and raise a
+    ``MissingDataError`` otherwise.
+
     By default, if standardization is applied prior to estimation, results such
     as in-sample predictions, out-of-sample forecasts, and the computation of
     the "news"  are reported in the scale of the original data (i.e., the model
@@ -1480,6 +1488,21 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             stats = pd.DataFrame(endog)
             endog_mean = stats.mean(axis=0)
             endog_std = stats.std(axis=0)
+            single = [
+                name
+                for name, count in zip(endog_names, stats.count(), strict=True)
+                if count == 1
+            ]
+            if single:
+                warn(
+                    "These variables have a single observed value, which is"
+                    f" treated as missing: {single}. The standard deviation"
+                    " that standardizes them is not defined. Use"
+                    " standardize=False, or pass the means and standard"
+                    " deviations as `standardize`, to use the value.",
+                    ValueWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
             if not endog_is_pandas:
                 endog_mean = endog_mean.to_numpy()
                 endog_std = endog_std.to_numpy()
@@ -1987,9 +2010,26 @@ class DynamicFactorMQ(mlemodel.MLEModel):
 
         return param_names
 
+    def _check_observed_variables(self):
+        # The starting parameters and the EM algorithm need data for each
+        # variable
+        unobserved = np.all(np.isnan(self.endog), axis=0)
+        if np.any(unobserved):
+            names = np.atleast_1d(self.endog_names)[unobserved].tolist()
+            raise MissingDataError(
+                "The parameters cannot be estimated because these variables"
+                f" have no observed values in the model: {names}. With"
+                " standardize=True, this includes a variable with a single"
+                " observed value, for example a quarterly variable with one"
+                " quarter of data, since its standard deviation is not"
+                " defined and so its standardized value is missing. Add"
+                " observations of these variables or remove them."
+            )
+
     @property
     def start_params(self):
         """(array) Starting parameters for maximum likelihood estimation"""
+        self._check_observed_variables()
         params = np.zeros(self.k_params, dtype=np.float64)
 
         # (1) estimate factors one at a time, where the first step uses
@@ -2807,6 +2847,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         if low_memory:
             raise ValueError("Cannot fit using the EM algorithm when using"
                              " low_memory option.")
+        self._check_observed_variables()
 
         if start_params is None:
             start_params = self.start_params
