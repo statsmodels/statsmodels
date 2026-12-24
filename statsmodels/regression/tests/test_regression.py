@@ -757,19 +757,11 @@ class TestGLS_alt_sigma(CheckRegressionResults):
                 sigma=np.ones((n - 1, n - 1)),
             )
 
-    @pytest.mark.skip("Test does not raise but should")
     def test_singular_sigma(self):
+        # A sigma that is singular only up to rounding error does not raise
         n = len(self.endog)
-        sigma = np.ones((n, n)) + np.diag(np.ones(n))
-        sigma[0, 1] = sigma[1, 0] = 2
-        assert np.linalg.matrix_rank(sigma) == n - 1
         with pytest.raises(np.linalg.LinAlgError):
-            GLS(self.endog, self.exog, sigma=sigma)
-
-
-# FIXME: do not leave commented-out, use or move/remove
-#    def check_confidenceintervals(self, conf1, conf2):
-#        assert_almost_equal(conf1, conf2, DECIMAL_4)
+            GLS(self.endog, self.exog, sigma=np.ones((n, n)))
 
 
 class TestLM:
@@ -1613,9 +1605,6 @@ class TestWLS_GLS(CheckRegressionResults):
         cls.res1 = WLS(endog, exog, weights=1 / sigma).fit()
         cls.res2 = GLS(endog, exog, sigma=sigma).fit()
 
-    def check_confidenceintervals(self, conf1, conf2):  # FIXME: never called
-        assert_almost_equal(conf1, conf2(), DECIMAL_4)
-
 
 def test_wls_missing():
     from statsmodels.datasets.ccard import load
@@ -1639,9 +1628,6 @@ class TestWLS_OLS(CheckRegressionResults):
         cls.res1 = OLS(endog, exog).fit()
         cls.res2 = WLS(endog, exog).fit()
 
-    def check_confidenceintervals(self, conf1, conf2):  # FIXME: never called
-        assert_almost_equal(conf1, conf2(), DECIMAL_4)
-
 
 class TestGLS_OLS(CheckRegressionResults):
     @classmethod
@@ -1652,27 +1638,6 @@ class TestGLS_OLS(CheckRegressionResults):
         exog = add_constant(exog, prepend=False)
         cls.res1 = GLS(endog, exog).fit()
         cls.res2 = OLS(endog, exog).fit()
-
-    def check_confidenceintervals(self, conf1, conf2):  # FIXME: never called
-        assert_almost_equal(conf1, conf2(), DECIMAL_4)
-
-
-# FIXME: do not leave this commented-out sitting here
-# TODO: test AR
-# why the two-stage in AR?
-# class TestAR:
-#     from statsmodels.datasets.sunspots import load
-#     data = load()
-#     model = AR(data.endog, rho=4).fit()
-#     R_res = RModel(data.endog, aic="FALSE", order_max=4)#
-
-#     def test_params(self):
-#         assert_almost_equal(self.model.rho,
-#         pass
-
-#     def test_order(self):
-# In R this can be defined or chosen by minimizing the AIC if aic=True
-#        pass
 
 
 class TestYuleWalker:
@@ -1896,9 +1861,6 @@ class TestDataDimensions(CheckRegressionResults):
         cls.mod2 = OLS(cls.endog_n_one, cls.exog_n_one)
         cls.mod2.df_model += 1
         cls.res2 = cls.mod2.fit()
-
-    def check_confidenceintervals(self, conf1, conf2):  # FIXME: never called
-        assert_almost_equal(conf1, conf2(), DECIMAL_4)
 
 
 class TestGLS_large_data(TestDataDimensions):

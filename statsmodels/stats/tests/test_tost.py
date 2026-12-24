@@ -617,8 +617,6 @@ def test_ttest():
     assert_(cm.d1 is cm3.d1)
 
 
-@pytest.mark.xfail(reason="shape mismatch between res1[1:] and res_sas[1:]",
-                   raises=AssertionError, strict=True)
 def test_tost_transform_paired():
     raw = np.array("""\
        103.4 90.11  59.92 77.71  68.17 77.71  94.54 97.51
@@ -630,6 +628,7 @@ def test_tost_transform_paired():
     res1 = smws.ttost_paired(x, y, 0.8, 1.25, transform=np.log)
     res_sas = (0.0031, (3.38, 0.0031), (-5.90, 0.00005))
     assert_almost_equal(res1[0], res_sas[0], 3)
-    assert_almost_equal(res1[1:], res_sas[1:], 2)
+    # SAS does not have the df, the third item of the one-sided results
+    assert_almost_equal([res1[1][:2], res1[2][:2]], res_sas[1:], 2)
     # result R tost
     assert_almost_equal(res1[0], tost_s_paired.p_value, 13)

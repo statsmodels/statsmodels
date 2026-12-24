@@ -1451,18 +1451,6 @@ def test_linear_lm_func():
     assert_allclose(ftest.pvalue, stats.f.sf(fval, 2, nobs - 5), rtol=1e-10)
 
 
-# TODO: make this a test or move/remove
-def grangertest():
-    # > gt = grangertest(ginv, ggdp, order=4)
-    # > gt
-    # Granger causality test
-    #
-    # Model 1: ggdp ~ Lags(ggdp, 1:4) + Lags(ginv, 1:4)
-    # Model 2: ggdp ~ Lags(ggdp, 1:4)
-
-    dict(fvalue=1.589672703015157, pvalue=0.178717196987075, df=(198, 193))
-
-
 @pytest.mark.smoke
 def test_outlier_influence_funcs():
     rs = np.random.RandomState(38342002)

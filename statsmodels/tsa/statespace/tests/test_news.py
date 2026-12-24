@@ -968,7 +968,7 @@ def test_start_end_dates(use_periods):
         news = res.news(endog, start=start, end="2009Q1")
         assert_(news.total_impacts.index.equals(desired))
         # Note: predict does not allow negative indexing
-        if end > 0:
+        if start > 0:
             predicted = res.predict(start=start, end="2009Q1")
             assert_(news.total_impacts.index.equals(predicted.index))
 

@@ -238,44 +238,6 @@ def test_summary_after_remove_data(pandas, nexog):
     assert isinstance(res.summary(), Summary)
 
 
-# TODO: test likelihood for ARX model?
-
-
-class CheckARMixin:
-    def test_params(self):
-        assert_almost_equal(self.res1.params, self.res2.params, DECIMAL_6)
-
-    def test_bse(self):
-        bse = np.sqrt(np.diag(self.res1.cov_params()))
-        # no dof correction for compatability with Stata
-        assert_almost_equal(bse, self.res2.bse_stata, DECIMAL_6)
-        assert_almost_equal(self.res1.bse, self.res2.bse_gretl, DECIMAL_5)
-
-    def test_llf(self):
-        assert_almost_equal(self.res1.llf, self.res2.llf, DECIMAL_6)
-
-    def test_fpe(self):
-        assert_almost_equal(self.res1.fpe, self.res2.fpe, DECIMAL_6)
-
-    def test_pickle(self):
-        from io import BytesIO
-
-        fh = BytesIO()
-        # test wrapped results load save pickle
-        self.res1.save(fh)
-        fh.seek(0, 0)
-        res_unpickled = self.res1.__class__.load(fh)
-        assert type(res_unpickled) is type(self.res1)
-
-    @pytest.mark.smoke
-    def test_summary(self):
-        assert isinstance(self.res1.summary().as_text(), str)
-
-    @pytest.mark.smoke
-    def test_pvalues(self):
-        assert isinstance(self.res1.pvalues, (np.ndarray, pd.Series))
-
-
 params = product(
     [0, 1, 3, [1, 3]],
     ["n", "c", "t", "ct"],

@@ -62,61 +62,54 @@ class CheckPoissonConstrainedMixin:
         assert_allclose(bse1[~mask], res2.bse[self.idx][~mask], rtol=1e-6)
 
     def test_basic_method(self):
-        if hasattr(self, "res1m"):
-            res1 = (
-                self.res1m
-                if not hasattr(self.res1m, "_results")
-                else self.res1m._results
-            )
-            res2 = self.res2
-            assert_allclose(res1.params, res2.params[self.idx], rtol=1e-6)
+        res1 = (
+            self.res1m
+            if not hasattr(self.res1m, "_results")
+            else self.res1m._results
+        )
+        res2 = self.res2
+        assert_allclose(res1.params, res2.params[self.idx], rtol=1e-6)
 
-            # when a parameter is fixed, the Stata has bse=nan, we have bse=0
-            mask = (res1.bse == 0) & np.isnan(res2.bse[self.idx])
-            assert_allclose(res1.bse[~mask], res2.bse[self.idx][~mask], rtol=1e-6)
+        # when a parameter is fixed, the Stata has bse=nan, we have bse=0
+        mask = (res1.bse == 0) & np.isnan(res2.bse[self.idx])
+        assert_allclose(res1.bse[~mask], res2.bse[self.idx][~mask], rtol=1e-6)
 
-            tvalues = res2.params_table[self.idx, 2]
-            # when a parameter is fixed, the Stata has tvalue=nan,
-            #  we have tvalue=inf
-            mask = np.isinf(res1.tvalues) & np.isnan(tvalues)
-            assert_allclose(res1.tvalues[~mask], tvalues[~mask], rtol=1e-6)
-            pvalues = res2.params_table[self.idx, 3]
-            # note most pvalues are very small
-            # examples so far agree at 8 or more decimal, but rtol is stricter
-            # see above
-            mask = (res1.pvalues == 0) & np.isnan(pvalues)
-            assert_allclose(res1.pvalues[~mask], pvalues[~mask], rtol=5e-5)
+        tvalues = res2.params_table[self.idx, 2]
+        # when a parameter is fixed, the Stata has tvalue=nan,
+        #  we have tvalue=inf
+        mask = np.isinf(res1.tvalues) & np.isnan(tvalues)
+        assert_allclose(res1.tvalues[~mask], tvalues[~mask], rtol=1e-6)
+        pvalues = res2.params_table[self.idx, 3]
+        # note most pvalues are very small
+        # examples so far agree at 8 or more decimal, but rtol is stricter
+        # see above
+        mask = (res1.pvalues == 0) & np.isnan(pvalues)
+        assert_allclose(res1.pvalues[~mask], pvalues[~mask], rtol=5e-5)
 
-            ci_low = res2.params_table[self.idx, 4]
-            ci_upp = res2.params_table[self.idx, 5]
-            ci = np.column_stack((ci_low, ci_upp))
-            # note most pvalues are very small
-            # examples so far agree at 8 or more decimal, but rtol is stricter
-            # see above: nan versus value
-            assert_allclose(
-                res1.conf_int()[~np.isnan(ci)], ci[~np.isnan(ci)], rtol=5e-5
-            )
+        ci_low = res2.params_table[self.idx, 4]
+        ci_upp = res2.params_table[self.idx, 5]
+        ci = np.column_stack((ci_low, ci_upp))
+        # note most pvalues are very small
+        # examples so far agree at 8 or more decimal, but rtol is stricter
+        # see above: nan versus value
+        assert_allclose(
+            res1.conf_int()[~np.isnan(ci)], ci[~np.isnan(ci)], rtol=5e-5
+        )
 
-            # other
-            assert_allclose(res1.llf, res2.ll, rtol=1e-6)
-            assert_equal(res1.df_model, res2.df_m)
-            # Stata does not have df_resid
-            df_r = res2.N - res2.df_m - 1
-            assert_equal(res1.df_resid, df_r)
-        else:
-            pytest.skip("not available yet")
+        # other
+        assert_allclose(res1.llf, res2.ll, rtol=1e-6)
+        assert_equal(res1.df_model, res2.df_m)
+        # Stata does not have df_resid
+        df_r = res2.N - res2.df_m - 1
+        assert_equal(res1.df_resid, df_r)
 
     def test_other(self):
         # some results may not be valid or available for all models
-        if hasattr(self, "res1m"):
-            res1 = self.res1m
-            res2 = self.res2
+        res1 = self.res1m
+        res2 = self.res2
 
-            if hasattr(res2, "ll_0"):
-                assert_allclose(res1.llnull, res2.ll_0, rtol=1e-6)
-
-        else:
-            pytest.skip("not available yet")
+        if hasattr(res2, "ll_0"):
+            assert_allclose(res1.llnull, res2.ll_0, rtol=1e-6)
 
 
 class TestPoissonConstrained1a(CheckPoissonConstrainedMixin):
@@ -543,7 +536,7 @@ class TestGLMLogitConstrained1(CheckGLMConstrainedMixin):
         cls.res1 = fit_constrained(mod1, R, q)
 
 
-class TestLogitConstrained1(CheckGLMConstrainedMixin):
+class TestLogitConstrained1(CheckPoissonConstrainedMixin):
 
     @classmethod
     def setup_class(cls):
@@ -562,10 +555,6 @@ class TestLogitConstrained1(CheckGLMConstrainedMixin):
 
         R, q = cls.res1m.constraints.coefs, cls.res1m.constraints.constants
         cls.res1 = fit_constrained(mod1, R, q, fit_kwds={"method": "bfgs"})
-
-    @pytest.mark.skip(reason="not a GLM")
-    def test_glm(self):
-        return
 
 
 class TestGLMLogitConstrained2(CheckGLMConstrainedMixin):
@@ -695,7 +684,7 @@ class TestGLMLogitConstrained2HC(CheckGLMConstrainedMixin):
         cls.constraints_rq = (R, q)
 
 
-class TestLogitConstrained2HC(CheckGLMConstrainedMixin):
+class TestLogitConstrained2HC(CheckPoissonConstrainedMixin):
 
     @classmethod
     def setup_class(cls):
@@ -727,10 +716,6 @@ class TestLogitConstrained2HC(CheckGLMConstrainedMixin):
             fit_kwds={"tol": 1e-10, "cov_type": cov_type, "cov_kwds": cov_kwds},
         )
         cls.constraints_rq = (R, q)
-
-    @pytest.mark.skip(reason="not a GLM")
-    def test_glm(self):
-        return
 
 
 def test_poisson_constrained_interaction():
