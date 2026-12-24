@@ -387,8 +387,9 @@ class TBATSModel(InnovationsMLEModel):
     check_admissible : bool, optional
         Whether the loglikelihood is -inf at parameters for which the model
         is not forecastable, that is, at which an eigenvalue of the discount
-        matrix :math:`D = F - g w'` has a modulus of 1.01 or more. Default is
-        True.
+        matrix :math:`D = F - g w'` has a modulus of 1.01 or more, or grows
+        by more than 100 over the sample, :math:`|\lambda|^{n} > 100`.
+        Default is True.
     period_names : sequence of str, optional
         The names of the seasonal periods, used in the parameter and state
         names. Default is "seasonal" for one period and "seasonal1",
@@ -1450,14 +1451,18 @@ class TBATSResults(MLEResults):
     """
 
     def __init__(self, model, params, filter_results, cov_type=None, **kwargs):
-        super().__init__(model, params, filter_results, cov_type, **kwargs)
-        if self.filter_results.memory_no_predicted_cov:
+        if filter_results.memory_no_predicted_cov:
             # Without missing values, every predicted covariance of the states
-            # is the variance of the next innovation, the last one: a view of
-            # it serves `extend` and `simulate` without storing them all
-            last = self.filter_results.predicted_state_cov[..., -1]
-            shape = last.shape + (self.filter_results.nobs + 1,)
-            self.predicted_state_cov = np.broadcast_to(last[..., None], shape)
+            # is the variance of the next innovation, the last one. A
+            # read-only view of it serves dynamic prediction, `extend` and
+            # `simulate` without storing them all
+            last = filter_results.predicted_state_cov[..., -1]
+            shape = last.shape + (filter_results.nobs + 1,)
+            filter_results.predicted_state_cov = np.broadcast_to(last[..., None], shape)
+            filter_results.conserve_memory &= ~MEMORY_NO_PREDICTED_COV
+            filter_results.memory_no_predicted_cov = False
+            filter_results.memory_no_predicted = filter_results.memory_no_predicted_mean
+        super().__init__(model, params, filter_results, cov_type, **kwargs)
 
         seeds = np.real(np.asarray(model._seed_states))
         names = model.state_names[: seeds.shape[0]]
@@ -1811,12 +1816,6 @@ class TBATSResults(MLEResults):
                 f'information_set="{information_set}" requires results that '
                 "keep the filtered covariances and the smoother output, from "
                 "fit with conserve_memory=False or from smooth."
-            )
-        if dynamic is not False and self.filter_results.memory_no_predicted_cov:
-            raise ValueError(
-                "In-sample dynamic predictions require results that keep the "
-                "predicted covariances of the states, from fit with "
-                "conserve_memory=False or from smooth."
             )
         bias_adjust = bool_like(bias_adjust, "bias_adjust")
         bootstrap = bool_like(bootstrap, "bootstrap")

@@ -142,11 +142,17 @@ class InnovationsMLEModel(MLEModel):
         w, F, g = self._innovations_matrices()
         return F - np.outer(g, w)
 
-    def _check_admissible(self, tol=1e-2):
+    def _check_admissible(self, tol=1e-2, max_growth=100.0):
         # The model is forecastable when the eigenvalues of D are inside the
         # unit circle. A small tolerance allows the eigenvalues of the
-        # seasonal states that sit very near the circle.
+        # seasonal states that sit very near the circle. A mode just inside
+        # the tolerance still grows as |eig|^nobs over the sample, and on a
+        # long sample the seed states can use it to cancel the errors, so
+        # its growth over the sample is also bounded.
         D = self.D
         if not np.all(np.isfinite(D)):
             return False
-        return bool(np.all(np.abs(np.linalg.eigvals(D)) < 1 + tol))
+        modulus = np.max(np.abs(np.linalg.eigvals(D)), initial=0.0)
+        if modulus >= 1 + tol:
+            return False
+        return bool(self.nobs * np.log(max(modulus, 1.0)) <= np.log(max_growth))

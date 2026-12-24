@@ -526,6 +526,20 @@ def test_not_admissible():
     assert np.isfinite(mod.loglike(params))
 
 
+def test_not_admissible_growth():
+    # D = 1 - alpha. At alpha = -0.009 its eigenvalue, 1.009, is inside R's
+    # tolerance, but over 600 periods it grows by 1.009 ** 600 = 217 > 100
+    endog = np.cumsum(np.random.default_rng(0).standard_normal(600))
+    mod = TBATSModel(endog)
+    assert_equal(mod.param_names, ["alpha"])
+    assert mod.loglike([-0.009]) == -np.inf
+    assert np.isfinite(mod.loglike([0.5]))
+    # Over 100 periods it grows by 2.45
+    assert np.isfinite(TBATSModel(endog[:100]).loglike([-0.009]))
+    # Above R's tolerance at any length
+    assert TBATSModel(endog[:10]).loglike([-0.011]) == -np.inf
+
+
 def test_fit():
     endog, kwargs, params, _ = _spec("macro_damped")
     mod = TBATSModel(endog, **kwargs)
@@ -935,14 +949,19 @@ def test_fit_conserve_memory():
     # model keeps its options
     assert res.smoothed_state is None
     assert res.filter_results.memory_no_filtered_cov
-    assert res.filter_results.memory_no_predicted_cov
     assert mod.ssm.conserve_memory == 0
+    # The predicted covariances are a view of the last one
+    cov = res.filter_results.predicted_state_cov
+    assert cov.strides[-1] == 0
+    assert not cov.flags.writeable
     for information_set in ("filtered", "smoothed"):
         with pytest.raises(ValueError, match="conserve_memory=False"):
             res.predict(information_set=information_set)
-    with pytest.raises(ValueError, match="conserve_memory=False"):
-        res.predict(dynamic=10)
     full = mod.fit(params, disp=0, conserve_memory=False)
+    dynamic = res.get_prediction(start=100, end=210, dynamic=10)
+    expected = full.get_prediction(start=100, end=210, dynamic=10)
+    assert_allclose(dynamic.predicted_mean, expected.predicted_mean)
+    assert_allclose(dynamic.conf_int(), expected.conf_int(), rtol=1e-10)
     assert full.smoothed_state is not None
     assert_allclose(full.llf, res.llf)
     assert_allclose(full.forecast(5), res.forecast(5))
