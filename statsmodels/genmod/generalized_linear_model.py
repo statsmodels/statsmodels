@@ -2347,6 +2347,22 @@ class GLM(base.LikelihoodModel):
         link of ``Poisson``. The fit then starts at the least squares fit to
         ``exog`` of the link of ``family.starting_mu(endog)``, the mean at
         which ``fit`` starts, less the offset and the log of the exposure.
+        If that start is also outside of the domain, it is moved towards the
+        least squares fit of a constant mean until it is inside.
+
+        For a link whose inverse can give a mean outside of the domain of the
+        family, such as the inverse power link of ``Gamma``, the steps of the
+        elastic net stay in the domain. If the estimates are on its boundary,
+        coordinate descent can stop short of the minimum, and ``converged`` is
+        False.
+
+        .. versionchanged:: 0.16.0
+
+           The steps of the elastic net stay in the domain. Before, they could
+           leave it, which gave estimates with a mean outside of the domain,
+           reported as converged, or raised an error. The ``DomainWarning`` of
+           the link is given when the model is created and is no longer
+           repeated for each step of the fit.
 
         .. versionchanged:: 0.16.0
 
@@ -2511,10 +2527,50 @@ class GLM(base.LikelihoodModel):
         if isinstance(self.family, families.Binomial):
             inside &= mu < 1
         if not np.all(inside):
-            lin_pred = self.family.link(self.family.starting_mu(self.endog))
-            lin_pred = lin_pred - self._offset_exposure
+            mu = self.family.starting_mu(self.endog)
+            lin_pred = self.family.link(mu) - self._offset_exposure
             start_params = np.linalg.lstsq(self.exog, lin_pred, rcond=None)[0]
+            finite = np.all(np.isfinite(start_params))
+            if finite and not self._in_domain(start_params):
+                # Move towards the fit of a constant mean, which is in the
+                # domain if the model has a constant
+                lin_pred = self.family.link(np.mean(mu)) - self._offset_exposure
+                lin_pred = np.broadcast_to(lin_pred, self.endog.shape)
+                const = np.linalg.lstsq(self.exog, lin_pred, rcond=None)[0]
+                if self._in_domain(const):
+                    step = start_params - const
+                    while not self._in_domain(const + step):
+                        step = step / 2
+                    start_params = const + step
         return start_params
+
+    @property
+    def _restricted_domain(self):
+        # False if the mean is in the domain of the family at every linear
+        # predictor
+        link = self.family.link
+        if isinstance(link, families.links.Log):
+            return isinstance(self.family, families.Binomial)
+        if isinstance(link, families.links.Logit):
+            return False
+        return not (
+            isinstance(self.family, families.Gaussian)
+            and isinstance(link, families.links.Identity)
+        )
+
+    def _in_domain(self, params):
+        # True if the mean at params is in the domain of the family or on its
+        # boundary. Elastic net does not leave this domain.
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            lin_pred = np.dot(self.exog, params) + self._offset_exposure
+            mu = self.family.link.inverse(lin_pred)
+        if not np.all(np.isfinite(mu)):
+            return False
+        if isinstance(self.family, families.Gaussian):
+            return True
+        if isinstance(self.family, families.Binomial):
+            return bool(np.all((mu >= 0) & (mu <= 1)))
+        return bool(np.all(mu >= 0))
 
     def _fit_ridge(self, alpha, start_params, method):
 
