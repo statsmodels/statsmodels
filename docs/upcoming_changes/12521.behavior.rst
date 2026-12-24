@@ -1,0 +1,4 @@
+- ``recursive_olsresiduals`` and ``linear_harvey_collier`` use the whitened
+  data of the model. They ignored the weights of ``WLS``, the ``sigma`` of
+  ``GLS`` and the autocorrelation of ``GLSAR``, whose results change. The
+  results for ``OLS`` do not change. :pr:`12521`
