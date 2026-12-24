@@ -12,6 +12,8 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -552,7 +554,7 @@ def bool_like(
     optional: Literal[False] = ...,
     strict: bool = ...,
     *,
-    stacklevel: int = ...,
+    stacklevel: int | None = ...,
 ) -> bool: ...
 @overload
 def bool_like(
@@ -561,7 +563,7 @@ def bool_like(
     optional: bool,
     strict: bool = ...,
     *,
-    stacklevel: int = ...,
+    stacklevel: int | None = ...,
 ) -> bool | None: ...
 def bool_like(
     value: Any,
@@ -569,7 +571,7 @@ def bool_like(
     optional: bool = False,
     strict: bool = False,
     *,
-    stacklevel: int = 2,
+    stacklevel: int | None = None,
 ) -> bool | None:
     """
     Convert to bool or raise if not bool_like
@@ -585,11 +587,10 @@ def bool_like(
     strict : bool, optional
         If True, only ``bool`` and ``np.bool_`` are accepted. If False, the
         integers 0 and 1 are also accepted.
-    stacklevel : int, optional
+    stacklevel : int or None, optional
         Keyword only. The stack level of the ``FutureWarning``, as in
-        :func:`warnings.warn`. The default, 2, points at the caller of
-        ``bool_like``. A function that checks its own argument passes 3 so
-        that the warning points at the code that called it.
+        :func:`warnings.warn`. The default, None, points at the first caller
+        outside statsmodels, so that users see their own line.
 
     Returns
     -------
@@ -639,6 +640,8 @@ def bool_like(
                 f"{name} must be a bool (True or False, a NumPy bool, or the "
                 f"integer 0 or 1){extra_text}"
             ) from exc
+        if stacklevel is None:
+            stacklevel = _stacklevel_outside_statsmodels()
         warnings.warn(
             f"Passing {name} of type {type(value).__name__} is deprecated and "
             f"will raise a TypeError in statsmodels 0.18. Pass {name}={legacy} "
@@ -745,7 +748,7 @@ def int_like(
     optional: Literal[False] = ...,
     strict: bool = ...,
     *,
-    stacklevel: int = ...,
+    stacklevel: int | None = ...,
 ) -> int: ...
 @overload
 def int_like(
@@ -754,7 +757,7 @@ def int_like(
     optional: bool,
     strict: bool = ...,
     *,
-    stacklevel: int = ...,
+    stacklevel: int | None = ...,
 ) -> int | None: ...
 def int_like(
     value: Any,
@@ -762,7 +765,7 @@ def int_like(
     optional: bool = False,
     strict: bool = False,
     *,
-    stacklevel: int = 2,
+    stacklevel: int | None = None,
 ) -> int | None:
     """
     Convert to int or raise if not int_like
@@ -778,11 +781,10 @@ def int_like(
     strict : bool, optional
         If True, only integer types are accepted. If False, a finite float
         with an integral value, such as ``3.0``, is also accepted.
-    stacklevel : int, optional
+    stacklevel : int or None, optional
         Keyword only. The stack level of the ``FutureWarning``, as in
-        :func:`warnings.warn`. The default, 2, points at the caller of
-        ``int_like``. A function that checks its own argument passes 3 so
-        that the warning points at the code that called it.
+        :func:`warnings.warn`. The default, None, points at the first caller
+        outside statsmodels, so that users see their own line.
 
     Returns
     -------
@@ -822,6 +824,8 @@ def int_like(
         return int(value)
     legacy = _legacy_int_like(value, strict)
     if legacy is not None:
+        if stacklevel is None:
+            stacklevel = _stacklevel_outside_statsmodels()
         warnings.warn(
             f"Passing {name} of type {type(value).__name__} is deprecated and "
             f"will raise a TypeError in statsmodels 0.18. Pass {name}={legacy} "
@@ -878,8 +882,7 @@ def required_int_like(value: Any, name: str, strict: bool = False) -> int:
         FutureWarning,
         stacklevel=2,
     )
-    # stacklevel=3 points the FutureWarning of int_like at the caller too
-    return int_like(value, name, optional=False, strict=strict, stacklevel=3)
+    return int_like(value, name, optional=False, strict=strict)
 
 
 def is_float_like(value: Any, strict: bool = False) -> bool:
@@ -974,7 +977,7 @@ def float_like(
     optional: Literal[False] = ...,
     strict: bool = ...,
     *,
-    stacklevel: int = ...,
+    stacklevel: int | None = ...,
 ) -> float: ...
 @overload
 def float_like(
@@ -983,7 +986,7 @@ def float_like(
     optional: bool,
     strict: bool = ...,
     *,
-    stacklevel: int = ...,
+    stacklevel: int | None = ...,
 ) -> float | None: ...
 def float_like(
     value: Any,
@@ -991,7 +994,7 @@ def float_like(
     optional: bool = False,
     strict: bool = False,
     *,
-    stacklevel: int = 2,
+    stacklevel: int | None = None,
 ) -> float | None:
     """
     Convert to float or raise if not float_like
@@ -1008,11 +1011,10 @@ def float_like(
         If True, only ``float``, ``int`` and NumPy real types are accepted.
         If False, any other instance of :class:`numbers.Real`, such as a
         :class:`fractions.Fraction`, is also accepted.
-    stacklevel : int, optional
+    stacklevel : int or None, optional
         Keyword only. The stack level of the ``FutureWarning``, as in
-        :func:`warnings.warn`. The default, 2, points at the caller of
-        ``float_like``. A function that checks its own argument passes 3 so
-        that the warning points at the code that called it.
+        :func:`warnings.warn`. The default, None, points at the first caller
+        outside statsmodels, so that users see their own line.
 
     Returns
     -------
@@ -1052,6 +1054,8 @@ def float_like(
         return float(value)
     legacy = _legacy_float_like(value, strict)
     if legacy is not None:
+        if stacklevel is None:
+            stacklevel = _stacklevel_outside_statsmodels()
         warnings.warn(
             f"Passing {name} of type {type(value).__name__} is deprecated and "
             f"will raise a TypeError in statsmodels 0.18. Pass {name}={legacy} "
@@ -1172,7 +1176,7 @@ def string_like(
             f"{name}={value!r} is a deprecated alias for {name}={replacement!r} "
             f"{removal_text}",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         value = replacement
     return value
