@@ -2453,7 +2453,7 @@ class LikelihoodModelResults(Results):
                 f"{', '.join(names)}, which are not estimated. The test is NaN "
                 "for these restrictions.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             _effect = np.where(non_estimable, np.nan, _effect)
             _sd = np.where(non_estimable, np.nan, _sd)

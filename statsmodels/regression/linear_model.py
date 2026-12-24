@@ -868,7 +868,11 @@ class RegressionModel(base.LikelihoodModel):
                     f" The columns {', '.join(names)} are collinear with "
                     "preceding columns, fit_collinear drops them."
                 )
-            warnings.warn(msg, SingularMatrixWarning, stacklevel=_stacklevel_outside_statsmodels())
+            warnings.warn(
+                msg,
+                SingularMatrixWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         if self._df_model is None:
             self._df_model = float(self.rank - self.k_constant)
