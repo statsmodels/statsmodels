@@ -381,8 +381,10 @@ def fit_constrained_wrap(model, constraints, start_params=None, **fit_kwds):
         res._results.normalized_cov_params = None
 
     k_constr = len(q)
-    res._results.df_resid += k_constr
-    res._results.df_model -= k_constr
+    # not those of the unconstrained model adjusted by k_constr, whose exog
+    # can be collinear or have more columns than observations
+    res._results.df_resid = res_constr.df_resid
+    res._results.df_model = res_constr.df_model
     res._results.constraints = LinearConstraints.from_formula_parser(lc)
     res._results.k_constr = k_constr
     res._results.results_constrained = res_constr
