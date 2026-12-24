@@ -1,0 +1,3 @@
+- The starting parameters of ``SARIMAX`` and ``ARIMA`` could be huge if the
+  AR order was more than twice the MA order, depending on the platform, and
+  the fit could end far from the maximum. :pr:`12526`

@@ -5348,8 +5348,12 @@ class TestLeybourneMcCabe:
         theta, theta_other = res_fit.maparams[0], res_other.maparams[0]
         assert_allclose(theta * theta_other, 1.0, rtol=1e-4)
         assert_allclose(res_other.llf, res_fit.llf, rtol=1e-10)
-        # Both fits stop at the optimizer's tolerance
-        assert_allclose(res[0], expected[0], rtol=1e-6)
+        # Both fits stop at the optimizer's tolerance, and where they stop
+        # depends on the rounding of the BLAS kernel: with FMA kernels the
+        # statistic of BAA differs by 1e-5 between the two fits. A fit that
+        # ended at the wrong root changes it by theta ** 2 (0.011 for SP500,
+        # 0.65 for BAA and 1.02 for DSP500), which 1e-4 still catches.
+        assert_allclose(res[0], expected[0], rtol=1e-4)
         assert res[2] == expected[2]
 
     def test_dun_results(self):
