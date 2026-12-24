@@ -896,3 +896,12 @@ def test_estimate_location_axis_none():
     assert np.ndim(mu) == 0
     expected = norms.estimate_location(x.ravel(), 1.5, maxiter=500, tol=1e-12)
     assert_allclose(mu, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.int16, np.int32])
+def test_least_squares_rho_small_integers(dtype):
+    # the squares of small integers wrapped around
+    z = np.array([1, 20, np.iinfo(dtype).max], dtype=dtype)
+    rho = norms.LeastSquares().rho(z)
+    assert_allclose(rho, 0.5 * z.astype(float) ** 2, rtol=1e-15)
+    assert_allclose(norms.LeastSquares().rho(z[1]), 200.0, rtol=1e-15)

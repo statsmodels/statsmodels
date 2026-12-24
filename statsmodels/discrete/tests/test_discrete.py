@@ -7500,3 +7500,17 @@ def test_p_numpy_int_scalar(model_class, p, int_type):
     assert_allclose(res.params, expected.params, rtol=1e-12)
     assert_allclose(res.bse, expected.bse, rtol=1e-12)
     assert_allclose(res.llf, expected.llf, rtol=1e-12)
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.int16])
+@pytest.mark.parametrize("func", ["cdf", "pdf"])
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+def test_binary_cdf_pdf_small_integers(model_class, func, dtype):
+    # -X and X**2 of small integers wrapped around, and exp of int8 has half
+    # precision
+    mod = model_class([0, 1, 1], np.ones(3))
+    x = np.array([0, 1, 2, 20], dtype=dtype)
+    result = getattr(mod, func)(x)
+    assert_allclose(result, getattr(mod, func)(x.astype(float)), rtol=1e-14)
+    dist = stats.logistic if model_class is Logit else stats.norm
+    assert_allclose(result, getattr(dist, func)([0.0, 1, 2, 20]), rtol=1e-12)

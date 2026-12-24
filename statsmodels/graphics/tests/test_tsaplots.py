@@ -1882,6 +1882,7 @@ def test_sdp_bool_subplots(subplots, close_figures):
         seasonal_diagnostic_plot(res, period=12, subplots=subplots)
 
 
+@pytest.mark.matplotlib
 @pytest.mark.parametrize("func", [plot_acf, plot_pacf])
 @pytest.mark.parametrize("zero", [None, 2, "False", "", 0.0])
 def test_plot_corr_zero_not_bool_warns(func, zero, close_figures):
@@ -1894,6 +1895,7 @@ def test_plot_corr_zero_not_bool_warns(func, zero, close_figures):
     assert len(fig.axes[0].lines[-1].get_xdata()) == (6 if zero else 5)
 
 
+@pytest.mark.matplotlib
 def test_plot_accf_grid_zero_not_bool_warns(close_figures):
     x = np.random.default_rng(20261224).standard_normal((50, 2))
     with pytest.warns(FutureWarning, match="Passing zero of type str") as record:
