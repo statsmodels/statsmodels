@@ -11,6 +11,7 @@ from statsmodels.compat.patsy import get_all_sorted_knots
 
 # import useful only for development
 from abc import ABCMeta, abstractmethod
+import copy
 import warnings
 
 import numpy as np
@@ -639,6 +640,15 @@ class UnivariateGamSmoother(metaclass=ABCMeta):
     def _smooth_basis_for_single_variable(self):
         return
 
+    def _take_rows(self, rows):
+        """Copy with the observations in the order of the positions `rows`"""
+        out = copy.copy(self)
+        for name in ("x", "basis", "der_basis", "der2_basis"):
+            value = getattr(self, name)
+            if value is not None:
+                setattr(out, name, np.asarray(value)[rows])
+        return out
+
 
 class UnivariateGenericSmoother(UnivariateGamSmoother):
     """
@@ -1190,6 +1200,10 @@ class AdditiveGamSmoother(metaclass=ABCMeta):
             data_names = None if x.name is None else [str(x.name)]
         else:
             data_names = None
+        # the models match the rows to those of endog
+        self._row_labels = (
+            x.index if isinstance(x, (pd.Series, pd.DataFrame)) else None
+        )
 
         self.x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
 
@@ -1228,6 +1242,16 @@ class AdditiveGamSmoother(metaclass=ABCMeta):
     @abstractmethod
     def _make_smoothers_list(self):
         pass
+
+    def _take_rows(self, rows):
+        """Copy with the observations in the order of the positions `rows`"""
+        out = copy.copy(self)
+        out.x = self.x[rows]
+        out.basis = self.basis[rows]
+        out.smoothers = [smoother._take_rows(rows) for smoother in self.smoothers]
+        if self._row_labels is not None:
+            out._row_labels = self._row_labels[rows]
+        return out
 
     def transform(self, x_new):
         """

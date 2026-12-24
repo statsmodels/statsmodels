@@ -160,14 +160,26 @@ def _match_cov_kwds_rows(model, kwds):
 
     They are matched to the row labels of the observations used by the
     model, or, if they have one row for each row before the rows with
-    missing values were dropped, to the labels of those rows.
+    missing values were dropped, to the labels of those rows. `groups` can
+    be a list with one array of group labels for each way.
     """
     names = [key for key in ("groups", "time") if key in kwds]
     if not names:
         return kwds
     kwds = dict(kwds)
     func = f"{type(model).__name__}.fit"
-    kwds.update(_match_model_rows(model, {key: kwds[key] for key in names}, func))
+    values = {key: kwds[key] for key in names}
+    groups = values.get("groups")
+    ways = isinstance(groups, (list, tuple)) and any(
+        isinstance(way, (pd.Series, pd.DataFrame)) for way in groups
+    )
+    if ways:
+        del values["groups"]
+        values.update({f"groups[{i}]": way for i, way in enumerate(groups)})
+    values = _match_model_rows(model, values, func)
+    if ways:
+        values["groups"] = [values.pop(f"groups[{i}]") for i in range(len(groups))]
+    kwds.update(values)
     return kwds
 
 

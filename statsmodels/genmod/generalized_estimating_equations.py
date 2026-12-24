@@ -253,6 +253,14 @@ _gee_init_doc = """
            ``ValueError``.
     dep_data : array_like, optional
         Additional data passed to the dependence structure.
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame is paired
+           with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as it is now with the option ``future.match_labels``.
     constraint : tuple of ndarray, optional
         If provided, the constraint is a tuple (L, R) such that the
         model parameters are estimated under the constraint L *
@@ -737,12 +745,13 @@ class GEE(GLM):
                 "offset": offset,
                 "exposure": exposure,
                 "weights": weights,
+                "dep_data": dep_data,
             },
             kwargs,
         )
         groups, time = extras["groups"], extras["time"]
         offset, exposure = extras["offset"], extras["exposure"]
-        weights = extras["weights"]
+        weights, dep_data = extras["weights"], extras["dep_data"]
         if family is not None:
             if not isinstance(family.link, tuple(family.safe_links)):
                 msg = (
@@ -3504,11 +3513,18 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         extras = _match_extra_rows(
             type(self).__name__,
             endog,
-            {"groups": groups, "time": time, "offset": offset, "weights": weights},
+            {
+                "groups": groups,
+                "time": time,
+                "offset": offset,
+                "weights": weights,
+                "dep_data": dep_data,
+            },
             kwargs,
         )
         groups, time = extras["groups"], extras["time"]
         offset, weights = extras["offset"], extras["weights"]
+        dep_data = extras["dep_data"]
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
         # An offset with one column, such as df[["off"]], is used as a 1d
@@ -4204,11 +4220,18 @@ class NominalGEE(_MulticategoryGEE, GEE):
         extras = _match_extra_rows(
             type(self).__name__,
             endog,
-            {"groups": groups, "time": time, "offset": offset, "weights": weights},
+            {
+                "groups": groups,
+                "time": time,
+                "offset": offset,
+                "weights": weights,
+                "dep_data": dep_data,
+            },
             kwargs,
         )
         groups, time = extras["groups"], extras["time"]
         offset, weights = extras["offset"], extras["weights"]
+        dep_data = extras["dep_data"]
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
         # An offset with one column, such as df[["off"]], is used as a 1d
