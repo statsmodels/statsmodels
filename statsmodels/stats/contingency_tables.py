@@ -43,6 +43,7 @@ from statsmodels.tools._validation import (
     string_like,
 )
 from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _make_df_square(table):
@@ -607,8 +608,7 @@ class SquareTable(Table):
 
         Notes
         -----
-        The implementation is based on the SAS documentation. R includes
-        it in `mcnemar.test` if the table is not 2 by 2.  However a more
+        The implementation is based on the SAS documentation. A more
         direct generalization of the McNemar test to larger tables is
         provided by the homogeneity test (TableSymmetry.homogeneity).
 
@@ -712,7 +712,7 @@ class SquareTable(Table):
             warnings.warn(
                 "Unable to invert covariance matrix",
                 sm_exceptions.SingularMatrixWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             b = _Bunch()
             b.statistic = np.nan
@@ -1302,7 +1302,7 @@ class StratifiedTable:
         ----------
         correction : bool, optional
             If True, use the continuity correction when calculating the
-            test statistic. As in R's ``mantelhaen.test``, the correction of
+            test statistic. The correction of
             0.5 is applied only if ``|sum(a - E(a))| >= 0.5``, where the sum
             is over the strata and ``E(a)`` is the expected count of the
             upper left cell under the null hypothesis. Otherwise the
@@ -1880,7 +1880,7 @@ def mcnemar(table, exact=True, correction=True):
         test statistic for large sample sizes.
     correction : bool, optional
         If True, then a continuity correction is used for the chisquare
-        distribution (if exact is False.) As in R's ``mcnemar.test``, the
+        distribution (if exact is False.) The
         correction is not applied if the two off-diagonal counts are equal.
 
         .. versionchanged:: 0.16.0
@@ -1916,7 +1916,7 @@ def mcnemar(table, exact=True, correction=True):
     identical, except for continuity correction.
 
     If both off-diagonal counts are 0, there is nothing to test. The
-    statistic and the p-value are nan (0 / 0, as in R) if exact is False,
+    statistic and the p-value are nan (0 / 0) if exact is False,
     with or without the correction, and the p-value is 1 if exact is True.
     """
 
@@ -2059,7 +2059,7 @@ def cochrans_q(x, return_object=None):
             ".pvalue and .df. Stop passing return_object to silence this "
             "warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     x = array_like(x, "x")

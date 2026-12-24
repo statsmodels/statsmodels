@@ -25,6 +25,7 @@ from statsmodels.stats._multicomp import (
     _varcorrection_pairs_unbalanced,
     _varcorrection_pairs_unequal,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 _MOVED = ("MultiComparison", "TukeyHSDResults", "tukeyhsd")
 
@@ -36,7 +37,7 @@ def __getattr__(name):
             f"statsmodels.stats.multicomp.{name}. The old location is "
             "deprecated and will be removed in statsmodels 0.18.0.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return getattr(_multicomp, name)
     if name in _DEPRECATED_TABLE:
@@ -46,7 +47,6 @@ def __getattr__(name):
 
 
 def _warn_deprecated(name, replacement=None, module=None):
-    # stacklevel=3: the caller of the deprecated function
     if module is None:
         module = "statsmodels.sandbox.stats.multicomp"
     if replacement is None:
@@ -59,7 +59,7 @@ def _warn_deprecated(name, replacement=None, module=None):
             f"{module}.{name} is deprecated and will be removed in "
             f"statsmodels 0.18.0. Use {replacement} instead."
         )
-    warnings.warn(msg, FutureWarning, stacklevel=3)
+    warnings.warn(msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
 
 
 _STUDENTIZED_RANGE_PPF = "scipy.stats.studentized_range.ppf"

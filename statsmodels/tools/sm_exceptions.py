@@ -14,12 +14,29 @@ raised.
 import sys
 import warnings
 
-# Modules of decorators whose frames lie between a caller and the statsmodels
-# function that it called, such as the deprecate_kwarg of pandas
-_DECORATOR_MODULES = frozenset({"pandas.util._decorators"})
+# Modules whose frames lie between a caller and the statsmodels code that it
+# runs: decorators, such as the deprecate_kwarg of pandas, contextlib, which
+# runs option_context, and importlib.import_module
+_DECORATOR_MODULES = frozenset(
+    {"contextlib", "importlib", "pandas.util._decorators"}
+)
 # statsmodels modules whose functions only wrap the function called: the
 # results wrappers and the decorators of statsmodels.compat.pandas
 _WRAPPER_MODULES = frozenset({"statsmodels.base.wrapper", "statsmodels.compat.pandas"})
+# Packages that call a function which they were given, such as the objective of
+# a SciPy optimizer or the function of numpy.apply_along_axis. Their frames are
+# skipped only if statsmodels called them
+_CALLBACK_PACKAGES = ("joblib", "numpy", "pandas", "scipy")
+
+
+def _in_package(name, package):
+    return name == package or name.startswith(f"{package}.")
+
+
+def _is_import_frame(frame):
+    # The frames of the import system that warnings.warn does not count
+    filename = frame.f_code.co_filename
+    return "importlib" in filename and "_bootstrap" in filename
 
 
 def _walk_to_caller(frame):
@@ -38,23 +55,32 @@ def _walk_to_caller(frame):
         results wrapper or a decorator: the function that the caller called.
     level : int
         The stack level of the caller, counted from `frame`, which is 1.
+
+    Notes
+    -----
+    A package of `_CALLBACK_PACKAGES` that has no statsmodels frame further
+    out was not called by statsmodels, so its frame is the caller.
     """
     level = 1
     entry = frame
+    # The result if the callback package met last has no statsmodels caller
+    library_caller = None
     while frame.f_back is not None:
         name = frame.f_globals.get("__name__", "")
-        decorator = name in _DECORATOR_MODULES
-        in_library = decorator or (
-            (name == "statsmodels" or name.startswith("statsmodels."))
-            and ".tests." not in name
-        )
-        if not in_library:
-            break
-        if not decorator and name not in _WRAPPER_MODULES:
-            entry = frame
+        if _in_package(name, "statsmodels") and ".tests." not in name:
+            library_caller = None
+            if name not in _WRAPPER_MODULES:
+                entry = frame
+        elif name not in _DECORATOR_MODULES:
+            if not any(_in_package(name, package) for package in _CALLBACK_PACKAGES):
+                break
+            if library_caller is None:
+                library_caller = entry, level
         frame = frame.f_back
+        while frame.f_back is not None and _is_import_frame(frame):
+            frame = frame.f_back
         level += 1
-    return entry, level
+    return library_caller or (entry, level)
 
 
 def _stacklevel_outside_statsmodels():
@@ -64,9 +90,11 @@ def _stacklevel_outside_statsmodels():
     The result is meant for the ``stacklevel`` argument of ``warnings.warn`` in
     the function that calls this helper, so that the warning is attributed to
     user code and not to one of the many statsmodels frames between the user
-    and the warning. Modules in a ``tests`` package are treated as user code.
-    The frames of decorators of pandas, such as ``deprecate_kwarg``, which
-    wraps some statsmodels functions, are skipped.
+    and the warning. Every warning that statsmodels issues uses it. Modules in
+    a ``tests`` package are treated as user code. The frames of decorators,
+    such as the ``deprecate_kwarg`` of pandas, of ``contextlib`` and of
+    ``importlib`` are skipped, and so are those of joblib, NumPy, pandas and
+    SciPy when statsmodels called them.
     """
     return _walk_to_caller(sys._getframe(1))[1]
 

@@ -13,6 +13,7 @@ from statsmodels.base.data import PandasData
 from statsmodels.iolib.summary import SimpleTable, Summary
 from statsmodels.tools._validation import array_like, is_bool_like, is_int_like
 from statsmodels.tools.docstring import Docstring, Parameter, indent
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.base.prediction import PredictionResults
 from statsmodels.tsa.base.tsa_model import get_index_loc, get_prediction_index
 from statsmodels.tsa.seasonal import STL, DecomposeResult
@@ -557,7 +558,7 @@ class STLForecastResults:
                 "The variance of the predicted mean is not available using "
                 f"the {self.model.__class__.__name__} model class.",
                 UserWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             var_pred_mean = np.nan + mean.copy()
         return PredictionResults(

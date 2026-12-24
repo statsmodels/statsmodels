@@ -324,20 +324,6 @@ class TestParzeneHsheather(CheckModelResultsMixin):
         cls.res1, cls.res2 = setup_fun("par", "hsheather")
 
 
-# class TestTriangleBofinger(CheckModelResultsMixin):
-#    @classmethod
-#    def setup_class(cls):
-#        cls.res1, cls.res2 = setup_fun('tri', 'bofinger')
-
-# class TestTriangleChamberlain(CheckModelResultsMixin):
-#    @classmethod
-#    def setup_class(cls):
-#        cls.res1, cls.res2 = setup_fun('tri', 'chamberlain')
-
-# class TestTriangleHsheather(CheckModelResultsMixin):
-#    @classmethod
-#    def setup_class(cls):
-#        cls.res1, cls.res2 = setup_fun('tri', 'hsheather')
 
 
 # R 4.6.2, quantreg 6.1:

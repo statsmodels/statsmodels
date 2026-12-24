@@ -9,8 +9,6 @@ Notes:
    one-step, step-up and step-down procedures
  - FDR does not look really better then Bonferoni in the MC examples that I tried
 update:
- - now tested against R, stats and multtest,
-   I have all of their methods for p-value correction
  - getting Hommel was impossible until I found reference for pvalue correction
  - now, since I have p-values correction, some of the original tests (rej/norej)
    implementation is not really needed anymore. I think I keep it for reference.
@@ -75,7 +73,10 @@ from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats._dunnett_t3 import _dunnett_t3
 from statsmodels.stats.oneway import _match_groups
 from statsmodels.tools._validation import array_like, float_like, string_like
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 class _GroupsStats:
@@ -603,7 +604,7 @@ class MultiComparison:
                 warnings.warn(
                     "group_order does not contain all groups: dropping observations",
                     ValueWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
                 mask_keep = self.groupintlab != -999
@@ -639,7 +640,7 @@ class MultiComparison:
             "and will be removed in statsmodels 0.18.0. Use scipy.stats.rankdata "
             "instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self._getranks()
 
@@ -673,7 +674,7 @@ class MultiComparison:
             "and will be removed in statsmodels 0.18.0. Use "
             "MultiComparison.allpairtest with scipy.stats.mannwhitneyu instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self._getranks()
         tot = self.nobs
@@ -1201,7 +1202,8 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
     >>> res[8].round(4)
     array([0.6247, 0.0418, 0.9677, 0.3642, 0.8715, 0.1033])
     """
-    mean_all = np.asarray(mean_all)
+    # differences of small integer means wrap around
+    mean_all = array_like(mean_all, "mean_all", dtype=np.floating)
     # check if or when other ones need to be arrays
 
     n_means = len(mean_all)

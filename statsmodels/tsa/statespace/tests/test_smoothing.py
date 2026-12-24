@@ -957,24 +957,17 @@ class TestMultivariateVARUnivariateSmoothing(TestMultivariateVARUnivariate):
 
 class TestVARAutocovariances:
     @classmethod
-    def setup_class(cls, which="mixed", *args, **kwargs):
+    def setup_class(cls, *args, **kwargs):
         # Data
         dta = datasets.macrodata.load_pandas().data
         dta.index = pd.date_range(start="1959-01-01", end="2009-7-01", freq="QS")
         obs = np.log(dta[["realgdp", "realcons", "realinv"]]).diff().iloc[1:]
 
-        if which == "all":
-            obs.iloc[:50, :] = np.nan
-            obs.iloc[119:130, :] = np.nan
-        elif which == "partial":
-            obs.iloc[0:50, 0] = np.nan
-            obs.iloc[119:130, 0] = np.nan
-        elif which == "mixed":
-            obs.iloc[0:50, 0] = np.nan
-            obs.iloc[19:70, 1] = np.nan
-            obs.iloc[39:90, 2] = np.nan
-            obs.iloc[119:130, 0] = np.nan
-            obs.iloc[119:130, 2] = np.nan
+        obs.iloc[0:50, 0] = np.nan
+        obs.iloc[19:70, 1] = np.nan
+        obs.iloc[39:90, 2] = np.nan
+        obs.iloc[119:130, 0] = np.nan
+        obs.iloc[119:130, 2] = np.nan
 
         # Create the model with typical state space
         mod = mlemodel.MLEModel(obs, k_states=3, k_posdef=3, **kwargs)

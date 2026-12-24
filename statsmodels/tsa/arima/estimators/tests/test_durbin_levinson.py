@@ -73,17 +73,14 @@ def test_nonstationary_series():
     assert_allclose(res[2].ar_params, desired_ar_params)
 
 
-@pytest.mark.xfail(reason="Different computation of variances")
 def test_nonstationary_series_variance():
-    # See `test_nonstationary_series`. This part of the test has been broken
-    # out as an xfail because we compute a different estimate of the variance
-    # from stats::ar.yw, but keeping the test in case we want to also implement
-    # that variance estimate in the future.
+    # See `test_nonstationary_series`. stats::ar.yw multiplies the variance by
+    # nobs / (nobs - ar_order - 1).
     endog = np.arange(1, 12) * 1.0
     res = durbin_levinson(endog, 2, demean=False).parameters
 
     desired_sigma2 = 15.36526603
-    assert_allclose(res[2].sigma2, desired_sigma2)
+    assert_allclose(res[2].sigma2 * 11 / (11 - 2 - 1), desired_sigma2)
 
 
 def test_invalid():

@@ -42,6 +42,7 @@ from statsmodels.stats.contrast import ContrastResults
 from statsmodels.tools._validation import array_like
 from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.docstring import indent
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _mom_olsex(params, model):
@@ -854,7 +855,7 @@ class TreatmentEffect:
             "statsmodels 0.18 is released. Create the outcome model and fit "
             "the selection model, then pass both to TreatmentEffect.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         raise NotImplementedError
 

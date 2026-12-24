@@ -20,6 +20,7 @@ from statsmodels.tools._validation import (
     string_like,
 )
 from statsmodels.tools._validation.labels import _match_to_first
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from ._smoothers_lowess import lowess as _lowess
 
@@ -32,7 +33,7 @@ def _number(value, name, validator):
             f"{int(value)} for now. A bool {name} will raise a TypeError "
             "after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         value = int(value)
     return validator(value, name)

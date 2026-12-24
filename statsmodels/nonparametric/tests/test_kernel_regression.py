@@ -1,4 +1,3 @@
-from pathlib import Path
 import pickle
 import warnings
 
@@ -255,18 +254,6 @@ class KernelRegressionTestBase:
             0,
         ]
 
-    def write2file(self, file_name, data):  # pragma: no cover
-        """Write some data to a csv file.  Only use for debugging!"""
-        import csv
-
-        data_file = csv.writer(Path(file_name).open("w", encoding="utf-8"))
-        data = np.column_stack(data)
-        nobs = max(np.shape(data))
-        K = min(np.shape(data))
-        data = np.reshape(data, (nobs, K))
-        for i in range(nobs):
-            data_file.writerow(list(data[i, :]))
-
 
 # the tests of the class pass the variables as a list, read with one
 # column per observation until the deprecation ends
@@ -397,9 +384,6 @@ class TestKernelReg(KernelRegressionTestBase):
         assert np.isnan(sm_mfx[:, 2]).all()
 
     @pytest.mark.slow
-    @pytest.mark.xfail(
-        reason="Test does not make much sense - always passes with very small bw."
-    )
     def test_mfx_nonlinear_ll_cvls(self):
         nobs = 200
         rs = np.random.RandomState(1234)
@@ -410,23 +394,19 @@ class TestKernelReg(KernelRegressionTestBase):
         b0 = 3
         b1 = 1.2
         b3 = 2.3
-        Y = b0 + b1 * C1 * C2 + b3 * C3 + noise
-        with pytest.warns(FutureWarning, match="After 0.18"):
-            model = nparam.KernelReg(
-                endog=[Y], exog=[C1, C2, C3], reg_type="ll", var_type="ccc", bw="cv_ls"
-            )
-        # Smoke test
-        assert isinstance(model.bw, float)
+        mean = b0 + b1 * C1 * C2 + b3 * C3
+        model = nparam.KernelReg(
+            endog=mean + noise,
+            exog=np.column_stack([C1, C2, C3]),
+            reg_type="ll",
+            var_type="ccc",
+            bw="cv_ls",
+        )
         sm_mean, sm_mfx = model.fit()
-        sm_R2 = model.r_squared()
-        assert isinstance(sm_R2, float)
-        # Theoretical marginal effects
-        mfx1 = b1 * C2
-        mfx2 = b1 * C1
-        npt.assert_allclose(sm_mean, Y, rtol=2e-1)
-
-        npt.assert_allclose(sm_mfx[:, 0], mfx1, rtol=2e-1)
-        npt.assert_allclose(sm_mfx[0:10, 1], mfx2[0:10], rtol=2e-1)
+        # The estimates follow the noiseless mean and the marginal effects
+        assert np.corrcoef(sm_mean, mean)[0, 1] > 0.98
+        assert np.corrcoef(sm_mfx[:, 0], b1 * C2)[0, 1] > 0.9
+        assert np.corrcoef(sm_mfx[:, 1], b1 * C1)[0, 1] > 0.9
 
     @pytest.mark.joblib
     @pytest.mark.slow
@@ -483,9 +463,8 @@ class TestKernelReg(KernelRegressionTestBase):
         C2 = rs.normal(2, 1, size=(nobs,))
         noise = rs.normal(size=(nobs,))
         Y = 0.3 + 1.2 * C1 - 0.9 * C2 + noise
-        # self.write2file('RegData.csv', (Y, C1, C2))
 
-        # CODE TO PRODUCE BANDWIDTH ESTIMATION IN R
+        # CODE TO PRODUCE BANDWIDTH ESTIMATION IN R, with Y, C1, C2 in RegData.csv
         # library(np)
         # data <- read.csv('RegData.csv', header=FALSE)
         # bw <- npregbw(formula=data$V1 ~ data$V2 + data$V3,
@@ -1448,7 +1427,7 @@ def test_kernelreg_invalid_bw_raises():
     # producing an absurd bandwidth (~9.7e6)
     y = np.linspace(-1.0, 1.0, 50)
     x = np.linspace(-2.0, 2.0, 50)[:, None]
-    with pytest.raises(ValueError, match="bw must be one of"):
+    with pytest.raises(ValueError, match="bw must be one of: 'cv_ls'"):
         KernelReg(y, x, "c", bw="bogus")
     # negative and nan bandwidths were accepted and produced a nan fit
     x2 = np.column_stack((x, x))

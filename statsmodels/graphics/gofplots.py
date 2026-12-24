@@ -10,6 +10,7 @@ from statsmodels.distributions import ECDF
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tools.tools import add_constant
 
 from . import utils
@@ -388,7 +389,7 @@ class ProbPlot:
                 "deprecated and will raise a ValueError after statsmodels 0.18 "
                 'is released. Use line="45" or line="r".',
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if other is not None:
             check_other = isinstance(other, ProbPlot)
@@ -1113,10 +1114,7 @@ def _do_plot(x, y, dist=None, line=None, ax=None, fmt="b", step=False, **kwargs)
     else:
         ax.plot(*args, **plot_style)
     if line:
-        if line not in ["r", "q", "45", "s"]:
-            msg = f"{line} option for line not understood"
-            raise ValueError(msg)
-
+        line = string_like(line, "line", options=("r", "q", "45", "s"), lower=False)
         qqline(ax, line, x=x, y=y, dist=dist)
 
     return fig, ax

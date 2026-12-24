@@ -129,13 +129,6 @@ def test_describe_removed():
     assert "Describe" not in sms.__all__
     assert not hasattr(sms, "Describe")
 
-
-data5 = [
-    [25, "Bob", True, 1.2],
-    [41, "John", False, 0.5],
-    [30, "Alice", True, 0.3],
-]
-
 data1 = np.array(
     [(1, 2, "a", "aa"), (2, 3, "b", "bb"), (2, 4, "b", "cc")],
     dtype=[
@@ -146,10 +139,6 @@ data1 = np.array(
     ],
 )
 data2 = np.array([(1, 2), (2, 3), (2, 4)], dtype=[("alpha", float), ("beta", float)])
-
-data3 = np.array([[1, 2, 4, 4], [2, 3, 3, 3], [2, 4, 4, 3]], dtype=float)
-
-data4 = np.array([[1, 2, 3, 4, 5, 6], [6, 5, 4, 3, 2, 1], [9, 9, 9, 9, 9, 9]])
 
 
 def test_description_exceptions():

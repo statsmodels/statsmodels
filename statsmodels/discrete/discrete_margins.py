@@ -9,6 +9,7 @@ from scipy.stats import norm
 
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # margeff helper functions ####
 # NOTE: todo marginal effects for group 2
@@ -642,7 +643,7 @@ def margeff():
         "and will be removed after statsmodels 0.18 is released. Use the "
         "get_margeff method of the results of a discrete model.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     raise NotImplementedError
 
@@ -706,7 +707,7 @@ class Margins:
             "released. Use the get_margeff method of the results of a "
             "discrete model.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self._cache = {}
         self.results = results

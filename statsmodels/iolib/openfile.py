@@ -6,6 +6,7 @@ import warnings
 from numpy.lib._iotools import _is_string_like
 
 from statsmodels.tools._validation import string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class EmptyContextManager:
@@ -99,7 +100,7 @@ def get_file_obj(fname, mode="r", encoding=None):
             f"{exc}. A mode and an encoding that are not str are deprecated "
             "and will raise a TypeError after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if _is_string_like(fname):
         fname = Path(fname)
@@ -136,7 +137,7 @@ def _open_gzip(path, mode, encoding):
                 "statsmodels 0.18 is released. Remove the .gz extension from "
                 "the name of the file to use it as an uncompressed file.",
                 FutureWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return path.open(mode=mode, encoding=encoding)
     return gzip.open(path, mode, encoding=encoding)

@@ -18,7 +18,10 @@ from scipy import optimize
 from scipy.stats import chi2
 
 from statsmodels.tools._validation import array_like, bool_like, float_like
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 from .descriptive import _legacy_arg, _legacy_number, _OptFuncts
 from .elregress import _param_units
@@ -350,7 +353,7 @@ class ANOVA(_ANOVAOpt):
                     "converge, so the statistic may be too large and the "
                     "p-value too small.",
                     ConvergenceWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             if not self._converged:
                 warnings.warn(
@@ -358,7 +361,7 @@ class ANOVA(_ANOVAOpt):
                     "converge at the common mean, so the weights do not meet the "
                     "hypothesis and the statistic may be wrong.",
                     ConvergenceWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         # 1 - chi2.cdf(llr, df) loses the upper tail to cancellation
         pval = chi2.sf(llr, df)
@@ -373,7 +376,7 @@ class ANOVA(_ANOVAOpt):
                 "result_object=False to keep the current behavior and "
                 "silence this warning.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if result_object or return_weights:
             return ANOVAResult(llr, pval, mu_common, self.new_weights)

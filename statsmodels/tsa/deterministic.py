@@ -24,6 +24,7 @@ from statsmodels.tools._validation import (
     string_like,
 )
 from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.tsatools import freq_to_period
 
 if TYPE_CHECKING:
@@ -196,7 +197,7 @@ class DeterministicTerm(ABC):
             "extending. The index is set will contain the position relative "
             "to the data length.",
             UserWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         nobs = index.shape[0]
         return pd.RangeIndex(nobs + 1, nobs + steps + 1)

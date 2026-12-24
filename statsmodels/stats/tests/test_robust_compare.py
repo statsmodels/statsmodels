@@ -11,9 +11,6 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pytest
 
-# TODO: scipy trim1 is not compatible anymore with my old unit tests
-from scipy.stats import trim1
-
 import statsmodels.stats.oneway as smo
 from statsmodels.stats.robust_compare import TrimmedMean, trim_mean, trimboth
 from statsmodels.tools.testing import Holder
@@ -22,13 +19,6 @@ from statsmodels.tools.testing import Holder
 class Test_Trim:
     # test trim functions
     # taken from scipy and adjusted
-    def t_est_trim1(self):
-        a = np.arange(11)
-        assert_equal(trim1(a, 0.1), np.arange(10))
-        assert_equal(trim1(a, 0.2), np.arange(9))
-        assert_equal(trim1(a, 0.2, tail="left"), np.arange(2, 11))
-        assert_equal(trim1(a, 3 / 11.0, tail="left"), np.arange(3, 11))
-
     def test_trimboth(self):
         a = np.arange(11)
         a2 = np.arange(24).reshape(6, 4)

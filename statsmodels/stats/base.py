@@ -11,6 +11,7 @@ import warnings
 
 import numpy as np
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tools.testing import Holder
 
 
@@ -43,7 +44,7 @@ class HolderTuple(Holder):
             "statsmodels. It will be removed after statsmodels 0.17 is "
             "released. Use a documented NamedTuple result class instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         super().__init__(**kwds)
         if tuple_ is not None:

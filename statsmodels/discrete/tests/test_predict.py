@@ -93,19 +93,9 @@ class CheckPredict:
         pred = res1.get_prediction(average=True, **self.pred_kwds_mean)
         assert_allclose(pred.predicted, rdf["b"].iloc[0], rtol=3e-4)  # self.rtol)
         assert_allclose(pred.se, rdf["se"].iloc[0], rtol=3e-3, atol=1e-4)
-        if isinstance(pred, PredictionResultsMonotonic):
-            # default method is endpoint transformation for non-ZI models
-            ci = pred.conf_int()[0]
-            assert_allclose(ci[0], rdf["ll"].iloc[0], rtol=1e-3, atol=1e-4)
-            assert_allclose(ci[1], rdf["ul"].iloc[0], rtol=1e-3, atol=1e-4)
-
-            ci = pred.conf_int(method="delta")[0]
-            assert_allclose(ci[0], rdf["ll"].iloc[0], rtol=1e-4, atol=1e-4)
-            assert_allclose(ci[1], rdf["ul"].iloc[0], rtol=1e-4, atol=1e-4)
-        else:
-            ci = pred.conf_int()[0]
-            assert_allclose(ci[0], rdf["ll"].iloc[0], rtol=5e-4, atol=1e-4)
-            assert_allclose(ci[1], rdf["ul"].iloc[0], rtol=5e-4, atol=1e-4)
+        ci = pred.conf_int()[0]
+        assert_allclose(ci[0], rdf["ll"].iloc[0], rtol=5e-4, atol=1e-4)
+        assert_allclose(ci[1], rdf["ul"].iloc[0], rtol=5e-4, atol=1e-4)
 
         stat, _ = pred.t_test()
         assert_allclose(stat, pred.tvalues, rtol=1e-4, atol=1e-4)

@@ -440,16 +440,6 @@ class TestGlmGaussian(CheckModelResultsMixin):
         )
 
 
-# FIXME: enable or delete
-#    def setup_method(self):
-#        if skipR:
-#            raise SkipTest, "Rpy not installed."
-#        Gauss = r.gaussian
-#        self.res2 = RModel(self.data.endog, self.data.exog, r.glm, family=Gauss)
-#        self.res2.resids = np.array(self.res2.resid)[:,None]*np.ones((1,5))
-#        self.res2.null_deviance = 185008826 # taken from R. Rpy bug?
-
-
 class TestGlmGaussianGradient(TestGlmGaussian):
     @classmethod
     def setup_class(cls):
@@ -510,15 +500,6 @@ class TestGaussianLog(CheckModelResultsMixin):
         cls.res2 = GaussianLog()
 
 
-# FIXME: enable or delete
-#    def setup(cls):
-#        if skipR:
-#            raise SkipTest, "Rpy not installed"
-#        GaussLogLink = r.gaussian(link = "log")
-#        GaussLog_Res_R = RModel(cls.lny, cls.X, r.glm, family=GaussLogLink)
-#        cls.res2 = GaussLog_Res_R
-
-
 class TestGaussianInverse(CheckModelResultsMixin):
     @classmethod
     def setup_class(cls):
@@ -545,15 +526,6 @@ class TestGaussianInverse(CheckModelResultsMixin):
         from .results.results_glm import GaussianInverse
 
         cls.res2 = GaussianInverse()
-
-
-# FIXME: enable or delete
-#    def setup(cls):
-#        if skipR:
-#            raise SkipTest, "Rpy not installed."
-#        InverseLink = r.gaussian(link = "inverse")
-#        InverseLink_Res_R = RModel(cls.y_inv, cls.X, r.glm, family=InverseLink)
-#        cls.res2 = InverseLink_Res_R
 
 
 class TestGlmBinomial(CheckModelResultsMixin):
@@ -715,33 +687,6 @@ def test_resid_working_binomial_counts(link):
     assert_allclose(np.asarray(res3.resid_working), resid_working, rtol=1e-8)
 
 
-# FIXME: enable/xfail/skip or delete
-# TODO:
-# Non-Canonical Links for the Binomial family require the algorithm to be
-# slightly changed
-# class TestGlmBinomialLog(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBinomialLogit(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBinomialProbit(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBinomialCloglog(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBinomialPower(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBinomialLoglog(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBinomialLogc(CheckModelResultsMixin):
-# TODO: need include logc link
-#    pass
-
-
 class TestGlmBernoulli(CheckModelResultsMixin, CheckComparisonMixin):
     @classmethod
     def setup_class(cls):
@@ -801,28 +746,6 @@ class TestGlmBernoulli(CheckModelResultsMixin, CheckComparisonMixin):
         assert isinstance(cmd_r, str)
 
 
-# class TestGlmBernoulliIdentity(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBernoulliLog(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBernoulliProbit(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBernoulliCloglog(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBernoulliPower(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmBernoulliLoglog(CheckModelResultsMixin):
-#    pass
-
-# class test_glm_bernoulli_logc(CheckModelResultsMixin):
-#    pass
-
-
 class TestGlmGamma(CheckModelResultsMixin):
 
     @classmethod
@@ -869,16 +792,6 @@ class TestGlmGammaLog(CheckModelResultsMixin):
         cls.res2 = res2
 
 
-# FIXME: enable or delete
-#    def setup(cls):
-#        if skipR:
-#            raise SkipTest, "Rpy not installed."
-#        cls.res2 = RModel(cls.data.endog, cls.data.exog, r.glm,
-#            family=r.Gamma(link="log"))
-#        cls.res2.null_deviance = 27.92207137420696 # From R (bug in rpy)
-#        cls.res2.bic = -154.1582089453923 # from Stata
-
-
 class TestGlmGammaIdentity(CheckModelResultsMixin):
     @classmethod
     def setup_class(cls):
@@ -896,15 +809,6 @@ class TestGlmGammaIdentity(CheckModelResultsMixin):
             fam = sm.families.Gamma(link=sm.families.links.Identity())
             cls.res1 = GLM(res2.endog, res2.exog, family=fam).fit()
         cls.res2 = res2
-
-
-# FIXME: enable or delete
-#    def setup(cls):
-#        if skipR:
-#            raise SkipTest, "Rpy not installed."
-#        cls.res2 = RModel(cls.data.endog, cls.data.exog, r.glm,
-#            family=r.Gamma(link="identity"))
-#        cls.res2.null_deviance = 27.92207137420696 # from R, Rpy bug
 
 
 class TestGlmPoisson(CheckModelResultsMixin, CheckComparisonMixin):
@@ -929,13 +833,6 @@ class TestGlmPoisson(CheckModelResultsMixin, CheckComparisonMixin):
         # compare with discrete, start close to save time
         modd = discrete.Poisson(cls.data.endog, cls.data.exog)
         cls.resd = modd.fit(start_params=cls.res1.params * 0.9, disp=False)
-
-
-# class TestGlmPoissonIdentity(CheckModelResultsMixin):
-#    pass
-
-# class TestGlmPoissonPower(CheckModelResultsMixin):
-#    pass
 
 
 class TestGlmInvgauss(CheckModelResultsMixin):
@@ -988,16 +885,6 @@ class TestGlmInvgaussLog(CheckModelResultsMixin):
         cls.res2 = res2
 
 
-# FIXME: enable or delete
-#    def setup(cls):
-#        if skipR:
-#            raise SkipTest, "Rpy not installed."
-#        cls.res2 = RModel(cls.data.endog, cls.data.exog, r.glm,
-#            family=r.inverse_gaussian(link="log"))
-#        cls.res2.null_deviance = 335.1539777981053 # from R, Rpy bug
-#        cls.res2.llf = -12162.72308 # from Stata, R's has big rounding diff
-
-
 class TestGlmInvgaussIdentity(CheckModelResultsMixin):
     @classmethod
     def setup_class(cls):
@@ -1019,16 +906,6 @@ class TestGlmInvgaussIdentity(CheckModelResultsMixin):
         from .results.results_glm import InvGaussIdentity
 
         cls.res2 = InvGaussIdentity()
-
-
-# FIXME: enable or delete
-#    def setup(cls):
-#        if skipR:
-#            raise SkipTest, "Rpy not installed."
-#        cls.res2 = RModel(cls.data.endog, cls.data.exog, r.glm,
-#            family=r.inverse_gaussian(link="identity"))
-#        cls.res2.null_deviance = 335.1539777981053 # from R, Rpy bug
-#        cls.res2.llf = -12163.25545    # from Stata, big diff with R
 
 
 class TestGlmNegbinomial(CheckModelResultsMixin):
@@ -1064,28 +941,6 @@ class TestGlmNegbinomial(CheckModelResultsMixin):
         res2.aic_R += 2  # They do not count a degree of freedom for the scale
         cls.res2 = res2
         cls.has_edispersion = True
-
-
-# FIXME: enable or delete
-#    def setup_method(self):
-#        if skipR:
-#            raise SkipTest, "Rpy not installed"
-#        r.library('MASS')  # this does not work when done in rmodelwrap?
-#        self.res2 = RModel(self.data.endog, self.data.exog, r.glm,
-#                family=r.negative_binomial(1))
-#        self.res2.null_deviance = 27.8110469364343
-
-# FIXME: enable/xfail/skip or delete
-# class TestGlmNegbinomial_log(CheckModelResultsMixin):
-#    pass
-
-# FIXME: enable/xfail/skip or delete
-# class TestGlmNegbinomial_power(CheckModelResultsMixin):
-#    pass
-
-# FIXME: enable/xfail/skip or delete
-# class TestGlmNegbinomial_nbinom(CheckModelResultsMixin):
-#    pass
 
 
 class TestGlmPoissonOffset(CheckModelResultsMixin):
@@ -3540,11 +3395,7 @@ def test_regularized_start_outside_domain(name, kwds, rtol):
     with pytest.warns(DomainWarning):
         model = GLM(endog, exog, family=family, offset=offset)
     alpha = 0.01
-    with warnings.catch_warnings():
-        # The coordinate descent repeats the DomainWarning of the link for
-        # each coefficient and sweep
-        warnings.simplefilter("ignore", DomainWarning)
-        res = model.fit_regularized(alpha=alpha, **kwds)
+    res = model.fit_regularized(alpha=alpha, **kwds)
 
     # Fisher scoring for the minimum of
     # -llf / n + alpha * ((1 - w) * |params|**2 / 2 + w * |params|_1),
@@ -3564,6 +3415,143 @@ def test_regularized_start_outside_domain(name, kwds, rtol):
         params = params + np.linalg.solve(hess, grad)
     assert_equal(np.sign(params), sign)
     assert_allclose(res.params, params, rtol=rtol)
+
+
+def _elastic_net_case(name, seed):
+    # a model whose link does not respect the domain of the family
+    links = sm.families.links
+    rng = np.random.default_rng(seed)
+    if name == "invgauss-inverse":
+        exog = add_constant(rng.standard_normal((100, 2)))
+        mu = 1 / np.maximum(exog @ [1.0, 0.5, -0.4], 0.05)
+        endog = rng.wald(mu, 3.0)
+        family = sm.families.InverseGaussian(links.InversePower())
+    elif name == "binomial-log-normal":
+        # the least squares start has a mean above 1
+        exog = add_constant(rng.standard_normal((100, 2)))
+        mu = np.minimum(np.exp(exog @ [-1.0, 0.5, -0.3]), 0.97)
+        endog = (rng.uniform(size=100) < mu).astype(float)
+        family = sm.families.Binomial(links.Log())
+    else:
+        exog = add_constant(rng.uniform(-1, 1, size=(100, 2)))
+        if name == "binomial-log":
+            mu = np.exp(exog @ [-1.0, 0.6, -0.4])
+            endog = (rng.uniform(size=100) < mu).astype(float)
+            family = sm.families.Binomial(links.Log())
+        else:
+            endog = rng.poisson(exog @ [2.0, 1.2, -0.7]).astype(float)
+            family = sm.families.Poisson(links.Identity())
+    with pytest.warns(DomainWarning):
+        return GLM(endog, exog, family=family)
+
+
+def _elastic_net_objective(model, params, alpha, L1_wt):
+    # -llf / n + alpha * ((1 - L1_wt) * |params|**2 / 2 + L1_wt * |params|_1),
+    # infinite if a mean is outside of the domain
+    mu = model.predict(params)
+    upper = 1 if isinstance(model.family, sm.families.Binomial) else np.inf
+    if not np.all((mu >= 0) & (mu <= upper)):
+        return np.inf
+    penalty = (1 - L1_wt) * np.sum(params**2) / 2
+    penalty += L1_wt * np.sum(np.abs(params))
+    return -model.loglike(params, scale=1) / model.nobs + alpha * penalty
+
+
+def _assert_elastic_net_optimum(model, params, alpha, L1_wt):
+    # first order conditions of the minimum, from the gradient of -llf / n
+    mu = model.predict(params)
+    family = model.family
+    score = (model.endog - mu) / (family.variance(mu) * family.link.deriv(mu))
+    grad = -model.exog.T @ score / model.nobs + alpha * (1 - L1_wt) * params
+    active = params != 0
+    assert_allclose(
+        grad[active], -alpha * L1_wt * np.sign(params[active]), atol=1e-7
+    )
+    assert np.all(np.abs(grad[~active]) <= alpha * L1_wt + 1e-7)
+
+
+def test_elastic_net_domain_warning_once():
+    # The coordinate descent repeated the DomainWarning of the link for each
+    # of its internal models, about 150 times in this fit
+    rng = np.random.default_rng(0)
+    exog = add_constant(rng.uniform(0, 1, (200, 3)))
+    mu = 1 / (exog @ [0.5, 0.3, 0.2, 0.0])
+    endog = rng.gamma(5.0, mu / 5.0)
+    with pytest.warns(DomainWarning) as record:
+        model = GLM(endog, exog, family=sm.families.Gamma())
+    assert len(record) == 1
+
+    # 50 sweeps are not enough, which is warned about once
+    with pytest.warns(ConvergenceWarning, match="did not converge") as record:
+        res = model.fit_regularized(alpha=0.01, L1_wt=0.5)
+    assert len(record) == 1
+    assert not res.converged
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = model.fit_regularized(alpha=0.01, L1_wt=0.5, maxiter=500)
+    assert res.converged
+    _assert_elastic_net_optimum(model, res.params, 0.01, 0.5)
+
+
+@pytest.mark.parametrize(
+    "name, seed, alpha, L1_wt",
+    [
+        ("poisson-identity", 3, 0.02, 0.5),
+        ("binomial-log", 2, 0.1, 1.0),
+        ("binomial-log", 13, 0.02, 0.5),
+    ],
+)
+def test_elastic_net_step_outside_domain(name, seed, alpha, L1_wt):
+    # A step of the coordinate descent left the domain of the family, and the
+    # line search raised BracketError
+    model = _elastic_net_case(name, seed)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = model.fit_regularized(alpha=alpha, L1_wt=L1_wt)
+    assert res.converged
+    _assert_elastic_net_optimum(model, res.params, alpha, L1_wt)
+
+
+@pytest.mark.parametrize(
+    "name, seed, alpha, L1_wt",
+    [
+        ("poisson-identity", 5, 0.02, 0.5),
+        ("binomial-log", 8, 0.02, 0.5),
+        ("binomial-log-normal", 13, 0.02, 0.5),
+        # converged, with a negative mean
+        ("invgauss-inverse", 1, 0.1, 1.0),
+    ],
+)
+def test_elastic_net_domain_boundary(name, seed, alpha, L1_wt):
+    # The minimum is on the boundary of the domain. The estimates stay in the
+    # domain and cannot be improved one at a time, but the coordinate descent
+    # does not claim that they are the minimum
+    model = _elastic_net_case(name, seed)
+    with pytest.warns(ConvergenceWarning, match="did not converge") as record:
+        res = model.fit_regularized(alpha=alpha, L1_wt=L1_wt)
+    assert len(record) == 1
+    assert not res.converged
+    value = _elastic_net_objective(model, res.params, alpha, L1_wt)
+    assert np.isfinite(value)
+    steps = np.logspace(-10, 0, 41)
+    for k in range(res.params.shape[0]):
+        for step in np.r_[-steps, steps]:
+            params = res.params.copy()
+            params[k] += step
+            other = _elastic_net_objective(model, params, alpha, L1_wt)
+            assert other >= value - 1e-8
+
+
+def test_elastic_net_start_params_outside_domain():
+    # Estimates outside of the domain of the family are not converged
+    model = _elastic_net_case("invgauss-inverse", 1)
+    start = np.array([0.0, -0.01, -0.02])
+    assert np.any(model.predict(start) < 0)
+    with pytest.warns(ConvergenceWarning, match="did not converge"):
+        res = model.fit_regularized(alpha=0.1, start_params=start)
+    assert np.any(model.predict(res.params) < 0)
+    assert not res.converged
 
 
 @pytest.mark.parametrize(
