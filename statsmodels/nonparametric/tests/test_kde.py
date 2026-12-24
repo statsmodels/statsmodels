@@ -902,6 +902,18 @@ def test_entropy_infinite_domain_kernel():
     assert np.isfinite(kde.entropy)
 
 
+@pytest.mark.parametrize("fft", [True, False])
+def test_entropy_infinite_domain_kernel_does_not_depend_on_location(fft):
+    # quad over (-inf, inf) missed a density far from 0 and returned ~0
+    # GH#1313
+    x = np.random.default_rng(0).normal(0, 7, size=5000)
+    centred = KDE(x).fit(kernel="gau", fft=fft).entropy
+    shifted = KDE(x + 100).fit(kernel="gau", fft=fft).entropy
+
+    npt.assert_allclose(shifted, centred, rtol=1e-6)
+    npt.assert_allclose(centred, 0.5 * np.log(2 * np.pi * np.e * 49), rtol=1e-2)
+
+
 @pytest.mark.parametrize("kernel", ["epa", "tri", "uni"])
 def test_evaluate_outside_support(kernel):
     # GH 7195: for bounded-support kernels, evaluate() returned nan when an
