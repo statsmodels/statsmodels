@@ -630,11 +630,9 @@ class RecursiveLSResults(MLEResults):
            :math:`\hat \sigma` excludes the periods in which the dependent
            variable is missing. It included them with a zero residual.
 
-        Due to differences in the way :math:`\hat \sigma` is calculated, the
-        output of this function differs slightly from the output in the
-        R package strucchange and the Stata contributed .ado file cusum6. The
-        calculation in this package is consistent with the description of
-        Brown et al. (1975)
+        The calculation of :math:`\hat \sigma` is consistent with the
+        description of Brown et al. (1975). Other software can calculate it
+        differently, which gives slightly different results.
 
         References
         ----------

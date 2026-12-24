@@ -139,8 +139,7 @@ class QuantReg(RegressionModel):
 
             - robust : heteroskedasticity robust standard errors based on a
               kernel estimate of the density of the errors at each
-              observation (Powell 1991). This is the ``se="ker"`` method of
-              R's quantreg.
+              observation (Powell 1991).
             - iid : iid errors (as in Stata 12)
 
             .. versionchanged:: 0.16.0
@@ -184,8 +183,8 @@ class QuantReg(RegressionModel):
             Scale that converts the bandwidth from the probability scale to
             the scale of the residuals:
 
-            - resid : ``min(std(resid), iqr(resid) / 1.34)``, as in R's
-              quantreg and Koenker (2005).
+            - resid : ``min(std(resid), iqr(resid) / 1.34)``, as in
+              Koenker (2005).
             - endog : ``min(std(endog), iqr(resid) / 1.34)``, the bandwidth
               used before statsmodels 0.16.0.
             - None : ``resid``, with a FutureWarning that the bandwidth
@@ -247,7 +246,7 @@ class QuantReg(RegressionModel):
             warnings.warn(
                 "The kernel bandwidth of QuantReg is scaled by the standard "
                 "deviation of the residuals since statsmodels 0.16.0, as in "
-                "R's quantreg. It used the standard deviation of endog, so "
+                "Koenker (2005). It used the standard deviation of endog, so "
                 "the standard errors, bandwidth and sparsity can differ from "
                 "earlier versions. Pass bandwidth_scale=\"resid\" to silence "
                 "this warning, or bandwidth_scale=\"endog\" for the earlier "
@@ -261,7 +260,7 @@ class QuantReg(RegressionModel):
             warnings.warn(
                 "bandwidth_scale=\"endog\" is deprecated and will be removed "
                 "in statsmodels 0.18.0. The residuals give the scale used by "
-                "R's quantreg and Koenker (2005).",
+                "Koenker (2005).",
                 FutureWarning,
                 stacklevel=2,
             )
@@ -508,8 +507,7 @@ def hall_sheather(n, q, alpha=0.05):
            \left(\frac{1.5 \phi(z_q)^2}{2 z_q^2 + 1}\right)^{1/3}
 
     where :math:`z_p` is the :math:`p` quantile and :math:`\phi` the density
-    of the standard normal distribution. It is the same as
-    ``bandwidth.rq(q, n, hs=TRUE, alpha=alpha)`` in the R package quantreg.
+    of the standard normal distribution.
 
     References
     ----------
@@ -555,8 +553,7 @@ def bofinger(n, q):
            \left(\frac{4.5 \phi(z_q)^4}{(2 z_q^2 + 1)^2}\right)^{1/5}
 
     where :math:`z_q` is the :math:`q` quantile and :math:`\phi` the density
-    of the standard normal distribution. It is the same as
-    ``bandwidth.rq(q, n, hs=FALSE)`` in the R package quantreg.
+    of the standard normal distribution.
 
     .. versionchanged:: 0.16.0
 
@@ -894,7 +891,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
     standard deviation, and 1 if the starting residuals are constant.
 
     The bandwidth of the kernel covariance is scaled by the residuals, as in
-    R's quantreg and ``QuantReg.fit(bandwidth_scale="resid")``.
+    ``QuantReg.fit(bandwidth_scale="resid")``.
 
     The smoothed objective is not a log-likelihood, so ``llf``, ``aic`` and
     ``bic`` of the results are NaN.

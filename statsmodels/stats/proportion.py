@@ -302,7 +302,7 @@ def proportion_confint(
     which has discrete steps. The two-sided p-value is not monotone in the
     proportion, so that the set of proportions that the test does not reject
     can have gaps. The interval is the smallest interval that contains all of
-    them, as in the R package exactci.
+    them.
 
     .. versionchanged:: 0.16.0
 
@@ -2093,9 +2093,8 @@ def proportions_chisquare(count, nobs, value=None):
     Recent version of scipy.stats have a chisquare test for independence in
     contingency tables.
 
-    This function provides a similar interface to chisquare tests as
-    ``prop.test`` in R, however without the option for Yates continuity
-    correction.
+    This function provides an interface to the chisquare tests for
+    proportions, without the option for Yates continuity correction.
 
     count can be the count for the number of events for a single proportion,
     or the counts for several independent proportions. If value is given, then
@@ -2690,10 +2689,6 @@ def confint_proportions_paired(table, method="newcomb", alpha=0.05):
 
     The interval always lies within ``[-1, 1]`` and has positive width even
     when all pairs are concordant. The Wald interval is not bounded.
-
-    The results have been verified against the R packages ``ratesci``
-    (``moverpairci`` with Wilson base and the phi correction) and
-    ``PropCIs`` (``diffpropci.Wald.mp``).
 
     .. versionchanged:: 0.16.0
 

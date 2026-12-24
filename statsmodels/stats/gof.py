@@ -133,8 +133,7 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
 
     A cell with zero observed and zero expected count gives ``nan`` for every
     exponent, including ``lambd=0``, with a ``RuntimeWarning``, as in
-    `scipy.stats.power_divergence`. ``DescTools::GTest`` in R counts such a
-    cell as 0 in the G statistic.
+    `scipy.stats.power_divergence`.
 
     .. versionchanged:: 0.16.0
 

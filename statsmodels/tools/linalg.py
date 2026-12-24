@@ -122,7 +122,7 @@ def transf_constraints(constraints):
     API not stable and will most likely change.
 
     The code for this function was taken from patsy spline handling, and
-    corresponds to the reparameterization used by Wood in R's mgcv package.
+    corresponds to the reparameterization used by Wood (2006).
 
     See Also
     --------
