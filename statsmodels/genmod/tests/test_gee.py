@@ -1107,10 +1107,6 @@ class TestGEE:
             assert_almost_equal(mdf.params, cf[j], decimal=6)
             assert_almost_equal(mdf.standard_errors(), se[j], decimal=6)
 
-        # FIXME: do not leave commented-out
-        # Check for run-time exceptions in summary
-        # print(mdf.summary())
-
     def test_autoregressive(self):
 
         dep_params_true = [0, 0.589208623896, 0.559823804948]

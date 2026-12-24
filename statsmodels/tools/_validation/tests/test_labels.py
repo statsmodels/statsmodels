@@ -14,17 +14,17 @@ from pandas.testing import assert_frame_equal, assert_index_equal, assert_series
 import pytest
 
 from statsmodels import option_context
-from statsmodels.tools.sm_exceptions import (
-    LabelMatchingWarning,
-    _public_entry,
-    _stacklevel_outside_statsmodels,
-)
-from statsmodels.tools.validation import LabelMatch, is_default_index, match_by_labels
-from statsmodels.tools.validation.labels import (
+from statsmodels.tools._validation import LabelMatch, is_default_index, match_by_labels
+from statsmodels.tools._validation.labels import (
     _inputs_paired,
     _match_elementwise,
     _match_to_first,
     _wrap_results,
+)
+from statsmodels.tools.sm_exceptions import (
+    LabelMatchingWarning,
+    _public_entry,
+    _stacklevel_outside_statsmodels,
 )
 
 OPTION = "future.match_labels"
@@ -953,7 +953,7 @@ def _library():
     # The functions above as if they were statsmodels code, which the warning
     # skips to point at the first caller outside statsmodels
     namespace = {
-        "__name__": "statsmodels.tools.validation._library",
+        "__name__": "statsmodels.tools._validation._library",
         "_match_elementwise": _match_elementwise,
         "match_by_labels": match_by_labels,
     }
@@ -1048,7 +1048,7 @@ def _decorated():
     # deprecate_kwarg of pandas, as KernelReg and the simulate methods of the
     # state space models are
     namespace = {
-        "__name__": "statsmodels.tools.validation._decorated",
+        "__name__": "statsmodels.tools._validation._decorated",
         "__builtins__": builtins,
         "warnings": warnings,
         "_stacklevel_outside_statsmodels": _stacklevel_outside_statsmodels,

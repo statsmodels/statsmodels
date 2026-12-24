@@ -44,7 +44,7 @@ from statsmodels.stats._lilliefors import (
     lilliefors,
 )
 from statsmodels.stats._results_store import ResultsStore
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     dict_like,
@@ -1014,8 +1014,8 @@ def acorr_ljungbox(
 
     References
     ----------
-    .. [*] Greene, W. "Econometric Analysis," 5th ed., Pearson, 2003.
-    .. [*] J. Carlos Escanciano, Ignacio N. Lobato
+    .. [1] Greene, W. "Econometric Analysis," 5th ed., Pearson, 2003.
+    .. [2] J. Carlos Escanciano, Ignacio N. Lobato
           "An automatic Portmanteau test for serial correlation".
           Volume 151, 2009.
 
@@ -2521,7 +2521,7 @@ def spec_white(resid, exog):
 
     References
     ----------
-    .. [*] White, H. (1980). A heteroskedasticity-consistent covariance matrix
+    .. [1] White, H. (1980). A heteroskedasticity-consistent covariance matrix
        estimator and a direct test for heteroscedasticity. Econometrica, 48:
        817-838.
     """

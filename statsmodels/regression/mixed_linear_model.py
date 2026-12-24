@@ -168,14 +168,14 @@ from statsmodels.formula._manager import FormulaManager, _match_constraint_label
 from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.tools import data as data_tools
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     SingularMatrixWarning,
     ValueWarning,
 )
-from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 _warn_cov_sing = "The random effects covariance matrix is singular."
 

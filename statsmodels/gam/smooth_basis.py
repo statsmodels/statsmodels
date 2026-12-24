@@ -17,15 +17,15 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.formula._manager import FormulaManager
-from statsmodels.tools.linalg import transf_constraints
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     float_like,
     is_bool_like,
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.linalg import transf_constraints
 
 # Obtain b splines from patsy
 

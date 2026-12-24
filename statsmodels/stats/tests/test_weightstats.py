@@ -53,19 +53,6 @@ class CheckExternalMixin:
     def get_descriptives(cls, ddof=0):
         cls.descriptive = DescrStatsW(cls.data, cls.weights, ddof)
 
-    # TODO: not a test, belongs elsewhere?
-    @classmethod
-    def save_data(cls, fname="data.csv"):
-        # Utility to get data into another package.
-        df = pd.DataFrame(index=np.arange(len(cls.weights)))
-        df["weights"] = cls.weights
-        if cls.data.ndim == 1:
-            df["data1"] = cls.data
-        else:
-            for k in range(cls.data.shape[1]):
-                df[f"data{k + 1:d}"] = cls.data[:, k]
-        df.to_csv(fname)
-
     def test_mean(self):
         mn = self.descriptive.mean
         assert_allclose(mn, self.mean, rtol=1e-4)

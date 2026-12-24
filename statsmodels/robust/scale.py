@@ -20,7 +20,7 @@ from scipy import stats
 from scipy.stats import norm as Gaussian
 
 from statsmodels.tools import tools
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     float_like,
     int_like,

@@ -18,13 +18,13 @@ import numpy as np
 from statsmodels.base.model import LikelihoodModelResults
 from statsmodels.genmod import cov_struct as cov_structs, families
 from statsmodels.genmod.generalized_estimating_equations import GEE
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
 )
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 _UNSUPPORTED = ("weights", "constraint")
 _RESERVED = ("family", "cov_struct", "missing", "update_dep")
@@ -244,7 +244,7 @@ class DistributedGEE:
 
     References
     ----------
-    .. [*] Lin, N. and Xi, R. (2011). Aggregated estimating equation
+    .. [1] Lin, N. and Xi, R. (2011). Aggregated estimating equation
        estimation. Statistics and Its Interface, 4(1), 73-83.
 
     Examples

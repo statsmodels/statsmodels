@@ -2,8 +2,8 @@ from statsmodels.compat.pandas import deprecate_kwarg
 
 import numpy as np
 
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation.validation import _check_complex
 
 
 def _make_index(prob, size, rng=None):

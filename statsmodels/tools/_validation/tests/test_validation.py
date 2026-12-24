@@ -4,13 +4,14 @@ from enum import IntEnum
 from fractions import Fraction
 import sys
 from types import MappingProxyType
+import typing
 import warnings
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     PandasWrapper,
     array_like,
     bool_like,
@@ -23,7 +24,7 @@ from statsmodels.tools.validation import (
     required_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import (
+from statsmodels.tools._validation.validation import (
     _check_complex,
     _right_squeeze,
     _to_float,
@@ -364,12 +365,10 @@ class TestArrayLike:
         a = array_like(x, "a", dtype=np.floating)
         assert a.dtype == complex
 
-    @pytest.mark.xfail(reason="Failing for now")
     def test_dot(self, use_pandas):
         data = gen_data(2, use_pandas)
-        a = array_like(data, "a")
-        assert not isinstance(a.T.dot(data), array_like)
-        assert not isinstance(a.T.dot(a), array_like)
+        a = array_like(data, "a", ndim=2)
+        assert type(a.T.dot(a)) is np.ndarray
 
     def test_slice(self, use_pandas):
         data = gen_data(2, use_pandas)
@@ -927,15 +926,34 @@ def test_int_like_error_message():
         int_like(2.5, "k", strict=True)
 
 
+REQUIRED_DEPRECATED = "required_int_like is deprecated"
+
+
 def test_required_int_like():
-    assert required_int_like(np.int64(3), "value") == 3
-    assert required_int_like(3.0, "value") == 3
-    with pytest.raises(TypeError, match="value must be integer_like"):
-        required_int_like(3.0, "value", strict=True)
-    with pytest.raises(TypeError, match="value must be integer_like"):
-        required_int_like(None, "value")
-    with pytest.raises(TypeError, match="value must be integer_like"):
-        required_int_like(np.True_, "value")
+    # Deprecated, but converts and raises as int_like with optional=False
+    with pytest.warns(FutureWarning, match=REQUIRED_DEPRECATED):
+        assert required_int_like(np.int64(3), "value") == 3
+    with pytest.warns(FutureWarning, match=REQUIRED_DEPRECATED):
+        assert required_int_like(3.0, "value") == 3
+    for value, strict in ((3.0, True), (None, False), (np.True_, False)):
+        with (
+            pytest.warns(FutureWarning, match=REQUIRED_DEPRECATED),
+            pytest.raises(TypeError, match="value must be integer_like"),
+        ):
+            required_int_like(value, "value", strict=strict)
+
+
+def test_required_int_like_warnings_point_at_caller():
+    # The deprecation and the FutureWarning of int_like for a size-1 array
+    line = sys._getframe().f_lineno + 2
+    with pytest.warns(FutureWarning) as record:
+        converted = required_int_like(np.array([3]), "value")
+    assert converted == 3
+    messages = [str(w.message) for w in record]
+    assert len(messages) == 2
+    assert any(m.startswith(REQUIRED_DEPRECATED) for m in messages)
+    assert any(m.startswith("Passing value of type ndarray") for m in messages)
+    assert all(w.filename == __file__ and w.lineno == line for w in record)
 
 
 # (id, value, its bool value) for values that are bools even if strict
@@ -1039,6 +1057,68 @@ def test_bool_like_stacklevel():
 def test_bool_like_stacklevel_keyword_only():
     with pytest.raises(TypeError):
         bool_like("yes", "flag", False, False, 3)
+
+
+def _check_number(func, value, stacklevel=None):
+    # A function that validates its own argument, as the models do
+    if stacklevel is None:
+        return func(value, "number")
+    return func(value, "number", stacklevel=stacklevel)
+
+
+NUMBER_LIKE = pytest.mark.parametrize(
+    "func, value, expected",
+    [
+        (int_like, np.array([3]), 3),
+        (float_like, np.array([0.5]), 0.5),
+    ],
+    ids=["int_like", "float_like"],
+)
+
+
+@NUMBER_LIKE
+def test_number_like_stacklevel(func, value, expected):
+    # The default points at the caller of the conversion, here _check_number
+    with pytest.warns(FutureWarning, match="Passing number of type ndarray") as record:
+        _check_number(func, value)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert record[0].lineno == _check_number.__code__.co_firstlineno + 3
+    # stacklevel=3 points at the code that called _check_number
+    line = sys._getframe().f_lineno + 2
+    with pytest.warns(FutureWarning, match="Passing number of type ndarray") as record:
+        converted = _check_number(func, value, stacklevel=3)
+    assert converted == expected
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert record[0].lineno == line
+
+
+@NUMBER_LIKE
+def test_number_like_stacklevel_keyword_only(func, value, expected):
+    # The positional arguments end before stacklevel
+    with pytest.raises(TypeError):
+        func(value, "number", False, False, 3)
+
+
+@pytest.mark.parametrize(
+    "func, converted",
+    [
+        (bool_like, "bool"),
+        (int_like, "int"),
+        (float_like, "float"),
+        (string_like, "str"),
+    ],
+    ids=["bool_like", "int_like", "float_like", "string_like"],
+)
+def test_converters_typed_by_optional(func, converted):
+    # Type checkers see the converted type unless optional=True, as
+    # required_int_like gave for int_like
+    required, optional = typing.get_overloads(func)
+    assert required.__annotations__["optional"] == "Literal[False]"
+    assert required.__annotations__["return"] == converted
+    assert optional.__annotations__["optional"] == "bool"
+    assert optional.__annotations__["return"] == f"{converted} | None"
 
 
 @pytest.mark.parametrize(

@@ -4,8 +4,8 @@ import numpy as np
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools._validation import array_like, is_int_like, string_like
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import array_like, is_int_like, string_like
 import statsmodels.tsa._leybourne
 from statsmodels.tsa.stattools._stattools import lagmat, pacf
 

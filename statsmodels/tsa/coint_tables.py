@@ -41,7 +41,7 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools.validation import int_like
+from statsmodels.tools._validation import int_like
 
 ss_ejcp0 = """\
          2.9762  4.1296  6.9406

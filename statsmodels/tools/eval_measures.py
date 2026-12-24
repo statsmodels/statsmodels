@@ -10,9 +10,9 @@ License: BSD-3
 """
 import numpy as np
 
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.labels import _match_elementwise
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.labels import _match_elementwise
+from statsmodels.tools._validation.validation import _to_float
 
 
 def _nan_reduction_result(arr, axis):
@@ -62,9 +62,9 @@ def mse(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``statsmodels.tools.validation.array_like`` to convert the input
-    to a floating point ndarray, so a subclass of ndarray such as
-    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+    The inputs are converted to floating point ndarrays, so a subclass of
+    ndarray such as ``numpy.matrix`` or a masked array is converted as
+    ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -113,9 +113,9 @@ def rmse(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``statsmodels.tools.validation.array_like`` to convert the input
-    to a floating point ndarray, so a subclass of ndarray such as
-    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+    The inputs are converted to floating point ndarrays, so a subclass of
+    ndarray such as ``numpy.matrix`` or a masked array is converted as
+    ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -161,9 +161,9 @@ def rmspe(y, y_hat, axis=0, zeros=np.nan):
 
     Notes
     -----
-    This uses ``statsmodels.tools.validation.array_like`` to convert the input
-    to a floating point ndarray, so a subclass of ndarray such as
-    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+    The inputs are converted to floating point ndarrays, so a subclass of
+    ndarray such as ``numpy.matrix`` or a masked array is converted as
+    ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -219,9 +219,9 @@ def maxabs(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``statsmodels.tools.validation.array_like`` to convert the input
-    to a floating point ndarray, so a subclass of ndarray such as
-    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+    The inputs are converted to floating point ndarrays, so a subclass of
+    ndarray such as ``numpy.matrix`` or a masked array is converted as
+    ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -270,9 +270,9 @@ def meanabs(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``statsmodels.tools.validation.array_like`` to convert the input
-    to a floating point ndarray, so a subclass of ndarray such as
-    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+    The inputs are converted to floating point ndarrays, so a subclass of
+    ndarray such as ``numpy.matrix`` or a masked array is converted as
+    ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -317,9 +317,9 @@ def medianabs(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``statsmodels.tools.validation.array_like`` to convert the input
-    to a floating point ndarray, so a subclass of ndarray such as
-    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+    The inputs are converted to floating point ndarrays, so a subclass of
+    ndarray such as ``numpy.matrix`` or a masked array is converted as
+    ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -364,9 +364,9 @@ def bias(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``statsmodels.tools.validation.array_like`` to convert the input
-    to a floating point ndarray, so a subclass of ndarray such as
-    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+    The inputs are converted to floating point ndarrays, so a subclass of
+    ndarray such as ``numpy.matrix`` or a masked array is converted as
+    ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -411,9 +411,9 @@ def medianbias(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``statsmodels.tools.validation.array_like`` to convert the input
-    to a floating point ndarray, so a subclass of ndarray such as
-    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+    The inputs are converted to floating point ndarrays, so a subclass of
+    ndarray such as ``numpy.matrix`` or a masked array is converted as
+    ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -460,9 +460,9 @@ def vare(x1, x2, ddof=0, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``statsmodels.tools.validation.array_like`` to convert the input
-    to a floating point ndarray, so a subclass of ndarray such as
-    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+    The inputs are converted to floating point ndarrays, so a subclass of
+    ndarray such as ``numpy.matrix`` or a masked array is converted as
+    ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -509,9 +509,9 @@ def stde(x1, x2, ddof=0, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``statsmodels.tools.validation.array_like`` to convert the input
-    to a floating point ndarray, so a subclass of ndarray such as
-    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+    The inputs are converted to floating point ndarrays, so a subclass of
+    ndarray such as ``numpy.matrix`` or a masked array is converted as
+    ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 

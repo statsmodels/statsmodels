@@ -10,9 +10,9 @@ import numpy as np
 from scipy.signal import lfilter
 
 from statsmodels.regression.linear_model import OLS, yule_walker
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.sm_exceptions import EstimationWarning
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification

@@ -20,9 +20,9 @@ from statsmodels.distributions.tools import (
     prob2cdf_grid,
 )
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like, int_like, is_int_like
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, int_like, is_int_like
-from statsmodels.tools.validation.validation import _to_float
 
 
 class BernsteinDistribution:

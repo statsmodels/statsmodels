@@ -7,8 +7,8 @@ import pandas as pd
 
 from statsmodels.base import model
 import statsmodels.base.wrapper as wrap
+from statsmodels.tools._validation import array_like, bool_like, is_int_like
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, MissingDataError
-from statsmodels.tools.validation import array_like, bool_like, is_int_like
 
 
 class _DimReductionRegression(model.Model):

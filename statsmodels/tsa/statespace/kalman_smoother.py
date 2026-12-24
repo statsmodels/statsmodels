@@ -10,8 +10,8 @@ import warnings
 
 import numpy as np
 
+from statsmodels.tools._validation import string_like
 from statsmodels.tools.sm_exceptions import OutputWarning
-from statsmodels.tools.validation import string_like
 from statsmodels.tsa.statespace import initialization, tools
 from statsmodels.tsa.statespace.kalman_filter import (
     FILTER_UNIVARIATE,

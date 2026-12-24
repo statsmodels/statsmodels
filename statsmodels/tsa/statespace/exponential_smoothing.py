@@ -15,14 +15,14 @@ from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.iolib.summary import forg
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.iolib.tableformatting import fmt_params
-from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
     string_like,
 )
+from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tsa.exponential_smoothing import initialization as es_init
 from statsmodels.tsa.statespace import initialization as ss_init
 from statsmodels.tsa.statespace.kalman_filter import MEMORY_CONSERVE, MEMORY_NO_FORECAST

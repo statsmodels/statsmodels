@@ -1,7 +1,7 @@
 from numpy import array, asarray, inf, polyval
 from scipy.stats import norm
 
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._validation import string_like
 
 __all__ = ["mackinnoncrit", "mackinnonp"]
 
@@ -253,7 +253,7 @@ def mackinnonp(teststat, regression="c", N=1, lags=None):
 
     References
     ----------
-    .. [*] MacKinnon, J.G. 1994  "Approximate Asymptotic Distribution Functions
+    .. [1] MacKinnon, J.G. 1994  "Approximate Asymptotic Distribution Functions
         for Unit-Root and Cointegration Tests." Journal of Business & Economics
         Statistics, 12.2, 167-76.
     """
@@ -444,10 +444,10 @@ def mackinnoncrit(N=1, regression="c", nobs=inf):
 
     References
     ----------
-    .. [*] MacKinnon, J.G. 1994  "Approximate Asymptotic Distribution Functions
+    .. [1] MacKinnon, J.G. 1994  "Approximate Asymptotic Distribution Functions
         for Unit-Root and Cointegration Tests." Journal of Business & Economics
         Statistics, 12.2, 167-76.
-    .. [*] MacKinnon, J.G. 2010.  "Critical Values for Cointegration Tests."
+    .. [2] MacKinnon, J.G. 2010.  "Critical Values for Cointegration Tests."
         Queen's University, Dept of Economics Working Papers 1227.
         http://ideas.repec.org/p/qed/wpaper/1227.html
     """

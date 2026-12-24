@@ -38,19 +38,19 @@ import numpy as np
 from scipy import optimize, special, stats
 
 from statsmodels.graphics.utils import _import_mpl
-from statsmodels.tools.rootfinding import brentq_expanding
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     PandasWrapper,
     array_like,
     float_like,
     string_like,
 )
-from statsmodels.tools.validation.labels import (
+from statsmodels.tools._validation.labels import (
     _inputs_paired,
     _match_elementwise,
     _wrap_results,
 )
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.rootfinding import brentq_expanding
 
 # Undocumented short form accepted for backwards compatibility by
 # ttest_power, normal_power and normal_power_het. Deprecated in favor of

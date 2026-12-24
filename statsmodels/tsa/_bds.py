@@ -22,7 +22,7 @@ import warnings
 import numpy as np
 from scipy import stats
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
 
 
 def distance_indicators(x, epsilon=None, distance=1.5):

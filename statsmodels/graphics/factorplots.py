@@ -9,9 +9,9 @@ import pandas as pd
 
 from statsmodels.graphics import utils
 from statsmodels.graphics.plottools import rainbow
-from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.labels import _match_to_first
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools._validation.labels import _match_to_first
+from statsmodels.tools._validation.validation import _check_complex
 
 
 def interaction_plot(

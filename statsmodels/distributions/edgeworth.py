@@ -6,7 +6,7 @@ from scipy import special
 from scipy.special import factorial
 from scipy.stats import rv_continuous
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
 
 # TODO:
 # * actually solve (31) of Blinnikov & Moessner

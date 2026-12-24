@@ -11,14 +11,14 @@ import numpy as np
 from scipy.linalg import toeplitz
 from scipy.optimize import OptimizeResult, minimize
 
+from statsmodels.tools._validation import int_like
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     SpecificationWarning,
     _stacklevel_outside_statsmodels,
 )
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import int_like
-from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
 from statsmodels.tsa.arima.params import SARIMAXParams

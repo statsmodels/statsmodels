@@ -1,6 +1,6 @@
 import numpy as np
 
-from statsmodels.tools.validation import PandasWrapper, array_like, float_like
+from statsmodels.tools._validation import PandasWrapper, array_like, float_like
 from statsmodels.tsa.filters.filtertools import CycleTrendResult
 
 # the data is sampled quarterly, so cut-off frequency of 18

@@ -17,10 +17,7 @@ from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools import eval_measures
 from statsmodels.tools._decorators import cache_readonly, cache_writable
-from statsmodels.tools.docstring import Docstring, remove_parameters
-from statsmodels.tools.docstring_helpers import Appender, Substitution
-from statsmodels.tools.sm_exceptions import EstimationWarning, SpecificationWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     PandasWrapper,
     array_like,
     bool_like,
@@ -29,7 +26,10 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.docstring import Docstring, remove_parameters
+from statsmodels.tools.docstring_helpers import Appender, Substitution
+from statsmodels.tools.sm_exceptions import EstimationWarning, SpecificationWarning
 from statsmodels.tsa.arima_process import arma2ma
 from statsmodels.tsa.base import tsa_model
 from statsmodels.tsa.base.prediction import PredictionResults

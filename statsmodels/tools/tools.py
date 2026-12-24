@@ -7,9 +7,9 @@ from numpy.lib.array_utils import normalize_axis_index
 import pandas as pd
 import scipy.linalg
 
+from statsmodels.tools._validation import array_like, int_like, string_like
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.validation import array_like, int_like, string_like
-from statsmodels.tools.validation.validation import _to_float
 
 
 def asstr2(s):

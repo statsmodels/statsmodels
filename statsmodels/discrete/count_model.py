@@ -30,10 +30,10 @@ from statsmodels.discrete.discrete_model import (
 from statsmodels.distributions import zigenpoisson, zinegbin, zipoisson
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.numdiff import approx_fprime, approx_hess
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import array_like
 
 _doc_zi_params = """
     exog_infl : array_like or None, optional

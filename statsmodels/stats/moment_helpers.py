@@ -18,7 +18,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy.special import comb
 
-from statsmodels.tools.validation import array_like, bool_like
+from statsmodels.tools._validation import array_like, bool_like
 
 
 def _convert_from_multidim(x, totype=list):

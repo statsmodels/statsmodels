@@ -13,7 +13,7 @@ from scipy import linalg
 from scipy.linalg import toeplitz
 
 from statsmodels.base.model import GenericLikelihoodModel
-from statsmodels.tools.validation import int_like
+from statsmodels.tools._validation import int_like
 from statsmodels.tsa.arima_process import (
     ArmaProcess,
     arma_acovf,

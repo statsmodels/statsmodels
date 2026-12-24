@@ -32,6 +32,11 @@ from .results import (
 # TODO: implement test_hac_simple
 
 
+# Small sample correction of the cluster robust covariance for the 10 groups,
+# 200 observations and 3 parameters of the Grunfeld data
+CLUSTER_CORRECTION = 10 / 9 * 199 / 197
+
+
 class CheckOLSRobust:
     def test_basic(self):
         res1 = self.res1
@@ -93,9 +98,10 @@ class CheckOLSRobust:
             # f-pvalue is not directly available in Stata results, but is in ivreg2
             if hasattr(res2, "Fp"):
                 assert_allclose(ft.pvalue, res2.Fp, rtol=rtol)
-        elif not getattr(self, "skip_f", False):
-            dof_corr = res1.df_resid * 1.0 / res1.nobs
-            assert_allclose(ft.fvalue * dof_corr, res2.F, rtol=rtol)
+        else:
+            # The reference F statistic has the small sample correction
+            correction = getattr(self, "f_correction", res1.nobs / res1.df_resid)
+            assert_allclose(ft.fvalue / correction, res2.F, rtol=rtol)
 
         if hasattr(res2, "df_r"):
             assert_equal(ft.df_num, res2.df_m)
@@ -192,14 +198,13 @@ class CheckOLSRobustNewMixin:
         assert_allclose(self.bse_robust, self.bse_robust2, rtol=rtol)
 
     def test_fvalue(self):
-        if not getattr(self, "skip_f", False):
-            rtol = getattr(self, "rtol", 1e-10)
-            assert_allclose(self.res1.fvalue, self.res2.F, rtol=rtol)
-            if hasattr(self.res2, "Fp"):
-                # only available with ivreg2
-                assert_allclose(self.res1.f_pvalue, self.res2.Fp, rtol=rtol)
-        else:
-            raise pytest.skip("TODO: document why this test is skipped")
+        rtol = getattr(self, "rtol", 1e-10)
+        # The reference F statistic always has the small sample correction
+        correction = getattr(self, "f_correction", 1)
+        assert_allclose(self.res1.fvalue / correction, self.res2.F, rtol=rtol)
+        if correction == 1 and hasattr(self.res2, "Fp"):
+            # only available with ivreg2
+            assert_allclose(self.res1.f_pvalue, self.res2.Fp, rtol=rtol)
 
     def test_confint(self):
         rtol = getattr(self, "rtol", 1e-10)
@@ -340,15 +345,8 @@ class TestOLSRobust2LargeNew(TestOLSRobust1, CheckOLSRobustNewMixin):
         self.bse_robust2 = res_ols.HC0_se
         self.cov_robust2 = res_ols.cov_HC0
         self.small = False
+        self.f_correction = self.res1.nobs / self.res1.df_resid
         self.res2 = res.results_ivhc0_large
-
-    @pytest.mark.skip(reason="not refactored yet for `large`")
-    def test_fvalue(self):
-        super().test_fvalue()
-
-    @pytest.mark.skip(reason="not refactored yet for `large`")
-    def test_confint(self):
-        super().test_confint()
 
 
 #
@@ -507,15 +505,11 @@ class TestOLSRobustCluster2Large(CheckOLSRobustCluster, CheckOLSRobustNewMixin):
         self.bse_robust2 = se1
         self.cov_robust2 = cov1
         self.small = False
+        self.f_correction = CLUSTER_CORRECTION
         self.res2 = res2.results_cluster_large
 
-        self.skip_f = True
         self.rtol = 1e-6
         self.rtolh = 1e-10
-
-    @pytest.mark.skip(reason="GH#1189 issuecomment-29141741")
-    def test_f_value(self):
-        super().test_fvalue()
 
 
 class TestOLSRobustCluster2LargeFit(CheckOLSRobustCluster, CheckOLSRobustNewMixin):
@@ -542,15 +536,11 @@ class TestOLSRobustCluster2LargeFit(CheckOLSRobustCluster, CheckOLSRobustNewMixi
         self.bse_robust2 = se1
         self.cov_robust2 = cov1
         self.small = False
+        self.f_correction = CLUSTER_CORRECTION
         self.res2 = res2.results_cluster_large
 
-        self.skip_f = True
         self.rtol = 1e-6
         self.rtolh = 1e-10
-
-    @pytest.mark.skip(reason="GH#1189 issuecomment-29141741")
-    def test_fvalue(self):
-        super().test_fvalue()
 
 
 class TestOLSRobustClusterGS(CheckOLSRobustCluster, CheckOLSRobustNewMixin):
@@ -575,7 +565,6 @@ class TestOLSRobustClusterGS(CheckOLSRobustCluster, CheckOLSRobustNewMixin):
         self.small = True
         self.res2 = res2.results_nw_groupsum4
 
-        self.skip_f = True
         self.rtol = 1e-6
         self.rtolh = 1e-10
 
@@ -599,7 +588,6 @@ class TestOLSRobustClusterGSFit(CheckOLSRobustCluster, CheckOLSRobustNewMixin):
         self.small = True
         self.res2 = res2.results_nw_groupsum4
 
-        self.skip_f = True
         self.rtol = 1e-6
         self.rtolh = 1e-10
 
@@ -627,7 +615,6 @@ class TestOLSRobustClusterNWP(CheckOLSRobustCluster, CheckOLSRobustNewMixin):
         self.small = True
         self.res2 = res2.results_nw_panel4
 
-        self.skip_f = True
         self.rtol = 1e-6
         self.rtolh = 1e-10
 
@@ -669,7 +656,6 @@ class TestOLSRobustClusterNWPGroupsFit(CheckOLSRobustCluster, CheckOLSRobustNewM
         self.small = True
         self.res2 = res2.results_nw_panel4
 
-        self.skip_f = True
         self.rtol = 1e-6
         self.rtolh = 1e-10
 
@@ -723,9 +709,9 @@ class TestOLSRobustCluster2GLarge(CheckOLSRobustCluster, CheckOLSRobustNewMixin)
         self.bse_robust2 = se1
         self.cov_robust2 = cov1
         self.small = False
+        self.f_correction = CLUSTER_CORRECTION
         self.res2 = res2.results_cluster_2groups_large
 
-        self.skip_f = True
         self.rtol = 1e-7
         self.rtolh = 1e-10
 
@@ -807,9 +793,9 @@ class TestWLSRobustCluster2Large(CheckWLSRobustCluster, CheckOLSRobustNewMixin):
         self.bse_robust2 = se1
         self.cov_robust2 = cov1
         self.small = False
+        self.f_correction = CLUSTER_CORRECTION
         self.res2 = res2.results_cluster_wls_large
 
-        self.skip_f = True
         self.rtol = 1e-6
         self.rtolh = 1e-10
 
@@ -832,7 +818,6 @@ class TestWLSRobustSmall(CheckWLSRobustCluster, CheckOLSRobustNewMixin):
         self.small = True
         self.res2 = res2.results_hc1_wls_small
 
-        self.skip_f = True
         self.rtol = 1e-6
         self.rtolh = 1e-10
 

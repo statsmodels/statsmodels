@@ -14,8 +14,8 @@ import warnings
 import numpy as np
 from scipy import optimize, spatial
 
+from statsmodels.tools._validation import array_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like
 
 try:
     import joblib

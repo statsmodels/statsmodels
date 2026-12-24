@@ -13,9 +13,9 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from statsmodels.tools._validation import is_int_like, match_by_labels, string_like
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.data import _to_pandas
-from statsmodels.tools.validation import is_int_like, match_by_labels, string_like
-from statsmodels.tools.validation.validation import _check_complex
 
 HAVE_PATSY = False
 HAVE_FORMULAIC = False

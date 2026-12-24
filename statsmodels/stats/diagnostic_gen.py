@@ -17,9 +17,9 @@ from statsmodels.stats.effect_size import (
     NoncentralityChisquareResult,
     _noncentrality_chisquare,
 )
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.sm_exceptions import ModelWarning
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _check_complex
 
 
 @dataclass(frozen=True, slots=True)

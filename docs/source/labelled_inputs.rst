@@ -143,12 +143,12 @@ A few functions keep their own label handling, which already works by name:
 For developers
 --------------
 
-Code that pairs two or more inputs that can carry labels uses
-:func:`~statsmodels.tools.validation.match_by_labels`, which applies the rule,
-reads the option and issues the warning, and labels results with the
-reference labels when the inputs are matched by label. ``always=True`` applies
-the rule regardless of the option, for functions whose current result is
-wrong.
+Code in statsmodels that pairs two or more inputs that can carry labels uses
+``match_by_labels`` of the internal module ``statsmodels.tools._validation``,
+which applies the rule, reads the option and issues the warning, and labels
+results with the reference labels when the inputs are matched by label.
+``always=True`` applies the rule regardless of the option, for functions
+whose current result is wrong.
 
 Reference
 ---------
@@ -159,6 +159,3 @@ Reference
    set_option
    get_option
    option_context
-   tools.validation.match_by_labels
-   tools.validation.is_default_index
-   tools.validation.LabelMatch

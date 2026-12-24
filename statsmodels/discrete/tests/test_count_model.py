@@ -1,5 +1,4 @@
 from statsmodels.compat.platform import PLATFORM_LINUX32
-from statsmodels.compat.scipy import SP_LT_116
 
 import warnings
 
@@ -58,16 +57,14 @@ class CheckGeneric(CheckModelMixin):
 
         alpha = np.ones(len(self.res1.params))
         alpha[-2:] = 0
+        # trim_mode "auto" sets parameters to zero when the solver stops close to
+        # but not at the optimum, which depends on the version of SciPy
         # the QC check of the SLSQP solution can fail, it depends on scipy
         with warns_or_none(ConvergenceWarning, match=QC_MATCH):
             res_reg = model.fit_regularized(
-                alpha=alpha * 0.01, disp=False, maxiter=500
+                alpha=alpha * 0.01, disp=False, maxiter=500, trim_mode="off"
             )
 
-        if self.__class__.__name__ == "TestZeroInflatedModel_probit" and not SP_LT_116:
-            pytest.xfail(
-                "ZeroInflated with probit fails regularized fit using SciPy 1.16+"
-            )
         assert_allclose(res_reg.params[2:], self.res1.params[2:], atol=5e-2, rtol=5e-2)
 
     def test_init_keys(self):

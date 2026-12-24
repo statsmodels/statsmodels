@@ -36,7 +36,7 @@ import numpy as np
 from scipy import special
 
 from statsmodels.base.model import GenericLikelihoodModel
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
 
 # redefine some shortcuts
 np_log = np.log

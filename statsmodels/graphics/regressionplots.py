@@ -28,9 +28,9 @@ from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.graphics import utils
 from statsmodels.nonparametric.smoothers_lowess import lowess
 from statsmodels.regression.linear_model import GLS, OLS, WLS
+from statsmodels.tools._validation import array_like, bool_like
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.tools import maybe_unwrap_results
-from statsmodels.tools.validation import array_like, bool_like
 
 from ._regressionplots_doc import (
     _plot_added_variable_doc,

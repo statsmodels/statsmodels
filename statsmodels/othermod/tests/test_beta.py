@@ -156,11 +156,6 @@ def engine(request, monkeypatch):
     return request.param
 
 
-def check_same(a, b, eps, name):
-    assert np.allclose(a, b, rtol=0.01, atol=eps), \
-            ("different from expected", name, list(a), list(b))
-
-
 def assert_close(a, b, eps):
     assert np.allclose(a, b, rtol=0.01, atol=eps), (list(a), list(b))
 
@@ -207,8 +202,6 @@ class TestBetaModel:
         # note that we have to exp the phi results for now.
         assert_close(np.exp(rslt.params[-1:]),
                      expected_income_precision["Estimate"], 1e-3)
-        # yield check_same, rslt.tvalues[-1:],
-        #                   expected_income_precision['zvalue'], 0.1, "z-score"
         assert_close(rslt.pvalues[-1:],
                      expected_income_precision["Pr(>|z|)"], 1e-3)
 
@@ -228,10 +221,6 @@ class TestBetaModel:
                         expected_methylation_precision["Estimate"],
                         atol=1e-5, rtol=1e-10)
         #     expected_methylation_precision['Estimate']
-        # yield check_same, links.Logit()(rslt.params[-2:]),
-        #     expected_methylation_precision['Estimate'], 1e-3, "estimate"
-        # yield check_same, rslt.tvalues[-2:],
-        #     expected_methylation_precision['zvalue'], 0.1, "z-score"
 
     def test_precision_formula(self):
         m = BetaModel.from_formula(self.model, methylation,

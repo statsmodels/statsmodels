@@ -33,12 +33,12 @@ from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.base.data import PandasData
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
-from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     is_default_index,
     is_int_like,
     match_by_labels,
 )
+from statsmodels.tools.sm_exceptions import ValueWarning
 
 _tsa_doc = """
     %(model)s

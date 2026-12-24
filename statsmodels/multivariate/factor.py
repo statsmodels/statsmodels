@@ -9,13 +9,13 @@ from statsmodels.base.model import Model
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.iolib import summary2
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like, int_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     EstimationWarning,
     SpecificationWarning,
 )
-from statsmodels.tools.validation import array_like, int_like, string_like
 
 from .factor_rotation import promax, rotate_factors
 
@@ -244,9 +244,9 @@ class Factor(Model):
 
     References
     ----------
-    .. [*] Hofacker, C. (2004). Exploratory Factor Analysis, Mathematical
+    .. [1] Hofacker, C. (2004). Exploratory Factor Analysis, Mathematical
        Marketing. http://www.openaccesstexts.org/pdf/Quant_Chapter_11_efa.pdf
-    .. [*] J Bai, K Li (2012).  Statistical analysis of factor models of high
+    .. [2] J Bai, K Li (2012).  Statistical analysis of factor models of high
        dimension.  Annals of Statistics. https://arxiv.org/pdf/1205.6617.pdf
     """
 
@@ -1639,12 +1639,12 @@ class FactorResults:
 
         References
         ----------
-        .. [*] Lawley, D. N. and Maxwell, A. E. (1971). Factor Analysis as a
+        .. [1] Lawley, D. N. and Maxwell, A. E. (1971). Factor Analysis as a
            Statistical Method, 2nd ed. London: Butterworths.
-        .. [*] Jennrich, R. I. (1974). Simplified formulae for standard errors
+        .. [2] Jennrich, R. I. (1974). Simplified formulae for standard errors
            in maximum-likelihood factor analysis. British Journal of
            Mathematical and Statistical Psychology, 27, 122-131.
-        .. [*] Silvey, S. D. (1959). The Lagrangian multiplier test. Annals of
+        .. [3] Silvey, S. D. (1959). The Lagrangian multiplier test. Annals of
            Mathematical Statistics, 30, 389-407.
         """
         kurt = array_like(kurt, "kurt", maxdim=1)

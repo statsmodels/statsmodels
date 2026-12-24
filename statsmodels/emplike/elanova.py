@@ -17,8 +17,8 @@ import numpy as np
 from scipy import optimize
 from scipy.stats import chi2
 
+from statsmodels.tools._validation import array_like, bool_like, float_like
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import array_like, bool_like, float_like
 
 from .descriptive import _legacy_arg, _legacy_number, _OptFuncts
 from .elregress import _param_units

@@ -59,9 +59,7 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.genmod import families
 from statsmodels.iolib import summary2
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     dict_like,
@@ -70,6 +68,8 @@ from statsmodels.tools.validation import (
     is_bool_like,
     string_like,
 )
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 # Gauss-Legendre weights
 glw = [

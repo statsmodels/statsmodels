@@ -10,8 +10,8 @@ from statsmodels.stats.regularized_covariance import (
     _calc_nodewise_row,
     _calc_nodewise_weight,
 )
-from statsmodels.tools.validation import string_like
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation import string_like
+from statsmodels.tools._validation.validation import _to_float
 
 """
 Distributed estimation routines. Currently, we support several

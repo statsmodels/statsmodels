@@ -19,15 +19,15 @@ from statsmodels.stats.base import LimitedIterationMixin
 # functions that use scipy.special instead of boost based function in stats
 from statsmodels.stats.power import ncf_cdf, ncf_ppf
 from statsmodels.stats.robust_compare import TrimmedMean, scale_transform
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     float_like,
     match_by_labels,
     string_like,
 )
-from statsmodels.tools.validation.labels import _match_elementwise
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation.labels import _match_elementwise
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.rng_qrng import check_random_state
 
 
 def _data_index(data):
@@ -1269,12 +1269,12 @@ def icc_oneway(data, groups=None, alpha=0.05):
 
     References
     ----------
-    .. [*] Donner, Allan. 1986. "A Review of Inference Procedures for the
+    .. [1] Donner, Allan. 1986. "A Review of Inference Procedures for the
        Intraclass Correlation Coefficient in the One-Way Random Effects
        Model." International Statistical Review 54 (1): 67-82.
        https://doi.org/10.2307/1403259
-    .. [*] Searle, S. R. 1971. Linear Models. New York: Wiley.
-    .. [*] Thomas, J. D., and R. A. Hultquist. 1978. "Interval Estimation for
+    .. [2] Searle, S. R. 1971. Linear Models. New York: Wiley.
+    .. [3] Thomas, J. D., and R. A. Hultquist. 1978. "Interval Estimation for
        the Unbalanced Case of the One-Way Random Effects Model." The Annals
        of Statistics 6 (3): 582-587. https://doi.org/10.1214/aos/1176344202
 
