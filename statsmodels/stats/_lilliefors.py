@@ -43,7 +43,7 @@ from functools import cache, partial
 import numpy as np
 from scipy import stats
 
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools._validation import array_like, string_like
 
 from .tabledist import TableDist
 
@@ -221,7 +221,7 @@ def pval_lf(d_max, n):
     the valid range.
 
     Precision for the pvalues is around 2 to 3 decimals. This approximation is
-    also used by other statistical packages (e.g., R:fBasics) but might not be
+    also used by other statistical packages but might not be
     the most precise available.
 
     References

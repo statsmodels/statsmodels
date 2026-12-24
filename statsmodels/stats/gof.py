@@ -23,13 +23,13 @@ from typing import NamedTuple
 import numpy as np
 from scipy import special, stats
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     int_like,
     match_by_labels,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation.validation import _check_complex
 
 
 def _match_bins(x, y, names, func, mixed_axis=1):
@@ -133,8 +133,7 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
 
     A cell with zero observed and zero expected count gives ``nan`` for every
     exponent, including ``lambd=0``, with a ``RuntimeWarning``, as in
-    `scipy.stats.power_divergence`. ``DescTools::GTest`` in R counts such a
-    cell as 0 in the G statistic.
+    `scipy.stats.power_divergence`.
 
     .. versionchanged:: 0.16.0
 

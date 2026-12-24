@@ -20,6 +20,12 @@ from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    is_int_like,
+    string_like,
+)
 from statsmodels.tools.numdiff import (
     approx_fprime,
     approx_fprime_cs,
@@ -33,12 +39,6 @@ from statsmodels.tools.sm_exceptions import (
     ValueWarning,
 )
 from statsmodels.tools.tools import Bunch, _pinv_rank
-from statsmodels.tools.validation import (
-    array_like,
-    bool_like,
-    is_int_like,
-    string_like,
-)
 from statsmodels.tsa.base.mlemodel import (
     _MLEModelBase,
     _MLEResultsBase,
@@ -4007,12 +4007,12 @@ class MLEResults(_MLEResultsBase):
 
         where :math:`Q` is the state covariance matrix. Note that the Lütkepohl
         definitions do not apply to all state space models, and should be used
-        with care outside of SARIMAX and VARMAX models. See [Lütkepohl2007]_
+        with care outside of SARIMAX and VARMAX models. See [1]_
         for more details.
 
         References
         ----------
-        .. [Lütkepohl2007] Lütkepohl, Helmut. 2005. New Introduction to Multiple Time
+        .. [1] Lütkepohl, Helmut. 2005. New Introduction to Multiple Time
            Series Analysis. Berlin: Springer.
         """
         criteria = string_like(criteria, "criteria", options=("aic", "bic", "hqic"))

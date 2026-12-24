@@ -10,7 +10,7 @@ import numpy as np
 from scipy import optimize
 
 from statsmodels.base.model import Model
-from statsmodels.tools.validation import int_like
+from statsmodels.tools._validation import int_like
 
 
 class Results:

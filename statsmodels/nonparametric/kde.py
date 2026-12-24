@@ -26,7 +26,7 @@ from scipy import integrate, optimize, special
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,

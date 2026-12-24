@@ -28,7 +28,7 @@ from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval
 from statsmodels.genmod import families
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
 
 LOGIT_LINK = families.links.Logit()
 LOG_LINK = families.links.Log()

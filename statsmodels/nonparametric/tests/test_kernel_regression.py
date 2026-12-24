@@ -1,4 +1,3 @@
-from pathlib import Path
 import pickle
 import warnings
 
@@ -255,18 +254,6 @@ class KernelRegressionTestBase:
             0,
         ]
 
-    def write2file(self, file_name, data):  # pragma: no cover
-        """Write some data to a csv file.  Only use for debugging!"""
-        import csv
-
-        data_file = csv.writer(Path(file_name).open("w", encoding="utf-8"))
-        data = np.column_stack(data)
-        nobs = max(np.shape(data))
-        K = min(np.shape(data))
-        data = np.reshape(data, (nobs, K))
-        for i in range(nobs):
-            data_file.writerow(list(data[i, :]))
-
 
 # the tests of the class pass the variables as a list, read with one
 # column per observation until the deprecation ends
@@ -397,9 +384,6 @@ class TestKernelReg(KernelRegressionTestBase):
         assert np.isnan(sm_mfx[:, 2]).all()
 
     @pytest.mark.slow
-    @pytest.mark.xfail(
-        reason="Test does not make much sense - always passes with very small bw."
-    )
     def test_mfx_nonlinear_ll_cvls(self):
         nobs = 200
         rs = np.random.RandomState(1234)
@@ -410,23 +394,19 @@ class TestKernelReg(KernelRegressionTestBase):
         b0 = 3
         b1 = 1.2
         b3 = 2.3
-        Y = b0 + b1 * C1 * C2 + b3 * C3 + noise
-        with pytest.warns(FutureWarning, match="After 0.18"):
-            model = nparam.KernelReg(
-                endog=[Y], exog=[C1, C2, C3], reg_type="ll", var_type="ccc", bw="cv_ls"
-            )
-        # Smoke test
-        assert isinstance(model.bw, float)
+        mean = b0 + b1 * C1 * C2 + b3 * C3
+        model = nparam.KernelReg(
+            endog=mean + noise,
+            exog=np.column_stack([C1, C2, C3]),
+            reg_type="ll",
+            var_type="ccc",
+            bw="cv_ls",
+        )
         sm_mean, sm_mfx = model.fit()
-        sm_R2 = model.r_squared()
-        assert isinstance(sm_R2, float)
-        # Theoretical marginal effects
-        mfx1 = b1 * C2
-        mfx2 = b1 * C1
-        npt.assert_allclose(sm_mean, Y, rtol=2e-1)
-
-        npt.assert_allclose(sm_mfx[:, 0], mfx1, rtol=2e-1)
-        npt.assert_allclose(sm_mfx[0:10, 1], mfx2[0:10], rtol=2e-1)
+        # The estimates follow the noiseless mean and the marginal effects
+        assert np.corrcoef(sm_mean, mean)[0, 1] > 0.98
+        assert np.corrcoef(sm_mfx[:, 0], b1 * C2)[0, 1] > 0.9
+        assert np.corrcoef(sm_mfx[:, 1], b1 * C1)[0, 1] > 0.9
 
     @pytest.mark.joblib
     @pytest.mark.slow
@@ -483,9 +463,8 @@ class TestKernelReg(KernelRegressionTestBase):
         C2 = rs.normal(2, 1, size=(nobs,))
         noise = rs.normal(size=(nobs,))
         Y = 0.3 + 1.2 * C1 - 0.9 * C2 + noise
-        # self.write2file('RegData.csv', (Y, C1, C2))
 
-        # CODE TO PRODUCE BANDWIDTH ESTIMATION IN R
+        # CODE TO PRODUCE BANDWIDTH ESTIMATION IN R, with Y, C1, C2 in RegData.csv
         # library(np)
         # data <- read.csv('RegData.csv', header=FALSE)
         # bw <- npregbw(formula=data$V1 ~ data$V2 + data$V3,
@@ -1642,6 +1621,7 @@ def test_kernelreg_search_start_warns(bw, var_type):
     assert ours[0].filename == __file__
 
 
+@pytest.mark.joblib
 def test_kernelreg_search_start_does_not_warn(recwarn):
     # For evenly spaced values, the standard deviation is smaller than
     # IQR / 1.349, and with one variable q = k_vars.  The rule of thumb
@@ -1658,6 +1638,7 @@ def test_kernelreg_search_start_does_not_warn(recwarn):
     assert not [w for w in recwarn if "bandwidth search" in str(w.message)]
 
 
+@pytest.mark.joblib
 def test_kernelreg_search_start_warns_once_efficient():
     # The models of the sub-samples do not warn, the model warns once for the
     # full sample
@@ -2056,6 +2037,7 @@ def test_kernelreg_aic_bw_of_unordered_variable_in_range():
         ("lc", "co", {"okertype": "wangryzin_reg"}),
     ],
 )
+@pytest.mark.joblib
 def test_kernelreg_efficient_bw_uses_model_kernels(reg_type, var_type, kernels):
     # The bandwidths of the sub-samples were selected with the default
     # kernels instead of the kernels of the model.
@@ -2096,6 +2078,7 @@ def test_kernelreg_efficient_bw_uses_model_kernels(reg_type, var_type, kernels):
 
 
 @pytest.mark.filterwarnings("ignore:invalid value encountered in divide")
+@pytest.mark.joblib
 def test_kernelreg_efficient_cv_ls_bw_of_unordered_variable_in_range():
     # The efficient estimation scales the bandwidths of sub samples up to the
     # full sample
@@ -2142,6 +2125,7 @@ def _dispersion(x):
         (200, False, True, True),
     ],
 )
+@pytest.mark.joblib
 def test_kernelreg_efficient_normal_reference(
     nobs, randomize, return_median, return_only_bw
 ):
@@ -2639,6 +2623,7 @@ def test_kernelreg_ll_selected_bw_warns(bw):
 
 @pytest.mark.filterwarnings("error:The local linear estimate:FutureWarning")
 @pytest.mark.filterwarnings("error:The bandwidth selected by:FutureWarning")
+@pytest.mark.joblib
 def test_kernelreg_ll_selected_bw_does_not_warn():
     # The Gaussian weights of the observations in the unit square do not
     # underflow.  The local constant estimates do not change.  The efficient

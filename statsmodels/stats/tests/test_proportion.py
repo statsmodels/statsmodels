@@ -78,19 +78,56 @@ def test_confint_proportion(method, case):
     idx = res_binom_methods.index(probci_methods[method])
     res_low = res_binom[case].ci_low[idx]
     res_upp = res_binom[case].ci_upp[idx]
-    if np.isnan(res_low) or np.isnan(res_upp):
-        pytest.skip("Skipping due to NaN value")
-    if count in (0, nobs) and method == "jeffreys":
-        # maybe a bug or different corner case definition
-        pytest.skip("Skipping nobs 0 or count and jeffreys")
-    if method == "jeffreys" and nobs == 30:
-        # something is strange in extreme case e.g 0/30 or 1/30
-        pytest.skip("Skipping nobs is 30 and jeffreys due to extreme case problem")
+    if method == "jeffreys" and (nobs == 30 or np.isnan(res_low)):
+        # The reference is the highest density interval if nobs is 30, and nan
+        # for 190 of 200. Compare with the equal-tailed interval, whose limit is
+        # 0 or 1 if count is 0 or nobs.
+        beta = stats.beta(count + 0.5, nobs - count + 0.5)
+        res_low = 0 if count == 0 else beta.ppf(0.025)
+        res_upp = 1 if count == nobs else beta.ppf(0.975)
     ci = proportion_confint(count, nobs, alpha=0.05, method=method)
     # we impose that confint is in [0, 1]
     res_low = max(res_low, 0)
     res_upp = min(res_upp, 1)
     assert_almost_equal(ci, [res_low, res_upp], decimal=6, err_msg=repr(case) + method)
+
+
+@pytest.mark.parametrize("nobs", [1, 10, 30, 200])
+def test_confint_proportion_jeffreys_boundary(nobs):
+    # When count is 0 or nobs, the Jeffreys interval contains the estimate,
+    # as in DescTools::BinomCI and astropy.stats.binom_conf_interval. The
+    # other limit still uses alpha / 2.
+    alpha = 0.05
+    upp0 = stats.beta.isf(alpha / 2, 0.5, nobs + 0.5)
+    low1 = stats.beta.ppf(alpha / 2, nobs + 0.5, 0.5)
+
+    low, upp = proportion_confint(0, nobs, alpha=alpha, method="jeffreys")
+    assert low == 0
+    assert_allclose(upp, upp0, rtol=1e-13)
+    low, upp = proportion_confint(nobs, nobs, alpha=alpha, method="jeffreys")
+    assert upp == 1
+    assert_allclose(low, low1, rtol=1e-13)
+
+    count = np.array([0, nobs // 2, nobs])
+    mid = count[1] + 0.5, nobs - count[1] + 0.5
+    expected_low = [0, stats.beta.ppf(alpha / 2, *mid), low1]
+    expected_upp = [upp0, stats.beta.isf(alpha / 2, *mid), 1]
+    if nobs == 1:
+        # count[1] is 0
+        expected_low[1] = 0
+    for cnt in (count, pd.Series(count)):
+        low, upp = proportion_confint(cnt, nobs, alpha=alpha, method="jeffreys")
+        assert_allclose(low, expected_low, rtol=1e-13)
+        assert_allclose(upp, expected_upp, rtol=1e-13)
+
+    ci = proportion_confint(
+        0, nobs, alpha=alpha, method="jeffreys", alternative="smaller"
+    )
+    assert_allclose(ci, [0, 1])
+    ci = proportion_confint(
+        nobs, nobs, alpha=alpha, method="jeffreys", alternative="larger"
+    )
+    assert_allclose(ci, [0, 1])
 
 
 @pytest.mark.parametrize("method", probci_methods)

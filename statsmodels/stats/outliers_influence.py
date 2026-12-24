@@ -18,13 +18,13 @@ from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.stats.multitest import multipletests
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import default_rcond
+from statsmodels.tools._validation import array_like, int_like
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     SingularMatrixWarning,
     SpecificationWarning,
 )
 from statsmodels.tools.tools import maybe_unwrap_results
-from statsmodels.tools.validation import array_like, int_like
 
 # outliers test convenience wrapper
 
@@ -902,8 +902,7 @@ class OLSInfluence(_BaseInfluenceMixin):
     For WLS, the hat matrix, the studentized residuals, Cook's distance,
     dffits and the LOOO measures are those of OLS on the whitened data,
     ``sqrt(w) * endog`` and ``sqrt(w) * exog``, so a LOOO regression is a WLS
-    without observation i. For positive weights, this matches R's
-    ``influence.measures`` for ``lm(..., weights=w)``. ``resid_press`` and
+    without observation i. ``resid_press`` and
     ``influence`` stay on the scale of endog, and so does ``ess_press``, which
     is the unweighted sum of squares of the PRESS residuals.
 
@@ -913,20 +912,19 @@ class OLSInfluence(_BaseInfluenceMixin):
     degrees of freedom use the number of rows of the data and not the sum of the
     weights.
 
-    ``WLS.df_resid`` counts observations with a weight of zero, whereas R drops
-    those cases. The hat matrix diagonal and the dfbeta of the other
-    observations are the same as in R. For observations with a zero weight, the
+    ``WLS.df_resid`` counts observations with a weight of zero. The hat matrix
+    diagonal and the dfbeta of the other observations are the same as without
+    those observations. For observations with a zero weight, the
     hat matrix diagonal, Cook's distance, dfbeta and the studentized residuals
     are zero, but ``cov_ratio`` is not one. Measures that depend on the
     estimate of the error variance and the residual degrees of freedom differ
-    from R. If there are ``n_pos`` observations with positive weights and ``k``
-    is the number of parameters, then Cook's distance is larger than in R by
-    the factor
-    ``(nobs - k) / (n_pos - k)`` and the internally studentized residuals are
+    from those of a fit without them. If there are ``n_pos`` observations with
+    positive weights and ``k`` is the number of parameters, then Cook's distance
+    is larger by the factor ``(nobs - k) / (n_pos - k)`` and the internally studentized residuals are
     larger by the square root of that factor. The other measures, i.e. the
     externally studentized residuals, dffits, dfbetas and ``cov_ratio``, differ
-    by similar amounts. They are the same as in R if the WLS model is estimated
-    with only the observations that have positive weights.
+    by similar amounts. Estimate the WLS model with only the observations that
+    have positive weights to leave the others out of these measures.
 
     Only OLS and WLS are supported. Results of other models, for example GLS
     with a non-trivial ``sigma`` or GLSAR, are not whitened and the measures

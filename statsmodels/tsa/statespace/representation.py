@@ -9,8 +9,8 @@ from statsmodels.compat.numpy import inplace_reshape
 import numpy as np
 from scipy.linalg import lapack
 
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.validation import _to_float
 
 from . import tools
 from .initialization import Initialization, _StationaryInitializationError
@@ -284,7 +284,7 @@ class Representation:
 
     References
     ----------
-    .. [*] Durbin, James, and Siem Jan Koopman. 2012.
+    .. [1] Durbin, James, and Siem Jan Koopman. 2012.
        Time Series Analysis by State Space Methods: Second Edition.
        Oxford University Press.
     """

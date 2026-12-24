@@ -4,7 +4,7 @@ import numpy as np
 from numpy import diag, diag_indices, dot, ones, r_, zeros
 from numpy.linalg import solve
 
-from statsmodels.tools.validation import array_like, int_like, string_like
+from statsmodels.tools._validation import array_like, int_like, string_like
 
 # def denton(indicator, benchmark, freq="aq", **kwargs):
 #    """

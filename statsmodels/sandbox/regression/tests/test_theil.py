@@ -508,8 +508,9 @@ class TestTheilPLS5(CheckGAMMixin):
             np.asarray(res1.cov_params()), res2.Ve * self.covp_corrfact, rtol=1e-4
         )
 
+    @pytest.mark.skip(reason="TheilRegressionResults does not have llnull")
     def test_null_smoke(self):
-        pytest.skip("llnull not available")
+        pass
 
 
 def test_theil_deprecated():

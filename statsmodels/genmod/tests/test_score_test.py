@@ -279,7 +279,6 @@ class TestScoreTestGaussian(CheckScoreTest):
     rtol_ws = 0.01
     atol_ws = 0
     rtol_wooldridge = 0.06
-    dispersed = False
     # regression numbers for nonrobust and HC0
     res_pvalue = [0.44423875090566467, 0.4370837418475849]
     # TODO: check why wooldrige is not very close, which pval1, pval2, pval3 ?
@@ -295,12 +294,7 @@ class TestScoreTestGaussian(CheckScoreTest):
         x2 = np.random.randn(nobs, 2)
         xx = np.column_stack((x, x2))
 
-        if cls.dispersed:
-            het = np.random.randn(nobs)
-            y = np.random.randn(nobs) + x.sum(1) * 0.5 + het
-            # y_mc = np.random.negative_binomial(np.exp(x.sum(1) * 0.5), 2)
-        else:
-            y = np.random.randn(nobs) + x.sum(1) * 0.5
+        y = np.random.randn(nobs) + x.sum(1) * 0.5
 
         cls.exog_extra = x2
         cls.model_full = GLM(y, xx, family=families.Gaussian())

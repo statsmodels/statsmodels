@@ -28,14 +28,11 @@ def atleast_2dcol(x):
     .. deprecated:: 0.16.0
 
        ``atleast_2dcol`` is deprecated and will be removed in statsmodels
-       0.18.0. Use
-       ``statsmodels.tools.validation.array_like(x, "x", ndim=2)`` instead.
+       0.18.0. Use ``np.asarray(x).reshape(-1, 1)`` instead.
 
     not tested because not used
     """
-    _warn_deprecated(
-        "atleast_2dcol", 'statsmodels.tools.validation.array_like(x, "x", ndim=2)'
-    )
+    _warn_deprecated("atleast_2dcol", "np.asarray(x).reshape(-1, 1)")
     x = np.asarray(x)
     if x.ndim == 1:
         x = x[:, None]

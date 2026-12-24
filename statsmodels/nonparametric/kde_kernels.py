@@ -37,7 +37,7 @@ from numpy import inf
 import scipy.integrate
 from scipy.special import factorial
 
-from statsmodels.tools.validation import array_like, float_like
+from statsmodels.tools._validation import array_like, float_like
 
 __all__ = [
     "Biweight",

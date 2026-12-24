@@ -7,6 +7,8 @@ with hand-computed statistics. A normal model without exog, which has
 closed-form maximum likelihood estimates, checks the models without exog.
 """
 
+from statsmodels.compat.python import PYTHON_IMPL_WASM
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
@@ -229,6 +231,31 @@ def test_no_cov_params_raises(data):
         res.t_test(np.eye(3))
     with pytest.raises(ValueError, match="need covariance of parameters"):
         res.wald_test(np.eye(3), scalar=True)
+
+
+class _FlatDirection(LikelihoodModel):
+    # the log-likelihood does not depend on the second parameter
+    def loglike(self, params):
+        return -0.5 * (params[0] - 1) ** 2
+
+    def score(self, params):
+        return np.array([1 - params[0], 0.0])
+
+    def hessian(self, params):
+        return np.array([[-1.0, 0.0], [0.0, 0.0]])
+
+
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="LinAlgError not raised on WASM")
+def test_newton_singular_hessian_skip_hessian(data):
+    # GH 12481: the inverse of the Hessian is not needed with skip_hessian
+    model = _FlatDirection(*data)
+    fit_kwds = dict(start_params=[0.0, 2.0], method="newton", disp=0)
+    res = model.fit(skip_hessian=True, **fit_kwds)
+    assert res.mle_retvals["converged"]
+    assert_allclose(res.params, [1.0, 2.0], rtol=1e-6)
+    assert res.normalized_cov_params is None
+    with pytest.raises(np.linalg.LinAlgError, match="Singular matrix"):
+        model.fit(**fit_kwds)
 
 
 def test_cov_params_arguments(res_generic):

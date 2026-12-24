@@ -16,9 +16,9 @@ from scipy import optimize, stats
 from statsmodels.stats._inference_tools import _mover_confint
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.weightstats import _zstat_generic2
-from statsmodels.tools.validation import PandasWrapper, array_like, string_like
-from statsmodels.tools.validation.labels import _inputs_paired, _match_elementwise
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation import PandasWrapper, array_like, string_like
+from statsmodels.tools._validation.labels import _inputs_paired, _match_elementwise
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 
 # shorthand
 norm = stats.norm
@@ -429,8 +429,6 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     - "sqrt-a" based on Anscombe square root transformation of counts + 3/8.
     - "sqrt-centcc" will likely be dropped. anscombe with continuity corrected
       center.
-      (Similar to R survival cipoisson, but without the 3/8 right shift of
-      the confidence interval).
 
     sqrt-cent is the same as sqrt-a, using a different computation, will be
     deleted.
@@ -462,6 +460,12 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        ``alpha`` broadcast, and the limits of each element are those of the
        scalar arguments. Arguments with more than one element raised an
        error, and an array with a single element gave scalar limits.
+
+    .. versionchanged:: 0.16.0
+       The lower limit of the "jeffreys" interval is 0 for ``count = 0``, as
+       for "gamma" and "exact-c". It was positive, so that the interval
+       excluded the estimate, for example 4.9e-5 for ``count = 0`` and
+       ``exposure = 10``.
 
     Todo:
 
@@ -622,10 +626,12 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     elif method.startswith("jeff"):
         # jeffreys, gamma
         countc = count + 0.5
-        ci = (
-            stats.gamma.ppf(alpha, countc) / exposure,
-            stats.gamma.isf(alpha, countc) / exposure,
-        )
+        low = stats.gamma.ppf(alpha, countc) / exposure
+        upp = stats.gamma.isf(alpha, countc) / exposure
+        # the lower limit is 0 for count 0, so that the interval contains the
+        # estimate
+        low = np.where(count == 0, 0.0, low)
+        ci = (low, upp)
 
     else:
         raise ValueError(f"unknown method {method}")
@@ -686,8 +692,6 @@ def tolerance_int_poisson(
 
     Notes
     -----
-    Verified against R package tolerance `poistol.int`.
-
     .. versionchanged:: 0.16.0
 
        Complex ``count``, ``exposure``, ``prob``, ``exposure_new`` and ``alpha`` with a

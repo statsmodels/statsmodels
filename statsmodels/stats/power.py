@@ -38,19 +38,19 @@ import numpy as np
 from scipy import optimize, special, stats
 
 from statsmodels.graphics.utils import _import_mpl
-from statsmodels.tools.rootfinding import brentq_expanding
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     PandasWrapper,
     array_like,
     float_like,
     string_like,
 )
-from statsmodels.tools.validation.labels import (
+from statsmodels.tools._validation.labels import (
     _inputs_paired,
     _match_elementwise,
     _wrap_results,
 )
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.rootfinding import brentq_expanding
 
 # Undocumented short form accepted for backwards compatibility by
 # ttest_power, normal_power and normal_power_het. Deprecated in favor of
@@ -1163,7 +1163,7 @@ def ftest_power(effect_size, df2, df1, alpha, ncc=1):
         nobs = df2 + df1 + ncc
 
     Set ncc=0 to match t-test, or f-test in LikelihoodModelResults.
-    ncc=1 matches the non-centrality parameter in R::pwr::pwr.f2.test
+    ncc=1 matches the non-centrality parameter of Cohen (1988)
 
     ftest_power with ncc=0 should also be correct for f_test in regression
     models, with df_num (df1) as number of constraints and d_denom (df2) as
@@ -1264,7 +1264,7 @@ def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
         nobs = df_denom + df_num + ncc
 
     Set ncc=0 to match t-test, or f-test in LikelihoodModelResults.
-    ncc=1 matches the non-centrality parameter in R::pwr::pwr.f2.test
+    ncc=1 matches the non-centrality parameter of Cohen (1988)
 
     ftest_power with ncc=0 should also be correct for f_test in regression
     models, with df_num (df1) as number of constraints and d_denom (df2) as
@@ -2488,7 +2488,7 @@ class FTestPower(Power):
         sample size is given implicitly by df_num
 
         set ncc=0 to match t-test, or f-test in LikelihoodModelResults.
-        ncc=1 matches the non-centrality parameter in R::pwr::pwr.f2.test
+        ncc=1 matches the non-centrality parameter of Cohen (1988)
 
         ftest_power with ncc=0 should also be correct for f_test in regression
         models, with df_num and d_denom as defined there. (not verified yet)
@@ -2695,7 +2695,7 @@ class FTestPowerF2(Power):
         The sample size is given implicitly by df_denom
 
         set ncc=0 to match t-test, or f-test in LikelihoodModelResults.
-        ncc=1 matches the non-centrality parameter in R::pwr::pwr.f2.test
+        ncc=1 matches the non-centrality parameter of Cohen (1988)
 
         ftest_power with ncc=0 should also be correct for f_test in regression
         models, with df_num and d_denom as defined there. (not verified yet)

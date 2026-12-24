@@ -312,7 +312,7 @@ def test_unbiased_brockwell_davis_reference(
         ([0, 1], 0, {}, None),
         # invalid fixed params
         (1, 3, {"ar.L2": 1, "ma.L2": 0}, ["ar.L2"]),
-        ([0, 1], [0, 0, 1], {"ma.L1": 0, "sigma2": 1}, ["ma.L2", "sigma2"]),
+        ([0, 1], [0, 0, 1], {"ma.L1": 0, "sigma2": 1}, ["ma.L1", "sigma2"]),
         (0, 0, {"ma.L1": 0, "ar.L1": 0}, ["ar.L1", "ma.L1"]),
         (5, [1, 0], {"random_param": 0, "ar.L1": 0}, ["random_param"]),
         # valid fixed params
@@ -350,7 +350,7 @@ def test_validate_fixed_params(ar_order, ma_order, fixed_params, invalid_fixed_p
         # the error message contains regex characters
         with pytest.raises(ValueError) as e:
             _validate_fixed_params(fixed_params, spec.param_names)
-            assert e.msg == msg
+        assert str(e.value) == msg
         with pytest.raises(ValueError) as e:
             hannan_rissanen(
                 endog,
@@ -359,7 +359,7 @@ def test_validate_fixed_params(ar_order, ma_order, fixed_params, invalid_fixed_p
                 fixed_params=fixed_params,
                 unbiased=False,
             )
-            assert e.msg == msg
+        assert str(e.value) == msg
 
 
 @pytest.mark.parametrize(

@@ -2,7 +2,7 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
 
 from ._analytic_rotation import target_rotation
 from ._gpa_rotation import (

@@ -19,6 +19,14 @@ from scipy.signal import correlate
 from statsmodels.regression.linear_model import OLS, yule_walker
 from statsmodels.stats._results_store import ResultsStore
 from statsmodels.stats.base import LimitedIterationMixin
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    float_like,
+    int_like,
+    string_like,
+)
+from statsmodels.tools._validation.labels import _match_to_first
 from statsmodels.tools.sm_exceptions import (
     CollinearityWarning,
     InfeasibleTestError,
@@ -27,14 +35,6 @@ from statsmodels.tools.sm_exceptions import (
     ValueWarning,
 )
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import (
-    array_like,
-    bool_like,
-    float_like,
-    int_like,
-    string_like,
-)
-from statsmodels.tools.validation.labels import _match_to_first
 from statsmodels.tsa._bds import bds
 from statsmodels.tsa._innovations import innovations_algo, innovations_filter
 from statsmodels.tsa._lagselect import nested_lag_ols

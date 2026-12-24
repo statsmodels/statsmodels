@@ -842,17 +842,6 @@ def test_var_to_vecm():
             )
 
 
-# Commented out since JMulTi shows the same det. terms for both VEC & VAR repr.
-# def test_var_rep_det():
-#     for ds in datasets:
-#         for dt in dt_s_list:
-#             if dt != "n":
-#                 err_msg = build_err_msg(ds, dt, "VAR repr. deterministic")
-#                 obtained = 0  # not implemented since the same values as VECM
-#                 desired = results_ref[ds][dt]["est"]["VAR deterministic"]
-#                 assert_allclose(obtained, desired, rtol, atol, False, err_msg)
-
-
 def test_log_like():
     for ds in datasets:
         for dt in ds.dt_s_list:

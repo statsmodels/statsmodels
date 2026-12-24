@@ -409,10 +409,7 @@ class TestConstrainStationaryMultivariate:
         # Test that the constrained results correspond to companion matrices
         # with eigenvalues less than 1 in modulus
         for unconstrained in self.eigval_cases:
-            if type(unconstrained) is list:
-                cov = np.eye(unconstrained[0].shape[0])
-            else:
-                cov = np.eye(unconstrained.shape[0])
+            cov = np.eye(unconstrained[0].shape[0])
             constrained, _ = tools.constrain_stationary_multivariate(unconstrained, cov)
             companion = tools.companion_matrix(
                 [1] + [-np.squeeze(constrained[i]) for i in range(len(constrained))]

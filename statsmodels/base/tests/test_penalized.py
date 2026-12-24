@@ -131,14 +131,9 @@ class CheckPenalizedPoisson:
         )
 
         if not self.skip_hessian:
-            if isinstance(self.exog_index, slice):
-                idx1 = idx2 = self.exog_index
-            else:
-                idx1 = self.exog_index[:, None]
-                idx2 = self.exog_index
-
-            h1 = res1.model.hessian(res1.params, **kwds)[idx1, idx2]
-            h2 = res1.model.hessian_numdiff(res1.params, **kwds)[idx1, idx2]
+            idx = self.exog_index
+            h1 = res1.model.hessian(res1.params, **kwds)[idx, idx]
+            h2 = res1.model.hessian_numdiff(res1.params, **kwds)[idx, idx]
             assert_allclose(h1, h2, rtol=0.02)
 
 

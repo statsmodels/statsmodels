@@ -12,7 +12,7 @@ from typing import NamedTuple
 import numpy as np
 
 from statsmodels.stats._knockoff import RegressionFDR
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation.validation import _to_float
 
 __all__ = [
     "LocalFDRCorrectionResult",
@@ -25,7 +25,7 @@ __all__ = [
     "multipletests",
 ]
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
@@ -584,7 +584,7 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     P-values of exactly 0 are an atom of the empirical distribution
     function. Their tail and local false discovery rates are 0, and the
     LCM starts at the proportion of p-values that are 0 and is fitted to
-    the positive p-values, as ``grenander`` in the R package fdrtool does.
+    the positive p-values.
 
     This method assumes that the p-values are independent, are uniformly
     distributed under the null, and have non-increasing densities under
@@ -592,20 +592,20 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
 
     References
     ----------
-    .. [*] U Grenander (1956). On the theory of mortality measurement: part
+    .. [1] U Grenander (1956). On the theory of mortality measurement: part
        II. Scandinavian Actuarial Journal, 39, 125-153.
 
-    .. [*] B Efron, R Tibshirani, J D Storey, and V Tusher (2001). Empirical
+    .. [2] B Efron, R Tibshirani, J D Storey, and V Tusher (2001). Empirical
        Bayes analysis of a microarray experiment. Journal of the American
        Statistical Association, 96:456, 1151-1160.
 
-    .. [*] B Efron (2007). Size, Power and False Discovery Rates. The
+    .. [3] B Efron (2007). Size, Power and False Discovery Rates. The
        Annals of Statistics, 35:4, 1351-1377.
 
-    .. [*] K Strimmer (2008). A unified approach to false discovery rate
+    .. [4] K Strimmer (2008). A unified approach to false discovery rate
        estimation. BMC Bioinformatics, 9, 303.
 
-    .. [*] J A Soloff, D Xiang, and W Fithian (2024). The edge of
+    .. [5] J A Soloff, D Xiang, and W Fithian (2024). The edge of
        discovery: Controlling the local false discovery rate at the
        margin. The Annals of Statistics, 52:2, 580-601.
 
@@ -885,7 +885,7 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
 
     References
     ----------
-    .. [*] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
+    .. [1] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
        Model.  Statistical Science 23:1, 1-22.
 
     Examples
@@ -1009,7 +1009,7 @@ class NullDistribution:
 
     References
     ----------
-    .. [*] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
+    .. [1] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
        Model.  Statistical Science 23:1, 1-22.
 
     Notes

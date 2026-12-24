@@ -21,8 +21,8 @@ import numpy as np
 from scipy.spatial.distance import pdist, squareform
 from scipy.stats import norm
 
+from statsmodels.tools._validation import array_like, match_by_labels, string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, match_by_labels, string_like
 
 
 class DistDependStat(NamedTuple):

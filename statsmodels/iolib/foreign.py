@@ -10,7 +10,7 @@ import warnings
 import numpy as np
 
 from statsmodels.iolib.openfile import get_file_obj
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools._validation import array_like, string_like
 
 
 def savetxt(fname, X, names=None, fmt="%.18e", delimiter=" "):

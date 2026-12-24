@@ -13,8 +13,8 @@ from pandas.api.types import is_bool_dtype, is_integer_dtype
 from scipy.linalg import solve_sylvester
 from scipy.linalg.blas import find_best_blas_type
 
+from statsmodels.tools._validation import array_like, is_int_like
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.validation import array_like, is_int_like
 
 from . import (
     _cfa_simulation_smoother,
@@ -658,7 +658,7 @@ def constrain_stationary_univariate(unconstrained):
 
     References
     ----------
-    .. [*] Monahan, John F. 1984.
+    .. [1] Monahan, John F. 1984.
        "A Note on Enforcing Stationarity in
        Autoregressive-moving Average Models."
        Biometrika 71 (2) (August 1): 403-404.
@@ -694,7 +694,7 @@ def unconstrain_stationary_univariate(constrained):
 
     References
     ----------
-    .. [*] Monahan, John F. 1984.
+    .. [1] Monahan, John F. 1984.
        "A Note on Enforcing Stationarity in
        Autoregressive-moving Average Models."
        Biometrika 71 (2) (August 1): 403-404.
@@ -1010,7 +1010,7 @@ def constrain_stationary_multivariate_python(unconstrained, error_variance,
        "A Note on Reparameterizing a Vector Autoregressive Moving Average Model
        to Enforce Stationarity."
        Journal of Statistical Computation and Simulation 24 (2): 99-106.
-    .. [*] Ansley, Craig F, and Paul Newbold. 1979.
+    .. [2] Ansley, Craig F, and Paul Newbold. 1979.
        "Multivariate Partial Autocorrelations."
        In Proceedings of the Business and Economic Statistics Section, 349-53.
        American Statistical Association
@@ -1136,7 +1136,7 @@ def constrain_stationary_multivariate(unconstrained, variance,
        "A Note on Reparameterizing a Vector Autoregressive Moving Average Model
        to Enforce Stationarity."
        Journal of Statistical Computation and Simulation 24 (2): 99-106.
-    .. [*] Ansley, Craig F, and Paul Newbold. 1979.
+    .. [2] Ansley, Craig F, and Paul Newbold. 1979.
        "Multivariate Partial Autocorrelations."
        In Proceedings of the Business and Economic Statistics Section, 349-53.
        American Statistical Association
@@ -1268,7 +1268,7 @@ def _compute_multivariate_sample_acovf(endog, maxlag):
 
     References
     ----------
-    .. [*] Wei, William. 1990.
+    .. [1] Wei, William. 1990.
        Time Series Analysis : Univariate and Multivariate Methods. Boston:
        Pearson.
     """
@@ -1634,7 +1634,7 @@ def unconstrain_stationary_multivariate(constrained, error_variance):
 
     References
     ----------
-    .. [*] Ansley, Craig F., and Robert Kohn. 1986.
+    .. [1] Ansley, Craig F., and Robert Kohn. 1986.
        "A Note on Reparameterizing a Vector Autoregressive Moving Average Model
        to Enforce Stationarity."
        Journal of Statistical Computation and Simulation 24 (2): 99-106.

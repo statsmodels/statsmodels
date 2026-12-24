@@ -5,14 +5,14 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from statsmodels.tools.sm_exceptions import EstimationWarning
-from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     dict_like,
     int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import EstimationWarning
+from statsmodels.tools.tools import Bunch
 
 ArrayLike1D = np.ndarray | pd.Series | list[float]
 

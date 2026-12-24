@@ -148,6 +148,7 @@ class CheckWeight:
         if isinstance(
             self,
             (
+                TestGlmPoissonPwNr,
                 TestGlmPoissonFwHC,
                 TestGlmPoissonAwHC,
                 TestGlmPoissonFwClu,
@@ -230,31 +231,34 @@ class TestGlmPoissonAwNr(CheckWeight):
         cls.res2.resids[:, 3:5] *= np.sqrt(aweights[:, np.newaxis])
 
 
-# prob_weights fail with HC, not properly implemented yet
+# The pweights of Stata are var_weights with a robust covariance
 class TestGlmPoissonPwNr(CheckWeight):
     @classmethod
     def setup_class(cls):
         fweights = [1, 1, 1, 2, 2, 2, 3, 3, 3, 1, 1, 1, 2, 2, 2, 3, 3]
-        # faking aweights by using normalized freq_weights
         fweights = np.array(fweights)
+        nobs = len(fweights)
+        # Stata uses the small sample correction nobs / (nobs - 1)
+        cls.corr_fact = np.sqrt((nobs - 1.0) / nobs)
 
         cls.res1 = GLM(
             cpunish_data.endog,
             cpunish_data.exog,
             family=sm.families.Poisson(),
-            freq_weights=fweights,
+            var_weights=fweights,
         ).fit(cov_type="HC0")
 
         cls.res2 = res_stata.results_poisson_pweight_nonrobust
 
-    # TODO: find more informative reasons why these fail
-    @pytest.mark.xfail(reason="Known to fail", strict=True)
-    def test_basic(self):
-        super().test_basic()
-
-    @pytest.mark.xfail(reason="Known to fail", strict=True)
-    def test_compare_optimizers(self):
-        super().test_compare_optimizers()
+    def test_residuals(self):
+        # The residuals of Stata do not include the pweights
+        res1, res2 = self.res1, self.res2
+        expected = dict(zip(res2.resids_colnames, res2.resids.T, strict=True))
+        w = np.sqrt(res1.model.var_weights)
+        weights = {"response": 1, "working": 1, "pearson": w, "deviance": w}
+        for name, weight in weights.items():
+            resid = getattr(res1, f"resid_{name}") / weight
+            assert_allclose(resid, expected[f"resid_{name}"], atol=1e-6, rtol=2e-6)
 
 
 class TestGlmPoissonFwHC(CheckWeight):
@@ -541,7 +545,6 @@ def test_wtd_gradient_irls(family_and_link, binom_version):
     exog = rs.normal(size=(n, p))
     exog[:, 0] = 1
 
-    skip_one = False
     family_class, link = family_and_link
 
     method = "bfgs"
@@ -557,8 +560,6 @@ def test_wtd_gradient_irls(family_and_link, binom_version):
         return
     elif (family_class, link) == (fam.Poisson, lnk.Identity):
         lin_pred = 20 + exog.sum(1)
-    elif (family_class, link) == (fam.Binomial, lnk.Log):
-        lin_pred = -1 + exog.sum(1) / 8
     elif (family_class, link) == (fam.Poisson, lnk.Sqrt):
         lin_pred = -2 + exog.sum(1)
     elif (family_class, link) == (fam.Gamma, lnk.Log):
@@ -597,10 +598,6 @@ def test_wtd_gradient_irls(family_and_link, binom_version):
         # Cannot get gradient to converage with var_weights here
         return
 
-    elif (family_class, link) == (fam.Gaussian, lnk.InversePower):
-        # adding skip because of convergence failure
-        skip_one = True
-
     endog = gen_endog(lin_pred, family_class, link, binom_version)
     if binom_version == 0:
         wts = np.ones_like(endog)
@@ -621,9 +618,6 @@ def test_wtd_gradient_irls(family_and_link, binom_version):
 
     # Try with and without starting values.
     for max_start_irls, start_params in ((0, rslt_irls.params), (3, None)):
-        # TODO: skip convergence failures for now
-        if max_start_irls > 0 and skip_one:
-            continue
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             mod_gradient = sm.GLM(

@@ -33,15 +33,15 @@ from statsmodels.distributions.discrete import (
 )
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.numdiff import approx_hess
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
     string_like,
 )
+from statsmodels.tools.numdiff import approx_hess
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 
 class TruncatedLFGeneric(CountModel):

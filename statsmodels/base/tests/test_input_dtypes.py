@@ -260,7 +260,7 @@ def test_sarimax_float64_exog():
 
 
 def test_array_like_float64_frame_with_na():
-    from statsmodels.tools.validation.validation import array_like
+    from statsmodels.tools._validation.validation import array_like
 
     frame = pd.DataFrame(
         {
@@ -276,7 +276,7 @@ def test_array_like_float64_frame_with_na():
 
 
 def test_to_float_float64_columns():
-    from statsmodels.tools.validation.validation import _to_float
+    from statsmodels.tools._validation.validation import _to_float
 
     frame = pd.DataFrame(
         {

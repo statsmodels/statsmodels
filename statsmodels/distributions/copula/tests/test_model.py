@@ -37,9 +37,6 @@ class CopulaModel(GenericLikelihoodModel):
         self.k_copparams = 1
         super().__init__(endog, self.exog)
 
-    def split_params(self, params):
-        pass
-
     def loglike(self, params):
         params = np.atleast_1d(params)
         cd = self.copula_distribution

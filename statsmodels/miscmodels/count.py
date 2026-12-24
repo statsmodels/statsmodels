@@ -38,7 +38,7 @@ from statsmodels.base.model import (
     GenericLikelihoodModel,
     GenericLikelihoodModelResults,
 )
-from statsmodels.tools.validation import array_like, bool_like
+from statsmodels.tools._validation import array_like, bool_like
 
 
 def maxabs(arr1, arr2):

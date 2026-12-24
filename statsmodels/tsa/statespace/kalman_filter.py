@@ -13,8 +13,8 @@ from warnings import warn
 import numpy as np
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
+from statsmodels.tools._validation import is_bool_like, is_int_like
 from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import is_bool_like, is_int_like
 
 from . import tools
 from .representation import (

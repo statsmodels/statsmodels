@@ -31,10 +31,10 @@ from statsmodels.emplike.descriptive import (
 )
 from statsmodels.emplike.elregress import _param_units
 from statsmodels.regression.linear_model import OLS, RegressionResults
+from statsmodels.tools._validation import array_like, bool_like
 
 # When descriptive merged, this will be changed
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import array_like, bool_like
 
 
 def _legacy_slope_position(param_nums):

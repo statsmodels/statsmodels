@@ -15,11 +15,11 @@ import numpy as np
 from scipy.stats import norm
 
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import string_like
 from statsmodels.tools.eval_measures import aic, aicc, bic, hqic
 from statsmodels.tools.numdiff import approx_fprime, approx_fprime_cs, approx_hess_cs
 from statsmodels.tools.sm_exceptions import PrecisionWarning
 from statsmodels.tools.tools import _pinv_rank
-from statsmodels.tools.validation import string_like
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.stattools._stattools import breakvar_heteroskedasticity_test
 

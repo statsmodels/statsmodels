@@ -27,8 +27,8 @@ import statsmodels.regression._tools as reg_tools
 import statsmodels.regression.linear_model as lm
 from statsmodels.robust import norms, scale
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import string_like
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import string_like
 
 __all__ = ["RLM"]
 

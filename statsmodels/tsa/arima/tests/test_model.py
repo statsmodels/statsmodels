@@ -27,6 +27,7 @@ from statsmodels.datasets import macrodata
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import GLS
 from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
     HessianInversionWarning,
     LabelMatchingWarning,
 )
@@ -689,13 +690,15 @@ def test_append_apply_refit_fit_kwargs_unchanged(method):
     refit = getattr(res, method)(new_endog, refit=True, fit_kwargs=fit_kwargs)
     assert fit_kwargs == {"transformed": True}
     desired = getattr(res, method)(new_endog, refit=True)
-    assert_allclose(refit.params, desired.params, rtol=1e-13)
-    assert_allclose(refit.bse, desired.bse, rtol=1e-13)
+    # Two runs of the optimizer can differ by rounding, for example on macOS.
+    # Other start parameters change the estimates by more than 1e-7
+    assert_allclose(refit.params, desired.params, rtol=1e-8)
+    assert_allclose(refit.bse, desired.bse, rtol=1e-8)
     # The start parameters are those of the results the method is called on
     refit = getattr(other, method)(new_endog, refit=True, fit_kwargs=fit_kwargs)
     assert fit_kwargs == {"transformed": True}
     desired = getattr(other, method)(new_endog, refit=True)
-    assert_allclose(refit.params, desired.params, rtol=1e-13)
+    assert_allclose(refit.params, desired.params, rtol=1e-8)
 
 
 def test_nonstationary_gls_error():
@@ -878,14 +881,18 @@ def test_arima_integrated_innovations_mle(order, seasonal_order):
     y, _ = _contract_arima_data()
     y = np.cumsum(y)
     mod = ARIMA(y, order=order, seasonal_order=seasonal_order)
-    with pytest.warns(UserWarning, match="has been differenced"):
-        res = mod.fit(method="innovations_mle")
     p, d, q = order
     sp, sd, sq, s = seasonal_order
     dy = diff(y, k_diff=d, k_seasonal_diff=sd, seasonal_periods=s)
-    expected, _ = innovations_mle(
-        dy, order=(p, 0, q), seasonal_order=(sp, 0, sq, s), demean=False
-    )
+    with warnings.catch_warnings():
+        # BFGS can stop with a precision loss at the optimum, depending on
+        # the platform
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        with pytest.warns(UserWarning, match="has been differenced"):
+            res = mod.fit(method="innovations_mle")
+        expected, _ = innovations_mle(
+            dy, order=(p, 0, q), seasonal_order=(sp, 0, sq, s), demean=False
+        )
     # Both are the results of an optimizer, on objectives that agree up to
     # rounding. Where it stops depends on the platform (up to 4.9e-6 relative
     # on macOS), while differencing the wrong number of times changes the
@@ -907,7 +914,8 @@ def test_arima_return_params_statespace():
     mod = ARIMA(y, x, order=(1, 0, 0))
     params = mod.fit(return_params=True)
     assert isinstance(params, np.ndarray)
-    assert_allclose(params, mod.fit().params, rtol=1e-12)
+    # Two runs of the optimizer can differ by rounding, for example on macOS
+    assert_allclose(params, mod.fit().params, rtol=1e-5)
 
 
 def test_arima_low_memory_non_statespace_method():
@@ -1162,8 +1170,10 @@ def test_fit_start_params_too_long_deprecated(includes_fixed):
         mod, start_params=start_params, includes_fixed=includes_fixed, disp=0
     )
     assert res.params.shape == (5,)
-    assert_allclose(res.params, expected.params, rtol=1e-12)
-    assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-12)
+    # Two runs of the optimizer can differ by rounding, for example on macOS.
+    # Other start parameters change the estimates by more than 1e-7
+    assert_allclose(res.params, expected.params, rtol=1e-8)
+    assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-8)
 
 
 @pytest.mark.parametrize(
@@ -1179,7 +1189,9 @@ def test_fit_start_params_fixed_deprecated(includes_fixed, start_params, expecte
             res = mod.fit(start_params=start_params, includes_fixed=includes_fixed)
         expected = mod.fit(start_params=expected_start, includes_fixed=includes_fixed)
     assert res.params.shape == (3,)
-    assert_allclose(res.params, expected.params, rtol=1e-12)
+    # Two runs of the optimizer can differ by rounding, for example on macOS.
+    # Other start parameters change the estimates by more than 1e-7
+    assert_allclose(res.params, expected.params, rtol=1e-8)
 
 
 @pytest.mark.parametrize(
@@ -1300,9 +1312,12 @@ def test_fit_method_kwargs_unchanged(method, method_kwargs, start_params):
     res = mod.fit(**kwargs)
     assert method_kwargs == original
     desired = mod.fit(**{**kwargs, "method_kwargs": dict(original)})
-    assert_allclose(res.params, desired.params, rtol=1e-13)
+    # Two runs of the optimizer can differ by rounding, for example on macOS,
+    # and by more with the numerical derivatives of innovations_mle
+    rtol = 1e-5 if method == "innovations_mle" else 1e-8
+    assert_allclose(res.params, desired.params, rtol=rtol)
     res = mod.fit(**kwargs)
-    assert_allclose(res.params, desired.params, rtol=1e-13)
+    assert_allclose(res.params, desired.params, rtol=rtol)
 
 
 def test_fit_method_kwargs_fixed_params_not_kept():

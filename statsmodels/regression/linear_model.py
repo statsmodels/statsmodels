@@ -61,14 +61,7 @@ from statsmodels.tools._lstsq import (
     column_scaled_rank,
     default_rcond,
 )
-from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.sm_exceptions import (
-    ConvergenceWarning,
-    InvalidTestWarning,
-    MissingDataError,
-    SingularMatrixWarning,
-)
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
@@ -77,7 +70,14 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation.validation import _to_float
+from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    InvalidTestWarning,
+    MissingDataError,
+    SingularMatrixWarning,
+)
 
 from . import _prediction as pred
 

@@ -4,7 +4,7 @@ import numpy as np
 from scipy.stats import norm, scoreatpercentile
 
 from statsmodels.nonparametric import kde_kernels as kernels
-from statsmodels.tools.validation import array_like, float_like
+from statsmodels.tools._validation import array_like, float_like
 
 
 def _select_sigma(x, percentile=25):
@@ -385,7 +385,7 @@ def _weighted_bandwidth(x, bw, kernel, weights):
     """
     The rule of thumb bw with the weighted spread and effective nobs
     """
-    from statsmodels.tools.validation import array_like
+    from statsmodels.tools._validation import array_like
 
     x = array_like(x, "x", ndim=1)
     weights = array_like(weights, "weights", ndim=1, shape=x.shape)

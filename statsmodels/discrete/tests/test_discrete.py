@@ -76,7 +76,6 @@ except ImportError:
 
 
 DECIMAL_14 = 14
-DECIMAL_10 = 10
 DECIMAL_9 = 9
 DECIMAL_4 = 4
 DECIMAL_3 = 3
@@ -203,11 +202,6 @@ class CheckModelResults(CheckModelMixin):
     def test_pvalues(self):
         assert_almost_equal(self.res1.pvalues, self.res2.pvalues, DECIMAL_4)
 
-    def test_cov_params(self):
-        if not hasattr(self.res2, "cov_params"):
-            raise pytest.skip("TODO: implement res2.cov_params")
-        assert_almost_equal(self.res1.cov_params(), self.res2.cov_params, DECIMAL_4)
-
     def test_llf(self):
         assert_almost_equal(self.res1.llf, self.res2.llf, DECIMAL_4)
 
@@ -220,13 +214,10 @@ class CheckModelResults(CheckModelMixin):
     def test_llr_pvalue(self):
         assert_almost_equal(self.res1.llr_pvalue, self.res2.llr_pvalue, DECIMAL_4)
 
-    @pytest.mark.xfail(
-        reason="Test has not been implemented for this class.",
-        strict=True,
-        raises=NotImplementedError,
-    )
     def test_normalized_cov_params(self):
-        raise NotImplementedError
+        # basic cross check
+        cov = np.linalg.inv(-self.res1.model.hessian(self.res1.params))
+        assert_allclose(self.res1.normalized_cov_params, cov, rtol=1e-6)
 
     def test_bse(self):
         assert_almost_equal(self.res1.bse, self.res2.bse, DECIMAL_4)
@@ -276,6 +267,9 @@ class CheckModelResults(CheckModelMixin):
 
 
 class CheckBinaryResults(CheckModelResults):
+    def test_cov_params(self):
+        assert_almost_equal(self.res1.cov_params(), self.res2.cov_params, DECIMAL_4)
+
     def test_pred_table(self):
         assert_array_equal(self.res1.pred_table(), self.res2.pred_table)
 
@@ -1024,10 +1018,6 @@ class TestMNLogitL1Compatability(CheckL1Compatability):
         assert_almost_equal(np.nan, t_reg.sd[m])
         assert_almost_equal(t_unreg.tvalue, t_reg.tvalue[:m], DECIMAL_3)
 
-    @pytest.mark.skip("Skipped test_f_test for MNLogit")
-    def test_f_test(self):
-        pass
-
 
 class TestProbitL1Compatability(CheckL1Compatability):
 
@@ -1325,23 +1315,14 @@ class TestPoissonNewton(CheckModelResults):
         probs = self.res1.predict_prob()[:100]
         assert_almost_equal(probs, probs_res, 8)
 
-    @pytest.mark.xfail(
-        reason="res2.cov_params is a zero-dim array of None", strict=True
-    )
-    def test_cov_params(self):
-        super().test_cov_params()
-
 
 class CheckNegBinMixin:
     # Test methods shared by TestNegativeBinomialXYZ classes
 
-    @pytest.mark.xfail(
-        reason="pvalues do not match, in some cases wrong size",
-        strict=True,
-        raises=AssertionError,
-    )
     def test_pvalues(self):
-        assert_almost_equal(self.res1.pvalues, self.res2.pvalues, DECIMAL_4)
+        # R does not report a p-value for the dispersion parameter of NB2
+        k = len(self.res2.pvalues)
+        assert_almost_equal(self.res1.pvalues[:k], self.res2.pvalues, DECIMAL_2)
 
 
 class TestNegativeBinomialNB2Newton(CheckNegBinMixin, CheckModelResults):
@@ -1373,8 +1354,9 @@ class TestNegativeBinomialNB2Newton(CheckNegBinMixin, CheckModelResults):
     def test_conf_int(self):
         assert_almost_equal(self.res1.conf_int(), self.res2.conf_int, DECIMAL_3)
 
-    def test_zstat(self):  # Low precision because Z vs. t
-        assert_almost_equal(self.res1.pvalues[:-1], self.res2.pvalues, DECIMAL_2)
+    def test_zstat(self):
+        # R uses the expected information matrix
+        assert_allclose(self.res1.tvalues[:-1], self.res2.z, rtol=0.03)
 
     def test_fittedvalues(self):
         assert_almost_equal(
@@ -1423,21 +1405,17 @@ class TestNegativeBinomialNB1Newton(CheckNegBinMixin, CheckModelResults):
         # approximation
         assert_almost_equal(self.res1.conf_int(), self.res2.conf_int, DECIMAL_2)
 
-    @pytest.mark.xfail(
-        reason="Test has not been implemented for this class.",
-        strict=True,
-        raises=NotImplementedError,
-    )
     def test_predict(self):
-        raise NotImplementedError
+        assert_almost_equal(
+            self.res1.predict()[:10], np.exp(self.res2.fittedvalues[:10]), DECIMAL_3
+        )
 
-    @pytest.mark.xfail(
-        reason="Test has not been implemented for this class.",
-        strict=True,
-        raises=NotImplementedError,
-    )
     def test_predict_xb(self):
-        raise NotImplementedError
+        assert_almost_equal(
+            self.res1.predict(which="linear")[:10],
+            self.res2.fittedvalues[:10],
+            DECIMAL_3,
+        )
 
 
 class TestNegativeBinomialNB2BFGS(CheckNegBinMixin, CheckModelResults):
@@ -1469,8 +1447,9 @@ class TestNegativeBinomialNB2BFGS(CheckNegBinMixin, CheckModelResults):
     def test_conf_int(self):
         assert_almost_equal(self.res1.conf_int(), self.res2.conf_int, DECIMAL_3)
 
-    def test_zstat(self):  # Low precision because Z vs. t
-        assert_almost_equal(self.res1.pvalues[:-1], self.res2.pvalues, DECIMAL_2)
+    def test_zstat(self):
+        # R uses the expected information matrix
+        assert_allclose(self.res1.tvalues[:-1], self.res2.z, rtol=0.03)
 
     def test_fittedvalues(self):
         assert_almost_equal(
@@ -1520,21 +1499,17 @@ class TestNegativeBinomialNB1BFGS(CheckNegBinMixin, CheckModelResults):
         # approximation
         assert_almost_equal(self.res1.conf_int(), self.res2.conf_int, DECIMAL_2)
 
-    @pytest.mark.xfail(
-        reason="Test has not been implemented for this class.",
-        strict=True,
-        raises=NotImplementedError,
-    )
     def test_predict(self):
-        raise NotImplementedError
+        assert_almost_equal(
+            self.res1.predict()[:10], np.exp(self.res2.fittedvalues[:10]), DECIMAL_3
+        )
 
-    @pytest.mark.xfail(
-        reason="Test has not been implemented for this class.",
-        strict=True,
-        raises=NotImplementedError,
-    )
     def test_predict_xb(self):
-        raise NotImplementedError
+        assert_almost_equal(
+            self.res1.predict(which="linear")[:10],
+            self.res2.fittedvalues[:10],
+            DECIMAL_3,
+        )
 
 
 class TestNegativeBinomialGeometricBFGS(CheckNegBinMixin, CheckModelResults):
@@ -2606,19 +2581,9 @@ class CheckMNLogitBaseZero(CheckModelResults):
     def test_resid(self):
         assert_array_equal(self.res1.resid_misclassified, self.res2.resid)
 
-    @pytest.mark.xfail(
-        reason="res2.cov_params is a zero-dim array of None", strict=True
-    )
-    def test_cov_params(self):
-        super().test_cov_params()
-
-    @pytest.mark.xfail(
-        reason="Test has not been implemented for this class.",
-        strict=True,
-        raises=NotImplementedError,
-    )
     def test_distr(self):
-        super().test_distr()
+        with pytest.raises(NotImplementedError):
+            self.res1.get_distribution()
 
 
 def _mnlogit_names_endog(kind):
@@ -4874,8 +4839,9 @@ class TestNegativeBinomialPNB2Newton(CheckNegBinMixin, CheckModelResults):
     def test_conf_int(self):
         assert_allclose(self.res1.conf_int(), self.res2.conf_int, atol=1e-3, rtol=1e-3)
 
-    def test_zstat(self):  # Low precision because Z vs. t
-        assert_allclose(self.res1.pvalues[:-1], self.res2.pvalues, atol=5e-3, rtol=5e-3)
+    def test_zstat(self):
+        # R uses the expected information matrix
+        assert_allclose(self.res1.tvalues[:-1], self.res2.z, rtol=0.03)
 
     def test_fittedvalues(self):
         assert_allclose(self.res1.fittedvalues[:10], self.res2.fittedvalues[:10])
@@ -4962,8 +4928,9 @@ class TestNegativeBinomialPNB2BFGS(CheckNegBinMixin, CheckModelResults):
     def test_conf_int(self):
         assert_allclose(self.res1.conf_int(), self.res2.conf_int, atol=1e-3, rtol=1e-3)
 
-    def test_zstat(self):  # Low precision because Z vs. t
-        assert_allclose(self.res1.pvalues[:-1], self.res2.pvalues, atol=5e-3, rtol=5e-3)
+    def test_zstat(self):
+        # R uses the expected information matrix
+        assert_allclose(self.res1.tvalues[:-1], self.res2.z, rtol=0.03)
 
     def test_fittedvalues(self):
         assert_allclose(

@@ -71,7 +71,7 @@ sm.OLS.from_formula
 # ## OLS regression using formulas
 #
 # To begin, we fit the linear model described on the [Getting
-# Started](./regression_diagnostics.html) page. Download the data, subset
+# Started](../../../gettingstarted.rst) page. Download the data, subset
 # columns, and list-wise delete to remove missing observations:
 
 
@@ -108,7 +108,7 @@ print(res.params)
 
 # Patsy's mode advanced features for categorical variables are discussed
 # in: [Patsy: Contrast Coding Systems for categorical
-# variables](./contrasts.html)
+# variables](./contrasts.ipynb)
 
 # ## Operators
 #

@@ -5,7 +5,7 @@ import warnings
 
 from numpy.lib._iotools import _is_string_like
 
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._validation import string_like
 
 
 class EmptyContextManager:
