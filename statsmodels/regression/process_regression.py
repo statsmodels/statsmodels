@@ -1083,10 +1083,37 @@ class ProcessMLE(base.LikelihoodModel):
         Otherwise, `scale` and `smooth` should contain data arrays whose
         columns align with the fitted scaling and smoothing parameters.
 
+        .. deprecated:: 0.16.0
+
+           The rows of pandas inputs are paired by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, they are matched by
+           label, as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
+
         The covariance is only for the Gaussian process and does not include
         the white noise variance.
 
         """
+        from statsmodels.base.data import _match_extra_rows
+
+        # the first pandas input has the reference labels
+        rows = {"time": time, "scale": scale_data, "smooth": smooth_data}
+        labelled = (
+            name
+            for name, value in rows.items()
+            if isinstance(value, (pd.Series, pd.DataFrame))
+        )
+        reference = next(labelled, None)
+        if reference is not None:
+            rows = _match_extra_rows(
+                f"{type(self).__name__}.covariance",
+                rows[reference],
+                rows,
+                reference_name=f"{reference}.index",
+            )
+        time, scale_data, smooth_data = rows.values()
+
         if not hasattr(self.data, "scale_model_spec"):
             # scale and smooth use a log link to preserve positivity (see
             # class docstring), matching loglike/score's sc = exp(exog_scale
@@ -1235,6 +1262,14 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         respective scaling and smoothing formulas used to fit the model.
         Otherwise, `scale` and `smooth` should be data arrays whose
         columns align with the fitted scaling and smoothing parameters.
+
+        .. deprecated:: 0.16.0
+
+           The rows of pandas inputs are paired by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, they are matched by
+           label, as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
 
         """
         return self.model.covariance(

@@ -725,3 +725,65 @@ def test_cov_kwds_groups_list_warns_once(data):
     assert len(rec) == 1
     assert "groups[0]" in str(rec[0].message)
     assert "groups[1]" in str(rec[0].message)
+
+
+@pytest.mark.parametrize("formula", [False, True])
+@pytest.mark.parametrize("time_labels", [False, True])
+@pytest.mark.parametrize("name", ["scale", "smooth"])
+def test_process_covariance_rows(data, name, time_labels, formula):
+    # The rows of the inputs of covariance were paired by position without a
+    # warning
+    if formula:
+        frame = data["exog"].assign(
+            y=data["endog"], t=data["weights"], g=data["groups"]
+        )
+        mod = ProcessMLE.from_formula(
+            "y ~ 1",
+            frame,
+            scale_formula="0 + x1",
+            smooth_formula="0 + x2",
+            noise_formula="1",
+            time="t",
+            groups="g",
+        )
+    else:
+        mod = ProcessMLE(
+            data["endog"],
+            data["exog"][["const"]],
+            exog_scale=data["exog"][["x1"]],
+            exog_smooth=data["exog"][["x2"]],
+            exog_noise=data["exog"][["const"]],
+            time=data["weights"],
+            groups=data["groups"],
+        )
+    rows = {
+        "time": data["weights"].iloc[:5],
+        "scale": data["exog"][["x1"]].iloc[:5],
+        "smooth": data["exog"][["x2"]].iloc[:5],
+    }
+    if not time_labels:
+        rows["time"] = rows["time"].to_numpy()
+
+    def covariance(rows):
+        return mod.covariance(rows["time"], [0.3], [0.2], rows["scale"], rows["smooth"])
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        expected = covariance(rows)
+        reordered = {**rows, name: rows[name].iloc[::-1]}
+        with option_context("future.match_labels", True):
+            if time_labels or name == "smooth":
+                assert_allclose(covariance(reordered), expected, rtol=1e-12)
+            else:
+                # scale is the first labelled input, smooth is matched to it
+                flipped = {k: v[::-1] for k, v in rows.items() if k != "time"}
+                assert_allclose(
+                    covariance(reordered),
+                    covariance({**flipped, "time": rows["time"]}),
+                    rtol=1e-12,
+                )
+    with pytest.warns(LabelMatchingWarning, match="ProcessMLE.covariance"):
+        by_position = covariance(reordered)
+    values = reordered[name].set_axis(rows[name].index)
+    assert_allclose(by_position, covariance({**rows, name: values}), rtol=1e-12)
+    assert not np.allclose(by_position, expected)
