@@ -60,7 +60,12 @@ def webuse(data, baseurl="https://www.stata-press.com/data/r11/", as_df=None):
             stacklevel=_stacklevel_outside_statsmodels(),
         )
     url = urljoin(baseurl, data+".dta")
-    return read_stata(url)
+    try:
+        return read_stata(url)
+    except HTTPError as err:
+        # An HTTPError is also an open response
+        err.close()
+        raise
 
 
 class Dataset(dict):
@@ -319,7 +324,13 @@ def _urlopen_cached(url, cache):
         if xmlhttprequest is not None:
             data = _xmlhttprequest_read(xmlhttprequest, url)
         else:
-            data = urlopen(url, timeout=3).read()
+            try:
+                with urlopen(url, timeout=3) as response:
+                    data = response.read()
+            except HTTPError as err:
+                # An HTTPError is also an open response
+                err.close()
+                raise
 
         if cache is not None:  # then put it in the cache
             _cache_it(data, cache_path)
@@ -533,10 +544,14 @@ def _check_internet(url=None):
     """
     url = "https://github.com" if url is None else url
     try:
-        urlopen(url)
+        with urlopen(url):
+            return True
+    except HTTPError as err:
+        # An HTTPError is also an open response
+        err.close()
+        return False
     except URLError:
         return False
-    return True
 
 
 def strip_column_names(df):
