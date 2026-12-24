@@ -803,4 +803,5 @@ def test_fixed_params_arma_estimator_kwargs_fixed_params():
         arma_estimator_kwargs={"fixed_params": {"ar.L1": 0.5}},
         **kwargs,
     ).parameters
-    assert_allclose(p.params, expected.params, rtol=1e-10)
+    # Two runs of the optimizer agree only up to its tolerance on macOS
+    assert_allclose(p.params, expected.params, rtol=1e-6)

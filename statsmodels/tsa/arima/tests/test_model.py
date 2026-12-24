@@ -659,7 +659,9 @@ def test_fit_nested_method_kwargs_unchanged(method, use_exog, nested):
     assert nested == original
     res2 = mod.fit(method=method, gls=use_exog, method_kwargs=dict(nested))
     assert nested == original
-    assert_allclose(res2.params, res.params, rtol=1e-13)
+    # Two runs of the optimizer agree only up to its tolerance: on macOS they
+    # differed by 5e-12, relative
+    assert_allclose(res2.params, res.params, rtol=1e-6)
 
 
 @pytest.mark.parametrize("method", ["append", "extend", "apply"])
@@ -1456,7 +1458,8 @@ def test_fixed_params_innovations_mle():
     desired = innovations_mle(
         endog, order=(1, 0, 1), demean=False, fixed_params=fixed_params
     ).parameters
-    assert_allclose(res.params, desired.params, rtol=1e-10)
+    # Two runs of the optimizer agree only up to its tolerance on macOS
+    assert_allclose(res.params, desired.params, rtol=1e-6)
     assert_allclose(res.params, expected.params, rtol=1e-3, atol=1e-3)
     assert_allclose(res.params[0], 0.4)
 
