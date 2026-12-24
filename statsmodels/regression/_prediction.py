@@ -206,6 +206,15 @@ def get_prediction(self, exog=None, transform=True, weights=None,
         `exog`. If exog is None, the default is the weights of the model:
         ``weights`` for WLS, ``1 / sigma`` for GLS with a scalar or 1-d
         `sigma` and ``1 / diag(sigma)`` for GLS with a 2-d `sigma`.
+
+        .. deprecated:: 0.16.0
+
+           A Series is paired
+           with the rows of the prediction by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
     row_labels : array_like, optional
         A list of row labels to use.  If not provided, the index of `exog`
         is used if it has one, and the row labels of the model's data if
@@ -290,6 +299,15 @@ def get_prediction(self, exog=None, transform=True, weights=None,
 
     # need to handle other arrays, TODO: is delegating to model possible ?
     if weights is not None:
+        from statsmodels.base.data import _match_extra_rows
+        from statsmodels.base.model import _predict_row_labels
+
+        weights = _match_extra_rows(
+            f"{type(self).__name__}.get_prediction",
+            _predict_row_labels(self.model, exog_given),
+            {"weights": weights},
+            reference_name="the rows of exog",
+        )["weights"]
         weights = np.asarray(weights)
         if (weights.size > 1 and
                 (weights.ndim != 1 or weights.shape[0] != exog.shape[0])):

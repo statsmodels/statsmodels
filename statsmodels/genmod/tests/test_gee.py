@@ -4726,6 +4726,50 @@ def test_autoregressive_no_right_bracket(ratio):
         model.fit(scale=1.0)
 
 
+@pytest.mark.parametrize(
+    "time, dist_func",
+    [
+        ([0, 1, 1, 2], None),
+        # two columns, identical rows
+        ([[0, 0], [1, 2], [1, 2], [2, 3]], None),
+        # distinct times that dist_func does not tell apart
+        ([0, 1, 1.25, 2], lambda x, y: np.abs(np.floor(x) - np.floor(y)).sum()),
+    ],
+    ids=["1d", "2d", "dist_func"],
+)
+def test_autoregressive_tied_times(time, dist_func):
+    # Observations at distance 0 have a working correlation of 1, so that
+    # the working correlation matrix is singular and there is no estimate.
+    # Only the second of the three groups has a tie.
+    rng = np.random.default_rng(92713)
+    time = np.asarray(time, dtype=float)
+    distinct = time.copy()
+    distinct[:] = np.arange(4).reshape((4,) + (1,) * (time.ndim - 1))
+    time = np.concatenate((distinct, time, distinct))
+    groups = np.repeat(["a", "b", "c"], 4)
+    exog = np.column_stack((np.ones(12), rng.standard_normal(12)))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(12)
+
+    ar = cov_struct.Autoregressive(grid=False, dist_func=dist_func)
+    model = gee.GEE(endog, exog, groups, time=time, cov_struct=ar)
+    cmat = 0.5 ** ar._dist[1]
+    assert np.linalg.matrix_rank(cmat) == 3
+    match = r"distinct times within each group.* 1 group\(s\), for example group b,"
+    with pytest.raises(ValueError, match=match):
+        model.fit()
+
+    # dep_params is not estimated, so that ties do not matter: with the
+    # initial value of 0 the fit is least squares
+    ar = cov_struct.Autoregressive(grid=False, dist_func=dist_func)
+    model = gee.GEE(
+        endog, exog, groups, time=time, cov_struct=ar, update_dep=False
+    )
+    result = model.fit()
+    assert_allclose(
+        result.params, np.linalg.lstsq(exog, endog, rcond=None)[0], rtol=1e-10
+    )
+
+
 def test_autoregressive_equal_objective():
     # With a perfect fit all residuals are zero, so the objective is flat and
     # there is no interior minimum.
