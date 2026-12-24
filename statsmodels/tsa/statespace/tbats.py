@@ -37,6 +37,7 @@ from statsmodels.tools.sm_exceptions import (
     EstimationWarning,
     SpecificationWarning,
     ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
 from statsmodels.tsa.statespace.tools import (
     constrain_stationary_univariate,
@@ -2869,7 +2870,7 @@ def _tbats_select(
             "endog is constant. The selected model is a constant level, which "
             "is not estimated.",
             SpecificationWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         mod = TBATSModel(
             endog,
@@ -2919,7 +2920,9 @@ def _tbats_select(
         keep = np.sort(np.unique(periods, return_index=True)[1])
         if keep.size < periods.size:
             warnings.warn(
-                "Repeated seasonal periods are dropped.", ValueWarning, stacklevel=3
+                "Repeated seasonal periods are dropped.",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             periods = periods[keep]
             if period_names is not None:
