@@ -770,8 +770,7 @@ def combine_effects(
 
     Notes
     -----
-    Status: Basic functionality is verified, mainly compared to R metafor
-    package. However, API might still change.
+    Status: Basic functionality is verified. However, API might still change.
 
     This computes both fixed effects and random effects estimates. The
     random effects results depend on the method to estimate the RE variance.

@@ -461,7 +461,9 @@ class _Transf_gen(distributions.rv_continuous):
         self.kls = kls  # (self.u_args, self.u_kwargs)
         # possible to freeze the underlying distribution
 
-        super().__init__(a=a, b=b, name=name, longname=longname)
+        super().__init__(
+            a=a, b=b, name=name, shapes=kls.shapes, longname=longname
+        )
 
     def _rvs(self, *args, size=None, random_state=None):
         # The variable is func of the underlying one, as in _cdf and _ppf
@@ -492,9 +494,7 @@ class Transf_gen(_Transf_gen):
        ``Transf_gen`` is deprecated and will be removed in statsmodels
        0.18.0. Use the distribution of the transformed variable in
        ``scipy.stats`` or, with SciPy >= 1.15, a transformation of
-       ``scipy.stats.make_distribution`` instead. It is known to pass no
-       shape parameters to the underlying distribution: they are taken as
-       loc and scale of the transformed distribution.
+       ``scipy.stats.make_distribution`` instead.
     """
 
     def __init__(self, kls, func, funcinv, *args, **kwargs):

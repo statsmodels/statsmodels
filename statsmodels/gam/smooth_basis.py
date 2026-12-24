@@ -11,6 +11,7 @@ from statsmodels.compat.patsy import get_all_sorted_knots
 
 # import useful only for development
 from abc import ABCMeta, abstractmethod
+import copy
 import warnings
 
 import numpy as np
@@ -55,7 +56,7 @@ def _equally_spaced_knots(x, df):
 
 def _R_compat_quantile(x, probs):
     """
-    Compute quantiles of x in a way that is compatible with R's quantile
+    Compute quantiles of x, interpolating linearly between order statistics
 
     Parameters
     ----------
@@ -329,7 +330,7 @@ def get_knots_bsplines(x=None, df=None, knots=None, degree=3,
        the knots spanned the range of `x`. `knots` together with
        ``spacing="equal"`` raises a ValueError; it never worked.
 
-       Missing values (NaN) in `x` are left out, as in R's ``splines::bs``.
+       Missing values (NaN) in `x` are left out.
        The bounds and knots computed from `x` were NaN.
     """
     # based on patsy memorize_finish
@@ -639,6 +640,15 @@ class UnivariateGamSmoother(metaclass=ABCMeta):
     def _smooth_basis_for_single_variable(self):
         return
 
+    def _take_rows(self, rows):
+        """Copy with the observations in the order of the positions `rows`"""
+        out = copy.copy(self)
+        for name in ("x", "basis", "der_basis", "der2_basis"):
+            value = getattr(self, name)
+            if value is not None:
+                setattr(out, name, np.asarray(value)[rows])
+        return out
+
 
 class UnivariateGenericSmoother(UnivariateGamSmoother):
     """
@@ -753,7 +763,7 @@ class UnivariateBSplines(UnivariateGamSmoother):
         By default knots are selected in the same way as in patsy, however the
         number of knots is independent of keeping or removing the constant.
         Interior knot selection is based on quantiles of the data and is the
-        same in patsy and mgcv. Boundary points are at the limits of the data
+        same as in patsy. Boundary points are at the limits of the data
         range.
         The available options used with `get_knots_bsplines` are
 
@@ -1190,6 +1200,10 @@ class AdditiveGamSmoother(metaclass=ABCMeta):
             data_names = None if x.name is None else [str(x.name)]
         else:
             data_names = None
+        # the models match the rows to those of endog
+        self._row_labels = (
+            x.index if isinstance(x, (pd.Series, pd.DataFrame)) else None
+        )
 
         self.x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
 
@@ -1228,6 +1242,16 @@ class AdditiveGamSmoother(metaclass=ABCMeta):
     @abstractmethod
     def _make_smoothers_list(self):
         pass
+
+    def _take_rows(self, rows):
+        """Copy with the observations in the order of the positions `rows`"""
+        out = copy.copy(self)
+        out.x = self.x[rows]
+        out.basis = self.basis[rows]
+        out.smoothers = [smoother._take_rows(rows) for smoother in self.smoothers]
+        if self._row_labels is not None:
+            out._row_labels = self._row_labels[rows]
+        return out
 
     def transform(self, x_new):
         """
@@ -1339,7 +1363,7 @@ class BSplines(AdditiveGamSmoother):
         If 2-dimensional, then observations should be in rows and
         explanatory variables in columns. NaN is a missing value: the knots
         of a variable are computed from its valid values, and its basis is
-        NaN in the rows where it is NaN, as in R's ``splines::bs``.
+        NaN in the rows where it is NaN.
     df : int or sequence of int
         number of basis functions or degrees of freedom; should be equal
         in length to the number of columns of `x`; may be an integer if
@@ -1372,7 +1396,7 @@ class BSplines(AdditiveGamSmoother):
         By default knots are selected in the same way as in patsy, however the
         number of knots is independent of keeping or removing the constant.
         Interior knot selection is based on quantiles of the data and is the
-        same in patsy and mgcv. Boundary points are at the limits of the data
+        same as in patsy. Boundary points are at the limits of the data
         range.
         The available options used with `get_knots_bsplines` are
 

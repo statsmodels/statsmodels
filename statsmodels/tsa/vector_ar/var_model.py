@@ -875,6 +875,12 @@ class VAR(TimeSeriesModel):
             selection, which defaults to round(12 * (nobs / 100) ** (1 / 4)),
             reduced to the largest lag order that can be estimated. See
             select_order.
+
+            .. versionchanged:: 0.16.0
+
+               A value that is not an integer, for example True or 2.5, raises a
+               TypeError. A float with an integral value, for example 2.0, is
+               used as an integer.
         method : {'ols'}, optional
             Estimation method to use
 
@@ -926,8 +932,7 @@ class VAR(TimeSeriesModel):
         """
         # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
         # and overflows there
-        if is_int_like(maxlags, strict=True):
-            maxlags = int(maxlags)
+        maxlags = int_like(maxlags, "maxlags", optional=True)
         lags = maxlags
         trend = string_like(
             trend, "trend", options=("c", "ct", "ctt", "n"), lower=False
@@ -1107,7 +1112,8 @@ class VAR(TimeSeriesModel):
             .. versionchanged:: 0.16.0
 
                maxlags=0 with trend "n" and no exog raises a ValueError. It
-               raised a KeyError.
+               raised a KeyError. A value that is not an integer, for
+               example True or 2.5, raises a TypeError.
         trend : {"n", "c", "ct", "ctt"}, optional
             * "n" - no deterministic terms
             * "c" - constant term
@@ -1127,8 +1133,7 @@ class VAR(TimeSeriesModel):
         """
         # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
         # and overflows there
-        if is_int_like(maxlags, strict=True):
-            maxlags = int(maxlags)
+        maxlags = int_like(maxlags, "maxlags", optional=True)
         ntrend = len(trend) if trend.startswith("c") else 0
         max_estimable = (self.n_totobs - self.neqs - ntrend) // (1 + self.neqs)
         if maxlags is None:

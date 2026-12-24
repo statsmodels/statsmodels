@@ -487,7 +487,7 @@ def lagmat(
        [ 5.,  6.,  3.,  4.,  1.,  2.]])
 
     """
-    if np.isscalar(maxlag):
+    if np.ndim(maxlag) == 0:
         maxlag = int_like(maxlag, "maxlag")
         if maxlag < 0:
             raise ValueError(f"`maxlag` must be non-negative. Got {maxlag}.")

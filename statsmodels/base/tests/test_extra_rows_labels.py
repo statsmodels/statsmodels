@@ -11,13 +11,15 @@ With the option ``future.match_labels`` off they are used by position, with a
 import warnings
 
 import numpy as np
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 
 from statsmodels import option_context
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
+from statsmodels.gam.generalized_additive_model import GLMGam, LogitGam
+from statsmodels.gam.smooth_basis import BSplines, CubicSplines, CyclicCubicSplines
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.sandbox.regression.gmm import IV2SLS
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning
@@ -80,8 +82,49 @@ def _iv2sls(d, instrument):
         return IV2SLS(d["endog"], d["exog"][["const", "x1"]], instrument).fit().params
 
 
+def _gee_nested(d, dep_data):
+    cov_struct = sm.cov_struct.Nested()
+    groups = np.arange(NOBS) // 8
+    mod = sm.GEE(
+        d["mixed"], d["exog"], groups, dep_data=dep_data, cov_struct=cov_struct
+    )
+    return mod.fit().params
+
+
+def _gam(d, smooth, basis=BSplines):
+    kwds = {"degree": [3]} if basis is BSplines else {"constraints": "center"}
+    smoother = basis(smooth, df=[5], **kwds)
+    exog = d["exog"][["const", "x1"]]
+    # the fitted values also check the basis of the results
+    return GLMGam(d["endog"], exog, smoother=smoother, alpha=1.0).fit().fittedvalues
+
+
+def _gam_formula(d, smooth):
+    smoother = BSplines(smooth, df=[5], degree=[3])
+    df = d["exog"].assign(y=d["endog"])
+    return GLMGam.from_formula("y ~ x1", df, smoother=smoother, alpha=1.0).fit().params
+
+
+def _logit_gam(d, smooth):
+    smoother = CubicSplines(smooth, df=[4], constraints=None)
+    return LogitGam(d["binary"], smoother, 1.0).fit(method="newton", disp=0).params
+
+
 # name: (input name, builder of the input from the data, fit with the input)
 CASES = {
+    "GEE-dep_data": (
+        "dep_data",
+        lambda d: d["groups"],
+        _gee_nested,
+    ),
+    "GLMGam-BSplines": ("smoother", lambda d: d["exog"]["x2"], _gam),
+    "GLMGam-CyclicCubicSplines": (
+        "smoother",
+        lambda d: d["exog"][["x2"]],
+        lambda d, v: _gam(d, v, CyclicCubicSplines),
+    ),
+    "GLMGam-formula": ("smoother", lambda d: d["exog"]["x2"], _gam_formula),
+    "LogitGam-CubicSplines": ("smoother", lambda d: d["exog"]["x2"], _logit_gam),
     "WLS-weights": (
         "weights",
         lambda d: d["weights"],
@@ -375,7 +418,29 @@ def _treatment_effect(data, treatment):
     return teff.ipw(return_results=False)
 
 
+def _gam_predict(d, smooth):
+    exog = d["exog"][["const", "x1"]]
+    smoother = BSplines(d["exog"]["x2"], df=[5], degree=[3])
+    res = GLMGam(d["endog"], exog, smoother=smoother, alpha=1.0).fit()
+    return res.predict(exog, exog_smooth=smooth)
+
+
+def _cluster_ways(d, groups):
+    # two-way clusters, given as a list with one array for each way
+    cov_kwds = {"groups": [groups, np.arange(NOBS) % 10]}
+    mod = sm.OLS(d["endog"], d["exog"])
+    return mod.fit(cov_type="cluster", cov_kwds=cov_kwds).bse
+
+
+def _cluster_ways_glm(d, groups):
+    cov_kwds = {"groups": [groups, np.arange(NOBS) % 10]}
+    return _poisson(d).fit(cov_type="cluster", cov_kwds=cov_kwds).bse
+
+
 ROW_CASES = {
+    "GLMGam.predict-exog_smooth": (lambda d: d["exog"]["x2"], _gam_predict),
+    "OLS.fit-groups-list": (lambda d: d["groups"], _cluster_ways),
+    "GLM.fit-groups-list": (lambda d: d["groups"], _cluster_ways_glm),
     "OLS-cov_kwds-groups": (lambda d: d["groups"], _cluster_bse),
     "GLM-cov_kwds-groups": (lambda d: d["groups"], _glm_cluster_bse),
     "OLS-cov_kwds-groups-two-way": (
@@ -464,3 +529,37 @@ def test_cov_kwds_groups_warns_once(data):
     assert len(found) == 1
     assert found[0].filename == __file__
     assert str(found[0].message).startswith("OLS.fit pairs labelled inputs")
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("model", [sm.OrdinalGEE, sm.NominalGEE])
+def test_dep_data_categorical_gee(data, model, option):
+    # one row of dep_data for each observation and cut point or category
+    endog = pd.Series(np.arange(NOBS) % 3, index=LABELS)
+    dep_data = pd.Series(np.arange(NOBS), index=LABELS)
+    perm = dep_data.iloc[data["perm"]]
+
+    def stored(value):
+        mod = model(endog, data["exog"][["x1"]], np.arange(NOBS) // 8, dep_data=value)
+        return np.ravel(mod.dep_data)
+
+    with option_context("future.match_labels", option):
+        if option:
+            assert_equal(stored(perm), np.repeat(np.arange(NOBS), 2))
+        else:
+            with pytest.warns(LabelMatchingWarning, match="another order") as rec:
+                result = stored(perm)
+            assert rec[0].filename == __file__
+            assert_equal(result, np.repeat(data["perm"], 2))
+
+
+def test_cov_kwds_groups_list_warns_once(data):
+    # one warning that names every way
+    ways = [data["groups"], pd.Series(np.arange(NOBS) % 10, index=LABELS)]
+    ways = [way.iloc[data["perm"]] for way in ways]
+    mod = sm.OLS(data["endog"], data["exog"])
+    with pytest.warns(LabelMatchingWarning) as rec:
+        mod.fit(cov_type="cluster", cov_kwds={"groups": ways})
+    assert len(rec) == 1
+    assert "groups[0]" in str(rec[0].message)
+    assert "groups[1]" in str(rec[0].message)
