@@ -1202,7 +1202,8 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
     >>> res[8].round(4)
     array([0.6247, 0.0418, 0.9677, 0.3642, 0.8715, 0.1033])
     """
-    mean_all = np.asarray(mean_all)
+    # differences of small integer means wrap around
+    mean_all = array_like(mean_all, "mean_all", dtype=np.floating)
     # check if or when other ones need to be arrays
 
     n_means = len(mean_all)
