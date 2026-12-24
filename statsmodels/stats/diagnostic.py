@@ -514,9 +514,11 @@ def compare_vuong(results1, results2, correction="none", alternative="two-sided"
 
     which is asymptotically standard normal under the null hypothesis [1]_.
     Vuong's original definition of :math:`\hat{\omega}^2` divides by :math:`n`
-    instead of :math:`n - 1`, which gives a statistic that is larger than the
-    one here by the factor :math:`\sqrt{n / (n - 1)}`. The difference is
-    asymptotically negligible.
+    instead of :math:`n - 1`. The difference is asymptotically negligible and
+    the version here is the one used by the ``vuong`` function of the R
+    package pscl. The ``vuongtest`` function of the R package nonnest2 divides
+    by :math:`n`, so that its statistic is larger than the one here by the
+    factor :math:`\sqrt{n / (n - 1)}`.
 
     The corrected versions are the Schwarz and Akaike type corrections of
     Section 6 of [1]_, see also [2]_ for their use in practice. They replace

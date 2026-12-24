@@ -1,2 +1,2 @@
-- Docstrings describe the definitions and options that are used instead of
-  comparing them with functions of other software. :pr:`12503`
+- Several docstrings no longer say that functions of other software use the
+  same definitions. :pr:`12503`

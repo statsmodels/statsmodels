@@ -600,8 +600,9 @@ def cov_ogk(
 
     Notes
     -----
-    The default options of other implementations differ, for example they can
-    use a normalized tau_scale with ddof=0 for the scale and location.
+    Compared to R: In robustbase covOGK the default scale and location are
+    given by tau_scale with normalization but ddof=0.
+    CovOGK of R package rrcov does not agree with this in the default options.
 
     .. versionchanged:: 0.16.0
 
@@ -2266,8 +2267,8 @@ class CovDetMCD:
 
     The correction to the scale to take account of trimming in the reweighting
     estimator is based on the chisquare tail probability.
-    Other implementations use the observed fraction of observations above the
-    metric trimming threshold.
+    This differs from CovMcd in R which uses the observed fraction of
+    observations above the metric trimming threshold.
 
     .. versionchanged:: 0.16.0
 

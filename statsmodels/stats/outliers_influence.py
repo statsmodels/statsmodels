@@ -912,19 +912,20 @@ class OLSInfluence(_BaseInfluenceMixin):
     degrees of freedom use the number of rows of the data and not the sum of the
     weights.
 
-    ``WLS.df_resid`` counts observations with a weight of zero. The hat matrix
-    diagonal and the dfbeta of the other observations are the same as without
-    those observations. For observations with a zero weight, the
+    ``WLS.df_resid`` counts observations with a weight of zero, whereas R drops
+    those cases. The hat matrix diagonal and the dfbeta of the other
+    observations are the same as in R. For observations with a zero weight, the
     hat matrix diagonal, Cook's distance, dfbeta and the studentized residuals
     are zero, but ``cov_ratio`` is not one. Measures that depend on the
     estimate of the error variance and the residual degrees of freedom differ
-    from those of a fit without them. If there are ``n_pos`` observations with
-    positive weights and ``k`` is the number of parameters, then Cook's distance
-    is larger by the factor ``(nobs - k) / (n_pos - k)`` and the internally studentized residuals are
+    from R. If there are ``n_pos`` observations with positive weights and ``k``
+    is the number of parameters, then Cook's distance is larger than in R by
+    the factor
+    ``(nobs - k) / (n_pos - k)`` and the internally studentized residuals are
     larger by the square root of that factor. The other measures, i.e. the
     externally studentized residuals, dffits, dfbetas and ``cov_ratio``, differ
-    by similar amounts. Estimate the WLS model with only the observations that
-    have positive weights to leave the others out of these measures.
+    by similar amounts. They are the same as in R if the WLS model is estimated
+    with only the observations that have positive weights.
 
     Only OLS and WLS are supported. Results of other models, for example GLS
     with a non-trivial ``sigma`` or GLSAR, are not whitened and the measures
