@@ -264,8 +264,8 @@ class _CollinearResultsWrapper:
         table = smry.tables[1]
         if len(table) - 1 == len(raw.aliased):
             # the first row has the headers, the coefficients are in column 1
-            for row in np.flatnonzero(raw.aliased) + 1:
-                cell = table[row][1]
+            for i in np.flatnonzero(raw.aliased):
+                cell = table[i + 1][1]
                 cell.data = "nan".rjust(len(cell.data))
         note = _note(raw)
         text = smry.extra_txt

@@ -369,6 +369,9 @@ def test_summary(df, kind):
     assert "x3  " in text
     assert "nan" in text
     assert "The columns x3 were dropped because they are collinear" in text
+    # only the coefficient of the dropped column is NaN
+    coefs = {row[0].data.strip(): row[1].data.strip() for row in smry.tables[1][1:]}
+    assert [name for name, coef in coefs.items() if coef == "nan"] == ["x3"]
     # the diagnostics of the model without the column
     ref_text = mod_kept.fit().summary().as_text()
     for line in ref_text.splitlines():
