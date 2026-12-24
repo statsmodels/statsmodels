@@ -229,6 +229,23 @@ class TestTools:
         assert_equal(y, expected_y)
         assert_equal(x, expected_x)
 
+    def test_drop_missing_scalar(self):
+        # a scalar is one observation of one variable
+        assert_array_equal(tools.drop_missing(2.0), [[2.0]])
+        assert tools.drop_missing(np.nan).shape == (0, 1)
+
+    def test_drop_missing_nullable(self, nullable_dtype):
+        data = pd.DataFrame([[1.0, 2.0], [np.nan, 1.0], [3.0, 4.0]])
+        data = data.astype(nullable_dtype)
+        expected = [[1.0, 2.0], [3.0, 4.0]]
+        for result in [tools.drop_missing(data), *tools.drop_missing(data, data)]:
+            assert result.dtype == np.float64
+            assert_array_equal(result, expected)
+
+    def test_drop_missing_none(self):
+        with pytest.raises(TypeError, match="y must be array_like, not None"):
+            tools.drop_missing(None)
+
     @pytest.mark.parametrize("axis", [2, -3])
     def test_drop_missing_axis_out_of_range(self, axis):
         with pytest.raises(np.exceptions.AxisError):
