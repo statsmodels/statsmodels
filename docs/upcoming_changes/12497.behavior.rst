@@ -1,0 +1,5 @@
+- ``SVAR.fit`` with a ``solver`` other than ``"bfgs"`` uses the estimates of
+  the solver as the start values of a final bfgs fit. ``"nm"`` and ``"ncg"``
+  could report convergence far from the maximum of the likelihood, and
+  ``"powell"``, ``"cg"`` and ``"newton"`` could stop short of it, so estimates
+  with these solvers can change. :pr:`12497`
