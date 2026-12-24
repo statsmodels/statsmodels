@@ -225,6 +225,10 @@ class PenalizedMixin:
            raised an exception if the extra parameter was not trimmed, and
            the second fit used ``method="bfgs"`` and the default start
            values.
+
+           The scale of a trimmed GLM is that of the second fit: a fixed
+           `scale` is used, and an estimated scale has the residual degrees
+           of freedom of the parameters that are not trimmed.
         """
         # If method is None, then we choose a default method ourselves
 
