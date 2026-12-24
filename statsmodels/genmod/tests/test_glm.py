@@ -4497,16 +4497,117 @@ def test_glm_get_margeff_matches_logit(logit_margeff_data, at, method, dummy, co
     assert_allclose(me_glm.margeff_se, me_logit.margeff_se, rtol=1e-6)
 
 
-def test_glm_get_margeff_weights_warns():
+@pytest.fixture(scope="module")
+def freq_weights_margeff_data():
+    # a continuous, a binary and a count regressor, with a few zero weights
+    rng = np.random.default_rng(20261224)
+    n = 80
+    exog = np.column_stack(
+        [
+            np.ones(n),
+            # rounded, so that the median is at ties too
+            np.round(rng.normal(3, 1, size=n), 1),
+            (rng.uniform(size=n) < 0.5).astype(float),
+            rng.poisson(2.0, size=n).astype(float),
+        ]
+    )
+    mean = np.exp(exog @ [-0.6, 0.3, -0.4, 0.1])
+    # intp: np.repeat needs counts that safely cast to intp (int32 on wasm32)
+    freq_weights = rng.integers(0, 5, size=n).astype(np.intp)
+    idx = np.repeat(np.arange(n), freq_weights)
+    results = {}
+    for name, family, endog in [
+        ("poisson", sm.families.Poisson(), rng.poisson(mean)),
+        (
+            "probit",
+            sm.families.Binomial(sm.families.links.Probit()),
+            (rng.uniform(size=n) < mean / (1 + mean)).astype(float),
+        ),
+    ]:
+        res = GLM(endog, exog, family=family, freq_weights=freq_weights).fit(tol=1e-13)
+        res_repeated = GLM(endog[idx], exog[idx], family=family).fit(tol=1e-13)
+        results[name] = (res, res_repeated)
+    return results
+
+
+@pytest.mark.filterwarnings("error:.*weights are not taken into account:UserWarning")
+@pytest.mark.parametrize("name", ["poisson", "probit"])
+@pytest.mark.parametrize("atexog", [None, {1: 2.5}])
+@pytest.mark.parametrize(
+    "at, method, discrete_effects",
+    [
+        ("overall", "dydx", False),
+        ("overall", "eyex", False),
+        ("overall", "dyex", False),
+        ("overall", "eydx", False),
+        ("overall", "dydx", True),
+        ("overall", "eydx", True),
+        ("mean", "dydx", False),
+        ("mean", "eyex", False),
+        ("mean", "dydx", True),
+        ("median", "dydx", False),
+        ("median", "eyex", False),
+        ("zero", "dydx", False),
+    ],
+)
+def test_glm_get_margeff_freq_weights(
+    freq_weights_margeff_data, name, atexog, at, method, discrete_effects
+):
+    # freq_weights are the same as repeating each observation by its frequency
+    res, res_repeated = freq_weights_margeff_data[name]
+    kwds = {
+        "at": at,
+        "method": method,
+        "atexog": atexog,
+        "dummy": discrete_effects,
+        "count": discrete_effects,
+    }
+    me = res.get_margeff(**kwds)
+    expected = res_repeated.get_margeff(**kwds)
+    # rtol: the two fits converge to params that differ by rounding
+    assert_allclose(me.margeff, expected.margeff, rtol=1e-8)
+    assert_allclose(me.margeff_se, expected.margeff_se, rtol=1e-7)
+
+    # the instance keeps the weights if the effects are computed again
+    me = res.get_margeff(at="zero")
+    me.get_margeff(**kwds)
+    assert_allclose(me.margeff, expected.margeff, rtol=1e-8)
+
+
+def test_glm_get_margeff_freq_weights_median_zero_weight():
+    # half of the weight is below and half is above x = 5, which has zero
+    # weight, so the median is between the neighbors 4 and 8, not 4 and 5
+    x = np.array([0.0, 1, 2, 3, 4, 5, 8, 9, 10, 11])
+    exog = add_constant(x)
+    endog = np.array([1.0, 0, 2, 1, 2, 3, 2, 4, 3, 5])
+    freq_weights = np.array([1, 2, 1, 1, 1, 0, 2, 1, 1, 2])
+    family = sm.families.Poisson()
+    res = GLM(endog, exog, family=family, freq_weights=freq_weights).fit()
+    me = res.get_margeff(at="median")
+    expected = np.exp(res.params @ [1, 6]) * res.params[1]
+    assert_allclose(me.margeff, expected, rtol=1e-10)
+
+
+def test_glm_get_margeff_freq_weights_atexog_array(freq_weights_margeff_data):
+    # an array replaces the observations, so the weights do not belong to it
+    res, _ = freq_weights_margeff_data["poisson"]
+    atexog = np.array([[1, 2.0, 0, 1], [1, 3.5, 1, 2], [1, 4.0, 1, 0]])
+    msg = "freq_weights are not taken into account by margeff if atexog"
+    with pytest.warns(UserWarning, match=msg):
+        me = res.get_margeff(atexog=atexog)
+    # dy/dx of the log link is mu * params
+    expected = np.mean(np.exp(atexog @ res.params)[:, None] * res.params[1:], axis=0)
+    assert_allclose(me.margeff, expected, rtol=1e-10)
+
+
+def test_glm_get_margeff_var_weights_warns():
     rng = np.random.default_rng(3170)
     n = 100
     exog = add_constant(rng.standard_normal((n, 2)))
     endog = rng.poisson(np.exp(exog @ [0.5, 0.2, -0.3]))
-    freq_weights = rng.integers(1, 4, size=n).astype(float)
-    res = GLM(
-        endog, exog, family=sm.families.Poisson(), freq_weights=freq_weights
-    ).fit()
-    with pytest.warns(UserWarning, match="weights are not taken into account"):
+    var_weights = rng.integers(1, 4, size=n).astype(float)
+    res = GLM(endog, exog, family=sm.families.Poisson(), var_weights=var_weights).fit()
+    with pytest.warns(UserWarning, match="var_weights are not taken into account"):
         me = res.get_margeff()
     # dy/dx of the log link is mu * params, averaged without the weights
     expected = np.mean(res.fittedvalues[:, None] * res.params[1:], axis=0)

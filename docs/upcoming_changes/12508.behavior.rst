@@ -1,0 +1,7 @@
+- :meth:`~statsmodels.genmod.generalized_linear_model.GLMResults.get_margeff`
+  now uses the ``freq_weights`` of the model for ``at="overall"``, ``"mean"``,
+  and ``"median"`` rather than just ignoring them with a warning as before.
+  When used, marginal effects and their standard errors differ from before
+  because they are now the same as those of data that repeats each row by its
+  frequency; when no frequencies are used, there is no difference from before.
+  :pr:`12508`
