@@ -75,6 +75,10 @@ def stationary_solve(r, b):
         SingularMatrixWarning, if T or one of its leading submatrices is
         singular.
 
+        .. versionchanged:: 0.16.0
+
+           The solution is float64 if `r` and `b` are float32. It was float32.
+
     Notes
     -----
     The system is solved by Levinson recursion, see
@@ -83,6 +87,7 @@ def stationary_solve(r, b):
     from scipy import linalg
 
     r = array_like(r, "r", dtype=None, shape=(None,), writeable=False)
+    b = array_like(b, "b", dtype=np.floating, writeable=False)
     # Elements of r beyond the dimension of the matrix are ignored
     c = np.r_[1.0, r[: len(b) - 1]]
     try:

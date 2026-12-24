@@ -2,4 +2,5 @@
   clusters with many observations, since
   ``statsmodels.tools.linalg.stationary_solve`` uses the compiled Toeplitz solver
   of SciPy. A singular matrix still gives NaN, now with a
-  ``SingularMatrixWarning``. :pr:`12489`
+  ``SingularMatrixWarning``, and the solution is ``float64`` for ``float32``
+  input. :pr:`12489`

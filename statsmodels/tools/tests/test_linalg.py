@@ -114,6 +114,25 @@ def test_stationary_solve_single_observation(b):
     assert_allclose(x, b, rtol=1e-15)
 
 
+@pytest.mark.parametrize(
+    "dtype", ["bool", "int8", "uint8", "intp", "float32", "float64"]
+)
+def test_stationary_solve_dtype(dtype):
+    b = np.array([1, 0, 1, 1])
+    r = np.array([0.5, 0.25, 0.0])
+    expected = np.linalg.solve(toeplitz(np.r_[1, r]), b)
+    # A nonzero bool r, a correlation of 1, always gives a singular matrix
+    r_int = np.array([0, 0, 0] if dtype == "bool" else [2, 0, 1])
+    expected_int = np.linalg.solve(toeplitz(np.r_[1, r_int]), b)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        x = linalg.stationary_solve(r, b.astype(dtype))
+        x_int = linalg.stationary_solve(r_int.astype(dtype), b)
+    assert x.dtype == x_int.dtype == np.float64
+    assert_allclose(x, expected, rtol=1e-12, atol=1e-14)
+    assert_allclose(x_int, expected_int, rtol=1e-12, atol=1e-14)
+
+
 def test_stationary_solve_indefinite():
     # Moment estimates of the correlations need not give a positive definite
     # matrix, the solution is still that of the linear system
