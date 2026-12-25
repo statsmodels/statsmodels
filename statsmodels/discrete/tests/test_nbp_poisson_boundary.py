@@ -527,6 +527,49 @@ def test_poisson_limit_distribution(model_class, kwds):
         assert_allclose(value, expected, rtol=1e-13)
 
 
+NB_PROB_CASES = [
+    pytest.param(NegativeBinomial, {"loglike_method": "nb1"}, 1, id="nb1"),
+    pytest.param(NegativeBinomial, {"loglike_method": "nb2"}, 0, id="nb2"),
+    pytest.param(NegativeBinomialP, {"p": 1.5}, 0.5, id="nbp1.5"),
+]
+
+
+@pytest.mark.parametrize("model_class, kwds, Q", NB_PROB_CASES)
+@pytest.mark.parametrize("alpha", [1e-30, 1e-16, 1e-6, 0.3])
+def test_predict_prob_small_alpha(model_class, kwds, Q, alpha):
+    # gh-12531: for a small alpha the success probability of scipy's nbinom
+    # rounds to one, and predict(which="prob") put all mass at zero.
+    endog, exog = _poisson_limit_data(1, False)
+    model = model_class(endog, exog, **kwds)
+    params = np.array([0.5, 0.3, alpha])
+    mu = np.exp(exog @ params[:2])
+    y = np.arange(endog.max() + 1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        prob = model.predict(params, which="prob")
+
+    if alpha < 1e-12:
+        # the distance to the Poisson pmf is of the order alpha
+        expected = stats.poisson.pmf(y, mu[:, None])
+        assert_allclose(prob, expected, rtol=1e-11)
+    else:
+        # scipy's nbinom is accurate here
+        size = mu**Q / alpha
+        expected = stats.nbinom.pmf(y, size[:, None], (size / (size + mu))[:, None])
+        assert_allclose(prob, expected, rtol=1e-9)
+        assert not np.allclose(prob, stats.poisson.pmf(y, mu[:, None]), rtol=1e-12)
+
+
+def test_predict_prob_powell_gh12531():
+    # Powell stops at alpha of about 1e-45, where the probabilities are
+    # those of the Poisson distribution.
+    endog = np.repeat([0, 1, 2, 3, 4], [109, 65, 22, 3, 1])
+    model = NegativeBinomial(endog, np.ones(200))
+    res = model.fit(method="powell", disp=0)
+    expected = stats.poisson.pmf(np.arange(5), np.exp(res.params[0]))
+    assert_allclose(res.predict(which="prob")[0], expected, rtol=1e-6)
+
+
 @pytest.mark.parametrize("model_class, kwds", LIMIT_MODEL_CASES)
 def test_llnull_poisson_limit(model_class, kwds):
     # The maximum of the null model is at the Poisson (zero-inflated Poisson)

@@ -4220,6 +4220,32 @@ def _nbinom_poisson_expansion(y, mu, alpha, Q, deriv=2):
     ])
 
 
+def _nbinom_pmf(y_values, mu, alpha, Q):
+    """Negative binomial pmf, accurate close to the Poisson boundary.
+
+    ``y_values`` and ``mu`` must broadcast against each other, and the size
+    parameter is ``mu**Q / alpha``. ``scipy.stats.nbinom`` takes the success
+    probability ``size / (size + mu)``, which rounds to one when alpha is
+    small, so its pmf puts all mass at zero. Where ``alpha`` is small enough
+    for ``_nbinom_poisson_expansion``, the log pmf comes from that expansion.
+    """
+    y_values, mu = np.broadcast_arrays(
+        np.asarray(y_values, dtype=float), np.asarray(mu, dtype=float)
+    )
+    shape = mu.shape
+    y_flat, mu_flat = y_values.ravel(), mu.ravel()
+    mask, expansion = _nbinom_poisson_expansion(
+        y_flat, mu_flat, alpha, Q, deriv=0
+    )
+    logpmf = np.empty(mu_flat.shape, dtype=float)
+    logpmf[mask] = expansion[0]
+    if not mask.all():
+        size = mu_flat[~mask] ** Q / alpha
+        prob = size / (size + mu_flat[~mask])
+        logpmf[~mask] = nbinom.logpmf(y_flat[~mask], size, prob)
+    return np.exp(logpmf).reshape(shape)
+
+
 class NegativeBinomial(CountModel):
     __doc__ = """
     Negative Binomial Model
@@ -4793,15 +4819,21 @@ class NegativeBinomial(CountModel):
     ):
         # avoid duplicate computation for get-distribution
         if which == "prob":
-            distr = self.get_distribution(
-                params, exog=exog, exposure=exposure, offset=offset
-            )
             if y_values is None:
                 y_values = np.arange(0, np.max(self.endog) + 1)
             else:
                 y_values = np.asarray(y_values)
 
             assert y_values.ndim == 1
+            if self.loglike_method in ("nb1", "nb2") and params[-1] != 0:
+                mu = self.predict(
+                    params, exog=exog, exposure=exposure, offset=offset
+                )
+                Q = 0 if self.loglike_method == "nb2" else 1
+                return _nbinom_pmf(y_values[None, :], mu[:, None], params[-1], Q)
+            distr = self.get_distribution(
+                params, exog=exog, exposure=exposure, offset=offset
+            )
             y_values = y_values[..., None]
             return distr.pmf(y_values).T
 
@@ -5698,8 +5730,8 @@ class NegativeBinomialP(CountModel):
             if params[-1] == 0:
                 # the Poisson limit
                 return stats.poisson.pmf(y_values, mu[:, None])
-            size, prob = self.convert_params(params, mu)
-            return nbinom.pmf(y_values, size[:, None], prob[:, None])
+            Q = 2 - self.parameterization
+            return _nbinom_pmf(y_values, mu[:, None], params[-1], Q)
         else:
             raise ValueError(f'keyword "which" = {which} not recognized')
 
