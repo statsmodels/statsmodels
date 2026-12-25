@@ -519,7 +519,6 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
     - 'hac-groupsum': Driscoll and Kraay, heteroscedasticity and
       autocorrelation robust covariance for panel data
-      # TODO: more options needed here
 
       ``time`` : array_like, required
         index of time periods
@@ -795,11 +794,6 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
         res.cov_kwds["time"] = time = kwds.get("time", None)
         res.cov_kwds["groups"] = groups = kwds.get("groups", None)
-        # TODO: nlags is currently required
-        # nlags = kwds.get('nlags', True)
-        # res.cov_kwds['nlags'] = nlags
-        # TODO: `nlags` or `maxlags`
-
         res.cov_kwds["maxlags"] = maxlags = kwds["maxlags"]
         use_correction = kwds.get("use_correction", "hac")
         res.cov_kwds["use_correction"] = use_correction
@@ -854,11 +848,6 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         # Driscoll-Kraay standard errors
 
         res.cov_kwds["time"] = time = np.asarray(kwds["time"])
-        # TODO: nlags is currently required
-        # nlags = kwds.get('nlags', True)
-        # res.cov_kwds['nlags'] = nlags
-        # TODO: `nlags` or `maxlags`
-
         res.cov_kwds["maxlags"] = maxlags = kwds["maxlags"]
         use_correction = kwds.get("use_correction", "cluster")
         res.cov_kwds["use_correction"] = use_correction

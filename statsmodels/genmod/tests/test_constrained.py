@@ -12,7 +12,9 @@ import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pytest
 
+from statsmodels.discrete.discrete_model import Poisson
 from statsmodels.genmod.families import family
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import OLS, WLS
@@ -327,5 +329,32 @@ def test_fit_constrained_fewer_obs_than_columns():
     assert_allclose(res.params, np.repeat(res_reduced.params, 5), rtol=1e-10)
     assert_allclose(res.scale, res_reduced.scale, rtol=1e-10)
     assert_allclose(res.bse, np.repeat(res_reduced.bse, 5), rtol=1e-10)
+    # these were those of the unconstrained model, whose exog has rank 4,
+    # plus and minus the number of constraints
+    assert_equal(res.df_resid, 3)
+    assert_equal(res.df_model, 0)
     assert mod.scaletype is None
     assert_allclose(mod.scale, res.scale, rtol=1e-10)
+
+
+@pytest.mark.parametrize("model", ["GLM", "Poisson"])
+def test_fit_constrained_df_collinear(model):
+    # The constraint removes the collinear column. The model has as many
+    # parameters as the one without this column, whose degrees of freedom it
+    # has, but df_resid was one larger and df_model one smaller
+    rng = np.random.default_rng(20261224)
+    x = rng.standard_normal((50, 2))
+    exog = np.column_stack([np.ones(50), x, x[:, 0]])
+    endog = rng.poisson(np.exp(0.2 + 0.3 * x[:, 0]))
+    kwds = {}
+    if model == "GLM":
+        model_class, fit_kwds = GLM, {}
+        kwds["family"] = family.Poisson()
+    else:
+        model_class, fit_kwds = Poisson, {"disp": 0}
+    constraints = (np.array([[0, 0, 0, 1.0]]), np.zeros(1))
+    res = model_class(endog, exog, **kwds).fit_constrained(constraints, **fit_kwds)
+    expected = model_class(endog, exog[:, :3], **kwds).fit(**fit_kwds)
+    assert_allclose(res.params[:3], expected.params, rtol=1e-6)
+    assert_equal(res.df_resid, expected.df_resid)
+    assert_equal(res.df_model, expected.df_model)

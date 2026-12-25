@@ -8,13 +8,20 @@ Author: Josef Perktold
 
 Examples
 --------
-roundtrip - root with respect to all variables
+Round trip: solve for the sample size of a one sample t-test, then solve for
+each of the other variables at that sample size.
 
-       calculated, desired
-nobs   33.367204205 33.367204205
-effect 0.5 0.5
-alpha  0.05 0.05
-power   0.8 0.8
+>>> from statsmodels.stats.power import TTestPower
+>>> tt = TTestPower()
+>>> nobs = tt.solve_power(effect_size=0.5, nobs=None, alpha=0.05, power=0.8)
+>>> nobs
+33.3671
+>>> tt.solve_power(effect_size=None, nobs=nobs, alpha=0.05, power=0.8)
+0.5000
+>>> tt.solve_power(effect_size=0.5, nobs=nobs, alpha=None, power=0.8)
+0.0500
+>>> tt.power(effect_size=0.5, nobs=nobs, alpha=0.05)
+np.float64(0.8000)
 
 
 TODO:
@@ -2423,11 +2430,13 @@ class FTestPower(Power):
 
     Compute effect size from R-squared
 
+    >>> import numpy as np
+    >>> from statsmodels.stats.power import FTestPower
     >>> r2 = 0.1
     >>> f2 = r2 / (1 - r2)
     >>> f = np.sqrt(f2)
     >>> r2, f2, f
-    (0.1, 0.11111111111111112, 0.33333333333333337)
+    (0.1, 0.1111, np.float64(0.3333))
 
     Find sample size by solving for denominator df, wrongly named ``df_num``
 
@@ -2437,12 +2446,12 @@ class FTestPower(Power):
     >>> ncc = 1  # default
     >>> nobs = df2 + df1 + ncc
     >>> df2, nobs
-    (76.46459758305376, 78.46459758305376)
+    (76.4647, 78.4647)
 
     verify power at df2
 
     >>> FTestPower().power(effect_size=f, alpha=0.1, df_denom=df1, df_num=df2)
-    0.8999999972109698
+    np.float64(0.9000)
 
     """
 
@@ -2637,11 +2646,13 @@ class FTestPowerF2(Power):
 
     Compute effect size from R-squared
 
+    >>> import numpy as np
+    >>> from statsmodels.stats.power import FTestPowerF2
     >>> r2 = 0.1
     >>> f2 = r2 / (1 - r2)
     >>> f = np.sqrt(f2)
     >>> r2, f2, f
-    (0.1, 0.11111111111111112, 0.33333333333333337)
+    (0.1, 0.1111, np.float64(0.3333))
 
     Find sample size by solving for denominator degrees of freedom.
 
@@ -2651,12 +2662,12 @@ class FTestPowerF2(Power):
     >>> ncc = 1  # default
     >>> nobs = df2 + df1 + ncc
     >>> df2, nobs
-    (76.46459758305376, 78.46459758305376)
+    (76.4647, 78.4647)
 
     verify power at df2
 
     >>> FTestPowerF2().power(effect_size=f2, alpha=0.1, df_num=df1, df_denom=df2)
-    0.8999999972109698
+    np.float64(0.9000)
 
     """
 

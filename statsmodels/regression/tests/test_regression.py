@@ -236,7 +236,7 @@ class TestOLS(CheckRegressionResults):
         exog = add_constant(exog, prepend=False)
         res1 = OLS(endog, exog).fit()
         res2 = Longley()
-        res2.wresid = res1.wresid  # workaround hack
+        res2.wresid = res2.resid  # OLS: the whitened residuals are resid
         cls.res1 = res1
         cls.res2 = res2
 
@@ -348,7 +348,7 @@ class TestRTO(CheckRegressionResults):
         exog = np.asarray(data.exog)
         res1 = OLS(endog, exog).fit()
         res2 = LongleyRTO()
-        res2.wresid = res1.wresid  # workaround hack
+        res2.wresid = res2.resid  # OLS: the whitened residuals are resid
         cls.res1 = res1
         cls.res2 = res2
 

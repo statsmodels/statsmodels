@@ -1,0 +1,2 @@
+- The docstring examples of ``statsmodels.robust`` define everything that they
+  use and show current output. :pr:`12568`

@@ -1083,13 +1083,13 @@ class TestVARExtras:
         # check that trend and exog are equivalent for basics and varsim
         data = self.res0.model.endog
         res_lin_trend = VAR(data).fit(maxlags=2, trend="ct")
-        ex = np.arange(len(data))
+        # the linear trend of VAR counts from 1
+        ex = np.arange(1, len(data) + 1)
         res_lin_trend1 = VAR(data, exog=ex).fit(maxlags=2)
-        ex2 = np.arange(len(data))[:, None] ** [0, 1]
+        ex2 = ex[:, None] ** [0, 1]
         res_lin_trend2 = VAR(data, exog=ex2).fit(maxlags=2, trend="n")
-        # TODO: intercept differs by 4e-3, others are < 1e-12
-        assert_allclose(res_lin_trend.params, res_lin_trend1.params, rtol=5e-3)
-        assert_allclose(res_lin_trend.params, res_lin_trend2.params, rtol=5e-3)
+        assert_allclose(res_lin_trend.params, res_lin_trend1.params, rtol=1e-10)
+        assert_allclose(res_lin_trend.params, res_lin_trend2.params, rtol=1e-10)
         assert_allclose(res_lin_trend1.params, res_lin_trend2.params, rtol=1e-10)
 
         y1 = res_lin_trend.simulate_var(rng=np.random.RandomState(987128))
@@ -1101,7 +1101,7 @@ class TestVARExtras:
 
         h = 10
         fc1 = res_lin_trend.forecast(res_lin_trend.endog[-2:], h)
-        exf = np.arange(len(data), len(data) + h)
+        exf = np.arange(len(data) + 1, len(data) + h + 1)
         fc2 = res_lin_trend1.forecast(res_lin_trend1.endog[-2:], h, exog_future=exf)
         with pytest.raises(ValueError, match="exog_future only has"):
             wrong_exf = np.arange(len(data), len(data) + h // 2)
@@ -1113,7 +1113,7 @@ class TestVARExtras:
         assert_allclose(fc3, fc2, rtol=1e-12, atol=1e-12)
 
         fci1 = res_lin_trend.forecast_interval(res_lin_trend.endog[-2:], h)
-        exf = np.arange(len(data), len(data) + h)
+        exf = np.arange(len(data) + 1, len(data) + h + 1)
         fci2 = res_lin_trend1.forecast_interval(
             res_lin_trend1.endog[-2:], h, exog_future=exf
         )

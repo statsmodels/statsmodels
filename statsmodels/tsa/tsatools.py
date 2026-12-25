@@ -465,17 +465,17 @@ def lagmat(
     >>> import numpy as np
     >>> X = np.arange(1,7).reshape(-1,2)
     >>> lagmat(X, maxlag=2, trim="forward", original='in')
-    array([[ 1.,  2.,  0.,  0.,  0.,  0.],
-       [ 3.,  4.,  1.,  2.,  0.,  0.],
-       [ 5.,  6.,  3.,  4.,  1.,  2.]])
+    array([[1., 2., 0., 0., 0., 0.],
+           [3., 4., 1., 2., 0., 0.],
+           [5., 6., 3., 4., 1., 2.]])
 
     >>> lagmat(X, maxlag=2, trim="backward", original='in')
-    array([[ 5.,  6.,  3.,  4.,  1.,  2.],
-       [ 0.,  0.,  5.,  6.,  3.,  4.],
-       [ 0.,  0.,  0.,  0.,  5.,  6.]])
+    array([[5., 6., 3., 4., 1., 2.],
+           [0., 0., 5., 6., 3., 4.],
+           [0., 0., 0., 0., 5., 6.]])
 
     >>> lagmat(X, maxlag=2, trim="both", original='in')
-    array([[ 5.,  6.,  3.,  4.,  1.,  2.]])
+    array([[5., 6., 3., 4., 1., 2.]])
 
     >>> lagmat(X, maxlag=2, trim="none", original='in')
     array([[ 1.,  2.,  0.,  0.,  0.,  0.],
@@ -919,12 +919,14 @@ def unintegrate(x, levels):
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.tsa.tsatools import unintegrate, unintegrate_levels
     >>> x = np.array([1, 3, 9., 19, 8.])
     >>> levels = unintegrate_levels(x, 2)
     >>> levels
-    array([ 1.,  2.])
+    array([1., 2.])
     >>> unintegrate(np.diff(x, 2), levels)
-    array([  1.,   3.,   9.,  19.,   8.])
+    array([ 1.,  3.,  9., 19.,  8.])
     """
     warnings.warn(
         "statsmodels.tsa.tsatools.unintegrate is deprecated and is not "

@@ -1991,6 +1991,7 @@ class Equivalence(CovStruct):
     groups, equal variance for all observations, and constant
     covariance for all pairs of observations within each group.
 
+    >>> import numpy as np
     >>> pairs = {0: {}, 1: {}}
     >>> pairs[0][0] = (np.r_[0, 1, 2], np.r_[0, 1, 2])
     >>> pairs[0][1] = np.tril_indices(3, -1)

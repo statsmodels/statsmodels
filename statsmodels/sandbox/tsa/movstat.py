@@ -20,23 +20,29 @@ e.g., minimum order filter uses 0 for out of bounds value
 
 
 Note: Equivalence for 1D signals
->>> np.all(signal.correlate(x,[1,1,1],'valid')==np.correlate(x,[1,1,1]))
-True
->>> np.all(ndimage.filters.correlate(x,[1,1,1], origin = -1)[:-3+1]==np.correlate(x,[1,1,1]))
-True
+
+>>> import numpy as np
+>>> from scipy import ndimage, signal
+>>> x = np.arange(10)
+>>> np.all(signal.correlate(x, [1, 1, 1], "valid") == np.correlate(x, [1, 1, 1]))
+np.True_
+>>> np.all(ndimage.correlate(x, [1, 1, 1], origin=-1)[:-3+1]
+...        == np.correlate(x, [1, 1, 1]))
+np.True_
 
 # multidimensional, but, it looks like it uses common filter across time series, no VAR
-ndimage.filters.correlate(np.vstack([x,x]),np.array([[1,1,1],[0,0,0]]), origin = 1)
-ndimage.filters.correlate(x,[1,1,1],origin = 1))
-ndimage.filters.correlate(np.vstack([x,x]),np.array([[0.5,0.5,0.5],[0.5,0.5,0.5]]), \
-origin = 1)
+ndimage.correlate(np.vstack([x,x]), np.array([[1,1,1],[0,0,0]]), origin=(0, 1))
+ndimage.correlate(x, [1,1,1], origin=1)
+ndimage.correlate(np.vstack([x,x]), np.full((2, 3), 0.5), origin=(0, 1))
 
->>> np.all(ndimage.filters.correlate(np.vstack([x,x]),np.array([[1,1,1],[0,0,0]]), origin = 1)[0]==\
-ndimage.filters.correlate(x,[1,1,1],origin = 1))
-True
->>> np.all(ndimage.filters.correlate(np.vstack([x,x]),np.array([[0.5,0.5,0.5],[0.5,0.5,0.5]]), \
-origin = 1)[0]==ndimage.filters.correlate(x,[1,1,1],origin = 1))
-
+>>> np.all(ndimage.correlate(np.vstack([x, x]), np.array([[1, 1, 1], [0, 0, 0]]),
+...                          origin=(0, 1))[0]
+...        == ndimage.correlate(x, [1, 1, 1], origin=1))
+np.True_
+>>> np.all(ndimage.correlate(np.vstack([x, x]), np.full((2, 3), 0.5),
+...                          origin=(0, 1))[0]
+...        == ndimage.correlate(x, [1, 1, 1], origin=1))
+np.True_
 
 update
 2009-09-06: cosmetic changes, rearrangements

@@ -127,8 +127,8 @@ def hpfilter(x, lamb=1600, one_sided=False):
 
     >>> import matplotlib.pyplot as plt
     >>> fig, ax = plt.subplots()
-    >>> gdp_decomp[["realgdp", "trend"]]["2000-03-31":].plot(ax=ax,
-    ...                                                      fontsize=16)
+    >>> ax = gdp_decomp[["realgdp", "trend"]]["2000-03-31":].plot(ax=ax,
+    ...                                                           fontsize=16)
     >>> plt.show()
 
     .. plot:: plots/hpf_plot.py

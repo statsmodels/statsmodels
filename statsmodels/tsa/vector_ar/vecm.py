@@ -758,7 +758,7 @@ def coint_johansen(endog, det_order, k_ar_diff):
             category=HypothesisTestWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
-    if endog.shape[1] > 12:  # todo: test with a time series of 13 variables
+    if endog.shape[1] > 12:
         warnings.warn(
             "Critical values are only available for time series "
             "with 12 variables at most.",

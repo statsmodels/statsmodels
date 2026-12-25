@@ -6979,3 +6979,72 @@ def test_nested_dep_data_1d(kind):
     result, expected = fit(dep_data), fit(sub[:, None])
     assert_allclose(result.params, expected.params, rtol=1e-12)
     assert_allclose(result.bse, expected.bse, rtol=1e-12)
+
+
+@pytest.mark.parametrize("use_t", [False, True])
+@pytest.mark.parametrize("which", [None, "mean"])
+def test_nominal_get_prediction_mean_binary(which, use_t):
+    # The default raised a TypeError. With two categories, the probabilities
+    # and delta method standard errors are those of a binomial GEE for the
+    # indicator of the first category
+    rng = np.random.default_rng(20261224)
+    exog = tools.add_constant(rng.standard_normal((90, 2)))
+    endog = rng.integers(0, 2, size=90)
+    groups = np.repeat(np.arange(30), 3)
+    kwds = {"offset": np.linspace(-0.5, 0.5, 90)}
+    res = gee.NominalGEE(endog, exog, groups, **kwds).fit(use_t=use_t)
+    family = families.Binomial()
+    ref = gee.GEE(1 - endog, exog, groups, family=family, **kwds).fit(use_t=use_t)
+    assert_allclose(res.params, ref.params, rtol=1e-6)
+
+    pred = res.get_prediction(which=which)
+    expected = ref.get_prediction()
+    assert_allclose(pred.predicted, expected.predicted_mean, rtol=1e-6)
+    assert_allclose(pred.se, expected.se_mean, rtol=1e-6)
+    ci = expected.conf_int(method="delta", alpha=0.1)
+    assert_allclose(pred.conf_int(alpha=0.1), ci, rtol=1e-5, atol=1e-8)
+    frame = pred.summary_frame(alpha=0.1)
+    assert_allclose(frame.iloc[:, 2:], ci, rtol=1e-5, atol=1e-8)
+
+
+@pytest.mark.parametrize("which", [None, "mean"])
+@pytest.mark.parametrize("regularized", [False, True])
+def test_nominal_get_prediction_mean(regularized, which):
+    # The standard errors use the derivative of a probability with respect to
+    # the parameters of all categories
+    from statsmodels.tools.numdiff import approx_fprime
+
+    rng = np.random.default_rng(20261225)
+    exog = pd.DataFrame(
+        tools.add_constant(rng.standard_normal((90, 2))),
+        columns=["const", "a", "b"],
+    )
+    endog = rng.integers(0, 3, size=90)
+    groups = np.repeat(np.arange(30), 3)
+    model = gee.NominalGEE(endog, exog, groups)
+    res = model.fit_regularized(0.01) if regularized else model.fit()
+
+    def probs(params, x=exog):
+        return model.predict(params, x)[:, :-1].ravel()
+
+    params = np.asarray(res.params)
+    jac = approx_fprime(params, probs, centered=True)
+    cov = np.asarray(res.cov_params())
+    se = np.sqrt(np.einsum("ij,jk,ik->i", jac, cov, jac))
+    pred = res.get_prediction(which=which)
+    assert_allclose(pred.predicted, probs(params), rtol=1e-12)
+    assert_allclose(pred.se, se, rtol=1e-6)
+    q = stats.norm.ppf(0.975)
+    ci = np.column_stack([pred.predicted - q * se, pred.predicted + q * se])
+    assert_allclose(pred.conf_int(), ci, rtol=1e-6)
+
+    # two rows of the expanded design for each new observation
+    x_new = np.zeros((8, 6))
+    x_new[::2, :3] = x_new[1::2, 3:] = np.asarray(exog)[:4]
+    pred_new = res.get_prediction(x_new, which=which, row_labels=list("abcdefgh"))
+    assert_allclose(pred_new.predicted, pred.predicted[:8], rtol=1e-12)
+    assert_allclose(pred_new.se, se[:8], rtol=1e-6)
+    assert list(pred_new.summary_frame().index) == list("abcdefgh")
+
+    average = res.get_prediction(which="mean", average=True)
+    assert_allclose(average.predicted, probs(params).mean(), rtol=1e-12)

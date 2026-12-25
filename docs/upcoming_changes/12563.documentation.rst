@@ -1,0 +1,3 @@
+- The docstring of ``cohens_kappa`` states that 2-d ``weights`` are
+  disagreement weights; agreement weights ``W`` are passed as ``1 - W``.
+  :pr:`12563`

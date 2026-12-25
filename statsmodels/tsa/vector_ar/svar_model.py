@@ -526,7 +526,6 @@ class SVAR(tsbase.TimeSeriesModel):
            such models were wrong.
         """
 
-        # TODO: this does not look robust if A or B is None
         A = self.A.copy()
         B = self.B.copy()
         A_mask = self.A_mask

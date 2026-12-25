@@ -693,7 +693,7 @@ class MultiComparison:
             pdiff = np.abs(meanranks[i] - meanranks[j])
             se = np.sqrt(
                 f * np.sum(1.0 / groupnobs[[i, j]])
-            )  # np.array([8,8]))) # Fixme groupnobs[[i,j]] ))
+            )
             Q = pdiff / se
 
             # TODO : print(statments, fix
@@ -1247,8 +1247,6 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
         df_total = df_pairs_[idx1, idx2]
 
     st_range = np.abs(meandiffs) / std_pairs  # studentized range statistic
-
-    # df_total_ = np.maximum(df_total, 5)  # TODO: smallest df in table
 
     if q_crit is None:
         q_crit = studentized_range.ppf(1 - alpha, n_means, df_total)

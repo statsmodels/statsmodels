@@ -1067,8 +1067,8 @@ def acorr_ljungbox(
     >>> data = sm.datasets.sunspots.load_pandas().data
     >>> res = sm.tsa.ARIMA(data["SUNACTIVITY"], order=(1, 0, 1)).fit()
     >>> sm.stats.acorr_ljungbox(res.resid, lags=[10])
-           lb_stat     lb_pvalue
-    10  214.108691  1.825879e-40
+          lb_stat  lb_pvalue
+    10     214.11   1.83e-40
     """
     # Avoid cyclic import
     from statsmodels.tsa.stattools._stattools import acf
@@ -2463,8 +2463,6 @@ def linear_lm(resid, exog, func=None):
     """
     Lagrange multiplier test for linearity against functional alternative
 
-    # TODO: Remove the restriction
-    limitations: Assumes currently that the first column is integer.
     Currently it does not check whether the transformed variables contain NaNs,
     for example log of negative number.
 
@@ -2473,7 +2471,8 @@ def linear_lm(resid, exog, func=None):
     resid : array_like
         residuals of a regression
     exog : array_like
-        exogenous variables for which linearity is tested
+        exogenous variables for which linearity is tested. All columns are
+        transformed except constant columns, which can be in any position.
     func : callable, default None
         If func is None, then squares are used. func needs to take an array
         of exog and return an array of transformed variables.
@@ -2499,6 +2498,12 @@ def linear_lm(resid, exog, func=None):
        Integer and boolean ``exog`` are converted to double before ``func``
        is applied. The squares of small integer data overflowed and gave a
        wrong test.
+
+    .. versionchanged:: 0.16.0
+
+       The constant is found in any column. The first column was taken to be
+       the constant, so the result changes if the constant of ``exog`` is in
+       another column or if ``exog`` has no constant.
     """
     if func is None:
 
@@ -2508,13 +2513,15 @@ def linear_lm(resid, exog, func=None):
     m = match_by_labels(resid, exog, names=["resid", "exog"], func="linear_lm")
     resid, exog = m.arrays
     exog = array_like(exog, "exog", dtype=np.floating)
-    exog_aux = np.column_stack((exog, func(exog[:, 1:])))
+    non_const = np.ptp(exog, axis=0) != 0
+    exog_aux = np.column_stack((exog, func(exog[:, non_const])))
 
     nobs, k_vars = exog.shape
+    k_restr = non_const.sum()
     ls = OLS(resid, exog_aux).fit()
-    ftest = ls.f_test(np.eye(k_vars - 1, k_vars * 2 - 1, k_vars))
+    ftest = ls.f_test(np.eye(k_restr, k_vars + k_restr, k_vars))
     lm = nobs * ls.rsquared
-    lm_pval = stats.chi2.sf(lm, k_vars - 1)
+    lm_pval = stats.chi2.sf(lm, k_restr)
     return lm, lm_pval, ftest
 
 
@@ -2553,7 +2560,8 @@ def spec_white(resid, exog):
     Null hypothesis is homoscedastic and correctly specified.
 
     Assumes the OLS design matrix contains an intercept term and at least
-    one variable. The intercept is removed to calculate the test statistic.
+    one variable. The intercept can be in any column. It is removed to
+    calculate the test statistic.
 
     Interaction terms (squares and crosses of OLS regressors) are added to
     the design matrix to calculate the test statistic.
@@ -2561,6 +2569,11 @@ def spec_white(resid, exog):
     Degrees-of-freedom (full rank) = nvar + nvar * (nvar + 1) / 2
 
     Linearly dependent columns are removed to avoid singular matrix error.
+
+    .. versionchanged:: 0.16.0
+
+       The intercept was assumed to be the first column, and a design with the
+       intercept in another column raised a ``LinAlgError``.
 
     References
     ----------
@@ -2580,7 +2593,8 @@ def spec_white(resid, exog):
 
     # add interaction terms
     i0, i1 = np.triu_indices(x.shape[1])
-    exog = np.delete(x[:, i0] * x[:, i1], 0, 1)
+    exog = x[:, i0] * x[:, i1]
+    exog = exog[:, np.ptp(exog, axis=0) != 0]
 
     # collinearity check - see _fit_collinear
     atol = 1e-14

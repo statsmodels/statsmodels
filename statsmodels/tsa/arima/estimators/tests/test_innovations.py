@@ -655,6 +655,40 @@ def test_innovations_mle_fixed_params_statespace():
     assert_allclose(-mleres.minimize_results.fun, res.llf)
 
 
+def test_innovations_mle_fixed_params_sigma2():
+    endog = lake.copy()
+    endog = endog - endog.mean()
+
+    p = innovations_mle(
+        endog, order=(1, 0, 1), demean=False, fixed_params={"sigma2": 2.0}
+    ).parameters
+    assert_allclose(p.sigma2, 2.0)
+
+    # The same constrained likelihood as the state space model
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 1))
+    with mod.fix_params({"sigma2": 2.0}):
+        res = mod.fit(disp=0)
+    assert_allclose(p.params, res.params, rtol=1e-3)
+
+
+def test_innovations_mle_fixed_params_all():
+    # Nothing is estimated, and the likelihood is that of the state space
+    # model at the fixed parameters
+    endog = lake.copy()
+    endog = endog - endog.mean()
+    fixed_params = {"ar.L1": 0.5, "ma.L1": 0.2, "sigma2": 1.5}
+
+    _result = innovations_mle(
+        endog, order=(1, 0, 1), demean=False, fixed_params=fixed_params
+    )
+    p, mleres = _result.parameters, _result.other_results
+    assert_allclose(p.params, [0.5, 0.2, 1.5])
+
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 1))
+    res = mod.filter(p.params)
+    assert_allclose(-mleres.minimize_results.fun, res.llf)
+
+
 def test_innovations_mle_fixed_params_no_fixed():
     endog = lake.copy()
     endog = endog - endog.mean()
@@ -687,8 +721,14 @@ def test_innovations_mle_fixed_params_no_fixed():
 def test_innovations_mle_fixed_params_invalid():
     endog = lake.copy()
 
-    with pytest.raises(ValueError, match="Invalid fixed parameter"):
-        innovations_mle(endog, order=(1, 0, 1), fixed_params={"sigma2": 1.0})
+    with pytest.raises(ValueError, match="includes NaN or Inf"):
+        innovations_mle(endog, order=(1, 0, 1), fixed_params={"ar.L1": np.nan})
+
+    with pytest.raises(ValueError, match="cannot be negative"):
+        innovations_mle(endog, order=(1, 0, 1), fixed_params={"sigma2": -1.0})
+
+    with pytest.raises(TypeError, match="fixed_params must be a dict"):
+        innovations_mle(endog, order=(1, 0, 1), fixed_params=[("ar.L1", 0.5)])
 
     with pytest.raises(ValueError, match="Invalid fixed parameter"):
         innovations_mle(endog, order=(1, 0, 1), fixed_params={"ar.L5": 0.5})

@@ -1348,7 +1348,8 @@ class TestDiagnosticGPandas(TestDiagnosticG):
         cls.exog = cls.res.model.exog
 
 
-def test_spec_white():
+@pytest.mark.parametrize("const_pos", [0, 1, -1])
+def test_spec_white(const_pos):
     resdir = Path(cur_dir).joinpath("results")
     wsfiles = ["wspec1.csv", "wspec2.csv", "wspec3.csv", "wspec4.csv"]
     for file in wsfiles:
@@ -1358,9 +1359,9 @@ def test_spec_white():
         lastcol = mdl.shape[1] - 1
         dv = mdl[:, lastcol]
         # create design matrix
-        design = np.concatenate(
-            (np.ones((mdl.shape[0], 1)), np.delete(mdl, lastcol, 1)), axis=1
-        )
+        exog = np.delete(mdl, lastcol, 1)
+        # the constant can be in any column
+        design = np.insert(exog, const_pos % (exog.shape[1] + 1), 1.0, axis=1)
         # perform OLS and generate residuals
         resids = dv - np.dot(design, np.linalg.lstsq(design, dv, rcond=-1)[0])
         # perform White spec test. wspec3/wspec4 contain dummies.
@@ -1449,6 +1450,30 @@ def test_linear_lm_func():
     fval = (res.ssr - resid_aug @ resid_aug) / 2 / (resid_aug @ resid_aug / (nobs - 5))
     assert_allclose(ftest.fvalue, fval, rtol=1e-10)
     assert_allclose(ftest.pvalue, stats.f.sf(fval, 2, nobs - 5), rtol=1e-10)
+
+
+@pytest.mark.parametrize("const_pos", [0, 1, 2, None])
+def test_linear_lm_constant_position(const_pos):
+    # The first column was taken to be the constant, wherever the constant was
+    rng = np.random.default_rng(20261225)
+    nobs = 200
+    x = rng.standard_normal((nobs, 2))
+    endog = 1 + x @ [1, 0.5] + 0.4 * x[:, 0] ** 2 + rng.standard_normal(nobs)
+    exog = x if const_pos is None else np.insert(x, const_pos, 1.0, axis=1)
+    resid = OLS(endog, exog).fit().resid
+    lm, lm_pval, ftest = smsdia.linear_lm(resid, exog)
+
+    # both regressors are squared, the constant is not
+    aug = np.column_stack([exog, x**2])
+    resid_aug = resid - aug @ np.linalg.lstsq(aug, resid, rcond=None)[0]
+    ssr, ssr_aug = resid @ resid, resid_aug @ resid_aug
+    # uncentered R-squared, the same as centered if exog has a constant
+    stat = nobs * (1 - ssr_aug / ssr)
+    assert_allclose(lm, stat, rtol=1e-10)
+    assert_allclose(lm_pval, stats.chi2.sf(stat, 2), rtol=1e-10)
+    fval = (ssr - ssr_aug) / 2 / (ssr_aug / (nobs - aug.shape[1]))
+    assert_allclose(ftest.fvalue, fval, rtol=1e-10)
+    assert ftest.df_num == 2
 
 
 @pytest.mark.smoke

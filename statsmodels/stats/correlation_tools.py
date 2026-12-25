@@ -853,12 +853,12 @@ def corr_nearest_factor(
 
     >>> import numpy as np
     >>> from statsmodels.stats.correlation_tools import corr_nearest_factor
-    >>> np.random.seed(1234)
-    >>> b = 1.5 - np.random.rand(10, 1)
-    >>> x = np.random.randn(100,1).dot(b.T) + np.random.randn(100,10)
+    >>> rng = np.random.default_rng(12345)
+    >>> b = 1.5 - rng.random((10, 1))
+    >>> x = rng.standard_normal((100, 1)).dot(b.T) + rng.standard_normal((100, 10))
     >>> corr = np.corrcoef(x.T)
     >>> corr = corr * (np.abs(corr) >= 0.3)
-    >>> rslt = corr_nearest_factor(corr, 3)
+    >>> rslt = corr_nearest_factor(corr, 3, rng=rng)
     """
 
     corr = _check_complex(corr, "corr")
@@ -997,12 +997,13 @@ def cov_nearest_factor_homog(cov, rank, *, rng=None):
     thresholded covariance matrix with a PSD matrix as follows:
 
     >>> import numpy as np
-    >>> np.random.seed(1234)
-    >>> b = 1.5 - np.random.rand(10, 1)
-    >>> x = np.random.randn(100,1).dot(b.T) + np.random.randn(100,10)
+    >>> from statsmodels.stats.correlation_tools import cov_nearest_factor_homog
+    >>> rng = np.random.default_rng(12345)
+    >>> b = 1.5 - rng.random((10, 1))
+    >>> x = rng.standard_normal((100, 1)).dot(b.T) + rng.standard_normal((100, 10))
     >>> cov = np.cov(x)
     >>> cov = cov * (np.abs(cov) >= 0.3)
-    >>> rslt = cov_nearest_factor_homog(cov, 3)
+    >>> rslt = cov_nearest_factor_homog(cov, 3, rng=rng)
     """
 
     cov = _check_complex(cov, "cov")
@@ -1099,9 +1100,10 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
     treated as 0.
 
     >>> import numpy as np
-    >>> np.random.seed(1234)
-    >>> b = 1.5 - np.random.rand(10, 1)
-    >>> x = np.random.randn(100,1).dot(b.T) + np.random.randn(100,10)
+    >>> from statsmodels.stats.correlation_tools import corr_thresholded
+    >>> rng = np.random.default_rng(12345)
+    >>> b = 1.5 - rng.random((10, 1))
+    >>> x = rng.standard_normal((100, 1)).dot(b.T) + rng.standard_normal((100, 10))
     >>> cmat = corr_thresholded(x, 0.3)
     """
 

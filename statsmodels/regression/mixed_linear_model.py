@@ -294,7 +294,7 @@ def _get_exog_re_names(self, exog_re):
         return exog_re
 
     # Default names
-    defnames = [f"x_re{k + 1:1d}" for k in range(exog_re.shape[1])]
+    defnames = [f"x_re{k + 1:1d}" for k in range(self.k_re)]
     return defnames
 
 
@@ -857,8 +857,6 @@ class MixedLM(base.LikelihoodModel):
 
         # If there is one covariate, it may be passed in as a column
         # vector, convert these to 2d arrays.
-        # TODO: Can this be moved up in the class hierarchy?
-        #       yes, it should be done up the hierarchy
         if (
             exog is not None
             and data_tools._is_using_ndarray_type(exog, None)
@@ -1080,11 +1078,9 @@ class MixedLM(base.LikelihoodModel):
         for i in range(len(exog_re_names)):
             for j in range(i + 1):
                 if i == j:
-                    cov_re_names.append(exog_re_names[i] + " Var")
+                    cov_re_names.append(f"{exog_re_names[i]} Var")
                 else:
-                    cov_re_names.append(
-                        exog_re_names[j] + " x " + exog_re_names[i] + " Cov"
-                    )
+                    cov_re_names.append(f"{exog_re_names[j]} x {exog_re_names[i]} Cov")
 
         variance_names = [x + " Var" for x in self.exog_vc.names]
 

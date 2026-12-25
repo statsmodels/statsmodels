@@ -1229,11 +1229,7 @@ class HurdleCountModel(CountModel):
                                            results2.mle_retvals["converged"]]
         result._results.params = np.append(results1._results.params,
                                            results2._results.params)
-        # TODO: the following should be in __init__ or initialize
         result._results.df_model += results2._results.df_model
-        # this looks wrong attr does not exist, always 0
-        self.k_extra1 += getattr(results1._results, "k_extra", 0)
-        self.k_extra2 += getattr(results2._results, "k_extra", 0)
         self.k_extra = (self.k_extra1 + self.k_extra2 + 1)
         xnames1 = ["zm_" + name for name in self.model1.exog_names]
         self.exog_names[:] = xnames1 + self.model2.exog_names
@@ -1495,8 +1491,6 @@ class HurdleCountModel(CountModel):
             results2.mle_retvals["converged"],
             cntfit.mle_retvals["converged"],
         ]
-        self.k_extra1 += getattr(results1._results, "k_extra", 0)
-        self.k_extra2 += getattr(results2._results, "k_extra", 0)
         self.k_extra = (self.k_extra1 + self.k_extra2 + 1)
         xnames1 = ["zm_" + name for name in self.model1.exog_names]
         self.exog_names[:] = xnames1 + self.model2.exog_names

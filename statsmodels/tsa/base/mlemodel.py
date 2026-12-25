@@ -141,9 +141,11 @@ class _MLEModelBase(tsbase.TimeSeriesModel):
 
         Examples
         --------
+        >>> import statsmodels.api as sm
+        >>> endog = sm.datasets.macrodata.load_pandas().data['infl']
         >>> mod = sm.tsa.SARIMAX(endog, order=(1, 0, 1))
         >>> with mod.fix_params({'ar.L1': 0.5}):
-                res = mod.fit()
+        ...     res = mod.fit()
         """
         k_params = len(self.param_names)
         # Initialization (this is done here rather than in the constructor
@@ -212,6 +214,8 @@ class _MLEModelBase(tsbase.TimeSeriesModel):
 
         Examples
         --------
+        >>> import statsmodels.api as sm
+        >>> endog = sm.datasets.macrodata.load_pandas().data['infl']
         >>> mod = sm.tsa.SARIMAX(endog, order=(1, 0, 1))
         >>> res = mod.fit_constrained({'ar.L1': 0.5})
         """
@@ -543,9 +547,6 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
             approx_complex_step=approx_complex_step,
             approx_centered=approx_centered,
         )
-        # TODO: Case with "not approx_complex_step" is not hit in
-        # tests as of 2017-05-19
-
         if len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
             (tmp, rank) = _pinv_rank(evaluated_hessian[mask])
