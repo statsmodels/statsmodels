@@ -92,7 +92,7 @@ def _lm_robust(score, constraint_matrix, score_deriv_inv, cov_score):
     # shorthand alias
     R, Ainv, B = constraint_matrix, score_deriv_inv, cov_score
 
-    k_constraints = np.linalg.matrix_rank(R)
+    k_constraints = int(np.linalg.matrix_rank(R))
     tmp = R.dot(Ainv)
     wscore = tmp.dot(score)  # C Ainv score
 
@@ -102,8 +102,8 @@ def _lm_robust(score, constraint_matrix, score_deriv_inv, cov_score):
     # lm_stat2 = wscore.dot(np.linalg.pinv(inner).dot(wscore))
     # Let's assume inner is invertible,
     # TODO: check if usecase for pinv exists
-    lm_stat = wscore.dot(np.linalg.solve(inner, wscore))
-    pval = stats.chi2.sf(lm_stat, k_constraints)
+    lm_stat = float(wscore.dot(np.linalg.solve(inner, wscore)))
+    pval = float(stats.chi2.sf(lm_stat, k_constraints))
     return ScoreTestResult(
         statistic=lm_stat,
         pvalue=pval,
@@ -430,6 +430,9 @@ def score_test(
         are redundant, if `exog_extra` has nan or infinite values or if it
         does not have as many rows as `exog`.
 
+        With ``hypothesis="joint"``, `statistic` and `pvalue` are floats.
+        Before, they were arrays of shape (1,), except with `cov_type` "HC0".
+
     References
     ----------
     .. [1] Wooldridge, J. M. (1991). On the application of robust,
@@ -617,8 +620,8 @@ def score_test(
         raise NotImplementedError(msg)
 
     if hypothesis == "joint":
-        chi2stat = score.dot(np.linalg.solve(cov_score_test, score[:, None]))
-        pval = stats.chi2.sf(chi2stat, k_constraints)
+        chi2stat = float(score.dot(np.linalg.solve(cov_score_test, score)))
+        pval = float(stats.chi2.sf(chi2stat, k_constraints))
         # return a stats results instance instead?  Contrast?
         return ScoreTestResult(
             statistic=chi2stat,

@@ -1090,8 +1090,8 @@ class TestMICE:
         t = r.t_test(hypothesis)
         assert t.distribution == "t"
         assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
-        assert_allclose(t.sd, [[expected["sd"]]], rtol=1e-10)
-        assert_allclose(t.tvalue, [[expected["tvalue"]]], rtol=1e-10)
+        assert_allclose(t.sd, [expected["sd"]], rtol=1e-10)
+        assert_allclose(t.tvalue, [expected["tvalue"]], rtol=1e-10)
         assert_allclose(t.df_denom, [expected[f"df_{dfcom}"]], rtol=1e-10)
         assert_allclose(t.pvalue, expected[f"pvalue_{dfcom}"], rtol=1e-9)
         assert_allclose(t.conf_int(), [expected[f"conf_int_{dfcom}"]], rtol=1e-10)
@@ -1182,8 +1182,8 @@ class TestMICE:
         ):
             assert t.distribution == "norm"
             assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
-            assert_allclose(t.sd, [[expected["sd"]]], rtol=1e-10)
-            assert_allclose(t.tvalue, [[z]], rtol=1e-10)
+            assert_allclose(t.sd, [expected["sd"]], rtol=1e-10)
+            assert_allclose(t.tvalue, [z], rtol=1e-10)
             assert_allclose(t.pvalue, 2 * stats.norm.sf(abs(z)), rtol=1e-9)
 
         # The Wald statistic of x1 = 0, x2 = 0 with the pooled covariance
@@ -1218,11 +1218,11 @@ class TestMICE:
         assert isinstance(r.wald_test(r_matrix).statistic, float)
         assert isinstance(r.wald_test(r_matrix, use_f=True).fvalue, float)
         w = r.wald_test(r_matrix, scalar=False)
-        assert w.statistic.shape == (1, 1)
-        assert_allclose(w.statistic, [[stat]], rtol=1e-10)
+        assert w.statistic.shape == w.pvalue.shape == (1,)
+        assert_allclose(w.statistic, [stat], rtol=1e-10)
         w = r.wald_test(r_matrix, use_f=True, scalar=False)
-        assert w.fvalue.shape == (1, 1)
-        assert_allclose(w.fvalue, [[res.d1["x1 = 0, x2 = 0"]["F"]]], rtol=1e-10)
+        assert w.fvalue.shape == w.pvalue.shape == (1,)
+        assert_allclose(w.fvalue, [res.d1["x1 = 0, x2 = 0"]["F"]], rtol=1e-10)
         t = r.t_test(r_matrix, cov_p=2 * cov)
         assert_allclose(t.sd, np.sqrt(2) * np.asarray(res.bse)[1:], rtol=1e-10)
 
