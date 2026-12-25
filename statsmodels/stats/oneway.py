@@ -154,6 +154,7 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
     i.e.``use_var="equal"`` overestimates the simulated power by a few percent.
     The equal variance assumption does not hold in this example.
 
+    >>> import numpy as np
     >>> from statsmodels.stats.oneway import effectsize_oneway
     >>> from statsmodels.stats.power import FTestAnovaPower
     >>>
@@ -164,31 +165,31 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
     >>>
     >>> f2_alt = effectsize_oneway(means_alt, vars_, nobs, use_var="equal")
     >>> f2_alt
-    0.04581300813008131
+    np.float64(0.045813)
     >>>
     >>> kwds = {'effect_size': np.sqrt(f2_alt), 'nobs': 100, 'alpha': 0.05,
     ...         'k_groups': 4}
     >>> power = FTestAnovaPower().power(**kwds)
     >>> power
-    0.39165892158983273
+    np.float64(0.391655)
     >>>
     >>> f2_alt = effectsize_oneway(means_alt, vars_, nobs, use_var="unequal")
     >>> f2_alt
-    0.060640138408304504
+    np.float64(0.060640)
     >>>
     >>> kwds['effect_size'] = np.sqrt(f2_alt)
     >>> power = FTestAnovaPower().power(**kwds)
     >>> power
-    0.5047366512800622
+    np.float64(0.504734)
     >>>
     >>> f2_alt = effectsize_oneway(means_alt, vars_, nobs, use_var="bf")
     >>> f2_alt
-    0.04391324307956788
+    np.float64(0.043913)
     >>>
     >>> kwds['effect_size'] = np.sqrt(f2_alt)
     >>> power = FTestAnovaPower().power(**kwds)
     >>> power
-    0.3765792117047725
+    np.float64(0.376576)
 
     """
     m = _match_elementwise(
@@ -709,8 +710,13 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
     R package ``effectsize`` does not compute the confidence intervals in the
     same way. Their confidence intervals can be replicated with
 
+    >>> from statsmodels.stats import oneway as smo
+    >>> from statsmodels.stats.oneway import confint_noncentrality
+    >>> f_stat, df1, df2 = 4.5, 3, 40
     >>> ci_nc = confint_noncentrality(f_stat, (df1, df2), alpha=0.1)
     >>> ci_es = smo._fstat2effectsize(ci_nc / df1, (df1, df2))
+    >>> ci_es.eta2.round(3)
+    array([0.048, 0.404])
     """
     df = _check_complex(df, "df")
     nobs = _check_complex(nobs, "nobs")

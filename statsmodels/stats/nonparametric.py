@@ -1036,16 +1036,19 @@ def prob_larger_continuous(distr1, distr2):
     Examples
     --------
     >>> from scipy import stats
+    >>> from statsmodels.stats.nonparametric import prob_larger_continuous
     >>> prob_larger_continuous(stats.norm, stats.t(5))
-    0.4999999999999999
+    np.float64(0.5)
 
-    # which is the same as
+    which is the same as
+
     >>> stats.norm.expect(stats.t(5).cdf)
-    0.4999999999999999
+    np.float64(0.5)
 
-    # distribution 1 with smaller mean (loc) than distribution 2
+    distribution 1 with smaller mean (loc) than distribution 2
+
     >>> prob_larger_continuous(stats.norm, stats.norm(loc=1))
-    0.23975006109347669
+    np.float64(0.23975)
 
     """
 
@@ -1322,6 +1325,7 @@ def samplesize_rank_compare_onetail(
     >>> print(f"Total sample size: {result.nobs_total}, "
     ...       f"Treatment group: {result.nobs_treat}, "
     ...       f"Reference group: {result.nobs_ref}")
+    Total sample size: 46.5770, Treatment group: 23.2885, Reference group: 23.2885
 
     References
     ----------
