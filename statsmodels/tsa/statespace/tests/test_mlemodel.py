@@ -1338,6 +1338,36 @@ def test_diagnostics():
     res.test_serial_correlation(method="boxpierce")
 
 
+@pytest.mark.parametrize(
+    "kwargs, h",
+    [
+        ({}, 20),
+        ({"subset_length": 1 / 3}, 20),
+        # The fraction is of the 59 residuals after the burn, not of all 60
+        ({"subset_length": 0.41}, 24),
+        ({"subset_length": 12}, 12),
+        ({"subset_length": 12.0}, 12),
+    ],
+)
+def test_heteroskedasticity_subset_length(kwargs, h):
+    endog = np.random.default_rng(1234).standard_normal(60).cumsum()
+    res = sarimax.SARIMAX(endog, order=(1, 1, 0)).smooth([0.2, 1.0])
+    assert res.loglikelihood_burn == 1
+
+    resid = res.filter_results.standardized_forecasts_error[0, 1:]
+    stat = np.sum(resid[-h:] ** 2) / np.sum(resid[:h] ** 2)
+    pvalue = 2 * min(stats.f.cdf(stat, h, h), stats.f.sf(stat, h, h))
+    actual = res.test_heteroskedasticity(method="breakvar", **kwargs)
+    assert_allclose(actual, [[stat, pvalue]])
+
+
+@pytest.mark.parametrize("subset_length", [0, -1, 2.5])
+def test_heteroskedasticity_subset_length_invalid(subset_length):
+    _, res = get_dummy_mod()
+    with pytest.raises(ValueError, match="subset_length"):
+        res.test_heteroskedasticity(method="breakvar", subset_length=subset_length)
+
+
 def test_small_sample_serial_correlation_test():
     # Test the Ljung Box serial correlation test for small samples with df
     # adjustment using the Nile dataset. Ljung-Box statistic and p-value

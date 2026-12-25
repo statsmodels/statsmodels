@@ -648,14 +648,16 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
 
         return np.array(output)
 
-    def test_heteroskedasticity(self, method, alternative="two-sided", use_f=True):
+    def test_heteroskedasticity(
+        self, method, alternative="two-sided", use_f=True, subset_length=1 / 3
+    ):
         r"""
         Test for heteroskedasticity of standardized residuals
 
-        Tests whether the sum-of-squares in the first third of the sample is
-        significantly different than the sum-of-squares in the last third
-        of the sample. Analogous to a Goldfeld-Quandt test. The null hypothesis
-        is of no heteroskedasticity.
+        Tests whether the sum-of-squares in the first subset of the sample (by
+        default, the first third) is significantly different than the
+        sum-of-squares in the last subset of the sample. Analogous to a
+        Goldfeld-Quandt test. The null hypothesis is of no heteroskedasticity.
 
         Parameters
         ----------
@@ -671,6 +673,13 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
             (chi-squared) or the approximate small-sample distribution (F).
             Default is True (i.e., default is to compare against an F
             distribution).
+        subset_length : int or float, optional
+            Length of the subsets to test (h in Notes below). A float in
+            0 < subset_length < 1 is a fraction of the T - d residuals that
+            are tested. A value of 1 or more is the number of observations and
+            must be a whole number. Default is 1/3.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -705,7 +714,7 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
           subsample *and* that the sum-of-squares in the later subsample is
           not greater than the sum-of-squares in the earlier subsample.
 
-        For :math:`h = [T/3]`, the test statistic is:
+        For subsets of length :math:`h`, the test statistic is:
 
         .. math::
 
@@ -714,8 +723,9 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
 
         where :math:`d` = max(loglikelihood_burn, nobs_diffuse) (usually
         corresponding to diffuse initialization under either the approximate
-        or exact approach) and :math:`h` is :math:`(T - d) / 3` rounded to
-        the nearest integer.
+        or exact approach). If `subset_length` is a number of observations,
+        :math:`h` is that number; if it is a fraction, :math:`h` is the
+        fraction of :math:`T - d` rounded to the nearest integer.
 
         This statistic can be tested against an :math:`F(h,h)` distribution.
         Alternatively, :math:`h H(h)` is asymptotically distributed according
@@ -724,10 +734,6 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
 
         See section 5.4 of [1]_ for the above formula and discussion, as well
         as additional details.
-
-        TODO
-
-        - Allow specification of :math:`h`
 
         References
         ----------
@@ -739,15 +745,17 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
         _ = string_like(method, "method", options=("breakvar",))
         self._check_standardized_forecasts_error()
 
-        d, nobs_effective = self._diagnostic_burn()
+        d, _ = self._diagnostic_burn()
         resid = self._diagnostic_resid()
-        h = int(np.round(nobs_effective / 3))
 
         test_statistics = []
         p_values = []
         for i in range(self.model.k_endog):
             _het_result = breakvar_heteroskedasticity_test(
-                resid[i, d:], subset_length=h, alternative=alternative, use_f=use_f
+                resid[i, d:],
+                subset_length=subset_length,
+                alternative=alternative,
+                use_f=use_f,
             )
             test_statistics.append(_het_result.statistic)
             p_values.append(_het_result.pvalue)
