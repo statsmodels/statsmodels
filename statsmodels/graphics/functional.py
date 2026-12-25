@@ -448,8 +448,8 @@ def hdrboxplot(
 
     >>> fig = plt.figure()
     >>> ax = fig.add_subplot(111)
-    >>> fig, res = sm.graphics.hdrboxplot(data.raw_data.iloc[:, 1:],
-    ...                                   labels=data.raw_data.iloc[:, 0].astype(int),
+    >>> fig, res = sm.graphics.hdrboxplot(data.raw_data.loc[:, "JAN":],
+    ...                                   labels=data.raw_data["YEAR"].astype(int),
     ...                                   ax=ax, bw="cv_ml", rng=12345)
 
     >>> xlabel = ax.set_xlabel("Month of the year")
@@ -803,8 +803,8 @@ def fboxplot(
 
     >>> fig = plt.figure()
     >>> ax = fig.add_subplot(111)
-    >>> res = sm.graphics.fboxplot(data.raw_data.iloc[:, 1:], wfactor=2.58,
-    ...                            labels=data.raw_data.iloc[:, 0].astype(int),
+    >>> res = sm.graphics.fboxplot(data.raw_data.loc[:, "JAN":], wfactor=2.58,
+    ...                            labels=data.raw_data["YEAR"].astype(int),
     ...                            ax=ax)
 
     >>> xlabel = ax.set_xlabel("Month of the year")
@@ -972,7 +972,7 @@ def rainbowplot(data, xdata=None, depth=None, method="MBD", ax=None, cmap=None):
 
     >>> fig = plt.figure()
     >>> ax = fig.add_subplot(111)
-    >>> res = sm.graphics.rainbowplot(data.raw_data.iloc[:, 1:], ax=ax)
+    >>> res = sm.graphics.rainbowplot(data.raw_data.loc[:, "JAN":], ax=ax)
 
     >>> xlabel = ax.set_xlabel("Month of the year")
     >>> ylabel = ax.set_ylabel("Sea surface temperature (C)")

@@ -2829,12 +2829,12 @@ class LikelihoodModelResults(Results):
         ...                      "Weight": np.tile(np.repeat([1, 2, 3], 10), 2)})
         >>> res = ols("np.log(Days+1) ~ C(Weight) + C(Duration)", data).fit()
         >>> pw = res.t_test_pairwise("C(Weight)")
-        >>> pw.result_frame.iloc[:, :4]
+        >>> pw.result_frame.loc[:, :"P>|t|"]
                  coef   std err         t         P>|t|
         2-1  0.632315  0.230003  2.749157  8.028083e-03
         3-1  1.302555  0.230003  5.663201  5.331513e-07
         3-2  0.670240  0.230003  2.914044  5.119126e-03
-        >>> pw.result_frame.iloc[:, 4:]
+        >>> pw.result_frame.loc[:, "Conf. Int. Low":]
              Conf. Int. Low  Conf. Int. Upp.  pvalue-hs  reject-hs
         2-1        0.171563         1.093067   0.010212       True
         3-1        0.841803         1.763307   0.000002       True
