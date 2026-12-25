@@ -1067,8 +1067,8 @@ def acorr_ljungbox(
     >>> data = sm.datasets.sunspots.load_pandas().data
     >>> res = sm.tsa.ARIMA(data["SUNACTIVITY"], order=(1, 0, 1)).fit()
     >>> sm.stats.acorr_ljungbox(res.resid, lags=[10])
-           lb_stat     lb_pvalue
-    10  214.108691  1.825879e-40
+          lb_stat  lb_pvalue
+    10     214.11   1.83e-40
     """
     # Avoid cyclic import
     from statsmodels.tsa.stattools._stattools import acf

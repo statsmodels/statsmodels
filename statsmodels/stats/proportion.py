@@ -1009,7 +1009,7 @@ def proportion_effectsize(prop1, prop2, method="normal"):
     --------
     >>> import statsmodels.api as sm
     >>> sm.stats.proportion_effectsize(0.5, 0.4)
-    0.20135792079033088
+    np.float64(0.20135792)
     >>> sm.stats.proportion_effectsize([0.3, 0.4, 0.5], 0.4)
     array([-0.21015893,  0.        ,  0.20135792])
     """
@@ -1876,6 +1876,8 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.stats.proportion import proportions_ztest
     >>> count = 5
     >>> nobs = 83
     >>> value = .05
@@ -1883,8 +1885,6 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
     >>> print('{0:0.3f}'.format(pval))
     0.695
 
-    >>> import numpy as np
-    >>> from statsmodels.stats.proportion import proportions_ztest
     >>> count = np.array([5, 12])
     >>> nobs = np.array([83, 99])
     >>> stat, pval = proportions_ztest(count, nobs)
