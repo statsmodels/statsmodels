@@ -322,8 +322,9 @@ class PredictionResultsDelta(PredictionResultsBase):
 
     def __init__(self, results_delta, **kwds):
 
-        predicted = results_delta.predicted()
-        var_pred = results_delta.var()
+        predicted = np.atleast_1d(results_delta.predicted())
+        # predicted drops axes of length 1 that var can keep
+        var_pred = np.reshape(results_delta.var(), predicted.shape)
 
         super().__init__(predicted, var_pred, **kwds)
 
@@ -889,6 +890,11 @@ def get_prediction_delta(
         observation is used.
         If average is False, then the results are the predictions for all
         observations, i.e., same length as ``exog``.
+
+        .. versionchanged:: 0.16.0
+
+           The average of a statistic with one value for each
+           observation has shape (1,). It was a scalar.
     agg_weights : ndarray, optional
         Aggregation weights, only used if average is True.
         The weights are not normalized.
@@ -986,6 +992,11 @@ def get_prediction(
         over observation is used.
         If average is False, then the results are the predictions for all
         observations, i.e., same length as ``exog``.
+
+        .. versionchanged:: 0.16.0
+
+           The average of a statistic with one value for each
+           observation has shape (1,). It was a scalar.
     agg_weights : ndarray, optional
         Aggregation weights, only used if average is True.
         The weights are not normalized.
