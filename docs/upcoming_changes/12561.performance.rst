@@ -1,0 +1,1 @@
+- ``cov_tyler_regularized`` is much faster for large samples. :pr:`12561`
