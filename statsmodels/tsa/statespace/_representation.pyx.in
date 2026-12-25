@@ -804,8 +804,11 @@ cdef class {{prefix}}Statespace(object):
             for i in range(k_states):
                 self.collapse_obs_cov[i,i] = 1
 
-            # Make sure we do not have an observation intercept
-            if not np.sum(self.obs_intercept) == 0 or self.obs_intercept.shape[2] > 1:
+        # Make sure we do not have an observation intercept. This is checked in
+        # every period, since the intercept can vary over time and can be
+        # changed between runs of the filter.
+        for i in range(self._k_endog):
+            if not self._obs_intercept[i] == 0:
                 raise RuntimeError('The observation collapse transformation'
                                    ' does not currently support an observation'
                                    ' intercept.')

@@ -558,12 +558,17 @@ class KalmanFilter(Representation):
             must form a matrix of full column rank, otherwise filtering
             raises a ``LinAlgError`` that says so. For example, the design
             matrix of a dynamic factor model with lagged factors in the state
-            vector has zero columns.
+            vector has zero columns. An observation intercept is not
+            supported: filtering raises a ``RuntimeError`` if any element of it
+            is not zero.
 
             .. versionchanged:: 0.16.0
 
                The error for a design matrix that is not of full column rank
-               names this requirement.
+               names this requirement. A nonzero observation intercept always
+               raises. It was accepted, and gave a wrong loglikelihood, if its
+               elements summed to zero or if the model had been filtered with
+               a zero intercept before.
         FILTER_CONCENTRATED
             Use the concentrated log-likelihood function. Will be used
             *in addition* to the other options.
