@@ -87,3 +87,6 @@ jobs:
       run: |
         source tools/ci/docbuild-push.sh
       if: ${{ github.event_name == 'release' || github.event_name == 'push' }}
+    # The last step, so that a failing example does not stop the documentation
+    - name: Run the docstring examples
+      run: python tools/check_docstring_examples.py -n auto
