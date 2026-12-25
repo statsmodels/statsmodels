@@ -161,6 +161,7 @@ def dentonm(indicator, benchmark, freq="aq", **kwargs):
 
     Examples
     --------
+    >>> from statsmodels.tsa.interp import dentonm
     >>> indicator = [50,100,150,100] * 5
     >>> benchmark = [500,400,300,400,500]
     >>> benchmarked = dentonm(indicator, benchmark, freq="aq")

@@ -594,6 +594,8 @@ class KalmanFilter(Representation):
 
         Examples
         --------
+        >>> import numpy as np
+        >>> import statsmodels.api as sm
         >>> mod = sm.tsa.statespace.SARIMAX(np.arange(10.0))
         >>> mod.ssm.filter_method
         1
@@ -686,6 +688,8 @@ class KalmanFilter(Representation):
 
         Examples
         --------
+        >>> import numpy as np
+        >>> import statsmodels.api as sm
         >>> mod = sm.tsa.statespace.SARIMAX(np.arange(10.0))
         >>> mod.ssm.inversion_method
         9
@@ -752,6 +756,8 @@ class KalmanFilter(Representation):
 
         Examples
         --------
+        >>> import numpy as np
+        >>> import statsmodels.api as sm
         >>> mod = sm.tsa.statespace.SARIMAX(np.arange(10.0))
         >>> mod.ssm.stability_method
         1
@@ -846,6 +852,8 @@ class KalmanFilter(Representation):
 
         Examples
         --------
+        >>> import numpy as np
+        >>> import statsmodels.api as sm
         >>> mod = sm.tsa.statespace.SARIMAX(np.arange(10.0))
         >>> mod.ssm.conserve_memory
         0

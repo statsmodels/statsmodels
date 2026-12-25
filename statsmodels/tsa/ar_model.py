@@ -2042,10 +2042,10 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         >>> print(res.fittedvalues)
         2001    1.463415
         2002    1.829268
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(res.forecast(1))
         2003    2.195122
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
 
         >>> new_index = pd.period_range(start='1980', periods=3, freq='Y')
         >>> new_observations = pd.Series([1.4, 0.3, 1.2], index=new_index)
@@ -2056,10 +2056,10 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         >>> print(new_res.fittedvalues)
         1981    1.707317
         1982    0.365854
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(new_res.forecast(1))
         1983    1.463415
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         """
         existing = self.model
         try:
@@ -2179,10 +2179,10 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         >>> print(res.fittedvalues)
         2001    1.482353
         2002    1.729412
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(res.forecast(1))
         2003    2.223529
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
 
         >>> new_index = pd.period_range(start='2003', periods=3, freq='Y')
         >>> new_observations = pd.Series([2.1, 2.4, 2.7], index=new_index)
@@ -2191,16 +2191,15 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         y.L1    1.235294
         dtype: float64
         >>> print(updated_res.fittedvalues)
-        dtype: float64
         2001    1.482353
         2002    1.729412
         2003    2.223529
         2004    2.594118
         2005    2.964706
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(updated_res.forecast(1))
         2006    3.335294
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         """
 
         def _check(orig, new, name, use_pandas=True):
@@ -2309,6 +2308,7 @@ def ar_select_order(
 
     Examples
     --------
+    >>> import statsmodels.api as sm
     >>> from statsmodels.tsa.ar_model import ar_select_order
     >>> data = sm.datasets.sunspots.load_pandas().data['SUNACTIVITY']
 
@@ -2316,19 +2316,19 @@ def ar_select_order(
 
     >>> mod = ar_select_order(data, maxlag=13)
     >>> mod.ar_lags
-    array([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
     Determine the optimal lag structure with seasonal terms
 
     >>> mod = ar_select_order(data, maxlag=13, seasonal=True, period=12)
     >>> mod.ar_lags
-    array([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
     Globally determine the optimal lag structure
 
     >>> mod = ar_select_order(data, maxlag=13, glob=True)
     >>> mod.ar_lags
-    array([1, 2, 9])
+    [1, 2, 9]
     """
     ic = string_like(ic, "ic", options=("aic", "hqic", "bic"))
     full_mod = AutoReg(

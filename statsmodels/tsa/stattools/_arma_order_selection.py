@@ -134,11 +134,15 @@ def arma_order_select_ic(
     >>> arparams = np.r_[1, -arparams]
     >>> maparams = np.r_[1, maparams]
     >>> nobs = 250
-    >>> np.random.seed(2014)
-    >>> y = arma_generate_sample(arparams, maparams, nobs)
+    >>> rng = np.random.default_rng(12345)
+    >>> y = arma_generate_sample(
+    ...     arparams, maparams, nobs, distrvs=rng.standard_normal
+    ... )
     >>> res = sm.tsa.arma_order_select_ic(y, ic=["aic", "bic"], trend="n")
     >>> res.aic_min_order
+    (np.int64(2), np.int64(2))
     >>> res.bic_min_order
+    (np.int64(3), np.int64(0))
     """
     max_ar = int_like(max_ar, "max_ar")
     max_ma = int_like(max_ma, "max_ma")

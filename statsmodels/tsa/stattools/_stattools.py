@@ -857,7 +857,9 @@ def block_jackknife(x, statistic, n_blocks=-1):
     Examples
     --------
     >>> import numpy as np
-    >>> x = np.random.normal(size=100)
+    >>> from statsmodels.tsa.stattools import block_jackknife
+    >>> rng = np.random.default_rng(12345)
+    >>> x = rng.standard_normal(100)
     >>> theta_jack, se = block_jackknife(x, np.mean, n_blocks=10)
     """
     x = array_like(x, "x", ndim=1)
@@ -3657,7 +3659,8 @@ def diebold_mariano_test(
     ...     return ratio - np.log(ratio) - 1
 
     >>> res = diebold_mariano_test(y, forecast_a, forecast_b, criterion=qlike)
-    >>> res.statistic, res.pvalue  # doctest: +SKIP
+    >>> print(f"{res.statistic:.3f}, {res.pvalue:.2e}")
+    4.073, 4.64e-05
     """
 
     forecast_a, forecast_b = _match_to_first(

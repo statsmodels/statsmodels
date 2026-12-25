@@ -357,9 +357,12 @@ class MarkovSwitchingParams:
 
     For example, consider the following code:
 
-        parameters = MarkovSwitchingParams(k_regimes=2)
-        parameters['regime_transition'] = [1,1]
-        parameters['exog'] = [0, 1]
+    >>> from statsmodels.tsa.regime_switching.markov_switching import (
+    ...     MarkovSwitchingParams
+    ... )
+    >>> parameters = MarkovSwitchingParams(k_regimes=2)
+    >>> parameters['regime_transition'] = [1, 1]
+    >>> parameters['exog'] = [0, 1]
 
     This implies the model has 7 parameters: 4 "regime_transition"-related
     parameters (2 parameters that each switch according to regimes) and 3
