@@ -3458,6 +3458,34 @@ def test_cov_params_approx_finite_difference(approx_centered, approx_type):
     assert_allclose(res.cov_params_default, desired, rtol=0.1)
 
 
+@pytest.mark.parametrize("approx_centered", [False, True])
+def test_cov_params_robust_approx_finite_difference(approx_centered):
+    # The Hessian of "robust_approx" ignored approx_centered and used forward
+    # differences
+    infl = macrodata.load_pandas().data["infl"].to_numpy()
+    mod = sarimax.SARIMAX(infl, order=(1, 0, 1))
+    params = [0.98, -0.61, 5.3]
+    cov_kwds = {"approx_complex_step": False, "approx_centered": approx_centered}
+    with pytest.warns(PrecisionWarning, match="finite differences"):
+        res = mod.smooth(params, cov_type="robust_approx", cov_kwds=cov_kwds)
+    cov_opg = mod.smooth(params, cov_type="opg", cov_kwds=cov_kwds).cov_params_default
+    with pytest.warns(PrecisionWarning, match="finite differences"):
+        hessian = res.nobs_effective * mod.hessian(
+            params,
+            method="approx",
+            approx_complex_step=False,
+            approx_centered=approx_centered,
+        )
+    desired = np.linalg.pinv(hessian @ cov_opg @ hessian)
+    assert_allclose(res.cov_params_default, desired, rtol=1e-8)
+
+    if approx_centered:
+        # Close to the complex-step result, the errors of the standard errors
+        # are about 0.1% with centered and 1.5% with forward differences
+        desired = mod.smooth(params, cov_type="robust_approx").bse
+        assert_allclose(res.bse, desired, rtol=5e-3)
+
+
 @pytest.mark.parametrize("method", ["fit", "smooth", "filter"])
 def test_cov_kwds_not_changed(method):
     # The dict of the caller is not changed, so that a second call with it

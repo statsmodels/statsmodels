@@ -3919,9 +3919,8 @@ class MLEResults(_MLEResultsBase):
             includes_fixed=True,
             method="approx",
             approx_complex_step=approx_complex_step,
+            approx_centered=approx_centered,
         )
-        # TODO: Case with "not approx_complex_step" is not
-        # hit in tests as of 2017-05-19
 
         if len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
@@ -3957,6 +3956,9 @@ class MLEResults(_MLEResultsBase):
            matrix decides whether ``summary`` warns that the covariance matrix
            is singular. The rank of the outer product of gradients matrix was
            used.
+
+           With ``approx_complex_step=False``, ``approx_centered=True`` also
+           applies to the Hessian. It was computed with forward differences.
         """
         return self._cov_params_robust_approx(
             self._cov_approx_complex_step, self._cov_approx_centered
