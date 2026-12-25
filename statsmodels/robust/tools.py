@@ -51,6 +51,7 @@ def _var_normal(norm):
     efficiency is 95%.
 
     >>> from statsmodels.robust import norms
+    >>> from statsmodels.robust.tools import _var_normal
     >>> v = _var_normal(norms.HuberT())
     >>> eff = 1 / v
     >>> v, eff
@@ -93,10 +94,11 @@ def _var_normal_jump(norm):
     Examples
     --------
     >>> from statsmodels.robust import norms
+    >>> from statsmodels.robust.tools import _var_normal_jump
     >>> v = _var_normal_jump(norms.HuberT())
     >>> eff = 1 / v
     >>> v, eff
-    (1.0526312908510451, 0.950000260007003)
+    (np.float64(1.05263), np.float64(0.95000))
 
     References
     ----------

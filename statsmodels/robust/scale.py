@@ -742,20 +742,25 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
     --------
     for normal distribution
 
-    >>> np.random.seed(1)
-    >>> x = 2 * np.random.randn(100)
+    >>> import numpy as np
+    >>> from scipy import stats
+    >>> from statsmodels.robust.scale import scale_trimmed
+    >>> rng = np.random.default_rng(12345)
+    >>> x = 2 * rng.standard_normal(100)
     >>> scale_trimmed(x, 0.1).scale
-    1.7479516739879672
+    np.float64(2.0117)
 
     for t distribution
+
     >>> alpha = 0.1
-    >>> xt = stats.t.rvs(3, size=1000, scale=2)
+    >>> xt = stats.t.rvs(3, size=1000, scale=2, random_state=rng)
     >>> print(scale_trimmed(xt, alpha, distr=stats.t, distargs=(3,)).scale)
-    2.0542599264671044
+    1.9894
 
     compare to standard deviation of sample
+
     >>> xt.std()
-    3.1457788359130481
+    np.float64(3.4174)
 
     """
 
