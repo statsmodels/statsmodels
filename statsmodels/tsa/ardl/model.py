@@ -366,30 +366,40 @@ class ARDL(AutoReg):
 
     A basic model where all variables have 3 lags included
 
-    >>> ARDL(data.lrm, 3, data[["lry", "ibo", "ide"]], 3)
+    >>> mod = ARDL(data.lrm, 3, data[["lry", "ibo", "ide"]], 3)
+    >>> mod.ardl_order
+    (3, 3, 3, 3)
 
     A dictionary can be used to pass custom lag orders
 
-    >>> ARDL(data.lrm, [1, 3], exog, {"lry": 1, "ibo": 3, "ide": 2})
+    >>> mod = ARDL(data.lrm, [1, 3], exog, {"lry": 1, "ibo": 3, "ide": 2})
+    >>> mod.dl_lags
+    {'lry': [0, 1], 'ibo': [0, 1, 2, 3], 'ide': [0, 1, 2]}
 
     Setting causal removes the 0-th lag from the exogenous variables
 
     >>> exog_lags = {"lry": 1, "ibo": 3, "ide": 2}
-    >>> ARDL(data.lrm, [1, 3], exog, exog_lags, causal=True)
+    >>> mod = ARDL(data.lrm, [1, 3], exog, exog_lags, causal=True)
+    >>> mod.dl_lags
+    {'lry': [1], 'ibo': [1, 2, 3], 'ide': [1, 2]}
 
     A dictionary can also be used to pass specific lags to include.
     Sequences hold the specific lags to include, while integers are expanded
-    to include [0, 1, ..., lag]. If causal is False, then the 0-th lag is
+    to include [0, 1, ..., lag]. If causal is True, then the 0-th lag is
     excluded.
 
-    >>> ARDL(lrm, [1, 3], exog, {"lry": [0, 1], "ibo": [0, 1, 3], "ide": 2})
+    >>> mod = ARDL(lrm, [1, 3], exog, {"lry": [0, 1], "ibo": [0, 1, 3], "ide": 2})
+    >>> mod.dl_lags
+    {'lry': [0, 1], 'ibo': [0, 1, 3], 'ide': [0, 1, 2]}
 
     When using NumPy arrays, the dictionary keys are the column index.
 
     >>> import numpy as np
     >>> lrma = np.asarray(lrm)
     >>> exoga = np.asarray(exog)
-    >>> ARDL(lrma, 3, exoga, {0: [0, 1], 1: [0, 1, 3], 2: 2})
+    >>> mod = ARDL(lrma, 3, exoga, {0: [0, 1], 1: [0, 1, 3], 2: 2})
+    >>> mod.dl_lags
+    {0: [0, 1], 1: [0, 1, 3], 2: [0, 1, 2]}
     """
 
     def __init__(

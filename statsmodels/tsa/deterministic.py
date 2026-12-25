@@ -297,7 +297,11 @@ class TimeTrend(TimeTrendDeterministicTerm):
     >>> from statsmodels.tsa.deterministic import TimeTrend
     >>> data = sunspots.load_pandas().data
     >>> trend_gen = TimeTrend(True, 3)
-    >>> trend_gen.in_sample(data.index)
+    >>> trend_gen.in_sample(data.index).head(3)
+       const  trend  trend_squared  trend_cubed
+    0    1.0    1.0            1.0          1.0
+    1    1.0    2.0            4.0          8.0
+    2    1.0    3.0            9.0         27.0
     """
 
     def __init__(self, constant: bool = True, order: int = 0) -> None:
@@ -389,12 +393,20 @@ class Seasonality(DeterministicTerm):
     >>> from statsmodels.tsa.deterministic import Seasonality
     >>> data = sunspots.load_pandas().data
     >>> seas_gen = Seasonality(11)
-    >>> seas_gen.in_sample(data.index)
+    >>> seas_gen.in_sample(data.index).iloc[:3, :6]
+       s(1,11)  s(2,11)  s(3,11)  s(4,11)  s(5,11)  s(6,11)
+    0      1.0      0.0      0.0      0.0      0.0      0.0
+    1      0.0      1.0      0.0      0.0      0.0      0.0
+    2      0.0      0.0      1.0      0.0      0.0      0.0
 
     To start at a season other than 1
 
     >>> seas_gen = Seasonality(11, initial_period=4)
-    >>> seas_gen.in_sample(data.index)
+    >>> seas_gen.in_sample(data.index).iloc[:3, :6]
+       s(1,11)  s(2,11)  s(3,11)  s(4,11)  s(5,11)  s(6,11)
+    0      0.0      0.0      0.0      1.0      0.0      0.0
+    1      0.0      0.0      0.0      0.0      1.0      0.0
+    2      0.0      0.0      0.0      0.0      0.0      1.0
     """
 
     _is_dummy = True
@@ -551,7 +563,11 @@ class Fourier(FourierDeterministicTerm):
     >>> from statsmodels.tsa.deterministic import Fourier
     >>> data = sunspots.load_pandas().data
     >>> fourier_gen = Fourier(11, order=2)
-    >>> fourier_gen.in_sample(data.index)
+    >>> fourier_gen.in_sample(data.index).head(3)
+       sin(1,11)  cos(1,11)  sin(2,11)  cos(2,11)
+    0   0.000000   1.000000   0.000000   1.000000
+    1   0.540641   0.841254   0.909632   0.415415
+    2   0.909632   0.415415   0.755750  -0.654861
     """
 
     _is_dummy = False
@@ -775,14 +791,18 @@ class CalendarFourier(CalendarDeterministicTerm, FourierDeterministicTerm):
     >>> import numpy as np
     >>> import pandas as pd
     >>> base = pd.Timestamp("2020-1-1")
-    >>> gen = np.random.default_rng()
-    >>> gaps = np.cumsum(gen.integers(0, 1800, size=1000))
+    >>> rng = np.random.default_rng(12345)
+    >>> gaps = np.cumsum(rng.integers(0, 1800, size=1000))
     >>> times = [base + pd.Timedelta(gap, unit="s") for gap in gaps]
     >>> index = pd.DatetimeIndex(pd.to_datetime(times))
 
     >>> from statsmodels.tsa.deterministic import CalendarFourier
     >>> cal_fourier_gen = CalendarFourier("D", 2)
-    >>> cal_fourier_gen.in_sample(index)
+    >>> cal_fourier_gen.in_sample(index).head(3)
+                         sin(1,freq=D)  cos(1,freq=D)  sin(2,freq=D)  cos(2,freq=D)
+    2020-01-01 00:20:58       0.091357       0.995818       0.181950       0.983308
+    2020-01-01 00:27:47       0.120931       0.992661       0.240087       0.970751
+    2020-01-01 00:51:26       0.222541       0.974923       0.433921       0.900951
     """
 
     def __init__(
@@ -859,14 +879,19 @@ class CalendarSeasonality(CalendarDeterministicTerm):
     >>> import numpy as np
     >>> import pandas as pd
     >>> base = pd.Timestamp("2020-1-1")
-    >>> gen = np.random.default_rng()
-    >>> gaps = np.cumsum(gen.integers(0, 1800, size=1000))
+    >>> rng = np.random.default_rng(12345)
+    >>> gaps = np.cumsum(rng.integers(0, 1800, size=1000))
     >>> times = [base + pd.Timedelta(gap, unit="s") for gap in gaps]
     >>> index = pd.DatetimeIndex(pd.to_datetime(times))
 
     >>> from statsmodels.tsa.deterministic import CalendarSeasonality
     >>> cal_seas_gen = CalendarSeasonality("h", "D")
-    >>> cal_seas_gen.in_sample(index)
+    >>> cal_seas_gen.in_sample(index).iloc[:4, :2]
+                         s(h=1, period=D)  s(h=2, period=D)
+    2020-01-01 00:20:58               1.0               0.0
+    2020-01-01 00:27:47               1.0               0.0
+    2020-01-01 00:51:26               1.0               0.0
+    2020-01-01 01:00:56               0.0               1.0
     """
 
     _is_dummy = True
@@ -1083,20 +1108,28 @@ class CalendarTimeTrend(CalendarDeterministicTerm, TimeTrendDeterministicTerm):
     >>> import numpy as np
     >>> import pandas as pd
     >>> base = pd.Timestamp("2020-1-1")
-    >>> gen = np.random.default_rng()
-    >>> gaps = np.cumsum(gen.integers(0, 1800, size=1000))
+    >>> rng = np.random.default_rng(12345)
+    >>> gaps = np.cumsum(rng.integers(0, 1800, size=1000))
     >>> times = [base + pd.Timedelta(gap, unit="s") for gap in gaps]
     >>> index = pd.DatetimeIndex(pd.to_datetime(times))
 
     >>> from statsmodels.tsa.deterministic import CalendarTimeTrend
     >>> cal_trend_gen = CalendarTimeTrend("D", True, order=1)
-    >>> cal_trend_gen.in_sample(index)
+    >>> cal_trend_gen.in_sample(index).head(3)
+                         const         trend
+    2020-01-01 00:20:58    1.0  18263.014560
+    2020-01-01 00:27:47    1.0  18263.019294
+    2020-01-01 00:51:26    1.0  18263.035718
 
     Next, we normalize using the first time stamp
 
     >>> cal_trend_gen = CalendarTimeTrend("D", True, order=1,
     ...                                   base_period=index[0])
-    >>> cal_trend_gen.in_sample(index)
+    >>> cal_trend_gen.in_sample(index).head(3)
+                         const     trend
+    2020-01-01 00:20:58    1.0  1.014560
+    2020-01-01 00:27:47    1.0  1.019294
+    2020-01-01 00:51:26    1.0  1.035718
     """
 
     def __init__(

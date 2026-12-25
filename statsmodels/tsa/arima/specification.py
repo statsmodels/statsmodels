@@ -245,6 +245,7 @@ class SARIMAXSpecification:
 
     Examples
     --------
+    >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
     >>> SARIMAXSpecification(order=(1, 0, 2))
     SARIMAXSpecification(order=(1, 0, 2))
 
@@ -689,13 +690,18 @@ class SARIMAXSpecification:
 
         Examples
         --------
+        >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
         >>> spec = SARIMAXSpecification(order=(1, 0, 2))
 
         >>> spec.validate_estimator('yule_walker')
+        Traceback (most recent call last):
+        ...
         ValueError: Yule-Walker estimator does not support moving average
-                    components.
+        components.
 
         >>> spec.validate_estimator('burg')
+        Traceback (most recent call last):
+        ...
         ValueError: Burg estimator does not support moving average components.
 
         >>> spec.validate_estimator('innovations')      # returns None
@@ -704,8 +710,10 @@ class SARIMAXSpecification:
         >>> spec.validate_estimator('statespace')       # returns None
 
         >>> spec.validate_estimator('not_an_estimator')
-        ValueError: estimator must be one of: 'yule_walker', 'burg', \
-'innovations', 'hannan_rissanen', 'innovations_mle', 'statespace'
+        Traceback (most recent call last):
+        ...
+        ValueError: estimator must be one of: 'yule_walker', 'burg', 'innovations',
+        'hannan_rissanen', 'innovations_mle', 'statespace'
         """
         estimator = string_like(
             estimator,
@@ -811,6 +819,7 @@ class SARIMAXSpecification:
 
         Examples
         --------
+        >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
         >>> spec = SARIMAXSpecification(ar_order=1)
         >>> spec.split_params([0.5, 4])
         {'exog_params': array([], dtype=float64),
@@ -874,6 +883,7 @@ class SARIMAXSpecification:
 
         Examples
         --------
+        >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
         >>> spec = SARIMAXSpecification(ar_order=1)
         >>> spec.join_params(ar_params=0.5, sigma2=4)
         array([0.5, 4. ])
@@ -925,11 +935,16 @@ class SARIMAXSpecification:
 
         Examples
         --------
+        >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
         >>> spec = SARIMAXSpecification(ar_order=1, enforce_stationarity=True)
         >>> spec.validate_params([-0.5, 4.])  # returns None
         >>> spec.validate_params([-0.5, -2])
+        Traceback (most recent call last):
+        ...
         ValueError: Non-positive variance term.
         >>> spec.validate_params([-1.5, 4.])
+        Traceback (most recent call last):
+        ...
         ValueError: Non-stationary autoregressive polynomial.
         """
         # Note: split_params includes basic validation
@@ -988,6 +1003,7 @@ class SARIMAXSpecification:
 
         Examples
         --------
+        >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
         >>> spec = SARIMAXSpecification(ar_order=1, enforce_stationarity=True)
         >>> spec.constrain_params([10, -2])
         array([-0.99504,  4.     ])
@@ -1048,6 +1064,7 @@ class SARIMAXSpecification:
 
         Examples
         --------
+        >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
         >>> spec = SARIMAXSpecification(ar_order=1, enforce_stationarity=True)
         >>> spec.unconstrain_params([-0.5, 4.])
         array([0.57735, 2.     ])
@@ -1168,6 +1185,8 @@ class SARIMAXSpecification:
 
         Examples
         --------
+        >>> import numpy as np
+        >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
         >>> spec = SARIMAXSpecification(ar_order=1)
         >>> spec.validate_fixed_params({"ar.L1": 0.5, "sigma2": 2})
         >>> spec.validate_fixed_params({"ar.L2": 0.5})
@@ -1240,6 +1259,7 @@ class SARIMAXSpecification:
 
         Examples
         --------
+        >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
         >>> spec = SARIMAXSpecification(ar_order=1, ma_order=2)
         >>> values, is_fixed = spec.split_fixed_params({"ar.L1": 1, "ma.L2": 2})
         >>> values

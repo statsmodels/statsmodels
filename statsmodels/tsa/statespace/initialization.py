@@ -186,14 +186,16 @@ class Initialization:
 
     Basic examples have one specification for all of the states:
 
-    >>> Initialization(2, 'known', constant=[0, 1])
-    >>> Initialization(2, 'known', stationary_cov=np.eye(2))
-    >>> Initialization(2, 'known', constant=[0, 1],
-    ...                stationary_cov=np.eye(2))
-    >>> Initialization(2, 'diffuse')
-    >>> Initialization(2, 'approximate_diffuse',
-    ...                approximate_diffuse_variance=1e6)
-    >>> Initialization(2, 'stationary')
+    >>> import numpy as np
+    >>> from statsmodels.tsa.statespace.initialization import Initialization
+    >>> init = Initialization(2, 'known', constant=[0, 1])
+    >>> init = Initialization(2, 'known', stationary_cov=np.eye(2))
+    >>> init = Initialization(2, 'known', constant=[0, 1],
+    ...                       stationary_cov=np.eye(2))
+    >>> init = Initialization(2, 'diffuse')
+    >>> init = Initialization(2, 'approximate_diffuse',
+    ...                       approximate_diffuse_variance=1e6)
+    >>> init = Initialization(2, 'stationary')
 
     More complex examples initialize different blocks of states separately;
     here the block of the first two states
