@@ -8,6 +8,7 @@ License: BSD-3
 
 from statsmodels.compat.python import lzip
 
+import difflib
 import warnings
 
 import numpy as np
@@ -76,6 +77,53 @@ def normalize_cov_type(cov_type):
     if cov_type == "nw-groupsum":
         cov_type = "hac-groupsum"
     return cov_type
+
+
+# The keywords of get_robustcov_results that all robust cov_types share
+_ROBUST_COV_KWDS = (
+    "maxlags",
+    "kernel",
+    "weights_func",
+    "groups",
+    "time",
+    "use_correction",
+    "df_correction",
+)
+
+
+def _warn_unknown_cov_kwds(kwds, valid):
+    """
+    Warn about keywords that no covariance estimator of the model uses
+
+    Parameters
+    ----------
+    kwds : iterable of str
+        The keywords that were passed, the keys of ``cov_kwds``.
+    valid : sequence of str
+        The keywords that the covariance estimators of the model use.
+
+    Warns
+    -----
+    FutureWarning
+        For each keyword that is not in `valid`. The message names the valid
+        keyword with the most similar spelling, or all of them if none is
+        similar.
+    """
+    for key in kwds:
+        if key in valid:
+            continue
+        similar = difflib.get_close_matches(str(key).lower(), valid, n=1)
+        if similar:
+            hint = f"Did you mean {similar[0]!r}?"
+        else:
+            hint = f"The available keywords are {', '.join(map(repr, valid))}."
+        warnings.warn(
+            f"{key!r} is not a keyword of the covariance estimators and has no "
+            f"effect. {hint} Unknown keywords in cov_kwds are deprecated and "
+            "will raise a TypeError after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
 
 def _model_row_labels(model, nrows):
@@ -632,8 +680,11 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
     **Reminder**: ``use_correction`` in "hac-groupsum" and "hac-panel" is
     not bool, needs to be in {False, 'hac', 'cluster'}.
 
-    .. todo:: Currently there is no check for extra or misspelled keywords,
-         except in the case of cov_type `HCx`
+    .. deprecated:: 0.16.0
+
+       A keyword that no ``cov_type`` uses, such as a misspelled one, gives
+       a ``FutureWarning`` and has no effect. It will raise a ``TypeError``
+       after statsmodels 0.18 is released.
 
     .. versionchanged:: 0.16.0
 
@@ -651,6 +702,10 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
     cov_type = normalize_cov_type(cov_type)
 
+    use_self = kwds.pop("use_self", False)
+    if cov_type.upper() not in ("HC0", "HC1", "HC2", "HC3"):
+        # HCx raises if any kwds
+        _warn_unknown_cov_kwds(kwds, (*_ROBUST_COV_KWDS, "scaling_factor"))
     if "kernel" in kwds:
         kwds["weights_func"] = kwds.pop("kernel")
     if "weights_func" in kwds and not callable(kwds["weights_func"]):
@@ -663,7 +718,6 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
     # TODO: make separate function that returns a robust cov plus info
 
-    use_self = kwds.pop("use_self", False)
     if use_self:
         res = self
     else:
