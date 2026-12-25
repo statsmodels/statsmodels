@@ -631,8 +631,6 @@ cdef class {{prefix}}Statespace(object):
     cdef void transform_diagonalize(self, unsigned int t, unsigned int previous_t, unsigned int reset=False) except *:
         # Note: this assumes that initialize_object_pointers has *already* been done
         # Note: this assumes that select_missing has *already* been done
-        # TODO need unit tests, especially for the missing case
-        # TODO need to also transform observation intercept
         cdef:
             int i, j
             blas_int inc = 1
@@ -733,16 +731,18 @@ cdef class {{prefix}}Statespace(object):
             # Setup the pointer
             self._obs = &self.selected_obs[0]
 
-        # Solve for d_t^*, if necessary
-        if t == 0 or self.obs_intercept.shape[1] > 1 or reset_missing or reset:
+        # Solve for d_t^*, if necessary (also if the Cholesky factor changed)
+        if (t == 0 or self.obs_intercept.shape[1] > 1 or
+                self.obs_cov.shape[2] > 1 or reset_missing or reset):
             blas.{{prefix}}copy(&_k_endog, self._obs_intercept, &inc, &self.transform_obs_intercept[0], &inc)
             lapack.{{prefix}}trtrs("L", "N", "U", &_k_endog, &inc,
                         _transform_cholesky, &_k_endog,
                         &self.transform_obs_intercept[0], &_k_endog,
                         &info)
 
-        # Solve for Z_t^*, if necessary
-        if t == 0 or self.design.shape[2] > 1 or reset_missing or reset:
+        # Solve for Z_t^*, if necessary (also if the Cholesky factor changed)
+        if (t == 0 or self.design.shape[2] > 1 or
+                self.obs_cov.shape[2] > 1 or reset_missing or reset):
             blas.{{prefix}}copy(&_k_endogstates, self._design, &inc, &self.transform_design[0,0], &inc)
             lapack.{{prefix}}trtrs("L", "N", "U", &_k_endog, &_k_states,
                         _transform_cholesky, &_k_endog,
