@@ -111,8 +111,11 @@ def _isdummy(X):
 
     Examples
     --------
-    >>> X = np.random.randint(0, 2, size=(15,5)).astype(float)
-    >>> X[:,1:3] = np.random.randn(15,2)
+    >>> import numpy as np
+    >>> from statsmodels.discrete.discrete_margins import _isdummy
+    >>> rng = np.random.default_rng(12345)
+    >>> X = rng.integers(0, 2, size=(15,5)).astype(float)
+    >>> X[:,1:3] = rng.standard_normal((15,2))
     >>> ind = _isdummy(X)
     >>> ind
     array([0, 3, 4])
@@ -165,8 +168,11 @@ def _iscount(X):
 
     Examples
     --------
-    >>> X = np.random.randint(0, 10, size=(15,5)).astype(float)
-    >>> X[:,1:3] = np.random.randn(15,2)
+    >>> import numpy as np
+    >>> from statsmodels.discrete.discrete_margins import _iscount
+    >>> rng = np.random.default_rng(12345)
+    >>> X = rng.integers(0, 10, size=(15,5)).astype(float)
+    >>> X[:,1:3] = rng.standard_normal((15,2))
     >>> ind = _iscount(X)
     >>> ind
     array([0, 3, 4])
