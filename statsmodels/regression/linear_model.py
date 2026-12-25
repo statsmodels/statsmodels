@@ -3166,11 +3166,22 @@ class RegressionResults(base.LikelihoodModelResults):
 
            Nan where ``fvalue`` is nan because the dependent variable is
            constant.
+
+        .. versionchanged:: 0.16.0
+
+           With a robust ``cov_type``, the p-value of ``f_test``, for example
+           with the number of groups minus 1 as denominator degrees of freedom
+           if ``cov_type="cluster"``. Before, ``df_resid`` was used unless
+           ``fvalue`` had been accessed first.
         """
         # Special case for df_model 0
         if self.df_model == 0:
             return np.full_like(self.fvalue, np.nan)
-        return stats.f.sf(self.fvalue, self.df_model, self.df_resid)
+        fvalue = self.fvalue
+        if "f_pvalue" in self._cache:
+            # stored by fvalue, which uses f_test with a robust covariance
+            return self._cache["f_pvalue"]
+        return stats.f.sf(fvalue, self.df_model, self.df_resid)
 
     @cache_readonly
     def bse(self):
