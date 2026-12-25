@@ -260,6 +260,7 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
     Examples
     --------
     >>> import numpy as np
+    >>> from statsmodels.multivariate.factor_rotation import rotate_factors
     >>> rng = np.random.default_rng(0)
     >>> A = rng.standard_normal((8, 2))
     >>> L, T = rotate_factors(A, "varimax")
