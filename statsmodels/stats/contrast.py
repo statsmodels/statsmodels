@@ -113,9 +113,12 @@ class ContrastResults:
             self.statistic = None
             self.pvalue = np.nan
 
-        # cleanup
-        # should we return python scalar?
+        # a float for a scalar statistic, otherwise 1-d also with one element
         self.pvalue = np.squeeze(self.pvalue)
+        if np.ndim(self.statistic) == np.ndim(self.pvalue) == 0:
+            self.pvalue = float(self.pvalue)
+        else:
+            self.pvalue = np.atleast_1d(self.pvalue)
 
         if self.effect is not None:
             self.c_names = [f"c{ii:d}" for ii in range(len(self.effect))]

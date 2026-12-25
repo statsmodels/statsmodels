@@ -1593,9 +1593,6 @@ class _MIInferenceMixin:
         else:
             var = np.diag(self.cov_params(r_matrix=r_matrix, cov_p=cov_p))
         sd = np.sqrt(var)
-        if r_matrix.shape[0] == 1:
-            # (1, 1) arrays for a single restriction, as in the other models
-            sd = sd[:, None]
         tvalue = (effect - q_matrix) / sd
         if use_t:
             return ContrastResults(effect=effect, t=tvalue, sd=sd, df_denom=df)
@@ -1700,8 +1697,9 @@ class _MIInferenceMixin:
             constraints is determined from r_matrix.  Only used with the
             chi-square distribution.
         scalar : bool, optional
-            Flag indicating whether the Wald test statistic should be
-            returned as a scalar float (the default) or as an array.
+            Flag indicating whether the Wald test statistic and its p-value
+            should be returned as floats (the default) or as arrays of shape
+            (1,).
 
         Returns
         -------
@@ -1783,9 +1781,7 @@ class _MIInferenceMixin:
             if df_constraints is not None:
                 k = df_constraints
             stat = rbq @ invcov @ rbq
-        stat = np.reshape(stat, (1, 1))
-        if scalar:
-            stat = float(stat.squeeze())
+        stat = float(np.squeeze(stat)) if scalar else np.reshape(stat, 1)
         if use_f:
             return ContrastResults(F=stat, df_denom=df, df_num=k)
         return ContrastResults(
