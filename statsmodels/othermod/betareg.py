@@ -49,14 +49,33 @@ _init_example = """
     Beta regression with default of logit-link for exog and log-link
     for precision.
 
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> import statsmodels.api as sm
+    >>> from statsmodels.othermod.api import BetaModel
+    >>> rng = np.random.default_rng(12345)
+    >>> x = rng.uniform(size=100)
+    >>> exog = sm.add_constant(x)
+    >>> mu = 1 / (1 + np.exp(0.5 - x))
+    >>> endog = rng.beta(10 * mu, 10 * (1 - mu))
     >>> mod = BetaModel(endog, exog)
     >>> rslt = mod.fit()
-    >>> print(rslt.summary())
+    >>> print(rslt.summary().tables[1])
+    ==============================================================================
+                     coef    std err          z      P>|z|      [0.025      0.975]
+    ------------------------------------------------------------------------------
+    const         -0.3293      0.117     -2.813      0.005      -0.559      -0.100
+    x1             0.7553      0.223      3.385      0.001       0.318       1.193
+    precision      2.3148      0.135     17.142      0.000       2.050       2.580
+    ==============================================================================
 
     We can also specify a formula and a specific structure and use the
     identity-link for precision.
 
     >>> from statsmodels.genmod.families.links import Identity
+    >>> dat = pd.DataFrame({"iyield": rng.uniform(0.05, 0.45, 32),
+    ...                     "batch": np.tile(np.arange(1, 11), 4)[:32],
+    ...                     "temp": rng.uniform(200, 450, 32)})
     >>> mod = BetaModel.from_formula('iyield ~ C(batch, Treatment(10)) + temp',
     ...                              dat, exog_precision_formula='~ temp',
     ...                              link_precision=Identity())
@@ -65,6 +84,11 @@ _init_example = """
     the number of measurements. E.g for sequence data, on the number of
     sequence reads covering a site:
 
+    >>> df = pd.DataFrame({"disease": rng.integers(0, 2, 100),
+    ...                    "age": rng.uniform(20, 60, 100),
+    ...                    "gender": rng.choice(["f", "m"], 100),
+    ...                    "coverage": rng.integers(10, 30, 100),
+    ...                    "methylation": rng.beta(3, 3, 100)})
     >>> formula = 'methylation ~ disease + age + gender + coverage'
     >>> mod = BetaModel.from_formula(formula, df,
     ...                              exog_precision_formula='~ coverage')
