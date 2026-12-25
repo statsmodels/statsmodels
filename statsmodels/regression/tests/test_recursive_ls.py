@@ -1414,3 +1414,11 @@ def test_simulate_moments(use_pandas, constraints, anchor):
         return
     assert_allclose(np.asarray(pred.predicted_mean), mean, rtol=1e-10)
     assert_allclose(np.asarray(pred.var_pred_mean), var, rtol=1e-10)
+
+
+@pytest.mark.parametrize("exog", [np.ones(10), np.arange(10.0)])
+def test_rsquared_zero_endog(exog):
+    res = RecursiveLS(np.zeros(10), exog).fit()
+    assert res.ssr == 0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        assert np.isnan(res.rsquared)

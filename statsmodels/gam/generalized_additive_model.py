@@ -657,7 +657,7 @@ class GLMGamResults(GLMResults):
         # n * deviance / (n - edf)**2, n * SSR / (n - edf)**2 for the Gaussian
         # family; frequency weights count observations
         nobs = self.model.wnobs
-        return nobs * self.deviance / (nobs - self.hat_matrix_trace) ** 2
+        return np.divide(nobs * self.deviance, (nobs - self.hat_matrix_trace) ** 2)
 
     @cache_readonly
     def cv(self):

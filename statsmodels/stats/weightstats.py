@@ -164,13 +164,13 @@ class DescrStatsW:
     >>> tstat; pval; df
     array([ 6.6904, 11.5261,  5.3981])
     array([8.393e-08, 1.225e-13, 4.431e-06])
-    np.float64(36.0)
+    36.0
 
     >>> tstat, pval, df = d1.ttest_mean([0, 1, 1])
     >>> tstat; pval; df
     array([ 6.6904,  3.8643, -0.2107])
     array([8.393e-08, 4.471e-04, 8.343e-01])
-    np.float64(36.0)
+    36.0
 
     # if weights are integers, then asrepeats can be used
 
@@ -241,7 +241,7 @@ class DescrStatsW:
     @cache_readonly
     def mean(self):
         """weighted mean of data"""
-        return self.sum / self.sum_weights
+        return np.divide(self.sum, self.sum_weights)
 
     @cache_readonly
     def demeaned(self):
@@ -340,7 +340,7 @@ class DescrStatsW:
         if self.ddof != 0:
             # ddof correction,   (need copy of std)
             std = std * np.sqrt(
-                (self.sum_weights - self.ddof) / self.sum_weights
+                np.divide(self.sum_weights - self.ddof, self.sum_weights)
             )
 
         return std / np.sqrt(self.sum_weights - 1)
@@ -601,7 +601,7 @@ class DescrStatsW:
         """
         value = _check_complex(value, "value")
         alternative = _replace_alternative_alias(alternative)
-        tstat = (self.mean - value) / self.std_mean
+        tstat = np.divide(np.subtract(self.mean, value), self.std_mean)
         dof = self.sum_weights - 1
         # TODO: use outsourced
         if alternative == "two-sided":
@@ -731,7 +731,7 @@ class DescrStatsW:
         """
         value = _check_complex(value, "value")
         alternative = _replace_alternative_alias(alternative)
-        tstat = (self.mean - value) / self.std_mean
+        tstat = np.divide(np.subtract(self.mean, value), self.std_mean)
         # TODO: use outsourced
         if alternative == "two-sided":
             pvalue = stats.norm.sf(np.abs(tstat)) * 2
@@ -889,7 +889,7 @@ def _tstat_generic(value1, value2, std_diff, dof, alternative, diff=0):
         always=True,
     )
     value1, value2, std_diff, diff = m.arrays
-    tstat = (value1 - value2 - diff) / std_diff
+    tstat = np.divide(np.subtract(value1 - value2, diff), std_diff)
     if alternative == "two-sided":
         pvalue = stats.t.sf(np.abs(tstat), dof) * 2
     elif alternative == "larger":
@@ -1021,7 +1021,7 @@ def _zstat_generic(value1, value2, std_diff, alternative, diff=0):
         always=True,
     )
     value1, value2, std_diff, diff = m.arrays
-    zstat = (value1 - value2 - diff) / std_diff
+    zstat = np.divide(np.subtract(value1 - value2, diff), std_diff)
     if alternative == "two-sided":
         pvalue = stats.norm.sf(np.abs(zstat)) * 2
     elif alternative == "larger":
@@ -1286,8 +1286,8 @@ class CompareMeans:
         # this uses ``_var`` to use ddof=0 for formula
         d1 = self.d1
         d2 = self.d2
-        sem1 = d1._var / (d1.nobs - 1)
-        sem2 = d2._var / (d2.nobs - 1)
+        sem1 = np.divide(d1._var, d1.nobs - 1)
+        sem2 = np.divide(d2._var, d2.nobs - 1)
         # normalize by the larger contribution so their sum cannot overflow
         # although each variance is finite; a non positive or non finite
         # scale falls back to the plain sum
@@ -1305,7 +1305,8 @@ class CompareMeans:
         d1 = self.d1
         d2 = self.d2
         # could make var_pooled into attribute
-        nobs1, nobs2 = d1.nobs, d2.nobs
+        # NumPy floats give inf or nan if a divisor below is zero
+        nobs1, nobs2 = np.float64(d1.nobs), np.float64(d2.nobs)
         df_pooled = nobs1 + nobs2 - 2
         # weight the variances instead of the sums of squares, the latter
         # could overflow although the pooled variance is representable
@@ -1326,8 +1327,8 @@ class CompareMeans:
         d2 = self.d2
         # this follows blindly the SPSS manual
         # except I use  ``_var`` which has ddof=0
-        sem1 = d1._var / (d1.nobs - 1)
-        sem2 = d2._var / (d2.nobs - 1)
+        sem1 = np.divide(d1._var, d1.nobs - 1)
+        sem2 = np.divide(d2._var, d2.nobs - 1)
         # normalize by the larger contribution so their sum cannot overflow
         # although each variance is finite; the ratios below are unchanged
         # by the rescaling

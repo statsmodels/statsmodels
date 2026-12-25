@@ -1959,7 +1959,7 @@ def het_goldfeldquandt(
             )
     resols1 = OLS(y[:split], x[:split]).fit()
     resols2 = OLS(y[start2:], x[start2:]).fit()
-    fval = resols2.mse_resid / resols1.mse_resid
+    fval = np.divide(resols2.mse_resid, resols1.mse_resid)
     # if fval>1:
     if alternative == "increasing":
         fpval = stats.f.sf(fval, resols2.df_resid, resols1.df_resid)
@@ -2454,7 +2454,7 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
     nobs_mi = res_mi.model.endog.shape[0]
     ss_mi = res_mi.ssr
     ss = res.ssr
-    fstat = (ss - ss_mi) / (nobs - nobs_mi) / ss_mi * res_mi.df_resid
+    fstat = np.divide(ss - ss_mi, nobs - nobs_mi) / ss_mi * res_mi.df_resid
     pval = stats.f.sf(fstat, nobs - nobs_mi, res_mi.df_resid)
     return fstat, pval
 

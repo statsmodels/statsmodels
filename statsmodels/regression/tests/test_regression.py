@@ -5428,3 +5428,35 @@ def test_constant_endog_no_constant_in_model(model):
     assert np.isfinite(res.rsquared)
     assert np.isfinite(res.fvalue)
     assert np.isfinite(res.f_pvalue)
+
+
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC1"])
+@pytest.mark.parametrize("k_vars", [1, 2])
+def test_scalar_statistics_are_float(k_vars, cov_type):
+    x = np.random.default_rng(0).normal(size=(20, 3))
+    exog = np.column_stack((np.ones(20), x[:, 1:]))[:, :k_vars]
+    res = OLS(x[:, 0], exog).fit(cov_type=cov_type)
+    names = ["aic", "bic", "llf", "ssr", "ess", "scale", "rsquared", "rsquared_adj"]
+    names += ["centered_tss", "uncentered_tss", "mse_model", "mse_resid", "mse_total"]
+    names += ["fvalue", "f_pvalue", "condition_number"]
+    for name in names:
+        assert type(getattr(res, name)) is float, name
+
+
+def test_fvalue_zero_mse_resid():
+    # the fit and the residuals are exactly 0
+    res = OLS(np.zeros(8), np.arange(8.0)).fit()
+    assert res.mse_resid == 0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        assert np.isnan(res.fvalue)
+        assert np.isnan(res.f_pvalue)
+
+
+def test_compare_f_test_same_model():
+    x = np.random.default_rng(0).normal(size=(20, 2))
+    res = OLS(x[:, 0], x[:, 1]).fit()
+    with np.errstate(divide="ignore", invalid="ignore"):
+        f_value, p_value, df_diff = res.compare_f_test(res)
+    assert np.isnan(f_value)
+    assert np.isnan(p_value)
+    assert df_diff == 0

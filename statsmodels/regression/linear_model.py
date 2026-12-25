@@ -3070,7 +3070,7 @@ class RegressionResults(base.LikelihoodModelResults):
         if self.k_constant:
             if _constant_endog(self.model):
                 return np.nan
-            return 1 - self.ssr / self.centered_tss
+            return 1 - np.divide(self.ssr, self.centered_tss)
         if np.all(self.uncentered_tss == 0):
             return np.nan
         return 1 - self.ssr / self.uncentered_tss
@@ -3173,7 +3173,7 @@ class RegressionResults(base.LikelihoodModelResults):
             return float(ft.fvalue)
         else:
             # for standard homoscedastic case
-            return self.mse_model / self.mse_resid
+            return np.divide(self.mse_model, self.mse_resid)
 
     @cache_readonly
     def f_pvalue(self):
@@ -3793,7 +3793,7 @@ class RegressionResults(base.LikelihoodModelResults):
         df_restr = restricted.df_resid
 
         df_diff = df_restr - df_full
-        f_value = (ssr_restr - ssr_full) / df_diff / ssr_full * df_full
+        f_value = np.divide(ssr_restr - ssr_full, df_diff) / ssr_full * df_full
         p_value = stats.f.sf(f_value, df_diff, df_full)
         return f_value, p_value, df_diff
 
@@ -5091,7 +5091,7 @@ class OLSResults(RegressionResults):
         ACIDCONC     -0.152123
         dtype: float64
         >>> fitted.rsquared
-        np.float64(0.91357690)
+        0.91357690
 
         Test that the slope on the first variable is 0
 

@@ -864,7 +864,7 @@ class Table2x2(SquareTable):
             The null value of the log odds ratio.
         """
 
-        zscore = (self.log_oddsratio - null) / self.log_oddsratio_se
+        zscore = np.divide(self.log_oddsratio - null, self.log_oddsratio_se)
         pvalue = 2 * stats.norm.cdf(-np.abs(zscore))
         return pvalue
 
@@ -956,7 +956,7 @@ class Table2x2(SquareTable):
             The null value of the log risk ratio.
         """
 
-        zscore = (self.log_riskratio - null) / self.log_riskratio_se
+        zscore = np.divide(self.log_riskratio - null, self.log_riskratio_se)
         pvalue = 2 * stats.norm.cdf(-np.abs(zscore))
         return pvalue
 
@@ -1770,7 +1770,7 @@ class StratifiedTable:
         .. versionadded:: 0.16.0
         """
 
-        statistic = self.riskdiff_pooled / self.riskdiff_pooled_se
+        statistic = np.divide(self.riskdiff_pooled, self.riskdiff_pooled_se)
         pvalue = 2 * stats.norm.cdf(-np.abs(statistic))
 
         b = _Bunch()
