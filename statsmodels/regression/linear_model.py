@@ -4148,8 +4148,11 @@ class RegressionResults(base.LikelihoodModelResults):
         **Reminder**: ``use_correction`` in "hac-groupsum" and "hac-panel" is
         not bool, needs to be in {False, 'hac', 'cluster'}.
 
-        .. todo:: Currently there is no check for extra or misspelled keywords,
-             except in the case of cov_type `HCx`
+        .. deprecated:: 0.16.0
+
+           A keyword that no ``cov_type`` uses, such as a misspelled one, gives
+           a ``FutureWarning`` and has no effect. It will raise a ``TypeError``
+           after statsmodels 0.18 is released.
 
         .. versionchanged:: 0.16.0
 
@@ -4169,10 +4172,12 @@ class RegressionResults(base.LikelihoodModelResults):
 
         """
         from statsmodels.base.covtype import (
+            _ROBUST_COV_KWDS,
             _drop_missing_rows_cov_kwds,
             _hac_groupsum_groups,
             _hac_groupsum_n_groups,
             _match_cov_kwds_rows,
+            _warn_unknown_cov_kwds,
             descriptions,
             normalize_cov_type,
         )
@@ -4180,6 +4185,10 @@ class RegressionResults(base.LikelihoodModelResults):
 
         cov_type = normalize_cov_type(cov_type)
 
+        use_self = kwargs.pop("use_self", False)
+        if cov_type.upper() not in ("HC0", "HC1", "HC2", "HC3"):
+            # HCx raises if any kwargs
+            _warn_unknown_cov_kwds(kwargs, (*_ROBUST_COV_KWDS, "scale"))
         kwargs = _match_cov_kwds_rows(self.model, kwargs)
         kwargs = _drop_missing_rows_cov_kwds(self.model, kwargs)
         if "kernel" in kwargs:
@@ -4188,7 +4197,6 @@ class RegressionResults(base.LikelihoodModelResults):
             kwargs["weights_func"] = sw.kernel_dict[kwargs["weights_func"]]
         # TODO: make separate function that returns a robust cov plus info
 
-        use_self = kwargs.pop("use_self", False)
         if use_self:
             res = self
         else:
