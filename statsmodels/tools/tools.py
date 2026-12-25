@@ -198,6 +198,8 @@ def isestimable(c, d):
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.tools.tools import isestimable
     >>> d = np.array([[1, 1, 1, 0, 0, 0],
     ...               [0, 0, 0, 1, 1, 1],
     ...               [1, 1, 1, 1, 1, 1]]).T
@@ -472,8 +474,9 @@ def unsqueeze(data, axis, oldshape):
     Examples
     --------
     >>> from numpy import mean
-    >>> from numpy.random import standard_normal
-    >>> x = standard_normal((3,4,5))
+    >>> from numpy.random import default_rng
+    >>> from statsmodels.tools.tools import unsqueeze
+    >>> x = default_rng(12345).standard_normal((3,4,5))
     >>> m = mean(x, axis=1)
     >>> m.shape
     (3, 5)
