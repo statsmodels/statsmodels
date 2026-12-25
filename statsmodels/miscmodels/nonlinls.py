@@ -109,25 +109,32 @@ class NonlinearLS(Model):  # or subclass a model
 
     Examples
     --------
-    ::
+    A subclass defines the non-linear function in ``_predict``:
 
-        class Myfunc(NonlinearLS):
+    >>> import numpy as np
+    >>> from statsmodels.miscmodels.nonlinls import NonlinearLS
+    >>> class Myfunc(NonlinearLS):
+    ...
+    ...     def _predict(self, params):
+    ...         x = self.exog
+    ...         a, b, c = params
+    ...         return a*np.exp(-b*x) + c
+    ...
 
-            def _predict(self, params):
-                x = self.exog
-                a, b, c = params
-                return a*np.exp(-b*x) + c
+    If we have data (y, x), we can create an instance and fit it with:
 
-    If we have data (y, x), we can create an instance and fit it with::
+    >>> rng = np.random.default_rng(12345)
+    >>> x = np.linspace(0, 4, 50)
+    >>> y = 2.5 * np.exp(-1.3 * x) + 0.5 + 0.2 * rng.standard_normal(50)
+    >>> mymod = Myfunc(y, x)
+    >>> myres = mymod.fit(nparams=3)
 
-        mymod = Myfunc(y, x)
-        myres = mymod.fit(nparams=3)
+    and use the non-linear regression results, for example:
 
-    and use the non-linear regression results, for example::
-
-        myres.params
-        myres.bse
-        myres.tvalues
+    >>> myres.params.round(2)
+    array([2.36, 1.2 , 0.5 ])
+    >>> myres.bse
+    >>> myres.tvalues
     """
 
     # NOTE: This needs to call super for data checking
