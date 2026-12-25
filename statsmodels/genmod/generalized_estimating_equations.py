@@ -3113,6 +3113,12 @@ class GEEResults(GLMResults):
            thresholds ``c``. They are not available for such a model with an
            offset.
 
+        .. versionchanged:: 0.16.0
+
+           A model with an ``offset`` raises ``NotImplementedError``, as for
+           GLM. The offset was ignored, so that the marginal effects were
+           those of an offset of zero.
+
         Parameters
         ----------
         at : {"overall", "mean", "median", "zero", "all"}, optional
@@ -3175,6 +3181,8 @@ class GEEResults(GLMResults):
         intervals use the t distribution with ``df_resid_inference``
         degrees of freedom, as for the parameters.
         """
+        if self.model.offset is not None:
+            raise NotImplementedError("Margins with offset are not available.")
 
         if self.model.constraint is not None:
             warnings.warn(

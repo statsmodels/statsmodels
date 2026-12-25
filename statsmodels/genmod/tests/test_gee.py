@@ -5217,6 +5217,18 @@ def test_margeff_numerical_derivative(margeff_independence):
         assert_allclose(marg.margeff, expected, rtol=1e-6)
 
 
+@pytest.mark.parametrize("name", ["binomial", "poisson"])
+def test_margeff_offset(margeff_independence, name):
+    # GH-2164, the offset was ignored
+    mod = margeff_independence[name][0].model
+    offset = np.linspace(-0.2, 1.5, len(mod.endog))
+    res = gee.GEE(
+        mod.endog, mod.exog, mod.groups, family=mod.family, offset=offset
+    ).fit()
+    with pytest.raises(NotImplementedError, match="Margins with offset"):
+        res.get_margeff()
+
+
 @pytest.mark.parametrize("dummy, count", [(True, False), (False, True), (True, True)])
 def test_margeff_dummy_count(margeff_independence, dummy, count):
     # discrete changes: the dummy from 0 to 1, and half the change of the
@@ -5302,7 +5314,7 @@ def test_margeff_dummy_count_binary_multicategory(
 
 @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
 def test_margeff_dummy_count_multicategory_offset(margeff_independence, model_class):
-    # with an offset of the user the discrete changes are not available, as
+    # with an offset of the user the marginal effects are not available, as
     # for a binomial GEE with an offset
     res_bin, _ = margeff_independence["binomial"]
     offset = np.linspace(-0.2, 0.2, len(res_bin.model.endog))
@@ -5311,8 +5323,8 @@ def test_margeff_dummy_count_multicategory_offset(margeff_independence, model_cl
     )
     assert_allclose(mod.offset, offset, rtol=1e-12)
     for res in [mod.fit(), mod_bin.fit()]:
-        for kwargs in [{"dummy": True}, {"count": True}]:
-            with pytest.raises(NotImplementedError, match="offset and exposure"):
+        for kwargs in [{}, {"dummy": True}, {"count": True}]:
+            with pytest.raises(NotImplementedError, match="Margins with offset"):
                 res.get_margeff(**kwargs)
 
 
