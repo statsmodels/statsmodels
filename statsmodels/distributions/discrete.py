@@ -700,7 +700,7 @@ class DiscretizedModel(GenericLikelihoodModel):
     >>> y = np.repeat(np.arange(5), [46, 76, 24, 9, 1])
     >>> dd = DiscretizedCount(stats.gamma)
     >>> mod = DiscretizedModel(y, distr=dd)
-    >>> res = mod.fit()
+    >>> res = mod.fit(disp=False)
     >>> probs = res.predict(which="probs", k_max=5)
 
     """
