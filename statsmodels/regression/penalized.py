@@ -277,13 +277,23 @@ class TheilGLS(GLS):
     ...     sigma_prior=[0.005**2, 0.25**2],
     ... )
     >>> res = mod.fit()
-    >>> print(res.summary())
+    >>> print(res.summary().tables[1])
+    ==============================================================================
+                     coef    std err          t      P>|t|      [0.025      0.975]
+    ------------------------------------------------------------------------------
+    const       5.333e+04    625.456     85.258      0.000     5.2e+04    5.47e+04
+    GNP            0.0407      0.002     22.878      0.000       0.037       0.045
+    UNEMP         -0.7938      0.185     -4.302      0.001      -1.196      -0.392
+    ARMED         -0.4858      0.175     -2.779      0.017      -0.867      -0.105
+    ==============================================================================
 
     Theil's test of the compatibility of the prior with the data, and the
     share of the sample in the precision of the estimates
 
     >>> res.test_compatibility()
+    CompatibilityTestResult(statistic=0.027072, pvalue=0.986555, df=2)
     >>> res.share_sample
+    0.846041
     """
 
     _results_class = None  # set after TheilGLSResults is defined

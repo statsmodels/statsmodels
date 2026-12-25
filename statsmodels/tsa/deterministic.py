@@ -393,7 +393,7 @@ class Seasonality(DeterministicTerm):
     >>> from statsmodels.tsa.deterministic import Seasonality
     >>> data = sunspots.load_pandas().data
     >>> seas_gen = Seasonality(11)
-    >>> seas_gen.in_sample(data.index).iloc[:3, :6]
+    >>> seas_gen.in_sample(data.index).head(3).loc[:, :"s(6,11)"]
        s(1,11)  s(2,11)  s(3,11)  s(4,11)  s(5,11)  s(6,11)
     0      1.0      0.0      0.0      0.0      0.0      0.0
     1      0.0      1.0      0.0      0.0      0.0      0.0
@@ -402,7 +402,7 @@ class Seasonality(DeterministicTerm):
     To start at a season other than 1
 
     >>> seas_gen = Seasonality(11, initial_period=4)
-    >>> seas_gen.in_sample(data.index).iloc[:3, :6]
+    >>> seas_gen.in_sample(data.index).head(3).loc[:, :"s(6,11)"]
        s(1,11)  s(2,11)  s(3,11)  s(4,11)  s(5,11)  s(6,11)
     0      0.0      0.0      0.0      1.0      0.0      0.0
     1      0.0      0.0      0.0      0.0      1.0      0.0
@@ -886,7 +886,7 @@ class CalendarSeasonality(CalendarDeterministicTerm):
 
     >>> from statsmodels.tsa.deterministic import CalendarSeasonality
     >>> cal_seas_gen = CalendarSeasonality("h", "D")
-    >>> cal_seas_gen.in_sample(index).iloc[:4, :2]
+    >>> cal_seas_gen.in_sample(index).head(4).loc[:, :"s(h=2, period=D)"]
                          s(h=1, period=D)  s(h=2, period=D)
     2020-01-01 00:20:58               1.0               0.0
     2020-01-01 00:27:47               1.0               0.0
@@ -1341,7 +1341,7 @@ class DeterministicProcess:
     Seasonal dummies are included by setting seasonal to True.
 
     >>> dp = DeterministicProcess(index, constant=True, seasonal=True)
-    >>> dp.in_sample().iloc[:3,:5]
+    >>> dp.in_sample().head(3).loc[:, :"s(5,12)"]
                 const  s(2,12)  s(3,12)  s(4,12)  s(5,12)
     2000-01-01    1.0      0.0      0.0      0.0      0.0
     2000-02-01    1.0      1.0      0.0      0.0      0.0

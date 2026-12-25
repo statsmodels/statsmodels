@@ -382,6 +382,12 @@ class ARIMA(sarimax.SARIMAX):
             - 'approx_centered' : bool, optional - If True, numerical
               approximations computed using finite difference methods use a
               centered approximation. Default is False.
+
+            .. deprecated:: 0.16.0
+
+               Any other key, such as a misspelled one, gives a
+               ``FutureWarning`` and has no effect. It will raise a
+               ``TypeError`` after statsmodels 0.18 is released.
         return_params : bool, optional
             Whether or not to return only the array of maximizing parameters.
             Default is False.

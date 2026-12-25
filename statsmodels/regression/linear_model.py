@@ -1136,12 +1136,13 @@ class GLS(RegressionModel):
 
     Examples
     --------
+    >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> data = sm.datasets.longley.load()
     >>> data.exog = sm.add_constant(data.exog)
     >>> ols_resid = sm.OLS(data.endog, data.exog).fit().resid
     >>> res_fit = sm.OLS(ols_resid[1:], ols_resid[:-1]).fit()
-    >>> rho = res_fit.params
+    >>> rho = res_fit.params["x1"]
 
     `rho` is a consistent estimator of the correlation of the residuals from
     an OLS fit of the longley data.  It is assumed that this is the true rho
@@ -1156,7 +1157,18 @@ class GLS(RegressionModel):
 
     >>> gls_model = sm.GLS(data.endog, data.exog, sigma=sigma)
     >>> gls_results = gls_model.fit()
-    >>> print(gls_results.summary())
+    >>> print(gls_results.summary().tables[1])
+    ==============================================================================
+                     coef    std err          t      P>|t|      [0.025      0.975]
+    ------------------------------------------------------------------------------
+    const        -3.8e+06   6.69e+05     -5.681      0.000   -5.31e+06   -2.29e+06
+    GNPDEFL      -13.0126     69.271     -0.188      0.855    -169.715     143.690
+    GNP           -0.0380      0.026     -1.451      0.181      -0.097       0.021
+    UNEMP         -2.1881      0.381     -5.737      0.000      -3.051      -1.325
+    ARMED         -1.1526      0.165     -6.993      0.000      -1.526      -0.780
+    POP           -0.0682      0.176     -0.388      0.707      -0.466       0.330
+    YEAR        1994.8490    341.652      5.839      0.000    1221.977    2767.721
+    ==============================================================================
     """
 
     # inputs with one row for each observation, see Model._row_inputs
@@ -1469,14 +1481,19 @@ class WLS(RegressionModel):
     >>> wls_model = sm.WLS(Y,X, weights=list(range(1,8)))
     >>> results = wls_model.fit()
     >>> results.params
-    array([ 2.91666667,  0.0952381 ])
+    array([2.91666667, 0.0952381 ])
     >>> results.tvalues
-    array([ 2.0652652 ,  0.35684428])
+    array([2.0652652 , 0.35684428])
     >>> print(results.t_test([1, 0]))
-    <T test: effect=array([ 2.91666667]), sd=array([[ 1.41224801]]),
-     t=array([[ 2.0652652]]), p=array([[ 0.04690139]]), df_denom=5>
+                                 Test for Constraints
+    ==============================================================================
+                     coef    std err          t      P>|t|      [0.025      0.975]
+    ------------------------------------------------------------------------------
+    c0             2.9167      1.412      2.065      0.094      -0.714       6.547
+    ==============================================================================
+
     >>> print(results.f_test([0, 1]))
-    <F test: F=array([[ 0.12733784]]), p=[[ 0.73577409]], df_denom=5, df_num=1>
+    <F test: F=0.12733784, p=0.73577409, df_denom=5, df_num=1>
     """
 
     # inputs with one row for each observation, see Model._row_inputs
@@ -1738,8 +1755,7 @@ class OLS(WLS):
     ==============================================================================
 
     >>> print(results.f_test(np.identity(2)))
-    <F test: F=array([[159.63031026]]), p=1.2607168903696672e-20,
-     df_denom=43, df_num=2>
+    <F test: F=159.63031, p=1.260717e-20, df_denom=43, df_num=2>
     """
 
     # Class-level defaults, see RegressionModel. These keep models unpickled from
@@ -2210,6 +2226,7 @@ class GLSAR(GLS):
 
     Examples
     --------
+    >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> X = range(1,8)
     >>> X = sm.add_constant(X)
@@ -2218,11 +2235,11 @@ class GLSAR(GLS):
     >>> for i in range(6):
     ...     results = model.fit()
     ...     print("AR coefficients: {{0}}".format(model.rho))
-    ...     rho, sigma = sm.regression.yule_walker(results.resid,
-    ...                                            order=model.order)
+    ...     rho = sm.regression.yule_walker(results.resid, order=model.order,
+    ...                                     result_object=True).rho
     ...     model = sm.GLSAR(Y, X, rho)
     ...
-    AR coefficients: [ 0.  0.]
+    AR coefficients: [0. 0.]
     AR coefficients: [-0.52571491 -0.84496178]
     AR coefficients: [-0.6104153  -0.86656458]
     AR coefficients: [-0.60439494 -0.857867  ]
@@ -2231,13 +2248,17 @@ class GLSAR(GLS):
     >>> results.params
     array([-0.66661205,  1.60850853])
     >>> results.tvalues
-    array([ -2.10304127,  21.8047269 ])
+    array([-2.10304127, 21.8047269 ])
     >>> print(results.t_test([1, 0]))
-    <T test: effect=array([-0.66661205]), sd=array([[ 0.31697526]]),
-     t=array([[-2.10304127]]), p=array([[ 0.06309969]]), df_denom=3>
+                                 Test for Constraints
+    ==============================================================================
+                     coef    std err          t      P>|t|      [0.025      0.975]
+    ------------------------------------------------------------------------------
+    c0            -0.6666      0.317     -2.103      0.126      -1.675       0.342
+    ==============================================================================
+
     >>> print(results.f_test(np.identity(2)))
-    <F test: F=array([[ 1815.23061844]]), p=[[ 0.00002372]],
-     df_denom=3, df_num=2>
+    <F test: F=1815.2306, p=2.372472e-05, df_denom=3, df_num=2>
 
     Or, equivalently
 
@@ -2558,13 +2579,13 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     >>> import statsmodels.api as sm
     >>> from statsmodels.datasets.sunspots import load
     >>> data = load()
-    >>> rho, sigma = sm.regression.yule_walker(data.endog, order=4,
-    ...                                        method="mle")
+    >>> res = sm.regression.yule_walker(data.endog, order=4, method="mle",
+    ...                                 result_object=True)
 
-    >>> rho
+    >>> res.rho
     array([ 1.28310031, -0.45240924, -0.20770299,  0.04794365])
-    >>> sigma
-    16.808022730464351
+    >>> res.sigma
+    np.float64(16.80802273)
 
     References
     ----------
@@ -2693,7 +2714,7 @@ def burg(endog, order=1, demean=True):
     >>> rho
     array([ 1.30934186, -0.48086633, -0.20185982,  0.05501941])
     >>> sigma2
-    271.2467306963966
+    np.float64(271.2467307)
 
     """
     # Avoid circular imports
@@ -4158,8 +4179,11 @@ class RegressionResults(base.LikelihoodModelResults):
         **Reminder**: ``use_correction`` in "hac-groupsum" and "hac-panel" is
         not bool, needs to be in {False, 'hac', 'cluster'}.
 
-        .. todo:: Currently there is no check for extra or misspelled keywords,
-             except in the case of cov_type `HCx`
+        .. deprecated:: 0.16.0
+
+           A keyword that no ``cov_type`` uses, such as a misspelled one, gives
+           a ``FutureWarning`` and has no effect. It will raise a ``TypeError``
+           after statsmodels 0.18 is released.
 
         .. versionchanged:: 0.16.0
 
@@ -4179,10 +4203,12 @@ class RegressionResults(base.LikelihoodModelResults):
 
         """
         from statsmodels.base.covtype import (
+            _ROBUST_COV_KWDS,
             _drop_missing_rows_cov_kwds,
             _hac_groupsum_groups,
             _hac_groupsum_n_groups,
             _match_cov_kwds_rows,
+            _warn_unknown_cov_kwds,
             descriptions,
             normalize_cov_type,
         )
@@ -4190,6 +4216,10 @@ class RegressionResults(base.LikelihoodModelResults):
 
         cov_type = normalize_cov_type(cov_type)
 
+        use_self = kwargs.pop("use_self", False)
+        if cov_type.upper() not in ("HC0", "HC1", "HC2", "HC3"):
+            # HCx raises if any kwargs
+            _warn_unknown_cov_kwds(kwargs, (*_ROBUST_COV_KWDS, "scale"))
         kwargs = _match_cov_kwds_rows(self.model, kwargs)
         kwargs = _drop_missing_rows_cov_kwds(self.model, kwargs)
         if "kernel" in kwargs:
@@ -4198,7 +4228,6 @@ class RegressionResults(base.LikelihoodModelResults):
             kwargs["weights_func"] = sw.kernel_dict[kwargs["weights_func"]]
         # TODO: make separate function that returns a robust cov plus info
 
-        use_self = kwargs.pop("use_self", False)
         if use_self:
             res = self
         else:
@@ -5101,12 +5130,13 @@ class OLSResults(RegressionResults):
         ACIDCONC     -0.152123
         dtype: float64
         >>> fitted.rsquared
-        0.9135769044606818
+        np.float64(0.91357690)
 
         Test that the slope on the first variable is 0
 
         >>> fitted.el_test([0], [1], result_object=True)
-        ELTestResult(statistic=27.24814635388..., pvalue=1.78946604419...e-07,
+        ELTestResult(statistic=np.float64(27.248146...),
+                     pvalue=np.float64(1.789466...e-07),
                      weights=None, nuisance_params=None)
 
         """

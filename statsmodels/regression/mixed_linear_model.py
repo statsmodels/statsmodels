@@ -759,6 +759,16 @@ class MixedLM(base.LikelihoodModel):
     ``exog`` and a random intercept for each distinct value of
     ``group``:
 
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> import statsmodels.api as sm
+    >>> from statsmodels.regression.mixed_linear_model import MixedLMParams
+    >>> rng = np.random.default_rng(12345)
+    >>> groups = pd.Series(np.repeat(np.arange(30), 10))
+    >>> exog = sm.add_constant(rng.normal(size=(300, 2)))
+    >>> exog_re = pd.DataFrame({0: np.ones(300), 1: rng.normal(size=300)})
+    >>> effects = (rng.normal(size=(30, 2))[groups] * exog_re).sum(axis=1)
+    >>> endog = exog @ [1.0, 0.5, -0.5] + effects + rng.normal(size=300)
     >>> model = sm.MixedLM(endog, exog, groups)
     >>> result = model.fit()
 
@@ -772,8 +782,8 @@ class MixedLM(base.LikelihoodModel):
     independent random coefficients for the columns of ``exog_re``:
 
     >>> free = MixedLMParams.from_components(
-                     fe_params=np.ones(exog.shape[1]),
-                     cov_re=np.eye(exog_re.shape[1]))
+    ...     fe_params=np.ones(exog.shape[1]),
+    ...     cov_re=np.eye(exog_re.shape[1]))
     >>> model = sm.MixedLM(endog, exog, groups, exog_re=exog_re)
     >>> result = model.fit(free=free)
 
@@ -783,9 +793,10 @@ class MixedLM(base.LikelihoodModel):
     ``exog_re`` has two columns.
 
     >>> g = groups.groupby(groups).groups
-    >>> vc = {}
-    >>> vc['1'] = {k : exog_re.loc[g[k], [0]].to_numpy() for k in g}
-    >>> vc['2'] = {k : exog_re.loc[g[k], [1]].to_numpy() for k in g}
+    >>> names = ['1', '2']
+    >>> colnames = [[[name] for k in g] for name in names]
+    >>> mats = [[exog_re.loc[g[k], [j]].to_numpy() for k in g] for j in [0, 1]]
+    >>> vc = sm.VCSpec(names, colnames, mats)
     >>> model = sm.MixedLM(endog, exog, groups, exog_vc=vc)
     >>> result = model.fit()
 
@@ -1210,26 +1221,36 @@ class MixedLM(base.LikelihoodModel):
         classrooms, and the classroom labels may (but need not be)
         different across the schools.
 
+        >>> import numpy as np
+        >>> import pandas as pd
+        >>> from statsmodels.api import MixedLM
+        >>> rng = np.random.default_rng(12345)
+        >>> data = pd.DataFrame({
+        ...     "school": np.repeat(np.arange(20), 15),
+        ...     "classroom": np.tile(np.repeat(np.arange(3), 5), 20),
+        ...     "age": rng.uniform(8, 10, 300),
+        ...     "pretest": rng.normal(size=300)})
+        >>> data["test_score"] = data["age"] + data["pretest"] + rng.normal(size=300)
         >>> vc = {'classroom': '0 + C(classroom)'}
-        >>> MixedLM.from_formula('test_score ~ age', vc_formula=vc,
+        >>> model = MixedLM.from_formula('test_score ~ age', vc_formula=vc,
         ...     re_formula='1', groups='school', data=data)
 
         Now suppose we also have a previous test score called
         'pretest'.  If we want the relationship between pretest
-        scores and the current test to vary by classroom, we can
+        scores and the current test to vary by school, we can
         specify a random slope for the pretest score
 
         >>> vc = {'classroom': '0 + C(classroom)', 'pretest': '0 + pretest'}
-        >>> MixedLM.from_formula('test_score ~ age + pretest', vc_formula=vc,
-        ...     re_formula='1', groups='school', data=data)
+        >>> model = MixedLM.from_formula('test_score ~ age + pretest',
+        ...     vc_formula=vc, re_formula='1', groups='school', data=data)
 
         The following model is almost equivalent to the previous one,
-        but here the classroom random intercept and pretest slope may
+        but here the school random intercept and pretest slope may
         be correlated.
 
         >>> vc = {'classroom': '0 + C(classroom)'}
-        >>> MixedLM.from_formula('test_score ~ age + pretest', vc_formula=vc,
-        ...     re_formula='1 + pretest', groups='school', data=data)
+        >>> model = MixedLM.from_formula('test_score ~ age + pretest',
+        ...     vc_formula=vc, re_formula='1 + pretest', groups='school', data=data)
 
         """
         if "groups" not in kwargs.keys():

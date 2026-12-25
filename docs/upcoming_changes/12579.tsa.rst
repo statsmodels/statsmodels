@@ -1,0 +1,6 @@
+- Fitting a ``VAR`` more than once no longer changes the results of the
+  earlier fits. With pandas data and another lag order or trend, their
+  ``params``, ``bse``, ``tvalues``, ``pvalues`` and ``cov_params`` raised a
+  ``ValueError`` or had the regressor names of the last fit. The ``model``
+  of the results is now a copy, which shares the data with the model that
+  was fit. :issue:`769`, :pr:`12579`

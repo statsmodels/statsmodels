@@ -146,8 +146,8 @@ _mice_data_example_1 = """
     >>> data = pd.DataFrame(rng.standard_normal((1000, 4)),
     ...                     columns=['x1', 'x2', 'x3', 'x4'])
     >>> data['y'] = data['x1'] - data['x3'] + rng.standard_normal(1000)
-    >>> data.iloc[::20, 0] = np.nan  # some values are missing
-    >>> data.iloc[3::25, 1] = np.nan
+    >>> data.loc[::20, "x1"] = np.nan  # some values are missing
+    >>> data.loc[3::25, "x2"] = np.nan
     >>> imp = mice.MICEData(data, rng=rng)
     >>> imp.set_imputer('x1', formula='x2 + np.square(x2) + x3')
     >>> for j in range(20):
@@ -1372,8 +1372,8 @@ _mice_example_1 = """
     >>> data = pd.DataFrame(rng.standard_normal((1000, 4)),
     ...                     columns=['x1', 'x2', 'x3', 'x4'])
     >>> data['y'] = data['x1'] - data['x3'] + rng.standard_normal(1000)
-    >>> data.iloc[::20, 0] = np.nan  # some values are missing
-    >>> data.iloc[3::25, 1] = np.nan
+    >>> data.loc[::20, "x1"] = np.nan  # some values are missing
+    >>> data.loc[3::25, "x2"] = np.nan
     >>> imp = mice.MICEData(data, rng=rng)
     >>> fml = 'y ~ x1 + x2 + x3 + x4'
     >>> mice_model = mice.MICE(fml, sm.OLS, imp)
@@ -1593,9 +1593,6 @@ class _MIInferenceMixin:
         else:
             var = np.diag(self.cov_params(r_matrix=r_matrix, cov_p=cov_p))
         sd = np.sqrt(var)
-        if r_matrix.shape[0] == 1:
-            # (1, 1) arrays for a single restriction, as in the other models
-            sd = sd[:, None]
         tvalue = (effect - q_matrix) / sd
         if use_t:
             return ContrastResults(effect=effect, t=tvalue, sd=sd, df_denom=df)
@@ -1700,8 +1697,9 @@ class _MIInferenceMixin:
             constraints is determined from r_matrix.  Only used with the
             chi-square distribution.
         scalar : bool, optional
-            Flag indicating whether the Wald test statistic should be
-            returned as a scalar float (the default) or as an array.
+            Flag indicating whether the Wald test statistic and its p-value
+            should be returned as floats (the default) or as arrays of shape
+            (1,).
 
         Returns
         -------
@@ -1783,9 +1781,7 @@ class _MIInferenceMixin:
             if df_constraints is not None:
                 k = df_constraints
             stat = rbq @ invcov @ rbq
-        stat = np.reshape(stat, (1, 1))
-        if scalar:
-            stat = float(stat.squeeze())
+        stat = float(np.squeeze(stat)) if scalar else np.reshape(stat, 1)
         if use_f:
             return ContrastResults(F=stat, df_denom=df, df_num=k)
         return ContrastResults(

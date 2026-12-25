@@ -2346,13 +2346,22 @@ class LikelihoodModelResults(Results):
         ContrastResults
             The results for the test are attributes of this results instance.
             The available results have the same elements as the parameter table
-            in `summary()`.
+            in `summary()`. ``effect``, ``sd``, ``tvalue``, ``statistic`` and
+            ``pvalue`` are 1-d arrays with one element for each restriction.
 
         See Also
         --------
         tvalues : Individual t statistics for the estimated parameters.
         f_test : Perform an F tests on model parameters.
         patsy.DesignInfo.linear_constraint : Specify a linear constraint.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With a single restriction, ``sd``, ``tvalue``, ``statistic`` and
+           ``pvalue`` have shape (1,), like ``effect``. Before, ``pvalue`` was
+           a 0-d array and the others had shape (1, 1).
 
         Examples
         --------
@@ -2380,11 +2389,11 @@ class LikelihoodModelResults(Results):
         >>> T_test.effect
         array([-1829.2026])
         >>> T_test.sd
-        array([[455.3908]])
+        array([455.3908])
         >>> T_test.tvalue
-        array([[-4.0168]])
+        array([-4.0168])
         >>> T_test.pvalue
-        array(0.003033)
+        array([0.003033])
 
         Alternatively, you can specify the hypothesis tests using a string
 
@@ -2441,10 +2450,7 @@ class LikelihoodModelResults(Results):
         _effect = np.dot(r_matrix, params)
 
         # Perform the test
-        if num_ttests > 1:
-            _sd = np.sqrt(np.diag(self.cov_params(r_matrix=r_matrix, cov_p=cov_p)))
-        else:
-            _sd = np.sqrt(self.cov_params(r_matrix=r_matrix, cov_p=cov_p))
+        _sd = np.sqrt(np.diag(self.cov_params(r_matrix=r_matrix, cov_p=cov_p)))
         non_estimable, names = self._nonestimable(r_matrix)
         if non_estimable is not None and non_estimable.any():
             warnings.warn(
@@ -2624,8 +2630,9 @@ class LikelihoodModelResults(Results):
             The number of constraints. If not provided the number of
             constraints is determined from r_matrix.
         scalar : bool, optional
-            Flag indicating whether the Wald test statistic should be
-            returned as a scalar float (the default) or as an array.
+            Flag indicating whether the Wald test statistic and its p-value
+            should be returned as floats (the default) or as arrays of shape
+            (1,).
 
         Returns
         -------
@@ -2648,6 +2655,13 @@ class LikelihoodModelResults(Results):
         is assumed invertible. Here, pX is the generalized inverse of the
         design matrix of the model. There can be problems in non-OLS models
         where the rank of the covariance of the noise is not full.
+
+        .. versionchanged:: 0.16.0
+
+           With ``scalar=False``, the statistic and the p-value have shape
+           (1,). Before, the statistic had shape (1, 1) and the p-value was a
+           0-d array. With ``scalar=True``, the p-value is a Python float
+           instead of a NumPy scalar.
         """
         use_f = bool_like(use_f, "use_f", strict=True, optional=True)
         scalar = bool_like(scalar, "scalar", strict=True)
@@ -2725,8 +2739,8 @@ class LikelihoodModelResults(Results):
         else:
             F = np.dot(np.dot(Rbq.T, invcov), Rbq)
 
-        if scalar and F.size == 1:
-            F = float(np.squeeze(F))
+        if F.size == 1:
+            F = float(np.squeeze(F)) if scalar else F.reshape(1)
         if use_f:
             # Defer since only needed in F test
             if hasattr(self, "df_resid_inference"):
@@ -3018,12 +3032,12 @@ class LikelihoodModelResults(Results):
         ...                      "Weight": np.tile(np.repeat([1, 2, 3], 10), 2)})
         >>> res = ols("np.log(Days+1) ~ C(Weight) + C(Duration)", data).fit()
         >>> pw = res.t_test_pairwise("C(Weight)")
-        >>> pw.result_frame.iloc[:, :4]
+        >>> pw.result_frame.loc[:, :"P>|t|"]
                  coef   std err         t         P>|t|
         2-1  0.632315  0.230003  2.749157  8.028083e-03
         3-1  1.302555  0.230003  5.663201  5.331513e-07
         3-2  0.670240  0.230003  2.914044  5.119126e-03
-        >>> pw.result_frame.iloc[:, 4:]
+        >>> pw.result_frame.loc[:, "Conf. Int. Low":]
              Conf. Int. Low  Conf. Int. Upp.  pvalue-hs  reject-hs
         2-1        0.171563         1.093067   0.010212       True
         3-1        0.841803         1.763307   0.000002       True

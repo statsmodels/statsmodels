@@ -1076,11 +1076,10 @@ class GLM(base.LikelihoodModel):
 
         Returns
         -------
-        chi2_stat : ndarray
-            chisquare statistic for the score test, an array of shape (1,).
-        pvalue : ndarray
-            P-value of the score test based on the chisquare distribution, an
-            array of shape (1,).
+        chi2_stat : float
+            chisquare statistic for the score test.
+        pvalue : float
+            P-value of the score test based on the chisquare distribution.
         df : int
             Degrees of freedom used in the p-value calculation. This is equal
             to the number of constraints. With `exog_extra` it is
@@ -1126,6 +1125,9 @@ class GLM(base.LikelihoodModel):
             redundant. A ValueError is raised if all columns are redundant,
             if `exog_extra` has nan or infinite values or if it does not
             have as many rows as `exog`.
+
+            The statistic and the p-value are floats. Before, they were
+            arrays of shape (1,).
         """
 
         if exog_extra is None:
@@ -1155,8 +1157,8 @@ class GLM(base.LikelihoodModel):
         from scipy import stats
 
         # TODO check sign, why minus?
-        chi2stat = -score.dot(np.linalg.solve(hessian, score[:, None]))
-        pval = stats.chi2.sf(chi2stat, k_constraints)
+        chi2stat = -float(score.dot(np.linalg.solve(hessian, score)))
+        pval = float(stats.chi2.sf(chi2stat, k_constraints))
         # return a stats results instance instead?  Contrast?
         return chi2stat, pval, k_constraints
 
