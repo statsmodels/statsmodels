@@ -4413,3 +4413,37 @@ def test_mixedlm_t_test_pairwise(re_formula):
     )
     by_name = res.t_test(f"{c} - {b} = 0")
     assert_allclose(pw["coef"].iloc[2], by_name.effect[0], rtol=1e-8)
+
+
+@pytest.mark.parametrize("missing", ["none", "drop"])
+@pytest.mark.parametrize("name, label", [(None, "x_re1"), (0, "0"), ("z", "z")])
+def test_exog_re_series_names(name, label, missing):
+    # a Series without a name raised an IndexError, and one whose name is not
+    # a string a TypeError
+    rng = np.random.default_rng(8237)
+    groups = np.repeat(np.arange(20), 5)
+    exog = np.column_stack((np.ones(100), rng.standard_normal(100)))
+    z = rng.standard_normal(100)
+    endog = exog.sum(1) + rng.standard_normal(20)[groups] * z
+    endog = pd.Series(endog + rng.standard_normal(100))
+    exog_re = pd.Series(z, name=name)
+    res = MixedLM(endog, exog, groups, exog_re=exog_re, missing=missing).fit()
+    expected = MixedLM(endog, exog, groups, exog_re=z, missing=missing).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_equal(list(res.params.index), ["const", "x1", f"{label} Var"])
+    assert f"{label} Var" in str(res.summary())
+
+
+def test_exog_re_integer_columns():
+    # column names that are not strings raised a TypeError
+    rng = np.random.default_rng(8238)
+    groups = np.repeat(np.arange(40), 5)
+    exog = np.column_stack((np.ones(200), rng.standard_normal(200)))
+    effects = rng.standard_normal((40, 2))[groups]
+    endog = exog.sum(1) + (effects * exog).sum(1) + rng.standard_normal(200)
+    endog = pd.Series(endog)
+    res = MixedLM(endog, exog, groups, exog_re=pd.DataFrame(exog)).fit()
+    expected = MixedLM(endog, exog, groups, exog_re=exog).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_equal(list(res.params.index[2:]), ["0 Var", "0 x 1 Cov", "1 Var"])
+    assert "0 x 1 Cov" in str(res.summary())
