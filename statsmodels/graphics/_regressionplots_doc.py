@@ -167,7 +167,12 @@ _plot_influence_doc = """
     combination of large residuals and a high influence value indicates an
     influence point. The value of large residuals can be controlled using the
     `alpha` parameter. Large leverage points are identified as
-    hat_i > 2 * (df_model + 1)/nobs.
+    hat_i > 2 * k/nobs, where k is the rank of the design matrix.
+
+    .. versionchanged:: 0.16.0
+
+       In a linear regression without a constant, k was one larger than
+       the rank, so that fewer points were labeled.
 
     Examples
     --------
@@ -207,6 +212,16 @@ _plot_leverage_resid2_doc = """
     -------
     Figure
         A matplotlib figure instance.
+
+    Notes
+    -----
+    Observations are labeled if the residual is large or if the leverage is
+    above 2 * k/nobs, where k is the rank of the design matrix.
+
+    .. versionchanged:: 0.16.0
+
+       In a linear regression without a constant, k was one larger than
+       the rank, so that fewer points were labeled.
 
     Examples
     --------

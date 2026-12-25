@@ -27,7 +27,7 @@ from statsmodels.genmod.generalized_estimating_equations import GEE
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.graphics import utils
 from statsmodels.nonparametric.smoothers_lowess import lowess
-from statsmodels.regression.linear_model import GLS, OLS, WLS
+from statsmodels.regression.linear_model import GLS, OLS, WLS, RegressionModel
 from statsmodels.tools._validation import array_like, bool_like
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
@@ -68,8 +68,14 @@ __all__ = [
 
 # TODO: consider moving to influence module
 def _high_leverage(results):
-    # TODO: replace 1 with k_constant
-    return 2.0 * (results.df_model + 1) / results.nobs
+    # twice the mean of the diagonal of the hat matrix, the rank over nobs
+    if isinstance(results.model, RegressionModel):
+        # df_model excludes the constant only if there is one
+        k_constant = results.model.k_constant
+    else:
+        # GLM and the discrete models always subtract 1 from the rank
+        k_constant = 1
+    return 2.0 * (results.df_model + k_constant) / results.nobs
 
 
 def _obs_prediction_interval(results):
