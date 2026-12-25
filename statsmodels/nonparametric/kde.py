@@ -588,7 +588,7 @@ class KDEUnivariate:
         if probabilities is not None:
             return probabilities
         kern = self.kernel
-        if kern.domain is None:  # TODO: test for grid point at domain bound
+        if kern.domain is None:
             a = -np.inf
         else:
             # lowest point with a positive density, in the units of the data

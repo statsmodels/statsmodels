@@ -110,12 +110,6 @@ class Family:
         appropriate links for each family but note that not all of these are
         currently available.
         """
-        # TODO: change the links class attribute in the families to hold
-        # meaningful information instead of a list of links instances such as
-        # [<statsmodels.family.links.Log object at 0x9a4240c>,
-        #  <statsmodels.family.links.Power object at 0x9a423ec>,
-        #  <statsmodels.family.links.Power object at 0x9a4236c>]
-        # for Poisson...
         self._link = link
         if self._check_link:
             if not isinstance(link, L.Link):
@@ -1650,8 +1644,6 @@ class NegativeBinomial(Family):
     """
 
     links = [L.Log, L.CLogLog, L.Identity, L.NegativeBinomial, L.Power]
-    # TODO: add the ability to use the power links with an if test
-    # similar to below
     variance = V.nbinom
     safe_links = [
         L.Log,

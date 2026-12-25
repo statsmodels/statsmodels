@@ -2039,7 +2039,6 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         # (1) estimate factors one at a time, where the first step uses
         # PCA on all `endog` variables that load on the first factor, and
         # subsequent steps use residuals from the previous steps.
-        # TODO: what about factors that only load on quarterly variables?
         endog_factor_map_M = self.endog_factor_map.iloc[:self.k_endog_M]
         factors = []
         endog = np.require(

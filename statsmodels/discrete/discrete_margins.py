@@ -12,8 +12,6 @@ from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # margeff helper functions ####
-# NOTE: todo marginal effects for group 2
-# group 2 oprobit, ologit, gologit, mlogit, biprobit
 
 
 def _check_margeff_args(at, method):

@@ -135,7 +135,7 @@ class CountDiagnostic:
                 )
         kwds = {}
         if bin_edges is not None:
-            # TODO: verify upper bound, we drop last bin (may be open, inf)
+            # the last bin, which may be open (inf), is dropped in the test
             kwds["y_values"] = np.arange(bin_edges[-2] + 1)
         probs = self.results.predict(which="prob", **kwds)
         res = test_chisquare_prob(

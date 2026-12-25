@@ -470,7 +470,6 @@ class AutoReg(tsa_model.TimeSeriesModel):
         Use ``OLS`` to estimate model parameters and to estimate parameter
         covariance.
         """
-        # TODO: Determine correction for degree-of-freedom
         # Special case parameterless model
         if self._x.shape[1] == 0:
             return AutoRegResultsWrapper(

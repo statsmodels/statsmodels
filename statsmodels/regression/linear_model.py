@@ -1,5 +1,4 @@
 # TODO: Determine which tests are valid for GLSAR, and under what conditions
-# TODO: Fix issue with constant and GLS
 # TODO: GLS: add options Iterative GLS, for iterative fgls if sigma is None
 # TODO: GLS: default if sigma is none should be two-step GLS
 """
@@ -2225,8 +2224,6 @@ class GLSAR(GLS):
     >>> model2.rho
     array([-0.60479146, -0.85841922])
     """
-    # TODO: Complete docstring
-
     def __init__(
         self, endog, exog=None, rho=1, missing="none", hasconst=None, **kwargs
     ):
@@ -3287,7 +3284,6 @@ class RegressionResults(base.LikelihoodModelResults):
         else:
             return np.inf
 
-    # TODO: make these properties reset bse
     def _HCCM(self, scale):
         H = np.dot(self.model.pinv_wexog, scale[:, None] * self.model.pinv_wexog.T)
         return H
@@ -3876,8 +3872,6 @@ class RegressionResults(base.LikelihoodModelResults):
         into account.
 
         """
-        # TODO: put into separate function, needs tests
-
         fix_psd = bool_like(fix_psd, "fix_psd", strict=True)
         # See mailing list discussion October 17,
         if large_sample:
@@ -4063,7 +4057,6 @@ class RegressionResults(base.LikelihoodModelResults):
 
         - 'hac-groupsum': Driscoll and Kraay, heteroscedasticity and
           autocorrelation robust covariance for panel data
-          # TODO: more options needed here
 
           ``time`` : array_like, required
             index of time periods
@@ -4114,7 +4107,7 @@ class RegressionResults(base.LikelihoodModelResults):
           time series for each panel unit or cluster need to be stacked. The
           membership to a time series of an individual or group can be either
           specified by group indicators or by increasing time periods. One of
-          ``groups`` or ``time`` is required. # TODO: we need more options here
+          ``groups`` or ``time`` is required.
 
           ``groups`` : array_like of int
             indicator for groups
@@ -4302,11 +4295,6 @@ class RegressionResults(base.LikelihoodModelResults):
 
             res.cov_kwds["time"] = time = kwargs.get("time", None)
             res.cov_kwds["groups"] = groups = kwargs.get("groups", None)
-            # TODO: nlags is currently required
-            # nlags = kwargs.get('nlags', True)
-            # res.cov_kwds['nlags'] = nlags
-            # TODO: `nlags` or `maxlags`
-
             res.cov_kwds["maxlags"] = maxlags = kwargs["maxlags"]
             use_correction = kwargs.get("use_correction", "hac")
             res.cov_kwds["use_correction"] = use_correction
@@ -4338,11 +4326,6 @@ class RegressionResults(base.LikelihoodModelResults):
             # Driscoll-Kraay standard errors
 
             res.cov_kwds["time"] = time = np.asarray(kwargs["time"])
-            # TODO: nlags is currently required
-            # nlags = kwargs.get('nlags', True)
-            # res.cov_kwds['nlags'] = nlags
-            # TODO: `nlags` or `maxlags`
-
             res.cov_kwds["maxlags"] = maxlags = kwargs["maxlags"]
             use_correction = kwargs.get("use_correction", "cluster")
             res.cov_kwds["use_correction"] = use_correction

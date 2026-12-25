@@ -233,8 +233,6 @@ def group_sums_dummy(x, group_dummy):
     return x.T @ group_dummy
 
 
-# TODO: See if this can be entirely replaced by Grouping.dummy_sparse;
-#  see GH#5687
 def dummy_sparse(groups):
     """
     Create a sparse indicator from a group array with integer labels

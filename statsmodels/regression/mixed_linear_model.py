@@ -857,8 +857,6 @@ class MixedLM(base.LikelihoodModel):
 
         # If there is one covariate, it may be passed in as a column
         # vector, convert these to 2d arrays.
-        # TODO: Can this be moved up in the class hierarchy?
-        #       yes, it should be done up the hierarchy
         if (
             exog is not None
             and data_tools._is_using_ndarray_type(exog, None)

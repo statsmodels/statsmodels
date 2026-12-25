@@ -463,7 +463,6 @@ class Model:
                         spec_cols.remove(col)
                     except ValueError:
                         pass  # OK if not present
-                # TODO: Patsy migration, need to add method to handle
                 model_spec = model_spec.subset(spec_cols)
 
         kwargs.update(
@@ -1070,7 +1069,6 @@ class LikelihoodModel(Model):
 
         # Warning: make sure we are not just changing the wrapper instead of
         # results #2400
-        # TODO: do we need to change res._results.scale in some models?
         if hasattr(res_constr.model, "scale"):
             # Note: res.model is self
             # GLM problem, see #2399,
@@ -1167,8 +1165,6 @@ class LikelihoodModel(Model):
         tol = atol + rtol * x.var(0)
         r = np.linalg.qr(x, mode="r")
         mask = np.abs(r.diagonal()) < np.sqrt(tol)
-        # TODO add to results instance
-        # idx_collinear = np.where(mask)[0]
         idx_keep = np.where(~mask)[0]
         return self._fit_zeros(keep_index=idx_keep, **kwds)
 
@@ -2157,7 +2153,6 @@ class LikelihoodModelResults(Results):
         else:  # if r_matrix is None and column is None:
             return cov_p
 
-    # TODO: make sure this works as needed for GLMs
     def t_test(self, r_matrix, cov_p=None, use_t=None):
         """
         Compute a t-test for each linear hypothesis of the form Rb = q
@@ -2415,7 +2410,6 @@ class LikelihoodModelResults(Results):
         )
         return res
 
-    # TODO: untested for GLMs?
     def wald_test(
         self,
         r_matrix,
@@ -3448,7 +3442,6 @@ class _LLRMixin:
         kwds = model._get_init_kwds().copy()
         for key in getattr(model, "_null_drop_keys", []):
             del kwds[key]
-        # TODO: what parameters to pass to fit?
         mod_null = model.__class__(model.endog, np.ones(self.nobs), **kwds)
         # TODO: consider catching and warning on convergence failure?
         # in the meantime, try hard to converge. see

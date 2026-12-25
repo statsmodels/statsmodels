@@ -5175,8 +5175,6 @@ class MLEResults(_MLEResultsBase):
 
             # Try to extend `updated`
             updated_orig = updated
-            # TODO: `append` should fix this k_endog=1 issue for us
-            # TODO: is the + 1 necessary?
             if self.model.k_endog > 1:
                 extra = np.zeros((end - updated.nobs + 1, self.model.k_endog)) * np.nan
             else:

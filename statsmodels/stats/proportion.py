@@ -312,9 +312,6 @@ def proportion_confint(
        Before, a limit could be the inner edge of such a gap, so that the
        interval left out proportions that the test does not reject.
 
-    TODO: binom_test intervals raise an exception in small samples if one
-       interval bound is close to zero or one.
-
     References
     ----------
     .. [1] https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval
@@ -2953,7 +2950,6 @@ def score_test_proportions_2indep(
 
     value_default = 0 if compare == "diff" else 1
     if value is None:
-        # TODO: odds ratio does not work if value=1
         value = value_default
 
     # NumPy integer counts overflow in the products below
@@ -3296,7 +3292,6 @@ def test_proportions_2indep(
         method = "agresti-caffo"
 
     if value is None:
-        # TODO: odds ratio does not work if value=1 for score test
         value = 0 if compare == "diff" else 1
 
     # integer counts overflow in the products of the score and smoothed methods

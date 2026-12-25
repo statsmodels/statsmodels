@@ -1245,7 +1245,6 @@ class VARProcess:
         else:
             k_c = 0
         self.k_trend = _params_info.get("k_trend", k_c)
-        # TODO: we need to distinguish exog including trend and exog_user
         self.k_exog = self.k_trend + self.k_exog_user
 
         if self.k_trend > 0:
