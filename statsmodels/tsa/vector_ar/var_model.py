@@ -1628,7 +1628,6 @@ steps ({steps}) observations.
             exog_future = np.column_stack(exogs)
         return forecast(y, self.coefs, trend_coefs, steps, exog_future)
 
-    # TODO: use `mse` module-level function?
     def mse(self, steps):
         r"""
         Compute theoretical forecast error variance matrices
@@ -1646,19 +1645,7 @@ steps ({steps}) observations.
         -----
         .. math:: \mathrm{MSE}(h) = \sum_{i=0}^{h-1} \Phi_i \Sigma_u \Phi_i^T
         """
-        ma_coefs = self.ma_rep(steps)
-
-        k = len(self.sigma_u)
-        forc_covs = np.zeros((steps, k, k))
-
-        prior = np.zeros((k, k))
-        for h in range(steps):
-            # Sigma(h) = Sigma(h-1) + Phi Sig_u Phi'
-            phi = ma_coefs[h]
-            var = phi @ self.sigma_u @ phi.T
-            forc_covs[h] = prior = prior + var
-
-        return forc_covs
+        return forecast_cov(self.ma_rep(steps), self.sigma_u, steps)
 
     forecast_cov = mse
 

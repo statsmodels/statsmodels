@@ -19,6 +19,7 @@ import pandas as pd
 from scipy import optimize, stats
 
 from statsmodels.stats.base import AllPairsResults, LimitedIterationMixin
+from statsmodels.stats.power import normal_power_het, normal_sample_size_one_tail
 from statsmodels.stats.weightstats import _zstat_generic2
 from statsmodels.tools._validation import (
     PandasWrapper,
@@ -3834,9 +3835,6 @@ def power_proportions_2indep(
     diff, prop2, nobs1, alpha = converted
     ratio = _check_complex(ratio, "ratio")
     value = _check_complex(value, "value")
-    # TODO: avoid possible circular import, check if needed
-    from statsmodels.stats.power import normal_power_het
-
     if not np.all(np.greater_equal(prop2, 0) & np.less_equal(prop2, 1)):
         raise ValueError(f"prop2 must be in the range [0, 1], got {prop2}")
     prop1 = np.add(prop2, diff)
@@ -3956,9 +3954,6 @@ def samplesize_proportions_2indep_onetail(
     )
     ratio = _check_complex(ratio, "ratio")
     value = _check_complex(value, "value")
-    # TODO: avoid possible circular import, check if needed
-    from statsmodels.stats.power import normal_sample_size_one_tail
-
     alternative = string_like(
         alternative,
         "alternative",

@@ -1611,7 +1611,6 @@ class LogitGam(PenalizedMixin, Logit):
 
         self.smoother = smoother = _match_smoother(type(self).__name__, endog, smoother)
         self.alpha = alpha
-        self.pen_weight = 1  # TODO: pen weight should not be defined here!!
         penal = MultivariateGamPenalty(smoother, alpha=alpha)
 
         super().__init__(endog, smoother.basis, *args, penal=penal, **kwargs)

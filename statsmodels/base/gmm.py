@@ -383,9 +383,6 @@ class GMM(Model):
                 optim_method=optim_method,
                 optim_args=optim_args,
             )
-            # TODO weights returned by fititer is inv_weights - not true anymore
-            # weights_ currently not necessary and used anymore
-            np.linalg.pinv(weights)
 
         if maxiter == "cue":
             # we have params from maxiter= 0 as starting value
