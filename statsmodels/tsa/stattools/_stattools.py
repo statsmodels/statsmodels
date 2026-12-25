@@ -368,7 +368,6 @@ Critical Values: {self.critical_values}
 # tests with good size and power, Econometrica, Vol 69 (6) pp 1519-1554
 # TODO: include drift keyword, only valid with regression == "c"
 # just changes the distribution of the test statistic to a t distribution
-# TODO: autolag is untested
 def adfuller(
     x,
     maxlag: int | None = None,
@@ -2481,7 +2480,6 @@ def pccf(
 
 
 # moved from sandbox.tsa.examples.try_ld_nitime, via nitime
-# TODO: check what to return, for testing and trying out returns everything
 class LevinsonDurbinResult(NamedTuple):
     """
     Result of :func:`levinson_durbin`.

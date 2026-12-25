@@ -615,13 +615,10 @@ def test_poisson_zeroinflation_jh(results_poisson, exog_infl=None):
 
     Status: experimental.
 
-    TODO: If the zero modification probability is assumed
-    to be constant under the alternative, then we only have
-    a scalar test score and we can use one-sided tests to
-    distinguish zero inflation and deflation from the
-    two-sided deviations. (The general one-sided case is
-    difficult.)
-    In this case the test specializes to the test by Broek
+    If the zero modification probability is assumed to be constant under
+    the alternative, then the test specializes to the test by Broek, see
+    `test_poisson_zeroinflation_broek`, which also returns one-sided
+    p-values for zero inflation and zero deflation.
 
     References
     ----------

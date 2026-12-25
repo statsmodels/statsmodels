@@ -508,7 +508,6 @@ class DescrStatsW:
            released.
         """
         alpha = _check_complex(alpha, "alpha")
-        # TODO: add asymmetric
         dof = self.sum_weights - 1
         ci = _tconfint_generic(
             self.mean, self.std_mean, dof, alpha, alternative
@@ -1162,9 +1161,6 @@ class CompareMeans:
     The result for the statistical tests and the confidence interval are
     independent of the user specified ddof.
 
-    TODO: Extend to any number of groups or write a version that works in that
-    case, like in SAS and SPSS.
-
     """
 
     def __init__(self, d1, d2):
@@ -1649,7 +1645,6 @@ class CompareMeans:
             )
         tt1 = self.ztest_ind(alternative="larger", usevar=usevar, value=low)
         tt2 = self.ztest_ind(alternative="smaller", usevar=usevar, value=upp)
-        # TODO: remove tuple return, use same as for function tost_ind
         return np.maximum(tt1[1], tt2[1]), tt1, tt2
 
     # tost.__doc__ = tost_ind.__doc__

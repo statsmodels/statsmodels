@@ -389,9 +389,6 @@ class Contrast:
             self.rank = 1
 
 
-# TODO: fix docstring after usage is settled
-
-
 def contrastfromcols(L, D, pseudo=None):
     """
     From an n x p design matrix D and a matrix L, tries

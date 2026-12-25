@@ -710,7 +710,6 @@ class SARIMAX(MLEModel):
                             "enforce_stationarity", "enforce_invertibility",
                             "hamilton_representation", "concentrate_scale",
                             "trend_offset"] + list(kwargs.keys())
-        # TODO: I think the kwargs or not attached, need to recover from ???
 
         # Initialize the state
         if self.ssm.initialization is None:

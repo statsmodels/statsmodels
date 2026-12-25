@@ -533,7 +533,6 @@ class RLMResults(base.LikelihoodModelResults):
         self._data_attr.extend(["weights"])
 
         self.cov_params_default = self.bcov_scaled
-        # TODO: "pvals" should come from chisq on bse?
 
     @cache_readonly
     def fittedvalues(self):

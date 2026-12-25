@@ -58,8 +58,6 @@ class PenalizedMixin:
 
     Notes
     -----
-    TODO: missing **kwds or explicit keywords
-
     TODO: do we adjust the inherited docstrings?
     We would need templating to add the penalization parameters
     """
@@ -264,7 +262,6 @@ class PenalizedMixin:
             keep_index = np.nonzero(np.abs(res.params) > trim)[0]
 
             if drop_index.size > 0:
-                # TODO: do we need to add results attributes?
                 # _fit_zeros keeps the extra parameters, e.g. alpha in
                 # NegativeBinomialP, and selects the kept columns of exog
                 k_exog = self.exog.shape[1]

@@ -615,7 +615,6 @@ class GLM(base.LikelihoodModel):
         self._has_freq_weights = self.freq_weights is not None
         if self.freq_weights is None:
             self.freq_weights = np.ones(endog.shape[0])
-            # TODO: check do we want to keep None as sentinel for freq_weights
 
         if var_weights is not None:
             if var_weights.shape[0] != endog.shape[0]:
@@ -627,7 +626,6 @@ class GLM(base.LikelihoodModel):
         self._has_var_weights = var_weights is not None
         if var_weights is None:
             self.var_weights = np.ones(endog.shape[0])
-            # TODO: check do we want to keep None as sentinel for var_weights
         self.iweights = np.asarray(self.freq_weights * self.var_weights)
 
     def _get_init_kwds(self):

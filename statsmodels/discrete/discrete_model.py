@@ -1916,9 +1916,6 @@ class Poisson(CountModel):
         """
 
         # constraints = (R, q)
-        # TODO: temporary trailing underscore to not overwrite the monkey
-        #       patched version
-        # TODO: decide whether to move the imports
         from statsmodels.base._constraints import (
             LinearConstraints,
             fit_constrained,
@@ -1937,8 +1934,6 @@ class Poisson(CountModel):
 
         R, q = lc.constraint_matrix, lc.constraint_values
 
-        # TODO: add start_params option, need access to tranformation
-        #       fit_constrained needs to do the transformation
         params, cov, res_constr = fit_constrained(
             self, R, q, start_params=start_params, fit_kwds=fit_kwds
         )
@@ -5929,7 +5924,6 @@ class DiscreteResults(base.LikelihoodModelResults):
         kwds = model._get_init_kwds().copy()
         for key in getattr(model, "_null_drop_keys", []):
             del kwds[key]
-        # TODO: what parameters to pass to fit?
         mod_null = model.__class__(model.endog, np.ones(self.nobs), **kwds)
         # TODO: consider catching and warning on convergence failure?
         # in the meantime, try hard to converge. see

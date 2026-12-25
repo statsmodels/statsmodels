@@ -543,9 +543,6 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
             approx_complex_step=approx_complex_step,
             approx_centered=approx_centered,
         )
-        # TODO: Case with "not approx_complex_step" is not hit in
-        # tests as of 2017-05-19
-
         if len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
             (tmp, rank) = _pinv_rank(evaluated_hessian[mask])

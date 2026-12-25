@@ -339,8 +339,6 @@ class truncatedpoisson_gen(rv_discrete):
     distribution, they are computed by summation.
     """
 
-    # TODO: need cdf, and rvs
-
     def _argcheck(self, mu, truncation):
         # this does not work
         # vector bound breaks some generic methods

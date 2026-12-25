@@ -3937,9 +3937,6 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
             use_t=use_t,
             attr_kwds=res_kwds,
         )
-        # for k in rslt._props:
-        #    setattr(ord_rslt, k, getattr(rslt, k))
-        # TODO: document or delete
 
         return OrdinalGEEResultsWrapper(ord_rslt)
 
@@ -4729,9 +4726,6 @@ class NominalGEE(_MulticategoryGEE, GEE):
             use_t=use_t,
             attr_kwds=res_kwds,
         )
-        # TODO: document or delete
-        # for k in rslt._props:
-        #    setattr(nom_rslt, k, getattr(rslt, k))
 
         return NominalGEEResultsWrapper(nom_rslt)
 

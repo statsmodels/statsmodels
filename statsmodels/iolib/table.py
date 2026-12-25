@@ -74,8 +74,6 @@ find other problems.
 :note: current version
 :note: HTML data format currently specifies tags
 :todo: support a bit more of http://www.oasis-open.org/specs/tr9503.html
-:todo: add labels2formatters method, that associates a cell formatter with a
-       datatype
 :todo: add colspan support to Cell
 :since: 2008-12-21
 :change: 2010-05-02 eliminate newlines that came before and after table
