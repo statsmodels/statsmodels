@@ -777,10 +777,10 @@ class TestZeroInflatedNegativeBinomialP_predict:
             pred_main_unique, np.exp(np.cumsum(res.params[1:3])), rtol=1e-10
         )
 
-        # TODO: why does the following fail, params are not close enough to DGP
-        # but results are close statistics of simulated data
-        # what is mu_true in DGP sm.distributions.zinegbin.rvs
-        # assert_allclose(pred_main_unique, mu_true[[1, -1]] * (1 - prob_infl), rtol=0.01)
+        # mu_true of the DGP is the mean of the main NB component, without the
+        # zero inflation. The tolerance allows for sampling error.
+        mu_true = self.params_true[0]
+        assert_allclose(pred_main_unique, mu_true[[0, -1]], rtol=0.05)
 
         # mean-nonzero
         mean_nz = (

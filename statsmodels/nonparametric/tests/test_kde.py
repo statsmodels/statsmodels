@@ -111,9 +111,6 @@ class CheckKDE:
         # kde_vals = self.res1.evaluate(self.res1.support)
         kde_vals = [np.squeeze(self.res1.evaluate(xi)) for xi in self.res1.support]
         kde_vals = np.squeeze(kde_vals)  # kde_vals is a "column_list"
-        mask_valid = np.isfinite(kde_vals)
-        # TODO: nans at the boundaries
-        kde_vals[~mask_valid] = 0
         npt.assert_almost_equal(kde_vals, self.res_density, self.decimal_density)
 
 
@@ -131,9 +128,6 @@ class TestKDEGauss(CheckKDE):
         # kde_vals = self.res1.evaluate(self.res1.support)
         kde_vals = [self.res1.evaluate(xi) for xi in self.res1.support]
         kde_vals = np.squeeze(kde_vals)  # kde_vals is a "column_list"
-        mask_valid = np.isfinite(kde_vals)
-        # TODO: nans at the boundaries
-        kde_vals[~mask_valid] = 0
         npt.assert_almost_equal(kde_vals, self.res_density, self.decimal_density)
 
     # The following tests are regression tests
@@ -301,9 +295,6 @@ class TestKdeWeights(CheckKDE):
         # kde_vals = self.res1.evaluate(self.res1.support)
         kde_vals = [self.res1.evaluate(xi) for xi in self.res1.support]
         kde_vals = np.squeeze(kde_vals)  # kde_vals is a "column_list"
-        mask_valid = np.isfinite(kde_vals)
-        # TODO: nans at the boundaries
-        kde_vals[~mask_valid] = 0
         npt.assert_almost_equal(kde_vals, self.res_density, self.decimal_density)
 
 
@@ -351,9 +342,6 @@ class CheckKDEWeights:
         xx = self.res1.support
         kde_vals = [np.squeeze(self.res1.evaluate(xi)) for xi in xx]
         kde_vals = np.squeeze(kde_vals)  # kde_vals is a "column_list"
-        mask_valid = np.isfinite(kde_vals)
-        # TODO: nans at the boundaries
-        kde_vals[~mask_valid] = 0
         npt.assert_almost_equal(self.res1.density, kde_vals, self.decimal_density)
 
         # regression test, not compared to another package
