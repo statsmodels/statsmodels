@@ -1,0 +1,3 @@
+- The CFA simulation smoother gave wrong posterior moments and draws with a
+  time-varying state intercept, transition, selection or state covariance
+  matrix. :pr:`12537`
