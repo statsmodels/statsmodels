@@ -746,6 +746,15 @@ class TestGlmBernoulli(CheckModelResultsMixin, CheckComparisonMixin):
         assert isinstance(cmd_r, str)
 
 
+def _check_aic_r_profile_scale(res1, res2):
+    # R uses a log-likelihood with scale=deviance/nobs for these families and
+    # counts the scale as a parameter
+    llf = res1.model.family.loglike(
+        res1.model.endog, res1.mu, scale=res1.deviance / res1.nobs
+    )
+    assert_allclose(-2 * llf + 2 * (res1.df_model + 2), res2.aic_R, rtol=1e-7)
+
+
 class TestGlmGamma(CheckModelResultsMixin):
 
     @classmethod
@@ -754,7 +763,6 @@ class TestGlmGamma(CheckModelResultsMixin):
         Tests Gamma family with canonical inverse link (power -1)
         """
         # Test Precisions
-        cls.decimal_aic_R = -1  # TODO: off by about 1, we are right with Stata
         cls.decimal_resids = DECIMAL_2
 
         from statsmodels.datasets.scotland import load
@@ -769,8 +777,10 @@ class TestGlmGamma(CheckModelResultsMixin):
         cls.res1 = res1
         #        res2 = RModel(data.endog, data.exog, r.glm, family=r.Gamma)
         res2 = Scotvote()
-        res2.aic_R += 2  # R does not count degree of freedom for scale with gamma
         cls.res2 = res2
+
+    def test_aic_R(self):
+        _check_aic_r_profile_scale(self.res1, self.res2)
 
 
 class TestGlmGammaLog(CheckModelResultsMixin):
@@ -796,7 +806,6 @@ class TestGlmGammaIdentity(CheckModelResultsMixin):
     @classmethod
     def setup_class(cls):
         # Test Precisions
-        cls.decimal_resids = -100  # TODO Very off from Stata?
         cls.decimal_params = DECIMAL_2
         cls.decimal_aic_R = DECIMAL_0
         cls.decimal_loglike = DECIMAL_1
@@ -809,6 +818,25 @@ class TestGlmGammaIdentity(CheckModelResultsMixin):
             fam = sm.families.Gamma(link=sm.families.links.Identity())
             cls.res1 = GLM(res2.endog, res2.exog, family=fam).fit()
         cls.res2 = res2
+
+    def test_residuals(self):
+        # res2.resids are the residuals of the log link model, so build the
+        # residuals from the fitted values of Stata
+        y = self.res1.model.endog
+        mu = np.asarray(self.res2.fittedvalues)
+        # pearson, deviance and anscombe residuals are relative to mu
+        ratio = y / mu - 1
+        deviance = np.sign(ratio) * np.sqrt(2 * (ratio - np.log(y / mu)))
+        anscombe = 3 * (np.cbrt(y) - np.cbrt(mu)) / np.cbrt(mu)
+        # atol: our mu differs from the Stata mu by up to 2e-5 relative
+        assert_allclose(self.res1.resid_pearson, ratio, rtol=0, atol=5e-4)
+        assert_allclose(self.res1.resid_deviance, deviance, rtol=0, atol=5e-4)
+        assert_allclose(
+            self.res1.resid_anscombe_unscaled, anscombe, rtol=0, atol=5e-4
+        )
+        # the derivative of the identity link is 1
+        assert_allclose(self.res1.resid_working, y - mu, rtol=0, atol=2e-3)
+        assert_allclose(self.res1.resid_response, y - mu, rtol=0, atol=2e-3)
 
 
 class TestGlmPoisson(CheckModelResultsMixin, CheckComparisonMixin):
@@ -871,7 +899,6 @@ class TestGlmInvgaussLog(CheckModelResultsMixin):
     @classmethod
     def setup_class(cls):
         # Test Precisions
-        cls.decimal_aic_R = -10  # Big difference vs R.
         cls.decimal_resids = DECIMAL_3
 
         from .results.results_glm import InvGaussLog
@@ -884,12 +911,14 @@ class TestGlmInvgaussLog(CheckModelResultsMixin):
         ).fit()
         cls.res2 = res2
 
+    def test_aic_R(self):
+        _check_aic_r_profile_scale(self.res1, self.res2)
+
 
 class TestGlmInvgaussIdentity(CheckModelResultsMixin):
     @classmethod
     def setup_class(cls):
         # Test Precisions
-        cls.decimal_aic_R = -10  # TODO: Big difference vs R
         cls.decimal_fittedvalues = DECIMAL_3
         cls.decimal_params = DECIMAL_3
 
@@ -906,6 +935,9 @@ class TestGlmInvgaussIdentity(CheckModelResultsMixin):
         from .results.results_glm import InvGaussIdentity
 
         cls.res2 = InvGaussIdentity()
+
+    def test_aic_R(self):
+        _check_aic_r_profile_scale(self.res1, self.res2)
 
 
 class TestGlmNegbinomial(CheckModelResultsMixin):
@@ -1803,24 +1835,22 @@ class CheckWtdDuplicationMixin:
     def test_standard_errors(self):
         assert_allclose(self.res1.bse, self.res2.bse, rtol=1e-5, atol=1e-6)
 
-    decimal_resids = DECIMAL_4
-
-    # TODO: This does not work... Arrays are of different shape.
-    # Perhaps we use self.res1.model.family.resid_XXX()?
-    """
-    def test_residuals(self):
-        resids1 = np.column_stack((self.res1.resid_pearson,
-                                   self.res1.resid_deviance,
-                                   self.res1.resid_working,
-                                   self.res1.resid_anscombe,
-                                   self.res1.resid_response))
-        resids2 = np.column_stack((self.res1.resid_pearson,
-                                   self.res2.resid_deviance,
-                                   self.res2.resid_working,
-                                   self.res2.resid_anscombe,
-                                   self.res2.resid_response))
-        assert_allclose(resids1, resids2, self.decimal_resids)
-    """
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "resid_pearson",
+            "resid_deviance",
+            "resid_working",
+            "resid_anscombe",
+            "resid_response",
+        ],
+    )
+    def test_residuals(self, name):
+        # residuals do not include freq_weights, so repeat them
+        resid1 = np.repeat(np.asarray(getattr(self.res1, name)), self.weight)
+        resid2 = np.asarray(getattr(self.res2, name))
+        # atol: residuals close to zero, limited by the precision of params
+        assert_allclose(resid1, resid2, rtol=2e-6, atol=2e-6)
 
     def test_aic(self):
         # R includes the estimation of the scale as a lost dof
@@ -2574,10 +2604,9 @@ def test_tweedie_EQL():
     assert_allclose(result1.bse, result1x.bse, rtol=1e-2)
 
     # Lasso fit using coordinate-wise descent
-    # TODO: The search gets trapped in an infinite oscillation, so use
-    # a slack convergence tolerance.
     model2 = sm.GLM(y, x, family=fam)
-    result2 = model2.fit_regularized(L1_wt=1, alpha=0.07, maxiter=200, cnvrg_tol=0.01)
+    result2 = model2.fit_regularized(L1_wt=1, alpha=0.07)
+    assert result2.converged
 
     rtol, atol = 1e-2, 1e-4
     assert_allclose(

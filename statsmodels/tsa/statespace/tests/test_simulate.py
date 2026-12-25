@@ -549,19 +549,63 @@ def test_varmax():
     assert_allclose(actual, desired)
 
     # VMA(1)
-    # TODO: This is just a smoke test
     mod = varmax.VARMAX(rs.normal(size=(nobs, 2)), order=(0, 1), trend="n")
-    mod.simulate(mod.start_params, nobs)
+    ma1 = np.array([[0.4, -0.3], [0.2, 0.1]])
+    values = dict.fromkeys(mod.param_names, 1.0)
+    for i, eq in enumerate(["y1", "y2"]):
+        for j, var in enumerate(["y1", "y2"]):
+            values[f"L1.e({var}).{eq}"] = ma1[i, j]
+    shocks = rs.normal(size=(nobs, 2))
+    actual = mod.simulate(
+        [values[name] for name in mod.param_names],
+        nobs,
+        state_shocks=shocks,
+        initial_state=np.zeros(mod.k_states),
+    )
+    # y_t = e_t + M1 e_(t-1), where e_t is the state shock of period t - 1
+    e = np.r_[np.zeros((1, 2)), shocks[:-1]]
+    desired = e.copy()
+    desired[1:] += e[:-1] @ ma1.T
+    assert_allclose(actual, desired, rtol=1e-12)
 
-    # VARMA(2, 2) + trend + exog
-    # TODO: This is just a smoke test
+    # VARMA(2, 2) + trend + exog, with the same MA(1) coefficients
     warning = EstimationWarning
     match = r"VARMA\(p,q\) models is not"
     with pytest.warns(warning, match=match):
         mod = varmax.VARMAX(
             rs.normal(size=(nobs, 2)), order=(2, 2), trend="c", exog=exog
         )
-    mod.simulate(mod.start_params, nobs)
+    intercept = np.array([0.5, -1.0])
+    beta = np.array([5.0, -2.0])
+    ar1 = np.array([[0.5, 0.1], [-0.2, 0.3]])
+    ar2 = np.array([[0.1, -0.15], [0.05, 0.2]])
+    ma2 = np.array([[-0.1, 0.25], [0.15, -0.2]])
+    values = dict.fromkeys(mod.param_names, 1.0)
+    for i, eq in enumerate(["y1", "y2"]):
+        values[f"intercept.{eq}"] = intercept[i]
+        values[f"beta.x1.{eq}"] = beta[i]
+        for j, var in enumerate(["y1", "y2"]):
+            values[f"L1.{var}.{eq}"] = ar1[i, j]
+            values[f"L2.{var}.{eq}"] = ar2[i, j]
+            values[f"L1.e({var}).{eq}"] = ma1[i, j]
+            values[f"L2.e({var}).{eq}"] = ma2[i, j]
+    shocks = rs.normal(size=(nobs, 2))
+    actual = mod.simulate(
+        [values[name] for name in mod.param_names],
+        nobs,
+        state_shocks=shocks,
+        initial_state=np.zeros(mod.k_states),
+    )
+    # the zero initial state gives y_0 = 0 and no lags before the sample
+    e = np.r_[np.zeros((1, 2)), shocks[:-1]]
+    desired = np.zeros((nobs, 2))
+    for t in range(1, nobs):
+        desired[t] = intercept + exog[t, 0] * beta + e[t] + ar1 @ desired[t - 1]
+        desired[t] += ma1 @ e[t - 1]
+        if t > 1:
+            desired[t] += ar2 @ desired[t - 2] + ma2 @ e[t - 2]
+    # atol: values close to zero in a sum of terms of order 10
+    assert_allclose(actual, desired, rtol=1e-12, atol=1e-12)
 
 
 def test_dynamic_factor():
@@ -611,7 +655,6 @@ def test_dynamic_factor():
     assert_allclose(actual[:, 1], 0.8 * desired - 2 * exog[:, 0])
 
     # DFM, 3 series, VAR(2) factor, exog, error VAR
-    # TODO: This is just a smoke test
     mod = dynamic_factor.DynamicFactor(
         rs.normal(size=(nobs, 3)),
         k_factors=2,
@@ -620,7 +663,44 @@ def test_dynamic_factor():
         error_order=2,
         error_var=True,
     )
-    mod.simulate(mod.start_params, nobs)
+    loadings = np.array([[0.9, -0.3], [0.4, 0.7], [-0.6, 0.2]])
+    beta = np.array([5.0, -2.0, 0.5])
+    factor_ar1 = np.array([[0.5, 0.1], [-0.2, 0.3]])
+    factor_ar2 = np.array([[0.1, -0.15], [0.05, 0.2]])
+    error_ar1 = np.array([[0.4, 0.1, -0.1], [0.0, 0.3, 0.2], [0.1, -0.2, 0.25]])
+    error_ar2 = np.array([[0.1, 0.0, 0.05], [-0.1, 0.2, 0.0], [0.05, 0.1, -0.1]])
+    values = dict.fromkeys(mod.param_names, 1.0)
+    for i, series in enumerate(["y1", "y2", "y3"]):
+        values[f"beta.x1.{series}"] = beta[i]
+        for j, factor in enumerate(["f1", "f2"]):
+            values[f"loading.{factor}.{series}"] = loadings[i, j]
+        for j, other in enumerate(["y1", "y2", "y3"]):
+            values[f"L1.e({other}).e({series})"] = error_ar1[i, j]
+            values[f"L2.e({other}).e({series})"] = error_ar2[i, j]
+    for i, eq in enumerate(["f1", "f2"]):
+        for j, factor in enumerate(["f1", "f2"]):
+            values[f"L1.{factor}.{eq}"] = factor_ar1[i, j]
+            values[f"L2.{factor}.{eq}"] = factor_ar2[i, j]
+    # the first 2 state shocks are factor shocks, the next 3 are error shocks
+    shocks = rs.normal(size=(nobs, 5))
+    actual = mod.simulate(
+        [values[name] for name in mod.param_names],
+        nobs,
+        measurement_shocks=np.zeros((nobs, 3)),
+        state_shocks=shocks,
+        initial_state=np.zeros(mod.k_states),
+    )
+    factors = np.zeros((nobs, 2))
+    errors = np.zeros((nobs, 3))
+    for t in range(1, nobs):
+        factors[t] = factor_ar1 @ factors[t - 1] + shocks[t - 1, :2]
+        errors[t] = error_ar1 @ errors[t - 1] + shocks[t - 1, 2:]
+        if t > 1:
+            factors[t] += factor_ar2 @ factors[t - 2]
+            errors[t] += error_ar2 @ errors[t - 2]
+    desired = factors @ loadings.T + exog * beta + errors
+    # atol: values close to zero in a sum of terms of order 10
+    assert_allclose(actual, desired, rtol=1e-12, atol=1e-12)
 
 
 def test_known_initialization():

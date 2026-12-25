@@ -513,8 +513,10 @@ class CheckGLMConstrainedMixin(CheckPoissonConstrainedMixin):
         assert_allclose(res1.bic_deviance, res2.bic, rtol=1e-10)
         #  assert_allclose(res1.bic, res2.infocrit[5], rtol=1e-10)
         assert_allclose(res1.deviance, res2.deviance, rtol=1e-10)
-        # TODO: which chi2 are these
-        # assert_allclose(res1.pearson_chi2, res2.chi2, rtol=1e-10)
+        # deviance_p is Stata's Pearson chi2, res2.chi2 is its Wald model test.
+        # Pearson chi2 is not stationary at the optimum, so it agrees less well
+        # than the deviance does.
+        assert_allclose(res1.pearson_chi2, res2.deviance_p, rtol=1e-6)
 
 
 class TestGLMLogitConstrained1(CheckGLMConstrainedMixin):
