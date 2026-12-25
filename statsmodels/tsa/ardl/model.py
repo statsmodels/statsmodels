@@ -3002,7 +3002,18 @@ class UECMResults(ARDLResults):
 
     def _lag_repr(self):
         """Returns poly repr of an AR, (1  -phi1 L -phi2 L^2-...)"""
-        # TODO
+        ndet = self.model._blocks["deterministic"].shape[1]
+        nlvl = self.model._blocks["levels"].shape[1]
+        params = np.asarray(self._params)
+        # the level of endog is the first of the levels, and the coefficients
+        # of its lagged differences follow the levels
+        level = params[ndet]
+        start = ndet + nlvl
+        diff = params[start : start + max(self._max_lag - 1, 0)]
+        # (1 - L) (1 - diff[0] L - ...) y[t] - level y[t-1] in levels
+        lag_repr = np.convolve([1.0, -1.0], np.r_[1.0, -diff])
+        lag_repr[1] -= level
+        return lag_repr
 
     @deprecate_kwarg("seed", "rng")
     def bounds_test(
