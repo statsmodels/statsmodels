@@ -2738,8 +2738,6 @@ class LikelihoodModelResults(Results):
 
         table = DataFrame(res_wald, index=index, columns=col_names)
         res = WaldTestResults(None, distribution, None, table=table)
-        # TODO: remove temp again, added for testing
-        res.temp = constraints + combined_constraints + extra_constraints
         return res
 
     def t_test_pairwise(self, term_name, method="hs", alpha=0.05, factor_labels=None):

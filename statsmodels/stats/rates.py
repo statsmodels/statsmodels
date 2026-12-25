@@ -15,6 +15,7 @@ from scipy import optimize, stats
 
 from statsmodels.stats._inference_tools import _mover_confint
 from statsmodels.stats.base import LimitedIterationMixin
+from statsmodels.stats.power import normal_power_het
 from statsmodels.stats.weightstats import _zstat_generic2
 from statsmodels.tools._validation import PandasWrapper, array_like, string_like
 from statsmodels.tools._validation.labels import _inputs_paired, _match_elementwise
@@ -2948,9 +2949,6 @@ def power_poisson_ratio_2indep(
         raise ValueError(f"value must be positive and finite, got {value}")
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
     _check_rates(rate1, rate2)
-    # TODO: avoid possible circular import, check if needed
-    from statsmodels.stats.power import normal_power_het
-
     nobs2 = nobs_ratio * nobs1
     v1 = dispersion / exposure * (1 / rate1 + 1 / (nobs_ratio * rate2))
     method_var = string_like(
@@ -3653,9 +3651,6 @@ def power_poisson_diff_2indep(
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
     _check_rates(rate1, rate2)
-    # TODO: avoid possible circular import, check if needed
-    from statsmodels.stats.power import normal_power_het
-
     # _std_2poisson_power treats any value other than "alt" as "score"
     method_var = string_like(
         method_var, "method_var", options=("score", "alt"), lower=False
@@ -3969,9 +3964,6 @@ def power_negbin_ratio_2indep(
         raise ValueError(f"value must be positive and finite, got {value}")
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
     _check_rates(rate1, rate2)
-    # TODO: avoid possible circular import, check if needed
-    from statsmodels.stats.power import normal_power_het
-
     nobs2 = nobs_ratio * nobs1
     v1 = (1 / rate1 + 1 / (nobs_ratio * rate2)) / exposure + (
         1 + nobs_ratio
