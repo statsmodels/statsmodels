@@ -11,7 +11,9 @@ import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
 import pytest
+from scipy import stats
 
 from statsmodels.base._prediction_inference import PredictionResultsMonotonic
 from statsmodels.discrete.count_model import (
@@ -28,7 +30,14 @@ from statsmodels.discrete.discrete_model import (
     Poisson,
     Probit,
 )
+from statsmodels.discrete.truncated_model import (
+    HurdleCountModel,
+    TruncatedLFGeneralizedPoisson,
+    TruncatedLFNegativeBinomialP,
+    TruncatedLFPoisson,
+)
 from statsmodels.regression.tests.test_gmm_poisson import DATA
+from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tools.tools import add_constant
 
@@ -63,13 +72,7 @@ class CheckPredict:
 
         # test for which="mean"
         rdf = res2.results_margins_atmeans
-        if type(res1.model) is NegativeBinomialP:
-            # NegativeBinomialP has no link, get_prediction uses the log link
-            ctx = pytest.warns(UserWarning, match="using default log-link")
-        else:
-            ctx = contextlib.nullcontext()
-        with ctx:
-            pred = res1.get_prediction(ex, **self.pred_kwds_mean)
+        pred = res1.get_prediction(ex, **self.pred_kwds_mean)
         assert_allclose(pred.predicted, rdf["b"].iloc[0], rtol=1e-4)
         assert_allclose(pred.se, rdf["se"].iloc[0], rtol=1e-4, atol=1e-4)
         if isinstance(pred, PredictionResultsMonotonic):
@@ -252,10 +255,6 @@ class CheckExtras:
             "hat_matrix_diag",
             "resid_studentized",
         ]
-        # NegativeBinomialP and GeneralizedPoisson have no link, the scaled
-        # change uses get_prediction with the default log link (cached below)
-        with pytest.warns(UserWarning, match="using default log-link"):
-            influ.d_fittedvalues_scaled  # noqa: B018
         for attr in attrs:
             getattr(influ, attr)
 
@@ -462,3 +461,138 @@ def test_prediction_results_monotonic_conf_int_invalid_method():
     assert pred.conf_int(method="delta") is not None
     with pytest.raises(ValueError, match="method"):
         pred.conf_int(method="not-a-method")
+
+
+def _simulate_counts():
+    rng = np.random.default_rng(9876)
+    nobs = 600
+    x = np.column_stack([np.ones(nobs), rng.normal(size=(nobs, 2))])
+    y = rng.negative_binomial(2, 2 / (2 + np.exp(x @ [0.4, 0.6, 0.5])))
+    return y, x
+
+
+def _se_delta(grad, cov):
+    return np.sqrt((grad @ np.asarray(cov) * grad).sum(1))
+
+
+@pytest.mark.parametrize("use_t", [False, True])
+@pytest.mark.parametrize("use_exog", [True, False])
+@pytest.mark.parametrize("model", ["truncated", "hurdle"])
+def test_get_prediction_truncated_hurdle_mean(model, use_exog, use_t):
+    # The se and confidence interval were those of exp(x'b), not of the mean
+    y, x = _simulate_counts()
+    if model == "truncated":
+        y, x = y[y > 0], x[y > 0]
+        res = TruncatedLFPoisson(y, x).fit(disp=0, use_t=use_t)
+    else:
+        res = HurdleCountModel(y, x).fit(disp=0, use_t=use_t)
+    exog = x[:5] if use_exog else x
+
+    # closed form of the mean and of its derivative with respect to params
+    params = np.asarray(res.params)
+    mu = np.exp(exog @ params[-3:])
+    prob = -np.expm1(-mu)
+    mean = mu / prob
+    grad = ((prob - mu * np.exp(-mu)) / prob**2 * mu)[:, None] * exog
+    if model == "hurdle":
+        mu_zero = np.exp(exog @ params[:3])
+        prob_zero = -np.expm1(-mu_zero)
+        grad_zero = (np.exp(-mu_zero) * mu_zero * mean)[:, None] * exog
+        grad = np.column_stack([grad_zero, prob_zero[:, None] * grad])
+        mean = prob_zero * mean
+    se = _se_delta(grad, res.cov_params())
+    q = stats.t.isf(0.025, res.df_resid) if use_t else stats.norm.isf(0.025)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        frame = res.get_prediction(exog if use_exog else None).summary_frame()
+    assert_allclose(frame["predicted"], mean, rtol=1e-10)
+    # rtol for the numerical derivative in get_prediction
+    assert_allclose(frame["se"], se, rtol=1e-6)
+    ci = np.column_stack([mean - q * se, mean + q * se])
+    assert_allclose(frame[["ci_lower", "ci_upper"]], ci, rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "case", ["negbin", "genpoisson", "truncation", "offset", "hurdle_negbin"]
+)
+def test_get_prediction_truncated_hurdle_mean_numdiff(case):
+    y, x = _simulate_counts()
+    kwds = {}
+    keep = y > 0
+    if case == "negbin":
+        mod = TruncatedLFNegativeBinomialP(y[keep], x[keep])
+    elif case == "genpoisson":
+        mod = TruncatedLFGeneralizedPoisson(y[keep], x[keep])
+    elif case == "truncation":
+        mod = TruncatedLFPoisson(y[y > 1], x[y > 1], truncation=1)
+    elif case == "offset":
+        offset = np.linspace(0, 0.3, keep.sum())
+        exposure = np.linspace(1, 3, keep.sum())
+        mod = TruncatedLFPoisson(y[keep], x[keep], offset=offset, exposure=exposure)
+        kwds = {"offset": offset[:4], "exposure": exposure[:4]}
+    else:
+        mod = HurdleCountModel(y, x, dist="negbin", zerodist="negbin")
+    res = mod.fit(disp=0, maxiter=500)
+
+    def mean(params):
+        return mod.predict(params, x[:4], **kwds)
+
+    grad = approx_fprime(np.asarray(res.params), mean, centered=True)
+    pred = res.get_prediction(x[:4], **kwds)
+    assert_allclose(pred.predicted, mean(res.params), rtol=1e-10)
+    # rtol for the two numerical derivatives
+    assert_allclose(pred.se, _se_delta(grad, res.cov_params()), rtol=1e-5)
+
+
+@pytest.mark.parametrize("zerodist", ["poisson", "negbin"])
+def test_get_prediction_hurdle_linear(zerodist):
+    # The linear predictor is the one of the count model, the covariance was
+    # the one of the zero model
+    y, x = _simulate_counts()
+    res = HurdleCountModel(y, x, zerodist=zerodist).fit(disp=0, maxiter=500)
+    # the zero model with negbin has the extra parameter alpha
+    start = 3 + (zerodist == "negbin")
+    cov = np.asarray(res.cov_params())[start : start + 3, start : start + 3]
+    pred = res.get_prediction(x[:4], which="linear")
+    params = np.asarray(res.params)[start : start + 3]
+    assert_allclose(pred.predicted, x[:4] @ params, rtol=1e-12)
+    assert_allclose(pred.se, _se_delta(x[:4], cov), rtol=1e-12)
+
+
+def test_get_prediction_hurdle_formula_labels():
+    y, x = _simulate_counts()
+    data = pd.DataFrame(
+        {"y": y, "x1": x[:, 1], "x2": x[:, 2]},
+        index=[f"obs{i}" for i in range(len(y))],
+    )
+    res = HurdleCountModel.from_formula("y ~ x1 + x2", data).fit(disp=0)
+    se = HurdleCountModel(y, x).fit(disp=0).get_prediction(x).se
+
+    frame = res.get_prediction().summary_frame()
+    assert list(frame.index) == list(data.index)
+    # rtol for the two fits
+    assert_allclose(frame["se"], se, rtol=1e-6)
+    frame = res.get_prediction(data.iloc[3:6]).summary_frame()
+    assert list(frame.index) == list(data.index[3:6])
+    assert_allclose(frame["se"], se[3:6], rtol=1e-6)
+    pred = res.get_prediction(x[3:6], transform=False, row_labels=["a", "b", "c"])
+    frame = pred.summary_frame()
+    assert list(frame.index) == ["a", "b", "c"]
+    assert_allclose(frame["se"], se[3:6], rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "model", [NegativeBinomial, NegativeBinomialP, GeneralizedPoisson]
+)
+def test_get_prediction_count_log_link(model):
+    # warned that the default log link is used
+    y, x = _simulate_counts()
+    res = model(y, x).fit(disp=0, maxiter=500)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        frame = res.get_prediction(x[:3]).summary_frame()
+    linpred = x[:3] @ np.asarray(res.params)[:3]
+    width = stats.norm.isf(0.025) * _se_delta(x[:3], np.asarray(res.cov_params())[:3, :3])
+    ci = np.exp(np.column_stack([linpred - width, linpred + width]))
+    assert_allclose(frame[["ci_lower", "ci_upper"]], ci, rtol=1e-10)

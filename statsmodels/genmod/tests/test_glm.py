@@ -1,7 +1,6 @@
 """
 Test functions for models.GLM
 """
-import contextlib
 import copy
 import itertools
 from pathlib import Path
@@ -5161,16 +5160,9 @@ def test_get_prediction_default_uses_model_offset(fit_model):
     rng = np.random.default_rng(4321)
     res, x, explicit = _offset_model_case(fit_model, rng)
 
-    # NegativeBinomial has no link, get_prediction warns that it uses the log link
-    def ctx():
-        if fit_model == "nb_offset":
-            return pytest.warns(UserWarning, match="using default log-link")
-        return contextlib.nullcontext()
-
     # GLM results use predicted_mean and se_mean, count models use predicted
     # and se.
-    with ctx():
-        pred = res.get_prediction()
+    pred = res.get_prediction()
     if hasattr(pred, "predicted_mean"):
         mean_name, se_name = "predicted_mean", "se_mean"
     else:
@@ -5178,8 +5170,7 @@ def test_get_prediction_default_uses_model_offset(fit_model):
     assert_allclose(getattr(pred, mean_name), res.predict(), rtol=1e-10)
     # Standard errors must match the explicit call that passes the same
     # offset or exposure together with exog.
-    with ctx():
-        expected = res.get_prediction(exog=x, **explicit)
+    expected = res.get_prediction(exog=x, **explicit)
     assert_allclose(getattr(pred, se_name), getattr(expected, se_name), rtol=1e-10)
 
     if not hasattr(pred, "predicted_mean"):
@@ -5189,8 +5180,7 @@ def test_get_prediction_default_uses_model_offset(fit_model):
 
     # The default call and the explicit exog call agree for the mean with the
     # generic code path too, and averaging uses the stored offset as well.
-    with ctx():
-        pred_mean = res.get_prediction(which="mean")
+    pred_mean = res.get_prediction(which="mean")
     assert_allclose(pred_mean.predicted, res.predict(), rtol=1e-10)
     pred_avg = res.get_prediction(which="mean", average=True)
     assert_allclose(pred_avg.predicted, res.predict().mean(), rtol=1e-10)

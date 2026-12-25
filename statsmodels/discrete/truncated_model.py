@@ -75,6 +75,10 @@ class TruncatedLFGeneric(CountModel):
     """ + base._missing_param_doc,
        )
 
+    # the mean is not the inverse link of one linear predictor, so that
+    # get_prediction uses the delta method
+    _mean_by_delta = True
+
     def __init__(self, endog, exog, truncation=0, offset=None,
                  exposure=None, missing="none", **kwargs):
         super().__init__(
@@ -1083,6 +1087,10 @@ class HurdleCountModel(CountModel):
 
     """ + base._missing_param_doc,
        )
+
+    # the mean is not the inverse link of one linear predictor, so that
+    # get_prediction uses the delta method
+    _mean_by_delta = True
 
     def __init__(self, endog, exog, offset=None,
                  dist="poisson", zerodist="poisson",
