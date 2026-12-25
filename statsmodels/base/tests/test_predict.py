@@ -14,6 +14,7 @@ import pytest
 from scipy import stats
 from scipy.special import expit
 
+from statsmodels.base._prediction_inference import get_prediction_monotonic
 from statsmodels.discrete.discrete_model import MNLogit, NegativeBinomial, Poisson
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
@@ -255,6 +256,43 @@ def test_get_prediction_glm_mean(cpunish_poisson, use_t):
     labels = ["x", "y", "z"]
     frame = res.get_prediction(new.values, row_labels=labels).summary_frame()
     assert_equal(list(frame.index), labels)
+
+
+@pytest.mark.parametrize(
+    "family, inverse",
+    [
+        (families.Gamma(), lambda z: 1 / z),
+        (families.InverseGaussian(), lambda z: 1 / np.sqrt(z)),
+        (families.Binomial(families.links.LogC()), lambda z: 1 - np.exp(z)),
+    ],
+    ids=["inverse", "inverse_squared", "logc"],
+)
+def test_get_prediction_decreasing_link(family, inverse):
+    # the lower and the upper limit were interchanged
+    rng = np.random.default_rng(65432)
+    x = rng.uniform(size=400)
+    exog = np.column_stack([np.ones(400), x])
+    if isinstance(family, families.Binomial):
+        mean = 1 - np.exp(-0.5 - 0.6 * x)
+        endog = (rng.uniform(size=400) < mean).astype(float)
+    else:
+        mean = inverse(0.5 + 0.5 * x)
+        endog = rng.gamma(20, mean / 20)
+    res = GLM(endog, exog, family=family).fit()
+
+    exog_new = exog[:5]
+    linpred = exog_new @ res.params
+    se = np.sqrt(np.diag(exog_new @ res.cov_params() @ exog_new.T))
+    q = stats.norm.ppf(0.975)
+    expected = np.column_stack([inverse(linpred + q * se), inverse(linpred - q * se)])
+    assert np.all(expected[:, 0] < expected[:, 1])
+
+    pred = res.get_prediction(exog_new)
+    assert_allclose(pred.conf_int(), expected, rtol=1e-10)
+    frame = pred.summary_frame()
+    assert_allclose(frame[["mean_ci_lower", "mean_ci_upper"]], expected, rtol=1e-10)
+    pred = get_prediction_monotonic(res, exog_new)
+    assert_allclose(pred.conf_int(), expected, rtol=1e-10)
 
 
 def test_get_prediction_glm_identity_link():
