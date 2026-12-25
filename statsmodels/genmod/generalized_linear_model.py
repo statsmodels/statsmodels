@@ -218,23 +218,32 @@ class GLM(base.LikelihoodModel):
     >>> data = sm.datasets.scotland.load()
     >>> data.exog = sm.add_constant(data.exog)
 
-    Instantiate a gamma family model with the default link function.
+    Instantiate a gamma family model with the default link function. The
+    default inverse power link does not keep the mean positive, so that a
+    ``DomainWarning`` is issued.
 
     >>> gamma_model = sm.GLM(data.endog, data.exog,
     ...                      family=sm.families.Gamma())
 
     >>> gamma_results = gamma_model.fit()
     >>> gamma_results.params
-    array([-0.01776527,  0.00004962,  0.00203442, -0.00007181,  0.00011185,
-           -0.00000015, -0.00051868, -0.00000243])
+    const                -1.776527e-02
+    COUTAX                4.961768e-05
+    UNEMPF                2.034423e-03
+    MOR                  -7.181429e-05
+    ACT                   1.118520e-04
+    GDP                  -1.467515e-07
+    AGE                  -5.186831e-04
+    COUTAX_FEMALEUNEMP   -2.427175e-06
+    dtype: float64
     >>> gamma_results.scale
-    0.0035842831734919055
+    np.float64(0.0035842831)
     >>> gamma_results.deviance
-    0.087388516416999198
+    np.float64(0.087388516)
     >>> gamma_results.pearson_chi2
-    0.086022796163805704
+    np.float64(0.086022796)
     >>> gamma_results.llf
-    -83.017202161073527
+    np.float64(-83.017202)
 
     See Also
     --------
