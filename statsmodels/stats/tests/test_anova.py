@@ -1301,7 +1301,8 @@ def test_anova_lm_without_formula(anova_columns_data, columns, typ, robust, weig
     expected = formula("y ~ x1 + x2", data, **kwargs).fit()
     result = anova_lm(res, typ=typ, robust=robust)
     expected = anova_lm(expected, typ=typ, robust=robust)
-    expected = expected.rename(index={"Intercept": "const"})
+    # patsy names the intercept "Intercept", formulaic "1"
+    expected = expected.rename(index={"Intercept": "const", "1": "const"})
 
     assert sorted(result.index) == sorted(expected.index)
     assert_frame_equal(result, expected.loc[result.index], rtol=1e-10)
