@@ -15,6 +15,7 @@ from statsmodels.robust.covariance import _get_detcov_startidx
 import statsmodels.robust.norms as rnorms
 from statsmodels.robust.robust_linear_model import RLM
 import statsmodels.robust.scale as rscale
+from statsmodels.tools._validation import float_like, int_like
 
 
 class DetSStartResult(NamedTuple):
@@ -289,7 +290,7 @@ class RLMDetSMM(RLMDetS):
         norm = norm._set_tuning_param(c, inplace=False)
         self.norm_mean = norm
 
-    def fit(self, h=None, scale_binding=False, start=None):
+    def fit(self, h=None, scale_binding=False, start=None, maxiter=50, tol=1e-8):
         """
         Estimate the model
 
@@ -312,6 +313,16 @@ class RLMDetSMM(RLMDetS):
             Alternatively, the starting parameters and starting scale can be
             provided by the user as tuple (start_params, start_scale). In this
             case the first stage S-estimation is skipped.
+        maxiter : int, optional
+            Maximum number of iterations of the second stage M-estimation,
+            passed to :meth:`RLM.fit`.
+
+            .. versionadded:: 0.16.0
+        tol : float, optional
+            Convergence tolerance of the second stage M-estimation, passed to
+            :meth:`RLM.fit`.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -320,8 +331,6 @@ class RLMDetSMM(RLMDetS):
 
         Notes
         -----
-        maxiter and other optimization parameters are still missing (todo).
-
         If scale_binding is true, then the estimator is a standard
         MM-estimator with fixed scale in the second stage M-estimation.
         If scale_binding is false, then the estimator will try to find an
@@ -330,6 +339,8 @@ class RLMDetSMM(RLMDetS):
         the scale estimated in the first stage S-estimator, then the
         fixed scale MM-estimator is returned.
         """
+        maxiter = int_like(maxiter, "maxiter")
+        tol = float_like(tol, "tol")
         norm_m = self.norm_mean
         if start is None:
             if h is None:
@@ -346,7 +357,9 @@ class RLMDetSMM(RLMDetS):
         res_mm = mod_m.fit(
             start_params=start_params,
             start_scale=start_scale,
-            update_scale=False
+            update_scale=False,
+            maxiter=maxiter,
+            tol=tol,
             )
 
         if not scale_binding:
@@ -354,7 +367,9 @@ class RLMDetSMM(RLMDetS):
             mod_sm = RLM(self.endog, self.exog, M=norm_m)
             res_sm = mod_sm.fit(
                 start_params=start_params,
-                scale_est=self._scale_est
+                scale_est=self._scale_est,
+                maxiter=maxiter,
+                tol=tol,
                 )
 
         if not scale_binding and res_sm.scale < res_mm.scale:
