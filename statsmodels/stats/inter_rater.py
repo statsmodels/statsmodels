@@ -743,11 +743,12 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
         The interpretation of weights depends on the wt argument.
         If both are None, then the simple kappa is computed.
         See wt for the case when wt is not None.
-        If weights is two dimensional, then it is directly used as a weight
-        matrix. Kappa and its variances do not depend on the scale of the
-        weights: weights multiplied by a nonzero number give the same
-        results.
-        TODO: fix conflicting definitions in the 2-Dim case for.
+        If weights is two dimensional, then it is directly used as a matrix
+        of disagreement weights, which is zero on the diagonal and larger for
+        pairs of categories that disagree more, and wt is ignored. See Notes
+        for agreement weights. Kappa and its variances do not depend on the
+        scale of the weights: weights multiplied by a nonzero number give the
+        same results.
         One dimensional weights have one value for each category, so their
         length is the number of rows and columns of table. Two dimensional
         weights have the shape of table.
@@ -795,9 +796,12 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
 
     Notes
     -----
-    There are two conflicting definitions of the weight matrix, Wikipedia
-    versus SAS manual. However, the computation are invariant to rescaling
-    of the weights matrix, so there is no difference in the results.
+    There are two conventions for the weight matrix. This function and the
+    ``weights`` of its results use disagreement weights, as in Wikipedia: the
+    weight is 0 if the raters agree. The SAS manual uses agreement weights,
+    where the weight is 1 if the raters agree. For a matrix ``W`` of agreement
+    weights use ``weights=1 - W``. Passing ``W`` itself gives a different,
+    wrong, kappa.
 
     Weights for 'linear' and 'quadratic' are interpreted as scores for the
     categories, the weights in the computation are based on the pairwise
@@ -1084,8 +1088,8 @@ class KappaResults(ResultsBunch):
         Maximum value that kappa can attain given the observed marginal
         frequencies.
     weights : ndarray or None
-        The weight matrix used to compute the weighted kappa. ``None``
-        for the simple, unweighted kappa.
+        The matrix of disagreement weights used to compute the weighted
+        kappa. ``None`` for the simple, unweighted kappa.
     var_kappa : float
         Variance of kappa.
     std_kappa : float
