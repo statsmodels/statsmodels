@@ -37,6 +37,49 @@ def _maxabs(x):
     return np.abs(x).max()
 
 
+def _warn_not_converged(flag, params, optim_method, optim_args, score, args):
+    """
+    Issue a ConvergenceWarning if a GMM optimization did not converge
+
+    Parameters
+    ----------
+    flag : int
+        The convergence flag of the optimizer, 0 if it converged.
+    params : ndarray
+        The estimate of the optimizer.
+    optim_method : str
+        The name of the optimizer.
+    optim_args : dict
+        The keyword arguments of the optimizer.
+    score : callable
+        The derivative of the objective, called as ``score(params, *args)``.
+    args : tuple
+        The additional arguments of `score`.
+    """
+    msg = None
+    if flag != 0:
+        msg = f"the optimizer returned the flag {flag}"
+    elif optim_method in _OPTIM_GRADIENT_METHODS:
+        # fmin_ncg stops when the Newton step is small, fmin_slsqp and
+        # fmin_l_bfgs_b also when the objective changes little; on a
+        # badly scaled objective, all can stop far from the optimum
+        gtol = optim_args.get("pgtol", 1e-5)
+        grad_max = np.max(np.abs(score(params, *args)))
+        if grad_max > gtol:
+            msg = (
+                f"the largest absolute value of the gradient of the "
+                f"objective is {grad_max:.3g}, larger than {gtol:.3g}"
+            )
+    if msg is not None:
+        warnings.warn(
+            f"GMM optimization with optim_method={optim_method!r} did not "
+            f"converge: {msg}. The parameter estimates are not reliable; "
+            "use other optim_args, start values or optim_method.",
+            ConvergenceWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+
+
 _gmm_options = """\
 
 Options for GMM
@@ -516,28 +559,9 @@ class GMM(Model):
             params = res[0]
             flag = res[_OPTIM_FLAG_INDEX[optim_method]]
 
-        msg = None
-        if flag != 0:
-            msg = f"the optimizer returned the flag {flag}"
-        elif optim_method in _OPTIM_GRADIENT_METHODS:
-            # fmin_ncg stops when the Newton step is small, fmin_slsqp and
-            # fmin_l_bfgs_b also when the objective changes little; on a
-            # badly scaled objective, all can stop far from the optimum
-            gtol = optim_args.get("pgtol", 1e-5)
-            grad_max = np.max(np.abs(self.score(params, weights)))
-            if grad_max > gtol:
-                msg = (
-                    f"the largest absolute value of the gradient of the "
-                    f"objective is {grad_max:.3g}, larger than {gtol:.3g}"
-                )
-        if msg is not None:
-            warnings.warn(
-                f"GMM optimization with optim_method={optim_method!r} did not "
-                f"converge: {msg}. The parameter estimates are not reliable; "
-                "use other optim_args, start values or optim_method.",
-                ConvergenceWarning,
-                stacklevel=_stacklevel_outside_statsmodels(),
-            )
+        _warn_not_converged(
+            flag, params, optim_method, optim_args, self.score, (weights,)
+        )
         return params
 
     def fitgmm_cu(
@@ -572,12 +596,25 @@ class GMM(Model):
         paramest : ndarray
             estimated parameters
 
+        Warns
+        -----
+        ConvergenceWarning
+            If the optimizer reports that it did not converge. "ncg" can stop
+            before the optimum without reporting it, so for it the warning is
+            also issued when the largest absolute value of the gradient of the
+            objective at the estimate is larger than 1e-5.
+
         Notes
         -----
         .. versionchanged:: 0.16.0
 
            `weights_method` and `wargs` were added, "ncg" and "cg" work, and
            `optim_args` is not changed.
+
+        .. versionchanged:: 0.16.0
+
+           A ConvergenceWarning is issued when the optimizer did not
+           converge.
         """
         #        if not fixed is None:  # fixed not defined in this version
         #            raise NotImplementedError
@@ -599,9 +636,15 @@ class GMM(Model):
             raise ValueError("optimizer method not available")
 
         # TODO: add other optimization options and results
-        return optimizer(
-            self.gmmobjective_cu, start, args=(weights_method, wargs), **optim_args
+        kwds = dict(optim_args, full_output=True)
+        args = (weights_method, wargs)
+        res = optimizer(self.gmmobjective_cu, start, args=args, **kwds)
+        params = res[0]
+        flag = res[_OPTIM_FLAG_INDEX[optim_method]]
+        _warn_not_converged(
+            flag, params, optim_method, optim_args, self.score_cu, args
         )
+        return params
 
     def start_weights(self, inv=True):
         """Create identity matrix for starting weights"""
