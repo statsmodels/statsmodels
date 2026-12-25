@@ -2635,6 +2635,14 @@ class GLM(base.LikelihoodModel):
         Returns
         -------
         results : Results instance
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Redundant constraints, which are implied by the others, do not
+           change the results. Before, the parameters could be wrong, for
+           example zero, or a ValueError was raised.
         """
 
         from statsmodels.base._constraints import (
@@ -2674,7 +2682,8 @@ class GLM(base.LikelihoodModel):
         else:
             res._results.normalized_cov_params = None
         res._results.scale = res_constr.scale
-        k_constr = len(q)
+        # without redundant constraints
+        k_constr = int(np.linalg.matrix_rank(R))
         # not those of the unconstrained model adjusted by k_constr, whose exog
         # can be collinear or have more columns than observations
         res._results.df_resid = res_constr.df_resid

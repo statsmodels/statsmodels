@@ -11,6 +11,8 @@ import pytest
 
 from statsmodels.base._constraints import LinearConstraints, TransformRestriction
 from statsmodels.discrete.discrete_model import Logit, Poisson
+from statsmodels.genmod import families
+from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import OLS
 
 
@@ -89,6 +91,34 @@ class TestTransformRestriction:
             TransformRestriction(Ri2, q)
 
 
+    @pytest.mark.parametrize(
+        "R, q",
+        [
+            # implied by the other two
+            ([[1, 1, 0, 0, 0], [0, 0, 1, -1, 0], [1, 1, 1, -1, 0]], [2, 0, 2]),
+            # repeated, the second time multiplied by -3
+            ([[1, 1, 0, 0, 0], [-3, -3, 0, 0, 0], [0, 0, 1, -1, 0]], [2, -6, 0]),
+        ],
+    )
+    @pytest.mark.parametrize("column", [False, True])
+    def test_redundant_restriction(self, R, q, column):
+        # same restricted parameter space as without the redundant row
+        q = np.array(q, dtype=float)
+        tr = TransformRestriction(R, q[:, None] if column else q)
+        assert tr.k_constr == 2
+        assert tr.k_unconstr == 3
+        projection = self.tr.transf_mat @ self.tr.transf_mat.T
+        # zeros of the projection matrix are exact only up to rounding
+        assert_allclose(tr.transf_mat @ tr.transf_mat.T, projection, atol=1e-14)
+        assert_allclose(np.squeeze(tr.constant), self.tr.constant, atol=1e-14)
+
+    def test_inconsistent_restriction_raises(self):
+        # b1 + b2 = 2 and b1 + b2 = 3
+        R = [[1, 1, 0], [1, 1, 0]]
+        with pytest.raises(ValueError, match="inconsistent constraints"):
+            TransformRestriction(R, [2, 3])
+
+
 @pytest.fixture(scope="module")
 def binary_data():
     rng = np.random.default_rng(81273)
@@ -144,6 +174,38 @@ def test_fit_constrained_wrap_equality(binary_data, constraints, cov_type):
     # the model on the transformed design has the same likelihood
     assert_allclose(res.results_constrained.llf, res_red.llf, rtol=1e-12)
     assert isinstance(res.constraints, LinearConstraints)
+
+
+@pytest.mark.parametrize("model", ["glm", "poisson", "logit"])
+@pytest.mark.parametrize(
+    "constraints, redundant",
+    [
+        ("x1 = x2, x2 = x3", "x1 = x2, x2 = x3, x1 = x3"),
+        ("x1 = 0.5", "x1 = 0.5, 2 * x1 = 1"),
+    ],
+)
+def test_fit_constrained_redundant(binary_data, model, constraints, redundant):
+    # an implied constraint does not change the fit
+    endog, count, exog = binary_data
+    if model == "glm":
+        mod, kwds = GLM(count, exog, family=families.Poisson()), {}
+    elif model == "poisson":
+        mod, kwds = Poisson(count, exog), {"disp": 0}
+    else:
+        mod, kwds = Logit(endog, exog), {"disp": 0}
+    expected = mod.fit_constrained(constraints, **kwds)
+    res = mod.fit_constrained(redundant, **kwds)
+    # the basis of the reduced parameters can differ, so the optimizer stops
+    # at slightly different values
+    assert_allclose(res.params, expected.params, rtol=1e-6)
+    # the variance of a fixed parameter is zero up to rounding
+    assert_allclose(res.bse, expected.bse, rtol=1e-6, atol=1e-10)
+    assert_allclose(res.llf, expected.llf, rtol=1e-10)
+    assert res.df_resid == expected.df_resid
+    assert res.df_model == expected.df_model
+    assert res.k_constr == expected.k_constr
+    with pytest.raises(ValueError, match="inconsistent constraints"):
+        mod.fit_constrained("x1 = 0.5, x1 = 0.6", **kwds)
 
 
 def test_fit_constrained_wrap_constant(binary_data):
