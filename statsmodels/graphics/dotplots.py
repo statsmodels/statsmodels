@@ -126,13 +126,16 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
     --------
     This is a simple dotplot with one point per line:
 
-    >>> dot_plot(points=point_values)
+    >>> from statsmodels.graphics.dotplots import dot_plot
+    >>> point_values = [3, 5, 2, 8, 6, 4]
+    >>> fig = dot_plot(points=point_values)
 
     This dotplot has labels on the lines (if elements in
     `label_values` are repeated, the corresponding points appear on
     the same line):
 
-    >>> dot_plot(points=point_values, lines=label_values)
+    >>> label_values = ["a", "b", "c", "a", "b", "c"]
+    >>> fig = dot_plot(points=point_values, lines=label_values)
     """
 
     fig, ax = utils.create_mpl_ax(ax)

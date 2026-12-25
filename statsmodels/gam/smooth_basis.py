@@ -16,6 +16,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+from scipy.interpolate import splev
 
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.tools._validation import (
@@ -78,8 +79,6 @@ def _R_compat_quantile(x, probs):
     return quantiles.reshape(probs.shape, order="C")
 
 
-# FIXME: is this copy/pasted?  If so, why do we need it?  If not, get
-#  rid of the try/except for scipy import
 # from patsy splines.py
 def _eval_bspline_basis(x, knots, degree, deriv="all", include_intercept=True):
     """
@@ -108,10 +107,6 @@ def _eval_bspline_basis(x, knots, degree, deriv="all", include_intercept=True):
         second derivative. Otherwise, the single design matrix for the
         requested derivative.
     """
-    try:
-        from scipy.interpolate import splev
-    except ImportError as err:
-        raise ImportError("spline functionality requires scipy") from err
     # 'knots' are assumed to be already pre-processed. e.g., usually you
     # want to include duplicate copies of boundary knots; you should do
     # that *before* calling this constructor.

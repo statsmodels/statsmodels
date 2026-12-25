@@ -440,7 +440,9 @@ class ExponentialSmoothing(TimeSeriesModel):
         >>> mod = tsa.ExponentialSmoothing(data.data.realcons, trend="add",
         ...                                initialization_method="estimated")
         >>> with mod.fix_params({"smoothing_level": 0.2}):
-        ...     mod.fit()
+        ...     res = mod.fit()
+        >>> res.params["smoothing_level"]
+        np.float64(0.2)
         """
         values = dict_like(values, "values")
         valid_keys = ("smoothing_level",)

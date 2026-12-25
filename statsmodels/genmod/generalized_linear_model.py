@@ -218,23 +218,32 @@ class GLM(base.LikelihoodModel):
     >>> data = sm.datasets.scotland.load()
     >>> data.exog = sm.add_constant(data.exog)
 
-    Instantiate a gamma family model with the default link function.
+    Instantiate a gamma family model with the default link function. The
+    default inverse power link does not keep the mean positive, so that a
+    ``DomainWarning`` is issued.
 
     >>> gamma_model = sm.GLM(data.endog, data.exog,
     ...                      family=sm.families.Gamma())
 
     >>> gamma_results = gamma_model.fit()
     >>> gamma_results.params
-    array([-0.01776527,  0.00004962,  0.00203442, -0.00007181,  0.00011185,
-           -0.00000015, -0.00051868, -0.00000243])
+    const                -1.776527e-02
+    COUTAX                4.961768e-05
+    UNEMPF                2.034423e-03
+    MOR                  -7.181429e-05
+    ACT                   1.118520e-04
+    GDP                  -1.467515e-07
+    AGE                  -5.186831e-04
+    COUTAX_FEMALEUNEMP   -2.427175e-06
+    dtype: float64
     >>> gamma_results.scale
-    0.0035842831734919055
+    np.float64(0.0035842831)
     >>> gamma_results.deviance
-    0.087388516416999198
+    np.float64(0.087388516)
     >>> gamma_results.pearson_chi2
-    0.086022796163805704
+    np.float64(0.086022796)
     >>> gamma_results.llf
-    -83.017202161073527
+    np.float64(-83.017202)
 
     See Also
     --------
@@ -615,7 +624,6 @@ class GLM(base.LikelihoodModel):
         self._has_freq_weights = self.freq_weights is not None
         if self.freq_weights is None:
             self.freq_weights = np.ones(endog.shape[0])
-            # TODO: check do we want to keep None as sentinel for freq_weights
 
         if var_weights is not None:
             if var_weights.shape[0] != endog.shape[0]:
@@ -627,7 +635,6 @@ class GLM(base.LikelihoodModel):
         self._has_var_weights = var_weights is not None
         if var_weights is None:
             self.var_weights = np.ones(endog.shape[0])
-            # TODO: check do we want to keep None as sentinel for var_weights
         self.iweights = np.asarray(self.freq_weights * self.var_weights)
 
     def _get_init_kwds(self):
@@ -2675,8 +2682,10 @@ class GLM(base.LikelihoodModel):
             res._results.normalized_cov_params = None
         res._results.scale = res_constr.scale
         k_constr = len(q)
-        res._results.df_resid += k_constr
-        res._results.df_model -= k_constr
+        # not those of the unconstrained model adjusted by k_constr, whose exog
+        # can be collinear or have more columns than observations
+        res._results.df_resid = res_constr.df_resid
+        res._results.df_model = res_constr.df_model
         res._results.constraints = LinearConstraints.from_formula_parser(lc)
         res._results.k_constr = k_constr
         res._results.results_constrained = res_constr

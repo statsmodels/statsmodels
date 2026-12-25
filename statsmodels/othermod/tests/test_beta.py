@@ -456,11 +456,9 @@ class TestBetaMeth:
         # check formula transform works for predict, currently mean only
         df6 = methylation.iloc[:6]
         mean6f = res1.predict(df6)
-        # todo: prec6 wrong exog if not used as keyword, no exception raised
-        #       formula not supported for exog_precision in predict
-        # prec6f = res1.predict(exog_precision=ex_prec, which="precision")
+        prec6f = res1.predict(exog_precision=ex_prec, which="precision")
         assert_allclose(mean6f, mean[:n], rtol=1e-13)
-        # assert_allclose(prec6f, prec[:n], rtol=1e-13)
+        assert_allclose(prec6f, prec[:n], rtol=1e-13)
 
         distr6f = res1.get_distribution(exog=df6, exog_precision=ex_prec)
         m26, v26 = distr6f.stats()

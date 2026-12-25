@@ -68,13 +68,8 @@ same as in sandwiches. (I did not go through any details yet.)
 
 TODO
 ----
-* small sample correction factors, Done for cluster, not yet for HAC
-* automatic lag-length selection for Newey-West HAC,
-  -> added: nlag = floor[4(T/100)^(2/9)]  Reference: xtscc paper, Newey-West
-     note this will not be optimal in the panel context, see Peterson
 * HAC should maybe return the chosen nlags
 * get consistent notation, varies by paper, S, scale, sigma?
-* replace diag(hat_matrix) calculations in cov_hc2, cov_hc3
 
 
 References
@@ -1016,8 +1011,9 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
     group : array_like
         Cluster or group label of each observation. Labels that are not
         integers, e.g. strings, are recoded to integers. A single column,
@@ -1058,7 +1054,6 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
         options=("cluster", "cluster-crv3", "cluster-jk"),
         lower=False,
     )
-    # TODO: currently used version of groupsums requires 2d resid
     (group,) = _match_rows(results, [group], ["group"], "cov_cluster")
 
     xu, hessian_inv, nobs, df_resid = _get_sandwich_arrays(results, cov_type="clu")
@@ -1128,8 +1123,9 @@ def cov_cluster_2groups(
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
     group : ndarray or DataFrame
        Group/cluster indicator for the first cluster dimension. If `group2`
        is not given, `group` must be a 2-D array or a DataFrame with two
@@ -1239,8 +1235,9 @@ def cov_white_simple(results, use_correction=True):
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
     use_correction : bool, optional
         If True (default), apply the small sample correction.
 
@@ -1294,8 +1291,9 @@ def cov_hac_simple(results, nlags=None, weights_func=weights_bartlett,
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
     nlags : int or None, optional
         highest lag to include in kernel window. If None, then
         nlags = floor[4(T/100)^(2/9)] is used.
@@ -1480,8 +1478,9 @@ def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
     nlags : int
         Highest lag to include in kernel window. Currently, no default
         because the optimal length will depend on the number of observations
@@ -1604,8 +1603,9 @@ def cov_nw_groupsum(
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
     nlags : int or None
         Highest lag to include in kernel window. Currently, no default
         because the optimal length will depend on the number of observations

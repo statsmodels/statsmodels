@@ -82,8 +82,9 @@ class BayesGaussMI:
     random.
 
     >>> import numpy as np
-    >>> x = np.random.standard_normal((1000, 2))
-    >>> x.flat[np.random.sample(2000) < 0.1] = np.nan
+    >>> rng = np.random.default_rng(12345)
+    >>> x = rng.standard_normal((1000, 2))
+    >>> x.flat[rng.random(2000) < 0.1] = np.nan
 
     The imputer is used with ``MI``.
 
@@ -91,7 +92,7 @@ class BayesGaussMI:
     >>> def model_args_fn(x):
     ...     # Return endog, exog from x
     ...    return x[:, 0], x[:, 1:]
-    >>> imp = sm.BayesGaussMI(x)
+    >>> imp = sm.BayesGaussMI(x, rng=rng)
     >>> mi = sm.MI(imp, sm.OLS, model_args_fn)
     """
 

@@ -77,15 +77,15 @@ def webdoc(func=None, stable=None):
 
     Documentation site
 
-    >>> sm.webdoc()
+    >>> sm.webdoc()  # doctest: +SKIP
 
     Search for glm in docs
 
-    >>> sm.webdoc('glm')
+    >>> sm.webdoc('glm')  # doctest: +SKIP
 
     Go to current generated help for OLS
 
-    >>> sm.webdoc(sm.OLS, stable=False)
+    >>> sm.webdoc(sm.OLS, stable=False)  # doctest: +SKIP
 
     Notes
     -----

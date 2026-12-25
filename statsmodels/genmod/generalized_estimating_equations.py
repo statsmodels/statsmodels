@@ -591,14 +591,35 @@ _gee_results_doc = """
 """
 
 _gee_example = """
-    Logistic regression with autoregressive working dependence:
+    Logistic regression with autoregressive working dependence, using
+    simulated data for 50 subjects with four visits each:
 
+    >>> import numpy as np
+    >>> import pandas as pd
     >>> import statsmodels.api as sm
+    >>> rng = np.random.default_rng(12345)
+    >>> data = pd.DataFrame({"subject": np.repeat(np.arange(50), 4)})
+    >>> data["age"] = np.repeat(rng.integers(20, 60, 50), 4)
+    >>> data["trt"] = np.repeat(rng.integers(0, 2, 50), 4)
+    >>> data["base"] = np.repeat(rng.poisson(8, 50), 4)
+    >>> effect = np.repeat(rng.normal(0, 0.5, 50), 4)
+    >>> data["y"] = rng.poisson(np.exp(0.1 * data["base"] + effect))
+    >>> endog = (data["y"] > 2).astype(int)
+    >>> exog = sm.add_constant(data[["age", "trt", "base"]])
+    >>> group = data["subject"]
     >>> family = sm.families.Binomial()
-    >>> va = sm.cov_struct.Autoregressive()
+    >>> va = sm.cov_struct.Autoregressive(grid=True)
     >>> model = sm.GEE(endog, exog, group, family=family, cov_struct=va)
     >>> result = model.fit()
-    >>> print(result.summary())
+    >>> print(result.summary().tables[1])
+    ==============================================================================
+                     coef    std err          z      P>|z|      [0.025      0.975]
+    ------------------------------------------------------------------------------
+    const         -5.0575      1.368     -3.698      0.000      -7.738      -2.377
+    age            0.0476      0.019      2.514      0.012       0.010       0.085
+    trt            0.3646      0.418      0.872      0.383      -0.455       1.184
+    base           0.3494      0.098      3.569      0.000       0.158       0.541
+    ==============================================================================
 
     Use formulas to fit a Poisson GLM with independent working
     dependence:
@@ -607,9 +628,17 @@ _gee_example = """
     >>> fam = sm.families.Poisson()
     >>> ind = sm.cov_struct.Independence()
     >>> model = sm.GEE.from_formula("y ~ age + trt + base", "subject",
-                                 data, cov_struct=ind, family=fam)
+    ...                             data, cov_struct=ind, family=fam)
     >>> result = model.fit()
-    >>> print(result.summary())
+    >>> print(result.summary().tables[1])
+    ==============================================================================
+                     coef    std err          z      P>|z|      [0.025      0.975]
+    ------------------------------------------------------------------------------
+    Intercept     -0.6386      0.479     -1.333      0.182      -1.577       0.300
+    age            0.0183      0.009      2.084      0.037       0.001       0.035
+    trt            0.1927      0.149      1.291      0.197      -0.100       0.485
+    base           0.0952      0.026      3.595      0.000       0.043       0.147
+    ==============================================================================
 
     Equivalent, using the formula API:
 
@@ -618,57 +647,120 @@ _gee_example = """
     >>> fam = sm.families.Poisson()
     >>> ind = sm.cov_struct.Independence()
     >>> model = smf.gee("y ~ age + trt + base", "subject",
-                    data, cov_struct=ind, family=fam)
+    ...                 data, cov_struct=ind, family=fam)
     >>> result = model.fit()
-    >>> print(result.summary())
+    >>> result.params.round(3)
+    Intercept   -0.639
+    age          0.018
+    trt          0.193
+    base         0.095
+    dtype: float64
 """
 
 _gee_ordinal_example = """
     Fit an ordinal regression model using GEE, with "global
-    odds ratio" dependence:
+    odds ratio" dependence, using simulated data for 100 clusters of
+    three observations:
 
+    >>> import numpy as np
+    >>> import pandas as pd
     >>> import statsmodels.api as sm
+    >>> rng = np.random.default_rng(12345)
+    >>> groups = np.repeat(np.arange(100), 3)
+    >>> data = pd.DataFrame(rng.normal(size=(300, 2)), columns=["x1", "x2"])
+    >>> latent = data["x1"] - data["x2"] + rng.logistic(size=300)
+    >>> latent += np.repeat(rng.normal(size=100), 3)
+    >>> data["y"] = np.digitize(latent, [-1, 1])
+    >>> endog = data["y"]
+    >>> exog = data[["x1", "x2"]]
     >>> gor = sm.cov_struct.GlobalOddsRatio("ordinal")
     >>> model = sm.OrdinalGEE(endog, exog, groups, cov_struct=gor)
     >>> result = model.fit()
-    >>> print(result.summary())
+    >>> print(result.summary().tables[1])
+    ==============================================================================
+                     coef    std err          z      P>|z|      [0.025      0.975]
+    ------------------------------------------------------------------------------
+    I(y>0.0)       0.8102      0.152      5.338      0.000       0.513       1.108
+    I(y>1.0)      -0.8708      0.142     -6.127      0.000      -1.149      -0.592
+    x1             0.9522      0.129      7.357      0.000       0.699       1.206
+    x2            -0.7111      0.125     -5.708      0.000      -0.955      -0.467
+    ==============================================================================
 
     Using formulas:
 
     >>> import statsmodels.formula.api as smf
     >>> model = smf.ordinal_gee("y ~ 0 + x1 + x2", groups, data,
-                                    cov_struct=gor)
+    ...                         cov_struct=gor)
     >>> result = model.fit()
-    >>> print(result.summary())
+    >>> result.params.round(3)
+    I(y>0.0)    0.810
+    I(y>1.0)   -0.871
+    x1          0.952
+    x2         -0.711
+    dtype: float64
 """
 
 _gee_nominal_example = """
     Fit a nominal regression model using GEE, with independence
-    working dependence and a constant added to the covariates:
+    working dependence and a constant added to the covariates, using
+    simulated data for 100 clusters of three observations:
 
+    >>> import numpy as np
+    >>> import pandas as pd
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
+    >>> rng = np.random.default_rng(12345)
+    >>> groups = np.repeat(np.arange(100), 3)
+    >>> data = pd.DataFrame(rng.normal(size=(300, 2)), columns=["x1", "x2"])
+    >>> utility = np.column_stack([data["x1"], data["x2"], np.zeros(300)])
+    >>> data["y"] = np.argmax(utility + rng.gumbel(size=(300, 3)), axis=1)
+    >>> endog = data["y"]
+    >>> exog = data[["x1", "x2"]]
     >>> ind = sm.cov_struct.NominalIndependence()
     >>> exog = sm.add_constant(exog)
     >>> model = sm.NominalGEE(endog, exog, groups, cov_struct=ind)
     >>> result = model.fit()
-    >>> print(result.summary())
+    >>> print(result.summary().tables[1])
+    ==============================================================================
+                     coef    std err          z      P>|z|      [0.025      0.975]
+    ------------------------------------------------------------------------------
+    const[0.0]     0.1123      0.190      0.590      0.555      -0.261       0.486
+    x1[0.0]        1.2763      0.213      5.981      0.000       0.858       1.695
+    x2[0.0]        0.0270      0.201      0.134      0.893      -0.367       0.421
+    const[1.0]     0.1298      0.164      0.791      0.429      -0.192       0.452
+    x1[1.0]        0.0957      0.162      0.592      0.554      -0.221       0.412
+    x2[1.0]        1.2066      0.201      6.003      0.000       0.813       1.601
+    ==============================================================================
 
     Using formulas, which include the constant:
 
     >>> import statsmodels.api as sm
     >>> model = sm.NominalGEE.from_formula("y ~ x1 + x2", groups,
-                     data, cov_struct=ind)
+    ...                                    data, cov_struct=ind)
     >>> result = model.fit()
-    >>> print(result.summary())
+    >>> result.params.round(3)
+    Intercept[0.0]    0.112
+    x1[0.0]           1.276
+    x2[0.0]           0.027
+    Intercept[1.0]    0.130
+    x1[1.0]           0.096
+    x2[1.0]           1.207
+    dtype: float64
 
     Using the formula API:
 
     >>> import statsmodels.formula.api as smf
     >>> model = smf.nominal_gee("y ~ x1 + x2", groups, data,
-                                cov_struct=ind)
+    ...                         cov_struct=ind)
     >>> result = model.fit()
-    >>> print(result.summary())
+    >>> result.params.round(3)
+    Intercept[0.0]    0.112
+    x1[0.0]           1.276
+    x2[0.0]           0.027
+    Intercept[1.0]    0.130
+    x1[1.0]           0.096
+    x2[1.0]           1.207
+    dtype: float64
 """
 
 
@@ -3937,9 +4029,6 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
             use_t=use_t,
             attr_kwds=res_kwds,
         )
-        # for k in rslt._props:
-        #    setattr(ord_rslt, k, getattr(rslt, k))
-        # TODO: document or delete
 
         return OrdinalGEEResultsWrapper(ord_rslt)
 
@@ -3988,8 +4077,18 @@ class OrdinalGEEResults(_MulticategoryGEEResults):
         'age' is not included below in the map, it is held fixed at
         its mean value.
 
+        >>> import numpy as np
+        >>> import pandas as pd
+        >>> import statsmodels.formula.api as smf
+        >>> rng = np.random.default_rng(12345)
+        >>> data = pd.DataFrame({"age": rng.uniform(20, 60, 300),
+        ...                      "sex": rng.integers(0, 2, 300),
+        ...                      "y": rng.integers(0, 3, 300)})
+        >>> groups = np.repeat(np.arange(100), 3)
+        >>> model = smf.ordinal_gee("y ~ 0 + age + sex", groups, data)
+        >>> rslt = model.fit()
         >>> ev = [{"sex": 1}, {"sex": 0}]
-        >>> rslt.plot_distribution(exog_values=ev)
+        >>> fig = rslt.plot_distribution(exog_values=ev)
         """
 
         from statsmodels.graphics import utils as gutils
@@ -4412,6 +4511,10 @@ class NominalGEE(_MulticategoryGEE, GEE):
 
         return endog_out, exog_out, groups_out, time_out, offset_out
 
+    # A probability depends on the linear predictors of all categories, so its
+    # confidence interval is not a transformation of that of a linear predictor
+    _use_endpoint = False
+
     def predict(self, params, exog=None, exposure=None, offset=None, which="mean"):
         """
         Return the predicted category probabilities or linear predictors.
@@ -4725,9 +4828,6 @@ class NominalGEE(_MulticategoryGEE, GEE):
             use_t=use_t,
             attr_kwds=res_kwds,
         )
-        # TODO: document or delete
-        # for k in rslt._props:
-        #    setattr(nom_rslt, k, getattr(rslt, k))
 
         return NominalGEEResultsWrapper(nom_rslt)
 
@@ -4805,8 +4905,18 @@ class NominalGEEResults(_MulticategoryGEEResults):
         'age' is not included below in the map, it is held fixed at
         its mean value.
 
+        >>> import numpy as np
+        >>> import pandas as pd
+        >>> import statsmodels.formula.api as smf
+        >>> rng = np.random.default_rng(12345)
+        >>> data = pd.DataFrame({"age": rng.uniform(20, 60, 300),
+        ...                      "sex": rng.integers(0, 2, 300),
+        ...                      "y": rng.integers(0, 3, 300)})
+        >>> groups = np.repeat(np.arange(100), 3)
+        >>> model = smf.nominal_gee("y ~ age + sex", groups, data)
+        >>> rslt = model.fit()
         >>> ex = [{"sex": 1}, {"sex": 0}]
-        >>> rslt.plot_distribution(exog_values=ex)
+        >>> fig = rslt.plot_distribution(exog_values=ex)
         """
 
         from statsmodels.graphics import utils as gutils

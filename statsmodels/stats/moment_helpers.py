@@ -322,19 +322,6 @@ def mnc2mvsk(args):
     return _convert_from_multidim(res, tuple)
 
 
-# def mnc2mc(args):
-#    """convert four non-central moments to central moments
-#    """
-#    mnc, mnc2, mnc3, mnc4 = args
-#    mc = mnc
-#    mc2 = mnc2 - mnc*mnc
-#    mc3 = mnc3 - (3*mc*mc2+mc**3) # 3rd central moment
-#    mc4 = mnc4 - (4*mc*mc3+6*mc*mc*mc2+mc**4)
-#    return mc, mc2, mc
-
-# TODO: no return, did it get lost in cut-paste?
-
-
 class Cov2CorrResult(NamedTuple):
     """
     Result of :func:`cov2corr` when the standard deviations are returned.

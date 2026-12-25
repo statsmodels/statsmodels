@@ -29,6 +29,7 @@ from statsmodels.tools._validation import (
     array_like,
     bool_like,
     int_like,
+    match_by_labels,
     string_like,
 )
 from statsmodels.tools._validation.validation import _check_complex, _to_float
@@ -488,6 +489,11 @@ class ProcessMLE(base.LikelihoodModel):
                 xnames += [f"Noise{j:d}" for j in range(self.exog_noise.shape[1])]
 
         self.data.param_names = xnames
+        # The labels that covariance matches the columns of its data to
+        self._extra_columns = {
+            "scale": getattr(exog_scale, "columns", None),
+            "smooth": getattr(exog_smooth, "columns", None),
+        }
 
         if cov is None:
             cov = GaussianCovariance()
@@ -1083,10 +1089,51 @@ class ProcessMLE(base.LikelihoodModel):
         Otherwise, `scale` and `smooth` should contain data arrays whose
         columns align with the fitted scaling and smoothing parameters.
 
+        .. deprecated:: 0.16.0
+
+           The rows of pandas inputs are paired by position, and so are the
+           columns of the scale and smooth data with those of `exog_scale` and
+           `exog_smooth` of a model without formulas, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, they are matched by
+           label, as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
+
         The covariance is only for the Gaussian process and does not include
         the white noise variance.
 
         """
+        from statsmodels.base.data import _match_extra_rows
+
+        rows = {"time": time, "scale": scale_data, "smooth": smooth_data}
+        if not hasattr(self.data, "scale_model_spec"):
+            # a formula takes the columns by name
+            for name, columns in getattr(self, "_extra_columns", {}).items():
+                if columns is not None:
+                    rows[name] = match_by_labels(
+                        rows[name],
+                        names=[name],
+                        func=f"{type(self).__name__}.covariance",
+                        reference=columns,
+                        reference_name=f"the columns of exog_{name} of the model",
+                        axis=1,
+                    ).arrays[0]
+        # the first pandas input has the reference labels
+        labelled = (
+            name
+            for name, value in rows.items()
+            if isinstance(value, (pd.Series, pd.DataFrame))
+        )
+        reference = next(labelled, None)
+        if reference is not None:
+            rows = _match_extra_rows(
+                f"{type(self).__name__}.covariance",
+                rows[reference],
+                rows,
+                reference_name=f"{reference}.index",
+            )
+        time, scale_data, smooth_data = rows.values()
+
         if not hasattr(self.data, "scale_model_spec"):
             # scale and smooth use a log link to preserve positivity (see
             # class docstring), matching loglike/score's sc = exp(exog_scale
@@ -1235,6 +1282,16 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         respective scaling and smoothing formulas used to fit the model.
         Otherwise, `scale` and `smooth` should be data arrays whose
         columns align with the fitted scaling and smoothing parameters.
+
+        .. deprecated:: 0.16.0
+
+           The rows of pandas inputs are paired by position, and so are the
+           columns of the scale and smooth data with those of `exog_scale` and
+           `exog_smooth` of a model without formulas, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, they are matched by
+           label, as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
 
         """
         return self.model.covariance(

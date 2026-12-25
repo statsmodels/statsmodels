@@ -787,6 +787,11 @@ def anova_lm(*args, **kwargs):
     ...                 data=data).fit()
     >>> table = sm.stats.anova_lm(moore_lm, typ=2) # Type 2 Anova DataFrame
     >>> print(table)
+                                                   sum_sq    df          F    PR(>F)
+    C(fcategory, Sum)                           11.614700   2.0   0.276958  0.759564
+    C(partner_status, Sum)                     212.213778   1.0  10.120692  0.002874
+    C(fcategory, Sum):C(partner_status, Sum)   175.488928   2.0   4.184623  0.022572
+    Residual                                   817.763961  39.0        NaN       NaN
     """
     typ = kwargs.get("typ", 1)
 

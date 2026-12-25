@@ -221,7 +221,6 @@ z_ctt_largep = array([
 z_ctt_largep *= z_large_scaling
 
 
-# TODO: finish this and then integrate them into adf function
 def mackinnonp(teststat, regression="c", N=1, lags=None):
     """
     Return MacKinnon's approximate p-value for teststat

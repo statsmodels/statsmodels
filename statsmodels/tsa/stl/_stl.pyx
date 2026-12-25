@@ -206,14 +206,14 @@ cdef class STL(object):
     >>> import matplotlib.pyplot as plt
     >>> from pandas.plotting import register_matplotlib_converters
     >>> register_matplotlib_converters()
-    >>> data = co2.load(True).data
+    >>> data = co2.load().data
     >>> data = data.resample('ME').mean().ffill()
 
     The period (12) is automatically detected from the data's frequency ('M').
 
     >>> from statsmodels.tsa.seasonal import STL
     >>> res = STL(data).fit()
-    >>> res.plot()
+    >>> fig = res.plot()
     >>> plt.show()
 
     .. plot:: plots/stl_plot.py

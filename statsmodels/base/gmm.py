@@ -278,7 +278,9 @@ class GMM(Model):
             Number of iterations in iterated GMM. The onestep estimate can be
             obtained with maxiter=0 or 1. If maxiter is large, then the
             iteration will stop either at maxiter or on convergence of the
-            parameters (TODO: no options for convergence criteria yet.)
+            parameters, when the largest absolute change is smaller than the
+            model attribute `epsilon_iter`, by default 1e-6. This is checked
+            from the fourth iteration on.
             If `maxiter == 'cue'`, the continuously updated GMM is
             calculated which updates the weight matrix during the minimization
             of the GMM objective function. The CUE estimation uses the onestep
@@ -351,10 +353,6 @@ class GMM(Model):
         #       currently a misspelled key is not detected,
         #       because I'm still adding options
 
-        # TODO: check repeated calls to fit with different options
-        #       arguments are dictionaries, i.e., mutable
-        #       unit test if anything  is stale or spilled over.
-
         # bug: where does start come from ???
         start = start_params  # alias for renaming
         if start is None:
@@ -385,9 +383,6 @@ class GMM(Model):
                 optim_method=optim_method,
                 optim_args=optim_args,
             )
-            # TODO weights returned by fititer is inv_weights - not true anymore
-            # weights_ currently not necessary and used anymore
-            np.linalg.pinv(weights)
 
         if maxiter == "cue":
             # we have params from maxiter= 0 as starting value
@@ -486,7 +481,6 @@ class GMM(Model):
             optimizer = optimize.fmin
         elif optim_method == "bfgs":
             optimizer = optimize.fmin_bfgs
-            # TODO: add score
             optim_args["fprime"] = (
                 self.score
             )  # lambda params: self.score(params, weights)
@@ -791,13 +785,6 @@ class GMM(Model):
            and its transpose. Before, the transpose was missing, and the
            weight matrix was not symmetric.
 
-        currently a constant cutoff window is used
-        TODO: implement long-run cov estimators, kernel-based
-
-        Newey-West
-        Andrews
-        Andrews-Moy????
-
         References
         ----------
         Greene
@@ -805,7 +792,6 @@ class GMM(Model):
 
         """
         nobs, k_moms = moms.shape
-        # TODO: wargs are tuple or dict ?
         centered = not ("centered" in wargs and not wargs["centered"])
         if not centered:
             # caller does not want centered moment conditions
@@ -857,8 +843,6 @@ class GMM(Model):
 
         elif weights_method == "iid":
             # only when we have instruments and residual mom = Z * u
-            # TODO: problem we do not have params in argument
-            #       I cannot keep everything in here w/o params as argument
             u = self.get_error(params)
 
             if centered:
@@ -1064,15 +1048,6 @@ class GMMResults(LikelihoodModelResults):
         return self.q * self.model.nobs_moms
 
     def _cov_params(self, **kwds):
-        # TODO add options ???)
-        # this should use by default whatever options have been specified in
-        # fit
-
-        # TODO: do not do this when we want to change options
-        #         if hasattr(self, '_cov_params'):
-        #             # replace with decorator later
-        #             return self._cov_params
-
         # set defaults based on fit arguments
         if "wargs" not in kwds:
             # Note: we do not check the keys in wargs, use either all or nothing
@@ -1163,12 +1138,9 @@ class GMMResults(LikelihoodModelResults):
             # omegahat = self.model.calc_weightmatrix(moms, method=method, wargs=wargs)
             # has_optimal_weights = True
             # add other options, Barzen, ...  longrun var estimators
-            # TODO: this might still be inv_weights after fititer
             weights = self.weights
         else:
             pass
-            # omegahat = weights   #2 different names used,
-            # TODO: this is wrong, I need an estimate for omega
 
         if use_weights:
             # the weight matrix is the inverse of the covariance of moments
@@ -1282,7 +1254,7 @@ class GMMResults(LikelihoodModelResults):
         jdiff = jstat1 - jstat2
         df = k_moms1 - k_moms2
         if df < 0:
-            # possible nested in other way, TODO allow this or not
+            # possible nested in other way
             # flip sign instead of absolute
             df = -df
             jdiff = -jdiff

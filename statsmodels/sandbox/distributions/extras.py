@@ -1120,6 +1120,8 @@ def mvstdnormcdf(lower, upper, corrcoef, **kwds):
     Examples
     --------
 
+    >>> import numpy as np
+    >>> from statsmodels.sandbox.distributions.extras import mvstdnormcdf
     >>> print(mvstdnormcdf([-np.inf,-np.inf], [0.0,np.inf], 0.5))
     0.5
     >>> corr = [[1.0, 0, 0.5],[0,1,0],[0.5,0,1]]

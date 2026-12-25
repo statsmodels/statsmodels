@@ -67,15 +67,22 @@ def deprecated_alias(
     Instances of the `Foo` class have a `nvars` attribute, but it _should_
     be called `neqs`:
 
-    class Foo:
-        nvars = deprecated_alias('nvars', 'neqs')
-        def __init__(self, neqs):
-            self.neqs = neqs
-
+    >>> import warnings
+    >>> from statsmodels.tools._decorators import deprecated_alias
+    >>> class Foo:
+    ...     nvars = deprecated_alias('nvars', 'neqs')
+    ...     def __init__(self, neqs):
+    ...         self.neqs = neqs
     >>> foo = Foo(3)
-    >>> foo.nvars
-    __main__:1: FutureWarning: nvars is a deprecated alias for neqs
+
+    Using ``nvars`` gives a FutureWarning, which is recorded here:
+
+    >>> with warnings.catch_warnings(record=True) as caught:
+    ...     warnings.simplefilter("always")
+    ...     foo.nvars
     3
+    >>> print(caught[0].message)
+    nvars is a deprecated alias for neqs
 
     """
     if msg is None:
@@ -192,6 +199,7 @@ class cache_readonly:
 
     Examples
     --------
+    >>> from statsmodels.tools._decorators import cache_readonly
     >>> class Foo:
     ...     @cache_readonly
     ...     def bar(self):

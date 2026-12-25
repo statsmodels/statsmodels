@@ -280,7 +280,7 @@ def plot_acf(
     >>> dta = sm.datasets.sunspots.load_pandas().data
     >>> dta.index = pd.Index(sm.tsa.datetools.dates_from_range('1700', '2008'))
     >>> del dta["YEAR"]
-    >>> sm.graphics.tsa.plot_acf(dta.values.squeeze(), lags=40)
+    >>> fig = sm.graphics.tsa.plot_acf(dta.values.squeeze(), lags=40)
     >>> plt.show()
 
     .. plot:: plots/graphics_tsa_plot_acf.py
@@ -427,7 +427,7 @@ def plot_pacf(
     >>> dta = sm.datasets.sunspots.load_pandas().data
     >>> dta.index = pd.Index(sm.tsa.datetools.dates_from_range('1700', '2008'))
     >>> del dta["YEAR"]
-    >>> sm.graphics.tsa.plot_pacf(dta.values.squeeze(), lags=40, method="ywm")
+    >>> fig = sm.graphics.tsa.plot_pacf(dta.values.squeeze(), lags=40, method="ywm")
     >>> plt.show()
 
     .. plot:: plots/graphics_tsa_plot_pacf.py
@@ -543,7 +543,7 @@ def plot_ccf(
 
     >>> dta = sm.datasets.macrodata.load_pandas().data
     >>> diffed = dta.diff().dropna()
-    >>> sm.graphics.tsa.plot_ccf(diffed["unemp"], diffed["infl"])
+    >>> fig = sm.graphics.tsa.plot_ccf(diffed["unemp"], diffed["infl"])
     >>> plt.show()
     """
     fig, ax = utils.create_mpl_ax(ax)
@@ -678,7 +678,7 @@ def plot_pccf(
 
     >>> dta = sm.datasets.macrodata.load_pandas().data
     >>> diffed = dta.diff().dropna()
-    >>> sm.graphics.tsa.plot_pccf(
+    >>> fig = sm.graphics.tsa.plot_pccf(
     ...     diffed["unemp"], diffed["infl"]
     ... )
     >>> plt.show()
@@ -824,7 +824,7 @@ def plot_accf_grid(
 
     >>> dta = sm.datasets.macrodata.load_pandas().data
     >>> diffed = dta.diff().dropna()
-    >>> sm.graphics.tsa.plot_accf_grid(diffed[["unemp", "infl"]])
+    >>> fig = sm.graphics.tsa.plot_accf_grid(diffed[["unemp", "infl"]])
     >>> plt.show()
     """
     from statsmodels.tools.data import _is_using_pandas
@@ -1022,7 +1022,7 @@ def month_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
     >>> dta['YEAR'] = dta.YEAR.astype(int).astype(str)
     >>> dta = dta.set_index('YEAR').T.unstack()
     >>> dates = pd.to_datetime(list(map(lambda x: '-'.join(x) + '-1',
-    ...                                 dta.index.values)))
+    ...                                 dta.index.values)), format='%Y-%b-%d')
     >>> dta.index = pd.DatetimeIndex(dates, freq='MS')
     >>> fig = sm.graphics.tsa.month_plot(dta)
 
@@ -1114,7 +1114,7 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
     >>> dta['YEAR'] = dta.YEAR.astype(int).astype(str)
     >>> dta = dta.set_index('YEAR').T.unstack()
     >>> dates = pd.to_datetime(list(map(lambda x: '-'.join(x) + '-1',
-    ...                                 dta.index.values)))
+    ...                                 dta.index.values)), format='%Y-%b-%d')
     >>> dta.index = dates.to_period('Q')
     >>> fig = sm.graphics.tsa.quarter_plot(dta)
 

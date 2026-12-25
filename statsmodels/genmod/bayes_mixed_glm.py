@@ -215,10 +215,19 @@ _logit_example = """
     A binomial (logistic) random effects model with random intercepts
     for villages and random slopes for each year within each village:
 
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from statsmodels.genmod.api import BinomialBayesMixedGLM
+    >>> rng = np.random.default_rng(12345)
+    >>> village = rng.integers(0, 20, 200)
+    >>> year_cen = rng.uniform(-0.5, 0.5, 200)
+    >>> lpr = rng.normal(size=20)[village] + rng.normal(size=20)[village] * year_cen
+    >>> y = rng.binomial(1, 1 / (1 + np.exp(-lpr)))
+    >>> data = pd.DataFrame({"y": y, "year_cen": year_cen, "Village": village})
     >>> random = {"a": '0 + C(Village)', "b": '0 + C(Village)*year_cen'}
     >>> model = BinomialBayesMixedGLM.from_formula(
     ...     'y ~ year_cen', random, data)
-    >>> result = model.fit_vb()
+    >>> result = model.fit_vb(rng=rng)
 """
 
 # The code in the example should be identical to what appears in
@@ -227,10 +236,19 @@ _poisson_example = """
     A Poisson random effects model with random intercepts for villages
     and random slopes for each year within each village:
 
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from statsmodels.genmod.api import PoissonBayesMixedGLM
+    >>> rng = np.random.default_rng(12345)
+    >>> village = rng.integers(0, 20, 200)
+    >>> year_cen = rng.uniform(-0.5, 0.5, 200)
+    >>> lpr = rng.normal(size=20)[village] + rng.normal(size=20)[village] * year_cen
+    >>> y = rng.poisson(np.exp(lpr))
+    >>> data = pd.DataFrame({"y": y, "year_cen": year_cen, "Village": village})
     >>> random = {"a": '0 + C(Village)', "b": '0 + C(Village)*year_cen'}
     >>> model = PoissonBayesMixedGLM.from_formula(
     ...     'y ~ year_cen', random, data)
-    >>> result = model.fit_vb()
+    >>> result = model.fit_vb(rng=rng)
 """
 
 

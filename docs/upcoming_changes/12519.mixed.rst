@@ -1,0 +1,3 @@
+- ``MixedLM`` accepts a Series without a name for ``exog_re``, which raised an
+  ``IndexError``, and a Series or DataFrame whose names are not strings, which
+  raised a ``TypeError``. :pr:`12519`

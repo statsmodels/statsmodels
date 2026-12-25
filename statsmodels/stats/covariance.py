@@ -183,7 +183,6 @@ def transform_corr_normal(
             def f4(t, x):
                 return np.arcsin((3 * sin(x) - sin(3 * x)) / (4 * cos(2 * x)))
 
-            # todo check dimension, odeint return column (n, 1) array
             hmax = 1e-1
             rf1 = integrate.odeint(f1 , 0, t=t, hmax=hmax).squeeze()
             rf2 = integrate.odeint(f2 , 0, t=t, hmax=hmax).squeeze()

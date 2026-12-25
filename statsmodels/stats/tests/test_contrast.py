@@ -55,13 +55,24 @@ class TestContrast:
         term = np.column_stack((noise, self.X[:, 2]))
         c = Contrast(term, self.X)
         assert_equal(c.contrast_matrix.shape, (10,))
-
-    # TODO: this should actually test the value of the contrast, not only its dimension
+        # noise is orthogonal to X, so only the column X[:, 2] is left. A
+        # contrast is determined up to its scale.
+        assert c.rank == 1
+        matrix = c.contrast_matrix
+        # atol: the other entries are zero up to rounding
+        assert_allclose(matrix / matrix[2], np.eye(10)[2], rtol=0, atol=1e-12)
 
     def test_estimable(self):
+        # The term is a column of X2, so it is estimable although X2 is not of
+        # full rank. The minimum norm solution splits it between the two equal
+        # columns.
         X2 = np.column_stack((self.X, self.X[:, 5]))
-        Contrast(self.X[:, 5], X2)
-        # TODO: I do not think this should be estimable?  isestimable correct?
+        c = Contrast(self.X[:, 5], X2)
+        expected = np.zeros(11)
+        expected[[5, 10]] = 0.5
+        # atol: the other entries are zero up to rounding
+        assert_allclose(c.contrast_matrix, expected, rtol=0, atol=1e-12)
+        assert c.rank == 1
 
 
 def _kidney_ols(term="C(Weight)"):

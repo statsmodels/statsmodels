@@ -55,6 +55,7 @@ def trimboth(a, proportiontocut, axis=0):
 
     Examples
     --------
+    >>> import numpy as np
     >>> from statsmodels.stats.robust_compare import trimboth
     >>> a = np.arange(20)
     >>> b = trimboth(a, 0.1)

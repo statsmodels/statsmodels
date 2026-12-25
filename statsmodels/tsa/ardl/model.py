@@ -366,30 +366,40 @@ class ARDL(AutoReg):
 
     A basic model where all variables have 3 lags included
 
-    >>> ARDL(data.lrm, 3, data[["lry", "ibo", "ide"]], 3)
+    >>> mod = ARDL(data.lrm, 3, data[["lry", "ibo", "ide"]], 3)
+    >>> mod.ardl_order
+    (3, 3, 3, 3)
 
     A dictionary can be used to pass custom lag orders
 
-    >>> ARDL(data.lrm, [1, 3], exog, {"lry": 1, "ibo": 3, "ide": 2})
+    >>> mod = ARDL(data.lrm, [1, 3], exog, {"lry": 1, "ibo": 3, "ide": 2})
+    >>> mod.dl_lags
+    {'lry': [0, 1], 'ibo': [0, 1, 2, 3], 'ide': [0, 1, 2]}
 
     Setting causal removes the 0-th lag from the exogenous variables
 
     >>> exog_lags = {"lry": 1, "ibo": 3, "ide": 2}
-    >>> ARDL(data.lrm, [1, 3], exog, exog_lags, causal=True)
+    >>> mod = ARDL(data.lrm, [1, 3], exog, exog_lags, causal=True)
+    >>> mod.dl_lags
+    {'lry': [1], 'ibo': [1, 2, 3], 'ide': [1, 2]}
 
     A dictionary can also be used to pass specific lags to include.
     Sequences hold the specific lags to include, while integers are expanded
-    to include [0, 1, ..., lag]. If causal is False, then the 0-th lag is
+    to include [0, 1, ..., lag]. If causal is True, then the 0-th lag is
     excluded.
 
-    >>> ARDL(lrm, [1, 3], exog, {"lry": [0, 1], "ibo": [0, 1, 3], "ide": 2})
+    >>> mod = ARDL(lrm, [1, 3], exog, {"lry": [0, 1], "ibo": [0, 1, 3], "ide": 2})
+    >>> mod.dl_lags
+    {'lry': [0, 1], 'ibo': [0, 1, 3], 'ide': [0, 1, 2]}
 
     When using NumPy arrays, the dictionary keys are the column index.
 
     >>> import numpy as np
     >>> lrma = np.asarray(lrm)
     >>> exoga = np.asarray(exog)
-    >>> ARDL(lrma, 3, exoga, {0: [0, 1], 1: [0, 1, 3], 2: 2})
+    >>> mod = ARDL(lrma, 3, exoga, {0: [0, 1], 1: [0, 1, 3], 2: 2})
+    >>> mod.dl_lags
+    {0: [0, 1], 1: [0, 1, 3], 2: [0, 1, 2]}
     """
 
     def __init__(
@@ -3002,7 +3012,18 @@ class UECMResults(ARDLResults):
 
     def _lag_repr(self):
         """Returns poly repr of an AR, (1  -phi1 L -phi2 L^2-...)"""
-        # TODO
+        ndet = self.model._blocks["deterministic"].shape[1]
+        nlvl = self.model._blocks["levels"].shape[1]
+        params = np.asarray(self._params)
+        # the level of endog is the first of the levels, and the coefficients
+        # of its lagged differences follow the levels
+        level = params[ndet]
+        start = ndet + nlvl
+        diff = params[start : start + max(self._max_lag - 1, 0)]
+        # (1 - L) (1 - diff[0] L - ...) y[t] - level y[t-1] in levels
+        lag_repr = np.convolve([1.0, -1.0], np.r_[1.0, -diff])
+        lag_repr[1] -= level
+        return lag_repr
 
     @deprecate_kwarg("seed", "rng")
     def bounds_test(

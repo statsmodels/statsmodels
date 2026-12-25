@@ -139,7 +139,16 @@ from statsmodels.tools.sm_exceptions import (
 from statsmodels.tools.tools import maybe_unwrap_results
 
 _mice_data_example_1 = """
-    >>> imp = mice.MICEData(data)
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from statsmodels.imputation import mice
+    >>> rng = np.random.default_rng(12345)
+    >>> data = pd.DataFrame(rng.standard_normal((1000, 4)),
+    ...                     columns=['x1', 'x2', 'x3', 'x4'])
+    >>> data['y'] = data['x1'] - data['x3'] + rng.standard_normal(1000)
+    >>> data.loc[::20, "x1"] = np.nan  # some values are missing
+    >>> data.loc[3::25, "x2"] = np.nan
+    >>> imp = mice.MICEData(data, rng=rng)
     >>> imp.set_imputer('x1', formula='x2 + np.square(x2) + x3')
     >>> for j in range(20):
     ...     imp.update_all()
@@ -1355,23 +1364,35 @@ class MICEData:
 
 
 _mice_example_1 = """
-    >>> imp = mice.MICEData(data)
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> import statsmodels.api as sm
+    >>> from statsmodels.imputation import mice
+    >>> rng = np.random.default_rng(12345)
+    >>> data = pd.DataFrame(rng.standard_normal((1000, 4)),
+    ...                     columns=['x1', 'x2', 'x3', 'x4'])
+    >>> data['y'] = data['x1'] - data['x3'] + rng.standard_normal(1000)
+    >>> data.loc[::20, "x1"] = np.nan  # some values are missing
+    >>> data.loc[3::25, "x2"] = np.nan
+    >>> imp = mice.MICEData(data, rng=rng)
     >>> fml = 'y ~ x1 + x2 + x3 + x4'
-    >>> mice = mice.MICE(fml, sm.OLS, imp)
-    >>> results = mice.fit(10, 10)
-    >>> print(results.summary())
+    >>> mice_model = mice.MICE(fml, sm.OLS, imp)
+    >>> results = mice_model.fit(10, 10, use_t=False)
+    >>> summary = results.summary()
+
+    ``print(summary)`` shows a table like this one:
 
     .. literalinclude:: ../plots/mice_example_1.txt
     """
 
 _mice_example_2 = """
-    >>> imp = mice.MICEData(data)
+    >>> imp = mice.MICEData(data, rng=rng)
     >>> fml = 'y ~ x1 + x2 + x3 + x4'
-    >>> mice = mice.MICE(fml, sm.OLS, imp)
+    >>> mice_model = mice.MICE(fml, sm.OLS, imp)
     >>> results = []
     >>> for k in range(10):
-    >>>     x = mice.next_sample()
-    >>>     results.append(x)
+    ...     x = mice_model.next_sample()
+    ...     results.append(x)
     """
 
 
@@ -1815,7 +1836,7 @@ class MICE:
     {_mice_example_1}
 
     Obtain a sequence of fitted analysis models without combining
-    to obtain summary::
+    to obtain summary:
     {_mice_example_2}
     """
 

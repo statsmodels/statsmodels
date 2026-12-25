@@ -1030,9 +1030,9 @@ def cov_tyler_regularized(
         n_iter += 1
         c_inv = np.linalg.pinv(c)
         c_old = c
-        # this could be vectorized but could use a lot of memory
-        # TODO:  try to work in vectorized batches
-        c0 = kn * sum(np.outer(xi, xi) / np.inner(xi, c_inv.dot(xi)) for xi in x)
+        dist_mahal_2 = np.einsum("ij,ij->i", x @ c_inv, x)
+        xw = x / np.sqrt(dist_mahal_2)[:, None]
+        c0 = kn * xw.T @ xw
         if shrinkage_factor != 0:
             c = (1 - shrinkage_factor) * c0 + shrinkage_factor * identity
         else:
