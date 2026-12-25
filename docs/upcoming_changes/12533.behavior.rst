@@ -1,0 +1,3 @@
+- ``linear_lm`` transforms all columns of ``exog`` except constant ones. The
+  first column was assumed to be the constant, so results change if the
+  constant is in another column or there is no constant. :pr:`12533`
