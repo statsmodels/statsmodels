@@ -1734,7 +1734,8 @@ class DescStatUV(_OptFuncts):
         --------
         >>> import numpy as np
         >>> import statsmodels.api as sm
-        >>> random_numbers = np.random.standard_normal(1000)*100
+        >>> rng = np.random.default_rng(12345)
+        >>> random_numbers = rng.standard_normal(1000)*100
         >>> el_analysis = sm.emplike.DescStat(random_numbers)
         >>> hyp_test = el_analysis.test_var(9500, result_object=True)
         """
@@ -1804,12 +1805,13 @@ class DescStatUV(_OptFuncts):
         --------
         >>> import numpy as np
         >>> import statsmodels.api as sm
-        >>> random_numbers = np.random.standard_normal(100)
+        >>> rng = np.random.default_rng(12345)
+        >>> random_numbers = rng.standard_normal(100)
         >>> el_analysis = sm.emplike.DescStat(random_numbers)
         >>> el_analysis.ci_var()
-        (0.7539322567470305, 1.229998852496268)
+        (0.692341, 1.152869)
         >>> el_analysis.ci_var(.5, 2)
-        (0.7539322567469926, 1.2299988524962664)
+        (0.692341, 1.152869)
 
         Notes
         -----
@@ -2642,10 +2644,12 @@ class DescStatMV(_OptFuncts):
 
         Examples
         --------
+        >>> import numpy as np
         >>> import statsmodels.api as sm
-        >>> two_rvs = np.random.standard_normal((20,2))
+        >>> rng = np.random.default_rng(12345)
+        >>> two_rvs = rng.standard_normal((20, 2))
         >>> el_analysis = sm.emplike.DescStat(two_rvs)
-        >>> contourp = el_analysis.mv_mean_contour(-2, 2, -2, 2, .1, .1)
+        >>> contourp = el_analysis.mv_mean_contour(-1.5, 1.5, -1.5, 1.5, .1, .1)
         >>> contourp.show()
         """
         if self.endog.shape[1] != 2:
