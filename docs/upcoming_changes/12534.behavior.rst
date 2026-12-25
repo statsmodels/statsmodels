@@ -1,0 +1,2 @@
+- ``FrankCopula`` is accurate for large ``theta``. ``pdf`` could be 0 and
+  ``cdf`` infinite, and ``logpdf`` was NaN for negative ``theta``. :pr:`12534`
