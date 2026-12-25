@@ -256,9 +256,8 @@ class KDEUnivariate:
 
     >>> nobs = 300
     >>> rng = np.random.default_rng(1234)
-    >>> dens = sm.nonparametric.KDEUnivariate(rng.normal(size=nobs))
-    >>> dens.fit()
-    >>> plt.plot(dens.cdf)
+    >>> dens = sm.nonparametric.KDEUnivariate(rng.normal(size=nobs)).fit()
+    >>> lines = plt.plot(dens.cdf)
     >>> plt.show()
     """
 
