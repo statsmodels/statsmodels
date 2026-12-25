@@ -146,8 +146,8 @@ _mice_data_example_1 = """
     >>> data = pd.DataFrame(rng.standard_normal((1000, 4)),
     ...                     columns=['x1', 'x2', 'x3', 'x4'])
     >>> data['y'] = data['x1'] - data['x3'] + rng.standard_normal(1000)
-    >>> data.iloc[::20, 0] = np.nan  # some values are missing
-    >>> data.iloc[3::25, 1] = np.nan
+    >>> data.loc[::20, "x1"] = np.nan  # some values are missing
+    >>> data.loc[3::25, "x2"] = np.nan
     >>> imp = mice.MICEData(data, rng=rng)
     >>> imp.set_imputer('x1', formula='x2 + np.square(x2) + x3')
     >>> for j in range(20):
@@ -1372,8 +1372,8 @@ _mice_example_1 = """
     >>> data = pd.DataFrame(rng.standard_normal((1000, 4)),
     ...                     columns=['x1', 'x2', 'x3', 'x4'])
     >>> data['y'] = data['x1'] - data['x3'] + rng.standard_normal(1000)
-    >>> data.iloc[::20, 0] = np.nan  # some values are missing
-    >>> data.iloc[3::25, 1] = np.nan
+    >>> data.loc[::20, "x1"] = np.nan  # some values are missing
+    >>> data.loc[3::25, "x2"] = np.nan
     >>> imp = mice.MICEData(data, rng=rng)
     >>> fml = 'y ~ x1 + x2 + x3 + x4'
     >>> mice_model = mice.MICE(fml, sm.OLS, imp)
