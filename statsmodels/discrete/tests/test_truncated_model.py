@@ -2146,3 +2146,27 @@ def test_hurdle_invalid_dist_raises(name):
     for value in [None, 1, b"poisson"]:
         with pytest.raises(TypeError, match=f"{name} must be a string"):
             HurdleCountModel(endog, exog, **{name: value})
+
+
+@pytest.mark.parametrize("method", ["fit", "fit_regularized"])
+@pytest.mark.parametrize(
+    "model_class",
+    [
+        TruncatedLFPoisson,
+        TruncatedLFNegativeBinomialP,
+        TruncatedLFGeneralizedPoisson,
+        HurdleCountModel,
+    ],
+)
+def test_margeff_not_implemented(model_class, method):
+    # The truncated models returned the coefficients times the mean of the
+    # truncated distribution, which is not the derivative of that mean
+    endog, exog = _simulate_negbin_counts()
+    kwargs = {"alpha": 0.01} if method == "fit_regularized" else {}
+    with warnings.catch_warnings():
+        # The estimates are not used
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        warnings.simplefilter("ignore", HessianInversionWarning)
+        res = getattr(model_class(endog, exog), method)(disp=0, **kwargs)
+    with pytest.raises(NotImplementedError, match="Marginal effects are not"):
+        res.get_margeff()
