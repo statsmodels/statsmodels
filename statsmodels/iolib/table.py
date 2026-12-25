@@ -199,7 +199,7 @@ def csv2st(csvfile, headers=False, stubs=False, title=None):
 
 
 class SimpleTable(list):
-    """
+    r"""
     Produce a simple ASCII, CSV, HTML, or LaTeX table
 
     Constructed from a *rectangular* (2d!) array of data, not necessarily
@@ -217,12 +217,30 @@ class SimpleTable(list):
     >>> mystubs = [ "Row 1", "Row 2" ]
     >>> tbl = SimpleTable(mydata, myheaders, mystubs, title="Title")
     >>> print( tbl )
+             Title
+    =======================
+          Column 1 Column 2
+    -----------------------
+    Row 1       11       12
+    Row 2       21       22
+    -----------------------
     >>> print( tbl.as_html() )
-        # set column specific data formatting
+    <table class="simpletable">
+    <caption>Title</caption>
+    ...
+    </table>
+    >>> # set column specific data formatting
     >>> tbl = SimpleTable(mydata, myheaders, mystubs, data_fmts=["%3.2f","%d"])
     >>> print( tbl.as_csv() )
-    >>> with open('c:/temp/temp.tex','w') as fh:
-    ...    fh.write( tbl.as_latex_tabular() )
+         ,Column 1,Column 2
+    Row 1,11.00   ,12
+    Row 2,21.00   ,22
+    >>> print( tbl.as_latex_tabular() )
+    \begin{center}
+    \begin{tabular}{lcc}
+    ...
+    \end{tabular}
+    \end{center}
     """
     def __init__(self, data, headers=None, stubs=None, title="",
                  datatypes=None, csv_fmt=None, txt_fmt=None, ltx_fmt=None,
@@ -911,7 +929,19 @@ class Row(list):
 
         Examples
         --------
+        >>> from statsmodels.iolib.table import SimpleTable
+        >>> tbl = SimpleTable([[11, 12], [21, 22]], ["Column 1", "Column 2"],
+        ...                   ["Row 1", "Row 2"])
+        >>> myrow = tbl[1]  # the first row below the header
         >>> myrow.add_format('txt', row_dec_below='+-')
+        >>> print(tbl)
+        =======================
+              Column 1 Column 2
+        -----------------------
+        Row 1       11       12
+        +-+-+-+-+-+-+-+-+-+-+-+
+        Row 2       21       22
+        -----------------------
         """
         output_format = get_output_format(output_format)
         if output_format not in self.special_fmts:
