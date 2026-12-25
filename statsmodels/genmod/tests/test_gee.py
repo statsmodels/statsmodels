@@ -5217,16 +5217,68 @@ def test_margeff_numerical_derivative(margeff_independence):
         assert_allclose(marg.margeff, expected, rtol=1e-6)
 
 
-@pytest.mark.parametrize("name", ["binomial", "poisson"])
-def test_margeff_offset(margeff_independence, name):
-    # GH-2164, the offset was ignored
-    mod = margeff_independence[name][0].model
+def _fit_margeff_offset(margeff_independence, name):
+    mod = margeff_independence["binomial" if name == "binomial" else "poisson"][0].model
+    family = families.Gaussian() if name == "gaussian" else mod.family
     offset = np.linspace(-0.2, 1.5, len(mod.endog))
-    res = gee.GEE(
-        mod.endog, mod.exog, mod.groups, family=mod.family, offset=offset
+    return gee.GEE(
+        mod.endog, mod.exog, mod.groups, family=family, offset=offset
     ).fit()
+
+
+@pytest.mark.parametrize(
+    "name, method",
+    [("binomial", method) for method in ["dydx", "dyex", "eydx", "eyex"]]
+    + [("poisson", "dydx"), ("poisson", "dyex")]
+    + [("gaussian", "eydx"), ("gaussian", "eyex")],
+)
+def test_margeff_offset(margeff_independence, name, method):
+    # GH-2164, the offset was ignored
+    res = _fit_margeff_offset(margeff_independence, name)
     with pytest.raises(NotImplementedError, match="Margins with offset"):
-        res.get_margeff()
+        res.get_margeff(method=method)
+
+
+@pytest.mark.parametrize("at", ["overall", "mean", "all"])
+@pytest.mark.parametrize(
+    "name, method",
+    [
+        ("gaussian", "dydx"),
+        ("gaussian", "dyex"),
+        ("poisson", "eydx"),
+        ("poisson", "eyex"),
+    ],
+)
+def test_margeff_offset_no_effect(margeff_independence, name, method, at):
+    # the offset cancels: the effects are b, or b * x for the "ex" methods
+    res = _fit_margeff_offset(margeff_independence, name)
+    marg = res.get_margeff(at=at, method=method)
+    x = res.model.exog[:, 1:]
+    scale = x if method.endswith("ex") else np.ones_like(x)
+    if at != "all":
+        scale = scale.mean(0)
+        assert_allclose(marg.margeff_se, res.bse[1:] * scale, rtol=1e-6)
+    assert_allclose(marg.margeff, res.params[1:] * scale, rtol=1e-10)
+
+
+@pytest.mark.parametrize("name, method", [("gaussian", "dydx"), ("poisson", "eydx")])
+def test_margeff_offset_no_effect_discrete(margeff_independence, name, method):
+    # also for the discrete changes, whose standard errors are not available
+    res = _fit_margeff_offset(margeff_independence, name)
+    marg = res.get_margeff(at="all", method=method, dummy=True, count=True)
+    expected = np.tile(res.params[1:], (len(res.model.endog), 1))
+    assert_allclose(marg.margeff, expected, rtol=1e-10)
+
+
+def test_margeff_offset_zero(margeff_independence):
+    res = margeff_independence["binomial"][0]
+    mod = res.model
+    res_zero = gee.GEE(
+        mod.endog, mod.exog, mod.groups, family=mod.family, offset=np.zeros(300)
+    ).fit(cov_type="naive", ctol=1e-12)
+    assert_allclose(
+        res_zero.get_margeff().margeff, res.get_margeff().margeff, rtol=1e-10
+    )
 
 
 @pytest.mark.parametrize("dummy, count", [(True, False), (False, True), (True, True)])
