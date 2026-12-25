@@ -1880,3 +1880,24 @@ def test_sdp_bool_subplots(subplots, close_figures):
     res = get_elnino_stl()
     with pytest.raises(TypeError, match="subplots must be either"):
         seasonal_diagnostic_plot(res, period=12, subplots=subplots)
+
+
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("func", [plot_acf, plot_pacf])
+@pytest.mark.parametrize("zero", [None, 2, "False", "", 0.0])
+def test_plot_corr_zero_not_bool_warns(func, zero, close_figures):
+    x = np.random.default_rng(20261224).standard_normal(50)
+    with pytest.warns(FutureWarning, match="Passing zero of type") as record:
+        fig = func(x, lags=5, zero=zero)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    # converted as before: lag 0 is plotted only if bool(zero) is True
+    assert len(fig.axes[0].lines[-1].get_xdata()) == (6 if zero else 5)
+
+
+@pytest.mark.matplotlib
+def test_plot_accf_grid_zero_not_bool_warns(close_figures):
+    x = np.random.default_rng(20261224).standard_normal((50, 2))
+    with pytest.warns(FutureWarning, match="Passing zero of type str") as record:
+        plot_accf_grid(x, zero="no")
+    assert {w.filename for w in record} == {__file__}

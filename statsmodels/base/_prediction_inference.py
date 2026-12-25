@@ -12,6 +12,7 @@ from scipy import stats
 
 from statsmodels.base.model import _exog_is_one_column, _exog_row_labels
 from statsmodels.tools._validation import array_like, float_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 # this is similar to ContrastResults after t_test, partially copied, adjusted
@@ -405,7 +406,8 @@ class PredictionResultsMean(PredictionResultsBase):
             If method is "delta", then the delta-method is used. The confidence
             interval in this case might reach outside the range of the
             prediction, for example probabilities larger than one or smaller
-            than zero.
+            than zero. "delta" is always used if a prediction depends on more
+            than one linear predictor, as the probabilities of ``NominalGEE``.
         alpha : float, optional
             The significance level for the confidence interval.
             ie., The default `alpha` = .05 returns a 95% confidence interval.
@@ -425,8 +427,12 @@ class PredictionResultsMean(PredictionResultsBase):
         if not 0 < alpha < 1:
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
-        tmp = np.linspace(0, 1, 6)
-        is_linear = (self.link.inverse(tmp) == tmp).all()
+        if self.link is None:
+            # there is no endpoint transformation
+            method, is_linear = "delta", False
+        else:
+            tmp = np.linspace(0, 1, 6)
+            is_linear = (self.link.inverse(tmp) == tmp).all()
         if method == "endpoint" and not is_linear:
             ci_linear = self.linpred.conf_int(alpha=alpha, obs=False)
             ci = self.link.inverse(ci_linear)
@@ -619,8 +625,20 @@ def get_prediction_glm(
 
     covb = self.cov_params()
 
-    link_deriv = self.model.family.link.inverse_deriv(linpred.predicted_mean)
-    var_pred_mean = link_deriv**2 * (exog * np.dot(covb, exog.T).T).sum(1)
+    if getattr(self.model, "_use_endpoint", True):
+        link_deriv = self.model.family.link.inverse_deriv(linpred.predicted_mean)
+        var_pred_mean = link_deriv**2 * (exog * np.dot(covb, exog.T).T).sum(1)
+    else:
+        # the mean of a row depends on the linear predictors of several rows, and
+        # there is no endpoint transformation
+        lin_pred = self.model.predict(
+            self.params,
+            None if use_model_exog else exog,
+            **{**pred_kwds, "which": "linear"},
+        )
+        deriv = self.model.mean_deriv(exog, lin_pred)
+        var_pred_mean = (deriv * np.dot(covb, deriv.T).T).sum(1)
+        link = None
     var_resid = self.scale  # self.mse_resid / weights
 
     # TODO: check that we have correct scale, Refactor scale #???
@@ -631,7 +649,7 @@ def get_prediction_glm(
     dist = ["norm", "t"][self.use_t]
     # same df as conf_int, e.g. n_groups - 1 with cluster robust cov_type
     df = getattr(self, "df_resid_inference", self.df_resid)
-    if linpred is None:
+    if linpred is None and link is not None:
         linpred = self.get_prediction_linear(
             exog=exog, transform=transform, row_labels=row_labels, pred_kwds=pred_kwds
         )
@@ -1042,7 +1060,10 @@ def get_prediction(
             # defaulting to log link for count models
             import warnings
 
-            warnings.warn("using default log-link in get_prediction", stacklevel=2)
+            warnings.warn(
+                "using default log-link in get_prediction",
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
             from statsmodels.genmod.families import links
 
             link = links.Log()
@@ -1054,6 +1075,23 @@ def get_prediction(
             link=link,
             pred_kwds=pred_kwds,
             index=index,
+        )
+
+    elif (which == "mean") and (average is False):
+        # delta method, the endpoint transformation is not valid
+        mean = get_prediction_glm(
+            self,
+            exog=exog,
+            transform=transform,
+            row_labels=row_labels,
+            pred_kwds=pred_kwds,
+        )
+        res = PredictionResultsBase(
+            mean.predicted,
+            mean.var_pred,
+            df=mean.df,
+            dist=["norm", "t"][self.use_t],
+            row_labels=mean.row_labels,
         )
 
     else:

@@ -4,7 +4,7 @@ import numpy as np
 from scipy.stats import norm, scoreatpercentile
 
 from statsmodels.nonparametric import kde_kernels as kernels
-from statsmodels.tools._validation import array_like, float_like
+from statsmodels.tools._validation import array_like, float_like, string_like
 
 
 def _select_sigma(x, percentile=25):
@@ -362,9 +362,7 @@ def select_bandwidth(x, bw, kernel, *, weights=None):
     Akinshin, A. (2023) "Weighted quantile estimators." arXiv:2304.07265.
     Kish, L. (1965) Survey Sampling. New York: Wiley.
     """
-    bw = bw.lower()
-    if bw not in bandwidth_funcs:
-        raise ValueError(f"Bandwidth {bw} not understood")
+    bw = string_like(bw, "bw", options=tuple(bandwidth_funcs))
     if weights is None:
         bandwidth = bandwidth_funcs[bw](x, kernel)
     else:

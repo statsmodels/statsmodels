@@ -11,6 +11,8 @@ import warnings
 import numpy as np
 from scipy import stats
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 
 def _warn_deprecated(name, replacement):
     warnings.warn(
@@ -18,7 +20,7 @@ def _warn_deprecated(name, replacement):
         f"be removed in statsmodels 0.18.0. Use {replacement} "
         "instead.",
         FutureWarning,
-        stacklevel=3,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 

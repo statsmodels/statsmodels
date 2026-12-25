@@ -4,7 +4,7 @@ Empirical CDF Functions
 import numpy as np
 from scipy.interpolate import interp1d
 
-from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools._validation.validation import _to_float
 
 
@@ -46,6 +46,10 @@ class StepFunction:
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released. ``y`` can still be complex.
 
+       The case of `side` is ignored, ``"Left"`` was accepted and then raised a
+       ``ValueError`` when the function was evaluated. A `side` that is not a
+       string raises a ``TypeError``.
+
     Examples
     --------
     >>> import numpy as np
@@ -71,10 +75,7 @@ class StepFunction:
 
     def __init__(self, x, y, ival=0., sorted=False, side="left"):
 
-        if side.lower() not in ["right", "left"]:
-            msg = "side can take the values 'right' or 'left'"
-            raise ValueError(msg)
-        self.side = side
+        self.side = string_like(side, "side", options=("right", "left"))
 
         _x = array_like(
             x, "x", dtype=None, mindim=0, shape=(None,), allow_complex=False

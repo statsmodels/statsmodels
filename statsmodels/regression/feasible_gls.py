@@ -12,6 +12,7 @@ import numpy as np
 
 from statsmodels.regression.linear_model import GLS, OLS, WLS
 from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def atleast_2dcols(x):
@@ -46,7 +47,7 @@ def atleast_2dcols(x):
         "0.18 is released. Use np.asarray(x), and x[:, None] for a 1-d x, "
         "instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return array_like(x, "x", dtype=None, mindim=2)
 
@@ -86,7 +87,7 @@ class GLSHet2(GLS):
             "is released. If you rely on this class, please open an issue "
             "at https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self.exog_var = array_like(exog_var, "exog_var", dtype=None, mindim=2)
         super(self.__class__, self).__init__(endog, exog, sigma=sigma)
@@ -219,7 +220,7 @@ class GLSHet(WLS):
             "is released. If you rely on this class, please open an issue "
             "at https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         # None is kept: exog_var is only used from the second iteration of
         # iterative_fit

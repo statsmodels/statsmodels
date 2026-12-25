@@ -238,7 +238,7 @@ def match_by_labels(
     reference_name: str | None = None,
     axis: int | tuple[int, int] | list = 0,
     always: bool = False,
-    stacklevel: int | None = 2,
+    stacklevel: int | None = None,
 ) -> LabelMatch:
     """
     Pair inputs that carry pandas labels by label or by position
@@ -285,10 +285,9 @@ def match_by_labels(
         keep.
     stacklevel : int or None, optional
         The stack level of the warning, counted from the calling function:
-        the default, 2, points at the line that calls it. None points at the
-        first caller outside statsmodels, where modules in a ``tests``
-        package count as user code; use it in statsmodels functions that
-        other statsmodels functions call.
+        2 points at the line that calls it. The default, None, points at
+        the first caller outside statsmodels, or further out, where modules
+        in a ``tests`` package count as user code.
 
     Returns
     -------
@@ -459,7 +458,8 @@ def match_by_labels(
                     "which will raise a ValueError"
                 )
         if stacklevel is None:
-            level = _stacklevel_outside_statsmodels()
+            # never below the caller of the function that calls this one
+            level = max(_stacklevel_outside_statsmodels(), 3)
         else:
             level = stacklevel + 1
         warnings.warn(

@@ -25,7 +25,13 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools._validation import array_like, bool_like, int_like
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    int_like,
+    match_by_labels,
+    string_like,
+)
 from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.rng_qrng import check_random_state
@@ -33,6 +39,7 @@ from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     MissingDataError,
     ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 
@@ -244,10 +251,9 @@ def _handle_missing(endog, exog, extra, missing, missing_idx):
     rows that a formula already dropped from endog and exog; the extra
     arrays still have these rows.
     """
-    if missing not in ("none", "drop", "raise"):
-        raise ValueError(
-            f"missing must be one of 'none', 'drop', or 'raise', got {missing!r}"
-        )
+    missing = string_like(
+        missing, "missing", options=("none", "drop", "raise"), lower=False
+    )
     if missing == "none":
         return endog, exog, extra
 
@@ -379,7 +385,20 @@ class ProcessMLE(base.LikelihoodModel):
        nonzero imaginary part is deprecated and gives a ``FutureWarning``. It will
        raise a ``TypeError`` after statsmodels 0.18 is released.
 
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame for ``exog_scale``, ``exog_smooth``, ``exog_noise``,
+       ``time`` or ``groups`` is paired with endog by position, with a
+       ``LabelMatchingWarning`` where matching by label would change the
+       result. After statsmodels 0.18 is released, it is matched by label,
+       as now with the option ``future.match_labels``, see
+       :ref:`labelled_inputs`.
+
     """
+
+    # inputs with one row for each observation, see Model._row_inputs; the
+    # other design matrices of from_formula have the rows of the data
+    _row_inputs = ("time", "groups")
 
     def __init__(
         self,
@@ -393,6 +412,7 @@ class ProcessMLE(base.LikelihoodModel):
         cov=None,
         **kwargs,
     ):
+        from statsmodels.base.data import _match_extra_rows
 
         exog_scale = _check_complex(exog_scale, "exog_scale")
         exog_smooth = _check_complex(exog_smooth, "exog_smooth")
@@ -407,6 +427,7 @@ class ProcessMLE(base.LikelihoodModel):
             "time": time,
             "groups": groups,
         }
+        extra = _match_extra_rows(type(self).__name__, endog, extra, kwargs)
         endog, exog, extra = _handle_missing(endog, exog, extra, missing, missing_idx)
         exog_scale = extra["exog_scale"]
         exog_smooth = extra["exog_smooth"]
@@ -468,6 +489,11 @@ class ProcessMLE(base.LikelihoodModel):
                 xnames += [f"Noise{j:d}" for j in range(self.exog_noise.shape[1])]
 
         self.data.param_names = xnames
+        # The labels that covariance matches the columns of its data to
+        self._extra_columns = {
+            "scale": getattr(exog_scale, "columns", None),
+            "smooth": getattr(exog_smooth, "columns", None),
+        }
 
         if cov is None:
             cov = GaussianCovariance()
@@ -613,10 +639,18 @@ class ProcessMLE(base.LikelihoodModel):
            were ignored, raise a TypeError.
         """
         if subset is not None:
-            warnings.warn("'subset' is ignored", ValueWarning, stacklevel=2)
+            warnings.warn(
+                "'subset' is ignored",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         if drop_cols is not None:
-            warnings.warn("'drop_cols' is ignored", ValueWarning, stacklevel=2)
+            warnings.warn(
+                "'drop_cols' is ignored",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         if isinstance(time, str):
             time = np.asarray(data[time])
@@ -943,7 +977,7 @@ class ProcessMLE(base.LikelihoodModel):
                 "arguments are deprecated and will raise a TypeError after "
                 "statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if "verbose" in kwargs:
@@ -992,7 +1026,11 @@ class ProcessMLE(base.LikelihoodModel):
                     msg += f", |gradient|={np.sqrt(np.sum(f.jac**2)):.6f}"
                 if j < len(method) - 1:
                     msg += f", trying {method[j + 1]} next..."
-                warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    ConvergenceWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
             if np.isfinite(f.x).all():
                 start_params = f.x
@@ -1051,10 +1089,51 @@ class ProcessMLE(base.LikelihoodModel):
         Otherwise, `scale` and `smooth` should contain data arrays whose
         columns align with the fitted scaling and smoothing parameters.
 
+        .. deprecated:: 0.16.0
+
+           The rows of pandas inputs are paired by position, and so are the
+           columns of the scale and smooth data with those of `exog_scale` and
+           `exog_smooth` of a model without formulas, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, they are matched by
+           label, as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
+
         The covariance is only for the Gaussian process and does not include
         the white noise variance.
 
         """
+        from statsmodels.base.data import _match_extra_rows
+
+        rows = {"time": time, "scale": scale_data, "smooth": smooth_data}
+        if not hasattr(self.data, "scale_model_spec"):
+            # a formula takes the columns by name
+            for name, columns in getattr(self, "_extra_columns", {}).items():
+                if columns is not None:
+                    rows[name] = match_by_labels(
+                        rows[name],
+                        names=[name],
+                        func=f"{type(self).__name__}.covariance",
+                        reference=columns,
+                        reference_name=f"the columns of exog_{name} of the model",
+                        axis=1,
+                    ).arrays[0]
+        # the first pandas input has the reference labels
+        labelled = (
+            name
+            for name, value in rows.items()
+            if isinstance(value, (pd.Series, pd.DataFrame))
+        )
+        reference = next(labelled, None)
+        if reference is not None:
+            rows = _match_extra_rows(
+                f"{type(self).__name__}.covariance",
+                rows[reference],
+                rows,
+                reference_name=f"{reference}.index",
+            )
+        time, scale_data, smooth_data = rows.values()
+
         if not hasattr(self.data, "scale_model_spec"):
             # scale and smooth use a log link to preserve positivity (see
             # class docstring), matching loglike/score's sc = exp(exog_scale
@@ -1161,12 +1240,16 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         """
         if not transform:
             warnings.warn(
-                "'transform=False' is ignored in predict", ValueWarning, stacklevel=2
+                "'transform=False' is ignored in predict",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if len(args) > 0 or len(kwargs) > 0:
             warnings.warn(
-                "extra arguments ignored in 'predict'", ValueWarning, stacklevel=2
+                "extra arguments ignored in 'predict'",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         return self.model.predict(self.params, exog)
@@ -1199,6 +1282,16 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         respective scaling and smoothing formulas used to fit the model.
         Otherwise, `scale` and `smooth` should be data arrays whose
         columns align with the fitted scaling and smoothing parameters.
+
+        .. deprecated:: 0.16.0
+
+           The rows of pandas inputs are paired by position, and so are the
+           columns of the scale and smooth data with those of `exog_scale` and
+           `exog_smooth` of a model without formulas, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, they are matched by
+           label, as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
 
         """
         return self.model.covariance(

@@ -3,6 +3,7 @@ import warnings
 import numpy as np
 
 from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from ._analytic_rotation import target_rotation
 from ._gpa_rotation import (
@@ -301,7 +302,7 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
                 "and is ignored, the gpa algorithm is used. After statsmodels "
                 "0.18 is released, this will raise a ValueError.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             algorithm = "gpa"
         algorithm_kwargs["algorithm"] = algorithm

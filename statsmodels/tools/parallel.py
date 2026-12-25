@@ -13,6 +13,7 @@ changes for statsmodels (Josef Perktold)
 
 from statsmodels.tools.sm_exceptions import (
     ModuleUnavailableWarning,
+    _stacklevel_outside_statsmodels,
     module_unavailable_doc,
 )
 
@@ -75,7 +76,7 @@ def parallel_func(func, n_jobs, verbose=5):
                 warnings.warn(
                     module_unavailable_doc.format("multiprocessing"),
                     ModuleUnavailableWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
                 n_jobs = 1
 
@@ -85,7 +86,7 @@ def parallel_func(func, n_jobs, verbose=5):
         warnings.warn(
             module_unavailable_doc.format("joblib"),
             ModuleUnavailableWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         n_jobs = 1
         my_func = func

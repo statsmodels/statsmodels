@@ -10,6 +10,7 @@ import scipy.linalg
 from statsmodels.tools._validation import array_like, int_like, string_like
 from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.data import _is_using_pandas
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def asstr2(s):
@@ -37,7 +38,7 @@ def asstr2(s):
         "asstr2 is deprecated and will be removed after statsmodels 0.18 is "
         'released. Use str, or bytes.decode("latin1") for bytes.',
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     if isinstance(s, str):
         return s
@@ -78,18 +79,19 @@ def drop_missing(y, x=None, axis=1):
 
     .. versionchanged:: 0.16.0
        A negative `axis` works. It used to raise an error.
+
+       A scalar `y` is used as a single observation, it raised an error before.
+       None raises a ``TypeError``. A DataFrame with a nullable dtype, such as
+       ``Float64``, that holds missing values can be used, it raised a
+       ``TypeError`` before.
     """
-    y = np.asarray(y)
-    if y.ndim == 1:
-        y = y[:, None]
+    y = array_like(y, "y", dtype=None, mindim=2)
     axis = normalize_axis_index(int_like(axis, "axis", strict=True), 2)
     # ``axis`` is reduced when looking for missing values, so the observations
     # that are kept must be selected along the other axis.
     keep_axis = 1 - axis
     if x is not None:
-        x = np.array(x)
-        if x.ndim == 1:
-            x = x[:, None]
+        x = array_like(x, "x", dtype=None, mindim=2)
         keepidx = np.logical_and(~np.isnan(y).any(axis), ~np.isnan(x).any(axis))
         return (
             np.compress(keepidx, y, axis=keep_axis),

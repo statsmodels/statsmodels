@@ -10,6 +10,7 @@ import pandas as pd
 from statsmodels.tools._validation import (
     PandasWrapper,
     array_like,
+    dict_like,
     is_int_like,
     string_like,
 )
@@ -1133,6 +1134,162 @@ class SARIMAXSpecification:
             else:
                 names.append(f"trend.{i:d}")
         return names
+
+    def validate_fixed_params(self, fixed_params):
+        """
+        Validate the names and values of fixed parameters
+
+        Parameters
+        ----------
+        fixed_params : dict
+            Dictionary with names of fixed parameters as keys (e.g. 'ar.L1',
+            'ma.L2'), which correspond to `SARIMAXSpecification.param_names`.
+            Dictionary values are the values of the associated fixed
+            parameters.
+
+        Raises
+        ------
+        TypeError
+            If `fixed_params` is not a dictionary.
+        ValueError
+            If `fixed_params` includes names that are not in `param_names`,
+            or includes values that are not finite real numbers or, for
+            'sigma2', are negative.
+
+        Notes
+        -----
+        This checks the names and the values of the fixed parameters, but not
+        whether the parameters imply a stationary and invertible process; use
+        `validate_params` for this. If the specification has
+        `concentrate_scale=True`, then 'sigma2' is not a parameter and cannot
+        be fixed.
+
+        .. versionadded:: 0.16.0
+
+        Examples
+        --------
+        >>> spec = SARIMAXSpecification(ar_order=1)
+        >>> spec.validate_fixed_params({"ar.L1": 0.5, "sigma2": 2})
+        >>> spec.validate_fixed_params({"ar.L2": 0.5})
+        Traceback (most recent call last):
+        ...
+        ValueError: Invalid fixed parameter(s): ['ar.L2']. Please select among
+        ['ar.L1', 'sigma2'].
+        >>> spec.validate_fixed_params({"ar.L1": np.nan})
+        Traceback (most recent call last):
+        ...
+        ValueError: Parameters vector for fixed parameters includes NaN or Inf
+        values.
+        """
+        # 1. validate type
+        fixed_params = dict_like(fixed_params, "fixed_params")
+
+        if len(fixed_params) == 0:
+            return
+
+        # 2. validate names
+        invalid_param_names = set(fixed_params) - set(self.param_names)
+        if len(invalid_param_names) > 0:
+            raise ValueError(
+                f"Invalid fixed parameter(s): {sorted(invalid_param_names)}."
+                f" Please select among {sorted(self.param_names)}."
+            )
+
+        # 3. validate values
+        validate_basic(
+            list(fixed_params.values()), len(fixed_params),
+            allow_infnan=False, title="fixed parameters"
+        )
+        if "sigma2" in fixed_params and fixed_params["sigma2"] < 0:
+            raise ValueError(
+                "Fixed value for parameter 'sigma2' cannot be negative."
+            )
+
+    def split_fixed_params(self, fixed_params):
+        """
+        Split fixed parameters by type
+
+        Parameters
+        ----------
+        fixed_params : dict
+            Dictionary with names of fixed parameters as keys (e.g. 'ar.L1',
+            'ma.L2'), which correspond to `SARIMAXSpecification.param_names`.
+            Dictionary values are the values of the associated fixed
+            parameters.
+
+        Returns
+        -------
+        split_fixed_params : dict
+            Dictionary with keys 'exog_params', 'ar_params', 'ma_params',
+            'seasonal_ar_params', 'seasonal_ma_params', and (unless
+            `concentrate_scale=True`) 'sigma2'. Except for 'sigma2', the values
+            are arrays with the values of the fixed parameters of that type, in
+            the order of the parameters. The value of 'sigma2' is the fixed
+            value, or None if it is not fixed.
+        split_is_fixed_param : dict
+            Dictionary with the same keys. Except for 'sigma2', the values are
+            boolean arrays that indicate which parameters of that type are
+            fixed. The value of 'sigma2' is a bool.
+
+        Notes
+        -----
+        The names in `fixed_params` are not validated; use
+        `validate_fixed_params` for this.
+
+        .. versionadded:: 0.16.0
+
+        Examples
+        --------
+        >>> spec = SARIMAXSpecification(ar_order=1, ma_order=2)
+        >>> values, is_fixed = spec.split_fixed_params({"ar.L1": 1, "ma.L2": 2})
+        >>> values
+        {'exog_params': array([], dtype=float64),
+         'ar_params': array([1.]),
+         'ma_params': array([2.]),
+         'seasonal_ar_params': array([], dtype=float64),
+         'seasonal_ma_params': array([], dtype=float64),
+         'sigma2': None}
+        >>> is_fixed
+        {'exog_params': array([], dtype=bool),
+         'ar_params': array([ True]),
+         'ma_params': array([False,  True]),
+         'seasonal_ar_params': array([], dtype=bool),
+         'seasonal_ma_params': array([], dtype=bool),
+         'sigma2': False}
+        """
+        is_fixed_param = [
+            param_name in fixed_params for param_name in self.param_names
+        ]
+        split_is_fixed_param = {
+            name: val.astype(bool)
+            for name, val in self.split_params(is_fixed_param).items()
+            if name != "sigma2"
+        }
+
+        dense_fixed_params = [
+            fixed_params.get(param_name, np.nan)
+            for param_name in self.param_names
+        ]
+        split_dense_fixed_params = {
+            name: val
+            for name, val in self.split_params(
+                dense_fixed_params, allow_infnan=True
+            ).items()
+            if name != "sigma2"
+        }
+
+        # Keep only the fixed values
+        split_fixed_params = {
+            name: val[split_is_fixed_param[name]]
+            for name, val in split_dense_fixed_params.items()
+        }
+
+        # Handle sigma2 separately
+        if "sigma2" in self.param_names:
+            split_is_fixed_param["sigma2"] = "sigma2" in fixed_params
+            split_fixed_params["sigma2"] = fixed_params.get("sigma2", None)
+
+        return split_fixed_params, split_is_fixed_param
 
     def __repr__(self):
         """Represent SARIMAXSpecification object as a string"""

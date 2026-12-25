@@ -14,6 +14,7 @@ import numpy as np
 from pandas import Index, read_csv, read_stata
 
 from statsmodels.tools._validation import is_int_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def webuse(data, baseurl="https://www.stata-press.com/data/r11/", as_df=None):
@@ -56,10 +57,15 @@ def webuse(data, baseurl="https://www.stata-press.com/data/r11/", as_df=None):
             "deprecated and will be removed after statsmodels 0.18 is "
             "released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     url = urljoin(baseurl, data+".dta")
-    return read_stata(url)
+    try:
+        return read_stata(url)
+    except HTTPError as err:
+        # An HTTPError is also an open response
+        err.close()
+        raise
 
 
 class Dataset(dict):
@@ -318,7 +324,13 @@ def _urlopen_cached(url, cache):
         if xmlhttprequest is not None:
             data = _xmlhttprequest_read(xmlhttprequest, url)
         else:
-            data = urlopen(url, timeout=3).read()
+            try:
+                with urlopen(url, timeout=3) as response:
+                    data = response.read()
+            except HTTPError as err:
+                # An HTTPError is also an open response
+                err.close()
+                raise
 
         if cache is not None:  # then put it in the cache
             _cache_it(data, cache_path)
@@ -511,7 +523,7 @@ def check_internet(url=None):
         "deprecated and will be removed after statsmodels 0.18 is released. "
         "Open the url with urllib.request.urlopen instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return _check_internet(url)
 
@@ -532,10 +544,14 @@ def _check_internet(url=None):
     """
     url = "https://github.com" if url is None else url
     try:
-        urlopen(url)
+        with urlopen(url):
+            return True
+    except HTTPError as err:
+        # An HTTPError is also an open response
+        err.close()
+        return False
     except URLError:
         return False
-    return True
 
 
 def strip_column_names(df):

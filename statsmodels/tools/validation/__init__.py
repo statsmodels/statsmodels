@@ -21,13 +21,14 @@ from statsmodels.tools._validation.validation import (
     required_int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 warnings.warn(
     "statsmodels.tools.validation is deprecated and will be removed after "
     "statsmodels 0.18 is released. Its validation helpers are internal to "
     "statsmodels and have no public replacement.",
     FutureWarning,
-    stacklevel=2,
+    stacklevel=_stacklevel_outside_statsmodels(),
 )
 
 __all__ = [

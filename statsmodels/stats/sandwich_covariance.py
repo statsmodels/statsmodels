@@ -118,7 +118,10 @@ from statsmodels.tools._validation import (
     string_like,
 )
 from statsmodels.tools.grouputils import combine_indices, group_sums
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 __all__ = [
     "cov_cluster",
@@ -818,11 +821,12 @@ def S_hac_simple(x, nlags=None, weights_func=weights_bartlett):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+       A scalar ``x`` is used as a single observation, it raised an
+       ``IndexError`` before.
+
     """
 
-    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
-    if x.ndim == 1:
-        x = x[:, None]
+    x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
     n_periods = x.shape[0]
     nlags = int_like(nlags, "nlags", optional=True)
     if nlags is not None and nlags < 0:
@@ -868,10 +872,10 @@ def S_white_simple(x):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+       A scalar ``x`` gives a (1, 1) array instead of a scalar.
+
     """
-    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
-    if x.ndim == 1:
-        x = x[:, None]
+    x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
     return np.dot(x.T, x)
 
 
@@ -972,7 +976,7 @@ def cov_crosssection_0(results, group):
         "cov_crosssection_0 is deprecated and will be removed in statsmodels "
         "0.18.0. Use cov_cluster instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
     # TODO: currently used version of groupsums requires 2d resid
@@ -1460,7 +1464,7 @@ def _check_panel_use_correction(use_correction):
             "ValueError in statsmodels 0.18.0. Use False for no correction, or "
             '"hac" or "cluster".',
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
 

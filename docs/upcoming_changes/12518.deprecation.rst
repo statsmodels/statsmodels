@@ -1,0 +1,6 @@
+- The ``offset`` of ``Logit``, ``Probit`` and ``OrderedModel``, the ``groups``
+  of ``QIF``, the ``time``, ``groups``, ``exog_scale``, ``exog_smooth`` and
+  ``exog_noise`` of ``ProcessMLE`` and the ``weights`` of ``get_prediction`` of
+  the linear models are paired by position and give a ``LabelMatchingWarning``
+  where matching by label, which they will do after statsmodels 0.18 is
+  released, would change the result. :pr:`12518`

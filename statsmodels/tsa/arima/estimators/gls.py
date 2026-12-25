@@ -11,7 +11,11 @@ import numpy as np
 
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._validation.validation import _check_complex
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch, add_constant
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.estimators.burg import burg
@@ -36,6 +40,7 @@ def gls(
     tolerance=1e-8,
     arma_estimator="innovations_mle",
     arma_estimator_kwargs=None,
+    fixed_params=None,
 ):
     """
     Estimate ARMAX parameters by GLS
@@ -87,6 +92,18 @@ def gls(
         The default is 'innovations_mle'.
     arma_estimator_kwargs : dict, optional
         Arguments to pass to the ARMA estimator.
+    fixed_params : dict, optional
+        Dictionary with names of fixed parameters as keys (e.g., 'const',
+        'x1', 'ar.L1', 'ma.L2', 'sigma2'), which correspond to
+        ``SARIMAXSpecification.param_names`` of the specification of the
+        model, with the constant, if included, named 'const'. Dictionary
+        values are the values of the associated fixed parameters. The
+        parameters are fixed at these values in all iterations, and the other
+        parameters are estimated given them. At least one parameter must be
+        free. Default is None, which fixes no parameters. See the Notes for
+        the details.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -138,6 +155,20 @@ def gls(
     is then the drift per unit of the column, so it can represent drift in an
     ARIMA(p, 1, q) model. After a second difference the column is zero and
     cannot be estimated.
+
+    Fixed regression coefficients are subtracted from `endog`, and from the
+    transformed `endog` of each GLS step, and the free coefficients are
+    estimated by least squares on the remainder. Fixed AR and MA parameters
+    are passed to the ARMA estimator, which must then be 'innovations_mle',
+    'statespace' or 'hannan_rissanen'; the other estimators do not support
+    fixed parameters. A fixed 'sigma2' is passed to the 'innovations_mle' and
+    'statespace' estimators, for which the variance is a parameter of the
+    likelihood. The estimates of the other ARMA parameters by the other
+    estimators do not depend on it, and the variance in the result is
+    replaced by the fixed value. When the ARMA parameters are estimated with
+    'innovations_mle', the stationarity of the fixed AR parameters together
+    with the free ones is not enforced during the optimization (see the Notes
+    of ``innovations_mle``).
 
     .. versionchanged:: 0.16.0
 
@@ -193,7 +224,7 @@ def gls(
             " differenced to eliminate integration prior to GLS"
             " parameter estimation.",
             SpecificationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         endog = diff(
             endog,
@@ -214,11 +245,67 @@ def gls(
     if arma_estimator_kwargs is None:
         arma_estimator_kwargs = {}
 
+    # Validate and split the fixed parameters. The fixed regression
+    # coefficients are handled here, while the fixed ARMA parameters and the
+    # fixed variance are handled by the ARMA estimator.
+    fixed_params = {} if fixed_params is None else fixed_params
+    spec.validate_fixed_params(fixed_params)
+    if len(fixed_params) == spec.k_params:
+        raise ValueError(
+            "At least one parameter must be free, but all parameters are"
+            " fixed."
+        )
+    fixed_values, is_fixed = spec.split_fixed_params(fixed_params)
+    exog_is_fixed = is_fixed["exog_params"]
+    exog_fixed_values = fixed_values["exog_params"]
+    fixed_sigma2 = fixed_values["sigma2"]
+    fixed_arma_params = {
+        name: value
+        for name, value in fixed_params.items()
+        if name not in spec.exog_names and name != "sigma2"
+    }
+    if fixed_arma_params and arma_estimator not in (
+        "innovations_mle",
+        "statespace",
+        "hannan_rissanen",
+    ):
+        raise ValueError(
+            f'The arma_estimator "{arma_estimator}" does not support fixed'
+            " AR or MA parameters. Use 'innovations_mle', 'statespace' or"
+            " 'hannan_rissanen'."
+        )
+    # The parameters that the ARMA estimator fixes. The variance is not a
+    # parameter of the other estimators (see the Notes).
+    estimator_fixed_params = dict(fixed_arma_params)
+    if fixed_sigma2 is not None and arma_estimator in (
+        "innovations_mle",
+        "statespace",
+    ):
+        estimator_fixed_params["sigma2"] = fixed_sigma2
+    arma_kwargs = dict(arma_estimator_kwargs)
+    if estimator_fixed_params:
+        if "fixed_params" in arma_kwargs:
+            raise ValueError(
+                "fixed_params cannot be given in both arma_estimator_kwargs"
+                " and the fixed_params argument."
+            )
+        arma_kwargs["fixed_params"] = estimator_fixed_params
+
+    def _regress(y, x):
+        # Least squares of y on x for the free coefficients, given the fixed
+        # coefficients. Returns all coefficients and the residual variance.
+        params = np.zeros(x.shape[1])
+        params[exog_is_fixed] = exog_fixed_values
+        if np.all(exog_is_fixed):
+            return params, np.mean((y - x @ params) ** 2)
+        y = y - x[:, exog_is_fixed] @ exog_fixed_values
+        res = OLS(y, x[:, ~exog_is_fixed]).fit()
+        params[~exog_is_fixed] = res.params
+        return params, res.scale
+
     # Step 1: OLS
-    mod_ols = OLS(endog, exog)
-    res_ols = mod_ols.fit()
-    exog_params = res_ols.params
-    resid = res_ols.resid
+    exog_params, scale = _regress(endog, exog)
+    resid = endog - np.dot(exog, exog_params)
 
     # 0th iteration parameters
     p = SARIMAXParams(spec=spec)
@@ -231,7 +318,7 @@ def gls(
         p.ma_params = np.zeros(spec.k_ma_params)
     if spec.max_seasonal_ma_order > 0:
         p.seasonal_ma_params = np.zeros(spec.k_seasonal_ma_params)
-    p.sigma2 = res_ols.scale
+    p.sigma2 = scale if fixed_sigma2 is None else fixed_sigma2
 
     ar_params = p.ar_params
     seasonal_ar_params = p.seasonal_ar_params
@@ -280,7 +367,7 @@ def gls(
                 ar_order=spec.ar_order,
                 ma_order=spec.ma_order,
                 demean=False,
-                **arma_estimator_kwargs,
+                **arma_kwargs,
             )
             p_arma, res_arma = _arma_result.parameters, _arma_result.other_results
         else:
@@ -309,7 +396,7 @@ def gls(
                     seasonal_order=tmp_seasonal_order,
                     demean=False,
                     start_params=start_params,
-                    **arma_estimator_kwargs,
+                    **arma_kwargs,
                 )
             else:
                 _arma_result = statespace(
@@ -318,7 +405,7 @@ def gls(
                     seasonal_order=tmp_seasonal_order,
                     include_constant=False,
                     start_params=start_params,
-                    **arma_estimator_kwargs,
+                    **arma_kwargs,
                 )
             p_arma = _arma_result.parameters
             res_arma = _arma_result.other_results
@@ -327,7 +414,7 @@ def gls(
         seasonal_ar_params = p_arma.seasonal_ar_params
         ma_params = p_arma.ma_params
         seasonal_ma_params = p_arma.seasonal_ma_params
-        sigma2 = p_arma.sigma2
+        sigma2 = p_arma.sigma2 if fixed_sigma2 is None else fixed_sigma2
         arma_results.append(res_arma)
 
         # Step 3: GLS
@@ -363,9 +450,7 @@ def gls(
         x = tmp[:, 1:]
 
         # OLS on transformed variables
-        mod_gls = OLS(u, x)
-        res_gls = mod_gls.fit()
-        exog_params = res_gls.params
+        exog_params, _ = _regress(u, x)
         resid = endog - np.dot(exog, exog_params)
 
         # Construct the parameter vector for the iteration
@@ -397,7 +482,7 @@ def gls(
                 " reducing the required tolerance using the"
                 " `tolerance` argument.",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
     # Construct final results

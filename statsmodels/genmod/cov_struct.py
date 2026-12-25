@@ -22,6 +22,7 @@ from statsmodels.tools.sm_exceptions import (
     NotImplementedWarning,
     OutputWarning,
     SingularMatrixWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 
@@ -185,7 +186,11 @@ class CovStruct:
                 cov_adjust += 1
                 msg = "At least one covariance matrix was not PSD "
                 msg += "and required projection."
-                warnings.warn(msg, SingularMatrixWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    SingularMatrixWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
         self.cov_adjust.append(cov_adjust)
 
@@ -195,7 +200,7 @@ class CovStruct:
                 "Unable to condition covariance matrix to an SPD "
                 "matrix using cov_nearest",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             vmat = np.diag(np.diag(vmat))
             vco = spl.cho_factor(vmat)
@@ -684,14 +689,13 @@ class Nested(CovStruct):
                 "weights not implemented for nested cov_struct, "
                 "using unweighted covariance estimate",
                 NotImplementedWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         # A bit of processing of the nest data
-        id_matrix = np.asarray(self.model.dep_data)
-        if id_matrix.ndim == 1:
-            id_matrix = id_matrix[:, None]
-        self.id_matrix = id_matrix
+        self.id_matrix = array_like(
+            self.model.dep_data, "dep_data", dtype=None, mindim=2
+        )
 
         endog = self.model.endog_li
         designx, ilabels = [], []
@@ -860,7 +864,7 @@ class Stationary(CovStruct):
             warnings.warn(
                 "grid=True will become default in a future version",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         self.max_lag = max_lag
@@ -1112,6 +1116,16 @@ class Autoregressive(CovStruct):
     `time` values (lexicographically for several columns), not by the
     order of the rows.
 
+    With ``grid=False``, the observations of a cluster must have distinct
+    times, that is, a positive distance between each pair.  Two
+    observations at distance 0 have a working correlation of
+    ``dep_params ** 0 = 1``, so that the working correlation matrix is
+    singular, and `dep_params` cannot be estimated.  If there are tied
+    times, combine the tied observations (for example by averaging them),
+    use times or a `dist_func` that distinguish them, or use a structure
+    that does not use the times, such as ``grid=True`` or
+    `Exchangeable`.
+
     Parameters
     ----------
     dist_func : callable, optional
@@ -1176,7 +1190,7 @@ class Autoregressive(CovStruct):
             warnings.warn(
                 "grid=True will become default in a future version",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         self.grid = bool(grid)
         if not self.grid:
@@ -1236,7 +1250,7 @@ class Autoregressive(CovStruct):
                 "weights not implemented for autoregressive "
                 "cov_struct, using unweighted covariance estimate",
                 NotImplementedWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if self.grid:
@@ -1279,6 +1293,29 @@ class Autoregressive(CovStruct):
         endog = self.model.endog_li
         designx = self.designx
 
+        # The distance of the closest pair, see the search below
+        dmin = designx.min()
+        if dmin == 0:
+            # A working correlation of dep_params ** 0 = 1 is singular
+            tied = [
+                label
+                for label, dist in zip(
+                    self.model.group_labels, self._dist, strict=True
+                )
+                if np.any(dist[np.tril_indices_from(dist, -1)] == 0)
+            ]
+            raise ValueError(
+                "Autoregressive(grid=False) requires distinct times within each "
+                f"group, but {len(tied)} group(s), for example group {tied[0]}, "
+                "have observations at distance 0. Their working correlation is "
+                "dep_params ** 0 = 1, so the working correlation matrix is "
+                "singular. Combine the tied observations, use times or a "
+                "dist_func that distinguish them, or use a structure that does "
+                "not use the times, such as Autoregressive(grid=True), which "
+                "takes the rows of a group as equally spaced in their order, "
+                "or Exchangeable."
+            )
+
         scale = self.model.estimate_scale()
         varfunc = self.model.family.variance
         cached_means = self.model.cached_means
@@ -1312,7 +1349,6 @@ class Autoregressive(CovStruct):
         # be a correlation near one of the closest pairs, and the fit could
         # alternate between zero and such an estimate.  With the closest
         # pairs one unit apart, as for integer times, nothing changes.
-        dmin = designx.min()
         expo = designx / dmin
 
         # Need to minimize this
@@ -1575,7 +1611,7 @@ class GlobalOddsRatio(CategoricalCovStruct):
                 "data. Use NominalIndependence with the robust covariance (the "
                 "default cov_type) instead.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         self.dep_params = 0.0
 
@@ -1589,7 +1625,7 @@ class GlobalOddsRatio(CategoricalCovStruct):
                 "weights not implemented for GlobalOddsRatio "
                 "cov_struct, using unweighted covariance estimate",
                 NotImplementedWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         # Need to restrict to between-subject pairs
@@ -1806,7 +1842,7 @@ class GlobalOddsRatio(CategoricalCovStruct):
             warnings.warn(
                 "dep_params became inf, resetting to 1",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
     def summary(self):
@@ -2082,7 +2118,7 @@ class Equivalence(CovStruct):
                 "rng is not used and will be removed after statsmodels 0.18 "
                 "is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         super().initialize(model)
@@ -2092,7 +2128,7 @@ class Equivalence(CovStruct):
                 "weights not implemented for equalence cov_struct, "
                 "using unweighted covariance estimate",
                 NotImplementedWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         if not hasattr(self, "pairs"):
@@ -2111,7 +2147,7 @@ class Equivalence(CovStruct):
                             "equivalence class contains both variance "
                             "and covariance parameters",
                             OutputWarning,
-                            stacklevel=2,
+                            stacklevel=_stacklevel_outside_statsmodels(),
                         )
                     self._var_classes.add(lb)
                     self.dep_params[lb] = 1

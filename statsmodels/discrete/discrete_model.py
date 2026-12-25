@@ -49,6 +49,7 @@ from statsmodels.base.model import LikelihoodModel
 import statsmodels.base.wrapper as wrap
 from statsmodels.distributions import genpoisson_p
 from statsmodels.formula._manager import FormulaManager
+from statsmodels.genmod.generalized_linear_model import _one_column_as_1d
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools import data as data_tools, tools
 from statsmodels.tools._decorators import cache_readonly
@@ -58,6 +59,7 @@ from statsmodels.tools._validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.docstring import Docstring, indent
 from statsmodels.tools.docstring_helpers import Appender, Substitution
 from statsmodels.tools.numdiff import approx_fprime_cs
@@ -66,6 +68,7 @@ from statsmodels.tools.sm_exceptions import (
     PerfectSeparationError,
     PerfectSeparationWarning,
     SpecificationWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 try:
@@ -354,7 +357,11 @@ class DiscreteModel(base.LikelihoodModel):
                     "Perfect separation or prediction detected, "
                     "parameter may not be identified"
                 )
-                warnings.warn(msg, PerfectSeparationWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    PerfectSeparationWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
     @Appender(base.LikelihoodModel.fit.__doc__)
     def fit(
@@ -661,10 +668,18 @@ class DiscreteModel(base.LikelihoodModel):
 
 class BinaryModel(DiscreteModel):
     _continuous_ok = False
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("offset",)
 
     def __init__(self, endog, exog, offset=None, check_rank=True, **kwargs):
         # unconditional check, requires no extra kwargs added by subclasses
         self._check_kwargs(kwargs)
+        if self._row_inputs:
+            from statsmodels.base.data import _match_extra_rows
+
+            offset = _match_extra_rows(
+                type(self).__name__, endog, {"offset": offset}, kwargs
+            )["offset"]
         super().__init__(endog, exog, offset=offset, check_rank=check_rank, **kwargs)
         if not issubclass(self.__class__, MultinomialModel):
             if not np.all((self.endog >= 0) & (self.endog <= 1)):
@@ -676,7 +691,9 @@ class BinaryModel(DiscreteModel):
             # exog and offset. A scalar offset broadcasts and is valid.
             # A pandas offset is converted, so that the linear predictor,
             # and with it the probabilities, are not pandas objects.
-            offset_ = array_like(self.offset, "offset", mindim=0, maxdim=1)
+            offset_ = array_like(
+                _one_column_as_1d(self.offset, "offset"), "offset", mindim=0, maxdim=1
+            )
             self.offset = offset_
             if offset_.ndim > 0 and offset_.shape[0] != self.endog.shape[0]:
                 raise ValueError("offset is not the same length as endog")
@@ -710,6 +727,11 @@ class BinaryModel(DiscreteModel):
             to 1. If offset is not provided and exog is None, uses the
             model's offset if present. If not, uses 0 as the default value.
 
+            .. versionchanged:: 0.16.0
+
+               An offset with one column, such as a one-column DataFrame, is
+               used as 1d. It raised a ValueError.
+
         Returns
         -------
         ndarray
@@ -721,7 +743,9 @@ class BinaryModel(DiscreteModel):
         elif offset is None:
             offset = 0.0
         else:
-            offset = array_like(offset, "offset", mindim=0, maxdim=1)
+            offset = array_like(
+                _one_column_as_1d(offset, "offset"), "offset", mindim=0, maxdim=1
+            )
 
         if exog is None:
             exog = self.exog
@@ -894,6 +918,8 @@ class BinaryModel(DiscreteModel):
 
 
 class MultinomialModel(BinaryModel):
+    # the offset is ignored
+    _row_inputs = ()
 
     def _handle_data(self, endog, exog, missing, hasconst, **kwargs):
         if data_tools._is_using_ndarray_type(endog, None):
@@ -1201,12 +1227,13 @@ class CountModel(DiscreteModel):
             exposure=exposure,
             **kwargs,
         )
+        # ndim=1 uses a single column, such as df[["off"]], as 1d
         if exposure is not None:
             self.exposure = array_like(
                 self.exposure,
                 "exposure",
                 dtype=np.floating,
-                mindim=None,
+                ndim=1,
                 allow_complex=False,
             )
             self.exposure = np.log(self.exposure)
@@ -1215,7 +1242,7 @@ class CountModel(DiscreteModel):
                 self.offset,
                 "offset",
                 dtype=np.floating,
-                mindim=None,
+                ndim=1,
                 allow_complex=False,
             )
         self._check_inputs(self.offset, self.exposure, self.endog)
@@ -1251,7 +1278,7 @@ class CountModel(DiscreteModel):
         if exposure is not None:
             exposure = np.log(
                 array_like(
-                    exposure,
+                    _one_column_as_1d(exposure, "exposure"),
                     "exposure",
                     dtype=np.floating,
                     mindim=None,
@@ -1259,7 +1286,7 @@ class CountModel(DiscreteModel):
                 )
             )
         if offset is not None:
-            offset = np.asarray(offset)
+            offset = np.asarray(_one_column_as_1d(offset, "offset"))
 
         # get defaults
         if exog is None:
@@ -1315,6 +1342,12 @@ class CountModel(DiscreteModel):
         -----
         If exposure is specified, then it will be logged by the method.
         The user does not need to log it first.
+
+        .. versionchanged:: 0.16.0
+
+           An ``offset`` or ``exposure`` with one column, such as a one-column
+           DataFrame, is used as 1d. It gave an array with a column for each
+           row of the offset or exposure.
         """
         exog, offset, exposure = self._get_predict_arrays(
             exog=exog, offset=offset, exposure=exposure
@@ -1437,7 +1470,7 @@ class CountModel(DiscreteModel):
         warnings.warn(
             "Inverting hessian failed, no bse or cov_params available",
             HessianInversionWarning,
-            stacklevel=4,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     def _poisson_model(self):
@@ -1926,8 +1959,10 @@ class Poisson(CountModel):
         else:
             res._results.normalized_cov_params = None
         k_constr = len(q)
-        res._results.df_resid += k_constr
-        res._results.df_model -= k_constr
+        # not those of the unconstrained model adjusted by k_constr, whose exog
+        # can be collinear or have more columns than observations
+        res._results.df_resid = res_constr.df_resid
+        res._results.df_model = res_constr.df_model
         res._results.constraints = LinearConstraints.from_formula_parser(lc)
         res._results.k_constr = k_constr
         res._results.results_constrained = res_constr
@@ -2154,6 +2189,14 @@ class Poisson(CountModel):
         -------
         array
             Fitted values at exog.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           An ``offset`` or ``exposure`` with one column, such as a one-column
+           DataFrame, is used as 1d. It gave an array with a column for each
+           row of the offset or exposure.
         """
         # Note docstring is reused by other count models
 
@@ -2467,7 +2510,7 @@ class GeneralizedPoisson(CountModel):
                 warnings.warn(
                     'Parameter "use_transparams" is ignored',
                     RuntimeWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             self._transparams = False
 
@@ -3002,6 +3045,15 @@ class Logit(BinaryModel):
     {base._model_params_doc}
     offset : array_like, optional
         Offset is added to the linear prediction with coefficient equal to 1.
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame is paired
+           with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
     {base._missing_param_doc + _check_rank_doc}
 
     Attributes
@@ -3043,7 +3095,7 @@ class Logit(BinaryModel):
                   \\text{Prob}\\left(Y=1|x\\right)=
                   \\frac{e^{x^{\\prime}\\beta}}{1+e^{x^{\\prime}\\beta}}
         """
-        X = np.asarray(X)
+        X = array_like(X, "X", dtype=np.floating, mindim=0)
         return 1 / (1 + np.exp(-X))
 
     def pdf(self, X):
@@ -3067,7 +3119,7 @@ class Logit(BinaryModel):
 
         .. math:: \\lambda\\left(x^{\\prime}\\beta\\right)=\\frac{e^{-x^{\\prime}\\beta}}{\\left(1+e^{-x^{\\prime}\\beta}\\right)^{2}}
         """
-        X = np.asarray(X)
+        X = array_like(X, "X", dtype=np.floating, mindim=0)
         return np.exp(-X) / (1 + np.exp(-X)) ** 2
 
     @cache_readonly
@@ -3314,6 +3366,15 @@ class Probit(BinaryModel):
     {base._model_params_doc}
     offset : array_like, optional
         Offset is added to the linear prediction with coefficient equal to 1.
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame is paired
+           with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
     {base._missing_param_doc + _check_rank_doc}
 
     Attributes
@@ -3349,7 +3410,7 @@ class Probit(BinaryModel):
         -----
         This function is just an alias for scipy.stats.norm.cdf
         """
-        return stats.norm._cdf(X)
+        return stats.norm._cdf(_to_float(X))
 
     def pdf(self, X):
         """
@@ -3369,7 +3430,7 @@ class Probit(BinaryModel):
         -----
         This function is just an alias for scipy.stats.norm.pdf
         """
-        X = np.asarray(X)
+        X = array_like(X, "X", dtype=np.floating, mindim=0)
         return stats.norm._pdf(X)
 
     def loglike(self, params):
@@ -3714,7 +3775,7 @@ class MNLogit(MultinomialModel):
                 "Passing an offset is deprecated and will raise a ValueError "
                 "after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         super().__init__(endog, exog, check_rank=check_rank, **kwargs)
 
@@ -5491,7 +5552,7 @@ class NegativeBinomialP(CountModel):
             warnings.warn(
                 'Parameter "use_transparams" is ignored',
                 RuntimeWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         use_lnalpha = use_transparams and method not in ["newton", "ncg"]
         self._transparams = False
@@ -6710,7 +6771,7 @@ class OrderedResults(DiscreteResults):
             "statsmodels 0.18 is released. Use "
             "statsmodels.miscmodels.ordinal_model.OrderedModel.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         super().__init__(
             model, mlefit, cov_type=cov_type, cov_kwds=cov_kwds, use_t=use_t
@@ -6984,7 +7045,9 @@ class MultinomialResults(DiscreteResults):
             except TypeError:
                 ynames[i] = str(ynames[i])
         if issue_warning:
-            warnings.warn(msg, SpecificationWarning, stacklevel=2)
+            warnings.warn(
+                msg, SpecificationWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         return ynames
 

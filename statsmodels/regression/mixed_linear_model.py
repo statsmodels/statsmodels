@@ -175,6 +175,7 @@ from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     SingularMatrixWarning,
     ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 _warn_cov_sing = "The random effects covariance matrix is singular."
@@ -293,7 +294,7 @@ def _get_exog_re_names(self, exog_re):
         return exog_re
 
     # Default names
-    defnames = [f"x_re{k + 1:1d}" for k in range(exog_re.shape[1])]
+    defnames = [f"x_re{k + 1:1d}" for k in range(self.k_re)]
     return defnames
 
 
@@ -836,7 +837,7 @@ class MixedLM(base.LikelihoodModel):
                 "exog_vc will raise in statsmodels 0.17.0, use a VCSpec "
                 "instance or MixedLM.from_formula with vc_formula instead.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             # Convert from old to new representation
             exog_vc = _convert_vc(exog_vc)
@@ -1079,11 +1080,9 @@ class MixedLM(base.LikelihoodModel):
         for i in range(len(exog_re_names)):
             for j in range(i + 1):
                 if i == j:
-                    cov_re_names.append(exog_re_names[i] + " Var")
+                    cov_re_names.append(f"{exog_re_names[i]} Var")
                 else:
-                    cov_re_names.append(
-                        exog_re_names[j] + " x " + exog_re_names[i] + " Cov"
-                    )
+                    cov_re_names.append(f"{exog_re_names[j]} x {exog_re_names[i]} Cov")
 
         variance_names = [x + " Var" for x in self.exog_vc.names]
 
@@ -1681,7 +1680,11 @@ class MixedLM(base.LikelihoodModel):
         # then blow back up to the full size after inverting.
         hess, sing, scale_grad = self._hessian(params_object)
         if sing:
-            warnings.warn(_warn_cov_sing, SingularMatrixWarning, stacklevel=3)
+            warnings.warn(
+                _warn_cov_sing,
+                SingularMatrixWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         pcov = np.nan * np.ones_like(hess)
         # The parameters held fixed by free have no variance, as in fit
@@ -2265,7 +2268,11 @@ class MixedLM(base.LikelihoodModel):
 
             if sing:
                 msg = "Random effects covariance is singular"
-                warnings.warn(msg, SingularMatrixWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    SingularMatrixWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
         if self.use_sqrt:
             if signed_params is None:
@@ -2748,7 +2755,11 @@ class MixedLM(base.LikelihoodModel):
             cov_re_inv = np.linalg.inv(cov_re)
         except np.linalg.LinAlgError:
             cov_re_inv = np.linalg.pinv(cov_re)
-            warnings.warn(_warn_cov_sing, SingularMatrixWarning, stacklevel=2)
+            warnings.warn(
+                _warn_cov_sing,
+                SingularMatrixWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         re_good = self._re_degenerate(cov_re)
 
         qf = 0.0
@@ -2913,7 +2924,7 @@ class MixedLM(base.LikelihoodModel):
                 f"Argument{ending} {disallowed} not used by MixedLM.fit. Future versions will raise "
                 "on these arguments.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             fit_kwargs = {k: v for k, v in fit_kwargs.items()
                           if k in _allowed_kwargs}
@@ -3045,7 +3056,9 @@ class MixedLM(base.LikelihoodModel):
 
             if niter_sa > 0:
                 warnings.warn(
-                    "niter_sa is currently ignored", ValueWarning, stacklevel=2
+                    "niter_sa is currently ignored",
+                    ValueWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
             # Try optimizing one or more times
@@ -3064,14 +3077,18 @@ class MixedLM(base.LikelihoodModel):
                     warnings.warn(
                         f"Retrying MixedLM optimization with {next_method}",
                         ConvergenceWarning,
-                        stacklevel=2,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
                 else:
                     msg = (
                         "MixedLM optimization failed, trying a different optimizer "
                         "may help."
                     )
-                    warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+                    warnings.warn(
+                        msg,
+                        ConvergenceWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
 
             # The optimization succeeded
             params = np.atleast_1d(rslt.params)
@@ -3086,7 +3103,11 @@ class MixedLM(base.LikelihoodModel):
                 gn = self.score(rslt.params)
                 gn = np.sqrt(np.sum(gn**2))
                 msg = f"Gradient optimization failed, |grad| = {gn:f}"
-                warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    ConvergenceWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
         else:
             # No optimization, use the starting values as the estimates
             params = params.get_packed(use_sqrt=self.use_sqrt, has_fe=False)
@@ -3111,7 +3132,9 @@ class MixedLM(base.LikelihoodModel):
         f2 = (self.k_vc > 0) and (np.min(np.abs(vcomp)) < 0.01)
         if f1 or f2:
             msg = "The MLE may be on the boundary of the parameter space."
-            warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+            warnings.warn(
+                msg, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         # Compute the Hessian at the MLE.  Note that this is the
         # Hessian with respect to the random effects covariance matrix
@@ -3119,7 +3142,11 @@ class MixedLM(base.LikelihoodModel):
         # errors, not for optimization.
         hess, sing, scale_grad = self._hessian(params)
         if sing:
-            warnings.warn(_warn_cov_sing, SingularMatrixWarning, stacklevel=2)
+            warnings.warn(
+                _warn_cov_sing,
+                SingularMatrixWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         hess_diag = np.diag(hess)
         if free is not None:
@@ -3137,7 +3164,9 @@ class MixedLM(base.LikelihoodModel):
                 "The Hessian matrix at the estimated parameter values is not "
                 "positive definite."
             )
-            warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+            warnings.warn(
+                msg, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         # Prepare a results class instance
         params_packed = params.get_packed(use_sqrt=False, has_fe=True)

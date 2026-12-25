@@ -13,6 +13,7 @@ from scipy import linalg, stats
 
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.tools._validation import array_like, bool_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,7 +447,7 @@ def score_test(
             "ScoreTestResult. Stop passing return_object to silence this "
             "warning.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if cov_kwds is not None:
         warnings.warn(
@@ -455,7 +456,7 @@ def score_test(
             "HC0, have no options. Stop passing cov_kwds to silence this "
             "warning.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     # TODO: we are computing unnecessary things for cov_type nonrobust
     if hasattr(self, "_results"):
@@ -596,7 +597,7 @@ def score_test(
                 "to use it now, or demean=True to keep the current statistic, "
                 "to silence this warning.",
                 FutureWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             demean = True
         hinv = -np.linalg.inv(hessian)
@@ -636,7 +637,7 @@ def score_test(
                 "raise an exception after statsmodels 0.18 is released. Use "
                 "the results of fit_constrained instead.",
                 FutureWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         else:
             # covariance of the score at the constrained estimates,
