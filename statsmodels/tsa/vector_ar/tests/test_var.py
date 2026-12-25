@@ -12,6 +12,7 @@ import warnings
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
+from pandas.testing import assert_frame_equal
 import pytest
 from scipy import linalg, stats
 
@@ -2625,6 +2626,41 @@ def test_var_refit_exog_names(use_pandas, trend):
             assert list(res.cov_params().index.get_level_values(0)) == [
                 name for name in expected for _ in range(3)
             ]
+
+
+@pytest.mark.parametrize("use_exog", [False, True])
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        ({"maxlags": 1}, {"maxlags": 3}),
+        ({"maxlags": 3}, {"maxlags": 1}),
+        ({"maxlags": 2}, {"maxlags": 4, "ic": "bic", "trend": "ct"}),
+        # the same number of regressors with other names
+        ({"maxlags": 1, "trend": "ct"}, {"maxlags": 2, "trend": "n"}),
+    ],
+)
+def test_var_refit_keeps_earlier_results(first, second, use_exog):
+    # GH-769, the second fit changed the names of the results of the first
+    names = ["realgdp", "realinv"]
+    data = np.log(macrodata.load_pandas().data[names]).diff().iloc[1:]
+    exog = None
+    if use_exog:
+        rng = np.random.default_rng(769)
+        exog = pd.DataFrame({"x": rng.standard_normal(len(data))}, index=data.index)
+    mod = VAR(data, exog=exog)
+    res = mod.fit(**first)
+    res2 = mod.fit(**second)
+    for result, kwargs in [(res, first), (res2, second)]:
+        fresh = VAR(data, exog=exog).fit(**kwargs)
+        for attr in ["params", "bse", "tvalues", "pvalues"]:
+            assert_frame_equal(getattr(result, attr), getattr(fresh, attr))
+        assert_frame_equal(result.cov_params(), fresh.cov_params())
+        assert result.model.exog_names == fresh.model.exog_names
+        assert result.model.nobs == fresh.model.nobs
+        assert result.model.k_trend == fresh.model.k_trend
+    # the data are shared, not copied
+    assert res.model.endog is mod.endog
+    assert res.model.data.orig_endog is mod.data.orig_endog
 
 
 def _var_predict_written_out(y, params, lags, k_trend, start, end, exog=None):

@@ -12,6 +12,7 @@ from statsmodels.compat.pandas import deprecate_kwarg
 from statsmodels.compat.python import lrange
 
 from collections import defaultdict
+from copy import copy
 from io import StringIO
 import warnings
 
@@ -933,6 +934,14 @@ class VAR(TimeSeriesModel):
            first fit. Each fit added the regressor names again, which made
            the model's ``exog_names`` wrong and pandas results raise an
            error.
+
+        .. versionchanged:: 0.16.0
+
+           The ``model`` of the results is a copy, which shares the data
+           arrays with this model. It was this model, whose regressor names
+           each fit replaces, so that a later fit with another lag order or
+           trend gave the pandas ``params``, ``bse`` and other results of an
+           earlier fit wrong labels or made them raise an error.
         """
         # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
         # and overflows there
@@ -999,6 +1008,15 @@ class VAR(TimeSeriesModel):
             (self.data.xnames, self.data.ynames)
         )
         return self._estimate_var(lags, trend=trend)
+
+    def _copy_for_results(self):
+        # fit changes nobs, k_trend and the names in the data of the model.
+        # The results need those of their own fit, so they get a copy that
+        # shares the arrays. The names are in the cache of the data.
+        model = copy(self)
+        model.data = copy(self.data)
+        model.data._cache = self.data._cache.copy()
+        return model
 
     def _estimate_var(self, lags, offset=0, trend="c", warn_singular=True):
         """
@@ -1096,7 +1114,7 @@ class VAR(TimeSeriesModel):
             names=self.endog_names,
             trend=trend,
             dates=self.data.dates,
-            model=self,
+            model=self._copy_for_results(),
             exog=self.exog,
         )
         varfit._rank_deficient = rank_deficient
@@ -1797,6 +1815,8 @@ class VARResults(VARProcess):
         Order of VAR process
     k_trend : int
     model : VAR
+        A copy of the model that was fit, with the regressor names of this
+        fit.
     names : list of str
         variable names
     neqs : int
