@@ -1947,12 +1947,17 @@ class GLM(base.LikelihoodModel):
                 # the mean is outside of its domain, so that a step is only
                 # halved if it is not finite.
                 fit_kwargs["step_halving"] = "finite"
+        # bfgs, cg and ncg do not return the number of iterations, it is
+        # counted from the solutions that retall collects
+        count_iterations = method.lower() in ("bfgs", "cg", "ncg")
+        retall = fit_kwargs.pop("retall", False)
         rslt = super().fit(
             start_params=start_params,
             maxiter=maxiter,
             full_output=full_output,
             method=method,
             disp=disp,
+            retall=retall or count_iterations,
             **fit_kwargs,
         )
 
@@ -1996,13 +2001,17 @@ class GLM(base.LikelihoodModel):
             use_t=use_t,
         )
 
-        # TODO: iteration count is not always available
         history = {"iteration": 0}
         # LikelihoodModel.fit always returns the optimizer output, also with
         # the deprecated full_output=False
         glm_results.mle_retvals = rslt.mle_retvals
         if "iterations" in rslt.mle_retvals:
             history["iteration"] = rslt.mle_retvals["iterations"]
+        elif count_iterations:
+            # the first solution is start_params
+            history["iteration"] = len(rslt.mle_retvals["allvecs"]) - 1
+            if not retall:
+                del rslt.mle_retvals["allvecs"]
         glm_results.converged = rslt.mle_retvals["converged"]
         glm_results.method = method
         glm_results.fit_history = history
@@ -2615,6 +2624,14 @@ class GLM(base.LikelihoodModel):
 
         The estimation creates a new model with transformed design matrix,
         exog, and converts the results back to the original parameterization.
+        ``converged``, ``method``, ``fit_history`` and ``mle_retvals`` of the
+        results are those of the fit of this model, which is in
+        ``results_constrained``.
+
+        .. versionchanged:: 0.16.0
+
+           These attributes describe the constrained fit. They described a fit
+           with ``maxiter=0``, so that ``converged`` was False.
 
 
         Parameters
@@ -2682,6 +2699,14 @@ class GLM(base.LikelihoodModel):
         res._results.constraints = LinearConstraints.from_formula_parser(lc)
         res._results.k_constr = k_constr
         res._results.results_constrained = res_constr
+        # report the constrained fit, not the dummy fit
+        res._results.converged = res_constr.converged
+        res._results.method = res_constr.method
+        res._results.fit_history = res_constr.fit_history
+        if hasattr(res_constr, "mle_retvals"):
+            # fit with a scipy optimizer, which has no mle_settings of IRLS
+            res._results.mle_retvals = res_constr.mle_retvals
+            del res._results.mle_settings
         return res
 
     @property
