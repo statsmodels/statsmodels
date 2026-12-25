@@ -1124,7 +1124,7 @@ class GLS(RegressionModel):
     >>> data.exog = sm.add_constant(data.exog)
     >>> ols_resid = sm.OLS(data.endog, data.exog).fit().resid
     >>> res_fit = sm.OLS(ols_resid[1:], ols_resid[:-1]).fit()
-    >>> rho = res_fit.params.iloc[0]
+    >>> rho = res_fit.params["x1"]
 
     `rho` is a consistent estimator of the correlation of the residuals from
     an OLS fit of the longley data.  It is assumed that this is the true rho
