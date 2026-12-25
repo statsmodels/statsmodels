@@ -309,22 +309,18 @@ def maxzero(x):
     Not used anymore
 
 
-    >>> np.random.seed(12345)
-    >>> x = np.random.randn(8)
-    >>> x
-    array([-0.20470766,  0.47894334, -0.51943872, -0.5557303 ,  1.96578057,
-            1.39340583,  0.09290788,  0.28174615])
+    >>> import numpy as np
+    >>> from statsmodels.sandbox.stats.multicomp import maxzero
+    >>> x = np.array([-0.20470766, 0.47894334, -0.51943872, -0.5557303,
+    ...               1.96578057, 1.39340583, 0.09290788, 0.28174615])
     >>> maxzero(x)
-    (4, array([1, 4]))
+    (np.int64(4), array([1, 4]))
 
 
     no up-zero-crossing at end
 
-    >>> np.random.seed(0)
-    >>> x = np.random.randn(8)
-    >>> x
-    array([ 1.76405235,  0.40015721,  0.97873798,  2.2408932 ,  1.86755799,
-           -0.97727788,  0.95008842, -0.15135721])
+    >>> x = np.array([1.76405235, 0.40015721, 0.97873798, 2.2408932,
+    ...               1.86755799, -0.97727788, 0.95008842, -0.15135721])
     >>> maxzero(x)
     (None, array([6]))
     """
@@ -342,7 +338,7 @@ def maxzero(x):
 
 
 def maxzerodown(x):
-    """find all up zero crossings and return the index of the highest
+    """find all down zero crossings and return the index of the highest
 
     .. deprecated:: 0.16.0
 
@@ -352,24 +348,22 @@ def maxzerodown(x):
 
     Not used anymore
 
-    >>> np.random.seed(12345)
-    >>> x = np.random.randn(8)
-    >>> x
-    array([-0.20470766,  0.47894334, -0.51943872, -0.5557303 ,  1.96578057,
-            1.39340583,  0.09290788,  0.28174615])
-    >>> maxzero(x)
-    (4, array([1, 4]))
+    no down-zero-crossing at end
+
+    >>> import numpy as np
+    >>> from statsmodels.sandbox.stats.multicomp import maxzerodown
+    >>> x = np.array([-0.20470766, 0.47894334, -0.51943872, -0.5557303,
+    ...               1.96578057, 1.39340583, 0.09290788, 0.28174615])
+    >>> maxzerodown(x)
+    (None, array([2]))
 
 
-    no up-zero-crossing at end
+    down-zero-crossing at end
 
-    >>> np.random.seed(0)
-    >>> x = np.random.randn(8)
-    >>> x
-    array([ 1.76405235,  0.40015721,  0.97873798,  2.2408932 ,  1.86755799,
-           -0.97727788,  0.95008842, -0.15135721])
-    >>> maxzero(x)
-    (None, array([6]))
+    >>> x = np.array([1.76405235, 0.40015721, 0.97873798, 2.2408932,
+    ...               1.86755799, -0.97727788, 0.95008842, -0.15135721])
+    >>> maxzerodown(x)
+    (np.int64(7), array([5, 7]))
     """
     _warn_deprecated("maxzerodown", "numpy.nonzero")
     x = np.asarray(x)
@@ -1246,12 +1240,15 @@ def homogeneous_subsets(vals, dcrit):
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.sandbox.stats.multicomp import (
+    ...     homogeneous_subsets, set_partition)
     >>> m = [0, 2, 2.5, 3, 6, 8, 9, 9.5,10 ]
     >>> rej, nrej, ssli, res = homogeneous_subsets(m, 2)
     >>> set_partition(ssli)
     ([(5, 6, 7, 8), (1, 2, 3), (4,)], [0])
     >>> [np.array(m)[list(pp)] for pp in set_partition(ssli)[0]]
-    [array([  8. ,   9. ,   9.5,  10. ]), array([ 2. ,  2.5,  3. ]), array([ 6.])]
+    [array([ 8. ,  9. ,  9.5, 10. ]), array([2. , 2.5, 3. ]), array([6.])]
     """
     _warn_deprecated("homogeneous_subsets")
     nvals = len(vals)
@@ -1310,8 +1307,8 @@ def set_partition(ssli):
 
     Examples
     --------
-    >>> li
-    [(5, 6, 7, 8), (1, 2, 3), (4, 5), (0, 1)]
+    >>> from statsmodels.sandbox.stats.multicomp import set_partition
+    >>> li = [(5, 6, 7, 8), (1, 2, 3), (4, 5), (0, 1)]
     >>> set_partition(li)
     ([(5, 6, 7, 8), (1, 2, 3)], [0, 4])
     """
@@ -1351,6 +1348,7 @@ def set_remove_subs(ssli):
 
     Examples
     --------
+    >>> from statsmodels.sandbox.stats.multicomp import set_remove_subs
     >>> set_remove_subs([(0, 1), (1, 2), (1, 2, 3), (0,)])
     [(1, 2, 3), (0, 1)]
     >>> set_remove_subs([(0, 1), (1, 2), (1,1, 1, 2, 3), (0,)])

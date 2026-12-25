@@ -83,20 +83,24 @@ def expect_mc(dist, func=lambda x: 1, size=50000):
 
     integrate probability that both observations are negative
 
-    >>> mvn = mve.MVNormal([0,0],2.)
-    >>> mve.expect_mc(mvn, lambda x: (x<np.array([0,0])).all(-1), size=100000)
-    0.25306000000000001
+    >>> import numpy as np
+    >>> from scipy import stats
+    >>> from statsmodels.sandbox.distributions import mv_normal as mve
+    >>> mvn = mve.MVNormal([0, 0], 2.)
+    >>> prob = mve.expect_mc(mvn, lambda x: (x < 0).all(-1), size=200000)
+    >>> prob.round(2)
+    np.float64(0.25)
 
     get tail probabilities of marginal distribution (should be 0.1)
 
     >>> c = stats.norm.isf(0.05, scale=np.sqrt(2.))
-    >>> expect_mc(mvn, lambda x: (np.abs(x)>np.array([c, c])), size=100000)
-    array([ 0.09969,  0.0986 ])
+    >>> mve.expect_mc(mvn, lambda x: np.abs(x) > c, size=100000).round(2)
+    array([0.1, 0.1])
 
     or calling the method
 
-    >>> mvn.expect_mc(lambda x: (np.abs(x)>np.array([c, c])), size=100000)
-    array([ 0.09937,  0.10075])
+    >>> mvn.expect_mc(lambda x: np.abs(x) > c, size=100000).round(2)
+    array([0.1, 0.1])
 
 
     """
@@ -165,23 +169,25 @@ def expect_mc_bounds(
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.sandbox.distributions import mv_normal as mve
     >>> mvn = mve.MVNormal([0,0],2.)
     >>> mve.expect_mc_bounds(mvn, lambda x: np.ones(x.shape[0]),
-                                lower=[-10,-10],upper=[0,0])
+    ...                      lower=[-10,-10],upper=[0,0])
     0.24990416666666668
 
     get 3 marginal moments with one integration
 
     >>> mvn = mve.MVNormal([0,0],1.)
     >>> mve.expect_mc_bounds(mvn, lambda x: np.dstack([x, x**2, x**3, x**4]),
-        lower=[-np.inf,-np.inf], upper=[np.inf,np.inf])
+    ...     lower=[-np.inf,-np.inf], upper=[np.inf,np.inf])
     array([[  2.88629497e-03,   9.96706297e-01,  -2.51005344e-03,
               2.95240921e+00],
            [ -5.48020088e-03,   9.96004409e-01,  -2.23803072e-02,
               2.96289203e+00]])
     >>> from scipy import stats
     >>> [stats.norm.moment(i) for i in [1,2,3,4]]
-    [0.0, 1.0, 0.0, 3.0]
+    [np.float64(0.0), np.float64(1.0), np.float64(0.0), np.float64(3.0)]
 
 
     """
