@@ -3495,3 +3495,23 @@ def test_exog_oos_labels(call, rows):
             warnings.simplefilter("error", LabelMatchingWarning)
             actual = predict(reordered[["b", "a"]].reset_index(drop=True))
     assert_allclose(actual, positional, rtol=1e-12)
+
+
+@pytest.mark.parametrize("trend", ["n", "c", "ct"])
+@pytest.mark.parametrize("lags", [None, 0, 1, 2, 4])
+@pytest.mark.parametrize("seasonal", [False, True])
+def test_uecm_roots(lags, trend, seasonal):
+    # The UECM is a reparametrization of the ARDL, so the roots of the lag
+    # polynomial of the levels are the same. The level of endog is always in
+    # the UECM, so that without lags it is the ARDL with one lag.
+    y = dane_data.lrm
+    x = dane_data[["lry", "ibo"]]
+    kwargs = {"trend": trend, "seasonal": seasonal, "period": 4}
+    res = UECM(y, lags, x, {"lry": 2, "ibo": 3}, **kwargs).fit()
+    ardl = ARDL(y, max(lags or 0, 1), x, {"lry": 2, "ibo": 3}, **kwargs).fit()
+
+    order = np.lexsort((res.roots.imag, res.roots.real))
+    ardl_order = np.lexsort((ardl.roots.imag, ardl.roots.real))
+    assert res.roots.shape == (max(lags or 0, 1),)
+    assert_allclose(res.roots[order], ardl.roots[ardl_order], rtol=1e-7)
+    assert_allclose(res.arfreq[order], ardl.arfreq[ardl_order], rtol=1e-7)

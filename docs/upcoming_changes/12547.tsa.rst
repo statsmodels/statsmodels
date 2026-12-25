@@ -1,0 +1,2 @@
+- ``roots`` and ``arfreq`` of ``UECM`` results return the roots of the lag
+  polynomial of the levels instead of raising ``AttributeError``. :pr:`12547`
