@@ -1114,16 +1114,16 @@ def test_zi_get_prediction_row_labels_transform(which):
 
 @pytest.mark.parametrize("model_class, p", _ZI_MODELS)
 def test_zi_predict_error_keeps_model(model_class, p):
-    # predict replaces the data of the main model to compute P(y=0). If that
+    # predict replaced the data of the main model to compute P(y=0). If that
     # raised, the main model kept the new data, and a later fit raised.
     model, params = _zi_model(model_class, p)
     expected = model.loglikeobs(params), model.score(params), model.predict(params)
     with pytest.raises((ValueError, IndexError)):
-        # one observation with an offset of the wrong length
+        # an offset of the wrong length
         model.predict(
             params,
-            exog=model.exog[0],
-            exog_infl=model.exog_infl[0],
+            exog=model.exog[:3],
+            exog_infl=model.exog_infl[:3],
             offset=np.zeros(5),
         )
     assert_equal(model.model_main.exog, model.exog)
@@ -1831,3 +1831,62 @@ def test_offset_one_column_missing_drop():
     ).fit()
     assert_allclose(res.params, res_glm.params, rtol=1e-6)
     assert_allclose(res.predict(), res_glm.predict(), rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        sm.ZeroInflatedPoisson,
+        sm.ZeroInflatedGeneralizedPoisson,
+        sm.ZeroInflatedNegativeBinomialP,
+    ],
+)
+@pytest.mark.parametrize("use_exog", [False, True])
+def test_predict_does_not_change_model(model, use_exog):
+    # predict replaced the data of model_main during the call, so that calls in
+    # several threads could use the data of each other
+    rng = np.random.default_rng(20261225)
+    nobs = 50
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    endog = rng.poisson(1.5, size=nobs) * rng.integers(0, 2, size=nobs)
+    offset = rng.uniform(size=nobs)
+    exposure = rng.uniform(1, 2, size=nobs)
+    mod = model(endog, exog, exog_infl=exog, offset=offset, exposure=exposure)
+    params = np.array([-0.5, 0.2, 0.3, 0.1] + [0.4] * (model is not sm.ZeroInflatedPoisson))
+
+    main = type(mod.model_main)
+
+    class ReadOnly(main):
+        def __setattr__(self, name, value):
+            raise AssertionError(f"predict set model_main.{name}")
+
+    mod.model_main.__class__ = ReadOnly
+    kwds = {}
+    if use_exog:
+        kwds = {
+            "exog": exog[:5],
+            "exog_infl": exog[:5],
+            "offset": offset[:5],
+            "exposure": exposure[:5],
+        }
+    prob = mod.predict(params, which="prob", y_values=np.arange(3)[None], **kwds)
+    prob_zero = mod.predict(params, which="prob-zero", **kwds)
+    assert_allclose(prob_zero, prob[:, 0], rtol=1e-12)
+    mean = mod.predict(params, which="mean", **kwds)
+    mean_nonzero = mod.predict(params, which="mean-nonzero", **kwds)
+    assert_allclose(mean_nonzero, mean / (1 - prob_zero), rtol=1e-12)
+
+
+@pytest.mark.parametrize("model_class, p", _ZI_MODELS)
+@pytest.mark.parametrize("which", ["prob-zero", "mean-nonzero"])
+def test_zi_predict_one_dim_row(model_class, p, which):
+    # a 1d exog is one observation, there was a value for each column of exog
+    model, params = _zi_model(model_class, p)
+    row = model.predict(
+        params, exog=model.exog[0], exog_infl=model.exog_infl[0], which=which
+    )
+    expected = model.predict(
+        params, exog=model.exog[:1], exog_infl=model.exog_infl[:1], which=which
+    )
+    assert row.shape == (1,)
+    assert_allclose(row, expected, rtol=1e-12)

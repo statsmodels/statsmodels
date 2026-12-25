@@ -1,0 +1,3 @@
+- ``predict`` of the zero-inflated models does not change the model during the
+  call, and ``which="prob-zero"`` and ``which="mean-nonzero"`` return one value
+  for a 1d ``exog``. :pr:`12545`
