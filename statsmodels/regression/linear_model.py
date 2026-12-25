@@ -2776,6 +2776,38 @@ def _constant_endog(model):
     return bool(endog.size and np.max(endog) == np.min(endog))
 
 
+def _implicit_constant_restrictions(exog, df_model):
+    """
+    Restrictions under which the fitted values are constant
+
+    For a design with an implicit constant, for example a full set of dummy
+    variables.
+
+    Parameters
+    ----------
+    exog : ndarray
+        Design matrix that spans the constant without having a constant column.
+    df_model : int
+        The rank of exog minus 1, the number of restrictions.
+
+    Returns
+    -------
+    ndarray
+        Matrix with df_model rows that span the rows of the demeaned exog, so
+        that ``r_matrix @ params`` is zero if and only if the fitted values are
+        constant. It has no rows if exog does not span the constant, which
+        ``hasconst=True`` does not check.
+    """
+    # the columns are scaled so that the rank does not depend on their units
+    scale = np.linalg.norm(exog, axis=0)
+    scale[scale == 0] = 1
+    _, s, vt = np.linalg.svd((exog - exog.mean(0)) / scale, full_matrices=False)
+    # demeaning lowers the rank by one only if exog spans the constant
+    if np.any(s[df_model:] > max(exog.shape) * np.finfo(float).eps):
+        df_model = 0
+    return vt[:df_model] * scale
+
+
 def _validate_use_t(use_t):
     """None or a bool, with a FutureWarning for other values"""
     if use_t is None or is_bool_like(use_t, strict=True):
@@ -3124,6 +3156,12 @@ class RegressionResults(base.LikelihoodModelResults):
            Returns nan when the model has a constant and the dependent
            variable is constant, as ``rsquared`` does, instead of a number
            computed from rounding noise.
+
+        .. versionchanged:: 0.16.0
+
+           With a robust ``cov_type`` and an implicit constant, for example a
+           full set of dummy variables, the test that the fitted values are
+           constant is computed. Before, nan was returned.
         """
         if self.k_constant and _constant_endog(self.model):
             return np.nan
@@ -3132,18 +3170,16 @@ class RegressionResults(base.LikelihoodModelResults):
             k_params = self.normalized_cov_params.shape[0]
             mat = np.eye(k_params)
             const_idx = self.model.data.const_idx
-            # TODO: What if model includes implicit constant, e.g., all
-            #       dummies but no constant regressor?
-            # TODO: Restats as LM test by projecting orthogonalizing
-            #       to constant?
             if self.model.data.k_constant == 1:
-                # if constant is implicit, return nan see #2444
                 if const_idx is None:
-                    return np.nan
-
-                idx = lrange(k_params)
-                idx.pop(const_idx)
-                mat = mat[idx]  # remove constant
+                    # implicit constant, e.g., all dummies
+                    mat = _implicit_constant_restrictions(
+                        self.model.exog, int(self.df_model)
+                    )
+                else:
+                    idx = lrange(k_params)
+                    idx.pop(const_idx)
+                    mat = mat[idx]  # remove constant
                 if mat.size == 0:  # see  #3642
                     return np.nan
             if np.isnan(self.cov_params(r_matrix=mat)).any():

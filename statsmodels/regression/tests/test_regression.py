@@ -2288,25 +2288,61 @@ def test_missing_formula_predict():
     fit.predict(exog=data[:-1])
 
 
-def test_fvalue_implicit_constant():
-    # if constant is implicit, return nan see #2444
-    nobs = 100
-    rs = np.random.RandomState(2)
-    x = rs.randn(nobs, 1)
-    x = ((x > 0) == [True, False]).astype(int)
-    y = x.sum(1) + rs.randn(nobs)
+@pytest.mark.parametrize(
+    "cov_type, cov_kwds",
+    [
+        ("HC0", None),
+        ("HC1", None),
+        ("HC3", None),
+        ("HAC", {"maxlags": 2}),
+        # the small sample correction counts the columns, not the rank
+        ("cluster", {"groups": np.arange(120) // 6, "use_correction": False}),
+    ],
+)
+@pytest.mark.parametrize("model", [OLS, WLS, GLS])
+@pytest.mark.parametrize("two_way", [False, True], ids=["one_way", "two_way"])
+def test_fvalue_implicit_constant(cov_type, cov_kwds, model, two_way):
+    # With a robust cov_type, the F-test of a design with an implicit constant
+    # is that of the same model with an explicit constant, see #3723. With two
+    # full sets of dummies the design is also rank deficient.
+    rng = np.random.default_rng(20261225)
+    nobs = 120
+    group = np.eye(3)[np.arange(nobs) % 3]
+    second = np.eye(2)[np.arange(nobs) // 7 % 2]
+    x = rng.standard_normal(nobs)
+    y = group @ [1.0, 2.0, 0.5] + 0.3 * x + rng.standard_normal(nobs)
+    # other units of a column do not change the test
+    implicit = [group, 1e7 * x]
+    explicit = [np.ones(nobs), group[:, 1:], x]
+    if two_way:
+        implicit.insert(1, second)
+        explicit.insert(2, second[:, 1:])
+    kwargs = {}
+    if model is WLS:
+        kwargs["weights"] = 1 + rng.uniform(size=nobs)
+    elif model is GLS:
+        kwargs["sigma"] = 1 + rng.uniform(size=nobs)
 
-    from statsmodels.regression.linear_model import OLS, WLS
+    fit_kwds = {"cov_type": cov_type, "cov_kwds": cov_kwds}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SingularMatrixWarning)
+        res = model(y, np.column_stack(implicit), **kwargs).fit(**fit_kwds)
+    expected = model(y, np.column_stack(explicit), **kwargs).fit(**fit_kwds)
 
-    res = OLS(y, x).fit(cov_type="HC1")
+    assert res.model.data.const_idx is None
+    assert_allclose(res.fvalue, expected.fvalue, rtol=1e-8)
+    assert_allclose(res.f_pvalue, expected.f_pvalue, rtol=1e-8)
+
+
+def test_fvalue_hasconst_without_constant():
+    # hasconst=True is not checked: without a constant in the column space of
+    # exog there is no restriction for constant fitted values
+    rng = np.random.default_rng(20261225)
+    x = rng.standard_normal((50, 2))
+    y = x.sum(1) + rng.standard_normal(50)
+    res = OLS(y, x, hasconst=True).fit(cov_type="HC1")
     assert_(np.isnan(res.fvalue))
     assert_(np.isnan(res.f_pvalue))
-    res.summary()
-
-    res = WLS(y, x).fit(cov_type="HC1")
-    assert_(np.isnan(res.fvalue))
-    assert_(np.isnan(res.f_pvalue))
-    res.summary()
 
 
 def test_fvalue_only_constant():
