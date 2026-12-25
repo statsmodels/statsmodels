@@ -48,14 +48,18 @@ def _combine_bins(edge_index, x):
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.discrete import _diagnostics_count as dia
     >>> dia._combine_bins([0,1,5], np.arange(4)[None, :])
     (array([[0, 6]]), array([1, 4]))
 
-    This aggregates to two bins with the sum of 1 and 4 elements.
+    This aggregates to two bins with widths 1 and 4. The array has only 4
+    columns, so that the second bin is the sum of 3 of them.
+
     >>> np.arange(4)[0].sum()
-    0
+    np.int64(0)
     >>> np.arange(4)[1:5].sum()
-    6
+    np.int64(6)
 
     If the rightmost index is smaller than len(x)+1, then the remaining
     columns will not be included.
