@@ -1,0 +1,3 @@
+- ``fit_constrained`` ignores constraints that the others imply. Before, the
+  parameters could be wrong, for example zero, or a ``ValueError`` was raised.
+  :pr:`12532`
