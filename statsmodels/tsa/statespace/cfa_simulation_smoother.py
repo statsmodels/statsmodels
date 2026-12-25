@@ -84,6 +84,13 @@ class CFASimulationSmoother:
        supported. Depending on which block was set last, it raised
        ``LinAlgError`` or treated the whole initial state as diffuse.
 
+    .. versionchanged:: 0.16.0
+
+       The posterior mean and covariance matrix are correct with a
+       time-varying state intercept, transition, selection or state covariance
+       matrix, and so are the simulated states. They used matrices of the
+       wrong periods.
+
     **Not-yet-implemented**:
 
     There are several features that are not yet available with this simulation

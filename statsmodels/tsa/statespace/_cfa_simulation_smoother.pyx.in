@@ -272,9 +272,17 @@ cdef class {{prefix}}CFASimulationSmoother(object):
                 for i in range(self.model.k_endog):
                     reset_missing = reset_missing + (not self.model.missing[i,t] == self.model.missing[i, t - 1])
 
+            # The state in period t is given by the state equation of period
+            # t - 1, so its precision includes the inverse selected state
+            # covariance matrix of that period
+            if t > 0:
+                blas.{{prefix}}copy(&k_states2, self._selected_state_cov_inv, &inc, self._TQiTpQ, &inc)
+
             # Invert selected_state_cov
             # (again, we actually need the inverse itself)
-            if t == 0 or time_varying_selected_state_cov:
+            # Note: the state equation of the last period is not used, so the
+            # last period keeps the inverse of the period before it
+            if t == 0 or (time_varying_selected_state_cov and t < self.model.nobs - 1):
                 blas.{{prefix}}copy(&k_states2, self.model._selected_state_cov, &inc, self._selected_state_cov_inv, &inc)
                 lapack.{{prefix}}potrf("L", &k_states, self._selected_state_cov_inv, &k_states, &info)
                 if info > 0:
@@ -298,11 +306,11 @@ cdef class {{prefix}}CFASimulationSmoother(object):
                                         self._QiT, &k_states,
                                     &beta, self._TQiT, &k_states)
 
-                # TQiTpQ = TQiT + RQRi
-                # Note: there will not be correct entries in the upper triangle, because
-                # selected_state_cov was only set in the lower triangle. However, that's
-                # okay because we only reference the lower triangle, below
-                blas.{{prefix}}copy(&k_states2, self._selected_state_cov_inv, &inc, self._TQiTpQ, &inc)
+            # TQiTpQ = TQiT + RQRi (of the previous period)
+            # Note: there will not be correct entries in the upper triangle, because
+            # selected_state_cov was only set in the lower triangle. However, that's
+            # okay because we only reference the lower triangle, below
+            if t > 0:
                 blas.{{prefix}}axpy(&k_states2, &alpha, self._TQiT, &inc, self._TQiTpQ, &inc)
 
             # Z (Hi) Z
@@ -364,7 +372,7 @@ cdef class {{prefix}}CFASimulationSmoother(object):
 
                 # Last period is different
                 elif t == self.model.nobs - 1:
-                    # K[:q - i, col] = RQRi[i:, i]
+                    # K[:q - i, col] = RQRi[i:, i] (of the previous period)
                     blas.{{prefix}}copy(&rows, &self.selected_state_cov_inv[i, i], &inc, &self.K[0, j], &inc)
 
                     # P[:q - i, col] = K[:q - i, col] + ZHiZ[i:, i]
@@ -379,13 +387,13 @@ cdef class {{prefix}}CFASimulationSmoother(object):
             if t == 0:
                 # prior_mean[:, 0] = initial_state
                 blas.{{prefix}}copy(&k_states, self.model._initial_state, &inc, &self.prior_mean[0, 0], &inc)
-            else:
-                # prior_mean[:, t] = c[:, t] + T @ prior_mean[:, t-1]
-                blas.{{prefix}}copy(&k_states, self.model._state_intercept, &inc, &self.prior_mean[0, t], &inc)
+            if t < self.model.nobs - 1:
+                # prior_mean[:, t+1] = c[:, t] + T[:, :, t] @ prior_mean[:, t]
+                blas.{{prefix}}copy(&k_states, self.model._state_intercept, &inc, &self.prior_mean[0, t + 1], &inc)
                 blas.{{prefix}}gemv("N", &k_states, &k_states,
                                     &alpha, self.model._transition, &k_states,
-                                            &self.prior_mean[0, t - 1], &inc,
-                                    &alpha, &self.prior_mean[0, t], &inc)
+                                            &self.prior_mean[0, t], &inc,
+                                    &alpha, &self.prior_mean[0, t + 1], &inc)
 
             # (Hi Z)' (y - d)
             if self.model.nmissing[t] == self.model.k_endog:
