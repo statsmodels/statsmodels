@@ -851,7 +851,7 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
     The most simple use case is to take a dictionary and plot the result
 
     >>> data = {'a': 10, 'b': 15, 'c': 16}
-    >>> mosaic(data, title='basic dictionary')
+    >>> fig, rects = mosaic(data, title='basic dictionary')
     >>> plt.show()
 
     A more useful example is given by a dictionary with multiple indices.
@@ -859,25 +859,24 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
     resulting plot
 
     >>> data = {('a', 'b'): 1, ('a', 'c'): 2, ('d', 'b'): 3, ('d', 'c'): 4}
-    >>> mosaic(data, gap=0.05, title='complete dictionary')
+    >>> fig, rects = mosaic(data, gap=0.05, title='complete dictionary')
     >>> plt.show()
 
     The same data can be given as a simple or hierarchical indexed Series
 
-    >>> rand = np.random.random
+    >>> rng = np.random.default_rng(12345)
     >>> from itertools import product
     >>> tuples = list(product(['bar', 'baz', 'foo', 'qux'], ['one', 'two']))
     >>> index = pd.MultiIndex.from_tuples(tuples, names=['first', 'second'])
-    >>> data = pd.Series(rand(8), index=index)
-    >>> mosaic(data, title='hierarchical index series')
+    >>> data = pd.Series(rng.random(8), index=index)
+    >>> fig, rects = mosaic(data, title='hierarchical index series')
     >>> plt.show()
 
     The third accepted data structure is the np array, for which a
     very simple index will be created.
 
-    >>> rand = np.random.random
-    >>> data = 1+rand((2,2))
-    >>> mosaic(data, title='random non-labeled array')
+    >>> data = 1 + rng.random((2, 2))
+    >>> fig, rects = mosaic(data, title='random non-labeled array')
     >>> plt.show()
 
     If you need to modify the labeling and the coloring you can give
@@ -888,8 +887,8 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
     >>> props = lambda key: {'color': 'r' if 'a' in key else 'gray'}
     >>> labelizer = lambda k: {('a',): 'first', ('b',): 'second',
     ...                        ('c',): 'third'}[k]
-    >>> mosaic(data, title='colored dictionary', properties=props,
-    ...        labelizer=labelizer)
+    >>> fig, rects = mosaic(data, title='colored dictionary', properties=props,
+    ...                     labelizer=labelizer)
     >>> plt.show()
 
     Using a DataFrame as source, specifying the name of the columns of interest
@@ -897,7 +896,7 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
     >>> gender = ['male', 'male', 'male', 'female', 'female', 'female']
     >>> pet = ['cat', 'dog', 'dog', 'cat', 'dog', 'cat']
     >>> data = pd.DataFrame({'gender': gender, 'pet': pet})
-    >>> mosaic(data, ['pet', 'gender'], title='DataFrame as Source')
+    >>> fig, rects = mosaic(data, ['pet', 'gender'], title='DataFrame as Source')
     >>> plt.show()
 
     .. plot :: plots/graphics_mosaicplot_mosaic.py
