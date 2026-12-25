@@ -307,7 +307,10 @@ def array_like(
     Examples
     --------
     Convert a list or pandas series to an array
+
+    >>> import numpy as np
     >>> import pandas as pd
+    >>> from statsmodels.tools._validation import array_like
     >>> x = [0, 1, 2, 3]
     >>> a = array_like(x, 'x', ndim=1)
     >>> a.shape
@@ -318,31 +321,37 @@ def array_like(
     (4,)
 
     Convert integer input to double while keeping single precision input
+
     >>> array_like(np.array([1, 2], dtype=np.int8), 'x', dtype=np.floating).dtype
     dtype('float64')
     >>> array_like(np.array([1, 2], dtype=np.float32), 'x', dtype=np.floating).dtype
     dtype('float32')
 
     Squeezes singleton dimensions when required
+
     >>> x = np.array(x).reshape((4, 1))
     >>> a = array_like(x, 'x', ndim=1)
     >>> a.shape
     (4,)
 
     Right-appends when required size is larger than actual
+
     >>> x = [0, 1, 2, 3]
     >>> a = array_like(x, 'x', ndim=2)
     >>> a.shape
     (4, 1)
 
     Check only the first and last dimension of the input
+
     >>> x = np.arange(4*10*4).reshape((4, 10, 4))
     >>> y = array_like(x, 'x', ndim=3, shape=(4, None, 4))
 
     Check only the first two dimensions
+
     >>> z = array_like(x, 'x', ndim=3, shape=(4, 10, None))
 
     Raises ValueError if constraints are not satisfied
+
     >>> z = array_like(x, 'x', ndim=2)
     Traceback (most recent call last):
      ...
