@@ -248,7 +248,21 @@ class KalmanFilter(Representation):
     filter_concentrated = OptionWrapper("filter_method", FILTER_CONCENTRATED)
     """(bool) Flag for Kalman filtering with concentrated log-likelihood"""
     filter_chandrasekhar = OptionWrapper("filter_method", FILTER_CHANDRASEKHAR)
-    """(bool) Flag for filtering with Chandrasekhar recursions"""
+    """
+    (bool) Flag for filtering with Chandrasekhar recursions
+
+    The recursions require the stationary initialization, that is an initial
+    state covariance matrix that solves :math:`P_1 = T P_1 T' + R Q R'`.
+    Filtering raises a ``RuntimeError`` if any state has a diffuse or
+    approximate diffuse initialization. The covariance matrix of a "known"
+    initialization is not checked: it must be the stationary one, or the
+    results are wrong.
+
+    .. versionchanged:: 0.16.0
+
+       A diffuse or approximate diffuse initialization raises a
+       ``RuntimeError``. It could give a wrong loglikelihood without an error.
+    """
 
     inversion_methods = [
         "invert_univariate", "solve_lu", "invert_lu", "solve_cholesky",
@@ -956,6 +970,17 @@ class KalmanFilter(Representation):
                 self.filter_concentrated = True
                 self._scale = None
 
+    def _check_chandrasekhar_initialization(self, filter_method):
+        # The recursions update the predicted state covariance matrix from its
+        # first change, which they compute assuming that the initial state
+        # covariance matrix is the stationary one. A "known" initialization may
+        # pass that matrix, so only the diffuse ones are rejected.
+        if (filter_method & FILTER_CHANDRASEKHAR
+                and self.initialization._uses_diffuse()):
+            raise RuntimeError("Cannot use Chandrasekhar recursions with"
+                               " diffuse or approximate diffuse"
+                               " initialization.")
+
     def _filter(self, filter_method=None, inversion_method=None,
                 stability_method=None, conserve_memory=None,
                 filter_timing=None, tolerance=None, loglikelihood_burn=None,
@@ -988,6 +1013,7 @@ class KalmanFilter(Representation):
 
         # Initialize the state
         self._initialize_state(prefix=prefix, complex_step=complex_step)
+        self._check_chandrasekhar_initialization(kfilter.filter_method)
 
         # Run the filter
         kfilter()

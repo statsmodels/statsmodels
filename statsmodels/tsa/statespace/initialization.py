@@ -796,6 +796,16 @@ class Initialization:
             return True
         return any(block._uses_stationary() for block in self.blocks.values())
 
+    def _uses_diffuse(self):
+        """
+        Whether any of the states are initialized as diffuse
+
+        Both exact and approximate diffuse initialization count.
+        """
+        if self.initialization_type in ("diffuse", "approximate_diffuse"):
+            return True
+        return any(block._uses_diffuse() for block in self.blocks.values())
+
     def _stationary_blocks(self):
         """
         Indices of the blocks of states that are initialized as stationary

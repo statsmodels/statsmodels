@@ -11,9 +11,11 @@ import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
+from scipy.linalg import solve_discrete_lyapunov
 
 from statsmodels.tools.sm_exceptions import OutputWarning
 from statsmodels.tsa.statespace import sarimax, varmax
+from statsmodels.tsa.statespace.initialization import Initialization
 from statsmodels.tsa.statespace.kalman_filter import (
     MEMORY_CONSERVE,
     MEMORY_NO_LIKELIHOOD,
@@ -242,3 +244,74 @@ def test_invalid():
     )
                        ):
         mod.filter([0.5, 1.0])
+
+
+def diffuse_model(case):
+    # A model with a diffuse or approximate diffuse initialization of at least
+    # one state
+    endog = np.random.default_rng(1234).standard_normal(50).cumsum()
+    if case == "integrated":
+        # Blocks: approximate diffuse integration state, stationary AR state
+        return sarimax.SARIMAX(endog, order=(1, 1, 0))
+    if case == "nonstationary":
+        # Approximate diffuse for all of the states
+        return sarimax.SARIMAX(
+            endog, order=(1, 0, 0), enforce_stationarity=False
+        )
+    if case == "exact_diffuse":
+        return sarimax.SARIMAX(endog, order=(1, 1, 0), use_exact_diffuse=True)
+
+    mod = sarimax.SARIMAX(endog, order=(2, 0, 0))
+    if case == "diffuse":
+        mod.ssm.initialize_diffuse()
+    else:
+        # A diffuse block within a block
+        block = Initialization(2)
+        block.set(0, "diffuse")
+        block.set(1, "stationary")
+        init = Initialization(2)
+        init.set((0, 2), block)
+        mod.ssm.initialize(init)
+    return mod
+
+
+@pytest.mark.parametrize("method", ["loglike", "smooth", "simulation_smoother"])
+@pytest.mark.parametrize(
+    "case",
+    ["integrated", "nonstationary", "exact_diffuse", "diffuse", "nested"],
+)
+def test_invalid_initialization(case, method):
+    mod = diffuse_model(case)
+    mod.ssm.filter_chandrasekhar = True
+    mod.update(mod.start_params)
+    match = (
+        "Cannot use Chandrasekhar recursions with diffuse or approximate"
+        " diffuse initialization."
+    )
+    if method == "simulation_smoother":
+        sim = mod.simulation_smoother()
+        with pytest.raises(RuntimeError, match=match):
+            sim.simulate(rng=np.random.default_rng(0))
+    else:
+        with pytest.raises(RuntimeError, match=match):
+            getattr(mod, method)(mod.start_params)
+
+    # Simulating new data does not run the Kalman filter
+    mod.simulate(mod.start_params, 10, rng=np.random.default_rng(0))
+
+
+def test_known_stationary_initialization():
+    # A "known" initialization with the stationary covariance matrix is valid
+    endog = np.random.default_rng(1234).standard_normal(50)
+    params = [0.5, -0.2, 1.3]
+    mod = sarimax.SARIMAX(endog, order=(2, 0, 0))
+    mod.update(params)
+    selected_state_cov = (
+        mod["selection"] @ mod["state_cov"] @ mod["selection"].T
+    )
+    cov = solve_discrete_lyapunov(mod["transition"], selected_state_cov)
+    mod.ssm.initialize_known(np.zeros(2), cov)
+    desired = mod.loglike(params)
+
+    mod.ssm.filter_chandrasekhar = True
+    assert_allclose(mod.loglike(params), desired, rtol=1e-10)
