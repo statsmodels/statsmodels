@@ -2432,6 +2432,13 @@ class GEE(GLM):
             params = np.dot(lhs0.T, params)
             cov_params = np.dot(lhs0.T, np.dot(cov_params, lhs0))
 
+        # Case weights multiply each observation's contribution, as they
+        # do in the estimating equations and in the scale estimate, so
+        # that the quasi-likelihood and the model-based covariance under
+        # independence are the same as for the data with each observation
+        # repeated according to its weight.
+        weights_li = getattr(self, "weights_li", None)
+
         means = []
         omega = 0.0
         # omega^-1 is the model-based covariance assuming independence,
@@ -2444,7 +2451,11 @@ class GEE(GLM):
             expval = self.family.link.inverse(lpr)
             means.append(expval)
             dmat = self.mean_deriv(self.exog_li[i], lpr)
-            omega += np.dot(dmat.T, dmat / varfunc(expval)[:, None]) / scale
+            if weights_li is not None:
+                dmat_w = dmat * weights_li[i][:, None]
+                omega += np.dot(dmat_w.T, dmat / varfunc(expval)[:, None]) / scale
+            else:
+                omega += np.dot(dmat.T, dmat / varfunc(expval)[:, None]) / scale
 
         means = np.concatenate(means)
 
@@ -2498,6 +2509,12 @@ class GEE(GLM):
         When using the QIC for models with unknown scale parameter, use a
         common estimate of the scale parameter for all models being compared.
 
+        If the model was fit with case ``weights``, each observation's
+        contribution to the quasi-likelihood and to the model-based
+        covariance under independence is multiplied by its weight, so
+        the values are the same as for the data with each observation
+        repeated according to its weight.
+
         .. versionchanged:: 0.16.0
 
            The penalty of the QIC uses the model-based information under
@@ -2521,16 +2538,26 @@ class GEE(GLM):
         params, means, trace = self._qic_penalty(params, scale, cov_params)
         varfunc = self.family.variance
 
+        # the case weights of the quasi-likelihood, see _qic_penalty
+        weights_li = getattr(self, "weights_li", None)
+
         # The quasi-likelihood, use change of variables so the integration is
         # from -1 to 1.
         endog_li = np.concatenate(self.endog_li)
+        if weights_li is not None:
+            weights = np.concatenate(weights_li)
+        else:
+            weights = None
         du = means - endog_li
         qv = np.empty(n_step)
         xv = np.linspace(-0.99999, 1, n_step)
         for i, g in enumerate(xv):
             u = endog_li + (g + 1) * du / 2.0
             vu = varfunc(u)
-            qv[i] = -np.sum(du**2 * (g + 1) / vu)
+            if weights is not None:
+                qv[i] = -np.sum(weights * du**2 * (g + 1) / vu)
+            else:
+                qv[i] = -np.sum(du**2 * (g + 1) / vu)
         qv /= 4 * scale
 
         from scipy.integrate import trapezoid
