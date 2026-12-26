@@ -73,35 +73,36 @@ def stationary_solve(r, b):
     Returns
     -------
     x : ndarray
-        The solution to the linear system.
+        The solution to the linear system. It is NaN, with a
+        SingularMatrixWarning, if T or one of its leading submatrices is
+        singular.
 
+        .. versionchanged:: 0.16.0
+
+           The solution is float64 if `r` and `b` are float32. It was float32.
+
+    Notes
+    -----
+    The system is solved by Levinson recursion, see
+    `scipy.linalg.solve_toeplitz`.
     """
+    from scipy import linalg
+
     r = array_like(r, "r", dtype=None, shape=(None,), writeable=False)
-    db = r[0:1]
-
-    dim = b.ndim
-    if b.ndim == 1:
-        b = b[:, None]
-    x = b[0:1, :]
-
-    for j in range(1, len(b)):
-        rf = r[0:j][::-1]
-        a = (b[j, :] - np.dot(rf, x)) / (1 - np.dot(rf, db[::-1]))
-        z = x - np.outer(db[::-1], a)
-        x = np.concatenate((z, a[None, :]), axis=0)
-
-        if j == len(b) - 1:
-            break
-
-        rn = r[j]
-        a = (rn - np.dot(rf, db)) / (1 - np.dot(rf, db[::-1]))
-        z = db - a * db[::-1]
-        db = np.concatenate((z, np.r_[a]))
-
-    if dim == 1:
-        x = x[:, 0]
-
-    return x
+    b = array_like(b, "b", dtype=np.floating, writeable=False)
+    # Elements of r beyond the dimension of the matrix are ignored
+    c = np.r_[1.0, r[: len(b) - 1]]
+    try:
+        # c is also passed as the first row, since the default is its conjugate
+        return linalg.solve_toeplitz((c, c), b, check_finite=False)
+    except np.linalg.LinAlgError:
+        warnings.warn(
+            "The Toeplitz correlation matrix or one of its leading submatrices "
+            "is singular, the solution is NaN.",
+            SingularMatrixWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return np.full(b.shape, np.nan)
 
 
 def transf_constraints(constraints):
