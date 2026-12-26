@@ -452,13 +452,17 @@ def test_calendar_term_business_day_freq(term):
     assert created.freq == "B"
 
 
-def test_calendar_seasonality_month_start():
+@pytest.mark.parametrize(
+    "period, nseason", [("Y", 12), ("YE", 12), ("Q", 3), ("QE", 3)]
+)
+def test_calendar_seasonality_month_start(period, nseason):
     # The dummies are computed without periods, so "MS" is supported
     index = pd.date_range("2000-01-01", periods=24, freq="MS")
-    terms = CalendarSeasonality("MS", "Y").in_sample(index)
-    expected = CalendarSeasonality("ME", "Y").in_sample(index)
+    terms = CalendarSeasonality("MS", period).in_sample(index)
+    expected = CalendarSeasonality("ME", period).in_sample(index)
     np.testing.assert_allclose(terms, expected, rtol=1e-15)
-    np.testing.assert_allclose(terms, np.tile(np.eye(12), (2, 1)), rtol=1e-15)
+    expected = np.tile(np.eye(nseason), (24 // nseason, 1))
+    np.testing.assert_allclose(terms, expected, rtol=1e-15)
 
 
 def test_invalid_formcast_index(index):
