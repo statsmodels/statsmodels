@@ -67,6 +67,54 @@ class ResultsBunch(dict):
         return self.template % self
 
 
+@dataclass(frozen=True, slots=True)
+class FleissKappaResults:
+    """Results for Fleiss' kappa test of kappa = 0.
+
+    Attributes
+    ----------
+    statistic : float
+        Fleiss' kappa.
+    std_error_null : float
+        Large sample standard error under the null hypothesis kappa = 0.
+        This is not the general standard error and should not be used to
+        form a confidence interval for kappa.
+    var_null : float
+        Large sample variance under the null hypothesis kappa = 0.
+    zvalue : float
+        Signed z statistic, ``statistic / std_error_null``.
+    pvalue_two_sided : float
+        Two sided p value for kappa = 0, from the standard normal
+        tail of ``zvalue`` (large sample approximation of Fleiss,
+        Nee and Landis, 1979).
+    pvalue_one_sided : float
+        One sided p value for kappa > 0, the upper tail
+        ``P(Z >= zvalue)`` under the null. It is above 0.5 when
+        kappa is negative.
+    n_subjects : int
+        Number of subjects.
+    n_raters : int
+        Number of ratings per subject.
+    method : str
+        Method used, currently ``"fleiss"``.
+    """
+
+    statistic: float
+    std_error_null: float
+    var_null: float
+    zvalue: float
+    pvalue_two_sided: float
+    pvalue_one_sided: float
+    n_subjects: int
+    n_raters: int
+    method: str = "fleiss"
+
+    @property
+    def kappa(self):
+        """Fleiss' kappa, alias for ``statistic``."""
+        return self.statistic
+
+
 def _int_ifclose(x, dec=1, width=4):
     """
     Create a result string for an int or float
@@ -223,7 +271,31 @@ def to_table(data, bins=None):
     return tt[0], bins_
 
 
-def fleiss_kappa(table, method="fleiss"):
+def _fleiss_standard_error_null(p_cat, n_subjects, n_raters):
+    """Large sample SE of Fleiss' kappa under kappa = 0.
+
+    Fleiss, Nee and Landis (1979): with category proportions
+    ``p_j``, ``q = sum(p_j (1 - p_j))`` and ``N`` subjects each
+    rated by ``n`` raters, the null variance is
+    ``2 (q**2 - sum(p_j (1 - p_j) (1 - 2 p_j))) /
+    (q**2 N n (n - 1))``.
+    """
+    p_complement = 1 - p_cat
+    q = p_cat.dot(p_complement)
+    if q <= 0:
+        raise ValueError(
+            "null standard error is undefined when all ratings are in "
+            "one category"
+        )
+    term = q**2 - np.sum(p_cat * p_complement * (p_complement - p_cat))
+    if term <= 0:
+        raise ValueError("null standard error is undefined for this table")
+    return np.sqrt(2 * term) / (
+        q * np.sqrt(n_subjects * n_raters * (n_raters - 1))
+    )
+
+
+def fleiss_kappa(table, method="fleiss", return_results=False):
     """
     Fleiss' and Randolph's kappa multi-rater agreement measure
 
@@ -255,10 +327,22 @@ def fleiss_kappa(table, method="fleiss"):
            ``FutureWarning``, and will raise a ValueError after statsmodels
            0.18 is released. Use the full name 'randolph' or 'uniform'.
 
+    return_results : bool, optional
+        If False (the default), return only the kappa statistic as a
+        float, as before. If True, return a :class:`FleissKappaResults`
+        with the large sample
+        standard error, z statistic, and p values for testing kappa = 0.
+        Only supported for ``method="fleiss"``. Every subject must have
+        the same number of ratings. The standard error is under
+        the null hypothesis, not the general standard error, so it should
+        not be used to form a confidence interval. The one-sided p value
+        is for kappa > 0, the upper tail ``P(Z >= zvalue)``.
+
     Returns
     -------
-    kappa : float
-        Fleiss's or Randolph's kappa statistic for inter rater agreement.
+    kappa : float or FleissKappaResults
+        Fleiss's or Randolph's kappa statistic for inter rater agreement,
+        or a results object if ``return_results`` is True.
 
     Raises
     ------
@@ -268,9 +352,15 @@ def fleiss_kappa(table, method="fleiss"):
     TypeError
         If the method is not a string.
 
+    See Also
+    --------
+    FleissKappaResults
+    cohens_kappa
+
     Notes
     -----
-    No variance or hypothesis tests yet.
+    Variance and hypothesis tests are only available for Fleiss kappa
+    with ``return_results=True``.
 
     Interrater agreement measures like Fleiss's kappa measure agreement
     relative to chance agreement. Different authors have proposed ways of
@@ -289,6 +379,11 @@ def fleiss_kappa(table, method="fleiss"):
     Fleiss, Joseph L. 1971. "Measuring Nominal Scale Agreement among Many
     Raters." Psychological Bulletin 76 (5): 378-82.
     https://doi.org/10.1037/h0031619.
+
+    Fleiss, Joseph L., John C. Nee, and J. Richard Landis. 1979.
+    "Large Sample Variance of Kappa in the Case of Different Sets of
+    Raters." Psychological Bulletin 86 (5): 974-77.
+    https://doi.org/10.1037/0033-2909.86.5.974
 
     Randolph, Justus J. 2005 "Free-Marginal Multirater Kappa (multirater
     K [free]): An Alternative to Fleiss' Fixed-Marginal Multirater Kappa."
@@ -310,7 +405,16 @@ def fleiss_kappa(table, method="fleiss"):
             f"{table.ndim}-d array"
         )
     n_sub, n_cat = table.shape
+    if return_results and method != "fleiss":
+        raise ValueError(
+            "return_results is only supported for method='fleiss', "
+            f"got method={method!r}"
+        )
+    if n_sub < 1:
+        raise ValueError("table must contain at least one subject")
     n_total = table.sum()
+    if n_total <= 0:
+        raise ValueError("table must contain at least one rating")
     n_rater = table.sum(1)
     n_rat = n_rater.max()
     # assume fully ranked
@@ -322,6 +426,13 @@ def fleiss_kappa(table, method="fleiss"):
 
     # marginal frequency  of categories
     p_cat = table.sum(0) / n_total
+    # method is "fleiss" here when return_results is True (checked
+    # above), n_sub >= 1 (checked above), and the one category case is
+    # raised by _fleiss_standard_error_null via q <= 0.
+    if return_results and n_rat < 2:
+        raise ValueError(
+            "null standard error requires at least two ratings per subject"
+        )
 
     table2 = table * table
     p_rat = (table2.sum(1) - n_rat) / (n_rat * (n_rat - 1.))
@@ -350,8 +461,24 @@ def fleiss_kappa(table, method="fleiss"):
             f"method must be 'fleiss', 'randolph' or 'uniform', got {method!r}"
         )
 
+    if return_results:
+        std_error_null = _fleiss_standard_error_null(
+            p_cat, n_sub, int(n_rat)
+        )
     kappa = (p_mean - p_mean_exp) / (1 - p_mean_exp)
-    return kappa
+    if not return_results:
+        return kappa
+    zvalue = kappa / std_error_null
+    return FleissKappaResults(
+        statistic=float(kappa),
+        std_error_null=float(std_error_null),
+        var_null=float(std_error_null**2),
+        zvalue=float(zvalue),
+        pvalue_two_sided=float(2 * stats.norm.sf(abs(zvalue))),
+        pvalue_one_sided=float(stats.norm.sf(zvalue)),
+        n_subjects=int(n_sub),
+        n_raters=int(n_rat),
+    )
 
 
 def _krippendorff_prepare(data, level):
