@@ -190,7 +190,7 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
 
     # Default initial_ar_order is as suggested by Gomez and Maravall (2001)
     if initial_ar_order is None:
-        initial_ar_order = max(np.floor(np.log(nobs)**2).astype(int),
+        initial_ar_order = max(int(np.floor(np.log(nobs)**2)),
                                2 * max(max_ar_order, max_ma_order))
     try:
         _validate_order_params(nobs, max_ar_order, max_ma_order, initial_ar_order)

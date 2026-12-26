@@ -6,6 +6,7 @@ import numpy as np
 
 __all__ = ["logdet_symm", "matrix_sqrt", "stationary_solve", "transf_constraints"]
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools._validation import array_like
 from statsmodels.tools.sm_exceptions import (
@@ -14,6 +15,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 
 
+@_returns_python_scalars
 def logdet_symm(m, check_symm=False):
     """
     Return log(det(m)) asserting positive definiteness of m

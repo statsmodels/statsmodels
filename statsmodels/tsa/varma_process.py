@@ -34,6 +34,7 @@ import warnings
 import numpy as np
 from scipy import signal
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.tsatools import lagmat
@@ -825,6 +826,7 @@ class VarmaPoly:
         a = np.concatenate((self.ar[1:], self.ma[1:]), 0)
         return a.swapaxes(1, 2).reshape(-1, self.nvarall)
 
+    @_returns_python_scalars
     def getisstationary(self, a=None):
         """
         Check whether the auto-regressive lag-polynomial is stationary
@@ -861,6 +863,7 @@ class VarmaPoly:
         self.areigenvalues = ev
         return (np.abs(ev) < 1).all()
 
+    @_returns_python_scalars
     def getisinvertible(self, a=None):
         """
         Check whether the moving-average lag-polynomial is invertible

@@ -54,7 +54,11 @@ from statsmodels.emplike.elregress import (
 
 # need import in module instead of lazily to copy `__doc__`
 from statsmodels.regression._prediction import PredictionResults
-from statsmodels.tools._decorators import cache_readonly, cache_writable
+from statsmodels.tools._decorators import (
+    _returns_python_scalars,
+    cache_readonly,
+    cache_writable,
+)
 from statsmodels.tools._lstsq import (
     ScaledLstsq,
     column_scaled_rank,
@@ -2445,6 +2449,7 @@ class YuleWalkerResult(NamedTuple):
     Rinv: np.ndarray | None
 
 
+@_returns_python_scalars
 def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, *,
                 result_object: bool | None = None):
     r"""
@@ -2560,7 +2565,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     >>> res.rho
     array([ 1.28310031, -0.45240924, -0.20770299,  0.04794365])
     >>> res.sigma
-    np.float64(16.80802273)
+    16.80802273
 
     References
     ----------
@@ -2637,6 +2642,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     return rho, sigma
 
 
+@_returns_python_scalars
 def burg(endog, order=1, demean=True):
     """
     Compute Burg's AP(p) parameter estimator.
@@ -2689,7 +2695,7 @@ def burg(endog, order=1, demean=True):
     >>> rho
     array([ 1.30934186, -0.48086633, -0.20185982,  0.05501941])
     >>> sigma2
-    np.float64(271.2467307)
+    271.2467307
 
     """
     # Avoid circular imports
@@ -3251,6 +3257,7 @@ class RegressionResults(base.LikelihoodModelResults):
         """
         return self.info_criteria("bic")
 
+    @_returns_python_scalars
     def info_criteria(self, crit, dk_params=0):
         """
         Return an information criterion for the model.
@@ -3574,6 +3581,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
 
+    @_returns_python_scalars
     def compare_lm_test(self, restricted, demean=True, use_lr=False, fix_psd=True):
         """
         Use Lagrange Multiplier test to test a set of linear restrictions.
@@ -3766,6 +3774,7 @@ class RegressionResults(base.LikelihoodModelResults):
         p_value = stats.chi2.sf(lm_value, df_diff)
         return lm_value, p_value, df_diff
 
+    @_returns_python_scalars
     def compare_f_test(self, restricted):
         """
         Use F test to test whether restricted model is correct.
@@ -3833,6 +3842,7 @@ class RegressionResults(base.LikelihoodModelResults):
         p_value = stats.f.sf(f_value, df_diff, df_full)
         return f_value, p_value, df_diff
 
+    @_returns_python_scalars
     def compare_lr_test(self, restricted, large_sample=False, fix_psd=True):
         """
         Likelihood ratio test to test whether restricted model is correct.
@@ -4951,6 +4961,7 @@ class OLSResults(RegressionResults):
             self, method, alpha, labels=labels, order=order, cutoff=cutoff
         )
 
+    @_returns_python_scalars
     def el_test(
         self,
         b0_vals,
@@ -5140,8 +5151,8 @@ class OLSResults(RegressionResults):
         Test that the slope on the first variable is 0
 
         >>> fitted.el_test([0], [1], result_object=True)
-        ELTestResult(statistic=np.float64(27.248146...),
-                     pvalue=np.float64(1.789466...e-07),
+        ELTestResult(statistic=27.248146...,
+                     pvalue=1.789466...e-07,
                      weights=None, nuisance_params=None)
 
         """

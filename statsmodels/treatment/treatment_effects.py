@@ -39,6 +39,7 @@ from scipy.linalg import block_diag
 from statsmodels.base.gmm import GMM
 from statsmodels.regression.linear_model import WLS
 from statsmodels.stats.contrast import ContrastResults
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like
 from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.docstring import indent
@@ -68,6 +69,7 @@ def _mom_olsex(params, model):
     return mom
 
 
+@_returns_python_scalars
 def ate_ipw(endog, tind, prob, weighted=True, probt=None):
     """
     Average treatment effect based on basic inverse propensity weighting
@@ -858,6 +860,7 @@ class TreatmentEffect:
         )
         raise NotImplementedError
 
+    @_returns_python_scalars
     def ipw(self, return_results=True, effect_group="all", disp=False):
         """
         Inverse Probability Weighted treatment effect estimation
@@ -927,6 +930,7 @@ class TreatmentEffect:
         return res
 
     @Substitution(params_returns=indent(doc_params_returns, " " * 8))
+    @_returns_python_scalars
     def ra(self, return_results=True, effect_group="all", disp=False):
         """
         Regression Adjustment treatment effect estimation
@@ -984,6 +988,7 @@ class TreatmentEffect:
         return res
 
     @Substitution(params_returns=indent(doc_params_returns, " " * 8))
+    @_returns_python_scalars
     def aipw(self, return_results=True, disp=False, *, effect_group="all"):
         """
         ATE and POM from double robust augmented inverse probability weighting
@@ -1028,6 +1033,7 @@ class TreatmentEffect:
         return res
 
     @Substitution(params_returns=indent(doc_params_returns, " " * 8))
+    @_returns_python_scalars
     def aipw_wls(self, return_results=True, disp=False, *, effect_group="all"):
         """
         ATE and POM from double robust augmented inverse probability weighting.
@@ -1093,6 +1099,7 @@ class TreatmentEffect:
         return res
 
     @Substitution(params_returns=indent(doc_params_returns, " " * 8))
+    @_returns_python_scalars
     def ipw_ra(self, return_results=True, effect_group="all", disp=False):
         """
         ATE and POM from inverse probability weighted regression adjustment

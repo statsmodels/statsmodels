@@ -10,6 +10,7 @@ License: BSD-3
 """
 import numpy as np
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like
 from statsmodels.tools._validation.labels import _match_elementwise
 from statsmodels.tools._validation.validation import _to_float
@@ -42,6 +43,7 @@ def _nan_reduction_result(arr, axis):
     return np.full(arr.shape[:axis] + arr.shape[axis + 1 :], np.nan)
 
 
+@_returns_python_scalars
 def mse(x1, x2, axis=0):
     """
     Mean squared error
@@ -93,6 +95,7 @@ def _mse(x1, x2, axis):
     return np.mean((x1 - x2) ** 2, axis=axis)
 
 
+@_returns_python_scalars
 def rmse(x1, x2, axis=0):
     """
     Root mean squared error
@@ -138,6 +141,7 @@ def rmse(x1, x2, axis=0):
     return np.sqrt(_mse(x1, x2, axis))
 
 
+@_returns_python_scalars
 def rmspe(y, y_hat, axis=0, zeros=np.nan):
     """
     Root Mean Squared Percentage Error
@@ -199,6 +203,7 @@ def rmspe(y, y_hat, axis=0, zeros=np.nan):
     return np.sqrt(np.nanmean(percentage_error ** 2, axis=axis)) * 100
 
 
+@_returns_python_scalars
 def maxabs(x1, x2, axis=0):
     """
     Maximum absolute error
@@ -250,6 +255,7 @@ def maxabs(x1, x2, axis=0):
     return np.max(absdiff, axis=axis)
 
 
+@_returns_python_scalars
 def meanabs(x1, x2, axis=0):
     """
     Mean absolute error
@@ -297,6 +303,7 @@ def meanabs(x1, x2, axis=0):
     return np.mean(np.abs(x1 - x2), axis=axis)
 
 
+@_returns_python_scalars
 def medianabs(x1, x2, axis=0):
     """
     Median absolute error
@@ -344,6 +351,7 @@ def medianabs(x1, x2, axis=0):
     return np.median(np.abs(x1 - x2), axis=axis)
 
 
+@_returns_python_scalars
 def bias(x1, x2, axis=0):
     """
     bias, mean error
@@ -391,6 +399,7 @@ def bias(x1, x2, axis=0):
     return np.mean(x1 - x2, axis=axis)
 
 
+@_returns_python_scalars
 def medianbias(x1, x2, axis=0):
     """
     Median bias, median error
@@ -438,6 +447,7 @@ def medianbias(x1, x2, axis=0):
     return np.median(x1 - x2, axis=axis)
 
 
+@_returns_python_scalars
 def vare(x1, x2, ddof=0, axis=0):
     """
     Variance of error
@@ -487,6 +497,7 @@ def vare(x1, x2, ddof=0, axis=0):
     return np.var(x1 - x2, ddof=ddof, axis=axis)
 
 
+@_returns_python_scalars
 def stde(x1, x2, ddof=0, axis=0):
     """
     Standard deviation of error
@@ -536,6 +547,7 @@ def stde(x1, x2, ddof=0, axis=0):
     return np.std(x1 - x2, ddof=ddof, axis=axis)
 
 
+@_returns_python_scalars
 def iqr(x1, x2, axis=0):
     """
     Interquartile range of error
@@ -618,6 +630,7 @@ def iqr(x1, x2, axis=0):
 # ---------------------
 
 
+@_returns_python_scalars
 def aic(llf, nobs, df_modelwc):
     """
     Akaike information criterion
@@ -644,6 +657,7 @@ def aic(llf, nobs, df_modelwc):
     return -2.0 * llf + 2.0 * df_modelwc
 
 
+@_returns_python_scalars
 def aicc(llf, nobs, df_modelwc):
     """
     Akaike information criterion (AIC) with small sample correction
@@ -687,6 +701,7 @@ def aicc(llf, nobs, df_modelwc):
         return -2.0 * llf + np.inf
 
 
+@_returns_python_scalars
 def bic(llf, nobs, df_modelwc):
     """
     Bayesian information criterion (BIC) or Schwarz criterion
@@ -721,6 +736,7 @@ def bic(llf, nobs, df_modelwc):
     return -2.0 * llf + np.log(nobs) * df_modelwc
 
 
+@_returns_python_scalars
 def hqic(llf, nobs, df_modelwc):
     """
     Hannan-Quinn information criterion (HQC)
@@ -758,6 +774,7 @@ def hqic(llf, nobs, df_modelwc):
 # IC based on residual sigma
 
 
+@_returns_python_scalars
 def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
     r"""
     Akaike information criterion
@@ -818,6 +835,7 @@ def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
     return sigma2 + aic(0, nobs, df_modelwc) / nobs
 
 
+@_returns_python_scalars
 def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
     """
     Akaike information criterion (AIC) with small sample correction
@@ -861,6 +879,7 @@ def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
     return sigma2 + aicc(0, nobs, df_modelwc) / nobs
 
 
+@_returns_python_scalars
 def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
     """
     Bayesian information criterion (BIC) or Schwarz criterion
@@ -905,6 +924,7 @@ def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
     return sigma2 + bic(0, nobs, df_modelwc) / nobs
 
 
+@_returns_python_scalars
 def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
     """
     Hannan-Quinn information criterion (HQC)

@@ -4,6 +4,7 @@ import numpy as np
 from scipy.stats import norm, scoreatpercentile
 
 from statsmodels.nonparametric import kde_kernels as kernels
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, float_like, string_like
 
 
@@ -121,6 +122,7 @@ def _weighted_select_sigma(x, weights, percentile=25):
 
 
 # Univariate Rule of Thumb Bandwidths
+@_returns_python_scalars
 def bw_scott(x, kernel=None):
     """
     Scott's Rule of Thumb
@@ -171,6 +173,7 @@ def bw_scott(x, kernel=None):
     return 1.059 * A * n ** (-0.2)
 
 
+@_returns_python_scalars
 def bw_silverman(x, kernel=None):
     """
     Silverman's Rule of Thumb
@@ -220,6 +223,7 @@ def bw_silverman(x, kernel=None):
     return 0.9 * A * n ** (-0.2)
 
 
+@_returns_python_scalars
 def bw_normal_reference(x, kernel=None):
     """
     Plug-in bandwidth with kernel specific constant based on normal reference
@@ -299,6 +303,7 @@ bandwidth_funcs = {
 
 
 @Substitution(", ".join(sorted(bandwidth_funcs.keys())))
+@_returns_python_scalars
 def select_bandwidth(x, bw, kernel, *, weights=None):
     """
     Selects bandwidth for a selection rule bw

@@ -36,7 +36,11 @@ from statsmodels.regression.linear_model import (
     RegressionResults,
     RegressionResultsWrapper,
 )
-from statsmodels.tools._decorators import cache_readonly, cache_writable
+from statsmodels.tools._decorators import (
+    _returns_python_scalars,
+    cache_readonly,
+    cache_writable,
+)
 from statsmodels.tools._validation import array_like, float_like, int_like, string_like
 from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.sm_exceptions import (
@@ -481,6 +485,7 @@ kernels["par"] = _parzen
 # kernels['uni'] = lambda u: 1. / 2 * np.where(np.abs(u) <= 1, 1, 0)
 
 
+@_returns_python_scalars
 def hall_sheather(n, q, alpha=0.05):
     r"""
     Hall-Sheather bandwidth for the sparsity estimate
@@ -530,6 +535,7 @@ def hall_sheather(n, q, alpha=0.05):
     return h
 
 
+@_returns_python_scalars
 def bofinger(n, q):
     r"""
     Bofinger bandwidth for the sparsity estimate
@@ -576,6 +582,7 @@ def bofinger(n, q):
     return h
 
 
+@_returns_python_scalars
 def chamberlain(n, q, alpha=0.05):
     r"""
     Chamberlain bandwidth for the sparsity estimate

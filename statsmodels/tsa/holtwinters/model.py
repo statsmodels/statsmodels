@@ -28,6 +28,7 @@ from scipy.special import inv_boxcox
 from scipy.stats import boxcox
 
 from statsmodels.base.optimizer import _basinhopping_rng
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -1261,6 +1262,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         hwfit._results.mle_retvals = res.mle_retvals
         return hwfit
 
+    @_returns_python_scalars
     def initial_values(self, initial_level=None, initial_trend=None, force=False):
         """
         Compute initial values used in the exponential smoothing recursions

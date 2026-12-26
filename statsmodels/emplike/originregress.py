@@ -31,6 +31,7 @@ from statsmodels.emplike.descriptive import (
 )
 from statsmodels.emplike.elregress import _param_units
 from statsmodels.regression.linear_model import OLS, RegressionResults
+from statsmodels.tools._decorators import _python_scalar, _returns_python_scalars
 from statsmodels.tools._validation import array_like, bool_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
@@ -234,7 +235,7 @@ class OriginResults(RegressionResults):
 
     >>> res = fitted.el_test(np.array([.0034]), np.array([1]), result_object=True)
     >>> res.llr, res.pvalue
-    (np.float64(3.66966...), np.float64(0.0554112...))
+    (3.66966..., 0.0554112...)
     >>> fitted.conf_int_el(1)
     (0.0033971873..., 0.0036373147...)
 
@@ -247,8 +248,8 @@ class OriginResults(RegressionResults):
     def __init__(self, model, params, est_llr, llf_el):
         self.model = model
         self.params = np.squeeze(params)
-        self.llr = est_llr
-        self.llf_el = llf_el
+        self.llr = _python_scalar(est_llr)
+        self.llf_el = _python_scalar(llf_el)
         self._llr_nonstochastic = None
 
     def _restricted_llr(self, stochastic_exog):
@@ -270,6 +271,7 @@ class OriginResults(RegressionResults):
             ).statistic
         return self._llr_nonstochastic
 
+    @_returns_python_scalars
     def el_test(
         self,
         b0_vals,

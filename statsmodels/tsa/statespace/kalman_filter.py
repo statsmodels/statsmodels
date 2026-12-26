@@ -13,6 +13,7 @@ from warnings import warn
 import numpy as np
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
+from statsmodels.tools._decorators import _python_scalar
 from statsmodels.tools._validation import bool_like, is_bool_like, is_int_like
 from statsmodels.tools.sm_exceptions import ValueWarning
 
@@ -1997,9 +1998,10 @@ class FilterResults(FrozenRepresentation):
 
             scale_obs = np.array(kalman_filter.scale, copy=True)
             if not self.memory_no_likelihood:
-                self.scale = np.sum(scale_obs[d:]) / nobs_k_endog
+                scale = np.sum(scale_obs[d:]) / nobs_k_endog
             else:
-                self.scale = scale_obs[0] / nobs_k_endog
+                scale = scale_obs[0] / nobs_k_endog
+            self.scale = _python_scalar(scale)
 
             # Need to modify this for diffuse initialization, since for
             # diffuse periods we only need to add in the scale value if the

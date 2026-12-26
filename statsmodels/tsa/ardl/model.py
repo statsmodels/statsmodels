@@ -19,7 +19,7 @@ import statsmodels.base.wrapper as wrap
 from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.iolib.summary import Summary, summary_params
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -3026,6 +3026,7 @@ class UECMResults(ARDLResults):
         return lag_repr
 
     @deprecate_kwarg("seed", "rng")
+    @_returns_python_scalars
     def bounds_test(
         self,
         case: Literal[1, 2, 3, 4, 5],
