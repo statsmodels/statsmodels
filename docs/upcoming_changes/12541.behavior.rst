@@ -1,0 +1,3 @@
+- ``FactorResults.factor_scoring`` and ``factor_score_params`` with
+  ``method="ols"`` no longer multiply by the factor correlation after an
+  oblique rotation, so the scores change. :pr:`12541`

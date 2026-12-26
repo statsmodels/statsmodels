@@ -264,6 +264,13 @@ class RankCompareResult(LimitedIterationMixin[float]):
             Upper confidence limit. This is inf for the one-sided alternative
             "larger".
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The infinite limit of a one-sided interval has the shape of the other
+           limit. It was a scalar.
+
         """
 
         p0 = value
@@ -426,6 +433,13 @@ class RankCompareResult(LimitedIterationMixin[float]):
         upper : float or ndarray
             Upper confidence limit. This is inf for the one-sided alternative
             "larger".
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The infinite limit of a one-sided interval has the shape of the other
+           limit. It was a scalar.
 
         """
 

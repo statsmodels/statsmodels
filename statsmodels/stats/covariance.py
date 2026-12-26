@@ -91,6 +91,11 @@ def transform_corr_normal(
             asymptotic variance of the correlation. ``None`` when
             ``return_var`` is False, since it is not computed in that case.
 
+            .. versionchanged:: 0.16.0
+
+               A single spearman correlation gives a float. It gave an array
+               with one element.
+
         ``TransformCorrNormalResult`` has the same length and contents as
         the plain ``(corr_n, var)`` tuple it replaces, so it unpacks and
         indexes identically. See
@@ -160,6 +165,7 @@ def transform_corr_normal(
         if return_var:
             # odeint only works if grid of rho is large, i.e., many points
             # e.g., rho = np.linspace(0, 1, 101)
+            shape = np.shape(rho)
             rho = np.atleast_1d(rho)
             # The variance is an even function of rho, and odeint needs
             # monotonic time points: integrate over the sorted absolute
@@ -197,7 +203,7 @@ def transform_corr_normal(
             # fact = 1 - 9 / 4 * pi2i * np.arcsin(rhos / 2)**2
             fact2 = np.zeros_like(rho_abs) * np.nan
             fact2[idx] = fact[1:]
-            var *= fact2.reshape(rho.shape)
+            var = (var * fact2.reshape(rho.shape)).reshape(shape)
     else:
         raise ValueError("method not recognized")
 

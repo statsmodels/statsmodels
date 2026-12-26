@@ -1,0 +1,12 @@
+- Functions that gave an array with one element for a single number return a
+  scalar: ``psturng``, ``solve_power`` of the power classes, the spearman
+  variance of ``transform_corr_normal``, ``cv_loo`` and ``aic_hurvich`` of the
+  kernel regressions and ``KDEMultivariateConditional.cdf``. Indexing these
+  results with ``[0]`` raises. :pr:`12603`
+- The limit 0 or infinity of a one-sided confidence interval has the shape of
+  the other limit, and the index of pandas arguments in ``confint_poisson``,
+  ``tolerance_int_poisson`` and ``confint_quantile_poisson``. It was a scalar.
+  This also changes the intervals of ``DescrStatsW``, ``CompareMeans``,
+  ``zconfint`` and ``rank_compare_2indep``. The nan ``statistic`` of the exact
+  and mid-p tests of ``test_poisson`` and ``test_poisson_2indep`` has the shape
+  of ``pvalue``. :pr:`12603`
