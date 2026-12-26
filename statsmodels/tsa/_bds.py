@@ -220,10 +220,14 @@ def bds(x, max_dim=2, epsilon=None, distance=1.5):
 
     Returns
     -------
-    bds_stat : ndarray
+    bds_stat : float or ndarray
         The BDS statistic for each embedding dimension 2, ..., max_dim, of
-        shape (max_dim - 1,). It is 0-dimensional if max_dim is 2.
-    pvalue : ndarray
+        shape (max_dim - 1,). It is a float if max_dim is 2.
+
+        .. versionchanged:: 0.16.0
+
+           A float if max_dim is 2. It was a 0-dimensional array.
+    pvalue : float or ndarray
         The p-values associated with the BDS statistic, of the same shape
         as ``bds_stat``.
 

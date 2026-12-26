@@ -7073,3 +7073,20 @@ def test_scalar_results_are_python_scalars(scale):
         assert type(test["statistic"]) is float
         assert type(test["p-value"]) is float
         assert type(test["df"]) is int
+
+
+def test_global_odds_ratio_zero_expected_value(monkeypatch):
+    # the update divides by the odds ratio of the expected values
+    rng = np.random.default_rng(0)
+    va = cov_struct.GlobalOddsRatio("ordinal")
+    model = gee.OrdinalGEE(
+        rng.integers(0, 3, 60),
+        rng.normal(size=(60, 1)),
+        np.repeat(range(20), 3),
+        cov_struct=va,
+    )
+    res = model.fit(maxiter=2)
+    monkeypatch.setattr(va, "pooled_odds_ratio", lambda tables: 0.0)
+    with np.errstate(divide="ignore"), pytest.warns(ConvergenceWarning, match="inf"):
+        va.update(res.params)
+    assert va.dep_params == 1.0

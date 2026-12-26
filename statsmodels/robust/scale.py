@@ -341,10 +341,15 @@ class Huber:
 
         Returns
         -------
-        mu : ndarray
-            The estimated location.
-        scale : ndarray
-            The estimated scale.
+        mu : float or ndarray
+            The estimated location, a float for 1d data.
+        scale : float or ndarray
+            The estimated scale, a float for 1d data.
+
+            .. versionchanged:: 0.16.0
+
+               `mu` and `scale` are floats for 1d data. They were
+               0-dimensional arrays.
 
         Notes
         -----
