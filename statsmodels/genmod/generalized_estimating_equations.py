@@ -63,7 +63,7 @@ from statsmodels.formula._manager import FormulaManager, _match_constraint_label
 from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.genmod import cov_struct as cov_structs, families
 from statsmodels.genmod.families import varfuncs
-from statsmodels.genmod.families.links import Link
+from statsmodels.genmod.families.links import Identity, Link, Log
 from statsmodels.genmod.generalized_linear_model import GLM, GLMResults
 from statsmodels.graphics._regressionplots_doc import (
     _plot_added_variable_doc,
@@ -3209,6 +3209,14 @@ class GEEResults(GLMResults):
            thresholds ``c``. They are not available for such a model with an
            offset.
 
+        .. versionchanged:: 0.16.0
+
+           A model with an ``offset`` raises ``NotImplementedError`` if the
+           marginal effects depend on the offset. The offset was ignored, so
+           that these effects were those of an offset of zero. The effects
+           that do not depend on it are still available: "dydx" and "dyex"
+           with an identity link, and "eydx" and "eyex" with a log link.
+
         Parameters
         ----------
         at : {"overall", "mean", "median", "zero", "all"}, optional
@@ -3271,6 +3279,13 @@ class GEEResults(GLMResults):
         intervals use the t distribution with ``df_resid_inference``
         degrees of freedom, as for the parameters.
         """
+        if np.any(self.model.offset):
+            # The offset cancels in changes of a linear mean, and in changes
+            # of the log of an exponential mean
+            link = self.model.family.link
+            no_effect = Log if "ey" in str(method).lower() else Identity
+            if not isinstance(link, no_effect):
+                raise NotImplementedError("Margins with offset are not available.")
 
         if self.model.constraint is not None:
             warnings.warn(

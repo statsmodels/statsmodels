@@ -1,0 +1,6 @@
+- ``GEEResults.get_margeff`` raises a ``NotImplementedError`` for a model
+  with an ``offset`` if the marginal effects depend on it. The offset was
+  ignored, so that these effects were those of an offset of zero. ``dydx``
+  and ``dyex`` with an identity link, and ``eydx`` and ``eyex`` with a log
+  link, do not depend on the offset and are still available.
+  :issue:`2164`, :pr:`12578`
