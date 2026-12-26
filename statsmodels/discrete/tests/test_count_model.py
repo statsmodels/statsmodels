@@ -1094,14 +1094,16 @@ def test_zi_get_prediction_row_labels_transform(which):
     new = data.iloc[:3]
     expected = res.get_prediction(new, which=which).summary_frame()
 
+    # the standard errors use numerical derivatives, which amplify rounding
+    rtol = 1e-6
     labels = ["r1", "r2", "r3"]
     frame = res.get_prediction(new, which=which, row_labels=labels).summary_frame()
     assert frame.index.tolist() == labels
-    assert_allclose(frame, expected, rtol=1e-13)
+    assert_allclose(frame, expected, rtol=rtol)
 
     design = np.column_stack([np.ones(3), np.log(new["a"])])
     pred = res.get_prediction(design, which=which, transform=False)
-    assert_allclose(pred.summary_frame(), expected, rtol=1e-13)
+    assert_allclose(pred.summary_frame(), expected, rtol=rtol)
     assert_allclose(
         pred.predicted, res.predict(design, which=which, transform=False), rtol=1e-13
     )
@@ -1109,7 +1111,7 @@ def test_zi_get_prediction_row_labels_transform(which):
     # the average is not labeled
     expected = res.get_prediction(new, which=which, average=True).summary_frame()
     pred = res.get_prediction(new, which=which, average=True, row_labels=labels)
-    assert_allclose(pred.summary_frame(), expected, rtol=1e-13)
+    assert_allclose(pred.summary_frame(), expected, rtol=rtol)
 
 
 @pytest.mark.parametrize("model_class, p", _ZI_MODELS)
