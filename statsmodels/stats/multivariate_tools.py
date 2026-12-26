@@ -14,6 +14,7 @@ import warnings
 
 import numpy as np
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
@@ -187,6 +188,7 @@ class CCRankTestResult:
     wald_pvalue: float | np.ndarray
 
 
+@_returns_python_scalars
 def cc_ranktest(x1, x2, demean=True, fullrank=False, return_object=False):
     """
     Rank tests based on smallest canonical correlation coefficients
@@ -403,6 +405,7 @@ class _CCStatsDict(dict):
         return super().get(key, default)
 
 
+@_returns_python_scalars
 def cc_stats(x1, x2, demean=True, return_object=False):
     """
     MANOVA statistics based on canonical correlation coefficient

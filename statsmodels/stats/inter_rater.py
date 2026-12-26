@@ -40,6 +40,7 @@ import numpy as np
 from scipy import stats  # get rid of this? need only norm.sf
 
 from statsmodels.stats.base import LimitedIterationMixin
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     float_like,
@@ -295,6 +296,7 @@ def _fleiss_standard_error_null(p_cat, n_subjects, n_raters):
     )
 
 
+@_returns_python_scalars
 def fleiss_kappa(table, method="fleiss", return_results=False):
     """
     Fleiss' and Randolph's kappa multi-rater agreement measure
@@ -857,6 +859,7 @@ def krippendorff_alpha_bootstrap(
     )
 
 
+@_returns_python_scalars
 def cohens_kappa(table, weights=None, return_results=True, wt=None):
     '''
     Compute Cohen's kappa with variance and equal-zero test

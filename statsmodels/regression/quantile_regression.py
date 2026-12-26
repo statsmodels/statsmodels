@@ -455,7 +455,7 @@ def _kernel_cov(
     else:  # vcov == "iid"
         cov = (1.0 / fhat0) ** 2 * q * (1 - q) * pinv(np.dot(exog.T, exog))
 
-    return cov, 1.0 / fhat0, h
+    return cov, float(1.0 / fhat0), float(h)
 
 
 def _parzen(u):
@@ -1184,7 +1184,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         mlefit.cov_kwds = {"description": _VCOV_DESCRIPTIONS[vcov]}
         results = QuantRegSmoothedResults(self, mlefit)
         results.q = self.q
-        results.gamma = gamma
+        results.gamma = float(gamma)
         results.n_stages = n_stages
         results.sparsity = sparsity
         results.bandwidth = h

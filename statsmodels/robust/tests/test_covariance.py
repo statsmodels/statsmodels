@@ -12,6 +12,7 @@ from statsmodels import robust
 import statsmodels.robust.covariance as robcov
 import statsmodels.robust.norms as robnorms
 import statsmodels.robust.scale as robscale
+from statsmodels.robust.tools import scale_bias_cov_biw
 
 from .results import results_cov as res_cov
 
@@ -948,6 +949,47 @@ def test_covdetmm():
 
     assert_allclose(res.mean, mean_dmm_r, rtol=1e-3)
     assert_allclose(res.cov, cov_dmm_r, rtol=1e-3, atol=1e-3)
+
+
+@pytest.mark.parametrize("c_mean", [5.0, 8.0])
+def test_covm_default_scale_bias(c_mean):
+    # fit raised a TypeError with norm_mean and without scale_bias
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    norm_mean = robnorms.TukeyBiweight(c=c_mean)
+    norm_scatter = robnorms.TukeyBiweight(c=5.0)
+    kwds = {"norm_mean": norm_mean, "norm_scatter": norm_scatter}
+    res = robcov.CovM(x, **kwds).fit()
+
+    # closed form of the biweight, for the norm of the scale
+    scale_bias = scale_bias_cov_biw(5.0, x.shape[1])[0]
+    res2 = robcov.CovM(x, scale_bias=scale_bias, **kwds).fit()
+    assert_allclose(res.scale, res2.scale, rtol=1e-8)
+    assert_allclose(res.mean, res2.mean, rtol=1e-8)
+    assert_allclose(res.cov, res2.cov, rtol=1e-8)
+
+
+def test_covdetmm_options_s():
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    options_s = {"maxiter": 1, "maxiter_step": 1}
+    mod = robcov.CovDetMM(x)
+    res = mod.fit(options_s=options_s)
+
+    # the two stages by hand
+    res_s = robcov.CovDetS(x).fit(**options_s)
+    res_mm = robcov.CovM(x, norm_mean=mod.norm).fit(
+        start_mean=res_s.mean,
+        start_shape=res_s.shape,
+        start_scale=res_s.scale,
+        update_scale=False,
+    )
+    assert_allclose(res.mean, res_mm.mean, rtol=1e-12)
+    assert_allclose(res.cov, res_mm.cov, rtol=1e-12)
+    assert_allclose(res.scale, res_s.scale, rtol=1e-12)
+    # the options change the first stage
+    assert not np.isclose(res.scale, mod.fit().scale, rtol=1e-3)
+
+    with pytest.raises(TypeError, match="options_s"):
+        mod.fit(options_s=[1])
 
 
 @pytest.mark.parametrize("estimator", [robcov.CovM, robcov.CovDetS, robcov.CovDetMM])

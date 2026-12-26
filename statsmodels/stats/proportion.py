@@ -21,6 +21,7 @@ from scipy import optimize, stats
 from statsmodels.stats.base import AllPairsResults, LimitedIterationMixin
 from statsmodels.stats.power import normal_power_het, normal_sample_size_one_tail
 from statsmodels.stats.weightstats import _zstat_generic2
+from statsmodels.tools._decorators import _python_scalars, _returns_python_scalars
 from statsmodels.tools._validation import (
     PandasWrapper,
     array_like,
@@ -220,6 +221,7 @@ def _binom_test_rejected_above(func: Callable[[float], float], limit: float):
     return val
 
 
+@_returns_python_scalars
 def proportion_confint(
     count, nobs, alpha: float = 0.05, method="normal", alternative: str = "two-sided"
 ):
@@ -825,6 +827,7 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
     return region
 
 
+@_returns_python_scalars
 def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="normal"):
     """
     Find sample size for a desired margin of error of a proportion
@@ -958,6 +961,7 @@ def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="n
     return _wrap_results(match, n)
 
 
+@_returns_python_scalars
 def proportion_effectsize(prop1, prop2, method="normal"):
     """
     Effect size for a test comparing two proportions
@@ -1007,7 +1011,7 @@ def proportion_effectsize(prop1, prop2, method="normal"):
     --------
     >>> import statsmodels.api as sm
     >>> sm.stats.proportion_effectsize(0.5, 0.4)
-    np.float64(0.20135792)
+    0.20135792
     >>> sm.stats.proportion_effectsize([0.3, 0.4, 0.5], 0.4)
     array([-0.21015893,  0.        ,  0.20135792])
     """
@@ -1036,6 +1040,7 @@ def proportion_effectsize(prop1, prop2, method="normal"):
     return _wrap_results(match, es)
 
 
+@_returns_python_scalars
 def std_prop(prop, nobs):
     """
     Standard error for the estimate of a proportion
@@ -1153,6 +1158,7 @@ def _power_ztost(
     return power, (k_low, k_upp, z_low, z_upp)
 
 
+@_returns_python_scalars
 def binom_tost(count, nobs, low, upp):
     """
     Exact TOST test for one proportion using binomial distribution
@@ -1209,6 +1215,7 @@ def binom_tost(count, nobs, low, upp):
     return _wrap_results(match, (np.maximum(tt1, tt2), tt1, tt2))
 
 
+@_returns_python_scalars
 def binom_tost_reject_interval(low, upp, nobs, alpha=0.05):
     """
     Rejection region for binomial TOST
@@ -1389,6 +1396,7 @@ def binom_test_reject_interval(value, nobs, alpha=0.05, alternative="two-sided")
     return _wrap_results(match, (x_low, x_upp))
 
 
+@_returns_python_scalars
 def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
     """
     Perform a test that the probability of success is p
@@ -1483,6 +1491,7 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
     return _wrap_results(match, pval)
 
 
+@_returns_python_scalars
 def power_binom_tost(low, upp, nobs, p_alt=None, alpha=0.05):
     """
     Power for exact binomial equivalence test
@@ -1606,6 +1615,7 @@ class _ZtostCritLimits(tuple):
         return super().__len__()
 
 
+@_returns_python_scalars
 def power_ztost_prop(
     low,
     upp,
@@ -1779,6 +1789,7 @@ def power_ztost_prop(
         critval_continuity=critval_continuity,
     )
     power, limits = _wrap_results(match, (np.maximum(power, 0), limits))
+    limits = _python_scalars(limits)
     if nested_limits is None:
         return power, _ZtostCritLimits((limits,))
     if nested_limits:
@@ -1832,6 +1843,7 @@ def _more_than_two_samples(count, nobs):
     return np.prod(shape) > 2
 
 
+@_returns_python_scalars
 def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var=False):
     """
     Test for proportions based on normal (z) test
@@ -1975,6 +1987,7 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
     return _zstat_generic2(diff, std_diff, alternative)
 
 
+@_returns_python_scalars
 def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
     """
     Equivalence test based on normal distribution
@@ -2061,6 +2074,7 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
     )
 
 
+@_returns_python_scalars
 def proportions_chisquare(count, nobs, value=None):
     """
     Test for proportions based on chisquare test
@@ -2304,6 +2318,7 @@ def proportions_chisquare_pairscontrol(
     return AllPairsResults(pvals, all_pairs, multitest_method=multitest_method)
 
 
+@_returns_python_scalars
 def confint_proportions_2indep(
     count1,
     nobs1,
@@ -2858,6 +2873,7 @@ class ScoreTestProportionsResult(LimitedIterationMixin[float]):
     prop2_null: float
 
 
+@_returns_python_scalars
 def score_test_proportions_2indep(
     count1,
     nobs1,
@@ -3122,6 +3138,7 @@ class Proportions2indepTestResult(LimitedIterationMixin[float]):
     prop2_null: float | None = None
 
 
+@_returns_python_scalars
 def test_proportions_2indep(
     count1,
     nobs1,
@@ -3742,6 +3759,7 @@ class PowerProportionsResult(NamedTuple):
     alpha: float
 
 
+@_returns_python_scalars
 def power_proportions_2indep(
     diff,
     prop2,
@@ -3873,6 +3891,7 @@ def power_proportions_2indep(
         return _wrap_results(match, pow_)
 
 
+@_returns_python_scalars
 def samplesize_proportions_2indep_onetail(
     diff, prop2, power, ratio=1, alpha=0.05, value=0, alternative="two-sided"
 ):

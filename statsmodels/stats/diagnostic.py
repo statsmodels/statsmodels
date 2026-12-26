@@ -42,6 +42,7 @@ from statsmodels.stats._lilliefors import (
     lilliefors,
 )
 from statsmodels.stats._results_store import ResultsStore
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -189,6 +190,7 @@ def _check_same_whitening(results_x, results_z):
         )
 
 
+@_returns_python_scalars
 def compare_cox(
     results_x, results_z, store=False, *, result_object: bool | None = None
 ):
@@ -329,7 +331,16 @@ def compare_cox(
     return q, pval
 
 
-def compare_j(results_x, results_z, store=False, *, result_object: bool | None = None):
+@_returns_python_scalars
+def compare_j(
+    results_x,
+    results_z,
+    store=False,
+    cov_type="nonrobust",
+    cov_kwds=None,
+    *,
+    result_object: bool | None = None,
+):
     """
     Compute the J-test for non-nested models
 
@@ -341,6 +352,19 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
         The result instance of second model.
     store : bool, default False
         If true, then the intermediate results are returned.
+    cov_type : str, default "nonrobust"
+        Covariance type of the auxiliary regression. The default is
+        "nonrobust" which uses the classic OLS covariance estimator. All
+        covariance types supported by ``OLS.fit`` are accepted. With a robust
+        covariance type the p-value uses the normal distribution instead of
+        the t distribution.
+
+        .. versionadded:: 0.16.0
+    cov_kwds : dict, default None
+        Dictionary of covariance options passed to ``OLS.fit``. See OLS.fit
+        for more details.
+
+        .. versionadded:: 0.16.0
     result_object : bool, optional
         Flag indicating whether to return the results as a
         ``NonNestedTestResult`` NamedTuple instead of a plain tuple. When
@@ -414,21 +438,24 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
     .. [1] Greene, W. H. Econometric Analysis. New Jersey. Prentice Hall;
        5th edition. (2002).
     """
-    # TODO: Allow cov to be specified
     result_object = bool_like(result_object, "result_object", optional=True)
+    cov_type = string_like(cov_type, "cov_type", lower=False)
+    cov_kwds = dict_like(cov_kwds, "cov_kwds", optional=True)
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="J comparison"))
     _check_same_whitening(results_x, results_z)
     y = results_x.model.wendog
     z = results_z.model.wexog
     yhat_x = results_x.model.whiten(results_x.fittedvalues)
-    res_zx = OLS(y, np.column_stack((yhat_x, z))).fit()
+    res_zx = OLS(y, np.column_stack((yhat_x, z))).fit(
+        cov_type=cov_type, cov_kwds=cov_kwds
+    )
     tstat = res_zx.tvalues[0]
     pval = res_zx.pvalues[0]
     if store:
         res = ResultsStore()
         res.res_zx = res_zx
-        res.dist = stats.t(res_zx.df_resid)
+        res.dist = stats.t(res_zx.df_resid) if res_zx.use_t else stats.norm
         res.teststat = tstat
         res.pvalue = pval
     else:
@@ -487,6 +514,7 @@ def _vuong_loglike_obs(results, name):
     return llobs
 
 
+@_returns_python_scalars
 def compare_vuong(results1, results2, correction="none", alternative="two-sided"):
     r"""
     Vuong test for non-nested likelihood models.
@@ -664,6 +692,7 @@ class PesaranTimmermannResult(NamedTuple):
     res_store: ResultsStore | None
 
 
+@_returns_python_scalars
 def pesaran_timmermann(actual, predicted, alternative="two-sided"):
     r"""
     Pesaran-Timmermann test of directional predictive accuracy.
@@ -1226,6 +1255,7 @@ class LMTestResult(NamedTuple):
     res_store: ResultsStore | None
 
 
+@_returns_python_scalars
 def acorr_lm(
     resid,
     nlags=None,
@@ -1450,6 +1480,7 @@ def het_arch(
     )
 
 
+@_returns_python_scalars
 def acorr_breusch_godfrey(
     res, nlags=None, store=False, *, result_object: bool | None = None
 ):
@@ -1613,6 +1644,7 @@ def _check_het_test(x: np.ndarray, test_name: str) -> None:
         )
 
 
+@_returns_python_scalars
 def het_breuschpagan(resid, exog_het, robust=True):
     r"""
     Breusch-Pagan Lagrange Multiplier test for heteroscedasticity
@@ -1692,6 +1724,7 @@ def het_breuschpagan(resid, exog_het, robust=True):
     return lm, stats.chi2.sf(lm, nvars - 1), fval, fpval
 
 
+@_returns_python_scalars
 def het_white(resid, exog, interaction_terms=True):
     """
     White's Lagrange Multiplier Test for Heteroscedasticity
@@ -1773,6 +1806,7 @@ class GoldfeldQuandtResult(NamedTuple):
     res_store: ResultsStore | None
 
 
+@_returns_python_scalars
 def het_goldfeldquandt(
     y,
     x,
@@ -1959,7 +1993,7 @@ def het_goldfeldquandt(
             )
     resols1 = OLS(y[:split], x[:split]).fit()
     resols2 = OLS(y[start2:], x[start2:]).fit()
-    fval = resols2.mse_resid / resols1.mse_resid
+    fval = np.divide(resols2.mse_resid, resols1.mse_resid)
     # if fval>1:
     if alternative == "increasing":
         fpval = stats.f.sf(fval, resols2.df_resid, resols1.df_resid)
@@ -2256,6 +2290,7 @@ def linear_harvey_collier(res, order_by=None, skip=None):
 
 
 @deprecate_kwarg("center", None)
+@_returns_python_scalars
 def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None):
     """
     Rainbow test for linearity
@@ -2454,11 +2489,12 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
     nobs_mi = res_mi.model.endog.shape[0]
     ss_mi = res_mi.ssr
     ss = res.ssr
-    fstat = (ss - ss_mi) / (nobs - nobs_mi) / ss_mi * res_mi.df_resid
+    fstat = np.divide(ss - ss_mi, nobs - nobs_mi) / ss_mi * res_mi.df_resid
     pval = stats.f.sf(fstat, nobs - nobs_mi, res_mi.df_resid)
     return fstat, pval
 
 
+@_returns_python_scalars
 def linear_lm(resid, exog, func=None):
     """
     Lagrange multiplier test for linearity against functional alternative
@@ -2525,6 +2561,7 @@ def linear_lm(resid, exog, func=None):
     return lm, lm_pval, ftest
 
 
+@_returns_python_scalars
 def spec_white(resid, exog):
     """
     White's Two-Moment Specification Test
@@ -2804,6 +2841,7 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     )
 
 
+@_returns_python_scalars
 def breaks_hansen(olsresults):
     """
     Test for model stability, breaks in parameters for ols, Hansen 1992
@@ -2849,6 +2887,7 @@ def breaks_hansen(olsresults):
     return h, crit95
 
 
+@_returns_python_scalars
 def breaks_cusumolsresid(resid, ddof=0):
     """
     Cusum test for parameter stability based on ols residuals

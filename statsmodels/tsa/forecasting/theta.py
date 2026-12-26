@@ -392,7 +392,7 @@ class ThetaModelResults:
             res = mod.fit(disp=False)
             self._sigma2 = np.asarray(res.params)[-1]
         assert self._sigma2 is not None
-        return self._sigma2
+        return float(self._sigma2)
 
     @property
     def model(self) -> ThetaModel:

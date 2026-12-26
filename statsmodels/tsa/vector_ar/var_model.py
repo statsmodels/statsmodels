@@ -132,7 +132,7 @@ def is_stable(coefs, verbose=False):
         for val in np.abs(eigs):
             print(val)
 
-    return (np.abs(eigs) < 1).all()
+    return bool((np.abs(eigs) < 1).all())
 
 
 def var_acf(coefs, sig_u, nlags=None):
@@ -2979,7 +2979,12 @@ class VARResults(VARProcess):
         else:
             fpe = np.inf
 
-        return {"aic": aic, "bic": bic, "hqic": hqic, "fpe": fpe}
+        return {
+            "aic": float(aic),
+            "bic": float(bic),
+            "hqic": float(hqic),
+            "fpe": float(fpe),
+        }
 
     @property
     def aic(self):

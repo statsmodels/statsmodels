@@ -16,6 +16,7 @@ from scipy import sparse
 from scipy.optimize import fminbound
 from scipy.sparse.linalg import svds
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -33,6 +34,7 @@ from statsmodels.tools.sm_exceptions import (
 from statsmodels.tools.tools import Bunch
 
 
+@_returns_python_scalars
 def clip_evals(x, value=0):  # threshold=0, value=0):
     evals, evecs = np.linalg.eigh(x)
     clipped = np.any(evals < value)
@@ -735,6 +737,7 @@ class FactoredPSDMatrix:
         rhs = rhs + np.dot(self.factor, mat)
         return rhs / dr[:, None]
 
+    @_returns_python_scalars
     def logdet(self):
         """
         Returns the logarithm of the determinant of a
@@ -748,6 +751,7 @@ class FactoredPSDMatrix:
         return logdet
 
 
+@_returns_python_scalars
 def corr_nearest_factor(
     corr, rank, ctol=1e-6, lam_min=1e-30, lam_max=1e30, maxiter=1000, *, rng=None
 ):

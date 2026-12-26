@@ -17,6 +17,7 @@ from statsmodels.stats.effect_size import (
     NoncentralityChisquareResult,
     _noncentrality_chisquare,
 )
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like
 from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.sm_exceptions import (
@@ -286,6 +287,7 @@ def prob_larger_ordinal_choice(prob):
     return cdf_mid, r
 
 
+@_returns_python_scalars
 def prob_larger_2ordinal(probs1, probs2):
     """
     Stochastically large probability for two ordinal distributions
@@ -396,6 +398,7 @@ def cov_multinomial(probs):
     return cov
 
 
+@_returns_python_scalars
 def var_multinomial(probs):
     """
     variance of multinomial distribution

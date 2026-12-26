@@ -7048,3 +7048,28 @@ def test_nominal_get_prediction_mean(regularized, which):
 
     average = res.get_prediction(which="mean", average=True)
     assert_allclose(average.predicted, probs(params).mean(), rtol=1e-12)
+
+
+@pytest.mark.parametrize("scale", [None, "X2", 2.5])
+def test_scalar_results_are_python_scalars(scale):
+    rng = np.random.default_rng(0)
+    x = np.column_stack([np.ones(40), rng.normal(size=(40, 2))])
+    y = x.sum(1) + rng.normal(size=40)
+    groups = np.repeat(np.arange(10), 4)
+    mod = gee.GEE(y, x, groups, constraint=(np.array([[0, 0, 1.0]]), np.zeros(1)))
+    res = mod.fit(scale=scale)
+    assert type(res.scale) is float
+    assert type(res.score_norm) is float
+    assert type(res.converged) is bool
+    assert [type(v) for v in res.model.qic(res.params, 1.0, res.cov_params())] == (
+        [float] * 3
+    )
+    assert type(res.cic(scale=1.0)) is float
+
+    full = gee.GEE(y, x, groups)
+    full.fit(scale=scale)
+    sub = gee.GEE(y, x[:, :2], groups).fit(scale=scale)
+    for test in (res.score_test(), full.compare_score_test(sub)):
+        assert type(test["statistic"]) is float
+        assert type(test["p-value"]) is float
+        assert type(test["df"]) is int
