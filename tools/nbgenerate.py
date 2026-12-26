@@ -29,6 +29,10 @@ SOURCE_DIR = Path(EXAMPLE_DIR).joinpath("notebooks")
 DOC_SRC_DIR = Path(pkgdir).joinpath("docs", "source")
 DST_DIR = Path(DOC_SRC_DIR).joinpath("examples", "notebooks", "generated").resolve()
 EXECUTED_DIR = DST_DIR
+# Runs in each kernel before the cells, without adding names to them
+RETRY_DOWNLOADS = (
+    f"__import__('runpy').run_path('{here.resolve().as_posix()}/retry_downloads.py');"
+)
 
 error_message = """
 ******************************************************************************
@@ -63,7 +67,11 @@ def execute_nb(src, dst, allow_errors=False, timeout=1000, kernel_name=None):
         nb = nbformat.read(f, as_version=4)
 
     ep = ExecutePreprocessor(
-        allow_errors=False, timeout=timeout, kernel_name=kernel_name, transport="ipc"
+        allow_errors=False,
+        timeout=timeout,
+        kernel_name=kernel_name,
+        transport="ipc",
+        extra_arguments=[f"--IPKernelApp.exec_lines={RETRY_DOWNLOADS}"],
     )
     ep.preprocess(nb, {"metadata": {"path": SOURCE_DIR}})
 

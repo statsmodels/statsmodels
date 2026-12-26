@@ -51,6 +51,7 @@ def _var_normal(norm):
     efficiency is 95%.
 
     >>> from statsmodels.robust import norms
+    >>> from statsmodels.robust.tools import _var_normal
     >>> v = _var_normal(norms.HuberT())
     >>> eff = 1 / v
     >>> v, eff
@@ -93,10 +94,11 @@ def _var_normal_jump(norm):
     Examples
     --------
     >>> from statsmodels.robust import norms
+    >>> from statsmodels.robust.tools import _var_normal_jump
     >>> v = _var_normal_jump(norms.HuberT())
     >>> eff = 1 / v
     >>> v, eff
-    (1.0526312908510451, 0.950000260007003)
+    (np.float64(1.05263), np.float64(0.95000))
 
     References
     ----------
@@ -551,7 +553,6 @@ def tuning_m_cov_eff(norm, k_vars, efficiency=0.95, eff_mean=True, limits=()):
 # relative efficiency for M and MM estimator of multivariate location
 # Table 2 from Kudraszow and Maronna JMA 2011
 # k in [1, 2, 3, 4, 5, 10], eff in [0.8, 0.9, 0.95
-# TODO: need to replace with more larger table and more digits.
 # (4, 0.95): 5.76 -. 5.81 to better match R rrcov and numerical integration
 _tukeybiweight_mvmean_eff_km = {
         (1, 0.8): 3.14, (2, 0.8): 3.51, (3, 0.8): 3.82, (4, 0.8): 4.1,

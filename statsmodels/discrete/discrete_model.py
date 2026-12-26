@@ -1477,7 +1477,6 @@ class CountModel(DiscreteModel):
         """
         The model at alpha = 0, Poisson with the offset and exposure of the model
         """
-        # TODO, Warning: this assumes exposure is logged
         offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
         if np.size(offset) == 1 and offset == 0:
             offset = None
@@ -1916,9 +1915,6 @@ class Poisson(CountModel):
         """
 
         # constraints = (R, q)
-        # TODO: temporary trailing underscore to not overwrite the monkey
-        #       patched version
-        # TODO: decide whether to move the imports
         from statsmodels.base._constraints import (
             LinearConstraints,
             fit_constrained,
@@ -1937,8 +1933,6 @@ class Poisson(CountModel):
 
         R, q = lc.constraint_matrix, lc.constraint_values
 
-        # TODO: add start_params option, need access to tranformation
-        #       fit_constrained needs to do the transformation
         params, cov, res_constr = fit_constrained(
             self, R, q, start_params=start_params, fit_kwds=fit_kwds
         )
@@ -1959,8 +1953,10 @@ class Poisson(CountModel):
         else:
             res._results.normalized_cov_params = None
         k_constr = len(q)
-        res._results.df_resid += k_constr
-        res._results.df_model -= k_constr
+        # not those of the unconstrained model adjusted by k_constr, whose exog
+        # can be collinear or have more columns than observations
+        res._results.df_resid = res_constr.df_resid
+        res._results.df_model = res_constr.df_model
         res._results.constraints = LinearConstraints.from_formula_parser(lc)
         res._results.k_constr = k_constr
         res._results.results_constrained = res_constr
@@ -2513,20 +2509,7 @@ class GeneralizedPoisson(CountModel):
             self._transparams = False
 
         if start_params is None:
-            offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
-            if np.size(offset) == 1 and offset == 0:
-                offset = None
-            kwds_prelim = {"disp": 0, "skip_hessian": True, "warn_convergence": False}
-            if optim_kwds_prelim is not None:
-                kwds_prelim.update(optim_kwds_prelim)
-            mod_poi = Poisson(self.endog, self.exog, offset=offset)
-            with warnings.catch_warnings():
-                # Preliminary fit used only to compute start_params; do not
-                # force warnings to be shown here, so that the caller's warning
-                # filters (e.g., filterwarnings("ignore")) are respected for
-                # this internal fit. See GH#9179.
-                warnings.simplefilter("ignore")
-                res_poi = mod_poi.fit(**kwds_prelim)
+            res_poi = self._fit_poisson(optim_kwds_prelim)
             start_params = res_poi.params
             a = self._estimate_dispersion(
                 res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
@@ -2604,10 +2587,7 @@ class GeneralizedPoisson(CountModel):
         alpha_p = alpha[:-1] if (self.k_extra and np.size(alpha) > 1) else alpha
         self._transparams = False
         if start_params is None:
-            offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
-            if np.size(offset) == 1 and offset == 0:
-                offset = None
-            mod_poi = Poisson(self.endog, self.exog, offset=offset)
+            mod_poi = self._poisson_model()
             with warnings.catch_warnings():
                 # Preliminary fit used only to compute start_params; do not
                 # force warnings to be shown here, so that the caller's warning
@@ -5009,11 +4989,7 @@ class NegativeBinomial(CountModel):
         self._transparams = False
         if start_params is None:
             # Use poisson fit as first guess.
-            # TODO, Warning: this assumes exposure is logged
-            offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
-            if np.size(offset) == 1 and offset == 0:
-                offset = None
-            mod_poi = Poisson(self.endog, self.exog, offset=offset)
+            mod_poi = self._poisson_model()
             with warnings.catch_warnings():
                 # Preliminary fit used only to compute start_params; do not
                 # force warnings to be shown here, so that the caller's warning
@@ -5651,10 +5627,7 @@ class NegativeBinomialP(CountModel):
 
         self._transparams = False
         if start_params is None:
-            offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
-            if np.size(offset) == 1 and offset == 0:
-                offset = None
-            mod_poi = Poisson(self.endog, self.exog, offset=offset)
+            mod_poi = self._poisson_model()
             with warnings.catch_warnings():
                 # Preliminary fit used only to compute start_params; do not
                 # force warnings to be shown here, so that the caller's warning
@@ -5859,7 +5832,7 @@ class DiscreteResults(base.LikelihoodModelResults):
         """
         McFadden's pseudo-R-squared. `1 - (llf / llnull)`
         """
-        return 1 - self.llf / self.llnull
+        return 1 - np.divide(self.llf, self.llnull)
 
     @cache_readonly
     def llr(self):
@@ -5927,7 +5900,6 @@ class DiscreteResults(base.LikelihoodModelResults):
         kwds = model._get_init_kwds().copy()
         for key in getattr(model, "_null_drop_keys", []):
             del kwds[key]
-        # TODO: what parameters to pass to fit?
         mod_null = model.__class__(model.endog, np.ones(self.nobs), **kwds)
         # TODO: consider catching and warning on convergence failure?
         # in the meantime, try hard to converge. see

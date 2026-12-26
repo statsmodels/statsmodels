@@ -1350,3 +1350,14 @@ def test_anova_lm_without_formula_invalid_names(anova_columns_data, names, typ):
 
     with pytest.raises(ValueError, match="must be unique and differ"):
         anova_lm(res, typ=typ)
+
+
+@pytest.mark.parametrize("typ", [2, 3])
+def test_saturated_model(typ):
+    # without residual degrees of freedom the scale is not finite
+    data = pd.DataFrame({"y": [1.0, 2.0, 4.0], "x": [0.0, 1.0, 3.0], "z": [1.0, 0.0, 1.0]})
+    res = ols("y ~ x + z", data).fit()
+    assert res.df_resid == 0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        with pytest.raises(ValueError, match="nan covariance"):
+            anova_lm(res, typ=typ)

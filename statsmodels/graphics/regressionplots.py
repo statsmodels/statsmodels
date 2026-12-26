@@ -220,6 +220,7 @@ def plot_fit(results, exog_idx, y_true=None, ax=None, vlines=True, **kwargs):
     Load the Statewide Crime data set and perform linear regression with
     `poverty` and `hs_grad` as variables and `murder` as the response
 
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
 
     >>> data = sm.datasets.statecrime.load_pandas().data
@@ -236,9 +237,9 @@ def plot_fit(results, exog_idx, y_true=None, ax=None, vlines=True, **kwargs):
 
     >>> fig, ax = plt.subplots()
     >>> fig = sm.graphics.plot_fit(results, 0, ax=ax)
-    >>> ax.set_ylabel("Murder Rate")
-    >>> ax.set_xlabel("Poverty Level")
-    >>> ax.set_title("Linear Regression")
+    >>> ylabel = ax.set_ylabel("Murder Rate")
+    >>> xlabel = ax.set_xlabel("Poverty Level")
+    >>> title = ax.set_title("Linear Regression")
 
     >>> plt.show()
 
@@ -315,6 +316,7 @@ def plot_regress_exog(results, exog_idx, fig=None):
     rate, residuals versus the poverty rate, partial regression plot of poverty,
     and CCPR plot for poverty rate.
 
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
 
@@ -322,7 +324,7 @@ def plot_regress_exog(results, exog_idx, fig=None):
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> sm.graphics.plot_regress_exog(results, 'poverty', fig=fig)
+    >>> fig = sm.graphics.plot_regress_exog(results, 'poverty', fig=fig)
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_regress_exog.py
@@ -531,13 +533,14 @@ def plot_partregress(
     below the poverty line (poverty) , and in a single person household (single)
     are removed by OLS regression.
 
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
 
     >>> crime_data = sm.datasets.statecrime.load_pandas()
-    >>> sm.graphics.plot_partregress(endog='murder', exog_i='hs_grad',
-    ...                              exog_others=['urban', 'poverty', 'single'],
-    ...                              data=crime_data.data, obs_labels=False,
-    ...                              result_object=True)
+    >>> res = sm.graphics.plot_partregress(endog='murder', exog_i='hs_grad',
+    ...                                    exog_others=['urban', 'poverty', 'single'],
+    ...                                    data=crime_data.data, obs_labels=False,
+    ...                                    result_object=True)
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_partregress.py
@@ -726,6 +729,7 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
     regression plots.
 
     >>> from statsmodels.graphics.regressionplots import plot_partregress_grid
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
 
@@ -733,7 +737,7 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> plot_partregress_grid(results, fig=fig)
+    >>> fig = plot_partregress_grid(results, fig=fig)
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_partregress_grid.py
@@ -829,13 +833,14 @@ def plot_ccpr(results, exog_idx, ax=None):
     graduation rate ('hs_grad'), percentage of people in an urban area, and rate
     of poverty ('poverty').
 
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
 
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> sm.graphics.plot_ccpr(results, 'single')
+    >>> fig = sm.graphics.plot_ccpr(results, 'single')
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_ccpr.py
@@ -913,6 +918,7 @@ def plot_ccpr_grid(results, exog_idx=None, grid=None, fig=None):
     variable on the outcome, murder rate, while accounting for the effect
     of all other variables in the model.
 
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
 
@@ -920,7 +926,7 @@ def plot_ccpr_grid(results, exog_idx=None, grid=None, fig=None):
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> sm.graphics.plot_ccpr_grid(results, fig=fig)
+    >>> fig = sm.graphics.plot_ccpr_grid(results, fig=fig)
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_ccpr_grid.py
@@ -993,6 +999,7 @@ def abline_plot(
 
     Examples
     --------
+    >>> import matplotlib.pyplot as plt
     >>> import numpy as np
     >>> import statsmodels.api as sm
 
@@ -1002,7 +1009,7 @@ def abline_plot(
     >>> mod = sm.OLS(y,X).fit()
     >>> fig = sm.graphics.abline_plot(model_results=mod)
     >>> ax = fig.axes[0]
-    >>> ax.scatter(X[:,1], y)
+    >>> points = ax.scatter(X[:, 1], y)
     >>> ax.margins(.1)
     >>> plt.show()
 

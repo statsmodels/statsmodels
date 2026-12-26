@@ -2,6 +2,8 @@
 
 import warnings
 
+import numpy as np
+
 from statsmodels.tools.sm_exceptions import (
     CacheWriteWarning,
     _stacklevel_outside_statsmodels,
@@ -19,6 +21,28 @@ __all__ = [
 # Marks a name that is not in the cache. None cannot do this, because None is a
 # valid cached value
 _NOT_CACHED = object()
+
+
+def _python_scalar(value):
+    """
+    Convert a NumPy number, bool or 0-d array to a Python scalar
+
+    Parameters
+    ----------
+    value : object
+        The value to convert.
+
+    Returns
+    -------
+    object
+        A float, int or bool if `value` is a real NumPy scalar or a 0-d array,
+        otherwise `value` itself.
+    """
+    if isinstance(value, np.generic) or (
+        type(value) is np.ndarray and value.ndim == 0
+    ):
+        return value.item() if value.dtype.kind in "biuf" else value
+    return value
 
 
 class ResettableCache(dict):
@@ -67,15 +91,22 @@ def deprecated_alias(
     Instances of the `Foo` class have a `nvars` attribute, but it _should_
     be called `neqs`:
 
-    class Foo:
-        nvars = deprecated_alias('nvars', 'neqs')
-        def __init__(self, neqs):
-            self.neqs = neqs
-
+    >>> import warnings
+    >>> from statsmodels.tools._decorators import deprecated_alias
+    >>> class Foo:
+    ...     nvars = deprecated_alias('nvars', 'neqs')
+    ...     def __init__(self, neqs):
+    ...         self.neqs = neqs
     >>> foo = Foo(3)
-    >>> foo.nvars
-    __main__:1: FutureWarning: nvars is a deprecated alias for neqs
+
+    Using ``nvars`` gives a FutureWarning, which is recorded here:
+
+    >>> with warnings.catch_warnings(record=True) as caught:
+    ...     warnings.simplefilter("always")
+    ...     foo.nvars
     3
+    >>> print(caught[0].message)
+    nvars is a deprecated alias for neqs
 
     """
     if msg is None:
@@ -116,7 +147,7 @@ class CachedAttribute:
         name = self.name
         _cachedval = _cache.get(name, None)
         if _cachedval is None:
-            _cachedval = self.fget(obj)
+            _cachedval = _python_scalar(self.fget(obj))
             _cache[name] = _cachedval
 
         return _cachedval
@@ -185,6 +216,10 @@ class cache_readonly:
        values instead of setting them to None, so that an attribute is
        computed again from the remaining data when it is next accessed.
 
+       A NumPy scalar or 0-d array is returned as a Python float, int or
+       bool. Use ``np.divide`` to divide two cached scalars if the
+       denominator can be zero, since Python raises ZeroDivisionError.
+
     Parameters
     ----------
     func : callable
@@ -192,6 +227,7 @@ class cache_readonly:
 
     Examples
     --------
+    >>> from statsmodels.tools._decorators import cache_readonly
     >>> class Foo:
     ...     @cache_readonly
     ...     def bar(self):
@@ -219,7 +255,7 @@ class cache_readonly:
             cache = obj._cache = {}
         val = cache.get(self.__name__, _NOT_CACHED)
         if val is _NOT_CACHED:
-            val = self.func(obj)
+            val = _python_scalar(self.func(obj))
             cache[self.__name__] = val
         return val
 

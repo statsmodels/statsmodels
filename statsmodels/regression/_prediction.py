@@ -145,7 +145,6 @@ class PredictionResults:
             a new observation ("obs_ci_lower", "obs_ci_upper"). The index is
             ``row_labels`` if given.
         """
-        # TODO: finish and cleanup
         ci_obs = self.conf_int(alpha=alpha, obs=True)  # need to split
         ci_mean = self.conf_int(alpha=alpha, obs=False)
         to_include = {}
@@ -297,7 +296,6 @@ def get_prediction(self, exog=None, transform=True, weights=None,
         if row_labels is None:
             row_labels = self.model.data.row_labels
 
-    # need to handle other arrays, TODO: is delegating to model possible ?
     if weights is not None:
         from statsmodels.base.data import _match_extra_rows
         from statsmodels.base.model import _predict_row_labels

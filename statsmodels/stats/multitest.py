@@ -613,7 +613,8 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     --------
     >>> from statsmodels.stats.multitest import local_fdr_correction
     >>> import numpy as np
-    >>> pvals = np.random.rand(30)
+    >>> rng = np.random.default_rng(12345)
+    >>> pvals = rng.random(30)
     >>> lfdr = local_fdr_correction(pvals).lfdr
     """
     from scipy.optimize import isotonic_regression
@@ -894,7 +895,8 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
 
     >>> from statsmodels.stats.multitest import local_fdr
     >>> import numpy as np
-    >>> zscores = np.random.randn(30)
+    >>> rng = np.random.default_rng(12345)
+    >>> zscores = rng.standard_normal(30)
     >>> fdr = local_fdr(zscores)
 
     Use a Gaussian null distribution estimated from the data:

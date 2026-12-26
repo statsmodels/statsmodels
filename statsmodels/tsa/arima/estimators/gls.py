@@ -341,7 +341,6 @@ def gls(
         prev = exog_params
 
         # Step 2: ARMA
-        # TODO: allow estimator-specific kwargs?
         if arma_estimator == "yule_walker":
             _arma_result = yule_walker(
                 resid, ar_order=spec.ar_order, demean=False, **arma_estimator_kwargs

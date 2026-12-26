@@ -126,6 +126,7 @@ def make_lag_names(names, lag_order, trendorder=1, exog=None):
 
     Examples
     --------
+    >>> from statsmodels.tsa.vector_ar.util import make_lag_names
     >>> make_lag_names(['foo', 'bar'], 2, 1)
     ['const', 'L1.foo', 'L1.bar', 'L2.foo', 'L2.bar']
     """

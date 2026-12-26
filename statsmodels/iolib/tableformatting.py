@@ -78,7 +78,7 @@ fmt_base = {
     "row_pre": "",
     "row_post": "",
     "table_dec_above": "=",
-    "table_dec_below": "=",  # TODO need '=' at the last subtable
+    "table_dec_below": "=",
     "header_dec_below": "-",
     "header_fmt": "%s",
     "stub_fmt": "%s",

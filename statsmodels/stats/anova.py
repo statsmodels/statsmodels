@@ -520,7 +520,7 @@ def anova2_lm_single(model, model_spec, n_rows, test, pr_test, robust):
 
     table = DataFrame(np.zeros((n_rows, len(names))), columns=names)
     robust_cov = _get_covariance(model, robust)
-    scale = model.ssr / model.df_resid
+    scale = np.divide(model.ssr, model.df_resid)
     col_order = []
     index = []
     for i, (name, cols, term_set) in enumerate(terms_info):
@@ -619,7 +619,7 @@ def anova3_lm_single(model, model_spec, n_rows, test, pr_test, robust):
 
     table = DataFrame(np.zeros((n_rows, len(names))), columns=names)
     cov = _get_covariance(model, robust)
-    scale = model.ssr / model.df_resid
+    scale = np.divide(model.ssr, model.df_resid)
     index = []
     for i, (name, cols, _) in enumerate(terms_info):
         # grab term, hypothesis is that term == 0
@@ -844,6 +844,11 @@ def anova_lm(*args, **kwargs):
     ...                 data=data).fit()
     >>> table = sm.stats.anova_lm(moore_lm, typ=2) # Type 2 Anova DataFrame
     >>> print(table)
+                                                   sum_sq    df          F    PR(>F)
+    C(fcategory, Sum)                           11.614700   2.0   0.276958  0.759564
+    C(partner_status, Sum)                     212.213778   1.0  10.120692  0.002874
+    C(fcategory, Sum):C(partner_status, Sum)   175.488928   2.0   4.184623  0.022572
+    Residual                                   817.763961  39.0        NaN       NaN
     """
     typ = kwargs.get("typ", 1)
 
@@ -1147,7 +1152,7 @@ class AnovaRM:
                 if str(key) == ":".join(factors[:-1]) or (
                     str(key) + ":" + subject not in term_slices
                 ):
-                    mse = ssr / df_resid
+                    mse = np.divide(ssr, df_resid)
                     df2 = df_resid
                 else:
                     ssr1, df_resid1 = _ssr_reduced_model(

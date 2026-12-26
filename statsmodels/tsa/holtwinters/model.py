@@ -440,7 +440,9 @@ class ExponentialSmoothing(TimeSeriesModel):
         >>> mod = tsa.ExponentialSmoothing(data.data.realcons, trend="add",
         ...                                initialization_method="estimated")
         >>> with mod.fix_params({"smoothing_level": 0.2}):
-        ...     mod.fit()
+        ...     res = mod.fit()
+        >>> res.params["smoothing_level"]
+        0.2
         """
         values = dict_like(values, "values")
         valid_keys = ("smoothing_level",)
@@ -1524,7 +1526,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         resid = data - fitted[: -h - 1]
         if remove_bias:
             fitted += resid.mean()
-        self.params = {
+        params = {
             "smoothing_level": alpha,
             "smoothing_trend": beta,
             "smoothing_seasonal": gamma,
@@ -1535,6 +1537,10 @@ class ExponentialSmoothing(TimeSeriesModel):
             "use_boxcox": use_boxcox,
             "lamda": lamda,
             "remove_bias": remove_bias,
+        }
+        self.params = {
+            key: value.item() if isinstance(value, np.generic) else value
+            for key, value in params.items()
         }
 
         # Format parameters into a DataFrame
@@ -1573,13 +1579,13 @@ class ExponentialSmoothing(TimeSeriesModel):
             fittedfcast=fitted,
             fittedvalues=fitted[: -h - 1],
             fcastvalues=fitted[-h - 1 :],
-            sse=sse,
+            sse=float(sse),
             level=level,
             trend=_trend,
             season=season,
-            aic=aic,
-            bic=bic,
-            aicc=aicc,
+            aic=float(aic),
+            bic=float(bic),
+            aicc=float(aicc),
             resid=resid,
             k=k,
             params_formatted=formatted,

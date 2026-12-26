@@ -109,15 +109,10 @@ def test_omni_normtest():
     )
 
     x2 = x**2
-    # TODO: fix precision in these test with relative tolerance
-    nt = omni_normtest(x2)
-    assert_almost_equal(nt, st_pv_R[:, 0], 12)
-
-    st = stats.skewtest(x2)
-    assert_almost_equal(st, st_pv_R[:, 1], 12)
-
-    kt = stats.kurtosistest(x2)
-    assert_almost_equal(kt, st_pv_R[:, 2], 12)
+    results = [omni_normtest(x2), stats.skewtest(x2), stats.kurtosistest(x2)]
+    for (statistic, pvalue), (st_R, pv_R) in zip(results, st_pv_R.T, strict=True):
+        assert_allclose(statistic, st_R, rtol=1e-14)
+        assert_allclose(pvalue, pv_R, rtol=1e-10)
 
 
 @pytest.mark.parametrize(

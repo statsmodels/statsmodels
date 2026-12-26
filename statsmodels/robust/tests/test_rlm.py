@@ -572,6 +572,25 @@ def _scale_aad(resid):
     return np.sqrt(np.pi / 2) * np.mean(np.abs(resid - np.median(resid)))
 
 
+@pytest.mark.parametrize(
+    "kwds",
+    [
+        {},
+        {"scale_est": HuberScale()},
+        {"scale_est": lambda model, resid: np.array(np.std(resid))},
+        {"start_scale": np.float64(1.0), "update_scale": False},
+    ],
+)
+def test_scale_is_python_float(kwds):
+    rng = np.random.default_rng(0)
+    x = sm.add_constant(rng.normal(size=50))
+    mod = RLM(x.sum(1) + rng.normal(size=50), x)
+    res = mod.fit(conv="dev", **kwds)
+    assert type(res.scale) is float
+    assert type(mod.deviance(res)) is float
+    assert {type(v) for v in res.fit_history["scale"]} == {float}
+
+
 def _scale_aad_model(model, resid):
     return _scale_aad(resid)
 

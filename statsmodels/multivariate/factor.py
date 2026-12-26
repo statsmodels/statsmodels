@@ -1299,21 +1299,30 @@ class FactorResults:
 
         Examples
         --------
+        >>> import statsmodels.api as sm
+        >>> from statsmodels.multivariate.api import Factor
+        >>> df = sm.datasets.fair.load_pandas().data
         >>> mod = Factor(df, 3, smc=True)
         >>> res = mod.fit()
-        >>> res.get_loadings_frame(style='display', decimals=3, threshold=0.2)
+        >>> styled = res.get_loadings_frame(style='display', decimals=3,
+        ...                                 threshold=0.2)
 
         To get a sorted DataFrame, all styling options need to be turned off:
 
         >>> df_sorted = res.get_loadings_frame(style='display',
         ...             highlight_max=False, decimals=None, threshold=0)
 
-        Options except for highlighting are available for plain test or Latex
+        Options except for highlighting are available for plain text or LaTeX
         usage:
 
         >>> lds = res.get_loadings_frame(style='strings', decimals=3,
         ...                              threshold=0.3)
         >>> print(lds.to_latex())
+        \\begin{tabular}{llll}
+        \\toprule
+        ...
+        \\bottomrule
+        \\end{tabular}
         """
 
         loadings_df = pd.DataFrame(

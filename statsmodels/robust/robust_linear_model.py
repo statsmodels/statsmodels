@@ -95,19 +95,39 @@ class RLM(base.LikelihoodModel):
     >>> data.exog = sm.add_constant(data.exog)
     >>> rlm_model = sm.RLM(data.endog, data.exog, M=sm.robust.norms.HuberT())
     >>> rlm_results = rlm_model.fit()
-    >>> rlm_results.params
-    array([  0.82938433,   0.92606597,  -0.12784672, -41.02649835])
-    >>> rlm_results.bse
-    array([ 0.11100521,  0.30293016,  0.12864961,  9.79189854])
+    >>> rlm_results.params.round(4)
+    const       -41.0265
+    AIRFLOW       0.8294
+    WATERTEMP     0.9261
+    ACIDCONC     -0.1278
+    dtype: float64
+    >>> rlm_results.bse.round(4)
+    const        9.7919
+    AIRFLOW      0.1110
+    WATERTEMP    0.3029
+    ACIDCONC     0.1286
+    dtype: float64
     >>> rlm_results_HC2 = rlm_model.fit(cov="H2")
-    >>> rlm_results_HC2.params
-    array([  0.82938433,   0.92606597,  -0.12784672, -41.02649835])
-    >>> rlm_results_HC2.bse
-    array([ 0.11945975,  0.32235497,  0.11796313,  9.08950419])
+    >>> rlm_results_HC2.params.round(4)
+    const       -41.0265
+    AIRFLOW       0.8294
+    WATERTEMP     0.9261
+    ACIDCONC     -0.1278
+    dtype: float64
+    >>> rlm_results_HC2.bse.round(4)
+    const        9.0895
+    AIRFLOW      0.1195
+    WATERTEMP    0.3224
+    ACIDCONC     0.1180
+    dtype: float64
     >>> mod = sm.RLM(data.endog, data.exog, M=sm.robust.norms.Hampel())
     >>> rlm_hamp_hub = mod.fit(scale_est=sm.robust.scale.HuberScale())
-    >>> rlm_hamp_hub.params
-    array([  0.73175452,   1.25082038,  -0.14794399, -40.27122257])
+    >>> rlm_hamp_hub.params.round(4)
+    const       -40.2712
+    AIRFLOW       0.7318
+    WATERTEMP     1.2508
+    ACIDCONC     -0.1479
+    dtype: float64
     """
 
     def __init__(self, endog, exog, M=None, missing="none", **kwargs):
@@ -185,7 +205,7 @@ class RLM(base.LikelihoodModel):
             The value of the deviance.
         """
         tmp_resid = self.endog - tmp_results.fittedvalues
-        return self.M(tmp_resid / tmp_results.scale).sum()
+        return float(self.M(tmp_resid / tmp_results.scale).sum())
 
     def _update_history(self, tmp_results, history, conv):
         history["params"].append(tmp_results.params)
@@ -363,9 +383,9 @@ class RLM(base.LikelihoodModel):
             wls_results = fake_wls.results(start_params)
 
         if not start_scale:
-            self.scale = self._estimate_scale(wls_results.resid, scale_est)
+            self.scale = float(self._estimate_scale(wls_results.resid, scale_est))
         else:
-            self.scale = start_scale
+            self.scale = float(start_scale)
             if not update_scale:
                 scale_est = "fixed"
 
@@ -403,7 +423,7 @@ class RLM(base.LikelihoodModel):
                 self.endog, self.exog, weights=self.weights, check_weights=True
             ).fit()
             if update_scale is True:
-                self.scale = self._estimate_scale(wls_results.resid, scale_est)
+                self.scale = float(self._estimate_scale(wls_results.resid, scale_est))
             history = self._update_history(wls_results, history, conv)
             iteration += 1
             converged = _check_convergence(criterion, iteration, tol, maxiter)
@@ -533,7 +553,6 @@ class RLMResults(base.LikelihoodModelResults):
         self._data_attr.extend(["weights"])
 
         self.cov_params_default = self.bcov_scaled
-        # TODO: "pvals" should come from chisq on bse?
 
     @cache_readonly
     def fittedvalues(self):

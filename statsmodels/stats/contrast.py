@@ -113,9 +113,12 @@ class ContrastResults:
             self.statistic = None
             self.pvalue = np.nan
 
-        # cleanup
-        # should we return python scalar?
+        # a float for a scalar statistic, otherwise 1-d also with one element
         self.pvalue = np.squeeze(self.pvalue)
+        if np.ndim(self.statistic) == np.ndim(self.pvalue) == 0:
+            self.pvalue = float(self.pvalue)
+        else:
+            self.pvalue = np.atleast_1d(self.pvalue)
 
         if self.effect is not None:
             self.c_names = [f"c{ii:d}" for ii in range(len(self.effect))]
@@ -315,9 +318,11 @@ class Contrast:
     >>> import statsmodels.api as sm
     >>> from statsmodels.stats.contrast import Contrast
     >>> import numpy as np
-    >>> np.random.seed(54321)
-    >>> X = np.random.standard_normal((40,10))
-    # Get a contrast
+    >>> rng = np.random.default_rng(12345)
+    >>> X = rng.standard_normal((40,10))
+
+    Get a contrast
+
     >>> new_term = np.column_stack((X[:,0], X[:,2]))
     >>> c = Contrast(new_term, X)
     >>> test = [[1] + [0]*9, [0]*2 + [1] + [0]*7]
@@ -328,13 +333,14 @@ class Contrast:
 
     >>> P = np.dot(X, np.linalg.pinv(X))
     >>> resid = np.identity(40) - P
-    >>> noise = np.dot(resid,np.random.standard_normal((40,5)))
+    >>> noise = np.dot(resid, rng.standard_normal((40,5)))
     >>> new_term2 = np.column_stack((noise,X[:,2]))
     >>> c2 = Contrast(new_term2, X)
-    >>> print(c2.contrast_matrix)
-    [ -1.26424750e-16   8.59467391e-17   1.56384718e-01  -2.60875560e-17
-    -7.77260726e-17  -8.41929574e-18  -7.36359622e-17  -1.39760860e-16
-    1.82976904e-16  -3.75277947e-18]
+    >>> print(np.abs(c2.contrast_matrix).round(2))
+    [0.   0.   0.15 0.   0.   0.   0.   0.   0.   0.  ]
+
+    The noise columns are orthogonal to ``X``, so only the contrast for
+    ``X[:, 2]`` remains. Its sign and scale are arbitrary.
 
     Get another contrast
 
@@ -387,9 +393,6 @@ class Contrast:
             self.rank = self._contrast_matrix.shape[1]
         except IndexError:
             self.rank = 1
-
-
-# TODO: fix docstring after usage is settled
 
 
 def contrastfromcols(L, D, pseudo=None):

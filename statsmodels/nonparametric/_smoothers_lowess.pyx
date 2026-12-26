@@ -120,8 +120,9 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
     >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> lowess = sm.nonparametric.lowess
-    >>> x = np.random.uniform(low = -2*np.pi, high = 2*np.pi, size=500)
-    >>> y = np.sin(x) + np.random.normal(size=len(x))
+    >>> rng = np.random.default_rng(12345)
+    >>> x = rng.uniform(low=-2*np.pi, high=2*np.pi, size=500)
+    >>> y = np.sin(x) + rng.normal(size=len(x))
     >>> z = lowess(y, x)
     >>> w = lowess(y, x, frac=1./3)
 
@@ -131,8 +132,8 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
     >>> from scipy import stats
     >>> import statsmodels.api as sm
     >>> lowess = sm.nonparametric.lowess
-    >>> x = np.random.uniform(low = -2*np.pi, high = 2*np.pi, size=500)
-    >>> y = np.sin(x) + stats.cauchy.rvs(size=len(x))
+    >>> x = rng.uniform(low=-2*np.pi, high=2*np.pi, size=500)
+    >>> y = np.sin(x) + stats.cauchy.rvs(size=len(x), random_state=rng)
     >>> z = lowess(y, x, frac= 1./3, it=0)
     >>> w = lowess(y, x, frac=1./3)
 

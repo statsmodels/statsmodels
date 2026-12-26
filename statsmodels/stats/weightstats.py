@@ -147,36 +147,41 @@ class DescrStatsW:
     --------
 
     >>> import numpy as np
-    >>> np.random.seed(0)
-    >>> x1_2d = 1.0 + np.random.randn(20, 3)
-    >>> w1 = np.random.randint(1, 4, 20)
+    >>> from scipy import stats
+    >>> from statsmodels.stats.weightstats import DescrStatsW
+    >>> rng = np.random.default_rng(12345)
+    >>> x1_2d = 1.0 + rng.standard_normal((20, 3))
+    >>> w1 = rng.integers(1, 4, 20)
     >>> d1 = DescrStatsW(x1_2d, weights=w1)
     >>> d1.mean
-    array([ 1.42739844,  1.23174284,  1.083753  ])
+    array([0.9373, 1.5044, 0.9624])
     >>> d1.var
-    array([ 0.94855633,  0.52074626,  1.12309325])
+    array([0.7065, 0.6133, 1.1443])
     >>> d1.std_mean
-    array([ 0.14682676,  0.10878944,  0.15976497])
+    array([0.1401, 0.1305, 0.1783])
 
     >>> tstat, pval, df = d1.ttest_mean(0)
     >>> tstat; pval; df
-    array([  9.72165021,  11.32226471,   6.78342055])
-    array([  1.58414212e-12,   1.26536887e-14,   2.37623126e-08])
-    44.0
+    array([ 6.6904, 11.5261,  5.3981])
+    array([8.393e-08, 1.225e-13, 4.431e-06])
+    36.0
 
     >>> tstat, pval, df = d1.ttest_mean([0, 1, 1])
     >>> tstat; pval; df
-    array([ 9.72165021,  2.13019609,  0.52422632])
-    array([  1.58414212e-12,   3.87842808e-02,   6.02752170e-01])
-    44.0
+    array([ 6.6904,  3.8643, -0.2107])
+    array([8.393e-08, 4.471e-04, 8.343e-01])
+    36.0
 
     # if weights are integers, then asrepeats can be used
 
     >>> x1r = d1.asrepeats()
     >>> x1r.shape
-    ...
-    >>> stats.ttest_1samp(x1r, [0, 1, 1])
-    ...
+    (37, 3)
+    >>> res = stats.ttest_1samp(x1r, [0, 1, 1])
+    >>> res.statistic
+    array([ 6.6904,  3.8643, -0.2107])
+    >>> res.pvalue
+    array([8.393e-08, 4.471e-04, 8.343e-01])
 
     """
 
@@ -236,7 +241,7 @@ class DescrStatsW:
     @cache_readonly
     def mean(self):
         """weighted mean of data"""
-        return self.sum / self.sum_weights
+        return np.divide(self.sum, self.sum_weights)
 
     @cache_readonly
     def demeaned(self):
@@ -335,7 +340,7 @@ class DescrStatsW:
         if self.ddof != 0:
             # ddof correction,   (need copy of std)
             std = std * np.sqrt(
-                (self.sum_weights - self.ddof) / self.sum_weights
+                np.divide(self.sum_weights - self.ddof, self.sum_weights)
             )
 
         return std / np.sqrt(self.sum_weights - 1)
@@ -508,7 +513,6 @@ class DescrStatsW:
            released.
         """
         alpha = _check_complex(alpha, "alpha")
-        # TODO: add asymmetric
         dof = self.sum_weights - 1
         ci = _tconfint_generic(
             self.mean, self.std_mean, dof, alpha, alternative
@@ -597,7 +601,7 @@ class DescrStatsW:
         """
         value = _check_complex(value, "value")
         alternative = _replace_alternative_alias(alternative)
-        tstat = (self.mean - value) / self.std_mean
+        tstat = np.divide(np.subtract(self.mean, value), self.std_mean)
         dof = self.sum_weights - 1
         # TODO: use outsourced
         if alternative == "two-sided":
@@ -706,27 +710,28 @@ class DescrStatsW:
 
         z-test on a proportion, with 20 observations, 15 of those are our event
 
+        >>> import numpy as np
         >>> import statsmodels.api as sm
         >>> x1 = [0, 1]
         >>> w1 = [5, 15]
         >>> d1 = sm.stats.DescrStatsW(x1, w1)
         >>> d1.ztest_mean(0.5)
-        (2.5166114784235836, 0.011848940928347452)
+        (np.float64(2.516611), np.float64(0.011849))
 
         This differs from the proportions_ztest because of the degrees of
         freedom correction:
         >>> sm.stats.proportions_ztest(15, 20.0, value=0.5)
-        (2.5819888974716112, 0.009823274507519247)
+        (np.float64(2.581989), np.float64(0.009823))
 
         We can replicate the results from ``proportions_ztest`` if we increase
         the weights to have artificially one more observation:
 
         >>> sm.stats.DescrStatsW(x1, np.array(w1)*21./20).ztest_mean(0.5)
-        (2.5819888974716116, 0.0098232745075192366)
+        (np.float64(2.581989), np.float64(0.009823))
         """
         value = _check_complex(value, "value")
         alternative = _replace_alternative_alias(alternative)
-        tstat = (self.mean - value) / self.std_mean
+        tstat = np.divide(np.subtract(self.mean, value), self.std_mean)
         # TODO: use outsourced
         if alternative == "two-sided":
             pvalue = stats.norm.sf(np.abs(tstat)) * 2
@@ -884,7 +889,7 @@ def _tstat_generic(value1, value2, std_diff, dof, alternative, diff=0):
         always=True,
     )
     value1, value2, std_diff, diff = m.arrays
-    tstat = (value1 - value2 - diff) / std_diff
+    tstat = np.divide(np.subtract(value1 - value2, diff), std_diff)
     if alternative == "two-sided":
         pvalue = stats.t.sf(np.abs(tstat), dof) * 2
     elif alternative == "larger":
@@ -1016,7 +1021,7 @@ def _zstat_generic(value1, value2, std_diff, alternative, diff=0):
         always=True,
     )
     value1, value2, std_diff, diff = m.arrays
-    zstat = (value1 - value2 - diff) / std_diff
+    zstat = np.divide(np.subtract(value1 - value2, diff), std_diff)
     if alternative == "two-sided":
         pvalue = stats.norm.sf(np.abs(zstat)) * 2
     elif alternative == "larger":
@@ -1162,9 +1167,6 @@ class CompareMeans:
     The result for the statistical tests and the confidence interval are
     independent of the user specified ddof.
 
-    TODO: Extend to any number of groups or write a version that works in that
-    case, like in SAS and SPSS.
-
     """
 
     def __init__(self, d1, d2):
@@ -1284,8 +1286,8 @@ class CompareMeans:
         # this uses ``_var`` to use ddof=0 for formula
         d1 = self.d1
         d2 = self.d2
-        sem1 = d1._var / (d1.nobs - 1)
-        sem2 = d2._var / (d2.nobs - 1)
+        sem1 = np.divide(d1._var, d1.nobs - 1)
+        sem2 = np.divide(d2._var, d2.nobs - 1)
         # normalize by the larger contribution so their sum cannot overflow
         # although each variance is finite; a non positive or non finite
         # scale falls back to the plain sum
@@ -1303,7 +1305,8 @@ class CompareMeans:
         d1 = self.d1
         d2 = self.d2
         # could make var_pooled into attribute
-        nobs1, nobs2 = d1.nobs, d2.nobs
+        # NumPy floats give inf or nan if a divisor below is zero
+        nobs1, nobs2 = np.float64(d1.nobs), np.float64(d2.nobs)
         df_pooled = nobs1 + nobs2 - 2
         # weight the variances instead of the sums of squares, the latter
         # could overflow although the pooled variance is representable
@@ -1324,8 +1327,8 @@ class CompareMeans:
         d2 = self.d2
         # this follows blindly the SPSS manual
         # except I use  ``_var`` which has ddof=0
-        sem1 = d1._var / (d1.nobs - 1)
-        sem2 = d2._var / (d2.nobs - 1)
+        sem1 = np.divide(d1._var, d1.nobs - 1)
+        sem2 = np.divide(d2._var, d2.nobs - 1)
         # normalize by the larger contribution so their sum cannot overflow
         # although each variance is finite; the ratios below are unchanged
         # by the rescaling
@@ -1649,7 +1652,6 @@ class CompareMeans:
             )
         tt1 = self.ztest_ind(alternative="larger", usevar=usevar, value=low)
         tt2 = self.ztest_ind(alternative="smaller", usevar=usevar, value=upp)
-        # TODO: remove tuple return, use same as for function tost_ind
         return np.maximum(tt1[1], tt2[1]), tt1, tt2
 
     # tost.__doc__ = tost_ind.__doc__

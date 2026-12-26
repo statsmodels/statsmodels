@@ -759,3 +759,9 @@ def test_predict_validates_input():
     assert_allclose(res.predict(pd.DataFrame(exog)), exog @ res.params)
     with pytest.raises(ValueError, match="exog is required to have ndim 2"):
         res.predict(exog[None])
+
+
+def test_scale_is_python_float():
+    parts = as_tuples(split(*make_data("gaussian")))
+    res = DistributedGEE(parts).fit()
+    assert type(res.scale) is float

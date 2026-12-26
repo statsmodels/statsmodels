@@ -2030,3 +2030,13 @@ def test_glmgam_missing_smooth_variable():
     assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-12)
     with pytest.raises(MissingDataError, match="exog contains inf or nans"):
         GLMGam(endog, exog, smoother=smoother, alpha=1.0)
+
+
+def test_scalar_results_are_python_floats():
+    rng = np.random.default_rng(0)
+    x = np.linspace(0, 1, 60)
+    y = np.sin(4 * x) + 0.1 * rng.normal(size=60)
+    smoother = BSplines(x, df=[6], degree=[3])
+    res = GLMGam(y, np.ones(60), smoother=smoother, alpha=0.1).fit()
+    for name in ("scale", "df_model", "df_resid"):
+        assert type(getattr(res, name)) is float

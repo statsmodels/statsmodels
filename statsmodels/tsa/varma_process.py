@@ -256,21 +256,29 @@ def vargenerate(ar, u, initvalues=None):
 
     Examples
     --------
-    # generate random sample of VAR
-    nobs, nvars = 10, 2
-    u = numpy.random.randn(nobs,nvars)
-    a21 = np.array([[[ 1. ,  0. ],
-                     [ 0. ,  1. ]],
+    >>> import numpy as np
+    >>> from statsmodels.tsa.varma_process import vargenerate
 
-                    [[-0.8,  0. ],
-                     [ 0.,  -0.6]]])
-    vargenerate(a21,u)
+    Generate a random sample of a VAR
 
-    # Impulse Response to an initial shock to the first variable
-    imp = np.zeros((nobs, nvars))
-    imp[0,0] = 1
-    vargenerate(a21,imp)
+    >>> nobs, nvars = 10, 2
+    >>> rng = np.random.default_rng(12345)
+    >>> u = rng.standard_normal((nobs, nvars))
+    >>> a21 = np.array([[[1.0, 0.0], [0.0, 1.0]], [[-0.8, 0.0], [0.0, -0.6]]])
+    >>> sar = vargenerate(a21, u)
+    >>> sar.shape
+    (11, 2)
 
+    Impulse response to an initial shock to the first variable
+
+    >>> imp = np.zeros((nobs, nvars))
+    >>> imp[0, 0] = 1
+    >>> irf = vargenerate(a21, imp)
+    >>> irf[:4]
+    array([[0.  , 0.  ],
+           [1.  , 0.  ],
+           [0.8 , 0.  ],
+           [0.64, 0.  ]])
     """
     _deprecated("vargenerate")
     return _vargenerate(ar, u, initvalues)
@@ -340,15 +348,17 @@ def padone(x, front=0, back=0, axis=0, fillvalue=0):
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.tsa.varma_process import padone
     >>> padone(np.ones((2,3)),1,3,axis=1)
-    array([[ 0.,  1.,  1.,  1.,  0.,  0.,  0.],
-           [ 0.,  1.,  1.,  1.,  0.,  0.,  0.]])
+    array([[0., 1., 1., 1., 0., 0., 0.],
+           [0., 1., 1., 1., 0., 0., 0.]])
 
     >>> padone(np.ones((2,3)),1,1, fillvalue=np.nan)
-    array([[ NaN,  NaN,  NaN],
-           [  1.,   1.,   1.],
-           [  1.,   1.,   1.],
-           [ NaN,  NaN,  NaN]])
+    array([[nan, nan, nan],
+           [ 1.,  1.,  1.],
+           [ 1.,  1.,  1.],
+           [nan, nan, nan]])
     """
     _deprecated("padone", "numpy.pad")
     # primitive version
@@ -401,13 +411,15 @@ def trimone(x, front=0, back=0, axis=0):
 
     Examples
     --------
-    >>> xp = padone(np.ones((2,3)),1,3,axis=1)
+    >>> import numpy as np
+    >>> from statsmodels.tsa.varma_process import trimone
+    >>> xp = np.pad(np.ones((2, 3)), ((0, 0), (1, 3)))
     >>> xp
-    array([[ 0.,  1.,  1.,  1.,  0.,  0.,  0.],
-           [ 0.,  1.,  1.,  1.,  0.,  0.,  0.]])
+    array([[0., 1., 1., 1., 0., 0., 0.],
+           [0., 1., 1., 1., 0., 0., 0.]])
     >>> trimone(xp,1,3,1)
-    array([[ 1.,  1.,  1.],
-           [ 1.,  1.,  1.]])
+    array([[1., 1., 1.],
+           [1., 1., 1.]])
     """
     _deprecated("trimone", "slicing")
     shape = np.array(x.shape)
@@ -627,11 +639,16 @@ class _Var:
 
         Examples
         --------
-        Continuing the example of the class, the block of the first
-        equation is the matching block of the covariance of the VAR
-        estimates:
+        The block of the first equation is the matching block of the
+        covariance of the VAR estimates:
 
+        >>> import numpy as np
         >>> from statsmodels.tsa.api import VAR
+        >>> from statsmodels.tsa.varma_process import _Var
+        >>> rng = np.random.default_rng(12345)
+        >>> y = rng.standard_normal((100, 2))
+        >>> v = _Var(y)
+        >>> v.fit(1)
         >>> v.covmat()
         >>> cov = VAR(y).fit(1, trend="n").cov_params()
         >>> np.allclose(v.paramcov[:, :, 0], cov[0::2, 0::2])
@@ -686,23 +703,13 @@ class VarmaPoly:
 
     Examples
     --------
-
-    ar23 = np.array([[[ 1. ,  0. ],
-                     [ 0. ,  1. ]],
-
-                    [[-0.6,  0. ],
-                     [ 0.2, -0.6]],
-
-                    [[-0.1,  0. ],
-                     [ 0.1, -0.1]]])
-
-    ma22 = np.array([[[ 1. ,  0. ],
-                     [ 0. ,  1. ]],
-
-                    [[ 0.4,  0. ],
-                     [ 0.2, 0.3]]])
-
-
+    >>> import numpy as np
+    >>> from statsmodels.tsa.varma_process import VarmaPoly
+    >>> ar23 = np.array(
+    ...     [[[1, 0], [0, 1]], [[-0.6, 0], [0.2, -0.6]], [[-0.1, 0], [0.1, -0.1]]]
+    ... )
+    >>> ma22 = np.array([[[1, 0], [0, 1]], [[0.4, 0], [0.2, 0.3]]])
+    >>> vp = VarmaPoly(ar23, ma22)
     """
 
     def __init__(self, ar, ma=None):

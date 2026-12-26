@@ -336,7 +336,6 @@ class _AIPWWLSGMM(_TEGMMGeneric1):
         exog = ra.exog_grouped
         endog = ra.endog_grouped
 
-        # todo: need weights in outcome models
         prob_sel = np.asarray(res_select.model.predict(ps))
 
         prob_sel = np.clip(prob_sel, *ra.ps_bounds)

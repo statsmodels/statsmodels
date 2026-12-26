@@ -16,7 +16,10 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from statsmodels.base.covtype import _stacklevel_outside_statsmodels
+from statsmodels.base.covtype import (
+    _stacklevel_outside_statsmodels,
+    _warn_unknown_cov_kwds,
+)
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
@@ -582,6 +585,12 @@ class MLEModel(_MLEModelBase):
             - 'approx_centered' : bool, optional - If True, numerical
               approximations computed using finite difference methods use a
               centered approximation. Default is False.
+
+            .. deprecated:: 0.16.0
+
+               Any other key, such as a misspelled one, gives a
+               ``FutureWarning`` and has no effect. It will raise a
+               ``TypeError`` after statsmodels 0.18 is released.
 
             .. versionchanged:: 0.16.0
 
@@ -3493,6 +3502,10 @@ class MLEResults(_MLEResultsBase):
         # Handle covariance matrix calculation; copy cov_kwds so that the
         # caller's dict does not change
         cov_kwds = {} if cov_kwds is None else dict(cov_kwds)
+        if cov_type != "custom":
+            _warn_unknown_cov_kwds(
+                cov_kwds, ("approx_complex_step", "approx_centered")
+            )
         self._cov_approx_complex_step = cov_kwds.pop("approx_complex_step", True)
         self._cov_approx_centered = cov_kwds.pop("approx_centered", False)
         try:
@@ -3919,9 +3932,8 @@ class MLEResults(_MLEResultsBase):
             includes_fixed=True,
             method="approx",
             approx_complex_step=approx_complex_step,
+            approx_centered=approx_centered,
         )
-        # TODO: Case with "not approx_complex_step" is not
-        # hit in tests as of 2017-05-19
 
         if len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
@@ -3957,6 +3969,9 @@ class MLEResults(_MLEResultsBase):
            matrix decides whether ``summary`` warns that the covariance matrix
            is singular. The rank of the outer product of gradients matrix was
            used.
+
+           With ``approx_complex_step=False``, ``approx_centered=True`` also
+           applies to the Hessian. It was computed with forward differences.
         """
         return self._cov_params_robust_approx(
             self._cov_approx_complex_step, self._cov_approx_centered
@@ -5175,8 +5190,6 @@ class MLEResults(_MLEResultsBase):
 
             # Try to extend `updated`
             updated_orig = updated
-            # TODO: `append` should fix this k_endog=1 issue for us
-            # TODO: is the + 1 necessary?
             if self.model.k_endog > 1:
                 extra = np.zeros((end - updated.nobs + 1, self.model.k_endog)) * np.nan
             else:
@@ -5450,6 +5463,8 @@ class MLEResults(_MLEResultsBase):
 
         Examples
         --------
+        >>> import pandas as pd
+        >>> import statsmodels.api as sm
         >>> index = pd.period_range(start='2000', periods=2, freq='Y')
         >>> original_observations = pd.Series([1.2, 1.5], index=index)
         >>> mod = sm.tsa.SARIMAX(original_observations)
@@ -5461,10 +5476,10 @@ class MLEResults(_MLEResultsBase):
         >>> print(res.fittedvalues)
         2000    0.0000
         2001    1.1707
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(res.forecast(1))
         2002    1.4634
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
 
         >>> new_index = pd.period_range(start='2002', periods=1, freq='Y')
         >>> new_observations = pd.Series([0.9], index=new_index)
@@ -5477,10 +5492,10 @@ class MLEResults(_MLEResultsBase):
         2000    0.0000
         2001    1.1707
         2002    1.4634
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(updated_res.forecast(1))
         2003    0.878
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         """
         if copy_initialization:
             init = Initialization.from_results(self.filter_results)
@@ -5606,6 +5621,8 @@ class MLEResults(_MLEResultsBase):
 
         Examples
         --------
+        >>> import pandas as pd
+        >>> import statsmodels.api as sm
         >>> index = pd.period_range(start='2000', periods=2, freq='Y')
         >>> original_observations = pd.Series([1.2, 1.5], index=index)
         >>> mod = sm.tsa.SARIMAX(original_observations)
@@ -5617,10 +5634,10 @@ class MLEResults(_MLEResultsBase):
         >>> print(res.fittedvalues)
         2000    0.0000
         2001    1.1707
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(res.forecast(1))
         2002    1.4634
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
 
         >>> new_index = pd.period_range(start='2002', periods=1, freq='Y')
         >>> new_observations = pd.Series([0.9], index=new_index)
@@ -5631,10 +5648,10 @@ class MLEResults(_MLEResultsBase):
         dtype: float64
         >>> print(updated_res.fittedvalues)
         2002    1.4634
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(updated_res.forecast(1))
         2003    0.878
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         """
         start = self.nobs
         end = self.nobs + len(endog) - 1
@@ -5734,6 +5751,8 @@ class MLEResults(_MLEResultsBase):
 
         Examples
         --------
+        >>> import pandas as pd
+        >>> import statsmodels.api as sm
         >>> index = pd.period_range(start='2000', periods=2, freq='Y')
         >>> original_observations = pd.Series([1.2, 1.5], index=index)
         >>> mod = sm.tsa.SARIMAX(original_observations)
@@ -5745,10 +5764,10 @@ class MLEResults(_MLEResultsBase):
         >>> print(res.fittedvalues)
         2000    0.0000
         2001    1.1707
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(res.forecast(1))
         2002    1.4634
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
 
         >>> new_index = pd.period_range(start='1980', periods=3, freq='Y')
         >>> new_observations = pd.Series([1.4, 0.3, 1.2], index=new_index)
@@ -5758,13 +5777,13 @@ class MLEResults(_MLEResultsBase):
         sigma2    0.0889
         dtype: float64
         >>> print(new_res.fittedvalues)
-        1980    1.1707
+        1980    0.0000
         1981    1.3659
         1982    0.2927
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(new_res.forecast(1))
         1983    1.1707
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         """
         mod = self.model.clone(endog, exog=exog, **kwargs)
 

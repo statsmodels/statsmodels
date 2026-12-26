@@ -149,9 +149,18 @@ class ARIMA(sarimax.SARIMAX):
 
     Examples
     --------
+    >>> import statsmodels.api as sm
+    >>> endog = sm.datasets.macrodata.load_pandas().data["infl"]
     >>> mod = sm.tsa.arima.ARIMA(endog, order=(1, 0, 0))
     >>> res = mod.fit()
-    >>> print(res.summary())
+    >>> print(res.summary().tables[1])
+    ==============================================================================
+                     coef    std err          z      P>|z|      [0.025      0.975]
+    ------------------------------------------------------------------------------
+    const          3.9231      0.494      7.939      0.000       2.955       4.892
+    ar.L1          0.6441      0.039     16.482      0.000       0.568       0.721
+    sigma2         6.1519      0.397     15.487      0.000       5.373       6.930
+    ==============================================================================
     """
     def __init__(self, endog, exog=None, order=(0, 0, 0),
                  seasonal_order=(0, 0, 0, 0), trend=None,
@@ -373,6 +382,12 @@ class ARIMA(sarimax.SARIMAX):
             - 'approx_centered' : bool, optional - If True, numerical
               approximations computed using finite difference methods use a
               centered approximation. Default is False.
+
+            .. deprecated:: 0.16.0
+
+               Any other key, such as a misspelled one, gives a
+               ``FutureWarning`` and has no effect. It will raise a
+               ``TypeError`` after statsmodels 0.18 is released.
         return_params : bool, optional
             Whether or not to return only the array of maximizing parameters.
             Default is False.
@@ -391,9 +406,18 @@ class ARIMA(sarimax.SARIMAX):
 
         Examples
         --------
+        >>> import statsmodels.api as sm
+        >>> endog = sm.datasets.macrodata.load_pandas().data["infl"]
         >>> mod = sm.tsa.arima.ARIMA(endog, order=(1, 0, 0))
         >>> res = mod.fit()
-        >>> print(res.summary())
+        >>> print(res.summary().tables[1])
+        ==============================================================================
+                         coef    std err          z      P>|z|      [0.025      0.975]
+        ------------------------------------------------------------------------------
+        const          3.9231      0.494      7.939      0.000       2.955       4.892
+        ar.L1          0.6441      0.039     16.482      0.000       0.568       0.721
+        sigma2         6.1519      0.397     15.487      0.000       5.373       6.930
+        ==============================================================================
         """
         # Determine which method to use
         # 1. If method is specified, make sure it is valid

@@ -200,8 +200,6 @@ class NonlinearDeltaCov:
             lower, the second column contains all upper limits.
         """
 
-        # TODO: predicted and se as arguments to avoid duplicate calculations
-        # or leave unchanged?
         if not use_t:
             dist = stats.norm
             dist_args = ()
@@ -268,7 +266,6 @@ class NonlinearDeltaCov:
         from statsmodels.stats.contrast import ContrastResults
         predicted = self.predicted()
         se = self.se_vectorized()
-        # TODO check shape for scalar case, ContrastResults requires iterable
         predicted = np.atleast_1d(predicted)
         se = np.atleast_1d(se)
         if predicted.ndim > 1 or (se.ndim > 1 and se.size > 1):

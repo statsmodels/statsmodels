@@ -42,7 +42,8 @@ def webuse(data, baseurl="https://www.stata-press.com/data/r11/", as_df=None):
 
     Examples
     --------
-    >>> dta = webuse('auto')
+    >>> from statsmodels.datasets import webuse
+    >>> dta = webuse('auto')  # doctest: +SKIP
 
     Notes
     -----

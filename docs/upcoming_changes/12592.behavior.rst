@@ -1,0 +1,4 @@
+- ``bandwidth`` and ``sparsity`` of quantile regression results and ``scale``
+  of ``MixedLM`` and ``RLM`` results are Python floats instead of NumPy
+  scalars. Dividing a number by a scale that is 0 raises
+  ``ZeroDivisionError``, use ``np.divide`` to get inf or nan. :pr:`12592`

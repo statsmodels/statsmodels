@@ -6669,8 +6669,8 @@ class TestMNLogitScoreTest:
         """score_test with exog_extra should not crash (GH#9273)."""
         res_drop = self.model_drop.fit(disp=0)
         test_result = res_drop.score_test(exog_extra=self.exog_extra)
-        assert np.isfinite(test_result.statistic.item())
-        assert 0 <= test_result.pvalue.item() <= 1
+        assert np.isfinite(test_result.statistic)
+        assert 0 <= test_result.pvalue <= 1
         # 2 extra columns * (J-1=2) equations = 4 constraints
         assert test_result.k_constraint == 4
 
@@ -6707,7 +6707,7 @@ class TestMNLogitScoreTest:
         wald_stat = float(wald.statistic)
 
         # Under correct specification, LM and Wald should be close
-        assert_allclose(lm_stat.item(), wald_stat, rtol=0.3)
+        assert_allclose(lm_stat, wald_stat, rtol=0.3)
 
     def test_score_test_hc0(self):
         """HC0 robust covariance should work for MNLogit score_test."""
@@ -6715,8 +6715,8 @@ class TestMNLogitScoreTest:
         res = res_drop.score_test(
             exog_extra=self.exog_extra, cov_type="HC0", demean=True
         )
-        assert np.isfinite(res.statistic.item())
-        assert 0 <= res.pvalue.item() <= 1
+        assert np.isfinite(res.statistic)
+        assert 0 <= res.pvalue <= 1
         assert res.k_constraint == 4
 
     def test_score_factor_consistency(self):
@@ -6765,8 +6765,8 @@ class TestMNLogitScoreTest:
 
         exog_extra = np.random.randn(n, 1)
         test_result = result.score_test(exog_extra=exog_extra)
-        assert np.isfinite(test_result.statistic.item())
-        assert 0 <= test_result.pvalue.item() <= 1
+        assert np.isfinite(test_result.statistic)
+        assert 0 <= test_result.pvalue <= 1
         # 1 extra column * (J-1=3) equations = 3 constraints
         assert test_result.k_constraint == 3
 
