@@ -13,6 +13,7 @@
 import contextlib
 from pathlib import Path
 import pydoc
+import runpy
 import sys
 from types import SimpleNamespace
 
@@ -28,6 +29,9 @@ from statsmodels.tools._decorators import cache_readonly
 # -- Monkey Patch ----------------------------------------------------------
 #  Monkey patch contextlib.contextmanager.__doc__ to avoid noise
 contextlib.contextmanager.__doc__ = ""
+
+# Retry the downloads of the ipython directives while the server is busy
+runpy.run_path("../../tools/retry_downloads.py")
 
 # If extensions (or modules to document with autodoc) are in another directory,
 # add these directories to sys.path here. If the directory is relative to the
