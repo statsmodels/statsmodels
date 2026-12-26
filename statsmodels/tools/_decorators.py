@@ -1,5 +1,6 @@
 """Decorators and descriptors used for cached attributes"""
 
+from functools import wraps
 import warnings
 
 import numpy as np
@@ -43,6 +44,51 @@ def _python_scalar(value):
     ):
         return value.item() if value.dtype.kind in "biuf" else value
     return value
+
+
+def _python_scalars(value):
+    """
+    Convert NumPy scalars, also those in a tuple or list, to Python scalars
+
+    Parameters
+    ----------
+    value : object
+        The value to convert.
+
+    Returns
+    -------
+    object
+        `value` with real NumPy scalars and 0-d arrays converted, see
+        `_python_scalar`. Arrays with a dimension are not changed.
+    """
+    if type(value) in (tuple, list):
+        return type(value)(_python_scalars(val) for val in value)
+    if isinstance(value, tuple) and hasattr(value, "_make"):
+        # NamedTuple
+        return value._make(_python_scalars(val) for val in value)
+    return _python_scalar(value)
+
+
+def _returns_python_scalars(func):
+    """
+    Decorate a function to return Python scalars instead of NumPy scalars
+
+    Parameters
+    ----------
+    func : callable
+        The function. The conversion is that of `_python_scalars`.
+
+    Returns
+    -------
+    callable
+        The decorated function.
+    """
+
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        return _python_scalars(func(*args, **kwargs))
+
+    return wrapper
 
 
 class ResettableCache(dict):

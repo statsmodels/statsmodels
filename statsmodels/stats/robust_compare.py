@@ -8,6 +8,7 @@ Author: Josef Perktold
 
 import numpy as np
 
+from statsmodels.tools._decorators import _python_scalar, _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     float_like,
@@ -80,6 +81,7 @@ def trimboth(a, proportiontocut, axis=0):
     return a[tuple(sl)]
 
 
+@_returns_python_scalars
 def trim_mean(a, proportiontocut, axis=0):
     """
     Return mean of array after trimming observations from both tails
@@ -178,8 +180,12 @@ class TrimmedMean:
             self.data_sorted = self.data
 
         # this only works for axis=0
-        self.lowerbound = np.take(self.data_sorted, lowercut, axis=axis)
-        self.upperbound = np.take(self.data_sorted, uppercut - 1, axis=axis)
+        self.lowerbound = _python_scalar(
+            np.take(self.data_sorted, lowercut, axis=axis)
+        )
+        self.upperbound = _python_scalar(
+            np.take(self.data_sorted, uppercut - 1, axis=axis)
+        )
         # self.lowerbound = self.data_sorted[lowercut]
         # self.upperbound = self.data_sorted[uppercut - 1]
 
@@ -197,22 +203,26 @@ class TrimmedMean:
         return np.clip(self.data_sorted, lb, ub)
 
     @property
+    @_returns_python_scalars
     def mean_trimmed(self):
         """mean of trimmed data"""
         return np.mean(self.data_sorted[tuple(self.sl)], self.axis)
 
     @property
+    @_returns_python_scalars
     def mean_winsorized(self):
         """mean of winsorized data"""
         return np.mean(self.data_winsorized, self.axis)
 
     @property
+    @_returns_python_scalars
     def var_winsorized(self):
         """variance of winsorized data"""
         # hardcoded ddof = 1
         return np.var(self.data_winsorized, ddof=1, axis=self.axis)
 
     @property
+    @_returns_python_scalars
     def std_mean_trimmed(self):
         """standard error of trimmed mean"""
         se = np.sqrt(self.var_winsorized / self.nobs_reduced)
@@ -223,6 +233,7 @@ class TrimmedMean:
         return se
 
     @property
+    @_returns_python_scalars
     def std_mean_winsorized(self):
         """standard error of winsorized mean"""
         # the following matches Wilcox, WRS2
@@ -235,6 +246,7 @@ class TrimmedMean:
         #               (tm.nobs - 1.) / tm.nobs)
         return std_
 
+    @_returns_python_scalars
     def ttest_mean(self, value=0, transform="trimmed", alternative="two-sided"):
         """
         One sample t-test for trimmed or Winsorized mean

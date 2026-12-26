@@ -17,7 +17,7 @@ import warnings
 import numpy as np
 from scipy.interpolate import Rbf, interp1d
 
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
@@ -195,6 +195,7 @@ class TableDist:
 
         return cv
 
+    @_returns_python_scalars
     def prob(self, x, n):
         """
         Find p-values by interpolation, for either cdf(x) or sf(x)
@@ -249,6 +250,7 @@ class TableDist:
 
             return probs
 
+    @_returns_python_scalars
     def crit(self, prob, n):
         """
         Returns interpolated quantiles, similar to ppf or isf
@@ -292,6 +294,7 @@ class TableDist:
         quantile[cond_interior] = interp1d(alpha, critv)(prob[cond_interior])
         return quantile
 
+    @_returns_python_scalars
     def crit3(self, prob, n):
         """
         Returns interpolated quantiles, similar to ppf or isf

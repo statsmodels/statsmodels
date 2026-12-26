@@ -11,6 +11,7 @@ import pandas as pd
 from scipy import integrate, stats
 
 from statsmodels.stats.correlation_tools import corr_clipped
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, bool_like
 from statsmodels.tools._validation.validation import _to_float
 
@@ -36,6 +37,7 @@ class TransformCorrNormalResult(NamedTuple):
     var: np.ndarray
 
 
+@_returns_python_scalars
 def transform_corr_normal(
     corr, method, return_var=False, possdef=True, *, result_object: bool | None = None
 ):

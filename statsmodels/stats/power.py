@@ -21,7 +21,7 @@ each of the other variables at that sample size.
 >>> tt.solve_power(effect_size=0.5, nobs=nobs, alpha=None, power=0.8)
 0.0500
 >>> tt.power(effect_size=0.5, nobs=nobs, alpha=0.05)
-np.float64(0.8000)
+0.8000
 
 
 TODO:
@@ -45,6 +45,7 @@ import numpy as np
 from scipy import optimize, special, stats
 
 from statsmodels.graphics.utils import _import_mpl
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     PandasWrapper,
     array_like,
@@ -72,6 +73,7 @@ _ALTERNATIVE_ALIASES = {"2s": "two-sided"}
 _POWER_ROOT_TOL = 1e-4
 
 
+@_returns_python_scalars
 def nct_cdf(x, df, nc):
     """
     Cumulative distribution function of the noncentral t distribution
@@ -135,6 +137,7 @@ def nct_cdf(x, df, nc):
     return res
 
 
+@_returns_python_scalars
 def nct_sf(x, df, nc):
     """
     Survival function of the noncentral t distribution
@@ -173,6 +176,7 @@ def nct_sf(x, df, nc):
     return nct_cdf(np.negative(x), df, np.negative(nc))
 
 
+@_returns_python_scalars
 def ncf_cdf(x, dfn, dfd, nc):
     """
     Cumulative distribution function of the noncentral F distribution
@@ -211,6 +215,7 @@ def ncf_cdf(x, dfn, dfd, nc):
     return special.ncfdtr(dfn, dfd, nc, x)
 
 
+@_returns_python_scalars
 def ncf_sf(x, dfn, dfd, nc):
     """
     Survival function of the noncentral F distribution
@@ -265,6 +270,7 @@ def ncf_sf(x, dfn, dfd, nc):
     return res
 
 
+@_returns_python_scalars
 def ncf_ppf(q, dfn, dfd, nc):
     """
     Quantile function of the noncentral F distribution
@@ -320,6 +326,7 @@ def ncf_ppf(q, dfn, dfd, nc):
     return res
 
 
+@_returns_python_scalars
 def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
     """
     Calculate power of a ttest
@@ -434,6 +441,7 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
     return _wrap_results(match, pow_)
 
 
+@_returns_python_scalars
 def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
     """
     Calculate power of a normal distributed test statistic
@@ -518,6 +526,7 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
     return _wrap_results(match, pow_)
 
 
+@_returns_python_scalars
 def normal_power_het(
     diff, nobs, alpha, std_null=1.0, std_alternative=None, alternative="two-sided"
 ):
@@ -623,6 +632,7 @@ def normal_power_het(
     return _wrap_results(match, pow_)
 
 
+@_returns_python_scalars
 def ttest_power_het(
     diff,
     nobs,
@@ -782,6 +792,7 @@ def ttest_power_het(
     return _wrap_results(match, np.where(valid, power, np.nan)[()])
 
 
+@_returns_python_scalars
 def normal_sample_size_one_tail(diff, power, alpha, std_null=1.0, std_alternative=None):
     """
     Explicit sample size computation if only one tail is relevant
@@ -878,6 +889,7 @@ def normal_sample_size_one_tail(diff, power, alpha, std_null=1.0, std_alternativ
     return _wrap_results(match, n1)
 
 
+@_returns_python_scalars
 def ttest_sample_size_one_tail(
     diff, power, alpha, std_null=1.0, std_alternative=None, *, ddof=1
 ):
@@ -1055,6 +1067,7 @@ def _ttest_nobs_one_tail(diff, power, alpha, std_null, std_alternative, ddof):
     return nobs_min
 
 
+@_returns_python_scalars
 def ftest_anova_power(effect_size, nobs, alpha, k_groups=2, df=None):
     """
     Power for ftest for one way anova with k equal sized groups
@@ -1132,6 +1145,7 @@ def ftest_anova_power(effect_size, nobs, alpha, k_groups=2, df=None):
     return _wrap_results(match, pow_)
 
 
+@_returns_python_scalars
 def ftest_power(effect_size, df2, df1, alpha, ncc=1):
     """
     Calculate the power of a F-test
@@ -1225,6 +1239,7 @@ def ftest_power(effect_size, df2, df1, alpha, ncc=1):
     return _wrap_results(match, pow_)
 
 
+@_returns_python_scalars
 def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
     """
     Calculate the power of a F-test
@@ -1408,6 +1423,7 @@ class Power:
         power_ = kwds.pop("power")
         return self.power(*args, **kwds) - power_
 
+    @_returns_python_scalars
     def solve_power(self, **kwds):
         """
         Solve for any one of the parameters of a t-test
@@ -2451,7 +2467,7 @@ class FTestPower(Power):
     verify power at df2
 
     >>> FTestPower().power(effect_size=f, alpha=0.1, df_denom=df1, df_num=df2)
-    np.float64(0.9000)
+    0.9000
 
     """
 
@@ -2667,7 +2683,7 @@ class FTestPowerF2(Power):
     verify power at df2
 
     >>> FTestPowerF2().power(effect_size=f2, alpha=0.1, df_num=df1, df_denom=df2)
-    np.float64(0.9000)
+    0.9000
 
     """
 

@@ -35,7 +35,11 @@ from scipy import stats
 
 from statsmodels import iolib
 from statsmodels.tools import sm_exceptions
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import (
+    _python_scalar,
+    _returns_python_scalars,
+    cache_readonly,
+)
 from statsmodels.tools._validation import (
     array_like,
     float_like,
@@ -114,6 +118,9 @@ def _check_cell_counts(table):
 
 
 class _Bunch:
+
+    def __setattr__(self, name, value):
+        super().__setattr__(name, _python_scalar(value))
 
     def __repr__(self):
         return "<bunch containing results, print to see contents>"
@@ -854,6 +861,7 @@ class Table2x2(SquareTable):
 
         return self.log_oddsratio_pvalue(np.log(null))
 
+    @_returns_python_scalars
     def log_oddsratio_pvalue(self, null=0):
         """
         P-value for a hypothesis test about the log odds ratio
@@ -868,6 +876,7 @@ class Table2x2(SquareTable):
         pvalue = 2 * stats.norm.cdf(-np.abs(zscore))
         return pvalue
 
+    @_returns_python_scalars
     def log_oddsratio_confint(self, alpha=0.05, method="normal"):
         """
         A confidence level for the log odds ratio
@@ -891,6 +900,7 @@ class Table2x2(SquareTable):
         ucb = lor + f * se
         return lcb, ucb
 
+    @_returns_python_scalars
     def oddsratio_confint(self, alpha=0.05, method="normal"):
         """
         A confidence interval for the odds ratio
@@ -946,6 +956,7 @@ class Table2x2(SquareTable):
 
         return self.log_riskratio_pvalue(np.log(null))
 
+    @_returns_python_scalars
     def log_riskratio_pvalue(self, null=0):
         """
         p-value for a hypothesis test about the log risk ratio
@@ -960,6 +971,7 @@ class Table2x2(SquareTable):
         pvalue = 2 * stats.norm.cdf(-np.abs(zscore))
         return pvalue
 
+    @_returns_python_scalars
     def log_riskratio_confint(self, alpha=0.05, method="normal"):
         """
         A confidence interval for the log risk ratio
@@ -983,6 +995,7 @@ class Table2x2(SquareTable):
         ucb = lrr + f * se
         return lcb, ucb
 
+    @_returns_python_scalars
     def riskratio_confint(self, alpha=0.05, method="normal"):
         """
         A confidence interval for the risk ratio
@@ -1429,6 +1442,7 @@ class StratifiedTable:
         lor_se = np.sqrt(lor_va)
         return lor_se
 
+    @_returns_python_scalars
     def logodds_pooled_confint(self, alpha=0.05, method="normal"):
         """
         A confidence interval for the pooled log odds ratio.
@@ -1473,6 +1487,7 @@ class StratifiedTable:
 
         return lcb, ucb
 
+    @_returns_python_scalars
     def oddsratio_pooled_confint(self, alpha=0.05, method="normal"):
         """
         A confidence interval for the pooled odds ratio.
@@ -1614,6 +1629,7 @@ class StratifiedTable:
 
         return np.sqrt(rr_va)
 
+    @_returns_python_scalars
     def logriskratio_pooled_confint(self, alpha=0.05, method="normal"):
         """
         A confidence interval for the pooled log risk ratio.
@@ -1652,6 +1668,7 @@ class StratifiedTable:
 
         return lcb, ucb
 
+    @_returns_python_scalars
     def riskratio_pooled_confint(self, alpha=0.05, method="normal"):
         """
         A confidence interval for the pooled risk ratio.
@@ -1713,6 +1730,7 @@ class StratifiedTable:
 
         return np.sqrt(rd_var)
 
+    @_returns_python_scalars
     def riskdiff_pooled_confint(self, alpha=0.05, method="normal"):
         """
         A confidence interval for the pooled risk difference.
@@ -1973,6 +1991,7 @@ class CochransQResult(NamedTuple):
     df: int
 
 
+@_returns_python_scalars
 def cochrans_q(x, return_object=None):
     """
     Cochran's Q test for identical binomial proportions

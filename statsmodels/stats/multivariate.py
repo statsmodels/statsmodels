@@ -15,6 +15,7 @@ from scipy import stats
 
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.moment_helpers import cov2corr
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -63,6 +64,7 @@ class HotellingResult(LimitedIterationMixin[float]):
     distribution: str
 
 
+@_returns_python_scalars
 def test_mvmean(data, mean_null=0, return_results=True):
     """
     Hotelling's test for multivariate mean in one sample
