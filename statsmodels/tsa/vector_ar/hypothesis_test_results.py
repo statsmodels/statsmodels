@@ -81,9 +81,9 @@ class HypothesisTestResults:
     """
     def __init__(self, test_statistic, crit_value, pvalue, df,
                  signif, method, title, h0):
-        self.test_statistic = test_statistic
-        self.crit_value = crit_value
-        self.pvalue = pvalue
+        self.test_statistic = float(test_statistic)
+        self.crit_value = float(crit_value)
+        self.pvalue = float(pvalue)
         self.df = df
         self.signif = signif
         self.method = method.capitalize()
