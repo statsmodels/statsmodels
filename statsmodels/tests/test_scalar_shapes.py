@@ -114,11 +114,13 @@ def test_one_sided_poisson(func, args, count, alternative):
 
 @pytest.mark.parametrize("count", [20, np.array([20]), np.array([20, 30])])
 def test_poisson_exact_statistic(count):
+    # the two-sided test of two samples needs a SciPy whose binomtest accepts arrays
+    kwds = {"alternative": "larger"}
     res = [
         rates.test_poisson(count, 10, value=1.5, method="exact-c"),
         rates.test_poisson(count, 10, value=1.5, method="midp-c"),
-        rates.test_poisson_2indep(count, 50, 15, 50, method="exact-cond"),
-        rates.test_poisson_2indep(count, 50, 15, 50, method="cond-midp"),
+        rates.test_poisson_2indep(count, 50, 15, 50, method="exact-cond", **kwds),
+        rates.test_poisson_2indep(count, 50, 15, 50, method="cond-midp", **kwds),
     ]
     for r in res:
         assert np.shape(r.statistic) == np.shape(r.pvalue) == np.shape(count)
