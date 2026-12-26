@@ -1411,6 +1411,39 @@ def test_confint_2indep_odds_ratio_logit_boundary_raises(method, counts, int_typ
 
 
 @pytest.mark.parametrize("int_type", [int, np.int64], ids=["python", "numpy"])
+@pytest.mark.parametrize("counts", [(0, 20, 5, 25), (5, 20, 0, 25), (0, 20, 0, 25)])
+def test_confint_2indep_ratio_log_zero_raises(counts, int_type):
+    # With a count of 0, the log interval of the risk ratio divides by zero:
+    # Python ints raised a ZeroDivisionError, NumPy ints gave limits of 0, inf
+    # or nan with RuntimeWarnings.
+    counts = [int_type(c) for c in counts]
+    with pytest.raises(ValueError, match='method "log" needs counts'):
+        confint_proportions_2indep(*counts, compare="ratio", method="log")
+
+
+def test_confint_2indep_ratio_log_zero_array_raises():
+    with pytest.raises(ValueError, match='method "log" needs counts'):
+        confint_proportions_2indep(
+            np.array([3, 0]), 20, np.array([5, 5]), 25, compare="ratio", method="log"
+        )
+
+
+@pytest.mark.parametrize("int_type", [int, np.int64], ids=["python", "numpy"])
+def test_confint_2indep_ratio_log_count_equal_nobs(int_type):
+    # A count equal to nobs is not a boundary case of the log interval, the
+    # variance 1 / count - 1 / nobs of that sample is 0.
+    counts = [int_type(c) for c in (20, 20, 5, 25)]
+    ci = confint_proportions_2indep(*counts, compare="ratio", method="log")
+    log_rr = np.log(1 / 0.2)
+    se = np.sqrt(1 / 5 - 1 / 25)
+    z = stats.norm.isf(0.025)
+    assert_allclose(ci, np.exp([log_rr - z * se, log_rr + z * se]), rtol=1e-12)
+    # log-adjusted still accepts a count of 0
+    low, upp = confint_proportions_2indep(0, 20, 5, 25, compare="ratio")
+    assert 0 < low < upp < np.inf
+
+
+@pytest.mark.parametrize("int_type", [int, np.int64], ids=["python", "numpy"])
 def test_confint_2indep_odds_ratio_logit_smoothed_one_zero(int_type):
     # One count of 0 is smoothed: 2 * nobs_i * total_j / nobs**2 is added to
     # each cell, here 0.25 to the successes and 0.75 to the failures of both

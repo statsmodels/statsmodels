@@ -2413,6 +2413,8 @@ def confint_proportions_2indep(
         or equal to its nobs, or method is "logit-smoothed" and both counts
         are 0 or both are equal to their nobs. The log odds ratio or its
         variance is not finite in these cases.
+        If compare is "ratio", method is "log" and a count is 0. The log
+        risk ratio or its variance is not finite in this case.
 
         .. versionchanged:: 0.16.0
 
@@ -2539,6 +2541,14 @@ def confint_proportions_2indep(
     elif compare == "ratio":
         # ratio = p1 / p2
         if method in ["log", "log-adjusted"]:
+            if method == "log" and np.any(
+                (np.asarray(count1) == 0) | (np.asarray(count2) == 0)
+            ):
+                raise ValueError(
+                    'method "log" needs counts larger than 0. The log risk '
+                    "ratio or its variance is not finite if a count is 0. Use "
+                    'method "log-adjusted" instead.'
+                )
             addhalf = 0.5 if method == "log-adjusted" else 0
             count1_, nobs1_ = count1 + addhalf, nobs1 + addhalf
             count2_, nobs2_ = count2 + addhalf, nobs2 + addhalf
