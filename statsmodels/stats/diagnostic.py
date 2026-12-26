@@ -329,7 +329,15 @@ def compare_cox(
     return q, pval
 
 
-def compare_j(results_x, results_z, store=False, *, result_object: bool | None = None):
+def compare_j(
+    results_x,
+    results_z,
+    store=False,
+    cov_type="nonrobust",
+    cov_kwds=None,
+    *,
+    result_object: bool | None = None,
+):
     """
     Compute the J-test for non-nested models
 
@@ -341,6 +349,19 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
         The result instance of second model.
     store : bool, default False
         If true, then the intermediate results are returned.
+    cov_type : str, default "nonrobust"
+        Covariance type of the auxiliary regression. The default is
+        "nonrobust" which uses the classic OLS covariance estimator. All
+        covariance types supported by ``OLS.fit`` are accepted. With a robust
+        covariance type the p-value uses the normal distribution instead of
+        the t distribution.
+
+        .. versionadded:: 0.16.0
+    cov_kwds : dict, default None
+        Dictionary of covariance options passed to ``OLS.fit``. See OLS.fit
+        for more details.
+
+        .. versionadded:: 0.16.0
     result_object : bool, optional
         Flag indicating whether to return the results as a
         ``NonNestedTestResult`` NamedTuple instead of a plain tuple. When
@@ -414,21 +435,24 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
     .. [1] Greene, W. H. Econometric Analysis. New Jersey. Prentice Hall;
        5th edition. (2002).
     """
-    # TODO: Allow cov to be specified
     result_object = bool_like(result_object, "result_object", optional=True)
+    cov_type = string_like(cov_type, "cov_type", lower=False)
+    cov_kwds = dict_like(cov_kwds, "cov_kwds", optional=True)
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="J comparison"))
     _check_same_whitening(results_x, results_z)
     y = results_x.model.wendog
     z = results_z.model.wexog
     yhat_x = results_x.model.whiten(results_x.fittedvalues)
-    res_zx = OLS(y, np.column_stack((yhat_x, z))).fit()
+    res_zx = OLS(y, np.column_stack((yhat_x, z))).fit(
+        cov_type=cov_type, cov_kwds=cov_kwds
+    )
     tstat = res_zx.tvalues[0]
     pval = res_zx.pvalues[0]
     if store:
         res = ResultsStore()
         res.res_zx = res_zx
-        res.dist = stats.t(res_zx.df_resid)
+        res.dist = stats.t(res_zx.df_resid) if res_zx.use_t else stats.norm
         res.teststat = tstat
         res.pvalue = pval
     else:
