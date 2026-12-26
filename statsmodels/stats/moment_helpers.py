@@ -18,18 +18,8 @@ from typing import NamedTuple
 import numpy as np
 from scipy.special import comb
 
-from statsmodels.tools.validation import bool_like
-
-
-def _convert_to_multidim(x):
-    if any([isinstance(x, list), isinstance(x, tuple)]):
-        return np.array(x)
-    elif isinstance(x, np.ndarray):
-        return x
-    else:
-        # something strange was passed and the function probably
-        # will fall, maybe insert an exception?
-        return x
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like, bool_like
 
 
 def _convert_from_multidim(x, totype=list):
@@ -38,6 +28,7 @@ def _convert_from_multidim(x, totype=list):
     return x.T
 
 
+@_returns_python_scalars
 def mc2mnc(mc):
     """
     Convert central to non-central moments, uses recursive formula
@@ -54,7 +45,7 @@ def mc2mnc(mc):
     mnc : ndarray or list
         Non-central moments.
     """
-    x = _convert_to_multidim(mc)
+    x = array_like(mc, "mc", dtype=None, mindim=0)
 
     def _local_counts(mc):
         mean = mc[0]
@@ -73,6 +64,7 @@ def mc2mnc(mc):
     return _convert_from_multidim(res)
 
 
+@_returns_python_scalars
 def mnc2mc(mnc, wmean=True):
     """
     Convert non-central to central moments, uses recursive formula
@@ -92,7 +84,7 @@ def mnc2mc(mnc, wmean=True):
     mu : ndarray or list
         Central moments.
     """
-    X = _convert_to_multidim(mnc)
+    X = array_like(mnc, "mnc", dtype=None, mindim=0)
 
     def _local_counts(mnc):
         mean = mnc[0]
@@ -112,6 +104,7 @@ def mnc2mc(mnc, wmean=True):
     return _convert_from_multidim(res)
 
 
+@_returns_python_scalars
 def cum2mc(kappa):
     """
     Convert cumulants to central moments
@@ -132,7 +125,7 @@ def cum2mc(kappa):
     ----------
     Kenneth Lange: Numerical Analysis for Statisticians, page 40
     """
-    X = _convert_to_multidim(kappa)
+    X = array_like(kappa, "kappa", dtype=None, mindim=0)
 
     def _local_counts(kappa):
         mc = [1, 0.0]  # _kappa[0]]  # insert 0-moment and mean
@@ -151,6 +144,7 @@ def cum2mc(kappa):
     return _convert_from_multidim(res)
 
 
+@_returns_python_scalars
 def mnc2cum(mnc):
     """
     Convert non-central moments to cumulants
@@ -171,7 +165,7 @@ def mnc2cum(mnc):
     ----------
     https://en.wikipedia.org/wiki/Cumulant#Cumulants_and_moments
     """
-    X = _convert_to_multidim(mnc)
+    X = array_like(mnc, "mnc", dtype=None, mindim=0)
 
     def _local_counts(mnc):
         mnc = [1, *list(mnc)]
@@ -189,6 +183,7 @@ def mnc2cum(mnc):
     return _convert_from_multidim(res)
 
 
+@_returns_python_scalars
 def mc2cum(mc):
     """
     Convert central moments to cumulants
@@ -212,6 +207,7 @@ def mc2cum(mc):
     # return np.apply_along_axis(lambda x: mnc2cum(mc2mnc(x)), 0, mc)
 
 
+@_returns_python_scalars
 def mvsk2mc(args):
     """
     Convert mean, variance, skew, kurtosis to central moments
@@ -227,7 +223,7 @@ def mvsk2mc(args):
     mc : tuple or ndarray
         Central moments (mean, variance, 3rd and 4th central moments).
     """
-    X = _convert_to_multidim(args)
+    X = array_like(args, "args", dtype=None, mindim=0)
 
     def _local_counts(args):
         mu, sig2, sk, kur = args
@@ -243,6 +239,7 @@ def mvsk2mc(args):
     return _convert_from_multidim(res, tuple)
 
 
+@_returns_python_scalars
 def mvsk2mnc(args):
     """
     Convert mean, variance, skew, kurtosis to non-central moments
@@ -258,7 +255,7 @@ def mvsk2mnc(args):
     mnc : tuple or ndarray
         Non-central moments.
     """
-    X = _convert_to_multidim(args)
+    X = array_like(args, "args", dtype=None, mindim=0)
 
     def _local_counts(args):
         mc, mc2, skew, kurt = args
@@ -275,6 +272,7 @@ def mvsk2mnc(args):
     return _convert_from_multidim(res, tuple)
 
 
+@_returns_python_scalars
 def mc2mvsk(args):
     """
     Convert central moments to mean, variance, skew, kurtosis
@@ -290,7 +288,7 @@ def mc2mvsk(args):
     res : tuple or ndarray
         Mean, variance, skew, and kurtosis.
     """
-    X = _convert_to_multidim(args)
+    X = array_like(args, "args", dtype=None, mindim=0)
 
     def _local_counts(args):
         mc, mc2, mc3, mc4 = args
@@ -303,6 +301,7 @@ def mc2mvsk(args):
     return _convert_from_multidim(res, tuple)
 
 
+@_returns_python_scalars
 def mnc2mvsk(args):
     """
     Convert non-central moments to mean, variance, skew, kurtosis
@@ -317,7 +316,7 @@ def mnc2mvsk(args):
     res : tuple or ndarray
         Mean, variance, skew, and kurtosis.
     """
-    X = _convert_to_multidim(args)
+    X = array_like(args, "args", dtype=None, mindim=0)
 
     def _local_counts(args):
         # convert four non-central moments to central moments
@@ -331,19 +330,6 @@ def mnc2mvsk(args):
     res = np.apply_along_axis(_local_counts, 0, X)
     # for backward compatibility convert 1-dim output to list/tuple
     return _convert_from_multidim(res, tuple)
-
-
-# def mnc2mc(args):
-#    """convert four non-central moments to central moments
-#    """
-#    mnc, mnc2, mnc3, mnc4 = args
-#    mc = mnc
-#    mc2 = mnc2 - mnc*mnc
-#    mc3 = mnc3 - (3*mc*mc2+mc**3) # 3rd central moment
-#    mc4 = mnc4 - (4*mc*mc3+6*mc*mc*mc2+mc**4)
-#    return mc, mc2, mc
-
-# TODO: no return, did it get lost in cut-paste?
 
 
 class Cov2CorrResult(NamedTuple):
@@ -388,7 +374,7 @@ def cov2corr(cov, return_std=False, *, result_object: bool | None = None):
         When ``return_std=True`` (or ``result_object=True``), a NamedTuple
         with fields:
 
-        corr : ndarray (subclass)
+        corr : ndarray
             Correlation matrix.
         std : ndarray
             Standard deviation from the diagonal of cov.
@@ -403,11 +389,21 @@ def cov2corr(cov, return_std=False, *, result_object: bool | None = None):
 
     Notes
     -----
-    This function does not convert subclasses of ndarrays. This requires that
-    division is defined elementwise. np.ma.array and np.matrix are allowed.
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `cov` is converted to double. The standard deviations of int8
+       and uint8 covariances were computed in half precision.
+
+       A masked array or another subclass of ndarray, such as ``np.matrix``, is
+       converted to an ndarray, so a mask is ignored and the correlation matrix is an
+       ndarray.
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     result_object = bool_like(result_object, "result_object", optional=True)
-    cov = np.asanyarray(cov)
+    cov = array_like(cov, "cov", dtype=np.floating, allow_complex=False)
     if np.any(np.diag(cov) < 0):
         raise ValueError(
             "diagonal of cov must be non-negative (variances), got "
@@ -439,16 +435,18 @@ def corr2cov(corr, std):
 
     Returns
     -------
-    cov : ndarray (subclass)
+    cov : ndarray
         Covariance matrix.
 
     Notes
     -----
-    This function does not convert subclasses of ndarrays. This requires
-    that multiplication is defined elementwise. np.ma.array are allowed, but
-    not matrices.
+    .. versionchanged:: 0.16.0
+
+       Integer `corr` is converted to double. A masked array or another subclass of
+       ndarray is converted to an ndarray, so a mask is ignored and the covariance
+       matrix is an ndarray.
     """
-    corr = np.asanyarray(corr)
+    corr = array_like(corr, "corr", dtype=np.floating)
     std_ = np.asanyarray(std)
     if np.any(std_ < 0):
         raise ValueError(
@@ -473,5 +471,18 @@ def se_cov(cov):
     -------
     std : ndarray
         Standard deviation from diagonal of cov.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``cov`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+       Integer and boolean `cov` is converted to double. The standard deviations of int8
+       and uint8 covariances were computed in half precision. A masked array is
+       converted to an ndarray, so a mask is ignored.
     """
+    cov = array_like(cov, "cov", dtype=np.floating, allow_complex=False)
     return np.sqrt(np.diag(cov))

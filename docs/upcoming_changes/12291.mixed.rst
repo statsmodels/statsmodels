@@ -1,0 +1,3 @@
+- ``MixedLMResults.t_test_pairwise`` builds its contrasts for the fixed
+  effects only instead of raising a ``ValueError`` about the number of
+  columns of ``r_matrix``. :pr:`12291`

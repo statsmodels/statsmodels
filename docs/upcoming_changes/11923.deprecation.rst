@@ -1,0 +1,10 @@
+- Training data of
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariate`,
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariateConditional`,
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` and
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg` with
+  one row per variable, including a list of the variables, is deprecated. It
+  gives a ``FutureWarning`` and is read as before; after statsmodels 0.18 is
+  released, 2-D training data will be read with one row per observation. Pass
+  an array with one column per variable, for example ``np.column_stack`` of
+  the variables. :pr:`11923`

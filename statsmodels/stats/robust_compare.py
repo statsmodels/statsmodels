@@ -6,11 +6,15 @@ Created on Sun Jun 09 23:51:34 2013
 Author: Josef Perktold
 """
 
-import numbers
-
 import numpy as np
 
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._decorators import _python_scalar, _returns_python_scalars
+from statsmodels.tools._validation import (
+    array_like,
+    float_like,
+    is_float_like,
+    string_like,
+)
 
 # the trimboth and trim_mean are taken from scipy.stats.stats
 # and enhanced by axis
@@ -32,7 +36,14 @@ def trimboth(a, proportiontocut, axis=0):
     a : array_like
         Data to trim.
     proportiontocut : float or int
-        Proportion of data to trim at each end.
+        Proportion of data to trim at each end, non-negative.
+
+        .. versionchanged:: 0.16.0
+
+           A negative ``proportiontocut`` raises a ValueError. It
+           returned the largest observations. nan raises a ValueError, a
+           value that is not a real number a TypeError, and a size-1 array
+           gives a FutureWarning.
     axis : int or None, optional
         Axis along which the observations are trimmed. The default is to trim
         along axis=0. If axis is None then the array will be flattened before
@@ -45,16 +56,20 @@ def trimboth(a, proportiontocut, axis=0):
 
     Examples
     --------
-    >>> from scipy import stats
+    >>> import numpy as np
+    >>> from statsmodels.stats.robust_compare import trimboth
     >>> a = np.arange(20)
-    >>> b = stats.trimboth(a, 0.1)
+    >>> b = trimboth(a, 0.1)
     >>> b.shape
     (16,)
     """
-    a = np.asarray(a)
+    a = array_like(a, "a", dtype=None)
     if axis is None:
         a = a.ravel()
         axis = 0
+    proportiontocut = float_like(proportiontocut, "proportiontocut")
+    if not proportiontocut >= 0:
+        raise ValueError("proportiontocut must be non-negative.")
     nobs = a.shape[axis]
     lowercut = int(proportiontocut * nobs)
     uppercut = nobs - lowercut
@@ -66,6 +81,7 @@ def trimboth(a, proportiontocut, axis=0):
     return a[tuple(sl)]
 
 
+@_returns_python_scalars
 def trim_mean(a, proportiontocut, axis=0):
     """
     Return mean of array after trimming observations from both tails
@@ -79,7 +95,19 @@ def trim_mean(a, proportiontocut, axis=0):
     a : array_like
         Input array.
     proportiontocut : float
-        Fraction to cut off at each tail of the sorted observations.
+        Fraction to cut off at each tail of the sorted observations,
+        non-negative.
+
+        .. versionchanged:: 0.16.0
+
+           A negative ``proportiontocut`` raises a ValueError. It
+           returned the mean of the largest observations. nan raises a
+           ValueError, a value that is not a real number a TypeError, and a
+           size-1 array gives a FutureWarning.
+
+       Complex ``a`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     axis : int or None, optional
         Axis along which the trimmed means are computed. The default is axis=0.
         If axis is None then the trimmed mean will be computed for the
@@ -90,6 +118,7 @@ def trim_mean(a, proportiontocut, axis=0):
     trim_mean : ndarray
         Mean of trimmed array.
     """
+    a = array_like(a, "a", dtype=np.floating, allow_complex=False)
     newa = trimboth(np.sort(a, axis), proportiontocut, axis=axis)
     return np.mean(newa, axis=axis)
 
@@ -104,10 +133,20 @@ class TrimmedMean:
     ----------
     data : array_like
         The data, observations to analyze.
-    fraction : float in (0, 0.5)
+    fraction : float in [0, 0.5)
         The fraction of observations to trim at each tail.
         The number of observations trimmed at each tail is
         ``int(fraction * nobs)``.
+
+        .. versionchanged:: 0.16.0
+
+           A negative ``fraction`` raises a ValueError instead of an
+           IndexError. nan raises a ValueError, a value that is not a real
+           number a TypeError, and a size-1 array gives a FutureWarning.
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     is_sorted : bool, optional
         Indicator if data is already sorted. By default the data is sorted
         along ``axis``.
@@ -117,11 +156,13 @@ class TrimmedMean:
     """
 
     def __init__(self, data, fraction, is_sorted=False, axis=0):
-        self.data = np.asarray(data)
+        self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
         # TODO: add pandas handling, maybe not if this stays internal
 
         self.axis = axis
-        self.fraction = fraction
+        self.fraction = fraction = float_like(fraction, "fraction")
+        if not fraction >= 0:
+            raise ValueError("fraction must be non-negative.")
         self.nobs = nobs = self.data.shape[axis]
         self.lowercut = lowercut = int(fraction * nobs)
         self.uppercut = uppercut = nobs - lowercut
@@ -139,8 +180,12 @@ class TrimmedMean:
             self.data_sorted = self.data
 
         # this only works for axis=0
-        self.lowerbound = np.take(self.data_sorted, lowercut, axis=axis)
-        self.upperbound = np.take(self.data_sorted, uppercut - 1, axis=axis)
+        self.lowerbound = _python_scalar(
+            np.take(self.data_sorted, lowercut, axis=axis)
+        )
+        self.upperbound = _python_scalar(
+            np.take(self.data_sorted, uppercut - 1, axis=axis)
+        )
         # self.lowerbound = self.data_sorted[lowercut]
         # self.upperbound = self.data_sorted[uppercut - 1]
 
@@ -158,22 +203,26 @@ class TrimmedMean:
         return np.clip(self.data_sorted, lb, ub)
 
     @property
+    @_returns_python_scalars
     def mean_trimmed(self):
         """mean of trimmed data"""
         return np.mean(self.data_sorted[tuple(self.sl)], self.axis)
 
     @property
+    @_returns_python_scalars
     def mean_winsorized(self):
         """mean of winsorized data"""
         return np.mean(self.data_winsorized, self.axis)
 
     @property
+    @_returns_python_scalars
     def var_winsorized(self):
         """variance of winsorized data"""
         # hardcoded ddof = 1
         return np.var(self.data_winsorized, ddof=1, axis=self.axis)
 
     @property
+    @_returns_python_scalars
     def std_mean_trimmed(self):
         """standard error of trimmed mean"""
         se = np.sqrt(self.var_winsorized / self.nobs_reduced)
@@ -184,6 +233,7 @@ class TrimmedMean:
         return se
 
     @property
+    @_returns_python_scalars
     def std_mean_winsorized(self):
         """standard error of winsorized mean"""
         # the following matches Wilcox, WRS2
@@ -196,6 +246,7 @@ class TrimmedMean:
         #               (tm.nobs - 1.) / tm.nobs)
         return std_
 
+    @_returns_python_scalars
     def ttest_mean(self, value=0, transform="trimmed", alternative="two-sided"):
         """
         One sample t-test for trimmed or Winsorized mean
@@ -292,8 +343,17 @@ def scale_transform(data, center="median", transform="abs", trim_frac=0.2, axis=
     -------
     res : ndarray
         Transformed data in the same shape as the original data.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    x = np.asarray(data)  # x is shorthand from earlier code
+    # x is shorthand from earlier code
+    x = array_like(data, "data", dtype=np.floating, allow_complex=False)
 
     if isinstance(transform, str):
         transform = string_like(
@@ -315,7 +375,7 @@ def scale_transform(data, center="median", transform="abs", trim_frac=0.2, axis=
     elif callable(transform):
         tfunc = transform
     else:
-        raise ValueError("transform should be abs, square or exp")
+        raise ValueError("transform should be abs, square, identity or a callable")
 
     if isinstance(center, str):
         center = string_like(
@@ -328,7 +388,7 @@ def scale_transform(data, center="median", transform="abs", trim_frac=0.2, axis=
     elif center == "trimmed":
         center = trim_mean(x, trim_frac, axis=axis)
         res = tfunc(x - np.expand_dims(center, axis))
-    elif isinstance(center, numbers.Number):
+    elif is_float_like(center):
         res = tfunc(x - center)
     else:
         raise ValueError("center should be median, mean or trimmed")

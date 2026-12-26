@@ -43,6 +43,7 @@ License: Simplified-BSD
 from statsmodels.compat.platform import PLATFORM_WIN
 
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -54,6 +55,7 @@ from statsmodels.tools.sm_exceptions import ModelWarning, OutputWarning
 from statsmodels.tsa.statespace.dynamic_factor import DynamicFactor
 from statsmodels.tsa.statespace.initialization import Initialization
 from statsmodels.tsa.statespace.kalman_smoother import KalmanSmoother
+from statsmodels.tsa.statespace.mlemodel import MLEModel
 from statsmodels.tsa.statespace.structural import UnobservedComponents
 from statsmodels.tsa.statespace.tests.test_impulse_responses import TVSS
 from statsmodels.tsa.statespace.varmax import VARMAX
@@ -409,6 +411,16 @@ def test_common_level_restricted_analytic():
     assert_equal(res.nobs_diffuse, 1)
 
 
+def simulate_without_variation(ssm):
+    sim = ssm.simulation_smoother()
+    sim.simulate(
+        measurement_disturbance_variates=np.zeros(ssm.nobs * ssm.k_endog),
+        state_disturbance_variates=np.zeros(ssm.nobs * ssm.k_posdef),
+        initial_state_variates=np.zeros(ssm.k_states),
+    )
+    return sim
+
+
 class CheckSSMResults:
     atol = 1e-14
     rtol = 1e-07
@@ -446,12 +458,12 @@ class CheckSSMResults:
 
     def test_forecasts(self, rtol_diffuse=None):
         actual = self.results_a.forecasts
-        desired = self.results_a.forecasts
+        desired = self.results_b.forecasts
         self.check_object(actual, desired, rtol_diffuse)
 
     def test_forecasts_error(self, rtol_diffuse=None):
         actual = self.results_a.forecasts_error
-        desired = self.results_a.forecasts_error
+        desired = self.results_b.forecasts_error
         self.check_object(actual, desired, rtol_diffuse)
 
     def test_forecasts_error_cov(self, rtol_diffuse=None):
@@ -541,12 +553,6 @@ class CheckSSMResults:
 
     # - Smoothed intermediate tests ------------------------------------------
 
-    @pytest.mark.skip("This is not computed in the univariate method or by KFAS.")
-    def test_smoothing_error(self, rtol_diffuse=None):
-        actual = self.results_a.smoothing_error
-        desired = self.results_b.smoothing_error
-        self.check_object(actual, desired, rtol_diffuse)
-
     def test_scaled_smoothed_estimator(self, rtol_diffuse=1e-5):
         actual = self.results_a.scaled_smoothed_estimator
         desired = self.results_b.scaled_smoothed_estimator
@@ -594,22 +600,25 @@ class CheckSSMResults:
 
     # - Simulation smoother results tests ------------------------------------
 
-    @pytest.mark.xfail(reason="No sim_a attribute", raises=AttributeError, strict=True)
-    def test_simulation_smoothed_state(self):
-        assert_allclose(self.sim_a.simulated_state, self.sim_a.simulated_state)
+    # Without random variation, the simulations are the smoothed values
 
-    @pytest.mark.xfail(reason="No sim_a attribute", raises=AttributeError, strict=True)
+    def test_simulation_smoothed_state(self):
+        assert_allclose(
+            self.sim_a.simulated_state, self.results_a.smoothed_state, atol=1e-10
+        )
+
     def test_simulation_smoothed_measurement_disturbance(self):
         assert_allclose(
             self.sim_a.simulated_measurement_disturbance,
-            self.sim_a.simulated_measurement_disturbance,
+            self.results_a.smoothed_measurement_disturbance,
+            atol=1e-10,
         )
 
-    @pytest.mark.xfail(reason="No sim_a attribute", raises=AttributeError, strict=True)
     def test_simulation_smoothed_state_disturbance(self):
         assert_allclose(
             self.sim_a.simulated_state_disturbance,
-            self.sim_a.simulated_state_disturbance,
+            self.results_a.smoothed_state_disturbance,
+            atol=1e-10,
         )
 
 
@@ -650,6 +659,12 @@ class CheckApproximateDiffuseMixin:
         )
         assert_equal(self.results_b.initial_diffuse_state_cov, None)
 
+    def test_smoothing_error(self):
+        # This is not computed by KFAS
+        actual = self.results_a.smoothing_error
+        desired = self.results_b.smoothing_error
+        self.check_object(actual, desired, None)
+
 
 class CheckKFASMixin:
     """
@@ -666,6 +681,12 @@ class CheckKFASMixin:
 
         # Set some attributes that KFAS does not compute
         cls.results_b.smoothed_state_autocov = None
+
+        # KFAS has the forecasts of the multivariate method, but the errors of
+        # the univariate method
+        cls.results_b.forecasts = None
+        # KFAS sets the errors of missing observations to 0
+        cls.results_b.forecasts_error[np.isnan(cls.ssm.endog)] = np.nan
 
         # Remove the Kalman gain matrix since KFAS computes it using the
         # non-univariate method
@@ -699,6 +720,7 @@ class CheckVAR1(CheckSSMResults):
         if filter_univariate:
             cls.ssm.filter_univariate = True
         cls.results_a = cls.ssm.smooth()
+        cls.sim_a = simulate_without_variation(cls.ssm)
         cls.d = cls.results_a.nobs_diffuse
 
     def test_nobs_diffuse(self):
@@ -885,6 +907,7 @@ class CheckDFM(CheckSSMResults):
         if filter_univariate:
             cls.ssm.filter_univariate = True
         cls.results_a = cls.ssm.smooth()
+        cls.sim_a = simulate_without_variation(cls.ssm)
         cls.d = cls.results_a.nobs_diffuse
 
     def test_nobs_diffuse(self):
@@ -932,6 +955,7 @@ class CheckDFMCollapsed(CheckSSMResults):
             cls.ssm.filter_univariate = True
         cls.ssm.filter_collapsed = True
         cls.results_a = cls.ssm.smooth()
+        cls.sim_a = simulate_without_variation(cls.ssm)
         cls.d = cls.results_a.nobs_diffuse
 
     def test_nobs_diffuse(self):
@@ -950,13 +974,6 @@ class TestDFMCollapsed_Approx(CheckApproximateDiffuseMixin, CheckDFMCollapsed):
     approximate_diffuse_variance = 1e9
 
 
-# FIXME: do not leave this commented-out
-# Note: we cannot test against KFAS, since it does not support collapsed
-# filtering
-# class TestDFMCollapsed_KFAS(CheckKFASMixin, TestDFMCollapsed):
-#     results_path = os.path.join(
-#         current_path, 'results', '')
-
 # - TODO: additional tests ---------------------------------------------------
 # - Local level model, above
 # - Local linear trend model, above
@@ -965,7 +982,11 @@ class TestDFMCollapsed_Approx(CheckApproximateDiffuseMixin, CheckDFMCollapsed):
 # - simulation smoother
 
 
-@pytest.mark.xfail
+@pytest.mark.xfail(
+    reason="Exact diffuse initialization of an irrelevant state is not stable",
+    raises=AssertionError,
+    strict=True,
+)
 def test_irrelevant_state():
     # This test records a case in which exact diffuse initialization leads to
     # numerical problems, because the existence of an irrelevant state
@@ -1059,3 +1080,331 @@ def test_exact_diffuse_negative_forecast_variance_clipped():
     # atol: zero by construction; without the clipping it would be -1
     assert_allclose(res.forecasts_error_cov[0, 0, 0], 0.0, atol=1e-12)
     assert_allclose(res.forecasts_error_cov[1, 1, 0], 1.0)
+
+
+def _exact_diffuse_posterior_cov(mod, diffuse):
+    # Joint posterior covariance matrix of the states (stacked by period),
+    # with the states written as linear functions of theta = (alpha_1, eta_1,
+    # ..., eta_{n-1}); the states in `diffuse` have prior precision zero, the
+    # others the inverse of their block of the initial state covariance
+    # matrix (a known initialization: constants do not matter here)
+    ssm = mod.ssm
+    nobs, k_states, k_posdef = mod.nobs, mod.k_states, ssm.k_posdef
+
+    def matrix(name, t):
+        value = getattr(ssm, name)
+        return value[..., t if value.shape[-1] > 1 else 0]
+
+    n_theta = k_states + (nobs - 1) * k_posdef
+    states = np.zeros((nobs, k_states, n_theta))
+    states[0, :, :k_states] = np.eye(k_states)
+    for t in range(nobs - 1):
+        start = k_states + t * k_posdef
+        states[t + 1] = matrix("transition", t) @ states[t]
+        states[t + 1, :, start : start + k_posdef] += matrix("selection", t)
+    precision = np.zeros((n_theta, n_theta))
+    known = [i for i in range(k_states) if i not in diffuse]
+    init_cov = ssm.initialization(model=ssm)[2]
+    precision[np.ix_(known, known)] = np.linalg.inv(init_cov[np.ix_(known, known)])
+    for t in range(nobs - 1):
+        start = k_states + t * k_posdef
+        block = slice(start, start + k_posdef)
+        precision[block, block] = np.linalg.inv(matrix("state_cov", t))
+    for t in range(nobs):
+        observed = ~np.isnan(mod.endog[t])
+        design = matrix("design", t)[observed] @ states[t]
+        obs_cov = matrix("obs_cov", t)[np.ix_(observed, observed)]
+        precision += design.T @ np.linalg.solve(obs_cov, design)
+    theta_cov = np.linalg.inv(precision)
+    stacked = states.reshape(nobs * k_states, n_theta)
+    return stacked @ theta_cov @ stacked.T
+
+
+def _diffuse_autocov_model(case):
+    rng = np.random.default_rng(1825)
+    nobs = 12
+    if case == "factor-lags":
+        # Like a factor in DynamicFactorMQ with more lags in the state than its
+        # AR order (quarterly data): a singular transition matrix and fewer
+        # shocks than states. The factor and its first lag are diffuse.
+        endog = rng.standard_normal((nobs, 3))
+        endog[0, 1:] = np.nan
+        mod = MLEModel(endog, k_states=3, k_posdef=1)
+        mod["design"] = [[1.0, 0.0, 0.0], [0.8, 0.4, 0.0], [0.5, 0.0, 0.3]]
+        mod["obs_cov"] = np.diag([0.6, 0.9, 1.2])
+        mod["transition"] = [[0.5, 0.3, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+        mod["selection"] = [[1.0], [0.0], [0.0]]
+        mod["state_cov"] = [[1.0]]
+        init = Initialization(3)
+        init.set((0, 2), "diffuse")
+        init.set((2, 3), "known", constant=[0.0], stationary_cov=[[1.0]])
+        mod.ssm.initialization = init
+        return mod, [0, 1]
+    k_endog = 2 if case == "bivariate" else 1
+    endog = rng.standard_normal((nobs, k_endog)).cumsum(axis=0)
+    if case in ("missing", "time-varying"):
+        endog[1] = np.nan
+    if case == "bivariate":
+        endog[1, 1] = np.nan
+    mod = MLEModel(endog, k_states=3, k_posdef=3)
+    # With two series, both observations of the first period are diffuse
+    mod["design"] = [[1.0, 0.0, 1.0], [0.5, 1.0, 0.0]][:k_endog]
+    mod["obs_cov"] = np.diag([0.7, 0.4][:k_endog])
+    mod["transition"] = [[1.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.6]]
+    mod["selection"] = np.eye(3)
+    state_cov = np.diag([0.5, 0.2, 0.8])
+    if case == "time-varying":
+        state_cov = state_cov[..., None] * np.linspace(0.5, 1.5, nobs)
+    mod["state_cov"] = state_cov
+    # A local linear trend (diffuse) and a stationary AR(1) (known), except
+    # with two series and in the first case, where all states are diffuse
+    init = Initialization(3)
+    if case in ("diffuse", "bivariate"):
+        init.set(None, "diffuse")
+        diffuse = [0, 1, 2]
+    else:
+        init.set((0, 2), "diffuse")
+        init.set((2, 3), "known", constant=[0.5], stationary_cov=[[0.8 / 0.64]])
+        diffuse = [0, 1]
+    mod.ssm.initialization = init
+    return mod, diffuse
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "diffuse",
+        "partly-diffuse",
+        "missing",
+        "time-varying",
+        "bivariate",
+        "factor-lags",
+    ],
+)
+def test_smoothed_state_autocov_diffuse_periods(case):
+    # The smoothed state autocovariance Cov(alpha_{t+1}, alpha_t) was not
+    # computed in the exact diffuse periods: it kept the values of the array
+    # from the previous run (zero in a first run). It equals the joint
+    # posterior covariance of the states under the exact diffuse prior.
+    mod, diffuse = _diffuse_autocov_model(case)
+    # Earlier runs with a known initialization (the autocovariance is computed
+    # in every period) and with a diffuse initialization of all states (more
+    # diffuse periods) fill the arrays
+    initialization = mod.ssm.initialization
+    mod.ssm.initialize_known(np.zeros(mod.k_states), np.eye(mod.k_states))
+    mod.ssm.smooth()
+    mod.ssm.initialize_diffuse()
+    mod.ssm.smooth()
+    mod.ssm.initialization = initialization
+    res = mod.ssm.smooth()
+    assert res.nobs_diffuse > 1
+
+    k = mod.k_states
+    posterior_cov = _exact_diffuse_posterior_cov(mod, diffuse)
+    desired = np.array(
+        [
+            posterior_cov[(t + 1) * k : (t + 2) * k, t * k : (t + 1) * k]
+            for t in range(mod.nobs - 1)
+        ]
+    ).transpose(1, 2, 0)
+    # atol: some elements are zero in theory or several orders of magnitude
+    # smaller than the largest, and carry its rounding error (about 1e-12)
+    atol = 1e-10 * np.abs(desired).max()
+    assert_allclose(res.smoothed_state_autocov[..., :-1], desired, rtol=1e-8, atol=atol)
+    # The reference also gives the smoothed state covariance matrix
+    smoothed_state_cov = np.array(
+        [
+            posterior_cov[t * k : (t + 1) * k, t * k : (t + 1) * k]
+            for t in range(mod.nobs)
+        ]
+    ).transpose(1, 2, 0)
+    assert_allclose(res.smoothed_state_cov, smoothed_state_cov, rtol=1e-8, atol=atol)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "diffuse",
+        "partly-diffuse",
+        "missing",
+        "time-varying",
+        "bivariate",
+        "factor-lags",
+    ],
+)
+def test_diffuse_smoother_resets_diffuse_terms(case):
+    # The exact diffuse smoother starts its recursions for the diffuse terms
+    # (r^(1), N^(1), N^(2)) in the last diffuse period from the values in its
+    # arrays, which it did not reset: values of an earlier run of the same
+    # model stayed there. After a run with NaN in the state covariance matrix,
+    # the smoothed state covariance matrix (and autocovariance) of later runs
+    # with valid values were NaN in the diffuse periods. They equal those of a
+    # new model and the exact diffuse posterior.
+    mod, diffuse = _diffuse_autocov_model(case)
+    initialization = mod.ssm.initialization
+    state_cov = mod["state_cov"].copy()
+    mod.ssm.initialize_diffuse()
+    mod["state_cov"] = state_cov * np.nan
+    with warnings.catch_warnings():
+        # NaN values in the filter
+        warnings.simplefilter("ignore", RuntimeWarning)
+        mod.ssm.smooth()
+    mod["state_cov"] = state_cov
+    mod.ssm.initialization = initialization
+    res = mod.ssm.smooth()
+    assert res.nobs_diffuse > 1
+
+    desired = _diffuse_autocov_model(case)[0].ssm.smooth()
+    assert_allclose(res.smoothed_state, desired.smoothed_state, rtol=1e-12)
+    assert_allclose(res.smoothed_state_cov, desired.smoothed_state_cov, rtol=1e-12)
+    assert_allclose(
+        res.smoothed_state_autocov, desired.smoothed_state_autocov, rtol=1e-12
+    )
+    k = mod.k_states
+    posterior_cov = _exact_diffuse_posterior_cov(mod, diffuse)
+    smoothed_state_cov = np.array(
+        [
+            posterior_cov[t * k : (t + 1) * k, t * k : (t + 1) * k]
+            for t in range(mod.nobs)
+        ]
+    ).transpose(1, 2, 0)
+    # atol: as in test_smoothed_state_autocov_diffuse_periods
+    atol = 1e-10 * np.abs(smoothed_state_cov).max()
+    assert_allclose(res.smoothed_state_cov, smoothed_state_cov, rtol=1e-8, atol=atol)
+
+
+def test_diffuse_smoother_earlier_run_finite_values():
+    # Finite values left in the arrays of the diffuse terms by an earlier run
+    # also changed the results when the filtered diffuse state covariance
+    # matrix of the last diffuse period is not zero (only the predicted one
+    # of the next period is): here the second state is diffuse, never
+    # observed and has no effect on the next period. The results equal those
+    # of a new model.
+    endog = np.random.default_rng(3305).standard_normal(10)
+
+    def build():
+        mod = MLEModel(endog, k_states=2, k_posdef=2)
+        mod["design"] = [[1.0, 0.0]]
+        mod["obs_cov"] = [[0.5]]
+        mod["transition"] = [[0.5, 0.0], [0.0, 0.0]]
+        mod["selection"] = np.eye(2)
+        mod["state_cov"] = np.eye(2)
+        mod.ssm.initialize_diffuse()
+        return mod
+
+    mod = build()
+    # An earlier run in which the second state is observed
+    mod["design"] = [[1.0, 0.3]]
+    mod.ssm.smooth()
+    mod["design"] = [[1.0, 0.0]]
+    res = mod.ssm.smooth()
+    assert res.nobs_diffuse == 1
+
+    desired = build().ssm.smooth()
+    assert_allclose(res.smoothed_state, desired.smoothed_state, rtol=1e-12)
+    assert_allclose(res.smoothed_state_cov, desired.smoothed_state_cov, rtol=1e-12)
+
+
+def _exact_diffuse_posterior_mean(mod, diffuse):
+    # Posterior means of the states and of the state disturbances, with the
+    # states written as linear functions of theta = (alpha_1, eta_1, ...,
+    # eta_{n-1}) as in _exact_diffuse_posterior_cov: the states in `diffuse`
+    # have prior precision zero, the others the known initial mean and
+    # covariance matrix (no state or observation intercepts)
+    ssm = mod.ssm
+    nobs, k_states, k_posdef = mod.nobs, mod.k_states, ssm.k_posdef
+
+    def matrix(name, t):
+        value = getattr(ssm, name)
+        return value[..., t if value.shape[-1] > 1 else 0]
+
+    n_theta = k_states + (nobs - 1) * k_posdef
+    states = np.zeros((nobs, k_states, n_theta))
+    states[0, :, :k_states] = np.eye(k_states)
+    for t in range(nobs - 1):
+        start = k_states + t * k_posdef
+        states[t + 1] = matrix("transition", t) @ states[t]
+        states[t + 1, :, start : start + k_posdef] += matrix("selection", t)
+    precision = np.zeros((n_theta, n_theta))
+    known = [i for i in range(k_states) if i not in diffuse]
+    init_mean, _, init_cov = ssm.initialization(model=ssm)
+    prior_precision = np.linalg.inv(init_cov[np.ix_(known, known)])
+    precision[np.ix_(known, known)] = prior_precision
+    score = np.zeros(n_theta)
+    score[known] = prior_precision @ init_mean[known]
+    for t in range(nobs - 1):
+        start = k_states + t * k_posdef
+        block = slice(start, start + k_posdef)
+        precision[block, block] = np.linalg.inv(matrix("state_cov", t))
+    for t in range(nobs):
+        observed = ~np.isnan(mod.endog[t])
+        design = matrix("design", t)[observed] @ states[t]
+        obs_cov = matrix("obs_cov", t)[np.ix_(observed, observed)]
+        precision += design.T @ np.linalg.solve(obs_cov, design)
+        score += design.T @ np.linalg.solve(obs_cov, mod.endog[t, observed])
+    theta = np.linalg.solve(precision, score)
+    smoothed_state = (states @ theta).T
+    smoothed_state_disturbance = theta[k_states:].reshape(nobs - 1, k_posdef).T
+    return smoothed_state, smoothed_state_disturbance
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "diffuse",
+        "partly-diffuse",
+        "missing",
+        "time-varying",
+        "bivariate",
+        "factor-lags",
+    ],
+)
+def test_smoothed_state_diffuse_time_varying_transition(case):
+    # The time step of the exact diffuse smoother, r_{t-1} = T_{t-1}' r_t
+    # (and likewise for N_t and the diffuse terms), used T_t instead of
+    # T_{t-1}, so with a time-varying transition matrix the smoothed state,
+    # its covariance matrix and the smoothed disturbances were wrong in every
+    # diffuse period but the last. They equal the posterior moments under
+    # the exact diffuse prior.
+    mod, diffuse = _diffuse_autocov_model(case)
+    nobs = mod.nobs
+    transition = np.repeat(np.asarray(mod["transition"])[..., None], nobs, axis=2)
+    if case == "factor-lags":
+        transition[0, 0] = np.linspace(0.2, 0.8, nobs)
+    else:
+        transition[0, 1] = np.linspace(0.5, 1.5, nobs)
+        transition[2, 2] = np.linspace(0.3, 0.9, nobs)
+    mod["transition"] = transition
+    res = mod.ssm.smooth()
+    assert res.nobs_diffuse > 1
+
+    k = mod.k_states
+    posterior_cov = _exact_diffuse_posterior_cov(mod, diffuse)
+    smoothed_state_cov = np.array(
+        [
+            posterior_cov[t * k : (t + 1) * k, t * k : (t + 1) * k]
+            for t in range(nobs)
+        ]
+    ).transpose(1, 2, 0)
+    autocov = np.array(
+        [
+            posterior_cov[(t + 1) * k : (t + 2) * k, t * k : (t + 1) * k]
+            for t in range(nobs - 1)
+        ]
+    ).transpose(1, 2, 0)
+    smoothed_state, smoothed_state_disturbance = _exact_diffuse_posterior_mean(
+        mod, diffuse
+    )
+    # atol: some elements are zero in theory or several orders of magnitude
+    # smaller than the largest, and carry its rounding error (about 1e-12)
+    atol = 1e-10 * np.abs(smoothed_state_cov).max()
+    assert_allclose(res.smoothed_state_cov, smoothed_state_cov, rtol=1e-8, atol=atol)
+    assert_allclose(res.smoothed_state_autocov[..., :-1], autocov, rtol=1e-8, atol=atol)
+    atol = 1e-10 * np.abs(smoothed_state).max()
+    assert_allclose(res.smoothed_state, smoothed_state, rtol=1e-8, atol=atol)
+    assert_allclose(
+        res.smoothed_state_disturbance[:, :-1],
+        smoothed_state_disturbance,
+        rtol=1e-8,
+        atol=atol,
+    )

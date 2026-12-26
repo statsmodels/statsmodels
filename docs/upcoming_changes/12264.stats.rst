@@ -1,0 +1,5 @@
+- Comparing two ``CCStatsResult`` instances with ``==`` compares their arrays
+  element by element; it raised ValueError when ``ccorr`` had more than one
+  element. The repr, ``==``, copies and pickles of a ``CCStatsResult`` do not
+  give the FutureWarning of its deprecated ``df_model``, which only reading
+  ``df_model`` gives. :pr:`12264`

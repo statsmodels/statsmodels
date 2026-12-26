@@ -1,0 +1,7 @@
+- Copula methods documented to take array_like input accept a float, list or
+  DataFrame: ``tau`` and ``corr_from_tau`` of the elliptical copulas,
+  ``StudentTCopula.dependence_tail``, ``IndependenceCopula.cdf``,
+  ``Copula.plot_scatter`` and ``FrankCopula.ppfcond_2g1``. They raised an
+  AttributeError, TypeError or ValueError. ``plot_scatter`` raises a ValueError
+  for a ``sample`` with fewer than two columns and plots the first two columns
+  of a larger one. :pr:`12015`

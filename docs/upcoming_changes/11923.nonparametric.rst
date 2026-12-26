@@ -1,0 +1,10 @@
+- 2-D evaluation points of
+  :meth:`~statsmodels.nonparametric.kernel_density.KDEMultivariate.pdf`,
+  :meth:`~statsmodels.nonparametric.kernel_density.KDEMultivariate.cdf`, the
+  ``pdf`` and ``cdf`` of
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariateConditional`
+  and :meth:`~statsmodels.nonparametric.kernel_regression.KernelReg.fit` are
+  read with one row per point and one column per variable, as documented. An
+  array with one row per variable was transposed unless it had as many points
+  as variables, so the same points could be read in two ways, and other column
+  counts now raise a ``ValueError`` that names the argument. :pr:`11923`

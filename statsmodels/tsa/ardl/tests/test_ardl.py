@@ -1,4 +1,3 @@
-from statsmodels.compat.numpy import NP_LT_1_24
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 from itertools import combinations
@@ -12,11 +11,15 @@ from pandas.testing import assert_index_equal
 import pytest
 from scipy import stats
 
+from statsmodels import option_context
 from statsmodels.datasets import danish_data, longley
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.diagnostic import acorr_ljungbox
-from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    LabelMatchingWarning,
+    SpecificationWarning,
+)
 from statsmodels.tsa.ar_model import AutoReg
 from statsmodels.tsa.ardl import model as ardl_model
 from statsmodels.tsa.ardl.model import (
@@ -244,6 +247,32 @@ def test_ardl_order_keys_exceptions(data):
         ARDL(data.y, 2, data.x, {"lry": [1, 2]}, causal=False)
 
 
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda y, x: ARDL(y, 2, x, 2),
+        lambda y, x: ARDL(y, 2, x, None),
+        lambda y, x: UECM(y, 2, x, 2),
+        lambda y, x: ardl_select_order(y, 2, x, 2),
+    ],
+    ids=["ARDL", "ARDL-order-None", "UECM", "ardl_select_order"],
+)
+def test_ardl_duplicate_exog_names(build):
+    # The columns are selected by name, so that a duplicated name selected all
+    # of its columns: ARDL built wrong regressors (lags of different columns
+    # labelled as the lags of one) and UECM raised a broadcasting error. Each
+    # duplicated name is listed once, also "a", which is used three times.
+    rng = np.random.default_rng(20261129)
+    y = rng.standard_normal(50).cumsum()
+    x = pd.DataFrame(
+        rng.standard_normal((50, 6)).cumsum(0), columns=["a", "b", "a", 0, 0, "a"]
+    )
+    with pytest.raises(
+        ValueError, match=r"exog must be unique\. Duplicated names: a, 0\.$"
+    ):
+        build(y, x)
+
+
 def test_ardl_deterministic_exceptions(data):
     with pytest.raises(TypeError):
         ARDL(data.y, 2, data.x, 2, deterministic="seasonal")
@@ -373,6 +402,33 @@ def test_ardl_no_exog(data):
     res = ARDL(data.y, [1, 4], data.x, None, trend="ct", seasonal=True).fit()
     assert res.params.shape[0] == 7
     check_results(res)
+
+
+@pytest.mark.parametrize("frame", [False, True], ids=["ndarray", "DataFrame"])
+@pytest.mark.parametrize(
+    "method, kwarg, name",
+    [
+        ("predict", "exog", "exog"),
+        ("predict", "exog_oos", "exog_oos"),
+        ("get_prediction", "exog", "exog"),
+        ("get_prediction", "exog_oos", "exog_oos"),
+        ("forecast", "exog", "exog_oos"),
+    ],
+)
+def test_ardl_predict_exog_model_without_exog(data, method, kwarg, name, frame):
+    # The exog of a model without exog raised "AttributeError: 'NoneType'
+    # object has no attribute 'ndim'"
+    res = ARDL(data.y, 2).fit()
+    x = data.x.iloc[:, :2] if frame else np.asarray(data.x)[:, :2]
+    if method == "forecast":
+        args, x = (2,), x[:2]
+    elif kwarg == "exog_oos":
+        args, x = (0, data.y.shape[0] + 1), x[:2]
+    else:
+        args = ()
+    msg = f"^{name} cannot be used since the model has no exog variables"
+    with pytest.raises(ValueError, match=msg):
+        getattr(res, method)(*args, **{kwarg: x})
 
 
 def test_ardl_parameter_names(data):
@@ -1750,9 +1806,7 @@ def test_ardl_select_order_nan(data):
     # Data that are not finite use the model by model fits, which raise
     y = data.y.copy()
     y.iloc[20] = np.nan
-    # NumPy 1.23 raises a SystemError instead of the LinAlgError
-    error = SystemError if NP_LT_1_24 else np.linalg.LinAlgError
-    with pytest.raises(error):
+    with pytest.raises(np.linalg.LinAlgError):
         ardl_select_order(y, 2, data.x, 2, "c")
 
 
@@ -2017,6 +2071,35 @@ def test_ardl_missing_values():
         ARDL(y_nan, 1, x, 1, missing="raise")
     with pytest.raises(ValueError, match="missing must be one of"):
         ARDL(y_nan, 1, x, 1, missing="x")
+
+
+@pytest.mark.parametrize("fixed_type", ["ndarray", "dataframe"])
+@pytest.mark.parametrize("nan_in", ["endog", "exog"])
+def test_ardl_missing_drop_fixed(fixed_type, nan_in):
+    # missing="drop" drops the rows with NaN in endog or exog from fixed too
+    y, x = _contract_ardl_data()
+    z = np.random.default_rng(20261220).standard_normal((120, 2))
+    if fixed_type == "dataframe":
+        z = pd.DataFrame(z, columns=["z0", "z1"])
+    y, x = y.copy(), x.copy()
+    if nan_in == "endog":
+        y[[5, 60]] = np.nan
+    else:
+        x[[7, 60], [0, 1]] = np.nan
+    keep = np.isfinite(y) & np.isfinite(x).all(axis=1)
+    z_keep = z[keep]
+    mod = ARDL(y, 1, x, 1, fixed=z, missing="drop")
+    expected = ARDL(y[keep], 1, x[keep], 1, fixed=z_keep)
+    assert mod.exog_names == expected.exog_names
+    assert_allclose(mod.fit().params, expected.fit().params, rtol=1e-12)
+    # A fixed with only the kept rows works as before
+    res = ARDL(y, 1, x, 1, fixed=z_keep, missing="drop").fit()
+    assert_allclose(res.params, expected.fit().params, rtol=1e-12)
+    # UECM.from_ardl uses the model's endog, exog and fixed
+    uecm = UECM.from_ardl(mod)
+    uecm_expected = UECM.from_ardl(expected)
+    assert uecm.exog_names == uecm_expected.exog_names
+    assert_allclose(uecm.fit().params, uecm_expected.fit().params, rtol=1e-12)
 
 
 @pytest.mark.parametrize("form", ["ndarray", "list", "dataframe", "1d", "series"])
@@ -2641,7 +2724,9 @@ def _ardl_columns_res(columns, seed):
     return rng, y, x, res
 
 
-@pytest.mark.parametrize("columns", [["a", "b"], [1, 0]], ids=["str", "int"])
+@pytest.mark.parametrize(
+    "columns", [["a", "b"], [1, 0], [0, "b"]], ids=["str", "int", "mixed"]
+)
 def test_ardl_predict_replacement_exog_columns_by_name(columns):
     # The columns of a replacement exog DataFrame were used by position, so
     # that a DataFrame with the columns in another order gave wrong
@@ -2667,7 +2752,9 @@ def test_ardl_predict_replacement_exog_columns_by_name(columns):
     assert_allclose(prediction.predicted_mean, pred, rtol=1e-12)
 
 
-@pytest.mark.parametrize("columns", [["a", "b"], [1, 0]], ids=["str", "int"])
+@pytest.mark.parametrize(
+    "columns", [["a", "b"], [1, 0], [0, "b"]], ids=["str", "int", "mixed"]
+)
 def test_ardl_forecast_exog_oos_columns_by_name(columns):
     # The columns of an exog_oos DataFrame (and of a replacement exog) were
     # used by position, so that a DataFrame with the columns in another order
@@ -2915,7 +3002,8 @@ def test_uecm_1d_exog(kind):
 
 
 @pytest.mark.parametrize(
-    "kind", ["ndarray", "ndarray-frame", "frame", "frame-bool", "series"]
+    "kind",
+    ["ndarray", "ndarray-frame", "frame", "frame-bool", "frame-mixed", "series"],
 )
 def test_uecm_predict_replacement_exog(kind):
     # The replacement exog was ignored: predict(exog=x2) equalled predict()
@@ -2938,9 +3026,11 @@ def test_uecm_predict_replacement_exog(kind):
         exog, exog2 = pd.Series(x[:, 0], name="a"), pd.Series(x2[:, 0], name="a")
     else:
         dtype = bool if kind == "frame-bool" else float
-        exog = pd.DataFrame(x.astype(dtype), columns=["a", "b"])
+        # Names of different types, which cannot be sorted, raised TypeError
+        a, b = (0, "b") if kind == "frame-mixed" else ("a", "b")
+        exog = pd.DataFrame(x.astype(dtype), columns=[a, b])
         # The columns are matched by name
-        exog2 = pd.DataFrame(x2.astype(dtype), columns=["a", "b"])[["b", "a"]]
+        exog2 = pd.DataFrame(x2.astype(dtype), columns=[a, b])[[b, a]]
     res = UECM(y, 2, exog, 2).fit()
     pred = np.asarray(res.predict(exog=exog2))
 
@@ -3004,6 +3094,28 @@ def test_uecm_predict_replacement_errors():
     res = UECM(y, 2, np.asarray(x), 2).fit()
     with pytest.raises(ValueError, match="exog must have the same shape"):
         res.predict(exog=np.asarray(x)[:, :1])
+
+
+@pytest.mark.parametrize(
+    "columns", [[0, "c"], [0, "b", "b"]], ids=["other-name", "duplicated-name"]
+)
+@pytest.mark.parametrize("model", [ARDL, UECM], ids=["ARDL", "UECM"])
+def test_predict_exog_mixed_type_names_mismatch(model, columns):
+    # A replacement exog whose names differ from the names 0 and "b" of the
+    # original exog, also by a duplicated name only, raises the error for
+    # different columns. Names of different types raised a TypeError.
+    rng = np.random.default_rng(20261205)
+    nobs = 50
+    y = np.cumsum(rng.standard_normal(nobs))
+    x = rng.standard_normal((nobs, 3))
+    res = model(y, 2, pd.DataFrame(x[:, :2], columns=[0, "b"]), 2).fit()
+    repl = pd.DataFrame(x[:, : len(columns)], columns=columns)
+    msg = "must have the same columns as the original exog"
+    with pytest.raises(ValueError, match="^exog " + msg):
+        res.predict(exog=repl)
+    if model is ARDL:
+        with pytest.raises(ValueError, match="^exog_oos " + msg):
+            res.forecast(2, exog=repl.iloc[:2])
 
 
 @pytest.mark.parametrize("glob", [False, True])
@@ -3132,3 +3244,274 @@ def test_uecm_get_prediction_pandas_index(index_kind):
                 assert isinstance(value, pd.Series)
                 assert_index_equal(value.index, index[loc])
             assert_index_equal(frame.index, index[loc])
+
+
+def _int_like_ardl_data():
+    rng = np.random.default_rng(20261126)
+    y = np.cumsum(rng.standard_normal(150))
+    x = np.cumsum(rng.standard_normal((150, 2)), axis=0)
+    return y, x
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        np.int64(2),
+        np.int32(2),
+        np.array(2),
+        2.0,
+        [0, 1, 2.0],
+        {0: 2.0, 1: np.int16(2)},
+    ],
+    ids=["int64", "int32", "0d-array", "float", "seq-float", "dict-float"],
+)
+def test_ardl_order_int_like(order):
+    # NumPy integers, 0-d integer arrays and integral floats are orders, as
+    # an int is. The float forms raised a TypeError. The int order is the
+    # reference.
+    y, x = _int_like_ardl_data()
+    expected = ARDL(y, 1, x, 2).fit()
+    res = ARDL(y, 1, x, order).fit()
+    assert res.model.dl_lags == {0: [0, 1, 2], 1: [0, 1, 2]}
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
+@pytest.mark.parametrize("value", [True, np.True_], ids=["True", "np.True_"])
+@pytest.mark.parametrize("form", ["scalar", "sequence", "dict"])
+def test_ardl_order_bool(value, form):
+    # A bool is not an order: True was an order of 1, also in a sequence or
+    # as a value of a dict
+    y, x = _int_like_ardl_data()
+    order = {"scalar": value, "sequence": [0, value], "dict": {0: value, 1: 1}}
+    with pytest.raises(TypeError):
+        ARDL(y, 1, x, order[form])
+
+
+@pytest.mark.parametrize(
+    "lags", [np.array(2), np.array(2.0)], ids=["0d-int", "0d-float"]
+)
+def test_ardl_lags_0d_array(lags):
+    # A 0-d array is a number of lags, as the number it holds is. It raised
+    # "iteration over a 0-d array". The int lags are the reference.
+    y, x = _int_like_ardl_data()
+    expected = ARDL(y, 2, x, 1).fit()
+    res = ARDL(y, lags, x, 1).fit()
+    assert res.model.ar_lags == [1, 2]
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "lags, order",
+    [
+        (2.0, 2),
+        (np.int64(2), 2),
+        (np.array(2), 2),
+        (2, 2.0),
+        (2, np.array(2)),
+        (2, {0: 2.0, 1: np.int32(2)}),
+    ],
+    ids=[
+        "lags-float",
+        "lags-int64",
+        "lags-0d-array",
+        "order-float",
+        "order-0d-array",
+        "dict-float",
+    ],
+)
+def test_uecm_lags_order_int_like(lags, order):
+    # Integral floats and 0-d integer arrays are lags and orders, as an int
+    # is. They raised a TypeError.
+    y, x = _contract_uecm_data()
+    res = UECM(y, lags, x, order).fit()
+    reg, dy = _uecm_design(y, x, 2)
+    expected = np.linalg.lstsq(reg, dy, rcond=None)[0]
+    assert_allclose(np.asarray(res.params), expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("value", [True, np.True_], ids=["True", "np.True_"])
+@pytest.mark.parametrize(
+    "arg, match",
+    [
+        ("lags", "lags must be an integer or None"),
+        ("order", "order must be None"),
+        ("dict", "order values must be"),
+    ],
+)
+def test_uecm_lags_order_bool(value, arg, match):
+    # A bool is neither lags nor an order: True was an order of 1
+    y, x = _contract_uecm_data()
+    lags = value if arg == "lags" else 2
+    order = {"lags": 2, "order": value, "dict": {0: value, 1: 2}}[arg]
+    with pytest.raises(TypeError, match=match):
+        UECM(y, lags, x, order)
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [np.int64(3), np.int32(3), np.array(3), 3.0],
+    ids=["int64", "int32", "0d-array", "float"],
+)
+def test_ardl_forecast_int_like_steps(steps):
+    # A 0-d integer array and an integral float are a number of steps, as an
+    # int is. They were the location of the last forecast.
+    y, x = _int_like_ardl_data()
+    res = ARDL(y[:-3], 2, x[:-3], 1).fit()
+    expected = res.forecast(3, exog=x[-3:])
+    assert_allclose(res.forecast(steps, exog=x[-3:]), expected, rtol=1e-12)
+    # The forecasts by hand from the regression on const, y.L1, y.L2, x.L0
+    # and x.L1 of both columns
+    params = np.asarray(res.params)
+    path = list(y[:-3])
+    for h in range(3):
+        t = 147 + h
+        reg = np.r_[1.0, path[-1], path[-2], x[t], x[t - 1]]
+        reg = reg[[0, 1, 2, 3, 5, 4, 6]]
+        path.append(reg @ params)
+    assert_allclose(expected, path[-3:], rtol=1e-10)
+
+
+@pytest.mark.parametrize("steps", [True, np.True_], ids=["True", "np.True_"])
+def test_ardl_forecast_bool_steps(steps):
+    # A bool is not a number of steps: True was one step
+    y, x = _int_like_ardl_data()
+    res = ARDL(y[:-3], 2, x[:-3], 1).fit()
+    with pytest.raises(KeyError):
+        res.forecast(steps, exog=x[-3:])
+
+
+NUMPY_BOOLS = [
+    (np.True_, True),
+    (np.False_, False),
+    (np.array(True), True),
+    (np.array(False), False),
+]
+NUMPY_BOOL_IDS = ["np.True_", "np.False_", "0-d True", "0-d False"]
+
+
+@pytest.mark.parametrize("dynamic, expected", NUMPY_BOOLS, ids=NUMPY_BOOL_IDS)
+def test_ardl_predict_dynamic_numpy_bool(dynamic, expected):
+    # np.True_ was taken as the integer offset 1, and np.False_ as the offset 0
+    # (all predictions dynamic) instead of no dynamic predictions
+    res = ARDL(dane_data.lrm, 2, dane_data[["lry", "ibo"]], 1).fit()
+    pred = res.predict(start=10, dynamic=dynamic)
+    assert_allclose(pred, res.predict(start=10, dynamic=expected), rtol=1e-12)
+    other = res.predict(start=10, dynamic=not expected)
+    assert np.max(np.abs(pred - other)) > 1e-4
+
+
+@pytest.mark.parametrize(
+    "dynamic", [np.False_, np.array(False)], ids=["np.False_", "0-d False"]
+)
+def test_uecm_predict_dynamic_numpy_false(dynamic):
+    # A NumPy False raised NotImplementedError ("dynamic forecasts are not
+    # supported"), which only a dynamic forecast should
+    res = UECM(dane_data.lrm, 2, dane_data[["lry", "ibo"]], 1).fit()
+    assert_allclose(
+        res.predict(dynamic=dynamic), res.predict(dynamic=False), rtol=1e-12
+    )
+    with pytest.raises(NotImplementedError, match="dynamic forecasts"):
+        res.predict(dynamic=np.True_)
+
+
+@pytest.mark.parametrize("start", [10, 1], ids=["start-in-sample", "start-hold-back"])
+@pytest.mark.parametrize("dynamic", [True, 3], ids=["True", "offset"])
+@pytest.mark.parametrize("method", ["predict", "get_prediction"])
+def test_ardl_predict_dynamic_does_not_modify_model(method, dynamic, start):
+    # A dynamic prediction of an in-sample window that ends before the last
+    # observation wrote its forecasts into model._x, so that every later
+    # prediction of the same results object, and the model's own fit and
+    # loglike, used the modified regressors
+    rng = np.random.default_rng(87)
+    nobs = 60
+    index = pd.date_range("2000-01-01", periods=nobs, freq="MS")
+    x = pd.DataFrame(rng.standard_normal((nobs, 1)), columns=["x"], index=index)
+    shocks = rng.standard_normal(nobs)
+    y = np.zeros(nobs)
+    for t in range(1, nobs):
+        y[t] = 0.5 * y[t - 1] + 0.8 * x.iloc[t, 0] + shocks[t]
+    y = pd.Series(y, index=index, name="y")
+
+    res = ARDL(y, [1, 2], x, 1, trend="c").fit()
+    model_x = res.model._x.copy()
+    params = np.asarray(res.params).copy()
+    llf = res.model.loglike(params)
+    before = res.predict(start, 20)
+
+    dyn = getattr(res, method)(start, 20, dynamic=dynamic)
+    if method == "get_prediction":
+        dyn = dyn.predicted_mean
+    # The dynamic and the one-step predictions differ, so the recursion ran
+    assert np.nanmax(np.abs(np.asarray(dyn) - np.asarray(before))) > 1e-3
+
+    # The dynamic prediction left the regressors of the model untouched
+    assert_allclose(res.model._x, model_x, rtol=1e-12)
+    assert_allclose(res.model.loglike(params), llf, rtol=1e-12)
+    # and so the next prediction is the same as the one before it and the one
+    # of a fit that did not predict dynamically
+    after = res.predict(start, 20)
+    assert_allclose(after, before, rtol=1e-12)
+    fresh = ARDL(y, [1, 2], x, 1, trend="c").fit()
+    assert_allclose(after, fresh.predict(start, 20), rtol=1e-12)
+
+
+@pytest.mark.parametrize("rows", [3, 5])
+@pytest.mark.parametrize("call", ["forecast", "predict"])
+def test_exog_oos_labels(call, rows):
+    # The rows of a labelled exog_oos are paired with the forecast periods by
+    # position, with a warning where matching them by label changes the
+    # forecasts. Its columns are selected by name.
+    rng = np.random.default_rng(20261221)
+    index = pd.date_range("2000-01-01", periods=60, freq="MS")
+    exog = pd.DataFrame(
+        rng.standard_normal((60, 2)), index=index, columns=["a", "b"]
+    )
+    endog = exog["a"] - 0.5 * exog["b"] + rng.standard_normal(60)
+    future = pd.date_range(index[-1], periods=rows + 1, freq="MS")[1:]
+    new = pd.DataFrame(
+        rng.standard_normal((rows, 2)), index=future, columns=["a", "b"]
+    )
+    res = ARDL(endog, 1, exog, 1).fit()
+
+    def predict(exog_oos):
+        if call == "forecast":
+            return res.forecast(3, exog=exog_oos)
+        return res.predict(start=60, end=62, exog_oos=exog_oos)
+
+    reordered = new.iloc[::-1]
+    with pytest.warns(LabelMatchingWarning, match=f"ARDLResults.{call}") as rec:
+        actual = predict(reordered)
+    found = [w for w in rec if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+    positional = predict(reordered.set_axis(new.index))
+    assert_allclose(actual, positional, rtol=1e-12)
+    with option_context("future.match_labels", True):
+        actual = predict(reordered)
+        assert_allclose(actual, predict(new), rtol=1e-12)
+        other = new.set_axis(pd.date_range("1990-01-01", periods=rows, freq="MS"))
+        with pytest.raises(ValueError, match="different labels"):
+            predict(other)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            actual = predict(reordered[["b", "a"]].reset_index(drop=True))
+    assert_allclose(actual, positional, rtol=1e-12)
+
+
+@pytest.mark.parametrize("trend", ["n", "c", "ct"])
+@pytest.mark.parametrize("lags", [None, 0, 1, 2, 4])
+@pytest.mark.parametrize("seasonal", [False, True])
+def test_uecm_roots(lags, trend, seasonal):
+    # The UECM is a reparametrization of the ARDL, so the roots of the lag
+    # polynomial of the levels are the same. The level of endog is always in
+    # the UECM, so that without lags it is the ARDL with one lag.
+    y = dane_data.lrm
+    x = dane_data[["lry", "ibo"]]
+    kwargs = {"trend": trend, "seasonal": seasonal, "period": 4}
+    res = UECM(y, lags, x, {"lry": 2, "ibo": 3}, **kwargs).fit()
+    ardl = ARDL(y, max(lags or 0, 1), x, {"lry": 2, "ibo": 3}, **kwargs).fit()
+
+    order = np.lexsort((res.roots.imag, res.roots.real))
+    ardl_order = np.lexsort((ardl.roots.imag, ardl.roots.real))
+    assert res.roots.shape == (max(lags or 0, 1),)
+    assert_allclose(res.roots[order], ardl.roots[ardl_order], rtol=1e-7)
+    assert_allclose(res.arfreq[order], ardl.arfreq[ardl_order], rtol=1e-7)

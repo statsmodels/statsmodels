@@ -1,0 +1,3 @@
+- The deprecated ``statsmodels.nonparametric.smoothers_lowess_old.lowess``
+  fits a point where only one of the closest points has positive weight, as
+  :func:`~statsmodels.nonparametric.smoothers_lowess.lowess` does. :pr:`11866`

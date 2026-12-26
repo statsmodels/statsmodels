@@ -1,0 +1,7 @@
+- The Pickands dependence function ``AsymBiLogistic``
+  (``transform_bilogistic``) is integrated on each side of the kink of its
+  integrand. The values were wrong by up to 1e-4 for ``t`` away from 0.5 (for
+  the parameters 0.25 and 0.05 it returned ``max(t, 1 - t)`` at ``t = 0.868``,
+  where the value is 0.868110), and ``quad`` warned that the maximum number of
+  subdivisions was reached for some arguments. The cdf of an
+  ``ExtremeValueCopula`` that uses it changes accordingly. :pr:`12018`

@@ -1,0 +1,3 @@
+- ``TreatmentEffect.ra`` accepts a float 0/1 treatment indicator, as the
+  other estimators of :class:`~statsmodels.treatment.treatment_effects.TreatmentEffect`
+  already do. It raised a ``TypeError``. :pr:`11557`

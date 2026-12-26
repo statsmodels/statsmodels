@@ -1,0 +1,6 @@
+- The IC3 rotation, the EM iterations of the random start and the standard
+  errors of maximum likelihood estimation in
+  :class:`~statsmodels.multivariate.factor.Factor` keep their precision when a
+  uniqueness is near zero (a Heywood case). At a uniqueness of 1e-14 the
+  rotation changed the fitted covariance by up to 1e-3 and the standard errors
+  were off by up to 0.3, and a uniqueness of zero raised ``LinAlgError``. :pr:`12406`

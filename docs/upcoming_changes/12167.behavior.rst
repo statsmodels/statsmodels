@@ -1,0 +1,9 @@
+- ``StratifiedTable.from_data`` with data that is not a DataFrame uses the
+  columns at the positions ``var1``, ``var2`` and ``strata``. Unless the
+  positions were 0, 1 and 2 it filled the tables from the wrong columns:
+  ``var1=1, var2=0`` gave transposed tables, which changes the pooled risk
+  ratio, and other positions raised. A list is accepted as data. :pr:`12167`
+- The score interval of ``confint_proportions_2indep`` with ``compare="ratio"``
+  has a lower limit of 0 when ``count1`` is 0; it was off by rounding, for
+  example 8.9e-16 or a negative ratio. With both counts 0 the interval is (0,
+  inf) instead of nan with a RuntimeWarning. :pr:`12167`

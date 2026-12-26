@@ -1,0 +1,3 @@
+- Additional keyword arguments of ``influence_plot`` and ``plot_influence`` of
+  the influence classes are deprecated and warn. They were ignored. They will
+  raise ``TypeError`` after statsmodels 0.18 is released. :pr:`11548`

@@ -1,0 +1,6 @@
+- ``rho`` of :class:`~statsmodels.robust.norms.TukeyBiweight` and
+  :class:`~statsmodels.robust.norms.TukeyQuartic`, and ``psi_deriv`` of
+  these two norms and of :class:`~statsmodels.robust.norms.AndrewWave`,
+  raised a ``TypeError`` for a list or a tuple. Every method of every norm
+  in ``statsmodels.robust.norms`` accepts array_like input, as documented.
+  :pr:`11566`

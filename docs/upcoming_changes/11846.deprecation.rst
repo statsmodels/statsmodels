@@ -1,0 +1,7 @@
+- ``counts`` and ``kdesum`` in ``statsmodels.nonparametric.kdetools`` are
+  deprecated and will be removed after statsmodels 0.18 is released. They are
+  not used in statsmodels and are one-line numpy expressions. They warn with a
+  ``FutureWarning`` that names the replacement,
+  ``np.bincount(np.digitize(x, v), minlength=len(v))`` for ``counts`` and
+  ``x.shape[axis] * x - x.sum(axis=axis, keepdims=True)`` for ``kdesum``.
+  Their results do not change. :pr:`11846`

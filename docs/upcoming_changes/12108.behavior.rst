@@ -1,0 +1,5 @@
+- ``OriginResults.el_test`` with ``stochastic_exog=False`` subtracted the
+  statistic of a restricted fit without the moment conditions of the
+  regressors, so the statistic was too large and ``conf_int_el`` with
+  ``stochastic_exog=False`` too narrow. The default, stochastic regressors, is
+  unchanged. :pr:`12108`

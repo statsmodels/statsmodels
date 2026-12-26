@@ -6,6 +6,7 @@ License: BSD-3
 """
 import numpy as np
 
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.tools import Bunch, add_constant
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.params import SARIMAXParams
@@ -16,7 +17,8 @@ from statsmodels.tsa.statespace.sarimax import SARIMAX
 def statespace(endog, exog=None, order=(0, 0, 0),
                seasonal_order=(0, 0, 0, 0), include_constant=True,
                enforce_stationarity=True, enforce_invertibility=True,
-               concentrate_scale=False, start_params=None, fit_kwargs=None):
+               concentrate_scale=False, start_params=None, fit_kwargs=None,
+               fixed_params=None):
     """
     Estimate SARIMAX parameters using state space methods
 
@@ -57,6 +59,19 @@ def statespace(endog, exog=None, order=(0, 0, 0),
     fit_kwargs : dict, optional
         Arguments to pass to the state space model's `fit` method.
 
+        .. versionchanged:: 0.16.0
+
+           The dictionary is not changed. ``disp=0`` was added to it.
+    fixed_params : dict, optional
+        Dictionary with names of fixed parameters as keys (e.g., 'ar.L1',
+        'ma.L2', 'sigma2'), which correspond to
+        ``SARIMAXSpecification.param_names``. Dictionary values are the values
+        of the associated fixed parameters. If given, `start_params` must have
+        an element for each parameter, including the fixed parameters.
+        Default is None, which fixes no parameters.
+
+        .. versionadded:: 0.16.0
+
     Returns
     -------
     ARMAEstimationResult
@@ -74,6 +89,12 @@ def statespace(endog, exog=None, order=(0, 0, 0),
     -----
     The primary reference is [1]_.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` or ``exog`` with a nonzero imaginary part is deprecated and
+       gives a ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18
+       is released.
+
     References
     ----------
     .. [1] Durbin, James, and Siem Jan Koopman. 2012.
@@ -82,6 +103,8 @@ def statespace(endog, exog=None, order=(0, 0, 0),
     """
     # Handle including the constant (need to do it now so that the constant
     # parameter can be included in the specification as part of `exog`.)
+    endog = _check_complex(endog, "endog")
+    exog = _check_complex(exog, "exog")
     if include_constant:
         exog = np.ones_like(endog) if exog is None else add_constant(exog)
 
@@ -94,6 +117,9 @@ def statespace(endog, exog=None, order=(0, 0, 0),
     endog = spec.endog
     exog = spec.exog
     p = SARIMAXParams(spec=spec)
+
+    fixed_params = {} if fixed_params is None else fixed_params
+    spec.validate_fixed_params(fixed_params)
 
     # Check start parameters
     if start_params is not None:
@@ -114,10 +140,18 @@ def statespace(endog, exog=None, order=(0, 0, 0),
                   enforce_stationarity=spec.enforce_stationarity,
                   enforce_invertibility=spec.enforce_invertibility,
                   concentrate_scale=spec.concentrate_scale)
-    if fit_kwargs is None:
-        fit_kwargs = {}
+    # A copy, so that the default disp does not change the dictionary of the
+    # caller
+    fit_kwargs = {} if fit_kwargs is None else dict(fit_kwargs)
     fit_kwargs.setdefault("disp", 0)
-    res_ss = mod.fit(start_params=start_params, **fit_kwargs)
+    if len(fixed_params) > 0:
+        # The fixed parameters are part of the starting parameters
+        with mod.fix_params(fixed_params):
+            res_ss = mod.fit(
+                start_params=start_params, includes_fixed=True, **fit_kwargs
+            )
+    else:
+        res_ss = mod.fit(start_params=start_params, **fit_kwargs)
 
     # Construct results
     p.params = res_ss.params

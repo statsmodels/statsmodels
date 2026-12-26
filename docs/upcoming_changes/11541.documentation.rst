@@ -1,0 +1,5 @@
+- The docstrings of the plots of ``statsmodels.graphics.regressionplots`` are
+  corrected: ``add_ellipse`` creates a new figure when ``ax`` is None,
+  ``plot_partregress_grid`` uses one column only for a single panel, the types
+  of the partial regression coordinates for pandas input and the shape of
+  ``cond_means`` of the CERES residuals are described. :pr:`11541`

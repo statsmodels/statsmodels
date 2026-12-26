@@ -1,0 +1,6 @@
+- The upper tail of ``ncf_sf`` keeps its relative accuracy, where the old value
+  lost all digits. The numbers of ``ncf_sf``, ``ftest_power``,
+  ``ftest_power_f2`` and ``ftest_anova_power`` change; for example, on SciPy
+  1.14 ``ftest_anova_power(0.1, 200, 1e-8, 4)`` was ``1.17e-05`` and is now
+  ``1.46e-06``. ``ncf_sf`` with ``x < 0`` now returns ``1.0`` instead of
+  ``nan``. :issue:`11491`, :pr:`11493`

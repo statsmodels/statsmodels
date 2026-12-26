@@ -1,0 +1,7 @@
+- ``BSplines``, ``CyclicCubicSplines`` and the ``predict`` and
+  ``get_prediction`` methods of ``GLMGam`` results accept pandas data with
+  nullable dtypes (such as ``Float64``, ``Int64`` and pyarrow dtypes) and treat
+  missing values (``pd.NA``) like NaN; they raised ``TypeError``
+  (``PatsyError`` for ``CyclicCubicSplines``) before, and ``predict`` returned
+  an object array when only ``exog`` had such a dtype.
+  :issue:`12267`, :pr:`12312`

@@ -6,8 +6,8 @@
 import numpy as np
 from scipy.stats import gaussian_kde
 
+from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import string_like
 
 from . import utils
 
@@ -31,12 +31,12 @@ def violinplot(
 
     Parameters
     ----------
-    data : sequence[array_like]
+    data : sequence of array_like
         Data arrays, one array per value in `positions`.
     ax : AxesSubplot, optional
         If given, this subplot is used to plot in instead of a new figure being
         created.
-    labels : list[str], optional
+    labels : sequence of str, optional
         Tick labels for the horizontal axis.  If not given, integers
         ``1..len(data)`` are used.
     positions : array_like, optional
@@ -52,7 +52,7 @@ def violinplot(
         A dictionary with plotting options.  Any of the following can be
         provided, if not present in `plot_opts` the defaults will be used::
 
-          - 'violin_fc', MPL color.  Fill color for violins.  Default is 'y'.
+          - 'violin_fc', MPL color.  Fill color for violins.  Default is '#66c2a5'.
           - 'violin_ec', MPL color.  Edge color for violins.  Default is 'k'.
           - 'violin_lw', scalar.  Edge linewidth for violins.  Default is 1.
           - 'violin_alpha', float.  Transparency of violins.  Default is 0.5.
@@ -100,6 +100,17 @@ def violinplot(
         plt.rc('figure.subplot', bottom=0.25)
         violinplot(data, ax=ax)
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean data are converted to double. With ``cutoff_type="abs"`` the
+       range of small unsigned data, such as uint8, wrapped around, and the violins were
+       drawn over the wrong range. Half precision data are also converted to double,
+       and so are object arrays of numbers, which raised a ``ValueError``.
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     J.L. Hintze and R.D. Nelson, "Violin Plots: A Box Plot-Density Trace
@@ -111,6 +122,9 @@ def violinplot(
     Identification of respondents as independent variable and (among other
     data) age as dependent variable.
 
+    >>> import matplotlib.pyplot as plt
+    >>> import numpy as np
+    >>> import statsmodels.api as sm
     >>> data = sm.datasets.anes96.load_pandas()
     >>> party_ID = np.arange(7)
     >>> labels = ["Strong Democrat", "Weak Democrat", "Independent-Democrat",
@@ -123,12 +137,12 @@ def violinplot(
     >>> age = [data.exog['age'][data.endog == id] for id in party_ID]
     >>> fig = plt.figure()
     >>> ax = fig.add_subplot(111)
-    >>> sm.graphics.violinplot(age, ax=ax, labels=labels,
-    ...                        plot_opts={'cutoff_val':5, 'cutoff_type':'abs',
-    ...                                   'label_fontsize':'small',
-    ...                                   'label_rotation':30})
-    >>> ax.set_xlabel("Party identification of respondent.")
-    >>> ax.set_ylabel("Age")
+    >>> fig = sm.graphics.violinplot(age, ax=ax, labels=labels,
+    ...                              plot_opts={'cutoff_val':5, 'cutoff_type':'abs',
+    ...                                         'label_fontsize':'small',
+    ...                                         'label_rotation':30})
+    >>> xlabel = ax.set_xlabel("Party identification of respondent.")
+    >>> ylabel = ax.set_ylabel("Age")
     >>> plt.show()
 
     .. plot:: plots/graphics_boxplot_violinplot.py
@@ -141,7 +155,10 @@ def violinplot(
 
     fig, ax = utils.create_mpl_ax(ax)
 
-    data = list(map(np.asarray, data))
+    data = [
+        array_like(values, "data", dtype=np.floating, mindim=0, allow_complex=False)
+        for values in data
+    ]
     if positions is None:
         positions = np.arange(len(data)) + 1
 
@@ -264,12 +281,12 @@ def beanplot(
 
     Parameters
     ----------
-    data : sequence[array_like]
+    data : sequence of array_like
         Data arrays, one array per value in `positions`.
     ax : AxesSubplot, optional
         If given, this subplot is used to plot in instead of a new figure being
         created.
-    labels : list[str], optional
+    labels : sequence of str, optional
         Tick labels for the horizontal axis.  If not given, integers
         ``1..len(data)`` are used.
     positions : array_like, optional
@@ -306,7 +323,8 @@ def beanplot(
           - 'jitter_marker', MPL marker.  Marker type for ``jitter=True``.
                 Default is 'o'.
           - 'jitter_marker_size', int.  Marker size.  Default is 4.
-          - 'jitter_fc', MPL color.  Jitter marker face color.  Default is None.
+          - 'jitter_fc', MPL color.  Jitter marker face color.  Default is
+                'none' (no fill).
           - 'bean_legend_text', str.  If given, add a legend with given text.
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         If `rng` is None, a new ``Generator`` is created using fresh
@@ -326,6 +344,19 @@ def beanplot(
     violinplot : Violin plot, also used internally in `beanplot`.
     matplotlib.pyplot.boxplot : Standard boxplot.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean data are converted to double. With ``cutoff_type="abs"`` the
+       range of small unsigned data, such as uint8, wrapped around, and the violins were
+       drawn over the wrong range. Half precision data are also converted to double,
+       and so are object arrays of numbers, which raised a ``ValueError``.
+
+       Complex ``data`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     P. Kampstra, "Beanplot: A Boxplot Alternative for Visual Comparison of
@@ -337,6 +368,9 @@ def beanplot(
     Identification of respondents as independent variable and (among other
     data) age as dependent variable.
 
+    >>> import matplotlib.pyplot as plt
+    >>> import numpy as np
+    >>> import statsmodels.api as sm
     >>> data = sm.datasets.anes96.load_pandas()
     >>> party_ID = np.arange(7)
     >>> labels = ["Strong Democrat", "Weak Democrat", "Independent-Democrat",
@@ -349,12 +383,12 @@ def beanplot(
     >>> age = [data.exog['age'][data.endog == id] for id in party_ID]
     >>> fig = plt.figure()
     >>> ax = fig.add_subplot(111)
-    >>> sm.graphics.beanplot(age, ax=ax, labels=labels,
-    ...                      plot_opts={'cutoff_val':5, 'cutoff_type':'abs',
-    ...                                 'label_fontsize':'small',
-    ...                                 'label_rotation':30})
-    >>> ax.set_xlabel("Party identification of respondent.")
-    >>> ax.set_ylabel("Age")
+    >>> fig = sm.graphics.beanplot(age, ax=ax, labels=labels,
+    ...                            plot_opts={'cutoff_val':5, 'cutoff_type':'abs',
+    ...                                       'label_fontsize':'small',
+    ...                                       'label_rotation':30})
+    >>> xlabel = ax.set_xlabel("Party identification of respondent.")
+    >>> ylabel = ax.set_ylabel("Age")
     >>> plt.show()
 
     .. plot:: plots/graphics_boxplot_beanplot.py
@@ -363,7 +397,10 @@ def beanplot(
     plot_opts = {} if plot_opts is None else plot_opts
     fig, ax = utils.create_mpl_ax(ax)
 
-    data = list(map(np.asarray, data))
+    data = [
+        array_like(values, "data", dtype=np.floating, mindim=0, allow_complex=False)
+        for values in data
+    ]
     if positions is None:
         positions = np.arange(len(data)) + 1
 
@@ -460,7 +497,6 @@ def _show_legend(ax):
     leg = ax.legend(loc=1, shadow=True, fancybox=True, labelspacing=0.2, borderpad=0.15)
     ltext = leg.get_texts()
     llines = leg.get_lines()
-    leg.get_frame()
 
     from matplotlib.artist import setp
 

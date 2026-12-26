@@ -1,0 +1,6 @@
+- ``BinomialBayesMixedGLM`` and ``PoissonBayesMixedGLM`` relabel the values of
+  ``ident`` to 0, 1, ..., k - 1 in sorted order. With 1-based labels or labels
+  with gaps the models had a variance parameter for every integer up to the
+  largest label, also for labels no random effect used, the default
+  ``vcp_names`` were shifted, and ``summary()`` raised for custom
+  ``vcp_names``. Results of such models change. :pr:`11787`

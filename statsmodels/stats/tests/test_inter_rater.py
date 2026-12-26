@@ -13,10 +13,12 @@ import pandas as pd
 import pytest
 
 from statsmodels.stats.inter_rater import (
+    KrippendorffAlphaBootstrapResult,
     aggregate_raters,
     cohens_kappa,
     fleiss_kappa,
     krippendorff_alpha,
+    krippendorff_alpha_bootstrap,
     to_table,
 )
 from statsmodels.tools.testing import Holder
@@ -127,14 +129,14 @@ def test_fleis_randolph():
     # reference numbers from online calculator
     # http://justusrandolph.net/kappa/#dInfo
     table = [[7, 0], [7, 0]]
-    assert_equal(fleiss_kappa(table, method="unif"), 1)
+    assert_equal(fleiss_kappa(table, method="uniform"), 1)
 
     table = [[6.99, 0.01], [6.99, 0.01]]
     # % Overall Agreement 0.996671
     # Fixed Marginal Kappa: -0.166667
     # Free Marginal Kappa: 0.993343
     assert_allclose(fleiss_kappa(table), -0.166667, atol=6e-6)
-    assert_allclose(fleiss_kappa(table, method="unif"), 0.993343, atol=6e-6)
+    assert_allclose(fleiss_kappa(table, method="uniform"), 0.993343, atol=6e-6)
 
     table = [[7, 1], [3, 5]]
     # % Overall Agreement 0.607143
@@ -155,7 +157,63 @@ def test_fleis_randolph():
     # Fixed Marginal Kappa: 0.708333
     # Free Marginal Kappa: 0.785714
     assert_allclose(fleiss_kappa(table), 0.708333, atol=6e-6)
-    assert_allclose(fleiss_kappa(table, method="rand"), 0.785714, atol=6e-6)
+    assert_allclose(fleiss_kappa(table, method="randolph"), 0.785714, atol=6e-6)
+
+
+@pytest.mark.parametrize("method", ["foo", "", "flei"])
+def test_fleiss_kappa_invalid_method(method):
+    with pytest.raises(ValueError, match="method must be"):
+        fleiss_kappa(table1, method=method)
+
+
+@pytest.mark.parametrize("method", [None, 1])
+def test_fleiss_kappa_method_not_string(method):
+    with pytest.raises(TypeError, match="method must be a string"):
+        fleiss_kappa(table1, method=method)
+
+
+def test_fleiss_kappa_method_case_insensitive():
+    assert_equal(fleiss_kappa(table1, method="Fleiss"), fleiss_kappa(table1))
+    assert_equal(
+        fleiss_kappa(table1, method="Uniform"),
+        fleiss_kappa(table1, method="uniform"),
+    )
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["fleiss", "Fleiss", "randolph", "Randolph", "RANDOLPH", "uniform", "Uniform"],
+)
+def test_fleiss_kappa_full_method_no_warning(method):
+    # the full name, in any case, does not warn
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fleiss_kappa(table1, method=method)
+
+
+@pytest.mark.parametrize(
+    "method, full",
+    [
+        ("rand", "randolph"),
+        ("Rand", "randolph"),
+        ("randol", "randolph"),
+        ("randolphs", "randolph"),
+        ("unif", "uniform"),
+        ("UNIF", "uniform"),
+        ("unifo", "uniform"),
+        ("uniformly", "uniform"),
+    ],
+)
+def test_fleiss_kappa_abbreviated_method_warns(method, full):
+    # matching on the first 4 letters still works, but warns and names the
+    # full name that will be required
+    expected = fleiss_kappa(table1, method=full)
+    with pytest.warns(FutureWarning, match=f"Use method='{full}'") as record:
+        res = fleiss_kappa(table1, method=method)
+    assert_equal(res, expected)
+    assert len(record) == 1
+    # the warning points at the caller, not at inter_rater.py
+    assert record[0].filename == __file__
 
 
 class CheckCohens:
@@ -237,6 +295,15 @@ class TestWeightedCohens(CheckCohens):
     def test_option(self):
         kappa = cohens_kappa(table10, weights=[0, 1, 2], return_results=False)
         assert_almost_equal(kappa, self.res2[0], decimal=4)
+
+
+def test_results_bunch():
+    from statsmodels.stats.inter_rater import ResultsBunch
+
+    # a dict with attribute access, printed with its template "%r"
+    res = ResultsBunch(a=1, b="x")
+    assert_equal((res.a, res["b"]), (1, "x"))
+    assert_equal(str(res), "{'a': 1, 'b': 'x'}")
 
 
 def test_cohenskappa_weights():
@@ -490,6 +557,82 @@ def test_to_table():
     assert_equal(res5[0].sum(-1), res0)
 
 
+@pytest.mark.parametrize(
+    "bins",
+    [
+        None,
+        3,
+        [-0.5, 0.5, 1.5, 2.5],
+        (-0.5, 0.5, 1.5, 2.5),
+        np.array([[-0.5, 0.5, 1.5, 2.5], [-0.5, 0.5, 1.5, 2.5]]),
+        (
+            np.array([-0.5, 0.5, 1.5]),
+            np.array([-0.5, 0.5, 1.5, 2.5]),
+        ),
+    ],
+    ids=["none", "integer", "shared-list", "shared-tuple", "array", "per-rater"],
+)
+def test_to_table_bins(bins):
+    data = [[0, 0], [0, 2], [1, 1], [1, 2]]
+    expected = np.array([[1, 0, 1], [0, 1, 1], [0, 0, 0]])
+    if bins is not None and not np.isscalar(bins) and np.ndim(bins[0]) > 0:
+        if len(bins[0]) == 3:
+            expected = expected[:2]
+
+    table, returned_bins = to_table(data, bins)
+
+    assert_equal(table, expected)
+    assert table.sum() == len(data)
+    if bins is None or np.isscalar(bins):
+        assert isinstance(returned_bins, np.ndarray)
+        assert_equal(returned_bins, np.arange(4) - 0.5)
+    else:
+        # Preserve the existing API: return the original bins object.
+        assert returned_bins is bins
+
+
+def test_to_table_shared_bins_series_custom_index():
+    data = [[0, 0], [0, 2], [1, 1], [1, 2]]
+    bins = pd.Series([-0.5, 0.5, 1.5, 2.5], index=[10, 20, 30, 40])
+    expected = np.array([[1, 0, 1], [0, 1, 1], [0, 0, 0]])
+
+    table, returned_bins = to_table(data, bins)
+
+    assert_equal(table, expected)
+    assert returned_bins is bins
+
+
+def test_to_table_per_rater_bins_three_raters():
+    data = [[0, 0, 0], [0, 1, 2], [1, 2, 2], [1, 2, 1]]
+    bins = (
+        np.array([-0.5, 0.5, 1.5]),
+        np.array([-0.5, 0.5, 1.5, 2.5]),
+        np.array([-0.5, 0.5, 1.5, 2.5]),
+    )
+    # The first rater has two categories and the others three. Each subject
+    # adds a count to the cell of its categories (rater 1, rater 2, rater 3).
+    expected = np.zeros((2, 3, 3), dtype=int)
+    expected[0, 0, 0] = 1
+    expected[0, 1, 2] = 1
+    expected[1, 2, 2] = 1
+    expected[1, 2, 1] = 1
+
+    table, returned_bins = to_table(data, bins)
+
+    assert table.shape == (2, 3, 3)
+    assert_equal(table, expected)
+    assert returned_bins is bins
+
+
+def test_to_table_bins_wrong_number_of_raters():
+    data = [[0, 0], [0, 2], [1, 1], [1, 2]]
+    edges = np.array([-0.5, 0.5, 1.5, 2.5])
+    with pytest.raises(ValueError):
+        to_table(data, (edges,))
+    with pytest.raises(ValueError):
+        to_table(data, (edges, edges, edges))
+
+
 def test_aggregate_raters():
     data = diagnoses
     data_, categories = aggregate_raters(data)
@@ -498,16 +641,67 @@ def test_aggregate_raters():
     assert_equal(np.unique(diagnoses), categories)
 
 
-def test_to_table_rejects_1d_data():
+def test_aggregate_raters_n_cat():
+    # with n_cat the data are the category codes 0, ..., n_cat - 1 and unused
+    # categories have a column of zeros; counts by hand
+    data = [[0, 0, 1], [1, 1, 1], [0, 2, 2]]
+    expected = np.array([[2, 1, 0, 0], [0, 3, 0, 0], [1, 0, 2, 0]])
+    counts, categories = aggregate_raters(data, n_cat=4)
+    assert_equal(counts, expected)
+    assert_equal(categories, np.arange(4))
+    # without n_cat only the categories in the data are used
+    counts, categories = aggregate_raters(data)
+    assert_equal(counts, expected[:, :3])
+    assert_equal(categories, [0, 1, 2])
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [[0, 0], [0, 1], [1, 1], [1, 1]],
+        np.array([[0, 0], [0, 1], [1, 1], [1, 1]]),
+        pd.DataFrame([[0, 0], [0, 1], [1, 1], [1, 1]]),
+        [["a", "a"], ["a", "b"], ["b", "b"], ["b", "b"]],
+    ],
+    ids=["list", "ndarray", "dataframe", "str"],
+)
+def test_to_table_array_like(data):
+    # counts of the (rater 1, rater 2) pairs, counted by hand
+    table, bins = to_table(data)
+    assert_equal(table, [[1, 1], [0, 2]])
+    assert_equal(bins, [-0.5, 0.5, 1.5])
+
+
+@pytest.mark.parametrize(
+    "data",
+    [np.array([1, 2, 3]), np.ones((3, 2, 2)), 1],
+    ids=["1d", "3d", "scalar"],
+)
+def test_to_table_rejects_non_2d(data):
     # 1-d data used to crash with a bare "not enough values to unpack"
-    with pytest.raises(ValueError, match="2-d array"):
-        to_table(np.array([1, 2, 3]))
+    with pytest.raises(ValueError, match="data must have"):
+        to_table(data)
+
+
+@pytest.mark.parametrize("convert", [list, np.asarray, pd.DataFrame])
+def test_cohens_kappa_array_like(convert):
+    # observed agreement 0.82 and chance agreement 0.5 give kappa 0.64
+    table = convert([[4100, 900], [900, 4100]])
+    assert_allclose(cohens_kappa(table, return_results=False), 0.64, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "table",
+    [np.array([1, 2, 3]), np.ones((2, 2, 2)), np.ones((2, 2, 1)), 5.0],
+    ids=["1d", "3d", "2x2x1", "scalar"],
+)
+def test_cohens_kappa_rejects_non_2d_table(table):
+    # a 1-d table used to crash with a raw AxisError from np.diag
+    with pytest.raises(ValueError, match="table must have"):
+        cohens_kappa(table)
 
 
 def test_cohens_kappa_rejects_non_square_table():
-    # a 1-d table used to crash with a raw AxisError from np.diag
-    with pytest.raises(ValueError, match="square 2-d array"):
-        cohens_kappa(np.array([1, 2, 3]))
     with pytest.raises(ValueError, match="square 2-d array"):
         cohens_kappa(np.ones((2, 3)))
 
@@ -534,6 +728,159 @@ def test_cohens_kappa_rejects_invalid_counts(table, message, wt):
             cohens_kappa(table, wt=wt)
 
 
+@pytest.mark.parametrize(
+    "weights", [[1], [0, 1], [0, 1, 2, 3]], ids=["len1", "len2", "len4"]
+)
+@pytest.mark.parametrize("wt", [None, "linear", "quadratic", "toeplitz"])
+def test_cohens_kappa_rejects_1d_weights_of_wrong_length(weights, wt):
+    # weights of length 1 were broadcast and gave nan (0 / 0), or a kappa of
+    # zero up to rounding with toeplitz; other lengths failed with a numpy
+    # broadcast error
+    table = [[10, 2, 1], [3, 12, 2], [1, 2, 9]]
+    with warnings.catch_warnings():
+        # the ValueError has to be raised before any value is divided
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="1-d weights must have length 3"):
+            cohens_kappa(table, weights=weights, wt=wt)
+
+
+@pytest.mark.parametrize("weights", [[5, 5, 5], [-1.5, -1.5, -1.5]])
+@pytest.mark.parametrize("wt", [None, "linear", "ca", "quadratic", "fc"])
+def test_cohens_kappa_rejects_equal_scores(weights, wt):
+    # the score differences are divided by the range of the scores, which is
+    # 0, and gave nan with a RuntimeWarning
+    table = [[10, 2, 1], [3, 12, 2], [1, 2, 9]]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="1-d weights must not all be equal"):
+            cohens_kappa(table, weights=weights, wt=wt)
+
+
+@pytest.mark.parametrize(
+    "scores",
+    [[0, 1, 0], [0, 3, 1], [3, 2, 0], [2.0, -1.0, 0.5]],
+    ids=["equal-ends", "not-monotone", "decreasing", "mixed-sign"],
+)
+@pytest.mark.parametrize("wt", ["linear", "ca", None, "quadratic", "fc"])
+def test_cohens_kappa_scores_scaled_by_range(scores, wt):
+    # The score differences were divided by the last minus the first score:
+    # nan (then a ValueError) for [0, 1, 0], weights up to 3 for [0, 3, 1],
+    # and negative linear weights for [3, 2, 0]. The reference is the 2-d
+    # weight matrix built from the scores and divided by their range.
+    table = np.array([[10, 2, 1], [3, 12, 2], [1, 2, 9]])
+    s = np.asarray(scores, float)
+    diff = np.abs(s[:, None] - s) / (s.max() - s.min())
+    expected_w = diff**2 if wt in ("quadratic", "fc") else diff
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = cohens_kappa(table, weights=scores, wt=wt)
+    ref = cohens_kappa(table, weights=expected_w)
+    assert_allclose(res.weights, expected_w, rtol=1e-14, atol=1e-15)
+    assert res.weights.min() == 0
+    assert_allclose(res.weights.max(), 1.0, rtol=1e-14)
+    for name in ["kappa", "var_kappa", "var_kappa0"]:
+        assert_allclose(res[name], ref[name], rtol=1e-12, err_msg=name)
+
+
+@pytest.mark.parametrize("wt", ["linear", "quadratic"])
+def test_cohens_kappa_decreasing_scores_match_increasing(wt):
+    # Reversing the order of increasing scores keeps every score difference,
+    # so the weights and all results are the same. Linear weights had the
+    # opposite sign.
+    table = np.array([[10, 2, 1, 0], [3, 12, 2, 1], [1, 2, 9, 3], [0, 1, 2, 8]])
+    res_inc = cohens_kappa(table, weights=[0, 1, 2, 3], wt=wt)
+    res_dec = cohens_kappa(table, weights=[3, 2, 1, 0], wt=wt)
+    assert_allclose(res_dec.weights, res_inc.weights, rtol=1e-14)
+    for name in ["kappa", "var_kappa", "var_kappa0", "z_value"]:
+        assert_allclose(res_dec[name], res_inc[name], rtol=1e-12, err_msg=name)
+
+
+@pytest.mark.parametrize("wt", ["linear", "quadratic"])
+def test_cohens_kappa_equal_end_scores(wt):
+    # The scores [0, 1, 0] put the first and last categories at distance 0
+    # and the middle one at distance 1 from both, so with linear or
+    # quadratic weights they are the toeplitz weights [0, 1, 0]. Weighted
+    # kappa is 1 - sum(w * observed) / sum(w * expected). The first and last
+    # scores were subtracted to scale the weights, which gave nan with a
+    # RuntimeWarning and then raised a ValueError.
+    table = np.array([[10, 2, 1], [3, 12, 2], [1, 2, 9]])
+    w = np.array([[0, 1, 0], [1, 0, 1], [0, 1, 0]])
+    observed = table / table.sum()
+    expected = np.outer(observed.sum(1), observed.sum(0))
+    kappa = 1 - (w * observed).sum() / (w * expected).sum()
+    res = cohens_kappa(table, weights=[0, 1, 0], wt=wt)
+    ref = cohens_kappa(table, weights=[0, 1, 0], wt="toeplitz")
+    assert_allclose(res.kappa, kappa, rtol=1e-13)
+    assert_allclose(res.weights, w, rtol=1e-14)
+    for name in ["var_kappa", "var_kappa0"]:
+        assert_allclose(res[name], ref[name], rtol=1e-12, err_msg=name)
+
+
+@pytest.mark.parametrize("scale", [0.1, 3.0, -1.0])
+def test_cohens_kappa_invariant_to_weight_scale(scale):
+    # The docstring said that the variance assumes weights of at most 1.
+    # Kappa and its variances do not depend on the scale of the weights.
+    table = np.array([[10, 2, 1], [3, 12, 2], [1, 2, 9]])
+    w = np.abs(np.subtract.outer(np.arange(3), np.arange(3))) / 2
+    res = cohens_kappa(table, weights=w)
+    res_scaled = cohens_kappa(table, weights=scale * w)
+    for name in ["kappa", "var_kappa", "var_kappa0"]:
+        assert_allclose(res_scaled[name], res[name], rtol=1e-12, err_msg=name)
+
+
+@pytest.mark.parametrize(
+    "weights, wt",
+    [
+        ([0, np.nan, 2], None),
+        ([0, 1, np.inf], "linear"),
+        ([0, np.nan, 2], "quadratic"),
+        ([0, 1, np.nan], "toeplitz"),
+        ([[0, 1, np.nan], [1, 0, 1], [1, 1, 0]], None),
+        ([[0, 1, 1], [1, 0, -np.inf], [1, 1, 0]], None),
+    ],
+    ids=["1d-nan", "1d-inf", "quadratic-nan", "toeplitz-nan", "2d-nan", "2d-inf"],
+)
+def test_cohens_kappa_rejects_non_finite_weights(weights, wt):
+    # Weights that are not finite gave a kappa of nan
+    table = [[10, 2, 1], [3, 12, 2], [1, 2, 9]]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="weights must be finite"):
+            cohens_kappa(table, weights=weights, wt=wt)
+
+
+@pytest.mark.parametrize("weights", [None, [0, 1, 3]])
+def test_cohens_kappa_unknown_wt(weights):
+    table = [[10, 2, 1], [3, 12, 2], [1, 2, 9]]
+    with pytest.raises(ValueError, match="wt option is not known"):
+        cohens_kappa(table, weights=weights, wt="cubic")
+
+
+def test_cohens_kappa_toeplitz_equal_first_and_last_weights():
+    # toeplitz weights are not scaled, so they can start and end with the
+    # same value. Weighted kappa is 1 - sum(w * observed) / sum(w * expected)
+    table = np.array([[10, 2, 1], [3, 12, 2], [1, 2, 9]])
+    w = np.array([[0, 1, 0], [1, 0, 1], [0, 1, 0]])
+    observed = table / table.sum()
+    expected = np.outer(observed.sum(1), observed.sum(0))
+    kappa = 1 - (w * observed).sum() / (w * expected).sum()
+    res = cohens_kappa(table, weights=[0, 1, 0], wt="toeplitz")
+    assert_allclose(res.kappa, kappa, rtol=1e-13)
+    assert_allclose(res.kappa, cohens_kappa(table, weights=w).kappa, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [np.ones((2, 2)), np.ones((3, 4)), np.ones((3, 3, 1)), 1.0],
+    ids=["2x2", "3x4", "3x3x1", "scalar"],
+)
+def test_cohens_kappa_rejects_weights_of_wrong_shape(weights):
+    # the message was "weights are not square", also for square weights
+    table = [[10, 2, 1], [3, 12, 2], [1, 2, 9]]
+    with pytest.raises(ValueError, match=r"have the shape of table, \(3, 3\)"):
+        cohens_kappa(table, weights=weights)
+
+
 @pytest.mark.filterwarnings("ignore:overflow encountered")  # the sum overflows
 def test_cohens_kappa_rejects_overflowing_sum():
     with pytest.raises(ValueError, match="sum of the table must be finite"):
@@ -544,6 +891,15 @@ def test_fleiss_kappa_rejects_1d_table():
     # a 1-d table used to crash with a bare "not enough values to unpack"
     with pytest.raises(ValueError, match="2-d array"):
         fleiss_kappa(np.array([5, 5, 5]))
+
+
+@pytest.mark.parametrize("method", ["fleiss", "randolph"])
+def test_fleiss_kappa_unequal_number_of_ratings(method):
+    # the second subject has 3 ratings, the others 4; this raised an
+    # AssertionError without a message (or passed with python -O)
+    table = [[3, 1], [2, 1], [0, 4]]
+    with pytest.raises(ValueError, match="same number of ratings, got between 3"):
+        fleiss_kappa(table, method=method)
 
 
 # GH 5530, tables in which one rater uses a single category
@@ -648,11 +1004,18 @@ def test_cohens_kappa_one_category_proportions(wt):
 
 @pytest.mark.parametrize(
     "kwds",
-    [{}, {"weights": [0], "wt": "toeplitz"}, {"weights": np.zeros((1, 1))}],
-    ids=["simple", "toeplitz", "weights-2d"],
+    [
+        {},
+        {"weights": [0], "wt": "toeplitz"},
+        {"weights": np.zeros((1, 1))},
+        {"wt": "linear"},
+        {"weights": [3], "wt": "quadratic"},
+    ],
+    ids=["simple", "toeplitz", "weights-2d", "linear", "quadratic"],
 )
 def test_cohens_kappa_single_cell_table(kwds):
-    # a 1 x 1 table is the same single category for both raters
+    # a 1 x 1 table is the same single category for both raters. Linear and
+    # quadratic weights divided by the score range, 0, and warned
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         res = cohens_kappa([[5]], **kwds)
@@ -678,6 +1041,26 @@ def test_cohens_kappa_empty_category(wt, kappa, ase):
     res = cohens_kappa(table, wt=wt)
     assert_allclose(res.kappa, kappa, rtol=1e-13)
     assert_allclose(res.std_kappa, ase, rtol=1e-13)
+
+
+@pytest.mark.parametrize("alpha, label", [(0.05, " 90%"), (0.0125, "97.5%")])
+def test_kappa_results_alpha(alpha, label):
+    # KappaResults uses a given one-sided alpha for the interval, but only
+    # set the coverage printed by str for the default alpha, so str raised a
+    # KeyError
+    from scipy import stats
+
+    from statsmodels.stats.inter_rater import KappaResults
+
+    res = cohens_kappa(table10)
+    names = ["kind", "kappa", "kappa_max", "weights", "var_kappa", "var_kappa0"]
+    res_alpha = KappaResults(alpha=alpha, **{name: res[name] for name in names})
+    half_width = stats.norm.isf(alpha) * np.sqrt(res.var_kappa)
+    assert_allclose(res_alpha.kappa_low, res.kappa - half_width, rtol=1e-13)
+    assert_allclose(res_alpha.kappa_upp, res.kappa + half_width, rtol=1e-13)
+    text = str(res_alpha)
+    assert f"{label} Lower Conf Limit      {res_alpha.kappa_low:6.4f}" in text
+    assert f"{label} Upper Conf Limit      {res_alpha.kappa_upp:6.4f}" in text
 
 
 # Krippendorff (2011), "Computing Krippendorff's Alpha-Reliability", section C:
@@ -953,3 +1336,126 @@ def test_krippendorff_alpha_raises():
         krippendorff_alpha(np.array([[1, np.inf], [1, 2]]))
     with pytest.raises(ValueError, match="nonnegative"):
         krippendorff_alpha(np.array([[1, -1], [1, 2]]), level="ratio")
+
+
+@pytest.mark.parametrize("level", ["nominal", "ordinal", "interval", "ratio"])
+def test_krippendorff_alpha_bootstrap_samples(level):
+    # each bootstrap value is alpha of the subjects drawn with the same
+    # random numbers; the last subject has a single rating and is not drawn
+    pairable = kripp_data[:-1]
+    res = krippendorff_alpha_bootstrap(kripp_data, level=level, nboot=50, rng=1)
+    rng = np.random.default_rng(1)
+    expected = [
+        krippendorff_alpha(pairable[rng.integers(11, size=11)], level=level)
+        for _ in range(50)
+    ]
+    assert_allclose(res.bootstrap, expected, rtol=1e-12)
+    assert_allclose(res.statistic, krippendorff_alpha(kripp_data, level=level))
+
+
+@pytest.mark.parametrize(
+    "level, expected",
+    [
+        ("nominal", [0.32992540230020334, 0.5340275274974193]),
+        ("ordinal", [0.10801219278883319, 0.5650516167388648]),
+    ],
+)
+def test_krippendorff_alpha_bootstrap_scipy(level, expected):
+    # reference: scipy.stats.bootstrap 1.18.1 on the row indices of the Fleiss
+    # diagnoses data with the statistic krippendorff_alpha(diagnoses[idx]),
+    # method="percentile", n_resamples=500 and rng=np.random.default_rng(0),
+    # which draws the same rows
+    res = krippendorff_alpha_bootstrap(diagnoses, level=level, nboot=500, rng=0)
+    assert_allclose([res.ci_low, res.ci_upp], expected, rtol=1e-12)
+
+
+def test_krippendorff_alpha_bootstrap_interval():
+    res = krippendorff_alpha_bootstrap(kripp_data, nboot=500, rng=0)
+    assert isinstance(res, KrippendorffAlphaBootstrapResult)
+    valid = res.bootstrap[~np.isnan(res.bootstrap)]
+    assert res.nboot_valid == valid.size
+    assert_allclose(
+        [res.ci_low, res.ci_upp], np.quantile(valid, [0.025, 0.975]), rtol=1e-12
+    )
+    statistic, ci_low, ci_upp = res
+    assert ci_low < statistic < ci_upp
+    narrow = krippendorff_alpha_bootstrap(kripp_data, nboot=500, alpha=0.5, rng=0)
+    assert ci_low <= narrow.ci_low <= narrow.ci_upp <= ci_upp
+
+
+def test_krippendorff_alpha_bootstrap_reproducible():
+    res1 = krippendorff_alpha_bootstrap(kripp_data, nboot=20, rng=3)
+    res2 = krippendorff_alpha_bootstrap(
+        kripp_data, nboot=20, rng=np.random.default_rng(3)
+    )
+    assert_equal(res1.bootstrap, res2.bootstrap)
+
+
+def test_krippendorff_alpha_bootstrap_random_state():
+    res = krippendorff_alpha_bootstrap(
+        kripp_data, nboot=20, rng=np.random.RandomState(3)
+    )
+    rs = np.random.RandomState(3)
+    expected = [
+        krippendorff_alpha(kripp_data[:-1][rs.randint(11, size=11)])
+        for _ in range(20)
+    ]
+    assert_allclose(res.bootstrap, expected, rtol=1e-12)
+
+
+def test_krippendorff_alpha_bootstrap_undefined_samples():
+    # two subjects: a sample of the first subject twice has the single
+    # value 1, where alpha is 0 / 0
+    data = np.array([[1, 1], [1, 2]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = krippendorff_alpha_bootstrap(data, nboot=200, rng=0)
+    undefined = np.isnan(res.bootstrap)
+    assert 0 < undefined.sum() < 200
+    assert res.nboot_valid == 200 - undefined.sum()
+    assert np.isfinite([res.ci_low, res.ci_upp]).all()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [[[1, np.nan], [np.nan, 2]], [[1, 1], [1, 1]]],
+    ids=["no-pairs", "one-value"],
+)
+def test_krippendorff_alpha_bootstrap_undefined(data):
+    res = krippendorff_alpha_bootstrap(np.array(data), nboot=10, rng=0)
+    assert np.isnan([res.statistic, res.ci_low, res.ci_upp]).all()
+    assert res.nboot_valid == 0
+    assert np.isnan(res.bootstrap).all()
+
+
+def test_krippendorff_alpha_bootstrap_raises():
+    with pytest.raises(ValueError, match="nboot"):
+        krippendorff_alpha_bootstrap(kripp_data, nboot=0)
+    with pytest.raises(TypeError, match="nboot"):
+        krippendorff_alpha_bootstrap(kripp_data, nboot=2.5)
+    for alpha in (0, 1, 1.5):
+        with pytest.raises(ValueError, match="alpha"):
+            krippendorff_alpha_bootstrap(kripp_data, alpha=alpha)
+    with pytest.raises(TypeError, match="alpha"):
+        krippendorff_alpha_bootstrap(kripp_data, alpha="0.05")
+    with pytest.raises(ValueError, match="level"):
+        krippendorff_alpha_bootstrap(kripp_data, level="circular")
+    with pytest.raises(ValueError, match="nonnegative"):
+        krippendorff_alpha_bootstrap(np.array([[1, -1], [1, 2]]), level="ratio")
+
+
+class _FirstSubjectOnly(np.random.RandomState):
+    # draws the first subject every time
+    def randint(self, low, size=None):
+        return np.zeros(size, dtype=np.int64)
+
+
+def test_krippendorff_alpha_bootstrap_no_valid_sample():
+    # alpha of the two subjects is 1, but every sample consists of the first
+    # subject only and has the single value 1
+    res = krippendorff_alpha_bootstrap(
+        np.array([[1, 1], [2, 2]]), nboot=5, rng=_FirstSubjectOnly(0)
+    )
+    assert_allclose(res.statistic, 1.0)
+    assert res.nboot_valid == 0
+    assert np.isnan([res.ci_low, res.ci_upp]).all()

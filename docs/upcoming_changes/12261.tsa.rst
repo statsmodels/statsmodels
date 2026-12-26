@@ -1,0 +1,9 @@
+- ``VECM.fit`` computes the estimates from singular value decompositions of
+  the data, with each variable scaled by its largest absolute value, instead
+  of from inverted moment matrices. Measuring a variable in other units
+  changed the fitted values by up to 5e-3 relative, and a linear
+  transformation of the variables with a condition number of 2e6 gave wrong
+  fitted values and log-likelihoods; now both only rescale the results. The
+  estimates of other models change by about 1e-10 relative or less. A model
+  with more short-run regressors than observations raises LinAlgError instead
+  of returning estimates. :issue:`9081`, :pr:`12261`

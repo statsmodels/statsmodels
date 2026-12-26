@@ -1,0 +1,4 @@
+- ``llnull``, and with it ``summary``, ``prsquared`` and ``llr``, of
+  ``NegativeBinomial`` and ``NegativeBinomialP`` was nan when the counts are
+  not overdispersed: the moment estimate of alpha that starts the fit of the
+  null model is negative then. :pr:`12293`

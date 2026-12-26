@@ -1,0 +1,7 @@
+- The developer guide describes the current procedures. ``ruff check .``
+  replaces the removed ``lint.sh``, the testing guide describes the
+  ``pytest`` conventions for new tests, the git guide explains how to add the
+  release-note fragment and how to bring a pull request up to date with
+  ``main``, and development discussion is pointed to the GitHub issue
+  tracker. :issue:`11916`, :issue:`11918`, :issue:`11919`, :issue:`11940`,
+  :issue:`11941`, :pr:`11944`

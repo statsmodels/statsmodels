@@ -1,0 +1,5 @@
+- :func:`~statsmodels.stats.anova.anova_lm` with ``test="Chisq"`` computes the
+  chi-square statistic, the sum of squares divided by the scale, and its
+  p-value. Before, both were 0 for every term and model comparison, and the
+  sums of squares of Type II and III tables were 0 unless ``test`` was
+  ``"F"``. :issue:`1773`, :pr:`11770`

@@ -3,7 +3,7 @@ See statsmodels.tsa.arima.model.ARIMA and statsmodels.tsa.statespace.sarimax.SAR
 
 ARMA and ARIMA were removed from this module in statsmodels 0.13, and the
 classes left here only raise NotImplementedError. This module will be
-removed after statsmodels 0.16 is released.
+removed after statsmodels 0.17 is released.
 """
 
 ARIMA_DEPRECATION_ERROR = """
@@ -16,7 +16,7 @@ is both well tested and maintained. It also offers alternative specialized
 parameter estimators.
 
 The statsmodels.tsa.arima_model module will be removed after statsmodels
-0.16 is released.
+0.17 is released.
 """
 
 

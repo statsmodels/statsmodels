@@ -1,0 +1,9 @@
+- The FFT kernel density estimate, ``kdensityfft`` and
+  :meth:`~statsmodels.nonparametric.kde.KDEUnivariate.fit` with ``fft=True``,
+  bins the data on a grid that extends four bandwidths beyond the returned
+  grid, pads the FFT so that the convolution does not wrap around, and
+  interpolates the result onto the returned grid. The estimate wrapped around
+  the ends of the grid: the relative error was about 1e-3 with the default
+  ``cut=3``, 5e-2 with ``cut=1`` and 0.2 with ``cut=0``, and is now below
+  2e-4. The FFT density changes everywhere, most near the ends of the support
+  for small ``cut``. :issue:`2152`, :pr:`11853`

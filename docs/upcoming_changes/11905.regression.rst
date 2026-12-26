@@ -1,0 +1,4 @@
+- ``nobs`` of ``GMM`` models and results is the number of observations after
+  missing value handling; with ``missing="drop"`` it counted the dropped rows,
+  also in the summary. A list ``endog`` raised an ``AttributeError``.
+  :pr:`11905`

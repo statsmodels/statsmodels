@@ -1,0 +1,20 @@
+- ``binom_test`` with ``alternative="larger"`` computes ``count - 1`` in
+  floating point. For a uint8 ``count`` of 0 it wrapped around to 255, so that
+  the p-value was 0 instead of 1, and ``binom_tost``, which uses this test,
+  reported equivalence. :pr:`12425`
+- ``Table.test_ordinal_association`` and
+  ``SquareTable.test_ordinal_association`` convert the row and column scores to
+  floating point. The squares of int8 scores of 12 or more, and of uint8 scores
+  of 16 or more, wrapped around, which gave a nan or wrong z-score and p-value. :pr:`12425`
+- ``tukeyhsd`` converts ``df`` to floating point. With a single int8 or uint8
+  ``nobs_all`` or ``df``, the total degrees of freedom, the number of groups
+  times ``df``, wrapped around, which gave wrong or nan critical values and
+  p-values. The returned total degrees of freedom are a float, as documented,
+  also for integer input. :pr:`12425`
+- ``FTestAnovaPower.solve_power`` computes the start values of the search for
+  the sample size, ``k_groups * 10``, in floating point. For an int8
+  ``k_groups`` of 13 or more it wrapped around, and the sample size was nan
+  with a ``ConvergenceWarning``. :pr:`12425`
+- ``effectsize_2proportions`` with ``zero_correction="tac"`` computes
+  ``nobs1 + nobs2`` in floating point. For int8 sample sizes the sum wrapped
+  around, which gave wrong effect sizes, negative variances or nan. :pr:`12425`

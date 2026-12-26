@@ -4,9 +4,10 @@ Created on Fri Mar 30 18:27:25 2012
 Author: Josef Perktold
 """
 
-from statsmodels.sandbox.stats.multicomp import MultiComparison, tukeyhsd
+from statsmodels.stats._multicomp import MultiComparison, TukeyHSDResults, tukeyhsd
+from statsmodels.stats.oneway import _match_groups
 
-__all__ = ["MultiComparison", "tukeyhsd"]
+__all__ = ["MultiComparison", "TukeyHSDResults", "tukeyhsd"]
 
 
 def pairwise_tukeyhsd(endog, groups, alpha=0.05, use_var="equal"):
@@ -41,7 +42,7 @@ def pairwise_tukeyhsd(endog, groups, alpha=0.05, use_var="equal"):
         Class for pairwise comparisons of multiple groups.
     tukeyhsd
         Compute simultaneous Tukey HSD comparisons from summary data.
-    statsmodels.sandbox.stats.multicomp.TukeyHSDResults
+    TukeyHSDResults
         Results from a Tukey HSD comparison.
 
     Notes
@@ -73,6 +74,7 @@ def pairwise_tukeyhsd(endog, groups, alpha=0.05, use_var="equal"):
     the results instance.
 
     >>> import numpy as np
+    >>> from statsmodels.stats.multicomp import pairwise_tukeyhsd
     >>> endog = np.array([1, 2, 3, 4, 5, 6])
     >>> groups = np.array(["a", "a", "b", "b", "c", "c"])
     >>> res = pairwise_tukeyhsd(endog, groups)
@@ -83,5 +85,6 @@ def pairwise_tukeyhsd(endog, groups, alpha=0.05, use_var="equal"):
 
     """
 
+    groups = _match_groups(endog, groups, "pairwise_tukeyhsd")
     return MultiComparison(endog, groups).tukeyhsd(alpha=alpha,
                                                    use_var=use_var)

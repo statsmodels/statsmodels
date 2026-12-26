@@ -19,21 +19,24 @@ from scipy.signal import correlate
 from statsmodels.regression.linear_model import OLS, yule_walker
 from statsmodels.stats._results_store import ResultsStore
 from statsmodels.stats.base import LimitedIterationMixin
-from statsmodels.tools.sm_exceptions import (
-    CollinearityWarning,
-    InfeasibleTestError,
-    InterpolationWarning,
-    MissingDataError,
-    ValueWarning,
-)
-from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import (
+from statsmodels.tools._decorators import _python_scalars, _returns_python_scalars
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
     string_like,
 )
+from statsmodels.tools._validation.labels import _match_to_first
+from statsmodels.tools.sm_exceptions import (
+    CollinearityWarning,
+    InfeasibleTestError,
+    InterpolationWarning,
+    MissingDataError,
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
+from statsmodels.tools.tools import add_constant
 from statsmodels.tsa._bds import bds
 from statsmodels.tsa._innovations import innovations_algo, innovations_filter
 from statsmodels.tsa._lagselect import nested_lag_ols
@@ -366,7 +369,6 @@ Critical Values: {self.critical_values}
 # tests with good size and power, Econometrica, Vol 69 (6) pp 1519-1554
 # TODO: include drift keyword, only valid with regression == "c"
 # just changes the distribution of the test statistic to a t distribution
-# TODO: autolag is untested
 def adfuller(
     x,
     maxlag: int | None = None,
@@ -424,7 +426,7 @@ def adfuller(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return an ``ADFullerResult``.
             Set ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -559,6 +561,7 @@ def adfuller(
                 )
                 resstore.autolag_results = alres
 
+            icbest = float(icbest)
             bestlag -= startlag  # convert to lag not column index
         usedlag = bestlag
     else:
@@ -584,7 +587,7 @@ def adfuller(
 
     # Get approx p-value and critical values
     pvalue = mackinnonp(adfstat, regression=regression, N=1)
-    critvalues = mackinnoncrit(N=1, regression=regression, nobs=nobs)
+    critvalues = mackinnoncrit(N=1, regression=regression, nobs=nobs).tolist()
     critvalues = {
         "1%": critvalues[0],
         "5%": critvalues[1],
@@ -607,13 +610,13 @@ def adfuller(
     if result_object is None:
         warnings.warn(
             "adfuller currently returns a plain tuple whose length depends "
-            "on the store and autolag arguments. In release 0.16 or after "
+            "on the store and autolag arguments. In release 0.17 or after "
             "July 2027, whichever is later, the default behavior will "
             "switch to always returning an ADFullerResult. Set "
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object:
         return ADFullerResult(
@@ -855,7 +858,9 @@ def block_jackknife(x, statistic, n_blocks=-1):
     Examples
     --------
     >>> import numpy as np
-    >>> x = np.random.normal(size=100)
+    >>> from statsmodels.tsa.stattools import block_jackknife
+    >>> rng = np.random.default_rng(12345)
+    >>> x = rng.standard_normal(100)
     >>> theta_jack, se = block_jackknife(x, np.mean, n_blocks=10)
     """
     x = array_like(x, "x", ndim=1)
@@ -933,7 +938,7 @@ def q_stat(x, nobs):
         Array of autocorrelation coefficients.  Can be obtained from acf.
         The array is 1-D; a column with shape (nlags, 1) is also accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A column with shape (nlags, 1) now gives the same result as the
            1-D array, and input with more than one column raises
@@ -1035,7 +1040,7 @@ def acf(
         When missing is "drop" or "conservative", nobs is the number of
         non-missing observations.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The default counts only the non-missing observations when
            missing is "drop" or "conservative". It used to count the NaNs
@@ -1093,7 +1098,7 @@ def acf(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return an ``AcfResult``. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -1145,7 +1150,7 @@ def acf(
     If adjusted is true, the denominator for the autocovariance is adjusted
     for the loss of data.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        Returns 1.0 for lag 0 and NaN for lags 1 and higher when `x` is
        constant.
@@ -1233,13 +1238,13 @@ def acf(
     ):
         warnings.warn(
             "acf currently returns a plain tuple whose length depends on "
-            "the qstat and alpha arguments. In release 0.16 or after "
+            "the qstat and alpha arguments. In release 0.17 or after "
             "July 2027, whichever is later, the default behavior will "
             "switch to always returning an AcfResult. Set "
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or same_arity_as_legacy:
         return AcfResult(acf, confint, qstat_vals, pvalue)
@@ -1403,7 +1408,7 @@ def pacf_burg(
         Observations of time series for which pacf is calculated. The
         series is 1-D; a column with shape (nobs, 1) is also accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A column with shape (nobs, 1) now gives the same result as the
            1-D series, and input with more than one column raises
@@ -1693,7 +1698,7 @@ def pacf(
     x : array_like
         Observations of time series for which pacf is calculated.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            With method="burg", a column with shape (nobs, 1) now gives the
            same result as the 1-D series, as with the other methods.
@@ -1772,7 +1777,7 @@ def pacf(
     Yule-Walker (adjusted) and Levinson-Durbin (adjusted) performed
     consistently worse than the other options.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        Returns 1.0 for lag 0 and NaN for lags 1 and higher when `x` is
        constant.
@@ -1864,7 +1869,7 @@ def ccovf(x, y, adjusted=True, demean=True, fft=True):
         The time series data to use in the calculation. Each series is 1-D;
         a column with shape (nobs, 1) is also accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A column with shape (nobs, 1) now gives the same result as the
            1-D series, and input with more than one column raises
@@ -1885,7 +1890,18 @@ def ccovf(x, y, adjusted=True, demean=True, fft=True):
         is the covariance between {x[k], x[k+1], ..., x[n]} and
         {y[0], y[1], ..., y[m-k]}, where n and m are the lengths of x and y,
         respectively.
+
+    Notes
+    -----
+    .. deprecated:: 0.16.0
+
+       Series `x` and `y` are paired by position, with a
+       ``LabelMatchingWarning`` where matching them by label would change
+       the result. After statsmodels 0.18 is released, the index of `y` is
+       matched to the index of `x`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
     """
+    (y,) = _match_to_first(x, y, names=["x", "y"], func="ccovf").arrays
     x = array_like(x, "x", ndim=1)
     y = array_like(y, "y", ndim=1)
     adjusted = bool_like(adjusted, "adjusted")
@@ -1950,7 +1966,7 @@ def ccf(
         The time series data to use in the calculation. Each series is 1-D;
         a column with shape (nobs, 1) is also accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A column with shape (nobs, 1) now gives the same result as the
            1-D series, and input with more than one column raises
@@ -2014,15 +2030,24 @@ def ccf(
     -----
     If adjusted is True, the denominator for the cross-correlation is adjusted.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        Returns NaN when either series is constant.
+
+    .. deprecated:: 0.16.0
+
+       Series `x` and `y` are paired by position, with a
+       ``LabelMatchingWarning`` where matching them by label would change
+       the result. After statsmodels 0.18 is released, the index of `y` is
+       matched to the index of `x`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
 
     References
     ----------
     .. [1] Brockwell and Davis, 2016. Introduction to Time Series and
        Forecasting, 3rd edition, p. 242.
     """
+    (y,) = _match_to_first(x, y, names=["x", "y"], func="ccf").arrays
     x = array_like(x, "x", ndim=1)
     y = array_like(y, "y", ndim=1)
     adjusted = bool_like(adjusted, "adjusted")
@@ -2246,7 +2271,7 @@ def pccf(
         The time series data to use in the calculation. Each series is 1-D;
         a column with shape (nobs, 1) is also accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A column with shape (nobs, 1) now gives the same result as the
            1-D series, and input with more than one column raises
@@ -2349,7 +2374,7 @@ def pccf(
     and a matrix as singular when its smallest singular value is at most
     ``100 * nobs * eps`` times its largest.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        These decisions no longer depend on the scales of x and y
        (rescaling one series could make every lag NaN). Series that are
@@ -2364,6 +2389,14 @@ def pccf(
 
     The confidence intervals use the asymptotic standard deviation
     1/sqrt(n), following Wei (2006, Section 11.2) [1]_.
+
+    .. deprecated:: 0.16.0
+
+       Series `x` and `y` are paired by position, with a
+       ``LabelMatchingWarning`` where matching them by label would change
+       the result. After statsmodels 0.18 is released, the index of `y` is
+       matched to the index of `x`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
 
     References
     ----------
@@ -2392,6 +2425,7 @@ def pccf(
     >>> result_with_ci.confint.shape
     (5, 2)
     """
+    (y,) = _match_to_first(x, y, names=["x", "y"], func="pccf").arrays
     x = array_like(x, "x", ndim=1)
     y = array_like(y, "y", ndim=1)
     nlags = int_like(nlags, "nlags", optional=True)
@@ -2450,7 +2484,6 @@ def pccf(
 
 
 # moved from sandbox.tsa.examples.try_ld_nitime, via nitime
-# TODO: check what to return, for testing and trying out returns everything
 class LevinsonDurbinResult(NamedTuple):
     """
     Result of :func:`levinson_durbin`.
@@ -2479,6 +2512,7 @@ class LevinsonDurbinResult(NamedTuple):
     phi: np.ndarray
 
 
+@_returns_python_scalars
 def levinson_durbin(s, nlags=10, isacov=False):
     """
     Levinson-Durbin recursion for autoregressive processes
@@ -2490,7 +2524,7 @@ def levinson_durbin(s, nlags=10, isacov=False):
         then this is interpreted as autocovariance starting with lag 0. The
         array is 1-D; a column with shape (n, 1) is also accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            With isacov=True, a column with shape (n, 1) now gives the same
            result as the 1-D array, as it did with isacov=False. Input with
@@ -2665,6 +2699,7 @@ class BreakvarHeteroskedasticityResult(NamedTuple):
     pvalue: float | np.ndarray
 
 
+@_returns_python_scalars
 def breakvar_heteroskedasticity_test(
     resid, subset_length=1 / 3, alternative="two-sided", use_f=True
 ):
@@ -2739,6 +2774,12 @@ def breakvar_heteroskedasticity_test(
     See section 5.4 of [1]_ for the above formula and discussion, as well
     as additional details.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``resid`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Harvey, Andrew C. 1990. *Forecasting, Structural Time Series*
@@ -2757,11 +2798,9 @@ def breakvar_heteroskedasticity_test(
             "2": "two-sided",
             "2-sided": "two-sided",
         },
-        removed_after="0.16",
+        removed_after="0.17",
     )
-    squared_resid = np.asarray(resid, dtype=float) ** 2
-    if squared_resid.ndim == 1:
-        squared_resid = squared_resid.reshape(-1, 1)
+    squared_resid = array_like(resid, "resid", mindim=2) ** 2
     nobs = len(resid)
 
     length = float_like(subset_length, "subset_length")
@@ -2784,7 +2823,7 @@ def breakvar_heteroskedasticity_test(
                 f"Later subset of data for variable {i:d}"
                 " has too few non-missing observations to"
                 " calculate test statistic.",
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             numer_squared_sum[i] = np.nan
 
@@ -2797,7 +2836,7 @@ def breakvar_heteroskedasticity_test(
                 f"Early subset of data for variable {i:d}"
                 " has too few non-missing observations to"
                 " calculate test statistic.",
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             denom_squared_sum[i] = np.nan
 
@@ -2850,7 +2889,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
     Four tests for Granger non-causality of 2 time series
 
     All four tests give similar results. `params_ftest` and `ssr_ftest` are
-    equivalent based on F test which is identical to lmtest:grangertest in R.
+    equivalent based on F test.
 
     Parameters
     ----------
@@ -2859,7 +2898,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
         the second column Granger causes the time series in the first column.
         Missing values are not supported.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            x with a number of columns other than two raises a ValueError
            that says so.
@@ -2867,7 +2906,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
         If an integer, computes the test for all lags up to maxlag. If a
         sequence, computes the tests only for the lags in maxlag.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A sequence with one element, such as ``np.array([3])`` or a
            Series, gives only that lag, as a list does. It used to give
@@ -2952,7 +2991,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
             raise ValueError(
                 "maxlag must be a non-empty list containing only positive integers"
             )
-        maxlag = lags.max()
+        maxlag = int(lags.max())
 
     nobs = x.shape[0]
     if nobs <= 3 * maxlag + int(addconst):
@@ -2966,7 +3005,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
 
     resli = {}
 
-    for mlg in lags:
+    for mlg in lags.tolist():
         result = {}
         mxlg = mlg
 
@@ -3048,6 +3087,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
             ftres.df_num,
         )
 
+        result = {key: _python_scalars(val) for key, val in result.items()}
         resli[mxlg] = (result, [res2down, res2djoint, rconstr])
 
     return resli
@@ -3130,10 +3170,10 @@ def coint(
         named tuple, so it also unpacks as the tuple
         ``coint_t, pvalue, critical_values``.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
             ``return_results`` has no effect and will be removed after
-            statsmodels 0.17 is released. Passing any value other than
+            statsmodels 0.18 is released. Passing any value other than
             None issues a ``FutureWarning``.
 
     Returns
@@ -3152,7 +3192,7 @@ def coint(
             number of observations. For trend "n" they are not available
             and are NaN.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                With trend "n", critical_values is an ndarray, as it is for
                the other trends. It was a list.
@@ -3176,6 +3216,14 @@ def coint(
     Auxiliary regressions. Not implemented yet, currently assumes no nans
     and no gaps in time series.
 
+    .. deprecated:: 0.16.0
+
+       A Series `y0` and a Series or DataFrame `y1` are paired by position,
+       with a ``LabelMatchingWarning`` where matching them by label would
+       change the result. After statsmodels 0.18 is released, the index of
+       `y1` is matched to the index of `y0`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
+
     References
     ----------
     .. [1] MacKinnon, J.G. 1994  "Approximate Asymptotic Distribution Functions
@@ -3185,6 +3233,7 @@ def coint(
        Queen's University, Dept of Economics Working Papers 1227.
        http://ideas.repec.org/p/qed/wpaper/1227.html
     """
+    (y1,) = _match_to_first(y0, y1, names=["y0", "y1"], func="coint").arrays
     y0 = array_like(y0, "y0")
     y1 = array_like(y1, "y1", ndim=2)
     trend = string_like(trend, "trend", options=("c", "n", "ct", "ctt"))
@@ -3197,11 +3246,11 @@ def coint(
     if return_results is not None:
         warnings.warn(
             "return_results has no effect and will be removed after "
-            "statsmodels 0.17 is released. coint always returns a "
+            "statsmodels 0.18 is released. coint always returns a "
             "CointResult. Remove the return_results argument to silence "
             "this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     nobs, k_vars = y1.shape
@@ -3227,7 +3276,7 @@ def coint(
             "y0 and y1 are (almost) perfectly colinear."
             "Cointegration test is not reliable in this case.",
             CollinearityWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         # Edge case where series are too similar
         res_adf = (-np.inf,)
@@ -3270,11 +3319,11 @@ class DieboldMarianoResult(LimitedIterationMixin[float]):
         The alternative hypothesis, one of "two-sided", "larger" or
         "smaller".
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
     kernel : str
         The kernel of the HAC estimator, "bartlett" or "uniform".
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
 
     Notes
     -----
@@ -3391,7 +3440,7 @@ def diebold_mariano_test(
         Array of forecasted values from the second model. The array is 1-D;
         a column with shape (nobs, 1) is also accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A column with shape (nobs, 1), such as a one-column DataFrame,
            in y, forecast_a or forecast_b now gives the same result as the
@@ -3425,7 +3474,7 @@ def diebold_mariano_test(
         instead of the standard normal. The adjustment factor depends only
         on ``nobs`` and ``horizon``. Harvey et al. (1997) derive it for the
         uniform kernel with ``lags=horizon - 1``; with other kernels or lags
-        it is applied unchanged, as in ``dm.test`` in R. See the Notes.
+        it is applied unchanged. See the Notes.
     horizon : int, optional
         The forecast horizon used to (1) form the default number of HAC
         lags and (2) compute the Harvey et al. (1997) adjustment when
@@ -3439,7 +3488,7 @@ def diebold_mariano_test(
         ``forecast_a``, and "smaller" is :math:`E[d_t] < 0`, i.e.
         ``forecast_a`` is more accurate. Default is "two-sided".
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
     kernel : {"bartlett", "uniform"}, optional
         The kernel of the HAC estimator of the long-run variance of the
         loss differential. "bartlett" (the default) is the Newey-West
@@ -3447,7 +3496,7 @@ def diebold_mariano_test(
         equally, which with ``lags=horizon - 1`` is the estimator of
         Diebold and Mariano (1995) and Harvey et al. (1997). See the Notes.
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -3513,15 +3562,6 @@ def diebold_mariano_test(
     Bartlett kernel and ``horizon - 1`` with the uniform kernel. Under the
     null, ``statistic`` is asymptotically standard normal.
 
-    With ``kernel="uniform"``, ``lags=horizon - 1`` and ``harvey_adj=True``,
-    the statistic and the p-values are those of ``dm.test`` in the R
-    package forecast with ``varestimator="acf"``, its default. With
-    ``kernel="bartlett"`` and ``lags=horizon - 1`` they are those of
-    ``varestimator="bartlett"``. ``alternative="larger"`` corresponds to
-    ``alternative="greater"`` in R. If the estimate of the variance with
-    the uniform kernel is not positive, ``dm.test`` warns and computes the
-    test with ``h=1`` instead, while a ``ValueError`` is raised here.
-
     The loss differential is constant up to rounding error if its range,
     ``np.ptp(d)``, is at most ``sqrt(eps) * np.max(np.abs(d))``, where
     ``eps`` is the machine epsilon of float64. This relative threshold is a
@@ -3572,7 +3612,7 @@ def diebold_mariano_test(
     callable, for example an asymmetric loss or a loss appropriate for
     strictly positive series such as QLIKE (see Examples).
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        A ``ValueError`` is raised if the loss differential is constant up
        to rounding error, if ``horizon`` or ``lags`` is too large for the
@@ -3582,6 +3622,15 @@ def diebold_mariano_test(
        returned a scalar. A ``ValueError`` is also raised if the estimated
        long-run variance is not positive, which only happens with
        ``kernel="uniform"``.
+
+    .. deprecated:: 0.16.0
+
+       Series `y`, `forecast_a` and `forecast_b` are paired by position,
+       with a ``LabelMatchingWarning`` where matching them by label would
+       change the result. After statsmodels 0.18 is released, the indexes
+       of the forecasts are matched to the index of `y`, as they are now
+       with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
 
     References
     ----------
@@ -3613,9 +3662,17 @@ def diebold_mariano_test(
     ...     return ratio - np.log(ratio) - 1
 
     >>> res = diebold_mariano_test(y, forecast_a, forecast_b, criterion=qlike)
-    >>> res.statistic, res.pvalue  # doctest: +SKIP
+    >>> print(f"{res.statistic:.3f}, {res.pvalue:.2e}")
+    4.073, 4.64e-05
     """
 
+    forecast_a, forecast_b = _match_to_first(
+        y,
+        forecast_a,
+        forecast_b,
+        names=["y", "forecast_a", "forecast_b"],
+        func="diebold_mariano_test",
+    ).arrays
     y = array_like(y, "y", ndim=1, dtype=float)
     forecast_a = array_like(forecast_a, "forecast_a", ndim=1, dtype=float)
     forecast_b = array_like(forecast_b, "forecast_b", ndim=1, dtype=float)
@@ -3718,7 +3775,7 @@ class ClarkWestResult(LimitedIterationMixin[float]):
     """
     Result of :func:`clark_west_test`.
 
-    .. versionadded:: 0.15.1
+    .. versionadded:: 0.16.0
 
     Parameters
     ----------
@@ -3771,7 +3828,7 @@ def clark_west_test(
     """
     Clark-West test of equal predictive accuracy of nested models.
 
-    .. versionadded:: 0.15.1
+    .. versionadded:: 0.16.0
 
     Parameters
     ----------
@@ -3871,6 +3928,15 @@ def clark_west_test(
     :math:`\\sqrt{T / (T - 1)}`, since the HAC estimator divides by
     :math:`T`.
 
+    .. deprecated:: 0.16.0
+
+       Series `y`, `forecast_restricted` and `forecast_unrestricted` are
+       paired by position, with a ``LabelMatchingWarning`` where matching
+       them by label would change the result. After statsmodels 0.18 is
+       released, the indexes of the forecasts are matched to the index of
+       `y`, as they are now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     References
     ----------
     .. [1] Clark, Todd E., and Kenneth D. West. "Approximately normal tests
@@ -3907,6 +3973,13 @@ def clark_west_test(
     >>> print(f"{dm.statistic:.3f}, {dm.pvalue:.4f}")
     1.251, 0.1056
     """
+    forecast_restricted, forecast_unrestricted = _match_to_first(
+        y,
+        forecast_restricted,
+        forecast_unrestricted,
+        names=["y", "forecast_restricted", "forecast_unrestricted"],
+        func="clark_west_test",
+    ).arrays
     y = array_like(y, "y", ndim=1, dtype=float)
     forecast_restricted = array_like(
         forecast_restricted, "forecast_restricted", ndim=1, dtype=float
@@ -4026,6 +4099,7 @@ Critical Values: {self.critical_values}
 """
 
 
+@_returns_python_scalars
 def kpss(
     x,
     regression: Literal["c", "ct"] = "c",
@@ -4050,7 +4124,7 @@ def kpss(
         The data series to test. A column with shape (nobs, 1) is also
         accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A column with shape (nobs, 1) now gives the same result as the
            1-D series with regression="c", as it did with "ct".
@@ -4076,7 +4150,7 @@ def kpss(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return a ``KPSSResult``. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -4216,13 +4290,13 @@ def kpss(
         warnings.warn(
             warn_msg.format(direction="smaller"),
             InterpolationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     elif p_value == pvals[0]:
         warnings.warn(
             warn_msg.format(direction="greater"),
             InterpolationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     crit_dict = {"10%": crit[0], "5%": crit[1], "2.5%": crit[2], "1%": crit[3]}
@@ -4242,13 +4316,13 @@ def kpss(
         warnings.warn(
             "kpss currently returns a plain tuple whose length and layout "
             "depends on the store argument (and which silently drops "
-            "`lags` when store=True). In release 0.16 or after July 2027, "
+            "`lags` when store=True). In release 0.17 or after July 2027, "
             "whichever is later, the default behavior will switch to "
             "always returning a KPSSResult. Set "
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object:
         return KPSSResult(kpss_stat, p_value, nlags, crit_dict, rstore)
@@ -4364,6 +4438,7 @@ Critical Values: {self.critical_values}
 """
 
 
+@_returns_python_scalars
 def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
     """
     Range unit-root test for stationarity
@@ -4378,7 +4453,7 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
         The data series to test. A column with shape (nobs, 1) is also
         accepted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A column with shape (nobs, 1) now gives the same result as the
            1-D series.
@@ -4393,7 +4468,7 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return a
             ``RURResult``. Set ``result_object=True`` to opt
             in now, or ``result_object=False`` to silence the warning and
@@ -4435,7 +4510,7 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
     first case the actual p-value is smaller than the reported 0.01 and in
     the second it is larger than the reported 0.95.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The null hypothesis is documented correctly: the null is that `x` has
        a unit root, and it is rejected for small values of the statistic. The
@@ -4520,14 +4595,14 @@ look-up table. The actual p-value is {direction} than the p-value returned.
         warnings.warn(
             warn_msg.format(direction=direction),
             InterpolationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     crit_dict = {
-        "10%": inter_crit[0, 3],
-        "5%": inter_crit[0, 2],
-        "2.5%": inter_crit[0, 1],
-        "1%": inter_crit[0, 0],
+        "10%": float(inter_crit[0, 3]),
+        "5%": float(inter_crit[0, 2]),
+        "2.5%": float(inter_crit[0, 1]),
+        "1%": float(inter_crit[0, 0]),
     }
 
     if store:
@@ -4542,14 +4617,14 @@ look-up table. The actual p-value is {direction} than the p-value returned.
     if result_object is None:
         warnings.warn(
             "range_unit_root_test currently returns a plain tuple whose "
-            "length depends on the store argument. In release 0.16 or "
+            "length depends on the store argument. In release 0.17 or "
             "after July 2027, whichever is later, the default behavior "
             "will switch to always returning a RURResult. "
             "Set result_object=True to switch now, or "
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object:
         return RURResult(rur_stat, p_value, crit_dict, rstore)
@@ -4759,7 +4834,7 @@ class ZivotAndrewsUnitRoot:
         # ZA cv table contains quantiles multiplied by 100
         pvalue = np.interp(stat, stats, pcnts) / 100.0
         cv = [1.0, 5.0, 10.0]
-        crit_value = np.interp(cv, pcnts, stats)
+        crit_value = np.interp(cv, pcnts, stats).tolist()
         cvdict = {
             "1%": crit_value[0],
             "5%": crit_value[1],
@@ -5025,6 +5100,7 @@ class ZivotAndrewsUnitRoot:
         df_resid = nreg - (k_fixed + ndummy + 1)
         return r_level_endog / np.sqrt(ssr / df_resid)
 
+    @_returns_python_scalars
     def run(self, x, trim=0.15, maxlag=None, regression="c", autolag="AIC"):
         """
         Zivot-Andrews structural-break unit-root test
@@ -5047,7 +5123,7 @@ class ZivotAndrewsUnitRoot:
             lag search, or the number of lags if autolag is None. Use 0 for
             a test without lagged differences.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                With autolag=None, the default is the same as with a lag
                search. It was int(12 * (nobs / 100) ** (1 / 4)), which is
@@ -5083,7 +5159,7 @@ class ZivotAndrewsUnitRoot:
             The index of x of the last observation before the endogenously
             calculated break, for all three models.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                With ``regression="t"``, ``bpidx`` is the last observation
                before the break, as with "c" and "ct". It used to be the
@@ -5116,7 +5192,7 @@ class ZivotAndrewsUnitRoot:
         and ``nobs - trimcnt - 1`` for all three models, where
         ``trimcnt = int(trim * nobs)``.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            These break periods are skipped. They used to give a NaN or
            meaningless statistic, or raise, when the number of lags was not

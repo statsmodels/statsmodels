@@ -1,0 +1,3 @@
+- ``bw_normal_reference`` is listed among the bandwidth functions of
+  ``statsmodels.nonparametric.bandwidths`` in the documentation and has an
+  API page. :pr:`11852`

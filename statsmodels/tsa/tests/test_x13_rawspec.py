@@ -7,7 +7,6 @@ stub, and the errors raised when no binary is found, so they live here and run
 everywhere.
 """
 
-from statsmodels.compat.pandas import MONTH_END, QUARTER_END, YEAR_END
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import json
@@ -952,7 +951,7 @@ ENDOG_FORMS = {
     ),
     "datetime_quarter_end": (
         lambda: _quarterly_endog().set_axis(
-            pd.date_range("1959-09-30", periods=8, freq=QUARTER_END)
+            pd.date_range("1959-09-30", periods=8, freq="QE")
         ),
         {},
         4,
@@ -979,7 +978,7 @@ ENDOG_FORMS = {
     ),
     "datetime_month_end": (
         lambda: _quarterly_endog().set_axis(
-            pd.date_range("1959-07-31", periods=8, freq=MONTH_END)
+            pd.date_range("1959-07-31", periods=8, freq="ME")
         ),
         {},
         12,
@@ -1062,7 +1061,7 @@ def test_spec_endog_int_and_long_name(no_x12):
         pd.date_range("2000-01-02", periods=8, freq="W"),
         pd.period_range("2000-01-02", periods=8, freq="W"),
         pd.date_range("2000-01-01", periods=8, freq="D"),
-        pd.date_range("2000-12-31", periods=8, freq=YEAR_END),
+        pd.date_range("2000-12-31", periods=8, freq="YE"),
         pd.period_range("2000", periods=8, freq="Y"),
     ],
     ids=["weekly", "weekly_period", "daily", "annual", "annual_period"],
@@ -1291,3 +1290,26 @@ def test_process_closed_on_error(stub_run_spec, tmp_path):
     # the process is closed and waited for, and its files are removed
     assert [process.exited for process in processes] == [True]
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "name, title", [("gdp", "gdp"), (None, "Unnamed Series"), ("", "Unnamed Series")]
+)
+def test_spec_series_title(no_x12, name, title):
+    spec = x13.x13_arima_analysis(_monthly_endog().rename(name), speconly=True)
+
+    # the last two options of the series spec
+    assert f'\ntitle="{title}"\nname="{title}"\n' in spec[: spec.index("}")]
+
+
+def test_run_spec_meta_and_datameta():
+    with (
+        pytest.warns(
+            FutureWarning, match="meta and datameta arguments of run_spec"
+        ) as record,
+        pytest.raises(ValueError, match="Cannot specify both meta and datameta"),
+    ):
+        x13.run_spec("x12dummy", "spec", meta=True, datameta=True)
+
+    # the warning points at the caller
+    assert [warning.filename for warning in record] == [__file__]

@@ -81,4 +81,4 @@ You may find answers for questions that have not yet been added here on GitHub
 under the `FAQ issues tag <https://github.com/statsmodels/statsmodels/labels/FAQ>`_.
 If not, please ask your question on stackoverflow using the
 `statsmodels tag <https://stackoverflow.com/questions/tagged/statsmodels>`_ or
-on the `mailing list <https://groups.google.com/forum/#!forum/pystatsmodels>`_.
+on the `mailing list <https://groups.google.com/g/pystatsmodels>`_.

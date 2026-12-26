@@ -1,0 +1,6 @@
+- ``forrt``, ``revrt`` and ``silverman_transform`` in
+  ``statsmodels.nonparametric.kdetools`` are deprecated and will be removed
+  after statsmodels 0.18 is released. Nothing in statsmodels uses them since
+  the FFT kernel density estimate interpolates from an extended grid. The
+  warnings of ``forrt`` and ``revrt`` give the ``numpy.fft`` expressions that
+  compute the same values. :pr:`11875`

@@ -1,0 +1,6 @@
+- ``bootstrap`` of the results of models based on
+  :class:`~statsmodels.base.model.GenericLikelihoodModel` resamples the
+  arrays with one row per observation among the keyword arguments of the
+  model, such as an offset, with the same rows as ``endog`` and ``exog``.
+  They were passed on unchanged, so the bootstrap estimates were wrong.
+  Bootstrap results of models with such arrays change. :pr:`11615`

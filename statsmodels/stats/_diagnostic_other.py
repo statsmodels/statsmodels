@@ -150,21 +150,56 @@ press, 2010.
 
 """
 
+import warnings
+
 import numpy as np
 from scipy import stats
 
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._decorators import (
+    _python_scalar,
+    _returns_python_scalars,
+    cache_readonly,
+)
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class ResultsGeneric:
+    """
+    Generic container for test results
+
+    Parameters
+    ----------
+    **kwds
+        Keyword arguments, each attached as an attribute of the instance.
+    """
 
     def __init__(self, **kwds):
-        self.__dict__.update(kwds)
+        self.__dict__.update({k: _python_scalar(v) for k, v in kwds.items()})
 
 
 class TestResults(ResultsGeneric):
+    """
+    Results of the three versions of the score test of :func:`lm_test_glm`
+
+    Parameters
+    ----------
+    c1 : float
+        Score statistic that assumes that the variance function is
+        correctly specified, including a scale of one.
+    pval1 : float
+        p-value of `c1` based on the chi-square distribution.
+    c2 : float
+        Score statistic robust to over- or underdispersion, i.e., the
+        variance is correctly specified up to a scale factor.
+    pval2 : float
+        p-value of `c2` based on the chi-square distribution.
+    c3 : float
+        Score statistic robust to any heteroscedasticity.
+    pval3 : float
+        p-value of `c3` based on the chi-square distribution.
+    """
 
     def __init__(self, c1, pval1, c2, pval2, c3, pval3):
         self.c1 = c1
@@ -175,6 +210,15 @@ class TestResults(ResultsGeneric):
         self.pval3 = pval3
 
     def summary(self):
+        """
+        Text summary of the three versions of the score test
+
+        Returns
+        -------
+        str
+            The statistic and p-value of each version of the test and the
+            assumptions under which each version is valid.
+        """
         txt = "Specification Test (LM, score)\n"
         stat = [self.c1, self.c2, self.c3]
         pval = [self.pval1, self.pval2, self.pval3]
@@ -202,12 +246,26 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
     ----------
     result : GLMResults instance
         results instance with the constrained model
+        Models with ``freq_weights`` or ``var_weights`` are not supported.
+
+        .. versionchanged:: 0.16.0
+
+           A model with ``freq_weights`` or ``var_weights`` raises
+           NotImplementedError. The weights were ignored, so that the
+           statistics were wrong.
     exog_extra : array_like or None
-        additional exogenous variables for variable addition test
+        additional exogenous variables for variable addition test, 2-D
+        (nobs, k_extra) or 1-D for a single variable.
         This can be set to None if mean_deriv is provided.
+
+        .. versionchanged:: 0.16.0
+
+           A 1-D `exog_extra` is a single variable. It was broadcast to an
+           (nobs, nobs) array and gave a wrong statistic.
     mean_deriv : None or array_like, optional
         Extra moment condition that correspond to the partial derivative of
-        a mean function with respect to some parameters.
+        a mean function with respect to some parameters, 2-D
+        (nobs, k_extra) or 1-D for a single parameter.
 
     Returns
     -------
@@ -237,13 +295,18 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
     and other articles and text book by Wooldridge
     """
 
-    if hasattr(result, "_result"):
-        res = result._result
-    else:
-        res = result
+    # the results instance without the pandas wrapper, which would return
+    # residuals as Series for a model with pandas data
+    res = getattr(result, "_results", result)
 
     mod = result.model
     nobs = mod.endog.shape[0]
+    # the auxiliary regressions do not use the weights
+    for weights in ["freq_weights", "var_weights"]:
+        if getattr(mod, f"_has_{weights}", False):
+            raise NotImplementedError(
+                f"lm_test_glm does not support models with {weights}."
+            )
 
     # mean_func = mod.family.link.inverse
     dlinkinv = mod.family.link.inverse_deriv
@@ -255,14 +318,12 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
     var_func = mod.family.variance
 
     x = result.model.exog
-    x2 = exog_extra
+    # a 1-dim exog_extra or mean_deriv is a single column
+    x2 = array_like(exog_extra, "exog_extra", ndim=2, optional=True)
+    mean_deriv = array_like(mean_deriv, "mean_deriv", ndim=2, optional=True)
 
     # test omitted
-    try:
-        lin_pred = res.predict(which="linear")
-    except TypeError:
-        # TODO: Standardized to which="linear" and remove linear kwarg
-        lin_pred = res.predict(linear=True)
+    lin_pred = res.predict(which="linear")
     dm_incl = dm(x, lin_pred)
     if x2 is not None:
         dm_excl = dm(x2, lin_pred)
@@ -308,6 +369,7 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
     return tres
 
 
+@_returns_python_scalars
 def cm_test_robust(resid, resid_deriv, instruments, weights=1):
     """
     Score/lagrange multiplier of Wooldridge
@@ -332,7 +394,8 @@ def cm_test_robust(resid, resid_deriv, instruments, weights=1):
     weights : array_like, optional
         This is a weights function as used in WLS. The moment
         restrictions are multiplied by weights. This corresponds to the
-        inverse of the variance in a heteroskedastic model.
+        inverse of the variance in a heteroskedastic model. Either a
+        scalar or nobs weights, (nobs,) or (nobs, 1).
 
     Returns
     -------
@@ -369,9 +432,10 @@ def cm_test_robust(resid, resid_deriv, instruments, weights=1):
 
     from statsmodels.stats.multivariate_tools import partial_project
 
-    w_sqrt = np.sqrt(weights)
-    if np.size(weights) > 1:
-        w_sqrt = w_sqrt[:, None]
+    w_sqrt = np.sqrt(np.asarray(weights))
+    if w_sqrt.size > 1:
+        # one weight per observation, as a column
+        w_sqrt = w_sqrt.reshape(-1, 1)
     pp = partial_project(instruments * w_sqrt, resid_deriv * w_sqrt)
     mom_resid = pp.resid
 
@@ -394,6 +458,7 @@ def cm_test_robust(resid, resid_deriv, instruments, weights=1):
     return stat, pval, stat2
 
 
+@_returns_python_scalars
 def lm_robust(score, constraint_matrix, score_deriv_inv, cov_score, cov_params=None):
     """
     General formula for score/LM test
@@ -456,7 +521,10 @@ def lm_robust(score, constraint_matrix, score_deriv_inv, cov_score, cov_params=N
     return lm_stat  # , lm_stat2
 
 
-def lm_robust_subset(score, k_constraints, score_deriv_inv, cov_score):
+@_returns_python_scalars
+def lm_robust_subset(
+    score, k_constraints, score_deriv=None, cov_score=None, *, score_deriv_inv=None
+):
     """
     General formula for score/LM test
 
@@ -464,24 +532,40 @@ def lm_robust_subset(score, k_constraints, score_deriv_inv, cov_score):
     of parameters
 
     `params_1 = value`, where params_1 is a subset of the unconstrained
-    parameter vector.
+    parameter vector. The constrained parameters are the last
+    `k_constraints` elements of the parameter vector.
 
     It is assumed that all arrays are evaluated at the constrained estimates.
 
     Parameters
     ----------
-    score : ndarray, 1-D
-        derivative of objective function at estimated parameters
-        of constrained model
+    score : ndarray, 1-D (k_constraints,)
+        Derivative of the objective function with respect to the
+        constrained parameters, evaluated at the estimated parameters of
+        the constrained model. The derivative with respect to the other
+        parameters is zero at these estimates and is not included.
     k_constraints : int
         number of constraints
-    score_deriv_inv : ndarray, symmetric, square
-        inverse of second derivative of objective function
+    score_deriv : ndarray, symmetric, square
+        Second derivative of the objective function with respect to all
+        parameters, i.e., the Hessian.
         TODO: could be OPG or any other estimator if information matrix
         equality holds
+
+        .. versionchanged:: 0.16.0
+
+           Renamed from ``score_deriv_inv``. The argument is the Hessian and
+           not its inverse.
     cov_score : ndarray, symmetric, square
-        covariance matrix of the score. This is the inner part of a sandwich
-        estimator.
+        covariance matrix of the score with respect to all parameters.
+        This is the inner part of a sandwich estimator.
+    score_deriv_inv : ndarray, symmetric, square, optional
+        Deprecated name of `score_deriv`.
+
+        .. deprecated:: 0.16.0
+
+           ``score_deriv_inv`` is deprecated and will be removed in
+           statsmodels 0.18.0. Use ``score_deriv`` instead.
 
     Returns
     -------
@@ -495,6 +579,23 @@ def lm_robust_subset(score, k_constraints, score_deriv_inv, cov_score):
     The implementation is based on Boos 1992 section 4.1. The same derivation
     is also in other articles and in text books.
     """
+    if score_deriv_inv is not None:
+        if score_deriv is not None:
+            raise TypeError(
+                "score_deriv_inv is the deprecated name of score_deriv. Pass "
+                "only score_deriv."
+            )
+        warnings.warn(
+            "score_deriv_inv is deprecated and will be removed in statsmodels "
+            "0.18.0. Use score_deriv instead, the argument is the Hessian and "
+            "not its inverse.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        score_deriv = score_deriv_inv
+    for name, value in [("score_deriv", score_deriv), ("cov_score", cov_score)]:
+        if value is None:
+            raise TypeError(f"lm_robust_subset() missing required argument: '{name}'")
 
     # Notation in Boos
     # score `S = sum (s_i)
@@ -509,8 +610,8 @@ def lm_robust_subset(score, k_constraints, score_deriv_inv, cov_score):
     # submatrices of score_deriv/hessian
     # these are I22 and I12 in Boos
     # h_uu = score_deriv[-k_constraints:, -k_constraints:]
-    h_uu = score_deriv_inv[:-k_constraints, :-k_constraints]
-    h_cu = score_deriv_inv[-k_constraints:, :-k_constraints]
+    h_uu = score_deriv[:-k_constraints, :-k_constraints]
+    h_cu = score_deriv[-k_constraints:, :-k_constraints]
 
     # TODO: pinv or solve ?
     tmp_proj = h_cu.dot(np.linalg.inv(h_uu))
@@ -537,6 +638,7 @@ def lm_robust_subset(score, k_constraints, score_deriv_inv, cov_score):
     return lm_stat, pval  # , lm_stat2
 
 
+@_returns_python_scalars
 def lm_robust_subset_parts(
     score,
     k_constraints,
@@ -613,6 +715,7 @@ def lm_robust_subset_parts(
     return lm_stat, pval
 
 
+@_returns_python_scalars
 def lm_robust_reparameterized(score, params_deriv, score_deriv, cov_score):
     """
     Robust generalized score test for transformed parameters
@@ -689,19 +792,23 @@ def conditional_moment_test_generic(
     ----------
     mom_test : ndarray, 2-D (nobs, k_constraints)
         moment conditions that will be tested to be zero
-    mom_test_deriv : ndarray, 2-D, square (k_constraints, k_constraints)
+    mom_test_deriv : ndarray or None, 2-D (k_constraints, k_params)
         derivative of moment conditions under test with respect to the
         parameters of the model summed over observations.
+        Not used if `mom_incl` is None.
     mom_incl : None or ndarray, 2-D (nobs, k_params)
         moment conditions that where use in estimation, assumed to be zero
         This is score_obs in the case of (Q)MLE
-    mom_incl_deriv : ndarray, 2-D, square (k_params, k_params)
+    mom_incl_deriv : ndarray or None, 2-D, square (k_params, k_params)
         derivative of moment conditions of estimator summed over observations
         This is the information matrix or Hessian in the case of (Q)MLE.
+        Not used if `mom_incl` is None.
     var_mom_all : None or ndarray, 2-D, (k, k) with k = k_constraints + k_params, optional
         Expected product or variance of the joint (column_stacked) moment
         conditions. The stacking should have the variance of the moment
         conditions under test in the first k_constraint rows and columns.
+        If `mom_incl` is None, then it is the (k_constraints, k_constraints)
+        variance of the moment conditions under test only.
         If it is None, then it will be estimated based on cov_type.
         I think: This is the Hessian of the extended or alternative model
         under full MLE and score test assuming information matrix identity
@@ -717,7 +824,14 @@ def conditional_moment_test_generic(
     -------
     res : ResultsGeneric instance
         Instance with attributes ``var_cm``, ``stat_cmt``, ``pval_cmt``,
-        ``tvalues`` and ``pvalues``.
+        ``tvalues`` and ``pvalues``. ``tvalues`` are the z-statistics of
+        the individual moment conditions under test and ``pvalues`` their
+        two-sided p-values based on the normal distribution.
+
+        .. versionchanged:: 0.16.0
+
+           ``pvalues`` are two-sided. They were ``norm.sf(abs(tvalues))``,
+           half of the two-sided p-value.
 
     Notes
     -----
@@ -764,7 +878,7 @@ def conditional_moment_test_generic(
     # normal test of individual components
     se = np.sqrt(np.diag(var_cm))
     tvalues = mom_test_sum / se
-    pvalues = stats.norm.sf(np.abs(tvalues))
+    pvalues = 2 * stats.norm.sf(np.abs(tvalues))
 
     res = ResultsGeneric(
         var_cm=var_cm,
@@ -777,6 +891,7 @@ def conditional_moment_test_generic(
     return res
 
 
+@_returns_python_scalars
 def conditional_moment_test_regression(
     mom_test,
     mom_test_deriv=None,
@@ -789,6 +904,14 @@ def conditional_moment_test_regression(
 ):
     """
     Generic conditional moment test based artificial regression
+
+    .. deprecated:: 0.16.0
+
+       conditional_moment_test_regression is deprecated and will be removed
+       in statsmodels 0.18.0. Use :func:`conditional_moment_test_generic`
+       instead. With ``cov_type="OPG"``, it gives the same statistic when
+       the derivatives of the moment conditions are the outer product
+       estimates ``mom_test.T @ mom_incl`` and ``mom_incl.T @ mom_incl``.
 
     this is very experimental, no options implemented yet
 
@@ -837,6 +960,12 @@ def conditional_moment_test_regression(
     pval : float
         p-value of the test based on the chi-square distribution.
     """
+    warnings.warn(
+        "conditional_moment_test_regression is deprecated and will be removed "
+        "in statsmodels 0.18.0. Use conditional_moment_test_generic instead.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
     # so far coded from memory
     nobs, k_constraints = mom_test.shape
 
@@ -861,7 +990,58 @@ def conditional_moment_test_regression(
     return statistic, pval
 
 
-class CMTNewey:
+class _CMTBase:
+    """
+    Tests of the moment constraints, shared by CMTNewey and CMTTauchen
+
+    Subclasses define `moments_constraint` and `cov_mom_constraints`.
+    """
+
+    @cache_readonly
+    def rank_cov_mom_constraints(self):
+        return np.linalg.matrix_rank(self.cov_mom_constraints)
+
+    def ztest(self):
+        """
+        Statistic and p-value of separate moment test
+
+        currently two sided test only
+
+        Returns
+        -------
+        stat : ndarray
+            z-statistics for each moment.
+        pval : ndarray
+            two-sided p-values based on the normal distribution.
+
+        Notes
+        -----
+        TODO: This can use generic ztest/ttest features and return
+        ContrastResults
+        """
+        diff = self.moments_constraint
+        bse = np.sqrt(np.diag(self.cov_mom_constraints))
+
+        # Newey uses a generalized inverse
+        stat = diff / bse
+        pval = stats.norm.sf(np.abs(stat)) * 2
+        return stat, pval
+
+    @cache_readonly
+    def chisquare(self):
+        """statistic, p-value and degrees of freedom of joint moment test"""
+        diff = self.moments_constraint
+        cov = self.cov_mom_constraints
+
+        # Newey uses a generalized inverse
+        stat = diff.T.dot(np.linalg.pinv(cov).dot(diff))
+        # df is the rank, which allows for redundant moment constraints
+        df = self.rank_cov_mom_constraints
+        pval = stats.chi2.sf(stat, df)  # Theorem 1
+        return stat, pval, df
+
+
+class CMTNewey(_CMTBase):
     """
     Generic moment test for GMM
 
@@ -990,50 +1170,8 @@ class CMTNewey:
 
         return transf.dot(self.asy_cov_moments).dot(transf.T)
 
-    @cache_readonly
-    def rank_cov_mom_constraints(self):
-        return np.linalg.matrix_rank(self.cov_mom_constraints)
 
-    def ztest(self):
-        """
-        Statistic and p-value of separate moment test
-
-        currently two sided test only
-
-        Returns
-        -------
-        stat : ndarray
-            z-statistics for each moment.
-        pval : ndarray
-            two-sided p-values based on the normal distribution.
-
-        Notes
-        -----
-        TODO: This can use generic ztest/ttest features and return
-        ContrastResults
-        """
-        diff = self.moments_constraint
-        bse = np.sqrt(np.diag(self.cov_mom_constraints))
-
-        # Newey uses a generalized inverse
-        stat = diff / bse
-        pval = stats.norm.sf(np.abs(stat)) * 2
-        return stat, pval
-
-    @cache_readonly
-    def chisquare(self):
-        """statistic, p-value and degrees of freedom of joint moment test"""
-        diff = self.moments_constraint
-        cov = self.cov_mom_constraints
-
-        # Newey uses a generalized inverse
-        stat = diff.T.dot(np.linalg.pinv(cov).dot(diff))
-        df = self.rank_cov_mom_constraints
-        pval = stats.chi2.sf(stat, df)  # Theorem 1
-        return stat, pval, df
-
-
-class CMTTauchen:
+class CMTTauchen(_CMTBase):
     """
     Generic moment tests or conditional moment tests for Quasi-MLE
 
@@ -1067,6 +1205,8 @@ class CMTTauchen:
         self.score = score
         self.score_deriv = score_deriv
         self.moments = moments
+        # moments are already the moment constraints
+        self.moments_constraint = moments
         self.moments_deriv = moments_deriv
         self.cov_moments_all = cov_moments
 
@@ -1088,48 +1228,3 @@ class CMTTauchen:
     @cache_readonly
     def cov_mom_constraints(self):
         return self.cov_params_all[self.k_params :, self.k_params :]
-
-    @cache_readonly
-    def rank_cov_mom_constraints(self):
-        return np.linalg.matrix_rank(self.cov_mom_constraints)
-
-    # TODO: not DRY, just copied from CMTNewey
-    def ztest(self):
-        """
-        Statistic and p-value of separate moment test
-
-        currently two sided test only
-
-        Returns
-        -------
-        stat : ndarray
-            z-statistics for each moment.
-        pval : ndarray
-            two-sided p-values based on the normal distribution.
-
-        Notes
-        -----
-        TODO: This can use generic ztest/ttest features and return
-        ContrastResults
-        """
-        diff = self.moments
-        bse = np.sqrt(np.diag(self.cov_mom_constraints))
-
-        # Newey uses a generalized inverse
-        stat = diff / bse
-        pval = stats.norm.sf(np.abs(stat)) * 2
-        return stat, pval
-
-    @cache_readonly
-    def chisquare(self):
-        """statistic, p-value and degrees of freedom of joint moment test"""
-        diff = self.moments  # moments are already the moment constraints
-        cov = self.cov_mom_constraints
-
-        # Newey uses a generalized inverse, we use it also here
-        stat = diff.T.dot(np.linalg.pinv(cov).dot(diff))
-        # df = self.k_moments_test
-        # We allow for redundant mom_constraints:
-        df = self.rank_cov_mom_constraints
-        pval = stats.chi2.sf(stat, df)
-        return stat, pval, df

@@ -7,12 +7,24 @@ Author: josef-pktd
 TODO : add class for better reuse of results
 """
 
+import warnings
+
 import numpy as np
+
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def pca(data, keepdim=0, normalize=0, demean=True):
     """principal components with eigenvector decomposition
     similar to princomp in matlab
+
+    .. deprecated:: 0.16.0
+
+       ``pca`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use :class:`statsmodels.multivariate.pca.PCA` instead. It
+       is known to return complex arrays, with zero imaginary parts, on
+       recent NumPy versions, and an ``xreduced`` that is not a
+       reconstruction of the data when ``normalize`` is true.
 
     Parameters
     ----------
@@ -45,6 +57,13 @@ def pca(data, keepdim=0, normalize=0, demean=True):
     pcasvd : principal component analysis using svd
 
     """
+    warnings.warn(
+        "statsmodels.sandbox.tools.tools_pca.pca is deprecated and will be "
+        "removed in statsmodels 0.18.0. Use "
+        "statsmodels.multivariate.pca.PCA instead.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
     x = np.array(data)
     # make copy so original does not change, maybe not necessary anymore
     if demean:
@@ -85,6 +104,12 @@ def pca(data, keepdim=0, normalize=0, demean=True):
 def pcasvd(data, keepdim=0, demean=True):
     """principal components with svd
 
+    .. deprecated:: 0.16.0
+
+       ``pcasvd`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use :class:`statsmodels.multivariate.pca.PCA` with
+       ``method="svd"`` instead.
+
     Parameters
     ----------
     data : ndarray, 2d
@@ -115,6 +140,13 @@ def pcasvd(data, keepdim=0, demean=True):
     This does not have yet the normalize option of pca.
 
     """
+    warnings.warn(
+        "statsmodels.sandbox.tools.tools_pca.pcasvd is deprecated and will be "
+        "removed in statsmodels 0.18.0. Use "
+        'statsmodels.multivariate.pca.PCA with method="svd" instead.',
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
     nobs, nvars = data.shape
     # print nobs, nvars, keepdim
     x = np.array(data)

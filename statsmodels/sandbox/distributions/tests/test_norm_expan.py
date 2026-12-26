@@ -14,6 +14,10 @@ from scipy import stats
 
 from statsmodels.sandbox.distributions.extras import NormExpan_gen
 
+pytestmark = pytest.mark.filterwarnings(
+    r"ignore:statsmodels\.sandbox\.distributions\.extras\.NormExpan_gen is "
+    "deprecated:FutureWarning"
+)
 
 class CheckDistribution:
 

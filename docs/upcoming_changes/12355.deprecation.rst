@@ -1,0 +1,7 @@
+- ``varfilter``, ``varinversefilter``, ``vargenerate``, ``padone``,
+  ``trimone``, ``ar2full`` and ``ar2lhs`` in ``statsmodels.tsa.varma_process``
+  are deprecated and will be removed after statsmodels 0.18 is released.
+  Nothing in statsmodels uses these helper functions. Calling them gives a
+  ``FutureWarning`` that names a replacement where one exists, for example
+  ``VARProcess(-ar[1:], None, None).ma_rep(nobs)`` for ``varinversefilter``
+  and ``numpy.pad`` for ``padone``. :pr:`12355`

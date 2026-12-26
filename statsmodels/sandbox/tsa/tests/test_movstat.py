@@ -5,10 +5,22 @@ The moving-mean/variance/moment regression values below are ported from the
 hand-verified `if __name__ == "__main__":` self-test block that used to be
 the only check this module had.
 """
-import numpy as np
-from numpy.testing import assert_array_almost_equal, assert_array_equal, assert_equal
-import pytest
+import importlib
+import warnings
 
+import numpy as np
+from numpy.testing import (
+    assert_allclose,
+    assert_array_almost_equal,
+    assert_array_equal,
+    assert_equal,
+)
+import pandas as pd
+import pytest
+from scipy import ndimage
+
+import statsmodels.sandbox.tsa
+from statsmodels.sandbox.tsa import movstat
 from statsmodels.sandbox.tsa.movstat import (
     expandarr,
     movmean,
@@ -16,6 +28,70 @@ from statsmodels.sandbox.tsa.movstat import (
     movorder,
     movvar,
 )
+
+pytestmark = pytest.mark.filterwarnings(
+    r"ignore:statsmodels\.sandbox\.tsa\.movstat\."
+    "(expandarr|movorder|movmean|movvar|movmoment) is deprecated:FutureWarning"
+)
+
+_X = np.random.default_rng(1234).standard_normal(30).cumsum()
+
+
+def _replacement_expandarr():
+    return np.pad(_X, 4, mode="edge")
+
+
+def _replacement_movorder():
+    # lagged window of size 5: origin (5 - 1) // 2
+    return ndimage.rank_filter(_X, 1, size=5, mode="nearest", origin=2)
+
+
+def _replacement_movmean():
+    return ndimage.uniform_filter1d(_X, 5, mode="nearest", origin=2)
+
+
+def _replacement_movvar():
+    # pandas has no edge padding, so compare from the first full window
+    return np.r_[np.full(4, np.nan), pd.Series(_X).rolling(5).var(ddof=0)[4:]]
+
+
+def _replacement_movmoment():
+    return ndimage.uniform_filter1d(_X**3, 5, mode="nearest", origin=2)
+
+
+@pytest.mark.parametrize(
+    "name, call, replacement",
+    [
+        ("expandarr", lambda: expandarr(_X, 4), _replacement_expandarr),
+        ("movorder", lambda: movorder(_X, 1, windsize=5), _replacement_movorder),
+        ("movmean", lambda: movmean(_X, 5), _replacement_movmean),
+        ("movvar", lambda: movvar(_X, 5), _replacement_movvar),
+        ("movmoment", lambda: movmoment(_X, 3, 5), _replacement_movmoment),
+    ],
+)
+def test_deprecated(name, call, replacement):
+    with pytest.warns(FutureWarning) as rec:
+        result = call()
+    # exactly one warning, for the name that was called, at the caller
+    assert len(rec) == 1
+    assert rec[0].message.args[0].startswith(
+        f"statsmodels.sandbox.tsa.movstat.{name} is deprecated"
+    )
+    assert rec[0].filename == __file__
+    # the replacement named in the message gives the same values
+    expected = replacement()
+    valid = ~np.isnan(expected)
+    assert_allclose(result[valid], expected[valid], rtol=1e-12)
+
+
+def test_import_does_not_warn():
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        importlib.reload(movstat)
+        importlib.reload(statsmodels.sandbox.tsa)
+    assert not [w for w in rec if issubclass(w.category, FutureWarning)]
+    # the package still re-exports the deprecated functions
+    assert statsmodels.sandbox.tsa.movmean is movstat.movmean
 
 
 def test_expandarr_1d():
@@ -267,6 +343,9 @@ def test_movmean_leading_window_100_matches_regression_values():
     # *both* ends, and the output is longer than the input (107 vs 100)
     # since the trailing padded region is also returned. Compare against
     # the full pre-verified reference array (no closed-form formula).
+    # These 107 values are the known behaviour of the deprecated movmean, not
+    # a reference: a leading moving mean of 100 values has 100 values, and
+    # the first one is the mean of x[:10], 4.5.
     x = np.arange(100)
     result = movmean(x, 10, "leading")
     assert_equal(len(result), 107)

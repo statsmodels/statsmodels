@@ -1,0 +1,4 @@
+- A frozen ``DiscretizedCount``, as created by calling the distribution
+  (``dist(2.0)``) or by ``DiscretizedModel.get_distr``, keeps ``d_offset`` and
+  ``add_scale``. It used the defaults 0 and True, so the offset was ignored and
+  with ``add_scale=False`` it required a scale and failed. :pr:`12002`

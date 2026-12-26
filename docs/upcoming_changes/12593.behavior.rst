@@ -1,0 +1,5 @@
+- The information criteria, ``is_stable`` and the hypothesis tests of ``VAR``
+  results, and the scalar results and parameters of ``ExponentialSmoothing``,
+  ``ETSModel`` and ``ThetaModel``, are Python floats or bools instead of NumPy
+  scalars. NumPy methods are not available, use ``round(res.aic, 2)`` instead
+  of ``res.aic.round(2)``. :pr:`12593`

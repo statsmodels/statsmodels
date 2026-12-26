@@ -1,0 +1,10 @@
+- ``confint_poisson_2indep(compare="ratio", method="mover")`` returns an upper
+  limit of inf where the confidence set of the ratio is unbounded, for example
+  for a zero second count, and a lower limit of 0 where it contains 0. These
+  limits were nan or negative. :pr:`12172`
+- ``summary_table`` of WLS results uses the weights: the standard error of the
+  predicted mean and the mean confidence interval are those of
+  ``get_prediction``, and the standard error of the residual matches the
+  studentized residual. For OLS results with a robust covariance the standard
+  error of the mean and its interval are now robust, as the prediction interval
+  was. :pr:`12172`

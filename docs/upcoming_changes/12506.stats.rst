@@ -1,0 +1,6 @@
+- ``effectsize_2proportions`` returns ``float64`` results for nullable data,
+  such as ``Int64``. With ``statistic="arcsin"``, the variance of a study with
+  a missing count is finite, as it is for a nan in float data. :pr:`12506`
+- ``S_hac_simple`` and ``S_white_simple`` use a scalar as a single observation
+  and return a (1, 1) array. ``S_hac_simple`` raised an ``IndexError`` and
+  ``S_white_simple`` returned a scalar. :pr:`12506`

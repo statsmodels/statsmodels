@@ -1,0 +1,8 @@
+- The modified gamma kernel, ``kernel_type="gamma2"`` of
+  :func:`~statsmodels.nonparametric.kernels_asymmetric.pdf_kernel_asym` and
+  :func:`~statsmodels.nonparametric.kernels_asymmetric.cdf_kernel_asym`, used
+  the shape ``(x / bw)**2 + 1`` instead of ``(x / bw)**2 / 4 + 1`` for
+  ``0 <= x < 2 * bw``. The shape jumped at ``x = 2 * bw``, and the estimates
+  for ``x < 2 * bw`` used kernels centered far to the right of ``x``. The
+  density and cdf estimates for ``0 < x < 2 * bw`` change. The estimates at
+  ``x = 0`` and for ``x >= 2 * bw`` do not. :pr:`11826`

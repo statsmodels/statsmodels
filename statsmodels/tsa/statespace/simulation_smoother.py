@@ -8,12 +8,13 @@ from statsmodels.compat.pandas import deprecate_kwarg
 
 import numpy as np
 
+from statsmodels.tools._validation import bool_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import string_like
 
 from . import tools
 from .cfa_simulation_smoother import CFASimulationSmoother
 from .kalman_smoother import KalmanSmoother
+from .representation import _check_explosive_stationary
 
 SIMULATION_STATE = 0x01
 SIMULATION_DISTURBANCE = 0x04
@@ -107,6 +108,12 @@ class SimulationSmoother(KalmanSmoother):
         \*\*kwargs
             Additional keyword arguments. Present so that calls to this method
             can use \*\*kwargs without clearing out additional arguments.
+
+        Returns
+        -------
+        int
+            The simulation output bitmask. If none of the options are given,
+            this is the smoother output bitmask.
         """
         # If we do not explicitly have simulation_output, try to get it from
         # kwargs
@@ -193,6 +200,7 @@ class SimulationSmoother(KalmanSmoother):
             out = out + (simulator,)
         return out
 
+    @deprecate_kwarg("random_state", "rng")
     def simulator(self, nsimulations, rng=None):
         """
         Retrieve a simulator for the statespace model
@@ -207,6 +215,11 @@ class SimulationSmoother(KalmanSmoother):
             array of ints, a new ``Generator`` is created, seeded with
             `rng`. If `rng` is already a ``Generator`` or ``RandomState``
             instance, that instance is used.
+
+            .. deprecated:: 0.15
+
+               random_state has been deprecated. In-line with SPEC-007, use
+               rng for passing a random number generator or seed.
 
         Returns
         -------
@@ -265,11 +278,11 @@ class SimulationSmoother(KalmanSmoother):
             `rng`. If `rng` is already a ``Generator`` or ``RandomState``
             instance, that instance is used.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                With ``method="cfa"``, the simulations use `rng`. It was
                ignored.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
@@ -353,15 +366,16 @@ class SimulationSmoothResults:
     ----------
     model : Representation
         A Statespace representation
-    simulation_smoother : {{prefix}}SimulationSmoother object
-        The Cython simulation smoother object with which to simulation smooth.
+    simulation_smoother : object
+        The Cython simulation smoother object with which to simulation smooth
+        (for example ``dSimulationSmoother`` for a float64 model).
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         If `rng` is None, a new ``Generator`` is created using fresh
         entropy from the operating system. If `rng` is an int or array
         of ints, a new ``Generator`` is created, seeded with `rng`. If
         `rng` is already a ``Generator`` or ``RandomState`` instance,
         that instance is used.
-    rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+    random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         .. deprecated:: 0.15
 
            random_state has been deprecated. In-line with SPEC-007, use
@@ -420,6 +434,10 @@ class SimulationSmoothResults:
         self._simulated_measurement_disturbance = None
         self._simulated_state_disturbance = None
 
+        # The initialization for which the check of the stationary
+        # initialization of an explosive transition matrix last passed
+        self._explosive_checked = None
+
     @property
     def simulation_output(self):
         return self._simulation_smoother.simulation_output
@@ -434,7 +452,7 @@ class SimulationSmoothResults:
 
     @simulate_state.setter
     def simulate_state(self, value):
-        if bool(value):
+        if bool_like(value, "simulate_state"):
             self.simulation_output = self.simulation_output | SIMULATION_STATE
         else:
             self.simulation_output = self.simulation_output & ~SIMULATION_STATE
@@ -445,7 +463,7 @@ class SimulationSmoothResults:
 
     @simulate_disturbance.setter
     def simulate_disturbance(self, value):
-        if bool(value):
+        if bool_like(value, "simulate_disturbance"):
             self.simulation_output = self.simulation_output | SIMULATION_DISTURBANCE
         else:
             self.simulation_output = self.simulation_output & ~SIMULATION_DISTURBANCE
@@ -456,7 +474,7 @@ class SimulationSmoothResults:
 
     @simulate_all.setter
     def simulate_all(self, value):
-        if bool(value):
+        if bool_like(value, "simulate_all"):
             self.simulation_output = self.simulation_output | SIMULATION_ALL
         else:
             self.simulation_output = self.simulation_output & ~SIMULATION_ALL
@@ -619,7 +637,7 @@ class SimulationSmoothResults:
             same as in the state space model.
         initial_state_variates : array_like, optional
             If specified, this is the state vector at time zero, which should
-            be shaped (`k_states` x 1), where `k_states` is the same as in the
+            be shaped (`k_states`,), where `k_states` is the same as in the
             state space model. If unspecified, but the model has been
             initialized, then that initialization is used. Usually only
             specified if results are to be replicated (e.g., to enforce a seed)
@@ -648,7 +666,7 @@ class SimulationSmoothResults:
             array of ints, a new ``Generator`` is created, seeded with
             `rng`. If `rng` is already a ``Generator`` or ``RandomState``
             instance, that instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
@@ -682,13 +700,22 @@ class SimulationSmoothResults:
         if create_statespace:
             raise ValueError(
                 "The simulation smoother currently cannot replace"
-                " the underlying _{{prefix}}Representation model"
+                " the underlying compiled representation model"
                 " object if it changes (which happens e.g., if the"
                 " dimensions of some system matrices change.)"
             )
 
-        # Initialize the state
-        self.model._initialize_state(prefix=prefix)
+        # Initialize the state. A simulation that only generates data from a
+        # given initial state does not use the initial state covariance, so
+        # it runs also if the stationary initialization does not exist, for
+        # example at a unit root.
+        fixed_initial_state = (
+            initial_state_variates is not None and pretransformed_initial_state_variates
+        )
+        self.model._initialize_state(
+            prefix=prefix,
+            check_stationary=not (fixed_initial_state and self.simulation_output == 0),
+        )
 
         # Draw the (independent) random variates for disturbances in the
         # simulation
@@ -730,5 +757,36 @@ class SimulationSmoothResults:
         else:
             self._simulation_smoother.draw_initial_state_variates(rng)
 
+        # The stationary initialization of an explosive transition matrix is
+        # not a distribution. Only a simulation that generates data from a
+        # given initial state, used as it is, does not use it.
+        if not (
+            initial_state_variates is not None
+            and pretransformed_initial_state_variates
+            and self.simulation_output == 0
+        ):
+            self._check_explosive_stationary(prefix)
+
         # Perform simulation smoothing
         self._simulation_smoother.simulate(simulation_output)
+
+    def _check_explosive_stationary(self, prefix):
+        # The check depends only on the blocks of states with stationary
+        # initialization, the initial state covariance and the first
+        # transition matrix. A check that passed is not repeated for the same
+        # ones, which the repetitions of MLEModel.simulate use.
+        initialization = self.model.initialization
+        initial_state_cov = np.asarray(
+            self.model._statespaces[prefix].initial_state_cov
+        )
+        transition = self.model._representations[prefix]["transition"][..., 0]
+        key = (
+            [tuple(index) for index in initialization._stationary_blocks()],
+            initial_state_cov.tobytes(),
+            transition.tobytes(),
+        )
+        if key != self._explosive_checked:
+            _check_explosive_stationary(
+                initialization, initial_state_cov, transition
+            )
+            self._explosive_checked = key

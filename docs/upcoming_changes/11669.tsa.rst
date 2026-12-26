@@ -1,0 +1,4 @@
+- State space models such as ``SARIMAX`` and ``UnobservedComponents``, and
+  ``ETSModel``, no longer emit a ``DeprecationWarning`` with NumPy 2.6 about
+  passing several requirements as one string to ``numpy.require``.
+  :pr:`11669`

@@ -192,7 +192,7 @@ CASES = [
     ("KDEUnivariate fft", lambda x: KDEUnivariate(x).fit(fft=True).density, (X,), 0),
     (
         "KDEUnivariate weights",
-        lambda w: KDEUnivariate(X).fit(fft=False, weights=w).density,
+        lambda w: KDEUnivariate(X).fit(fft=False, weights=w, bw=0.5).density,
         (WEIGHTS,),
         0,
     ),
@@ -489,9 +489,15 @@ def _as_arrays(res):
 
 
 # ETSModel.fit is cut short to keep the tests fast. Both fits see the same
-# values, so they stop at the same point.
+# values, so they stop at the same point. There, and at the parameters given
+# to ETSModel.smooth, the covariance matrix is often not positive
+# semidefinite.
 @pytest.mark.filterwarnings(
     "ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning"
+)
+@pytest.mark.filterwarnings(
+    "ignore:Covariance matrix is not positive semidefinite"
+    ":statsmodels.tools.sm_exceptions.HessianInversionWarning"
 )
 @pytest.mark.parametrize("func, args, pos, layout", list(_params()))
 def test_array_layout(func, args, pos, layout):

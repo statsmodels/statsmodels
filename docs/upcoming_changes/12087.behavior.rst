@@ -1,0 +1,5 @@
+- ``fit_regularized`` with ``method="elastic_net"`` of a model with both an
+  offset and an exposure, such as a Poisson GLM, added the log of the exposure
+  to the model's offset in place. A second fit and ``predict`` without exog
+  then used the wrong offset, and with pandas 3 a read-only offset raised a
+  ``ValueError``. The model is no longer changed. :pr:`12087`

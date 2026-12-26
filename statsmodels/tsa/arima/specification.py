@@ -7,8 +7,14 @@ License: BSD-3
 import numpy as np
 import pandas as pd
 
+from statsmodels.tools._validation import (
+    PandasWrapper,
+    array_like,
+    dict_like,
+    is_int_like,
+    string_like,
+)
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.validation import string_like
 from statsmodels.tsa.arima.tools import standardize_lag_order, validate_basic
 from statsmodels.tsa.base.tsa_model import TimeSeriesModel
 from statsmodels.tsa.statespace.tools import (
@@ -19,6 +25,17 @@ from statsmodels.tsa.statespace.tools import (
     prepare_trend_spec,
     unconstrain_stationary_univariate as unconstrain,
 )
+
+
+class _SpecificationData(TimeSeriesModel):
+    """
+    The data of a specification
+
+    The model that uses the specification, such as the state space SARIMAX,
+    decides whether complex data are supported.
+    """
+
+    _allow_complex_data = True
 
 
 class SARIMAXSpecification:
@@ -228,6 +245,7 @@ class SARIMAXSpecification:
 
     Examples
     --------
+    >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
     >>> SARIMAXSpecification(order=(1, 0, 2))
     SARIMAXSpecification(order=(1, 0, 2))
 
@@ -251,6 +269,10 @@ class SARIMAXSpecification:
         self.enforce_stationarity = enforce_stationarity
         self.enforce_invertibility = enforce_invertibility
         self.concentrate_scale = concentrate_scale
+        # A NumPy integer such as int8 keeps its dtype in the time trend
+        # arithmetic and overflows there
+        if is_int_like(trend_offset, strict=True):
+            trend_offset = int(trend_offset)
         self.trend_offset = trend_offset
 
         # Validate that we were not given conflicting specifications
@@ -413,7 +435,7 @@ class SARIMAXSpecification:
         if (validate_specification and validate_exog and exog is not None and
                 len(self.trend_poly) > 0 and self.trend_poly[0] == 1):
             # Figure out if we have any constant columns
-            x = np.asanyarray(exog)
+            x = array_like(exog, "exog", dtype=np.floating)
             ptp0 = np.ptp(x, axis=0)
             col_is_const = ptp0 == 0
             nz_const = col_is_const & (x[0] != 0)
@@ -440,11 +462,11 @@ class SARIMAXSpecification:
             self.trend_order = None
             self.trend_degree = None
         elif np.all(self.trend_terms == np.arange(len(self.trend_terms))):
-            self.trend_order = self.trend_terms[-1]
-            self.trend_degree = self.trend_terms[-1]
+            self.trend_order = int(self.trend_terms[-1])
+            self.trend_degree = int(self.trend_terms[-1])
         else:
             self.trend_order = self.trend_terms
-            self.trend_degree = self.trend_terms[-1]
+            self.trend_degree = int(self.trend_terms[-1])
 
         # Handle endog / exog
         # Standardize exog
@@ -463,8 +485,9 @@ class SARIMAXSpecification:
             if exog is None:
                 exog = trend_data
             elif exog_is_pandas:
-                trend_data = pd.DataFrame(trend_data, index=exog.index,
-                                          columns=self.construct_trend_names())
+                trend_data = PandasWrapper(exog).wrap(
+                    trend_data, columns=self.construct_trend_names()
+                )
                 exog = pd.concat([trend_data, exog], axis=1)
             else:
                 exog = np.c_[trend_data, exog]
@@ -472,8 +495,8 @@ class SARIMAXSpecification:
         # Create an underlying time series model, to handle endog / exog,
         # especially validating shapes, retrieving names, and potentially
         # providing us with a time series index
-        self._model = TimeSeriesModel(endog, exog=exog, dates=dates, freq=freq,
-                                      missing=missing)
+        self._model = _SpecificationData(endog, exog=exog, dates=dates,
+                                         freq=freq, missing=missing)
         self.endog = None if faux_endog else self._model.endog
         self.exog = self._model.exog
 
@@ -606,7 +629,6 @@ class SARIMAXSpecification:
                       "hannan_rissanen", "innovations_mle", "statespace"}
 
         # Properties
-        has_ar = self.max_ar_order != 0
         has_ma = self.max_ma_order != 0
         has_seasonal = self.seasonal_periods != 0
 
@@ -619,8 +641,9 @@ class SARIMAXSpecification:
                 (self.enforce_invertibility and self.max_ma_order > 0)):
             estimators.intersection_update(["innovations_mle", "statespace"])
 
-        # Innovations: no AR, non-consecutive MA, seasonal
-        if has_ar or not self.is_ma_consecutive or has_seasonal:
+        # Innovations: non-consecutive AR or MA, seasonal
+        if (not self.is_ar_consecutive or not self.is_ma_consecutive
+                or has_seasonal):
             estimators.discard("innovations")
         # Yule-Walker/Burg: no MA, non-consecutive AR, seasonal
         if has_ma or not self.is_ar_consecutive or has_seasonal:
@@ -667,26 +690,30 @@ class SARIMAXSpecification:
 
         Examples
         --------
+        >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
         >>> spec = SARIMAXSpecification(order=(1, 0, 2))
 
         >>> spec.validate_estimator('yule_walker')
+        Traceback (most recent call last):
+        ...
         ValueError: Yule-Walker estimator does not support moving average
-                    components.
+        components.
 
         >>> spec.validate_estimator('burg')
+        Traceback (most recent call last):
+        ...
         ValueError: Burg estimator does not support moving average components.
 
-        >>> spec.validate_estimator('innovations')
-        ValueError: Innovations estimator does not support autoregressive
-                    components.
-
+        >>> spec.validate_estimator('innovations')      # returns None
         >>> spec.validate_estimator('hannan_rissanen')  # returns None
         >>> spec.validate_estimator('innovations_mle')  # returns None
         >>> spec.validate_estimator('statespace')       # returns None
 
         >>> spec.validate_estimator('not_an_estimator')
-        ValueError: estimator must be one of: 'yule_walker', 'burg', \
-'innovations', 'hannan_rissanen', 'innovations_mle', 'statespace'
+        Traceback (most recent call last):
+        ...
+        ValueError: estimator must be one of: 'yule_walker', 'burg', 'innovations',
+        'hannan_rissanen', 'innovations_mle', 'statespace'
         """
         estimator = string_like(
             estimator,
@@ -701,7 +728,6 @@ class SARIMAXSpecification:
             ),
             lower=False,
         )
-        has_ar = self.max_ar_order != 0
         has_ma = self.max_ma_order != 0
         has_missing = self._has_missing
 
@@ -751,9 +777,9 @@ class SARIMAXSpecification:
             if not self.is_ma_consecutive:
                 raise ValueError("Innovations estimator does not support"
                                  " non-consecutive moving average lags.")
-            if has_ar:
+            if not self.is_ar_consecutive:
                 raise ValueError("Innovations estimator does not support"
-                                 " autoregressive components.")
+                                 " non-consecutive autoregressive lags.")
         elif estimator == "hannan_rissanen":
             if has_seasonal_ar_or_ma:
                 raise ValueError("Hannan-Rissanen estimator does not support"
@@ -793,6 +819,7 @@ class SARIMAXSpecification:
 
         Examples
         --------
+        >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
         >>> spec = SARIMAXSpecification(ar_order=1)
         >>> spec.split_params([0.5, 4])
         {'exog_params': array([], dtype=float64),
@@ -856,6 +883,7 @@ class SARIMAXSpecification:
 
         Examples
         --------
+        >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
         >>> spec = SARIMAXSpecification(ar_order=1)
         >>> spec.join_params(ar_params=0.5, sigma2=4)
         array([0.5, 4. ])
@@ -907,11 +935,16 @@ class SARIMAXSpecification:
 
         Examples
         --------
+        >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
         >>> spec = SARIMAXSpecification(ar_order=1, enforce_stationarity=True)
         >>> spec.validate_params([-0.5, 4.])  # returns None
         >>> spec.validate_params([-0.5, -2])
+        Traceback (most recent call last):
+        ...
         ValueError: Non-positive variance term.
         >>> spec.validate_params([-1.5, 4.])
+        Traceback (most recent call last):
+        ...
         ValueError: Non-stationary autoregressive polynomial.
         """
         # Note: split_params includes basic validation
@@ -970,6 +1003,7 @@ class SARIMAXSpecification:
 
         Examples
         --------
+        >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
         >>> spec = SARIMAXSpecification(ar_order=1, enforce_stationarity=True)
         >>> spec.constrain_params([10, -2])
         array([-0.99504,  4.     ])
@@ -1030,6 +1064,7 @@ class SARIMAXSpecification:
 
         Examples
         --------
+        >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
         >>> spec = SARIMAXSpecification(ar_order=1, enforce_stationarity=True)
         >>> spec.unconstrain_params([-0.5, 4.])
         array([0.57735, 2.     ])
@@ -1116,6 +1151,165 @@ class SARIMAXSpecification:
             else:
                 names.append(f"trend.{i:d}")
         return names
+
+    def validate_fixed_params(self, fixed_params):
+        """
+        Validate the names and values of fixed parameters
+
+        Parameters
+        ----------
+        fixed_params : dict
+            Dictionary with names of fixed parameters as keys (e.g. 'ar.L1',
+            'ma.L2'), which correspond to `SARIMAXSpecification.param_names`.
+            Dictionary values are the values of the associated fixed
+            parameters.
+
+        Raises
+        ------
+        TypeError
+            If `fixed_params` is not a dictionary.
+        ValueError
+            If `fixed_params` includes names that are not in `param_names`,
+            or includes values that are not finite real numbers or, for
+            'sigma2', are negative.
+
+        Notes
+        -----
+        This checks the names and the values of the fixed parameters, but not
+        whether the parameters imply a stationary and invertible process; use
+        `validate_params` for this. If the specification has
+        `concentrate_scale=True`, then 'sigma2' is not a parameter and cannot
+        be fixed.
+
+        .. versionadded:: 0.16.0
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
+        >>> spec = SARIMAXSpecification(ar_order=1)
+        >>> spec.validate_fixed_params({"ar.L1": 0.5, "sigma2": 2})
+        >>> spec.validate_fixed_params({"ar.L2": 0.5})
+        Traceback (most recent call last):
+        ...
+        ValueError: Invalid fixed parameter(s): ['ar.L2']. Please select among
+        ['ar.L1', 'sigma2'].
+        >>> spec.validate_fixed_params({"ar.L1": np.nan})
+        Traceback (most recent call last):
+        ...
+        ValueError: Parameters vector for fixed parameters includes NaN or Inf
+        values.
+        """
+        # 1. validate type
+        fixed_params = dict_like(fixed_params, "fixed_params")
+
+        if len(fixed_params) == 0:
+            return
+
+        # 2. validate names
+        invalid_param_names = set(fixed_params) - set(self.param_names)
+        if len(invalid_param_names) > 0:
+            raise ValueError(
+                f"Invalid fixed parameter(s): {sorted(invalid_param_names)}."
+                f" Please select among {sorted(self.param_names)}."
+            )
+
+        # 3. validate values
+        validate_basic(
+            list(fixed_params.values()), len(fixed_params),
+            allow_infnan=False, title="fixed parameters"
+        )
+        if "sigma2" in fixed_params and fixed_params["sigma2"] < 0:
+            raise ValueError(
+                "Fixed value for parameter 'sigma2' cannot be negative."
+            )
+
+    def split_fixed_params(self, fixed_params):
+        """
+        Split fixed parameters by type
+
+        Parameters
+        ----------
+        fixed_params : dict
+            Dictionary with names of fixed parameters as keys (e.g. 'ar.L1',
+            'ma.L2'), which correspond to `SARIMAXSpecification.param_names`.
+            Dictionary values are the values of the associated fixed
+            parameters.
+
+        Returns
+        -------
+        split_fixed_params : dict
+            Dictionary with keys 'exog_params', 'ar_params', 'ma_params',
+            'seasonal_ar_params', 'seasonal_ma_params', and (unless
+            `concentrate_scale=True`) 'sigma2'. Except for 'sigma2', the values
+            are arrays with the values of the fixed parameters of that type, in
+            the order of the parameters. The value of 'sigma2' is the fixed
+            value, or None if it is not fixed.
+        split_is_fixed_param : dict
+            Dictionary with the same keys. Except for 'sigma2', the values are
+            boolean arrays that indicate which parameters of that type are
+            fixed. The value of 'sigma2' is a bool.
+
+        Notes
+        -----
+        The names in `fixed_params` are not validated; use
+        `validate_fixed_params` for this.
+
+        .. versionadded:: 0.16.0
+
+        Examples
+        --------
+        >>> from statsmodels.tsa.arima.specification import SARIMAXSpecification
+        >>> spec = SARIMAXSpecification(ar_order=1, ma_order=2)
+        >>> values, is_fixed = spec.split_fixed_params({"ar.L1": 1, "ma.L2": 2})
+        >>> values
+        {'exog_params': array([], dtype=float64),
+         'ar_params': array([1.]),
+         'ma_params': array([2.]),
+         'seasonal_ar_params': array([], dtype=float64),
+         'seasonal_ma_params': array([], dtype=float64),
+         'sigma2': None}
+        >>> is_fixed
+        {'exog_params': array([], dtype=bool),
+         'ar_params': array([ True]),
+         'ma_params': array([False,  True]),
+         'seasonal_ar_params': array([], dtype=bool),
+         'seasonal_ma_params': array([], dtype=bool),
+         'sigma2': False}
+        """
+        is_fixed_param = [
+            param_name in fixed_params for param_name in self.param_names
+        ]
+        split_is_fixed_param = {
+            name: val.astype(bool)
+            for name, val in self.split_params(is_fixed_param).items()
+            if name != "sigma2"
+        }
+
+        dense_fixed_params = [
+            fixed_params.get(param_name, np.nan)
+            for param_name in self.param_names
+        ]
+        split_dense_fixed_params = {
+            name: val
+            for name, val in self.split_params(
+                dense_fixed_params, allow_infnan=True
+            ).items()
+            if name != "sigma2"
+        }
+
+        # Keep only the fixed values
+        split_fixed_params = {
+            name: val[split_is_fixed_param[name]]
+            for name, val in split_dense_fixed_params.items()
+        }
+
+        # Handle sigma2 separately
+        if "sigma2" in self.param_names:
+            split_is_fixed_param["sigma2"] = "sigma2" in fixed_params
+            split_fixed_params["sigma2"] = fixed_params.get("sigma2", None)
+
+        return split_fixed_params, split_is_fixed_param
 
     def __repr__(self):
         """Represent SARIMAXSpecification object as a string"""

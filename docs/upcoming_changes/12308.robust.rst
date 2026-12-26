@@ -1,0 +1,8 @@
+- ``mahalanobis`` and ``median`` in ``statsmodels.robust.covariance``,
+  ``Huber`` (``huber``), ``scale_trimmed`` and ``scale_tau`` in
+  ``statsmodels.robust.scale``, and ``estimate_location`` in
+  ``statsmodels.robust.norms`` accept pandas data with nullable dtypes (such
+  as ``Float64``, ``Int64`` and pyarrow dtypes) and treat missing values
+  (``pd.NA``) like NaN; they raised ``TypeError`` before, and ``median`` and
+  ``estimate_location`` returned object arrays for data without missing
+  values. :issue:`12267`, :pr:`12308`

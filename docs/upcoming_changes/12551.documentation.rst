@@ -1,0 +1,4 @@
+- The docstring examples of ``statsmodels.tsa`` define everything that they
+  use and show current output. The description of ``causal`` in
+  :class:`~statsmodels.tsa.ardl.ARDL` is corrected: the 0-th lag is excluded
+  if it is True. :pr:`12551`

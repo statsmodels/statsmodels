@@ -1,0 +1,3 @@
+- ``BetaModel`` accepts an ``exog_precision`` DataFrame with boolean columns,
+  and ``emplikeAFT`` a boolean ``censors``; they raised a ``TypeError``.
+  :pr:`12213`

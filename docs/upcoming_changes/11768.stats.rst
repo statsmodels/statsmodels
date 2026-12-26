@@ -1,0 +1,4 @@
+- ``OaxacaBlinder`` accepts a list or tuple ``exog``; it raised TypeError.
+  :pr:`11768`
+- ``Mediation`` accepts discrete mediator models such as Logit and Poisson;
+  they raised TypeError. :pr:`11768`

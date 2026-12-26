@@ -1,0 +1,3 @@
+- ``plot_partregress_grid`` no longer raises ``UnboundLocalError`` when the
+  panels are in one column, for a single regressor or a grid with one column.
+  :pr:`11544`

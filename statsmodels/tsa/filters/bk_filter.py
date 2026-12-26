@@ -1,7 +1,12 @@
 import numpy as np
 from scipy.signal import fftconvolve
 
-from statsmodels.tools.validation import PandasWrapper, array_like, float_like, int_like
+from statsmodels.tools._validation import (
+    PandasWrapper,
+    array_like,
+    float_like,
+    int_like,
+)
 
 
 def bkfilter(x, low=6, high=32, K=12):
@@ -72,13 +77,13 @@ def bkfilter(x, low=6, high=32, K=12):
     >>> import pandas as pd
     >>> dta = sm.datasets.macrodata.load_pandas().data
     >>> index = pd.period_range('1959Q1', '2009Q3', freq='Q')
-    >>> dta = dta.set_index(index)
+    >>> dta = dta.set_axis(index)
 
     >>> cycles = sm.tsa.filters.bkfilter(dta[['realinv']], 6, 24, 12)
 
     >>> import matplotlib.pyplot as plt
     >>> fig, ax = plt.subplots()
-    >>> cycles.plot(ax=ax, style=['r--', 'b-'])
+    >>> ax = cycles.plot(ax=ax, style=['r--', 'b-'])
     >>> plt.show()
 
     .. plot:: plots/bkf_plot.py

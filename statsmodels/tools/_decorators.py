@@ -1,8 +1,14 @@
 """Decorators and descriptors used for cached attributes"""
 
+from functools import wraps
 import warnings
 
-from statsmodels.tools.sm_exceptions import CacheWriteWarning
+import numpy as np
+
+from statsmodels.tools.sm_exceptions import (
+    CacheWriteWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 __all__ = [
     "ResettableCache",
@@ -12,6 +18,77 @@ __all__ = [
     "cached_value",
     "deprecated_alias",
 ]
+
+# Marks a name that is not in the cache. None cannot do this, because None is a
+# valid cached value
+_NOT_CACHED = object()
+
+
+def _python_scalar(value):
+    """
+    Convert a NumPy number, bool or 0-d array to a Python scalar
+
+    Parameters
+    ----------
+    value : object
+        The value to convert.
+
+    Returns
+    -------
+    object
+        A float, int or bool if `value` is a real NumPy scalar or a 0-d array,
+        otherwise `value` itself.
+    """
+    if isinstance(value, np.generic) or (
+        type(value) is np.ndarray and value.ndim == 0
+    ):
+        return value.item() if value.dtype.kind in "biuf" else value
+    return value
+
+
+def _python_scalars(value):
+    """
+    Convert NumPy scalars, also those in a tuple or list, to Python scalars
+
+    Parameters
+    ----------
+    value : object
+        The value to convert.
+
+    Returns
+    -------
+    object
+        `value` with real NumPy scalars and 0-d arrays converted, see
+        `_python_scalar`. Arrays with a dimension are not changed.
+    """
+    if type(value) in (tuple, list):
+        return type(value)(_python_scalars(val) for val in value)
+    if isinstance(value, tuple) and hasattr(value, "_make"):
+        # NamedTuple
+        return value._make(_python_scalars(val) for val in value)
+    return _python_scalar(value)
+
+
+def _returns_python_scalars(func):
+    """
+    Decorate a function to return Python scalars instead of NumPy scalars
+
+    Parameters
+    ----------
+    func : callable
+        The function. The conversion is that of `_python_scalars`.
+
+    Returns
+    -------
+    callable
+        The decorated function.
+    """
+
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        return _python_scalars(func(*args, **kwargs))
+
+    return wrapper
 
 
 class ResettableCache(dict):
@@ -40,8 +117,14 @@ def deprecated_alias(
     msg : str, optional
         Message to show.  Default is
         `old_name` is a deprecated alias for `new_name`
-    warning : Warning, optional
-        Warning class to give.  Default is FutureWarning.
+    warning : type, optional
+        Warning class, a subclass of Warning, to give.  Default is
+        FutureWarning.
+
+    Returns
+    -------
+    property
+        A property that warns and then gets or sets `new_name`.
 
     Notes
     -----
@@ -54,15 +137,22 @@ def deprecated_alias(
     Instances of the `Foo` class have a `nvars` attribute, but it _should_
     be called `neqs`:
 
-    class Foo:
-        nvars = deprecated_alias('nvars', 'neqs')
-        def __init__(self, neqs):
-            self.neqs = neqs
-
+    >>> import warnings
+    >>> from statsmodels.tools._decorators import deprecated_alias
+    >>> class Foo:
+    ...     nvars = deprecated_alias('nvars', 'neqs')
+    ...     def __init__(self, neqs):
+    ...         self.neqs = neqs
     >>> foo = Foo(3)
-    >>> foo.nvars
-    __main__:1: FutureWarning: nvars is a deprecated alias for neqs
+
+    Using ``nvars`` gives a FutureWarning, which is recorded here:
+
+    >>> with warnings.catch_warnings(record=True) as caught:
+    ...     warnings.simplefilter("always")
+    ...     foo.nvars
     3
+    >>> print(caught[0].message)
+    nvars is a deprecated alias for neqs
 
     """
     if msg is None:
@@ -71,11 +161,11 @@ def deprecated_alias(
             msg += f", will be removed in version {remove_version}"
 
     def fget(self):
-        warnings.warn(msg, warning, stacklevel=2)
+        warnings.warn(msg, warning, stacklevel=_stacklevel_outside_statsmodels())
         return getattr(self, new_name)
 
     def fset(self, value):
-        warnings.warn(msg, warning, stacklevel=2)
+        warnings.warn(msg, warning, stacklevel=_stacklevel_outside_statsmodels())
         setattr(self, new_name, value)
 
     res = property(fget=fget, fset=fset)
@@ -103,23 +193,28 @@ class CachedAttribute:
         name = self.name
         _cachedval = _cache.get(name, None)
         if _cachedval is None:
-            _cachedval = self.fget(obj)
+            _cachedval = _python_scalar(self.fget(obj))
             _cache[name] = _cachedval
 
         return _cachedval
 
     def __set__(self, obj, value):
         errmsg = f"The attribute '{self.name}' cannot be overwritten"
-        warnings.warn(errmsg, CacheWriteWarning, stacklevel=2)
+        warnings.warn(
+            errmsg, CacheWriteWarning, stacklevel=_stacklevel_outside_statsmodels()
+        )
 
 
 class CachedWritableAttribute(CachedAttribute):
     """Descriptor that caches an attribute and permits reassignment"""
 
     def __set__(self, obj, value):
-        _cache = getattr(obj, self.cachename)
-        name = self.name
-        _cache[name] = value
+        # Create the cache if needed, as __get__ does
+        _cache = getattr(obj, self.cachename, None)
+        if _cache is None:
+            _cache = {}
+            setattr(obj, self.cachename, _cache)
+        _cache[self.name] = value
 
 
 class _cache_readonly(property):
@@ -134,7 +229,15 @@ class _cache_readonly(property):
 
 
 class cache_writable(_cache_readonly):
-    """Decorate a method as a CachedWritableAttribute"""
+    """
+    Decorate a method as a CachedWritableAttribute
+
+    Parameters
+    ----------
+    cachename : str, optional
+        Name of the instance attribute that holds the cache dictionary.
+        Default is "_cache".
+    """
 
     def __call__(self, func):
         """Return a writable cached descriptor for func"""
@@ -152,6 +255,17 @@ class cache_readonly:
     Vendored to replace pandas._libs.properties.cache_readonly
     which is a private C extension.
 
+    .. versionchanged:: 0.16.0
+
+       A result of None is cached again, as in statsmodels 0.14, instead of
+       being computed on every access. ``remove_data`` deletes the cached
+       values instead of setting them to None, so that an attribute is
+       computed again from the remaining data when it is next accessed.
+
+       A NumPy scalar or 0-d array is returned as a Python float, int or
+       bool. Use ``np.divide`` to divide two cached scalars if the
+       denominator can be zero, since Python raises ZeroDivisionError.
+
     Parameters
     ----------
     func : callable
@@ -159,6 +273,7 @@ class cache_readonly:
 
     Examples
     --------
+    >>> from statsmodels.tools._decorators import cache_readonly
     >>> class Foo:
     ...     @cache_readonly
     ...     def bar(self):
@@ -184,9 +299,9 @@ class cache_readonly:
             cache = obj._cache
         except AttributeError:
             cache = obj._cache = {}
-        val = cache.get(self.__name__, None)
-        if val is None:
-            val = self.func(obj)
+        val = cache.get(self.__name__, _NOT_CACHED)
+        if val is _NOT_CACHED:
+            val = _python_scalar(self.func(obj))
             cache[self.__name__] = val
         return val
 
@@ -194,9 +309,16 @@ class cache_readonly:
         raise AttributeError(f"The attribute '{self.__name__}' cannot be set.")
 
 
-# cached_value and cached_data behave identically to cache_readonly, but
-# are used by `remove_data` to
-#   a) identify array-like attributes to remove (cached_data)
-#   b) make sure certain values are evaluated before caching (cached_value)
-cached_data = cache_readonly
+class cached_data(cache_readonly):
+    """
+    Decorator for read-only, cached properties that hold data arrays
+
+    Behaves like ``cache_readonly``. ``remove_data`` deletes the cached
+    values of these attributes when they are defined in a base class of the
+    results class, as well as all cached values of the results class itself.
+    """
+
+
+# cached_value behaves identically to cache_readonly. It marks values that
+# are not data, and has no effect.
 cached_value = cache_readonly

@@ -1,0 +1,15 @@
+- ``multipletests`` no longer warns "divide by zero" for a p-value of 1 with
+  the Sidak and Holm-Sidak methods; the results do not change. :pr:`11778`
+- The summary of ``AllPairsResults`` accepts the method aliases that
+  ``multipletests`` accepts, such as "holm"; they raised KeyError. :pr:`11778`
+- ``wald_test_noncent`` accepts ``value=None``, as documented. :pr:`11778`
+- ``local_fdr_correction`` and ``multipletests(method="lfdr")`` accept p-values
+  of 0, which are an atom with a local FDR of 0, as in R fdrtool; they raised a
+  SciPy error. :pr:`11778`
+- ``ContrastResults`` with a "norm" statistic that is a float, an int or a
+  list, and ``ContrastResults`` and ``WaldTestResults`` created without a
+  statistic or a table, can be printed and summarized; ``t_test_pairwise`` with
+  a name that is not a term raises a ValueError that lists the terms.
+  :pr:`11778`
+- ``AnovaRM`` without within-subject factors raises a ValueError that says so;
+  it raised a TypeError or a misleading message. :pr:`11778`

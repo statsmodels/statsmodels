@@ -1,0 +1,1 @@
+- Add ``bias_correction`` to the GEE :class:`~statsmodels.genmod.cov_struct.Exchangeable` working correlation, which estimates the correlation by matrix-adjusted estimating equations (MAEE) to reduce its bias with few clusters. :issue:`8390`, :pr:`12227`

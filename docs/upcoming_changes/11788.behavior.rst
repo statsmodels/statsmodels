@@ -1,0 +1,4 @@
+- ``PoissonBayesMixedGLM.vb_elbo`` and ``vb_elbo_grad`` compute the expected
+  log-likelihood in closed form instead of approximating it with a 10-point
+  quadrature rule, so ``fit_vb`` results of Poisson models change slightly.
+  ``BinomialBayesMixedGLM`` is unchanged. :pr:`11788`

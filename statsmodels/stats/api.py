@@ -1,4 +1,3 @@
-from statsmodels.sandbox.stats.runs import Runs, runstest_1samp, runstest_2samp
 from statsmodels.stats.contingency_tables import (
     SquareTable,
     StratifiedTable,
@@ -36,7 +35,6 @@ from .covariance import (
     corr_rank,
     transform_corr_normal,
 )
-from .descriptivestats import Describe
 from .diagnostic import (
     acorr_breusch_godfrey,
     acorr_ljungbox,
@@ -60,7 +58,12 @@ from .diagnostic import (
     spec_white,
 )
 from .gof import chisquare_effectsize, gof_chisquare_discrete, powerdiscrepancy
-from .inter_rater import cohens_kappa, fleiss_kappa, krippendorff_alpha
+from .inter_rater import (
+    cohens_kappa,
+    fleiss_kappa,
+    krippendorff_alpha,
+    krippendorff_alpha_bootstrap,
+)
 from .mediation import Mediation
 from .meta_analysis import (
     combine_effects,
@@ -102,6 +105,7 @@ from .oneway import (  # mean and scale; power; from stats; effect size
     equivalence_scale_oneway,
     f2_to_wellek,
     fstat_to_wellek,
+    icc_oneway,
     power_equivalence_oneway,
     simulate_power_equivalence_oneway,
     test_scale_oneway,
@@ -157,6 +161,7 @@ from .rates import (  # 1 sample:; 2-sample; power
     tolerance_int_poisson,
     tost_poisson_2indep,
 )
+from .runs import Runs, runstest_1samp, runstest_2samp
 from .sandwich_covariance import (
     cov_cluster,
     cov_cluster_2groups,
@@ -187,7 +192,6 @@ __all__ = [
     "AnovaRM",
     "CompareMeans",
     "DescrStatsW",
-    "Describe",
     "FTestAnovaPower",
     "FTestPower",
     "FactoredPSDMatrix",
@@ -274,9 +278,11 @@ __all__ = [
     "het_breuschpagan",
     "het_goldfeldquandt",
     "het_white",
+    "icc_oneway",
     "jarque_bera",
     "jonckheere_terpstra",
     "krippendorff_alpha",
+    "krippendorff_alpha_bootstrap",
     "lilliefors",
     "linear_harvey_collier",
     "linear_lm",

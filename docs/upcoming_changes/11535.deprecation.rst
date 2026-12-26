@@ -1,0 +1,3 @@
+- ``get_data_names`` of ``statsmodels.graphics.utils`` is removed. It was not
+  used and did not work: it returned the unformatted string ``X%d`` for unnamed
+  data and raised ``AttributeError`` for a named Series. :pr:`11535`

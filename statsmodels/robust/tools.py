@@ -6,9 +6,14 @@ License: BSD-3
 """
 
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from scipy import integrate, optimize, stats
+
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import float_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _var_normal(norm):
@@ -47,6 +52,7 @@ def _var_normal(norm):
     efficiency is 95%.
 
     >>> from statsmodels.robust import norms
+    >>> from statsmodels.robust.tools import _var_normal
     >>> v = _var_normal(norms.HuberT())
     >>> eff = 1 / v
     >>> v, eff
@@ -89,10 +95,11 @@ def _var_normal_jump(norm):
     Examples
     --------
     >>> from statsmodels.robust import norms
+    >>> from statsmodels.robust.tools import _var_normal_jump
     >>> v = _var_normal_jump(norms.HuberT())
     >>> eff = 1 / v
     >>> v, eff
-    (1.0526312908510451, 0.950000260007003)
+    (np.float64(1.05263), np.float64(0.95000))
 
     References
     ----------
@@ -174,10 +181,10 @@ class TuningSEstimatorMeanResult(NamedTuple):
     scale_bias : float or ndarray
         Correction term for Fisher consistency at the given breakdown
         point(s).
-    all : ndarray
-        Stacked array with rows `breakdown`, `eff`, `param` and
-        `scale_bias` for all requested breakdown points, regardless of
-        whether a scalar or iterable `breakdown` was given.
+    all : list or ndarray
+        The values `breakdown`, `eff`, `param` and `scale_bias`. A list of
+        the four values for a single breakdown point, otherwise an array
+        with these four rows and one column for each breakdown point.
     """
 
     breakdown: float | np.ndarray
@@ -187,6 +194,7 @@ class TuningSEstimatorMeanResult(NamedTuple):
     all: np.ndarray
 
 
+@_returns_python_scalars
 def tuning_s_estimator_mean(norm, breakdown=None):
     """
     Tuning parameter and scale bias correction for S-estimators of mean
@@ -196,10 +204,12 @@ def tuning_s_estimator_mean(norm, breakdown=None):
 
     Parameters
     ----------
-    norm : instance of RobustNorm subclass
-    breakdown : float or iterable of float in (0, 0.5], optional
+    norm : RobustNorm
+        Norm with a finite maximum of rho, for example TukeyBiweight.
+    breakdown : float or sequence of float, optional
         Desired breakdown point between 0 and 0.5.
-        Default if breakdown is None is a list of breakdown points.
+        Default if breakdown is None is the list of breakdown points
+        0.5, 0.45, ..., 0.05.
 
     Returns
     -------
@@ -209,6 +219,11 @@ def tuning_s_estimator_mean(norm, breakdown=None):
 
     Notes
     -----
+    .. versionchanged:: 0.16.0
+
+       `norm` is not modified. It used to keep the tuning parameter of the
+       last breakdown point.
+
     Based on Rousseeuw and Leroy (1987). See table 19, p. 142 that can be
     replicated by this function for TukeyBiweight norm.
     Note, the results of this function are based computation without rounding
@@ -234,6 +249,9 @@ def tuning_s_estimator_mean(norm, breakdown=None):
             bps = breakdown
         except TypeError:
             bps = [breakdown]
+
+    # the root finding changes the tuning parameter, work on a copy
+    norm = norm._set_tuning_param(2.0, inplace=False)
 
     def func(c):
         norm_ = norm
@@ -266,6 +284,7 @@ def tuning_s_estimator_mean(norm, breakdown=None):
     return res2
 
 
+@_returns_python_scalars
 def scale_bias_cov_biw(c, k_vars):
     """
     Multivariate scale bias correction for TukeyBiweight norm
@@ -286,7 +305,16 @@ def scale_bias_cov_biw(c, k_vars):
         Scale bias correction term.
     breakdown_point : float
         Breakdown point computed as scale bias divided by max rho.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       `c` is converted to float. With an int8 or uint8 `c` the results were
+       wrong.
     """
+    # small integer types overflow in the powers of c
+    c = float_like(c, "c")
     p = k_vars  # alias for formula
     chip, chip2, chip4, chip6 = stats.chi2.cdf(c**2, [p, p + 2, p + 4, p + 6])
     b = p / 2 * chip2 - p * (p + 2) / (2 * c**2) * chip4
@@ -294,13 +322,14 @@ def scale_bias_cov_biw(c, k_vars):
     return b, b / (c**2 / 6)
 
 
+@_returns_python_scalars
 def scale_bias_cov(norm, k_vars):
     """
     Multivariate scale bias correction
 
     Parameters
     ----------
-    norm : norm instance
+    norm : RobustNorm
         The rho function of the norm is used in the moment condition for
         estimating scale.
     k_vars : int
@@ -326,7 +355,7 @@ def tuning_s_cov(norm, k_vars, breakdown_point=0.5, limits=()):
 
     Parameters
     ----------
-    norm : norm instance
+    norm : RobustNorm
         The rho function of the norm is used in the moment condition for
         estimating scale. If `norm` is an instance of `TukeyBiweight`, a
         closed form solution is used, otherwise a copy of `norm` is used
@@ -364,6 +393,7 @@ def tuning_s_cov(norm, k_vars, breakdown_point=0.5, limits=()):
     return p_tune
 
 
+@_returns_python_scalars
 def eff_mvmean(norm, k_vars):
     """
     Efficiency for M-estimator of multivariate mean at normal distribution
@@ -373,7 +403,8 @@ def eff_mvmean(norm, k_vars):
 
     Parameters
     ----------
-    norm : instance of norm class
+    norm : RobustNorm
+        Norm of the M-estimator.
     k_vars : int
         Number of variables in multivariate random variable, i.e., dimension.
 
@@ -389,6 +420,9 @@ def eff_mvmean(norm, k_vars):
     Notes
     -----
     This implements equ. (5.3) p. 1671 in Lopuhaä 1989
+
+    The psi function of the norm has to be continuous. The result is not
+    valid for norms whose psi function has jumps, such as TrimmedMean.
 
     References
     ----------
@@ -411,6 +445,7 @@ def eff_mvmean(norm, k_vars):
     return beta**2 / alpha, alpha, beta
 
 
+@_returns_python_scalars
 def eff_mvshape(norm, k_vars):
     """
     Efficiency of M-estimator of multivariate shape at normal distribution
@@ -420,23 +455,27 @@ def eff_mvshape(norm, k_vars):
 
     Parameters
     ----------
-    norm : instance of norm class
+    norm : RobustNorm
+        Norm of the M-estimator.
     k_vars : int
         Number of variables in multivariate random variable, i.e., dimension.
 
     Returns
     -------
     eff : float
-        Asymptotic relative efficiency of mean at normal distribution.
-    alpha : float
-        Numerical integral. Efficiency is beta**2 / alpha
-    beta : float
+        Asymptotic relative efficiency of shape at normal distribution.
+    a : float
+        Numerical integral. Efficiency is b**2 / a
+    b : float
         Numerical integral.
 
     Notes
     -----
     This implements sigma_1 in equ. (5.5) p. 1671 in Lopuhaä 1989.
     Efficiency of shape is approximately 1 / sigma1.
+
+    The psi function of the norm has to be continuous. The result is not
+    valid for norms whose psi function has jumps, such as TrimmedMean.
 
     References
     ----------
@@ -469,12 +508,14 @@ def tuning_m_cov_eff(norm, k_vars, efficiency=0.95, eff_mean=True, limits=()):
 
     Parameters
     ----------
-    norm : instance of norm class
+    norm : RobustNorm
+        Norm of the M-estimator. A copy of the norm is used for the root
+        finding.
     k_vars : int
         Number of variables in multivariate random variable, i.e., dimension.
-    efficiency : float < 1, optional
-        Desired asymptotic relative efficiency of mean estimator.
-        Default is 0.95.
+    efficiency : float, optional
+        Desired asymptotic relative efficiency of mean estimator, smaller
+        than one. Default is 0.95.
     eff_mean : bool, optional
         If eff_mean is true (default), then tuning parameter is to achieve
         efficiency of mean estimate.
@@ -488,8 +529,8 @@ def tuning_m_cov_eff(norm, k_vars, efficiency=0.95, eff_mean=True, limits=()):
     Returns
     -------
     float
-        Tuning parameter for the norm to achieve desired efficiency.
-        Asymptotic relative efficiency of mean at normal distribution.
+        Tuning parameter for the norm to achieve desired efficiency, of the
+        mean or of the shape, at the normal distribution.
 
     Notes
     -----
@@ -518,9 +559,8 @@ def tuning_m_cov_eff(norm, k_vars, efficiency=0.95, eff_mean=True, limits=()):
 # relative efficiency for M and MM estimator of multivariate location
 # Table 2 from Kudraszow and Maronna JMA 2011
 # k in [1, 2, 3, 4, 5, 10], eff in [0.8, 0.9, 0.95
-# TODO: need to replace with more larger table and more digits.
 # (4, 0.95): 5.76 -. 5.81 to better match R rrcov and numerical integration
-tukeybiweight_mvmean_eff_km = {
+_tukeybiweight_mvmean_eff_km = {
         (1, 0.8): 3.14, (2, 0.8): 3.51, (3, 0.8): 3.82, (4, 0.8): 4.1,
         (5, 0.8): 4.34, (10, 0.8): 5.39,
         (1, 0.9): 3.88, (2, 0.9): 4.28, (3, 0.9): 4.62, (4, 0.9): 4.91,
@@ -528,6 +568,27 @@ tukeybiweight_mvmean_eff_km = {
         (1, 0.95): 4.68, (2, 0.95): 5.12, (3, 0.95): 5.48, (4, 0.95): 5.81,
         (5, 0.95): 6.1, (10, 0.95): 7.67,
         }
+
+# Names that nothing in statsmodels uses. They are deprecated and kept
+# until statsmodels 0.18 is released.
+_DEPRECATED = {
+    "tukeybiweight_mvmean_eff_km": _tukeybiweight_mvmean_eff_km,
+}
+
+
+def __getattr__(name):
+    if name in _DEPRECATED:
+        warnings.warn(
+            f"statsmodels.robust.tools.{name} is not used by statsmodels and "
+            "is deprecated. It will be removed after statsmodels 0.18 is "
+            "released. Use tukeybiweight_mvmean_eff for the tuning constant "
+            "of the multivariate biweight M-estimator.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return _DEPRECATED[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 _table_biweight_mvmean_eff = np.array([
     [2.89717, 3.13691, 3.44369, 3.88266, 4.68506, 5.59682, 7.04139],
@@ -583,6 +644,7 @@ tukeybiweight_mvmean_eff_d = _convert_to_dict_mvmean_effs(eff_mean=True)
 tukeybiweight_mvshape_eff_d = _convert_to_dict_mvmean_effs(eff_mean=False)
 
 
+@_returns_python_scalars
 def tukeybiweight_mvmean_eff(k, eff, eff_mean=True):
     """
     Tuning parameter for biweight norm to achieve efficiency for mv-mean

@@ -1,10 +1,74 @@
+import warnings
+
 import numpy as np
 
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    is_int_like,
+    string_like,
+)
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import string_like
 import statsmodels.tsa._leybourne
 from statsmodels.tsa.stattools._stattools import lagmat, pacf
+
+
+class _ChangingDefault:
+    """
+    Default of a ``run`` argument that will change to the ``__call__`` one
+
+    ``run`` uses ``current`` and warns that the default will be ``future``.
+    The repr is that of ``current``, so that the signature shows the value
+    that is used.
+    """
+
+    def __init__(self, current, future):
+        self.current = current
+        self.future = future
+
+    def __repr__(self):
+        return repr(self.current)
+
+
+_RUN_ARLAGS = _ChangingDefault(1, None)
+_RUN_METHOD = _ChangingDefault("mle", "ols")
+
+
+def _fit_arima(arima):
+    """
+    Fit the ARIMA(p, 1, 1) model of method="mle" by BFGS
+
+    BFGS can report a loss of precision at the maximum of the likelihood: the
+    increase that its gradient predicts is smaller than the rounding error of
+    the likelihood, but the gradient is above the tolerance, as for the trend
+    when the MA coefficient is -1. Such a fit is not warned about.
+    """
+    message = "Maximum Likelihood optimization failed to converge"
+    with warnings.catch_warnings():
+        # warned about below
+        warnings.filterwarnings("ignore", message, ConvergenceWarning)
+        res = arima.fit(method_kwargs={"method": "bfgs", "maxiter": 500})
+    retvals = res.mle_retvals
+    if not retvals["converged"]:
+        # the increase of the loglikelihood that a Newton step with the
+        # inverse Hessian of BFGS predicts, the gradient and the Hessian
+        # being those of the average over the observations
+        grad = retvals["gopt"]
+        gain = 0.5 * arima.nobs * grad @ retvals["Hinv"] @ grad
+        # warnflag 2 is the loss of precision
+        if retvals["warnflag"] != 2 or not gain <= 1e-6:
+            warnings.warn(
+                f"{message}. Check mle_retvals",
+                ConvergenceWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+    return res
 
 
 class LeybourneMcCabeStationarity:
@@ -59,7 +123,7 @@ class LeybourneMcCabeStationarity:
         # LM cv table contains quantiles multiplied by 100
         pvalue = np.interp(stat, x, y) / 100.0
         cv = [1.0, 5.0, 10.0]
-        crit_value = np.interp(cv, np.flip(y), np.flip(x))
+        crit_value = np.interp(cv, np.flip(y), np.flip(x)).tolist()
         cvdict = {"1%": crit_value[0], "5%": crit_value[1], "10%": crit_value[2]}
         return pvalue, cvdict
 
@@ -135,7 +199,17 @@ class LeybourneMcCabeStationarity:
         )
         return arlags
 
-    def run(self, x, arlags=1, regression="c", method="mle", varest="var94"):
+    @_returns_python_scalars
+    def run(
+        self,
+        x,
+        arlags=_RUN_ARLAGS,
+        regression="c",
+        method=_RUN_METHOD,
+        varest="var94",
+        *,
+        rescale=None,
+    ):
         """
         Leybourne-McCabe stationarity test
 
@@ -148,8 +222,24 @@ class LeybourneMcCabeStationarity:
             data series
         arlags : None or int, optional
             Number of autoregressive terms to include. If None, the number
-            of lags is selected using the empirical autolag procedure.
-            Default is 1.
+            of lags is selected using the empirical autolag procedure. The
+            default is None for ``leybourne(x)`` and 1 for
+            ``leybourne.run(x)``, which warns that its default will change
+            to None after statsmodels 0.18 is released.
+
+            .. versionchanged:: 0.16.0
+
+               A float with an integral value, such as 2.0, or a 0-d integer
+               array is a number of terms, as an int is. They raised a
+               ValueError. A bool raises the same ValueError. It raised a
+               TypeError from a later step.
+
+            .. deprecated:: 0.16.0
+
+               The default 1 of ``leybourne.run`` is deprecated and will
+               change to None, the default of ``leybourne(x)``. Pass
+               ``arlags=None`` to use the future default now, or
+               ``arlags=1`` to keep the current one.
         regression : {'c', 'ct'}, optional
             Constant and trend order to include in regression
 
@@ -159,8 +249,29 @@ class LeybourneMcCabeStationarity:
         method : {'mle', 'ols'}, optional
             Method used to estimate ARIMA(p, 1, 1) filter model
 
-            * 'mle' : conditional sum of squares maximum likelihood (default)
+            * 'mle' : maximum likelihood, estimated with
+              :class:`~statsmodels.tsa.arima.model.ARIMA`
             * 'ols' : two-stage least squares
+
+            The default is 'ols' for ``leybourne(x)`` and 'mle' for
+            ``leybourne.run(x)``, which warns that its default will change
+            to 'ols' after statsmodels 0.18 is released.
+
+            .. versionchanged:: 0.16.0
+
+               With 'mle', the ARIMA model is fit by BFGS. The fit by
+               L-BFGS-B used before could stop short of the maximum of the
+               likelihood, at a saddle point or before it converged, and the
+               statistic of such data changes. A ``ConvergenceWarning`` is not
+               given if BFGS reports a loss of precision where the
+               loglikelihood cannot be increased by more than about 1e-6.
+
+            .. deprecated:: 0.16.0
+
+               The default 'mle' of ``leybourne.run`` is deprecated and will
+               change to 'ols', the default of ``leybourne(x)``. Pass
+               ``method="ols"`` to use the future default now, or
+               ``method="mle"`` to keep the current one.
 
         varest : {'var94', 'var99'}, optional
             Method used for residual variance estimation
@@ -168,6 +279,35 @@ class LeybourneMcCabeStationarity:
             * 'var94' : method used in original Leybourne-McCabe paper (1994)
                         (default)
             * 'var99' : method used in follow-up paper (1999)
+
+            .. versionchanged:: 0.16.0
+
+               With method 'mle', 'var99' uses the invertible MA(1)
+               coefficient. The likelihood has the same maximum at the MA(1)
+               coefficient theta and at 1 / theta, the fit could end at
+               either, and the statistic depended on which one.
+
+        rescale : bool, optional
+            Whether the ARIMA model of method 'mle' is fit to ``x`` less its
+            first value, divided by the standard deviation of its first
+            differences. The statistic should not depend on the units or the
+            level of ``x``, but it does if the model is fit to ``x`` itself:
+            the optimizer can stop at another point, the approximate diffuse
+            initialization, with a variance of 1e6, has an effect if the
+            values of ``x`` are large, and the first residual, which is in
+            the variance of 'var99', is the first value of ``x``. If not
+            given, the model is fit to ``x`` and, with ``method="mle"``, a
+            ``FutureWarning`` is issued. It has no effect with method 'ols',
+            which does not depend on the units or the level.
+
+            .. versionadded:: 0.16.0
+
+            .. deprecated:: 0.16.0
+
+               The default will change to True after statsmodels 0.18 is
+               released. Set ``rescale=True`` to switch now, or
+               ``rescale=False`` to keep the current result and silence the
+               warning.
 
         Returns
         -------
@@ -189,13 +329,21 @@ class LeybourneMcCabeStationarity:
         effects from the series under test followed by an auxiliary regression
         similar to that of Kwiatkowski et al. (1992). The AR(p) coefficients
         are obtained by estimating an ARIMA(p, 1, 1) model. Two methods are
-        provided for ARIMA estimation: MLE and two-stage least squares.
+        provided for ARIMA estimation: MLE and two-stage least squares. The
+        MLE is computed by BFGS from the default starting values of
+        :class:`~statsmodels.tsa.arima.model.ARIMA`. The likelihood can have
+        more than one local maximum, and the fit can end at one that is not
+        the highest.
 
         Two methods are provided for residual variance estimation used in the
         calculation of the test statistic. The first method ('var94') is the
         mean of the squared residuals from the filtered regression. The second
-        method ('var99') is the MA(1) coefficient times the mean of the squared
-        residuals from the ARIMA(p, 1, 1) filtering model.
+        method ('var99') is the absolute value of the MA(1) coefficient times
+        the mean of the squared residuals from the ARIMA(p, 1, 1) filtering
+        model. The MLE does not enforce invertibility; when the fit ends at a
+        non-invertible MA(1) coefficient theta, the invertible 1 / theta is
+        used, which, with the variance scaled by theta ** 2, has the same
+        likelihood and residuals.
 
         An empirical autolag procedure is provided. In this context, the number
         of lags is equal to the number of AR(p) terms used in the filtering
@@ -219,6 +367,29 @@ class LeybourneMcCabeStationarity:
         Schwert, G W. (1987). Effects of model specification on tests for unit
         roots in macroeconomic data. Journal of Monetary Economics, 20: 73-103.
         """
+        changing = [
+            (name, value)
+            for name, value in (("arlags", arlags), ("method", method))
+            if isinstance(value, _ChangingDefault)
+        ]
+        default_method = isinstance(method, _ChangingDefault)
+        if changing:
+            current = " and ".join(f"{name}={val.current!r}" for name, val in changing)
+            future = " and ".join(f"{name}={val.future!r}" for name, val in changing)
+            s = "s" if len(changing) > 1 else ""
+            warnings.warn(
+                f"The default{s} of leybourne.run will change from {current} to "
+                f"{future}, the default{s} of leybourne(x), after statsmodels "
+                f"0.18 is released. Pass {future} to use the future default{s} "
+                f"now, or {current} to keep the current one{s} and silence this "
+                "warning.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            if isinstance(arlags, _ChangingDefault):
+                arlags = arlags.current
+            if isinstance(method, _ChangingDefault):
+                method = method.current
         regression = string_like(
             regression, "regression", options=("c", "ct"), lower=False
         )
@@ -226,19 +397,29 @@ class LeybourneMcCabeStationarity:
         varest = string_like(
             varest, "varest", options=("var94", "var99"), lower=False
         )
-        x = np.asarray(x)
-        if x.ndim > 2 or (x.ndim == 2 and x.shape[1] != 1):
-            raise ValueError(
-                "LM: x must be a 1d array or a 2d array with a single column"
+        rescale = bool_like(rescale, "rescale", optional=True, strict=True)
+        # if method is not given, the warning above is about method="ols"
+        if rescale is None and method == "mle" and not default_method:
+            warnings.warn(
+                "The statistic of leybourne with method='mle' depends on the units "
+                "and the level of x, since the ARIMA model is fit to x itself. The "
+                "default of rescale will change to True after statsmodels 0.18 is "
+                "released, and the statistic then does not depend on them. Set "
+                "rescale=True to switch now, or rescale=False to keep the current "
+                "result and silence this warning.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
-        x = np.reshape(x, (-1, 1))
+        x = array_like(x, "x", dtype=None, maxdim=2, ndim=2, shape=(None, 1))
         # determine AR order if not specified
         if arlags is None:
             arlags = self._autolag(x)
-        elif not isinstance(arlags, int) or arlags < 0 or arlags > int(len(x) / 2):
+        elif not is_int_like(arlags) or arlags < 0 or arlags > int(len(x) / 2):
             raise ValueError(
                 f"LM: arlags must be an integer in range [0..{int(len(x) / 2)!s}]"
             )
+        else:
+            arlags = int(arlags)
         # estimate the reduced ARIMA(p, 1, 1) model
         if method == "mle":
             if regression == "ct":
@@ -248,15 +429,29 @@ class LeybourneMcCabeStationarity:
 
             from statsmodels.tsa.arima.model import ARIMA
 
+            endog, scale = x, 1.0
+            if rescale:
+                # the scale is 1 if the differences are constant
+                scale = np.std(np.diff(x, axis=0)) or 1.0
+                endog = (x - x[0]) / scale
             arima = ARIMA(
-                x, order=(arlags, 1, 1), trend=reg, enforce_invertibility=False
+                endog, order=(arlags, 1, 1), trend=reg, enforce_invertibility=False
             )
-            arfit = arima.fit()
-            resids = arfit.resid
+            # BFGS, with the score by complex-step differentiation. The
+            # default L-BFGS-B fit, with a forward-difference score, can stop
+            # at a saddle point of the likelihood or before it converges
+            arfit = _fit_arima(arima)
+            resids = arfit.resid * scale
             arcoeffs = []
             if arlags > 0:
                 arcoeffs = arfit.arparams
             theta = arfit.maparams[0]
+            # The fit does not enforce invertibility, and the likelihood has
+            # the same maximum at theta and at 1 / theta (with the variance
+            # scaled by theta ** 2), with the same innovations, so the fit
+            # can end at either root. var99 uses the invertible one.
+            if abs(theta) > 1:
+                theta = 1 / theta
         else:
             arcoeffs, theta, resids = self._tsls_arima(x, arlags, model=regression)
         # variance estimator from (1999) LM paper
@@ -286,9 +481,23 @@ class LeybourneMcCabeStationarity:
         lmpval, cvdict = self.__leybourne_crit(lmstat, regression)
         return lmstat, lmpval, arlags, cvdict
 
-    def __call__(self, x, arlags=None, regression="c", method="ols", varest="var94"):
+    def __call__(
+        self,
+        x,
+        arlags=None,
+        regression="c",
+        method="ols",
+        varest="var94",
+        *,
+        rescale=None,
+    ):
         return self.run(
-            x, arlags=arlags, regression=regression, method=method, varest=varest
+            x,
+            arlags=arlags,
+            regression=regression,
+            method=method,
+            varest=varest,
+            rescale=rescale,
         )
 
 

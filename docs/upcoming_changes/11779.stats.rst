@@ -1,0 +1,8 @@
+- ``lm_test_glm`` works for models fitted with pandas data or formulas; it
+  raised ValueError. :pr:`11779`
+- ``cm_test_robust`` accepts weights as a Series or an (nobs, 1) array,
+  ``test_chisquare_binning`` an (nobs, 1) ``sort_var``, and
+  ``prob_larger_ordinal_choice`` ``prob`` with more than two dimensions. They
+  raised ValueError or UnboundLocalError. :pr:`11779`
+- ``cov_multinomial`` and ``var_multinomial`` accept lists, tuples and pandas
+  objects; they raised AttributeError, TypeError or ValueError. :pr:`11779`

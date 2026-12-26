@@ -1,0 +1,4 @@
+- :class:`~statsmodels.multivariate.factor.Factor` created from a DataFrame
+  ``corr``, without ``endog`` or ``endog_names``, names the variables after
+  the columns of ``corr`` in ``summary()``, ``get_loadings_frame()`` and the
+  loading plots. They were named ``var0``, ``var1``, ... :pr:`11586`

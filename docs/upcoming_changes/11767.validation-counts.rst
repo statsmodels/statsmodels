@@ -1,0 +1,4 @@
+- ``test_cov`` raises ValueError for ``nobs`` smaller than 2; it returned nan
+  or a statistic for a negative nobs, or raised ZeroDivisionError. :pr:`11767`
+- ``combine_effects`` raises ValueError for fewer than two samples; one sample
+  gave nan with RuntimeWarnings. :pr:`11767`

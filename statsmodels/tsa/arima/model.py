@@ -8,10 +8,12 @@ License: BSD-3
 import warnings
 
 import numpy as np
+import pandas as pd
 
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.arima.estimators.burg import burg
 from statsmodels.tsa.arima.estimators.gls import gls as estimate_gls
 from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
@@ -58,6 +60,15 @@ class ARIMA(sarimax.SARIMAX):
         negative integer, and s is an integer strictly greater than one. P and
         Q may either be integers or lists of positive integers specifying
         exactly which lag orders are included. The default is (0, 0, 0, 0).
+
+        .. versionchanged:: 0.16.0
+
+           A ``ValueWarning`` is raised if the model has a seasonal component
+           and the index is a timezone-aware ``DatetimeIndex`` with a
+           sub-daily frequency in a time zone with daylight saving time
+           transitions. The seasonal lags count observations, not hours of
+           the local clock, so across a transition a seasonal lag refers to
+           a different local time of day.
     trend : {'n', 'c', 't', 'ct', 'ctt'} or array_like, optional
         Parameter controlling the deterministic trend. Can be specified as a
         string where 'n' indicates no trend, 'c' indicates a constant term,
@@ -138,9 +149,18 @@ class ARIMA(sarimax.SARIMAX):
 
     Examples
     --------
+    >>> import statsmodels.api as sm
+    >>> endog = sm.datasets.macrodata.load_pandas().data["infl"]
     >>> mod = sm.tsa.arima.ARIMA(endog, order=(1, 0, 0))
     >>> res = mod.fit()
-    >>> print(res.summary())
+    >>> print(res.summary().tables[1])
+    ==============================================================================
+                     coef    std err          z      P>|z|      [0.025      0.975]
+    ------------------------------------------------------------------------------
+    const          3.9231      0.494      7.939      0.000       2.955       4.892
+    ar.L1          0.6441      0.039     16.482      0.000       0.568       0.721
+    sigma2         6.1519      0.397     15.487      0.000       5.373       6.930
+    ==============================================================================
     """
     def __init__(self, endog, exog=None, order=(0, 0, 0),
                  seasonal_order=(0, 0, 0, 0), trend=None,
@@ -236,6 +256,35 @@ class ARIMA(sarimax.SARIMAX):
     def _res_classes(self):
         return {"fit": (ARIMAResults, ARIMAResultsWrapper)}
 
+    def clone(self, endog, exog=None, **kwargs):
+        """
+        Clone the model with new data and optionally a new specification
+
+        Parameters
+        ----------
+        endog : array_like
+            The observed time-series process :math:`y`.
+        exog : array_like, optional
+            Array of exogenous regressors, without the trend terms.
+        **kwargs
+            Keyword arguments to pass to the new model to change the model
+            specification. An ``initialization`` is set on the state space
+            representation of the new model.
+
+        Returns
+        -------
+        ARIMA
+            The new model.
+        """
+        # ARIMA does not accept the state space keyword arguments of SARIMAX,
+        # so an initialization, which append passes when
+        # copy_initialization=True, is set on the new model instead
+        initialization = kwargs.pop("initialization", None)
+        mod = super().clone(endog, exog=exog, **kwargs)
+        if initialization is not None:
+            mod.ssm.initialization = initialization
+        return mod
+
     def fit(self, start_params=None, transformed=True, includes_fixed=False,
             method=None, method_kwargs=None, gls=None, gls_kwargs=None,
             cov_type=None, cov_kwds=None, return_params=False,
@@ -251,17 +300,17 @@ class ARIMA(sarimax.SARIMAX):
             element for each parameter of the model, or for each free
             parameter if parameters were fixed and `includes_fixed` is False.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A `start_params` with the wrong number of elements raises a
                ValueError where it previously raised another error.
 
-            .. deprecated:: 0.15.1
+            .. deprecated:: 0.16.0
 
                A `start_params` with too many elements, or with a single
                element for several free parameters, returned a result. This
                is deprecated and will raise a ValueError after statsmodels
-               0.17 is released.
+               0.18 is released.
         transformed : bool, optional
             Whether or not `start_params` is already transformed. Default is
             True.
@@ -275,10 +324,25 @@ class ARIMA(sarimax.SARIMAX):
             options include 'statespace', 'innovations_mle', 'hannan_rissanen',
             'burg', 'innovations', and 'yule_walker'. Not all options are
             available for every specification (for example 'yule_walker' can
-            only be used with AR(p) models).
+            only be used with AR(p) models). If parameters were fixed with the
+            `fix_params` method, only 'statespace', 'innovations_mle' and
+            'hannan_rissanen' can be used.
+
+            .. versionchanged:: 0.16.0
+
+               Fixed parameters can be used with 'innovations_mle', and with
+               GLS, which estimates models with ``exog`` or a trend unless
+               the method is 'statespace' and `gls` is not True. This raised
+               a ``NotImplementedError``.
         method_kwargs : dict, optional
             Arguments to pass to the fit function for the parameter estimator
             described by the `method` argument.
+
+            .. versionchanged:: 0.16.0
+
+               The dictionary is not changed. Arguments of the model, such as
+               ``enforce_stationarity``, were added to it, so that a fit with
+               the same dictionary raised a ValueError.
         gls : bool, optional
             Whether or not to use generalized least squares (GLS) to estimate
             regression effects. The default is False if `method='statespace'`
@@ -318,6 +382,12 @@ class ARIMA(sarimax.SARIMAX):
             - 'approx_centered' : bool, optional - If True, numerical
               approximations computed using finite difference methods use a
               centered approximation. Default is False.
+
+            .. deprecated:: 0.16.0
+
+               Any other key, such as a misspelled one, gives a
+               ``FutureWarning`` and has no effect. It will raise a
+               ``TypeError`` after statsmodels 0.18 is released.
         return_params : bool, optional
             Whether or not to return only the array of maximizing parameters.
             Default is False.
@@ -336,9 +406,18 @@ class ARIMA(sarimax.SARIMAX):
 
         Examples
         --------
+        >>> import statsmodels.api as sm
+        >>> endog = sm.datasets.macrodata.load_pandas().data["infl"]
         >>> mod = sm.tsa.arima.ARIMA(endog, order=(1, 0, 0))
         >>> res = mod.fit()
-        >>> print(res.summary())
+        >>> print(res.summary().tables[1])
+        ==============================================================================
+                         coef    std err          z      P>|z|      [0.025      0.975]
+        ------------------------------------------------------------------------------
+        const          3.9231      0.494      7.939      0.000       2.955       4.892
+        ar.L1          0.6441      0.039     16.482      0.000       0.568       0.721
+        sigma2         6.1519      0.397     15.487      0.000       5.373       6.930
+        ==============================================================================
         """
         # Determine which method to use
         # 1. If method is specified, make sure it is valid
@@ -352,16 +431,18 @@ class ARIMA(sarimax.SARIMAX):
             method = "statespace"
 
         # Can only use fixed parameters with the following methods
-        methods_with_fixed_params = ["statespace", "hannan_rissanen"]
+        methods_with_fixed_params = [
+            "statespace", "hannan_rissanen", "innovations_mle"
+        ]
         if self._has_fixed_params and method not in methods_with_fixed_params:
             raise ValueError(
                 "When parameters have been fixed, only the methods "
                 f"{methods_with_fixed_params} can be used; got '{method}'."
             )
 
-        # Handle kwargs related to the fit method
-        if method_kwargs is None:
-            method_kwargs = {}
+        # Handle kwargs related to the fit method. A copy, so that the
+        # dictionary of the caller is not changed by the arguments added below
+        method_kwargs = {} if method_kwargs is None else dict(method_kwargs)
         required_kwargs = []
         if method == "statespace":
             required_kwargs = ["enforce_stationarity", "enforce_invertibility",
@@ -411,9 +492,9 @@ class ARIMA(sarimax.SARIMAX):
                     raise ValueError(msg)
                 warnings.warn(
                     f"{msg} This is deprecated and will raise a ValueError"
-                    " after statsmodels 0.17 is released.",
+                    " after statsmodels 0.18 is released.",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
             method_kwargs["start_params"] = start_params
@@ -431,16 +512,18 @@ class ARIMA(sarimax.SARIMAX):
             # Note: both GLS and statespace are able to handle models with
             # integration, so we don't need to difference endog or exog here.
             if has_exog and (gls or (gls is None and method != "statespace")):
+                exog = self.exog
+                fixed_params = None
                 if self._has_fixed_params:
-                    raise NotImplementedError(
-                        "GLS estimation is not yet implemented for the case "
-                        "with fixed parameters."
-                    )
+                    fixed_params = self._fixed_params.copy()
+                    # GLS names the columns of an array x1, x2, ..., but the
+                    # fixed parameters use the names of the model
+                    exog = pd.DataFrame(exog, columns=self.exog_names)
                 p, fit_details = estimate_gls(
-                    self.endog, exog=self.exog, order=self.order,
+                    self.endog, exog=exog, order=self.order,
                     seasonal_order=self.seasonal_order, include_constant=False,
                     arma_estimator=method, arma_estimator_kwargs=method_kwargs,
-                    **gls_kwargs)
+                    fixed_params=fixed_params, **gls_kwargs)
             elif method != "statespace":
                 raise ValueError("If `exog` is given and GLS is disabled"
                                  " (`gls=False`), then the only valid"
@@ -464,7 +547,7 @@ class ARIMA(sarimax.SARIMAX):
                 warnings.warn('Provided `endog` series has been differenced'
                               ' to eliminate integration prior to parameter'
                               f' estimation by method "{method}".',
-                              stacklevel=2,)
+                              stacklevel=_stacklevel_outside_statsmodels(),)
                 endog = diff(
                     endog, k_diff=self._spec_arima.diff,
                     k_seasonal_diff=self._spec_arima.seasonal_diff,
@@ -492,7 +575,8 @@ class ARIMA(sarimax.SARIMAX):
                     )
             elif method == "innovations":
                 p, fit_details = innovations(
-                    endog, ma_order=order[2], demean=False, **method_kwargs
+                    endog, ar_order=order[0], ma_order=order[2], demean=False,
+                    **method_kwargs
                     )
                 # innovations computes estimates through the given order, so
                 # we want to take the estimate associated with the given order

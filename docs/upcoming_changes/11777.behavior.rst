@@ -1,0 +1,4 @@
+- The fixed bound of a one-sided ``proportion_confint`` (0 or 1) has the shape
+  and pandas type of the computed bound; it was the scalar 0 or 1. :pr:`11777`
+- ``multinomial_proportions_confint`` returns (k, 2) intervals for counts given
+  as a column, (k, 1); it returned an array of shape (1, k, 2). :pr:`11777`

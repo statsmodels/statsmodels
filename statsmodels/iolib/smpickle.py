@@ -13,8 +13,15 @@ def save_pickle(obj, fname):
     ----------
     obj : object
         Any object that can be pickled
-    fname : str or pathlib.Path
-        Filename to pickle to
+    fname : str, path object or file-like object
+        File to pickle to. A file-like object must be opened in binary mode
+        and is not closed. If the name ends in ``.gz``, the file is saved in
+        gzip compressed format.
+
+        .. versionchanged:: 0.16.0
+
+           A name that ends in ``.gz`` is compressed. Previously, the file
+           was not compressed.
     """
     with get_file_obj(fname, "wb") as fout:
         pickle.dump(obj, fout, protocol=-1)
@@ -51,8 +58,21 @@ def load_pickle(fname):
 
     Parameters
     ----------
-    fname : str or pathlib.Path
-        Filename to unpickle
+    fname : str, path object or file-like object
+        File to unpickle. A file-like object must be opened in binary mode
+        and is not closed. If the name ends in ``.gz``, the file is read as
+        a gzip compressed file.
+
+        .. versionchanged:: 0.16.0
+
+           A name that ends in ``.gz`` is read as a gzip file. Reading a file
+           with this name that is not compressed is deprecated and warns.
+           It will raise an error after statsmodels 0.18 is released.
+
+    Returns
+    -------
+    object
+        The object that was pickled.
 
     Notes
     -----

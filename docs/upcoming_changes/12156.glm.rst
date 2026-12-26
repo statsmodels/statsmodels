@@ -1,0 +1,4 @@
+- A ``GEE`` whose ``endog`` is outside of the support of its family, for
+  example costs with zeros and the ``Gamma`` family, issues the
+  ``DomainWarning`` once, when the model is created. ``fit`` issued it a
+  second time. :pr:`12156`

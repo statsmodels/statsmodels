@@ -1,0 +1,2 @@
+- Estimates, standard errors and J statistics of ``GMM`` fits with
+  ``weights_method="flatkernel"`` change. :pr:`11900`

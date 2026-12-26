@@ -1,0 +1,6 @@
+- ``get_margeff`` of ``OrderedModel`` results returns the marginal effects of
+  the explanatory variables on the probability of each level of the response,
+  with one column per level, as ``MNLogit.get_margeff`` does. All ``at`` and
+  ``method`` options, ``atexog``, ``dummy`` and ``count`` are available, and
+  ``summary`` and ``summary_frame`` show one block per level. The effects are
+  not available for a model with an offset. :issue:`7831`, :pr:`12287`

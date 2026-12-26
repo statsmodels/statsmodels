@@ -1,0 +1,3 @@
+- ``TruncatedLFGeneralizedPoisson`` is available in ``statsmodels.api`` and
+  listed in the documentation of the discrete models, as the other
+  truncated count models. :pr:`12283`

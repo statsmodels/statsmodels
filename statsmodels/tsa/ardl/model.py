@@ -16,19 +16,25 @@ from scipy import stats
 
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
+from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.iolib.summary import Summary, summary_params
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.docstring import Docstring, Parameter, remove_parameters
-from statsmodels.tools.docstring_helpers import Appender, Substitution
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
+    is_bool_like,
+    is_int_like,
     string_like,
+)
+from statsmodels.tools.docstring import Docstring, Parameter, remove_parameters
+from statsmodels.tools.docstring_helpers import Appender, Substitution
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import (
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
 )
 from statsmodels.tsa._lagselect import nested_lag_ols
 from statsmodels.tsa.ar_model import (
@@ -38,9 +44,7 @@ from statsmodels.tsa.ar_model import (
     InformationCriteria,
     sumofsq,
 )
-from statsmodels.tsa.arima_process import arma2ma
 from statsmodels.tsa.base import tsa_model
-from statsmodels.tsa.base.prediction import PredictionResults
 from statsmodels.tsa.tsatools import lagmat
 
 if TYPE_CHECKING:
@@ -111,13 +115,10 @@ _ARDLOrder = (
     int | _UECMOrder | Sequence[int] | dict[Hashable, int | Sequence[int] | None] | None
 )
 
-_INT_TYPES = (int, np.integer)
-
-
 def _check_order(order: int | Sequence[int] | None, causal: bool) -> bool:
     if order is None:
         return True
-    if isinstance(order, (int, np.integer)):
+    if is_int_like(order):
         if int(order) < int(causal):
             raise ValueError(
                 f"integer orders must be at least {int(causal)} when causal "
@@ -125,7 +126,7 @@ def _check_order(order: int | Sequence[int] | None, causal: bool) -> bool:
             )
         return True
     for v in order:
-        if not isinstance(v, (int, np.integer)):
+        if not is_int_like(v):
             raise TypeError("sequence orders must contain non-negative integer values")
     order = [int(v) for v in order]
     if len(set(order)) != len(order) or min(order) < 0:
@@ -156,13 +157,22 @@ def _format_order(
         exog = array_like(exog, "exog", ndim=2, maxdim=2)
         keys = list(range(exog.shape[1]))
     else:
+        if not exog.columns.is_unique:
+            # The columns are selected by name, so that a duplicated name
+            # selects several columns
+            duplicated = exog.columns[exog.columns.duplicated()].unique()
+            raise ValueError(
+                "The column names of exog must be unique. Duplicated names: "
+                + ", ".join(str(name) for name in duplicated)
+                + "."
+            )
         keys = list(exog.columns)
     if order is None:
         exog_order = dict.fromkeys(keys)
     elif isinstance(order, Mapping):
         # Column indices can be numpy integers
         order = {
-            int(key) if isinstance(key, np.integer) else key: value
+            int(key) if is_int_like(key, strict=True) else key: value
             for key, value in order.items()
         }
         exog_order = order
@@ -179,11 +189,7 @@ def _format_order(
         if not isinstance(exog, pd.DataFrame):
             # A float or bool key equal to a column index passes the check
             # above, but cannot select the column
-            non_int = [
-                key
-                for key in order
-                if not isinstance(key, int) or isinstance(key, bool)
-            ]
+            non_int = [key for key in order if not is_int_like(key, strict=True)]
             if non_int:
                 raise TypeError(
                     "order dictionary keys must be integer column indices when "
@@ -197,11 +203,13 @@ def _format_order(
                 "dictionary.  Missing keys: "
             )
             msg += ", ".join([str(k) for k in missing]) + "."
-            warnings.warn(msg, SpecificationWarning, stacklevel=2)
+            warnings.warn(
+                msg, SpecificationWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         for key in exog_order:
             _check_order(exog_order[key], causal)
-    elif isinstance(order, _INT_TYPES):
+    elif is_int_like(order):
         _check_order(order, causal)
         exog_order = {k: int(order) for k in keys}
     else:
@@ -213,7 +221,7 @@ def _format_order(
         if value is None:
             continue
         assert value is not None
-        if isinstance(value, _INT_TYPES):
+        if is_int_like(value):
             final_order[key] = list(range(int(causal), int(value) + 1))
         else:
             final_order[key] = [int(lag) for lag in value]
@@ -234,9 +242,20 @@ class ARDL(AutoReg):
         list of lag indices to include.  For example, [1, 4] will only
         include lags 1 and 4 while lags=4 will include lags 1, 2, 3, and 4.
         None excludes all AR lags, and behaves identically to 0.
+
+        .. versionchanged:: 0.16.0
+
+           A 0-d array that holds an integer is a number of lags, as an int
+           is. It raised a TypeError.
     exog : array_like, optional
         Exogenous variables to include in the model. Either a DataFrame or
         an 2-d array-like structure that can be converted to a NumPy array.
+        The column names of a DataFrame must be unique.
+
+        .. versionchanged:: 0.16.0
+
+            A DataFrame with duplicated column names raises a ValueError.
+            The regressors of such a DataFrame and their names were wrong.
     order : int, sequence of int, or dict, optional
         If int, uses lags 0, 1, ..., order for all exog variables. If
         sequence of int, uses the ``order`` for all variables. If a dict,
@@ -244,11 +263,14 @@ class ARDL(AutoReg):
         than a DataFrame, the keys are the column index of exog (e.g., 0,
         1, ...). If a DataFrame, keys are column names.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
             The int values of a dict can be numpy integers. They raised a
             TypeError. If ``exog`` is not a DataFrame, the keys can be numpy
-            integers too. They raised an AssertionError.
+            integers too. They raised an AssertionError. A float with an
+            integral value, such as 2.0, is an order as an int is, also in a
+            sequence or as a value of a dict. They raised a TypeError. A
+            bool is not an order: True was an order of 1.
     fixed : array_like, optional
         Additional fixed regressors that are not lagged.
     causal : bool, optional
@@ -281,7 +303,7 @@ class ARDL(AutoReg):
         using observations 3,...,nobs. hold_back must be >= the maximum lag in
         the model.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
             With hold_back None and a largest exog lag above the largest
             endog lag, ``nobs`` of the model and its results is the number of
@@ -344,30 +366,40 @@ class ARDL(AutoReg):
 
     A basic model where all variables have 3 lags included
 
-    >>> ARDL(data.lrm, 3, data[["lry", "ibo", "ide"]], 3)
+    >>> mod = ARDL(data.lrm, 3, data[["lry", "ibo", "ide"]], 3)
+    >>> mod.ardl_order
+    (3, 3, 3, 3)
 
     A dictionary can be used to pass custom lag orders
 
-    >>> ARDL(data.lrm, [1, 3], exog, {"lry": 1, "ibo": 3, "ide": 2})
+    >>> mod = ARDL(data.lrm, [1, 3], exog, {"lry": 1, "ibo": 3, "ide": 2})
+    >>> mod.dl_lags
+    {'lry': [0, 1], 'ibo': [0, 1, 2, 3], 'ide': [0, 1, 2]}
 
     Setting causal removes the 0-th lag from the exogenous variables
 
     >>> exog_lags = {"lry": 1, "ibo": 3, "ide": 2}
-    >>> ARDL(data.lrm, [1, 3], exog, exog_lags, causal=True)
+    >>> mod = ARDL(data.lrm, [1, 3], exog, exog_lags, causal=True)
+    >>> mod.dl_lags
+    {'lry': [1], 'ibo': [1, 2, 3], 'ide': [1, 2]}
 
     A dictionary can also be used to pass specific lags to include.
     Sequences hold the specific lags to include, while integers are expanded
-    to include [0, 1, ..., lag]. If causal is False, then the 0-th lag is
+    to include [0, 1, ..., lag]. If causal is True, then the 0-th lag is
     excluded.
 
-    >>> ARDL(lrm, [1, 3], exog, {"lry": [0, 1], "ibo": [0, 1, 3], "ide": 2})
+    >>> mod = ARDL(lrm, [1, 3], exog, {"lry": [0, 1], "ibo": [0, 1, 3], "ide": 2})
+    >>> mod.dl_lags
+    {'lry': [0, 1], 'ibo': [0, 1, 3], 'ide': [0, 1, 2]}
 
     When using NumPy arrays, the dictionary keys are the column index.
 
     >>> import numpy as np
     >>> lrma = np.asarray(lrm)
     >>> exoga = np.asarray(exog)
-    >>> ARDL(lrma, 3, exoga, {0: [0, 1], 1: [0, 1, 3], 2: 2})
+    >>> mod = ARDL(lrma, 3, exoga, {0: [0, 1], 1: [0, 1, 3], 2: 2})
+    >>> mod.dl_lags
+    {0: [0, 1], 1: [0, 1, 3], 2: [0, 1, 2]}
     """
 
     def __init__(
@@ -405,6 +437,17 @@ class ARDL(AutoReg):
         self.data.orig_fixed = fixed
         if fixed is not None:
             fixed_arr = array_like(fixed, "fixed", ndim=2, maxdim=2)
+            dropped = self.data.missing_row_idx if missing == "drop" else []
+            nobs_orig = self.data.endog.shape[0] + len(dropped)
+            if dropped and fixed_arr.shape[0] == nobs_orig:
+                # Drop the rows of fixed that were dropped from endog and exog
+                keep = np.ones(fixed_arr.shape[0], dtype=bool)
+                keep[dropped] = False
+                fixed_arr = fixed_arr[keep]
+                if isinstance(fixed, (pd.Series, pd.DataFrame)):
+                    self.data.orig_fixed = fixed.iloc[keep]
+                else:
+                    self.data.orig_fixed = fixed_arr
             if fixed_arr.shape[0] != self.data.endog.shape[0] or not np.all(
                 np.isfinite(fixed_arr)
             ):
@@ -690,7 +733,9 @@ class ARDL(AutoReg):
 
         def pad_x(x: np.ndarray, pad: int) -> np.ndarray:
             if pad == 0:
-                return x
+                # Copy: dynamic forecasts are written into the returned array
+                # and x is a view of self._x
+                return x.copy()
             k = x.shape[1]
             return np.vstack([np.full((pad, k), np.nan), x])
 
@@ -765,7 +810,7 @@ class ARDL(AutoReg):
             that all the predictions [start, start+1, ..., end-1, end] are
             returned.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                With a RangeIndex that does not start at 0 or has a step
                other than 1, the default is the last observation. It was
@@ -791,13 +836,14 @@ class ARDL(AutoReg):
             are selected by name. If it was a 1-d array or a Series, a 1-d
             array, a Series or an array with one column.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                The columns of a replacement DataFrame are selected by name.
                They were used by position, so that a DataFrame with the
                columns in another order gave wrong predictions. A
                replacement for a 1-d array or Series exog raised an
-               IndexError.
+               IndexError. Column names of different types, such as 0 and
+               "b", raised a TypeError.
         exog_oos : array_like, optional
             An array containing out-of-sample values of the exogenous
             variables. Must have the same number of columns as the exog
@@ -807,12 +853,23 @@ class ARDL(AutoReg):
             by name. If it was a 1-d array or a Series, a 1-d array, a Series
             or an array with one column.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                The columns of a DataFrame are selected by name. They were
                used by position, so that a DataFrame with the columns in
                another order gave wrong forecasts. Values for a 1-d array
-               or Series exog raised an IndexError.
+               or Series exog raised an IndexError. Column names of
+               different types, such as 0 and "b", raised a TypeError.
+
+            .. deprecated:: 0.16.0
+
+               The rows of a Series or DataFrame are paired with the periods
+               after the sample by position, with a ``LabelMatchingWarning``
+               where matching by label would change the forecasts. After
+               statsmodels 0.18 is released, its index is matched to the
+               index of these periods (if the model has a date or range
+               index), as it is now with the option ``future.match_labels``
+               (see :ref:`labelled_inputs`).
         fixed : array_like, optional
             A replacement fixed array.  Must have the same shape as the
             fixed data array used when the model was created.
@@ -828,6 +885,7 @@ class ARDL(AutoReg):
             Array of out of in-sample predictions and / or out-of-sample
             forecasts.
         """
+        exog_oos_in = exog_oos
         params, exog, exog_oos, start, end, num_oos = self._prepare_prediction(
             params, exog, exog_oos, start, end
         )
@@ -836,13 +894,21 @@ class ARDL(AutoReg):
         start = min(start, self.data.endog.shape[0])
 
         def check_exog(arr, name, orig, exact):
+            if orig is None:
+                raise ValueError(
+                    f"{name} cannot be used since the model has no exog variables"
+                )
             if isinstance(orig, pd.DataFrame):
                 if not isinstance(arr, pd.DataFrame):
                     raise TypeError(
                         f"{name} must be a DataFrame when the original exog "
                         "was a DataFrame"
                     )
-                if sorted(arr.columns) != sorted(self.data.orig_exog.columns):
+                # Compared as sets, since names of different types, such as 0
+                # and "b", cannot be sorted
+                if len(arr.columns) != len(orig.columns) or (
+                    set(arr.columns) != set(orig.columns)
+                ):
                     raise ValueError(
                         f"{name} must have the same columns as the original exog"
                     )
@@ -873,9 +939,7 @@ class ARDL(AutoReg):
         if fixed is not None:
             fixed = check_exog(fixed, "fixed", self._fixed, True)
         if fixed_oos is not None:
-            fixed_oos = check_exog(
-                np.asarray(fixed_oos), "fixed_oos", self._fixed, False
-            )
+            fixed_oos = check_exog(fixed_oos, "fixed_oos", self._fixed, False)
         # The maximum number of 1-step predictions that can be made,
         # which depends on the model and lags
         if self._fixed.shape[1] or not self._causal:
@@ -909,12 +973,19 @@ class ARDL(AutoReg):
                     f"fixed_oos must have at least {num_oos} observations "
                     f"to produce {num_oos} forecasts."
                 )
+        if exog_oos is not None:
+            # check_exog selected the columns of a DataFrame by name
+            matched = self._match_exog_oos(exog_oos_in, exog_oos, num_oos)
+            if matched is not exog_oos:
+                exog_oos = check_exog(matched, "exog_oos", self.data.orig_exog, False)
         # Extend exog_oos if fcast is valid for horizon but no exog_oos given
         if self.exog is not None and exog_oos is None and num_oos:
             exog_oos = np.full((num_oos, self.exog.shape[1]), np.nan)
             if isinstance(self.data.orig_exog, pd.DataFrame):
                 exog_oos = pd.DataFrame(exog_oos, columns=self.data.orig_exog.columns)
         x = self._forecasting_x(start, end, num_oos, exog, exog_oos, fixed, fixed_oos)
+        if is_bool_like(dynamic, strict=True):
+            dynamic = bool(dynamic)
         if dynamic is False:
             dynamic_start = end + 1 - start
         else:
@@ -953,6 +1024,7 @@ class ARDL(AutoReg):
         hold_back: int | None = None,
         period: int | None = None,
         missing: Literal["none", "raise"] = "none",
+        eval_env: int | dict | None = None,
     ) -> ARDL | UECM:
         """
         Construct an ARDL from a formula
@@ -1013,6 +1085,14 @@ class ARDL(AutoReg):
             Available options are 'none', 'drop', and 'raise'. If 'none', no
             NaN checking is done. If 'drop', any observations with NaNs are
             dropped. If 'raise', an error is raised. Default is 'none'.
+        eval_env : int or dict, optional
+            The namespace in which variables of the formula that are not in
+            ``data`` are looked up. None (the default) or 1 is the namespace
+            that calls ``from_formula``, an integer k the namespace k stack
+            frames above it, -1 an empty namespace, and a dict maps names to
+            values.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -1037,7 +1117,10 @@ class ARDL(AutoReg):
         if "|" in formula:
             formula, fixed_formula = formula.split("|")
             fixed_formula = fixed_formula.strip()
-        mod = OLS.from_formula(formula + " -1", data)
+        # The formulas are evaluated by OLS.from_formula, one stack frame down
+        ols_kwargs = {"eval_env": eval_env}
+        advance_eval_env(ols_kwargs)
+        mod = OLS.from_formula(formula + " -1", data, **ols_kwargs)
         exog = mod.data.orig_exog
         exog.index = index
         endog = mod.data.orig_endog
@@ -1045,7 +1128,7 @@ class ARDL(AutoReg):
         if fixed_formula is not None:
             endog_name = formula.split("~")[0].strip()
             fixed_formula = f"{endog_name} ~ {fixed_formula} - 1"
-            mod = OLS.from_formula(fixed_formula, data)
+            mod = OLS.from_formula(fixed_formula, data, **ols_kwargs)
             fixed: pd.DataFrame | None = mod.data.orig_exog
             fixed.index = index
         else:
@@ -1155,6 +1238,14 @@ class ARDLResults(AutoRegResults):
             sample. Can also be a date string to parse or a datetime type.
             However, if the dates index does not have a fixed frequency,
             steps must be an integer. The default is 1.
+
+            .. versionchanged:: 0.16.0
+
+               A float with an integral value, such as 3.0, and a 0-d integer
+               array are a number of steps, as an int is. Before, they were
+               used as the index of the last forecast, which raised or gave
+               the wrong number of forecasts. A bool is not a number of
+               steps: True was one step.
         exog : array_like, optional
             Exogenous values to use out-of-sample. Must have same number of
             columns as original exog data and at least `steps` rows. If the
@@ -1162,12 +1253,23 @@ class ARDLResults(AutoRegResults):
             which are selected by name. If it was a 1-d array or a Series, a
             1-d array, a Series or an array with one column.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                The columns of a DataFrame are selected by name. They were
                used by position, so that a DataFrame with the columns in
                another order gave wrong forecasts. Values for a 1-d array
-               or Series exog raised an IndexError.
+               or Series exog raised an IndexError. Column names of
+               different types, such as 0 and "b", raised a TypeError.
+
+            .. deprecated:: 0.16.0
+
+               The rows of a Series or DataFrame are paired with the periods
+               after the sample by position, with a ``LabelMatchingWarning``
+               where matching by label would change the forecasts. After
+               statsmodels 0.18 is released, its index is matched to the
+               index of these periods (if the model has a date or range
+               index), as it is now with the option ``future.match_labels``
+               (see :ref:`labelled_inputs`).
         fixed : array_like, optional
             Fixed values to use out-of-sample. Must have same number of
             columns as original fixed data and at least `steps` rows
@@ -1186,8 +1288,8 @@ class ARDLResults(AutoRegResults):
             In- and out-of-sample predictions and confidence intervals
         """
         start = self.model.data.orig_endog.shape[0]
-        if isinstance(steps, (int, np.integer)):
-            end = start + steps - 1
+        if is_int_like(steps):
+            end = start + int(steps) - 1
         else:
             end = steps
         return self.predict(
@@ -1379,7 +1481,7 @@ class ARDLResults(AutoRegResults):
             that all the predictions [start, start+1, ..., end-1, end] are
             returned.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                With a RangeIndex that does not start at 0 or has a step
                other than 1, the default is the last observation. It was
@@ -1395,6 +1497,11 @@ class ARDLResults(AutoRegResults):
             Values after the end of the sample are never observed, so an
             offset beyond the end of the sample is the same as an offset at
             the first out-of-sample observation.
+
+            .. versionchanged:: 0.16.0
+
+               Prediction intervals accumulate forecast uncertainty from the
+               start of dynamic prediction, including in-sample steps.
         exog : array_like, optional
             A replacement exogenous array.  Must have the same shape as the
             exogenous data array used when the model was created. If that
@@ -1402,13 +1509,14 @@ class ARDLResults(AutoRegResults):
             are selected by name. If it was a 1-d array or a Series, a 1-d
             array, a Series or an array with one column.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                The columns of a replacement DataFrame are selected by name.
                They were used by position, so that a DataFrame with the
                columns in another order gave wrong predictions. A
                replacement for a 1-d array or Series exog raised an
-               IndexError.
+               IndexError. Column names of different types, such as 0 and
+               "b", raised a TypeError.
         exog_oos : array_like, optional
             An array containing out-of-sample values of the exogenous variable.
             Must have the same number of columns as the exog used when the
@@ -1418,12 +1526,23 @@ class ARDLResults(AutoRegResults):
             it was a 1-d array or a Series, a 1-d array, a Series or an array
             with one column.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                The columns of a DataFrame are selected by name. They were
                used by position, so that a DataFrame with the columns in
                another order gave wrong forecasts. Values for a 1-d array
-               or Series exog raised an IndexError.
+               or Series exog raised an IndexError. Column names of
+               different types, such as 0 and "b", raised a TypeError.
+
+            .. deprecated:: 0.16.0
+
+               The rows of a Series or DataFrame are paired with the periods
+               after the sample by position, with a ``LabelMatchingWarning``
+               where matching by label would change the forecasts. After
+               statsmodels 0.18 is released, its index is matched to the
+               index of these periods (if the model has a date or range
+               index), as it is now with the option ``future.match_labels``
+               (see :ref:`labelled_inputs`).
         fixed : array_like, optional
             A replacement fixed array.  Must have the same shape as the
             fixed data array used when the model was created.
@@ -1447,19 +1566,7 @@ class ARDLResults(AutoRegResults):
             fixed=fixed,
             fixed_oos=fixed_oos,
         )
-        mean_var = np.full_like(mean, fill_value=self.sigma2)
-        mean_var[np.isnan(mean)] = np.nan
-        start = 0 if start is None else start
-        end = self.model.endog.shape[0] - 1 if end is None else end
-        _, _, oos, _ = self.model._get_prediction_index(start, end)
-        if oos > 0:
-            ar_params = self._lag_repr()
-            ma = arma2ma(ar_params, np.ones(1), lags=oos)
-            mean_var[-oos:] = (self.sigma2 * np.cumsum(ma**2))[-mean_var.shape[0] :]
-        if isinstance(mean, pd.Series):
-            mean_var = pd.Series(mean_var, index=mean.index)
-
-        return PredictionResults(mean, mean_var)
+        return self._prediction_results(mean, start, end, dynamic)
 
     @Substitution(predict_params=_predict_params)
     def plot_predict(
@@ -1760,12 +1867,19 @@ def ardl_select_order(
     exog : array_like
         Exogenous variables to include in the model. Either a DataFrame or
         an 2-d array-like structure that can be converted to a NumPy array.
+        The column names of a DataFrame must be unique.
+
+        .. versionchanged:: 0.16.0
+
+            A DataFrame with duplicated column names raises a ValueError.
+            The models of such a DataFrame were selected from wrong
+            regressors.
     maxorder : int or dict
         If int, sets a common max lag length for all exog variables. If
         a dict, then sets individual lag length. They keys are column names
         if exog is a DataFrame or column indices otherwise.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
             Column indices can be numpy integers. They raised an
             AssertionError.
@@ -1796,7 +1910,7 @@ def ardl_select_order(
         maxlag*maxorder**k which may also be substantial when k and maxorder
         are large.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
             If True, the model that includes all candidate lags is
             considered. It was left out, so a different model could be
@@ -2038,7 +2152,7 @@ class UECM(ARDL):
     endog : array_like
         A 1-d endogenous response variable. The dependent variable.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
             The regressors are floating point when endog is an integer array.
             The lagged levels of exog were truncated to integers (and rounded
@@ -2049,11 +2163,17 @@ class UECM(ARDL):
         endogenous variable. The lagged level of the endogenous variable is
         always included, so that ``None`` and 0 are equivalent to 1, and do
         not include any lagged differences.
+
+        .. versionchanged:: 0.16.0
+
+            A float with an integral value, such as 2.0, and a 0-d array that
+            holds an integer are accepted as an int is. They raised a
+            TypeError.
     exog : array_like, optional
         Exogenous variables to include in the model. Either a DataFrame or
         an 2-d array-like structure that can be converted to a NumPy array.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
             Bool variables are differenced as 0 and 1. The differences were
             their absolute values, so a change from True to False was 1
@@ -2063,7 +2183,8 @@ class UECM(ARDL):
             100, for example), wrapped around, so that a change from 3 to 1
             of a uint8 variable was 254 instead of -2. A 1-d array or a
             Series is a single variable with the key 0, as in ARDL. They
-            raised a ValueError.
+            raised a ValueError. A DataFrame with duplicated column names
+            raises a ValueError that names them, as in ARDL.
     order : int or dict, optional
         If int, uses lags 0, 1, ..., order for all exog variables. If a
         dict, applies the lags series by series. If ``exog`` is anything
@@ -2073,10 +2194,13 @@ class UECM(ARDL):
         variable must have an order of at least 1, and at least one variable
         must be included.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
             If ``exog`` is not a DataFrame, the keys of a dict can be numpy
-            integers. They raised an AssertionError.
+            integers. They raised an AssertionError. A float with an
+            integral value, such as 2.0, is an order as an int is, also as a
+            value of a dict. It raised a TypeError. A bool is not an order:
+            True was an order of 1.
     fixed : array_like, optional
         Additional fixed regressors that are not lagged.
     causal : bool, optional
@@ -2109,7 +2233,7 @@ class UECM(ARDL):
         using observations 3,...,nobs. hold_back must be >= the maximum lag in
         the model.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
             With hold_back None and a largest exog lag above the largest
             endog lag, ``nobs`` of the model and its results is the number of
@@ -2182,23 +2306,23 @@ class UECM(ARDL):
 
     A basic model where all variables have 3 lags included
 
-    >>> UECM(data.lrm, 3, data[["lry", "ibo", "ide"]], 3)
+    >>> UECM(data.lrm, 3, data[["lry", "ibo", "ide"]], 3)  # doctest: +SKIP
 
     A dictionary can be used to pass custom lag orders
 
-    >>> UECM(data.lrm, [1, 3], exog, {"lry": 1, "ibo": 3, "ide": 2})
+    >>> UECM(data.lrm, 3, exog, {"lry": 1, "ibo": 3, "ide": 2})  # doctest: +SKIP
 
     Setting causal removes the 0-th lag from the exogenous variables
 
     >>> exog_lags = {"lry": 1, "ibo": 3, "ide": 2}
-    >>> UECM(data.lrm, 3, exog, exog_lags, causal=True)
+    >>> UECM(data.lrm, 3, exog, exog_lags, causal=True)  # doctest: +SKIP
 
     When using NumPy arrays, the dictionary keys are the column index.
 
     >>> import numpy as np
     >>> lrma = np.asarray(lrm)
     >>> exoga = np.asarray(exog)
-    >>> UECM(lrma, 3, exoga, {0: 1, 1: 3, 2: 2})
+    >>> UECM(lrma, 3, exoga, {0: 1, 1: 3, 2: 2})  # doctest: +SKIP
 
     The estimated coefficient names use the ``D.`` and ``.Lk`` notation
     described in the Notes section
@@ -2245,7 +2369,7 @@ class UECM(ARDL):
         self, lags: int | Sequence[int] | None, hold_back: int | None
     ) -> tuple[list[int], int]:
         """Check lags value conforms to requirement"""
-        if not (isinstance(lags, _INT_TYPES) or lags is None):
+        if not (is_int_like(lags) or lags is None):
             raise TypeError("lags must be an integer or None")
         return super()._check_lags(lags, hold_back)
 
@@ -2253,14 +2377,13 @@ class UECM(ARDL):
         """Check order conforms to requirement"""
         if isinstance(order, Mapping):
             for v in order.values():
-                if not isinstance(v, _INT_TYPES) and v is not None:
+                if not is_int_like(v) and v is not None:
                     raise TypeError("order values must be positive integers or None")
-        elif not (isinstance(order, _INT_TYPES) or order is None):
+        elif not (is_int_like(order) or order is None):
             raise TypeError(
                 "order must be None, a positive integer, or a dict "
                 "containing positive integers or None"
             )
-        # TODO: Check order is >= 1
         order = super()._check_order(order)
         if not order:
             raise ValueError("Model must contain at least one exogenous variable")
@@ -2525,7 +2648,7 @@ class UECM(ARDL):
             that all the predictions [start, start+1, ..., end-1, end] are
             returned.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                With a RangeIndex that does not start at 0 or has a step
                other than 1, the default is the last observation. It was
@@ -2544,7 +2667,7 @@ class UECM(ARDL):
             exog was a DataFrame, a DataFrame with the same columns, which
             are selected by name.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                The lagged levels and the differences of the replacement exog
                are used. It was ignored, so that the predictions were those
@@ -2558,7 +2681,7 @@ class UECM(ARDL):
             A replacement fixed array.  Must have the same shape as the
             fixed data array used when the model was created.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                The replacement fixed is used. It was ignored, so that the
                predictions were those of the fixed used when the model was
@@ -2576,7 +2699,7 @@ class UECM(ARDL):
             forecasts. A Series with the index of the data if the endog is
             a pandas Series or DataFrame.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                The predictions are a Series for pandas data, as those of
                ``ARDL.predict``. They were an ndarray, so that
@@ -2584,6 +2707,8 @@ class UECM(ARDL):
                ``summary_frame`` had the index 0, 1, ..., instead of the
                index of the data.
         """
+        if is_bool_like(dynamic, strict=True):
+            dynamic = bool(dynamic)
         if dynamic is not False:
             raise NotImplementedError("dynamic forecasts are not supported")
         params, exog, exog_oos, start, end, num_oos = self._prepare_prediction(
@@ -2613,7 +2738,11 @@ class UECM(ARDL):
                         "exog must be a DataFrame when the original exog was a "
                         "DataFrame"
                     )
-                if sorted(exog.columns) != sorted(orig_exog.columns):
+                # Compared as sets, since names of different types, such as 0
+                # and "b", cannot be sorted
+                if len(exog.columns) != len(orig_exog.columns) or (
+                    set(exog.columns) != set(orig_exog.columns)
+                ):
                     raise ValueError(
                         "exog must have the same columns as the original exog"
                     )
@@ -2660,7 +2789,11 @@ class UECM(ARDL):
         hold_back: int | None = None,
         period: int | None = None,
         missing: Literal["none", "raise"] = "none",
+        eval_env: int | dict | None = None,
     ) -> UECM:
+        # ARDL.from_formula is one stack frame further down
+        kwargs = {"eval_env": eval_env}
+        advance_eval_env(kwargs)
         return super().from_formula(
             formula,
             data,
@@ -2673,6 +2806,7 @@ class UECM(ARDL):
             hold_back=hold_back,
             period=period,
             missing=missing,
+            **kwargs,
         )
 
 
@@ -2878,9 +3012,21 @@ class UECMResults(ARDLResults):
 
     def _lag_repr(self):
         """Returns poly repr of an AR, (1  -phi1 L -phi2 L^2-...)"""
-        # TODO
+        ndet = self.model._blocks["deterministic"].shape[1]
+        nlvl = self.model._blocks["levels"].shape[1]
+        params = np.asarray(self._params)
+        # the level of endog is the first of the levels, and the coefficients
+        # of its lagged differences follow the levels
+        level = params[ndet]
+        start = ndet + nlvl
+        diff = params[start : start + max(self._max_lag - 1, 0)]
+        # (1 - L) (1 - diff[0] L - ...) y[t] - level y[t-1] in levels
+        lag_repr = np.convolve([1.0, -1.0], np.r_[1.0, -diff])
+        lag_repr[1] -= level
+        return lag_repr
 
     @deprecate_kwarg("seed", "rng")
+    @_returns_python_scalars
     def bounds_test(
         self,
         case: Literal[1, 2, 3, 4, 5],
@@ -2901,7 +3047,7 @@ class UECMResults(ARDLResults):
         case : {1, 2, 3, 4, 5}
             One of the cases covered in the PSS test.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                 Any other value raises a ValueError. It raised an
                 UnboundLocalError.
@@ -3007,7 +3153,7 @@ class UECMResults(ARDLResults):
         terms. A variable in ``exog`` that is excluded from the model by
         setting its order to ``None`` is not counted.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The asymptotic critical values and p-values were previously looked
            up with :math:`k` one too large, which made the p-values too small.
@@ -3022,7 +3168,7 @@ class UECMResults(ARDLResults):
         and a ``NotImplementedError`` is raised. Use ``trend``, ``seasonal`` and
         ``fixed`` to specify the deterministic terms instead.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The fixed regressors and the seasonal terms of the model are
            included in the test. They were previously omitted. A model
@@ -3031,7 +3177,7 @@ class UECMResults(ARDLResults):
 
         References
         ----------
-        .. [*] Pesaran, M. H., Shin, Y., & Smith, R. J. (2001). Bounds testing
+        .. [1] Pesaran, M. H., Shin, Y., & Smith, R. J. (2001). Bounds testing
            approaches to the analysis of level relationships. Journal of
            applied econometrics, 16(3), 289-326.
         """

@@ -1,0 +1,2 @@
+- ``spec_white`` accepts the constant in any column of ``exog`` instead of
+  raising ``LinAlgError`` if it is not the first one. :pr:`12533`

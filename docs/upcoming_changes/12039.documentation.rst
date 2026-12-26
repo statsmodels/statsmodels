@@ -1,0 +1,8 @@
+- Correct the docstrings of ``statsmodels.datasets.utils`` and the datasets
+  page: :func:`~statsmodels.datasets.get_rdataset` documents the errors it
+  raises, that ``cache`` may be a ``Path`` and which row labels are replaced
+  by a zero-based index; ``get_data_home``, ``clear_data_home`` and
+  ``load_csv`` document that they accept a ``Path``; ``Dataset`` lists the
+  attributes that are set; and the datasets page no longer describes ``data``
+  as a record array and ``raw_data`` as an ndarray (both are DataFrames).
+  :pr:`12039`

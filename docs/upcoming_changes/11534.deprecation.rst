@@ -1,0 +1,4 @@
+- The unused module ``statsmodels.graphics.tukeyplot`` is removed. It was a
+  demo that only worked for 10 pairs and ignored its arguments. Use
+  ``pairwise_tukeyhsd(...).plot_simultaneous`` for simultaneous confidence
+  intervals of a Tukey HSD test. :issue:`126`, :pr:`11534`

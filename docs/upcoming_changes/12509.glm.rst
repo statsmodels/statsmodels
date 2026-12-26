@@ -1,0 +1,4 @@
+- ``GEE`` with ``Autoregressive(grid=False)`` and two observations of a group at
+  the same time raises a ``ValueError`` that explains that tied times make the
+  working correlation matrix singular. It raised the "Bracketing values" error
+  of scipy. :pr:`12509`

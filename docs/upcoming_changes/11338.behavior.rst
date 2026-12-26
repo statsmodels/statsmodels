@@ -1,0 +1,16 @@
+- The simulation smoother, and so
+  :meth:`~statsmodels.tsa.statespace.mlemodel.MLEModel.simulate`,
+  :meth:`~statsmodels.tsa.statespace.mlemodel.MLEResults.simulate`
+  and
+  :meth:`~statsmodels.tsa.statespace.simulation_smoother.SimulationSmoothResults.simulate`,
+  transformed standard Normal draws with a wrong factor of a
+  singular covariance matrix (of the initial state, the state
+  disturbances or the observation disturbances) when its Cholesky
+  factorization met a zero pivot that is not the last one: the later
+  variances were used as standard deviations. This is the case for a
+  fixed zero variance that is not the last one (for example
+  ``sigma2.level`` of a local linear trend in
+  :class:`~statsmodels.tsa.statespace.structural.UnobservedComponents`)
+  and for the exact diffuse initialization of a model with
+  stationary components (``use_exact_diffuse=True``). Such matrices
+  get a factor with a zero column for each zero pivot. :pr:`11338`

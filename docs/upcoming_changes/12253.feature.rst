@@ -1,0 +1,4 @@
+- ``ProcessMLEResults.bootstrap`` resamples whole groups and refits the
+  model. The inherited bootstrap resampled single observations and never
+  returned for ``ProcessMLE`` (an unknown default method, or a singular
+  covariance matrix from time points repeated within a group). :pr:`12253`

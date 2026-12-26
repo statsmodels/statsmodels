@@ -1,14 +1,9 @@
 from __future__ import annotations
 
 from statsmodels.compat.pandas import (
-    MONTH_END,
-    PD_LT_2_2_0,
     PD_LT_3_1_0,
-    QUARTER_END,
-    YEAR_END,
     _infer_freq_returns_offset,
     is_int_index,
-    to_numpy,
 )
 
 from abc import ABC, abstractmethod
@@ -21,13 +16,15 @@ import pandas as pd
 from scipy.linalg import qr
 
 from statsmodels.iolib.summary import d_or_f
-from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     bool_like,
     float_like,
-    required_int_like,
+    int_like,
+    is_int_like,
     string_like,
 )
+from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.tsatools import freq_to_period
 
 if TYPE_CHECKING:
@@ -107,7 +104,7 @@ class DeterministicTerm(ABC):
             An index-like object. If not an index, it is converted to an
             index.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                An integer index with a constant step is extended like the
                ``RangeIndex`` with the same values. Before, only a step of 1
@@ -119,7 +116,7 @@ class DeterministicTerm(ABC):
             provided must have steps elements. If not provided, index is
             extended.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A ``DatetimeIndex`` without a ``freq`` is extended with the
                inferred freq, as in ``DeterministicProcess``. Before, the
@@ -200,7 +197,7 @@ class DeterministicTerm(ABC):
             "extending. The index is set will contain the position relative "
             "to the data length.",
             UserWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         nobs = index.shape[0]
         return pd.RangeIndex(nobs + 1, nobs + steps + 1)
@@ -224,7 +221,7 @@ class TimeTrendDeterministicTerm(DeterministicTerm, ABC):
 
     def __init__(self, constant: bool = True, order: int = 0) -> None:
         self._constant = bool_like(constant, "constant")
-        self._order = required_int_like(order, "order")
+        self._order = int_like(order, "order")
         if self._order < 0:
             raise ValueError(f"order must be non-negative, got {self._order}.")
 
@@ -282,7 +279,7 @@ class TimeTrend(TimeTrendDeterministicTerm):
     order : int, optional
         A non-negative int containing the powers to include (1, 2, ..., order).
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A negative order raises a ``ValueError``. Before, an error was
            raised when the terms were computed.
@@ -300,7 +297,11 @@ class TimeTrend(TimeTrendDeterministicTerm):
     >>> from statsmodels.tsa.deterministic import TimeTrend
     >>> data = sunspots.load_pandas().data
     >>> trend_gen = TimeTrend(True, 3)
-    >>> trend_gen.in_sample(data.index)
+    >>> trend_gen.in_sample(data.index).head(3)
+       const  trend  trend_squared  trend_cubed
+    0    1.0    1.0            1.0          1.0
+    1    1.0    2.0            4.0          8.0
+    2    1.0    3.0            9.0         27.0
     """
 
     def __init__(self, constant: bool = True, order: int = 0) -> None:
@@ -392,19 +393,27 @@ class Seasonality(DeterministicTerm):
     >>> from statsmodels.tsa.deterministic import Seasonality
     >>> data = sunspots.load_pandas().data
     >>> seas_gen = Seasonality(11)
-    >>> seas_gen.in_sample(data.index)
+    >>> seas_gen.in_sample(data.index).head(3).loc[:, :"s(6,11)"]
+       s(1,11)  s(2,11)  s(3,11)  s(4,11)  s(5,11)  s(6,11)
+    0      1.0      0.0      0.0      0.0      0.0      0.0
+    1      0.0      1.0      0.0      0.0      0.0      0.0
+    2      0.0      0.0      1.0      0.0      0.0      0.0
 
     To start at a season other than 1
 
     >>> seas_gen = Seasonality(11, initial_period=4)
-    >>> seas_gen.in_sample(data.index)
+    >>> seas_gen.in_sample(data.index).head(3).loc[:, :"s(6,11)"]
+       s(1,11)  s(2,11)  s(3,11)  s(4,11)  s(5,11)  s(6,11)
+    0      0.0      0.0      0.0      1.0      0.0      0.0
+    1      0.0      0.0      0.0      0.0      1.0      0.0
+    2      0.0      0.0      0.0      0.0      0.0      1.0
     """
 
     _is_dummy = True
 
     def __init__(self, period: int, initial_period: int = 1) -> None:
-        self._period = required_int_like(period, "period")
-        self._initial_period = required_int_like(initial_period, "initial_period")
+        self._period = int_like(period, "period")
+        self._initial_period = int_like(initial_period, "initial_period")
         if period < 2:
             raise ValueError("period must be >= 2")
         if not 1 <= self._initial_period <= period:
@@ -500,7 +509,7 @@ class FourierDeterministicTerm(DeterministicTerm, ABC):
     """Abstract Base Class for all Fourier Deterministic Terms"""
 
     def __init__(self, order: int) -> None:
-        self._order = required_int_like(order, "terms")
+        self._order = int_like(order, "terms")
 
     @property
     def order(self) -> int:
@@ -554,7 +563,11 @@ class Fourier(FourierDeterministicTerm):
     >>> from statsmodels.tsa.deterministic import Fourier
     >>> data = sunspots.load_pandas().data
     >>> fourier_gen = Fourier(11, order=2)
-    >>> fourier_gen.in_sample(data.index)
+    >>> fourier_gen.in_sample(data.index).head(3)
+       sin(1,11)  cos(1,11)  sin(2,11)  cos(2,11)
+    0   0.000000   1.000000   0.000000   1.000000
+    1   0.540641   0.841254   0.909632   0.415415
+    2   0.909632   0.415415   0.755750  -0.654861
     """
 
     _is_dummy = False
@@ -662,7 +675,7 @@ class CalendarDeterministicTerm(DeterministicTerm, ABC):
                 f'freq "{freq}" is not supported by {type(self).__name__}. Its '
                 "terms are computed from periods, so freq must be a frequency "
                 "that pandas supports for periods, for example "
-                f'"D", "W", "{MONTH_END}", "{QUARTER_END}" or "{YEAR_END}", or '
+                '"D", "W", "ME", "QE" or "YE", or '
                 'one of the start-anchored frequencies "MS", "QS" and "YS" (or '
                 '"BMS", "BQS" and "BYS"), which are mapped to end-anchored ones '
                 "unless map_start_anchored is False."
@@ -681,7 +694,7 @@ class CalendarDeterministicTerm(DeterministicTerm, ABC):
         delta = index - index.to_period(self._period_freq).to_timestamp()
         pi = index.to_period(self._period_freq)
         gap = (pi + 1).to_timestamp() - pi.to_timestamp()
-        return to_numpy(delta) / to_numpy(gap)
+        return delta.to_numpy() / gap.to_numpy()
 
     def _check_index_type(
         self,
@@ -723,7 +736,7 @@ class CalendarFourier(CalendarDeterministicTerm, FourierDeterministicTerm):
         "BYS-m"), which is mapped to the end-anchored frequency with the same
         periods (see ``map_start_anchored``).
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A frequency that pandas does not support for periods raises a
            ``ValueError``. Before, an error, usually an ``AttributeError``, was
@@ -748,7 +761,7 @@ class CalendarFourier(CalendarDeterministicTerm, FourierDeterministicTerm):
         "QS-m", "YS-m", "BQS-m" and "BYS-m" in December for every
         m, so that, for example, "QS-FEB" has the quarters of "QE-DEC".
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
 
     See Also
     --------
@@ -778,14 +791,18 @@ class CalendarFourier(CalendarDeterministicTerm, FourierDeterministicTerm):
     >>> import numpy as np
     >>> import pandas as pd
     >>> base = pd.Timestamp("2020-1-1")
-    >>> gen = np.random.default_rng()
-    >>> gaps = np.cumsum(gen.integers(0, 1800, size=1000))
+    >>> rng = np.random.default_rng(12345)
+    >>> gaps = np.cumsum(rng.integers(0, 1800, size=1000))
     >>> times = [base + pd.Timedelta(gap, unit="s") for gap in gaps]
     >>> index = pd.DatetimeIndex(pd.to_datetime(times))
 
     >>> from statsmodels.tsa.deterministic import CalendarFourier
     >>> cal_fourier_gen = CalendarFourier("D", 2)
-    >>> cal_fourier_gen.in_sample(index)
+    >>> cal_fourier_gen.in_sample(index).head(3)
+                         sin(1,freq=D)  cos(1,freq=D)  sin(2,freq=D)  cos(2,freq=D)
+    2020-01-01 00:20:58       0.091357       0.995818       0.181950       0.983308
+    2020-01-01 00:27:47       0.120931       0.992661       0.240087       0.970751
+    2020-01-01 00:51:26       0.222541       0.974923       0.433921       0.900951
     """
 
     def __init__(
@@ -793,7 +810,7 @@ class CalendarFourier(CalendarDeterministicTerm, FourierDeterministicTerm):
     ) -> None:
         super().__init__(freq, map_start_anchored=map_start_anchored)
         FourierDeterministicTerm.__init__(self, order)
-        self._order = required_int_like(order, "terms")
+        self._order = int_like(order, "terms")
 
     @property
     def _columns(self) -> list[str]:
@@ -862,14 +879,19 @@ class CalendarSeasonality(CalendarDeterministicTerm):
     >>> import numpy as np
     >>> import pandas as pd
     >>> base = pd.Timestamp("2020-1-1")
-    >>> gen = np.random.default_rng()
-    >>> gaps = np.cumsum(gen.integers(0, 1800, size=1000))
+    >>> rng = np.random.default_rng(12345)
+    >>> gaps = np.cumsum(rng.integers(0, 1800, size=1000))
     >>> times = [base + pd.Timedelta(gap, unit="s") for gap in gaps]
     >>> index = pd.DatetimeIndex(pd.to_datetime(times))
 
     >>> from statsmodels.tsa.deterministic import CalendarSeasonality
     >>> cal_seas_gen = CalendarSeasonality("h", "D")
-    >>> cal_seas_gen.in_sample(index)
+    >>> cal_seas_gen.in_sample(index).head(4).loc[:, :"s(h=2, period=D)"]
+                         s(h=1, period=D)  s(h=2, period=D)
+    2020-01-01 00:20:58               1.0               0.0
+    2020-01-01 00:27:47               1.0               0.0
+    2020-01-01 00:51:26               1.0               0.0
+    2020-01-01 01:00:56               0.0               1.0
     """
 
     _is_dummy = True
@@ -878,24 +900,15 @@ class CalendarSeasonality(CalendarDeterministicTerm):
     _uses_periods = False
 
     # out_of: freq
-    if PD_LT_2_2_0:
-        _supported = {
-            "W": {"B": 5, "D": 7, "h": 24 * 7, "H": 24 * 7},
-            "D": {"h": 24, "H": 24},
-            "Q": {"MS": 3, "M": 3},
-            "A": {"MS": 12, "M": 12},
-            "Y": {"MS": 12, "Q": 4, "M": 12},
-        }
-    else:
-        _supported = {
-            "W": {"B": 5, "D": 7, "h": 24 * 7},
-            "D": {"h": 24},
-            "Q": {"MS": 3, "ME": 3},
-            "A": {"MS": 12, "ME": 12, "QE": 4},
-            "Y": {"MS": 12, "ME": 12, "QE": 4},
-            "QE": {"ME": 3},
-            "YE": {"ME": 12, "QE": 4},
-        }
+    _supported = {
+        "W": {"B": 5, "D": 7, "h": 24 * 7},
+        "D": {"h": 24},
+        "Q": {"MS": 3, "ME": 3},
+        "A": {"MS": 12, "ME": 12, "QE": 4},
+        "Y": {"MS": 12, "ME": 12, "QE": 4},
+        "QE": {"MS": 3, "ME": 3},
+        "YE": {"MS": 12, "ME": 12, "QE": 4},
+    }
 
     def __init__(self, freq: str, period: str) -> None:
         freq_options: set[str] = set()
@@ -1026,7 +1039,7 @@ class CalendarTimeTrend(CalendarDeterministicTerm, TimeTrendDeterministicTerm):
         "BYS-m"), which is mapped to the end-anchored frequency with the same
         periods (see ``map_start_anchored``).
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A frequency that pandas does not support for periods raises a
            ``ValueError``. Before, an error, usually an ``AttributeError``, was
@@ -1037,7 +1050,7 @@ class CalendarTimeTrend(CalendarDeterministicTerm, TimeTrendDeterministicTerm):
     order : int, optional
         A non-negative int containing the powers to include (1, 2, ..., order).
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A negative order raises a ``ValueError``. Before, an error was
            raised when the terms were computed.
@@ -1064,7 +1077,7 @@ class CalendarTimeTrend(CalendarDeterministicTerm, TimeTrendDeterministicTerm):
         m, so that, for example, "QS-FEB" has the quarters of "QE-DEC", and
         which cannot use a base_period with them.
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
 
     See Also
     --------
@@ -1078,7 +1091,7 @@ class CalendarTimeTrend(CalendarDeterministicTerm, TimeTrendDeterministicTerm):
     The time stamp, :math:`\tau_t`, is the number of periods that have elapsed
     since the base_period. :math:`\tau_t` may be fractional.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The terms have the index that is passed in. Before, a
        ``DatetimeIndex`` was converted to a ``PeriodIndex``, so the terms did
@@ -1095,20 +1108,28 @@ class CalendarTimeTrend(CalendarDeterministicTerm, TimeTrendDeterministicTerm):
     >>> import numpy as np
     >>> import pandas as pd
     >>> base = pd.Timestamp("2020-1-1")
-    >>> gen = np.random.default_rng()
-    >>> gaps = np.cumsum(gen.integers(0, 1800, size=1000))
+    >>> rng = np.random.default_rng(12345)
+    >>> gaps = np.cumsum(rng.integers(0, 1800, size=1000))
     >>> times = [base + pd.Timedelta(gap, unit="s") for gap in gaps]
     >>> index = pd.DatetimeIndex(pd.to_datetime(times))
 
     >>> from statsmodels.tsa.deterministic import CalendarTimeTrend
     >>> cal_trend_gen = CalendarTimeTrend("D", True, order=1)
-    >>> cal_trend_gen.in_sample(index)
+    >>> cal_trend_gen.in_sample(index).head(3)
+                         const         trend
+    2020-01-01 00:20:58    1.0  18263.014560
+    2020-01-01 00:27:47    1.0  18263.019294
+    2020-01-01 00:51:26    1.0  18263.035718
 
     Next, we normalize using the first time stamp
 
     >>> cal_trend_gen = CalendarTimeTrend("D", True, order=1,
     ...                                   base_period=index[0])
-    >>> cal_trend_gen.in_sample(index)
+    >>> cal_trend_gen.in_sample(index).head(3)
+                         const     trend
+    2020-01-01 00:20:58    1.0  1.014560
+    2020-01-01 00:27:47    1.0  1.019294
+    2020-01-01 00:51:26    1.0  1.035718
     """
 
     def __init__(
@@ -1172,7 +1193,7 @@ class CalendarTimeTrend(CalendarDeterministicTerm, TimeTrendDeterministicTerm):
             periods of the end-anchored freq with the same periods. The
             default is True. See ``CalendarTimeTrend``.
 
-            .. versionadded:: 0.15.1
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -1274,7 +1295,7 @@ class DeterministicProcess:
         The order of the time trend to include. For example, 2 will include
         both linear and quadratic terms. 0 excludes time trend terms.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A negative order raises a ``ValueError``. Before, an error was
            raised when the terms were computed.
@@ -1320,7 +1341,7 @@ class DeterministicProcess:
     Seasonal dummies are included by setting seasonal to True.
 
     >>> dp = DeterministicProcess(index, constant=True, seasonal=True)
-    >>> dp.in_sample().iloc[:3,:5]
+    >>> dp.in_sample().head(3).loc[:, :"s(5,12)"]
                 const  s(2,12)  s(3,12)  s(4,12)  s(5,12)
     2000-01-01    1.0      0.0      0.0      0.0      0.0
     2000-02-01    1.0      1.0      0.0      0.0      0.0
@@ -1370,9 +1391,9 @@ class DeterministicProcess:
         self._validate_index()
         period = float_like(period, "period", optional=True)
         self._constant = constant = bool_like(constant, "constant")
-        self._order = required_int_like(order, "order")
+        self._order = int_like(order, "order")
         self._seasonal = seasonal = bool_like(seasonal, "seasonal")
-        self._fourier = required_int_like(fourier, "fourier")
+        self._fourier = int_like(fourier, "fourier")
         additional_terms = tuple(additional_terms)
         self._cached_in_sample = None
         self._drop = bool_like(drop, "drop")
@@ -1387,7 +1408,7 @@ you can pass additional components using the additional_terms input.""")
             if period is None:
                 self._period = period = freq_to_period(self._index_freq)
         if seasonal:
-            period = required_int_like(period, "period")
+            period = int_like(period, "period")
             self._deterministic_terms.append(Seasonality(period))
         elif fourier:
             period = float_like(period, "period")
@@ -1471,7 +1492,7 @@ you can pass additional components using the additional_terms input.""")
         terms: pd.DataFrame = pd.concat(raw_terms, axis=1)
         terms = self._remove_zeros_ones(terms)
         if self._drop:
-            terms_arr = to_numpy(terms)
+            terms_arr = terms.to_numpy()
             res = qr(terms_arr, mode="r", pivoting=True)
             r = res[0]
             p = res[-1]
@@ -1514,7 +1535,7 @@ you can pass additional components using the additional_terms input.""")
             provided must have steps elements. If not provided, the index of
             the process is extended.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A ``DatetimeIndex`` without a ``freq`` is extended with the
                inferred freq, as in ``range``. Before, the forecasts had
@@ -1526,13 +1547,13 @@ you can pass additional components using the additional_terms input.""")
             A DataFrame containing the deterministic terms, with ``steps``
             rows and the columns of ``in_sample``.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                Without deterministic terms, the result has ``steps`` rows on
                the forecast index. Before, it had the rows and index of the
                sample.
         """
-        steps = required_int_like(steps, "steps")
+        steps = int_like(steps, "steps")
         if self._retain_cols is None:
             self.in_sample()
         index = self._index
@@ -1666,19 +1687,26 @@ you can pass additional components using the additional_terms input.""")
             The final observation. Inclusive to match most prediction
             function in statsmodels.
 
+            .. versionchanged:: 0.16.0
+
+               With a date index, a 0-d integer array is the location of an
+               observation, as an int is, for `start` and `stop`. It raised
+               a TypeError. A bool is not a location and raises a
+               TypeError.
+
         Returns
         -------
         DataFrame
             A data frame of deterministic terms
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                With a ``RangeIndex`` whose step is not 1, the rows are those
                of the labels ``start``, ``start + step``, ... up to ``stop``.
                Before, the step was ignored, so the rows were wrong or a
                ``KeyError`` was raised.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                An integer ``Index`` with a constant step is extended like
                the ``RangeIndex`` with the same values. Before, only an
@@ -1692,17 +1720,18 @@ RangeIndex, and integral Indexes with a constant step can be extended \
 when producing out-of-sample forecasts.
 """)
         if type(self._index) is pd.RangeIndex or is_int_index(self._index):
-            start = required_int_like(start, "start")
-            stop = required_int_like(stop, "stop")
+            start = int_like(start, "start")
+            stop = int_like(stop, "stop")
             # Add 1 to ensure that the end point is inclusive
             stop += 1
             return self._range_from_range_index(start, stop)
-        if isinstance(start, (int, np.integer)):
-            start = self._int_to_timestamp(start, "start")
+        # strict: an observation location, as in get_index_loc
+        if is_int_like(start, strict=True):
+            start = self._int_to_timestamp(int(start), "start")
         else:
             start = pd.Timestamp(start)
-        if isinstance(stop, (int, np.integer)):
-            stop = self._int_to_timestamp(stop, "stop")
+        if is_int_like(stop, strict=True):
+            stop = self._int_to_timestamp(int(stop), "stop")
         else:
             stop = pd.Timestamp(stop)
         return self._range_from_time_index(start, stop)

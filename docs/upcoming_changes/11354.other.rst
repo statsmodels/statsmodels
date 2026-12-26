@@ -1,0 +1,3 @@
+- ``StandardizeTransform(demean=False).transform_params`` works
+  when the data have a constant; it raised a ``TypeError``.
+  :pr:`11354`

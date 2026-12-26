@@ -1,0 +1,4 @@
+- ``lowess`` raises a ``ValueError`` that names ``xvals`` for a scalar or
+  multi-dimensional ``xvals``. The message named ``exog_predict``, which is
+  not an argument of ``lowess``, and a scalar was treated as one point.
+  :pr:`11286`

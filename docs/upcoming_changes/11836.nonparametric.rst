@@ -1,0 +1,9 @@
+- The significance test of a discrete variable in
+  :meth:`~statsmodels.nonparametric.kernel_regression.KernelReg.sig_test` of
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` (and
+  ``TestRegCoefD``) compares the fit at each level with the fit at the first
+  level of the variable. It compared with the fit at the value 0, and left out
+  the differences of the first level, so the test statistic and the
+  significance level depended on how the levels were coded, for example 1, 2,
+  3 instead of 0, 1, 2. Results do not change for levels coded from 0.
+  :pr:`11836`

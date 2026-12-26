@@ -1,0 +1,7 @@
+- ``bootstrap`` of the results of
+  :class:`~statsmodels.miscmodels.ordinal_model.OrderedModel` raises a
+  ``ValueError`` if a bootstrap sample does not have every level of
+  ``endog``, because the thresholds of the missing levels are not
+  identified. With ``nrep=1``, or when every sample missed the same level,
+  it returned estimates with fewer elements than ``params``; otherwise it
+  raised a NumPy shape error after all refits. :pr:`11642`

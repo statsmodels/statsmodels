@@ -1,0 +1,7 @@
+- The marginal effects of :class:`~statsmodels.nonparametric.kernel_regression.KernelReg`
+  with ``reg_type="lc"`` are the partial derivatives of the mean with respect
+  to each continuous variable, for the Gaussian and tricube kernels. They are
+  nan for discrete variables and for other kernels. They were ``2 / nobs``
+  times the derivative with one variable, all columns had the same value with
+  several variables, and the Gaussian derivative was used for every kernel.
+  :pr:`11677`

@@ -1,0 +1,2 @@
+- ``summary_top`` of ``statsmodels.iolib.summary`` accepts
+  ``gright=None``, as documented. It raised ``TypeError``. :pr:`11479`

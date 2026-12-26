@@ -1,0 +1,6 @@
+- Correct docstrings in ``statsmodels.stats.oneway`` and ``robust_compare``:
+  the Brown-Forsythe attributes of ``anova_oneway`` and ``test_scale_oneway``
+  are ``df2``, ``df_num2`` and ``pvalue2``; ``f2_alt`` of
+  ``power_equivalence_oneway`` is in the units of the margin, and
+  ``margin_type="wellek"`` needs ``n_groups``; and the example of ``trimboth``
+  calls the function it documents. :pr:`11749`

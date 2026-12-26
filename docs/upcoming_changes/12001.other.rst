@@ -1,0 +1,4 @@
+- ``DiscretizedCount(distr, add_scale=False)`` of a distribution with shape
+  parameters, such as ``scipy.stats.gamma``, has the shape parameters of
+  ``distr``. It had none, so that ``pmf(k, 2.5)`` raised a TypeError.
+  :pr:`12001`

@@ -1,0 +1,3 @@
+- The docstring of ``get_robustcov_results`` documents that the ``groups`` of
+  ``cov_type="cluster"`` can be any labels, including strings, and that two
+  columns or a list of two arrays give two-way clustering. :pr:`12069`

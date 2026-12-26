@@ -1,0 +1,4 @@
+- Emit a :class:`~statsmodels.tools.sm_exceptions.ValueWarning` when a seasonal
+  :class:`~statsmodels.tsa.statespace.sarimax.SARIMAX` model is initialized with
+  a sub-daily timezone-aware :class:`pandas.DatetimeIndex` in a timezone that
+  observes daylight saving time transitions (:issue:`6667`, :pr:`12232`).

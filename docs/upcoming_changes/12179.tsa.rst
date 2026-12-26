@@ -1,0 +1,8 @@
+- ``simulate`` of the results of state space models, such as
+  :class:`~statsmodels.tsa.statespace.sarimax.SARIMAX` and
+  :class:`~statsmodels.tsa.arima.model.ARIMA`, raised a ``TypeError`` when
+  given the deprecated ``random_state`` keyword instead of ``rng``. It now
+  warns with a ``FutureWarning`` and uses the value as ``rng``, as the
+  model's ``simulate`` does. The same applies to
+  ``SimulationSmoother.simulator``, which did not accept ``random_state``
+  at all. :pr:`12179`

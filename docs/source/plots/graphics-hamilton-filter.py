@@ -5,7 +5,7 @@ import statsmodels.api as sm
 
 dta = sm.datasets.macrodata.load_pandas().data
 index = pd.period_range("1959Q1", "2009Q3", freq="Q")
-dta.set_index(index, inplace=True)
+dta.index = index
 cycle, trend = sm.tsa.filters.hamilton_filter(dta[["infl", "unemp"]], h=8, p=4)
 
 

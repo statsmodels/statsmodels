@@ -1,0 +1,5 @@
+- ``GlobalOddsRatio`` pools each pair of subjects of a cluster in both orders
+  in its 2x2 tables. A pair entered in the order of its rows only, so that the
+  odds ratio and the estimates of ``OrdinalGEE`` and ``NominalGEE`` depended on
+  the order of the rows within a cluster. The odds ratio and the estimates of
+  existing fits change. :pr:`11810`

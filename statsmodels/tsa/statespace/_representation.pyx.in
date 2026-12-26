@@ -25,6 +25,8 @@ import warnings
 cimport numpy as np
 cimport cython
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 np.import_array()
 
 from statsmodels.includes.math cimport *
@@ -686,7 +688,11 @@ cdef class {{prefix}}Statespace(object):
 
             # Check for errors
             if info > 0:
-                warnings.warn("Positive semi-definite observation covariance matrix encountered at period %d" % t)
+                warnings.warn(
+                    "Positive semi-definite observation covariance matrix "
+                    "encountered at period %d" % t,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
             elif info < 0:
                 raise np.linalg.LinAlgError('Invalid value in LDL factorization of observation covariance matrix encountered at period %d' % t)
 

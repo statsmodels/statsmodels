@@ -1,0 +1,2 @@
+- ``TableDist.crit3`` accepts an array of probabilities, as documented; it
+  raised. :pr:`12174`

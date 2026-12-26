@@ -1,0 +1,4 @@
+- :func:`~statsmodels.tsa.arima.estimators.innovations.innovations_mle` gives a
+  ``ConvergenceWarning`` when the optimizer does not report success, for
+  example when it stops at ``maxiter``. The estimates are unchanged.
+  :pr:`12475`

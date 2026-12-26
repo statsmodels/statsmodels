@@ -1,0 +1,6 @@
+- The ``cv_ls`` and ``aic`` bandwidth searches of
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` and
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg` will
+  start from the new normal reference bandwidth after statsmodels 0.18 is
+  released. Models whose starting value changes give a ``FutureWarning``; the
+  selected bandwidths can change slightly. :pr:`11922`

@@ -1,0 +1,3 @@
+- ``fit_regularized`` with ``trim_mode="auto"`` no longer sets nonzero
+  parameters to zero if the solver stops before the minimum. It warns and
+  returns the untrimmed parameters. :pr:`12491`

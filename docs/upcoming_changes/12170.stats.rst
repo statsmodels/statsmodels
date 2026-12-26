@@ -1,0 +1,7 @@
+- ``anova_generic`` accepts lists for ``means``, ``nobs`` and ``variances``,
+  and a Python float ``variances`` with ``use_var="bf"``; they raised.
+  :pr:`12170`
+- ``anova_oneway`` and ``equivalence_oneway`` accept the data formats that they
+  document: a list or a one-column DataFrame in long format with ``groups``,
+  and a DataFrame with one sample per column without ``groups``; they raised.
+  :pr:`12170`

@@ -1,0 +1,5 @@
+- ``GMM.fit`` failed with a ``ValueError`` for models with one parameter,
+  such as the mean of a sample or a linear IV model with one regressor, with
+  the default optimizer ``"bfgs"`` and with ``"ncg"`` and ``"cg"``, also
+  with ``maxiter="cue"``. ``GMM.score`` and ``GMM.score_cu`` return a 1-dim
+  derivative of shape ``(k_params,)``. :pr:`12211`

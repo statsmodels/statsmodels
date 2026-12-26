@@ -1,0 +1,10 @@
+- The empirical likelihood tests that minimize over nuisance parameters
+  issue a ``ConvergenceWarning`` when that optimization does not converge:
+  ``OLSResults.el_test``, ``AFTResults.test_beta`` of ``emplikeAFT``,
+  ``ANOVA.compute_ANOVA`` without ``mu``, ``test_var``, ``test_skew``,
+  ``test_kurt`` and ``test_joint_skew_kurt`` of ``DescStatUV`` and
+  ``test_corr`` of ``DescStatMV``. They returned the value where the
+  optimizer stopped without a warning (``test_var`` with SciPy's
+  ``OptimizeWarning`` about a ``maxfun`` argument it does not have); that
+  statistic can be too large and its p-value too small. ``conf_int_el`` and
+  ``el_test`` of ``ELOriginRegress`` warn through ``OLSResults.el_test``. :issue:`1216`, :pr:`12224`

@@ -1,0 +1,4 @@
+- ``centered_tss``, ``ess``, ``rsquared``, ``mse_model`` and ``mse_total``
+  of :class:`~statsmodels.regression.recursive_ls.RecursiveLS` change for
+  models with constraints or a constant, and the 10% bounds of
+  ``plot_cusum`` are narrower. :pr:`11450`

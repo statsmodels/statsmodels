@@ -1,0 +1,6 @@
+- ``BernsteinDistribution.from_data`` no longer raises an AssertionError for
+  many numbers of bins, for example ``k_bins=5`` or ``6``, which was caused by
+  rounding errors in the bin edges. A sequence with one element as ``k_bins``
+  raised a TypeError and is now used for all components; a sequence with
+  another length than one or the number of columns of ``data`` raises a
+  ValueError, and an integer valued float such as 5.0 is accepted. :pr:`12009`

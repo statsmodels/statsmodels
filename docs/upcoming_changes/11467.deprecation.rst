@@ -1,0 +1,5 @@
+- A ``use_t`` of ``summary2.summary_params`` that is not a
+  bool, and an ``alpha`` outside (0, 1) with the tuple form, are
+  deprecated.
+  They are used as before and give a ``FutureWarning``, and will raise
+  an error after statsmodels 0.18 is released. :pr:`11467`

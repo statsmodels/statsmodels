@@ -4,34 +4,8 @@ Empirical CDF Functions
 import numpy as np
 from scipy.interpolate import interp1d
 
-
-def _conf_set(F, alpha=.05):
-    r"""
-    Constructs a Dvoretzky-Kiefer-Wolfowitz confidence band for the eCDF.
-
-    Parameters
-    ----------
-    F : array_like
-        The empirical distributions
-    alpha : float, optional
-        Set alpha for a (1 - alpha) % confidence band.
-
-    Notes
-    -----
-    Based on the DKW inequality.
-
-    .. math:: P \left( \sup_x \left| F(x) - \hat(F)_n(X) \right| >
-       \epsilon \right) \leq 2e^{-2n\epsilon^2}
-
-    References
-    ----------
-    Wasserman, L. 2006. `All of Nonparametric Statistics`. Springer.
-    """
-    nobs = len(F)
-    epsilon = np.sqrt(np.log(2./alpha) / (2 * nobs))
-    lower = np.clip(F - epsilon, 0, 1)
-    upper = np.clip(F + epsilon, 0, 1)
-    return lower, upper
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools._validation.validation import _to_float
 
 
 class StepFunction:
@@ -45,9 +19,10 @@ class StepFunction:
     Parameters
     ----------
     x : array_like
-        The x-values of the step function.
+        The x-values of the step function, 1-dimensional.
     y : array_like
-        The y-values of the step function, one for each value in `x`.
+        The y-values of the step function, one for each value in `x`,
+        1-dimensional.
     ival : float, optional
         ival is the value given to the values to the left of x[0]. Default
         is 0.
@@ -58,11 +33,27 @@ class StepFunction:
         Default is 'left'. Defines the shape of the intervals constituting the
         steps. 'right' correspond to [a, b) intervals and 'left' to (a, b].
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       With ``side="left"``, evaluating the function at negative infinity
+       returns ``ival``; it returned the last value of ``y`` before. Repeated
+       values of an unsorted ``x`` are sorted stably, so the last of the tied
+       ``y`` is used for both values of ``side``; the result depended on the
+       sort algorithm before.
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released. ``y`` can still be complex.
+
+       The case of `side` is ignored, ``"Left"`` was accepted and then raised a
+       ``ValueError`` when the function was evaluated. A `side` that is not a
+       string raises a ``TypeError``.
+
     Examples
     --------
     >>> import numpy as np
-    >>> from statsmodels.distributions.empirical_distribution import (
-    >>>     StepFunction)
+    >>> from statsmodels.distributions.empirical_distribution import StepFunction
     >>>
     >>> x = np.arange(20)
     >>> y = np.arange(20)
@@ -71,8 +62,8 @@ class StepFunction:
     >>> print(f(3.2))
     3.0
     >>> print(f([[3.2,4.5],[24,-3.1]]))
-    [[  3.   4.]
-     [ 19.   0.]]
+    [[ 3.  4.]
+     [19.  0.]]
     >>> f2 = StepFunction(x, y, side='right')
     >>>
     >>> print(f(3.0))
@@ -83,33 +74,30 @@ class StepFunction:
 
     def __init__(self, x, y, ival=0., sorted=False, side="left"):
 
-        if side.lower() not in ["right", "left"]:
-            msg = "side can take the values 'right' or 'left'"
-            raise ValueError(msg)
-        self.side = side
+        self.side = string_like(side, "side", options=("right", "left"))
 
-        _x = np.asarray(x)
-        _y = np.asarray(y)
+        _x = array_like(
+            x, "x", dtype=None, mindim=0, shape=(None,), allow_complex=False
+        )
+        _y = array_like(y, "y", dtype=None, mindim=0, shape=(None,))
 
         if _x.shape != _y.shape:
             msg = "x and y do not have the same shape"
-            raise ValueError(msg)
-        if len(_x.shape) != 1:
-            msg = "x and y must be 1-dimensional"
             raise ValueError(msg)
 
         self.x = np.r_[-np.inf, _x]
         self.y = np.r_[ival, _y]
 
         if not sorted:
-            asort = np.argsort(self.x)
+            asort = np.argsort(self.x, kind="stable")
             self.x = np.take(self.x, asort, 0)
             self.y = np.take(self.y, asort, 0)
         self.n = self.x.shape[0]
 
     def __call__(self, time):
 
-        tind = np.searchsorted(self.x, time, self.side) - 1
+        tind = np.searchsorted(self.x, _to_float(time), self.side) - 1
+        tind = np.maximum(tind, 0)
         return self.y[tind]
 
 
@@ -120,7 +108,7 @@ class ECDF(StepFunction):
     Parameters
     ----------
     x : array_like
-        Observations
+        Observations, 1-dimensional.
     side : {'left', 'right'}, optional
         Default is 'right'. Defines the shape of the intervals constituting the
         steps. 'right' correspond to [a, b) intervals and 'left' to (a, b].
@@ -128,6 +116,14 @@ class ECDF(StepFunction):
     Returns
     -------
     Empirical CDF as a step function.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     Examples
     --------
@@ -137,7 +133,7 @@ class ECDF(StepFunction):
     >>> ecdf = ECDF([3, 3, 1, 4])
     >>>
     >>> ecdf([3, 55, 0.5, 1.5])
-    array([ 0.75,  1.  ,  0.  ,  0.25])
+    array([0.75, 1.  , 0.  , 0.25])
     """
     def __init__(self, x, side="right"):
         x = np.sort(np.asarray(x))
@@ -178,11 +174,18 @@ class ECDFDiscrete(StepFunction):
     -------
     Weighted ECDF as a step function.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` and ``freq_weights`` with a nonzero imaginary part are deprecated
+       and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+       0.18 is released.
+
     Examples
     --------
     >>> import numpy as np
-    >>> from statsmodels.distributions.empirical_distribution import (
-    >>>     ECDFDiscrete)
+    >>> from statsmodels.distributions.empirical_distribution import ECDFDiscrete
     >>>
     >>> ewcdf = ECDFDiscrete([3, 3, 1, 4])
     >>> ewcdf([3, 55, 0.5, 1.5])
@@ -191,7 +194,7 @@ class ECDFDiscrete(StepFunction):
     >>> ewcdf = ECDFDiscrete([3, 1, 4], [1.25, 2.5, 5])
     >>>
     >>> ewcdf([3, 55, 0.5, 1.5])
-    array([0.42857143, 1., 0. , 0.28571429])
+    array([0.42857143, 1.        , 0.        , 0.28571429])
     >>> print('e1 and e2 are equivalent ways of defining the same ECDF')
     e1 and e2 are equivalent ways of defining the same ECDF
     >>> e1 = ECDFDiscrete([3.5, 3.5, 1.5, 1, 4])
@@ -207,7 +210,9 @@ class ECDFDiscrete(StepFunction):
         else:
             x = np.asarray(x)
         assert len(freq_weights) == len(x)
-        w = np.asarray(freq_weights)
+        w = array_like(
+            freq_weights, "freq_weights", dtype=np.floating, allow_complex=False
+        )
         sw = np.sum(w)
         assert sw > 0
         ax = x.argsort()
@@ -243,8 +248,16 @@ def monotone_fn_inverter(fn, x, vectorized=True, **keywords):
     callable
         Linearly interpolated approximation to the inverse of `fn`,
         constructed with `scipy.interpolate.interp1d`.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       An integer or boolean grid ``x`` is converted to double before `fn`
+       is evaluated. NumPy evaluates functions such as ``np.sqrt`` of int8
+       data in half precision, which moved the range of the inverse.
     """
-    x = np.asarray(x)
+    x = array_like(x, "x", dtype=np.floating)
     if vectorized:
         y = fn(x, **keywords)
     else:

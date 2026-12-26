@@ -7,19 +7,29 @@ Author: Josef Perktold
 Created on Fri Jun  5 16:32:00 2015
 """
 
-from statsmodels.compat.numpy import inplace_reshape
 from statsmodels.compat.patsy import get_all_sorted_knots
-from statsmodels.compat.python import with_metaclass
 
 # import useful only for development
 from abc import ABCMeta, abstractmethod
+import copy
+import warnings
 
 import numpy as np
 import pandas as pd
+from scipy.interpolate import splev
 
 from statsmodels.formula._manager import FormulaManager
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import (
+    array_like,
+    float_like,
+    is_bool_like,
+    is_int_like,
+    string_like,
+)
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.linalg import transf_constraints
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # Obtain b splines from patsy
 
@@ -49,7 +59,7 @@ def _equally_spaced_knots(x, df):
 
 def _R_compat_quantile(x, probs):
     """
-    Compute quantiles of x in a way that is compatible with R's quantile
+    Compute quantiles of x, interpolating linearly between order statistics
 
     Parameters
     ----------
@@ -70,8 +80,6 @@ def _R_compat_quantile(x, probs):
     return quantiles.reshape(probs.shape, order="C")
 
 
-# FIXME: is this copy/pasted?  If so, why do we need it?  If not, get
-#  rid of the try/except for scipy import
 # from patsy splines.py
 def _eval_bspline_basis(x, knots, degree, deriv="all", include_intercept=True):
     """
@@ -100,10 +108,6 @@ def _eval_bspline_basis(x, knots, degree, deriv="all", include_intercept=True):
         second derivative. Otherwise, the single design matrix for the
         requested derivative.
     """
-    try:
-        from scipy.interpolate import splev
-    except ImportError as err:
-        raise ImportError("spline functionality requires scipy") from err
     # 'knots' are assumed to be already pre-processed. e.g., usually you
     # want to include duplicate copies of boundary knots; you should do
     # that *before* calling this constructor.
@@ -165,9 +169,16 @@ def _eval_bspline_basis(x, knots, degree, deriv="all", include_intercept=True):
         return ret
 
 
+@_returns_python_scalars
 def compute_all_knots(x, df, degree):
     """
     Compute the interior and boundary knots for a B-spline basis
+
+    .. deprecated:: 0.16.0
+
+       ``compute_all_knots`` is not used in statsmodels. It will be removed
+       after statsmodels 0.18 is released. Use ``get_knots_bsplines``
+       instead.
 
     Parameters
     ----------
@@ -190,6 +201,13 @@ def compute_all_knots(x, df, degree):
     inner_knots : ndarray
         1-D array of interior knots.
     """
+    warnings.warn(
+        "compute_all_knots is not used in statsmodels. It is deprecated and "
+        "will be removed after statsmodels 0.18 is released. Use "
+        "get_knots_bsplines instead.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
     order = degree + 1
     n_inner_knots = df - order
     lower_bound = np.min(x)
@@ -204,6 +222,11 @@ def compute_all_knots(x, df, degree):
 def make_bsplines_basis(x, df, degree):
     """
     Make a spline basis for x
+
+    .. deprecated:: 0.16.0
+
+       ``make_bsplines_basis`` is not used in statsmodels. It will be
+       removed after statsmodels 0.18 is released. Use ``BSplines`` instead.
 
     Parameters
     ----------
@@ -224,7 +247,16 @@ def make_bsplines_basis(x, df, degree):
         Second derivative of `basis`.
     """
 
-    all_knots, _, _, _ = compute_all_knots(x, df, degree)
+    warnings.warn(
+        "make_bsplines_basis is not used in statsmodels. It is deprecated "
+        "and will be removed after statsmodels 0.18 is released. Use "
+        "BSplines instead.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FutureWarning)
+        all_knots, _, _, _ = compute_all_knots(x, df, degree)
     basis, der_basis, der2_basis = _eval_bspline_basis(x, all_knots, degree)
     return basis, der_basis, der2_basis
 
@@ -247,19 +279,23 @@ def get_knots_bsplines(x=None, df=None, knots=None, degree=3,
     ----------
     x : ndarray, optional
         Underlying explanatory variable used to compute quantile-based
-        interior knots. Required unless `all_knots` is provided.
+        interior knots. Required unless `all_knots` is provided. Missing
+        values, NaN, are left out.
     df : int, optional
         Number of basis functions or degrees of freedom, used together
         with `degree` to determine the number of interior knots. Either
         `df` or `knots` must be provided.
     knots : array_like, optional
         Interior knots. If provided, these are used directly instead of
-        being computed from `x`.
+        being computed from `x`. Only with ``spacing="quantile"``; use
+        `all_knots` to give the complete set of knots of P-splines.
     degree : int, optional
         Degree of the spline.
     spacing : {"quantile", "equal"}, optional
         Method used to compute interior knots when `knots` is not
-        provided: quantiles of `x`, or equally spaced over its range.
+        provided: quantiles of `x`, or equally spaced from `lower_bound` to
+        `upper_bound`. With "equal", the knots continue with the same
+        spacing for `degree` knots beyond each bound.
     lower_bound : float, optional
         Location of the lower boundary knots. If None, uses the minimum
         of `x`.
@@ -274,17 +310,50 @@ def get_knots_bsplines(x=None, df=None, knots=None, degree=3,
     -------
     all_knots : ndarray
         1-D array of sorted knots, including boundary and interior knots.
+        If `all_knots` is provided, it is returned unchanged.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` is converted to double. With ``spacing="equal"`` the
+       range of small integer data, such as int8, wrapped around.
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+       With ``spacing="equal"``, the knots are equally spaced from
+       `lower_bound` to `upper_bound`. The bounds were ignored before, and
+       the knots spanned the range of `x`. `knots` together with
+       ``spacing="equal"`` raises a ValueError; it never worked.
+
+       Missing values (NaN) in `x` are left out.
+       The bounds and knots computed from `x` were NaN.
     """
     # based on patsy memorize_finish
+    x = array_like(x, "x", dtype=np.floating, allow_complex=False, optional=True)
     if all_knots is not None:
         return all_knots
 
     spacing = string_like(
         spacing, "spacing", options=("quantile", "equal"), lower=False
     )
+    if knots is not None and spacing == "equal":
+        raise ValueError(
+            'knots cannot be used with spacing="equal". Use all_knots to give '
+            'all knots, or spacing="quantile" to use knots as the interior '
+            "knots."
+        )
 
-    x_min = x.min()
-    x_max = x.max()
+    # missing values are left out, as in R's splines::bs
+    x = x[~np.isnan(x)]
+    lower_bound = float_like(lower_bound, "lower_bound", optional=True)
+    upper_bound = float_like(upper_bound, "upper_bound", optional=True)
+    if lower_bound is None:
+        lower_bound = np.min(x)
+    if upper_bound is None:
+        upper_bound = np.max(x)
 
     if degree < 0 or int(degree) != degree:
         raise ValueError(f"degree must be an integer >= 0 (got {degree!r})")
@@ -314,20 +383,17 @@ def get_knots_bsplines(x=None, df=None, knots=None, degree=3,
         else:  # spacing == "equal"
             # Need to compute inner knots
             grid = np.linspace(0, 1, n_inner_knots + 2)[1:-1]
-            inner_knots = x_min + grid * (x_max - x_min)
-            # The n_inner_knots + 1 segments spanning [x_min, x_max] all
-            # have this width by construction of the uniform grid above, so
-            # this is equivalent to inner_knots[1] - inner_knots[0]) whenever
-            # that difference exists, and (unlike that difference) remains
-            # well-defined for n_inner_knots in (0, 1), where there are too
-            # few inner knots to take a difference between two of them.
-            diff_knots = (x_max - x_min) / (n_inner_knots + 1)
+            inner_knots = lower_bound + grid * (upper_bound - lower_bound)
+            # The n_inner_knots + 1 segments spanning [lower_bound,
+            # upper_bound] all have this width by construction of the uniform
+            # grid above, so this is equivalent to inner_knots[1] -
+            # inner_knots[0]) whenever that difference exists, and (unlike
+            # that difference) remains well-defined for n_inner_knots in
+            # (0, 1), where there are too few inner knots to take a
+            # difference between two of them.
+            diff_knots = (upper_bound - lower_bound) / (n_inner_knots + 1)
     if knots is not None:
         inner_knots = knots
-    if lower_bound is None:
-        lower_bound = np.min(x)
-    if upper_bound is None:
-        upper_bound = np.max(x)
 
     if lower_bound > upper_bound:
         raise ValueError(f"lower_bound > upper_bound ({lower_bound!r} > {upper_bound!r})")
@@ -343,12 +409,12 @@ def get_knots_bsplines(x=None, df=None, knots=None, degree=3,
 
     if spacing == "equal":
         diffs = np.arange(1, order + 1) * diff_knots
-        # Anchor on x_min/x_max + / - diff_knots rather than inner_knots[0]
+        # Anchor on the bounds + / - diff_knots rather than inner_knots[0]
         # and inner_knots[-1]: equal to those when there is at least one
         # inner knot (by construction of the grid above), but also
         # well-defined when n_inner_knots == 0 and inner_knots is empty.
-        lower_knots = (x_min + diff_knots) - diffs[::-1]
-        upper_knots = (x_max - diff_knots) + diffs
+        lower_knots = (lower_bound + diff_knots) - diffs[::-1]
+        upper_knots = (upper_bound - diff_knots) + diffs
         all_knots = np.concatenate((lower_knots, inner_knots, upper_knots))
     else:
         all_knots = np.concatenate(([lower_bound, upper_bound] * order,
@@ -433,11 +499,15 @@ def get_covder2(smoother, k_points=3, integration_points=None,
     return covd2
 
 
-# TODO: this function should be deleted
 def make_poly_basis(x, degree, intercept=True):
     """
     Given a vector x returns poly=(1, x, x^2, ..., x^degree)
     and its first and second derivative.
+
+    .. deprecated:: 0.16.0
+
+       ``make_poly_basis`` is not used in statsmodels. It will be removed
+       after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -459,6 +529,12 @@ def make_poly_basis(x, degree, intercept=True):
     der2_basis : ndarray
         Second derivative of `basis` with respect to `x`.
     """
+    warnings.warn(
+        "make_poly_basis is not used in statsmodels. It is deprecated and "
+        "will be removed after statsmodels 0.18 is released.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
 
     if intercept:
         start = 0
@@ -494,7 +570,7 @@ def make_poly_basis(x, degree, intercept=True):
 # plt.plot(result.T)
 # plt.show()
 
-class UnivariateGamSmoother(with_metaclass(ABCMeta)):
+class UnivariateGamSmoother(metaclass=ABCMeta):
     """
     Base class for single smooth component
 
@@ -509,9 +585,22 @@ class UnivariateGamSmoother(with_metaclass(ABCMeta)):
     variable_name : str, optional
         The name for the underlying explanatory variable, x, used for
         creating the column and parameter names for the basis functions.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` is converted to double. Powers of small integer data,
+       such as int8 or int16, overflowed, and the domain transform of the cubic splines
+       wrapped around.
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     def __init__(self, x, constraints=None, variable_name="x"):
-        self.x = x
+        x = _check_complex(x, "x")
+        self.x = x = _to_float(x)
         self.constraints = constraints
         self.variable_name = variable_name
         self.nobs, self.k_variables = len(x), 1
@@ -548,6 +637,15 @@ class UnivariateGamSmoother(with_metaclass(ABCMeta)):
     @abstractmethod
     def _smooth_basis_for_single_variable(self):
         return
+
+    def _take_rows(self, rows):
+        """Copy with the observations in the order of the positions `rows`"""
+        out = copy.copy(self)
+        for name in ("x", "basis", "der_basis", "der2_basis"):
+            value = getattr(self, name)
+            if value is not None:
+                setattr(out, name, np.asarray(value)[rows])
+        return out
 
 
 class UnivariateGenericSmoother(UnivariateGamSmoother):
@@ -637,7 +735,8 @@ class UnivariateBSplines(UnivariateGamSmoother):
     Parameters
     ----------
     x : ndarray, 1-D
-        underlying explanatory variable for smooth terms.
+        underlying explanatory variable for smooth terms. A 2-D array with a
+        single column is also accepted.
     df : int
         number of basis functions or degrees of freedom
     degree : int, optional
@@ -662,19 +761,20 @@ class UnivariateBSplines(UnivariateGamSmoother):
         By default knots are selected in the same way as in patsy, however the
         number of knots is independent of keeping or removing the constant.
         Interior knot selection is based on quantiles of the data and is the
-        same in patsy and mgcv. Boundary points are at the limits of the data
+        same as in patsy. Boundary points are at the limits of the data
         range.
         The available options used with `get_knots_bsplines` are
 
         - knots : array_like, optional
-          interior knots
+          interior knots, only with spacing 'quantile'
         - spacing : 'quantile' or 'equal'
         - lower_bound : float, optional
-          location of lower boundary knots, all boundary knots are at the same
-          point
+          location of lower boundary knots. With spacing 'quantile', all
+          boundary knots are at the same point. With 'equal', the knots are
+          equally spaced from lower_bound to upper_bound and continue beyond
+          them.
         - upper_bound : float, optional
-          location of upper boundary knots, all boundary knots are at the same
-          point
+          location of upper boundary knots, see lower_bound
         - all_knots : array_like, optional
           If all knots are provided, then those will be taken as given and
           all other options will be ignored.
@@ -711,8 +811,9 @@ class UnivariateBSplines(UnivariateGamSmoother):
 
         Parameters
         ----------
-        x_new : ndarray
-            observations of the underlying explanatory variable
+        x_new : array_like or None
+            observations of the underlying explanatory variable. If None,
+            the observations ``x`` used to create the basis are used.
         deriv : int, optional
             which derivative of the spline basis to compute
             This is an option for internal computation.
@@ -763,6 +864,13 @@ class UnivariateCubicSplines(UnivariateGamSmoother):
     variable_name : str, optional
         The name for the underlying explanatory variable, x, used for
         creating the column and parameter names for the basis functions.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` is converted to double. The transform of small integer
+       data, such as int8, to the domain of the splines wrapped around.
     """
 
     def __init__(self, x, df, constraints=None, transform="domain",
@@ -796,6 +904,7 @@ class UnivariateCubicSplines(UnivariateGamSmoother):
         x : ndarray
             Rescaled `x`.
         """
+        x = _to_float(x)
         tm = self.transform_data_method
         if tm is None:
             return x
@@ -827,7 +936,7 @@ class UnivariateCubicSplines(UnivariateGamSmoother):
             self.transf_mean = basis[:, 1:].mean(0)
             basis[:, 1:] -= self.transf_mean
         else:
-            self.transf_mean = np.zeros(basis.shape[1])
+            self.transf_mean = np.zeros(basis.shape[1] - 1)
         s = self._splines_s()[:-1, :-1]
         if self.constraints is not None:
             ctransf = np.diag(1/np.max(np.abs(basis), axis=0))
@@ -837,7 +946,8 @@ class UnivariateCubicSplines(UnivariateGamSmoother):
         # ctransf = np.eye(basis.shape[1])
 
         if self.constraints == "no-const":
-            ctransf = ctransf[1:]
+            # drop the column of the constant
+            ctransf = ctransf[:, 1:]
 
         self.ctransf = ctransf
 
@@ -904,7 +1014,8 @@ class UnivariateCubicSplines(UnivariateGamSmoother):
             Design matrix for the spline basis for given `x_new`.
         """
         x_new = self.transform_data(x_new, initialize=False)
-        exog = self._splines_x(x_new)
+        # the basis drops the spline of the last knot
+        exog = self._splines_x(x_new)[:, :-1]
         exog[:, 1:] -= self.transf_mean
         if self.ctransf is not None:
             exog = exog.dot(self.ctransf)
@@ -934,6 +1045,7 @@ class UnivariateCubicCyclicSplines(UnivariateGamSmoother):
         creating the column and parameter names for the basis functions.
     """
     def __init__(self, x, df, constraints=None, variable_name="x"):
+        x = _check_complex(x, "x")
         self.degree = 3
         self.df = df
         self.x = x
@@ -965,13 +1077,7 @@ class UnivariateCubicCyclicSplines(UnivariateGamSmoother):
         self.model_spec = mgr.spec
         n_inner_knots = self.df - 2 + 1  # +n_constraints
         # TODO: from CubicRegressionSplines class
-        all_knots = get_all_sorted_knots(
-            self.x,
-            n_inner_knots=n_inner_knots,
-            inner_knots=None,
-            lower_bound=None,
-            upper_bound=None,
-        )
+        all_knots = get_all_sorted_knots(self.x, n_inner_knots)
 
         b, d = self._get_b_and_d(all_knots)
         s = self._get_s(b, d)
@@ -1042,7 +1148,7 @@ class UnivariateCubicCyclicSplines(UnivariateGamSmoother):
 
         Parameters
         ----------
-        x_new : ndarray
+        x_new : array_like
             Observations of the underlying explanatory variable.
 
         Returns
@@ -1059,7 +1165,7 @@ class UnivariateCubicCyclicSplines(UnivariateGamSmoother):
         return exog
 
 
-class AdditiveGamSmoother(with_metaclass(ABCMeta)):
+class AdditiveGamSmoother(metaclass=ABCMeta):
     """
     Base class for additive smooth components
 
@@ -1086,23 +1192,22 @@ class AdditiveGamSmoother(with_metaclass(ABCMeta)):
 
         # get pandas names before using asarray
         if isinstance(x, pd.DataFrame):
-            data_names = x.columns.tolist()
+            data_names = [str(name) for name in x.columns]
         elif isinstance(x, pd.Series):
-            data_names = [x.name]
+            # an unnamed Series gets the names of an ndarray
+            data_names = None if x.name is None else [str(x.name)]
         else:
             data_names = None
+        # the models match the rows to those of endog
+        self._row_labels = (
+            x.index if isinstance(x, (pd.Series, pd.DataFrame)) else None
+        )
 
-        x = np.asarray(x)
-
-        if x.ndim == 1:
-            self.x = x.copy()
-            self.x = inplace_reshape(self.x, (len(x), 1))
-        else:
-            self.x = x
+        self.x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
 
         self.nobs, self.k_variables = self.x.shape
-        if isinstance(include_intercept, bool):
-            self.include_intercept = [include_intercept] * self.k_variables
+        if is_bool_like(include_intercept, strict=True):
+            self.include_intercept = [bool(include_intercept)] * self.k_variables
         else:
             self.include_intercept = include_intercept
 
@@ -1136,6 +1241,16 @@ class AdditiveGamSmoother(with_metaclass(ABCMeta)):
     def _make_smoothers_list(self):
         pass
 
+    def _take_rows(self, rows):
+        """Copy with the observations in the order of the positions `rows`"""
+        out = copy.copy(self)
+        out.x = self.x[rows]
+        out.basis = self.basis[rows]
+        out.smoothers = [smoother._take_rows(rows) for smoother in self.smoothers]
+        if self._row_labels is not None:
+            out._row_labels = self._row_labels[rows]
+        return out
+
     def transform(self, x_new):
         """
         Create the spline basis for new observations
@@ -1146,15 +1261,30 @@ class AdditiveGamSmoother(with_metaclass(ABCMeta)):
         Parameters
         ----------
         x_new : ndarray
-            observations of the underlying explanatory variable
+            One column per smooth variable. With a single variable, a 1-D
+            array contains one value per observation.
+
+            .. versionchanged:: 0.16.0
+
+               With multiple variables, a 1-D array can now supply one
+               observation with one value per variable.
 
         Returns
         -------
         basis : ndarray
             design matrix for the spline basis for given ``x_new``.
         """
-        if x_new.ndim == 1 and self.k_variables == 1:
-            x_new = x_new.reshape(-1, 1)
+        if x_new.ndim == 1:
+            if self.k_variables == 1:
+                x_new = x_new.reshape(-1, 1)
+            elif x_new.size == self.k_variables:
+                x_new = x_new.reshape(1, self.k_variables)
+            else:
+                raise ValueError(
+                    "A 1-D array must have one value per smooth variable "
+                    f"({self.k_variables}) for one observation, got "
+                    f"{x_new.size}."
+                )
         exog = np.hstack(
             [self.smoothers[i].transform(x_new[:, i])
              for i in range(self.k_variables)]
@@ -1229,7 +1359,9 @@ class BSplines(AdditiveGamSmoother):
     x : array_like, 1-D or 2-D
         underlying explanatory variable for smooth terms.
         If 2-dimensional, then observations should be in rows and
-        explanatory variables in columns.
+        explanatory variables in columns. NaN is a missing value: the knots
+        of a variable are computed from its valid values, and its basis is
+        NaN in the rows where it is NaN.
     df : int or sequence of int
         number of basis functions or degrees of freedom; should be equal
         in length to the number of columns of `x`; may be an integer if
@@ -1237,10 +1369,17 @@ class BSplines(AdditiveGamSmoother):
     degree : int or sequence of int
         degree(s) of the spline; the same length and type rules apply as
         to `df`
-    include_intercept : bool, optional
+
+        .. versionchanged:: 0.16.0
+
+           A NumPy integer or a float with an integral value, such as 3.0,
+           is accepted for `df` and `degree` as an int is. A bool raises a
+           TypeError.
+    include_intercept : bool or list of bool, optional
         If False, then the basis functions are transformed so that they
         do not include a constant. This avoids perfect collinearity if
         a constant or several components are included in the model.
+        A list gives one value for each smooth term.
     constraints : None, str, or ndarray, optional
         Constraints are used to transform the basis functions to satisfy
         those constraints.
@@ -1255,19 +1394,20 @@ class BSplines(AdditiveGamSmoother):
         By default knots are selected in the same way as in patsy, however the
         number of knots is independent of keeping or removing the constant.
         Interior knot selection is based on quantiles of the data and is the
-        same in patsy and mgcv. Boundary points are at the limits of the data
+        same as in patsy. Boundary points are at the limits of the data
         range.
         The available options used with `get_knots_bsplines` are
 
         - knots : array_like, optional
-          interior knots
+          interior knots, only with spacing 'quantile'
         - spacing : 'quantile' or 'equal'
         - lower_bound : float, optional
-          location of lower boundary knots, all boundary knots are at the same
-          point
+          location of lower boundary knots. With spacing 'quantile', all
+          boundary knots are at the same point. With 'equal', the knots are
+          equally spaced from lower_bound to upper_bound and continue beyond
+          them.
         - upper_bound : float, optional
-          location of upper boundary knots, all boundary knots are at the same
-          point
+          location of upper boundary knots, see lower_bound
         - all_knots : array_like, optional
           If all knots are provided, then those will be taken as given and
           all other options will be ignored.
@@ -1304,15 +1444,21 @@ class BSplines(AdditiveGamSmoother):
     support anymore. This is obtained ``constraints='center'``. In this case
     ``include_intercept`` will be automatically set to True to avoid
     dropping an additional column.
+
+    .. versionchanged:: 0.16.0
+
+       NaN in `x` is a missing value. The knots are computed from the valid
+       values, and the basis is NaN only in the rows where `x` is NaN. The
+       knots and the whole basis were NaN.
     """
     def __init__(self, x, df, degree, include_intercept=False,
                  constraints=None, variable_names=None, knot_kwds=None):
-        if isinstance(degree, int):
-            self.degrees = np.array([degree], dtype=int)
+        if is_int_like(degree):
+            self.degrees = np.array([int(degree)], dtype=int)
         else:
             self.degrees = degree
-        if isinstance(df, int):
-            self.dfs = np.array([df], dtype=int)
+        if is_int_like(df):
+            self.dfs = np.array([int(df)], dtype=int)
         else:
             self.dfs = df
         self.knot_kwds = knot_kwds

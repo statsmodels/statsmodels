@@ -1,0 +1,6 @@
+- ``TukeyBiweight.get_tuning(eff=0.97)`` in ``statsmodels.robust.norms``
+  returned the tuning constant and breakdown point for an efficiency of
+  97.5%, 5.596823 and 0.087088, instead of those for 97%, 5.343924 and
+  0.094659. :class:`~statsmodels.robust.resistant_linear_model.RLMDetSMM`
+  with ``efficiency=0.97`` used the wrong constant in its MM-step, so its
+  results change. :pr:`11562`

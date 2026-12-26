@@ -9,7 +9,7 @@ Hamilton, J. D. (2018). Why You Should Never Use the Hodrick-Prescott Filter.
 
 import numpy as np
 
-from statsmodels.tools.validation import PandasWrapper, array_like, int_like
+from statsmodels.tools._validation import PandasWrapper, array_like, int_like
 from statsmodels.tsa.ar_model import AutoReg
 from statsmodels.tsa.filters.filtertools import CycleTrendResult
 
@@ -101,13 +101,13 @@ def hamilton_filter(x, h=8, p=4):
     >>> import pandas as pd
     >>> dta = sm.datasets.macrodata.load_pandas().data
     >>> index = pd.period_range('1959Q1', '2009Q3', freq='Q')
-    >>> dta = dta.set_index(index)
+    >>> dta = dta.set_axis(index)
     >>> cycle, trend = sm.tsa.filters.hamilton_filter(dta[["infl", "unemp"]], h=8, p=4)
 
     >>> import matplotlib.pyplot as plt
     >>> fig, ax = plt.subplots()
-    >>> cycle.plot(ax=ax, style=['r--', 'b-'])
-    >>> ax.set_title("Cycle extracted using Hamilton Filter (h=8, p=4)")
+    >>> ax = cycle.plot(ax=ax, style=['r--', 'b-'])
+    >>> title = ax.set_title("Cycle extracted using Hamilton Filter (h=8, p=4)")
     >>> plt.show()
 
     .. plot:: plots/graphics-hamilton-filter.py

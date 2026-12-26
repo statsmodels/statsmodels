@@ -1,0 +1,4 @@
+- ``plot_partregress`` without other regressors, as in the panel of
+  ``plot_regress_exog`` for a model with one regressor and no constant, plots
+  the regressor on the x axis and the response on the y axis. The axes were
+  swapped and the line did not go through the points. :pr:`11545`

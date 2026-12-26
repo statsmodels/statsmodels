@@ -1,0 +1,5 @@
+- ``get_margeff`` of the discrete results uses ``atexog`` given as a list, a
+  tuple, a Series or a DataFrame, as documented, and a dict also with
+  ``at="zero"``. Such ``atexog`` was ignored without a warning, so the
+  marginal effects were those at the sample values, and a 1-dim array raised
+  an error. :pr:`11960`

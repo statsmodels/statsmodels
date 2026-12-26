@@ -1,0 +1,4 @@
+- ``ArmaFft`` and ``spdar1`` of ``statsmodels.sandbox.tsa.fftarma`` are
+  deprecated and will be removed in statsmodels 0.18.0. Use ``ArmaProcess``
+  and ``arma_periodogram`` of ``statsmodels.tsa.arima_process``; some spectral
+  methods of ``ArmaFft`` are known to be wrong. :pr:`11879`

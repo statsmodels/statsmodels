@@ -1,0 +1,6 @@
+- A frozen ``scipy.stats`` distribution, for example ``scipy.stats.t(4)``,
+  can be used as ``distr`` of
+  :class:`~statsmodels.miscmodels.ordinal_model.OrderedModel` to fix the
+  shape parameters of the latent error distribution, and other distribution
+  objects without a ``name`` attribute get the warning with their class
+  name. Both raised an ``AttributeError``. :pr:`11605`

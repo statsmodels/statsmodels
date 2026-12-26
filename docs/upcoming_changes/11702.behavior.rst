@@ -1,0 +1,7 @@
+- :class:`~statsmodels.genmod.generalized_estimating_equations.GEE` with the
+  ``Binomial`` family raises a ``ValueError`` for a two-column ``endog`` of
+  successes and failures. It fit the proportions as if each had one trial and
+  returned wrong estimates and standard errors without a warning. Pass the
+  proportions as ``endog`` and the numbers of trials as ``weights`` instead. A
+  two-column ``endog`` with one trial in every row is still accepted.
+  :pr:`11702`

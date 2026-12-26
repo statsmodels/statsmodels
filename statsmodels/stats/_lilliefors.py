@@ -43,7 +43,8 @@ from functools import cache, partial
 import numpy as np
 from scipy import stats
 
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like, string_like
 
 from .tabledist import TableDist
 
@@ -74,6 +75,7 @@ def _make_asymptotic_function(params):
     return f
 
 
+@_returns_python_scalars
 def ksstat(x, cdf, alternative="two-sided", args=()):
     """
     Calculate statistic for the Kolmogorov-Smirnov test for goodness of fit
@@ -122,7 +124,7 @@ def ksstat(x, cdf, alternative="two-sided", args=()):
         "alternative",
         options=("two-sided", "lower", "upper"),
         deprecated={"two_sided": "two-sided", "less": "lower", "greater": "upper"},
-        removed_after="0.16",
+        removed_after="0.17",
     )
     nobs = float(len(x))
 
@@ -195,6 +197,7 @@ def get_lilliefors_table(dist="norm"):
     return lf
 
 
+@_returns_python_scalars
 def pval_lf(d_max, n):
     """
     Approximate pvalues for Lilliefors test
@@ -204,7 +207,7 @@ def pval_lf(d_max, n):
 
     Parameters
     ----------
-    d_max : array_like
+    d_max : float or ndarray
         two-sided Kolmogorov-Smirnov test statistic
     n : int or float
         sample size
@@ -221,7 +224,7 @@ def pval_lf(d_max, n):
     the valid range.
 
     Precision for the pvalues is around 2 to 3 decimals. This approximation is
-    also used by other statistical packages (e.g., R:fBasics) but might not be
+    also used by other statistical packages but might not be
     the most precise available.
 
     References
@@ -230,7 +233,8 @@ def pval_lf(d_max, n):
     """
     # todo: check boundaries, valid range for n and Dmax
     if n > 100:
-        d_max *= (n / 100.0) ** 0.49
+        # not in place, an array of the caller must not change
+        d_max = d_max * (n / 100.0) ** 0.49
         n = 100
     pval = np.exp(
         -7.01256 * d_max**2 * (n + 2.78019)
@@ -242,6 +246,7 @@ def pval_lf(d_max, n):
     return pval
 
 
+@_returns_python_scalars
 def kstest_fit(x, dist="norm", pvalmethod="table"):
     """
     Test assumed normal or exponential distribution using Lilliefors' test
@@ -285,10 +290,16 @@ def kstest_fit(x, dist="norm", pvalmethod="table"):
 
     For implementation details, see lilliefors_critical_value_simulation.py in
     the test directory.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     dist = string_like(dist, "dist", options=("norm", "exp"))
     pvalmethod = string_like(pvalmethod, "pvalmethod", options=("approx", "table"))
-    x = np.asarray(x)
+    x = array_like(x, "x", dtype=np.floating, mindim=0, allow_complex=False)
     if x.ndim == 2 and x.shape[1] == 1:
         x = x[:, 0]
     elif x.ndim != 1:

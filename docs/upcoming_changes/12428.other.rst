@@ -1,0 +1,3 @@
+- ``interaction_plot`` pairs ``x``, ``trace`` and ``response`` by label. With
+  labels in different orders it paired them wrongly, and with different labels
+  or a default index next to labels it raised a pandas error. :pr:`12428`

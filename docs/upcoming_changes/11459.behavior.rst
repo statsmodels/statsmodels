@@ -1,0 +1,7 @@
+- With ``freq_weights``, ``SurvfuncRight.surv_prob_se`` was Tsiatis' standard
+  error of the cumulative hazard, which is on the log scale, while without
+  weights it is Greenwood's standard error of the survival function. It is now
+  Greenwood's standard error with the weighted counts, so weights of one give
+  the unweighted result and integer weights give the result of the data with
+  each row repeated by its weight. ``surv_prob_se``, the ``summary`` and the
+  limits of ``quantile_ci`` change when ``freq_weights`` are given. :pr:`11459`

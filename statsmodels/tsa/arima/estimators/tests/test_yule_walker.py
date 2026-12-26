@@ -88,14 +88,12 @@ def test_invalid():
 
 
 @pytest.mark.xfail(
-    reason="TODO: this does not raise an error due to the way"
-    " linear_model.yule_walker works."
+    reason="BUG: linear_model.yule_walker does not check that order < nobs",
+    strict=True,
 )
 def test_invalid_xfail():
     endog = np.arange(2) * 1.0
 
-    # TODO: this does not raise an error due to the way Statsmodels'
-    # yule_walker function works
     with pytest.raises(ValueError):
         yule_walker(endog, ar_order=2)
 
