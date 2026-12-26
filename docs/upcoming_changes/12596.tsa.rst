@@ -1,0 +1,3 @@
+- :class:`~statsmodels.tsa.deterministic.CalendarSeasonality` accepts ``freq="MS"``
+  with ``period="YE"`` and ``period="QE"`` again, matching ``period="Y"`` and
+  ``period="Q"``. :pr:`12596`
