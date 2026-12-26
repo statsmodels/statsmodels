@@ -180,6 +180,12 @@ class PredictionResultsBase:
         return res
 
 
+def _order_limits(ci, deriv):
+    """Interchange the transformed limits where the transformation decreases"""
+    decreasing = np.asarray(deriv) < 0
+    return np.where(decreasing[:, None], ci[:, ::-1], ci)
+
+
 class PredictionResultsMonotonic(PredictionResultsBase):
     """
     Prediction results of a monotonic transformation of a linear predictor
@@ -276,6 +282,12 @@ class PredictionResultsMonotonic(PredictionResultsBase):
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.
 
+        .. versionchanged:: 0.16.0
+
+           The limits are in increasing order if the prediction decreases with
+           the linear predictor, as with the inverse power link. Before, the
+           lower and the upper limit were interchanged.
+
         Parameters
         ----------
         method : {"endpoint", "delta"}, optional
@@ -309,6 +321,8 @@ class PredictionResultsMonotonic(PredictionResultsBase):
                 self.linpred, self.linpred_se, alpha, dist_args=self.dist_args
             )
             ci = self.func(ci_linear)
+            if self.deriv is not None:
+                ci = _order_limits(ci, self.deriv(self.linpred))
         elif method == "delta" or is_linear:
             ci = self._conf_int_generic(
                 self.predicted, self.se, alpha, dist_args=self.dist_args
@@ -398,6 +412,12 @@ class PredictionResultsMean(PredictionResultsBase):
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.
 
+        .. versionchanged:: 0.16.0
+
+           The limits are in increasing order if the prediction decreases with
+           the linear predictor, as with the inverse power link. Before, the
+           lower and the upper limit were interchanged.
+
         Parameters
         ----------
         method : {"endpoint", "delta"}, optional
@@ -436,7 +456,10 @@ class PredictionResultsMean(PredictionResultsBase):
             is_linear = (self.link.inverse(tmp) == tmp).all()
         if method == "endpoint" and not is_linear:
             ci_linear = self.linpred.conf_int(alpha=alpha, obs=False)
-            ci = self.link.inverse(ci_linear)
+            ci = _order_limits(
+                self.link.inverse(ci_linear),
+                self.link.inverse_deriv(self.linpred.predicted),
+            )
         elif method == "delta" or is_linear:
             se = self.se_mean
             q = self.dist.ppf(1 - alpha / 2.0, *self.dist_args)
