@@ -23,6 +23,7 @@ import inspect
 import os
 from pathlib import Path
 import pkgutil
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -106,6 +107,11 @@ def main():
             if name not in KNOWN_FAILURES:
                 path = Path(directory) / f"{name}.txt"
                 path.write_text(doc + "\n", encoding="utf-8")
+        # As conftest.py it is also loaded by the workers of pytest-xdist
+        shutil.copy(
+            Path(__file__).with_name("retry_downloads.py"),
+            Path(directory) / "conftest.py",
+        )
         # pytest runs in the empty directory because some examples write files
         command = [
             sys.executable, "-m", "pytest", "--rootdir=.", "--doctest-glob=*.txt",
