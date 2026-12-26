@@ -62,6 +62,8 @@ Canonical Correlation
    :toctree: generated/
 
    CanCorr
+   CanCorr.transform
+   select_cancorr_penalty
    CanCorr.permutation_test
    CanCorrRankTestResults
 
@@ -114,8 +116,6 @@ miscalibrated individual test.
 
 See the :doc:`worked example <examples/notebooks/generated/cancorr_permutation>`
 for seeded permutation p-values and a comparison with the F approximation.
-   CanCorr.transform
-   select_cancorr_penalty
 
 Ridge canonical correlation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~

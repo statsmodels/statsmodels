@@ -49,8 +49,8 @@ def test_base_r_cancor_reference_for_each_tail_and_complement():
         distribution = _permutation_cca_distribution(
             u, v, np.asarray(case["permutations"]), len(roots)
         )
-        assert_allclose(roots, case["roots"], atol=1e-13)
-        assert_allclose(distribution, case["null_distribution"], atol=1e-12)
+        assert_allclose(roots, case["roots"], rtol=1e-12)
+        assert_allclose(distribution, case["null_distribution"], rtol=1e-12)
         observed = np.asarray(case["statistic"])
         raw = (1 + (distribution >= observed).sum(0)) / (len(distribution) + 1)
         assert_allclose(raw, case["pvalues_raw"])
@@ -64,9 +64,9 @@ def test_base_r_cancor_reference_for_each_tail_and_complement():
         rng.orders = iter(case["permutations"])
         result = CanCorr(y, x).permutation_test(
             n_resamples=len(distribution), rng=rng)
-        assert_allclose(result.statistic, observed, atol=1e-12)
-        assert_allclose(result.cancorr, case["roots"], atol=1e-13)
-        assert_allclose(result.null_distribution, distribution, atol=1e-12)
+        assert_allclose(result.statistic, observed, rtol=1e-12)
+        assert_allclose(result.cancorr, case["roots"], rtol=1e-12)
+        assert_allclose(result.null_distribution, distribution, rtol=1e-12)
         assert_allclose(result.pvalues_raw, case["pvalues_raw"])
         assert_allclose(result.pvalues, case["pvalues"])
         assert result.nobs == len(x)
@@ -110,7 +110,8 @@ def test_unequal_dimensions_preserve_complements_and_determinism():
     # Invertible within-view transformations cannot change rank inference.
     transformed = CanCorr(y @ np.array([[2., 1.], [0., 3.]]), x * np.arange(1, 6))
     c = transformed.permutation_test(n_resamples=49, rng=17)
-    assert_allclose(a.null_distribution, c.null_distribution, atol=1e-12)
+    # Wilks statistics can be small, so an absolute tolerance is kept.
+    assert_allclose(a.null_distribution, c.null_distribution, atol=1e-12, rtol=1e-12)
     assert_array_equal(a.pvalues, c.pvalues)
 
 
@@ -187,8 +188,7 @@ def test_permutation_inference_is_invariant_to_variable_units():
     original = CanCorr(y, x).permutation_test(n_resamples=39, rng=9)
     scaled = CanCorr(y * [1e-8, 1e8], x * [1e8, 1, 1e-8]).permutation_test(
         n_resamples=39, rng=9)
-    assert_allclose(original.null_distribution, scaled.null_distribution,
-                    rtol=1e-10, atol=1e-12)
+    assert_allclose(original.null_distribution, scaled.null_distribution, rtol=1e-10)
     assert_array_equal(original.pvalues, scaled.pvalues)
 
 
@@ -197,3 +197,16 @@ def test_result_class_is_exported_from_multivariate_api():
     from statsmodels.multivariate.cancorr import CanCorrRankTestResults
 
     assert api.CanCorrRankTestResults is CanCorrRankTestResults
+
+
+def test_check_random_state_rejects_float_and_accepts_true():
+    rng = np.random.default_rng(3)
+    model = CanCorr(rng.normal(size=(30, 2)), rng.normal(size=(30, 3)))
+    # True and float seeds emit FutureWarning via check_random_state.
+    with pytest.warns(FutureWarning, match="Passing seed of type bool is deprecated"):
+        first = model.permutation_test(n_resamples=9, rng=True)
+    with pytest.warns(FutureWarning, match="Passing seed of type bool is deprecated"):
+        second = model.permutation_test(n_resamples=9, rng=True)
+    assert_array_equal(first.null_distribution, second.null_distribution)
+    with pytest.warns(FutureWarning, match="Passing seed of type float is deprecated"):
+        model.permutation_test(n_resamples=9, rng=2.5)

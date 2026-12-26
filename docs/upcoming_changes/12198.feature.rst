@@ -1,0 +1,16 @@
+- Added ridge regularization and permutation rank inference to canonical
+  correlation analysis (:class:`~statsmodels.multivariate.cancorr.CanCorr`):
+
+  * :class:`~statsmodels.multivariate.cancorr.CanCorr` accepts ``penalty``
+    (a scalar or a pair for ``exog`` and ``endog``) and ``standardize`` for
+    collinear or high-dimensional views.
+    :meth:`~statsmodels.multivariate.cancorr.CanCorr.transform` projects new
+    observations using the training preprocessing.
+  * :func:`~statsmodels.multivariate.cancorr.select_cancorr_penalty` selects
+    trace-relative penalties by shuffled K-fold cross-validation on the
+    training data only.
+  * :meth:`~statsmodels.multivariate.cancorr.CanCorr.permutation_test` and
+    :class:`~statsmodels.multivariate.cancorr.CanCorrRankTestResults` test
+    ordered canonical rank hypotheses for ordinary (unpenalized) CCA using the
+    stepwise procedure of Winkler et al. (2020), returning raw and
+    closed-testing p-values. :pr:`12198`

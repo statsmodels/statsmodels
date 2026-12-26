@@ -13,7 +13,13 @@ import scipy
 from statsmodels.base.model import Model
 from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.iolib import summary2
-from statsmodels.tools._validation import array_like, bool_like, int_like
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    int_like,
+    match_by_labels,
+)
+from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     HypothesisTestWarning,
     _stacklevel_outside_statsmodels,
@@ -344,6 +350,8 @@ class CanCorr(Model):
         >>> u.shape, v.shape
         ((1, 2), (1, 2))
         """
+        m = match_by_labels(exog, endog, names=["exog", "endog"], func="CanCorr.transform")
+        exog, endog = m.arrays
         x, y = _validate_views(exog, endog, min_rows=1)
         if x.shape[1] != self.exog.shape[1] or y.shape[1] != self.endog.shape[1]:
             raise ValueError("Feature counts must match the training views")
@@ -555,14 +563,14 @@ class CanCorr(Model):
                 f"(n={len(x)}, p={x.shape[1]}, q={y.shape[1]}). "
                 "No universal safe sample-size cutoff is established.",
                 HypothesisTestWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         # Use the same numerical path as a permuted identity. Near unit roots,
         # log Wilks amplifies rounding between the first and repeated SVDs.
         observed = _permutation_cca_distribution(
             u, v, [np.arange(len(x))], n_components
         )[0]
-        generator = rng if isinstance(rng, np.random.RandomState) else np.random.default_rng(rng)
+        generator = check_random_state(rng)
         permutations = (generator.permutation(len(x)) for _ in range(n_resamples))
         null = _permutation_cca_distribution(u, v, permutations, n_components)
         exceed = (null >= observed) | np.isclose(null, observed, rtol=1e-12, atol=1e-14)
@@ -845,6 +853,8 @@ def select_cancorr_penalty(
     >>> selected.cv_scores.shape
     (2, 3)
     """
+    m = match_by_labels(exog, endog, names=["exog", "endog"], func="select_cancorr_penalty")
+    exog, endog = m.arrays
     x, y = _validate_views(exog, endog, min_rows=3)
     nobs = len(x)
     cv = int_like(cv, "cv")
@@ -856,9 +866,7 @@ def select_cancorr_penalty(
     if not penalties:
         raise ValueError("penalty_grid must contain at least one candidate")
     standardize = bool_like(standardize, "standardize", strict=True)
-    generator = (
-        rng if isinstance(rng, np.random.RandomState) else np.random.default_rng(rng)
-    )
+    generator = check_random_state(rng)
     parts = np.array_split(generator.permutation(nobs), cv)
     folds = [(np.concatenate(parts[:j] + parts[j + 1:]), part)
              for j, part in enumerate(parts)]

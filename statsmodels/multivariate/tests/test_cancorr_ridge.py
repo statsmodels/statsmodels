@@ -26,6 +26,8 @@ def test_explicit_zero_penalty_preserves_classical_outputs():
     assert_array_equal(zero.y_cancoef, old.y_cancoef)
     pd.testing.assert_frame_equal(zero.corr_test().stats, old.corr_test().stats)
     u, _ = zero.transform(x, y)
+    # Off-diagonal elements of a Gram matrix near the identity are
+    # compared against zero, so an absolute tolerance is required.
     assert_allclose(u.T @ u, np.eye(len(zero.cancorr)), atol=1e-12)
 
 
@@ -38,14 +40,15 @@ def test_ridge_matches_independent_r_reference(case, penalty):
     y = np.loadtxt(fixture / "y.csv", delimiter=",")
     ref = np.loadtxt(fixture / "r_results.csv", delimiter=",", skiprows=1)
     model = CanCorr(y, x, penalty=penalty)
-    assert_allclose(model.penalized_roots[:3], ref[:, 0], atol=1e-8, rtol=1e-6)
-    assert_allclose(model.cancorr[:3], ref[:, 1], atol=1e-8, rtol=1e-6)
+    assert_allclose(model.penalized_roots[:3], ref[:, 0], rtol=1e-6)
+    assert_allclose(model.cancorr[:3], ref[:, 1], rtol=1e-6)
     for view, coefs in [("x", model.x_cancoef), ("y", model.y_cancoef)]:
         expected = np.loadtxt(fixture / f"r_{view}_weights.csv", delimiter=",")
         q1 = np.linalg.qr(coefs[:, :3], mode="reduced")[0]
         q2 = np.linalg.qr(expected, mode="reduced")[0]
+        # Singular values are near one, so a relative tolerance is appropriate.
         assert_allclose(
-            np.linalg.svd(q1.T @ q2, compute_uv=False), np.ones(3), atol=1e-8
+            np.linalg.svd(q1.T @ q2, compute_uv=False), np.ones(3), rtol=1e-8
         )
 
 
@@ -56,6 +59,8 @@ def test_penalized_gram_constraints_and_separate_score_correlations():
     gx = xc.T @ xc + (len(x) - 1) * model.lambda_x * np.eye(x.shape[1])
     gy = yc.T @ yc + (len(y) - 1) * model.lambda_y * np.eye(y.shape[1])
     k = len(model.cancorr)
+    # Off-diagonal elements are compared to zero, so an absolute tolerance is
+    # required.
     assert_allclose(model.x_cancoef.T @ gx @ model.x_cancoef, np.eye(k), atol=1e-10)
     assert_allclose(model.y_cancoef.T @ gy @ model.y_cancoef, np.eye(k), atol=1e-10)
     assert np.max(abs(model.cancorr - model.penalized_roots)) > 0.01
@@ -75,7 +80,8 @@ def test_negative_heldout_correlation_is_preserved():
     x = np.arange(8.)[:, None]
     model = CanCorr(x, x, penalty=1)
     u, v = model.transform(x, -x)
-    assert_allclose(np.corrcoef(u[:, 0], v[:, 0])[0, 1], -1, atol=1e-12)
+    # Target is -1, so a relative tolerance is appropriate.
+    assert_allclose(np.corrcoef(u[:, 0], v[:, 0])[0, 1], -1, rtol=1e-12)
 
 
 def test_legacy_f_test_is_not_available_for_ridge():
