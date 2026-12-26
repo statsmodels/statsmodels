@@ -593,6 +593,12 @@ class KalmanFilter(Representation):
            semi-definite raises a ``LinAlgError`` with univariate filtering.
            It could give a meaningless loglikelihood without an error.
 
+           With a time-varying non-diagonal observation covariance matrix,
+           univariate filtering (also in the exact diffuse periods) transforms
+           the design matrix and observation intercept of every period. A
+           constant design matrix or intercept kept the transformation of an
+           earlier period, which gave wrong results without an error.
+
         Examples
         --------
         >>> import numpy as np

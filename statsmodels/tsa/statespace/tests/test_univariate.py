@@ -22,6 +22,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal
 import pandas as pd
 import pytest
+from scipy.linalg import block_diag
 
 from statsmodels import datasets
 from statsmodels.tools.numdiff import approx_fprime_cs
@@ -1086,3 +1087,125 @@ def test_univariate_small_last_pivot_kept():
     with pytest.warns(UserWarning, match=msg):
         llf = mod.ssm.loglike()
     assert_allclose(llf, desired, rtol=1e-6)
+
+
+def time_varying_obs_cov(nobs, rng):
+    # A different non-diagonal positive definite matrix in every period
+    A = rng.standard_normal((2, 2, nobs))
+    return np.einsum("ikt,jkt->ijt", A, A) + 0.5 * np.eye(2)[:, :, None]
+
+
+@pytest.mark.filterwarnings("ignore:The univariate filtering approach")
+@pytest.mark.parametrize("dtype", [np.float64, np.complex128])
+@pytest.mark.parametrize("missing", [False, True])
+def test_univariate_time_varying_obs_cov(missing, dtype):
+    # The univariate filter diagonalizes obs_cov with a factor that changes in
+    # every period here, so it must also transform the constant design and
+    # obs_intercept in every period
+    nobs = 12
+    rng = np.random.default_rng(1234)
+    endog = rng.standard_normal((nobs, 2))
+    if missing:
+        endog[3, 0] = np.nan
+        endog[4:6, 1] = np.nan
+        endog[8] = np.nan
+
+    mod = MLEModel(endog, k_states=2, k_posdef=2)
+    mod["design"] = np.array([[1.0, 0.3], [0.2, 1.0]], dtype=dtype)
+    mod["obs_intercept"] = np.array([1.0, -0.5])
+    mod["obs_cov"] = time_varying_obs_cov(nobs, rng)
+    mod["transition"] = np.diag([0.6, 0.4])
+    mod["selection"] = np.eye(2)
+    mod["state_cov"] = 0.5 * np.eye(2)
+    mod.ssm.initialize_known(np.zeros(2), 2 * np.eye(2))
+
+    # The conventional filter does not transform the observation equation
+    desired = mod.ssm.smooth()
+    mod.ssm.filter_univariate = True
+    res = mod.ssm.smooth()
+
+    assert res.smoothed_state.dtype == dtype
+    assert_allclose(res.llf_obs, desired.llf_obs, rtol=1e-12)
+    for name in ["filtered_state", "smoothed_state", "smoothed_state_cov"]:
+        # atol for elements that are close to zero
+        assert_allclose(
+            getattr(res, name), getattr(desired, name), rtol=1e-10, atol=1e-12
+        )
+
+
+@pytest.mark.filterwarnings("ignore:The univariate filtering approach")
+@pytest.mark.parametrize("missing", [False, True])
+@pytest.mark.parametrize("filter_univariate", [False, True])
+def test_exact_diffuse_time_varying_obs_cov(filter_univariate, missing):
+    # The exact diffuse periods use the univariate approach also with the
+    # conventional filter. Two local linear trends, so that there are at least
+    # two such periods.
+    nobs = 10
+    rng = np.random.default_rng(1234)
+    endog = rng.standard_normal((nobs, 2))
+    if missing:
+        endog[0, 1] = np.nan
+    design = np.array([[1.0, 0, 0, 0], [0, 0, 1.0, 0]])
+    obs_intercept = np.array([1.0, -0.5])
+    obs_cov = time_varying_obs_cov(nobs, rng)
+    transition = block_diag([[1.0, 1.0], [0, 1.0]], [[1.0, 1.0], [0, 1.0]])
+    state_cov = np.diag([0.5, 0.1, 0.4, 0.2])
+
+    mod = MLEModel(endog, k_states=4, k_posdef=4)
+    mod["design"] = design
+    mod["obs_intercept"] = obs_intercept
+    mod["obs_cov"] = obs_cov
+    mod["transition"] = transition
+    mod["selection"] = np.eye(4)
+    mod["state_cov"] = state_cov
+    mod.ssm.initialize_diffuse()
+    mod.ssm.filter_univariate = filter_univariate
+    res = mod.ssm.smooth()
+
+    # With a flat prior on the initial state a_1, the states given the data
+    # follow from generalized least squares: y = d + X a_1 + u
+    powers = [np.linalg.matrix_power(transition, t) for t in range(nobs)]
+    shocks = np.block(
+        [
+            [
+                powers[t - 1 - s] if s < t else np.zeros((4, 4))
+                for s in range(nobs - 1)
+            ]
+            for t in range(nobs)
+        ]
+    )
+    cov_w = shocks @ np.kron(np.eye(nobs - 1), state_cov) @ shocks.T
+    observed = ~np.isnan(endog.ravel())
+    Z = np.kron(np.eye(nobs), design)[observed]
+    X = Z @ np.vstack(powers)
+    y = (endog - obs_intercept).ravel()[observed]
+    cov_u = Z @ cov_w @ Z.T + block_diag(*obs_cov.T)[np.ix_(observed, observed)]
+    precision = np.linalg.inv(cov_u)
+    cov_a = np.linalg.inv(X.T @ precision @ X)
+    a_hat = cov_a @ X.T @ precision @ y
+    resid = y - X @ a_hat
+
+    gain = cov_w @ Z.T @ precision
+    state = np.vstack(powers) @ a_hat + gain @ resid
+    B = np.vstack(powers) - gain @ X
+    state_cov_post = cov_w - gain @ Z @ cov_w + B @ cov_a @ B.T
+    llf = -0.5 * (
+        len(y) * np.log(2 * np.pi)
+        + np.linalg.slogdet(cov_u)[1]
+        - np.linalg.slogdet(cov_a)[1]
+        + resid @ precision @ resid
+    )
+
+    assert_allclose(res.llf_obs.sum(), llf, rtol=1e-10)
+    # atol for elements that are close to zero
+    assert_allclose(
+        res.smoothed_state, state.reshape(nobs, 4).T, rtol=1e-9, atol=1e-12
+    )
+    for t in range(nobs):
+        block = slice(4 * t, 4 * t + 4)
+        assert_allclose(
+            res.smoothed_state_cov[:, :, t],
+            state_cov_post[block, block],
+            rtol=1e-9,
+            atol=1e-12,
+        )
