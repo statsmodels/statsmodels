@@ -723,6 +723,32 @@ def test_binom_test_two_sided_integral_float(count, nobs):
     assert_allclose(pval, 0.0437479701823997, rtol=1e-12)
 
 
+@pytest.mark.parametrize("convert", [list, tuple, np.asarray, pd.Series])
+@pytest.mark.parametrize("dtype", [int, float])
+def test_binom_test_two_sided_array_like(convert, dtype):
+    # binomtest in SciPy 1.17 and older raised a TypeError for arrays.
+    # R binom.test(51, 235, 1/6), as in test_binom_test, and binom.test(40, 235, 1/6)
+    count = convert(np.array([51, 40], dtype=dtype))
+    pval = smprop.binom_test(count, 235, prop=1.0 / 6)
+    assert_allclose(pval, [0.0437479701823997, 0.861177494257064], rtol=1e-12)
+
+
+def test_binom_test_two_sided_broadcasts():
+    count = np.array([[5], [10]])
+    prop = np.array([0.2, 0.5, 0.7])
+    pval = smprop.binom_test(count, 20, prop=prop)
+    expected = [[smprop.binom_test(c, 20, prop=p) for p in prop] for c in (5, 10)]
+    assert pval.shape == (2, 3)
+    assert_allclose(pval, expected, rtol=1e-13)
+
+
+def test_binom_test_two_sided_not_integral():
+    pval = smprop.binom_test(np.array([5.5, 10, np.nan]), 20)
+    assert_equal(pval, [np.nan, 1, np.nan])
+    assert np.isnan(smprop.binom_test(5.5, 20))
+    assert np.isnan(smprop.binom_test(5, 20.5))
+
+
 @pytest.mark.parametrize("convert", [list, tuple, np.asarray])
 def test_binom_test_one_sided_array_like(convert):
     # The one-sided tests broadcast over count; a list or tuple raised a

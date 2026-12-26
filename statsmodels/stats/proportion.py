@@ -8,6 +8,7 @@ License: BSD-3
 """
 
 from statsmodels.compat.python import lzip
+from statsmodels.compat.scipy import SP_LT_118
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -1396,6 +1397,13 @@ def binom_test_reject_interval(value, nobs, alpha=0.05, alternative="two-sided")
     return _wrap_results(match, (x_low, x_upp))
 
 
+def _binomtest_pvalue(count, nobs, prop):
+    """Two-sided p-value of binomtest for scalars, NaN if not integral"""
+    if not (is_int_like(count) and is_int_like(nobs)):
+        return np.nan
+    return stats.binomtest(int(count), n=int(nobs), p=prop).pvalue
+
+
 @_returns_python_scalars
 def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
     """
@@ -1425,15 +1433,18 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
 
     Notes
     -----
-    This uses scipy.stats.binomtest for the two-sided alternative. Whether
-    it accepts arrays depends on the version of SciPy. Scalar ``count`` and
-    ``nobs`` that are floats with an integral value, such as ``30.0``, are
-    passed to it as integers.
+    This uses scipy.stats.binomtest for the two-sided alternative. The
+    p-value is NaN if `count` or `nobs` is not integral. Floats with an
+    integral value, such as ``30.0``, are used as integers.
 
-    The one-sided alternatives broadcast over `count`, `nobs` and `prop`,
-    which is used by `binom_tost` and `test_poisson_2indep`.
+    All alternatives broadcast over `count`, `nobs` and `prop`, which is used
+    by `binom_tost` and `test_poisson_2indep`.
 
     .. versionchanged:: 0.16.0
+
+       The two-sided alternative accepts arrays with every supported version of
+       SciPy. It raised a ``TypeError`` with SciPy 1.17 and older, also for a
+       ``count`` or ``nobs`` that is not integral, which now gives NaN.
 
        Complex ``count``, ``nobs`` and ``prop`` with a nonzero imaginary part are
        deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
@@ -1476,13 +1487,13 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
         raise ValueError("count must not exceed nobs")
 
     if alternative == "two-sided":
-        # binomtest in SciPy 1.15 and older accepts only integers for k and n,
-        # not a float with an integral value such as 30.0
-        if is_int_like(count):
-            count = int(count)
-        if is_int_like(nobs):
-            nobs = int(nobs)
-        pval = stats.binomtest(count, n=nobs, p=prop).pvalue
+        if SP_LT_118:
+            # binomtest accepts only scalars, and only integers for k and n
+            pval = np.vectorize(_binomtest_pvalue, otypes=[float])(
+                _to_float(count), _to_float(nobs), _to_float(prop)
+            )[()]
+        else:
+            pval = stats.binomtest(count, n=nobs, p=prop).pvalue
     elif alternative == "larger":
         # count - 1 of an unsigned integer count of 0 wraps around
         pval = stats.binom.sf(np.subtract(_to_float(count), 1), nobs, prop)
