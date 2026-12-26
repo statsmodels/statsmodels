@@ -237,7 +237,7 @@ class GLM(base.LikelihoodModel):
     COUTAX_FEMALEUNEMP   -2.427175e-06
     dtype: float64
     >>> gamma_results.scale
-    np.float64(0.0035842831)
+    0.0035842831
     >>> gamma_results.deviance
     np.float64(0.087388516)
     >>> gamma_results.pearson_chi2
@@ -1393,7 +1393,7 @@ class GLM(base.LikelihoodModel):
                 return self._estimate_x2_scale(mu)
 
         if is_float_like(self.scaletype):
-            return np.array(float(self.scaletype))
+            return float(self.scaletype)
 
         if isinstance(self.scaletype, str):
             scaletype = string_like(self.scaletype, "scaletype", options=("x2", "dev"))
@@ -1401,9 +1401,11 @@ class GLM(base.LikelihoodModel):
                 return self._estimate_x2_scale(mu)
             else:  # scaletype == "dev"
                 self._check_df_resid_for_scale()
-                return self.family.deviance(
+                deviance = self.family.deviance(
                     self.endog, mu, self.var_weights, self.freq_weights, 1.0
-                ) / (self.df_resid)
+                )
+                # item, unlike float, keeps the complex mu of a derivative
+                return np.divide(deviance, self.df_resid).item()
         else:
             raise ValueError(
                 f"Scale {self.scaletype} with type {type(self.scaletype)} not understood"
@@ -1428,7 +1430,10 @@ class GLM(base.LikelihoodModel):
         # the number of trials, as in pearson_chi2
         self._check_df_resid_for_scale()
         resid = np.power(self.endog - mu, 2) * self.iweights * self.n_trials
-        return np.sum(resid / self.family.variance(mu)) / self.df_resid
+        # item, unlike float, keeps the complex mu of a derivative
+        return np.divide(
+            np.sum(resid / self.family.variance(mu)), self.df_resid
+        ).item()
 
     def estimate_tweedie_power(self, mu, method="brentq", low=1.01, high=5.0):
         """

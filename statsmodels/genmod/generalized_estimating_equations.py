@@ -1390,7 +1390,11 @@ class GEE(GLM):
         score_df = len(score2)
         # 1 - chi2.cdf(score_statistic, score_df) loses the upper tail
         score_pvalue = chi2.sf(score_statistic, score_df)
-        return {"statistic": score_statistic, "df": score_df, "p-value": score_pvalue}
+        return {
+            "statistic": float(score_statistic),
+            "df": score_df,
+            "p-value": float(score_pvalue),
+        }
 
     def estimate_scale(self):
         """
@@ -1409,7 +1413,7 @@ class GEE(GLM):
             ):
                 return 1.0
         elif is_float_like(self.scaletype):
-            return np.array(float(self.scaletype))
+            return float(self.scaletype)
 
         endog = self.endog_li
         cached_means = self.cached_means
@@ -1434,7 +1438,7 @@ class GEE(GLM):
 
         scale /= fsum * (nobs - self.ddof_scale) / float(nobs)
 
-        return scale
+        return float(scale)
 
     def mean_deriv(self, exog, lin_pred):
         """
@@ -2048,8 +2052,8 @@ class GEE(GLM):
         # attributes not needed during results__init__
         results.fit_history = self._fit_history
         self.fit_history = defaultdict(list)
-        results.score_norm = del_params
-        results.converged = del_params < ctol
+        results.score_norm = float(del_params)
+        results.converged = bool(del_params < ctol)
         results.cov_struct = self.cov_struct
         results.params_niter = params_niter
         results.first_dep_update = first_dep_update
@@ -2351,9 +2355,9 @@ class GEE(GLM):
         # 1 - chi2.cdf(score_statistic, score_df) loses the upper tail
         score_pvalue = chi2.sf(score_statistic, score_df)
         self.score_test_results = {
-            "statistic": score_statistic,
+            "statistic": float(score_statistic),
             "df": score_df,
-            "p-value": score_pvalue,
+            "p-value": float(score_pvalue),
         }
 
         mean_params = self.constraint.unpack_param(mean_params)
@@ -2444,7 +2448,7 @@ class GEE(GLM):
 
         means = np.concatenate(means)
 
-        return params, means, np.trace(np.dot(omega, cov_params))
+        return params, means, float(np.trace(np.dot(omega, cov_params)))
 
     def qic(self, params, scale, cov_params, n_step=1000):
         """
@@ -2531,7 +2535,7 @@ class GEE(GLM):
 
         from scipy.integrate import trapezoid
 
-        ql = trapezoid(qv, dx=xv[1] - xv[0])
+        ql = float(trapezoid(qv, dx=xv[1] - xv[0]))
 
         # the number of parameters that are not fixed by a constraint
         qicu = -2 * ql + 2 * len(params)

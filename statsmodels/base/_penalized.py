@@ -105,7 +105,7 @@ class PenalizedMixin:
         llf = super().loglike(params, **kwds)
         if pen_weight != 0:
             scale = self._handle_scale(params, **kwds)
-            llf -= 1/scale * pen_weight * self.penal.func(params)
+            llf -= np.divide(1, scale) * pen_weight * self.penal.func(params)
 
         return llf
 
@@ -119,7 +119,7 @@ class PenalizedMixin:
 
         if pen_weight != 0:
             scale = self._handle_scale(params, **kwds)
-            llf -= 1/scale * pen_weight / nobs_llf * self.penal.func(params)
+            llf -= np.divide(1, scale) * pen_weight / nobs_llf * self.penal.func(params)
 
         return llf
 
@@ -146,7 +146,7 @@ class PenalizedMixin:
         sc = super().score(params, **kwds)
         if pen_weight != 0:
             scale = self._handle_scale(params, **kwds)
-            sc -= 1/scale * pen_weight * self.penal.deriv(params)
+            sc -= np.divide(1, scale) * pen_weight * self.penal.deriv(params)
 
         return sc
 
@@ -159,7 +159,7 @@ class PenalizedMixin:
         nobs_sc = float(sc.shape[0])
         if pen_weight != 0:
             scale = self._handle_scale(params, **kwds)
-            sc -= 1/scale * pen_weight / nobs_sc * self.penal.deriv(params)
+            sc -= np.divide(1, scale) * pen_weight / nobs_sc * self.penal.deriv(params)
 
         return sc
 
@@ -184,9 +184,9 @@ class PenalizedMixin:
             scale = self._handle_scale(params, **kwds)
             h = self.penal.deriv2(params)
             if h.ndim == 1:
-                hess -= 1/scale * np.diag(pen_weight * h)
+                hess -= np.divide(1, scale) * np.diag(pen_weight * h)
             else:
-                hess -= 1/scale * pen_weight * h
+                hess -= np.divide(1, scale) * pen_weight * h
 
         return hess
 
