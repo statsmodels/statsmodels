@@ -206,6 +206,7 @@ for the LinearModelResults, these methods are designed for use with OLS.
    sandwich_covariance.cov_cluster_2groups
    sandwich_covariance.cov_white_simple
    sandwich_covariance.weights_bartlett
+   sandwich_covariance.weights_quadratic_spectral
    sandwich_covariance.weights_uniform
 
 The following are standalone versions of the heteroscedasticity robust
