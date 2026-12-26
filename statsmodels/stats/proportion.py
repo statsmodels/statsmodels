@@ -130,6 +130,42 @@ def _bisection_search_conservative(
     return best_pt, best
 
 
+def _bisection_search_accepted(
+    func: Callable[[float], float], rejected: float, accepted: float, steps: int = 27
+) -> float:
+    """
+    Private function used as a fallback by proportion_confint
+
+    Used when brentq stops at a jump in the p-value, so that the endpoint is
+    the accepted point closest to the rejection boundary rather than one on
+    the rejected side of the jump
+
+    Parameters
+    ----------
+    func : callable
+        Callable function to use as the objective of the search
+    rejected : float
+        Point at which func is negative
+    accepted : float
+        Point at which func is non-negative
+    steps : int, optional
+        Number of steps to use in the bisection
+
+    Returns
+    -------
+    float
+        The accepted point closest to the boundary.  Always produces a
+        non-negative value of func
+    """
+    for _ in range(steps):
+        mp = (rejected + accepted) / 2
+        if func(mp) >= 0:
+            accepted = mp
+        else:
+            rejected = mp
+    return accepted
+
+
 # The two-sided p-value of scipy.stats.binomtest adds the probabilities of the
 # outcomes that are at most this factor times the probability of the count.
 _BINOMTEST_RELERR = 1 + 1e-7
@@ -313,7 +349,11 @@ def proportion_confint(
     .. versionchanged:: 0.16.0
 
        Before, a limit could be the inner edge of such a gap, so that the
-       interval left out proportions that the test does not reject.
+       interval left out proportions that the test does not reject. Both
+       limits are now the first rejected proportions bordering the accepted
+       set, so limits can move where the p-value jumps: for example
+       ``proportion_confint(1, 1000, method="binom_test")`` has an upper
+       limit of 0.0057545 instead of 0.0058718.
 
     References
     ----------
@@ -412,12 +452,7 @@ def proportion_confint(
                 upper_bnd = _bound_proportion_confint(func, _q, lower=False)
                 val, _z = optimize.brentq(func, _q, upper_bnd, full_output=True)
                 if func(val) > 0:
-                    power = 10
-                    new_ub = val + (upper_bnd - val) / 2**power
-                    while func(new_ub) > 0 and power >= 0:
-                        power -= 1
-                        new_ub = val + (upper_bnd - val) / 2**power
-                    val, _ = _bisection_search_conservative(func, _q, new_ub)
+                    val = _bisection_search_accepted(func, upper_bnd, val)
                 # The set of accepted proportions can have gaps above
                 # c_work / n, on the side away from 0 (a scan of all
                 # nobs <= 120 found none below it). If proportions above val
@@ -425,7 +460,9 @@ def proportion_confint(
                 # p-value of n - c_work at 1 - p is the p-value of c_work at p.
                 outer = _binom_test_lower_outer(n - c_work, n, alpha, 1 - val)
                 if outer is not None:
-                    val = _binom_test_rejected_above(func, 1 - outer)
+                    val = 1 - outer
+                # The limit itself is rejected; the accepted set ends just inside it.
+                val = _binom_test_rejected_above(func, val)
                 ci_upp.flat[index] = val
             if reverse:
                 temp = ci_upp.flat[index]

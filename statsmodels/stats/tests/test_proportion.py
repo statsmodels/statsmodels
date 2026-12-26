@@ -2445,6 +2445,27 @@ def test_ci_symmetry_binom_test(nobs, count, array_like):
     assert_allclose(np.array(a), 1.0 - np.array(b[::-1]))
 
 
+@pytest.mark.parametrize(
+    "count, nobs",
+    [(1, 1000), (2, 1000), (1, 500), (3, 500), (1, 2000)],
+)
+def test_ci_binom_test_conservative_bounds(count, nobs):
+    # GH 11492: brentq can stop on the rejected side of a jump in the minlike
+    # p-value, which makes the endpoint anti-conservative.  The limits are
+    # boundaries of the accepted set: the test rejects at a limit and does not
+    # reject just inside it.
+    alpha = 0.05
+    ci_low, ci_upp = proportion_confint(count, nobs, alpha=alpha, method="binom_test")
+    # 1e-6 relative inside the limit is outside the jump of the p-value, which is at
+    # least 4e-8 wide at these counts, and far above the rounding of binomtest.
+    assert stats.binomtest(count, nobs, p=ci_upp).pvalue <= alpha
+    assert stats.binomtest(count, nobs, p=ci_upp * (1 - 1e-6)).pvalue >= alpha
+    # brentq leaves the lower limit up to about 5e-10 above alpha at these counts, so
+    # 1e-9 allows for that while staying below the step inside.
+    assert stats.binomtest(count, nobs, p=ci_low).pvalue <= alpha + 1e-9
+    assert stats.binomtest(count, nobs, p=ci_low * (1 + 1e-6)).pvalue >= alpha
+
+
 def test_int_check():
     # integer values are required only if method="binom_test"
     with pytest.raises(ValueError):
