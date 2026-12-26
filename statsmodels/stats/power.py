@@ -1584,6 +1584,8 @@ class Power:
                     fit_res.append([None])
                 else:
                     # val = optimize.newton(func, start_value) # scalar
+                    # fsolve returns an array with one element
+                    val = val.item()
                     fval = infodict["fvec"]
                     fit_res.append(infodict)
             else:

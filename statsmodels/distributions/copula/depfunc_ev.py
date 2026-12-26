@@ -70,7 +70,7 @@ class PickandDependence:
         t = np.asarray(t)
         d2 = np.array([approx_hess([ti], self.evaluate, args=args)[0, 0]
                        for ti in t.ravel()]).reshape(t.shape)
-        return d2
+        return d2[()]
 
 
 class AsymLogistic(PickandDependence):

@@ -169,6 +169,9 @@ def test_poisson(
 
     .. versionchanged:: 0.16.0
 
+       The nan ``statistic`` of the methods 'exact-c' and 'midp-c' has the shape of
+       ``pvalue``. It was a scalar.
+
        NumPy integer and boolean ``count`` and ``nobs`` are converted to double. The
        square roots of int8 and uint8 counts were half precision, which changed the
        results of the ``"sqrt"`` method.
@@ -324,7 +327,7 @@ def test_poisson(
             msg = 'alternative should be "two-sided", "larger" or "smaller"'
             raise ValueError(msg)
 
-        statistic = np.nan
+        statistic = np.full_like(pvalue, np.nan)
         dist = "Poisson"
 
     elif method == "sqrt":
@@ -377,6 +380,9 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     smaller or equal to alpha / 2.
 
     .. versionchanged:: 0.16.0
+
+       The limit 0 or infinity of a one-sided interval is a float with the shape of the
+       other limit. It was a scalar, and 0 was an integer.
 
        Integer and boolean ``count`` and ``exposure`` are converted to double. The
        square roots of int8 and uint8 counts were half precision, which changed the
@@ -642,9 +648,9 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
         raise ValueError(f"unknown method {method}")
 
     if alternative == "larger":
-        ci = (0, ci[1])
+        ci = (np.zeros_like(ci[1]), ci[1])
     elif alternative == "smaller":
-        ci = (ci[0], np.inf)
+        ci = (ci[0], np.full_like(ci[0], np.inf))
 
     ci = (np.maximum(ci[0], 0), ci[1])
     return wrap(ci)
@@ -699,6 +705,9 @@ def tolerance_int_poisson(
     Notes
     -----
     .. versionchanged:: 0.16.0
+
+       The limit 0 or infinity of a one-sided interval is a float with the shape of the
+       other limit. It was a scalar, and 0 was an integer.
 
        Complex ``count``, ``exposure``, ``prob``, ``exposure_new`` and ``alpha`` with a
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
@@ -772,11 +781,11 @@ def tolerance_int_poisson(
         low_pred = stats.poisson.ppf(prob_tail / 2, low)
         upp_pred = stats.poisson.ppf(1 - prob_tail / 2, upp)
     elif alternative == "larger":
-        low_pred = 0
         upp_pred = stats.poisson.ppf(1 - prob_tail, upp)
+        low_pred = np.zeros_like(upp_pred)
     else:  # alternative == "smaller"
         low_pred = stats.poisson.ppf(prob_tail, low)
-        upp_pred = np.inf
+        upp_pred = np.full_like(low_pred, np.inf)
 
     # clip -1 of ppf(0)
     low_pred = np.maximum(low_pred, 0)
@@ -836,6 +845,9 @@ def confint_quantile_poisson(
     Notes
     -----
     .. versionchanged:: 0.16.0
+
+       The limit 0 or infinity of a one-sided interval is a float with the shape of the
+       other limit. It was a scalar, and 0 was an integer.
 
        Complex ``count``, ``exposure``, ``prob``, ``exposure_new`` and ``alpha`` with a
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
@@ -898,11 +910,11 @@ def confint_quantile_poisson(
         low_pred = stats.poisson.ppf(prob, low)
         upp_pred = stats.poisson.ppf(prob, upp)
     elif alternative == "larger":
-        low_pred = 0
         upp_pred = stats.poisson.ppf(prob, upp)
+        low_pred = np.zeros_like(upp_pred)
     else:  # alternative == "smaller"
         low_pred = stats.poisson.ppf(prob, low)
-        upp_pred = np.inf
+        upp_pred = np.full_like(low_pred, np.inf)
 
     # clip -1 of ppf(0)
     low_pred = np.maximum(low_pred, 0)
@@ -1323,6 +1335,9 @@ def test_poisson_2indep(
 
     .. versionchanged:: 0.16.0
 
+       The nan ``statistic`` of the methods 'exact-cond' and 'cond-midp' has the shape
+       of ``pvalue``. It was a scalar.
+
        NumPy integer and boolean counts and exposures are converted to double. The
        products of int8 counts overflowed and gave wrong score tests.
 
@@ -1545,7 +1560,6 @@ def test_poisson_2indep(
 
             bp = r_d / (1 + r_d)
             y_total = y1 + y2
-            stat = np.nan
             pvalue = proportion.binom_test(
                 y1, y_total, prop=bp, alternative=alternative
             )
@@ -1553,6 +1567,7 @@ def test_poisson_2indep(
                 # not inplace in case we still want binom pvalue
                 pvalue = pvalue - 0.5 * stats.binom.pmf(y1, y_total, bp)
 
+            stat = np.full_like(pvalue, np.nan)
             dist = "binomial"
         elif method.startswith("etest"):
             if method.endswith("wald"):

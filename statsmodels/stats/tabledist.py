@@ -287,7 +287,7 @@ class TableDist:
             if cond_interior:
                 return interp1d(alpha, critv)(prob)
             else:
-                return np.nan
+                return np.full(prob.shape, np.nan)
 
         # vectorized
         quantile = np.nan * np.ones(prob.shape)  # nans for outside
@@ -334,7 +334,7 @@ class TableDist:
                 # Rbf needs arguments with the same shape
                 return self.polyrbf(*np.broadcast_arrays(n, prob))
             else:
-                return np.nan
+                return np.full(prob.shape, np.nan)
 
         # vectorized
         quantile = np.nan * np.ones(prob.shape)  # nans for outside
