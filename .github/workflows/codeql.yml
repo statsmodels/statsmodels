@@ -9,6 +9,12 @@ on:
   schedule:
     - cron: '25 2 * * 0'
 
+# Pull requests: a new commit cancels the running jobs. main: a run that has
+# started finishes, and only the newest waiting run is kept.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions: {}
 
 jobs:
