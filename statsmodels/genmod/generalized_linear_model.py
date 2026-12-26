@@ -3678,8 +3678,8 @@ class GLMResults(base.LikelihoodModelResults):
         """
         Get marginal effects of the fitted model
 
-        Warning: offset, exposure and weights (var_weights and freq_weights)
-        are not supported by margeff.
+        Warning: offset, exposure and var_weights are not supported by
+        margeff. The freq_weights of the model are used, see Notes.
 
         Parameters
         ----------
@@ -3750,20 +3750,44 @@ class GLMResults(base.LikelihoodModelResults):
         When using after Poisson, returns the expected number of events per
         period, assuming that the model is loglinear.
 
-        Status : unsupported features offset, exposure and weights. Default
-        handling of freq_weights for average effect "overall" might change.
+        Status : unsupported features offset, exposure and var_weights.
 
+        If the model has ``freq_weights``, then the marginal effects and their
+        standard errors are the same as those of the data with each observation
+        repeated by its frequency: the average of "overall" and the regressors
+        of "mean" and "median" are weighted. The weights are not used, and a
+        warning is issued, if `atexog` is an array, because it replaces the
+        observations of the model. To use weights with other values of the
+        regressors, specify `atexog` as a dictionary.
+
+        .. versionchanged:: 0.16.0
+
+           The ``freq_weights`` of the model are used. Before, they were
+           ignored with a warning, so the marginal effects of models with
+           ``freq_weights`` change for "overall", "mean" and "median".
         """
         if getattr(self.model, "offset", None) is not None:
             raise NotImplementedError("Margins with offset are not available.")
-        if np.any(self.model.var_weights != 1) or np.any(self.model.freq_weights != 1):
+        if np.any(self.model.var_weights != 1):
             warnings.warn(
-                "weights are not taken into account by margeff",
+                "var_weights are not taken into account by margeff",
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
+        weights = None
+        if np.any(self.model.freq_weights != 1):
+            weights = self.model.freq_weights
+            if atexog is not None and not isinstance(atexog, dict):
+                warnings.warn(
+                    "freq_weights are not taken into account by margeff if atexog "
+                    "is an array, which replaces the observations of the model. "
+                    "Specify atexog as a dictionary to use the freq_weights.",
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
         from statsmodels.discrete.discrete_margins import DiscreteMargins
 
-        return DiscreteMargins(self, (at, method, atexog, dummy, count))
+        return DiscreteMargins(
+            self, (at, method, atexog, dummy, count), weights=weights
+        )
 
     @Appender(base.LikelihoodModelResults.remove_data.__doc__)
     def remove_data(self):
