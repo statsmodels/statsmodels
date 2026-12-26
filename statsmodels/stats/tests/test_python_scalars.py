@@ -214,7 +214,10 @@ def test_scalar_results_are_python_scalars(name):
     [
         lambda x: power.normal_power(x, 50, 0.05),
         lambda x: proportion.proportion_effectsize(x, 0.5),
-        lambda x: proportion.binom_test(np.multiply(x, 20).astype(int), 20),
+        # the two-sided test needs a SciPy whose binomtest accepts arrays
+        lambda x: proportion.binom_test(
+            np.multiply(x, 20).astype(int), 20, alternative="larger"
+        ),
     ],
     ids=["normal_power", "proportion_effectsize", "binom_test"],
 )
