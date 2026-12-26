@@ -4042,8 +4042,8 @@ def test_recursive_residuals_whitened(kind, sort):
 
 def test_goldfeldquandt_perfect_fit_first_subsample():
     x = np.arange(20.0)[:, None]
-    y = x[:, 0].copy()
-    y[10:] += np.random.default_rng(0).normal(size=10)
+    y = np.zeros(20)
+    y[10:] = np.random.default_rng(0).normal(size=10)
     with np.errstate(divide="ignore", invalid="ignore"):
         fval, pval, _ = smsdia.het_goldfeldquandt(y, x)
     assert fval == np.inf
