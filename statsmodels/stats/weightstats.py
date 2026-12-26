@@ -511,6 +511,9 @@ class DescrStatsW:
 
         .. versionchanged:: 0.16.0
 
+           The infinite limit of a one-sided interval has the shape of the other
+           limit. It was a scalar.
+
            Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
            ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
            released.
@@ -556,6 +559,9 @@ class DescrStatsW:
         level, e.g., 0.95
 
         .. versionchanged:: 0.16.0
+
+           The infinite limit of a one-sided interval has the shape of the other
+           limit. It was a scalar.
 
            Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
            ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
@@ -966,11 +972,11 @@ def _tconfint_generic(mean, std_mean, dof, alpha, alternative):
     elif alternative == "larger":
         tcrit = stats.t.ppf(alpha, dof)
         lower = mean + tcrit * std_mean
-        upper = np.inf
+        upper = np.full_like(lower, np.inf)[()]
     else:  # alternative == "smaller"
         tcrit = stats.t.ppf(1 - alpha, dof)
-        lower = -np.inf
         upper = mean + tcrit * std_mean
+        lower = np.full_like(upper, -np.inf)[()]
 
     return lower, upper
 
@@ -1149,11 +1155,11 @@ def _zconfint_generic(mean, std_mean, alpha, alternative):
     elif alternative == "larger":
         zcrit = stats.norm.ppf(alpha)
         lower = mean + zcrit * std_mean
-        upper = np.inf
+        upper = np.full_like(lower, np.inf)[()]
     else:  # alternative == "smaller"
         zcrit = stats.norm.ppf(1 - alpha)
-        lower = -np.inf
         upper = mean + zcrit * std_mean
+        lower = np.full_like(upper, -np.inf)[()]
 
     return lower, upper
 
@@ -1503,6 +1509,9 @@ class CompareMeans:
 
         .. versionchanged:: 0.16.0
 
+           The infinite limit of a one-sided interval has the shape of the other
+           limit. It was a scalar.
+
            Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
            ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
            released.
@@ -1562,6 +1571,9 @@ class CompareMeans:
         The result is independent of the user specified ddof.
 
         .. versionchanged:: 0.16.0
+
+           The infinite limit of a one-sided interval has the shape of the other
+           limit. It was a scalar.
 
            Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
            ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
@@ -2121,6 +2133,9 @@ def zconfint(
     `x1_mean - x2_mean - value`
 
     .. versionchanged:: 0.16.0
+
+       The infinite limit of a one-sided interval has the shape of the other limit. It
+       was a scalar.
 
        Complex ``x1`` and ``x2`` with a nonzero imaginary part are deprecated and give a
        ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is

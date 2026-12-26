@@ -248,7 +248,7 @@ def test_transform_corr_normal_spearman_var_matrix():
     # the accuracy of the integration
     for r in [0.2, -0.5, 0.8]:
         var_r = transform_corr_normal(r, "spearman", return_var=True).var
-        assert_allclose(res.var[corr == r], var_r[0], rtol=1e-5)
+        assert_allclose(res.var[corr == r], var_r, rtol=1e-5)
     # Boudt, Cornelissen and Croux (2012), see test_transform_corr_normal
     assert_allclose(res.var[0, 2], 1.02, atol=0.05)
     assert_allclose(res.var[1, 2], 0.16, atol=0.05)
@@ -258,7 +258,7 @@ def test_transform_corr_normal_spearman_var_matrix():
     # a 1-d array with both signs, against the positive values one at a time
     res = transform_corr_normal(np.array([-0.5, 0.2]), "spearman", return_var=True)
     expected = [
-        transform_corr_normal(r, "spearman", return_var=True).var[0]
+        transform_corr_normal(r, "spearman", return_var=True).var
         for r in [0.5, 0.2]
     ]
     assert_allclose(res.var, expected, rtol=1e-5)

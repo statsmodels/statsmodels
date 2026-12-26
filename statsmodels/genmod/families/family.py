@@ -315,7 +315,7 @@ class Family:
             function.
         """
         lin_pred = array_like(lin_pred, "lin_pred", dtype=None, mindim=0)
-        fits = self.link.inverse(lin_pred)
+        fits = self.link.inverse(lin_pred[()])
         return fits
 
     def predict(self, mu):
@@ -339,7 +339,7 @@ class Family:
             of the link function at the given mu.
         """
         mu = array_like(mu, "mu", dtype=None, mindim=0)
-        return self.link(mu)
+        return self.link(mu[()])
 
     def loglike_obs(self, endog, mu, var_weights=1.0, scale=1.0):
         r"""
@@ -2061,7 +2061,7 @@ class Tweedie(Family):
             var_weights, "var_weights", dtype=np.floating, mindim=0
         )
         p = self.var_power
-        endog = array_like(endog, "endog", dtype=np.floating, mindim=1)
+        endog = array_like(endog, "endog", dtype=np.floating, mindim=0)
         if p == 1:
             return Poisson().loglike_obs(
                 endog=endog, mu=mu, var_weights=var_weights, scale=scale
@@ -2095,6 +2095,8 @@ class Tweedie(Family):
             alpha = (2 - p) / (1 - p)
 
             ll_obs = (endog * theta - kappa) / scale
+            shape = np.shape(ll_obs)
+            endog, ll_obs = np.atleast_1d(endog, ll_obs)
             idx = endog > 0
             if np.any(idx):
                 endog = endog[idx]
@@ -2110,7 +2112,7 @@ class Tweedie(Family):
                     ll_obs[idx] += np.log(1 / endog * wb)
                 else:
                     ll_obs[idx] += np.log(1 / endog) + special.log_wright_bessel(-alpha, 0, x)
-            return ll_obs
+            return ll_obs.reshape(shape)[()]
         else:
             # Equations 4 of Kaas
             # The normalizing term is a density term; a zero is a point mass

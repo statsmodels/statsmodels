@@ -388,7 +388,7 @@ class Power(Link):
         g'(`p`) = `power` * `p`**(`power` - 1)
         """
         if self.power == 1:
-            return np.ones_like(p)
+            return np.ones_like(p)[()]
         else:
             return self.power * np.power(p, self.power - 1)
 
@@ -411,7 +411,7 @@ class Power(Link):
         g''(`p`) = `power` * (`power` - 1) * `p`**(`power` - 2)
         """
         if self.power == 1:
-            return np.zeros_like(p)
+            return np.zeros_like(p)[()]
         else:
             return self.power * (self.power - 1) * np.power(p, self.power - 2)
 
@@ -431,7 +431,7 @@ class Power(Link):
             function
         """
         if self.power == 1:
-            return np.ones_like(z)
+            return np.ones_like(z)[()]
         else:
             return np.power(z, (1 - self.power) / self.power) / self.power
 
@@ -451,7 +451,7 @@ class Power(Link):
             transform function
         """
         if self.power == 1:
-            return np.zeros_like(z)
+            return np.zeros_like(z)[()]
         else:
             return (
                 (1 - self.power)
@@ -972,7 +972,7 @@ class CDFLink(Logit):
         -------
         g^(-1)''(z) : ndarray
             The value of the second derivative of the inverse of the link
-            function, at least 1d
+            function
 
         Notes
         -----
@@ -981,10 +981,12 @@ class CDFLink(Logit):
         """
         from statsmodels.tools.numdiff import _approx_fprime_scalar
 
+        shape = np.shape(z)
         z = np.atleast_1d(z)
 
         # Note: special function for norm.ppf does not support complex
-        return _approx_fprime_scalar(z, self.inverse_deriv, centered=True)
+        deriv2 = _approx_fprime_scalar(z, self.inverse_deriv, centered=True)
+        return deriv2.reshape(shape)[()]
 
 
 class Probit(CDFLink):

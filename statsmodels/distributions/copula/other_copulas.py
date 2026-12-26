@@ -100,7 +100,7 @@ class IndependenceCopula(Copula):
             Copula pdf evaluated at points ``u``. Constant equal to 1.
         """
         u = np.asarray(u)
-        return np.ones(u.shape[:-1])
+        return np.ones(u.shape[:-1])[()]
 
     def cdf(self, u, args=()):
         """Cumulative distribution function of the independence copula.
