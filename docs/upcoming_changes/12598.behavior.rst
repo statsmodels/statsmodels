@@ -1,0 +1,6 @@
+- The functions and results in ``statsmodels.stats`` return Python floats, ints
+  and bools instead of NumPy scalars, for example the statistic and p-value of
+  ``ttest_ind``. Arrays and pandas results are not changed. Dividing a number
+  by a result that is 0 raises ``ZeroDivisionError``, use ``np.divide`` to get
+  inf or nan. NumPy methods are not available, use ``round(pvalue, 2)`` instead
+  of ``pvalue.round(2)``. :pr:`12598`
