@@ -1912,6 +1912,10 @@ class Poisson(CountModel):
            optimization of the transformed model, NaN if its optimizer does
            not count them. Before, it was that of the fit that creates the
            results instance, and ``mle_retvals["fcall"]`` was always NaN.
+
+           Redundant constraints, which are implied by the others, do not
+           change the results. Before, the parameters could be wrong, for
+           example zero, or a ValueError was raised.
         """
 
         # constraints = (R, q)
@@ -1952,7 +1956,8 @@ class Poisson(CountModel):
             res._results.normalized_cov_params = cov  # assume scale=1
         else:
             res._results.normalized_cov_params = None
-        k_constr = len(q)
+        # without redundant constraints
+        k_constr = int(np.linalg.matrix_rank(R))
         # not those of the unconstrained model adjusted by k_constr, whose exog
         # can be collinear or have more columns than observations
         res._results.df_resid = res_constr.df_resid
