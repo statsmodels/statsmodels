@@ -1,0 +1,3 @@
+- ``fvalue`` and ``f_pvalue`` of a linear regression with a robust
+  ``cov_type`` and an implicit constant, such as a full set of dummies, are
+  computed instead of nan. :issue:`3723`, :pr:`12552`
