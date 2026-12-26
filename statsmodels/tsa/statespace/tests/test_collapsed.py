@@ -832,3 +832,60 @@ def test_collapsed_filter_errors(case, error, match):
         mod["obs_cov"] = np.diag([1.0, -0.5, 2.0])
     with pytest.raises(error, match=match):
         mod.ssm.filter()
+
+
+def _time_varying_intercept(value, start):
+    # Zero before period `start`, and `value` from then on
+    obs_intercept = np.zeros((3, 50))
+    obs_intercept[:, start:] = np.array(value)[:, None]
+    return obs_intercept
+
+
+@pytest.mark.parametrize(
+    "obs_intercept",
+    [
+        # The elements sum to zero
+        np.array([1.0, -1.0, 0.0]),
+        _time_varying_intercept([1.0, -1.0, 0.0], 0),
+        # Nonzero only in the later periods
+        _time_varying_intercept([1.0, 1.0, 1.0], 20),
+    ],
+    ids=["sums_to_zero", "time_varying_sums_to_zero", "later_periods"],
+)
+def test_collapsed_nonzero_obs_intercept_raises(obs_intercept):
+    # These were accepted and gave a wrong loglikelihood
+    mod = _three_series_model()
+    mod["obs_intercept"] = obs_intercept
+    mod.ssm.filter_collapsed = True
+    with pytest.raises(RuntimeError, match="does not currently support an obs"):
+        mod.ssm.filter()
+
+
+def test_collapsed_obs_intercept_changed_raises():
+    # The intercept was only checked in the first run of the filter, so an
+    # intercept set afterwards, for example by the next parameters of an
+    # optimizer, gave a wrong loglikelihood
+    mod = _three_series_model()
+    mod.ssm.filter_collapsed = True
+    desired = _three_series_model().ssm.loglike()
+    assert_allclose(mod.ssm.loglike(), desired, rtol=1e-10)
+
+    mod["obs_intercept"] = np.ones(3)
+    with pytest.raises(RuntimeError, match="does not currently support an obs"):
+        mod.ssm.loglike()
+
+    # The model can be used again once the intercept is zero
+    mod["obs_intercept"] = np.zeros(3)
+    assert_allclose(mod.ssm.loglike(), desired, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "obs_intercept", [np.zeros(3), np.zeros((3, 50))], ids=["constant", "varying"]
+)
+def test_collapsed_zero_obs_intercept(obs_intercept):
+    mod = _three_series_model()
+    mod["obs_intercept"] = obs_intercept
+    desired = mod.ssm.filter()
+    mod.ssm.filter_collapsed = True
+    res = mod.ssm.filter()
+    assert_allclose(res.llf_obs, desired.llf_obs, rtol=1e-10)
