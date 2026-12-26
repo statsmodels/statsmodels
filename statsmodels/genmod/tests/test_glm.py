@@ -4144,7 +4144,7 @@ def test_int_scale():
     mod = GLM(data.endog, data.exog, family=sm.families.Gaussian())
     res = mod.fit(scale=1)
     assert isinstance(res.params, pd.Series)
-    assert res.scale.dtype == np.float64
+    assert type(res.scale) is float
 
 
 def test_invalid_scale_string_raises():
@@ -5925,6 +5925,26 @@ GAMMA_INVERSE_PARAMS = {
     92: [0.620536575993, -0.057272797354, -0.091800523304],
 }
 GAMMA_INVERSE_DEVIANCE = {0: 20.003321231808, 1: 8.962101111978, 92: 21.407433069709}
+
+
+@pytest.mark.parametrize("scale", [None, "X2", "dev", 2.5])
+def test_scale_is_python_float(scale):
+    rng = np.random.default_rng(0)
+    x = add_constant(rng.normal(size=(30, 1)))
+    res = GLM(rng.normal(size=30), x).fit(scale=scale)
+    assert type(res.scale) is float
+
+
+@pytest.mark.parametrize("scaletype", [None, "dev"])
+def test_loglike_complex_step_estimated_scale(scaletype):
+    # estimate_scale must keep the imaginary part of a complex-step derivative
+    rng = np.random.default_rng(0)
+    x = add_constant(rng.normal(size=(30, 1)))
+    mod = GLM(rng.normal(size=30), x)
+    mod.scaletype = scaletype
+    params = np.array([0.1, 0.2])
+    score = approx_fprime_cs(params, mod.loglike)
+    assert_allclose(score, approx_fprime(params, mod.loglike, centered=True), rtol=1e-6)
 
 
 def _gamma_inverse_power_data(seed):
