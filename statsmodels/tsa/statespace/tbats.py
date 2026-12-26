@@ -2600,7 +2600,7 @@ def tbats_select(
     >>> from statsmodels.tsa.statespace.tbats import tbats_select
     >>> data = sm.datasets.elec_equip.load().data
     >>> sel = tbats_select(data, periods=[12], box_cox=False, arma_errors=False)
-    >>> sel.candidates
+    >>> candidates = sel.candidates
     >>> fcast = sel.results.forecast(12)
     """
     return _tbats_select(
