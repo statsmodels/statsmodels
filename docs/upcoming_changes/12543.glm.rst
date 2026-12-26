@@ -1,0 +1,2 @@
+- The summary of a ``GLM`` fit with ``method="bfgs"``, ``"cg"`` or
+  ``"ncg"`` shows the number of iterations instead of 0. :pr:`12543`

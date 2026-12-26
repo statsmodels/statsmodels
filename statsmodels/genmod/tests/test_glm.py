@@ -6158,3 +6158,30 @@ def test_regularized_no_df_resid(k_exog, refit):
         assert_allclose(res.params[selected], res_selected.params, rtol=1e-10)
         assert_allclose(res.scale, res_selected.scale, rtol=1e-10)
         assert_allclose(res.bse[selected], res_selected.bse, rtol=1e-10)
+
+
+@pytest.mark.parametrize("retall", [False, True])
+@pytest.mark.parametrize("method", ["bfgs", "BFGS", "cg", "ncg"])
+def test_gradient_fit_counts_iterations(method, retall):
+    # These solvers do not return the number of iterations, the summary showed
+    # "No. Iterations: 0"
+    rng = np.random.default_rng(20261225)
+    exog = add_constant(rng.standard_normal((200, 2)))
+    endog = rng.poisson(np.exp(exog @ [0.3, 0.4, 0.3]))
+    # the solver calls the callback once per iteration
+    solutions = []
+    res = GLM(endog, exog, family=sm.families.Poisson()).fit(
+        method=method,
+        max_start_irls=0,
+        start_params=np.zeros(3),
+        retall=retall,
+        callback=solutions.append,
+    )
+    assert len(solutions) > 1
+    assert res.fit_history["iteration"] == len(solutions)
+    shown = re.search(r"No. Iterations:\s+(\d+)", str(res.summary()))
+    assert int(shown[1]) == len(solutions)
+    # allvecs is only returned if it was asked for
+    assert ("allvecs" in res.mle_retvals) is retall
+    if retall:
+        assert len(res.mle_retvals["allvecs"]) == len(solutions) + 1
