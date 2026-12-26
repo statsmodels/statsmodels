@@ -237,7 +237,7 @@ class TestIqrAxes:
     )
     def test_hand_calculated_axes(self, values, axis, expected):
         result = scale.iqr(values, c=1, axis=axis)
-        assert_equal(result.shape, np.shape(expected))
+        assert_equal(np.shape(result), np.shape(expected))
         assert_allclose(result, expected, rtol=1e-14)
 
     @pytest.mark.parametrize(
@@ -293,8 +293,7 @@ class TestIqrAxes:
     def test_scalar_shape_contract(self, axis):
         # [0, 1, 2, 3, 4, 5] has Q1 = 1.25 and Q3 = 3.75.
         result = scale.iqr(np.arange(6.0), c=1, axis=axis)
-        assert_equal(result.shape, ())
-        assert_equal(np.ndim(result), 0)
+        assert type(result) is float
         assert_allclose(result, 2.5, rtol=1e-14)
 
     @pytest.mark.parametrize("axis, shape", [(None, ()), (0, (3,)), (-1, (0,))])

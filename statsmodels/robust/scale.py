@@ -295,7 +295,7 @@ class Huber:
     ...        3.03, 3.10, 3.37, 3.4, 3.4, 3.4, 3.5, 3.6, 3.7, 3.7, 3.7, 3.7,
     ...        3.77, 5.28, 28.95])
     >>> sm.robust.scale.huber(chem_data)
-    (array(3.20549808), array(0.6736526))
+    (3.20549808, 0.6736526)
     """
 
     def __init__(self, c=1.5, tol=1.0e-08, maxiter=1000, norm=None):
@@ -772,7 +772,7 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
     compare to standard deviation of sample
 
     >>> xt.std()
-    3.4174
+    np.float64(3.4174)
 
     """
 

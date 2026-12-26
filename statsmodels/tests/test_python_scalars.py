@@ -200,7 +200,6 @@ FUNCTIONS = {
     "logdet_symm": lambda: linalg.logdet_symm(np.eye(2)),
     "discrepancy": lambda: sequences.discrepancy(np.array([[0.1, 0.2], [0.5, 0.7]])),
     "matrix_rank": lambda: tools.matrix_rank(EXOG, method="svd"),
-    "nan_dot": lambda: tools.nan_dot(X, Y),
     "recipr": lambda: [tools.recipr(2.0), tools.recipr0(2.0)],
     "brentq_expanding": lambda: rootfinding.brentq_expanding(
         lambda x: np.exp(x) - 2, full_output=True

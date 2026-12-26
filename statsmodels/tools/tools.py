@@ -494,7 +494,6 @@ def unsqueeze(data, axis, oldshape):
     return data.reshape(newshape)
 
 
-@_returns_python_scalars
 def nan_dot(A, B):
     """
     Return np.dot(A, B), preserving NaNs from nonzero products
