@@ -205,7 +205,7 @@ class RLM(base.LikelihoodModel):
             The value of the deviance.
         """
         tmp_resid = self.endog - tmp_results.fittedvalues
-        return self.M(tmp_resid / tmp_results.scale).sum()
+        return float(self.M(tmp_resid / tmp_results.scale).sum())
 
     def _update_history(self, tmp_results, history, conv):
         history["params"].append(tmp_results.params)
@@ -383,9 +383,9 @@ class RLM(base.LikelihoodModel):
             wls_results = fake_wls.results(start_params)
 
         if not start_scale:
-            self.scale = self._estimate_scale(wls_results.resid, scale_est)
+            self.scale = float(self._estimate_scale(wls_results.resid, scale_est))
         else:
-            self.scale = start_scale
+            self.scale = float(start_scale)
             if not update_scale:
                 scale_est = "fixed"
 
@@ -423,7 +423,7 @@ class RLM(base.LikelihoodModel):
                 self.endog, self.exog, weights=self.weights, check_weights=True
             ).fit()
             if update_scale is True:
-                self.scale = self._estimate_scale(wls_results.resid, scale_est)
+                self.scale = float(self._estimate_scale(wls_results.resid, scale_est))
             history = self._update_history(wls_results, history, conv)
             iteration += 1
             converged = _check_convergence(criterion, iteration, tol, maxiter)

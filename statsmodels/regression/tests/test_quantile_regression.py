@@ -1239,3 +1239,14 @@ def test_smoothed_summary():
     assert "Log-Likelihood" not in text
     assert f"{res.n_stages}" in text
     assert "0.2500" in text
+
+
+@pytest.mark.parametrize("model", [QuantReg, QuantRegSmoothed])
+def test_scalar_results_are_python_floats(model):
+    rng = np.random.default_rng(0)
+    x = sm.add_constant(rng.normal(size=50))
+    res = model(x.sum(1) + rng.normal(size=50), x).fit()
+    assert type(res.bandwidth) is float
+    assert type(res.sparsity) is float
+    if model is QuantRegSmoothed:
+        assert type(res.gamma) is float
