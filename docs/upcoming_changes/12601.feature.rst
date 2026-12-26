@@ -1,0 +1,4 @@
+- Add :func:`~statsmodels.tsa.stattools.log_t_test`, the log t test of
+  Phillips and Sul (2007) of the null hypothesis that the units of a panel
+  converge, and its result class ``LogTResult``. The function is available
+  from ``statsmodels.tsa.api``. :issue:`12600`, :pr:`12601`
