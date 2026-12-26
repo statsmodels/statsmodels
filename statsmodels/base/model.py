@@ -1045,6 +1045,10 @@ class LikelihoodModel(Model):
         # discrete L1 fit_regularized doens't reestimate AFAICS
         # RLM does not have method, disp nor warn_convergence keywords
         # OLS, WLS swallows extra kwds with **kwargs, but does not have method='nm'
+        # The full model is only used as a container for the results, its
+        # parameters are overwritten below. The warnings of this fit, for
+        # example about a singular Hessian or about keywords that the caller
+        # did not use, do not apply to the results.
         dummy_kwds = dict(
             maxiter=0,
             disp=0,
@@ -1053,20 +1057,22 @@ class LikelihoodModel(Model):
             warn_convergence=False,
             start_params=params_full,
         )
-        try:
-            # Note: addding full_output=False causes exceptions
-            res = self.fit(**dummy_kwds)
-            # we get a wrapper back
-        except (TypeError, ValueError):
-            if hasattr(self, "scaletype") and self.df_resid <= 0:
-                # GLM: this fit cannot estimate a scale when the full model
-                # has no residual degrees of freedom, so it uses a fixed
-                # scale, which is replaced below. scaletype is reset as a fit
-                # without a scale leaves it.
-                res = self.fit(scale=1.0, **dummy_kwds)
-                self.scaletype = None
-            else:
-                res = self.fit()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            try:
+                # Note: addding full_output=False causes exceptions
+                res = self.fit(**dummy_kwds)
+                # we get a wrapper back
+            except (TypeError, ValueError):
+                if hasattr(self, "scaletype") and self.df_resid <= 0:
+                    # GLM: this fit cannot estimate a scale when the full model
+                    # has no residual degrees of freedom, so it uses a fixed
+                    # scale, which is replaced below. scaletype is reset as a
+                    # fit without a scale leaves it.
+                    res = self.fit(scale=1.0, **dummy_kwds)
+                    self.scaletype = None
+                else:
+                    res = self.fit()
 
         # Warning: make sure we are not just changing the wrapper instead of
         # results #2400
@@ -1114,6 +1120,10 @@ class LikelihoodModel(Model):
         if hasattr(res_constr, "cov_type"):
             res._results.cov_type = res_constr.cov_type
             res._results.cov_kwds = res_constr.cov_kwds
+            if hasattr(res_constr, "use_t"):
+                res._results.use_t = res_constr.use_t
+            if hasattr(res_constr, "df_resid_inference"):
+                res._results.df_resid_inference = res_constr.df_resid_inference
 
         res._results.keep_index = keep_index
         res._results.df_resid = res_constr.df_resid
@@ -1136,38 +1146,156 @@ class LikelihoodModel(Model):
 
         return res
 
-    def _fit_collinear(self, atol=1e-14, rtol=1e-13, **kwds):
-        """
-        Experimental, fit of the model without collinear variables
+    # Models that can be fit with `fit_collinear`. The subclasses with an
+    # exog design that is the only source of the collinearity set this True.
+    _fit_collinear_supported = False
 
-        This currently uses QR to drop variables based on the given
-        sequence.
-        Options will be added in future, when the supporting functions
-        to identify collinear variables become available.
+    def _collinear_exog(self):
+        """The design matrix in which collinear columns are searched."""
+        return self.exog
+
+    def fit_collinear(self, tol=None, **fit_kwds):
+        """
+        Fit the model without the columns that are collinear with others
+
+        The columns of the design matrix are processed in order. A column that
+        is a linear combination of the preceding columns that are kept, up to
+        the tolerance `tol`, is dropped. The model is then fit to the columns
+        that are kept, and the results are returned for the original design.
+        The coefficients, standard errors, test statistics, p-values and
+        confidence intervals of the dropped columns are NaN.
+
+        .. versionadded:: 0.16.0
 
         Parameters
         ----------
-        atol : float
-            Absolute tolerance to use when comparing the diagonal of R to
-            zero to determine collinearity.
-        rtol : float
-            Relative tolerance to use when comparing the diagonal of R to
-            zero to determine collinearity.
-        **kwds
-            Keyword arguments passed to `_fit_zeros`.
+        tol : float, optional
+            A column is collinear if the norm of its residuals in the
+            regression on the preceding columns is less than or equal to `tol`
+            times the norm of the column, see
+            :func:`~statsmodels.stats.multicollinearity.collinear_index`. The
+            default is ``max(nobs, k_vars)`` times the machine epsilon, which
+            is the default of :func:`numpy.linalg.matrix_rank`. For models
+            with weights or a covariance of the errors, the columns of the
+            whitened design matrix are used.
+        **fit_kwds
+            Keyword arguments that are passed to the ``fit`` method of the
+            model with the collinear columns removed. For example
+            ``cov_type`` and ``cov_kwds``, or ``method`` for the linear
+            models.
 
         Returns
         -------
-        Results instance
-        """
+        Results
+            The results instance of the model, with the attributes ``aliased``
+            (a boolean array that is True for the dropped columns),
+            ``aliased_names`` (the names of the dropped columns),
+            ``keep_index`` (the positions of the kept columns) and ``rank``.
+            If columns were dropped, ``results_constrained`` holds the results
+            of the model fit to the kept columns. See Notes.
 
-        # ------ copied from PR #2380 remove when merged
-        x = self.exog
-        tol = atol + rtol * x.var(0)
-        r = np.linalg.qr(x, mode="r")
-        mask = np.abs(r.diagonal()) < np.sqrt(tol)
-        idx_keep = np.where(~mask)[0]
-        return self._fit_zeros(keep_index=idx_keep, **kwds)
+        Raises
+        ------
+        NotImplementedError
+            If the model class does not support dropping collinear columns.
+            It is supported by the linear regression models, GLM, RLM and the
+            discrete choice models with a single linear predictor. It is not
+            supported by GEE, the additive models (GAM), and the zero-inflated
+            and hurdle models.
+
+        See Also
+        --------
+        statsmodels.stats.multicollinearity.collinear_index
+            Find the collinear columns without fitting a model.
+        statsmodels.regression.linear_model.OLS.fit
+            The default fit, which returns the minimum norm solution with a
+            ``SingularMatrixWarning`` if the design matrix is rank deficient.
+
+        Notes
+        -----
+        Which columns of a set of collinear columns are dropped depends on the
+        order of the columns: only the last column of each linear dependency
+        is dropped. Reordering the columns can change which column is dropped
+        and changes the coefficients of the columns that are kept, but not the
+        fitted values, the residuals or the degrees of freedom.
+
+        The estimates of the kept columns are those of the model fit to the
+        kept columns only. The degrees of freedom, ``df_model`` and
+        ``df_resid``, the scale, the likelihood and the information criteria
+        are those of that model, so that the dropped columns do not count as
+        parameters. The result is the model with the dropped coefficients
+        restricted to zero. The restriction is only an identification
+        convention: the dropped coefficients are not estimates.
+
+        Dropped columns are reported with NaN, as in R, in ``params``,
+        ``bse``, ``tvalues``, ``pvalues``, ``conf_int`` and
+        ``cov_params``, which are NaN for the rows and the columns of the
+        dropped parameters, and in the summary table, which also names the
+        dropped columns. Everything that uses the fitted linear predictor,
+        for example ``predict``, ``fittedvalues``, ``resid``,
+        ``get_prediction`` and ``get_influence``, uses a coefficient of zero
+        for the dropped columns and is identical to the results of the model
+        with the dropped columns removed. Use ``results.predict`` and not
+        ``results.model.predict(results.params, ...)``, which has NaN for
+        every observation because the NaN coefficients are used.
+        A prediction for an observation that is not in the space spanned by
+        the kept columns extrapolates the model without the dropped columns.
+
+        The hypothesis tests ``t_test``, ``f_test`` and ``wald_test`` are
+        those of the model without the dropped columns for hypotheses that do
+        not involve a dropped coefficient. A hypothesis that has a nonzero
+        weight on a dropped coefficient cannot be estimated. ``t_test`` returns
+        NaN for the restrictions that involve a dropped coefficient and issues
+        a ``ValueWarning`` that names the columns, and ``f_test`` and
+        ``wald_test`` raise a ``ValueError``. ``wald_test_terms`` tests the
+        columns of a term that were not dropped, which can be fewer than its
+        columns, and has NaN and 0 degrees of freedom if all of the columns of
+        a term were dropped. Heteroscedasticity robust and other covariances
+        are selected with ``cov_type`` in the call of ``fit_collinear`` and not
+        with ``get_robustcov_results``, which is not available for these
+        results.
+
+        The tolerance is relative, so that the result does not depend on the
+        units of the columns. Near collinearity is not detected with the
+        default tolerance, only columns that are collinear up to numerical
+        precision are dropped. Use `tol` or
+        :func:`~statsmodels.stats.multicollinearity.collinear_index` to
+        decide on other columns.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> import statsmodels.api as sm
+        >>> rng = np.random.default_rng(0)
+        >>> x = rng.standard_normal((100, 2))
+        >>> exog = sm.add_constant(np.column_stack((x, x[:, 0] + x[:, 1])))
+        >>> y = exog[:, :3] @ [1.0, 0.5, -0.3] + rng.standard_normal(100)
+        >>> res = sm.OLS(y, exog).fit_collinear()
+        >>> res.aliased
+        array([False, False, False,  True])
+        >>> res.params.round(4)
+        array([ 0.8367,  0.3917, -0.1253,     nan])
+        """
+        if not self._fit_collinear_supported:
+            raise NotImplementedError(
+                f"fit_collinear is not implemented for {type(self).__name__}."
+            )
+        tol = float_like(tol, "tol", optional=True)
+        if tol is not None and tol < 0:
+            raise ValueError("tol must be non-negative.")
+        from statsmodels.base._collinear import _fit_collinear
+
+        return _fit_collinear(self, tol, fit_kwds)
+
+    def _fit_collinear(self, atol=None, rtol=None, **kwds):
+        """
+        Alias of `fit_collinear` that is kept for one release
+
+        The absolute and relative tolerances `atol` and `rtol` of the first
+        implementation are not used, `fit_collinear` uses a single relative
+        tolerance `tol`.
+        """
+        return self.fit_collinear(**kwds)
 
 
 # TODO: the below is unfinished
@@ -2155,6 +2283,36 @@ class LikelihoodModelResults(Results):
         else:  # if r_matrix is None and column is None:
             return cov_p
 
+    def _nonestimable(self, r_matrix):
+        """
+        Find the restrictions that involve parameters of dropped columns
+
+        The parameters of the columns that ``fit_collinear`` dropped are not
+        estimated, so a restriction with a nonzero weight on one of them
+        cannot be tested.
+
+        Parameters
+        ----------
+        r_matrix : ndarray
+            The restrictions, one in each row.
+
+        Returns
+        -------
+        rows : ndarray of bool or None
+            True for the restrictions that cannot be tested. None if no
+            column was dropped, which is the case unless the results are those
+            of ``fit_collinear``.
+        names : list of str
+            The names of the dropped columns that are used by the
+            restrictions.
+        """
+        aliased = getattr(self, "aliased", None)
+        if aliased is None or not aliased.any():
+            return None, []
+        used = np.atleast_2d(r_matrix)[:, aliased] != 0
+        names = np.asarray(self.aliased_names)[used.any(axis=0)]
+        return used.any(axis=1), list(names)
+
     def t_test(self, r_matrix, cov_p=None, use_t=None):
         """
         Compute a t-test for each linear hypothesis of the form Rb = q
@@ -2295,6 +2453,17 @@ class LikelihoodModelResults(Results):
 
         # Perform the test
         _sd = np.sqrt(np.diag(self.cov_params(r_matrix=r_matrix, cov_p=cov_p)))
+        non_estimable, names = self._nonestimable(r_matrix)
+        if non_estimable is not None and non_estimable.any():
+            warnings.warn(
+                "The restrictions involve the dropped collinear columns "
+                f"{', '.join(names)}, which are not estimated. The test is NaN "
+                "for these restrictions.",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            _effect = np.where(non_estimable, np.nan, _effect)
+            _sd = np.where(non_estimable, np.nan, _sd)
         _t = (_effect - q_matrix) * recipr(_sd)
 
         df_resid = getattr(self, "df_resid_inference", self.df_resid)
@@ -2533,6 +2702,12 @@ class LikelihoodModelResults(Results):
                     "r_matrix and q_matrix must have the same number of rows"
                 )
         Rbq = cparams - q_matrix
+        non_estimable, names = self._nonestimable(r_matrix)
+        if non_estimable is not None and non_estimable.any():
+            raise ValueError(
+                "The restrictions involve the dropped collinear columns "
+                f"{', '.join(names)}, which are not estimated."
+            )
         if invcov is None:
             cov_p = self.cov_params(r_matrix=r_matrix, cov_p=cov_p)
             if np.isnan(cov_p).max():
@@ -2746,7 +2921,21 @@ class LikelihoodModelResults(Results):
 
         res_wald = []
         index = []
+        aliased = getattr(result, "aliased", None)
         for name, constraint in constraints + combined_constraints + extra_constraints:
+            if aliased is not None and aliased.any():
+                # Only the columns that were not dropped are tested. The
+                # restrictions of a term that only involve dropped columns are
+                # removed, which can leave nothing to test.
+                only_aliased = (constraint[:, ~aliased] == 0).all(axis=1)
+                constraint = constraint[~only_aliased]
+                if constraint.shape[0] == 0:
+                    row = [np.nan, np.nan, 0]
+                    if use_t:
+                        row.append(result.df_resid)
+                    res_wald.append(row)
+                    index.append(name)
+                    continue
             wt = result.wald_test(constraint, scalar=scalar)
             # Use rank-adjusted df from wald_test instead of
             # constraint.shape[0] which ignores rank deficiency.

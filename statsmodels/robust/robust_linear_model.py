@@ -130,12 +130,15 @@ class RLM(base.LikelihoodModel):
     dtype: float64
     """
 
+    _fit_collinear_supported = True
+
     def __init__(self, endog, exog, M=None, missing="none", **kwargs):
         self._check_kwargs(kwargs)
         self.M = M if M is not None else norms.HuberT()
         super(base.LikelihoodModel, self).__init__(
             endog, exog, missing=missing, **kwargs
         )
+        self._init_keys.append("M")
         self._initialize()
         # things to remove_data
         self._data_attr.extend(["weights", "pinv_wexog"])

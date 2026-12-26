@@ -816,6 +816,9 @@ class GEE(GLM):
 
     cached_means = None
 
+    # the covariances of the parameters are not those of LikelihoodModel
+    _fit_collinear_supported = False
+
     def __init__(
         self,
         endog,

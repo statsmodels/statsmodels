@@ -760,6 +760,9 @@ class GLMGam(PenalizedMixin, GLM):
     _results_class = GLMGamResults
     _results_class_wrapper = GLMGamResultsWrapper
 
+    # exog includes the penalized columns of the smoother
+    _fit_collinear_supported = False
+
     def __init__(
         self,
         endog,
@@ -1604,6 +1607,9 @@ class LogitGam(PenalizedMixin, Logit):
     Warning: not all inherited methods might take correctly account of the
     penalization, and this class has not been verified yet.
     """
+
+    # exog includes the penalized columns of the smoother
+    _fit_collinear_supported = False
 
     def __init__(self, endog, smoother, alpha, *args, **kwargs):
         if not isinstance(alpha, Iterable):

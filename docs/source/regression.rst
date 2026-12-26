@@ -79,6 +79,40 @@ RollingWLS and RollingOLS.
 .. case the parameter estimates of the lag estimates are not reported, however
 .. additional statistics, for example aic, become available.
 
+Collinear regressors
+^^^^^^^^^^^^^^^^^^^^
+
+If the columns of the design matrix are linearly dependent, the parameters
+are not identified. ``fit`` returns the minimum-norm solution and a
+``SingularMatrixWarning``, and the standard errors and tests of the individual
+parameters in the dependency are not meaningful. The method ``fit_collinear``
+of the models fits the model without the columns that are collinear with
+preceding columns, as R's ``lm`` and Stata's ``regress`` do. The results are
+those of the model without the dropped columns, and have NaN for the
+parameters of the dropped columns.
+
+.. code-block:: python
+
+    import numpy as np
+    import statsmodels.api as sm
+
+    rng = np.random.default_rng(0)
+    x = rng.standard_normal((100, 2))
+    exog = sm.add_constant(np.column_stack((x, x[:, 0] + x[:, 1])))
+    y = exog[:, :3] @ [1.0, 0.5, -0.3] + rng.standard_normal(100)
+    res = sm.OLS(y, exog).fit_collinear()
+    print(res.params.round(4))  # the last column is NaN
+    print(res.aliased)      # True for the dropped column
+
+Which columns are dropped depends on the order of the columns, see
+:func:`~statsmodels.stats.multicollinearity.collinear_index`, which finds the
+columns without fitting a model. See
+:meth:`~statsmodels.regression.linear_model.OLS.fit_collinear` for the
+properties of the results. The method is available for the linear regression
+models, :class:`~statsmodels.genmod.generalized_linear_model.GLM`,
+:class:`~statsmodels.robust.robust_linear_model.RLM` and the discrete choice
+models with a single linear predictor.
+
 References
 ^^^^^^^^^^
 

@@ -1,0 +1,12 @@
+- Added the method ``fit_collinear`` to the linear regression models (OLS, WLS,
+  GLS, QuantReg), GLM, RLM and the discrete choice models with a single linear
+  predictor. It fits the model without the columns of the design matrix that
+  are collinear with preceding columns and returns the results for the original
+  design, with NaN as the coefficient, standard error, test statistic, p-value
+  and confidence interval of each dropped column, as R's ``lm`` does. The
+  results have the boolean attribute ``aliased``, and the degrees of freedom,
+  the hypothesis tests, ``predict`` and the influence measures are those of the
+  model without the dropped columns. The default ``fit`` of the regression
+  models still returns the minimum norm solution, and its
+  ``SingularMatrixWarning`` now names the collinear columns. :issue:`8580`,
+  :pr:`6935`, :pr:`12482`

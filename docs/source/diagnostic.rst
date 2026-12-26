@@ -138,7 +138,9 @@ Variance Inflation Factors
   inflation factors of all variables at once, and
   :func:`~statsmodels.stats.multicollinearity.vif_ridge` those of ridge
   regression. :func:`~statsmodels.stats.multicollinearity.collinear_index`
-  finds the columns that are perfectly collinear with preceding columns.
+  finds the columns that are perfectly collinear with preceding columns, and
+  the ``fit_collinear`` method of the models fits the model without them, see
+  :ref:`regression`.
   The VIF of a single variable is available in
   :func:`~statsmodels.stats.outliers_influence.variance_inflation_factor`,
   which is together with influence and outlier measures
