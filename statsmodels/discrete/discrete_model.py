@@ -5832,7 +5832,7 @@ class DiscreteResults(base.LikelihoodModelResults):
         """
         McFadden's pseudo-R-squared. `1 - (llf / llnull)`
         """
-        return 1 - self.llf / self.llnull
+        return 1 - np.divide(self.llf, self.llnull)
 
     @cache_readonly
     def llr(self):

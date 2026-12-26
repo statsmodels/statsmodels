@@ -239,11 +239,11 @@ class GLM(base.LikelihoodModel):
     >>> gamma_results.scale
     0.0035842831
     >>> gamma_results.deviance
-    np.float64(0.087388516)
+    0.087388516
     >>> gamma_results.pearson_chi2
-    np.float64(0.086022796)
+    0.086022796
     >>> gamma_results.llf
-    np.float64(-83.017202)
+    -83.017202
 
     See Also
     --------
@@ -3134,7 +3134,7 @@ class GLMResults(base.LikelihoodModelResults):
         """
         kind = kind.lower()
         if kind.startswith("mcf"):
-            prsq = 1 - self.llf / self.llnull
+            prsq = 1 - np.divide(self.llf, self.llnull)
         elif kind.startswith("cox") or kind in ["cs", "lr"]:
             # llf and llnull are sums over the frequency weighted
             # observations, so the number of observations is wnobs

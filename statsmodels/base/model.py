@@ -2380,9 +2380,9 @@ class LikelihoodModelResults(Results):
         Compare this to
 
         >>> results.fvalue
-        np.float64(330.2853)
+        330.2853
         >>> results.f_pvalue
-        np.float64(4.984e-10)
+        4.984e-10
 
         >>> B = np.array(([0,0,1,-1,0,0,0],[0,0,0,0,0,1,-1]))
 
@@ -3379,7 +3379,7 @@ class _LLRMixin:
         """McFadden's pseudo-R-squared. `1 - (llf / llnull)`"""
         kind = kind.lower()
         if kind.startswith("mcf"):
-            prsq = 1 - self.llf / self.llnull
+            prsq = 1 - np.divide(self.llf, self.llnull)
         elif kind.startswith("cox") or kind in ["cs", "lr"]:
             prsq = 1 - np.exp((self.llnull - self.llf) * (2 / self.nobs))
         else:

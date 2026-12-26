@@ -1272,9 +1272,9 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         omitted.
         """
         if self.model.k_constant:
-            return 1 - self.ssr / self.centered_tss
+            return 1 - np.divide(self.ssr, self.centered_tss)
         else:
-            return 1 - self.ssr / self.uncentered_tss
+            return 1 - np.divide(self.ssr, self.uncentered_tss)
 
     @cache_readonly
     def ssr(self):

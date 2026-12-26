@@ -4038,3 +4038,13 @@ def test_recursive_residuals_whitened(kind, sort):
         assert_allclose(result[1][-1], res.params, rtol=1e-8)
     hc = smsdia.linear_harvey_collier(res, order_by=order_by)
     assert_allclose(hc, smsdia.linear_harvey_collier(ref), rtol=1e-7)
+
+
+def test_goldfeldquandt_perfect_fit_first_subsample():
+    x = np.arange(20.0)[:, None]
+    y = np.zeros(20)
+    y[10:] = np.random.default_rng(0).normal(size=10)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        fval, pval, _ = smsdia.het_goldfeldquandt(y, x)
+    assert fval == np.inf
+    assert pval == 0
