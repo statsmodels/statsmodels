@@ -1,0 +1,2 @@
+- ``GLMGam.select_penweight_kfold`` works with ``CubicSplines`` and
+  ``CyclicCubicSplines`` instead of raising ``TypeError``. :pr:`12546`
