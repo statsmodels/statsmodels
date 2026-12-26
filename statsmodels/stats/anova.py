@@ -160,6 +160,51 @@ def _check_full_rank(model, typ):
         )
 
 
+def _get_terms(model, model_spec):
+    """
+    The terms of the design matrix of a fitted linear model
+
+    Parameters
+    ----------
+    model : fitted linear model results instance
+        A fitted linear model
+    model_spec : ModelSpec or None
+        The model specification of `model`, or None if it was not fit using
+        the formula api. Each column of exog is then a term.
+
+    Returns
+    -------
+    terms : list of tuple
+        The name, the slice of columns and the set of factors of each term.
+    intercept : int or None
+        The position of the intercept in `terms`, or None if there is none.
+    """
+    if model_spec is None:
+        names = model.model.exog_names
+        # the names label the rows of the table
+        if len(set(names)) < len(names) or "Residual" in names:
+            raise ValueError(
+                "The names of the columns of exog must be unique and differ "
+                f"from 'Residual' to label the rows of the table, got {names}."
+            )
+        terms = [(name, slice(i, i + 1), {name}) for i, name in enumerate(names)]
+        return terms, model.model.data.const_idx
+
+    mgr = FormulaManager()
+    terms = [
+        (
+            mgr.get_term_name(term),
+            mgr.get_slice(model_spec, term),
+            set(term.factors),
+        )
+        for term in model_spec.terms
+    ]
+    intercept = None
+    if mgr.has_intercept(model_spec):
+        intercept = int(np.argmax(mgr.intercept_idx(model_spec)))
+    return terms, intercept
+
+
 def anova_single(model, **kwargs):
     """
     Anova table for one fitted linear model
@@ -209,10 +254,11 @@ def anova_single(model, **kwargs):
     exog = model.model.wexog
     nobs = exog.shape[0]
 
-    model_spec = model.model.data.model_spec
+    # None if the model was not fit using the formula api
+    model_spec = getattr(model.model.data, "model_spec", None)
+    terms, intercept = _get_terms(model, model_spec)
     # +1 for resids
-    mgr = FormulaManager()
-    n_rows = len(model_spec.terms) - mgr.has_intercept(model_spec) + 1
+    n_rows = len(terms) - (intercept is not None) + 1
 
     pr_test = f"PR(>{test})"
     names = ["df", "sum_sq", "mean_sq", *_test_columns(test, pr_test)]
@@ -336,8 +382,9 @@ def anova1_lm_single(
         `model`.
     nobs : int
         Number of observations in `model`.
-    model_spec : ModelSpec
-        The model specification describing the terms of `model`.
+    model_spec : ModelSpec or None
+        The model specification describing the terms of `model`. If None,
+        each column of `exog` is a term.
     table : DataFrame
         Preallocated DataFrame to be filled in with the Anova results.
     n_rows : int
@@ -365,38 +412,41 @@ def anova1_lm_single(
     terms that precede it in the model. Consequently, the results depend
     on the order of the terms when the design is unbalanced.
     """
-    mgr = FormulaManager()
-    slices = [
-        mgr.get_slice(model_spec, name) for name in mgr.get_term_names(model_spec)
-    ]
+    terms, intercept = _get_terms(model, model_spec)
+    term_names = [name for name, _, _ in terms]
+    slices = [slice_ for _, slice_, _ in terms]
+    # The intercept is tested first. A constant column that was not added by a
+    # formula can be anywhere in exog.
+    reordered = intercept is not None and intercept > 0
+    if reordered:
+        order = [intercept, *(i for i in range(len(terms)) if i != intercept)]
+        term_names = [term_names[i] for i in order]
+        exog = exog[:, order]
+        slices = [slice(i, i + 1) for i in range(len(order))]
+        intercept = 0
     # Rank-deficient designs are only decomposed for OLS. The fit of a WLS,
     # GLS or GLSAR model must have full rank, see _check_full_rank.
     if isinstance(model.model, OLS) and model.model.rank < exog.shape[1]:
         df, sum_sq = _anova1_rank_deficient(
-            model, endog, exog, slices, mgr.has_intercept(model_spec)
+            model, endog, exog, slices, intercept is not None
         )
     else:
         _check_full_rank(model, "I")
-        effects = getattr(model, "effects", None)
+        # the effects of the results are in the order of the columns of exog
+        effects = None if reordered else getattr(model, "effects", None)
         if effects is None:
             q, r = np.linalg.qr(exog)
             effects = np.dot(q.T, endog)
 
-        arr = np.zeros((len(model_spec.terms), len(model_spec.column_names)))
+        arr = np.zeros((len(slices), exog.shape[1]))
         for i, slice_ in enumerate(slices):
             arr[i, slice_] = 1
         df = arr.sum(1)
         sum_sq = np.dot(arr, effects**2)
-    # NOTE: assumes intercept is first column
-    mgr = FormulaManager()
-    idx = mgr.intercept_idx(model_spec)
-    sum_sq = sum_sq[~idx]
-    term_names = np.array(mgr.get_term_names(model_spec))  # want boolean indexing
-    term_names = term_names[~idx]
-
-    index = term_names.tolist()
+    keep = np.arange(len(term_names)) != intercept
+    index = [name for name, kept in zip(term_names, keep, strict=True) if kept]
     table.index = Index([*index, "Residual"])
-    table.loc[index, ["df", "sum_sq"]] = np.c_[df[~idx], sum_sq]
+    table.loc[index, ["df", "sum_sq"]] = np.c_[df[keep], sum_sq[keep]]
     # fill in residual
     table.loc["Residual", ["sum_sq", "df"]] = model.ssr, model.df_resid
     if test is not None:
@@ -430,8 +480,9 @@ def anova2_lm_single(model, model_spec, n_rows, test, pr_test, robust):
     ----------
     model : fitted linear model results instance
         A fitted linear model
-    model_spec : ModelSpec
-        The model specification describing the terms of `model`.
+    model_spec : ModelSpec or None
+        The model specification describing the terms of `model`. If None,
+        each column of exog is a term.
     n_rows : int
         Number of rows, including the residual row, in the returned table.
     test : {"F", "Chisq", None}
@@ -461,9 +512,9 @@ def anova2_lm_single(model, model_spec, n_rows, test, pr_test, robust):
     """
     _check_full_rank(model, "II")
 
-    mgr = FormulaManager()
-    terms_info = model_spec.terms[:]  # copy
-    terms_info = mgr.remove_intercept(terms_info)
+    terms_info, intercept = _get_terms(model, model_spec)
+    if intercept is not None:
+        del terms_info[intercept]
 
     names = ["sum_sq", "df", *_test_columns(test, pr_test)]
 
@@ -472,19 +523,15 @@ def anova2_lm_single(model, model_spec, n_rows, test, pr_test, robust):
     scale = np.divide(model.ssr, model.df_resid)
     col_order = []
     index = []
-    for i, term in enumerate(terms_info):
+    for i, (name, cols, term_set) in enumerate(terms_info):
         # grab all variables except interaction effects that contain term
         # need two hypotheses matrices L1 is most restrictive, ie., term==0
         # L2 is everything except term==0
 
-        cols = mgr.get_slice(model_spec, term)
         L1 = lrange(cols.start, cols.stop)
         L2 = []
-        term_set = set(term.factors)
-        for t in terms_info:  # for the term you have
-            other_set = set(t.factors)
+        for _, col, other_set in terms_info:  # for the term you have
             if term_set.issubset(other_set) and not term_set == other_set:
-                col = mgr.get_slice(model_spec, t)
                 # on a higher order term containing current `term`
 
                 L1.extend(lrange(col.start, col.stop))
@@ -512,7 +559,7 @@ def anova2_lm_single(model, model_spec, n_rows, test, pr_test, robust):
 
         table.loc[table.index[i], "df"] = r
         col_order.append(cols.start)
-        index.append(mgr.get_term_name(term))
+        index.append(name)
     table.index = Index([*index, "Residual"])
     table = table.iloc[np.argsort([*col_order, model.model.exog.shape[1] + 1])]
     # fill in residual
@@ -532,8 +579,9 @@ def anova3_lm_single(model, model_spec, n_rows, test, pr_test, robust):
     ----------
     model : fitted linear model results instance
         A fitted linear model
-    model_spec : ModelSpec
-        The model specification describing the terms of `model`.
+    model_spec : ModelSpec or None
+        The model specification describing the terms of `model`. If None,
+        each column of exog is a term.
     n_rows : int
         Number of rows of the terms other than the intercept, including the
         residual row. A row for the intercept is added if the model has one.
@@ -564,9 +612,8 @@ def anova3_lm_single(model, model_spec, n_rows, test, pr_test, robust):
     """
     _check_full_rank(model, "III")
 
-    mgr = FormulaManager()
-    n_rows += mgr.has_intercept(model_spec)
-    terms_info = model_spec.terms
+    terms_info, intercept = _get_terms(model, model_spec)
+    n_rows += intercept is not None
 
     names = ["sum_sq", "df", *_test_columns(test, pr_test)]
 
@@ -574,10 +621,8 @@ def anova3_lm_single(model, model_spec, n_rows, test, pr_test, robust):
     cov = _get_covariance(model, robust)
     scale = np.divide(model.ssr, model.df_resid)
     index = []
-    for i, term in enumerate(terms_info):
+    for i, (name, cols, _) in enumerate(terms_info):
         # grab term, hypothesis is that term == 0
-
-        cols = mgr.get_slice(model_spec, term)
         L1 = np.eye(model.model.exog.shape[1])[cols]
         L12 = L1
         r = L1.shape[0]
@@ -588,7 +633,7 @@ def anova3_lm_single(model, model_spec, n_rows, test, pr_test, robust):
         table.loc[table.index[i], "df"] = r
         # col_order.append(cols.start)
 
-        index.append(mgr.get_term_name(term))
+        index.append(name)
     table.index = Index([*index, "Residual"])
     # NOTE: Do not need to sort because terms are an ordered dict now
     # table = table.iloc[np.argsort(col_order + [model.model.exog.shape[1]+1])]
@@ -701,14 +746,26 @@ def anova_lm(*args, **kwargs):
         fitted model's numerical rank; rescale or remove nearly collinear
         columns before fitting in this case.
         If `test` is not one of the values listed, or if it is "Cp" for the
-        table of a single model.
+        table of a single model. Also raised for the table of a single model
+        that was not fit using the formula api if the names of the columns of
+        exog are not unique or include "Residual".
     TypeError
         If `test` is not a string or None.
 
     Notes
     -----
-    Model statistics are given in the order of args. Models must have been fit
-    using the formula api.
+    Model statistics are given in the order of args.
+
+    In the table of a single model that was not fit using the formula api, each
+    column of exog is a term, named as in ``exog_names``, and a constant column
+    is the intercept. Columns that belong together, such as the dummy variables
+    of a categorical variable, are tested one by one; use a formula to test
+    them jointly.
+
+    .. versionchanged:: 0.16.0
+
+       Models that were not fit using the formula api are accepted. Before,
+       the table of a single such model raised AttributeError.
 
     Type II and III tables require full column rank, as do the Type I tables
     of WLS, GLS and GLSAR models. Type I tables for OLS allow redundant

@@ -2,12 +2,15 @@ from io import StringIO
 from pathlib import Path
 
 import numpy as np
+from numpy.testing import assert_allclose
 import pandas as pd
-from pandas import read_csv
+from pandas import DataFrame, read_csv
+from pandas.testing import assert_frame_equal
 import pytest
 from scipy import stats
 
 from statsmodels.formula.api import gls, glsar, ols, wls
+from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.stats.anova import anova_lm
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning
 
@@ -1265,6 +1268,88 @@ def test_anova_lm_typ23_test(typ, robust, test):
         pvalue = stats.chi2.sf(chisq, table_f["df"].values)
         np.testing.assert_allclose(table["PR(>Chisq)"].values, pvalue, rtol=1e-12)
         assert np.isnan(table["Chisq"].iloc[-1])
+
+
+@pytest.fixture(scope="module")
+def anova_columns_data():
+    rng = np.random.default_rng(8994)
+    data = DataFrame(rng.standard_normal((40, 2)), columns=["x1", "x2"])
+    data["x2"] += 0.5 * data["x1"]
+    data["y"] = 1 + data["x1"] - data["x2"] + rng.standard_normal(40)
+    data["w"] = rng.uniform(0.5, 2.0, 40)
+    return data
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize(
+    "typ, robust", [(1, None), (2, None), (2, "hc3"), (3, None), (3, "hc3")]
+)
+@pytest.mark.parametrize(
+    "columns",
+    [["const", "x1", "x2"], ["x1", "const", "x2"], ["x1", "x2", "const"]],
+    ids=["const_first", "const_middle", "const_last"],
+)
+def test_anova_lm_without_formula(anova_columns_data, columns, typ, robust, weighted):
+    # the formula results are compared with R in the tests above
+    data = anova_columns_data
+    exog = data.assign(const=1.0)[columns]
+    kwargs = {"weights": data["w"]} if weighted else {}
+    formula = wls if weighted else ols
+    model = WLS if weighted else OLS
+
+    res = model(data["y"], exog, **kwargs).fit()
+    expected = formula("y ~ x1 + x2", data, **kwargs).fit()
+    result = anova_lm(res, typ=typ, robust=robust)
+    expected = anova_lm(expected, typ=typ, robust=robust)
+    # patsy names the intercept "Intercept", formulaic "1"
+    expected = expected.rename(index={"Intercept": "const", "1": "const"})
+
+    assert sorted(result.index) == sorted(expected.index)
+    assert_frame_equal(result, expected.loc[result.index], rtol=1e-10)
+
+
+@pytest.mark.parametrize("typ", [1, 2, 3])
+def test_anova_lm_without_formula_ndarray_no_constant(anova_columns_data, typ):
+    data = anova_columns_data
+    res = OLS(data["y"].to_numpy(), data[["x1", "x2"]].to_numpy()).fit()
+    expected = ols("y ~ x1 + x2 - 1", data).fit()
+
+    result = anova_lm(res, typ=typ)
+    expected = anova_lm(expected, typ=typ)
+
+    assert list(result.index) == ["x1", "x2", "Residual"]
+    assert_allclose(result, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("const_last", [False, True])
+def test_anova_lm_without_formula_rank_deficient(anova_columns_data, const_last):
+    data = anova_columns_data.assign(const=1.0, x3=lambda d: 2 * d["x1"])
+    columns = ["x1", "x3", "x2"]
+    columns = [*columns, "const"] if const_last else ["const", *columns]
+
+    with pytest.warns(SingularMatrixWarning):
+        res = OLS(data["y"], data[columns]).fit()
+    with pytest.warns(SingularMatrixWarning):
+        expected = ols("y ~ x1 + x3 + x2", data).fit()
+    result = anova_lm(res)
+    expected = anova_lm(expected)
+
+    assert result.loc["x3", "df"] == 0
+    assert_frame_equal(result, expected, rtol=1e-10)
+
+    with pytest.raises(ValueError, match="full-rank design matrix"):
+        anova_lm(res, typ=2)
+
+
+@pytest.mark.parametrize("typ", [1, 2, 3])
+@pytest.mark.parametrize("names", [["x1", "x1"], ["x1", "Residual"]])
+def test_anova_lm_without_formula_invalid_names(anova_columns_data, names, typ):
+    data = anova_columns_data
+    exog = data[["x1", "x2"]].set_axis(names, axis=1)
+    res = OLS(data["y"], exog).fit()
+
+    with pytest.raises(ValueError, match="must be unique and differ"):
+        anova_lm(res, typ=typ)
 
 
 @pytest.mark.parametrize("typ", [2, 3])
