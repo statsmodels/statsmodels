@@ -12,6 +12,7 @@ import numpy as np
 from scipy import linalg, stats
 
 from statsmodels.stats.base import LimitedIterationMixin
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, bool_like, string_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
@@ -194,6 +195,7 @@ def _full_rank_exog_extra(exog, exog_extra, tol=1e-7):
     return u[:, :k_rank], k_rank
 
 
+@_returns_python_scalars
 def score_test(
     self,
     exog_extra=None,
@@ -756,6 +758,7 @@ def im_ratio(results):
     return im_ratio
 
 
+@_returns_python_scalars
 def tic(results):
     """Takeuchi information criterion for misspecified models"""
     imr = getattr(results, "im_ratio", im_ratio(results))
@@ -763,6 +766,7 @@ def tic(results):
     return tic
 
 
+@_returns_python_scalars
 def gbic(results, gbicp=False):
     """generalized BIC for misspecified models
 

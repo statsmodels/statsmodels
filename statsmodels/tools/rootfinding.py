@@ -216,7 +216,7 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
                                  "\nspecify increasing or change starting "
                                  "bounds")
 
-        increasing = (f_low < f_upp)
+        increasing = bool(f_low < f_upp)
 
     if not increasing:
         sl, su = su, sl

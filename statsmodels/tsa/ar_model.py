@@ -2392,7 +2392,7 @@ def ar_select_order(
                 ics.append((0, ic_no_data()))
                 continue
             res = OLS(y, x[:, sel]).fit()
-            lags = tuple(np.where(mask)[0] + 1)
+            lags = tuple((np.where(mask)[0] + 1).tolist())
             lags = lags or 0
             ics.append((lags, compute_ics(res)))
 

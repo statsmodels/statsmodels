@@ -36,6 +36,7 @@ import statsmodels.robust.norms as rnorms
 import statsmodels.robust.scale as rscale
 import statsmodels.robust.tools as rtools
 from statsmodels.stats.covariance import corr_normal_scores, corr_rank
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -50,6 +51,7 @@ from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from .scale import mad
 
 
+@_returns_python_scalars
 def mad0(x):
     """
     Median absolute deviation around zero
@@ -68,6 +70,7 @@ def mad0(x):
     return mad(x, center=0)
 
 
+@_returns_python_scalars
 def median(x):
     """
     Median of each column
@@ -195,6 +198,7 @@ def _naive_ledoit_wolf_shrinkage(x, center):
     return _NaiveLedoitWolfResult(cov=cov, method="naive ledoit wolf")
 
 
+@_returns_python_scalars
 def coef_normalize_cov_truncated(frac, k_vars):
     """
     Factor for consistency of truncated cov at normal distribution
@@ -427,6 +431,7 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
     return d
 
 
+@_returns_python_scalars
 def cov_gk1(x, y, scale_func=mad):
     """
     Gnanadesikan and Kettenring covariance between two variables
@@ -544,6 +549,7 @@ class CovOGKResult(NamedTuple):
     method: str
 
 
+@_returns_python_scalars
 def cov_ogk(
     data,
     maxiter=2,
@@ -2033,6 +2039,7 @@ class CovM:
         )
         return scale
 
+    @_returns_python_scalars
     def fit(
         self,
         start_mean=None,
@@ -2417,6 +2424,7 @@ class CovDetMCD:
 
         return mean, cov, det, conv
 
+    @_returns_python_scalars
     def fit(
         self,
         h,
@@ -2765,6 +2773,7 @@ class CovDetS:
 
         return res
 
+    @_returns_python_scalars
     def fit(
         self,
         *,

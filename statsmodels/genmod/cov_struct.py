@@ -15,6 +15,7 @@ import pandas as pd
 from scipy import linalg as spl
 
 from statsmodels.stats.correlation_tools import cov_nearest
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, bool_like, string_like
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
@@ -529,7 +530,9 @@ class Exchangeable(CovStruct):
         ddof = self.model.ddof_scale
         scale /= fsum1 * (nobs - ddof) / float(nobs)
         residsq_sum /= scale
-        self.dep_params = residsq_sum / (fsum2 * (n_pairs - ddof) / float(n_pairs))
+        self.dep_params = float(
+            residsq_sum / (fsum2 * (n_pairs - ddof) / float(n_pairs))
+        )
 
     def _update_maee(self):
         """Leverage-adjusted (MAEE) update."""
@@ -568,7 +571,7 @@ class Exchangeable(CovStruct):
             n_pairs += 0.5 * len(resid) * (len(resid) - 1)
 
         scale = diag_sum / (model.nobs - model.ddof_scale)
-        self.dep_params = pair_sum / (scale * n_pairs)
+        self.dep_params = float(pair_sum / (scale * n_pairs))
 
     @Appender(CovStruct.covariance_matrix.__doc__)
     def covariance_matrix(self, expval, index):
@@ -772,7 +775,7 @@ class Nested(CovStruct):
         )
 
         self.vcomp_coeff = np.clip(vcomp_coeff, 0, np.inf)
-        self.scale = scale
+        self.scale = float(scale)
 
         self.dep_params = self.vcomp_coeff.copy()
 
@@ -1286,7 +1289,7 @@ class Autoregressive(CovStruct):
 
     def _dep_params_from_stats(self, stats):
         lag0, lag1 = stats
-        self.dep_params = lag1 / lag0
+        self.dep_params = float(lag1 / lag0)
 
     def _update_nogrid(self, params):
 
@@ -1386,7 +1389,7 @@ class Autoregressive(CovStruct):
         # dep_params underflows to zero, the independence structure, for a
         # decay of the correlation faster than about exp(-745) per unit of
         # time.
-        self.dep_params = rho ** (1 / dmin)
+        self.dep_params = float(rho ** (1 / dmin))
 
     @Appender(CovStruct.covariance_matrix.__doc__)
     def covariance_matrix(self, endog_expval, index):
@@ -1656,6 +1659,7 @@ class GlobalOddsRatio(CategoricalCovStruct):
         if self.model.update_dep:
             self.dep_params = self.crude_or
 
+    @_returns_python_scalars
     def pooled_odds_ratio(self, tables):
         """
         Returns the pooled odds ratio for a list of 2x2 tables.
@@ -1836,7 +1840,7 @@ class GlobalOddsRatio(CategoricalCovStruct):
 
         cor_expval = self.pooled_odds_ratio(list(tables.values()))
 
-        self.dep_params *= self.crude_or / cor_expval
+        self.dep_params *= np.divide(self.crude_or, cor_expval).item()
         if not np.isfinite(self.dep_params):
             self.dep_params = 1.0
             warnings.warn(

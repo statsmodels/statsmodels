@@ -19,6 +19,7 @@ import pandas as pd
 from scipy.interpolate import splev
 
 from statsmodels.formula._manager import FormulaManager
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     float_like,
@@ -168,6 +169,7 @@ def _eval_bspline_basis(x, knots, degree, deriv="all", include_intercept=True):
         return ret
 
 
+@_returns_python_scalars
 def compute_all_knots(x, df, degree):
     """
     Compute the interior and boundary knots for a B-spline basis

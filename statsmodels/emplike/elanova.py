@@ -17,6 +17,7 @@ import numpy as np
 from scipy import optimize
 from scipy.stats import chi2
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, bool_like, float_like
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
@@ -163,6 +164,7 @@ class ANOVA(_ANOVAOpt):
         for i in self.endog:
             self.nobs = self.nobs + len(i)
 
+    @_returns_python_scalars
     def compute_ANOVA(
         self, mu=None, mu_start=None, return_weights=False, *, result_object=None
     ):

@@ -1808,7 +1808,7 @@ class L1HurdleCountResults(HurdleCountResults):
         # self.trimmed is a boolean array with T/F telling whether or not that
         # entry in params has been zeroed out.
         self.trimmed = mlefit.mle_retvals["trimmed"]
-        self.nnz_params = (~self.trimmed).sum()
+        self.nnz_params = int((~self.trimmed).sum())
 
         # Set degrees of freedom. Adjust for extra parameters not included in
         # df_model. Unlike L1CountResults, df_resid does not add k_extra back,

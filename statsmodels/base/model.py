@@ -23,6 +23,7 @@ from statsmodels.stats.contrast import (
     t_test_pairwise,
 )
 from statsmodels.tools._decorators import (
+    _returns_python_scalars,
     cache_readonly,
     cached_data,
     cached_value,
@@ -2030,6 +2031,7 @@ class LikelihoodModelResults(Results):
             else:
                 return stats.norm.sf(np.abs(self.tvalues)) * 2
 
+    @_returns_python_scalars
     def cov_params(
         self, r_matrix=None, column=None, scale=None, cov_p=None, other=None
     ):
@@ -3375,6 +3377,7 @@ class _LLRMixin:
 
     # methods copied from DiscreteResults, adjusted pseudo R2
 
+    @_returns_python_scalars
     def pseudo_rsquared(self, kind="mcf"):
         """McFadden's pseudo-R-squared. `1 - (llf / llnull)`"""
         kind = kind.lower()

@@ -42,6 +42,7 @@ from statsmodels.graphics._regressionplots_doc import (
 import statsmodels.regression._tools as reg_tools
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import (
+    _returns_python_scalars,
     cache_readonly,
     cached_data,
     cached_value,
@@ -3044,6 +3045,7 @@ class GLMResults(base.LikelihoodModelResults):
             scale=self.scale,
         )
 
+    @_returns_python_scalars
     def llf_scaled(self, scale=None):
         """
         Return the log-likelihood at the given scale, using the
@@ -3097,6 +3099,7 @@ class GLMResults(base.LikelihoodModelResults):
         """
         return self._summary_cache("llf", self.llf_scaled)
 
+    @_returns_python_scalars
     def pseudo_rsquared(self, kind="cs"):
         """
         Pseudo R-squared
@@ -3189,6 +3192,7 @@ class GLMResults(base.LikelihoodModelResults):
         """
         return self.info_criteria("bic")
 
+    @_returns_python_scalars
     def info_criteria(self, crit, scale=None, dk_params=0):
         """
         Return an information criterion for the model

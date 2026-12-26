@@ -37,6 +37,7 @@ import warnings
 
 import numpy as np
 
+from statsmodels.tools._decorators import _python_scalar, _returns_python_scalars
 from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools._validation.labels import _match_to_first
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
@@ -947,6 +948,7 @@ class KernelReg(GenericKDE):
         L = np.mean((G - Y) ** 2)
         return L
 
+    @_returns_python_scalars
     def r_squared(self):
         r"""
         Returns the R-Squared for the nonparametric regression
@@ -1833,7 +1835,7 @@ class TestRegCoefC:
         self.run()
 
     def run(self):
-        self.test_stat = self._compute_test_stat(self.endog, self.exog)
+        self.test_stat = _python_scalar(self._compute_test_stat(self.endog, self.exog))
         self.sig = self._compute_sig()
 
     def _refit(self, Y, X, weights):

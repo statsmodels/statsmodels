@@ -23,7 +23,11 @@ from scipy import stats
 import statsmodels.base.wrapper as wrap
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.iolib.table import SimpleTable
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import (
+    _python_scalars,
+    _returns_python_scalars,
+    cache_readonly,
+)
 from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools._validation import (
     array_like,
@@ -374,6 +378,7 @@ def forecast_interval(y, coefs, trend_coefs, sig_u, steps=5, alpha=0.05, exog=1)
     return ForecastInterval(point_forecast, forc_lower, forc_upper)
 
 
+@_returns_python_scalars
 def var_loglike(resid, omega, nobs):
     r"""
     Returns the value of the VAR(p) log-likelihood
@@ -667,7 +672,8 @@ class LagOrderResults:
     def __init__(self, ics, selected_orders, vecm=False):
         self.title = ("VECM" if vecm else "VAR") + " Order Selection"
         self.title += " (* highlights the minimums)"
-        self.ics = ics
+        self.ics = {key: _python_scalars(list(val)) for key, val in ics.items()}
+        selected_orders = {key: int(val) for key, val in selected_orders.items()}
         self.selected_orders = selected_orders
         self.vecm = vecm
         self.aic = selected_orders["aic"]

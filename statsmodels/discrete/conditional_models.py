@@ -924,7 +924,7 @@ class ConditionalMNLogit(_ConditionalModel):
         # endog must be integers
         self.endog = self.endog.astype(int)
 
-        self.k_cat = self.endog.max() + 1
+        self.k_cat = int(self.endog.max()) + 1
         self.df_model = (self.k_cat - 1) * self.exog.shape[1]
         self.df_resid = self.nobs - self.df_model
         # one parameter for each column of exog and category but the first

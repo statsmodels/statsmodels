@@ -22,6 +22,7 @@ import warnings
 import numpy as np
 from scipy import stats
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
@@ -198,6 +199,7 @@ def _var(indicators, max_dim):
     return variances, k
 
 
+@_returns_python_scalars
 def bds(x, max_dim=2, epsilon=None, distance=1.5):
     """
     BDS Test Statistic for Independence of a Time Series

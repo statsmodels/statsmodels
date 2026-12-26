@@ -19,6 +19,7 @@ from scipy.signal import correlate
 from statsmodels.regression.linear_model import OLS, yule_walker
 from statsmodels.stats._results_store import ResultsStore
 from statsmodels.stats.base import LimitedIterationMixin
+from statsmodels.tools._decorators import _python_scalars, _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -560,6 +561,7 @@ def adfuller(
                 )
                 resstore.autolag_results = alres
 
+            icbest = float(icbest)
             bestlag -= startlag  # convert to lag not column index
         usedlag = bestlag
     else:
@@ -585,7 +587,7 @@ def adfuller(
 
     # Get approx p-value and critical values
     pvalue = mackinnonp(adfstat, regression=regression, N=1)
-    critvalues = mackinnoncrit(N=1, regression=regression, nobs=nobs)
+    critvalues = mackinnoncrit(N=1, regression=regression, nobs=nobs).tolist()
     critvalues = {
         "1%": critvalues[0],
         "5%": critvalues[1],
@@ -2510,6 +2512,7 @@ class LevinsonDurbinResult(NamedTuple):
     phi: np.ndarray
 
 
+@_returns_python_scalars
 def levinson_durbin(s, nlags=10, isacov=False):
     """
     Levinson-Durbin recursion for autoregressive processes
@@ -2696,6 +2699,7 @@ class BreakvarHeteroskedasticityResult(NamedTuple):
     pvalue: float | np.ndarray
 
 
+@_returns_python_scalars
 def breakvar_heteroskedasticity_test(
     resid, subset_length=1 / 3, alternative="two-sided", use_f=True
 ):
@@ -2987,7 +2991,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
             raise ValueError(
                 "maxlag must be a non-empty list containing only positive integers"
             )
-        maxlag = lags.max()
+        maxlag = int(lags.max())
 
     nobs = x.shape[0]
     if nobs <= 3 * maxlag + int(addconst):
@@ -3001,7 +3005,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
 
     resli = {}
 
-    for mlg in lags:
+    for mlg in lags.tolist():
         result = {}
         mxlg = mlg
 
@@ -3083,6 +3087,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
             ftres.df_num,
         )
 
+        result = {key: _python_scalars(val) for key, val in result.items()}
         resli[mxlg] = (result, [res2down, res2djoint, rconstr])
 
     return resli
@@ -4094,6 +4099,7 @@ Critical Values: {self.critical_values}
 """
 
 
+@_returns_python_scalars
 def kpss(
     x,
     regression: Literal["c", "ct"] = "c",
@@ -4432,6 +4438,7 @@ Critical Values: {self.critical_values}
 """
 
 
+@_returns_python_scalars
 def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
     """
     Range unit-root test for stationarity
@@ -4592,10 +4599,10 @@ look-up table. The actual p-value is {direction} than the p-value returned.
         )
 
     crit_dict = {
-        "10%": inter_crit[0, 3],
-        "5%": inter_crit[0, 2],
-        "2.5%": inter_crit[0, 1],
-        "1%": inter_crit[0, 0],
+        "10%": float(inter_crit[0, 3]),
+        "5%": float(inter_crit[0, 2]),
+        "2.5%": float(inter_crit[0, 1]),
+        "1%": float(inter_crit[0, 0]),
     }
 
     if store:
@@ -4827,7 +4834,7 @@ class ZivotAndrewsUnitRoot:
         # ZA cv table contains quantiles multiplied by 100
         pvalue = np.interp(stat, stats, pcnts) / 100.0
         cv = [1.0, 5.0, 10.0]
-        crit_value = np.interp(cv, pcnts, stats)
+        crit_value = np.interp(cv, pcnts, stats).tolist()
         cvdict = {
             "1%": crit_value[0],
             "5%": crit_value[1],
@@ -5093,6 +5100,7 @@ class ZivotAndrewsUnitRoot:
         df_resid = nreg - (k_fixed + ndummy + 1)
         return r_level_endog / np.sqrt(ssr / df_resid)
 
+    @_returns_python_scalars
     def run(self, x, trim=0.15, maxlag=None, regression="c", autolag="AIC"):
         """
         Zivot-Andrews structural-break unit-root test

@@ -1783,7 +1783,7 @@ class _MIInferenceMixin:
             stat = rbq @ invcov @ rbq
         stat = float(np.squeeze(stat)) if scalar else np.reshape(stat, 1)
         if use_f:
-            return ContrastResults(F=stat, df_denom=df, df_num=k)
+            return ContrastResults(F=stat, df_denom=float(df), df_num=k)
         return ContrastResults(
             chi2=stat, df_denom=k, statistic=stat, distribution="chi2", dist_args=(k,)
         )
@@ -2014,7 +2014,7 @@ class MICE:
         fmi = f * np.diag(cov_between) / np.diag(cov_params)
 
         # Set up a results instance
-        scale = np.mean(scale_list)
+        scale = float(np.mean(scale_list))
         results = MICEResults(self, params, cov_params / scale)
         results.scale = scale
         results.frac_miss_info = fmi
