@@ -1257,6 +1257,14 @@ class CountModel(DiscreteModel):
         dt = np.promote_types(self.exog.dtype, np.float64)
         self.exog = np.asarray(self.exog, dt)
 
+    @cache_readonly
+    def link(self):
+        """The log link, which maps the linear predictor to the mean"""
+        from statsmodels.genmod.families import links
+
+        link = links.Log()
+        return link
+
     def _check_inputs(self, offset, exposure, endog):
         if offset is not None and offset.shape[0] != endog.shape[0]:
             raise ValueError("offset is not the same length as endog")
@@ -6196,6 +6204,14 @@ class DiscreteResults(base.LikelihoodModelResults):
 
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.
+
+        .. versionchanged:: 0.16.0
+
+           The standard errors and confidence intervals of the mean of the
+           truncated and hurdle models use the delta method. They were those
+           of ``exp(x'b)``, which is not the mean of these models. Those of
+           the linear predictor of the hurdle model use the covariance of the
+           count model instead of the zero model.
         """
         pred_kwds = kwargs
         # y_values is explicit so we can add it to the docstring

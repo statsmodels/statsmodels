@@ -301,7 +301,7 @@ class PredictionResultsMonotonic(PredictionResultsBase):
         method = string_like(
             method, "method", options=("endpoint", "delta"), lower=False
         )
-        tmp = np.linspace(0, 1, 6)
+        tmp = np.linspace(0.1, 1, 6)
         # TODO: drop check?
         is_linear = (self.func(tmp) == tmp).all()
         if method == "endpoint" and not is_linear:
@@ -432,7 +432,7 @@ class PredictionResultsMean(PredictionResultsBase):
             # there is no endpoint transformation
             method, is_linear = "delta", False
         else:
-            tmp = np.linspace(0, 1, 6)
+            tmp = np.linspace(0.1, 1, 6)
             is_linear = (self.link.inverse(tmp) == tmp).all()
         if method == "endpoint" and not is_linear:
             ci_linear = self.linpred.conf_int(alpha=alpha, obs=False)
@@ -703,7 +703,8 @@ def get_prediction_linear(
         Is used to select rows and columns of cov_params, if the prediction
         function only depends on a subset of parameters. If None, the first
         ``exog.shape[1]`` parameters are selected when there are more
-        parameters than columns of exog, and all parameters otherwise.
+        parameters than columns of exog, and all parameters otherwise. Hurdle
+        models select the parameters of the count model.
 
         .. versionchanged:: 0.16.0
 
@@ -735,7 +736,9 @@ def get_prediction_linear(
     k1 = exog.shape[1]
     if index is None and len(self.params) > k1:
         # TODO: we allow endpoint transformation only for the first link
-        index = np.arange(k1)
+        # the linear predictor of a hurdle model is the one of the count
+        # model, whose parameters follow those of the zero model
+        index = getattr(self.model, "_k_zero", 0) + np.arange(k1)
     # get linear prediction and standard errors
     covb = self.cov_params(column=index)
     var_pred = (exog * np.dot(covb, exog.T).T).sum(1)
@@ -1029,6 +1032,9 @@ def get_prediction(
        if the results have it.
     """
     use_endpoint = getattr(self.model, "_use_endpoint", True)
+    # the mean of truncated and hurdle models is not the inverse link of one
+    # linear predictor
+    mean_by_delta = getattr(self.model, "_mean_by_delta", False)
 
     if which == "linear":
         res = get_prediction_linear(
@@ -1037,6 +1043,26 @@ def get_prediction(
             transform=transform,
             row_labels=row_labels,
             pred_kwds=pred_kwds,
+        )
+
+    elif (which == "mean") and mean_by_delta and (average is False):
+        _, row_labels = _get_exog_predict(
+            self, exog=exog, transform=transform, row_labels=row_labels
+        )
+        mean = get_prediction_delta(
+            self,
+            exog=exog,
+            which=which,
+            transform=transform,
+            row_labels=row_labels,
+            pred_kwds=pred_kwds,
+        )
+        res = PredictionResultsBase(
+            mean.predicted,
+            mean.var_pred,
+            df=getattr(self, "df_resid_inference", self.df_resid),
+            dist=["norm", "t"][self.use_t],
+            row_labels=mean.row_labels,
         )
 
     elif (which == "mean") and (use_endpoint is True) and (average is False):
