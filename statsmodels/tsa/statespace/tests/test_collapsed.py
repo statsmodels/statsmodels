@@ -130,24 +130,6 @@ class Trivariate:
             self.results_a.smoothed_state_autocov, self.results_b.smoothed_state_autocov
         )
 
-    # Skipped because "measurement" refers to different things; even different
-    # dimensions
-    @pytest.mark.skip
-    def test_smoothed_measurement_disturbance(self):
-        assert_allclose(
-            self.results_a.smoothed_measurement_disturbance,
-            self.results_b.smoothed_measurement_disturbance,
-        )
-
-    # Skipped because "measurement" refers to different things; even different
-    # dimensions
-    @pytest.mark.skip
-    def test_smoothed_measurement_disturbance_cov(self):
-        assert_allclose(
-            self.results_a.smoothed_measurement_disturbance_cov,
-            self.results_b.smoothed_measurement_disturbance_cov,
-        )
-
     def test_smoothed_state_disturbance(self):
         assert_allclose(
             self.results_a.smoothed_state_disturbance,
@@ -459,13 +441,7 @@ class TestDFM:
         levels = dta[["realgdp", "realcons", "realinv"]]
         obs = np.log(levels).diff().iloc[1:] * 400
 
-        if which == "all":
-            obs.iloc[:50, :] = np.nan
-            obs.iloc[119:130, :] = np.nan
-        elif which == "partial":
-            obs.iloc[0:50, 0] = np.nan
-            obs.iloc[119:130, 0] = np.nan
-        elif which == "mixed":
+        if which == "mixed":
             obs.iloc[0:50, 0] = np.nan
             obs.iloc[19:70, 1] = np.nan
             obs.iloc[39:90, 2] = np.nan
@@ -607,24 +583,6 @@ class TestDFM:
             atol=1e-7,
         )
 
-    # Skipped because "measurement" refers to different things; even different
-    # dimensions
-    @pytest.mark.skip
-    def test_smoothed_measurement_disturbance(self):
-        assert_allclose(
-            self.results_a.smoothed_measurement_disturbance,
-            self.results_b.smoothed_measurement_disturbance,
-        )
-
-    # Skipped because "measurement" refers to different things; even different
-    # dimensions
-    @pytest.mark.skip
-    def test_smoothed_measurement_disturbance_cov(self):
-        assert_allclose(
-            self.results_a.smoothed_measurement_disturbance_cov,
-            self.results_b.smoothed_measurement_disturbance_cov,
-        )
-
     def test_smoothed_state_disturbance(self):
         assert_allclose(
             self.results_a.smoothed_state_disturbance,
@@ -639,15 +597,6 @@ class TestDFM:
 
     def test_simulation_smoothed_state(self):
         assert_allclose(self.sim_a.simulated_state, self.sim_b.simulated_state)
-
-    # Skipped because "measurement" refers to different things; even different
-    # dimensions
-    @pytest.mark.skip
-    def test_simulation_smoothed_measurement_disturbance(self):
-        assert_allclose(
-            self.sim_a.simulated_measurement_disturbance,
-            self.sim_b.simulated_measurement_disturbance,
-        )
 
     def test_simulation_smoothed_state_disturbance(self):
         assert_allclose(

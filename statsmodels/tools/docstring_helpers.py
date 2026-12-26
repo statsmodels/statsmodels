@@ -39,6 +39,7 @@ class Appender:
     the original docstring. An optional 'join' parameter may be supplied
     which will be used to join the docstring and addendum. e.g.
 
+    >>> from statsmodels.tools.docstring_helpers import Appender
     >>> add_copyright = Appender("Copyright (c) 2009", join=" ")
 
     >>> @add_copyright
@@ -86,6 +87,7 @@ class Substitution:
     suitable for performing substitution; then decorate a suitable
     function with the constructed object. e.g.
 
+    >>> from statsmodels.tools.docstring_helpers import Substitution
     >>> sub_author_name = Substitution(author='Jason')
 
     >>> @sub_author_name
@@ -96,7 +98,7 @@ class Substitution:
 
     One can also use positional arguments:
 
-    >>> sub_first_last_names = Substitution('Edgar Allen', 'Poe')
+    >>> sub_first_last_names = Substitution('Edgar Allan', 'Poe')
 
     >>> @sub_first_last_names
     ... def some_function(x):

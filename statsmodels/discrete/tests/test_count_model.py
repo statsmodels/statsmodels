@@ -1,5 +1,4 @@
 from statsmodels.compat.platform import PLATFORM_LINUX32
-from statsmodels.compat.scipy import SP_LT_116
 
 import warnings
 
@@ -15,6 +14,10 @@ import pytest
 from scipy import special, stats
 
 import statsmodels.api as sm
+from statsmodels.discrete.truncated_model import (
+    TruncatedLFNegativeBinomialP,
+    TruncatedLFPoisson,
+)
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.numdiff import approx_fprime, approx_hess
 from statsmodels.tools.sm_exceptions import (
@@ -58,16 +61,14 @@ class CheckGeneric(CheckModelMixin):
 
         alpha = np.ones(len(self.res1.params))
         alpha[-2:] = 0
+        # trim_mode "auto" sets parameters to zero when the solver stops close to
+        # but not at the optimum, which depends on the version of SciPy
         # the QC check of the SLSQP solution can fail, it depends on scipy
         with warns_or_none(ConvergenceWarning, match=QC_MATCH):
             res_reg = model.fit_regularized(
-                alpha=alpha * 0.01, disp=False, maxiter=500
+                alpha=alpha * 0.01, disp=False, maxiter=500, trim_mode="off"
             )
 
-        if self.__class__.__name__ == "TestZeroInflatedModel_probit" and not SP_LT_116:
-            pytest.xfail(
-                "ZeroInflated with probit fails regularized fit using SciPy 1.16+"
-            )
         assert_allclose(res_reg.params[2:], self.res1.params[2:], atol=5e-2, rtol=5e-2)
 
     def test_init_keys(self):
@@ -776,10 +777,10 @@ class TestZeroInflatedNegativeBinomialP_predict:
             pred_main_unique, np.exp(np.cumsum(res.params[1:3])), rtol=1e-10
         )
 
-        # TODO: why does the following fail, params are not close enough to DGP
-        # but results are close statistics of simulated data
-        # what is mu_true in DGP sm.distributions.zinegbin.rvs
-        # assert_allclose(pred_main_unique, mu_true[[1, -1]] * (1 - prob_infl), rtol=0.01)
+        # mu_true of the DGP is the mean of the main NB component, without the
+        # zero inflation. The tolerance allows for sampling error.
+        mu_true = self.params_true[0]
+        assert_allclose(pred_main_unique, mu_true[[0, -1]], rtol=0.05)
 
         # mean-nonzero
         mean_nz = (
@@ -1080,6 +1081,60 @@ def test_zi_predict_1d_exog_infl(model_class, p):
     assert_allclose(pred, expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize("which", ["mean", "var", "prob-zero"])
+def test_zi_get_prediction_row_labels_transform(which):
+    # get_prediction ignored row_labels and transform, and transform=False
+    # raised with a formula
+    rng = np.random.default_rng(12267)
+    data = pd.DataFrame({"a": rng.integers(1, 6, 300).astype(float)})
+    mu = np.exp(0.3 * np.log(data["a"]))
+    data["y"] = rng.poisson(mu) * (rng.random(300) > 0.3)
+    mod = sm.ZeroInflatedPoisson.from_formula("y ~ np.log(a)", data)
+    res = mod.fit(disp=0, maxiter=200)
+    new = data.iloc[:3]
+    expected = res.get_prediction(new, which=which).summary_frame()
+
+    # the standard errors use numerical derivatives, which amplify rounding
+    rtol = 1e-6
+    labels = ["r1", "r2", "r3"]
+    frame = res.get_prediction(new, which=which, row_labels=labels).summary_frame()
+    assert frame.index.tolist() == labels
+    assert_allclose(frame, expected, rtol=rtol)
+
+    design = np.column_stack([np.ones(3), np.log(new["a"])])
+    pred = res.get_prediction(design, which=which, transform=False)
+    assert_allclose(pred.summary_frame(), expected, rtol=rtol)
+    assert_allclose(
+        pred.predicted, res.predict(design, which=which, transform=False), rtol=1e-13
+    )
+
+    # the average is not labeled
+    expected = res.get_prediction(new, which=which, average=True).summary_frame()
+    pred = res.get_prediction(new, which=which, average=True, row_labels=labels)
+    assert_allclose(pred.summary_frame(), expected, rtol=rtol)
+
+
+@pytest.mark.parametrize("model_class, p", _ZI_MODELS)
+def test_zi_predict_error_keeps_model(model_class, p):
+    # predict replaced the data of the main model to compute P(y=0). If that
+    # raised, the main model kept the new data, and a later fit raised.
+    model, params = _zi_model(model_class, p)
+    expected = model.loglikeobs(params), model.score(params), model.predict(params)
+    with pytest.raises((ValueError, IndexError)):
+        # an offset of the wrong length
+        model.predict(
+            params,
+            exog=model.exog[:3],
+            exog_infl=model.exog_infl[:3],
+            offset=np.zeros(5),
+        )
+    assert_equal(model.model_main.exog, model.exog)
+    assert_equal(model.model_main.endog, model.endog)
+    result = model.loglikeobs(params), model.score(params), model.predict(params)
+    for res, exp in zip(result, expected, strict=True):
+        assert_allclose(res, exp, rtol=1e-13)
+
+
 def test_zi_predict_exog_without_exog_infl():
     # exog_infl has to be provided with exog unless the inflation model only
     # has a constant
@@ -1087,6 +1142,26 @@ def test_zi_predict_exog_without_exog_infl():
     _, exog, _ = _zi_simulated()
     with pytest.raises(ValueError):
         model.predict(params, exog=exog[:5])
+    # The exog_infl of the model was used. With one row or as many rows as the
+    # model, the predictions had a wrong shape or wrong values.
+    res = model.fit(start_params=params, disp=0)
+    msg = "exog_infl is required"
+    for exog_new in [exog[:1], exog[0], exog[::-1]]:
+        with pytest.raises(ValueError, match=msg):
+            model.predict(res.params, exog=exog_new)
+        with pytest.raises(ValueError, match=msg):
+            res.predict(exog=exog_new, which="prob-zero")
+        with pytest.raises(ValueError, match=msg):
+            res.get_prediction(exog=exog_new)
+
+    # the inflation model only has a constant
+    endog, exog, _ = _zi_simulated()
+    model = sm.ZeroInflatedPoisson(endog, exog)
+    res = model.fit(disp=0)
+    pred = res.predict(exog=exog[:3])
+    expected = res.predict(exog=exog[:3], exog_infl=np.ones((3, 1)))
+    assert_allclose(pred, expected, rtol=1e-13)
+    assert_allclose(pred, res.predict()[:3], rtol=1e-13)
 
 
 @pytest.mark.parametrize("model_class, p", _ZI_MODELS)
@@ -1646,3 +1721,174 @@ def test_zi_formula_term_tests_use_count_params(with_exog_infl):
     res = mod.fit(disp=0, maxiter=500)
     assert res.params.index[0].startswith("inflate_")
     _check_term_tests_use_formula_params(res)
+
+
+_COUNT_MODELS = [
+    pytest.param(sm.Poisson, id="Poisson"),
+    pytest.param(sm.NegativeBinomial, id="NB"),
+    pytest.param(sm.NegativeBinomialP, id="NBP"),
+    pytest.param(sm.GeneralizedPoisson, id="GenPoisson"),
+    pytest.param(sm.ZeroInflatedPoisson, id="ZIP"),
+    pytest.param(sm.ZeroInflatedNegativeBinomialP, id="ZINBP"),
+    pytest.param(sm.ZeroInflatedGeneralizedPoisson, id="ZIGP"),
+    pytest.param(TruncatedLFPoisson, id="TruncPoisson"),
+    pytest.param(TruncatedLFNegativeBinomialP, id="TruncNB"),
+]
+
+
+def _count_data(model_class):
+    rng = np.random.default_rng(20261224)
+    nobs = 300
+    exog = sm.add_constant(rng.standard_normal(nobs))
+    offset = rng.uniform(0, 0.5, nobs)
+    mu = np.exp(exog @ [0.8, 0.3] + offset)
+    endog = rng.poisson(mu * rng.gamma(4, 1 / 4, nobs))
+    if model_class in (TruncatedLFPoisson, TruncatedLFNegativeBinomialP):
+        endog = np.maximum(endog, 1)
+    else:
+        endog[rng.uniform(size=nobs) < 0.2] = 0
+    return endog, exog, offset
+
+
+def _column(values, kind):
+    if kind == "array":
+        return values[:, None]
+    return pd.DataFrame({"value": values})
+
+
+@pytest.mark.parametrize("kind", ["array", "frame"])
+@pytest.mark.parametrize("name", ["offset", "exposure"])
+@pytest.mark.parametrize("model_class", _COUNT_MODELS)
+def test_offset_exposure_one_column(model_class, name, kind):
+    # One column is used as the 1d array. It raised a broadcasting error.
+    endog, exog, offset = _count_data(model_class)
+    value = offset if name == "offset" else np.exp(offset)
+
+    mod = model_class(endog, exog, **{name: _column(value, kind)})
+    assert getattr(mod, name).shape == endog.shape
+    ref = model_class(endog, exog, **{name: value})
+    params = np.full(len(ref.exog_names), 0.1)
+    assert_allclose(mod.loglike(params), ref.loglike(params), rtol=1e-13)
+    assert_allclose(mod.score(params), ref.score(params), rtol=1e-13)
+
+
+@pytest.mark.parametrize("name", ["offset", "exposure"])
+@pytest.mark.parametrize(
+    "model_class, family",
+    [
+        (sm.Poisson, sm.families.Poisson()),
+        (sm.NegativeBinomial, sm.families.NegativeBinomial),
+    ],
+    ids=["Poisson", "NB"],
+)
+def test_offset_exposure_one_column_fit_vs_glm(model_class, family, name):
+    # The fit with a one-column offset has the mean parameters of GLM
+    endog, exog, offset = _count_data(model_class)
+    value = offset if name == "offset" else np.exp(offset)
+    res = model_class(endog, exog, **{name: value[:, None]}).fit(
+        method="newton", disp=0
+    )
+    if model_class is sm.NegativeBinomial:
+        family = family(alpha=res.params[-1])
+    res_glm = sm.GLM(endog, exog, family=family, offset=offset).fit()
+    assert_allclose(res.params[:2], res_glm.params, rtol=1e-6)
+
+
+@pytest.mark.parametrize("kind", ["array", "frame"])
+@pytest.mark.parametrize("name", ["offset", "exposure"])
+@pytest.mark.parametrize("model_class", _COUNT_MODELS)
+def test_predict_offset_exposure_one_column(model_class, name, kind):
+    # Prediction with one column returned an nobs by nobs array
+    endog, exog, offset = _count_data(model_class)
+    value = offset if name == "offset" else np.exp(offset)
+    mod = model_class(endog, exog)
+    k_infl = getattr(mod, "k_inflate", 0)
+    params = np.zeros(len(mod.exog_names))
+    params[k_infl : k_infl + 2] = [0.8, 0.3]
+    if len(params) > k_infl + 2:
+        params[k_infl + 2 :] = 0.1
+    linpred = exog @ [0.8, 0.3] + offset
+
+    kwds = {name: _column(value, kind), "which": "linear"}
+    pred = mod.predict(params, exog=exog, **kwds)
+    assert_allclose(pred, linpred, rtol=1e-13)
+
+
+@pytest.mark.parametrize("name", ["offset", "exposure"])
+def test_offset_exposure_two_columns_raises(name):
+    endog, exog, offset = _count_data(sm.Poisson)
+    value = np.exp(offset)
+    with pytest.raises(ValueError, match=f"{name} is required to have ndim 1"):
+        sm.Poisson(endog, exog, **{name: np.column_stack([value, value])})
+
+
+def test_offset_one_column_missing_drop():
+    endog, exog, offset = _count_data(sm.Poisson)
+    frame = pd.DataFrame({"offset": offset})
+    frame.iloc[[3, 50], 0] = np.nan
+    res = sm.Poisson(endog, exog, offset=frame, missing="drop").fit(disp=0)
+    keep = frame["offset"].notna().to_numpy()
+    res_glm = sm.GLM(
+        endog[keep], exog[keep], family=sm.families.Poisson(), offset=offset[keep]
+    ).fit()
+    assert_allclose(res.params, res_glm.params, rtol=1e-6)
+    assert_allclose(res.predict(), res_glm.predict(), rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        sm.ZeroInflatedPoisson,
+        sm.ZeroInflatedGeneralizedPoisson,
+        sm.ZeroInflatedNegativeBinomialP,
+    ],
+)
+@pytest.mark.parametrize("use_exog", [False, True])
+def test_predict_does_not_change_model(model, use_exog):
+    # predict replaced the data of model_main during the call, so that calls in
+    # several threads could use the data of each other
+    rng = np.random.default_rng(20261225)
+    nobs = 50
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    endog = rng.poisson(1.5, size=nobs) * rng.integers(0, 2, size=nobs)
+    offset = rng.uniform(size=nobs)
+    exposure = rng.uniform(1, 2, size=nobs)
+    mod = model(endog, exog, exog_infl=exog, offset=offset, exposure=exposure)
+    params = np.array([-0.5, 0.2, 0.3, 0.1] + [0.4] * (model is not sm.ZeroInflatedPoisson))
+
+    main = type(mod.model_main)
+
+    class ReadOnly(main):
+        def __setattr__(self, name, value):
+            raise AssertionError(f"predict set model_main.{name}")
+
+    mod.model_main.__class__ = ReadOnly
+    kwds = {}
+    if use_exog:
+        kwds = {
+            "exog": exog[:5],
+            "exog_infl": exog[:5],
+            "offset": offset[:5],
+            "exposure": exposure[:5],
+        }
+    prob = mod.predict(params, which="prob", y_values=np.arange(3)[None], **kwds)
+    prob_zero = mod.predict(params, which="prob-zero", **kwds)
+    assert_allclose(prob_zero, prob[:, 0], rtol=1e-12)
+    mean = mod.predict(params, which="mean", **kwds)
+    mean_nonzero = mod.predict(params, which="mean-nonzero", **kwds)
+    assert_allclose(mean_nonzero, mean / (1 - prob_zero), rtol=1e-12)
+
+
+@pytest.mark.parametrize("model_class, p", _ZI_MODELS)
+@pytest.mark.parametrize("which", ["prob-zero", "mean-nonzero"])
+def test_zi_predict_one_dim_row(model_class, p, which):
+    # a 1d exog is one observation, there was a value for each column of exog
+    model, params = _zi_model(model_class, p)
+    row = model.predict(
+        params, exog=model.exog[0], exog_infl=model.exog_infl[0], which=which
+    )
+    expected = model.predict(
+        params, exog=model.exog[:1], exog_infl=model.exog_infl[:1], which=which
+    )
+    assert row.shape == (1,)
+    assert_allclose(row, expected, rtol=1e-12)

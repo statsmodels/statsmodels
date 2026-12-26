@@ -15,8 +15,13 @@ import pandas as pd
 import pytest
 from scipy.special import logsumexp
 
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tsa.regime_switching import markov_regression, markov_switching
+from statsmodels import option_context
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, LabelMatchingWarning
+from statsmodels.tsa.regime_switching import (
+    markov_autoregression,
+    markov_regression,
+    markov_switching,
+)
 
 current_path = Path(__file__).resolve().parent
 
@@ -4580,3 +4585,153 @@ def test_summary_singular_warning_follows_cov_type(nobs, cov_type, expected_rank
     assert rank_robust == (4 if nobs == 4 else 5)
     singular = "Covariance matrix is singular or near-singular" in summary
     assert singular is bool(rank < len(params))
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+def test_order_numpy_int_scalar(int_type):
+    # A NumPy integer order kept its dtype in the index arithmetic. With 300
+    # observations int8 and uint8 overflowed
+    rng = np.random.default_rng(3)
+    endog = 1.0 + 2.0 * ((np.arange(300) // 25) % 2) + rng.standard_normal(300)
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+    params = mod.start_params
+    expected = mod.smooth(params)
+    res = markov_regression.MarkovRegression(
+        endog, k_regimes=2, order=int_type(0)
+    ).smooth(params)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(
+        res.smoothed_marginal_probabilities,
+        expected.smoothed_marginal_probabilities,
+        rtol=1e-12,
+    )
+    assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-12)
+
+
+# Labelled exog and exog_tvtp. Their rows are the observations of endog. They
+# are paired by position, with a LabelMatchingWarning where matching them to
+# the index of endog changes the result, and matched with the option
+# future.match_labels on.
+def _markov_label_data():
+    rng = np.random.default_rng(20261221)
+    nobs = 80
+    index = pd.date_range("2000-01-01", periods=nobs, freq="MS")
+    x = rng.standard_normal(nobs)
+    regime = np.where(np.arange(nobs) % 20 < 10, 1.0, -1.0)
+    endog = pd.Series(regime + 0.8 * x + 0.3 * rng.standard_normal(nobs), index)
+    exog = pd.Series(x, index=index, name="x")
+    tvtp = pd.DataFrame({"const": np.ones(nobs), "x": x}, index=index)
+    return endog, exog, tvtp, rng.permutation(nobs)
+
+
+MARKOV_LABEL_SITES = {
+    "MarkovRegression exog": (
+        lambda endog, exog, tvtp: markov_regression.MarkovRegression(
+            endog, 2, exog=exog
+        ),
+        [0.9, 0.9, 1.0, -1.0, 0.8, 0.8, 0.3],
+    ),
+    "MarkovRegression exog_tvtp": (
+        lambda endog, exog, tvtp: markov_regression.MarkovRegression(
+            endog, 2, exog=exog, exog_tvtp=tvtp
+        ),
+        [1.0, 0.3, 1.0, -0.3, 1.0, -1.0, 0.8, 0.8, 0.3],
+    ),
+    "MarkovAutoregression exog": (
+        lambda endog, exog, tvtp: markov_autoregression.MarkovAutoregression(
+            endog, 2, 1, exog=exog
+        ),
+        [0.9, 0.9, 1.0, -1.0, 0.8, 0.3, 0.1, 0.1],
+    ),
+}
+
+
+def _markov_label_loglike(site, endog, exog, tvtp):
+    model, params = MARKOV_LABEL_SITES[site]
+    return model(endog, exog, tvtp).loglike(np.array(params))
+
+
+def _markov_reorder(site, exog, tvtp, positions):
+    if site.endswith("exog_tvtp"):
+        return exog, tvtp.iloc[positions]
+    return exog.iloc[positions], tvtp
+
+
+@pytest.mark.parametrize("default", [False, True], ids=["dates", "default index"])
+@pytest.mark.parametrize("site", list(MARKOV_LABEL_SITES))
+def test_markov_labels_reordered(site, default):
+    endog, exog, tvtp, perm = _markov_label_data()
+    if default:
+        endog, exog, tvtp = (v.reset_index(drop=True) for v in (endog, exog, tvtp))
+    expected = _markov_label_loglike(site, endog, exog, tvtp)
+    exog_r, tvtp_r = _markov_reorder(site, exog, tvtp, perm)
+    positional = _markov_label_loglike(
+        site,
+        endog,
+        exog_r.set_axis(exog.index),
+        tvtp_r.set_axis(tvtp.index),
+    )
+    name = site.split()[0]
+    with pytest.warns(LabelMatchingWarning, match=f"{name} pairs") as rec:
+        actual = _markov_label_loglike(site, endog, exog_r, tvtp_r)
+    found = [w for w in rec if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+    assert_allclose(actual, positional, rtol=1e-12)
+    with option_context("future.match_labels", True):
+        actual = _markov_label_loglike(site, endog, exog_r, tvtp_r)
+    assert_allclose(actual, expected, rtol=1e-12)
+    assert not np.isclose(positional, expected)
+
+
+@pytest.mark.parametrize("site", list(MARKOV_LABEL_SITES))
+def test_markov_labels_different(site):
+    endog, exog, tvtp, _ = _markov_label_data()
+    other = pd.date_range("1990-01-01", periods=len(endog), freq="MS")
+    exog_o, tvtp_o = exog, tvtp
+    if site.endswith("exog_tvtp"):
+        tvtp_o = tvtp.set_axis(other)
+    else:
+        exog_o = exog.set_axis(other)
+    expected = _markov_label_loglike(site, endog, exog, tvtp)
+    with pytest.warns(LabelMatchingWarning, match="different labels"):
+        actual = _markov_label_loglike(site, endog, exog_o, tvtp_o)
+    assert_allclose(actual, expected, rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            _markov_label_loglike(site, endog, exog_o, tvtp_o)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("case", ["identical", "default index", "arrays"])
+@pytest.mark.parametrize("site", list(MARKOV_LABEL_SITES))
+def test_markov_labels_unchanged(site, case, option):
+    endog, exog, tvtp, _ = _markov_label_data()
+    expected = _markov_label_loglike(site, endog, exog, tvtp)
+    if case == "default index":
+        exog, tvtp = exog.reset_index(drop=True), tvtp.reset_index(drop=True)
+    elif case == "arrays":
+        exog, tvtp = exog.to_numpy(), tvtp.to_numpy()
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = _markov_label_loglike(site, endog, exog, tvtp)
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_markov_labels_no_trend(option):
+    # Without a trend, exog goes to the model data, which match it to endog
+    # as for other models: the same labels in another order are reordered
+    # (this raised before, so there is no warning) and other labels raise
+    endog, exog, _, perm = _markov_label_data()
+    params = np.array([0.9, 0.9, -1.0, 1.0, 0.8, 0.8, 0.3])
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        expected = markov_regression.MarkovRegression(
+            endog, 2, trend="n", exog=pd.concat([exog, exog + 1.0], axis=1)
+        ).loglike(params)
+        shuffled = pd.concat([exog, exog + 1.0], axis=1).iloc[perm]
+        mod = markov_regression.MarkovRegression(endog, 2, trend="n", exog=shuffled)
+        assert_allclose(mod.loglike(params), expected, rtol=1e-12)
+        other = exog.set_axis(exog.index + pd.DateOffset(years=1))
+        with pytest.raises(ValueError, match="indices for endog and exog"):
+            markov_regression.MarkovRegression(endog, 2, trend="n", exog=other)

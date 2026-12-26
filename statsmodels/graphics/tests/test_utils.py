@@ -13,12 +13,9 @@ from statsmodels.graphics.utils import (
 )
 
 try:
-    import matplotlib as mpl  # noqa: F401
     import matplotlib.pyplot as plt
-
-    HAVE_MATPLOTLIB = True
 except ImportError:
-    HAVE_MATPLOTLIB = False
+    pass
 
 
 def _call_import_mpl():
@@ -44,12 +41,16 @@ def _via_wrapper():
     return _import_mpl(stacklevel=2)
 
 
-@pytest.mark.xfail(
-    HAVE_MATPLOTLIB,
-    reason="matplotlib is installed, so _import_mpl succeeds and never raises",
-    strict=True,
-)
-def test_import_mpl_error_names_calling_function():
+# The tests below hide pyplot from the import system, so that they check the
+# error message also where matplotlib is installed.
+@pytest.fixture
+def no_pyplot(monkeypatch):
+    # a None entry makes ``import matplotlib.pyplot`` raise an ImportError
+    monkeypatch.setitem(sys.modules, "matplotlib.pyplot", None)
+
+
+@pytest.mark.thread_unsafe(reason="Changes sys.modules")
+def test_import_mpl_error_names_calling_function(no_pyplot):
     with pytest.raises(ImportError) as exc_info:
         _call_import_mpl()
     expected = (
@@ -59,12 +60,8 @@ def test_import_mpl_error_names_calling_function():
     assert str(exc_info.value) == expected
 
 
-@pytest.mark.xfail(
-    HAVE_MATPLOTLIB,
-    reason="matplotlib is installed, so _import_mpl succeeds and never raises",
-    strict=True,
-)
-def test_import_mpl_error_names_calling_method():
+@pytest.mark.thread_unsafe(reason="Changes sys.modules")
+def test_import_mpl_error_names_calling_method(no_pyplot):
     caller = _ImportMplCaller()
     with pytest.raises(ImportError) as exc_info:
         caller.call_import_mpl()
@@ -75,12 +72,8 @@ def test_import_mpl_error_names_calling_method():
     assert str(exc_info.value) == expected
 
 
-@pytest.mark.xfail(
-    HAVE_MATPLOTLIB,
-    reason="matplotlib is installed, so _import_mpl succeeds and never raises",
-    strict=True,
-)
-def test_import_mpl_stacklevel_names_grandcaller():
+@pytest.mark.thread_unsafe(reason="Changes sys.modules")
+def test_import_mpl_stacklevel_names_grandcaller(no_pyplot):
     with pytest.raises(ImportError) as exc_info:
         _call_import_mpl_stacklevel_2()
     expected = (
@@ -88,14 +81,6 @@ def test_import_mpl_stacklevel_names_grandcaller():
         "but matplotlib is not installed."
     )
     assert str(exc_info.value) == expected
-
-
-# The tests below hide pyplot from the import system, so that they check the
-# error message also where matplotlib is installed.
-@pytest.fixture
-def no_pyplot(monkeypatch):
-    # a None entry makes ``import matplotlib.pyplot`` raise an ImportError
-    monkeypatch.setitem(sys.modules, "matplotlib.pyplot", None)
 
 
 @pytest.mark.thread_unsafe(reason="Changes sys.modules")

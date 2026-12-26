@@ -19,12 +19,8 @@ import statsmodels.base.wrapper as wrap
 from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.iolib.summary import Summary, summary_params
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.docstring import Docstring, Parameter, remove_parameters
-from statsmodels.tools.docstring_helpers import Appender, Substitution
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
@@ -32,6 +28,13 @@ from statsmodels.tools.validation import (
     is_bool_like,
     is_int_like,
     string_like,
+)
+from statsmodels.tools.docstring import Docstring, Parameter, remove_parameters
+from statsmodels.tools.docstring_helpers import Appender, Substitution
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import (
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
 )
 from statsmodels.tsa._lagselect import nested_lag_ols
 from statsmodels.tsa.ar_model import (
@@ -200,7 +203,9 @@ def _format_order(
                 "dictionary.  Missing keys: "
             )
             msg += ", ".join([str(k) for k in missing]) + "."
-            warnings.warn(msg, SpecificationWarning, stacklevel=2)
+            warnings.warn(
+                msg, SpecificationWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         for key in exog_order:
             _check_order(exog_order[key], causal)
@@ -361,30 +366,40 @@ class ARDL(AutoReg):
 
     A basic model where all variables have 3 lags included
 
-    >>> ARDL(data.lrm, 3, data[["lry", "ibo", "ide"]], 3)
+    >>> mod = ARDL(data.lrm, 3, data[["lry", "ibo", "ide"]], 3)
+    >>> mod.ardl_order
+    (3, 3, 3, 3)
 
     A dictionary can be used to pass custom lag orders
 
-    >>> ARDL(data.lrm, [1, 3], exog, {"lry": 1, "ibo": 3, "ide": 2})
+    >>> mod = ARDL(data.lrm, [1, 3], exog, {"lry": 1, "ibo": 3, "ide": 2})
+    >>> mod.dl_lags
+    {'lry': [0, 1], 'ibo': [0, 1, 2, 3], 'ide': [0, 1, 2]}
 
     Setting causal removes the 0-th lag from the exogenous variables
 
     >>> exog_lags = {"lry": 1, "ibo": 3, "ide": 2}
-    >>> ARDL(data.lrm, [1, 3], exog, exog_lags, causal=True)
+    >>> mod = ARDL(data.lrm, [1, 3], exog, exog_lags, causal=True)
+    >>> mod.dl_lags
+    {'lry': [1], 'ibo': [1, 2, 3], 'ide': [1, 2]}
 
     A dictionary can also be used to pass specific lags to include.
     Sequences hold the specific lags to include, while integers are expanded
-    to include [0, 1, ..., lag]. If causal is False, then the 0-th lag is
+    to include [0, 1, ..., lag]. If causal is True, then the 0-th lag is
     excluded.
 
-    >>> ARDL(lrm, [1, 3], exog, {"lry": [0, 1], "ibo": [0, 1, 3], "ide": 2})
+    >>> mod = ARDL(lrm, [1, 3], exog, {"lry": [0, 1], "ibo": [0, 1, 3], "ide": 2})
+    >>> mod.dl_lags
+    {'lry': [0, 1], 'ibo': [0, 1, 3], 'ide': [0, 1, 2]}
 
     When using NumPy arrays, the dictionary keys are the column index.
 
     >>> import numpy as np
     >>> lrma = np.asarray(lrm)
     >>> exoga = np.asarray(exog)
-    >>> ARDL(lrma, 3, exoga, {0: [0, 1], 1: [0, 1, 3], 2: 2})
+    >>> mod = ARDL(lrma, 3, exoga, {0: [0, 1], 1: [0, 1, 3], 2: 2})
+    >>> mod.dl_lags
+    {0: [0, 1], 1: [0, 1, 3], 2: [0, 1, 2]}
     """
 
     def __init__(
@@ -422,6 +437,17 @@ class ARDL(AutoReg):
         self.data.orig_fixed = fixed
         if fixed is not None:
             fixed_arr = array_like(fixed, "fixed", ndim=2, maxdim=2)
+            dropped = self.data.missing_row_idx if missing == "drop" else []
+            nobs_orig = self.data.endog.shape[0] + len(dropped)
+            if dropped and fixed_arr.shape[0] == nobs_orig:
+                # Drop the rows of fixed that were dropped from endog and exog
+                keep = np.ones(fixed_arr.shape[0], dtype=bool)
+                keep[dropped] = False
+                fixed_arr = fixed_arr[keep]
+                if isinstance(fixed, (pd.Series, pd.DataFrame)):
+                    self.data.orig_fixed = fixed.iloc[keep]
+                else:
+                    self.data.orig_fixed = fixed_arr
             if fixed_arr.shape[0] != self.data.endog.shape[0] or not np.all(
                 np.isfinite(fixed_arr)
             ):
@@ -834,6 +860,16 @@ class ARDL(AutoReg):
                another order gave wrong forecasts. Values for a 1-d array
                or Series exog raised an IndexError. Column names of
                different types, such as 0 and "b", raised a TypeError.
+
+            .. deprecated:: 0.16.0
+
+               The rows of a Series or DataFrame are paired with the periods
+               after the sample by position, with a ``LabelMatchingWarning``
+               where matching by label would change the forecasts. After
+               statsmodels 0.18 is released, its index is matched to the
+               index of these periods (if the model has a date or range
+               index), as it is now with the option ``future.match_labels``
+               (see :ref:`labelled_inputs`).
         fixed : array_like, optional
             A replacement fixed array.  Must have the same shape as the
             fixed data array used when the model was created.
@@ -849,6 +885,7 @@ class ARDL(AutoReg):
             Array of out of in-sample predictions and / or out-of-sample
             forecasts.
         """
+        exog_oos_in = exog_oos
         params, exog, exog_oos, start, end, num_oos = self._prepare_prediction(
             params, exog, exog_oos, start, end
         )
@@ -936,6 +973,11 @@ class ARDL(AutoReg):
                     f"fixed_oos must have at least {num_oos} observations "
                     f"to produce {num_oos} forecasts."
                 )
+        if exog_oos is not None:
+            # check_exog selected the columns of a DataFrame by name
+            matched = self._match_exog_oos(exog_oos_in, exog_oos, num_oos)
+            if matched is not exog_oos:
+                exog_oos = check_exog(matched, "exog_oos", self.data.orig_exog, False)
         # Extend exog_oos if fcast is valid for horizon but no exog_oos given
         if self.exog is not None and exog_oos is None and num_oos:
             exog_oos = np.full((num_oos, self.exog.shape[1]), np.nan)
@@ -1218,6 +1260,16 @@ class ARDLResults(AutoRegResults):
                another order gave wrong forecasts. Values for a 1-d array
                or Series exog raised an IndexError. Column names of
                different types, such as 0 and "b", raised a TypeError.
+
+            .. deprecated:: 0.16.0
+
+               The rows of a Series or DataFrame are paired with the periods
+               after the sample by position, with a ``LabelMatchingWarning``
+               where matching by label would change the forecasts. After
+               statsmodels 0.18 is released, its index is matched to the
+               index of these periods (if the model has a date or range
+               index), as it is now with the option ``future.match_labels``
+               (see :ref:`labelled_inputs`).
         fixed : array_like, optional
             Fixed values to use out-of-sample. Must have same number of
             columns as original fixed data and at least `steps` rows
@@ -1481,6 +1533,16 @@ class ARDLResults(AutoRegResults):
                another order gave wrong forecasts. Values for a 1-d array
                or Series exog raised an IndexError. Column names of
                different types, such as 0 and "b", raised a TypeError.
+
+            .. deprecated:: 0.16.0
+
+               The rows of a Series or DataFrame are paired with the periods
+               after the sample by position, with a ``LabelMatchingWarning``
+               where matching by label would change the forecasts. After
+               statsmodels 0.18 is released, its index is matched to the
+               index of these periods (if the model has a date or range
+               index), as it is now with the option ``future.match_labels``
+               (see :ref:`labelled_inputs`).
         fixed : array_like, optional
             A replacement fixed array.  Must have the same shape as the
             fixed data array used when the model was created.
@@ -2950,9 +3012,21 @@ class UECMResults(ARDLResults):
 
     def _lag_repr(self):
         """Returns poly repr of an AR, (1  -phi1 L -phi2 L^2-...)"""
-        # TODO
+        ndet = self.model._blocks["deterministic"].shape[1]
+        nlvl = self.model._blocks["levels"].shape[1]
+        params = np.asarray(self._params)
+        # the level of endog is the first of the levels, and the coefficients
+        # of its lagged differences follow the levels
+        level = params[ndet]
+        start = ndet + nlvl
+        diff = params[start : start + max(self._max_lag - 1, 0)]
+        # (1 - L) (1 - diff[0] L - ...) y[t] - level y[t-1] in levels
+        lag_repr = np.convolve([1.0, -1.0], np.r_[1.0, -diff])
+        lag_repr[1] -= level
+        return lag_repr
 
     @deprecate_kwarg("seed", "rng")
+    @_returns_python_scalars
     def bounds_test(
         self,
         case: Literal[1, 2, 3, 4, 5],
@@ -3103,7 +3177,7 @@ class UECMResults(ARDLResults):
 
         References
         ----------
-        .. [*] Pesaran, M. H., Shin, Y., & Smith, R. J. (2001). Bounds testing
+        .. [1] Pesaran, M. H., Shin, Y., & Smith, R. J. (2001). Bounds testing
            approaches to the analysis of level relationships. Journal of
            applied econometrics, 16(3), 289-326.
         """

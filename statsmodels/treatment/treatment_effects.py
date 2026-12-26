@@ -39,9 +39,11 @@ from scipy.linalg import block_diag
 from statsmodels.base.gmm import GMM
 from statsmodels.regression.linear_model import WLS
 from statsmodels.stats.contrast import ContrastResults
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.docstring import indent
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _mom_olsex(params, model):
@@ -67,6 +69,7 @@ def _mom_olsex(params, model):
     return mom
 
 
+@_returns_python_scalars
 def ate_ipw(endog, tind, prob, weighted=True, probt=None):
     """
     Average treatment effect based on basic inverse propensity weighting
@@ -184,9 +187,6 @@ class _TEGMMGeneric1(GMM):
         super().__init__(endog, None, None)
         self.results_select = res_select
         self.__dict__.update(kwargs)
-
-        # there is no exog, set xnames so it is not None
-        self.data.xnames = []
 
         # need information about decomposition of parameters
         if res_select is None:
@@ -338,7 +338,6 @@ class _AIPWWLSGMM(_TEGMMGeneric1):
         exog = ra.exog_grouped
         endog = ra.endog_grouped
 
-        # todo: need weights in outcome models
         prob_sel = np.asarray(res_select.model.predict(ps))
 
         prob_sel = np.clip(prob_sel, *ra.ps_bounds)
@@ -622,6 +621,11 @@ class TreatmentEffect:
         # Note _cov_type is only for preliminary estimators,
         # cov in GMM always corresponds to HC0
         self.__dict__.update(kwds)  # currently not used
+        from statsmodels.base.covtype import _match_model_rows
+
+        treatment = _match_model_rows(
+            model, {"treatment": treatment}, "TreatmentEffect"
+        )["treatment"]
         self.treatment = array_like(treatment, "treatment", ndim=1)
         if not np.isin(self.treatment, [0, 1]).all():
             raise ValueError(
@@ -852,10 +856,11 @@ class TreatmentEffect:
             "statsmodels 0.18 is released. Create the outcome model and fit "
             "the selection model, then pass both to TreatmentEffect.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         raise NotImplementedError
 
+    @_returns_python_scalars
     def ipw(self, return_results=True, effect_group="all", disp=False):
         """
         Inverse Probability Weighted treatment effect estimation
@@ -925,6 +930,7 @@ class TreatmentEffect:
         return res
 
     @Substitution(params_returns=indent(doc_params_returns, " " * 8))
+    @_returns_python_scalars
     def ra(self, return_results=True, effect_group="all", disp=False):
         """
         Regression Adjustment treatment effect estimation
@@ -982,6 +988,7 @@ class TreatmentEffect:
         return res
 
     @Substitution(params_returns=indent(doc_params_returns, " " * 8))
+    @_returns_python_scalars
     def aipw(self, return_results=True, disp=False, *, effect_group="all"):
         """
         ATE and POM from double robust augmented inverse probability weighting
@@ -1026,6 +1033,7 @@ class TreatmentEffect:
         return res
 
     @Substitution(params_returns=indent(doc_params_returns, " " * 8))
+    @_returns_python_scalars
     def aipw_wls(self, return_results=True, disp=False, *, effect_group="all"):
         """
         ATE and POM from double robust augmented inverse probability weighting.
@@ -1091,6 +1099,7 @@ class TreatmentEffect:
         return res
 
     @Substitution(params_returns=indent(doc_params_returns, " " * 8))
+    @_returns_python_scalars
     def ipw_ra(self, return_results=True, effect_group="all", disp=False):
         """
         ATE and POM from inverse probability weighted regression adjustment

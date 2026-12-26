@@ -1,0 +1,2 @@
+- Several docstrings no longer say that functions of other software use the
+  same definitions. :pr:`12503`

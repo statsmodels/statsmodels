@@ -76,7 +76,7 @@ cdef class {{prefix}}SimulationSmoother(object):
                  int stability_method=STABILITY_FORCE_SYMMETRY,
                  int conserve_memory=MEMORY_STORE_ALL,
                  int filter_timing=TIMING_INIT_PREDICTED,
-                 np.float64_t tolerance=1e-19,
+                 np.float64_t tolerance=1e-26,
                  int loglikelihood_burn=0,
                  int smoother_output=SMOOTHER_ALL,
                  int simulation_output=SIMULATE_ALL,

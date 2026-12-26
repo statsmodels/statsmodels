@@ -24,7 +24,7 @@ from scipy import stats
 
 from statsmodels.iolib.summary import Summary
 from statsmodels.iolib.table import SimpleTable
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
@@ -392,7 +392,7 @@ class ThetaModelResults:
             res = mod.fit(disp=False)
             self._sigma2 = np.asarray(res.params)[-1]
         assert self._sigma2 is not None
-        return self._sigma2
+        return float(self._sigma2)
 
     @property
     def model(self) -> ThetaModel:

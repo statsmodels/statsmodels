@@ -23,6 +23,7 @@ from statsmodels.regression.linear_model import GLSAR, OLS
 import statsmodels.stats.diagnostic as smsdia
 import statsmodels.stats.outliers_influence as oi
 import statsmodels.stats.sandwich_covariance as sw
+from statsmodels.stats.stattools import durbin_watson
 from statsmodels.tools.tools import add_constant
 
 
@@ -110,7 +111,9 @@ class TestGLSARGretl:
         assert_allclose(res.f_pvalue,
                         result_gretl_g1["f_pvalue"][1],
                         rtol=1e-2)
-        # assert_almost_equal(res.durbin_watson, result_gretl_g1['dw'][1], decimal=7) # TODO
+        assert_allclose(
+            durbin_watson(res.wresid), result_gretl_g1["dw"][1], rtol=1e-6
+        )
 
         # arch
         # sm_arch = smsdia.acorr_lm(res.wresid**2, maxlag=4, autolag=None)
@@ -136,7 +139,10 @@ class TestGLSARGretl:
         assert_almost_equal(np.sqrt(res.mse_resid), result_gretl_g1["mse_resid_sqrt"][1], decimal=5)
         assert_almost_equal(res.fvalue, result_gretl_g1["fvalue"][1], decimal=0)
         assert_almost_equal(res.f_pvalue, result_gretl_g1["f_pvalue"][1], decimal=6)
-        # assert_almost_equal(res.durbin_watson, result_gretl_g1['dw'][1], decimal=7) # TODO
+        # the estimated rho is not exactly the rho that Gretl uses
+        assert_allclose(
+            durbin_watson(res.wresid), result_gretl_g1["dw"][1], rtol=5e-3
+        )
 
         c = oi.reset_ramsey(res, degree=2)
         compare_ftest(c, reset_2, decimal=(2, 4))
@@ -333,12 +339,16 @@ class TestGLSARGretl:
         assert_almost_equal(res.rsquared, result_gretl_g1["rsquared"][1], decimal=6)  # FAIL
         assert_almost_equal(res.rsquared_adj, result_gretl_g1["rsquared_adj"][1], decimal=6)  # FAIL
         assert_almost_equal(np.sqrt(res.mse_resid), result_gretl_g1["mse_resid_sqrt"][1], decimal=5)
-        # f-value is based on cov_hac I guess
-        # res2 = res.get_robustcov_results(cov_type='HC1')
-        # TODO: fvalue differs from Gretl, trying any of the HCx
-        # assert_almost_equal(res2.fvalue, result_gretl_g1['fvalue'][1], decimal=0) # FAIL
-        # assert_approx_equal(res.f_pvalue, result_gretl_g1['f_pvalue'][1], significant=1) # FAIL
-        # assert_almost_equal(res.durbin_watson, result_gretl_g1['dw'][1], decimal=7) # TODO
+        # the F statistic of Gretl uses the HAC covariance
+        res_hac = res.get_robustcov_results(
+            "HAC", maxlags=4, use_correction=False
+        )
+        assert_allclose(res_hac.fvalue, result_gretl_g1["fvalue"][1], rtol=1e-6)
+        # Gretl prints three digits of the p-value
+        assert_allclose(res_hac.f_pvalue, result_gretl_g1["f_pvalue"][1], rtol=5e-3)
+        assert_allclose(
+            durbin_watson(res.wresid), result_gretl_g1["dw"][1], rtol=1e-6
+        )
 
         c = oi.reset_ramsey(res, degree=2)
         compare_ftest(c, reset_2, decimal=(6, 5))

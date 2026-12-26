@@ -1,0 +1,4 @@
+- ``Poisson``, ``NegativeBinomial`` and the other count models can be fit with an
+  ``offset`` or ``exposure`` with one column, such as ``df[["off"]]``, which
+  raised. Their ``predict`` and ``get_prediction`` returned an nobs by nobs
+  array for such input and now return the 1d prediction. :pr:`12510`

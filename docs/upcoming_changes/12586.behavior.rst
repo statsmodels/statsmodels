@@ -1,0 +1,9 @@
+- ``t_test`` with one restriction returns ``sd``, ``tvalue``, ``statistic`` and
+  ``pvalue`` with shape (1,), as ``effect``. They had shape (1, 1), and
+  ``pvalue`` was a 0-d array. Use ``tvalue[0]`` instead of ``tvalue[0, 0]``.
+  :pr:`12586`
+- ``wald_test`` with ``scalar=False`` returns the statistic and the p-value with
+  shape (1,) instead of (1, 1) and 0-d. :pr:`12586`
+- ``score_test`` with ``hypothesis="joint"`` and ``GLM.score_test`` return the
+  statistic and the p-value as floats. They were arrays of shape (1,), except
+  with ``cov_type="HC0"``. :pr:`12586`

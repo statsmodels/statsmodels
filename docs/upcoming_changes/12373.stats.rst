@@ -1,0 +1,5 @@
+- ``std_prop``, ``power_proportions_2indep`` and
+  ``samplesize_proportions_2indep_onetail`` compute ``float16`` input in
+  double precision and give float Series for pandas nullable dtypes.
+  ``nobs1`` and ``nobs2`` of ``PowerProportionsResult`` are floats also for
+  an integer ``nobs1``; ``nobs2`` overflowed for an ``int8`` ``nobs1``. :pr:`12373`

@@ -117,7 +117,7 @@ _plot_ceres_residuals_doc = """
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> plot_ceres_residuals(results, 'poverty')
+    >>> fig = plot_ceres_residuals(results, 'poverty')
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_ceres_residuals.py
@@ -182,7 +182,7 @@ _plot_influence_doc = """
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> sm.graphics.influence_plot(results)
+    >>> fig = sm.graphics.influence_plot(results)
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_influence.py
@@ -221,7 +221,7 @@ _plot_leverage_resid2_doc = """
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> sm.graphics.plot_leverage_resid2(results)
+    >>> fig = sm.graphics.plot_leverage_resid2(results)
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_leverage_resid2.py

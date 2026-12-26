@@ -10,7 +10,8 @@ import warnings
 import numpy as np
 
 from statsmodels.iolib.openfile import get_file_obj
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def savetxt(fname, X, names=None, fmt="%.18e", delimiter=" "):
@@ -133,9 +134,15 @@ def savetxt(fname, X, names=None, fmt="%.18e", delimiter=" "):
 
     Examples
     --------
-    >>> savetxt('test.out', x, delimiter=',')   # x is an array
-    >>> savetxt('test.out', (x,y,z))   # x,y,z equal sized 1D arrays
-    >>> savetxt('test.out', x, fmt='%1.4e')   # use exponential notation
+    >>> from io import StringIO
+    >>> import numpy as np
+    >>> from statsmodels.iolib.api import savetxt
+    >>> x = np.array([1.0, 2.0, 3.0])
+    >>> y, z = 2 * x, 3 * x
+    >>> out = StringIO()  # a file name can be used instead
+    >>> savetxt(out, x, delimiter=',')   # x is an array
+    >>> savetxt(out, (x,y,z))   # x,y,z equal sized 1D arrays
+    >>> savetxt(out, x, fmt='%1.4e')   # use exponential notation
     """
 
     X = array_like(X, "X", dtype=None, maxdim=2)
@@ -168,7 +175,7 @@ def savetxt(fname, X, names=None, fmt="%.18e", delimiter=" "):
             "deprecated and will raise a ValueError after statsmodels 0.18 "
             "is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     # `fmt` can be a string with multiple insertion points or a list of formats.
@@ -198,7 +205,7 @@ def savetxt(fname, X, names=None, fmt="%.18e", delimiter=" "):
             "not used is deprecated and will raise a TypeError after "
             "statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     if isinstance(fmt, str):

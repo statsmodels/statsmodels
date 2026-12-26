@@ -347,7 +347,12 @@ def fit_constrained_wrap(model, constraints, start_params=None, **fit_kwds):
     # from statsmodels.base._constraints import fit_constrained
     # same pattern as in base.LikelihoodModel.t_test
     mgr = FormulaManager()
-    lc = mgr.get_linear_constraints(constraints, self.exog_names)
+    lc = mgr.get_linear_constraints(
+        constraints,
+        self.exog_names,
+        func=f"{type(self).__name__}.fit_constrained",
+        names="constraints",
+    )
     R, q = lc.constraint_matrix, lc.constraint_values
 
     # TODO: add start_params option, need access to tranformation
@@ -376,8 +381,10 @@ def fit_constrained_wrap(model, constraints, start_params=None, **fit_kwds):
         res._results.normalized_cov_params = None
 
     k_constr = len(q)
-    res._results.df_resid += k_constr
-    res._results.df_model -= k_constr
+    # not those of the unconstrained model adjusted by k_constr, whose exog
+    # can be collinear or have more columns than observations
+    res._results.df_resid = res_constr.df_resid
+    res._results.df_model = res_constr.df_model
     res._results.constraints = LinearConstraints.from_formula_parser(lc)
     res._results.k_constr = k_constr
     res._results.results_constrained = res_constr

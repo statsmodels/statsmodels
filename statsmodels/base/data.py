@@ -13,9 +13,14 @@ import numpy as np
 from pandas import DataFrame, MultiIndex, Series, isnull
 
 from statsmodels.tools._decorators import cache_readonly, cache_writable
+from statsmodels.tools._validation import match_by_labels, string_like
+from statsmodels.tools._validation.validation import _to_float
 import statsmodels.tools.data as data_util
 from statsmodels.tools.sm_exceptions import MissingDataError
-from statsmodels.tools.validation.validation import _to_float
+
+# The start of the error for endog and exog with different labels, which was
+# the whole message before they were matched by label
+_NOT_ALIGNED = "The indices for endog and exog are not aligned"
 
 
 def _asarray_2d_null_rows(x):
@@ -29,6 +34,42 @@ def _asarray_2d_null_rows(x):
     if x.ndim == 1:
         x = x[:, None]
     return np.any(isnull(x), axis=1)[:, None]
+
+
+def _match_endog_exog(endog, exog):
+    """
+    Match the rows of pandas endog and exog by their index
+
+    The rows are paired by the rule of ``match_by_labels``, always: exog with
+    the labels of endog in another order is reordered to endog, and other
+    labels raise a ValueError. A default index is paired by position and
+    gets the labels of the other, so that endog and exog have the same index.
+    Inputs that are not pandas objects are returned unchanged.
+    """
+    pandas_types = (Series, DataFrame)
+    if not (isinstance(endog, pandas_types) and isinstance(exog, pandas_types)):
+        return endog, exog
+    if endog.index.equals(exog.index):
+        return endog, exog
+    # endog is the reference, so that the rows of the results follow endog
+    match = match_by_labels(
+        exog,
+        names=["exog"],
+        func=_NOT_ALIGNED,
+        reference=endog.index,
+        reference_name="endog.index",
+        always=True,
+    )
+    exog = match.arrays[0]
+    labels = match.labels
+    # the sizes are checked later
+    if len(endog) == len(labels) and not endog.index.equals(labels):
+        endog = endog.set_axis(labels, axis=0)
+    # also when the labels are equal: reordered rows have the labels of endog
+    # without its freq, which a time series model reads from exog
+    if len(exog) == len(labels) and exog.index is not labels:
+        exog = exog.set_axis(labels, axis=0)
+    return endog, exog
 
 
 def _nan_rows(*arrs):
@@ -61,6 +102,7 @@ class ModelData:
             from statsmodels.tools.sm_exceptions import recarray_exception
 
             raise NotImplementedError(recarray_exception)
+        endog, exog = _match_endog_exog(endog, exog)
         if "model_spec" in kwargs:
             self.model_spec = kwargs.pop("model_spec")
         if "formula" in kwargs:
@@ -645,7 +687,7 @@ class PandasData(ModelData):
             and (hasattr(endog, "index") and hasattr(exog, "index"))
             and not self.orig_endog.index.equals(self.orig_exog.index)
         ):
-            raise ValueError("The indices for endog and exog are not aligned")
+            raise ValueError(_NOT_ALIGNED)
         super()._check_integrity()
 
     def _get_row_labels(self, arr):
@@ -763,10 +805,9 @@ def _make_exog_names(exog):
 
 def handle_missing(endog, exog=None, missing="none", **kwargs):
     klass = handle_data_class_factory(endog, exog)
-    if missing not in ("none", "drop", "raise"):
-        raise ValueError(
-            f"missing must be one of 'none', 'drop', or 'raise', got {missing!r}"
-        )
+    missing = string_like(
+        missing, "missing", options=("none", "drop", "raise"), lower=False
+    )
     if missing == "none":
         ret_dict = dict(endog=endog, exog=exog)
         ret_dict.update(kwargs)
@@ -814,10 +855,9 @@ def handle_data_class_factory(endog, exog):
 
 
 def handle_data(endog, exog, missing="none", hasconst=None, **kwargs):
-    if missing not in ("none", "drop", "raise"):
-        raise ValueError(
-            f"missing must be one of 'none', 'drop', or 'raise', got {missing!r}"
-        )
+    missing = string_like(
+        missing, "missing", options=("none", "drop", "raise"), lower=False
+    )
 
     # Convert Polars objects to pandas
     endog = data_util._to_pandas(endog)
@@ -831,3 +871,74 @@ def handle_data(endog, exog, missing="none", hasconst=None, **kwargs):
 
     klass = handle_data_class_factory(endog, exog)
     return klass(endog, exog=exog, missing=missing, hasconst=hasconst, **kwargs)
+
+
+def _match_extra_rows(
+    func, endog, extras, kwargs=None, square=(), reference_name="endog.index"
+):
+    """
+    Match the rows of pandas inputs of a model to the index of endog
+
+    The one place where the inputs with one row for each observation are
+    matched to row labels, also by ``covtype._match_model_rows``.
+
+    Parameters
+    ----------
+    func : str
+        The name of the model or function, for the messages.
+    endog : array_like or Index
+        The endog given to the model. Its index, before missing values are
+        handled, is the reference; extras of models whose endog is not a
+        pandas object are returned unchanged. An Index is the reference
+        itself.
+    extras : dict
+        The inputs with one row for each observation, by name.
+    kwargs : dict, optional
+        The keyword arguments of the model. Models created from a formula,
+        whose extras ``from_formula`` matches to the rows of the data, are
+        returned unchanged.
+    square : tuple of str
+        The names of the inputs whose columns belong to the observations as
+        well, such as a 2-d ``sigma``.
+    reference_name : str
+        The name of the reference, for the messages.
+
+    Returns
+    -------
+    dict
+        `extras`, with the pandas inputs reordered to the rows of `endog` if
+        they are matched. With the option ``future.match_labels`` off they
+        are unchanged, with a ``LabelMatchingWarning`` where matching would
+        change them. Inputs with one row, which some models broadcast, are
+        returned unchanged.
+    """
+    from pandas import Index
+
+    index = endog if isinstance(endog, Index) else getattr(endog, "index", None)
+    if not isinstance(index, Index) or (kwargs and "formula" in kwargs):
+        return extras
+    names = [
+        name
+        for name, value in extras.items()
+        if isinstance(value, (Series, DataFrame)) and len(value) != 1
+    ]
+    if not names:
+        return extras
+    from statsmodels.tools._validation import match_by_labels
+
+    axes = [
+        (0, 1) if name in square and np.ndim(extras[name]) == 2 else 0
+        for name in names
+    ]
+    match = match_by_labels(
+        *[extras[name] for name in names],
+        names=names,
+        func=func,
+        reference=index,
+        reference_name=reference_name,
+        axis=axes,
+        stacklevel=None,
+    )
+    out = dict(extras)
+    out.update(zip(names, match.arrays, strict=True))
+    return out

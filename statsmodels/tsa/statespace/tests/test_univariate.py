@@ -520,7 +520,7 @@ class TestMultivariateMixedMissingGeneralObsCov(
 
 class TestMultivariateVAR:
     @classmethod
-    def setup_class(cls, which="none", **kwargs):
+    def setup_class(cls, **kwargs):
         # Results
         path = Path(current_path).joinpath("results", "results_smoothing_generalobscov_R.csv")
         cls.desired = pd.read_csv(path)
@@ -530,19 +530,6 @@ class TestMultivariateVAR:
         dta.index = pd.date_range(start="1959-01-01",
                                   end="2009-7-01", freq="QS")
         obs = dta[["realgdp", "realcons", "realinv"]].diff().iloc[1:]
-
-        if which == "all":
-            obs.iloc[:50, :] = np.nan
-            obs.iloc[119:130, :] = np.nan
-        elif which == "partial":
-            obs.iloc[0:50, 0] = np.nan
-            obs.iloc[119:130, 0] = np.nan
-        elif which == "mixed":
-            obs.iloc[0:50, 0] = np.nan
-            obs.iloc[19:70, 1] = np.nan
-            obs.iloc[39:90, 2] = np.nan
-            obs.iloc[119:130, 0] = np.nan
-            obs.iloc[119:130, 2] = np.nan
 
         # Create the model
         mod = MLEModel(obs, k_states=3, k_posdef=3, **kwargs)

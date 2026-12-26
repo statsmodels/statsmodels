@@ -1103,9 +1103,16 @@ def test_predict():
     # Check that start=None gives start=0 and end=None gives end=nobs
     assert_equal(res.predict().forecasts.shape, (1, res.nobs))
 
-    # Check that dynamic=True begins dynamic prediction immediately
-    # TODO just a smoke test
-    res.predict(dynamic=True)
+    # Check that dynamic=True begins dynamic prediction immediately: from the
+    # start of the prediction each forecast is half of the previous one, while
+    # every one-step-ahead forecast would be 0.5
+    mod_ar = KalmanFilter(endog, k_states=1, initialization="approximate_diffuse")
+    mod_ar["design", :] = 1
+    mod_ar["transition", :] = 0.5
+    mod_ar["selection", :] = 1
+    mod_ar["state_cov", :] = 1
+    forecasts = mod_ar.filter().predict(start=3, dynamic=True).forecasts
+    assert_allclose(forecasts, [0.5 ** np.arange(1, 8)], rtol=1e-12)
 
     # Check that on success, PredictionResults object is returned
     prediction_results = res.predict(start=3, end=5)

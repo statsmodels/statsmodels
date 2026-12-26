@@ -833,7 +833,7 @@ class TestHamiltonAR1SwitchTVTP(MarkovAutoregression):
         super().setup_class(
             true, rgnp, k_regimes=2, order=1, exog_tvtp=exog_tvtp)
 
-    @pytest.mark.skip  # TODO(ChadFulton): give reason for skip
+    @pytest.mark.skip(reason="EM does not support exog_tvtp")
     def test_fit_em(self):
         pass
 
@@ -871,11 +871,11 @@ class TestFilardo(MarkovAutoregression):
             true, endog, k_regimes=2, order=4, switching_ar=False,
             exog_tvtp=exog_tvtp)
 
-    @pytest.mark.skip  # TODO(ChadFulton): give reason for skip
-    def test_fit(self, **kwargs):
-        pass
+    def test_fit(self):
+        # The default start_params lead to a local maximum, llf = -592.0
+        super().test_fit(start_params=0.8 * self.true["params"])
 
-    @pytest.mark.skip  # TODO(ChadFulton): give reason for skip
+    @pytest.mark.skip(reason="EM does not support exog_tvtp")
     def test_fit_em(self):
         pass
 
@@ -910,17 +910,19 @@ class TestFilardoPandas(MarkovAutoregression):
             "llf_fit_em": -586.5718
         }
         endog = cls.mar_filardo["dlip"].iloc[1:]
+        # The leading indicator of the previous month, labelled with the
+        # months of endog
         exog_tvtp = add_constant(
-            cls.mar_filardo["dmdlleading"].iloc[:-1])
+            cls.mar_filardo["dmdlleading"].iloc[:-1]).set_axis(endog.index)
         super().setup_class(
             true, endog, k_regimes=2, order=4, switching_ar=False,
             exog_tvtp=exog_tvtp)
 
-    @pytest.mark.skip  # TODO(ChadFulton): give reason for skip
-    def test_fit(self, **kwargs):
-        pass
+    def test_fit(self):
+        # The default start_params lead to a local maximum, llf = -592.0
+        super().test_fit(start_params=0.8 * self.true["params"])
 
-    @pytest.mark.skip  # TODO(ChadFulton): give reason for skip
+    @pytest.mark.skip(reason="EM does not support exog_tvtp")
     def test_fit_em(self):
         pass
 
@@ -1816,3 +1818,25 @@ def test_ar2_with_zero_second_lag_equals_ar1(trend, switching_variance):
         res1.smoothed_marginal_probabilities,
         rtol=1e-8,
     )
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+def test_order_numpy_int_scalar(int_type):
+    # A NumPy integer order kept its dtype in the index arithmetic. With 300
+    # observations int8 overflowed, and uint8 wrapped around, so that
+    # fittedvalues raised NotImplementedError
+    rng = np.random.default_rng(3)
+    endog = 1.0 + 2.0 * ((np.arange(300) // 25) % 2) + rng.standard_normal(300)
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=2)
+    params = mod.start_params
+    expected = mod.smooth(params)
+    res = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=int_type(2)
+    ).smooth(params)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(
+        res.smoothed_marginal_probabilities,
+        expected.smoothed_marginal_probabilities,
+        rtol=1e-12,
+    )
+    assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-12)

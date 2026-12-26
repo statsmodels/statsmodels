@@ -10,8 +10,9 @@ from scipy import stats
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools.validation import array_like, is_bool_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation import array_like, is_bool_like, string_like
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _get_covariance(model, robust):
@@ -89,13 +90,12 @@ def _test_columns(test, pr_test):
     return [] if test is None else [test, pr_test]
 
 
-def _check_robust(robust, typ, stacklevel):
+def _check_robust(robust, typ):
     """
     Validate the robust option of anova_lm for a table of type typ
 
     Returns robust in lower case, or None. Type I tables, which include the
-    model comparisons, do not use a robust covariance. stacklevel is that of
-    the deprecation warning of robust=False, issued by the caller's caller.
+    model comparisons, do not use a robust covariance.
     """
     type1 = typ in [1, "I"]
     if type1 and is_bool_like(robust, strict=True) and not robust:
@@ -106,7 +106,7 @@ def _check_robust(robust, typ, stacklevel):
             "a TypeError after statsmodels 0.18 is released. Use robust=None, "
             "the default, to keep the current table and silence this warning.",
             FutureWarning,
-            stacklevel=stacklevel,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return None
     robust = string_like(
@@ -201,7 +201,7 @@ def anova_single(model, **kwargs):
     test = _check_test(kwargs.get("test", "F"), single=True)
     typ = kwargs.get("typ", 1)
     # anova_single is called by anova_lm
-    robust = _check_robust(kwargs.get("robust", None), typ, stacklevel=4)
+    robust = _check_robust(kwargs.get("robust", None), typ)
 
     # The sums of squares of WLS and GLS models are those of the whitened
     # data, as is the residual sum of squares, ssr
@@ -469,7 +469,7 @@ def anova2_lm_single(model, model_spec, n_rows, test, pr_test, robust):
 
     table = DataFrame(np.zeros((n_rows, len(names))), columns=names)
     robust_cov = _get_covariance(model, robust)
-    scale = model.ssr / model.df_resid
+    scale = np.divide(model.ssr, model.df_resid)
     col_order = []
     index = []
     for i, term in enumerate(terms_info):
@@ -572,7 +572,7 @@ def anova3_lm_single(model, model_spec, n_rows, test, pr_test, robust):
 
     table = DataFrame(np.zeros((n_rows, len(names))), columns=names)
     cov = _get_covariance(model, robust)
-    scale = model.ssr / model.df_resid
+    scale = np.divide(model.ssr, model.df_resid)
     index = []
     for i, term in enumerate(terms_info):
         # grab term, hypothesis is that term == 0
@@ -787,6 +787,11 @@ def anova_lm(*args, **kwargs):
     ...                 data=data).fit()
     >>> table = sm.stats.anova_lm(moore_lm, typ=2) # Type 2 Anova DataFrame
     >>> print(table)
+                                                   sum_sq    df          F    PR(>F)
+    C(fcategory, Sum)                           11.614700   2.0   0.276958  0.759564
+    C(partner_status, Sum)                     212.213778   1.0  10.120692  0.002874
+    C(fcategory, Sum):C(partner_status, Sum)   175.488928   2.0   4.184623  0.022572
+    Residual                                   817.763961  39.0        NaN       NaN
     """
     typ = kwargs.get("typ", 1)
 
@@ -801,7 +806,7 @@ def anova_lm(*args, **kwargs):
             f"Multiple models only supported for type I. Got type {typ!s}"
         )
     # model comparisons are Type I tables, which do not use robust
-    _check_robust(kwargs.get("robust", None), 1, stacklevel=3)
+    _check_robust(kwargs.get("robust", None), 1)
 
     test = _check_test(kwargs.get("test", "F"), single=False)
     scale = kwargs.get("scale", None)
@@ -1090,7 +1095,7 @@ class AnovaRM:
                 if str(key) == ":".join(factors[:-1]) or (
                     str(key) + ":" + subject not in term_slices
                 ):
-                    mse = ssr / df_resid
+                    mse = np.divide(ssr, df_resid)
                     df2 = df_resid
                 else:
                     ssr1, df_resid1 = _ssr_reduced_model(

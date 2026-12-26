@@ -726,7 +726,57 @@ class CheckFREDManufacturing(CheckVARMAX):
         cls.results = cls.model.smooth(true["params"], cov_type=cov_type)
 
 
-class TestVARMA(CheckFREDManufacturing):
+class CheckFREDRestricted(CheckFREDManufacturing):
+    # Stata estimates restricted models. cls.model is generic, with zeros in
+    # some params, so the tests below fix the zeros.
+
+    @classmethod
+    def setup_class(cls, true, order, **kwargs):
+        super().setup_class(true, order, **kwargs)
+        params = np.asarray(true["params"])
+        cls.free = params != 0
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", EstimationWarning)
+            cls.restricted = varmax.VARMAX(
+                cls.model.data.orig_endog,
+                order=order,
+                enforce_stationarity=False,
+                enforce_invertibility=False,
+                **kwargs,
+            )
+        names = np.asarray(cls.restricted.param_names)[~cls.free]
+        cls.fixed = dict.fromkeys(names, 0.0)
+        with cls.restricted.fix_params(cls.fixed):
+            cls.res_restricted = cls.restricted.smooth(params[cls.free])
+        cls.var_oim = np.asarray(true["var_oim"])[cls.free]
+
+    @pytest.mark.thread_unsafe
+    def test_mle(self):
+        with self.restricted.fix_params(self.fixed):
+            res = self.restricted.fit(method="nm", maxiter=1000, disp=False)
+            start_params = np.asarray(res.params)[self.free]
+            res = self.restricted.fit(start_params, maxiter=1000, disp=False)
+        assert_allclose(res.llf, self.true["loglike"], rtol=1e-7)
+
+    @pytest.mark.thread_unsafe
+    def test_bse_approx(self):
+        var = np.diag(self.res_restricted._cov_params_approx())[self.free]
+        assert_allclose(var, self.var_oim, rtol=1e-3)
+
+    @pytest.mark.thread_unsafe
+    def test_bse_oim(self):
+        # The information matrix is another estimate of the covariance
+        var = np.diag(self.res_restricted._cov_params_oim())[self.free]
+        assert_allclose(var, self.var_oim, rtol=0.5)
+
+    def test_aic(self):
+        assert_allclose(self.res_restricted.aic, self.true["aic"], atol=1e-3)
+
+    def test_bic(self):
+        assert_allclose(self.res_restricted.bic, self.true["bic"], atol=1e-3)
+
+
+class TestVARMA(CheckFREDRestricted):
     """
     Test against the sspace VARMA example with some params set to zeros.
     """
@@ -742,34 +792,6 @@ class TestVARMA(CheckFREDManufacturing):
         ]
 
         super().setup_class(true, order=(1, 1), trend="n", error_cov_type="diagonal")
-
-    def test_mle(self):
-        # Since the VARMA model here is generic (we're just forcing zeros
-        # in some params) whereas Stata's is restricted, the MLE test is not
-        # meaninful
-        pass
-
-    @pytest.mark.skip("Known failure: standard errors do not match.")
-    def test_bse_approx(self):
-        # Standard errors do not match Stata's
-        pass
-
-    @pytest.mark.skip("Known failure: standard errors do not match.")
-    def test_bse_oim(self):
-        # Standard errors do not match Stata's
-        pass
-
-    def test_aic(self):
-        # Since the VARMA model here is generic (we're just putting in zeros
-        # for some params), Stata assumes a different estimated number of
-        # parameters; hence the aic and bic, will be off
-        pass
-
-    def test_bic(self):
-        # Since the VARMA model here is generic (we're just putting in zeros
-        # for some params), Stata assumes a different estimated number of
-        # parameters; hence the aic and bic, will be off
-        pass
 
     def test_predict(self):
         super().test_predict(end="2009-05-01", atol=1e-4)
@@ -823,7 +845,7 @@ class TestVARMA(CheckFREDManufacturing):
             assert re.search(f"{names[i]} +{forg(params[i], prec=4)}", table)
 
 
-class TestVMA1(CheckFREDManufacturing):
+class TestVMA1(CheckFREDRestricted):
     """
     Test against the sspace VARMA example with some params set to zeros.
     """
@@ -837,34 +859,6 @@ class TestVMA1(CheckFREDManufacturing):
         ]
 
         super().setup_class(true, order=(0, 1), trend="n", error_cov_type="diagonal")
-
-    def test_mle(self):
-        # Since the VARMA model here is generic (we're just forcing zeros
-        # in some params) whereas Stata's is restricted, the MLE test is not
-        # meaninful
-        pass
-
-    @pytest.mark.skip("Known failure: standard errors do not match.")
-    def test_bse_approx(self):
-        # Standard errors do not match Stata's
-        pass
-
-    @pytest.mark.skip("Known failure: standard errors do not match.")
-    def test_bse_oim(self):
-        # Standard errors do not match Stata's
-        pass
-
-    def test_aic(self):
-        # Since the VARMA model here is generic (we're just putting in zeros
-        # for some params), Stata assumes a different estimated number of
-        # parameters; hence the aic and bic, will be off
-        pass
-
-    def test_bic(self):
-        # Since the VARMA model here is generic (we're just putting in zeros
-        # for some params), Stata assumes a different estimated number of
-        # parameters; hence the aic and bic, will be off
-        pass
 
     def test_predict(self):
         super().test_predict(end="2009-05-01", atol=1e-4)
@@ -1772,6 +1766,53 @@ def test_summary_measurement_variance_equation(k_endog):
     assert_allclose(res.params.iloc[-k_endog:], meas, rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "trend, trend_names",
+    [
+        ("c", ["intercept"]),
+        ("t", ["drift"]),
+        ("ct", ["intercept", "drift"]),
+        ([1, 0, 1], ["intercept", "trend.2"]),
+    ],
+    ids=["c", "t", "ct", "polynomial"],
+)
+def test_summary_trend_equation(trend, trend_names):
+    # Each equation table shows the trend terms of its own equation. The
+    # trend parameters are ordered by equation (intercept.inv, drift.inv,
+    # intercept.inc, ...), and with more than one trend term the tables
+    # showed the intercepts of all equations in the first table, the drifts
+    # in the second, and so on. The parameter values differ and are exact at
+    # the four decimals of the table.
+    rng = np.random.default_rng(20261223)
+    names = ["inv", "inc", "consump"]
+    endog = pd.DataFrame(rng.standard_normal((40, 3)), columns=names)
+    mod = varmax.VARMAX(endog, order=(1, 0), trend=trend)
+    k_trend = len(trend_names)
+    expected_names = [f"{term}.{name}" for name in names for term in trend_names]
+    assert_equal(mod.param_names[: 3 * k_trend], expected_names)
+    params = np.r_[
+        0.0625 * np.arange(1, 3 * k_trend + 1),
+        0.25 * np.eye(3).ravel(),
+        [1.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+    ]
+    res = mod.smooth(params)
+    tables = {str(table.title): table for table in res.summary().tables}
+    for name in names:
+        table = tables[f"Results for equation {name}"]
+        # The trend and AR parameters of the equation
+        eq_names = [
+            param_name
+            for param_name in mod.param_names[: 3 * k_trend + 9]
+            if param_name.endswith(f".{name}")
+        ]
+        assert_equal(len(eq_names), k_trend + 3)
+        rows = table.data[1:]
+        labels = [row[0].strip() for row in rows]
+        assert_equal(labels, [param_name.rsplit(".", 1)[0] for param_name in eq_names])
+        values = [float(row[1]) for row in rows]
+        assert_allclose(values, res.params[eq_names].to_numpy(), rtol=1e-12)
+
+
 def test_univariate():
     # A univariate VAR(1) with a constant is the SARIMAX AR(1) with a constant
     # (the VARMAX parameter is the standard deviation of the error)
@@ -1865,3 +1906,71 @@ def test_filtered_timing_exog_trend(spec, measurement_error):
     desired = desired.get_forecast(3, **forecast_kwargs)
     assert_allclose(fcast.predicted_mean, desired.predicted_mean, rtol=1e-10)
     assert_allclose(fcast.var_pred_mean, desired.var_pred_mean, rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_pandas", [True, False])
+def test_start_params_variable_without_observations(use_pandas):
+    # Without an observed value of a variable, the starting parameters cannot
+    # be computed: a clear error, instead of the error of the VAR fitted to no
+    # observations ("maxlags must be smaller than the number of observations")
+    endog = np.random.default_rng(20261221).standard_normal((40, 3))
+    endog[:, 1] = np.nan
+    name = "y2"
+    if use_pandas:
+        endog = pd.DataFrame(endog, columns=["a", "b", "c"])
+        name = "b"
+    mod = varmax.VARMAX(endog, order=(1, 0))
+    match = rf"the variable\(s\) \['{name}'\] have no observed values"
+    with pytest.raises(ValueError, match=match):
+        _ = mod.start_params
+    with pytest.raises(ValueError, match=match):
+        mod.fit(disp=False)
+
+
+def test_variable_without_observations_given_params():
+    # With given parameters, a model with a variable without observations
+    # still filters and smooths. When the variable's error is uncorrelated
+    # with the others and it does not enter their equations, the model of the
+    # observed variables is the VAR of those variables alone
+    rng = np.random.default_rng(20261222)
+    data = rng.standard_normal((40, 3))
+    data[1:] += 0.5 * data[:-1]
+    data[:, 1] = np.nan
+    # A missing value of an observed variable, which the filter predicts
+    data[10, 0] = np.nan
+    endog = pd.DataFrame(data, columns=["a", "b", "c"])
+    mod = varmax.VARMAX(endog, order=(1, 0))
+    mod_ac = varmax.VARMAX(endog[["a", "c"]], order=(1, 0))
+    params_ac = pd.Series(
+        [0.1, -0.2, 0.5, 0.1, -0.2, 0.4, 1.2, 0.3, 0.9], index=mod_ac.param_names
+    )
+    params = pd.Series(0.0, index=mod.param_names)
+    params[params_ac.index] = params_ac
+    params[["intercept.b", "L1.b.b", "sqrt.var.b"]] = [0.3, 0.6, 1.5]
+
+    res = mod.smooth(params.to_numpy())
+    res_ac = mod_ac.smooth(params_ac.to_numpy())
+    assert np.isfinite(res_ac.llf)
+    assert_allclose(res.llf, res_ac.llf, rtol=1e-12)
+    assert_allclose(res.filtered_state[[0, 2]], res_ac.filtered_state, rtol=1e-10)
+    assert_allclose(res.smoothed_state[[0, 2]], res_ac.smoothed_state, rtol=1e-10)
+    # The smoothed missing variable is its unconditional mean, 0.3 / (1 - 0.6)
+    assert_allclose(res.smoothed_state[1], 0.75, rtol=1e-10)
+
+
+def test_start_params_partially_missing():
+    # Missing values of a variable with observed values are interpolated
+    # (linearly inside the sample, the nearest observed value at either end),
+    # so the starting parameters are those of the filled data
+    rng = np.random.default_rng(20261223)
+    filled = rng.standard_normal((40, 2))
+    filled[1:] += 0.5 * filled[:-1]
+    endog = filled.copy()
+    endog[:3, 0] = endog[-2:, 0] = endog[20:22, 1] = np.nan
+    filled[:3, 0] = filled[3, 0]
+    filled[-2:, 0] = filled[-3, 0]
+    step = (filled[22, 1] - filled[19, 1]) / 3
+    filled[20:22, 1] = filled[19, 1] + step * np.array([1.0, 2.0])
+    start_params = varmax.VARMAX(endog, order=(1, 0)).start_params
+    desired = varmax.VARMAX(filled, order=(1, 0)).start_params
+    assert_allclose(start_params, desired, rtol=1e-12)

@@ -1,0 +1,3 @@
+- ``nonequivalence_poisson_2indep`` returns the statistic of the one-sided test
+  with the smaller p-value, which gives the p-value; it returned the statistic
+  of the other one-sided test. P-values are unchanged. :pr:`12409`

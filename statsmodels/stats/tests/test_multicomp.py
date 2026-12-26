@@ -1581,3 +1581,17 @@ def test_tukeyhsd():
     # check p-values (divergence of high values is expected)
     small_pvals_idx = [2, 5, 7, 9]
     assert_allclose(myres[8][small_pvals_idx], res[small_pvals_idx, 3], rtol=1e-5)
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8])
+def test_tukeyhsd_small_integer_means(dtype):
+    # the differences of small integer means wrapped around
+    means = np.array([10, 100, 50], dtype=dtype)
+    if dtype is np.int8:
+        means[0] = -100
+    res = tukeyhsd(means, 10, 400.0)
+    expected = tukeyhsd(means.astype(float), 10, 400.0)
+    first = float(means[0])
+    assert_allclose(res[2], [100 - first, 50 - first, -50], rtol=1e-15)
+    assert_allclose(res[4], expected[4], rtol=1e-14)
+    assert_equal(res[1], expected[1])

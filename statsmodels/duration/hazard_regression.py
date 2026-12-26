@@ -23,20 +23,24 @@ import warnings
 import numpy as np
 
 from statsmodels.base import model
+from statsmodels.base.covtype import _drop_missing_rows_cov_kwds
 import statsmodels.base.model as base
 from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import (
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 _predict_docstring = """
     Returns predicted values from the proportional hazards
@@ -98,6 +102,12 @@ _predict_docstring = """
        pred_type 'surv' or 'cumhaz', a list of `endog` values or a pandas
        Series `endog` or `offset` with an index other than 0, ..., n - 1
        raised an error, and a list of `strata` values gave NaN.
+
+    .. versionchanged:: 0.16.0
+
+       A DataFrame `exog` is used as an ndarray. Before, ``PHReg.predict``
+       returned its `standard_errors` as a Series, with 0 instead of NaN in
+       the rows of `exog` that hold NaN.
 """
 
 _predict_params_doc = """
@@ -725,6 +735,9 @@ class PHReg(model.LikelihoodModel):
        released.
     """
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("status", "entry", "strata", "offset", "weights")
+
     def __init__(
         self,
         endog,
@@ -742,6 +755,22 @@ class PHReg(model.LikelihoodModel):
         # Unknown keywords would otherwise be swallowed silently, e.g.
         # ``event`` (a typo for ``status``), see GH 7741
         self._check_kwargs(kwargs)
+        from statsmodels.base.data import _match_extra_rows
+
+        extras = _match_extra_rows(
+            type(self).__name__,
+            endog,
+            {
+                "status": status,
+                "entry": entry,
+                "strata": strata,
+                "offset": offset,
+                "weights": weights,
+            },
+            kwargs,
+        )
+        status, entry, strata = extras["status"], extras["entry"], extras["strata"]
+        offset, weights = extras["offset"], extras["weights"]
 
         # With a formula, endog has already lost the rows with missing values
         # and missing_idx has one entry per original row.
@@ -926,7 +955,7 @@ class PHReg(model.LikelihoodModel):
                 warnings.warn(
                     "PHReg formulas should not include any '0' or '1' terms",
                     SpecificationWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         advance_eval_env(kwargs)
         mod = super().from_formula(
@@ -956,7 +985,16 @@ class PHReg(model.LikelihoodModel):
         groups : array_like, optional
             Labels indicating groups of observations that may be
             dependent.  If present, the standard errors account for
-            this dependence. Does not affect fitted values.
+            this dependence. Does not affect fitted values. If the model
+            dropped rows with missing values (``missing="drop"``), `groups`
+            can have one value for each row of the data or one for each
+            observation that is used.
+
+            .. versionchanged:: 0.16.0
+
+               The dropped rows are removed from `groups`. Before, `groups`
+               with one value for each row of the data raised a
+               ``ValueError``.
         **args
             Keyword arguments passed to the optimizer of
             `LikelihoodModel.fit`, for example `method`, `maxiter` and
@@ -968,8 +1006,8 @@ class PHReg(model.LikelihoodModel):
             Returns a results instance.
         """
 
-        # TODO process for missing values
         if groups is not None:
+            groups = _drop_missing_rows_cov_kwds(self, {"groups": groups})["groups"]
             if len(groups) != len(self.endog):
                 msg = f"len(groups) = {len(groups):d} and len(endog) = {len(self.endog):d} differ"
                 raise ValueError(msg)
@@ -2116,7 +2154,7 @@ class PHReg(model.LikelihoodModel):
         endog = array_like(endog, "endog", ndim=1, optional=True)
         strata = array_like(strata, "strata", dtype=None, ndim=1, optional=True)
         offset = array_like(offset, "offset", ndim=1, optional=True)
-        exog = _to_float(exog)
+        exog = array_like(exog, "exog", optional=True)
 
         class bunch:
             predicted_values = None
@@ -2252,7 +2290,7 @@ class PHReg(model.LikelihoodModel):
                 "statsmodels 0.18 is released, a scale other than 1 will "
                 "raise a ValueError.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         surv = self.surv
@@ -2736,7 +2774,7 @@ class rv_discrete_float:
                 "After statsmodels 0.18 is released, a value of n other "
                 f"than {n_dist} will raise a ValueError.",
                 FutureWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         n = n_dist
         rng = check_random_state(rng, deprecated=True)

@@ -5,7 +5,9 @@ import numpy as np
 import numpy.random
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pytest
+from scipy import stats
 
+import statsmodels.api as sm
 import statsmodels.formula
 from statsmodels.formula._manager import HAVE_FORMULAIC, HAVE_PATSY
 import statsmodels.stats.contrast as smc
@@ -55,13 +57,24 @@ class TestContrast:
         term = np.column_stack((noise, self.X[:, 2]))
         c = Contrast(term, self.X)
         assert_equal(c.contrast_matrix.shape, (10,))
-
-    # TODO: this should actually test the value of the contrast, not only its dimension
+        # noise is orthogonal to X, so only the column X[:, 2] is left. A
+        # contrast is determined up to its scale.
+        assert c.rank == 1
+        matrix = c.contrast_matrix
+        # atol: the other entries are zero up to rounding
+        assert_allclose(matrix / matrix[2], np.eye(10)[2], rtol=0, atol=1e-12)
 
     def test_estimable(self):
+        # The term is a column of X2, so it is estimable although X2 is not of
+        # full rank. The minimum norm solution splits it between the two equal
+        # columns.
         X2 = np.column_stack((self.X, self.X[:, 5]))
-        Contrast(self.X[:, 5], X2)
-        # TODO: I do not think this should be estimable?  isestimable correct?
+        c = Contrast(self.X[:, 5], X2)
+        expected = np.zeros(11)
+        expected[[5, 10]] = 0.5
+        # atol: the other entries are zero up to rounding
+        assert_allclose(c.contrast_matrix, expected, rtol=0, atol=1e-12)
+        assert c.rank == 1
 
 
 def _kidney_ols(term="C(Weight)"):
@@ -440,6 +453,46 @@ def test_contrast_results_normal_statistic_types(statistic):
 
     cr = smc.ContrastResults(statistic=np.nan, distribution="norm")
     assert np.isnan(cr.pvalue)
+
+
+@pytest.mark.parametrize("use_t", [True, False])
+@pytest.mark.parametrize("k_constraints", [1, 2])
+def test_t_test_shapes(k_constraints, use_t):
+    # one restriction gives 1-d arrays, as several restrictions do
+    rng = np.random.default_rng(12345)
+    exog = sm.add_constant(rng.standard_normal((50, 2)))
+    res = sm.OLS(exog.sum(1) + rng.standard_normal(50), exog).fit()
+
+    tt = res.t_test(np.eye(3)[:k_constraints], use_t=use_t)
+    for name in ("effect", "sd", "tvalue", "statistic", "pvalue"):
+        assert np.shape(getattr(tt, name)) == (k_constraints,), name
+    assert tt.conf_int().shape == (k_constraints, 2)
+    assert_allclose(tt.sd, res.bse[:k_constraints], rtol=1e-12)
+    assert_allclose(tt.tvalue, res.tvalues[:k_constraints], rtol=1e-12)
+    dist = stats.t(res.df_resid) if use_t else stats.norm
+    assert_allclose(tt.pvalue, 2 * dist.sf(np.abs(tt.tvalue)), rtol=1e-12)
+    table = tt.summary_frame()
+    assert table.shape == (k_constraints, 6)
+    assert_allclose(table["std err"], tt.sd, rtol=1e-12)
+
+
+@pytest.mark.parametrize("use_f", [True, False])
+@pytest.mark.parametrize("k_constraints", [1, 2])
+def test_wald_test_shapes(k_constraints, use_f):
+    # the statistic and the p-value are floats, or (1,) with scalar=False
+    rng = np.random.default_rng(12345)
+    exog = sm.add_constant(rng.standard_normal((50, 2)))
+    res = sm.OLS(exog.sum(1) + rng.standard_normal(50), exog).fit()
+    r_matrix = np.eye(3)[:k_constraints]
+
+    wt = res.wald_test(r_matrix, use_f=use_f)
+    assert type(wt.statistic) is float
+    assert type(wt.pvalue) is float
+    wt_arr = res.wald_test(r_matrix, use_f=use_f, scalar=False)
+    assert wt_arr.statistic.shape == (1,)
+    assert wt_arr.pvalue.shape == (1,)
+    assert_allclose(wt_arr.statistic, wt.statistic, rtol=1e-12)
+    assert_allclose(wt_arr.pvalue, wt.pvalue, rtol=1e-12)
 
 
 def test_contrast_results_empty_str_repr():

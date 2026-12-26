@@ -39,11 +39,6 @@ from statsmodels.stats.nonparametric import (
 from statsmodels.tools.testing import Holder
 
 
-def _expand_table(table):
-    """expand a 2 by 2 contingency table to observations"""
-    return np.repeat([[1, 1], [1, 0], [0, 1], [0, 0]], table.ravel(), axis=0)
-
-
 def test_mcnemar_exact():
     f_obs1 = np.array([[101, 121], [59, 33]])
     f_obs2 = np.array([[101, 70], [59, 33]])
@@ -409,6 +404,20 @@ def test_rank_compare_ord_column_counts(column):
     # a row of counts is not squeezed
     with pytest.raises(ValueError, match="count1 is required to have ndim 1"):
         rank_compare_2ordinal(np.array(new)[None, :], active)
+
+
+@pytest.mark.parametrize(
+    "count1, count2", [([3, 7, 12], [5]), ([5], [3, 7, 12]), ([3, 7, 12], [5, 6])]
+)
+def test_rank_compare_ord_length_mismatch(count1, count2):
+    # a single count was broadcast against the categories of the other sample
+    # and gave prob1 = 0.5, other lengths raised a broadcasting error
+    msg = (
+        "count1 and count2 must have the same number of categories, got "
+        f"{len(count1)} and {len(count2)}"
+    )
+    with pytest.raises(ValueError, match=msg):
+        rank_compare_2ordinal(count1, count2)
 
 
 def test_rank_compare_ord():

@@ -1,0 +1,3 @@
+- ``PHReg.fit`` accepts ``groups`` with one value for each row of the data
+  when rows with missing values are dropped, instead of raising
+  ``ValueError``. :pr:`12549`

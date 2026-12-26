@@ -61,7 +61,6 @@ def load_pandas():
     The nile Dataset instance does not contain an exog attribute.
     """
     data = _get_data()
-    # TODO: time series
     endog = data["volume"].set_axis(data["year"].astype(int))
     dataset = du.Dataset(data=data, names=list(data.columns), endog=endog, endog_name="volume")
     return dataset

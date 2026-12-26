@@ -1,6 +1,6 @@
 import numpy as np
 
-from statsmodels.tools.validation import PandasWrapper, array_like, float_like
+from statsmodels.tools._validation import PandasWrapper, array_like, float_like
 from statsmodels.tsa.filters.filtertools import CycleTrendResult
 
 # the data is sampled quarterly, so cut-off frequency of 18
@@ -78,7 +78,7 @@ def cffilter(x, low=6, high=32, drift=True):
 
     >>> import matplotlib.pyplot as plt
     >>> fig, ax = plt.subplots()
-    >>> cf_cycles.plot(ax=ax, style=['r--', 'b-'])
+    >>> ax = cf_cycles.plot(ax=ax, style=['r--', 'b-'])
     >>> plt.show()
 
     .. plot:: plots/cff_plot.py

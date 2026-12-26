@@ -9,13 +9,14 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     dict_like,
     float_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from .table import SimpleTable
 from .tableformatting import fmt_latex, fmt_txt
@@ -376,7 +377,18 @@ def summary_model(results):
         dependent variable and the number of observations. Keys that
         cannot be constructed for the given results instance (for example
         because the underlying attribute does not exist) are omitted.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       "Df Model:" and "Df Residuals:" show degrees of freedom that are not
+       integers, such as the effective degrees of freedom of a penalized
+       model, with two decimals, as ``summary`` does. Before, they were
+       truncated to an integer.
     """
+    # summary imports this module
+    from statsmodels.iolib.summary import d_or_f
 
     def time_now(*args, **kwds):
         now = dt.datetime.now()
@@ -389,8 +401,8 @@ def summary_model(results):
     info["Dependent Variable:"] = lambda x: x.model.endog_names
     info["Date:"] = time_now
     info["No. Observations:"] = lambda x: f"{int(x.nobs):#6d}"
-    info["Df Model:"] = lambda x: f"{int(x.df_model):#6d}"
-    info["Df Residuals:"] = lambda x: f"{int(x.df_resid):#6d}"
+    info["Df Model:"] = lambda x: d_or_f(x.df_model)
+    info["Df Residuals:"] = lambda x: d_or_f(x.df_resid)
     info["Converged:"] = lambda x: x.mle_retvals["converged"]
     info["No. Iterations:"] = lambda x: x.mle_retvals["iterations"]
     info["Method:"] = lambda x: x.method
@@ -499,7 +511,7 @@ def summary_params(results, yname=_UNUSED, xname=None, alpha=.05, use_t=True,
                 "deprecated and will be removed after statsmodels 0.18 is "
                 "released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
     alpha = float_like(alpha, "alpha")
     use_t = bool_like(use_t, "use_t")
@@ -508,7 +520,7 @@ def summary_params(results, yname=_UNUSED, xname=None, alpha=.05, use_t=True,
             f"alpha must be in the interval (0, 1), got {alpha}. This will "
             "raise a ValueError after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     xname = array_like(xname, "xname", dtype=None, ndim=1, optional=True)
 
@@ -677,7 +689,7 @@ def _name_list(names, name):
             f"no names for now and this will raise a TypeError after "
             f"statsmodels 0.18 is released. Use None or an empty list.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return []
     # a str is one name: array_like makes it a 1-element array
@@ -760,7 +772,7 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
                 "None for now and this will raise a TypeError after "
                 "statsmodels 0.18 is released. Use None or an empty dict.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             info_dict = None
     info_dict = dict_like(info_dict, "info_dict", optional=True)
@@ -781,7 +793,7 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
             "names are ignored for now and this will raise a ValueError "
             "after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     cols = [_col_params(x, stars=stars, float_format=float_format,

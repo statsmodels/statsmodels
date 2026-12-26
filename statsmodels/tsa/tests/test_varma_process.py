@@ -10,6 +10,10 @@ _Var is deprecated and will be removed after statsmodels 0.17. Until then
 it is checked against statsmodels.tsa.api.VAR without a trend.
 
 varfilter is checked against explicit loops over its documented formula.
+
+varfilter, varinversefilter, vargenerate, padone, trimone, ar2full and ar2lhs
+are deprecated and will be removed after statsmodels 0.18. Until then they
+are checked as before, with the FutureWarning.
 """
 
 from statsmodels.compat.python import PYTHON_IMPL_WASM
@@ -23,12 +27,22 @@ from statsmodels.tsa.api import VAR
 from statsmodels.tsa.varma_process import (
     VarmaPoly,
     _Var,
+    ar2full,
+    ar2lhs,
     padone,
     trimone,
     varfilter,
+    vargenerate,
+    varinversefilter,
 )
+from statsmodels.tsa.vector_ar.var_model import VARProcess
 
 VAR_DEPRECATED = "_Var is deprecated"
+
+
+def warns_deprecated(name):
+    match = f"{name} in statsmodels.tsa.varma_process is not used by statsmodels"
+    return pytest.warns(FutureWarning, match=match)
 
 ar23 = np.array(
     [
@@ -223,7 +237,9 @@ def test_varfilter_3d_example():
     x = np.arange(10.0).reshape(5, 2)
     a = [[[1.0, 0.0], [0.0, 1.0]], [[0.5, 0.0], [0.0, 0.0]]]
     expected = x[1:] + np.c_[0.5 * x[:-1, 0], np.zeros(4)]
-    assert_allclose(varfilter(x, a), expected, rtol=1e-12)
+    with warns_deprecated("varfilter"):
+        y = varfilter(x, a)
+    assert_allclose(y, expected, rtol=1e-12)
 
 
 @pytest.mark.parametrize("nvars", [1, 2, 3])
@@ -244,7 +260,8 @@ def test_varfilter(case, nlags, nvars):
     }[case]
     a = rng.standard_normal(shape)
     expected = _varfilter_loop(x, a)
-    y = varfilter(x, a)
+    with warns_deprecated("varfilter"):
+        y = varfilter(x, a)
     assert y.shape == expected.shape
     assert_allclose(y, expected, rtol=1e-10)
 
@@ -256,7 +273,8 @@ def test_varfilter_lists_and_1d_x(ndim):
     x = rng.standard_normal(15)
     a = rng.standard_normal((3,) + (1,) * (ndim - 1))
     expected = _varfilter_loop(x, a)
-    y = varfilter(x.tolist(), a.tolist())
+    with warns_deprecated("varfilter"):
+        y = varfilter(x.tolist(), a.tolist())
     assert y.shape == (13, 1)
     assert_allclose(y, expected, rtol=1e-10)
 
@@ -266,7 +284,8 @@ def test_varfilter_pandas_x(convert):
     rng = np.random.default_rng(20261126)
     x = rng.standard_normal(15)
     a = rng.standard_normal(3)
-    y = varfilter(convert(x), a)
+    with warns_deprecated("varfilter"):
+        y = varfilter(convert(x), a)
     assert y.shape == (13, 1)
     assert_allclose(y, _varfilter_loop(x, a), rtol=1e-10)
 
@@ -274,20 +293,27 @@ def test_varfilter_pandas_x(convert):
 def test_varfilter_integer_x_converted():
     # integer x is converted to double: the first differences of t**2 are
     # 2t - 1
-    y = varfilter(np.arange(10) ** 2, np.array([1, -1]))
+    with warns_deprecated("varfilter"):
+        y = varfilter(np.arange(10) ** 2, np.array([1, -1]))
     assert y.dtype == np.float64
     assert_allclose(y[:, 0], 2 * np.arange(1, 10) - 1, rtol=1e-12)
 
 
 @pytest.mark.parametrize("shape", [(10, 2, 1), (10, 1, 1)], ids=["3d", "3d-column"])
 def test_varfilter_x_not_1d_or_2d_raises(shape):
-    with pytest.raises(ValueError, match="x must have ndim <= 2"):
+    with (
+        warns_deprecated("varfilter"),
+        pytest.raises(ValueError, match="x must have ndim <= 2"),
+    ):
         varfilter(np.ones(shape), np.array([1.0, -0.5]))
 
 
 def test_varfilter_scalar_x_raises():
     # a scalar is not taken as a series with one observation
-    with pytest.raises(ValueError, match="not enough values to unpack"):
+    with (
+        warns_deprecated("varfilter"),
+        pytest.raises(ValueError, match="not enough values to unpack"),
+    ):
         varfilter(1.0, np.array([1.0, -0.5]))
 
 
@@ -423,6 +449,104 @@ def test_padone_trimone_axis(axis, fillvalue):
     pad_width = [(0, 0), (0, 0)]
     pad_width[axis] = (1, 3)
     expected = np.pad(x, pad_width, constant_values=fillvalue)
-    padded = padone(x, 1, 3, axis=axis, fillvalue=fillvalue)
+    with warns_deprecated("padone"):
+        padded = padone(x, 1, 3, axis=axis, fillvalue=fillvalue)
     assert_array_equal(padded, expected)
-    assert_array_equal(trimone(padded, 1, 3, axis=axis), x)
+    with warns_deprecated("trimone"):
+        trimmed = trimone(padded, 1, 3, axis=axis)
+    assert_array_equal(trimmed, x)
+
+
+@pytest.mark.parametrize(
+    "func, args",
+    [
+        (varfilter, (np.ones((5, 2)), np.array([1.0, -0.5]))),
+        (varinversefilter, (ar23, 4)),
+        (vargenerate, (ar23, np.ones((4, 2)))),
+        (padone, (np.ones((2, 3)), 1, 1)),
+        (trimone, (np.ones((4, 3)), 1, 1)),
+        (ar2full, (-ar23[1:],)),
+        (ar2lhs, (ar23,)),
+    ],
+    ids=lambda v: getattr(v, "__name__", None),
+)
+def test_helpers_deprecated(func, args):
+    with warns_deprecated(func.__name__) as rec:
+        func(*args)
+    assert len(rec) == 1
+    assert "removed after statsmodels 0.18 is released" in str(rec[0].message)
+    # the warning points at the caller
+    assert rec[0].filename == __file__
+
+
+@pytest.mark.parametrize("nobs", [2, 3, 6])
+def test_varinversefilter_is_ma_rep(nobs):
+    # ar(L) y_t = u_t with ar[0] = I, so y_t = A_1 y_{t-1} + A_2 y_{t-2} + u_t
+    # with A_p = -ar[p], and the inverse filter is the MA representation of
+    # this VAR
+    with warns_deprecated("varinversefilter"):
+        arinv = varinversefilter(ar23, nobs)
+    expected = VARProcess(-ar23[1:], None, None).ma_rep(nobs)
+    assert arinv.shape == (nobs + 1, 2, 2)
+    assert_allclose(arinv, expected, rtol=1e-12)
+
+
+def test_varinversefilter_version_0_raises():
+    # the alternative implementation is not finished
+    with (
+        warns_deprecated("varinversefilter"),
+        pytest.raises(NotImplementedError, match="waiting for generalized"),
+    ):
+        varinversefilter(ar23, 6, version=0)
+
+
+@pytest.mark.parametrize("ninit", [None, 1, 3])
+def test_vargenerate(ninit):
+    # vargenerate uses observations in rows,
+    # y_t = y_{t-1} @ A_1 + y_{t-2} @ A_2 + u_t with A_p = -ar[p], and starts
+    # at zeros or the initial values before the first error
+    rng = np.random.default_rng(20261220)
+    u = rng.standard_normal((8, 2))
+    a1, a2 = -ar23[1], -ar23[2]
+    if ninit is None:
+        initvalues, init = None, np.zeros((2, 2))
+    else:
+        initvalues = rng.standard_normal((ninit, 2))
+        # at least nlags - 1 = 2 rows, the first zeros
+        init = np.vstack([np.zeros((max(2 - ninit, 0), 2)), initvalues])
+    with warns_deprecated("vargenerate"):
+        sar = vargenerate(ar23, u, initvalues=initvalues)
+    start = init.shape[0]
+    expected = np.vstack([init, np.zeros((8, 2))])
+    for t in range(start, start + 8):
+        expected[t] = u[t - start] + expected[t - 1] @ a1 + expected[t - 2] @ a2
+    assert sar.shape == (start + 8, 2)
+    assert_allclose(sar, expected, rtol=1e-12)
+    if ninit is None:
+        # From zeros, the process is the errors filtered by the MA
+        # representation of the VAR with the transposed coefficients
+        psi = VARProcess(np.stack([a1.T, a2.T]), None, None).ma_rep(7)
+        ma = [sum(psi[k] @ u[t - k] for k in range(t + 1)) for t in range(8)]
+        assert_allclose(sar[2:], np.array(ma), rtol=1e-12)
+
+
+def test_vargenerate_wrong_errors_raises():
+    with (
+        warns_deprecated("vargenerate"),
+        pytest.raises(ValueError, match="u needs to have nvars columns"),
+    ):
+        vargenerate(ar23, np.ones((4, 3)))
+
+
+@pytest.mark.parametrize("nvarex", [2, 3])
+def test_ar2full_ar2lhs(nvarex):
+    # ar2full prepends the identity to minus the reduced form lags, and
+    # ar2lhs is its inverse
+    arlhs = np.random.default_rng(20261221).standard_normal((3, 2, nvarex))
+    with warns_deprecated("ar2full"):
+        full = ar2full(arlhs)
+    expected = np.concatenate((np.eye(2, nvarex)[None], -arlhs))
+    assert_array_equal(full, expected)
+    with warns_deprecated("ar2lhs"):
+        lhs = ar2lhs(full)
+    assert_array_equal(lhs, arlhs)

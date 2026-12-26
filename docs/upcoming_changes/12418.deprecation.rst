@@ -1,0 +1,7 @@
+- Functions that pair two or more inputs that carry pandas labels will match
+  them by label after statsmodels 0.18 is released: the same labels in another
+  order are reordered, and different labels raise a ``ValueError``. Where this
+  would change a result, a ``LabelMatchingWarning`` (a ``FutureWarning``) is
+  issued now. Pass arrays, for example with ``.to_numpy()``, to keep pairing by
+  position, or set ``statsmodels.set_option("future.match_labels", True)`` to
+  match by label now. :pr:`12418`

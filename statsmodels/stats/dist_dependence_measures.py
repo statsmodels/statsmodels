@@ -16,16 +16,14 @@ References
 """
 
 from typing import NamedTuple
-import warnings
 
 import numpy as np
 from scipy.spatial.distance import pdist, squareform
 from scipy.stats import norm
 
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like, match_by_labels, string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning
-from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
 
 
 class DistDependStat(NamedTuple):
@@ -59,6 +57,20 @@ class DistDependStat(NamedTuple):
     S: float
 
 
+def _match_observations(x, y, func):
+    """Pair the observations (rows) of x and y"""
+    m = match_by_labels(x, y, names=["x", "y"], func=func, stacklevel=None)
+    return m.arrays
+
+
+def _as_arrays(x, y):
+    # converted as in distance_statistics, so that it does not pair them again
+    x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
+    y = array_like(y, "y", dtype=np.floating, mindim=2, allow_complex=False)
+    return x, y
+
+
+@_returns_python_scalars
 def distance_covariance_test(x, y, B=None, method="auto", rng=None):
     r"""
     The Distance Covariance (dCov) test
@@ -93,7 +105,7 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
         - `auto` : Default method. The number of observations will be used to
           determine the method.
         - `emp` : Empirical evaluation of the p-value using permutations of
-          the rows of `y` to obtain the null distribution.
+          the rows of `y` to obtain the null distribution (see Notes).
         - `asym` : An asymptotic approximation of the distribution of the test
           statistic is used to find the p-value.
 
@@ -109,7 +121,7 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
     test_statistic : float
         The value of the test statistic used in the test.
     pval : float
-        The p-value.
+        The p-value. The `emp` p-value is at least ``1 / (B + 1)``.
     chosen_method : str
         The method that was used to obtain the p-value. Mostly relevant when
         the function is called with `method='auto'`.
@@ -126,6 +138,26 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
     As noted in [1]_ the statistics are sensitive to all types of departures
     from independence, including nonlinear or nonmonotone dependence
     structure.
+
+    The `emp` method computes the test statistics :math:`T^*_b`,
+    :math:`b = 1, \ldots, B`, of `x` and `B` random permutations of the rows
+    of `y`. Under independence, the data are one more random arrangement of
+    the rows of `y`, so their statistic :math:`T` is counted among the
+    :math:`B + 1` statistics, and the p-value is
+
+    .. math::
+
+       p = \frac{1 + \#\{b : T^*_b \geq T\}}{1 + B}.
+
+    It is never 0. Its smallest value is :math:`1 / (B + 1)`, when no
+    permutation gives a statistic as large as :math:`T`, and it is 1 when
+    none gives a smaller one.
+
+    .. versionchanged:: 0.16.0
+
+       The `emp` p-value is :math:`(1 + \#\{b : T^*_b \geq T\}) / (1 + B)`.
+       It was :math:`\#\{b : T^*_b \geq T\} / B`, and when that was 0 or 1,
+       the function warned and returned the asymptotic p-value instead.
 
     If `x` or `y` is constant, its distance variance is 0 and `x` and `y`
     are independent. Both methods then return a test statistic of 0 and a
@@ -148,20 +180,28 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
 
     Examples
     --------
-    >>> from statsmodels.stats.dist_dependence_measures import
-    ... distance_covariance_test
-    >>> data = np.random.rand(1000, 10)
+    >>> import numpy as np
+    >>> from statsmodels.stats.dist_dependence_measures import (
+    ...     distance_covariance_test)
+    >>> rng = np.random.default_rng(12345)
+    >>> data = rng.random((1000, 10))
     >>> x, y = data[:, :3], data[:, 3:]
     >>> x.shape
     (1000, 3)
     >>> y.shape
     (1000, 7)
-    >>> distance_covariance_test(x, y)
-    (1.0426404792714983, 0.2971148340813543, 'asym')
-    # (test_statistic, pval, chosen_method)
 
+    The result is the test statistic, the p-value and the method that was used.
+
+    >>> distance_covariance_test(x, y)
+    (0.9947, 0.3199, 'asym')
     """
-    x, y = _validate_and_tranform_x_and_y(x, y)
+    x, y = _match_observations(x, y, "distance_covariance_test")
+    # a 1-d x or y is a single variable, a column
+    x = array_like(x, "x", dtype=np.floating, mindim=2)
+    y = array_like(y, "y", dtype=np.floating, mindim=2)
+    if x.shape[0] != y.shape[0]:
+        raise ValueError("x and y must have the same number of observations (rows).")
 
     method = string_like(
         method, "method", options=("auto", "emp", "asym"), lower=False
@@ -186,62 +226,7 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
     else:
         test_statistic, pval = _asymptotic_pvalue(stats)
 
-    # In case we got an extreme p-value (0 or 1) when using the empirical
-    # distribution of the test statistic under the null, we fall back
-    # to the asymptotic approximation.
-    if chosen_method == "emp" and pval in [0, 1]:
-        msg = (
-            f"p-value was {pval} when using the empirical method. "
-            "The asymptotic approximation will be used instead"
-        )
-        warnings.warn(msg, HypothesisTestWarning, stacklevel=2)
-        _, pval = _asymptotic_pvalue(stats)
-
     return test_statistic, pval, chosen_method
-
-
-def _validate_and_tranform_x_and_y(x, y):
-    r"""
-    Ensure `x` and `y` have proper shape and transform/reshape them if required
-
-    Parameters
-    ----------
-    x : array_like, 1-D or 2-D
-        If `x` is 1-D than it is assumed to be a vector of observations of a
-        single random variable. If `x` is 2-D than the rows should be
-        observations and the columns are treated as the components of a
-        random vector, i.e., each column represents a different component of
-        the random vector `x`.
-    y : array_like, 1-D or 2-D
-        Same as `x`, but only the number of observation has to match that of
-        `x`. If `y` is 2-D note that the number of columns of `y` (i.e., the
-        number of components in the random vector) does not need to match
-        the number of columns in `x`.
-
-    Returns
-    -------
-    x : ndarray, 2-D
-    y : ndarray, 2-D
-
-    Raises
-    ------
-    ValueError
-        If `x` and `y` have a different number of observations.
-
-    """
-    x = array_like(x, "x", dtype=np.floating)
-    y = array_like(y, "y", dtype=np.floating)
-
-    if x.shape[0] != y.shape[0]:
-        raise ValueError("x and y must have the same number of observations (rows).")
-
-    if len(x.shape) == 1:
-        x = x.reshape((x.shape[0], 1))
-
-    if len(y.shape) == 1:
-        y = y.reshape((y.shape[0], 1))
-
-    return x, y
 
 
 def _empirical_pvalue(x, y, B, n, stats, rng):
@@ -284,9 +269,10 @@ def _empirical_pvalue(x, y, B, n, stats, rng):
     """
     B = int(B) if B else int(np.floor(200 + 5000 / n))
     empirical_dist = _get_test_statistic_distribution(x, y, B, rng)
-    pval = 1 - np.searchsorted(sorted(empirical_dist), stats.test_statistic) / len(
-        empirical_dist
-    )
+    # The data are one of the B + 1 equally likely arrangements under the
+    # null, so the p-value counts them too and is never 0
+    n_extreme = np.count_nonzero(empirical_dist >= stats.test_statistic)
+    pval = np.float64((1 + n_extreme) / (1 + B))
     test_statistic = stats.test_statistic
 
     return test_statistic, pval
@@ -309,7 +295,7 @@ def _asymptotic_pvalue(stats):
         The asymptotic p-value.
 
     """
-    test_statistic = np.sqrt(stats.test_statistic / stats.S)
+    test_statistic = np.sqrt(np.divide(stats.test_statistic, stats.S))
     # (1 - norm.cdf(t)) * 2 loses the upper tail to cancellation
     pval = 2 * norm.sf(test_statistic)
 
@@ -359,6 +345,7 @@ def _get_test_statistic_distribution(x, y, B, rng):
     return emp_dist
 
 
+@_returns_python_scalars
 def distance_statistics(x, y, x_dist=None, y_dist=None):
     r"""
     Calculate various distance dependence statistics
@@ -408,19 +395,24 @@ def distance_statistics(x, y, x_dist=None, y_dist=None):
     Examples
     --------
 
-    >>> from statsmodels.stats.dist_dependence_measures import
-    ... distance_statistics
-    >>> distance_statistics(np.random.random(1000), np.random.random(1000))
-    DistDependStat(test_statistic=0.07948284320205831,
-    distance_correlation=0.04269511890990793,
-    distance_covariance=0.008915315092696293,
-    dvar_x=0.20719027438266704, dvar_y=0.21044934264957588,
-    S=0.10892061635588891)
+    >>> import numpy as np
+    >>> from statsmodels.stats.dist_dependence_measures import (
+    ...     distance_statistics)
+    >>> rng = np.random.default_rng(12345)
+    >>> distance_statistics(rng.random(1000), rng.random(1000))
+    DistDependStat(test_statistic=0.0894,
+    distance_correlation=0.0456,
+    distance_covariance=0.0095,
+    dvar_x=0.2049, dvar_y=0.2098,
+    S=0.1082)
 
     """
-    x = _check_complex(x, "x")
-    y = _check_complex(y, "y")
-    x, y = _validate_and_tranform_x_and_y(x, y)
+    x, y = _match_observations(x, y, "distance_statistics")
+    # a 1-d x or y is a single variable, a column
+    x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
+    y = array_like(y, "y", dtype=np.floating, mindim=2, allow_complex=False)
+    if x.shape[0] != y.shape[0]:
+        raise ValueError("x and y must have the same number of observations (rows).")
 
     n = x.shape[0]
 
@@ -466,6 +458,7 @@ def distance_statistics(x, y, x_dist=None, y_dist=None):
     )
 
 
+@_returns_python_scalars
 def distance_covariance(x, y):
     r"""
     Distance covariance
@@ -500,13 +493,16 @@ def distance_covariance(x, y):
     Examples
     --------
 
-    >>> from statsmodels.stats.dist_dependence_measures import
-    ... distance_covariance
-    >>> distance_covariance(np.random.random(1000), np.random.random(1000))
-    0.007575063951951362
+    >>> import numpy as np
+    >>> from statsmodels.stats.dist_dependence_measures import (
+    ...     distance_covariance)
+    >>> rng = np.random.default_rng(12345)
+    >>> distance_covariance(rng.random(1000), rng.random(1000))
+    0.0095
 
     """
-    return distance_statistics(x, y).distance_covariance
+    x, y = _match_observations(x, y, "distance_covariance")
+    return distance_statistics(*_as_arrays(x, y)).distance_covariance
 
 
 def distance_variance(x):
@@ -538,15 +534,18 @@ def distance_variance(x):
     Examples
     --------
 
-    >>> from statsmodels.stats.dist_dependence_measures import
-    ... distance_variance
-    >>> distance_variance(np.random.random(1000))
-    0.21732609190659702
+    >>> import numpy as np
+    >>> from statsmodels.stats.dist_dependence_measures import (
+    ...     distance_variance)
+    >>> rng = np.random.default_rng(12345)
+    >>> distance_variance(rng.random(1000))
+    0.2049
 
     """
     return distance_covariance(x, x)
 
 
+@_returns_python_scalars
 def distance_correlation(x, y):
     r"""
     Distance correlation
@@ -591,10 +590,13 @@ def distance_correlation(x, y):
     Examples
     --------
 
-    >>> from statsmodels.stats.dist_dependence_measures import
-    ... distance_correlation
-    >>> distance_correlation(np.random.random(1000), np.random.random(1000))
-    0.04060497840149489
+    >>> import numpy as np
+    >>> from statsmodels.stats.dist_dependence_measures import (
+    ...     distance_correlation)
+    >>> rng = np.random.default_rng(12345)
+    >>> distance_correlation(rng.random(1000), rng.random(1000))
+    0.0456
 
     """
-    return distance_statistics(x, y).distance_correlation
+    x, y = _match_observations(x, y, "distance_correlation")
+    return distance_statistics(*_as_arrays(x, y)).distance_correlation

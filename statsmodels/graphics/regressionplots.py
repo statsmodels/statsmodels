@@ -28,10 +28,10 @@ from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.graphics import utils
 from statsmodels.nonparametric.smoothers_lowess import lowess
 from statsmodels.regression.linear_model import GLS, OLS, WLS
+from statsmodels.tools._validation import array_like, bool_like
 from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tools.tools import maybe_unwrap_results
-from statsmodels.tools.validation import array_like, bool_like
-from statsmodels.tools.validation.validation import _check_complex
 
 from ._regressionplots_doc import (
     _plot_added_variable_doc,
@@ -220,6 +220,7 @@ def plot_fit(results, exog_idx, y_true=None, ax=None, vlines=True, **kwargs):
     Load the Statewide Crime data set and perform linear regression with
     `poverty` and `hs_grad` as variables and `murder` as the response
 
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
 
     >>> data = sm.datasets.statecrime.load_pandas().data
@@ -236,9 +237,9 @@ def plot_fit(results, exog_idx, y_true=None, ax=None, vlines=True, **kwargs):
 
     >>> fig, ax = plt.subplots()
     >>> fig = sm.graphics.plot_fit(results, 0, ax=ax)
-    >>> ax.set_ylabel("Murder Rate")
-    >>> ax.set_xlabel("Poverty Level")
-    >>> ax.set_title("Linear Regression")
+    >>> ylabel = ax.set_ylabel("Murder Rate")
+    >>> xlabel = ax.set_xlabel("Poverty Level")
+    >>> title = ax.set_title("Linear Regression")
 
     >>> plt.show()
 
@@ -315,6 +316,7 @@ def plot_regress_exog(results, exog_idx, fig=None):
     rate, residuals versus the poverty rate, partial regression plot of poverty,
     and CCPR plot for poverty rate.
 
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
 
@@ -322,7 +324,7 @@ def plot_regress_exog(results, exog_idx, fig=None):
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> sm.graphics.plot_regress_exog(results, 'poverty', fig=fig)
+    >>> fig = sm.graphics.plot_regress_exog(results, 'poverty', fig=fig)
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_regress_exog.py
@@ -515,6 +517,13 @@ def plot_partregress(
     multiple regression. The individual points can be used to assess the
     influence of points on the estimated coefficient.
 
+    .. versionchanged:: 0.16.0
+
+       When the variables are formulas evaluated on a DataFrame, only the
+       rows without missing values in any of them are used; previously each
+       formula dropped only its own incomplete rows, which misaligned the
+       points and changed the slope.
+
     Examples
     --------
     Load the Statewide Crime data set and plot partial regression of the rate
@@ -524,13 +533,14 @@ def plot_partregress(
     below the poverty line (poverty) , and in a single person household (single)
     are removed by OLS regression.
 
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
 
     >>> crime_data = sm.datasets.statecrime.load_pandas()
-    >>> sm.graphics.plot_partregress(endog='murder', exog_i='hs_grad',
-    ...                              exog_others=['urban', 'poverty', 'single'],
-    ...                              data=crime_data.data, obs_labels=False,
-    ...                              result_object=True)
+    >>> res = sm.graphics.plot_partregress(endog='murder', exog_i='hs_grad',
+    ...                                    exog_others=['urban', 'poverty', 'single'],
+    ...                                    data=crime_data.data, obs_labels=False,
+    ...                                    result_object=True)
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_partregress.py
@@ -545,18 +555,29 @@ def plot_partregress(
     title_kwargs = {} if title_kwargs is None else title_kwargs
     fig, ax = utils.create_mpl_ax(ax)
 
+    mgr = FormulaManager()
+    if isinstance(exog_others, list) and all(isinstance(e, str) for e in exog_others):
+        exog_others = "+".join(exog_others)
+    formulas = [f for f in (endog, exog_i, exog_others) if isinstance(f, str)]
+    if len(formulas) > 1 and isinstance(data, pd.DataFrame):
+        # Each formula drops the rows with missing values in its own
+        # variables. Use only the rows that all formulas keep, so that the
+        # points are the observations of one regression.
+        rows = pd.RangeIndex(data.shape[0])
+        by_position = data.set_axis(rows)
+        for formula in formulas:
+            kept = mgr.get_matrices(formula, by_position, eval_env=eval_env).index
+            rows = rows.intersection(kept)
+        data = data.iloc[rows]
+
     # strings, use patsy to transform to data
     if isinstance(endog, str):
         endog = FormulaManager().get_matrices(
             endog + "-1", data, eval_env=eval_env, pandas=False
         )
 
-    mgr = FormulaManager()
     if isinstance(exog_others, str):
         RHS = mgr.get_matrices(exog_others, data, eval_env=eval_env, pandas=False)
-    elif isinstance(exog_others, list) and all(isinstance(e, str) for e in exog_others):
-        RHS = "+".join(exog_others)
-        RHS = mgr.get_matrices(RHS, data, eval_env=eval_env, pandas=False)
     else:
         RHS = exog_others
     RHS_isemtpy = False
@@ -647,7 +668,7 @@ def plot_partregress(
             "switch now, or result_object=False to keep the current "
             "behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     # PartRegressPlotResult has exactly the same length and contents as the
     # legacy (fig, coords) tuple, so it unpacks and indexes identically and
@@ -708,6 +729,7 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
     regression plots.
 
     >>> from statsmodels.graphics.regressionplots import plot_partregress_grid
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
 
@@ -715,7 +737,7 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> plot_partregress_grid(results, fig=fig)
+    >>> fig = plot_partregress_grid(results, fig=fig)
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_partregress_grid.py
@@ -811,13 +833,14 @@ def plot_ccpr(results, exog_idx, ax=None):
     graduation rate ('hs_grad'), percentage of people in an urban area, and rate
     of poverty ('poverty').
 
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
 
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> sm.graphics.plot_ccpr(results, 'single')
+    >>> fig = sm.graphics.plot_ccpr(results, 'single')
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_ccpr.py
@@ -895,6 +918,7 @@ def plot_ccpr_grid(results, exog_idx=None, grid=None, fig=None):
     variable on the outcome, murder rate, while accounting for the effect
     of all other variables in the model.
 
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
 
@@ -902,7 +926,7 @@ def plot_ccpr_grid(results, exog_idx=None, grid=None, fig=None):
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> sm.graphics.plot_ccpr_grid(results, fig=fig)
+    >>> fig = sm.graphics.plot_ccpr_grid(results, fig=fig)
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_ccpr_grid.py
@@ -975,6 +999,7 @@ def abline_plot(
 
     Examples
     --------
+    >>> import matplotlib.pyplot as plt
     >>> import numpy as np
     >>> import statsmodels.api as sm
 
@@ -984,7 +1009,7 @@ def abline_plot(
     >>> mod = sm.OLS(y,X).fit()
     >>> fig = sm.graphics.abline_plot(model_results=mod)
     >>> ax = fig.axes[0]
-    >>> ax.scatter(X[:,1], y)
+    >>> points = ax.scatter(X[:, 1], y)
     >>> ax.margins(.1)
     >>> plt.show()
 
@@ -1085,7 +1110,7 @@ def _influence_plot(
             "them is deprecated and will raise a TypeError after statsmodels 0.18 "
             "is released.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     infl = influence
     fig, ax = utils.create_mpl_ax(ax)

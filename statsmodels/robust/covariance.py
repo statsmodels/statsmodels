@@ -36,18 +36,22 @@ import statsmodels.robust.norms as rnorms
 import statsmodels.robust.scale as rscale
 import statsmodels.robust.tools as rtools
 from statsmodels.stats.covariance import corr_normal_scores, corr_rank
-from statsmodels.tools.validation import (
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
+    dict_like,
     float_like,
     int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from .scale import mad
 
 
+@_returns_python_scalars
 def mad0(x):
     """
     Median absolute deviation around zero
@@ -66,6 +70,7 @@ def mad0(x):
     return mad(x, center=0)
 
 
+@_returns_python_scalars
 def median(x):
     """
     Median of each column
@@ -193,6 +198,7 @@ def _naive_ledoit_wolf_shrinkage(x, center):
     return _NaiveLedoitWolfResult(cov=cov, method="naive ledoit wolf")
 
 
+@_returns_python_scalars
 def coef_normalize_cov_truncated(frac, k_vars):
     """
     Factor for consistency of truncated cov at normal distribution
@@ -371,7 +377,7 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
     cov : array_like, optional
         Covariance matrix used in computing distance.
         This is only used if cov_inv is None.
-    cov_inv : ndarray, optional
+    cov_inv : array_like, optional
         Inverse covariance matrix used in computing distance.
         One of cov and cov_inv needs to be provided.
     sqrt : bool, optional
@@ -395,10 +401,15 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
        Integer and boolean `cov` is converted to double. An int8 or uint8 `cov` raised a
        TypeError, as did a half precision `cov`, an object array of numbers and a
        DataFrame with pandas nullable dtypes, which are also converted to double.
+
+       A DataFrame `cov_inv` is used as an ndarray, so that the distances are an
+       ndarray. Before, they were a Series, with an object dtype for pandas
+       nullable dtypes.
     """
     # another option would be to allow also cov^{-0.5) as keyword
     x = array_like(data, "data", dtype=np.floating, mindim=0)
     if cov_inv is not None:
+        cov_inv = array_like(cov_inv, "cov_inv", dtype=np.floating, mindim=0)
         # einsum might be a bit faster
         d = (x * cov_inv.dot(x.T).T).sum(1)
     elif cov is not None:
@@ -420,6 +431,7 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
     return d
 
 
+@_returns_python_scalars
 def cov_gk1(x, y, scale_func=mad):
     """
     Gnanadesikan and Kettenring covariance between two variables
@@ -537,6 +549,7 @@ class CovOGKResult(NamedTuple):
     method: str
 
 
+@_returns_python_scalars
 def cov_ogk(
     data,
     maxiter=2,
@@ -829,7 +842,7 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
             "is treated as 0, no iteration, and will raise a ValueError after "
             "statsmodels 0.18 is released. Use maxiter=0 instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     eps = float_like(eps, "eps")
     zero_rows = np.flatnonzero(~np.any(x, axis=1))
@@ -975,7 +988,7 @@ def cov_tyler_regularized(
             "equal to the number of columns. It is deprecated and will be "
             "removed after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     x = array_like(data, "data", shape=(None, None))
     nobs, k_vars = x.shape
@@ -1024,9 +1037,9 @@ def cov_tyler_regularized(
         n_iter += 1
         c_inv = np.linalg.pinv(c)
         c_old = c
-        # this could be vectorized but could use a lot of memory
-        # TODO:  try to work in vectorized batches
-        c0 = kn * sum(np.outer(xi, xi) / np.inner(xi, c_inv.dot(xi)) for xi in x)
+        dist_mahal_2 = np.einsum("ij,ij->i", x @ c_inv, x)
+        xw = x / np.sqrt(dist_mahal_2)[:, None]
+        c0 = kn * xw.T @ xw
         if shrinkage_factor != 0:
             c = (1 - shrinkage_factor) * c0 + shrinkage_factor * identity
         else:
@@ -1121,7 +1134,7 @@ def cov_tyler_pairs_regularized(
         "statsmodels 0.18 is released. Use cov_tyler_regularized for a data "
         "array.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     x = data_iterator
     # x = np.asarray(data)
@@ -1350,7 +1363,7 @@ def weights_mvt(distance, df, k_vars):
         "weights_mvt is deprecated and will be removed after statsmodels 0.18 "
         "is released.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     w = (df + k_vars) / (df + distance)
     return w
@@ -1387,7 +1400,7 @@ def weights_quantile(distance, frac=0.5, rescale=None):
             "rescale has no effect. It is deprecated and will be removed after "
             "statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     distance = array_like(distance, "distance")
     frac = float_like(frac, "frac")
@@ -1904,7 +1917,14 @@ class CovM:
     norm_scatter : norm instance, optional
         If norm_scatter is None, then the norm_mean will be used.
     scale_bias : float, optional
-        Must currently be provided if norm_mean is not None.
+        The expected value of rho of `norm_scatter` at the multivariate normal
+        distribution, used in the M-scale. If None and `fit` updates the
+        scale, then it is computed.
+
+        .. versionchanged:: 0.16.0
+
+           It is computed if it is None and `norm_mean` is given. Before,
+           `fit` raised a ``TypeError``.
     method : str, optional
         Only "S", the S-estimator, is implemented (case-insensitive). Other
         values raise a ValueError. Currently only the S-estimator has
@@ -1932,7 +1952,6 @@ class CovM:
         self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
         self.k_vars = k_vars = self.data.shape[1]
 
-        # Todo: check interface for scale bias
         self.scale_bias = scale_bias
         if norm_mean is None:
             norm_mean = rnorms.TukeyBiweight()
@@ -2020,6 +2039,7 @@ class CovM:
         )
         return scale
 
+    @_returns_python_scalars
     def fit(
         self,
         start_mean=None,
@@ -2114,6 +2134,9 @@ class CovM:
                 "start_scale is required if update_scale is False, the scale "
                 "is fixed at start_scale"
             )
+
+        if update_scale and self.scale_bias is None:
+            self.scale_bias = rtools.scale_bias_cov(self.norm_scatter, k_vars)[0]
 
         converged = False
 
@@ -2401,6 +2424,7 @@ class CovDetMCD:
 
         return mean, cov, det, conv
 
+    @_returns_python_scalars
     def fit(
         self,
         h,
@@ -2749,6 +2773,7 @@ class CovDetS:
 
         return res
 
+    @_returns_python_scalars
     def fit(
         self,
         *,
@@ -2959,7 +2984,7 @@ class CovDetMM:
             data, norm_mean=norm, norm_scatter=norm, scale_bias=None, method="S"
         )
 
-    def fit(self, maxiter=100):
+    def fit(self, maxiter=100, options_s=None):
         """
         Estimate model parameters
 
@@ -2967,6 +2992,11 @@ class CovDetMM:
         ----------
         maxiter : int, optional
             Maximum number of iterations in the second stage M-estimation.
+        options_s : dict, optional
+            Keyword arguments of :meth:`CovDetS.fit` for the first stage
+            S-estimation, for example ``h_start`` or ``maxiter``.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -2979,12 +3009,11 @@ class CovDetMM:
         -----
         This uses CovDetS for the first stage estimation and CovM with fixed
         scale in the second stage MM-estimation.
-
-        TODO: fit options for the first stage CovDetS estimation are missing.
         """
+        options_s = dict_like(options_s, "options_s", optional=True)
         # first stage estimate
         mod_s = CovDetS(self.data, norm=None, breakdown_point=self.breakdown_point)
-        res_s = mod_s.fit()
+        res_s = mod_s.fit(**(options_s or {}))
 
         res = self.mod.fit(
             start_mean=res_s.mean,
@@ -3014,7 +3043,7 @@ def __getattr__(name):
             "removed after statsmodels 0.18 is released. Only private "
             "functions of statsmodels return it.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _DEPRECATED[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

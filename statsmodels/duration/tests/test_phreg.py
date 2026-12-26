@@ -884,6 +884,41 @@ def test_groups_invalid():
         mod.robust_covariance(res.params)
 
 
+@pytest.mark.parametrize("use_formula", [False, True])
+def test_groups_missing_rows(use_formula):
+    # groups with one value for each row of the data, when the model drops the
+    # rows with missing values
+    rng = np.random.default_rng(20261225)
+    nobs = 100
+    data = pd.DataFrame(
+        {
+            "time": rng.exponential(size=nobs),
+            "x1": rng.standard_normal(nobs),
+            "x2": rng.standard_normal(nobs),
+            "status": rng.integers(0, 2, size=nobs).astype(float),
+            "cluster": np.repeat(np.arange(20), 5),
+        }
+    )
+    data.loc[[3, 40], "x1"] = np.nan
+    data.loc[10, "status"] = np.nan
+    data.loc[50, "time"] = np.nan
+    clean = data.dropna()
+
+    def model(df):
+        if use_formula:
+            return PHReg.from_formula("time ~ x1 + x2", df, status="status")
+        return PHReg(df["time"], df[["x1", "x2"]], status=df["status"])
+
+    res = model(data).fit(groups=data["cluster"])
+    res_clean = model(clean).fit(groups=clean["cluster"])
+    assert_allclose(res.bse, res_clean.bse, rtol=1e-12)
+    # groups that already have one value for each observation used
+    res_used = model(data).fit(groups=clean["cluster"])
+    assert_allclose(res_used.bse, res_clean.bse, rtol=1e-12)
+    with pytest.raises(ValueError, match="groups has 99 rows"):
+        model(data).fit(groups=data["cluster"][:-1])
+
+
 
 def test_predict_arguments():
     # The predictions from their definitions
@@ -1138,6 +1173,30 @@ def test_predict_array_like(kind, pred_type):
         cumhaz = np.exp(lhr) * np.array(cumhaz)
         expected = cumhaz if pred_type == "cumhaz" else np.exp(-cumhaz)
     assert_allclose(pred.predicted_values, expected, rtol=1e-12)
+
+
+def test_model_predict_exog_dataframe_nan():
+    # PHReg.predict used a DataFrame exog as is: the standard errors were a
+    # Series, and the sum over the columns skipped NaN, which gave 0
+    time, status, exog, _, _, _ = _baseline_hazard_data()
+    res = PHReg(time, exog, status).fit(disp=0)
+    exog_nan = exog[:8].copy()
+    exog_nan[[2, 5], [0, 1]] = np.nan
+    frame = pd.DataFrame(exog_nan, columns=["x1", "x2"], index=np.arange(8) + 100)
+    kwds = {"cov_params": res.cov_params(), "pred_type": "lhr"}
+    pred = res.model.predict(res.params, exog=frame, **kwds)
+    se = np.sqrt(np.einsum("ij,jk,ik->i", exog_nan, res.cov_params(), exog_nan))
+    assert_equal(np.isnan(se), np.isin(np.arange(8), [2, 5]))
+    assert isinstance(pred.standard_errors, np.ndarray)
+    assert_allclose(pred.standard_errors, se, rtol=1e-12)
+    assert_allclose(pred.predicted_values, exog_nan @ res.params, rtol=1e-12)
+    # the ndarray exog and the results' predict
+    for expected in (
+        res.model.predict(res.params, exog=exog_nan, **kwds),
+        res.predict(exog=frame),
+    ):
+        assert_allclose(pred.standard_errors, expected.standard_errors, rtol=1e-12)
+        assert_allclose(pred.predicted_values, expected.predicted_values, rtol=1e-12)
 
 
 def test_predict_invalid_arguments():

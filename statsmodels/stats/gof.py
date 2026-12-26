@@ -23,11 +23,41 @@ from typing import NamedTuple
 import numpy as np
 from scipy import special, stats
 
-from statsmodels.tools.validation import array_like, int_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import (
+    array_like,
+    int_like,
+    match_by_labels,
+    string_like,
+)
+from statsmodels.tools._validation.validation import _check_complex
+
+
+def _match_bins(x, y, names, func, mixed_axis=1):
+    """
+    Pair the bins (and series) of two inputs by label or by position
+
+    Two 2-d inputs are paired on both axes. For a 2-d and a 1-d input,
+    `mixed_axis` of the 2-d input is paired with the 1-d input, or nothing if
+    it is None.
+    """
+    ndims = [getattr(v, "ndim", 0) for v in (x, y)]
+    if ndims == [2, 2]:
+        axes = (1, 0)
+    elif sorted(ndims) == [1, 2]:
+        if mixed_axis is None:
+            return x, y
+        axes = ([mixed_axis if nd == 2 else 0 for nd in ndims],)
+    else:
+        axes = (0,)
+    for axis in axes:
+        m = match_by_labels(x, y, names=names, func=func, axis=axis, stacklevel=None)
+        x, y = m.arrays
+    return x, y
 
 
 # copied from regression/stats.utils
+@_returns_python_scalars
 def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
     r"""
     Calculates power discrepancy, a class of goodness-of-fit tests
@@ -45,7 +75,17 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
     observed : array_like
         Observed values
     expected : array_like
-        Expected values
+        Expected values. They broadcast to the shape of ``observed``, and a
+        1-d ``expected`` holds the bins of each series of a 2-d
+        ``observed``.
+
+        .. versionchanged:: 0.16.0
+
+           A 1-d ``expected`` is also used for a single series in a 2-d
+           ``observed``, which returned one statistic for each bin or raised
+           an error. An ``expected`` that does not broadcast to the shape of
+           ``observed`` raises a ValueError. It returned statistics for
+           series that ``observed`` does not have.
     lambd : float or {'loglikeratio', 'freeman_tukey', 'pearson', 'modified_loglikeratio', 'cressie_read'}, optional
         * float : exponent `a` for power discrepancy
         * 'loglikeratio': a = 0
@@ -121,41 +161,64 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
     Examples
     --------
 
+    >>> import numpy as np
+    >>> from statsmodels.stats.gof import powerdiscrepancy
     >>> observed = np.array([ 2.,  4.,  2.,  1.,  1.])
     >>> expected = np.array([ 0.2,  0.2,  0.2,  0.2,  0.2])
 
     for checking correct dimension with multiple series
 
-    >>> powerdiscrepancy(np.column_stack((observed,observed)).T, 10*expected, lambd='freeman_tukey',axis=1)
-    (array([[ 2.745166,  2.745166]]), array([[ 0.6013346,  0.6013346]]))
-    >>> powerdiscrepancy(np.column_stack((observed,observed)).T, 10*expected,axis=1)
-    (array([[ 2.77258872,  2.77258872]]), array([[ 0.59657359,  0.59657359]]))
-    >>> powerdiscrepancy(np.column_stack((observed,observed)).T, 10*expected, lambd=0,axis=1)
-    (array([[ 2.77258872,  2.77258872]]), array([[ 0.59657359,  0.59657359]]))
-    >>> powerdiscrepancy(np.column_stack((observed,observed)).T, 10*expected, lambd=1,axis=1)
-    (array([[ 3.,  3.]]), array([[ 0.5578254,  0.5578254]]))
-    >>> powerdiscrepancy(np.column_stack((observed,observed)).T, 10*expected, lambd=2/3.0,axis=1)
-    (array([[ 2.89714546,  2.89714546]]), array([[ 0.57518277,  0.57518277]]))
-    >>> powerdiscrepancy(np.column_stack((observed,observed)).T, expected, lambd=2/3.0,axis=1)
-    (array([[ 2.89714546,  2.89714546]]), array([[ 0.57518277,  0.57518277]]))
-    >>> powerdiscrepancy(np.column_stack((observed,observed)), expected, lambd=2/3.0, axis=0)
-    (array([[ 2.89714546,  2.89714546]]), array([[ 0.57518277,  0.57518277]]))
+    >>> obs2 = np.column_stack((observed, observed))
+    >>> powerdiscrepancy(obs2.T, 10*expected, lambd='freeman_tukey', axis=1)
+    (array([[2.745166, 2.745166]]), array([[0.6013346, 0.6013346]]))
+    >>> powerdiscrepancy(obs2.T, 10*expected, axis=1)
+    (array([[2.77258872, 2.77258872]]), array([[0.59657359, 0.59657359]]))
+    >>> powerdiscrepancy(obs2.T, 10*expected, lambd=0, axis=1)
+    (array([[2.77258872, 2.77258872]]), array([[0.59657359, 0.59657359]]))
+    >>> powerdiscrepancy(obs2.T, 10*expected, lambd=1, axis=1)
+    (array([[3., 3.]]), array([[0.5578254, 0.5578254]]))
+    >>> powerdiscrepancy(obs2.T, 10*expected, lambd=2/3.0, axis=1)
+    (array([[2.89714546, 2.89714546]]), array([[0.57518277, 0.57518277]]))
+    >>> powerdiscrepancy(obs2.T, expected, lambd=2/3.0, axis=1)
+    (array([[2.89714546, 2.89714546]]), array([[0.57518277, 0.57518277]]))
+    >>> powerdiscrepancy(obs2, expected, lambd=2/3.0, axis=0)
+    (array([[2.89714546, 2.89714546]]), array([[0.57518277, 0.57518277]]))
 
     each random variable can have different total count/sum
 
-    >>> powerdiscrepancy(np.column_stack((observed,2*observed)), expected, lambd=2/3.0, axis=0)
-    (array([[ 2.89714546,  5.79429093]]), array([[ 0.57518277,  0.21504648]]))
-    >>> powerdiscrepancy(np.column_stack((observed,2*observed)), expected, lambd=2/3.0, axis=0)
-    (array([[ 2.89714546,  5.79429093]]), array([[ 0.57518277,  0.21504648]]))
-    >>> powerdiscrepancy(np.column_stack((2*observed,2*observed)), expected, lambd=2/3.0, axis=0)
-    (array([[ 5.79429093,  5.79429093]]), array([[ 0.21504648,  0.21504648]]))
-    >>> powerdiscrepancy(np.column_stack((2*observed,2*observed)), 20*expected, lambd=2/3.0, axis=0)
-    (array([[ 5.79429093,  5.79429093]]), array([[ 0.21504648,  0.21504648]]))
-    >>> powerdiscrepancy(np.column_stack((observed,2*observed)), np.column_stack((10*expected,20*expected)), lambd=2/3.0, axis=0)
-    (array([[ 2.89714546,  5.79429093]]), array([[ 0.57518277,  0.21504648]]))
-    >>> powerdiscrepancy(np.column_stack((observed,2*observed)), np.column_stack((10*expected,20*expected)), lambd=-1, axis=0)
-    (array([[ 2.77258872,  5.54517744]]), array([[ 0.59657359,  0.2357868 ]]))
+    >>> obs3 = np.column_stack((observed, 2*observed))
+    >>> powerdiscrepancy(obs3, expected, lambd=2/3.0, axis=0)
+    (array([[2.89714546, 5.79429093]]), array([[0.57518277, 0.21504648]]))
+    >>> powerdiscrepancy(obs3, expected, lambd=2/3.0, axis=0)
+    (array([[2.89714546, 5.79429093]]), array([[0.57518277, 0.21504648]]))
+    >>> obs4 = np.column_stack((2*observed, 2*observed))
+    >>> powerdiscrepancy(obs4, expected, lambd=2/3.0, axis=0)
+    (array([[5.79429093, 5.79429093]]), array([[0.21504648, 0.21504648]]))
+    >>> powerdiscrepancy(obs4, 20*expected, lambd=2/3.0, axis=0)
+    (array([[5.79429093, 5.79429093]]), array([[0.21504648, 0.21504648]]))
+    >>> exp2 = np.column_stack((10*expected, 20*expected))
+    >>> powerdiscrepancy(obs3, exp2, lambd=2/3.0, axis=0)
+    (array([[2.89714546, 5.79429093]]), array([[0.57518277, 0.21504648]]))
+    >>> powerdiscrepancy(obs3, exp2, lambd=-1, axis=0)
+    (array([[2.77258872, 5.54517744]]), array([[0.59657359, 0.2357868 ]]))
     """
+    # a 1-d expected is paired with the bins of a 2-d observed, a 1-d observed
+    # with the last axis of a 2-d expected by broadcasting
+    mixed_axis = 1
+    if getattr(observed, "ndim", 0) == 2:
+        # axis is validated below, an invalid axis pairs nothing here
+        try:
+            mixed_axis = int_like(axis, "axis", strict=True)
+        except TypeError:
+            mixed_axis = None
+        mixed_axis = mixed_axis % 2 if mixed_axis in (0, 1, -1, -2) else None
+    observed, expected = _match_bins(
+        observed,
+        expected,
+        ["observed", "expected"],
+        "powerdiscrepancy",
+        mixed_axis=mixed_axis,
+    )
     o = array_like(observed, "observed", dtype=np.floating)
     e = array_like(expected, "expected", dtype=np.floating)
 
@@ -195,10 +258,12 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
         n = np.atleast_2d(n)
         if axis == 1:
             nt = n.T     # need both for 2d, n and nt for broadcasting
-        if e.ndim == 1:
-            e = np.atleast_2d(e)
-            if axis == 0:
-                e = e.T
+    if e.ndim == 1 and o.ndim == 2:
+        # the bins of each series in axis, also of a single series
+        e = np.atleast_2d(e)
+        if axis == 0:
+            e = e.T
+    _check_expected_shape(o, e, ["observed", "expected"])
 
     if np.allclose(np.sum(e, axis=axis), 1, rtol=1e-8, atol=0):
         e = nt * e
@@ -229,6 +294,7 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
 #      and separated binning function to be used for powerdiscrepancy
 
 
+@_returns_python_scalars
 def gof_chisquare_discrete(distfn, arg, rvs, alpha, msg):
     """
     Perform chisquare test for random sample of a discrete distribution
@@ -528,6 +594,22 @@ class ChisquareResult(NamedTuple):
     distribution: str
 
 
+def _check_expected_shape(observed, expected, names):
+    """
+    Raise if broadcasting the expected values adds series to the observed
+
+    Shapes that do not broadcast are left to the caller.
+    """
+    # the trailing dimensions are aligned, as in broadcasting
+    dims = zip(observed.shape[::-1], expected.shape[::-1], strict=False)
+    if expected.ndim > observed.ndim or any(n_o == 1 < n_e for n_o, n_e in dims):
+        raise ValueError(
+            f"{names[1]} with shape {expected.shape} does not broadcast to the "
+            f"shape {observed.shape} of {names[0]}"
+        )
+
+
+@_returns_python_scalars
 def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
     '''
     chisquare goodness-of-fit test
@@ -548,12 +630,15 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
         each column.
     f_exp : array_like, optional
         Expected frequencies. If None, then the observed frequencies are
-        assumed to follow a uniform distribution over the bins.
+        assumed to follow a uniform distribution over the bins. ``f_exp``
+        broadcasts to the shape of ``f_obs``.
 
         .. versionchanged:: 0.16.0
 
            The uniform distribution is also used for 2-d ``f_obs``, which
-           raised a ValueError before.
+           raised a ValueError before. An ``f_exp`` that does not broadcast to
+           the shape of ``f_obs`` raises a ValueError. It returned statistics
+           for samples that ``f_obs`` does not have.
     value : float, optional
         Value of the effect size under the null hypothesis.
     ddof : int, optional
@@ -597,6 +682,8 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
 
     '''
 
+    # a 1-d input is paired with the last axis of a 2-d one by broadcasting
+    f_obs, f_exp = _match_bins(f_obs, f_exp, ["f_obs", "f_exp"], "chisquare")
     f_obs = array_like(f_obs, "f_obs", dtype=np.floating)
     n_bins = len(f_obs)
     nobs = f_obs.sum(0)
@@ -605,6 +692,7 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
         f_exp = np.broadcast_to(nobs / float(n_bins), f_obs.shape)
 
     f_exp = array_like(f_exp, "f_exp", dtype=np.floating)
+    _check_expected_shape(f_obs, f_exp, ["f_obs", "f_exp"])
 
     df = n_bins - 1 - ddof
     chisq = ((f_obs - f_exp)**2 / f_exp).sum(0)
@@ -623,6 +711,7 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
         )
 
 
+@_returns_python_scalars
 def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
     """
     Power of chisquare goodness of fit test
@@ -692,6 +781,7 @@ def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
     return power
 
 
+@_returns_python_scalars
 def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
     """
     Effect size for a chisquare goodness-of-fit test
@@ -737,17 +827,35 @@ def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
        wrong effect size. Each array was normalized over its own `axis`
        before broadcasting.
 
+       ``probs0`` and ``probs1`` with different lengths in `axis` raise a
+       ValueError. One of them was broadcast over the bins of the other,
+       which gave a wrong effect size.
+
        Complex ``probs0`` and ``probs1`` with a nonzero imaginary part are deprecated
        and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
        0.18 is released.
     """
+    # a 1-d input is paired with the last axis of a 2-d one by broadcasting
+    probs0, probs1 = _match_bins(
+        probs0, probs1, ["probs0", "probs1"], "chisquare_effectsize"
+    )
     probs0 = array_like(probs0, "probs0")
     probs1 = array_like(probs1, "probs1")
 
     if np.any(probs0 < 0) or np.any(probs1 < 0):
         raise ValueError("probs0 and probs1 must be non-negative")
 
+    shapes = probs0.shape, probs1.shape
     probs0, probs1 = np.broadcast_arrays(probs0, probs1)
+    ndim = probs0.ndim
+    if isinstance(axis, (int, np.integer)) and -ndim <= axis < ndim:
+        # the bins in axis are not broadcast
+        lengths = [((1,) * (ndim - len(shape)) + shape)[axis] for shape in shapes]
+        if lengths[0] != lengths[1]:
+            raise ValueError(
+                "probs0 and probs1 must have the same length in axis "
+                f"{axis}, got shapes {shapes[0]} and {shapes[1]}"
+            )
     probs0 = probs0 / probs0.sum(axis, keepdims=True)
     probs1 = probs1 / probs1.sum(axis, keepdims=True)
 

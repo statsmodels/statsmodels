@@ -43,7 +43,8 @@ from functools import cache, partial
 import numpy as np
 from scipy import stats
 
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like, string_like
 
 from .tabledist import TableDist
 
@@ -74,6 +75,7 @@ def _make_asymptotic_function(params):
     return f
 
 
+@_returns_python_scalars
 def ksstat(x, cdf, alternative="two-sided", args=()):
     """
     Calculate statistic for the Kolmogorov-Smirnov test for goodness of fit
@@ -195,6 +197,7 @@ def get_lilliefors_table(dist="norm"):
     return lf
 
 
+@_returns_python_scalars
 def pval_lf(d_max, n):
     """
     Approximate pvalues for Lilliefors test
@@ -221,7 +224,7 @@ def pval_lf(d_max, n):
     the valid range.
 
     Precision for the pvalues is around 2 to 3 decimals. This approximation is
-    also used by other statistical packages (e.g., R:fBasics) but might not be
+    also used by other statistical packages but might not be
     the most precise available.
 
     References
@@ -243,6 +246,7 @@ def pval_lf(d_max, n):
     return pval
 
 
+@_returns_python_scalars
 def kstest_fit(x, dist="norm", pvalmethod="table"):
     """
     Test assumed normal or exponential distribution using Lilliefors' test

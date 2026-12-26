@@ -1,0 +1,6 @@
+- ``NegativeBinomial.inverse``, ``NegativeBinomial.inverse_deriv``, and
+  ``LogC.inverse`` now use ``np.expm1`` instead of ``1 - np.exp(...)`` to
+  avoid catastrophic cancellation for small negative linear predictors near
+  zero (e.g., ``NegativeBinomial.inverse(-1e-15)`` previously had ~10%
+  relative error in ``float64`` and ``-1e-6`` had ~6.8% error in
+  ``float32``). :issue:`12457`, :pr:`12458`

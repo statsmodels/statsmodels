@@ -638,7 +638,7 @@ def test_expanding(basic_data):
 )
 def test_expanding_bool_like(model, value, expected, deprecated):
     # Values other than bools warn and are converted as before; they will
-    # raise in 0.17.0. The warning points at the caller.
+    # raise in 0.18. The warning points at the caller.
     y, x, _ = gen_data(60, 1, True)
     if deprecated:
         with pytest.warns(FutureWarning, match="expanding of type") as record:
@@ -718,7 +718,7 @@ def test_fit_params_only_bool_like(params_only, expected, deprecated):
 def test_fit_bool_not_bool_like():
     y, x, _ = gen_data(60, 1, True)
     mod = RollingOLS(y, x, 30)
-    with pytest.raises(TypeError, match="use_t must be a bool or None"):
+    with pytest.raises(TypeError, match=r"use_t must be a bool \(.*\) or None"):
         mod.fit(use_t=np.array([1.0, 0.0]))
     with pytest.raises(TypeError, match="params_only must be a bool"):
         mod.fit(params_only=np.array([1.0, 0.0]))

@@ -1,0 +1,5 @@
+- ``confint_poisson`` with ``method="jeffreys"`` now returns a lower limit
+  of 0 when ``count`` is zero, as the ``"gamma"`` and ``"exact-c"`` methods
+  do. Before, the interval stopped short of 0 and did not contain the
+  estimate, for example ``confint_poisson(0, 10, method="jeffreys")``
+  returned a lower limit of 4.9e-5. :pr:`12474`

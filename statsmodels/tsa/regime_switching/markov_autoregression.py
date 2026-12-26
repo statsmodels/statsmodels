@@ -12,6 +12,7 @@ import numpy as np
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 import statsmodels.base.wrapper as wrap
+from statsmodels.tools._validation import int_like
 from statsmodels.tools.sm_exceptions import EstimationWarning
 from statsmodels.tsa.regime_switching import markov_regression, markov_switching
 from statsmodels.tsa.statespace.tools import (
@@ -56,6 +57,18 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
     exog : array_like, optional
         Array of exogenous regressors, shaped (nobs, k), or (nobs,) for a
         single regressor.
+
+        .. deprecated:: 0.16.0
+
+           With a trend, a Series or DataFrame is paired with the
+           observations of `endog` by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, its index is matched
+           to the index of `endog`, as it is now with the option
+           ``future.match_labels`` (see :ref:`labelled_inputs`). Without a
+           trend, it is matched to the index of `endog` as for other
+           models: the same labels in another order are reordered, and
+           other labels raise a ``ValueError``.
     exog_tvtp : array_like, optional
         Array of exogenous or lagged variables to use in calculating
         time-varying transition probabilities (TVTP). TVTP is only used if this
@@ -66,6 +79,15 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
 
            Raises ``MissingDataError`` if ``exog_tvtp`` contains NaN or inf.
            The ``missing`` option does not apply to ``exog_tvtp``.
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame is paired with the observations of `endog`
+           by position, with a ``LabelMatchingWarning`` where matching by
+           label would change the result. After statsmodels 0.18 is
+           released, its index is matched to the index of `endog`, as it is
+           now with the option ``future.match_labels`` (see
+           :ref:`labelled_inputs`).
     switching_ar : bool or sequence of bool, optional
         If a boolean, sets whether or not all autoregressive coefficients are
         switching across regimes. If a sequence, should be of length equal
@@ -170,6 +192,7 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
                  switching_exog=False, switching_variance=False,
                  dates=None, freq=None, missing="none"):
 
+        order = int_like(order, "order")
         if order < 1:
             raise ValueError("The order of the autoregression must be at least 1.")
 

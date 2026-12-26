@@ -132,16 +132,6 @@ class TestGLMPenalizedPLS5(CheckGAMMixin):
         # need correction for difference in scale denominator
         cls.covp_corrfact = 1.0025464444310588
 
-    def _test_cov_robust(self):
-        # TODO: HC0 differs from Theil sandwich, difference is large
-        res1 = self.res1
-        res2 = self.res2
-        pw = res1.model.pen_weight
-        res1 = res1.model.fit(pen_weight=pw, cov_type="HC0")
-        assert_allclose(
-            np.asarray(res1.cov_params()), res2.Ve * self.covp_corrfact, rtol=1e-4
-        )
-
 
 class TestGAM5Pirls(CheckGAMMixin):
 
@@ -162,6 +152,11 @@ class TestGAM5Pirls(CheckGAMMixin):
         # cls.covp_corrfact = 1.0025464444310588  # without edf
         # edf is implemented
         cls.covp_corrfact = 1
+
+    def test_gcv(self):
+        # GCV score of mgcv, n * SSR / (n - edf)**2. Before, gcv was
+        # n / (n - edf) times larger, 1509.99.
+        assert_allclose(self.res1.gcv, self.res2.gcv_ubre, rtol=1e-10)
 
 
 class TestGAM5Bfgs(CheckGAMMixin):
@@ -577,16 +572,17 @@ class TestGAMMPGBS(CheckGAMMixin):
             alpha=(self.alpha0).tolist(),
         ).fit(use_t=True)
 
-    @classmethod
-    def _init(cls):
-        pass
-
     def test_edf(self):
         res1 = self.res1
         res2 = self.res2
         assert_allclose(res1.edf, res2.edf_all, rtol=1e-6)
         hat = res1.get_hat_matrix_diag()
         assert_allclose(hat, res2.hat, rtol=1e-6)
+
+    def test_gcv(self):
+        # GCV score of mgcv, n * SSR / (n - edf)**2. Before, gcv was
+        # n / (n - edf) times larger, 5.6608.
+        assert_allclose(self.res1.gcv, self.res2.gcv_ubre, rtol=1e-8)
 
     def test_smooth(self):
         res1 = self.res1
@@ -627,8 +623,10 @@ class TestGAMMPGBS(CheckGAMMixin):
         calls = []
 
         def record(fun, start_params, **kwargs):
+            # like basinhopping, evaluate fun and return its value
             calls.append(kwargs)
-            return SimpleNamespace(x=np.asarray(start_params))
+            x = np.asarray(start_params)
+            return SimpleNamespace(x=x, fun=fun(x))
 
         monkeypatch.setattr(optimize, "basinhopping", record)
         mod = self.setup_model().model
@@ -722,10 +720,6 @@ class TestGAMMPGBSPoisson(CheckGAMMixin):
         cls.rtol_fitted = 1e-8
         cls.covp_corrfact = 1  # not needed
 
-    @classmethod
-    def _init(cls):
-        pass
-
     def test_edf(self):
         res1 = self.res1
         res2 = self.res2
@@ -735,6 +729,15 @@ class TestGAMMPGBSPoisson(CheckGAMMixin):
         assert_allclose(res1.aic, res2.aic, rtol=1e-8)
         assert_allclose(res1.deviance, res2.deviance, rtol=1e-8)
         assert_allclose(res1.df_resid, res2.residual_df, rtol=1e-8)
+
+    def test_gcv(self):
+        # GCV score of the deviance, n * deviance / (n - edf)**2, from mgcv
+        # 1.9.4 with the same knots and smoothing parameters sp,
+        # gam(city.mpg ~ fuel + drive + s(weight, bs="bs", k=12)
+        #     + s(hp, bs="bs", k=10), family=quasipoisson, sp=sp),
+        # and the same with family=poisson, scale=-1, method="GCV.Cp".
+        # Before, gcv was 1 / (1 - edf / n) = 1.0423, without the residuals.
+        assert_allclose(self.res1.gcv, 0.201072354646362, rtol=1e-7)
 
     def test_smooth(self):
         res1 = self.res1

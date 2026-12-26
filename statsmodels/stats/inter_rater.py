@@ -18,7 +18,7 @@ to_table:
 TODO:
 standard errors and hypothesis tests for fleiss_kappa
 other statistics and tests,
-   in R package irr, SAS has more
+   SAS has more
 inconsistent internal naming, changed variable names as I added more
    functionality
 convenience functions to create required data format from raw data
@@ -30,7 +30,6 @@ Wikipedia: kappa's initially based on these two pages
     https://en.wikipedia.org/wiki/Fleiss%27_kappa
     https://en.wikipedia.org/wiki/Cohen's_kappa
 SAS-Manual : formulas for cohens_kappa, especially variances
-see also R package irr
 """
 
 from dataclasses import dataclass
@@ -41,13 +40,16 @@ import numpy as np
 from scipy import stats  # get rid of this? need only norm.sf
 
 from statsmodels.stats.base import LimitedIterationMixin
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import (
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import (
     array_like,
     float_like,
     int_like,
+    match_by_labels,
     string_like,
 )
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class ResultsBunch(dict):
@@ -222,6 +224,7 @@ def to_table(data, bins=None):
     return tt[0], bins_
 
 
+@_returns_python_scalars
 def fleiss_kappa(table, method="fleiss"):
     """
     Fleiss' and Randolph's kappa multi-rater agreement measure
@@ -340,7 +343,7 @@ def fleiss_kappa(table, method="fleiss"):
             "letters is deprecated and will raise a ValueError after "
             f"statsmodels 0.18 is released. Use method={full_name!r}.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         p_mean_exp = 1 / n_cat
     else:
@@ -729,6 +732,7 @@ def krippendorff_alpha_bootstrap(
     )
 
 
+@_returns_python_scalars
 def cohens_kappa(table, weights=None, return_results=True, wt=None):
     '''
     Compute Cohen's kappa with variance and equal-zero test
@@ -742,11 +746,12 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
         The interpretation of weights depends on the wt argument.
         If both are None, then the simple kappa is computed.
         See wt for the case when wt is not None.
-        If weights is two dimensional, then it is directly used as a weight
-        matrix. Kappa and its variances do not depend on the scale of the
-        weights: weights multiplied by a nonzero number give the same
-        results.
-        TODO: fix conflicting definitions in the 2-Dim case for.
+        If weights is two dimensional, then it is directly used as a matrix
+        of disagreement weights, which is zero on the diagonal and larger for
+        pairs of categories that disagree more, and wt is ignored. See Notes
+        for agreement weights. Kappa and its variances do not depend on the
+        scale of the weights: weights multiplied by a nonzero number give the
+        same results.
         One dimensional weights have one value for each category, so their
         length is the number of rows and columns of table. Two dimensional
         weights have the shape of table.
@@ -794,9 +799,12 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
 
     Notes
     -----
-    There are two conflicting definitions of the weight matrix, Wikipedia
-    versus SAS manual. However, the computation are invariant to rescaling
-    of the weights matrix, so there is no difference in the results.
+    There are two conventions for the weight matrix. This function and the
+    ``weights`` of its results use disagreement weights, as in Wikipedia: the
+    weight is 0 if the raters agree. The SAS manual uses agreement weights,
+    where the weight is 1 if the raters agree. For a matrix ``W`` of agreement
+    weights use ``weights=1 - W``. Passing ``W`` itself gives a different,
+    wrong, kappa.
 
     Weights for 'linear' and 'quadratic' are interpreted as scores for the
     categories, the weights in the computation are based on the pairwise
@@ -866,6 +874,23 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
     >>> print(f"{cohens_kappa(table_rare, return_results=False):.4f}")
     0.0658
     '''
+    # the columns (the categories of the second rater) are paired with the
+    # rows, and the weights with both
+    m = match_by_labels(
+        table, table, names=["table", "table"], func="cohens_kappa", axis=[0, 1]
+    )
+    by_rows, by_columns = m.arrays
+    table = by_rows if by_rows is not table else by_columns
+    if weights is not None and m.labels is not None:
+        axis = (0, 1) if np.ndim(weights) == 2 else 0
+        weights = match_by_labels(
+            weights,
+            names=["weights"],
+            func="cohens_kappa",
+            reference=m.labels,
+            reference_name="the categories of table",
+            axis=axis,
+        ).arrays[0]
     table = array_like(table, "table", shape=(None, None))  # avoid integer division
     if table.shape[0] != table.shape[1]:
         raise ValueError(
@@ -1066,8 +1091,8 @@ class KappaResults(ResultsBunch):
         Maximum value that kappa can attain given the observed marginal
         frequencies.
     weights : ndarray or None
-        The weight matrix used to compute the weighted kappa. ``None``
-        for the simple, unweighted kappa.
+        The matrix of disagreement weights used to compute the weighted
+        kappa. ``None`` for the simple, unweighted kappa.
     var_kappa : float
         Variance of kappa.
     std_kappa : float

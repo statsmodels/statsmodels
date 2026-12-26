@@ -1,0 +1,6 @@
+- ``robust_kurtosis`` uses ``axis`` for an (n, 1) column, a (1, n) row and
+  any other input with only one dimension longer than 1, as
+  ``robust_skewness`` does. It flattened such input whatever ``axis`` was,
+  so ``axis=1`` on an (n, 1) column returned the measures of the column
+  instead of n NaN, and ``axis=0`` returned scalars instead of arrays of
+  shape (1,). 1-D input and ``axis=None`` are unchanged. :pr:`12333`

@@ -13,10 +13,14 @@ from warnings import warn
 import numpy as np
 
 import statsmodels.base.wrapper as wrap
+from statsmodels.tools._validation import string_like
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.sm_exceptions import OutputWarning, SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    OutputWarning,
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import string_like
 from statsmodels.tsa.filters.hp_filter import hpfilter
 from statsmodels.tsa.tsatools import lagmat
 
@@ -476,7 +480,7 @@ class UnobservedComponents(MLEModel):
                         f"Value of `{attribute}` may be overridden when the trend"
                         " component is specified using a model string.",
                         SpecificationWarning,
-                        stacklevel=2
+                        stacklevel=_stacklevel_outside_statsmodels()
                     )
                     setattr(self, attribute, False)
 
@@ -546,7 +550,7 @@ class UnobservedComponents(MLEModel):
                 "Trend component specified without level component;"
                 " deterministic level component added.",
                 SpecificationWarning,
-                stacklevel=2
+                stacklevel=_stacklevel_outside_statsmodels()
             )
             self.level = True
             self.stochastic_level = False
@@ -564,7 +568,7 @@ class UnobservedComponents(MLEModel):
                 "Specified model does not contain a stochastic element;"
                 " irregular component added.",
                 SpecificationWarning,
-                stacklevel=2
+                stacklevel=_stacklevel_outside_statsmodels()
             )
             self.irregular = True
 
@@ -655,8 +659,8 @@ class UnobservedComponents(MLEModel):
         if self.k_exog > 0:
             self.ssm._time_invariant = False
 
-        # Need to reset the MLE names (since when they were first set, `setup`
-        # had not been run (and could not have been at that point))
+        # Set the parameter names that label the results (`param_names` needs
+        # `parameters`, which `setup` defines)
         self.data.param_names = self.param_names
 
         # Get bounds for the frequency of the cycle, if we know the frequency
@@ -972,9 +976,6 @@ class UnobservedComponents(MLEModel):
            strings of annual data start with "Y". Before, it started in the
            middle of its bounds there.
         """
-        if not hasattr(self, "parameters"):
-            return []
-
         # Eliminate missing data to estimate starting parameters
         endog = self.endog
         exog = self.exog
@@ -1068,8 +1069,6 @@ class UnobservedComponents(MLEModel):
 
     @property
     def param_names(self):
-        if not hasattr(self, "parameters"):
-            return []
         param_names = []
         for key in self.parameters:
             if key == "irregular_var":
@@ -1760,7 +1759,7 @@ class UnobservedComponentsResults(MLEResults):
                     " available in the parameters list, not as part"
                     " of the state vector.",
                     OutputWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             else:
                 offset = int(
@@ -1914,7 +1913,7 @@ class UnobservedComponentsResults(MLEResults):
         k_plots = observed + np.sum(list(components.values()))
 
         # Get dates, if applicable
-        if hasattr(self.data, "dates") and self.data.dates is not None:
+        if self.data.dates is not None:
             dates = self.data.dates._mpl_repr()
         else:
             dates = np.arange(len(self.data.endog))
@@ -1965,19 +1964,16 @@ class UnobservedComponentsResults(MLEResults):
             ax = fig.add_subplot(k_plots, 1, plot_idx)
             plot_idx += 1
 
-            try:
+            if component.startswith("freq_seasonal_"):
+                # A freq_seasonal component, of which there are possibly
+                # multiple bagged up in property freq_seasonal
+                ix = int(component.replace("freq_seasonal_", ""))
+                big_bunch = self.freq_seasonal
+                component_bunch = big_bunch[ix]
+                title = component_bunch.pretty_name
+            else:
                 component_bunch = getattr(self, component)
                 title = component.title()
-            except AttributeError:
-                # This might be a freq_seasonal component, of which there are
-                #  possibly multiple bagged up in property freq_seasonal
-                if component.startswith("freq_seasonal_"):
-                    ix = int(component.replace("freq_seasonal_", ""))
-                    big_bunch = self.freq_seasonal
-                    component_bunch = big_bunch[ix]
-                    title = component_bunch.pretty_name
-                else:
-                    raise
 
             # Get the predicted values
             value = component_bunch[which]

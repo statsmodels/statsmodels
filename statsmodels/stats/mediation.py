@@ -76,16 +76,21 @@ class Mediation:
     --------
     A basic mediation analysis using formulas:
 
+    >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> import statsmodels.genmod.families.links as links
     >>> from statsmodels.stats.mediation import Mediation
-    >>> data = sm.datasets.get_rdataset("framing", "mediation")
+    >>> data = sm.datasets.get_rdataset("framing", "mediation").data
+    >>> rng = np.random.default_rng(12345)
     >>> probit = links.Probit()
     >>> outcome_model = sm.GLM.from_formula("cong_mesg ~ emo + treat + age + educ + gender + income",
     ...                                     data, family=sm.families.Binomial(link=probit))
     >>> mediator_model = sm.OLS.from_formula("emo ~ treat + age + educ + gender + income", data)
-    >>> med = Mediation(outcome_model, mediator_model, "treat", "emo").fit()
-    >>> med.summary()
+    >>> med = Mediation(outcome_model, mediator_model, "treat", "emo").fit(
+    ...     n_rep=50, rng=rng)
+    >>> summary = med.summary()
+
+    The examples use few replications to run quickly; the default is 1000.
 
     A basic mediation analysis without formulas.  This may be slightly
     faster than the approach using formulas.  If there are any
@@ -105,8 +110,9 @@ class Mediation:
     >>> tx_pos = [outcome_exog.columns.tolist().index("treat"),
     ...           mediator_exog.columns.tolist().index("treat")]
     >>> med_pos = outcome_exog.columns.tolist().index("emo")
-    >>> med = Mediation(outcome_model, mediator_model, tx_pos, med_pos).fit()
-    >>> med.summary()
+    >>> med = Mediation(outcome_model, mediator_model, tx_pos, med_pos).fit(
+    ...     n_rep=50, rng=rng)
+    >>> summary = med.summary()
 
     A moderated mediation analysis.  The mediation effect is computed
     for people of age 20.
@@ -117,7 +123,7 @@ class Mediation:
     >>> mediator_model = sm.OLS.from_formula("emo ~ treat*age + educ + gender + income", data)
     >>> moderators = {"age" : 20}
     >>> med = Mediation(outcome_model, mediator_model, "treat", "emo",
-    ...                 moderators=moderators).fit()
+    ...                 moderators=moderators).fit(n_rep=50, rng=rng)
 
     References
     ----------

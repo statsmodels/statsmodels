@@ -16,15 +16,16 @@ import numpy as np
 from statsmodels.graphics._regressionplots_doc import _plot_influence_doc
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.stats.multitest import multipletests
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._lstsq import default_rcond
+from statsmodels.tools._validation import array_like, int_like
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     SingularMatrixWarning,
     SpecificationWarning,
+    _stacklevel_outside_statsmodels,
 )
 from statsmodels.tools.tools import maybe_unwrap_results
-from statsmodels.tools.validation import array_like, int_like
 
 # outliers test convenience wrapper
 
@@ -185,6 +186,7 @@ def reset_ramsey(res, degree=5):
     return res_aux.f_test(r_matrix)  # , r_matrix, res_aux
 
 
+@_returns_python_scalars
 def variance_inflation_factor(exog, exog_idx, *, standardize=True):
     """
     Variance inflation factor, VIF, for one exogenous variable
@@ -262,7 +264,7 @@ def variance_inflation_factor(exog, exog_idx, *, standardize=True):
             f"The design matrix is poorly conditioned (condition number={cond_num:.2e}). "
             "VIF calculations may be numerically unstable.",
             UserWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     x_i = working[:, exog_idx]
@@ -318,7 +320,7 @@ class _BaseInfluenceMixin:
             warnings.warn(
                 "Plot uses pearson residuals and exog hat matrix.",
                 SpecificationWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             res = _influence_plot(
                 self.results,
@@ -530,7 +532,6 @@ class MLEInfluence(_BaseInfluenceMixin):
     ):
         # this __init__ attaches attributes that we don't really need
         self.results = results = maybe_unwrap_results(results)
-        # TODO: check for extra params in e.g., NegBin
         self.nobs, self.k_vars = results.model.exog.shape
         self.k_params = np.size(results.params)
         self.endog = endog if endog is not None else results.model.endog
@@ -574,7 +575,7 @@ class MLEInfluence(_BaseInfluenceMixin):
             warnings.warn(
                 "hat matrix is not available, missing derivatives",
                 UserWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return None
 
@@ -590,7 +591,9 @@ class MLEInfluence(_BaseInfluenceMixin):
         """Diagonal of the hat_matrix using only exog as in OLS"""
         get_exogs = getattr(self.results.model, "_get_exogs", None)
         if get_exogs is not None:
-            exog = np.column_stack(get_exogs())
+            # the second exog is None if the extra parameter is a scalar, as in
+            # NegativeBinomialP
+            exog = np.column_stack([ex for ex in get_exogs() if ex is not None])
         else:
             exog = self.exog
         # The exog of zero-inflated models can share a column, e.g. a
@@ -900,8 +903,7 @@ class OLSInfluence(_BaseInfluenceMixin):
     For WLS, the hat matrix, the studentized residuals, Cook's distance,
     dffits and the LOOO measures are those of OLS on the whitened data,
     ``sqrt(w) * endog`` and ``sqrt(w) * exog``, so a LOOO regression is a WLS
-    without observation i. For positive weights, this matches R's
-    ``influence.measures`` for ``lm(..., weights=w)``. ``resid_press`` and
+    without observation i. ``resid_press`` and
     ``influence`` stay on the scale of endog, and so does ``ess_press``, which
     is the unweighted sum of squares of the PRESS residuals.
 
@@ -1225,7 +1227,6 @@ class OLSInfluence(_BaseInfluenceMixin):
 
         where hii is the diagonal of the hat matrix
         """
-        # TODO:check if correct outside of ols
         return self.scale * (1 - self.hat_matrix_diag)
 
     @cache_readonly
@@ -1656,7 +1657,6 @@ class GLMInfluence(MLEInfluence):
         This uses one-step approximation of the parameter change to deleting
         one observation ``d_params``.
         """
-        # TODO: This will need adjustment for extra params in Poisson
         # use original model exog not transformed influence exog
         exog = self.results.model.exog
         return (exog * self.d_params).sum(1)

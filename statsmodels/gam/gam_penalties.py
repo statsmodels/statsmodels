@@ -10,7 +10,10 @@ import numpy as np
 from scipy.linalg import block_diag
 
 from statsmodels.base._penalties import Penalty
-from statsmodels.tools.sm_exceptions import ModelWarning
+from statsmodels.tools.sm_exceptions import (
+    ModelWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 class UnivariateGamPenalty(Penalty):
@@ -205,7 +208,11 @@ class MultivariateGamPenalty(Penalty):
         else:
             import warnings
 
-            warnings.warn("weights is currently ignored", ModelWarning, stacklevel=2)
+            warnings.warn(
+                "weights is currently ignored",
+                ModelWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
             self.weights = weights
 
         self.mask = [

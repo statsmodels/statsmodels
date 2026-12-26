@@ -108,8 +108,16 @@ class CheckScoreTest:
             # does not work for Poisson, even with family attribute
             # diao.lm_test_glm assumes fittedvalues is mean (not linear pred)
             lm_wooldridge = diao.lm_test_glm(res_drop, self.exog_extra)
+            # c1 assumes a scale of one, the score test uses the estimated
+            # scale, which is 1 for Poisson
             assert_allclose(
-                lm_wooldridge.pval1, self.res_pvalue[0], rtol=1e-12, atol=1e-14
+                lm_wooldridge.pval1, stats.chi2.sf(lm_wooldridge.c1, 2), rtol=1e-12
+            )
+            assert_allclose(
+                stats.chi2.sf(lm_wooldridge.c1 / res_drop.scale, 2),
+                self.res_pvalue[0],
+                rtol=1e-12,
+                atol=1e-14,
             )
             assert_allclose(
                 lm_wooldridge.pval3, self.res_pvalue[1], rtol=self.rtol_wooldridge
@@ -279,11 +287,9 @@ class TestScoreTestGaussian(CheckScoreTest):
     rtol_ws = 0.01
     atol_ws = 0
     rtol_wooldridge = 0.06
-    dispersed = False
     # regression numbers for nonrobust and HC0
     res_pvalue = [0.44423875090566467, 0.4370837418475849]
-    # TODO: check why wooldrige is not very close, which pval1, pval2, pval3 ?
-    skip_wooldridge = True
+    skip_wooldridge = False
 
     @classmethod
     def setup_class(cls):
@@ -295,12 +301,7 @@ class TestScoreTestGaussian(CheckScoreTest):
         x2 = np.random.randn(nobs, 2)
         xx = np.column_stack((x, x2))
 
-        if cls.dispersed:
-            het = np.random.randn(nobs)
-            y = np.random.randn(nobs) + x.sum(1) * 0.5 + het
-            # y_mc = np.random.negative_binomial(np.exp(x.sum(1) * 0.5), 2)
-        else:
-            y = np.random.randn(nobs) + x.sum(1) * 0.5
+        y = np.random.randn(nobs) + x.sum(1) * 0.5
 
         cls.exog_extra = x2
         cls.model_full = GLM(y, xx, family=families.Gaussian())

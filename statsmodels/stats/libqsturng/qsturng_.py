@@ -36,6 +36,8 @@ import numpy as np
 from scipy.optimize import fminbound
 import scipy.stats
 
+from statsmodels.tools._decorators import _returns_python_scalars
+
 inf = np.inf
 
 __version__ = "0.2.3"
@@ -2342,6 +2344,7 @@ _vqsturng = np.vectorize(_qsturng)
 _vqsturng.__doc__ = """Vector version of qsturng"""
 
 
+@_returns_python_scalars
 def qsturng(p, r, v):
     """
     Quantile of the studentized range distribution
@@ -2442,14 +2445,14 @@ def _psturng(q, r, v):
             # Setting p = 0.001 = 1-0.999 for all q larger than when p
             return 0.001
         soln = 1.0 - fminbound(opt_func, 0.9, 0.999, args=(r, v))
-        return np.atleast_1d(soln)
+        return soln
     else:
         if q < _qsturng(0.1, r, v):
             return 0.9
         elif q > _qsturng(0.999, r, v):
             return 0.001
         soln = 1.0 - fminbound(opt_func, 0.1, 0.999, args=(r, v))
-        return np.atleast_1d(soln)
+        return soln
 
 
 def _psturng_scalar(q, r, v):
@@ -2460,6 +2463,7 @@ _vpsturng = np.vectorize(_psturng_scalar)
 _vpsturng.__doc__ = """Vector version of psturng"""
 
 
+@_returns_python_scalars
 def psturng(q, r, v):
     """
     Survival function of the studentized range distribution
@@ -2487,6 +2491,10 @@ def psturng(q, r, v):
         1. - area from zero to q under the Studentized Range
         distribution, evaluated with
         `scipy.stats.studentized_range`.
+
+        .. versionchanged:: 0.16.0
+
+           Scalar arguments give a float. They gave an array with one element.
 
     Notes
     -----

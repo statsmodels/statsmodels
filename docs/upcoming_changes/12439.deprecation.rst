@@ -1,0 +1,9 @@
+- ``het_breuschpagan``, ``het_white``, ``het_goldfeldquandt``, ``spec_white``,
+  ``linear_lm``, ``pesaran_timmermann``, ``test_mvmean``,
+  ``test_mvmean_2indep``, ``confint_mvmean``, ``confint_mvmean_fromstats``,
+  ``test_cov``, ``test_cov_oneway``, ``cohens_kappa``,
+  ``Table.test_ordinal_association``, ``StratifiedTable``,
+  ``kernel_covariance``, ``RegressionFDR``, ``cov_cluster``,
+  ``cov_cluster_2groups`` and ``cov_nw_groupsum`` give a
+  ``LabelMatchingWarning`` where they pair labelled inputs by position and
+  matching by label would change the result. :pr:`12439`

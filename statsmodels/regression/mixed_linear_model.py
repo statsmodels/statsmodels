@@ -162,19 +162,21 @@ from scipy.optimize import minimize
 from scipy.stats.distributions import norm
 
 from statsmodels.base._penalties import Penalty
+from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
-from statsmodels.formula._manager import FormulaManager
+from statsmodels.formula._manager import FormulaManager, _match_constraint_labels
 from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.tools import data as data_tools
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     SingularMatrixWarning,
     ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
-from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex, _to_float
 
 _warn_cov_sing = "The random effects covariance matrix is singular."
 
@@ -292,7 +294,7 @@ def _get_exog_re_names(self, exog_re):
         return exog_re
 
     # Default names
-    defnames = [f"x_re{k + 1:1d}" for k in range(exog_re.shape[1])]
+    defnames = [f"x_re{k + 1:1d}" for k in range(self.k_re)]
     return defnames
 
 
@@ -757,6 +759,16 @@ class MixedLM(base.LikelihoodModel):
     ``exog`` and a random intercept for each distinct value of
     ``group``:
 
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> import statsmodels.api as sm
+    >>> from statsmodels.regression.mixed_linear_model import MixedLMParams
+    >>> rng = np.random.default_rng(12345)
+    >>> groups = pd.Series(np.repeat(np.arange(30), 10))
+    >>> exog = sm.add_constant(rng.normal(size=(300, 2)))
+    >>> exog_re = pd.DataFrame({0: np.ones(300), 1: rng.normal(size=300)})
+    >>> effects = (rng.normal(size=(30, 2))[groups] * exog_re).sum(axis=1)
+    >>> endog = exog @ [1.0, 0.5, -0.5] + effects + rng.normal(size=300)
     >>> model = sm.MixedLM(endog, exog, groups)
     >>> result = model.fit()
 
@@ -770,8 +782,8 @@ class MixedLM(base.LikelihoodModel):
     independent random coefficients for the columns of ``exog_re``:
 
     >>> free = MixedLMParams.from_components(
-                     fe_params=np.ones(exog.shape[1]),
-                     cov_re=np.eye(exog_re.shape[1]))
+    ...     fe_params=np.ones(exog.shape[1]),
+    ...     cov_re=np.eye(exog_re.shape[1]))
     >>> model = sm.MixedLM(endog, exog, groups, exog_re=exog_re)
     >>> result = model.fit(free=free)
 
@@ -781,13 +793,17 @@ class MixedLM(base.LikelihoodModel):
     ``exog_re`` has two columns.
 
     >>> g = groups.groupby(groups).groups
-    >>> vc = {}
-    >>> vc['1'] = {k : exog_re.loc[g[k], [0]].to_numpy() for k in g}
-    >>> vc['2'] = {k : exog_re.loc[g[k], [1]].to_numpy() for k in g}
+    >>> names = ['1', '2']
+    >>> colnames = [[[name] for k in g] for name in names]
+    >>> mats = [[exog_re.loc[g[k], [j]].to_numpy() for k in g] for j in [0, 1]]
+    >>> vc = sm.VCSpec(names, colnames, mats)
     >>> model = sm.MixedLM(endog, exog, groups, exog_vc=vc)
     >>> result = model.fit()
 
     """
+
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("groups", "exog_re")
 
     def __init__(
         self,
@@ -808,6 +824,15 @@ class MixedLM(base.LikelihoodModel):
                     f"argument {x} not permitted for MixedLM initialization"
                 )
 
+        from statsmodels.base.data import _match_extra_rows
+
+        extras = _match_extra_rows(
+            type(self).__name__,
+            endog,
+            {"groups": groups, "exog_re": exog_re},
+            kwargs,
+        )
+        groups, exog_re = extras["groups"], extras["exog_re"]
         self.use_sqrt = use_sqrt
 
         # Some defaults, fit sets them again
@@ -823,7 +848,7 @@ class MixedLM(base.LikelihoodModel):
                 "exog_vc will raise in statsmodels 0.17.0, use a VCSpec "
                 "instance or MixedLM.from_formula with vc_formula instead.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             # Convert from old to new representation
             exog_vc = _convert_vc(exog_vc)
@@ -843,8 +868,6 @@ class MixedLM(base.LikelihoodModel):
 
         # If there is one covariate, it may be passed in as a column
         # vector, convert these to 2d arrays.
-        # TODO: Can this be moved up in the class hierarchy?
-        #       yes, it should be done up the hierarchy
         if (
             exog is not None
             and data_tools._is_using_ndarray_type(exog, None)
@@ -910,9 +933,7 @@ class MixedLM(base.LikelihoodModel):
             # upstream
             # TODO: this is wrong and should be handled upstream wholly
             self.data.exog_re = exog_re
-            self.exog_re = array_like(exog_re, "exog_re")
-            if self.exog_re.ndim == 1:
-                self.exog_re = self.exog_re[:, None]
+            self.exog_re = array_like(exog_re, "exog_re", mindim=2)
             # Model dimensions
             # Number of random effect covariates
             self.k_re = self.exog_re.shape[1]
@@ -1068,11 +1089,9 @@ class MixedLM(base.LikelihoodModel):
         for i in range(len(exog_re_names)):
             for j in range(i + 1):
                 if i == j:
-                    cov_re_names.append(exog_re_names[i] + " Var")
+                    cov_re_names.append(f"{exog_re_names[i]} Var")
                 else:
-                    cov_re_names.append(
-                        exog_re_names[j] + " x " + exog_re_names[i] + " Cov"
-                    )
+                    cov_re_names.append(f"{exog_re_names[j]} x {exog_re_names[i]} Cov")
 
         variance_names = [x + " Var" for x in self.exog_vc.names]
 
@@ -1202,26 +1221,36 @@ class MixedLM(base.LikelihoodModel):
         classrooms, and the classroom labels may (but need not be)
         different across the schools.
 
+        >>> import numpy as np
+        >>> import pandas as pd
+        >>> from statsmodels.api import MixedLM
+        >>> rng = np.random.default_rng(12345)
+        >>> data = pd.DataFrame({
+        ...     "school": np.repeat(np.arange(20), 15),
+        ...     "classroom": np.tile(np.repeat(np.arange(3), 5), 20),
+        ...     "age": rng.uniform(8, 10, 300),
+        ...     "pretest": rng.normal(size=300)})
+        >>> data["test_score"] = data["age"] + data["pretest"] + rng.normal(size=300)
         >>> vc = {'classroom': '0 + C(classroom)'}
-        >>> MixedLM.from_formula('test_score ~ age', vc_formula=vc,
+        >>> model = MixedLM.from_formula('test_score ~ age', vc_formula=vc,
         ...     re_formula='1', groups='school', data=data)
 
         Now suppose we also have a previous test score called
         'pretest'.  If we want the relationship between pretest
-        scores and the current test to vary by classroom, we can
+        scores and the current test to vary by school, we can
         specify a random slope for the pretest score
 
         >>> vc = {'classroom': '0 + C(classroom)', 'pretest': '0 + pretest'}
-        >>> MixedLM.from_formula('test_score ~ age + pretest', vc_formula=vc,
-        ...     re_formula='1', groups='school', data=data)
+        >>> model = MixedLM.from_formula('test_score ~ age + pretest',
+        ...     vc_formula=vc, re_formula='1', groups='school', data=data)
 
         The following model is almost equivalent to the previous one,
-        but here the classroom random intercept and pretest slope may
+        but here the school random intercept and pretest slope may
         be correlated.
 
         >>> vc = {'classroom': '0 + C(classroom)'}
-        >>> MixedLM.from_formula('test_score ~ age + pretest', vc_formula=vc,
-        ...     re_formula='1 + pretest', groups='school', data=data)
+        >>> model = MixedLM.from_formula('test_score ~ age + pretest',
+        ...     vc_formula=vc, re_formula='1 + pretest', groups='school', data=data)
 
         """
         if "groups" not in kwargs.keys():
@@ -1442,7 +1471,16 @@ class MixedLM(base.LikelihoodModel):
             same weight is applied to all coefficients; if a vector,
             it contains a weight for each coefficient.  If method is a
             Penalty object, the weights are scaled by alpha.  For L1
-            regularization, the weights are used directly.
+            regularization, the weights are used directly.  The index of a
+            Series is matched to the names of the fixed effects, see
+            :ref:`labelled_inputs`.
+
+            .. versionchanged:: 0.16.0
+
+               For L1 regularization, a Series whose labels are not
+               integers is matched to the names of the fixed effects, and a
+               Series or an array with one value is the weight of every
+               fixed effect. Before, these raised an exception.
         ceps : positive real scalar, optional
             Fixed effects parameters smaller than this value
             in magnitude are treated as being zero.
@@ -1492,6 +1530,13 @@ class MixedLM(base.LikelihoodModel):
         """
         if isinstance(method, str) and (method.lower() != "l1"):
             raise ValueError("Invalid regularization method")
+        # L1 regularization reads alpha[j] by label
+        alpha = _match_alpha(
+            alpha,
+            self.exog_names,
+            f"{type(self).__name__}.fit_regularized",
+            lookup=not isinstance(method, Penalty),
+        )
 
         # If method is a smooth penalty just optimize directly.
         if isinstance(method, Penalty):
@@ -1500,6 +1545,15 @@ class MixedLM(base.LikelihoodModel):
             fit_kwargs.update({"fe_pen": method})
             return self.fit(start_params=start_params, **fit_kwargs)
 
+        if (
+            not np.isscalar(alpha)
+            and not isinstance(alpha, pd.Series)
+            and np.size(alpha) == 1
+            and self.k_fe != 1
+        ):
+            # an array with one value is the weight of every fixed effect, as
+            # a scalar is
+            alpha = np.asarray(alpha).ravel()[0]
         if np.isscalar(alpha):
             alpha = alpha * np.ones(self.k_fe, dtype=np.float64)
 
@@ -1645,7 +1699,11 @@ class MixedLM(base.LikelihoodModel):
         # then blow back up to the full size after inverting.
         hess, sing, scale_grad = self._hessian(params_object)
         if sing:
-            warnings.warn(_warn_cov_sing, SingularMatrixWarning, stacklevel=3)
+            warnings.warn(
+                _warn_cov_sing,
+                SingularMatrixWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         pcov = np.nan * np.ones_like(hess)
         # The parameters held fixed by free have no variance, as in fit
@@ -2229,7 +2287,11 @@ class MixedLM(base.LikelihoodModel):
 
             if sing:
                 msg = "Random effects covariance is singular"
-                warnings.warn(msg, SingularMatrixWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    SingularMatrixWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
         if self.use_sqrt:
             if signed_params is None:
@@ -2712,7 +2774,11 @@ class MixedLM(base.LikelihoodModel):
             cov_re_inv = np.linalg.inv(cov_re)
         except np.linalg.LinAlgError:
             cov_re_inv = np.linalg.pinv(cov_re)
-            warnings.warn(_warn_cov_sing, SingularMatrixWarning, stacklevel=2)
+            warnings.warn(
+                _warn_cov_sing,
+                SingularMatrixWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         re_good = self._re_degenerate(cov_re)
 
         qf = 0.0
@@ -2738,7 +2804,7 @@ class MixedLM(base.LikelihoodModel):
         else:
             qf /= self.n_totobs
 
-        return qf
+        return float(qf)
 
     def fit(
         self,
@@ -2877,7 +2943,7 @@ class MixedLM(base.LikelihoodModel):
                 f"Argument{ending} {disallowed} not used by MixedLM.fit. Future versions will raise "
                 "on these arguments.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             fit_kwargs = {k: v for k, v in fit_kwargs.items()
                           if k in _allowed_kwargs}
@@ -3009,7 +3075,9 @@ class MixedLM(base.LikelihoodModel):
 
             if niter_sa > 0:
                 warnings.warn(
-                    "niter_sa is currently ignored", ValueWarning, stacklevel=2
+                    "niter_sa is currently ignored",
+                    ValueWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
             # Try optimizing one or more times
@@ -3028,14 +3096,18 @@ class MixedLM(base.LikelihoodModel):
                     warnings.warn(
                         f"Retrying MixedLM optimization with {next_method}",
                         ConvergenceWarning,
-                        stacklevel=2,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
                 else:
                     msg = (
                         "MixedLM optimization failed, trying a different optimizer "
                         "may help."
                     )
-                    warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+                    warnings.warn(
+                        msg,
+                        ConvergenceWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
 
             # The optimization succeeded
             params = np.atleast_1d(rslt.params)
@@ -3050,7 +3122,11 @@ class MixedLM(base.LikelihoodModel):
                 gn = self.score(rslt.params)
                 gn = np.sqrt(np.sum(gn**2))
                 msg = f"Gradient optimization failed, |grad| = {gn:f}"
-                warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    ConvergenceWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
         else:
             # No optimization, use the starting values as the estimates
             params = params.get_packed(use_sqrt=self.use_sqrt, has_fe=False)
@@ -3075,7 +3151,9 @@ class MixedLM(base.LikelihoodModel):
         f2 = (self.k_vc > 0) and (np.min(np.abs(vcomp)) < 0.01)
         if f1 or f2:
             msg = "The MLE may be on the boundary of the parameter space."
-            warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+            warnings.warn(
+                msg, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         # Compute the Hessian at the MLE.  Note that this is the
         # Hessian with respect to the random effects covariance matrix
@@ -3083,7 +3161,11 @@ class MixedLM(base.LikelihoodModel):
         # errors, not for optimization.
         hess, sing, scale_grad = self._hessian(params)
         if sing:
-            warnings.warn(_warn_cov_sing, SingularMatrixWarning, stacklevel=2)
+            warnings.warn(
+                _warn_cov_sing,
+                SingularMatrixWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         hess_diag = np.diag(hess)
         if free is not None:
@@ -3101,7 +3183,9 @@ class MixedLM(base.LikelihoodModel):
                 "The Hessian matrix at the estimated parameter values is not "
                 "positive definite."
             )
-            warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+            warnings.warn(
+                msg, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         # Prepare a results class instance
         params_packed = params.get_packed(use_sqrt=False, has_fe=True)
@@ -3675,7 +3759,9 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             A restriction matrix with one column per fixed effect, tested
             against zero, or linear restrictions on named fixed effects given
             as a comma-separated string or a list of strings. A
-            one-dimensional array is a single restriction.
+            one-dimensional array is a single restriction. The columns of a
+            DataFrame, or the index of a Series, are matched to the names of
+            the fixed effects, see :ref:`labelled_inputs`.
 
             .. versionchanged:: 0.16.0
                Accept string expressions for fixed-effect restrictions.
@@ -3721,6 +3807,10 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             r_matrix = constraints.constraint_matrix
             q_matrix = constraints.constraint_values
         else:
+            # the columns of a DataFrame are matched to the fixed effects
+            r_matrix = _match_constraint_labels(
+                r_matrix, self.model.exog_names, f"{type(self).__name__}.t_test"
+            )
             r_matrix = np.atleast_2d(array_like(r_matrix, "r_matrix", maxdim=2))
             if r_matrix.size == 0:
                 raise ValueError("r_matrix must not be empty")

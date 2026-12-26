@@ -4,8 +4,8 @@ statsmodels.genmod.families.family
 """
 import numpy as np
 
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.validation import _to_float
 
 FLOAT_EPS = np.finfo(float).eps
 
@@ -47,7 +47,7 @@ class VarianceFunction:
             ones(mu.shape)
         """
         mu = np.asarray(mu)
-        return np.ones(mu.shape, np.float64)
+        return np.ones(mu.shape, np.float64)[()]
 
     def deriv(self, mu):
         """
@@ -63,7 +63,7 @@ class VarianceFunction:
         v' : ndarray
             zeros(mu.shape)
         """
-        return np.zeros_like(mu)
+        return np.zeros_like(mu)[()]
 
 
 constant = VarianceFunction()
@@ -149,7 +149,7 @@ class Power:
 
         mu = array_like(mu, "mu", dtype=np.floating, mindim=0)
         der = self.power * np.fabs(mu) ** (self.power - 1)
-        return np.where(mu < 0, -der, der)
+        return np.where(mu < 0, -der, der)[()]
 
 
 mu = Power()

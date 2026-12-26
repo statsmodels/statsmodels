@@ -5,8 +5,8 @@ This file contains analytic implementations of rotation methods.
 import numpy as np
 import scipy as sp
 
-from statsmodels.tools.validation import array_like, float_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation import array_like, float_like
+from statsmodels.tools._validation.validation import _check_complex
 
 
 def target_rotation(A, H, full_rank=False):

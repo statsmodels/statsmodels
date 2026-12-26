@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
 
 __all__ = ["NestedLagOLSResults", "nested_lag_ols"]
 

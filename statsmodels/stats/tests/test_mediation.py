@@ -400,99 +400,29 @@ def test_discrete_mediator_model(method, family):
     )
 
 
-def t_est_mixedlm():
-
-    # check backwards compat of np.random
-    rs = np.random.RandomState(3424)
-    mn = rs.randn(5)
-    c = 1e-4 * (rs.rand(5, 5) - 0.5)
-    cov = np.eye(5) + c + c.T
-    rvs = rs.multivariate_normal(mn, cov)
-    rvs1 = [0.3357151, 1.26183927, 1.22539916, 0.85838887, -0.0493799]
-    assert_allclose(rvs, rvs1, atol=1e-7)
-
-    rs = np.random.RandomState(3424)
-
-    n = 200
-
-    # The exposure (not time varying)
-    x = rs.normal(size=n)
-    xv = np.outer(x, np.ones(3))
-
-    # The mediator (with random intercept)
-    mx = np.asarray([4.0, 4, 1])
-    mx /= np.sqrt(np.sum(mx**2))
-    med = mx[0] * np.outer(x, np.ones(3))
-    med += mx[1] * np.outer(rs.normal(size=n), np.ones(3))
-    med += mx[2] * rs.normal(size=(n, 3))
-
-    # The outcome (exposure and mediator effects)
-    ey = np.outer(x, np.r_[0, 0.5, 1]) + med
-
-    # Random structure of the outcome (random intercept and slope)
-    ex = np.asarray([5.0, 2, 2])
-    ex /= np.sqrt(np.sum(ex**2))
-    e = ex[0] * np.outer(rs.normal(size=n), np.ones(3))
-    e += ex[1] * np.outer(rs.normal(size=n), np.r_[-1, 0, 1])
-    e += ex[2] * rs.normal(size=(n, 3))
-    y = ey + e
-
-    # Group membership
-    idx = np.outer(np.arange(n), np.ones(3))
-
-    # Time
-    tim = np.outer(np.ones(n), np.r_[-1, 0, 1])
-
-    df = pd.DataFrame(
-        {
-            "y": y.flatten(),
-            "x": xv.flatten(),
-            "id": idx.flatten(),
-            "time": tim.flatten(),
-            "med": med.flatten(),
-        }
-    )
-
-    # check data is unchanged, regression numbers
-    dmean = [-0.13643661, -0.14266871, 99.5, 0.0, -0.15102166]
-    assert_allclose(np.asarray(df.mean()), dmean, atol=1e-7)
+def test_mixedlm():
+    # in linear models without interaction the mediation effect is the product
+    # of the coefficients and the direct effect is the coefficient of x
+    rs = np.random.default_rng(3424)
+    n_groups = 50
+    groups = np.repeat(np.arange(n_groups), 3)
+    x = rs.standard_normal(n_groups)[groups]
+    med = 0.7 * (x + rs.standard_normal(n_groups)[groups])
+    med += 0.2 * rs.standard_normal(len(x))
+    y = med + 0.5 * x + 0.5 * rs.standard_normal(n_groups)[groups]
+    y += 0.3 * rs.standard_normal(len(x))
+    df = pd.DataFrame({"y": y, "x": x, "med": med, "id": groups})
 
     mediator_model = sm.MixedLM.from_formula("med ~ x", groups="id", data=df)
     outcome_model = sm.MixedLM.from_formula("y ~ med + x", groups="id", data=df)
-    me = Mediation(outcome_model, mediator_model, "x", "med")
-    rs = np.random.RandomState(383628)
-    mr = me.fit(n_rep=100, rng=rs)
-    st = mr.summary()
+    med = Mediation(outcome_model, mediator_model, "x", "med")
+    res = med.fit(n_rep=50, rng=383628).summary()["Estimate"]
 
-    # check model results unchanged, regression numbers
-    params_om = me.outcome_model.fit().params.to_numpy()
-    p_om = [0.08118371, 0.96107436, 0.50801102, 1.22452252]
-    assert_allclose(params_om, p_om, atol=1e-7)
-    params_mm = me.mediator_model.fit().params.to_numpy()
-    p_mm = [-0.0547506, 0.67478745, 17.03184275]
-    assert_allclose(params_mm, p_mm, atol=1e-7)
-
-    # more regression numbers
-    res_summ = np.array(
-        [
-            [0.64539794, 0.57652012, 0.71427576, 0.0],
-            [0.64539794, 0.57652012, 0.71427576, 0.0],
-            [0.59401941, 0.56963807, 0.61840074, 0.0],
-            [0.59401941, 0.56963807, 0.61840074, 0.0],
-            [1.23941735, 1.14615820, 1.33267651, 0.0],
-            [0.51935169, 0.50285723, 0.53584615, 0.0],
-            [0.51935169, 0.50285723, 0.53584615, 0.0],
-            [0.64539794, 0.57652012, 0.71427576, 0.0],
-            [0.59401941, 0.56963807, 0.61840074, 0.0],
-            [0.51935169, 0.50285723, 0.53584615, 0.0],
-        ]
-    )
-
-    assert_allclose(st.to_numpy(), res_summ, rtol=0.15)
-    assert_allclose(st.iloc[-1, 0], 0.56, rtol=1e-2, atol=1e-2)
-
-    pm = st.loc["Prop. mediated (average)", "Estimate"]
-    assert_allclose(pm, 0.56, rtol=1e-2, atol=1e-2)
+    params_om = outcome_model.fit().params
+    acme = mediator_model.fit().params["x"] * params_om["med"]
+    assert_allclose(res["ACME (average)"], acme, atol=0.05)
+    assert_allclose(res["ADE (average)"], params_om["x"], atol=0.05)
+    assert_allclose(res["Total effect"], acme + params_om["x"], atol=0.05)
 
 
 def test_surv():

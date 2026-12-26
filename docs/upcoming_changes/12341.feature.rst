@@ -1,0 +1,2 @@
+- ``ACSkewT_gen`` and its instance ``acskewt`` can also be imported from
+  ``statsmodels.distributions``. :pr:`12341`

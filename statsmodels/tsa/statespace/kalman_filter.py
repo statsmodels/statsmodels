@@ -13,8 +13,9 @@ from warnings import warn
 import numpy as np
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
+from statsmodels.tools._decorators import _python_scalar
+from statsmodels.tools._validation import bool_like, is_bool_like, is_int_like
 from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import is_bool_like, is_int_like
 
 from . import tools
 from .representation import (
@@ -136,7 +137,17 @@ class KalmanFilter(Representation):
         recorded. Default is 0.
     tolerance : float, optional
         The tolerance at which the Kalman filter determines convergence to
-        steady-state. Default is 1e-19.
+        steady-state. Default is 1e-26. The filter has converged once the sum
+        of the squared changes in the predicted state covariance matrix is
+        less than `tolerance` times the sum of its squared elements. A
+        tolerance of 0 turns off the check.
+
+        .. versionchanged:: 0.16.0
+
+           The tolerance is relative to the size of the predicted state
+           covariance matrix, so that the period of convergence does not
+           depend on the units of the data. It was an absolute bound on the
+           sum of the squared changes, with a default of 1e-19.
     results_class : type, optional
         Default results class to use to save filtering output. Default is
         `FilterResults`. If specified, class must extend from `FilterResults`.
@@ -197,6 +208,15 @@ class KalmanFilter(Representation):
     than explicit matrix inversion) is used. If only SOLVE_CHOLESKY had been
     set, then the Cholesky decomposition method would *always* be used, even in
     the case of 1-dimensional data.
+
+    .. deprecated:: 0.16.0
+
+       Setting a boolean flag, such as ``filter_univariate``, or one of the
+       flags of the smoothers and of the simulation smoother, to a value that
+       is not a bool or the integer 0 or 1 gives a ``FutureWarning``, and will
+       raise a ``TypeError`` in statsmodels 0.18. This also applies to the
+       keyword arguments of the constructor and of the ``set_*`` methods that
+       set these flags.
     """
 
     filter_methods = [
@@ -278,7 +298,7 @@ class KalmanFilter(Representation):
 
     @memory_no_forecast.setter
     def memory_no_forecast(self, value):
-        if bool(value):
+        if bool_like(value, "memory_no_forecast"):
             self.memory_no_forecast_mean = True
             self.memory_no_forecast_cov = True
         else:
@@ -298,7 +318,7 @@ class KalmanFilter(Representation):
 
     @memory_no_predicted.setter
     def memory_no_predicted(self, value):
-        if bool(value):
+        if bool_like(value, "memory_no_predicted"):
             self.memory_no_predicted_mean = True
             self.memory_no_predicted_cov = True
         else:
@@ -318,7 +338,7 @@ class KalmanFilter(Representation):
 
     @memory_no_filtered.setter
     def memory_no_filtered(self, value):
-        if bool(value):
+        if bool_like(value, "memory_no_filtered"):
             self.memory_no_filtered_mean = True
             self.memory_no_filtered_cov = True
         else:
@@ -361,7 +381,7 @@ class KalmanFilter(Representation):
     """(int) Filter timing"""
 
     def __init__(self, k_endog, k_states, k_posdef=None,
-                 loglikelihood_burn=0, tolerance=1e-19, results_class=None,
+                 loglikelihood_burn=0, tolerance=1e-26, results_class=None,
                  kalman_filter_classes=None, **kwargs):
         # Extract keyword arguments to-be-used later
         keys = ["filter_method"] + KalmanFilter.filter_methods
@@ -575,6 +595,8 @@ class KalmanFilter(Representation):
 
         Examples
         --------
+        >>> import numpy as np
+        >>> import statsmodels.api as sm
         >>> mod = sm.tsa.statespace.SARIMAX(np.arange(10.0))
         >>> mod.ssm.filter_method
         1
@@ -667,6 +689,8 @@ class KalmanFilter(Representation):
 
         Examples
         --------
+        >>> import numpy as np
+        >>> import statsmodels.api as sm
         >>> mod = sm.tsa.statespace.SARIMAX(np.arange(10.0))
         >>> mod.ssm.inversion_method
         9
@@ -733,6 +757,8 @@ class KalmanFilter(Representation):
 
         Examples
         --------
+        >>> import numpy as np
+        >>> import statsmodels.api as sm
         >>> mod = sm.tsa.statespace.SARIMAX(np.arange(10.0))
         >>> mod.ssm.stability_method
         1
@@ -827,6 +853,8 @@ class KalmanFilter(Representation):
 
         Examples
         --------
+        >>> import numpy as np
+        >>> import statsmodels.api as sm
         >>> mod = sm.tsa.statespace.SARIMAX(np.arange(10.0))
         >>> mod.ssm.conserve_memory
         0
@@ -1429,7 +1457,7 @@ class KalmanFilter(Representation):
                 "direct is not used by impulse_responses and is deprecated. It"
                 " will be removed after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         # We need to add an additional step, since the first simulated value
@@ -1970,9 +1998,10 @@ class FilterResults(FrozenRepresentation):
 
             scale_obs = np.array(kalman_filter.scale, copy=True)
             if not self.memory_no_likelihood:
-                self.scale = np.sum(scale_obs[d:]) / nobs_k_endog
+                scale = np.sum(scale_obs[d:]) / nobs_k_endog
             else:
-                self.scale = scale_obs[0] / nobs_k_endog
+                scale = scale_obs[0] / nobs_k_endog
+            self.scale = _python_scalar(scale)
 
             # Need to modify this for diffuse initialization, since for
             # diffuse periods we only need to add in the scale value if the
@@ -2778,13 +2807,17 @@ def _check_dynamic(dynamic, start, end, nobs):
         raise ValueError("Dynamic prediction cannot begin prior to the"
                          " first observation in the sample.")
     elif dynamic >= end:
-        warn("Dynamic prediction specified to begin after the end of"
-             " prediction, and so has no effect.", ValueWarning, stacklevel=2)
+        warn(
+            "Dynamic prediction specified to begin after the end of"
+            " prediction, and so has no effect.",
+            ValueWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
         return None, 0
     elif dynamic >= nobs:
         warn("Dynamic prediction specified to begin during"
              " out-of-sample forecasting period, and so has no"
-             " effect.", ValueWarning, stacklevel=2)
+             " effect.", ValueWarning, stacklevel=_stacklevel_outside_statsmodels())
         return None, 0
 
     # Get the total size of the desired dynamic forecasting component

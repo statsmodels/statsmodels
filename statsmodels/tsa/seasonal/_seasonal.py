@@ -8,12 +8,13 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     PandasWrapper,
     array_like,
     int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.filters.filtertools import convolution_filter
 from statsmodels.tsa.tsatools import freq_to_period
 
@@ -267,7 +268,7 @@ def seasonal_decompose(
             "`extrapolate_trend='freq'` is deprecated and will be "
             "removed in 0.17, use `extrapolate_trend='period'` instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         extrapolate_trend = "period"
 
@@ -335,7 +336,7 @@ class DecomposeResult:
         if weights is None:
             weights = np.ones_like(observed)
             if isinstance(observed, pd.Series):
-                weights = pd.Series(weights, index=observed.index, name="weights")
+                weights = PandasWrapper(observed).wrap(weights, columns="weights")
         self._weights = weights
         self._resid = resid
         self._observed = observed

@@ -7,8 +7,8 @@ License: BSD-3
 import numpy as np
 
 from statsmodels.regression import linear_model
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
@@ -62,12 +62,6 @@ def burg(endog, ar_order=0, demean=True):
     endog = _check_complex(endog, "endog")
     spec = SARIMAXSpecification(endog, ar_order=ar_order)
     endog = spec.endog
-
-    # Workaround for statsmodels.tsa.stattools.pacf_burg which does not work
-    # on integer input
-    # TODO: remove when possible
-    if np.issubdtype(endog.dtype, np.dtype(int)):
-        endog = endog * 1.0
 
     if not spec.is_ar_consecutive:
         raise ValueError("Burg estimation unavailable for models with"

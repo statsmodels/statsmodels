@@ -6,8 +6,8 @@ License: BSD-3
 """
 import numpy as np
 
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation.validation import _check_complex
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
