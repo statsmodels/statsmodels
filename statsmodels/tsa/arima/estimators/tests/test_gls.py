@@ -12,7 +12,11 @@ from scipy.signal import lfilter
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, SpecificationWarning
 from statsmodels.tsa.arima.datasets.brockwell_davis_2002 import lake, oshorts, sbl
 from statsmodels.tsa.arima.estimators.gls import gls
-from statsmodels.tsa.arima.estimators.innovations import innovations
+from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
+from statsmodels.tsa.arima.estimators.innovations import (
+    innovations,
+    innovations_mle,
+)
 from statsmodels.tsa.arima_process import arma_acovf
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 
@@ -572,3 +576,273 @@ def test_arma_estimator_kwargs_unchanged(arma_estimator, arma_estimator_kwargs):
     assert arma_estimator_kwargs == original
     # Two runs of the optimizer can differ by rounding, for example on macOS
     assert_allclose(p2.params, p.params, rtol=1e-5)
+
+
+def _fixed_params_data(nobs=80, seed=97531):
+    rng = np.random.default_rng(seed)
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal((nobs, 2))])
+    innovations = rng.standard_normal(nobs + 200)
+    errors = lfilter([1.0, 0.4], [1.0, -0.5], innovations)[200:]
+    endog = exog @ np.array([2.0, 0.7, -0.4]) + errors
+    return endog, exog
+
+
+@pytest.mark.parametrize("arma_estimator", ["innovations_mle", "statespace"])
+@pytest.mark.parametrize(
+    "order, seasonal_order, fixed_arma",
+    [
+        ((1, 0, 1), (0, 0, 0, 0), {"ar.L1": 0.5}),
+        ((1, 0, 1), (0, 0, 0, 0), {"ma.L1": 0.3, "sigma2": 2.0}),
+        ((1, 0, 1), (0, 0, 0, 0), {"ar.L1": 0.5, "ma.L1": 0.3, "sigma2": 2.0}),
+        (([2], 0, 0), (0, 0, 0, 0), {"ar.L2": 0.5}),
+        ((1, 0, 0), (1, 0, 0, 4), {"ar.S.L4": 0.3}),
+        ((1, 0, 0), (0, 1, 1, 4), {"ar.L1": 0.4}),
+    ],
+    ids=str,
+)
+@pytest.mark.parametrize(
+    "fixed_exog", [{}, {"x1": 0.7}, {"const": 2.0, "x2": -0.4}], ids=str
+)
+def test_fixed_params_closed_form(
+    arma_estimator, order, seasonal_order, fixed_arma, fixed_exog
+):
+    # One GLS step with fixed parameters. The reference does not use the
+    # innovations algorithm: it builds the covariance matrix from the ARMA
+    # parameters that the estimator found, which must include the fixed ones,
+    # and solves the normal equations for the free regression coefficients,
+    # given the fixed ones, as in test_gls_whitening_polynomial_products.
+    endog, exog = _fixed_params_data()
+    period = seasonal_order[3]
+    k_diff, k_seasonal_diff = order[1], seasonal_order[1]
+    fixed_params = {**fixed_arma, **fixed_exog}
+    integrated = k_diff + k_seasonal_diff > 0
+    if integrated:
+        # The constant is removed by differencing
+        exog = exog[:, 1:]
+        fixed_params = {k: v for k, v in fixed_params.items() if k != "const"}
+    with pytest.warns(SpecificationWarning) if integrated else nullcontext():
+        result = gls(
+            endog,
+            exog,
+            order=order,
+            seasonal_order=seasonal_order,
+            include_constant=False,
+            arma_estimator=arma_estimator,
+            n_iter=1,
+            fixed_params=fixed_params,
+        )
+    p = result.parameters
+    names = result.other_results.spec.param_names
+    for name, value in fixed_params.items():
+        assert_allclose(p.params[names.index(name)], value, rtol=1e-12)
+
+    ar_poly = np.convolve(
+        _lag_polynomial(order[0], p.ar_params, 1, -1),
+        _lag_polynomial(seasonal_order[0], p.seasonal_ar_params, period, -1),
+    )
+    ma_poly = np.convolve(
+        _lag_polynomial(order[2], p.ma_params, 1, 1),
+        _lag_polynomial(seasonal_order[2], p.seasonal_ma_params, period, 1),
+    )
+    endog_diff = _difference(endog, k_diff, k_seasonal_diff, period)
+    exog_diff = np.column_stack(
+        [_difference(col, k_diff, k_seasonal_diff, period) for col in exog.T]
+    )
+    exog_names = result.other_results.spec.exog_names
+    is_fixed = np.array([name in fixed_params for name in exog_names])
+    fixed_values = np.array([fixed_params[n] for n in exog_names if n in fixed_params])
+    covariance = toeplitz(arma_acovf(ar_poly, ma_poly, nobs=len(endog_diff)))
+    adjusted = endog_diff - exog_diff[:, is_fixed] @ fixed_values
+    free = exog_diff[:, ~is_fixed]
+    expected = np.linalg.solve(
+        free.T @ np.linalg.solve(covariance, free),
+        free.T @ np.linalg.solve(covariance, adjusted),
+    )
+    assert_allclose(p.exog_params[~is_fixed], expected, rtol=1e-7, atol=1e-8)
+
+
+@pytest.mark.parametrize("arma_estimator", ["innovations_mle", "statespace"])
+@pytest.mark.parametrize(
+    "order, seasonal_order, fixed_params",
+    [
+        ((1, 0, 1), (0, 0, 0, 0), {"x1": 0.7}),
+        ((1, 0, 1), (0, 0, 0, 0), {"ar.L1": 0.5}),
+        ((1, 0, 1), (0, 0, 0, 0), {"ma.L1": 0.3, "const": 2.0}),
+        ((1, 0, 1), (0, 0, 0, 0), {"sigma2": 2.0, "x2": -0.4}),
+        ((1, 0, 0), (1, 0, 0, 4), {"ar.S.L4": 0.3, "x1": 0.7}),
+    ],
+    ids=str,
+)
+def test_fixed_params_state_space(arma_estimator, order, seasonal_order, fixed_params):
+    # Feasible GLS converges to the maximum likelihood estimates, which are
+    # those of the constrained state space model
+    endog, exog = _fixed_params_data()
+    result = gls(
+        endog,
+        exog,
+        order=order,
+        seasonal_order=seasonal_order,
+        include_constant=False,
+        arma_estimator=arma_estimator,
+        fixed_params=fixed_params,
+    )
+    assert result.other_results.converged
+    mod = SARIMAX(endog, exog=exog, order=order, seasonal_order=seasonal_order)
+    expected = mod.fit_constrained(fixed_params, disp=0)
+    assert_allclose(result.parameters.params, expected.params, rtol=1e-3, atol=1e-3)
+
+
+@pytest.mark.parametrize("arma_estimator", ["hannan_rissanen", "innovations_mle"])
+def test_fixed_params_fixed_point(arma_estimator):
+    # At convergence, the ARMA estimator applied to the residuals of the
+    # regression gives the ARMA parameters
+    endog, exog = _fixed_params_data()
+    fixed_params = {"x1": 0.7, "ar.L1": 0.5}
+    result = gls(
+        endog,
+        exog,
+        order=(1, 0, 1),
+        include_constant=False,
+        arma_estimator=arma_estimator,
+        fixed_params=fixed_params,
+        tolerance=1e-10,
+    )
+    p = result.parameters
+    assert result.other_results.converged
+    resid = endog - exog @ p.exog_params
+    if arma_estimator == "hannan_rissanen":
+        arma = hannan_rissanen(
+            resid, ar_order=1, ma_order=1, demean=False, fixed_params={"ar.L1": 0.5}
+        ).parameters
+    else:
+        arma = innovations_mle(
+            resid, order=(1, 0, 1), demean=False, fixed_params={"ar.L1": 0.5}
+        ).parameters
+    assert_allclose(arma.params, p.params[3:], rtol=1e-4)
+    assert_allclose(p.params[1], 0.7)
+    assert_allclose(p.params[3], 0.5)
+
+
+@pytest.mark.parametrize(
+    "arma_estimator", ["yule_walker", "burg", "innovations", "hannan_rissanen"]
+)
+def test_fixed_params_other_estimators(arma_estimator):
+    # The regression coefficients and the variance can be fixed with every
+    # estimator, which does not estimate them
+    endog, exog = _fixed_params_data()
+    kwargs = {
+        "order": (2, 0, 0),
+        "include_constant": False,
+        "arma_estimator": arma_estimator,
+    }
+    free = gls(endog, exog, **kwargs).parameters
+    fixed_params = {"x1": 0.7, "sigma2": 3.0}
+    p = gls(endog, exog, fixed_params=fixed_params, **kwargs).parameters
+    assert_allclose(p.exog_params[1], 0.7)
+    assert p.sigma2 == 3.0
+    assert not np.isclose(p.exog_params[0], free.exog_params[0], rtol=1e-6)
+    # The estimates of the variance of the other estimators replace
+    # nothing else
+    p_sigma = gls(endog, exog, fixed_params={"sigma2": 3.0}, **kwargs).parameters
+    assert_allclose(p_sigma.params[:-1], free.params[:-1], rtol=1e-10)
+    assert p_sigma.sigma2 == 3.0
+
+
+def test_fixed_params_all_exog():
+    # With all regression coefficients fixed, only the ARMA parameters are
+    # estimated, from the residuals
+    endog, exog = _fixed_params_data()
+    fixed_params = {"const": 2.0, "x1": 0.7, "x2": -0.4}
+    result = gls(
+        endog,
+        exog,
+        order=(1, 0, 1),
+        include_constant=False,
+        fixed_params=fixed_params,
+    )
+    assert result.other_results.converged
+    assert result.other_results.iterations == 1
+    p = result.parameters
+    assert_allclose(p.exog_params, [2.0, 0.7, -0.4])
+    arma = innovations_mle(
+        endog - exog @ p.exog_params, order=(1, 0, 1), demean=False
+    ).parameters
+    assert_allclose(p.params[3:], arma.params, rtol=1e-4)
+
+
+def test_fixed_params_include_constant():
+    # The constant that is included is named 'const'
+    endog, exog = _fixed_params_data()
+    exog = exog[:, 1:]
+    result = gls(endog, exog, order=(1, 0, 0), fixed_params={"const": 2.0})
+    assert result.other_results.spec.param_names == [
+        "const", "x1", "x2", "ar.L1", "sigma2"
+    ]
+    assert_allclose(result.parameters.exog_params[0], 2.0)
+
+
+def test_fixed_params_none_or_empty():
+    endog, exog = _fixed_params_data()
+    kwargs = {"order": (1, 0, 1), "include_constant": False}
+    expected = gls(endog, exog, **kwargs).parameters
+    for fixed_params in [None, {}]:
+        p = gls(endog, exog, fixed_params=fixed_params, **kwargs).parameters
+        # The same fit, but innovations_mle runs an optimizer, and two runs
+        # agree only up to its tolerance on some platforms, such as macOS
+        assert_allclose(p.params, expected.params, rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "fixed_params, kwargs, match",
+    [
+        ({"x3": 1.0}, {}, "Invalid fixed parameter"),
+        ({"ar.L2": 0.5}, {}, "Invalid fixed parameter"),
+        ({"ar.L1": np.nan}, {}, "includes NaN or Inf"),
+        ({"sigma2": -1.0}, {}, "cannot be negative"),
+        (
+            {"const": 1.0, "x1": 1.0, "x2": 1.0, "ar.L1": 0.5, "sigma2": 1.0},
+            {},
+            "At least one parameter must be free",
+        ),
+        ({"ar.L1": 0.5}, {"arma_estimator": "yule_walker"}, "does not support fixed"),
+        ({"ar.L1": 0.5}, {"arma_estimator": "burg"}, "does not support fixed"),
+        (
+            {"ma.L1": 0.5},
+            {"order": (0, 0, 1), "arma_estimator": "innovations"},
+            "does not support fixed",
+        ),
+        (
+            {"ar.L1": 0.5},
+            {"arma_estimator_kwargs": {"fixed_params": {"ar.L1": 0.2}}},
+            "cannot be given in both",
+        ),
+    ],
+    ids=str,
+)
+def test_fixed_params_invalid(fixed_params, kwargs, match):
+    endog, exog = _fixed_params_data()
+    kwargs = {"order": (1, 0, 0), "include_constant": False, **kwargs}
+    with pytest.raises(ValueError, match=match):
+        gls(endog, exog, fixed_params=fixed_params, **kwargs)
+
+
+def test_fixed_params_not_a_dict():
+    endog, exog = _fixed_params_data()
+    with pytest.raises(TypeError, match="fixed_params must be a dict"):
+        gls(endog, exog, order=(1, 0, 0), fixed_params=[("ar.L1", 0.5)])
+
+
+def test_fixed_params_arma_estimator_kwargs_fixed_params():
+    # Fixed parameters in the arguments of the estimator are still used when
+    # fixed_params is not given
+    endog, exog = _fixed_params_data()
+    kwargs = {"order": (1, 0, 1), "include_constant": False}
+    expected = gls(endog, exog, fixed_params={"ar.L1": 0.5}, **kwargs).parameters
+    p = gls(
+        endog,
+        exog,
+        arma_estimator_kwargs={"fixed_params": {"ar.L1": 0.5}},
+        **kwargs,
+    ).parameters
+    # Two runs of the optimizer agree only up to its tolerance on macOS
+    assert_allclose(p.params, expected.params, rtol=1e-6)

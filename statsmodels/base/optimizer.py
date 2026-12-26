@@ -340,33 +340,6 @@ class Optimizer:
         # set as attributes or return?
         return xopt, retvals, optim_settings
 
-    def _fit_constrained(self, params):
-        """
-        TODO: how to add constraints?
-
-        Something like
-        sm.add_constraint(Model, func)
-
-        or
-
-        model_instance.add_constraint(func)
-        model_instance.add_constraint("x1 + x2 = 2")
-        result = model_instance.fit()
-
-        Parameters
-        ----------
-        params : array_like
-            The model parameters.
-        """
-        raise NotImplementedError
-
-    def _fit_regularized(self, params):
-        # TODO: code will not necessarily be general here. 3 options.
-        # 1) setup for scipy.optimize.fmin_sqlsqp
-        # 2) setup for cvxopt
-        # 3) setup for openopt
-        raise NotImplementedError
-
 
 #
 # Helper functions to fit

@@ -8,6 +8,7 @@ License: BSD-3
 import warnings
 
 import numpy as np
+import pandas as pd
 
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools.data import _is_using_pandas
@@ -148,9 +149,18 @@ class ARIMA(sarimax.SARIMAX):
 
     Examples
     --------
+    >>> import statsmodels.api as sm
+    >>> endog = sm.datasets.macrodata.load_pandas().data["infl"]
     >>> mod = sm.tsa.arima.ARIMA(endog, order=(1, 0, 0))
     >>> res = mod.fit()
-    >>> print(res.summary())
+    >>> print(res.summary().tables[1])
+    ==============================================================================
+                     coef    std err          z      P>|z|      [0.025      0.975]
+    ------------------------------------------------------------------------------
+    const          3.9231      0.494      7.939      0.000       2.955       4.892
+    ar.L1          0.6441      0.039     16.482      0.000       0.568       0.721
+    sigma2         6.1519      0.397     15.487      0.000       5.373       6.930
+    ==============================================================================
     """
     def __init__(self, endog, exog=None, order=(0, 0, 0),
                  seasonal_order=(0, 0, 0, 0), trend=None,
@@ -314,7 +324,16 @@ class ARIMA(sarimax.SARIMAX):
             options include 'statespace', 'innovations_mle', 'hannan_rissanen',
             'burg', 'innovations', and 'yule_walker'. Not all options are
             available for every specification (for example 'yule_walker' can
-            only be used with AR(p) models).
+            only be used with AR(p) models). If parameters were fixed with the
+            `fix_params` method, only 'statespace', 'innovations_mle' and
+            'hannan_rissanen' can be used.
+
+            .. versionchanged:: 0.16.0
+
+               Fixed parameters can be used with 'innovations_mle', and with
+               GLS, which estimates models with ``exog`` or a trend unless
+               the method is 'statespace' and `gls` is not True. This raised
+               a ``NotImplementedError``.
         method_kwargs : dict, optional
             Arguments to pass to the fit function for the parameter estimator
             described by the `method` argument.
@@ -363,6 +382,12 @@ class ARIMA(sarimax.SARIMAX):
             - 'approx_centered' : bool, optional - If True, numerical
               approximations computed using finite difference methods use a
               centered approximation. Default is False.
+
+            .. deprecated:: 0.16.0
+
+               Any other key, such as a misspelled one, gives a
+               ``FutureWarning`` and has no effect. It will raise a
+               ``TypeError`` after statsmodels 0.18 is released.
         return_params : bool, optional
             Whether or not to return only the array of maximizing parameters.
             Default is False.
@@ -381,9 +406,18 @@ class ARIMA(sarimax.SARIMAX):
 
         Examples
         --------
+        >>> import statsmodels.api as sm
+        >>> endog = sm.datasets.macrodata.load_pandas().data["infl"]
         >>> mod = sm.tsa.arima.ARIMA(endog, order=(1, 0, 0))
         >>> res = mod.fit()
-        >>> print(res.summary())
+        >>> print(res.summary().tables[1])
+        ==============================================================================
+                         coef    std err          z      P>|z|      [0.025      0.975]
+        ------------------------------------------------------------------------------
+        const          3.9231      0.494      7.939      0.000       2.955       4.892
+        ar.L1          0.6441      0.039     16.482      0.000       0.568       0.721
+        sigma2         6.1519      0.397     15.487      0.000       5.373       6.930
+        ==============================================================================
         """
         # Determine which method to use
         # 1. If method is specified, make sure it is valid
@@ -397,7 +431,9 @@ class ARIMA(sarimax.SARIMAX):
             method = "statespace"
 
         # Can only use fixed parameters with the following methods
-        methods_with_fixed_params = ["statespace", "hannan_rissanen"]
+        methods_with_fixed_params = [
+            "statespace", "hannan_rissanen", "innovations_mle"
+        ]
         if self._has_fixed_params and method not in methods_with_fixed_params:
             raise ValueError(
                 "When parameters have been fixed, only the methods "
@@ -476,16 +512,18 @@ class ARIMA(sarimax.SARIMAX):
             # Note: both GLS and statespace are able to handle models with
             # integration, so we don't need to difference endog or exog here.
             if has_exog and (gls or (gls is None and method != "statespace")):
+                exog = self.exog
+                fixed_params = None
                 if self._has_fixed_params:
-                    raise NotImplementedError(
-                        "GLS estimation is not yet implemented for the case "
-                        "with fixed parameters."
-                    )
+                    fixed_params = self._fixed_params.copy()
+                    # GLS names the columns of an array x1, x2, ..., but the
+                    # fixed parameters use the names of the model
+                    exog = pd.DataFrame(exog, columns=self.exog_names)
                 p, fit_details = estimate_gls(
-                    self.endog, exog=self.exog, order=self.order,
+                    self.endog, exog=exog, order=self.order,
                     seasonal_order=self.seasonal_order, include_constant=False,
                     arma_estimator=method, arma_estimator_kwargs=method_kwargs,
-                    **gls_kwargs)
+                    fixed_params=fixed_params, **gls_kwargs)
             elif method != "statespace":
                 raise ValueError("If `exog` is given and GLS is disabled"
                                  " (`gls=False`), then the only valid"

@@ -746,6 +746,15 @@ class TestGlmBernoulli(CheckModelResultsMixin, CheckComparisonMixin):
         assert isinstance(cmd_r, str)
 
 
+def _check_aic_r_profile_scale(res1, res2):
+    # R uses a log-likelihood with scale=deviance/nobs for these families and
+    # counts the scale as a parameter
+    llf = res1.model.family.loglike(
+        res1.model.endog, res1.mu, scale=res1.deviance / res1.nobs
+    )
+    assert_allclose(-2 * llf + 2 * (res1.df_model + 2), res2.aic_R, rtol=1e-7)
+
+
 class TestGlmGamma(CheckModelResultsMixin):
 
     @classmethod
@@ -754,7 +763,6 @@ class TestGlmGamma(CheckModelResultsMixin):
         Tests Gamma family with canonical inverse link (power -1)
         """
         # Test Precisions
-        cls.decimal_aic_R = -1  # TODO: off by about 1, we are right with Stata
         cls.decimal_resids = DECIMAL_2
 
         from statsmodels.datasets.scotland import load
@@ -769,8 +777,10 @@ class TestGlmGamma(CheckModelResultsMixin):
         cls.res1 = res1
         #        res2 = RModel(data.endog, data.exog, r.glm, family=r.Gamma)
         res2 = Scotvote()
-        res2.aic_R += 2  # R does not count degree of freedom for scale with gamma
         cls.res2 = res2
+
+    def test_aic_R(self):
+        _check_aic_r_profile_scale(self.res1, self.res2)
 
 
 class TestGlmGammaLog(CheckModelResultsMixin):
@@ -796,7 +806,6 @@ class TestGlmGammaIdentity(CheckModelResultsMixin):
     @classmethod
     def setup_class(cls):
         # Test Precisions
-        cls.decimal_resids = -100  # TODO Very off from Stata?
         cls.decimal_params = DECIMAL_2
         cls.decimal_aic_R = DECIMAL_0
         cls.decimal_loglike = DECIMAL_1
@@ -809,6 +818,25 @@ class TestGlmGammaIdentity(CheckModelResultsMixin):
             fam = sm.families.Gamma(link=sm.families.links.Identity())
             cls.res1 = GLM(res2.endog, res2.exog, family=fam).fit()
         cls.res2 = res2
+
+    def test_residuals(self):
+        # res2.resids are the residuals of the log link model, so build the
+        # residuals from the fitted values of Stata
+        y = self.res1.model.endog
+        mu = np.asarray(self.res2.fittedvalues)
+        # pearson, deviance and anscombe residuals are relative to mu
+        ratio = y / mu - 1
+        deviance = np.sign(ratio) * np.sqrt(2 * (ratio - np.log(y / mu)))
+        anscombe = 3 * (np.cbrt(y) - np.cbrt(mu)) / np.cbrt(mu)
+        # atol: our mu differs from the Stata mu by up to 2e-5 relative
+        assert_allclose(self.res1.resid_pearson, ratio, rtol=0, atol=5e-4)
+        assert_allclose(self.res1.resid_deviance, deviance, rtol=0, atol=5e-4)
+        assert_allclose(
+            self.res1.resid_anscombe_unscaled, anscombe, rtol=0, atol=5e-4
+        )
+        # the derivative of the identity link is 1
+        assert_allclose(self.res1.resid_working, y - mu, rtol=0, atol=2e-3)
+        assert_allclose(self.res1.resid_response, y - mu, rtol=0, atol=2e-3)
 
 
 class TestGlmPoisson(CheckModelResultsMixin, CheckComparisonMixin):
@@ -871,7 +899,6 @@ class TestGlmInvgaussLog(CheckModelResultsMixin):
     @classmethod
     def setup_class(cls):
         # Test Precisions
-        cls.decimal_aic_R = -10  # Big difference vs R.
         cls.decimal_resids = DECIMAL_3
 
         from .results.results_glm import InvGaussLog
@@ -884,12 +911,14 @@ class TestGlmInvgaussLog(CheckModelResultsMixin):
         ).fit()
         cls.res2 = res2
 
+    def test_aic_R(self):
+        _check_aic_r_profile_scale(self.res1, self.res2)
+
 
 class TestGlmInvgaussIdentity(CheckModelResultsMixin):
     @classmethod
     def setup_class(cls):
         # Test Precisions
-        cls.decimal_aic_R = -10  # TODO: Big difference vs R
         cls.decimal_fittedvalues = DECIMAL_3
         cls.decimal_params = DECIMAL_3
 
@@ -906,6 +935,9 @@ class TestGlmInvgaussIdentity(CheckModelResultsMixin):
         from .results.results_glm import InvGaussIdentity
 
         cls.res2 = InvGaussIdentity()
+
+    def test_aic_R(self):
+        _check_aic_r_profile_scale(self.res1, self.res2)
 
 
 class TestGlmNegbinomial(CheckModelResultsMixin):
@@ -1803,24 +1835,22 @@ class CheckWtdDuplicationMixin:
     def test_standard_errors(self):
         assert_allclose(self.res1.bse, self.res2.bse, rtol=1e-5, atol=1e-6)
 
-    decimal_resids = DECIMAL_4
-
-    # TODO: This does not work... Arrays are of different shape.
-    # Perhaps we use self.res1.model.family.resid_XXX()?
-    """
-    def test_residuals(self):
-        resids1 = np.column_stack((self.res1.resid_pearson,
-                                   self.res1.resid_deviance,
-                                   self.res1.resid_working,
-                                   self.res1.resid_anscombe,
-                                   self.res1.resid_response))
-        resids2 = np.column_stack((self.res1.resid_pearson,
-                                   self.res2.resid_deviance,
-                                   self.res2.resid_working,
-                                   self.res2.resid_anscombe,
-                                   self.res2.resid_response))
-        assert_allclose(resids1, resids2, self.decimal_resids)
-    """
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "resid_pearson",
+            "resid_deviance",
+            "resid_working",
+            "resid_anscombe",
+            "resid_response",
+        ],
+    )
+    def test_residuals(self, name):
+        # residuals do not include freq_weights, so repeat them
+        resid1 = np.repeat(np.asarray(getattr(self.res1, name)), self.weight)
+        resid2 = np.asarray(getattr(self.res2, name))
+        # atol: residuals close to zero, limited by the precision of params
+        assert_allclose(resid1, resid2, rtol=2e-6, atol=2e-6)
 
     def test_aic(self):
         # R includes the estimation of the scale as a lost dof
@@ -2574,10 +2604,9 @@ def test_tweedie_EQL():
     assert_allclose(result1.bse, result1x.bse, rtol=1e-2)
 
     # Lasso fit using coordinate-wise descent
-    # TODO: The search gets trapped in an infinite oscillation, so use
-    # a slack convergence tolerance.
     model2 = sm.GLM(y, x, family=fam)
-    result2 = model2.fit_regularized(L1_wt=1, alpha=0.07, maxiter=200, cnvrg_tol=0.01)
+    result2 = model2.fit_regularized(L1_wt=1, alpha=0.07)
+    assert result2.converged
 
     rtol, atol = 1e-2, 1e-4
     assert_allclose(
@@ -3395,11 +3424,7 @@ def test_regularized_start_outside_domain(name, kwds, rtol):
     with pytest.warns(DomainWarning):
         model = GLM(endog, exog, family=family, offset=offset)
     alpha = 0.01
-    with warnings.catch_warnings():
-        # The coordinate descent repeats the DomainWarning of the link for
-        # each coefficient and sweep
-        warnings.simplefilter("ignore", DomainWarning)
-        res = model.fit_regularized(alpha=alpha, **kwds)
+    res = model.fit_regularized(alpha=alpha, **kwds)
 
     # Fisher scoring for the minimum of
     # -llf / n + alpha * ((1 - w) * |params|**2 / 2 + w * |params|_1),
@@ -3419,6 +3444,143 @@ def test_regularized_start_outside_domain(name, kwds, rtol):
         params = params + np.linalg.solve(hess, grad)
     assert_equal(np.sign(params), sign)
     assert_allclose(res.params, params, rtol=rtol)
+
+
+def _elastic_net_case(name, seed):
+    # a model whose link does not respect the domain of the family
+    links = sm.families.links
+    rng = np.random.default_rng(seed)
+    if name == "invgauss-inverse":
+        exog = add_constant(rng.standard_normal((100, 2)))
+        mu = 1 / np.maximum(exog @ [1.0, 0.5, -0.4], 0.05)
+        endog = rng.wald(mu, 3.0)
+        family = sm.families.InverseGaussian(links.InversePower())
+    elif name == "binomial-log-normal":
+        # the least squares start has a mean above 1
+        exog = add_constant(rng.standard_normal((100, 2)))
+        mu = np.minimum(np.exp(exog @ [-1.0, 0.5, -0.3]), 0.97)
+        endog = (rng.uniform(size=100) < mu).astype(float)
+        family = sm.families.Binomial(links.Log())
+    else:
+        exog = add_constant(rng.uniform(-1, 1, size=(100, 2)))
+        if name == "binomial-log":
+            mu = np.exp(exog @ [-1.0, 0.6, -0.4])
+            endog = (rng.uniform(size=100) < mu).astype(float)
+            family = sm.families.Binomial(links.Log())
+        else:
+            endog = rng.poisson(exog @ [2.0, 1.2, -0.7]).astype(float)
+            family = sm.families.Poisson(links.Identity())
+    with pytest.warns(DomainWarning):
+        return GLM(endog, exog, family=family)
+
+
+def _elastic_net_objective(model, params, alpha, L1_wt):
+    # -llf / n + alpha * ((1 - L1_wt) * |params|**2 / 2 + L1_wt * |params|_1),
+    # infinite if a mean is outside of the domain
+    mu = model.predict(params)
+    upper = 1 if isinstance(model.family, sm.families.Binomial) else np.inf
+    if not np.all((mu >= 0) & (mu <= upper)):
+        return np.inf
+    penalty = (1 - L1_wt) * np.sum(params**2) / 2
+    penalty += L1_wt * np.sum(np.abs(params))
+    return -model.loglike(params, scale=1) / model.nobs + alpha * penalty
+
+
+def _assert_elastic_net_optimum(model, params, alpha, L1_wt):
+    # first order conditions of the minimum, from the gradient of -llf / n
+    mu = model.predict(params)
+    family = model.family
+    score = (model.endog - mu) / (family.variance(mu) * family.link.deriv(mu))
+    grad = -model.exog.T @ score / model.nobs + alpha * (1 - L1_wt) * params
+    active = params != 0
+    assert_allclose(
+        grad[active], -alpha * L1_wt * np.sign(params[active]), atol=1e-7
+    )
+    assert np.all(np.abs(grad[~active]) <= alpha * L1_wt + 1e-7)
+
+
+def test_elastic_net_domain_warning_once():
+    # The coordinate descent repeated the DomainWarning of the link for each
+    # of its internal models, about 150 times in this fit
+    rng = np.random.default_rng(0)
+    exog = add_constant(rng.uniform(0, 1, (200, 3)))
+    mu = 1 / (exog @ [0.5, 0.3, 0.2, 0.0])
+    endog = rng.gamma(5.0, mu / 5.0)
+    with pytest.warns(DomainWarning) as record:
+        model = GLM(endog, exog, family=sm.families.Gamma())
+    assert len(record) == 1
+
+    # 50 sweeps are not enough, which is warned about once
+    with pytest.warns(ConvergenceWarning, match="did not converge") as record:
+        res = model.fit_regularized(alpha=0.01, L1_wt=0.5)
+    assert len(record) == 1
+    assert not res.converged
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = model.fit_regularized(alpha=0.01, L1_wt=0.5, maxiter=500)
+    assert res.converged
+    _assert_elastic_net_optimum(model, res.params, 0.01, 0.5)
+
+
+@pytest.mark.parametrize(
+    "name, seed, alpha, L1_wt",
+    [
+        ("poisson-identity", 3, 0.02, 0.5),
+        ("binomial-log", 2, 0.1, 1.0),
+        ("binomial-log", 13, 0.02, 0.5),
+    ],
+)
+def test_elastic_net_step_outside_domain(name, seed, alpha, L1_wt):
+    # A step of the coordinate descent left the domain of the family, and the
+    # line search raised BracketError
+    model = _elastic_net_case(name, seed)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = model.fit_regularized(alpha=alpha, L1_wt=L1_wt)
+    assert res.converged
+    _assert_elastic_net_optimum(model, res.params, alpha, L1_wt)
+
+
+@pytest.mark.parametrize(
+    "name, seed, alpha, L1_wt",
+    [
+        ("poisson-identity", 5, 0.02, 0.5),
+        ("binomial-log", 8, 0.02, 0.5),
+        ("binomial-log-normal", 13, 0.02, 0.5),
+        # converged, with a negative mean
+        ("invgauss-inverse", 1, 0.1, 1.0),
+    ],
+)
+def test_elastic_net_domain_boundary(name, seed, alpha, L1_wt):
+    # The minimum is on the boundary of the domain. The estimates stay in the
+    # domain and cannot be improved one at a time, but the coordinate descent
+    # does not claim that they are the minimum
+    model = _elastic_net_case(name, seed)
+    with pytest.warns(ConvergenceWarning, match="did not converge") as record:
+        res = model.fit_regularized(alpha=alpha, L1_wt=L1_wt)
+    assert len(record) == 1
+    assert not res.converged
+    value = _elastic_net_objective(model, res.params, alpha, L1_wt)
+    assert np.isfinite(value)
+    steps = np.logspace(-10, 0, 41)
+    for k in range(res.params.shape[0]):
+        for step in np.r_[-steps, steps]:
+            params = res.params.copy()
+            params[k] += step
+            other = _elastic_net_objective(model, params, alpha, L1_wt)
+            assert other >= value - 1e-8
+
+
+def test_elastic_net_start_params_outside_domain():
+    # Estimates outside of the domain of the family are not converged
+    model = _elastic_net_case("invgauss-inverse", 1)
+    start = np.array([0.0, -0.01, -0.02])
+    assert np.any(model.predict(start) < 0)
+    with pytest.warns(ConvergenceWarning, match="did not converge"):
+        res = model.fit_regularized(alpha=0.1, start_params=start)
+    assert np.any(model.predict(res.params) < 0)
+    assert not res.converged
 
 
 @pytest.mark.parametrize(
@@ -3982,7 +4144,7 @@ def test_int_scale():
     mod = GLM(data.endog, data.exog, family=sm.families.Gaussian())
     res = mod.fit(scale=1)
     assert isinstance(res.params, pd.Series)
-    assert res.scale.dtype == np.float64
+    assert type(res.scale) is float
 
 
 def test_invalid_scale_string_raises():
@@ -5763,6 +5925,26 @@ GAMMA_INVERSE_PARAMS = {
     92: [0.620536575993, -0.057272797354, -0.091800523304],
 }
 GAMMA_INVERSE_DEVIANCE = {0: 20.003321231808, 1: 8.962101111978, 92: 21.407433069709}
+
+
+@pytest.mark.parametrize("scale", [None, "X2", "dev", 2.5])
+def test_scale_is_python_float(scale):
+    rng = np.random.default_rng(0)
+    x = add_constant(rng.normal(size=(30, 1)))
+    res = GLM(rng.normal(size=30), x).fit(scale=scale)
+    assert type(res.scale) is float
+
+
+@pytest.mark.parametrize("scaletype", [None, "dev"])
+def test_loglike_complex_step_estimated_scale(scaletype):
+    # estimate_scale must keep the imaginary part of a complex-step derivative
+    rng = np.random.default_rng(0)
+    x = add_constant(rng.normal(size=(30, 1)))
+    mod = GLM(rng.normal(size=30), x)
+    mod.scaletype = scaletype
+    params = np.array([0.1, 0.2])
+    score = approx_fprime_cs(params, mod.loglike)
+    assert_allclose(score, approx_fprime(params, mod.loglike, centered=True), rtol=1e-6)
 
 
 def _gamma_inverse_power_data(seed):

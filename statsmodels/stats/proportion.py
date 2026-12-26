@@ -19,6 +19,7 @@ import pandas as pd
 from scipy import optimize, stats
 
 from statsmodels.stats.base import AllPairsResults, LimitedIterationMixin
+from statsmodels.stats.power import normal_power_het, normal_sample_size_one_tail
 from statsmodels.stats.weightstats import _zstat_generic2
 from statsmodels.tools._validation import (
     PandasWrapper,
@@ -311,9 +312,6 @@ def proportion_confint(
 
        Before, a limit could be the inner edge of such a gap, so that the
        interval left out proportions that the test does not reject.
-
-    TODO: binom_test intervals raise an exception in small samples if one
-       interval bound is close to zero or one.
 
     References
     ----------
@@ -1009,7 +1007,7 @@ def proportion_effectsize(prop1, prop2, method="normal"):
     --------
     >>> import statsmodels.api as sm
     >>> sm.stats.proportion_effectsize(0.5, 0.4)
-    0.20135792079033088
+    np.float64(0.20135792)
     >>> sm.stats.proportion_effectsize([0.3, 0.4, 0.5], 0.4)
     array([-0.21015893,  0.        ,  0.20135792])
     """
@@ -1876,6 +1874,8 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.stats.proportion import proportions_ztest
     >>> count = 5
     >>> nobs = 83
     >>> value = .05
@@ -1883,8 +1883,6 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
     >>> print('{0:0.3f}'.format(pval))
     0.695
 
-    >>> import numpy as np
-    >>> from statsmodels.stats.proportion import proportions_ztest
     >>> count = np.array([5, 12])
     >>> nobs = np.array([83, 99])
     >>> stat, pval = proportions_ztest(count, nobs)
@@ -2953,7 +2951,6 @@ def score_test_proportions_2indep(
 
     value_default = 0 if compare == "diff" else 1
     if value is None:
-        # TODO: odds ratio does not work if value=1
         value = value_default
 
     # NumPy integer counts overflow in the products below
@@ -3296,7 +3293,6 @@ def test_proportions_2indep(
         method = "agresti-caffo"
 
     if value is None:
-        # TODO: odds ratio does not work if value=1 for score test
         value = 0 if compare == "diff" else 1
 
     # integer counts overflow in the products of the score and smoothed methods
@@ -3839,9 +3835,6 @@ def power_proportions_2indep(
     diff, prop2, nobs1, alpha = converted
     ratio = _check_complex(ratio, "ratio")
     value = _check_complex(value, "value")
-    # TODO: avoid possible circular import, check if needed
-    from statsmodels.stats.power import normal_power_het
-
     if not np.all(np.greater_equal(prop2, 0) & np.less_equal(prop2, 1)):
         raise ValueError(f"prop2 must be in the range [0, 1], got {prop2}")
     prop1 = np.add(prop2, diff)
@@ -3961,9 +3954,6 @@ def samplesize_proportions_2indep_onetail(
     )
     ratio = _check_complex(ratio, "ratio")
     value = _check_complex(value, "value")
-    # TODO: avoid possible circular import, check if needed
-    from statsmodels.stats.power import normal_sample_size_one_tail
-
     alternative = string_like(
         alternative,
         "alternative",

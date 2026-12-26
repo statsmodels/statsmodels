@@ -72,10 +72,7 @@ class TestArrays:
         np.testing.assert_equal(data.ynames, self.ynames)
 
     def test_labels(self):
-        # HACK: because numpy main after NA stuff assert_equal fails on
-        # pandas indices
-        # FIXME: see if this can be de-hacked
-        assert np.all(self.data.row_labels == self.row_labels)
+        np.testing.assert_array_equal(self.data.row_labels, self.row_labels)
 
 
 class TestArrays2dEndog(TestArrays):

@@ -1116,6 +1116,16 @@ class Autoregressive(CovStruct):
     `time` values (lexicographically for several columns), not by the
     order of the rows.
 
+    With ``grid=False``, the observations of a cluster must have distinct
+    times, that is, a positive distance between each pair.  Two
+    observations at distance 0 have a working correlation of
+    ``dep_params ** 0 = 1``, so that the working correlation matrix is
+    singular, and `dep_params` cannot be estimated.  If there are tied
+    times, combine the tied observations (for example by averaging them),
+    use times or a `dist_func` that distinguish them, or use a structure
+    that does not use the times, such as ``grid=True`` or
+    `Exchangeable`.
+
     Parameters
     ----------
     dist_func : callable, optional
@@ -1283,6 +1293,29 @@ class Autoregressive(CovStruct):
         endog = self.model.endog_li
         designx = self.designx
 
+        # The distance of the closest pair, see the search below
+        dmin = designx.min()
+        if dmin == 0:
+            # A working correlation of dep_params ** 0 = 1 is singular
+            tied = [
+                label
+                for label, dist in zip(
+                    self.model.group_labels, self._dist, strict=True
+                )
+                if np.any(dist[np.tril_indices_from(dist, -1)] == 0)
+            ]
+            raise ValueError(
+                "Autoregressive(grid=False) requires distinct times within each "
+                f"group, but {len(tied)} group(s), for example group {tied[0]}, "
+                "have observations at distance 0. Their working correlation is "
+                "dep_params ** 0 = 1, so the working correlation matrix is "
+                "singular. Combine the tied observations, use times or a "
+                "dist_func that distinguish them, or use a structure that does "
+                "not use the times, such as Autoregressive(grid=True), which "
+                "takes the rows of a group as equally spaced in their order, "
+                "or Exchangeable."
+            )
+
         scale = self.model.estimate_scale()
         varfunc = self.model.family.variance
         cached_means = self.model.cached_means
@@ -1316,7 +1349,6 @@ class Autoregressive(CovStruct):
         # be a correlation near one of the closest pairs, and the fit could
         # alternate between zero and such an estimate.  With the closest
         # pairs one unit apart, as for integer times, nothing changes.
-        dmin = designx.min()
         expo = designx / dmin
 
         # Need to minimize this
@@ -1959,6 +1991,7 @@ class Equivalence(CovStruct):
     groups, equal variance for all observations, and constant
     covariance for all pairs of observations within each group.
 
+    >>> import numpy as np
     >>> pairs = {0: {}, 1: {}}
     >>> pairs[0][0] = (np.r_[0, 1, 2], np.r_[0, 1, 2])
     >>> pairs[0][1] = np.tril_indices(3, -1)

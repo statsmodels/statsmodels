@@ -52,11 +52,12 @@ def innovations_algo(acov, nobs=None, rtol=None):
     Examples
     --------
     >>> import statsmodels.api as sm
+    >>> from statsmodels.tsa.stattools import innovations_algo
     >>> data = sm.datasets.macrodata.load_pandas()
     >>> rgdpg = data.data['realgdp'].pct_change().dropna()
     >>> acov = sm.tsa.acovf(rgdpg)
-    >>> nobs = activity.shape[0]
-    >>> theta, sigma2  = innovations_algo(acov[:4], nobs=nobs)
+    >>> nobs = rgdpg.shape[0]
+    >>> theta, sigma2 = innovations_algo(acov[:4], nobs=nobs)
     """
     cdef double[::1] v, _acov
     cdef double[:, ::1] theta
@@ -133,11 +134,12 @@ def innovations_filter(endog, theta):
     Examples
     --------
     >>> import statsmodels.api as sm
+    >>> from statsmodels.tsa.stattools import innovations_algo, innovations_filter
     >>> data = sm.datasets.macrodata.load_pandas()
     >>> rgdpg = data.data['realgdp'].pct_change().dropna()
     >>> acov = sm.tsa.acovf(rgdpg)
-    >>> nobs = activity.shape[0]
-    >>> theta, sigma2  = innovations_algo(acov[:4], nobs=nobs)
+    >>> nobs = rgdpg.shape[0]
+    >>> theta, sigma2 = innovations_algo(acov[:4], nobs=nobs)
     >>> resid = innovations_filter(rgdpg, theta)
     """
     cdef Py_ssize_t i, j, k, n_theta, nobs

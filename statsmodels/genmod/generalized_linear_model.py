@@ -218,23 +218,32 @@ class GLM(base.LikelihoodModel):
     >>> data = sm.datasets.scotland.load()
     >>> data.exog = sm.add_constant(data.exog)
 
-    Instantiate a gamma family model with the default link function.
+    Instantiate a gamma family model with the default link function. The
+    default inverse power link does not keep the mean positive, so that a
+    ``DomainWarning`` is issued.
 
     >>> gamma_model = sm.GLM(data.endog, data.exog,
     ...                      family=sm.families.Gamma())
 
     >>> gamma_results = gamma_model.fit()
     >>> gamma_results.params
-    array([-0.01776527,  0.00004962,  0.00203442, -0.00007181,  0.00011185,
-           -0.00000015, -0.00051868, -0.00000243])
+    const                -1.776527e-02
+    COUTAX                4.961768e-05
+    UNEMPF                2.034423e-03
+    MOR                  -7.181429e-05
+    ACT                   1.118520e-04
+    GDP                  -1.467515e-07
+    AGE                  -5.186831e-04
+    COUTAX_FEMALEUNEMP   -2.427175e-06
+    dtype: float64
     >>> gamma_results.scale
-    0.0035842831734919055
+    0.0035842831
     >>> gamma_results.deviance
-    0.087388516416999198
+    0.087388516
     >>> gamma_results.pearson_chi2
-    0.086022796163805704
+    0.086022796
     >>> gamma_results.llf
-    -83.017202161073527
+    -83.017202
 
     See Also
     --------
@@ -615,7 +624,6 @@ class GLM(base.LikelihoodModel):
         self._has_freq_weights = self.freq_weights is not None
         if self.freq_weights is None:
             self.freq_weights = np.ones(endog.shape[0])
-            # TODO: check do we want to keep None as sentinel for freq_weights
 
         if var_weights is not None:
             if var_weights.shape[0] != endog.shape[0]:
@@ -627,7 +635,6 @@ class GLM(base.LikelihoodModel):
         self._has_var_weights = var_weights is not None
         if var_weights is None:
             self.var_weights = np.ones(endog.shape[0])
-            # TODO: check do we want to keep None as sentinel for var_weights
         self.iweights = np.asarray(self.freq_weights * self.var_weights)
 
     def _get_init_kwds(self):
@@ -1067,11 +1074,10 @@ class GLM(base.LikelihoodModel):
 
         Returns
         -------
-        chi2_stat : ndarray
-            chisquare statistic for the score test, an array of shape (1,).
-        pvalue : ndarray
-            P-value of the score test based on the chisquare distribution, an
-            array of shape (1,).
+        chi2_stat : float
+            chisquare statistic for the score test.
+        pvalue : float
+            P-value of the score test based on the chisquare distribution.
         df : int
             Degrees of freedom used in the p-value calculation. This is equal
             to the number of constraints. With `exog_extra` it is
@@ -1117,6 +1123,9 @@ class GLM(base.LikelihoodModel):
             redundant. A ValueError is raised if all columns are redundant,
             if `exog_extra` has nan or infinite values or if it does not
             have as many rows as `exog`.
+
+            The statistic and the p-value are floats. Before, they were
+            arrays of shape (1,).
         """
 
         if exog_extra is None:
@@ -1146,8 +1155,8 @@ class GLM(base.LikelihoodModel):
         from scipy import stats
 
         # TODO check sign, why minus?
-        chi2stat = -score.dot(np.linalg.solve(hessian, score[:, None]))
-        pval = stats.chi2.sf(chi2stat, k_constraints)
+        chi2stat = -float(score.dot(np.linalg.solve(hessian, score)))
+        pval = float(stats.chi2.sf(chi2stat, k_constraints))
         # return a stats results instance instead?  Contrast?
         return chi2stat, pval, k_constraints
 
@@ -1384,7 +1393,7 @@ class GLM(base.LikelihoodModel):
                 return self._estimate_x2_scale(mu)
 
         if is_float_like(self.scaletype):
-            return np.array(float(self.scaletype))
+            return float(self.scaletype)
 
         if isinstance(self.scaletype, str):
             scaletype = string_like(self.scaletype, "scaletype", options=("x2", "dev"))
@@ -1392,9 +1401,11 @@ class GLM(base.LikelihoodModel):
                 return self._estimate_x2_scale(mu)
             else:  # scaletype == "dev"
                 self._check_df_resid_for_scale()
-                return self.family.deviance(
+                deviance = self.family.deviance(
                     self.endog, mu, self.var_weights, self.freq_weights, 1.0
-                ) / (self.df_resid)
+                )
+                # item, unlike float, keeps the complex mu of a derivative
+                return np.divide(deviance, self.df_resid).item()
         else:
             raise ValueError(
                 f"Scale {self.scaletype} with type {type(self.scaletype)} not understood"
@@ -1419,7 +1430,10 @@ class GLM(base.LikelihoodModel):
         # the number of trials, as in pearson_chi2
         self._check_df_resid_for_scale()
         resid = np.power(self.endog - mu, 2) * self.iweights * self.n_trials
-        return np.sum(resid / self.family.variance(mu)) / self.df_resid
+        # item, unlike float, keeps the complex mu of a derivative
+        return np.divide(
+            np.sum(resid / self.family.variance(mu)), self.df_resid
+        ).item()
 
     def estimate_tweedie_power(self, mu, method="brentq", low=1.01, high=5.0):
         """
@@ -2345,6 +2359,22 @@ class GLM(base.LikelihoodModel):
         link of ``Poisson``. The fit then starts at the least squares fit to
         ``exog`` of the link of ``family.starting_mu(endog)``, the mean at
         which ``fit`` starts, less the offset and the log of the exposure.
+        If that start is also outside of the domain, it is moved towards the
+        least squares fit of a constant mean until it is inside.
+
+        For a link whose inverse can give a mean outside of the domain of the
+        family, such as the inverse power link of ``Gamma``, the steps of the
+        elastic net stay in the domain. If the estimates are on its boundary,
+        coordinate descent can stop short of the minimum, and ``converged`` is
+        False.
+
+        .. versionchanged:: 0.16.0
+
+           The steps of the elastic net stay in the domain. Before, they could
+           leave it, which gave estimates with a mean outside of the domain,
+           reported as converged, or raised an error. The ``DomainWarning`` of
+           the link is given when the model is created and is no longer
+           repeated for each step of the fit.
 
         .. versionchanged:: 0.16.0
 
@@ -2509,10 +2539,50 @@ class GLM(base.LikelihoodModel):
         if isinstance(self.family, families.Binomial):
             inside &= mu < 1
         if not np.all(inside):
-            lin_pred = self.family.link(self.family.starting_mu(self.endog))
-            lin_pred = lin_pred - self._offset_exposure
+            mu = self.family.starting_mu(self.endog)
+            lin_pred = self.family.link(mu) - self._offset_exposure
             start_params = np.linalg.lstsq(self.exog, lin_pred, rcond=None)[0]
+            finite = np.all(np.isfinite(start_params))
+            if finite and not self._in_domain(start_params):
+                # Move towards the fit of a constant mean, which is in the
+                # domain if the model has a constant
+                lin_pred = self.family.link(np.mean(mu)) - self._offset_exposure
+                lin_pred = np.broadcast_to(lin_pred, self.endog.shape)
+                const = np.linalg.lstsq(self.exog, lin_pred, rcond=None)[0]
+                if self._in_domain(const):
+                    step = start_params - const
+                    while not self._in_domain(const + step):
+                        step = step / 2
+                    start_params = const + step
         return start_params
+
+    @property
+    def _restricted_domain(self):
+        # False if the mean is in the domain of the family at every linear
+        # predictor
+        link = self.family.link
+        if isinstance(link, families.links.Log):
+            return isinstance(self.family, families.Binomial)
+        if isinstance(link, families.links.Logit):
+            return False
+        return not (
+            isinstance(self.family, families.Gaussian)
+            and isinstance(link, families.links.Identity)
+        )
+
+    def _in_domain(self, params):
+        # True if the mean at params is in the domain of the family or on its
+        # boundary. Elastic net does not leave this domain.
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            lin_pred = np.dot(self.exog, params) + self._offset_exposure
+            mu = self.family.link.inverse(lin_pred)
+        if not np.all(np.isfinite(mu)):
+            return False
+        if isinstance(self.family, families.Gaussian):
+            return True
+        if isinstance(self.family, families.Binomial):
+            return bool(np.all((mu >= 0) & (mu <= 1)))
+        return bool(np.all(mu >= 0))
 
     def _fit_ridge(self, alpha, start_params, method):
 
@@ -2619,8 +2689,10 @@ class GLM(base.LikelihoodModel):
             res._results.normalized_cov_params = None
         res._results.scale = res_constr.scale
         k_constr = len(q)
-        res._results.df_resid += k_constr
-        res._results.df_model -= k_constr
+        # not those of the unconstrained model adjusted by k_constr, whose exog
+        # can be collinear or have more columns than observations
+        res._results.df_resid = res_constr.df_resid
+        res._results.df_model = res_constr.df_model
         res._results.constraints = LinearConstraints.from_formula_parser(lc)
         res._results.k_constr = k_constr
         res._results.results_constrained = res_constr
@@ -3062,7 +3134,7 @@ class GLMResults(base.LikelihoodModelResults):
         """
         kind = kind.lower()
         if kind.startswith("mcf"):
-            prsq = 1 - self.llf / self.llnull
+            prsq = 1 - np.divide(self.llf, self.llnull)
         elif kind.startswith("cox") or kind in ["cs", "lr"]:
             # llf and llnull are sums over the frequency weighted
             # observations, so the number of observations is wnobs

@@ -209,10 +209,10 @@ class GLMGamResults(GLMResults):
         self.params = params
         self.normalized_cov_params = normalized_cov_params
         self.scale = scale
-        edf = self.edf.sum()
+        edf = float(self.edf.sum())
         self.df_model = edf - 1  # assume constant
         # frequency weights count observations
-        self.df_resid = self.model.wnobs - edf
+        self.df_resid = float(self.model.wnobs - edf)
 
         # we are setting the model df for the case when super is using it
         # df in model will be incorrect state when alpha/pen_weight changes
@@ -540,8 +540,6 @@ class GLMGamResults(GLMResults):
         fig, ax = create_mpl_ax(ax)
 
         if cpr:
-            # TODO: resid_response does not make sense with nonlinear link
-            # use resid_working ?
             residual = self.resid_working[sort_index]
             cpr_ = y_est + residual
             ax.scatter(x, cpr_, s=4)
@@ -659,7 +657,7 @@ class GLMGamResults(GLMResults):
         # n * deviance / (n - edf)**2, n * SSR / (n - edf)**2 for the Gaussian
         # family; frequency weights count observations
         nobs = self.model.wnobs
-        return nobs * self.deviance / (nobs - self.hat_matrix_trace) ** 2
+        return np.divide(nobs * self.deviance, (nobs - self.hat_matrix_trace) ** 2)
 
     @cache_readonly
     def cv(self):
@@ -814,9 +812,6 @@ class GLMGam(PenalizedMixin, GLM):
         else:
             exog = smoother.basis
 
-        # TODO: check: xnames_linear will be None instead of empty list
-        #       if no exog_linear
-        # can smoother be empty ? I guess not allowed.
         if xnames_linear is None:
             xnames_linear = []
         xnames = xnames_linear + self.smoother.col_names
@@ -1405,7 +1400,6 @@ class GLMGam(PenalizedMixin, GLM):
         has_scale = hasattr(self, "scale")
         scale_keep = getattr(self, "scale", None)
         scaletype_keep = self.scaletype
-        # TODO: use .copy() method when available for all types
         alpha_keep = copy.copy(self.alpha)
 
         # scale alpha: alpha times the penalty matrix of a smooth has the same
@@ -1617,7 +1611,6 @@ class LogitGam(PenalizedMixin, Logit):
 
         self.smoother = smoother = _match_smoother(type(self).__name__, endog, smoother)
         self.alpha = alpha
-        self.pen_weight = 1  # TODO: pen weight should not be defined here!!
         penal = MultivariateGamPenalty(smoother, alpha=alpha)
 
         super().__init__(endog, smoother.basis, *args, penal=penal, **kwargs)
@@ -1809,8 +1802,6 @@ def make_augmented_matrix(endog, exog, penalty_matrix, weights):
     )
     nobs = x.shape[0]
 
-    # TODO: needs full because of broadcasting with weights
-    # check what weights should be doing
     rs = matrix_sqrt(s)
     x1 = np.vstack([x, rs])  # augmented x
     n_samp1es_x1 = x1.shape[0]

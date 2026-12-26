@@ -690,6 +690,74 @@ def test_check_internet_unreachable(monkeypatch):
     assert record[0].filename == __file__
 
 
+@pytest.fixture
+def http_server(monkeypatch):
+    """The URL of a local server that answers with the status in the path"""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"x" * 100
+            self.send_response(int(self.path.split("/")[1]))
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+        server.shutdown()
+        thread.join()
+
+
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="Pyodide cannot serve a socket")
+@pytest.mark.thread_unsafe(reason="Records the warnings of the garbage collector")
+@pytest.mark.parametrize(
+    "func, status",
+    [
+        ("urlopen_cached", 200),
+        ("urlopen_cached", 404),
+        ("urlopen_cached", 503),
+        ("check_internet", 200),
+        ("check_internet", 503),
+        ("webuse", 503),
+    ],
+)
+def test_downloads_are_closed(http_server, func, status):
+    # A response that is not closed gives a ResourceWarning when it is
+    # collected, which can fail an unrelated test. An HTTPError is a response.
+    import gc
+    import warnings
+
+    url = f"{http_server}/{status}/"
+    gc.collect()
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always", ResourceWarning)
+        if func == "check_internet":
+            assert utils._check_internet(url) is (status == 200)
+        elif func == "urlopen_cached" and status == 200:
+            assert utils._urlopen_cached(url, None) == (b"x" * 100, False)
+        else:
+            download = {
+                "urlopen_cached": lambda: utils._urlopen_cached(url, None),
+                "webuse": lambda: webuse("macrodata", baseurl=url),
+            }[func]
+            with pytest.raises(HTTPError, match=str(status)) as info:
+                download()
+            assert info.value.code == status
+            assert info.value.fp.closed
+            del info
+        gc.collect()
+    leaked = [str(w.message) for w in record if w.category is ResourceWarning]
+    assert leaked == []
+
+
 def test_dataset_attributes_are_keys():
     ds = utils.Dataset(title="A title", endog_name="y")
     assert ds["title"] == ds.title == "A title"

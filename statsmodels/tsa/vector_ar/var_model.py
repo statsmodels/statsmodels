@@ -12,6 +12,7 @@ from statsmodels.compat.pandas import deprecate_kwarg
 from statsmodels.compat.python import lrange
 
 from collections import defaultdict
+from copy import copy
 from io import StringIO
 import warnings
 
@@ -131,7 +132,7 @@ def is_stable(coefs, verbose=False):
         for val in np.abs(eigs):
             print(val)
 
-    return (np.abs(eigs) < 1).all()
+    return bool((np.abs(eigs) < 1).all())
 
 
 def var_acf(coefs, sig_u, nlags=None):
@@ -933,6 +934,14 @@ class VAR(TimeSeriesModel):
            first fit. Each fit added the regressor names again, which made
            the model's ``exog_names`` wrong and pandas results raise an
            error.
+
+        .. versionchanged:: 0.16.0
+
+           The ``model`` of the results is a copy, which shares the data
+           arrays with this model. It was this model, whose regressor names
+           each fit replaces, so that a later fit with another lag order or
+           trend gave the pandas ``params``, ``bse`` and other results of an
+           earlier fit wrong labels or made them raise an error.
         """
         # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
         # and overflows there
@@ -999,6 +1008,15 @@ class VAR(TimeSeriesModel):
             (self.data.xnames, self.data.ynames)
         )
         return self._estimate_var(lags, trend=trend)
+
+    def _copy_for_results(self):
+        # fit changes nobs, k_trend and the names in the data of the model.
+        # The results need those of their own fit, so they get a copy that
+        # shares the arrays. The names are in the cache of the data.
+        model = copy(self)
+        model.data = copy(self.data)
+        model.data._cache = self.data._cache.copy()
+        return model
 
     def _estimate_var(self, lags, offset=0, trend="c", warn_singular=True):
         """
@@ -1096,7 +1114,7 @@ class VAR(TimeSeriesModel):
             names=self.endog_names,
             trend=trend,
             dates=self.data.dates,
-            model=self,
+            model=self._copy_for_results(),
             exog=self.exog,
         )
         varfit._rank_deficient = rank_deficient
@@ -1245,7 +1263,6 @@ class VARProcess:
         else:
             k_c = 0
         self.k_trend = _params_info.get("k_trend", k_c)
-        # TODO: we need to distinguish exog including trend and exog_user
         self.k_exog = self.k_trend + self.k_exog_user
 
         if self.k_trend > 0:
@@ -1629,7 +1646,6 @@ steps ({steps}) observations.
             exog_future = np.column_stack(exogs)
         return forecast(y, self.coefs, trend_coefs, steps, exog_future)
 
-    # TODO: use `mse` module-level function?
     def mse(self, steps):
         r"""
         Compute theoretical forecast error variance matrices
@@ -1647,19 +1663,7 @@ steps ({steps}) observations.
         -----
         .. math:: \mathrm{MSE}(h) = \sum_{i=0}^{h-1} \Phi_i \Sigma_u \Phi_i^T
         """
-        ma_coefs = self.ma_rep(steps)
-
-        k = len(self.sigma_u)
-        forc_covs = np.zeros((steps, k, k))
-
-        prior = np.zeros((k, k))
-        for h in range(steps):
-            # Sigma(h) = Sigma(h-1) + Phi Sig_u Phi'
-            phi = ma_coefs[h]
-            var = phi @ self.sigma_u @ phi.T
-            forc_covs[h] = prior = prior + var
-
-        return forc_covs
+        return forecast_cov(self.ma_rep(steps), self.sigma_u, steps)
 
     forecast_cov = mse
 
@@ -1797,6 +1801,8 @@ class VARResults(VARProcess):
         Order of VAR process
     k_trend : int
     model : VAR
+        A copy of the model that was fit, with the regressor names of this
+        fit.
     names : list of str
         variable names
     neqs : int
@@ -2973,7 +2979,12 @@ class VARResults(VARProcess):
         else:
             fpe = np.inf
 
-        return {"aic": aic, "bic": bic, "hqic": hqic, "fpe": fpe}
+        return {
+            "aic": float(aic),
+            "bic": float(bic),
+            "hqic": float(hqic),
+            "fpe": float(fpe),
+        }
 
     @property
     def aic(self):

@@ -329,7 +329,15 @@ def compare_cox(
     return q, pval
 
 
-def compare_j(results_x, results_z, store=False, *, result_object: bool | None = None):
+def compare_j(
+    results_x,
+    results_z,
+    store=False,
+    cov_type="nonrobust",
+    cov_kwds=None,
+    *,
+    result_object: bool | None = None,
+):
     """
     Compute the J-test for non-nested models
 
@@ -341,6 +349,19 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
         The result instance of second model.
     store : bool, default False
         If true, then the intermediate results are returned.
+    cov_type : str, default "nonrobust"
+        Covariance type of the auxiliary regression. The default is
+        "nonrobust" which uses the classic OLS covariance estimator. All
+        covariance types supported by ``OLS.fit`` are accepted. With a robust
+        covariance type the p-value uses the normal distribution instead of
+        the t distribution.
+
+        .. versionadded:: 0.16.0
+    cov_kwds : dict, default None
+        Dictionary of covariance options passed to ``OLS.fit``. See OLS.fit
+        for more details.
+
+        .. versionadded:: 0.16.0
     result_object : bool, optional
         Flag indicating whether to return the results as a
         ``NonNestedTestResult`` NamedTuple instead of a plain tuple. When
@@ -414,21 +435,24 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
     .. [1] Greene, W. H. Econometric Analysis. New Jersey. Prentice Hall;
        5th edition. (2002).
     """
-    # TODO: Allow cov to be specified
     result_object = bool_like(result_object, "result_object", optional=True)
+    cov_type = string_like(cov_type, "cov_type", lower=False)
+    cov_kwds = dict_like(cov_kwds, "cov_kwds", optional=True)
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="J comparison"))
     _check_same_whitening(results_x, results_z)
     y = results_x.model.wendog
     z = results_z.model.wexog
     yhat_x = results_x.model.whiten(results_x.fittedvalues)
-    res_zx = OLS(y, np.column_stack((yhat_x, z))).fit()
+    res_zx = OLS(y, np.column_stack((yhat_x, z))).fit(
+        cov_type=cov_type, cov_kwds=cov_kwds
+    )
     tstat = res_zx.tvalues[0]
     pval = res_zx.pvalues[0]
     if store:
         res = ResultsStore()
         res.res_zx = res_zx
-        res.dist = stats.t(res_zx.df_resid)
+        res.dist = stats.t(res_zx.df_resid) if res_zx.use_t else stats.norm
         res.teststat = tstat
         res.pvalue = pval
     else:
@@ -1067,8 +1091,8 @@ def acorr_ljungbox(
     >>> data = sm.datasets.sunspots.load_pandas().data
     >>> res = sm.tsa.ARIMA(data["SUNACTIVITY"], order=(1, 0, 1)).fit()
     >>> sm.stats.acorr_ljungbox(res.resid, lags=[10])
-           lb_stat     lb_pvalue
-    10  214.108691  1.825879e-40
+          lb_stat  lb_pvalue
+    10     214.11   1.83e-40
     """
     # Avoid cyclic import
     from statsmodels.tsa.stattools._stattools import acf
@@ -1959,7 +1983,7 @@ def het_goldfeldquandt(
             )
     resols1 = OLS(y[:split], x[:split]).fit()
     resols2 = OLS(y[start2:], x[start2:]).fit()
-    fval = resols2.mse_resid / resols1.mse_resid
+    fval = np.divide(resols2.mse_resid, resols1.mse_resid)
     # if fval>1:
     if alternative == "increasing":
         fpval = stats.f.sf(fval, resols2.df_resid, resols1.df_resid)
@@ -2233,6 +2257,16 @@ def linear_harvey_collier(res, order_by=None, skip=None):
     -----
     This test is a t-test that the mean of the recursive ols residuals is zero.
     Calculating the recursive residuals might take some time for large samples.
+
+    The recursive residuals are those of the whitened data of the model,
+    ``wendog`` and ``wexog``, which are ``endog`` and ``exog`` for ``OLS``.
+
+    .. versionchanged:: 0.16.0
+
+        The test used the data before whitening, which ignored the weights of
+        ``WLS``, the ``sigma`` of ``GLS`` and the autocorrelation of
+        ``GLSAR`` results. The statistic and the p-value change for these
+        results.
     """
     # I think this has different ddof than
     # B.H. Baltagi, Econometrics, 2011, chapter 8
@@ -2444,7 +2478,7 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
     nobs_mi = res_mi.model.endog.shape[0]
     ss_mi = res_mi.ssr
     ss = res.ssr
-    fstat = (ss - ss_mi) / (nobs - nobs_mi) / ss_mi * res_mi.df_resid
+    fstat = np.divide(ss - ss_mi, nobs - nobs_mi) / ss_mi * res_mi.df_resid
     pval = stats.f.sf(fstat, nobs - nobs_mi, res_mi.df_resid)
     return fstat, pval
 
@@ -2453,8 +2487,6 @@ def linear_lm(resid, exog, func=None):
     """
     Lagrange multiplier test for linearity against functional alternative
 
-    # TODO: Remove the restriction
-    limitations: Assumes currently that the first column is integer.
     Currently it does not check whether the transformed variables contain NaNs,
     for example log of negative number.
 
@@ -2463,7 +2495,8 @@ def linear_lm(resid, exog, func=None):
     resid : array_like
         residuals of a regression
     exog : array_like
-        exogenous variables for which linearity is tested
+        exogenous variables for which linearity is tested. All columns are
+        transformed except constant columns, which can be in any position.
     func : callable, default None
         If func is None, then squares are used. func needs to take an array
         of exog and return an array of transformed variables.
@@ -2489,6 +2522,12 @@ def linear_lm(resid, exog, func=None):
        Integer and boolean ``exog`` are converted to double before ``func``
        is applied. The squares of small integer data overflowed and gave a
        wrong test.
+
+    .. versionchanged:: 0.16.0
+
+       The constant is found in any column. The first column was taken to be
+       the constant, so the result changes if the constant of ``exog`` is in
+       another column or if ``exog`` has no constant.
     """
     if func is None:
 
@@ -2498,13 +2537,15 @@ def linear_lm(resid, exog, func=None):
     m = match_by_labels(resid, exog, names=["resid", "exog"], func="linear_lm")
     resid, exog = m.arrays
     exog = array_like(exog, "exog", dtype=np.floating)
-    exog_aux = np.column_stack((exog, func(exog[:, 1:])))
+    non_const = np.ptp(exog, axis=0) != 0
+    exog_aux = np.column_stack((exog, func(exog[:, non_const])))
 
     nobs, k_vars = exog.shape
+    k_restr = non_const.sum()
     ls = OLS(resid, exog_aux).fit()
-    ftest = ls.f_test(np.eye(k_vars - 1, k_vars * 2 - 1, k_vars))
+    ftest = ls.f_test(np.eye(k_restr, k_vars + k_restr, k_vars))
     lm = nobs * ls.rsquared
-    lm_pval = stats.chi2.sf(lm, k_vars - 1)
+    lm_pval = stats.chi2.sf(lm, k_restr)
     return lm, lm_pval, ftest
 
 
@@ -2543,7 +2584,8 @@ def spec_white(resid, exog):
     Null hypothesis is homoscedastic and correctly specified.
 
     Assumes the OLS design matrix contains an intercept term and at least
-    one variable. The intercept is removed to calculate the test statistic.
+    one variable. The intercept can be in any column. It is removed to
+    calculate the test statistic.
 
     Interaction terms (squares and crosses of OLS regressors) are added to
     the design matrix to calculate the test statistic.
@@ -2551,6 +2593,11 @@ def spec_white(resid, exog):
     Degrees-of-freedom (full rank) = nvar + nvar * (nvar + 1) / 2
 
     Linearly dependent columns are removed to avoid singular matrix error.
+
+    .. versionchanged:: 0.16.0
+
+       The intercept was assumed to be the first column, and a design with the
+       intercept in another column raised a ``LinAlgError``.
 
     References
     ----------
@@ -2570,7 +2617,8 @@ def spec_white(resid, exog):
 
     # add interaction terms
     i0, i1 = np.triu_indices(x.shape[1])
-    exog = np.delete(x[:, i0] * x[:, i1], 0, 1)
+    exog = x[:, i0] * x[:, i1]
+    exog = exog[:, np.ptp(exog, axis=0) != 0]
 
     # collinearity check - see _fit_collinear
     atol = 1e-14
@@ -2643,6 +2691,20 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
 
     Notes
     -----
+    The recursion uses the whitened data of the model, ``wendog`` and
+    ``wexog``, whose errors are uncorrelated and have the same variance if the
+    model is correct. For ``OLS`` results these are ``endog`` and ``exog``. For
+    ``WLS``, ``GLS`` and ``GLSAR`` results, the residuals and the predictions
+    are those of the whitened endogenous variable, and the parameters are the
+    recursive estimates of the model. ``GLSAR`` has no whitened data for the
+    first observations, one for each autoregressive lag, which are left out.
+
+    .. versionchanged:: 0.16.0
+
+        The recursion used the data before whitening, which ignored the
+        weights of ``WLS``, the ``sigma`` of ``GLS`` and the autocorrelation
+        of ``GLSAR`` results. The returned arrays change for these results.
+
     It produces same recursive residuals as other version. This version updates
     the inverse of the X'X matrix and does not require matrix inversion during
     updating. looks efficient but no timing
@@ -2668,11 +2730,16 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     """
     if not isinstance(res, RegressionResultsWrapper):
         raise TypeError("res a regression results instance")
-    y = res.model.endog
-    x = res.model.exog
+    # the errors of the whitened data have the same variance
+    y = res.model.wendog
+    x = res.model.wexog
     # intialize with skip observations
     if order_by is not None:
-        order_by = _check_order_by(order_by, y.shape[0])
+        nobs_orig = res.model.endog.shape[0]
+        order_by = _check_order_by(order_by, nobs_orig)
+        # GLSAR has no whitened data for the first observations
+        order_by = order_by - (nobs_orig - y.shape[0])
+        order_by = order_by[order_by >= 0]
         x = x[order_by]
         y = y[order_by]
 

@@ -256,9 +256,8 @@ class KDEUnivariate:
 
     >>> nobs = 300
     >>> rng = np.random.default_rng(1234)
-    >>> dens = sm.nonparametric.KDEUnivariate(rng.normal(size=nobs))
-    >>> dens.fit()
-    >>> plt.plot(dens.cdf)
+    >>> dens = sm.nonparametric.KDEUnivariate(rng.normal(size=nobs)).fit()
+    >>> lines = plt.plot(dens.cdf)
     >>> plt.show()
     """
 
@@ -588,7 +587,7 @@ class KDEUnivariate:
         if probabilities is not None:
             return probabilities
         kern = self.kernel
-        if kern.domain is None:  # TODO: test for grid point at domain bound
+        if kern.domain is None:
             a = -np.inf
         else:
             # lowest point with a positive density, in the units of the data

@@ -48,14 +48,18 @@ def _combine_bins(edge_index, x):
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.discrete import _diagnostics_count as dia
     >>> dia._combine_bins([0,1,5], np.arange(4)[None, :])
     (array([[0, 6]]), array([1, 4]))
 
-    This aggregates to two bins with the sum of 1 and 4 elements.
+    This aggregates to two bins with widths 1 and 4. The array has only 4
+    columns, so that the second bin is the sum of 3 of them.
+
     >>> np.arange(4)[0].sum()
-    0
+    np.int64(0)
     >>> np.arange(4)[1:5].sum()
-    6
+    np.int64(6)
 
     If the rightmost index is smaller than len(x)+1, then the remaining
     columns will not be included.
@@ -535,7 +539,7 @@ def _test_poisson_dispersion_generic(
     else:
         # we do not have controls and can use overall fit
         nobs = endog_v.shape[0]
-        rsquared_noncentered = 1 - res_ols.ssr / res_ols.uncentered_tss
+        rsquared_noncentered = 1 - np.divide(res_ols.ssr, res_ols.uncentered_tss)
         stat_ols = nobs * rsquared_noncentered
         pval_ols = stats.chi2.sf(stat_ols, k_constraints)
 
@@ -615,13 +619,10 @@ def test_poisson_zeroinflation_jh(results_poisson, exog_infl=None):
 
     Status: experimental.
 
-    TODO: If the zero modification probability is assumed
-    to be constant under the alternative, then we only have
-    a scalar test score and we can use one-sided tests to
-    distinguish zero inflation and deflation from the
-    two-sided deviations. (The general one-sided case is
-    difficult.)
-    In this case the test specializes to the test by Broek
+    If the zero modification probability is assumed to be constant under
+    the alternative, then the test specializes to the test by Broek, see
+    `test_poisson_zeroinflation_broek`, which also returns one-sided
+    p-values for zero inflation and zero deflation.
 
     References
     ----------

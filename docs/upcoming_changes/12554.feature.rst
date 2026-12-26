@@ -1,0 +1,3 @@
+- :func:`~statsmodels.stats.diagnostic.compare_j` has new arguments
+  ``cov_type`` and ``cov_kwds`` for the covariance of the auxiliary
+  regression. :pr:`12554`

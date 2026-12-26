@@ -109,3 +109,89 @@ def test_fit_kwargs_unchanged():
     # the data moves the parameters by up to 5e-11, and the two fits differed
     # by 3e-11 on macOS.
     assert_allclose(p2.params, p.params, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "fixed_params",
+    [
+        {"ar.L1": 0.5},
+        {"ma.L1": 0.2},
+        {"ar.L1": 0.5, "ma.L1": 0.2},
+        {"sigma2": 1.5},
+        {"const": 1.0, "ar.L1": 0.5},
+        {"x1": 0.01, "sigma2": 1.5},
+    ],
+    ids=str,
+)
+@pytest.mark.parametrize("use_start_params", [False, True])
+def test_fixed_params(fixed_params, use_start_params):
+    endog = lake.copy()
+    exog = np.arange(1, len(endog) + 1) * 1.0
+    mod = sarimax.SARIMAX(endog, exog=add_constant(exog), order=(1, 0, 1))
+    free = mod.fit(disp=0)
+    start_params = free.params if use_start_params else None
+
+    _result = statespace(
+        endog,
+        exog=exog,
+        order=(1, 0, 1),
+        include_constant=True,
+        start_params=start_params,
+        fixed_params=fixed_params,
+    )
+    p, res = _result.parameters, _result.other_results
+
+    # The fixed parameters are in the parameters
+    names = res.spec.param_names
+    assert names == ["const", "x1", "ar.L1", "ma.L1", "sigma2"]
+    for name, value in fixed_params.items():
+        assert_allclose(p.params[names.index(name)], value, rtol=1e-12)
+
+    # The free parameters are those of a constrained fit of the state space model
+    expected = mod.fit_constrained(fixed_params, disp=0)
+    assert_allclose(p.params, expected.params, rtol=1e-3, atol=1e-4)
+    assert_allclose(res.statespace_results.llf, expected.llf, rtol=1e-6)
+    assert res.statespace_results.llf < free.llf
+
+
+def test_fixed_params_all():
+    endog = lake.copy()
+    fixed_params = {"ar.L1": 0.5, "sigma2": 1.5, "const": 10.0}
+    p, res = statespace(endog, order=(1, 0, 0), fixed_params=fixed_params)
+    assert_allclose(p.params, [10.0, 0.5, 1.5])
+    mod = sarimax.SARIMAX(endog, exog=np.ones_like(endog), order=(1, 0, 0))
+    assert_allclose(res.statespace_results.llf, mod.loglike(p.params))
+
+
+def test_fixed_params_none_or_empty():
+    # None and {} fit the model without fixed parameters, as when
+    # fixed_params is not given
+    endog = lake.copy()
+    expected, _ = statespace(endog, order=(1, 0, 0))
+    for fixed_params in [None, {}]:
+        p, res = statespace(endog, order=(1, 0, 0), fixed_params=fixed_params)
+        assert len(res.statespace_results.fixed_params) == 0
+        # The same fit, but two runs of the optimizer agree only up to its
+        # tolerance: on macOS they differed by 3e-11, relative
+        assert_allclose(p.params, expected.params, rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "fixed_params, kwargs, match",
+    [
+        ({"ar.L2": 0.5}, {}, "Invalid fixed parameter"),
+        ({"sigma2": 1.0}, {"concentrate_scale": True}, "Invalid fixed parameter"),
+        ({"ar.L1": np.nan}, {}, "includes NaN or Inf"),
+    ],
+    ids=str,
+)
+def test_fixed_params_invalid(fixed_params, kwargs, match):
+    endog = lake.copy()
+    with pytest.raises(ValueError, match=match):
+        statespace(endog, order=(1, 0, 0), fixed_params=fixed_params, **kwargs)
+
+
+def test_fixed_params_not_a_dict():
+    endog = lake.copy()
+    with pytest.raises(TypeError, match="fixed_params must be a dict"):
+        statespace(endog, order=(1, 0, 0), fixed_params=[("ar.L1", 0.5)])

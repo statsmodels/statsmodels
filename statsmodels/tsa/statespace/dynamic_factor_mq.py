@@ -1087,9 +1087,13 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     --------
     Constructing and fitting a `DynamicFactorMQ` model.
 
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> import statsmodels.api as sm
     >>> data = sm.datasets.macrodata.load_pandas().data.iloc[-100:]
     >>> data.index = pd.period_range(start='1984Q4', end='2009Q3', freq='Q')
-    >>> endog = data[['infl', 'tbilrate']].resample('M').last()
+    >>> months = pd.period_range(start='1984-10', end='2009-09', freq='M')
+    >>> endog = data[['infl', 'tbilrate']].asfreq('M', how='start').reindex(months)
     >>> endog_Q = np.log(data[['realgdp', 'realcons']]).diff().iloc[1:] * 400
 
     **Basic usage**
@@ -1104,8 +1108,8 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     >>> mod = sm.tsa.DynamicFactorMQ(endog)
     >>> print(mod.summary())
                         Model Specification: Dynamic Factor Model
-    ==========================================================================
-    Model:         Dynamic Factor Model   # of monthly variables:          2
+    =====================================...=====================================
+    Model:         Dynamic Factor Model   # of observed variables:         2
                 + 1 factors in 1 blocks   # of factors:                    1
                   + AR(1) idiosyncratic   Idiosyncratic disturbances:  AR(1)
     Sample:                     1984-10   Standardize variables:        True
@@ -1131,9 +1135,9 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     >>> mod = sm.tsa.DynamicFactorMQ(endog, factors=2)
     >>> print(mod.summary())
                         Model Specification: Dynamic Factor Model
-    ==========================================================================
-    Model:         Dynamic Factor Model   # of monthly variables:          2
-                + 2 factors in 2 blocks   # of factors:                    2
+    =====================================...=====================================
+    Model:         Dynamic Factor Model   # of observed variables:         2
+                + 2 factors in 2 blocks   # of factor blocks:              2
                   + AR(1) idiosyncratic   Idiosyncratic disturbances:  AR(1)
     Sample:                     1984-10   Standardize variables:        True
                               - 2009-09
@@ -1160,8 +1164,8 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     >>> mod = sm.tsa.DynamicFactorMQ(endog, factor_multiplicities=2)
     >>> print(mod.summary())
                         Model Specification: Dynamic Factor Model
-    ==========================================================================
-    Model:         Dynamic Factor Model   # of monthly variables:          2
+    =====================================...=====================================
+    Model:         Dynamic Factor Model   # of observed variables:         2
                 + 2 factors in 1 blocks   # of factors:                    2
                   + AR(1) idiosyncratic   Idiosyncratic disturbances:  AR(1)
     Sample:                     1984-10   Standardize variables:        True
@@ -1189,9 +1193,9 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     >>> mod = sm.tsa.DynamicFactorMQ(endog, factors=2, factor_orders=2)
     >>> print(mod.summary())
                         Model Specification: Dynamic Factor Model
-    ==========================================================================
-    Model:         Dynamic Factor Model   # of monthly variables:          2
-                + 2 factors in 2 blocks   # of factors:                    2
+    =====================================...=====================================
+    Model:         Dynamic Factor Model   # of observed variables:         2
+                + 2 factors in 2 blocks   # of factor blocks:              2
                   + AR(1) idiosyncratic   Idiosyncratic disturbances:  AR(1)
     Sample:                     1984-10   Standardize variables:        True
                               - 2009-09
@@ -1218,8 +1222,8 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     >>> mod = sm.tsa.DynamicFactorMQ(endog, idiosyncratic_ar1=False)
     >>> print(mod.summary())
                         Model Specification: Dynamic Factor Model
-    ==========================================================================
-    Model:         Dynamic Factor Model   # of monthly variables:          2
+    =====================================...=====================================
+    Model:         Dynamic Factor Model   # of observed variables:         2
                 + 1 factors in 1 blocks   # of factors:                    1
                     + iid idiosyncratic   Idiosyncratic disturbances:    iid
     Sample:                     1984-10   Standardize variables:        True
@@ -1245,7 +1249,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     >>> mod = sm.tsa.DynamicFactorMQ(endog, endog_quarterly=endog_Q)
     >>> print(mod.summary())
                         Model Specification: Dynamic Factor Model
-    ==========================================================================
+    =====================================...=====================================
     Model:         Dynamic Factor Model   # of monthly variables:          2
                 + 1 factors in 1 blocks   # of quarterly variables:        2
                 + Mixed frequency (M/Q)   # of factors:                    1
@@ -1281,7 +1285,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     ...                              factors=factors)
     >>> print(mod.summary())
                         Model Specification: Dynamic Factor Model
-    ==========================================================================
+    =====================================...=====================================
     Model:         Dynamic Factor Model   # of monthly variables:          2
                 + 2 factors in 2 blocks   # of quarterly variables:        2
                 + Mixed frequency (M/Q)   # of factor blocks:              2
@@ -1313,13 +1317,13 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     >>> res = mod.fit()
     >>> print(res.summary())
                               Dynamic Factor Results
-    ==========================================================================
+    =====================================...=====================================
     Dep. Variable:      ['infl', 'tbilrate']   No. Observations:         300
     Model:              Dynamic Factor Model   Log Likelihood       -127.909
                      + 1 factors in 1 blocks   AIC                   271.817
                        + AR(1) idiosyncratic   BIC                   301.447
-    Date:                   Tue, 04 Aug 2020   HQIC                  283.675
-    Time:                           15:59:11   EM Iterations              83
+    Date:                                ...   HQIC                  283.675
+    Time:                                ...   EM Iterations              83
     Sample:                       10-31-1984
                                 - 09-30-2009
     Covariance Type:            Not computed
@@ -2035,7 +2039,6 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         # (1) estimate factors one at a time, where the first step uses
         # PCA on all `endog` variables that load on the first factor, and
         # subsequent steps use residuals from the previous steps.
-        # TODO: what about factors that only load on quarterly variables?
         endog_factor_map_M = self.endog_factor_map.iloc[:self.k_endog_M]
         factors = []
         endog = np.require(
@@ -2533,6 +2536,12 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             - 'approx_centered' : bool, optional - If True, numerical
               approximations computed using finite difference methods use a
               centered approximation. Default is False.
+
+            .. deprecated:: 0.16.0
+
+               Any other key, such as a misspelled one, gives a
+               ``FutureWarning`` and has no effect. It will raise a
+               ``TypeError`` after statsmodels 0.18 is released.
         method : str, optional
             The `method` determines which solver from `scipy.optimize`
             is used, and it can be chosen from among the following strings:
@@ -2738,6 +2747,12 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             - 'approx_centered' : bool, optional - If True, numerical
               approximations computed using finite difference methods use a
               centered approximation. Default is False.
+
+            .. deprecated:: 0.16.0
+
+               Any other key, such as a misspelled one, gives a
+               ``FutureWarning`` and has no effect. It will raise a
+               ``TypeError`` after statsmodels 0.18 is released.
         maxiter : int, optional
             The maximum number of EM iterations to perform.
         tolerance : float, optional

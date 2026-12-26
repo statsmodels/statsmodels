@@ -240,9 +240,9 @@ def test_score_test_separate_constrained(poisson_data):
     res_c1 = mod_full.fit_constrained("x1 - x2 = 0")
     st1 = res_c1.score_test(hypothesis="separate")
     st_joint = res_c1.score_test()
-    assert_allclose(st1.statistic[1:3] ** 2, st_joint.statistic[0], rtol=1e-10)
+    assert_allclose(st1.statistic[1:3] ** 2, st_joint.statistic, rtol=1e-10)
     assert_allclose(st1.statistic[1], -st1.statistic[2], rtol=1e-10)
-    assert_allclose(st1.pvalue[1:3], st_joint.pvalue[0], rtol=1e-9)
+    assert_allclose(st1.pvalue[1:3], st_joint.pvalue, rtol=1e-9)
 
 
 def test_score_test_separate_in_span(poisson_data):
@@ -548,6 +548,28 @@ def test_score_test_generalized_poisson_array(poisson_data, hypothesis):
         score = mod_full.score(params)
         expected = -score @ np.linalg.solve(mod_full.hessian(params), score)
         assert_allclose(st.statistic, expected, rtol=1e-8)
+
+
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
+@pytest.mark.parametrize("k_extra", [1, 2])
+def test_score_test_joint_float(poisson_data, k_extra, cov_type):
+    # the joint test has one statistic, a float for each cov_type
+    endog, exog, extra = poisson_data
+    demean = None if cov_type == "nonrobust" else False
+    results = [
+        Poisson(endog, exog).fit(disp=0),
+        GLM(endog, exog, family=families.Poisson()).fit(),
+    ]
+    for res in results:
+        st = res.score_test(exog_extra=extra[:, :k_extra], cov_type=cov_type, demean=demean)
+        assert type(st.statistic) is float
+        assert type(st.pvalue) is float
+        assert type(st.k_constraint) is int
+    stat, pvalue, _ = results[1].model.score_test(
+        results[1].params, exog_extra=extra[:, :k_extra]
+    )
+    assert type(stat) is float
+    assert type(pvalue) is float
 
 
 def test_score_test_errors(poisson_data):

@@ -240,9 +240,9 @@ class KDEMultivariate(GenericKDE):
     Estimate a bivariate distribution and display the bandwidth found:
 
     >>> dens_u = sm.nonparametric.KDEMultivariate(data=np.column_stack([c1, c2]),
-    ...     var_type='cc', bw='normal_reference', rng=rng)
-    >>> dens_u.bw
-    array([0.42146699, 0.41994233])
+    ...     var_type='cc', bw='cv_ml', rng=rng)
+    >>> dens_u.bw.round(2)
+    array([0.5, 0.4])
     """
 
     @deprecate_kwarg("seed", "rng")
@@ -777,11 +777,10 @@ class KDEMultivariateConditional(GenericKDE):
     >>> c1 = rng.normal(size=nobs)
     >>> c2 = rng.normal(2, 1, size=nobs)
 
-    >>> dens_c = sm.nonparametric.KDEMultivariateConditional(endog=c1,
-    ...     exog=c2, dep_type='c', indep_type='c', bw='normal_reference',
-    ...     rng=rng)
-    >>> dens_c.bw   # show computed bandwidth
-    array([0.42146699, 0.41994233])
+    >>> dens_c = sm.nonparametric.KDEMultivariateConditional(endog=c1 + c2,
+    ...     exog=c2, dep_type='c', indep_type='c', bw='cv_ml', rng=rng)
+    >>> dens_c.bw.round(2)   # show computed bandwidth
+    array([0.33, 0.39])
     """
 
     @deprecate_kwarg("seed", "rng")

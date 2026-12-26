@@ -23,6 +23,7 @@ import warnings
 import numpy as np
 
 from statsmodels.base import model
+from statsmodels.base.covtype import _drop_missing_rows_cov_kwds
 import statsmodels.base.model as base
 from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.tools._decorators import cache_readonly
@@ -984,7 +985,16 @@ class PHReg(model.LikelihoodModel):
         groups : array_like, optional
             Labels indicating groups of observations that may be
             dependent.  If present, the standard errors account for
-            this dependence. Does not affect fitted values.
+            this dependence. Does not affect fitted values. If the model
+            dropped rows with missing values (``missing="drop"``), `groups`
+            can have one value for each row of the data or one for each
+            observation that is used.
+
+            .. versionchanged:: 0.16.0
+
+               The dropped rows are removed from `groups`. Before, `groups`
+               with one value for each row of the data raised a
+               ``ValueError``.
         **args
             Keyword arguments passed to the optimizer of
             `LikelihoodModel.fit`, for example `method`, `maxiter` and
@@ -996,8 +1006,8 @@ class PHReg(model.LikelihoodModel):
             Returns a results instance.
         """
 
-        # TODO process for missing values
         if groups is not None:
+            groups = _drop_missing_rows_cov_kwds(self, {"groups": groups})["groups"]
             if len(groups) != len(self.endog):
                 msg = f"len(groups) = {len(groups):d} and len(endog) = {len(self.endog):d} differ"
                 raise ValueError(msg)

@@ -38,10 +38,12 @@ def standardize_lag_order(order, title=None):
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.tsa.arima.tools import standardize_lag_order
     >>> standardize_lag_order(3)
     3
     >>> standardize_lag_order(np.arange(1, 4))
-    3
+    np.int64(3)
     >>> standardize_lag_order([1, 3])
     [1, 3]
     """

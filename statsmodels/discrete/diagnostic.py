@@ -107,8 +107,21 @@ class CountDiagnostic:
 
         Examples
         --------
-        The following call is a test for the probability of zeros
-        `test_chisquare_prob(bin_edges=np.arange(3))`
+        Fit a Poisson model to simulated data:
+
+        >>> import numpy as np
+        >>> import statsmodels.api as sm
+        >>> rng = np.random.default_rng(12345)
+        >>> exog = sm.add_constant(rng.uniform(size=500))
+        >>> endog = rng.poisson(np.exp(exog @ [0.5, 1.0]))
+        >>> res = sm.Poisson(endog, exog).fit(disp=False)
+        >>> dia = res.get_diagnostic()
+
+        The following call is a test for the probability of zeros:
+
+        >>> zeros = dia.test_chisquare_prob(bin_edges=np.arange(3))
+        >>> round(zeros.statistic, 3), round(zeros.pvalue, 3), zeros.df
+        (0.672, np.float64(0.412), 1)
 
         `test_chisquare_prob(bin_edges=np.arange(10))` tests the hypothesis
         that the frequencies for counts up to 7 correspond to the estimated
@@ -118,6 +131,10 @@ class CountDiagnostic:
         that the observed aggregated frequencies for counts 0 to 7 correspond
         to the model prediction for those frequencies. Predicted probabilities
         Prob(y_i = k | x) are aggregated over observations ``i``.
+
+        >>> counts = dia.test_chisquare_prob(bin_edges=np.arange(10))
+        >>> round(counts.statistic, 3), round(counts.pvalue, 3), counts.df
+        (7.968, np.float64(0.437), 8)
 
         """
         from statsmodels.tools._validation import string_like
@@ -135,7 +152,7 @@ class CountDiagnostic:
                 )
         kwds = {}
         if bin_edges is not None:
-            # TODO: verify upper bound, we drop last bin (may be open, inf)
+            # the last bin, which may be open (inf), is dropped in the test
             kwds["y_values"] = np.arange(bin_edges[-2] + 1)
         probs = self.results.predict(which="prob", **kwds)
         res = test_chisquare_prob(

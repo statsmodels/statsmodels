@@ -531,7 +531,6 @@ class MLEInfluence(_BaseInfluenceMixin):
     ):
         # this __init__ attaches attributes that we don't really need
         self.results = results = maybe_unwrap_results(results)
-        # TODO: check for extra params in e.g., NegBin
         self.nobs, self.k_vars = results.model.exog.shape
         self.k_params = np.size(results.params)
         self.endog = endog if endog is not None else results.model.endog
@@ -1227,7 +1226,6 @@ class OLSInfluence(_BaseInfluenceMixin):
 
         where hii is the diagonal of the hat matrix
         """
-        # TODO:check if correct outside of ols
         return self.scale * (1 - self.hat_matrix_diag)
 
     @cache_readonly
@@ -1658,7 +1656,6 @@ class GLMInfluence(MLEInfluence):
         This uses one-step approximation of the parameter change to deleting
         one observation ``d_params``.
         """
-        # TODO: This will need adjustment for extra params in Poisson
         # use original model exog not transformed influence exog
         exog = self.results.model.exog
         return (exog * self.d_params).sum(1)

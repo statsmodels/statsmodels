@@ -477,7 +477,7 @@ class QIF(base.Model):
         resid = (self.endog - mean) / np.sqrt(self.family.variance(mean))
         scale = np.sum(resid**2) / (self.nobs - ddof_scale)
 
-        return scale
+        return float(scale)
 
     @classmethod
     def from_formula(cls, formula, groups, data, subset=None,

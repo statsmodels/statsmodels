@@ -91,6 +91,7 @@ def create_mpl_ax(ax=None):
     A plotting function has a keyword ``ax=None``.  Then calls:
 
     >>> from statsmodels.graphics import utils
+    >>> ax = None  # the default of the keyword
     >>> fig, ax = utils.create_mpl_ax(ax)
     """
     if ax is None:

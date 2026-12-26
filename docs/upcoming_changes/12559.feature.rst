@@ -1,0 +1,2 @@
+- ``CovDetMM.fit`` has a new argument ``options_s`` for the first stage, and
+  ``RLMDetSMM.fit`` new arguments ``maxiter`` and ``tol``. :pr:`12559`

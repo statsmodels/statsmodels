@@ -1,0 +1,5 @@
+- ``GLM.fit_regularized`` with the elastic net no longer repeats the
+  ``DomainWarning`` of the link for every step, and its steps stay in the domain
+  of the family. With links such as the inverse power or identity link, fits
+  could raise a ``BracketError`` or return estimates with a negative mean that
+  were reported as converged. :pr:`12512`

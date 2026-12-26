@@ -27,6 +27,7 @@ from statsmodels.robust.resistant_linear_model import (
     RLMDetS,
     RLMDetSMM,
 )
+from statsmodels.robust.robust_linear_model import RLM
 
 cur_dir = Path(__file__).parent.resolve()
 
@@ -299,6 +300,35 @@ class TestRLMDetSMM:
         ols = sm.OLS(endog, exog).fit()
         assert_allclose(res.params, ols.params, atol=0.25)
         _normal_equations(mod, res, mod.norm_mean)
+
+    @pytest.mark.parametrize("kwds", [{"maxiter": 1}, {"tol": 1e-2}])
+    @pytest.mark.parametrize("scale_binding", [True, False])
+    def test_second_stage_options(self, scale_binding, kwds):
+        endog, exog = _stackloss()
+        mod = RLMDetSMM(endog, exog)
+        # A start scale much larger than the M-scale of the residuals, so that
+        # scale_binding=False returns the fit with the reestimated scale
+        start_params = sm.OLS(endog, exog).fit().params
+        start = (start_params, 30.0)
+        res = mod.fit(start=start, scale_binding=scale_binding, **kwds)
+
+        mod_m = RLM(endog, exog, M=mod.norm_mean)
+        if scale_binding:
+            res_m = mod_m.fit(
+                start_params=start_params,
+                start_scale=30.0,
+                update_scale=False,
+                **kwds,
+            )
+        else:
+            res_m = mod_m.fit(
+                start_params=start_params, scale_est=mod._scale_est, **kwds
+            )
+        assert_allclose(res.params, res_m.params, rtol=1e-12)
+        assert_allclose(res.scale, res_m.scale, rtol=1e-12)
+        assert res.fit_history["iteration"] == res_m.fit_history["iteration"]
+        default = mod.fit(start=start, scale_binding=scale_binding)
+        assert res.fit_history["iteration"] < default.fit_history["iteration"]
 
     def test_scale_binding(self):
         endog, exog = _stackloss()

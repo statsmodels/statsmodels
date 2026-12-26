@@ -12,6 +12,7 @@ import warnings
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
+from pandas.testing import assert_frame_equal
 import pytest
 from scipy import linalg, stats
 
@@ -1083,13 +1084,13 @@ class TestVARExtras:
         # check that trend and exog are equivalent for basics and varsim
         data = self.res0.model.endog
         res_lin_trend = VAR(data).fit(maxlags=2, trend="ct")
-        ex = np.arange(len(data))
+        # the linear trend of VAR counts from 1
+        ex = np.arange(1, len(data) + 1)
         res_lin_trend1 = VAR(data, exog=ex).fit(maxlags=2)
-        ex2 = np.arange(len(data))[:, None] ** [0, 1]
+        ex2 = ex[:, None] ** [0, 1]
         res_lin_trend2 = VAR(data, exog=ex2).fit(maxlags=2, trend="n")
-        # TODO: intercept differs by 4e-3, others are < 1e-12
-        assert_allclose(res_lin_trend.params, res_lin_trend1.params, rtol=5e-3)
-        assert_allclose(res_lin_trend.params, res_lin_trend2.params, rtol=5e-3)
+        assert_allclose(res_lin_trend.params, res_lin_trend1.params, rtol=1e-10)
+        assert_allclose(res_lin_trend.params, res_lin_trend2.params, rtol=1e-10)
         assert_allclose(res_lin_trend1.params, res_lin_trend2.params, rtol=1e-10)
 
         y1 = res_lin_trend.simulate_var(rng=np.random.RandomState(987128))
@@ -1101,7 +1102,7 @@ class TestVARExtras:
 
         h = 10
         fc1 = res_lin_trend.forecast(res_lin_trend.endog[-2:], h)
-        exf = np.arange(len(data), len(data) + h)
+        exf = np.arange(len(data) + 1, len(data) + h + 1)
         fc2 = res_lin_trend1.forecast(res_lin_trend1.endog[-2:], h, exog_future=exf)
         with pytest.raises(ValueError, match="exog_future only has"):
             wrong_exf = np.arange(len(data), len(data) + h // 2)
@@ -1113,7 +1114,7 @@ class TestVARExtras:
         assert_allclose(fc3, fc2, rtol=1e-12, atol=1e-12)
 
         fci1 = res_lin_trend.forecast_interval(res_lin_trend.endog[-2:], h)
-        exf = np.arange(len(data), len(data) + h)
+        exf = np.arange(len(data) + 1, len(data) + h + 1)
         fci2 = res_lin_trend1.forecast_interval(
             res_lin_trend1.endog[-2:], h, exog_future=exf
         )
@@ -2627,6 +2628,41 @@ def test_var_refit_exog_names(use_pandas, trend):
             ]
 
 
+@pytest.mark.parametrize("use_exog", [False, True])
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        ({"maxlags": 1}, {"maxlags": 3}),
+        ({"maxlags": 3}, {"maxlags": 1}),
+        ({"maxlags": 2}, {"maxlags": 4, "ic": "bic", "trend": "ct"}),
+        # the same number of regressors with other names
+        ({"maxlags": 1, "trend": "ct"}, {"maxlags": 2, "trend": "n"}),
+    ],
+)
+def test_var_refit_keeps_earlier_results(first, second, use_exog):
+    # GH-769, the second fit changed the names of the results of the first
+    names = ["realgdp", "realinv"]
+    data = np.log(macrodata.load_pandas().data[names]).diff().iloc[1:]
+    exog = None
+    if use_exog:
+        rng = np.random.default_rng(769)
+        exog = pd.DataFrame({"x": rng.standard_normal(len(data))}, index=data.index)
+    mod = VAR(data, exog=exog)
+    res = mod.fit(**first)
+    res2 = mod.fit(**second)
+    for result, kwargs in [(res, first), (res2, second)]:
+        fresh = VAR(data, exog=exog).fit(**kwargs)
+        for attr in ["params", "bse", "tvalues", "pvalues"]:
+            assert_frame_equal(getattr(result, attr), getattr(fresh, attr))
+        assert_frame_equal(result.cov_params(), fresh.cov_params())
+        assert result.model.exog_names == fresh.model.exog_names
+        assert result.model.nobs == fresh.model.nobs
+        assert result.model.k_trend == fresh.model.k_trend
+    # the data are shared, not copied
+    assert res.model.endog is mod.endog
+    assert res.model.data.orig_endog is mod.data.orig_endog
+
+
 def _var_predict_written_out(y, params, lags, k_trend, start, end, exog=None):
     # Predictions of the zero-indexed observations start, ..., end:
     # y_t = B_d' d_t + B_x' x_t + sum_i B_i' y_{t-i} with the trend terms
@@ -3597,3 +3633,21 @@ def test_maxlags_integral_float():
     res = VAR(y).fit(maxlags=2.0)
     assert_equal(res.k_ar, 2)
     assert_allclose(res.params, VAR(y).fit(maxlags=2).params, rtol=1e-12)
+
+
+def test_scalar_results_are_python_scalars():
+    res = VAR(np.random.default_rng(0).normal(size=(80, 2))).fit(1)
+    for name in ("aic", "bic", "hqic", "fpe"):
+        assert type(getattr(res, name)) is float
+        assert type(res.info_criteria[name]) is float
+    assert type(res.is_stable()) is bool
+    tests = [
+        res.test_causality(0, 1),
+        res.test_inst_causality(0),
+        res.test_normality(),
+        res.test_whiteness(),
+    ]
+    for test in tests:
+        assert type(test.test_statistic) is float
+        assert type(test.crit_value) is float
+        assert type(test.pvalue) is float

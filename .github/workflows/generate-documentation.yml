@@ -8,10 +8,11 @@ on:
       - main
   pull_request:
 
-# Cancel intermediate runs if a new run is queued
+# Pull requests: a new commit cancels the running jobs. main: a run that has
+# started finishes, and only the newest waiting run is kept.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
 
@@ -87,3 +88,6 @@ jobs:
       run: |
         source tools/ci/docbuild-push.sh
       if: ${{ github.event_name == 'release' || github.event_name == 'push' }}
+    # The last step, so that a failing example does not stop the documentation
+    - name: Run the docstring examples
+      run: python tools/check_docstring_examples.py -n auto

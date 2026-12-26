@@ -6,7 +6,7 @@ import numpy.testing as npt
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
-from scipy import stats
+from scipy import optimize, stats
 
 import statsmodels.api as sm
 from statsmodels.nonparametric._kernel_base import gpke
@@ -806,14 +806,49 @@ class TestKDEMultivariateConditional(KDETestBase):
 
     @pytest.mark.slow
     def test_unordered_CV_LS(self):
-        nparam.KDEMultivariateConditional(
+        dens = nparam.KDEMultivariateConditional(
             endog=[self.oecd],
             exog=[self.growth],
             dep_type="u",
             indep_type="c",
             bw="cv_ls",
         )
-        # TODO: assert missing
+
+        # Brute force least squares CV criterion (Li and Racine 2007): the
+        # integral of the squared leave one out density over y is a sum over
+        # the categories. Aitchison-Aitken kernel for y, gaussian for x.
+        y = np.asarray(self.oecd)
+        x = np.asarray(self.growth)
+        nobs = len(y)
+        levels, y_index = np.unique(y, return_inverse=True)
+
+        def cv_objective(bw):
+            lam, h = bw
+            k_x = stats.norm.pdf((x[:, None] - x) / h) / h
+            np.fill_diagonal(k_x, 0)
+            k_y = np.where(
+                levels[:, None] == y, 1 - lam, lam / (len(levels) - 1)
+            )
+            # density of y conditional on x_i, rows are the categories
+            dens_i = (k_y @ k_x) / k_x.sum(0)
+            return (
+                (dens_i**2).sum(0) - 2 * dens_i[y_index, np.arange(nobs)]
+            ).mean()
+
+        # np::npcdensbw of R stops at another bandwidth, which has a higher
+        # value of this criterion
+        best = optimize.minimize(
+            cv_objective,
+            [0.01, 0.01],
+            method="Nelder-Mead",
+            bounds=[(0, 0.5), (1e-4, 1)],
+            options={"xatol": 1e-8, "fatol": 1e-12},
+        )
+        assert_allclose(dens.imse(dens.bw), cv_objective(dens.bw), rtol=1e-12)
+        # the criterion is flat, so the optimizers do not stop at the same point
+        assert_allclose(dens.bw, best.x, rtol=0.2)
+        # atol: excess of the criterion over its minimum
+        assert_allclose(cv_objective(dens.bw), best.fun, rtol=0, atol=1e-5)
 
     def test_pdf_continuous(self):
         # Hardcode here the bw that will be calculated is we had used
@@ -861,9 +896,14 @@ class TestKDEMultivariateConditional(KDETestBase):
             bw="normal_reference",
         )
         sm_result = dens_nm.bw
+        # rule of thumb 1.06 * std * nobs**(-1 / (4 + number of variables))
+        data = np.column_stack((self.Italy_gdp, self.growth))
+        npt.assert_allclose(
+            sm_result, 1.06 * data.std(0) * len(data) ** (-1 / 6), rtol=1e-12
+        )
+        # R np uses another constant and another estimate of the spread
         R_result = [1.283532, 0.01535401]
-        # TODO: here we need a smaller tolerance.check!
-        npt.assert_allclose(sm_result, R_result, atol=1e-1)
+        npt.assert_allclose(sm_result, R_result, rtol=2e-2)
 
         # test default bandwidth method, should be normal_reference
         dens_nm2 = nparam.KDEMultivariateConditional(

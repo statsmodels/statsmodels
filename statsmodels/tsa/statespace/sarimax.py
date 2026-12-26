@@ -710,7 +710,6 @@ class SARIMAX(MLEModel):
                             "enforce_stationarity", "enforce_invertibility",
                             "hamilton_representation", "concentrate_scale",
                             "trend_offset"] + list(kwargs.keys())
-        # TODO: I think the kwargs or not attached, need to recover from ???
 
         # Initialize the state
         if self.ssm.initialization is None:
@@ -1052,7 +1051,7 @@ class SARIMAX(MLEModel):
                 if k_ma > 0:
                     Y = endog[k:]
                     X = lagmat(endog, k, trim="both")
-                    params_ar = np.linalg.pinv(X).dot(Y)
+                    params_ar = np.linalg.pinv(X, rtol=None).dot(Y)
                     residuals = Y - np.dot(X, params_ar)
 
                 # Run an ARMA(p,q) model using the just computed residuals as
@@ -1069,8 +1068,12 @@ class SARIMAX(MLEModel):
                     cols = polynomial_ma.nonzero()[0][1:] - 1
                     X = np.c_[X, lagmat(residuals, k_ma)[r-k:, cols]]
 
-                # Get the array of [ar_params, ma_params]
-                params = np.linalg.pinv(X).dot(Y)
+                # Get the array of [ar_params, ma_params]. If k_ar > 2 * k_ma,
+                # lagged residuals are linear combinations of the lags of endog.
+                # rtol=None is the cutoff that scales with the shape. The default
+                # of 1e-15 can keep the zero singular values, depending on the
+                # rounding, which gives huge parameters.
+                params = np.linalg.pinv(X, rtol=None).dot(Y)
                 residuals = Y - np.dot(X, params)
             except ValueError:
                 warn("Too few observations to estimate starting parameters"

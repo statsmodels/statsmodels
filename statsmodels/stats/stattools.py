@@ -96,8 +96,6 @@ def omni_normtest(resids, axis=0):
        arrays with the shape of the result are returned. A float nan
        statistic and p-value used to be returned.
     """
-    # TODO: change to exception in summary branch and catch in summary()
-    #   behavior changed between scipy 0.9 and 0.10
     resids = array_like(resids, "resids", dtype=np.floating, mindim=0)
     axis = int_like(axis, "axis", optional=False)
     if axis >= resids.ndim or axis < -resids.ndim:
