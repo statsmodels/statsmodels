@@ -21,6 +21,7 @@ import numpy as np
 from scipy.spatial.distance import pdist, squareform
 from scipy.stats import norm
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, match_by_labels, string_like
 from statsmodels.tools.rng_qrng import check_random_state
 
@@ -69,6 +70,7 @@ def _as_arrays(x, y):
     return x, y
 
 
+@_returns_python_scalars
 def distance_covariance_test(x, y, B=None, method="auto", rng=None):
     r"""
     The Distance Covariance (dCov) test
@@ -192,7 +194,7 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
     The result is the test statistic, the p-value and the method that was used.
 
     >>> distance_covariance_test(x, y)
-    (np.float64(0.9947), np.float64(0.3199), 'asym')
+    (0.9947, 0.3199, 'asym')
     """
     x, y = _match_observations(x, y, "distance_covariance_test")
     # a 1-d x or y is a single variable, a column
@@ -293,7 +295,7 @@ def _asymptotic_pvalue(stats):
         The asymptotic p-value.
 
     """
-    test_statistic = np.sqrt(stats.test_statistic / stats.S)
+    test_statistic = np.sqrt(np.divide(stats.test_statistic, stats.S))
     # (1 - norm.cdf(t)) * 2 loses the upper tail to cancellation
     pval = 2 * norm.sf(test_statistic)
 
@@ -343,6 +345,7 @@ def _get_test_statistic_distribution(x, y, B, rng):
     return emp_dist
 
 
+@_returns_python_scalars
 def distance_statistics(x, y, x_dist=None, y_dist=None):
     r"""
     Calculate various distance dependence statistics
@@ -397,11 +400,11 @@ def distance_statistics(x, y, x_dist=None, y_dist=None):
     ...     distance_statistics)
     >>> rng = np.random.default_rng(12345)
     >>> distance_statistics(rng.random(1000), rng.random(1000))
-    DistDependStat(test_statistic=np.float64(0.0894),
-    distance_correlation=np.float64(0.0456),
-    distance_covariance=np.float64(0.0095),
-    dvar_x=np.float64(0.2049), dvar_y=np.float64(0.2098),
-    S=np.float64(0.1082))
+    DistDependStat(test_statistic=0.0894,
+    distance_correlation=0.0456,
+    distance_covariance=0.0095,
+    dvar_x=0.2049, dvar_y=0.2098,
+    S=0.1082)
 
     """
     x, y = _match_observations(x, y, "distance_statistics")
@@ -455,6 +458,7 @@ def distance_statistics(x, y, x_dist=None, y_dist=None):
     )
 
 
+@_returns_python_scalars
 def distance_covariance(x, y):
     r"""
     Distance covariance
@@ -494,7 +498,7 @@ def distance_covariance(x, y):
     ...     distance_covariance)
     >>> rng = np.random.default_rng(12345)
     >>> distance_covariance(rng.random(1000), rng.random(1000))
-    np.float64(0.0095)
+    0.0095
 
     """
     x, y = _match_observations(x, y, "distance_covariance")
@@ -535,12 +539,13 @@ def distance_variance(x):
     ...     distance_variance)
     >>> rng = np.random.default_rng(12345)
     >>> distance_variance(rng.random(1000))
-    np.float64(0.2049)
+    0.2049
 
     """
     return distance_covariance(x, x)
 
 
+@_returns_python_scalars
 def distance_correlation(x, y):
     r"""
     Distance correlation
@@ -590,7 +595,7 @@ def distance_correlation(x, y):
     ...     distance_correlation)
     >>> rng = np.random.default_rng(12345)
     >>> distance_correlation(rng.random(1000), rng.random(1000))
-    np.float64(0.0456)
+    0.0456
 
     """
     x, y = _match_observations(x, y, "distance_correlation")

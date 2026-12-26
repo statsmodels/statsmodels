@@ -31,6 +31,8 @@ import numpy as np
 from scipy.optimize import fminbound
 import scipy.stats
 
+from statsmodels.tools._decorators import _returns_python_scalars
+
 inf = np.inf
 
 __version__ = "0.2.3"
@@ -2337,6 +2339,7 @@ _vqsturng = np.vectorize(_qsturng)
 _vqsturng.__doc__ = """Vector version of qsturng"""
 
 
+@_returns_python_scalars
 def qsturng(p, r, v):
     """
     Approximates the quantile p for a studentized range
@@ -2439,6 +2442,7 @@ _vpsturng = np.vectorize(_psturng_scalar)
 _vpsturng.__doc__ = """Vector version of psturng"""
 
 
+@_returns_python_scalars
 def psturng(q, r, v):
     """
     Evaluates the probability from 0 to q for a studentized

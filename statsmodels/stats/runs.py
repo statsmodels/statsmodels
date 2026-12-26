@@ -26,6 +26,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -116,8 +117,9 @@ class Runs:
         self.runs_neg = runs[runs_sign == 0]
         self.runs_freqs = np.bincount(runs)
         self.n_runs = len(self.runs)
-        self.n_pos = (x == 1).sum()
+        self.n_pos = int((x == 1).sum())
 
+    @_returns_python_scalars
     def runs_test(self, correction=True):
         """
         Runs test for randomness of the sequence
@@ -276,6 +278,7 @@ def runstest_1samp(x, cutoff="mean", correction=True):
     return Runs(xindicator).runs_test(correction=correction)
 
 
+@_returns_python_scalars
 def runstest_2samp(x, y=None, groups=None, correction=True):
     """
     Wald-Wolfowitz runs test for two samples

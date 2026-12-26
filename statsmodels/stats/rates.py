@@ -17,6 +17,7 @@ from statsmodels.stats._inference_tools import _mover_confint
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.power import normal_power_het
 from statsmodels.stats.weightstats import _zstat_generic2
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import PandasWrapper, array_like, string_like
 from statsmodels.tools._validation.labels import _inputs_paired, _match_elementwise
 from statsmodels.tools._validation.validation import _check_complex, _to_float
@@ -364,6 +365,7 @@ def test_poisson(
     return res
 
 
+@_returns_python_scalars
 def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-sided"):
     """
     Confidence interval for a Poisson mean or rate
@@ -648,6 +650,7 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     return wrap(ci)
 
 
+@_returns_python_scalars
 def tolerance_int_poisson(
     count,
     exposure,
@@ -780,6 +783,7 @@ def tolerance_int_poisson(
     return wrap((low_pred, upp_pred))
 
 
+@_returns_python_scalars
 def confint_quantile_poisson(
     count,
     exposure,
@@ -1696,6 +1700,7 @@ def _score_diff(y1, n1, y2, n2, value=0, return_cmle=False):
         return stat
 
 
+@_returns_python_scalars
 def etest_poisson_2indep(
     count1,
     exposure1,
@@ -2355,6 +2360,7 @@ def nonequivalence_poisson_2indep(
     return res
 
 
+@_returns_python_scalars
 def confint_poisson_2indep(
     count1,
     exposure1,
@@ -2778,6 +2784,7 @@ def _check_rates(rate1, rate2):
         )
 
 
+@_returns_python_scalars
 def power_poisson_ratio_2indep(
     rate1,
     rate2,
@@ -3144,6 +3151,7 @@ def _var_null_open_margins(v0_low, v0_upp, low, upp):
     return v0_low, v0_upp
 
 
+@_returns_python_scalars
 def power_equivalence_poisson_2indep(
     rate1,
     rate2,
@@ -3517,6 +3525,7 @@ class PowerDiffResult(PowerResult):
     std_null: float
 
 
+@_returns_python_scalars
 def power_poisson_diff_2indep(
     rate1,
     rate2,
@@ -3792,6 +3801,7 @@ class PowerNegbinRatioResult(PowerResult):
     std_null: float
 
 
+@_returns_python_scalars
 def power_negbin_ratio_2indep(
     rate1,
     rate2,
@@ -4016,6 +4026,7 @@ def power_negbin_ratio_2indep(
     return wrap(pow_)
 
 
+@_returns_python_scalars
 def power_equivalence_neginb_2indep(
     rate1,
     rate2,

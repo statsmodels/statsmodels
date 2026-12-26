@@ -1279,8 +1279,8 @@ def test_equal_odds_small_cells(adjust, transform):
     result = ctab.StratifiedTable(tables).test_equal_odds(adjust=adjust)
     assert_allclose(result.statistic, expected, rtol=2e-13, atol=0)
     assert_allclose(result.pvalue, erfc(sqrt(expected / 2)), rtol=2e-13)
-    assert isinstance(result.statistic, np.float64)
-    assert isinstance(result.pvalue, np.float64)
+    assert type(result.statistic) is float
+    assert type(result.pvalue) is float
     assert set(vars(result)) == {"statistic", "pvalue"}
 
 

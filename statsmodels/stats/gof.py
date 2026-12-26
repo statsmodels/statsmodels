@@ -23,6 +23,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy import special, stats
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     int_like,
@@ -56,6 +57,7 @@ def _match_bins(x, y, names, func, mixed_axis=1):
 
 
 # copied from regression/stats.utils
+@_returns_python_scalars
 def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
     r"""
     Calculates power discrepancy, a class of goodness-of-fit tests
@@ -292,6 +294,7 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
 #      and separated binning function to be used for powerdiscrepancy
 
 
+@_returns_python_scalars
 def gof_chisquare_discrete(distfn, arg, rvs, alpha, msg):
     """
     Perform chisquare test for random sample of a discrete distribution
@@ -606,6 +609,7 @@ def _check_expected_shape(observed, expected, names):
         )
 
 
+@_returns_python_scalars
 def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
     '''
     chisquare goodness-of-fit test
@@ -707,6 +711,7 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
         )
 
 
+@_returns_python_scalars
 def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
     """
     Power of chisquare goodness of fit test
@@ -776,6 +781,7 @@ def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
     return power
 
 
+@_returns_python_scalars
 def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
     """
     Effect size for a chisquare goodness-of-fit test

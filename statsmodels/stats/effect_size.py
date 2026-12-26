@@ -10,6 +10,8 @@ from typing import NamedTuple
 import numpy as np
 from scipy import special
 
+from statsmodels.tools._decorators import _returns_python_scalars
+
 
 class NoncentralityChisquareResult(NamedTuple):
     """
@@ -42,6 +44,7 @@ class NoncentralityChisquareResult(NamedTuple):
     name: str
 
 
+@_returns_python_scalars
 def _noncentrality_chisquare(chi2_stat, df, alpha=0.05):
     """
     Noncentrality parameter for chi-square statistic
@@ -129,6 +132,7 @@ class NoncentralityFResult(NamedTuple):
     name: str
 
 
+@_returns_python_scalars
 def _noncentrality_f(f_stat, df1, df2, alpha=0.05):
     """
     Noncentrality parameter for f statistic
@@ -204,6 +208,7 @@ class NoncentralityTResult(NamedTuple):
     name: str
 
 
+@_returns_python_scalars
 def _noncentrality_t(t_stat, df, alpha=0.05):
     """
     Noncentrality parameter for t statistic

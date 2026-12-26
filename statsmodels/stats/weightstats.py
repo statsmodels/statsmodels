@@ -33,7 +33,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._validation import array_like, match_by_labels, string_like
 from statsmodels.tools._validation.labels import _match_elementwise
 from statsmodels.tools._validation.validation import _check_complex, _to_float
@@ -254,6 +254,7 @@ class DescrStatsW:
         return np.dot((self.demeaned ** 2).T, self.weights)
 
     # need memoize instead of cache decorator
+    @_returns_python_scalars
     def var_ddof(self, ddof=0):
         """
         variance of data given ddof
@@ -277,6 +278,7 @@ class DescrStatsW:
         sumsquares = np.dot(((demeaned / scale) ** 2).T, self.weights)
         return sumsquares / (self.sum_weights - ddof) * scale * scale
 
+    @_returns_python_scalars
     def std_ddof(self, ddof=0):
         """
         standard deviation of data with given ddof
@@ -475,6 +477,7 @@ class DescrStatsW:
 
         return rslt
 
+    @_returns_python_scalars
     def tconfint_mean(self, alpha=0.05, alternative="two-sided"):
         """
         two-sided confidence interval for weighted mean of data
@@ -519,6 +522,7 @@ class DescrStatsW:
         )
         return ci
 
+    @_returns_python_scalars
     def zconfint_mean(self, alpha=0.05, alternative="two-sided"):
         """
         two-sided confidence interval for weighted mean of data
@@ -561,6 +565,7 @@ class DescrStatsW:
 
         return _zconfint_generic(self.mean, self.std_mean, alpha, alternative)
 
+    @_returns_python_scalars
     def ttest_mean(self, value=0, alternative="two-sided"):
         """
         ttest of Null hypothesis that mean is equal to value
@@ -615,6 +620,7 @@ class DescrStatsW:
 
         return tstat, pvalue, dof
 
+    @_returns_python_scalars
     def ttost_mean(self, low, upp):
         """
         test of (non-)equivalence of one sample
@@ -665,6 +671,7 @@ class DescrStatsW:
         t2, pv2, df2 = self.ttest_mean(upp, alternative="smaller")
         return np.maximum(pv1, pv2), (t1, pv1, df1), (t2, pv2, df2)
 
+    @_returns_python_scalars
     def ztest_mean(self, value=0, alternative="two-sided"):
         """
         z-test of Null hypothesis that mean is equal to value
@@ -716,18 +723,18 @@ class DescrStatsW:
         >>> w1 = [5, 15]
         >>> d1 = sm.stats.DescrStatsW(x1, w1)
         >>> d1.ztest_mean(0.5)
-        (np.float64(2.516611), np.float64(0.011849))
+        (2.516611, 0.011849)
 
         This differs from the proportions_ztest because of the degrees of
         freedom correction:
         >>> sm.stats.proportions_ztest(15, 20.0, value=0.5)
-        (np.float64(2.581989), np.float64(0.009823))
+        (2.581989, 0.009823)
 
         We can replicate the results from ``proportions_ztest`` if we increase
         the weights to have artificially one more observation:
 
         >>> sm.stats.DescrStatsW(x1, np.array(w1)*21./20).ztest_mean(0.5)
-        (np.float64(2.581989), np.float64(0.009823))
+        (2.581989, 0.009823)
         """
         value = _check_complex(value, "value")
         alternative = _replace_alternative_alias(alternative)
@@ -744,6 +751,7 @@ class DescrStatsW:
 
         return tstat, pvalue
 
+    @_returns_python_scalars
     def ztost_mean(self, low, upp):
         """
         test of (non-)equivalence of one sample, based on z-test
@@ -1321,6 +1329,7 @@ class CompareMeans:
         b = var2 / scale
         return np.sqrt(scale) * np.sqrt((a + b) * (1.0 / nobs1 + 1.0 / nobs2))
 
+    @_returns_python_scalars
     def dof_satt(self):
         """degrees of freedom of Satterthwaite for unequal variance"""
         d1 = self.d1
@@ -1342,6 +1351,7 @@ class CompareMeans:
         dof = 1.0 / (z1 + z2)
         return dof
 
+    @_returns_python_scalars
     def ttest_ind(self, alternative="two-sided", usevar="pooled", value=0):
         """
         ttest for the null hypothesis of identical means
@@ -1403,6 +1413,7 @@ class CompareMeans:
 
         return tstat, pval, dof
 
+    @_returns_python_scalars
     def ztest_ind(self, alternative="two-sided", usevar="pooled", value=0):
         """
         z-test for the null hypothesis of identical means
@@ -1455,6 +1466,7 @@ class CompareMeans:
 
         return tstat, pval
 
+    @_returns_python_scalars
     def tconfint_diff(
         self, alpha=0.05, alternative="two-sided", usevar="pooled"
     ):
@@ -1514,6 +1526,7 @@ class CompareMeans:
         )
         return res
 
+    @_returns_python_scalars
     def zconfint_diff(
         self, alpha=0.05, alternative="two-sided", usevar="pooled"
     ):
@@ -1571,6 +1584,7 @@ class CompareMeans:
         )
         return res
 
+    @_returns_python_scalars
     def ttost_ind(self, low, upp, usevar="pooled"):
         """
         test of equivalence for two independent samples, base on t-test
@@ -1613,6 +1627,7 @@ class CompareMeans:
         # TODO: remove tuple return, use same as for function tost_ind
         return np.maximum(tt1[1], tt2[1]), (tt1, tt2)
 
+    @_returns_python_scalars
     def ztost_ind(self, low, upp, usevar="pooled"):
         """
         test of equivalence for two independent samples, based on z-test
@@ -1668,6 +1683,7 @@ class CompareMeans:
 #        return stats.levene(d1.data, d2.data)
 
 
+@_returns_python_scalars
 def ttest_ind(
     x1,
     x2,
@@ -1746,6 +1762,7 @@ def ttest_ind(
     return tstat, pval, dof
 
 
+@_returns_python_scalars
 def ttost_ind(
     x1, x2, low, upp, usevar="pooled", weights=(None, None), transform=None
 ):
@@ -1842,6 +1859,7 @@ def ttost_ind(
     return pval, res[0], res[1]
 
 
+@_returns_python_scalars
 def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
     """
     test of (non-)equivalence for two dependent, paired sample
@@ -1943,6 +1961,7 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
     return np.maximum(pv1, pv2), (t1, pv1, df1), (t2, pv2, df2)
 
 
+@_returns_python_scalars
 def ztest(
     x1, x2=None, value=0, alternative="two-sided", usevar="pooled", ddof=1.0
 ):
@@ -2040,6 +2059,7 @@ def ztest(
     return _zstat_generic(x1_mean, x2_mean, std_diff, alternative, diff=value)
 
 
+@_returns_python_scalars
 def zconfint(
     x1,
     x2=None,
@@ -2144,6 +2164,7 @@ def zconfint(
     return ci
 
 
+@_returns_python_scalars
 def ztost(x1, low, upp, x2=None, usevar="pooled", ddof=1.0):
     """
     Equivalence test based on normal distribution

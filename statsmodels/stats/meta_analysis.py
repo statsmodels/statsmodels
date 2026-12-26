@@ -14,6 +14,7 @@ import pandas as pd
 from scipy import stats
 
 from statsmodels.stats.base import LimitedIterationMixin
+from statsmodels.tools._decorators import _python_scalar, _returns_python_scalars
 from statsmodels.tools._validation import float_like, string_like
 from statsmodels.tools._validation.labels import _match_elementwise
 from statsmodels.tools._validation.validation import _check_complex, _to_float
@@ -76,6 +77,8 @@ class CombineResults:
         # (GH#10520), in line with tau2 being truncated at zero
         self.h2 = np.maximum(1, self.q / (self.k - 1))
         self.i2 = np.maximum(0, 1 - 1 / self.h2)
+        for name, value in vars(self).items():
+            setattr(self, name, _python_scalar(value))
 
         # memoize ci_samples
         self.cache_ci = {}
@@ -399,6 +402,7 @@ class CombineResults:
         return fig
 
 
+@_returns_python_scalars
 def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
     """
     Effect sizes for mean difference for use in meta-analysis
@@ -505,6 +509,7 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
     return smd_bc, var_smdbc
 
 
+@_returns_python_scalars
 def effectsize_2proportions(
     count1, nobs1, count2, nobs2, statistic="diff", zero_correction=None, zero_kwds=None
 ):

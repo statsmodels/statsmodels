@@ -121,7 +121,7 @@ class CountDiagnostic:
 
         >>> zeros = dia.test_chisquare_prob(bin_edges=np.arange(3))
         >>> round(zeros.statistic, 3), round(zeros.pvalue, 3), zeros.df
-        (0.672, np.float64(0.412), 1)
+        (0.672, 0.412, 1)
 
         `test_chisquare_prob(bin_edges=np.arange(10))` tests the hypothesis
         that the frequencies for counts up to 7 correspond to the estimated
@@ -134,7 +134,7 @@ class CountDiagnostic:
 
         >>> counts = dia.test_chisquare_prob(bin_edges=np.arange(10))
         >>> round(counts.statistic, 3), round(counts.pvalue, 3), counts.df
-        (7.968, np.float64(0.437), 8)
+        (7.968, 0.437, 8)
 
         """
         from statsmodels.tools._validation import string_like

@@ -42,6 +42,7 @@ from statsmodels.stats._lilliefors import (
     lilliefors,
 )
 from statsmodels.stats._results_store import ResultsStore
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -189,6 +190,7 @@ def _check_same_whitening(results_x, results_z):
         )
 
 
+@_returns_python_scalars
 def compare_cox(
     results_x, results_z, store=False, *, result_object: bool | None = None
 ):
@@ -329,6 +331,7 @@ def compare_cox(
     return q, pval
 
 
+@_returns_python_scalars
 def compare_j(
     results_x,
     results_z,
@@ -511,6 +514,7 @@ def _vuong_loglike_obs(results, name):
     return llobs
 
 
+@_returns_python_scalars
 def compare_vuong(results1, results2, correction="none", alternative="two-sided"):
     r"""
     Vuong test for non-nested likelihood models.
@@ -688,6 +692,7 @@ class PesaranTimmermannResult(NamedTuple):
     res_store: ResultsStore | None
 
 
+@_returns_python_scalars
 def pesaran_timmermann(actual, predicted, alternative="two-sided"):
     r"""
     Pesaran-Timmermann test of directional predictive accuracy.
@@ -1250,6 +1255,7 @@ class LMTestResult(NamedTuple):
     res_store: ResultsStore | None
 
 
+@_returns_python_scalars
 def acorr_lm(
     resid,
     nlags=None,
@@ -1474,6 +1480,7 @@ def het_arch(
     )
 
 
+@_returns_python_scalars
 def acorr_breusch_godfrey(
     res, nlags=None, store=False, *, result_object: bool | None = None
 ):
@@ -1637,6 +1644,7 @@ def _check_het_test(x: np.ndarray, test_name: str) -> None:
         )
 
 
+@_returns_python_scalars
 def het_breuschpagan(resid, exog_het, robust=True):
     r"""
     Breusch-Pagan Lagrange Multiplier test for heteroscedasticity
@@ -1716,6 +1724,7 @@ def het_breuschpagan(resid, exog_het, robust=True):
     return lm, stats.chi2.sf(lm, nvars - 1), fval, fpval
 
 
+@_returns_python_scalars
 def het_white(resid, exog, interaction_terms=True):
     """
     White's Lagrange Multiplier Test for Heteroscedasticity
@@ -1797,6 +1806,7 @@ class GoldfeldQuandtResult(NamedTuple):
     res_store: ResultsStore | None
 
 
+@_returns_python_scalars
 def het_goldfeldquandt(
     y,
     x,
@@ -2280,6 +2290,7 @@ def linear_harvey_collier(res, order_by=None, skip=None):
 
 
 @deprecate_kwarg("center", None)
+@_returns_python_scalars
 def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None):
     """
     Rainbow test for linearity
@@ -2483,6 +2494,7 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
     return fstat, pval
 
 
+@_returns_python_scalars
 def linear_lm(resid, exog, func=None):
     """
     Lagrange multiplier test for linearity against functional alternative
@@ -2549,6 +2561,7 @@ def linear_lm(resid, exog, func=None):
     return lm, lm_pval, ftest
 
 
+@_returns_python_scalars
 def spec_white(resid, exog):
     """
     White's Two-Moment Specification Test
@@ -2828,6 +2841,7 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     )
 
 
+@_returns_python_scalars
 def breaks_hansen(olsresults):
     """
     Test for model stability, breaks in parameters for ols, Hansen 1992
@@ -2873,6 +2887,7 @@ def breaks_hansen(olsresults):
     return h, crit95
 
 
+@_returns_python_scalars
 def breaks_cusumolsresid(resid, ddof=0):
     """
     Cusum test for parameter stability based on ols residuals

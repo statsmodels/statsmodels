@@ -18,6 +18,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy.special import comb
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, bool_like
 
 
@@ -27,6 +28,7 @@ def _convert_from_multidim(x, totype=list):
     return x.T
 
 
+@_returns_python_scalars
 def mc2mnc(mc):
     """
     Convert central to non-central moments, uses recursive formula
@@ -62,6 +64,7 @@ def mc2mnc(mc):
     return _convert_from_multidim(res)
 
 
+@_returns_python_scalars
 def mnc2mc(mnc, wmean=True):
     """
     Convert non-central to central moments, uses recursive formula
@@ -101,6 +104,7 @@ def mnc2mc(mnc, wmean=True):
     return _convert_from_multidim(res)
 
 
+@_returns_python_scalars
 def cum2mc(kappa):
     """
     Convert cumulants to central moments
@@ -140,6 +144,7 @@ def cum2mc(kappa):
     return _convert_from_multidim(res)
 
 
+@_returns_python_scalars
 def mnc2cum(mnc):
     """
     Convert non-central moments to cumulants
@@ -178,6 +183,7 @@ def mnc2cum(mnc):
     return _convert_from_multidim(res)
 
 
+@_returns_python_scalars
 def mc2cum(mc):
     """
     Convert central moments to cumulants
@@ -201,6 +207,7 @@ def mc2cum(mc):
     # return np.apply_along_axis(lambda x: mnc2cum(mc2mnc(x)), 0, mc)
 
 
+@_returns_python_scalars
 def mvsk2mc(args):
     """
     Convert mean, variance, skew, kurtosis to central moments
@@ -232,6 +239,7 @@ def mvsk2mc(args):
     return _convert_from_multidim(res, tuple)
 
 
+@_returns_python_scalars
 def mvsk2mnc(args):
     """
     Convert mean, variance, skew, kurtosis to non-central moments
@@ -264,6 +272,7 @@ def mvsk2mnc(args):
     return _convert_from_multidim(res, tuple)
 
 
+@_returns_python_scalars
 def mc2mvsk(args):
     """
     Convert central moments to mean, variance, skew, kurtosis
@@ -292,6 +301,7 @@ def mc2mvsk(args):
     return _convert_from_multidim(res, tuple)
 
 
+@_returns_python_scalars
 def mnc2mvsk(args):
     """
     Convert non-central moments to mean, variance, skew, kurtosis
