@@ -1,0 +1,2 @@
+- Add :func:`~statsmodels.stats.diagnostic.linear_reset` to the regression
+  diagnostics overview. :issue:`9229`, :pr:`11486`
