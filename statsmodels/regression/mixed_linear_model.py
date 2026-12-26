@@ -2804,7 +2804,7 @@ class MixedLM(base.LikelihoodModel):
         else:
             qf /= self.n_totobs
 
-        return qf
+        return float(qf)
 
     def fit(
         self,
