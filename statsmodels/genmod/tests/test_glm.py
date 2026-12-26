@@ -6158,3 +6158,64 @@ def test_regularized_no_df_resid(k_exog, refit):
         assert_allclose(res.params[selected], res_selected.params, rtol=1e-10)
         assert_allclose(res.scale, res_selected.scale, rtol=1e-10)
         assert_allclose(res.bse[selected], res_selected.bse, rtol=1e-10)
+
+
+
+@pytest.mark.parametrize("threshold", [0.3, 0.5, 0.7])
+def test_pred_table_binary_binomial(threshold):
+    # GLM pred_table matches the Logit implementation for binary data
+    data = sm.datasets.spector.load()
+    endog = data.endog
+    exog = add_constant(data.exog)
+    res_glm = GLM(endog, exog, family=sm.families.Binomial()).fit()
+    res_logit = discrete.Logit(endog, exog).fit(disp=0)
+    assert_equal(res_glm.pred_table(threshold), res_logit.pred_table(threshold))
+
+
+def test_pred_table_binary_binomial_zeros():
+    # Intercept-only model, which predicts all zeros
+    nobs = 10
+    endog = np.zeros(nobs)
+    endog[[1, 3]] = 1
+    res = GLM(endog, np.ones((nobs, 1)), family=sm.families.Binomial()).fit()
+    assert_equal(res.pred_table(), np.array([[8.0, 0.0], [2.0, 0.0]]))
+
+
+def test_pred_table_not_supported():
+    rng = np.random.default_rng(9876)
+    nobs = 50
+    exog = add_constant(rng.standard_normal(nobs))
+
+    endog = rng.standard_normal(nobs)
+    res = GLM(endog, exog, family=sm.families.Gaussian()).fit()
+    with pytest.raises(NotImplementedError):
+        res.pred_table()
+
+    endog = rng.integers(0, 5, size=nobs)
+    res = GLM(endog, exog, family=sm.families.Poisson()).fit()
+    with pytest.raises(NotImplementedError):
+        res.pred_table()
+
+    # Count endog with more than one trial per observation
+    successes = rng.integers(1, 6, size=nobs)
+    failures = rng.integers(1, 6, size=nobs)
+    counts = np.column_stack((successes, failures))
+    res = GLM(counts, exog, family=sm.families.Binomial()).fit()
+    with pytest.raises(NotImplementedError):
+        res.pred_table()
+
+    # Count endog where the observed proportions happen to be 0 or 1
+    counts = np.zeros((nobs, 2))
+    counts[::2, 1] = 5
+    counts[1::2, 0] = 5
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", PerfectSeparationWarning)
+        res = GLM(counts, exog, family=sm.families.Binomial()).fit()
+    with pytest.raises(NotImplementedError):
+        res.pred_table()
+
+    # Proportion endog
+    endog = rng.uniform(0.05, 0.95, size=nobs)
+    res = GLM(endog, exog, family=sm.families.Binomial()).fit()
+    with pytest.raises(NotImplementedError):
+        res.pred_table()

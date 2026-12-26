@@ -3986,6 +3986,47 @@ class GLMResults(base.LikelihoodModelResults):
 
         return smry
 
+    def pred_table(self, threshold=0.5):
+        """
+        Prediction table for binary Binomial data.
+
+        Parameters
+        ----------
+        threshold : float, optional
+            Number between 0 and 1. Threshold above which a prediction is
+            considered 1 and below which a prediction is considered 0.
+
+        Returns
+        -------
+        ndarray
+            The 2 by 2 array of counts. ``pred_table[i, j]`` refers to the
+            number of times "i" was observed and the model predicted "j".
+            Correct predictions are along the diagonal.
+
+        Raises
+        ------
+        NotImplementedError
+            If the family is not Binomial, or the Binomial data is not binary
+            (proportions or counts with more than one trial).
+        """
+        if not isinstance(self.family, families.Binomial):
+            raise NotImplementedError(
+                "pred_table is only available for the Binomial family."
+            )
+        if np.any(self._n_trials != 1):
+            raise NotImplementedError(
+                "pred_table is only available for binary data with one trial "
+                "per observation."
+            )
+        actual = self.model.endog
+        if not np.isin(actual, [0, 1]).all():
+            raise NotImplementedError(
+                "pred_table is only available for binary endog with values 0 and 1."
+            )
+        pred = np.asarray(self.predict() > threshold, dtype=float)
+        bins = np.array([0, 0.5, 1])
+        return np.histogram2d(actual, pred, bins=bins)[0]
+
 
 class GLMResultsWrapper(lm.RegressionResultsWrapper):
     _attrs = {
