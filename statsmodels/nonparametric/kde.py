@@ -655,10 +655,14 @@ class KDEUnivariate:
             # the observations, in the units of the data
             a = endog.min() + kern.domain[0] * kern.h
             b = endog.max() + kern.domain[1] * kern.h
+            pieces = [(a, b)]
         else:
-            a, b = -np.inf, np.inf
+            # quad over (-inf, inf) samples near 0 and misses a density far
+            # from it, so integrate the range of the data and the two tails
+            lo, hi = endog.min(), endog.max()
+            pieces = [(-np.inf, lo), (lo, hi), (hi, np.inf)]
         # TODO: below could run into integr problems, cf. stats.dist._entropy
-        return -integrate.quad(entr, a, b, args=(endog,))[0]
+        return -sum(integrate.quad(entr, a, b, args=(endog,))[0] for a, b in pieces)
 
     @cache_readonly
     def icdf(self):
