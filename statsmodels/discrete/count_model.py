@@ -1354,6 +1354,11 @@ class ZeroInflatedResults(CountResults):
             average over observation is used.
             If average is False, then the results are the predictions for
             all observations, i.e., same length as ``exog``.
+
+            .. versionchanged:: 0.16.0
+
+               The average of a statistic with one value for each
+               observation has shape (1,). It was a scalar.
         agg_weights : ndarray, optional
             Aggregation weights, only used if average is True.
             The weights are not normalized.

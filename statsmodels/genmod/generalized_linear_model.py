@@ -3326,6 +3326,11 @@ class GLMResults(base.LikelihoodModelResults):
             over observation is used.
             If average is False, then the results are the predictions for all
             observations, i.e., same length as ``exog``.
+
+            .. versionchanged:: 0.16.0
+
+               The average of a statistic with one value for each
+               observation has shape (1,). It was a scalar.
         agg_weights : ndarray, optional
             Keyword is only used if ``which`` is not None.
             Aggregation weights, only used if average is True.

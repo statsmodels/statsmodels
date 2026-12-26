@@ -1,0 +1,7 @@
+- The standard errors of ``get_prediction(which="prob")`` for ``Poisson`` have
+  the shape of the predictions if ``y_values`` has one value. They were a
+  column, so that ``tvalues`` and ``conf_int`` were wrong and
+  ``summary_frame`` raised. :pr:`12581`
+- ``get_prediction`` returns ``predicted``, ``se`` and ``tvalues`` with shape
+  (1,) if the delta method gives a single prediction, for example the mean with
+  ``average=True``. They were scalars. :pr:`12581`

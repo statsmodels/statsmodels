@@ -6144,6 +6144,11 @@ class DiscreteResults(base.LikelihoodModelResults):
             over observation is used.
             If average is False, then the results are the predictions for all
             observations, i.e., same length as ``exog``.
+
+            .. versionchanged:: 0.16.0
+
+               The average of a statistic with one value for each
+               observation has shape (1,). It was a scalar.
         agg_weights : ndarray, optional
             Aggregation weights, only used if average is True.
             The weights are not normalized.
@@ -6151,6 +6156,12 @@ class DiscreteResults(base.LikelihoodModelResults):
             Some predictive statistics like which="prob" are computed at
             values of the response variable. If y_values is not None, then
             it will be used instead of the default set of y_values.
+
+            .. versionchanged:: 0.16.0
+
+               The standard errors of ``Poisson`` have the shape of the
+               predictions if ``y_values`` has one value. They were a column,
+               so that ``tvalues`` and ``conf_int`` were wrong.
 
             **Warning:** ``which="prob"`` for count models currently computes
             the pmf for all y=k up to max(endog). This can be a large array if

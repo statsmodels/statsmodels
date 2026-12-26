@@ -6412,6 +6412,54 @@ def test_get_prediction_prob_y_values():
     assert_allclose(pred_avg.se, se_avg, rtol=1e-6)
 
 
+@pytest.mark.parametrize("nrows", [1, 5])
+def test_get_prediction_prob_one_y_value(nrows):
+    # se was a column next to 1-d predicted, so that tvalues had shape (n, n)
+    # and conf_int had shape (n, 2 n)
+    res = _fit_simulated("poisson")
+    rows = res.model.exog[:nrows]
+    cov = np.asarray(res.cov_params())
+    mean = np.exp(rows @ np.asarray(res.params))
+    pmf = stats.poisson.pmf(1, mean)
+    # d pmf(1) / d params = (pmf(0) - pmf(1)) * mean * x
+    jac = ((stats.poisson.pmf(0, mean) - pmf) * mean)[:, None] * rows
+    se = np.sqrt(np.einsum("ij,jk,ik->i", jac, cov, jac))
+    crit = stats.norm.ppf(0.975)
+
+    pred = res.get_prediction(rows, which="prob", y_values=[1])
+    assert_allclose(pred.predicted, pmf, rtol=1e-8, strict=True)
+    assert_allclose(pred.se, se, rtol=1e-6, strict=True)
+    assert_allclose(pred.tvalues, pmf / se, rtol=1e-6, strict=True)
+    ci = np.column_stack([pmf - crit * se, pmf + crit * se])
+    assert_allclose(pred.conf_int(), ci, rtol=1e-6, strict=True)
+    frame = pred.summary_frame()
+    assert_allclose(frame, np.column_stack([pmf, se, ci]), rtol=1e-6)
+
+
+def test_get_prediction_prob_one_row():
+    # se had shape (1, 3) next to predicted with shape (3,)
+    res = _fit_simulated("poisson")
+    y_values = np.arange(3)
+    row, others = res.model.exog[:1], res.model.exog[:4]
+    pred = res.get_prediction(row, which="prob", y_values=y_values)
+    expected = res.get_prediction(others, which="prob", y_values=y_values)
+    assert_allclose(pred.predicted, expected.predicted[0], strict=True)
+    assert_allclose(pred.se, expected.se[0], strict=True)
+    assert pred.conf_int().shape == (3, 2)
+    assert pred.summary_frame().shape == (3, 4)
+
+
+@pytest.mark.parametrize("kind", ["logit", "poisson"])
+def test_get_prediction_average_1d(kind):
+    # the average is one prediction, as the prediction of one row
+    res = _fit_simulated(kind)
+    pred = res.get_prediction(average=True)
+    for name in ["predicted", "var_pred", "se", "tvalues"]:
+        assert getattr(pred, name).shape == (1,), name
+    assert pred.conf_int().shape == (1, 2)
+    assert pred.summary_frame().shape == (1, 4)
+
+
 def test_summary_yname_list_mnlogit():
     # names of the equations in the parameter tables of MNLogit
     res = _fit_mnlogit_for_summary()
