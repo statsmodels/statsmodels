@@ -1,0 +1,4 @@
+- ``HurdleCountModel.score_obs`` returns the rows of the zero model in the order
+  of the data. The rows with zero counts came first, so ``get_influence`` of the
+  results assigned the influence to the wrong observations. The estimates and
+  the standard errors do not change. :pr:`12608`
