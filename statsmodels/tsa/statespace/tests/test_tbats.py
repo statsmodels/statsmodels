@@ -705,14 +705,22 @@ def test_known_initialization_missing(nullable_dtype):
 
 
 @pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.intp, np.float32, np.float64])
-def test_endog_dtypes(dtype):
+@pytest.mark.parametrize("box_cox", [False, True])
+def test_endog_dtypes(dtype, box_cox):
     rng = np.random.default_rng(1234)
     values = rng.integers(1, 100, size=80)
-    expected = TBATSModel(values.astype(np.float64), periods=[4], harmonics=[1])
-    expected = expected.loglike([0.2, 0.01, 0.02])
-    mod = TBATSModel(values.astype(dtype), periods=[4], harmonics=[1])
-    rtol = 1e-5 if dtype == np.float32 else 1e-12
-    assert_allclose(mod.loglike([0.2, 0.01, 0.02]), expected, rtol=rtol)
+    kwargs = {"periods": [4], "harmonics": [1], "box_cox": box_cox}
+    params = [0.3] * box_cox + [0.2, 0.001, 0.002]
+    expected = TBATSModel(values.astype(np.float64), **kwargs)
+    mod = TBATSModel(values.astype(dtype), **kwargs)
+    llf = expected.loglike(params)
+    assert np.isfinite(llf)
+    # The values are exact in every dtype, and the model uses float64
+    assert_allclose(mod.loglike(params), llf, rtol=1e-12)
+    fit_kwargs = {"method": "nm", "maxiter": 10, "restarts": 0, "disp": False}
+    fit_kwargs["warn_convergence"] = False
+    res = mod.fit(params, **fit_kwargs)
+    assert_allclose(res.llf, expected.fit(params, **fit_kwargs).llf, rtol=1e-12)
 
 
 def test_endog_bool():

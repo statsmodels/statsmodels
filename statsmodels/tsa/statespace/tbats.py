@@ -744,6 +744,12 @@ class TBATSModel(InnovationsMLEModel):
     def _res_classes(self):
         return {"fit": (TBATSResults, TBATSResultsWrapper)}
 
+    @Appender(MLEModel.prepare_data.__doc__)
+    def prepare_data(self):
+        endog, exog = super().prepare_data()
+        # The recursion of the errors is compiled for double precision only
+        return endog.astype(np.result_type(endog, np.float64)), exog
+
     def clone(self, endog, exog=None, **kwargs):
         """
         Clone the model with new data and optionally a new specification
