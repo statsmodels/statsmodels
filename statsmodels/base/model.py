@@ -1688,7 +1688,15 @@ class Results:
         Returns
         -------
         ndarray or pandas object
-            See self.model.predict.
+            See self.model.predict. The predictions for a pandas `exog`, or
+            for the data of the model if `exog` is None and these are pandas
+            objects, are a Series or DataFrame with the row labels of the
+            data.
+
+            .. versionchanged:: 0.16.0
+
+               The predictions for the data of the model are pandas objects
+               if the data are. They were always an ndarray.
 
         Notes
         -----
