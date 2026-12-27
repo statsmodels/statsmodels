@@ -1145,7 +1145,10 @@ class OrderedResults(GenericLikelihoodModelResults):
 
 
 class OrderedResultsWrapper(lm.RegressionResultsWrapper):
-    pass
+    _attrs = {
+        "resid_prob": "rows",
+    }
+    _wrap_attrs = wrap.union_dicts(lm.RegressionResultsWrapper._wrap_attrs, _attrs)
 
 
 wrap.populate_wrapper(OrderedResultsWrapper, OrderedResults)

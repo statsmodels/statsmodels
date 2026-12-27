@@ -96,6 +96,8 @@ class ModelData:
 
     _param_names = None
     _cov_names = None
+    # labels of the categories of endog in multinomial models
+    category_names = None
 
     def __init__(self, endog, exog=None, missing="none", hasconst=None, **kwargs):
         if data_util._is_recarray(endog) or data_util._is_recarray(exog):
@@ -602,6 +604,8 @@ class ModelData:
             return self.attach_ynames(obj)
         elif how == "multivariate_confint":
             return self.attach_mv_confint(obj)
+        elif how == "categories":
+            return self.attach_categories(obj)
         else:
             return obj
 
@@ -624,6 +628,9 @@ class ModelData:
         return result
 
     def attach_mv_confint(self, result):
+        return result
+
+    def attach_categories(self, result):
         return result
 
     def attach_generic_columns(self, result, *args, **kwargs):
@@ -726,10 +733,8 @@ class PandasData(ModelData):
         # cov_params(r_matrix=..., other=... or column=...) returns the
         # covariance of linear combinations or of a subset of the parameters,
         # which the parameter names do not label
-        if (
-            result is not None
-            and names is not None
-            and np.shape(result) != (len(names), len(names))
+        if result is None or (
+            names is not None and np.shape(result) != (len(names), len(names))
         ):
             return result
         return DataFrame(result, index=names, columns=names)
@@ -770,6 +775,14 @@ class PandasData(ModelData):
         return DataFrame(
             result.reshape((-1, 2)), index=self.cov_names, columns=["lower", "upper"]
         )
+
+    def attach_categories(self, result):
+        # results without a column for the reference category, the first one,
+        # have the labels of the others
+        columns = self.category_names
+        if columns is not None:
+            columns = columns[-result.shape[1] :]
+        return DataFrame(result, index=self.row_labels[-len(result) :], columns=columns)
 
     def attach_ynames(self, result):
         squeezed = result.squeeze()

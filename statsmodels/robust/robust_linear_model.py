@@ -767,7 +767,10 @@ class RLMResults(base.LikelihoodModelResults):
 
 
 class RLMResultsWrapper(lm.RegressionResultsWrapper):
-    pass
+    _attrs = {
+        "cov_params_default": "cov",
+    }
+    _wrap_attrs = wrap.union_dicts(lm.RegressionResultsWrapper._wrap_attrs, _attrs)
 
 
 wrap.populate_wrapper(RLMResultsWrapper, RLMResults)

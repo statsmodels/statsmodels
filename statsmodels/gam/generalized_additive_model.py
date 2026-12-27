@@ -158,8 +158,16 @@ class GLMGamResults(GLMResults):
     edf : ndarray
         list of effective degrees of freedom for each column of the design
         matrix.
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
     hat_matrix_diag : ndarray
         diagonal of hat matrix
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
     gcv : float
         generalized cross-validation criterion computed as
         ``gcv = n * deviance / (n - hat_matrix_trace)**2``, where ``n`` is
@@ -667,7 +675,11 @@ class GLMGamResults(GLMResults):
 
 
 class GLMGamResultsWrapper(GLMResultsWrapper):
-    pass
+    _attrs = {
+        "edf": "columns",
+        "hat_matrix_diag": "rows",
+    }
+    _wrap_attrs = wrap.union_dicts(GLMResultsWrapper._wrap_attrs, _attrs)
 
 
 wrap.populate_wrapper(GLMGamResultsWrapper, GLMGamResults)

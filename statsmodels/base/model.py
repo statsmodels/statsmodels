@@ -3334,6 +3334,7 @@ class LikelihoodResultsWrapper(wrap.ResultsWrapper):
         "resid": "rows",
         "fittedvalues": "rows",
         "normalized_cov_params": "cov",
+        "cov_params_default": "cov",
     }
 
     _wrap_attrs = _attrs

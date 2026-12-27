@@ -1272,7 +1272,11 @@ class BetaResults(GenericLikelihoodModelResults, _LLRMixin):
 
 
 class BetaResultsWrapper(lm.RegressionResultsWrapper):
-    pass
+    _attrs = {
+        "fitted_precision": "rows",
+        "resid_pearson": "rows",
+    }
+    _wrap_attrs = wrap.union_dicts(lm.RegressionResultsWrapper._wrap_attrs, _attrs)
 
 
 wrap.populate_wrapper(BetaResultsWrapper, BetaResults)
