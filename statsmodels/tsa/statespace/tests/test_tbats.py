@@ -12,6 +12,7 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import json
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -23,6 +24,7 @@ from statsmodels import datasets
 from statsmodels.tools.numdiff import approx_fprime, approx_fprime_cs
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
+    EstimationWarning,
     SpecificationWarning,
     ValueWarning,
 )
@@ -556,6 +558,161 @@ def test_not_admissible_growth():
     assert np.isfinite(TBATSModel(endog[:100]).loglike([-0.009]))
     # Above R's tolerance at any length
     assert TBATSModel(endog[:10]).loglike([-0.011]) == -np.inf
+
+
+def test_apply_not_admissible():
+    # D = 1 - alpha = 1.009 grows by 88 over 500 periods, and by 217, more
+    # than the limit of 100, over 600
+    endog = np.cumsum(np.random.default_rng(0).standard_normal(600))
+    params = np.array([-0.009])
+    res = TBATSModel(endog[:500]).smooth(params)
+    with pytest.warns(EstimationWarning, match="not admissible for these 600"):
+        applied = res.apply(endog)
+    # The seed state is the least squares coefficient of the errors from a
+    # zero state on D^(t - 1)
+    one = np.ones(1)
+    errors = _innovations_errors(endog, one, np.ones((1, 1)), params, np.zeros(1))
+    powers = 1.009 ** np.arange(600)
+    seed = powers @ errors / (powers @ powers)
+    assert_allclose(applied.initial_state, [seed], rtol=1e-9)
+    assert_allclose(applied.resid, errors - powers * seed, rtol=1e-7, atol=1e-9)
+    # The likelihood that fit maximizes is still -inf
+    assert applied.model.loglike(params) == -np.inf
+    # append keeps the seed states, which do not depend on the limit
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", EstimationWarning)
+        appended = res.append(endog[500:])
+    assert_allclose(appended.initial_state, res.initial_state, rtol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["filter", "smooth"])
+def test_seed_states_far_from_admissible(method):
+    # D = -2 grows by 2 ** 200, where least squares has no correct digits
+    mod = TBATSModel(DATA["elec"])
+    with pytest.warns(EstimationWarning, match="not admissible"):
+        res = getattr(mod, method)([3.0])
+    assert np.all(np.isnan(res.initial_state))
+    assert np.all(np.isnan(res.fittedvalues))
+
+
+def test_append_refit_on_limit():
+    # Estimates on the limit are not admissible for a longer sample, but refit
+    # starts from admissible ones
+    endog = np.cumsum(np.random.default_rng(0).standard_normal(600))
+    params = [-0.0092]
+    mod = TBATSModel(endog[:500])
+    assert np.isfinite(mod.loglike(params))
+    res = mod.smooth(params)
+    fit_kwargs = {"disp": False}
+    refit = res.append(endog[500:], refit=True, fit_kwargs=fit_kwargs)
+    assert fit_kwargs == {"disp": False}
+    assert np.isfinite(refit.model.loglike(refit.params))
+    applied = res.apply(endog, refit=True, fit_kwargs=fit_kwargs)
+    assert np.isfinite(applied.model.loglike(applied.params))
+    # With a fixed parameter
+    mod = TBATSModel(endog[:500], trend=True)
+    with mod.fix_params({"beta": 0.0}):
+        fixed = mod.smooth(params)
+    refit = fixed.append(endog[500:], refit=True, fit_kwargs=fit_kwargs)
+    assert refit.params[1] == 0.0
+    assert np.isfinite(refit.model.loglike(refit.params))
+    # Start parameters that are given are not changed
+    fit_kwargs["start_params"] = params
+    with pytest.raises(ValueError, match="not admissible"):
+        res.append(endog[500:], refit=True, fit_kwargs=fit_kwargs)
+
+
+def test_shrink_to_admissible():
+    endog, kwargs, params, _ = _spec("elec_boxcox")
+    kwargs["order"] = (1, 0)
+    mod = TBATSModel(endog, **kwargs)
+    params = np.r_[params, 0.3]
+    assert_equal(mod._shrink_to_admissible(params), params)
+    names = mod.param_names
+    bad = params.copy()
+    bad[names.index("alpha")] = 3.0
+    bad[names.index("gamma1.seasonal")] = 0.2
+    assert mod.loglike(bad) == -np.inf
+    shrunk = mod._shrink_to_admissible(bad)
+    assert np.isfinite(mod.loglike(shrunk))
+    # Only the smoothing parameters change, all by the same factor
+    smoothing = [name.startswith(("alpha", "beta", "gamma")) for name in names]
+    ratio = shrunk / bad
+    assert_allclose(ratio[smoothing], ratio[names.index("alpha")])
+    assert ratio[names.index("alpha")] < 1
+    assert_equal(ratio[~np.array(smoothing)], 1.0)
+    # Fixed parameters do not change, also if they are not admissible
+    assert_equal(mod._shrink_to_admissible(bad, fixed=("alpha",)), bad)
+    mod = TBATSModel(endog, check_admissible=False, **kwargs)
+    assert_equal(mod._shrink_to_admissible(bad), bad)
+
+
+def test_start_params_long_series():
+    # Two years of hourly data. gamma = 0.001 grows by more than the limit
+    # over 17520 periods
+    n = 17520
+    t = np.arange(n)
+    endog = 100 + 10 * np.sin(2 * np.pi * t / 24) + 4 * np.sin(2 * np.pi * t / 168)
+    endog += np.random.default_rng(0).standard_normal(n)
+    kwargs = {"periods": [24, 168], "harmonics": [5, 6]}
+    mod = TBATSModel(endog, **kwargs)
+    start = mod.start_params
+    assert np.isfinite(mod.loglike(start))
+    assert start[0] == 0.09
+    # The optimizers take steps relative to the start values, so not zero
+    assert np.all((start[1:] > 0) & (start[1:] < 0.001))
+    assert mod.loglike(np.r_[0.09, np.full(4, 0.001)]) == -np.inf
+    # Fixed parameters keep their values
+    with mod.fix_params({"gamma1.seasonal1": 1e-4}):
+        fixed = mod.start_params
+        assert fixed[mod.param_names.index("gamma1.seasonal1")] == 1e-4
+        assert np.isfinite(mod.loglike(fixed, includes_fixed=True))
+    # Shorter samples start at the values of forecast::tbats
+    short = TBATSModel(endog[:2000], **kwargs).start_params
+    assert_equal(short, np.r_[0.09, np.full(4, 0.001)])
+
+
+def _estimation_warnings(func):
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        out = func()
+    return out, [w for w in record if issubclass(w.category, EstimationWarning)]
+
+
+def test_fit_on_limit():
+    # The likelihood of independent noise increases as alpha falls to the
+    # limit of -0.01
+    endog = 10 + np.random.default_rng(5).standard_normal(100)
+    mod = TBATSModel(endog)
+    llf = [mod.loglike([alpha]) for alpha in (0.0, -0.005, -0.0099)]
+    assert np.all(np.diff(llf) > 0)
+    res, record = _estimation_warnings(lambda: mod.fit(disp=False))
+    assert len(record) == 1
+    assert "on the limit of the admissible" in str(record[0].message)
+    assert record[0].filename == __file__
+    # The model is left at the estimates
+    assert_allclose(mod["g", 0, 0], res.params[0])
+    # Without the limit there is nothing to warn about
+    mod = TBATSModel(endog, check_admissible=False)
+    fit_kwargs = {"method": "nm", "maxiter": 5, "warn_convergence": False}
+    _, record = _estimation_warnings(lambda: mod.fit(disp=False, **fit_kwargs))
+    assert not record
+    # A maximum inside of the limit
+    mod = TBATSModel(DATA["macro"])
+    _, record = _estimation_warnings(lambda: mod.fit(disp=False))
+    assert not record
+
+
+@pytest.mark.parametrize("fast_fit", [True, False])
+def test_tbats_select_on_limit(fast_fit):
+    # One warning, for the selected model and not for each candidate
+    endog = 10 + np.random.default_rng(5).standard_normal(100)
+    sel, record = _estimation_warnings(
+        lambda: tbats_select(endog, box_cox=False, arma_errors=False, fast_fit=fast_fit)
+    )
+    assert len(sel.candidates) == 3
+    assert sel.model._on_admissible_limit()
+    assert len(record) == 1
 
 
 def test_fit():

@@ -68,6 +68,12 @@ _PHI_BOUNDS = (0.8, 1.0)
 # large x, where an optimizer can drift until x overflows and the parameters
 # are nan, so its argument is limited. 1e4 is within 5e-9 of the unit circle.
 _ARMA_BOUND = 1e4
+# The growth of an eigenvalue of D over the sample above which rounding errors
+# dominate the least squares seed states
+_MAX_SEED_GROWTH = 1e8
+# The factors of the smoothing parameters that move parameters that are not
+# admissible inside of the region. At zero, the largest eigenvalue of D is 1.
+_SHRINK_FACTORS = (1.0, 1 - 1e-6, 0.999, 0.99, 0.9, *0.5 ** np.arange(1, 11), 0.0)
 
 _box_cox = BoxCox()
 
@@ -458,6 +464,16 @@ class TBATSModel(InnovationsMLEModel):
     model is not forecastable (see `check_admissible`). ``phi`` is restricted
     to (0.8, 1).
 
+    With the concentrated initialization, the seed states can use an
+    eigenvalue of :math:`D` with a modulus above 1 to fit the first
+    observations better, so the likelihood often increases up to the limit of
+    `check_admissible`, and the estimates end on it. `fit` then issues an
+    ``EstimationWarning``: the estimates depend on the limit, which is a
+    tolerance and not a property of the data, and their standard errors, which
+    assume a maximum inside of the limit, are not reliable. The limit is
+    tighter for a longer sample, so estimates on it are not admissible if the
+    model is applied to more observations.
+
     The model is written in the innovations form and filtered with the
     Kalman filter. The likelihood includes the Jacobian
     of the Box-Cox transformation, so it is the likelihood of the
@@ -631,6 +647,8 @@ class TBATSModel(InnovationsMLEModel):
         # of endog
         self._start_seeds = None
         self._start_values = None
+        # Whether an optimizer of fit is running
+        self._in_fit = False
 
         self._init_keys += [
             "periods",
@@ -898,7 +916,38 @@ class TBATSModel(InnovationsMLEModel):
         params += [0.0] * sum(self.order)
         if not self.concentrate_scale:
             params.append(1.0 if self.box_cox else np.nanvar(endog))
-        return np.array(params, dtype=float)
+        params = np.array(params, dtype=float)
+        fixed = ()
+        if self._has_fixed_params:
+            params[self._fixed_params_index] = list(self._fixed_params.values())
+            fixed = self._fixed_params
+        # The limit on the growth over the sample is tighter for a longer
+        # sample, and gamma = 0.001 is not admissible for several thousand
+        # observations
+        return self._shrink_to_admissible(params, prefixes=("gamma",), fixed=fixed)
+
+    def _shrink_to_admissible(
+        self, params, prefixes=("alpha", "beta", "gamma"), fixed=()
+    ):
+        # The parameters, with the smoothing parameters whose names start with
+        # prefixes, other than the fixed ones, moved toward zero until the
+        # model is admissible. The parameters are unchanged if they are
+        # admissible, or if this does not make them so.
+        params = np.array(params, dtype=float)
+        if not self.check_admissible:
+            return params
+        shrink = np.array(
+            [
+                name.startswith(prefixes) and name not in fixed
+                for name in self.param_names
+            ]
+        )
+        for factor in _SHRINK_FACTORS:
+            trial = np.where(shrink, factor * params, params)
+            self._update_matrices(trial)
+            if self._check_admissible():
+                return trial
+        return params
 
     @Appender(MLEModel.transform_params.__doc__)
     def transform_params(self, unconstrained):
@@ -1059,9 +1108,13 @@ class TBATSModel(InnovationsMLEModel):
         self._update_matrices(params)
         seeds = self._fixed_seeds()
         if seeds is None:
-            if self.check_admissible and not self._check_admissible():
-                # The seed states are not defined, and loglike is -inf
-                seeds = np.zeros(self.k_seed_states)
+            # loglike is -inf at parameters that are not admissible, but the
+            # results at such parameters, for example those of a fit applied
+            # to a longer sample, need the seed states too
+            if self.check_admissible and not self._check_admissible(
+                tol=np.inf, max_growth=_MAX_SEED_GROWTH
+            ):
+                seeds = np.full(self.k_seed_states, np.nan)
             else:
                 seeds = self._compute_seed_states(complex_step=complex_step)
         self._seed_states = seeds
@@ -1172,6 +1225,45 @@ class TBATSModel(InnovationsMLEModel):
                 'lambda. Use cov_type "opg", "approx" or "robust_approx".'
             )
 
+    def _warn_not_admissible(self):
+        # The seed states are estimated at the current parameters, outside of
+        # the admissible region
+        if (
+            self.initialization_method != "concentrated"
+            or not self.check_admissible
+            or self._check_admissible()
+        ):
+            return
+        warnings.warn(
+            "The parameters are not admissible for these "
+            f"{self.nobs} observations: the largest modulus of the eigenvalues "
+            f"of the discount matrix is {self._largest_modulus():.5g} (see "
+            "check_admissible of the model). Estimates on the limit are not "
+            "admissible for a longer sample. The seed states are the least "
+            "squares estimates, or NaN if the errors grow too much to compute "
+            "them.",
+            EstimationWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+
+    def _warn_on_limit(self, params):
+        # Estimates on the limit of the admissible region
+        if not self.check_admissible:
+            return
+        self.update(params, transformed=True, includes_fixed=True)
+        if not self._check_admissible():
+            self._warn_not_admissible()
+        elif self._on_admissible_limit():
+            warnings.warn(
+                "The estimates are on the limit of the admissible parameters: "
+                "the largest modulus of the eigenvalues of the discount matrix "
+                f"is {self._largest_modulus():.5g}. They depend on the limit, "
+                "and their standard errors, which assume a maximum inside of "
+                "it, are not reliable. See the Notes of TBATSModel.",
+                EstimationWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+
     def fit(
         self,
         start_params=None,
@@ -1243,6 +1335,12 @@ class TBATSModel(InnovationsMLEModel):
         NotImplementedError
             If `cov_type` is "oim" or "robust" for a model with the Box-Cox
             transformation. Use "approx" or "robust_approx".
+
+        Warns
+        -----
+        EstimationWarning
+            If the estimates are on the limit of the admissible parameters,
+            see the Notes of `TBATSModel`.
 
         See Also
         --------
@@ -1321,6 +1419,8 @@ class TBATSModel(InnovationsMLEModel):
                     # The results rebuild them from the last one
                     conserve |= MEMORY_NO_PREDICTED_COV
                 self.ssm.set_conserve_memory(saved | conserve)
+            # Only the final estimates are checked, at the end
+            self._in_fit = True
             try:
                 with np.errstate(invalid=invalid):
                     return MLEModel.fit(
@@ -1331,6 +1431,7 @@ class TBATSModel(InnovationsMLEModel):
                         **options,
                     )
             finally:
+                self._in_fit = False
                 self.ssm.set_conserve_memory(saved)
 
         # Each optimizer starts from the best parameters so far: L-BFGS can
@@ -1354,6 +1455,7 @@ class TBATSModel(InnovationsMLEModel):
                 break
         if stages and isinstance(res.mle_retvals, dict):
             res.mle_retvals["stages"] = stages
+        self._warn_on_limit(np.asarray(res.params))
         return res
 
 
@@ -1539,6 +1641,8 @@ class TBATSResults(MLEResults):
             "initialization_method": model.initialization_method,
             "concentrate_scale": model.concentrate_scale,
         }
+        if not model._in_fit:
+            model._warn_not_admissible()
 
     def _untransform(self, x):
         # The inverse Box-Cox transformation, which keeps pandas labels
@@ -2000,6 +2104,17 @@ class TBATSResults(MLEResults):
         sim = super().simulate(nsimulations, *args, **kwargs)
         return self._untransform(sim)
 
+    def _apply(self, mod, refit=False, fit_kwargs=None):
+        fit_kwargs = {} if fit_kwargs is None else dict(fit_kwargs)
+        if refit:
+            # The estimates can be on the limit of the admissible parameters,
+            # which is tighter for a longer sample
+            start_params = mod._shrink_to_admissible(
+                self.params, fixed=self.fixed_params
+            )
+            fit_kwargs.setdefault("start_params", start_params)
+        return super()._apply(mod, refit=refit, fit_kwargs=fit_kwargs)
+
     def _seed_state_kwargs(self, kwargs):
         # Keyword arguments of a new model that starts from the seed states
         # of these results
@@ -2097,6 +2212,14 @@ class TBATSResults(MLEResults):
         -------
         TBATSResults
             The results of the model applied to the new data.
+
+        Warns
+        -----
+        EstimationWarning
+            If the seed states are estimated and the parameters are not
+            admissible for the new data. Estimates on the limit of the
+            admissible parameters are not admissible for a longer sample, see
+            the Notes of `TBATSModel`.
 
         See Also
         --------
@@ -3035,7 +3158,11 @@ def _tbats_select(
         # admissible with more
         if start_params is not None and not np.isfinite(mod.loglike(start_params)):
             start_params = None
-        res = mod.fit(start_params=start_params, **screen_kwargs)
+        with warnings.catch_warnings():
+            # The warning of fit for estimates on the limit of the admissible
+            # parameters is only for the selected model
+            warnings.simplefilter("ignore", EstimationWarning)
+            res = mod.fit(start_params=start_params, **screen_kwargs)
         value = getattr(res, ic)
         harmonics = None
         if trigonometric and periods is not None:
@@ -3136,20 +3263,11 @@ def _tbats_select(
             start = np.r_[best.params, np.zeros(sum(order))]
             # The estimates can be on the boundary of the admissible
             # parameters, where rounding makes them inadmissible in the larger
-            # model; smaller smoothing parameters move them inside
-            smoothing = np.array(
-                [
-                    name in ("alpha", "beta") or name.startswith("gamma")
-                    for name in arma_mod.param_names
-                ]
-            )
-            shrunk = [
-                np.where(smoothing, factor * start, start)
-                for factor in (1.0, 1 - 1e-6, 0.999, 0.99)
+            # model
+            starts = [
+                np.r_[best.params, arma.arparams, arma.maparams],
+                arma_mod._shrink_to_admissible(start),
             ]
-            admissible = [x for x in shrunk if np.isfinite(arma_mod.loglike(x))]
-            starts = [np.r_[best.params, arma.arparams, arma.maparams]]
-            starts += admissible[:1]
             llfs = [arma_mod.loglike(start) for start in starts]
             res, value = fit(start_params=starts[int(np.argmax(llfs))], **spec)
             best, best_value = min(
@@ -3177,6 +3295,8 @@ def _tbats_select(
             **spec,
         )
         best = final.fit(start_params=best.params, **fit_kwargs)
+    else:
+        best.model._warn_on_limit(np.asarray(best.params))
 
     candidates = pd.DataFrame(candidates)
     return TBATSSelectionResults(best, candidates, ic)

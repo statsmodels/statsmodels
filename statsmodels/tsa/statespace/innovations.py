@@ -142,6 +142,13 @@ class InnovationsMLEModel(MLEModel):
         w, F, g = self._innovations_matrices()
         return F - np.outer(g, w)
 
+    def _largest_modulus(self):
+        # The largest modulus of the eigenvalues of D
+        D = self.D
+        if not np.all(np.isfinite(D)):
+            return np.inf
+        return float(np.max(np.abs(np.linalg.eigvals(D)), initial=0.0))
+
     def _check_admissible(self, tol=1e-2, max_growth=100.0):
         # The model is forecastable when the eigenvalues of D are inside the
         # unit circle. A small tolerance allows the eigenvalues of the
@@ -149,10 +156,13 @@ class InnovationsMLEModel(MLEModel):
         # the tolerance still grows as |eig|^nobs over the sample, and on a
         # long sample the seed states can use it to cancel the errors, so
         # its growth over the sample is also bounded.
-        D = self.D
-        if not np.all(np.isfinite(D)):
-            return False
-        modulus = np.max(np.abs(np.linalg.eigvals(D)), initial=0.0)
+        modulus = self._largest_modulus()
         if modulus >= 1 + tol:
             return False
         return bool(self.nobs * np.log(max(modulus, 1.0)) <= np.log(max_growth))
+
+    def _on_admissible_limit(self, tol=1e-2, max_growth=100.0):
+        # Whether the largest modulus is within 1% of the limit of
+        # _check_admissible, in its distance from the unit circle
+        limit = min(tol, np.expm1(np.log(max_growth) / self.nobs))
+        return self._largest_modulus() - 1 > 0.99 * limit
