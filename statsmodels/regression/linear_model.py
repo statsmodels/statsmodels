@@ -3216,6 +3216,12 @@ class RegressionResults(base.LikelihoodModelResults):
             return np.nan
         if self.cov_type != "nonrobust":
             # with heteroscedasticity or correlation robustness
+            aliased = getattr(self, "aliased", None)
+            if aliased is not None and aliased.any():
+                # fit_collinear dropped columns, which can include the
+                # constant, the test is that of the model without them
+                self._cache["f_pvalue"] = self.results_constrained.f_pvalue
+                return self.results_constrained.fvalue
             k_params = self.normalized_cov_params.shape[0]
             mat = np.eye(k_params)
             const_idx = self.model.data.const_idx
@@ -3230,12 +3236,6 @@ class RegressionResults(base.LikelihoodModelResults):
                     idx.pop(const_idx)
                     mat = mat[idx]  # remove constant
                 if mat.size == 0:  # see  #3642
-                    return np.nan
-            aliased = getattr(self, "aliased", None)
-            if aliased is not None and aliased.any():
-                # the dropped columns of fit_collinear are not in the model
-                mat = mat[~(mat[:, aliased] != 0).any(axis=1)]
-                if mat.size == 0:
                     return np.nan
             if np.isnan(self.cov_params(r_matrix=mat)).any():
                 # not identified, e.g. HC2/HC3 with leverage one, see #10659

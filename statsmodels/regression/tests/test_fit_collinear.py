@@ -319,6 +319,31 @@ def test_hypothesis_tests(df, kind):
     assert_array_equal(kept["df_constraint"], wt_ref.table["df_constraint"])
 
 
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC1", "cluster"])
+@pytest.mark.parametrize("dropped", ["const", "x2"])
+def test_fvalue_implicit_constant(df, dropped, cov_type):
+    # The dummies span the constant and precede the dropped column, so that the
+    # model that is fit has an implicit constant
+    groups = np.arange(df.shape[0]) % 3
+    exog = pd.DataFrame(np.eye(3)[groups], columns=["d0", "d1", "d2"])
+    exog["x1"] = df["x1"].to_numpy()
+    exog[dropped] = 1.0 if dropped == "const" else exog["x1"] + exog["d0"]
+    endog = df["y"].to_numpy()
+    kwds = {"cov_type": cov_type}
+    if cov_type == "cluster":
+        kwds["cov_kwds"] = {"groups": np.arange(df.shape[0]) // 4}
+    ref = OLS(endog, exog.drop(columns=dropped)).fit(**kwds)
+    assert np.isfinite(ref.fvalue)
+
+    res = OLS(endog, exog).fit_collinear(**kwds)
+    assert res.aliased_names == [dropped]
+    assert_allclose(res.fvalue, ref.fvalue, rtol=1e-9)
+    assert_allclose(res.f_pvalue, ref.f_pvalue, rtol=1e-9)
+    # f_pvalue does not depend on the access of fvalue
+    res = OLS(endog, exog).fit_collinear(**kwds)
+    assert_allclose(res.f_pvalue, ref.f_pvalue, rtol=1e-9)
+
+
 def test_hypothesis_on_dropped_column(df):
     res = OLS(df["y"], _design(df, True)).fit_collinear()
     ref = OLS(df["y"], _design(df, True).drop(columns="x3")).fit()
