@@ -32,6 +32,7 @@ from statsmodels.genmod.generalized_linear_model import _one_column_as_1d
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import array_like
+from statsmodels.tools.data import _to_pandas
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.numdiff import approx_fprime, approx_hess
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
@@ -90,9 +91,22 @@ class GenericZeroInflated(CountModel):
         exog_infl = _match_extra_rows(
             type(self).__name__, endog, {"exog_infl": exog_infl}, kwargs
         )["exog_infl"]
+        exog_infl = _to_pandas(exog_infl)
+        missing_idx = kwargs.get("missing_idx")
+        nobs_all = len(endog if missing_idx is None else missing_idx)
+        # An exog_infl without the dropped rows is used as it is
+        handle_missing = (
+            missing != "none" and exog_infl is not None and len(exog_infl) == nobs_all
+        )
+        if handle_missing:
+            kwargs["exog_infl"] = np.asarray(exog_infl)
         super().__init__(
             endog, exog, offset=offset, exposure=exposure, missing=missing, **kwargs
         )
+        if handle_missing and self.data.missing_row_idx:
+            # Select from the original exog_infl to keep its column names
+            keep = np.delete(np.arange(nobs_all), self.data.missing_row_idx)
+            exog_infl = getattr(exog_infl, "iloc", kwargs["exog_infl"])[keep]
 
         if exog_infl is None:
             self._no_exog_infl = True
@@ -119,8 +133,9 @@ class GenericZeroInflated(CountModel):
         self.k_extra = self.k_inflate
 
         if len(self.exog) != len(self.exog_infl):
-            raise ValueError("exog and exog_infl have different number of "
-                             "observation. `missing` handling is not supported")
+            raise ValueError(
+                "exog and exog_infl have different number of observations"
+            )
 
         infl_names = [f"inflate_{i}" for i in self.model_infl.data.param_names]
         self.exog_names[:] = infl_names + list(self.exog_names)
@@ -790,7 +805,10 @@ class ZeroInflatedPoisson(GenericZeroInflated):
             **kwargs
         )
         self.model_main = Poisson(
-            self.endog, self.exog, offset=offset, exposure=exposure
+            self.endog,
+            self.exog,
+            offset=getattr(self, "offset", None),
+            exposure=self._exposure_main(),
         )
         self.distribution = zipoisson
         self.result_class = ZeroInflatedPoissonResults
@@ -997,7 +1015,11 @@ class ZeroInflatedGeneralizedPoisson(GenericZeroInflated):
             **kwargs
         )
         self.model_main = GeneralizedPoisson(
-            self.endog, self.exog, offset=offset, exposure=exposure, p=p
+            self.endog,
+            self.exog,
+            offset=getattr(self, "offset", None),
+            exposure=self._exposure_main(),
+            p=p,
         )
         self.distribution = zigenpoisson
         self.k_exog += 1
@@ -1172,7 +1194,11 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
             **kwargs
         )
         self.model_main = NegativeBinomialP(
-            self.endog, self.exog, offset=offset, exposure=exposure, p=p
+            self.endog,
+            self.exog,
+            offset=getattr(self, "offset", None),
+            exposure=self._exposure_main(),
+            p=p,
         )
         self.distribution = zinegbin
         self.k_exog += 1
