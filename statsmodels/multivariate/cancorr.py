@@ -240,6 +240,9 @@ class CanCorr(Model):
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.multivariate.cancorr import CanCorr
+
     Fit a penalized model with more exog variables than observations:
 
     >>> rng = np.random.default_rng(123)
@@ -343,6 +346,9 @@ class CanCorr(Model):
 
         Examples
         --------
+        >>> import numpy as np
+        >>> from statsmodels.multivariate.cancorr import CanCorr
+
         >>> rng = np.random.default_rng(123)
         >>> model = CanCorr(rng.normal(size=(20, 2)),
         ...                 rng.normal(size=(20, 4)), penalty=1)
@@ -530,6 +536,9 @@ class CanCorr(Model):
 
         Examples
         --------
+        >>> import numpy as np
+        >>> from statsmodels.multivariate.cancorr import CanCorr
+
         >>> generator = np.random.default_rng(42)
         >>> x = generator.normal(size=(40, 2))
         >>> y = x[:, :1] + generator.normal(size=(40, 1))
@@ -700,6 +709,9 @@ class CanCorrRankTestResults:
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.multivariate.cancorr import CanCorr
+
     >>> generator = np.random.default_rng(42)
     >>> x = generator.normal(size=(40, 2))
     >>> y = generator.normal(size=(40, 1))
@@ -740,6 +752,9 @@ class CanCorrRankTestResults:
 
         Examples
         --------
+        >>> import numpy as np
+        >>> from statsmodels.multivariate.cancorr import CanCorr
+
         >>> generator = np.random.default_rng(42)
         >>> x = generator.normal(size=(40, 2))
         >>> y = generator.normal(size=(40, 1))
@@ -845,6 +860,9 @@ def select_cancorr_penalty(
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.multivariate.cancorr import select_cancorr_penalty
+
     >>> rng = np.random.default_rng(123)
     >>> x = rng.normal(size=(30, 4))
     >>> y = x[:, :2] + rng.normal(size=(30, 2))
