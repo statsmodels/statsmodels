@@ -821,12 +821,9 @@ class _RCensoredGeneric(CountModel):
             The log likelihood for each observation of the model evaluated
             at `params`.
         """
-        llf_main = self.model_main.loglikeobs(params)
-
-        llf = np.concatenate(
-            (llf_main[self.zero_idx],
-             np.log(1 - np.exp(llf_main[self.nonzero_idx])))
-            )
+        llf = self.model_main.loglikeobs(params)
+        idx = self.nonzero_idx
+        llf[idx] = np.log(1 - np.exp(llf[idx]))
 
         return llf
 
@@ -845,15 +842,10 @@ class _RCensoredGeneric(CountModel):
             The score vector of the model, i.e., the first derivative of the
             log-likelihood function, evaluated at `params`
         """
-        score_main = self.model_main.score_obs(params)
-        llf_main = self.model_main.loglikeobs(params)
-
-        score = np.concatenate((
-            score_main[self.zero_idx],
-            (score_main[self.nonzero_idx].T *
-             -np.exp(llf_main[self.nonzero_idx]) /
-             (1 - np.exp(llf_main[self.nonzero_idx]))).T
-            ))
+        score = self.model_main.score_obs(params)
+        idx = self.nonzero_idx
+        pmf0 = np.exp(self.model_main.loglikeobs(params)[idx])
+        score[idx] *= (-pmf0 / (1 - pmf0))[:, None]
 
         return score
 
@@ -1520,6 +1512,14 @@ class HurdleCountModel(CountModel):
         score_obs : ndarray, 2-D
             The derivative of the log-likelihood for each observation,
             evaluated at `params`, with shape (nobs, k_params).
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+            The rows of the zero model parameters are in the order of the
+            data. Before, the rows with zero counts came first, which also
+            affected ``get_influence`` of the results.
         """
         k_zero = self._k_zero
         params_zero = params[:k_zero]
