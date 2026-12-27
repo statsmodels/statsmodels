@@ -1,0 +1,5 @@
+- ``Mediation.fit(method="bootstrap")`` now resamples all inputs with one row per
+  observation, for example the offset and the weights of a GLM or the groups of
+  a ``MixedLM``. They kept their original order, so the bootstrap estimates and
+  intervals were wrong. The bootstrap of a ``PHReg`` or ``GEE`` model without
+  weights no longer raises a ``TypeError``. :pr:`12609`
