@@ -32,6 +32,7 @@ from statsmodels.gam.generalized_additive_model import (
 )
 from statsmodels.gam.smooth_basis import (
     BSplines,
+    CubicSplines,
     CyclicCubicSplines,
     GenericSmoothers,
     PolynomialSmoother,
@@ -782,6 +783,41 @@ def test_select_penweight_kfold_cost_cv_iterator():
     assert_allclose(alpha_cv, [alphas[0][np.argmin(errors.mean(1))]], rtol=1e-15)
 
 
+@pytest.mark.parametrize("smoother_class", [CubicSplines, CyclicCubicSplines])
+def test_select_penweight_kfold_cubic_splines(smoother_class):
+    # These smoothers do not have derivatives of the basis, which raised
+    # TypeError. The CV error of each alpha is that of penalized least squares
+    # on the training rows with the penalty matrix of the full data.
+    y, exog, _ = _gam_one_smooth_data()
+    rng = np.random.default_rng(20261225)
+    x_smooth = rng.uniform(-1, 1, (len(y), 2))
+    smoother = smoother_class(x_smooth, df=[6, 5], constraints="center")
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0, 1.0])
+    alphas = [np.array([0.01, 1.0]), np.array([0.1, 10.0])]
+
+    alpha_cv, res_cv = model.select_penweight_kfold(
+        alphas=alphas, cv_iterator=KFold(k_folds=4)
+    )
+
+    x = np.column_stack([exog, smoother.basis])
+    errors = []
+    for alpha in res_cv.alphas_grid:
+        penalty = block_diag(
+            np.zeros((1, 1)),
+            *[a * s.cov_der2 for a, s in zip(alpha, smoother.smoothers, strict=True)],
+        )
+        errors.append([])
+        for train, test in KFold(k_folds=4).split(x):
+            xtr = x[train]
+            params = np.linalg.solve(xtr.T @ xtr + 2 * penalty, xtr.T @ y[train])
+            resid = y[test] - x[test] @ params
+            errors[-1].append(np.linalg.norm(resid) / len(resid))
+    errors = np.array(errors)
+    assert_allclose(res_cv.cv_error, errors.mean(1), rtol=1e-8)
+    assert_allclose(res_cv.cv_std, errors.std(1), rtol=1e-6)
+    assert_allclose(alpha_cv, res_cv.alphas_grid[np.argmin(errors.mean(1))])
+
+
 def test_train_test_smoothers():
     n = 6
     x = np.zeros(shape=(n, 2))
@@ -807,6 +843,15 @@ def test_train_test_smoothers():
         [5.0, 25.0, 125.0, 11.0, 121.0, 1331.0],
     ]
     assert_allclose(test_smoother.basis, expected_test_basis)
+    # the second derivatives are those of the rows of each set
+    for train_s, test_s, full_s in zip(
+        train_smoother.smoothers,
+        test_smoother.smoothers,
+        poly.smoothers,
+        strict=True,
+    ):
+        assert_allclose(train_s.der2_basis, full_s.der2_basis[:3], rtol=1e-15)
+        assert_allclose(test_s.der2_basis, full_s.der2_basis[3:], rtol=1e-15)
 
 
 def test_base_penalties_path_cv_deprecated():
