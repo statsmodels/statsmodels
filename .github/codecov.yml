@@ -4,7 +4,7 @@ codecov:
     require_ci_to_pass: no
     # The number of jobs that upload coverage, see tools/ci/README.md. With a
     # lower number, the status is computed before all reports are uploaded.
-    after_n_builds: 6
+    after_n_builds: 4
 
 comment: off
 
