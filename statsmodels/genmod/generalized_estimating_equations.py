@@ -64,7 +64,11 @@ from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval
 from statsmodels.genmod import cov_struct as cov_structs, families
 from statsmodels.genmod.families import varfuncs
 from statsmodels.genmod.families.links import Identity, Link, Log
-from statsmodels.genmod.generalized_linear_model import GLM, GLMResults
+from statsmodels.genmod.generalized_linear_model import (
+    GLM,
+    GLMResults,
+    GLMResultsWrapper,
+)
 from statsmodels.graphics._regressionplots_doc import (
     _plot_added_variable_doc,
     _plot_ceres_residuals_doc,
@@ -588,6 +592,14 @@ _gee_results_doc = """
         norm of the score at the end of the iterative estimation.
     bse : ndarray
         The standard errors of the fitted GEE parameters.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       With pandas data, the residuals, ``mu``, ``null``, the covariances of
+       the parameter estimates and the result of ``standard_errors`` are
+       pandas objects, as ``resid`` and ``bse``. They were arrays.
 """
 
 _gee_example = """
@@ -3427,10 +3439,25 @@ class GEEResults(GLMResults):
 
 
 class GEEResultsWrapper(lm.RegressionResultsWrapper):
-    _attrs = {
-        "centered_resid": "rows",
-    }
+    # GEEResults inherits from GLMResults
+    _attrs = wrap.union_dicts(
+        GLMResultsWrapper._attrs,
+        {
+            "centered_resid": "rows",
+            "resid_centered": "rows",
+            "cov_naive": "cov",
+            "cov_robust": "cov",
+            "cov_robust_bc": "cov",
+            "cov_robust_kc": "cov",
+            "cov_robust_fg": "cov",
+            "cov_robust_mbn": "cov",
+        },
+    )
     _wrap_attrs = wrap.union_dicts(lm.RegressionResultsWrapper._wrap_attrs, _attrs)
+    _methods = {"standard_errors": "columns"}
+    _wrap_methods = wrap.union_dicts(
+        lm.RegressionResultsWrapper._wrap_methods, _methods
+    )
 
 
 wrap.populate_wrapper(GEEResultsWrapper, GEEResults)

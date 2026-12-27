@@ -36,6 +36,7 @@ from statsmodels.tools.numdiff import (
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     DomainWarning,
+    HessianInversionWarning,
     PerfectSeparationWarning,
     SpecificationWarning,
     ValueWarning,
@@ -2894,7 +2895,7 @@ def testTweediePowerEstimate():
     # Sample may be too small for this...
     # assert_allclose(res1.scale, np.exp(res2.params[0]), rtol=0.25)
     p = model1.estimate_tweedie_power(res1.mu)
-    assert_allclose(p, res2.params[1], rtol=0.25)
+    assert_allclose(p, np.asarray(res2.params)[1], rtol=0.25)
 
 
 def test_glm_lasso_6431():
@@ -4124,17 +4125,20 @@ def test_glm_fit_cov_p_fallback_on_linalg_error():
 
     from numpy.linalg import LinAlgError as _LinAlgError
 
-    data = cpunish.load_pandas()
-    mod = sm.GLM(data.endog, data.exog, family=sm.families.Poisson())
+    rng = np.random.default_rng(9776)
+    exog = np.column_stack((np.ones(80), rng.normal(size=(80, 2))))
+    endog = rng.poisson(np.exp(exog @ [0.3, 0.3, -0.2]))
+    mod = sm.GLM(endog, exog, family=sm.families.Poisson())
+    kwds = {"method": "bfgs", "max_start_irls": 0, "disp": False}
+    expected = mod.fit(**kwds)
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        with patch("numpy.linalg.inv", side_effect=_LinAlgError("singular")):
-            res = mod.fit(method="bfgs", max_start_irls=0, disp=False)
+    with patch("numpy.linalg.inv", side_effect=_LinAlgError("singular")):
+        with pytest.warns(HessianInversionWarning, match="Inverting hessian"):
+            res = mod.fit(**kwds)
 
-    # BFGS sets normalized_cov_params via its own Hinv; the fixed fallback
-    # must propagate that value instead of discarding it.
-    assert res.normalized_cov_params is not None
+    # LikelihoodModel.fit computes normalized_cov_params without inv; the
+    # fallback must propagate that value instead of discarding it.
+    assert_allclose(res.bse, expected.bse, rtol=1e-6)
 
 
 def test_int_scale():
