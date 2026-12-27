@@ -3289,10 +3289,13 @@ class CheckConsistency:
             assert_allclose(res.cov_params_default, cov, rtol=rtol, atol=1e-10)
 
         # assert that we do not have a copy
-        assert_(res_robust.cov_params_default is res_robust.cov_robust)
-        assert_(res_naive.cov_params_default is res_naive.cov_naive)
-        assert_(res_robust_bc.cov_params_default is res_robust_bc.cov_robust_bc)
-        assert_(res_robust_kc.cov_params_default is res_robust_kc.cov_robust_kc)
+        for res, name in (
+            (res_robust, "cov_robust"),
+            (res_naive, "cov_naive"),
+            (res_robust_bc, "cov_robust_bc"),
+            (res_robust_kc, "cov_robust_kc"),
+        ):
+            assert res._results.cov_params_default is getattr(res._results, name)
 
         # check exception for misspelled cov_type
         with pytest.raises(ValueError):
@@ -5744,7 +5747,7 @@ def test_fay_graubard_saws(fg_mbn_ref, data_name, endog, corstr):
     assert_equal(res.cov_type, "fay_graubard")
     assert_allclose(res.cov_params(), cov, rtol=1e-9, atol=1e-12)
     assert_allclose(res.standard_errors("fay_graubard"), np.sqrt(np.diag(cov)))
-    assert res.cov_params_default is res.cov_robust_fg
+    assert res._results.cov_params_default is res._results.cov_robust_fg
 
 
 def test_fay_graubard_weights():
@@ -5864,7 +5867,7 @@ def test_morel_bokossa_neerchal_geesmv(fg_mbn_ref, data_name, endog, corstr):
     assert_equal(res.cov_type, "morel_bokossa_neerchal")
     assert_allclose(np.diag(res.cov_params()), var, rtol=1e-9)
     assert_allclose(res.standard_errors("morel_bokossa_neerchal"), np.sqrt(var))
-    assert res.cov_params_default is res.cov_robust_mbn
+    assert res._results.cov_params_default is res._results.cov_robust_mbn
 
 
 def test_morel_bokossa_neerchal_constraint():

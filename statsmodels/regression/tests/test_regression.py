@@ -20,6 +20,7 @@ from numpy.testing import (
     assert_equal,
 )
 import pandas as pd
+from pandas.testing import assert_frame_equal
 import pytest
 from scipy.linalg import toeplitz
 from scipy.signal import lfilter
@@ -2722,7 +2723,7 @@ def test_resid_pearson_cov_hc_wrapped(model_name, use_pandas):
 def test_resid_pearson_wrapping_not_inherited():
     # The wrappers of other results classes derive from
     # RegressionResultsWrapper. Their resid_pearson is wrapped only where they
-    # ask for it (GLM and binary models), not for count or multinomial models.
+    # ask for it. It is 2-d for multinomial models.
     from statsmodels.discrete.discrete_model import (
         BinaryResultsWrapper,
         MultinomialResultsWrapper,
@@ -2731,14 +2732,33 @@ def test_resid_pearson_wrapping_not_inherited():
     from statsmodels.gam.generalized_additive_model import GLMGamResultsWrapper
     from statsmodels.genmod.generalized_linear_model import GLMResultsWrapper
     from statsmodels.regression.linear_model import RegressionResultsWrapper
+    from statsmodels.robust.robust_linear_model import RLMResultsWrapper
 
     assert RegressionResultsWrapper._wrap_attrs["resid_pearson"] == "rows"
-    for wrapper in (BinaryResultsWrapper, GLMResultsWrapper, GLMGamResultsWrapper):
+    for wrapper in (
+        BinaryResultsWrapper,
+        GLMResultsWrapper,
+        GLMGamResultsWrapper,
+        PoissonResultsWrapper,
+    ):
         assert wrapper._wrap_attrs["resid_pearson"] == "rows"
+    assert MultinomialResultsWrapper._wrap_attrs["resid_pearson"] == "categories"
+    assert "resid_pearson" not in RLMResultsWrapper._wrap_attrs
     for wrapper in (MultinomialResultsWrapper, PoissonResultsWrapper):
-        assert "resid_pearson" not in wrapper._wrap_attrs
         # the other new names are inherited; these results do not have them
         assert wrapper._wrap_attrs["cov_HC0"] == "cov"
+
+
+@pytest.mark.parametrize("cov_type", ["HC0", "HC3"])
+def test_cov_params_default_labels(cov_type):
+    index = [f"r{i}" for i in range(30)]
+    rng = np.random.default_rng(0)
+    exog = pd.DataFrame({"const": 1.0, "x": rng.normal(size=30)}, index=index)
+    endog = pd.Series(rng.normal(size=30), index=index)
+    res = OLS(endog, exog).fit(cov_type=cov_type)
+    assert_frame_equal(res.cov_params_default, res.cov_params())
+    res = OLS(endog.to_numpy(), exog.to_numpy()).fit(cov_type=cov_type)
+    assert type(res.cov_params_default) is np.ndarray
 
 
 @pytest.mark.parametrize("model_name", ["wls", "gls_1d", "gls_2d"])
