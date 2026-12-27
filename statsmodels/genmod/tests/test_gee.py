@@ -5217,6 +5217,70 @@ def test_margeff_numerical_derivative(margeff_independence):
         assert_allclose(marg.margeff, expected, rtol=1e-6)
 
 
+def _fit_margeff_offset(margeff_independence, name):
+    mod = margeff_independence["binomial" if name == "binomial" else "poisson"][0].model
+    family = families.Gaussian() if name == "gaussian" else mod.family
+    offset = np.linspace(-0.2, 1.5, len(mod.endog))
+    return gee.GEE(
+        mod.endog, mod.exog, mod.groups, family=family, offset=offset
+    ).fit()
+
+
+@pytest.mark.parametrize(
+    "name, method",
+    [("binomial", method) for method in ["dydx", "dyex", "eydx", "eyex"]]
+    + [("poisson", "dydx"), ("poisson", "dyex")]
+    + [("gaussian", "eydx"), ("gaussian", "eyex")],
+)
+def test_margeff_offset(margeff_independence, name, method):
+    # GH-2164, the offset was ignored
+    res = _fit_margeff_offset(margeff_independence, name)
+    with pytest.raises(NotImplementedError, match="Margins with offset"):
+        res.get_margeff(method=method)
+
+
+@pytest.mark.parametrize("at", ["overall", "mean", "all"])
+@pytest.mark.parametrize(
+    "name, method",
+    [
+        ("gaussian", "dydx"),
+        ("gaussian", "dyex"),
+        ("poisson", "eydx"),
+        ("poisson", "eyex"),
+    ],
+)
+def test_margeff_offset_no_effect(margeff_independence, name, method, at):
+    # the offset cancels: the effects are b, or b * x for the "ex" methods
+    res = _fit_margeff_offset(margeff_independence, name)
+    marg = res.get_margeff(at=at, method=method)
+    x = res.model.exog[:, 1:]
+    scale = x if method.endswith("ex") else np.ones_like(x)
+    if at != "all":
+        scale = scale.mean(0)
+        assert_allclose(marg.margeff_se, res.bse[1:] * scale, rtol=1e-6)
+    assert_allclose(marg.margeff, res.params[1:] * scale, rtol=1e-10)
+
+
+@pytest.mark.parametrize("name, method", [("gaussian", "dydx"), ("poisson", "eydx")])
+def test_margeff_offset_no_effect_discrete(margeff_independence, name, method):
+    # also for the discrete changes, whose standard errors are not available
+    res = _fit_margeff_offset(margeff_independence, name)
+    marg = res.get_margeff(at="all", method=method, dummy=True, count=True)
+    expected = np.tile(res.params[1:], (len(res.model.endog), 1))
+    assert_allclose(marg.margeff, expected, rtol=1e-10)
+
+
+def test_margeff_offset_zero(margeff_independence):
+    res = margeff_independence["binomial"][0]
+    mod = res.model
+    res_zero = gee.GEE(
+        mod.endog, mod.exog, mod.groups, family=mod.family, offset=np.zeros(300)
+    ).fit(cov_type="naive", ctol=1e-12)
+    assert_allclose(
+        res_zero.get_margeff().margeff, res.get_margeff().margeff, rtol=1e-10
+    )
+
+
 @pytest.mark.parametrize("dummy, count", [(True, False), (False, True), (True, True)])
 def test_margeff_dummy_count(margeff_independence, dummy, count):
     # discrete changes: the dummy from 0 to 1, and half the change of the
@@ -5302,7 +5366,7 @@ def test_margeff_dummy_count_binary_multicategory(
 
 @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
 def test_margeff_dummy_count_multicategory_offset(margeff_independence, model_class):
-    # with an offset of the user the discrete changes are not available, as
+    # with an offset of the user the marginal effects are not available, as
     # for a binomial GEE with an offset
     res_bin, _ = margeff_independence["binomial"]
     offset = np.linspace(-0.2, 0.2, len(res_bin.model.endog))
@@ -5311,8 +5375,8 @@ def test_margeff_dummy_count_multicategory_offset(margeff_independence, model_cl
     )
     assert_allclose(mod.offset, offset, rtol=1e-12)
     for res in [mod.fit(), mod_bin.fit()]:
-        for kwargs in [{"dummy": True}, {"count": True}]:
-            with pytest.raises(NotImplementedError, match="offset and exposure"):
+        for kwargs in [{}, {"dummy": True}, {"count": True}]:
+            with pytest.raises(NotImplementedError, match="Margins with offset"):
                 res.get_margeff(**kwargs)
 
 
