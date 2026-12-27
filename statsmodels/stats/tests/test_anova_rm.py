@@ -220,3 +220,14 @@ def test_repeated_measures_aggregate_compare_with_ezANOVA():
     )
 
     assert_frame_equal(ez, df, check_dtype=False)
+
+
+@pytest.mark.parametrize(("subject", "factor"), [("id", "Aid"), ("S", "A")])
+def test_subject_name_is_part_of_a_term(subject, factor):
+    # The terms are strings such as "C(side, Sum)". Factors were left out of
+    # the table if the name of the subject column occurred anywhere in them.
+    expected = AnovaRM(data, "DV", "id", within=["A", "B", "D"]).fit().anova_table
+    df = data.rename(columns={"id": subject, "A": factor})
+    res = AnovaRM(df, "DV", subject, within=[factor, "B", "D"]).fit()
+    expected.index = expected.index.str.replace("A", factor)
+    assert_frame_equal(res.anova_table, expected)

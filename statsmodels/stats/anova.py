@@ -957,6 +957,11 @@ class AnovaRM:
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+    .. versionchanged:: 0.16.0
+
+       The Anova table includes the factors whose name contains the name of the
+       ``subject`` column. They were left out before.
+
     References
     ----------
     .. [1] Rutherford, Andrew. Anova and ANCOVA: a GLM approach. John Wiley & Sons, 2011.
@@ -1087,7 +1092,10 @@ class AnovaRM:
         anova_table = pd.DataFrame(np.zeros((0, 4)), columns=columns)
 
         for key in term_slices:
-            if self.subject not in str(key) and str(key) not in ("Intercept", "1"):
+            if subject not in str(key).split(":") and str(key) not in (
+                "Intercept",
+                "1",
+            ):
                 #  Independent variables are orthogonal
                 ssr1, df_resid1 = _ssr_reduced_model(y, x, term_slices, params, [key])
                 df1 = df_resid1 - df_resid
