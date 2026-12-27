@@ -388,11 +388,6 @@ class RegressionModel(base.LikelihoodModel):
 
     _fit_collinear_supported = True
 
-    def _collinear_exog(self):
-        # collinear columns are those of the whitened design, which can have
-        # more of them than exog if weights are zero
-        return self.wexog
-
     def __init__(self, endog, exog, **kwargs):
         # set via kwargs by WLS/GLS in _handle_data, None otherwise
         self.weights: Float64Array | None = None
@@ -862,10 +857,7 @@ class RegressionModel(base.LikelihoodModel):
                 "The design matrix is rank-deficient. "
                 "The model parameters are not uniquely determined."
             )
-            # lazy import, the stats package imports this module
-            from statsmodels.stats.multicollinearity import collinear_index
-
-            names = [self.exog_names[i] for i in collinear_index(self.wexog)[0]]
+            names = [self.exog_names[i] for i in self._collinear_columns(1e-7)[0]]
             if names:
                 msg += (
                     f" The columns {', '.join(names)} are collinear with "
@@ -2271,9 +2263,6 @@ class GLSAR(GLS):
     >>> model2.rho
     array([-0.60479146, -0.85841922])
     """
-    # the whitening depends on the parameters through rho
-    _fit_collinear_supported = False
-
     def __init__(
         self, endog, exog=None, rho=1, missing="none", hasconst=None, **kwargs
     ):
@@ -2312,6 +2301,7 @@ class GLSAR(GLS):
             super().__init__(
                 endog, exog, missing=missing, hasconst=hasconst, **kwargs
             )
+        self._init_keys.append("rho")
 
     def iterative_fit(self, maxiter=3, rtol=1e-4, **kwargs):
         """
@@ -3216,12 +3206,6 @@ class RegressionResults(base.LikelihoodModelResults):
             return np.nan
         if self.cov_type != "nonrobust":
             # with heteroscedasticity or correlation robustness
-            aliased = getattr(self, "aliased", None)
-            if aliased is not None and aliased.any():
-                # fit_collinear dropped columns, which can include the
-                # constant, the test is that of the model without them
-                self._cache["f_pvalue"] = self.results_constrained.f_pvalue
-                return self.results_constrained.fvalue
             k_params = self.normalized_cov_params.shape[0]
             mat = np.eye(k_params)
             const_idx = self.model.data.const_idx

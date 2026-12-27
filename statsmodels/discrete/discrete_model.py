@@ -923,9 +923,6 @@ class MultinomialModel(BinaryModel):
     # the offset is ignored
     _row_inputs = ()
 
-    # the parameters are a matrix, with one column for each outcome
-    _fit_collinear_supported = False
-
     def _handle_data(self, endog, exog, missing, hasconst, **kwargs):
         if data_tools._is_using_ndarray_type(endog, None):
             endog_dummies, ynames = _numpy_to_dummies(endog)

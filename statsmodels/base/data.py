@@ -124,6 +124,8 @@ class ModelData:
 
         self.const_idx = None
         self.k_constant = 0
+        # used by LikelihoodModel.fit_collinear to create the model again
+        self._hasconst = hasconst
         self._handle_constant(hasconst)
         self._check_integrity()
         self._cache = {}

@@ -2633,7 +2633,7 @@ def spec_white(resid, exog):
     exog = x[:, i0] * x[:, i1]
     exog = exog[:, np.ptp(exog, axis=0) != 0]
 
-    # collinearity check - see _fit_collinear
+    # collinearity check
     atol = 1e-14
     rtol = 1e-13
     tol = atol + rtol * exog.var(0)

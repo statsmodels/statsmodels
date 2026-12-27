@@ -74,7 +74,7 @@ class GenericZeroInflated(CountModel):
     # the zero-inflated Poisson estimate with alpha = 0 if that is better
     _fit_log_alpha = False
 
-    # the parameters of the inflation model are before those of exog
+    # exog_infl can have collinear columns, too
     _fit_collinear_supported = False
 
     def __init__(

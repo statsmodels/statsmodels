@@ -644,6 +644,11 @@ class TruncatedLFNegativeBinomialP(TruncatedLFGeneric):
         self.result_class_reg = L1TruncatedLFGenericResults
         self.result_class_reg_wrapper = L1TruncatedLFGenericResultsWrapper
 
+    def _get_init_kwds(self):
+        kwds = super()._get_init_kwds()
+        kwds["p"] = self.model_main.parameterization
+        return kwds
+
     def _predict_mom_trunc0(self, params, mu):
         """
         Predict mean and variance of zero-truncated distribution
@@ -757,6 +762,11 @@ class TruncatedLFGeneralizedPoisson(TruncatedLFGeneric):
         self.result_class_wrapper = TruncatedLFGenericResultsWrapper
         self.result_class_reg = L1TruncatedLFGenericResults
         self.result_class_reg_wrapper = L1TruncatedLFGenericResultsWrapper
+
+    def _get_init_kwds(self):
+        kwds = super()._get_init_kwds()
+        kwds["p"] = self.model_main.parameterization + 1
+        return kwds
 
     def _get_start_params(self):
         # The generic start values are the estimates of the untruncated model
@@ -1128,7 +1138,7 @@ class HurdleCountModel(CountModel):
     # get_prediction uses the delta method
     _mean_by_delta = True
 
-    # two models with their own parameters use exog
+    # the init keywords do not include the distributions
     _fit_collinear_supported = False
 
     def __init__(self, endog, exog, offset=None,
