@@ -72,6 +72,8 @@ class ResultsBunch(dict):
 class FleissKappaResults:
     """Results for Fleiss' kappa test of kappa = 0.
 
+    .. versionadded:: 0.16.0
+
     Attributes
     ----------
     statistic : float
@@ -307,6 +309,10 @@ def fleiss_kappa(table, method="fleiss", return_results=False):
         Assumes subjects in rows, and categories in columns. Convert raw
         data into this format by using
         :func:`statsmodels.stats.inter_rater.aggregate_raters`.
+
+        .. versionchanged:: 0.16.0
+
+           A table with no subject or no rating raises a ValueError.
     method : str, optional
         Method 'fleiss' returns Fleiss' kappa which uses the sample margin
         to define the chance outcome.
@@ -340,6 +346,8 @@ def fleiss_kappa(table, method="fleiss", return_results=False):
         not be used to form a confidence interval. The one-sided p value
         is for kappa > 0, the upper tail ``P(Z >= zvalue)``.
 
+        .. versionadded:: 0.16.0
+
     Returns
     -------
     kappa : float or FleissKappaResults
@@ -349,8 +357,9 @@ def fleiss_kappa(table, method="fleiss", return_results=False):
     Raises
     ------
     ValueError
-        If the table is not 2-d, if the subjects do not all have the same
-        number of ratings, or if the method is not known.
+        If the table is not 2-d, if it has no subject or no rating, if
+        the subjects do not all have the same number of ratings, or if
+        the method is not known.
     TypeError
         If the method is not a string.
 
