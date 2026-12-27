@@ -624,6 +624,9 @@ class ModelData:
     def attach_rows(self, result):
         return result
 
+    def attach_in_sample(self, result):
+        return result
+
     def attach_dates(self, result):
         return result
 
@@ -757,6 +760,21 @@ class PandasData(ModelData):
             out.columns = self.ynames
         out.index = self.row_labels[-len(result) :]
         return out
+
+    def attach_in_sample(self, result):
+        # predictions for the data of the model, labelled as those for a
+        # pandas exog. Other results, for example the Bunch of PHReg, are
+        # returned unchanged.
+        index = self.row_labels
+        if (
+            index is None
+            or not isinstance(result, np.ndarray)
+            or result.ndim not in (1, 2)
+            or len(index) != len(result)
+        ):
+            return result
+        klass = Series if result.ndim == 1 else DataFrame
+        return klass(result, index=index)
 
     def attach_dates(self, result):
         squeezed = result.squeeze()
