@@ -1,0 +1,7 @@
+- With pandas data, more results of time series models are Series or
+  DataFrames. They were arrays. These are ``zvalues``, ``cov_params_approx``
+  and the variance of the predictions of ``ETSModel``, ``resid_corr`` and the
+  parts of ``stderr``, ``tvalues`` and ``pvalues`` of ``VAR``, for example
+  ``stderr_dt``, the p-value of ``t_test`` of predictions, and
+  ``coefficients_of_determination`` of ``DynamicFactor``. Use ``iloc`` to
+  select by position. :pr:`12615`
