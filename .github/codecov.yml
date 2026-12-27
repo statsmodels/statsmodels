@@ -2,7 +2,9 @@ codecov:
   branch: main
   notify:
     require_ci_to_pass: no
-    after_n_builds: 1
+    # The number of jobs that upload coverage, see tools/ci/README.md. With a
+    # lower number, the status is computed before all reports are uploaded.
+    after_n_builds: 6
 
 comment: off
 
