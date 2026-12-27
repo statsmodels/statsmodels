@@ -3784,6 +3784,7 @@ class MNLogit(MultinomialModel):
             # represented exactly as int64 and stay floats.
             categories = categories.astype(int)
         self._endog_categories = categories
+        self.data.category_names = categories
         ynames = self._ynames_map
         ynames = MultinomialResults._maybe_convert_ynames_int(ynames)
         # use range below to ensure sortedness
@@ -5974,6 +5975,10 @@ class DiscreteResults(base.LikelihoodModelResults):
         """
         Response residuals. The response residuals are defined as
         `endog - predict()`, where predict is the predicted mean.
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
         """
         return self.model.endog - self.predict()
 
@@ -5982,6 +5987,10 @@ class DiscreteResults(base.LikelihoodModelResults):
         """
         Pearson residuals defined as response residuals divided by standard
         deviation implied by the model.
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
         """
         var_ = np.asarray(self.predict(which="var"))
         return self.resid_response / np.sqrt(var_)
@@ -6020,6 +6029,10 @@ class DiscreteResults(base.LikelihoodModelResults):
         With a robust ``cov_type`` it is the covariance of the parameter
         estimates times the negative Hessian. It is used by the Takeuchi and
         the generalized BIC information criteria in `info_criteria`.
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data. It was an array.
         """
         return pinfer.im_ratio(self)
 
@@ -6695,6 +6708,10 @@ class PoissonResults(CountResults):
         where :math:`\\mu_i = \\exp(x_i^\\prime \\beta)` is the fitted mean,
         including the offset and exposure of the model, which is also the
         variance of the Poisson distribution.
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
         """
         # Pearson residuals
         p = self.predict()  # fittedvalues is still linear
@@ -7201,6 +7218,11 @@ class MultinomialResults(DiscreteResults):
         where :math:`y` is the nobs x J indicator matrix of the observed
         categories and :math:`p` are the predicted probabilities. The
         residuals are a nobs x J array.
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data, with the columns of ``predict``. It
+           was an array.
         """
         # `endog` holds the 1-dim category codes for the multinomial models,
         # so the base class version does not conform with `predict`. `wendog`
@@ -7301,96 +7323,108 @@ class L1MultinomialResults(MultinomialResults):
 # Results Wrappers
 
 
-class OrderedResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(OrderedResultsWrapper, OrderedResults)
-
-
-class CountResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(CountResultsWrapper, CountResults)
-
-
-class NegativeBinomialResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(NegativeBinomialResultsWrapper, NegativeBinomialResults)
-
-
-class NegativeBinomialPResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(NegativeBinomialPResultsWrapper, NegativeBinomialPResults)
-
-
-class GeneralizedPoissonResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(GeneralizedPoissonResultsWrapper, GeneralizedPoissonResults)
-
-
-class PoissonResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(PoissonResultsWrapper, PoissonResults)
-
-
-class L1CountResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-class L1PoissonResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(L1PoissonResultsWrapper, L1PoissonResults)
-
-
-class L1NegativeBinomialResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(L1NegativeBinomialResultsWrapper, L1NegativeBinomialResults)
-
-
-class L1GeneralizedPoissonResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(L1GeneralizedPoissonResultsWrapper, L1GeneralizedPoissonResults)
-
-
-class BinaryResultsWrapper(lm.RegressionResultsWrapper):
+class _DiscreteResultsWrapper(lm.RegressionResultsWrapper):
     _attrs = {
-        "resid_dev": "rows",
-        "resid_generalized": "rows",
+        "im_ratio": "cov",
         "resid_pearson": "rows",
         "resid_response": "rows",
     }
     _wrap_attrs = wrap.union_dicts(lm.RegressionResultsWrapper._wrap_attrs, _attrs)
 
 
+class OrderedResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(OrderedResultsWrapper, OrderedResults)
+
+
+class CountResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(CountResultsWrapper, CountResults)
+
+
+class NegativeBinomialResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(NegativeBinomialResultsWrapper, NegativeBinomialResults)
+
+
+class NegativeBinomialPResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(NegativeBinomialPResultsWrapper, NegativeBinomialPResults)
+
+
+class GeneralizedPoissonResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(GeneralizedPoissonResultsWrapper, GeneralizedPoissonResults)
+
+
+class PoissonResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(PoissonResultsWrapper, PoissonResults)
+
+
+class L1CountResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+class L1PoissonResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(L1PoissonResultsWrapper, L1PoissonResults)
+
+
+class L1NegativeBinomialResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(L1NegativeBinomialResultsWrapper, L1NegativeBinomialResults)
+
+
+class L1GeneralizedPoissonResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(L1GeneralizedPoissonResultsWrapper, L1GeneralizedPoissonResults)
+
+
+class BinaryResultsWrapper(_DiscreteResultsWrapper):
+    _attrs = {
+        "resid_dev": "rows",
+        "resid_generalized": "rows",
+    }
+    _wrap_attrs = wrap.union_dicts(_DiscreteResultsWrapper._wrap_attrs, _attrs)
+
+
 wrap.populate_wrapper(BinaryResultsWrapper, BinaryResults)
 
 
-class L1BinaryResultsWrapper(lm.RegressionResultsWrapper):
+class L1BinaryResultsWrapper(BinaryResultsWrapper):
     pass
 
 
 wrap.populate_wrapper(L1BinaryResultsWrapper, L1BinaryResults)
 
 
-class MultinomialResultsWrapper(lm.RegressionResultsWrapper):
-    _attrs = {"resid_misclassified": "rows"}
-    _wrap_attrs = wrap.union_dicts(lm.RegressionResultsWrapper._wrap_attrs, _attrs)
+class MultinomialResultsWrapper(_DiscreteResultsWrapper):
+    _attrs = {
+        "fittedvalues": "categories",
+        "resid_misclassified": "rows",
+        "resid_pearson": "categories",
+        "resid_response": "categories",
+    }
+    _wrap_attrs = wrap.union_dicts(_DiscreteResultsWrapper._wrap_attrs, _attrs)
     _methods = {"conf_int": "multivariate_confint"}
     _wrap_methods = wrap.union_dicts(
         lm.RegressionResultsWrapper._wrap_methods, _methods
@@ -7400,7 +7434,7 @@ class MultinomialResultsWrapper(lm.RegressionResultsWrapper):
 wrap.populate_wrapper(MultinomialResultsWrapper, MultinomialResults)
 
 
-class L1MultinomialResultsWrapper(lm.RegressionResultsWrapper):
+class L1MultinomialResultsWrapper(MultinomialResultsWrapper):
     pass
 
 

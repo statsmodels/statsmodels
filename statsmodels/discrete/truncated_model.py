@@ -24,6 +24,7 @@ from statsmodels.discrete.discrete_model import (
     NegativeBinomialP,
     Poisson,
     _discrete_results_docs,
+    _DiscreteResultsWrapper,
     _l1_results_attr,
     _validate_l1_method,
 )
@@ -31,7 +32,6 @@ from statsmodels.distributions.discrete import (
     truncatednegbin,
     truncatedpoisson,
 )
-import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import (
     array_like,
@@ -1784,7 +1784,7 @@ class L1TruncatedLFGenericResults(L1CountResults, TruncatedLFGenericResults):
     pass
 
 
-class TruncatedLFGenericResultsWrapper(lm.RegressionResultsWrapper):
+class TruncatedLFGenericResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
@@ -1792,7 +1792,7 @@ wrap.populate_wrapper(TruncatedLFGenericResultsWrapper,
                       TruncatedLFGenericResults)
 
 
-class L1TruncatedLFGenericResultsWrapper(lm.RegressionResultsWrapper):
+class L1TruncatedLFGenericResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
@@ -1882,7 +1882,7 @@ class L1HurdleCountResults(HurdleCountResults):
             return np.sqrt(np.diag(self.cov_params()))
 
 
-class HurdleCountResultsWrapper(lm.RegressionResultsWrapper):
+class HurdleCountResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
@@ -1890,7 +1890,7 @@ wrap.populate_wrapper(HurdleCountResultsWrapper,
                       HurdleCountResults)
 
 
-class L1HurdleCountResultsWrapper(lm.RegressionResultsWrapper):
+class L1HurdleCountResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
