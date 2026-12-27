@@ -252,6 +252,88 @@ def test_bootstrap_wls_weights_each_model(which):
     assert_allclose(result.params, expected, rtol=1e-10)
 
 
+@pytest.mark.parametrize("name", ["offset", "freq_weights", "var_weights"])
+def test_bootstrap_glm_row_data(name):
+    # The offset and the weights are resampled together with the rows.
+    treatment = np.repeat([0.0, 1.0], 5)
+    mediator = np.array([0, 1, 0.5, 2, -1, 1, 1.5, 3, 0, 2])
+    x = np.column_stack((np.ones_like(treatment), treatment, mediator))
+    y = np.array([1, 3, 1.5, 4, -1, 4, 5, 7, 3, 10])
+    values = np.array([1, 2, 1, 2, 1, 1, 2, 1, 2, 4])
+    model = Mediation(
+        sm.GLM(y, x, **{name: values}),
+        sm.OLS(mediator, x[:, :2]),
+        exposure=(1, 1),
+        mediator=2,
+    )
+    result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    # The bootstrap draws the outcome rows first. Without an interaction, the
+    # direct effect is the exposure coefficient of the least squares problem
+    # on those rows.
+    rows = np.random.default_rng(42).integers(0, len(y), len(y))
+    x, y, values = x[rows], y[rows], values[rows]
+    if name == "offset":
+        coef = np.linalg.lstsq(x, y - values, rcond=None)[0]
+    else:
+        scale = np.sqrt(values)
+        coef = np.linalg.lstsq(x * scale[:, None], y * scale, rcond=None)[0]
+    assert_allclose(result.ADE_avg[0], coef[1], rtol=1e-8)
+
+
+@pytest.mark.parametrize("vc_formula", [None, {"cl": "0 + C(cl)"}])
+def test_bootstrap_mixedlm_groups(vc_formula):
+    # The groups and the variance components are resampled with the rows.
+    rs = np.random.default_rng(8723)
+    n_groups = 25
+    groups = np.repeat(np.arange(n_groups), 8)
+    cl = np.tile(np.repeat([0, 1], 4), n_groups)
+    treat = rs.standard_normal(len(groups))
+    med = 0.7 * treat + rs.standard_normal(len(groups))
+    y = med + 0.5 * treat + 2 * rs.standard_normal(n_groups)[groups]
+    y += rs.standard_normal((n_groups, 2))[groups, cl]
+    y += 0.5 * rs.standard_normal(len(groups))
+    df = pd.DataFrame({"y": y, "treat": treat, "med": med, "g": groups, "cl": cl})
+    # shuffled, the rows of a group are not next to each other
+    df = df.sample(frac=1, random_state=0).reset_index(drop=True)
+
+    def outcome_model(data):
+        fml = "y ~ treat + med"
+        return sm.MixedLM.from_formula(fml, data, groups="g", vc_formula=vc_formula)
+
+    mediator_model = sm.OLS.from_formula("med ~ treat", df)
+    model = Mediation(outcome_model(df), mediator_model, "treat", "med")
+    result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    rows = np.random.default_rng(42).integers(0, len(df), len(df))
+    expected = outcome_model(df.iloc[rows].reset_index(drop=True)).fit()
+    assert_allclose(result.ADE_avg[0], expected.params["treat"], rtol=1e-6)
+
+
+def test_bootstrap_phreg():
+    # The bootstrap raised a TypeError for a PHReg model without weights. The
+    # status has to be resampled together with the rows.
+    rs = np.random.default_rng(8723)
+    n = 60
+    x = rs.normal(size=(n, 2))
+    time = rs.exponential(size=n)
+    status = rs.integers(0, 2, n)
+    model = Mediation(
+        sm.PHReg(time, x, status=status),
+        sm.OLS(x[:, 1], x[:, :1]),
+        exposure=(0, 0),
+        mediator=1,
+        outcome_predict_kwargs={"pred_only": True},
+    )
+    result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    # The predictions are log hazard ratios, so the direct effect is the
+    # coefficient of the exposure.
+    rows = np.random.default_rng(42).integers(0, n, n)
+    expected = sm.PHReg(time[rows], x[rows], status=status[rows]).fit()
+    assert_allclose(result.ADE_avg[0], expected.params[0], rtol=1e-8)
+
+
 def test_mediation_boot_rng_reproducible_and_varies():
     # An int/array seed should behave like check_random_state everywhere
     # else in statsmodels: reproducible across calls, and each of the
