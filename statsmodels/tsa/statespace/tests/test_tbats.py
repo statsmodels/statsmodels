@@ -1696,6 +1696,40 @@ def test_bats_model():
     assert no_season._model_name() == "BATS(1, {0,0}, -)"
 
 
+@pytest.mark.parametrize("order", [(1, 0), (0, 1), (2, 1)])
+@pytest.mark.parametrize("concentrate_scale", [True, False])
+@pytest.mark.parametrize("model", [BATSModel, TBATSModel])
+@pytest.mark.matplotlib
+def test_components_arma(order, concentrate_scale, model, close_figures):
+    # The ARMA parameters come after one gamma for each period in BATS, and
+    # two in TBATS
+    endog = np.array(RESULTS_BATS_R["usacc"]["y"], dtype=float)
+    kwargs = {"harmonics": [2]} if model is TBATSModel else {}
+    mod = model(
+        endog,
+        periods=[12],
+        trend=True,
+        damped_trend=True,
+        order=order,
+        concentrate_scale=concentrate_scale,
+        **kwargs,
+    )
+    params = np.r_[0.3, 0.01, 0.95, np.full(mod.k_gamma, 0.001)]
+    params = np.r_[params, [0.4, 0.2, 0.3][: sum(order)]]
+    if not concentrate_scale:
+        params = np.r_[params, 1e5]
+    res = mod.smooth(params, cov_type="none")
+    components = res.components
+    # d_t is what is left of y_t after phi, the level, trend and seasonal
+    # components of t - 1
+    before = np.real(res.filter_results.predicted_state[:, :-1])
+    w = np.real(mod["w"][0])
+    k = mod.k_seed_states
+    expected = endog - w[:k] @ before[:k]
+    assert_allclose(components[:, -1], expected, rtol=1e-8, atol=1e-8)
+    assert len(res.plot_components().axes) == 5
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [

@@ -1614,13 +1614,7 @@ class TBATSResults(MLEResults):
             offset += design.size
         p, q = model.order
         if p + q:
-            start = (
-                model.box_cox
-                + 1
-                + model.trend
-                + model.damped_trend
-                + 2 * model.k_periods
-            )
+            start = model.box_cox + 1 + model.trend + model.damped_trend + model.k_gamma
             arma = np.real(self.params[start : start + p + q])
             s = slice(model._ar_state_offset, model._ma_state_offset + q)
             error = np.real(self.filter_results.forecasts_error[0])
