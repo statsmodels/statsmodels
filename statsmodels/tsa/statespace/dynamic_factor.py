@@ -6,6 +6,7 @@ License: Simplified-BSD
 """
 
 import numpy as np
+import pandas as pd
 
 import statsmodels.base.wrapper as wrap
 from statsmodels.multivariate.pca import PCA
@@ -1219,12 +1220,17 @@ class DynamicFactorResults(MLEResults):
 
         Returns
         -------
-        coefficients_of_determination : ndarray
-            A `k_endog` x `k_factors` array, where
-            `coefficients_of_determination[i, j]` represents the :math:`R^2`
-            value from a regression of endogenous variable `i` on factor `j`
-            and a constant. The smoothed factors are used if available,
-            otherwise the filtered factors.
+        coefficients_of_determination : ndarray or DataFrame
+            A `k_endog` x `k_factors` array, where the entry in row `i` and
+            column `j` is the :math:`R^2` value from a regression of
+            endogenous variable `i` on factor `j` and a constant. The
+            smoothed factors are used if available, otherwise the filtered
+            factors. For pandas data, a DataFrame with the endogenous
+            variables as the index and the factors as the columns.
+
+            .. versionchanged:: 0.16.0
+
+               This is a DataFrame for pandas data. It was always an ndarray.
 
         See Also
         --------
@@ -1241,6 +1247,12 @@ class DynamicFactorResults(MLEResults):
                 endog = self.filter_results.endog[j]
                 coefficients[j, i] = OLS(endog, exog).fit().rsquared
 
+        if _is_using_pandas(self.model.data.orig_endog, None):
+            return pd.DataFrame(
+                coefficients,
+                index=self.model.endog_names,
+                columns=self.model.state_names[:spec.k_factors],
+            )
         return coefficients
 
     def plot_coefficients_of_determination(self, endog_labels=None,
@@ -1289,7 +1301,8 @@ class DynamicFactorResults(MLEResults):
             endog_labels = spec.k_endog <= 5
 
         # Plot the coefficients of determination
-        coefficients_of_determination = self.coefficients_of_determination
+        coefficients_of_determination = np.asarray(
+            self.coefficients_of_determination)
         plot_idx = 1
         locations = np.arange(spec.k_endog)
         for coeffs in coefficients_of_determination.T:
