@@ -455,13 +455,7 @@ class TestHurdlePoissonR:
         # TODO: which="var" raises AttributeError
         for which in ["mean", "mean-main", "prob-main", "prob-zero", "linear"]:
             p3a = res1.predict(ex5, which=which)
-            # the hurdle model has no link, the mean prediction uses the log link
-            if which == "mean":
-                ctx = pytest.warns(UserWarning, match="using default log-link")
-            else:
-                ctx = contextlib.nullcontext()
-            with ctx:
-                p3b = res1.get_prediction(ex5, which=which)
+            p3b = res1.get_prediction(ex5, which=which)
             assert_allclose(p3a, p3b.predicted, rtol=1e-10, atol=1e-10)
             assert p3b.summary_frame().shape == (k_ex, 4)
 

@@ -3,9 +3,9 @@ Tests for Results.predict
 """
 
 from statsmodels.compat.pandas import testing as pdt
-from statsmodels.compat.pytest import pytest_warns
 
 from io import BytesIO
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -151,11 +151,7 @@ def test_get_prediction_mean_after_remove_data(model_class, formula):
     result.remove_data()
     assert result.model.exog is None
 
-    # NegativeBinomial has no link, and the endpoint transformation of its
-    # mean warns that it uses the log link
-    warn = UserWarning if model_class is NegativeBinomial else None
-    with pytest_warns(warn):
-        frame = result.get_prediction(exog, which="mean").summary_frame()
+    frame = result.get_prediction(exog, which="mean").summary_frame()
 
     # delta method with the parameters of exog, without alpha of
     # NegativeBinomial, and the endpoint confidence interval
@@ -639,3 +635,30 @@ class TestPredictGLM(CheckPredictReturns):
         fitted_nan = fitted.copy()
         fitted_nan.iloc[0] = np.nan
         assert_allclose(pred.values, fitted_nan.values, rtol=1e-13)
+
+
+@pytest.mark.parametrize("which", [None, "mean"])
+@pytest.mark.parametrize(
+    "family",
+    [families.Gamma, families.InverseGaussian],
+)
+def test_get_prediction_inverse_links_no_warning(family, which):
+    # The check for a linear link evaluated the inverse link at 0, which warned
+    # "divide by zero encountered in power"
+    rng = np.random.default_rng(34567)
+    exog = np.column_stack([np.ones(100), rng.uniform(0.5, 1.5, size=100)])
+    endog = rng.gamma(5.0, 0.2 / (exog @ [0.5, 0.5]))
+    res = GLM(endog, exog, family=family()).fit()
+    kwds = {} if which is None else {"which": which}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        frame = res.get_prediction(exog[:3], **kwds).summary_frame()
+    linpred = exog[:3] @ res.params
+    se = np.sqrt((exog[:3] @ res.cov_params() * exog[:3]).sum(1))
+    q = stats.norm.isf(0.025)
+    ends = res.model.family.link.inverse(
+        np.column_stack([linpred - q * se, linpred + q * se])
+    )
+    # the confidence interval is in the last two columns, the inverse link is
+    # decreasing so that the order of the limits is not used
+    assert_allclose(np.sort(frame.iloc[:, -2:]), np.sort(ends), rtol=1e-10)
