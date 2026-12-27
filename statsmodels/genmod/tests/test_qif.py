@@ -732,3 +732,10 @@ def test_formula_environment():
 
     assert_allclose(result_direct.params, result_formula.params)
     assert_allclose(result_direct.bse, result_formula.bse)
+
+
+def test_scale_is_python_float():
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(40, 2))
+    res = QIF(rng.normal(size=40), x, groups=np.repeat(np.arange(10), 4)).fit()
+    assert type(res.scale) is float

@@ -23,6 +23,7 @@ from statsmodels.stats.weightstats import (
     _zconfint_generic,
     _zstat_generic,
 )
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, match_by_labels, string_like
 from statsmodels.tools._validation.validation import _check_complex
 
@@ -230,6 +231,7 @@ class RankCompareResult(LimitedIterationMixin[float]):
     df: float | None
     use_t: bool
 
+    @_returns_python_scalars
     def conf_int(self, value=None, alpha=0.05, alternative="two-sided"):
         """
         Confidence interval for probability that sample 1 has larger values
@@ -261,6 +263,13 @@ class RankCompareResult(LimitedIterationMixin[float]):
         upper : float or ndarray
             Upper confidence limit. This is inf for the one-sided alternative
             "larger".
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The infinite limit of a one-sided interval has the shape of the other
+           limit. It was a scalar.
 
         """
 
@@ -390,6 +399,7 @@ class RankCompareResult(LimitedIterationMixin[float]):
         )
         return res
 
+    @_returns_python_scalars
     def confint_lintransf(self, const=-1, slope=2, alpha=0.05,
                           alternative="two-sided"):
         """
@@ -424,6 +434,13 @@ class RankCompareResult(LimitedIterationMixin[float]):
             Upper confidence limit. This is inf for the one-sided alternative
             "larger".
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The infinite limit of a one-sided interval has the shape of the other
+           limit. It was a scalar.
+
         """
 
         low_p, upp_p = self.conf_int(alpha=alpha, alternative=alternative)
@@ -433,6 +450,7 @@ class RankCompareResult(LimitedIterationMixin[float]):
             low, upp = upp, low
         return low, upp
 
+    @_returns_python_scalars
     def effectsize_normal(self, prob=None):
         """
         Cohen's d, standardized mean difference under normality assumption
@@ -820,6 +838,7 @@ class JonckheereTerpstraResult(NamedTuple):
     tau: float
 
 
+@_returns_python_scalars
 def jonckheere_terpstra(samples, alternative="larger"):
     """
     Jonckheere-Terpstra test for ordered k-sample alternatives.
@@ -1007,6 +1026,7 @@ def jonckheere_terpstra(samples, alternative="larger"):
     )
 
 
+@_returns_python_scalars
 def prob_larger_continuous(distr1, distr2):
     """
     Probability indicating that distr1 is stochastically larger than distr2
@@ -1038,7 +1058,7 @@ def prob_larger_continuous(distr1, distr2):
     >>> from scipy import stats
     >>> from statsmodels.stats.nonparametric import prob_larger_continuous
     >>> prob_larger_continuous(stats.norm, stats.t(5))
-    np.float64(0.5)
+    0.5
 
     which is the same as
 
@@ -1048,13 +1068,14 @@ def prob_larger_continuous(distr1, distr2):
     distribution 1 with smaller mean (loc) than distribution 2
 
     >>> prob_larger_continuous(stats.norm, stats.norm(loc=1))
-    np.float64(0.23975)
+    0.23975
 
     """
 
     return distr1.expect(distr2.cdf)
 
 
+@_returns_python_scalars
 def cohensd2problarger(d):
     """
     Convert Cohen's d effect size to stochastically-larger-probability

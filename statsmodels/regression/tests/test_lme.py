@@ -4447,3 +4447,12 @@ def test_exog_re_integer_columns():
     assert_allclose(res.params, expected.params, rtol=1e-10)
     assert_equal(list(res.params.index[2:]), ["0 Var", "0 x 1 Cov", "1 Var"])
     assert "0 x 1 Cov" in str(res.summary())
+
+
+@pytest.mark.parametrize("reml", [True, False])
+def test_scale_is_python_float(reml):
+    rng = np.random.default_rng(0)
+    groups = np.repeat(np.arange(20), 4)
+    y = rng.normal(size=20)[groups] + rng.normal(size=80)
+    res = MixedLM(y, np.ones((80, 1)), groups).fit(reml=reml)
+    assert type(res.scale) is float

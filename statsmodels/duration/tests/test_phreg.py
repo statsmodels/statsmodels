@@ -884,6 +884,41 @@ def test_groups_invalid():
         mod.robust_covariance(res.params)
 
 
+@pytest.mark.parametrize("use_formula", [False, True])
+def test_groups_missing_rows(use_formula):
+    # groups with one value for each row of the data, when the model drops the
+    # rows with missing values
+    rng = np.random.default_rng(20261225)
+    nobs = 100
+    data = pd.DataFrame(
+        {
+            "time": rng.exponential(size=nobs),
+            "x1": rng.standard_normal(nobs),
+            "x2": rng.standard_normal(nobs),
+            "status": rng.integers(0, 2, size=nobs).astype(float),
+            "cluster": np.repeat(np.arange(20), 5),
+        }
+    )
+    data.loc[[3, 40], "x1"] = np.nan
+    data.loc[10, "status"] = np.nan
+    data.loc[50, "time"] = np.nan
+    clean = data.dropna()
+
+    def model(df):
+        if use_formula:
+            return PHReg.from_formula("time ~ x1 + x2", df, status="status")
+        return PHReg(df["time"], df[["x1", "x2"]], status=df["status"])
+
+    res = model(data).fit(groups=data["cluster"])
+    res_clean = model(clean).fit(groups=clean["cluster"])
+    assert_allclose(res.bse, res_clean.bse, rtol=1e-12)
+    # groups that already have one value for each observation used
+    res_used = model(data).fit(groups=clean["cluster"])
+    assert_allclose(res_used.bse, res_clean.bse, rtol=1e-12)
+    with pytest.raises(ValueError, match="groups has 99 rows"):
+        model(data).fit(groups=data["cluster"][:-1])
+
+
 
 def test_predict_arguments():
     # The predictions from their definitions

@@ -52,7 +52,7 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.genmod.generalized_linear_model import _one_column_as_1d
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools import data as data_tools, tools
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -1262,6 +1262,14 @@ class CountModel(DiscreteModel):
         dt = np.promote_types(self.exog.dtype, np.float64)
         self.exog = np.asarray(self.exog, dt)
 
+    @cache_readonly
+    def link(self):
+        """The log link, which maps the linear predictor to the mean"""
+        from statsmodels.genmod.families import links
+
+        link = links.Log()
+        return link
+
     def _check_inputs(self, offset, exposure, endog):
         if offset is not None and offset.shape[0] != endog.shape[0]:
             raise ValueError("offset is not the same length as endog")
@@ -1917,6 +1925,10 @@ class Poisson(CountModel):
            optimization of the transformed model, NaN if its optimizer does
            not count them. Before, it was that of the fit that creates the
            results instance, and ``mle_retvals["fcall"]`` was always NaN.
+
+           Redundant constraints, which are implied by the others, do not
+           change the results. Before, the parameters could be wrong, for
+           example zero, or a ValueError was raised.
         """
 
         # constraints = (R, q)
@@ -1957,7 +1969,8 @@ class Poisson(CountModel):
             res._results.normalized_cov_params = cov  # assume scale=1
         else:
             res._results.normalized_cov_params = None
-        k_constr = len(q)
+        # without redundant constraints
+        k_constr = int(np.linalg.matrix_rank(R))
         # not those of the unconstrained model adjusted by k_constr, whose exog
         # can be collinear or have more columns than observations
         res._results.df_resid = res_constr.df_resid
@@ -5837,7 +5850,7 @@ class DiscreteResults(base.LikelihoodModelResults):
         """
         McFadden's pseudo-R-squared. `1 - (llf / llnull)`
         """
-        return 1 - self.llf / self.llnull
+        return 1 - np.divide(self.llf, self.llnull)
 
     @cache_readonly
     def llr(self):
@@ -6015,6 +6028,7 @@ class DiscreteResults(base.LikelihoodModelResults):
         """
         return pinfer.im_ratio(self)
 
+    @_returns_python_scalars
     def info_criteria(self, crit, dk_params=0):
         """
         Return an information criterion for the model
@@ -6148,6 +6162,11 @@ class DiscreteResults(base.LikelihoodModelResults):
             over observation is used.
             If average is False, then the results are the predictions for all
             observations, i.e., same length as ``exog``.
+
+            .. versionchanged:: 0.16.0
+
+               The average of a statistic with one value for each
+               observation has shape (1,). It was a scalar.
         agg_weights : ndarray, optional
             Aggregation weights, only used if average is True.
             The weights are not normalized.
@@ -6155,6 +6174,12 @@ class DiscreteResults(base.LikelihoodModelResults):
             Some predictive statistics like which="prob" are computed at
             values of the response variable. If y_values is not None, then
             it will be used instead of the default set of y_values.
+
+            .. versionchanged:: 0.16.0
+
+               The standard errors of ``Poisson`` have the shape of the
+               predictions if ``y_values`` has one value. They were a column,
+               so that ``tvalues`` and ``conf_int`` were wrong.
 
             **Warning:** ``which="prob"`` for count models currently computes
             the pmf for all y=k up to max(endog). This can be a large array if
@@ -6189,6 +6214,14 @@ class DiscreteResults(base.LikelihoodModelResults):
 
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.
+
+        .. versionchanged:: 0.16.0
+
+           The standard errors and confidence intervals of the mean of the
+           truncated and hurdle models use the delta method. They were those
+           of ``exp(x'b)``, which is not the mean of these models. Those of
+           the linear predictor of the hurdle model use the covariance of the
+           count model instead of the zero model.
         """
         pred_kwds = kwargs
         # y_values is explicit so we can add it to the docstring
@@ -6592,7 +6625,7 @@ class L1CountResults(DiscreteResults):
         # self.trimmed is a boolean array with T/F telling whether or not that
         # entry in params has been set zero'd out.
         self.trimmed = cntfit.mle_retvals["trimmed"]
-        self.nnz_params = (~self.trimmed).sum()
+        self.nnz_params = int((~self.trimmed).sum())
 
         # Set degrees of freedom.  In doing so,
         # adjust for extra parameter in NegativeBinomial nb1 and nb2
@@ -6976,7 +7009,7 @@ class L1BinaryResults(BinaryResults):
         # self.trimmed is a boolean array with T/F telling whether or not that
         # entry in params has been set zero'd out.
         self.trimmed = bnryfit.mle_retvals["trimmed"]
-        self.nnz_params = (~self.trimmed).sum()
+        self.nnz_params = int((~self.trimmed).sum())
         self.df_model = self.nnz_params - 1
         self.df_resid = float(self.model.endog.shape[0] - self.nnz_params)
 
@@ -7263,7 +7296,7 @@ class L1MultinomialResults(MultinomialResults):
         # self.trimmed is a boolean array with T/F telling whether or not that
         # entry in params has been set zero'd out.
         self.trimmed = mlefit.mle_retvals["trimmed"]
-        self.nnz_params = (~self.trimmed).sum()
+        self.nnz_params = int((~self.trimmed).sum())
 
         # Note: J-1 constants
         self.df_model = self.nnz_params - (self.model.J - 1)

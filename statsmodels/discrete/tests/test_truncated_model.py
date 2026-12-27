@@ -455,13 +455,7 @@ class TestHurdlePoissonR:
         # TODO: which="var" raises AttributeError
         for which in ["mean", "mean-main", "prob-main", "prob-zero", "linear"]:
             p3a = res1.predict(ex5, which=which)
-            # the hurdle model has no link, the mean prediction uses the log link
-            if which == "mean":
-                ctx = pytest.warns(UserWarning, match="using default log-link")
-            else:
-                ctx = contextlib.nullcontext()
-            with ctx:
-                p3b = res1.get_prediction(ex5, which=which)
+            p3b = res1.get_prediction(ex5, which=which)
             assert_allclose(p3a, p3b.predicted, rtol=1e-10, atol=1e-10)
             assert p3b.summary_frame().shape == (k_ex, 4)
 
@@ -2146,3 +2140,27 @@ def test_hurdle_invalid_dist_raises(name):
     for value in [None, 1, b"poisson"]:
         with pytest.raises(TypeError, match=f"{name} must be a string"):
             HurdleCountModel(endog, exog, **{name: value})
+
+
+@pytest.mark.parametrize("method", ["fit", "fit_regularized"])
+@pytest.mark.parametrize(
+    "model_class",
+    [
+        TruncatedLFPoisson,
+        TruncatedLFNegativeBinomialP,
+        TruncatedLFGeneralizedPoisson,
+        HurdleCountModel,
+    ],
+)
+def test_margeff_not_implemented(model_class, method):
+    # The truncated models returned the coefficients times the mean of the
+    # truncated distribution, which is not the derivative of that mean
+    endog, exog = _simulate_negbin_counts()
+    kwargs = {"alpha": 0.01} if method == "fit_regularized" else {}
+    with warnings.catch_warnings():
+        # The estimates are not used
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        warnings.simplefilter("ignore", HessianInversionWarning)
+        res = getattr(model_class(endog, exog), method)(disp=0, **kwargs)
+    with pytest.raises(NotImplementedError, match="Marginal effects are not"):
+        res.get_margeff()

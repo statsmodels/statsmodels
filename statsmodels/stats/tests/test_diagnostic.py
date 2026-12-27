@@ -809,6 +809,43 @@ class TestDiagnosticG:
             rtol=1e-10,
         )
 
+    @pytest.mark.parametrize("cov_type", ["HC0", "HC1"])
+    def test_compare_j_cov_type(self, cov_type):
+        jt = smsdia.compare_j(self.res, self.res2, store=True, cov_type=cov_type)
+
+        # sandwich t statistic of the fitted values of res in the second model
+        y = self.res.model.endog
+        x = np.column_stack((self.res.fittedvalues, self.res2.model.exog))
+        nobs, k_vars = x.shape
+        xtxi = np.linalg.inv(x.T @ x)
+        params = xtxi @ x.T @ y
+        resid = y - x @ params
+        cov = xtxi @ (x.T * resid**2) @ x @ xtxi
+        if cov_type == "HC1":
+            cov *= nobs / (nobs - k_vars)
+        tstat = params[0] / np.sqrt(cov[0, 0])
+
+        # inv of the normal equations loses some digits of precision
+        assert_allclose(jt.statistic, tstat, rtol=1e-8)
+        assert_allclose(jt.pvalue, 2 * stats.norm.sf(abs(tstat)), rtol=1e-8)
+        assert_allclose(2 * jt.res_store.dist.sf(abs(tstat)), jt.pvalue, rtol=1e-8)
+
+    def test_compare_j_cov_kwds(self):
+        cov_kwds = {"maxlags": 4}
+        jt = smsdia.compare_j(
+            self.res,
+            self.res2,
+            cov_type="HAC",
+            cov_kwds=cov_kwds,
+            result_object=True,
+        )
+        exog = np.column_stack((self.res.fittedvalues, self.res2.model.exog))
+        res_aux = OLS(self.res.model.endog, exog).fit(
+            cov_type="HAC", cov_kwds=cov_kwds
+        )
+        assert_allclose(jt.statistic, res_aux.tvalues[0], rtol=1e-13)
+        assert_allclose(jt.pvalue, res_aux.pvalues[0], rtol=1e-13)
+
     @pytest.mark.parametrize("comp", [smsdia.compare_cox, smsdia.compare_j])
     def test_compare_error(self, comp, diagnostic_data):
         data = diagnostic_data
@@ -4038,3 +4075,13 @@ def test_recursive_residuals_whitened(kind, sort):
         assert_allclose(result[1][-1], res.params, rtol=1e-8)
     hc = smsdia.linear_harvey_collier(res, order_by=order_by)
     assert_allclose(hc, smsdia.linear_harvey_collier(ref), rtol=1e-7)
+
+
+def test_goldfeldquandt_perfect_fit_first_subsample():
+    x = np.arange(20.0)[:, None]
+    y = np.zeros(20)
+    y[10:] = np.random.default_rng(0).normal(size=10)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        fval, pval, _ = smsdia.het_goldfeldquandt(y, x)
+    assert fval == np.inf
+    assert pval == 0

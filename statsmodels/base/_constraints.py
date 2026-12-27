@@ -114,10 +114,10 @@ class TransformRestriction:
     -----
     The reduced parameters are not sorted with respect to constraints.
 
-    TODO: error checking, eg. inconsistent constraints, how?
-
-    Inconsistent constraints will raise an exception in the calculation of
-    the constant or offset. However, homogeneous constraints, where q=0, can
+    Redundant constraints, which are implied by the others, do not reduce the
+    number of parameters further. The attribute `k_constr` is the number of
+    linearly independent constraints. Inconsistent constraints raise a
+    ValueError. However, homogeneous constraints, where q=0, can
     have a solution where the relevant parameters are constraint to be
     zero, as in the following example::
 
@@ -139,6 +139,21 @@ class TransformRestriction:
             q = self.q = np.asarray(q)
 
         k_constr, k_vars = R.shape
+        rank = np.linalg.matrix_rank(R)
+        if rank < k_constr:
+            # replace the constraints by `rank` independent combinations
+            u = np.linalg.svd(R)[0][:, :rank]
+            if q is not None:
+                # atol relative to the largest value, single values can be 0
+                atol = 1e-10 * np.max(np.abs(q))
+                if len(q) != len(R) or not np.allclose(
+                    u.dot(u.T.dot(q)), q, rtol=0, atol=atol
+                ):
+                    raise ValueError("possibly inconsistent constraints, no "
+                                     "parameters satisfy all of them")
+                q = u.T.dot(q)
+            R = u.T.dot(R)
+            k_constr = rank
         self.k_constr, self.k_vars = k_constr, k_vars
         self.k_unconstr = k_vars - k_constr
 
@@ -333,6 +348,14 @@ def fit_constrained_wrap(model, constraints, start_params=None, **fit_kwds):
     Results
         A results wrapper instance with the constrained parameter
         estimates and covariance.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Redundant constraints, which are implied by the others, do not
+       change the results. Before, the parameters could be wrong, for
+       example zero, or a ValueError was raised.
     """
 
     self = model  # alias for use as method
@@ -380,7 +403,7 @@ def fit_constrained_wrap(model, constraints, start_params=None, **fit_kwds):
     else:
         res._results.normalized_cov_params = None
 
-    k_constr = len(q)
+    k_constr = int(np.linalg.matrix_rank(R))  # without redundant constraints
     # not those of the unconstrained model adjusted by k_constr, whose exog
     # can be collinear or have more columns than observations
     res._results.df_resid = res_constr.df_resid

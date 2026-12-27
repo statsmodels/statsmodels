@@ -7,6 +7,7 @@ from numpy.lib.array_utils import normalize_axis_index
 import pandas as pd
 import scipy.linalg
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, int_like, string_like
 from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.data import _is_using_pandas
@@ -319,6 +320,7 @@ def _pinv_rank(x):
     return pinv, np.linalg.matrix_rank(np.diag(singular_values))
 
 
+@_returns_python_scalars
 def recipr(x):
     """
     Reciprocal of an array with entries less than or equal to 0 set to 0
@@ -352,6 +354,7 @@ def recipr(x):
     return out
 
 
+@_returns_python_scalars
 def recipr0(x):
     """
     Reciprocal of an array with entries equal to 0 set to 0
@@ -621,6 +624,7 @@ def _ensure_2d(x, ndarray=False):
         return pd.DataFrame(x), name
 
 
+@_returns_python_scalars
 def matrix_rank(m, tol=None, method="qr"):
     """
     Matrix rank calculation using QR or SVD

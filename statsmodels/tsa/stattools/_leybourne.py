@@ -3,6 +3,7 @@ import warnings
 import numpy as np
 
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -122,7 +123,7 @@ class LeybourneMcCabeStationarity:
         # LM cv table contains quantiles multiplied by 100
         pvalue = np.interp(stat, x, y) / 100.0
         cv = [1.0, 5.0, 10.0]
-        crit_value = np.interp(cv, np.flip(y), np.flip(x))
+        crit_value = np.interp(cv, np.flip(y), np.flip(x)).tolist()
         cvdict = {"1%": crit_value[0], "5%": crit_value[1], "10%": crit_value[2]}
         return pvalue, cvdict
 
@@ -198,6 +199,7 @@ class LeybourneMcCabeStationarity:
         )
         return arlags
 
+    @_returns_python_scalars
     def run(
         self,
         x,

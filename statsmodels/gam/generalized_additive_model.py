@@ -209,10 +209,10 @@ class GLMGamResults(GLMResults):
         self.params = params
         self.normalized_cov_params = normalized_cov_params
         self.scale = scale
-        edf = self.edf.sum()
+        edf = float(self.edf.sum())
         self.df_model = edf - 1  # assume constant
         # frequency weights count observations
-        self.df_resid = self.model.wnobs - edf
+        self.df_resid = float(self.model.wnobs - edf)
 
         # we are setting the model df for the case when super is using it
         # df in model will be incorrect state when alpha/pen_weight changes
@@ -657,7 +657,7 @@ class GLMGamResults(GLMResults):
         # n * deviance / (n - edf)**2, n * SSR / (n - edf)**2 for the Gaussian
         # family; frequency weights count observations
         nobs = self.model.wnobs
-        return nobs * self.deviance / (nobs - self.hat_matrix_trace) ** 2
+        return np.divide(nobs * self.deviance, (nobs - self.hat_matrix_trace) ** 2)
 
     @cache_readonly
     def cv(self):

@@ -1,7 +1,6 @@
 """
 Test functions for models.GLM
 """
-import contextlib
 import copy
 import itertools
 from pathlib import Path
@@ -4144,7 +4143,7 @@ def test_int_scale():
     mod = GLM(data.endog, data.exog, family=sm.families.Gaussian())
     res = mod.fit(scale=1)
     assert isinstance(res.params, pd.Series)
-    assert res.scale.dtype == np.float64
+    assert type(res.scale) is float
 
 
 def test_invalid_scale_string_raises():
@@ -4659,16 +4658,117 @@ def test_glm_get_margeff_matches_logit(logit_margeff_data, at, method, dummy, co
     assert_allclose(me_glm.margeff_se, me_logit.margeff_se, rtol=1e-6)
 
 
-def test_glm_get_margeff_weights_warns():
+@pytest.fixture(scope="module")
+def freq_weights_margeff_data():
+    # a continuous, a binary and a count regressor, with a few zero weights
+    rng = np.random.default_rng(20261224)
+    n = 80
+    exog = np.column_stack(
+        [
+            np.ones(n),
+            # rounded, so that the median is at ties too
+            np.round(rng.normal(3, 1, size=n), 1),
+            (rng.uniform(size=n) < 0.5).astype(float),
+            rng.poisson(2.0, size=n).astype(float),
+        ]
+    )
+    mean = np.exp(exog @ [-0.6, 0.3, -0.4, 0.1])
+    # intp: np.repeat needs counts that safely cast to intp (int32 on wasm32)
+    freq_weights = rng.integers(0, 5, size=n).astype(np.intp)
+    idx = np.repeat(np.arange(n), freq_weights)
+    results = {}
+    for name, family, endog in [
+        ("poisson", sm.families.Poisson(), rng.poisson(mean)),
+        (
+            "probit",
+            sm.families.Binomial(sm.families.links.Probit()),
+            (rng.uniform(size=n) < mean / (1 + mean)).astype(float),
+        ),
+    ]:
+        res = GLM(endog, exog, family=family, freq_weights=freq_weights).fit(tol=1e-13)
+        res_repeated = GLM(endog[idx], exog[idx], family=family).fit(tol=1e-13)
+        results[name] = (res, res_repeated)
+    return results
+
+
+@pytest.mark.filterwarnings("error:.*weights are not taken into account:UserWarning")
+@pytest.mark.parametrize("name", ["poisson", "probit"])
+@pytest.mark.parametrize("atexog", [None, {1: 2.5}])
+@pytest.mark.parametrize(
+    "at, method, discrete_effects",
+    [
+        ("overall", "dydx", False),
+        ("overall", "eyex", False),
+        ("overall", "dyex", False),
+        ("overall", "eydx", False),
+        ("overall", "dydx", True),
+        ("overall", "eydx", True),
+        ("mean", "dydx", False),
+        ("mean", "eyex", False),
+        ("mean", "dydx", True),
+        ("median", "dydx", False),
+        ("median", "eyex", False),
+        ("zero", "dydx", False),
+    ],
+)
+def test_glm_get_margeff_freq_weights(
+    freq_weights_margeff_data, name, atexog, at, method, discrete_effects
+):
+    # freq_weights are the same as repeating each observation by its frequency
+    res, res_repeated = freq_weights_margeff_data[name]
+    kwds = {
+        "at": at,
+        "method": method,
+        "atexog": atexog,
+        "dummy": discrete_effects,
+        "count": discrete_effects,
+    }
+    me = res.get_margeff(**kwds)
+    expected = res_repeated.get_margeff(**kwds)
+    # rtol: the two fits converge to params that differ by rounding
+    assert_allclose(me.margeff, expected.margeff, rtol=1e-8)
+    assert_allclose(me.margeff_se, expected.margeff_se, rtol=1e-7)
+
+    # the instance keeps the weights if the effects are computed again
+    me = res.get_margeff(at="zero")
+    me.get_margeff(**kwds)
+    assert_allclose(me.margeff, expected.margeff, rtol=1e-8)
+
+
+def test_glm_get_margeff_freq_weights_median_zero_weight():
+    # half of the weight is below and half is above x = 5, which has zero
+    # weight, so the median is between the neighbors 4 and 8, not 4 and 5
+    x = np.array([0.0, 1, 2, 3, 4, 5, 8, 9, 10, 11])
+    exog = add_constant(x)
+    endog = np.array([1.0, 0, 2, 1, 2, 3, 2, 4, 3, 5])
+    freq_weights = np.array([1, 2, 1, 1, 1, 0, 2, 1, 1, 2])
+    family = sm.families.Poisson()
+    res = GLM(endog, exog, family=family, freq_weights=freq_weights).fit()
+    me = res.get_margeff(at="median")
+    expected = np.exp(res.params @ [1, 6]) * res.params[1]
+    assert_allclose(me.margeff, expected, rtol=1e-10)
+
+
+def test_glm_get_margeff_freq_weights_atexog_array(freq_weights_margeff_data):
+    # an array replaces the observations, so the weights do not belong to it
+    res, _ = freq_weights_margeff_data["poisson"]
+    atexog = np.array([[1, 2.0, 0, 1], [1, 3.5, 1, 2], [1, 4.0, 1, 0]])
+    msg = "freq_weights are not taken into account by margeff if atexog"
+    with pytest.warns(UserWarning, match=msg):
+        me = res.get_margeff(atexog=atexog)
+    # dy/dx of the log link is mu * params
+    expected = np.mean(np.exp(atexog @ res.params)[:, None] * res.params[1:], axis=0)
+    assert_allclose(me.margeff, expected, rtol=1e-10)
+
+
+def test_glm_get_margeff_var_weights_warns():
     rng = np.random.default_rng(3170)
     n = 100
     exog = add_constant(rng.standard_normal((n, 2)))
     endog = rng.poisson(np.exp(exog @ [0.5, 0.2, -0.3]))
-    freq_weights = rng.integers(1, 4, size=n).astype(float)
-    res = GLM(
-        endog, exog, family=sm.families.Poisson(), freq_weights=freq_weights
-    ).fit()
-    with pytest.warns(UserWarning, match="weights are not taken into account"):
+    var_weights = rng.integers(1, 4, size=n).astype(float)
+    res = GLM(endog, exog, family=sm.families.Poisson(), var_weights=var_weights).fit()
+    with pytest.warns(UserWarning, match="var_weights are not taken into account"):
         me = res.get_margeff()
     # dy/dx of the log link is mu * params, averaged without the weights
     expected = np.mean(res.fittedvalues[:, None] * res.params[1:], axis=0)
@@ -5190,16 +5290,9 @@ def test_get_prediction_default_uses_model_offset(fit_model):
     rng = np.random.default_rng(4321)
     res, x, explicit = _offset_model_case(fit_model, rng)
 
-    # NegativeBinomial has no link, get_prediction warns that it uses the log link
-    def ctx():
-        if fit_model == "nb_offset":
-            return pytest.warns(UserWarning, match="using default log-link")
-        return contextlib.nullcontext()
-
     # GLM results use predicted_mean and se_mean, count models use predicted
     # and se.
-    with ctx():
-        pred = res.get_prediction()
+    pred = res.get_prediction()
     if hasattr(pred, "predicted_mean"):
         mean_name, se_name = "predicted_mean", "se_mean"
     else:
@@ -5207,8 +5300,7 @@ def test_get_prediction_default_uses_model_offset(fit_model):
     assert_allclose(getattr(pred, mean_name), res.predict(), rtol=1e-10)
     # Standard errors must match the explicit call that passes the same
     # offset or exposure together with exog.
-    with ctx():
-        expected = res.get_prediction(exog=x, **explicit)
+    expected = res.get_prediction(exog=x, **explicit)
     assert_allclose(getattr(pred, se_name), getattr(expected, se_name), rtol=1e-10)
 
     if not hasattr(pred, "predicted_mean"):
@@ -5218,8 +5310,7 @@ def test_get_prediction_default_uses_model_offset(fit_model):
 
     # The default call and the explicit exog call agree for the mean with the
     # generic code path too, and averaging uses the stored offset as well.
-    with ctx():
-        pred_mean = res.get_prediction(which="mean")
+    pred_mean = res.get_prediction(which="mean")
     assert_allclose(pred_mean.predicted, res.predict(), rtol=1e-10)
     pred_avg = res.get_prediction(which="mean", average=True)
     assert_allclose(pred_avg.predicted, res.predict().mean(), rtol=1e-10)
@@ -5927,6 +6018,26 @@ GAMMA_INVERSE_PARAMS = {
 GAMMA_INVERSE_DEVIANCE = {0: 20.003321231808, 1: 8.962101111978, 92: 21.407433069709}
 
 
+@pytest.mark.parametrize("scale", [None, "X2", "dev", 2.5])
+def test_scale_is_python_float(scale):
+    rng = np.random.default_rng(0)
+    x = add_constant(rng.normal(size=(30, 1)))
+    res = GLM(rng.normal(size=30), x).fit(scale=scale)
+    assert type(res.scale) is float
+
+
+@pytest.mark.parametrize("scaletype", [None, "dev"])
+def test_loglike_complex_step_estimated_scale(scaletype):
+    # estimate_scale must keep the imaginary part of a complex-step derivative
+    rng = np.random.default_rng(0)
+    x = add_constant(rng.normal(size=(30, 1)))
+    mod = GLM(rng.normal(size=30), x)
+    mod.scaletype = scaletype
+    params = np.array([0.1, 0.2])
+    score = approx_fprime_cs(params, mod.loglike)
+    assert_allclose(score, approx_fprime(params, mod.loglike, centered=True), rtol=1e-6)
+
+
 def _gamma_inverse_power_data(seed):
     rng = np.random.default_rng(seed)
     exog = -np.log(rng.uniform(size=(100, 3)))
@@ -6037,3 +6148,30 @@ def test_regularized_no_df_resid(k_exog, refit):
         assert_allclose(res.params[selected], res_selected.params, rtol=1e-10)
         assert_allclose(res.scale, res_selected.scale, rtol=1e-10)
         assert_allclose(res.bse[selected], res_selected.bse, rtol=1e-10)
+
+
+@pytest.mark.parametrize("retall", [False, True])
+@pytest.mark.parametrize("method", ["bfgs", "BFGS", "cg", "ncg"])
+def test_gradient_fit_counts_iterations(method, retall):
+    # These solvers do not return the number of iterations, the summary showed
+    # "No. Iterations: 0"
+    rng = np.random.default_rng(20261225)
+    exog = add_constant(rng.standard_normal((200, 2)))
+    endog = rng.poisson(np.exp(exog @ [0.3, 0.4, 0.3]))
+    # the solver calls the callback once per iteration
+    solutions = []
+    res = GLM(endog, exog, family=sm.families.Poisson()).fit(
+        method=method,
+        max_start_irls=0,
+        start_params=np.zeros(3),
+        retall=retall,
+        callback=solutions.append,
+    )
+    assert len(solutions) > 1
+    assert res.fit_history["iteration"] == len(solutions)
+    shown = re.search(r"No. Iterations:\s+(\d+)", str(res.summary()))
+    assert int(shown[1]) == len(solutions)
+    # allvecs is only returned if it was asked for
+    assert ("allvecs" in res.mle_retvals) is retall
+    if retall:
+        assert len(res.mle_retvals["allvecs"]) == len(solutions) + 1

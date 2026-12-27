@@ -26,6 +26,7 @@ from scipy import optimize
 from scipy.stats import chi2, kurtosis, norm, skew
 
 from statsmodels.graphics import utils
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -1440,6 +1441,7 @@ class DescStatUV(_OptFuncts):
         self.endog = np.squeeze(endog)
         self.nobs = endog.shape[0]
 
+    @_returns_python_scalars
     def test_mean(self, mu0, return_weights=False, *, result_object=None):
         """
         Returns - 2 x log-likelihood ratio, p-value and weights
@@ -1520,6 +1522,7 @@ class DescStatUV(_OptFuncts):
             return EmpLikeTestResult(llr, pval, new_weights)
         return llr, pval
 
+    @_returns_python_scalars
     def ci_mean(
         self,
         sig=0.05,
@@ -1645,6 +1648,7 @@ class DescStatUV(_OptFuncts):
             mu_high = np.sum(weights_high * endog)
             return mu_low, mu_high
 
+    @_returns_python_scalars
     def test_var(self, sig2_0, return_weights=False, *, result_object=None):
         """
         Returns  -2 x log-likelihood ratio and the p-value for the
@@ -1950,6 +1954,7 @@ class DescStatUV(_OptFuncts):
             objective(res[0])
         return res
 
+    @_returns_python_scalars
     def test_skew(self, skew0, return_weights=False, *, result_object=None):
         """
         Returns  -2 x log-likelihood and p-value for the hypothesized
@@ -2036,6 +2041,7 @@ class DescStatUV(_OptFuncts):
             return EmpLikeTestResult(llr, p_val, self.new_weights.T)
         return llr, p_val
 
+    @_returns_python_scalars
     def test_kurt(self, kurt0, return_weights=False, *, result_object=None):
         """
         Returns -2 x log-likelihood and the p-value for the hypothesized
@@ -2141,6 +2147,7 @@ class DescStatUV(_OptFuncts):
             return EmpLikeTestResult(llr, p_val, self.new_weights.T)
         return llr, p_val
 
+    @_returns_python_scalars
     def test_joint_skew_kurt(
         self, skew0, kurt0, return_weights=False, *, result_object=None
     ):
@@ -2453,6 +2460,7 @@ class DescStatMV(_OptFuncts):
         self.endog = endog
         self.nobs = endog.shape[0]
 
+    @_returns_python_scalars
     def mv_test_mean(self, mu_array, return_weights=False, *, result_object=None):
         """
         Returns -2 x log likelihood and the p-value
@@ -2679,6 +2687,7 @@ class DescStatMV(_OptFuncts):
             ax.plot(self.endog[:, 0], self.endog[:, 1], "bo")
         return fig
 
+    @_returns_python_scalars
     def test_corr(self, corr0, return_weights=0, *, result_object=None):
         """
         Returns -2 x log-likelihood ratio and  p-value for the

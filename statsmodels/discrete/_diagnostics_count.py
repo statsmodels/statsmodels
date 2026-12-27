@@ -539,7 +539,7 @@ def _test_poisson_dispersion_generic(
     else:
         # we do not have controls and can use overall fit
         nobs = endog_v.shape[0]
-        rsquared_noncentered = 1 - res_ols.ssr / res_ols.uncentered_tss
+        rsquared_noncentered = 1 - np.divide(res_ols.ssr, res_ols.uncentered_tss)
         stat_ols = nobs * rsquared_noncentered
         pval_ols = stats.chi2.sf(stat_ols, k_constraints)
 

@@ -1,0 +1,3 @@
+- ``binom_test`` with the two-sided alternative now accepts arrays with every
+  supported version of SciPy. It raised a ``TypeError`` with SciPy 1.17 and older.
+  :pr:`12602`

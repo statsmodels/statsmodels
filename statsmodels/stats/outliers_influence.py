@@ -16,7 +16,7 @@ import numpy as np
 from statsmodels.graphics._regressionplots_doc import _plot_influence_doc
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.stats.multitest import multipletests
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools._validation import array_like, int_like
 from statsmodels.tools.docstring_helpers import Appender
@@ -186,6 +186,7 @@ def reset_ramsey(res, degree=5):
     return res_aux.f_test(r_matrix)  # , r_matrix, res_aux
 
 
+@_returns_python_scalars
 def variance_inflation_factor(exog, exog_idx, *, standardize=True):
     """
     Variance inflation factor, VIF, for one exogenous variable

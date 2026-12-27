@@ -23,6 +23,7 @@ from statsmodels.stats.contrast import (
     t_test_pairwise,
 )
 from statsmodels.tools._decorators import (
+    _returns_python_scalars,
     cache_readonly,
     cached_data,
     cached_value,
@@ -2158,6 +2159,7 @@ class LikelihoodModelResults(Results):
             else:
                 return stats.norm.sf(np.abs(self.tvalues)) * 2
 
+    @_returns_python_scalars
     def cov_params(
         self, r_matrix=None, column=None, scale=None, cov_p=None, other=None
     ):
@@ -2549,9 +2551,9 @@ class LikelihoodModelResults(Results):
         Compare this to
 
         >>> results.fvalue
-        np.float64(330.2853)
+        330.2853
         >>> results.f_pvalue
-        np.float64(4.984e-10)
+        4.984e-10
 
         >>> B = np.array(([0,0,1,-1,0,0,0],[0,0,0,0,0,1,-1]))
 
@@ -3564,11 +3566,12 @@ class _LLRMixin:
 
     # methods copied from DiscreteResults, adjusted pseudo R2
 
+    @_returns_python_scalars
     def pseudo_rsquared(self, kind="mcf"):
         """McFadden's pseudo-R-squared. `1 - (llf / llnull)`"""
         kind = kind.lower()
         if kind.startswith("mcf"):
-            prsq = 1 - self.llf / self.llnull
+            prsq = 1 - np.divide(self.llf, self.llnull)
         elif kind.startswith("cox") or kind in ["cs", "lr"]:
             prsq = 1 - np.exp((self.llnull - self.llf) * (2 / self.nobs))
         else:
@@ -3823,6 +3826,11 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
             over observation is used.
             If average is False, then the results are the predictions for all
             observations, i.e., same length as ``exog``.
+
+            .. versionchanged:: 0.16.0
+
+               The average of a statistic with one value for each
+               observation has shape (1,). It was a scalar.
         agg_weights : ndarray, optional
             Aggregation weights, only used if average is True.
             The weights are not normalized.

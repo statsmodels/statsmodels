@@ -600,6 +600,32 @@ def test_influence_plot_unavailable_hat_matrix(close_figures):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("plot", [influence_plot, plot_leverage_resid2])
+@pytest.mark.parametrize("model", [sm.OLS, sm.WLS, sm.GLM])
+def test_high_leverage_without_constant(close_figures, model, plot):
+    # The labeled points have a leverage above 2 k / nobs for the k = 2
+    # columns. Without a constant, OLS and WLS used k = 3.
+    rng = np.random.default_rng(20261225)
+    nobs = 40
+    exog = rng.standard_normal((nobs, 2))
+    endog = exog @ np.array([1.0, -0.5]) + rng.standard_normal(nobs)
+    res = model(endog, exog).fit()
+    hat = _ols_hat_diag(exog)
+    # some points are between the two cutoffs
+    assert np.any((hat > 2 * 2 / nobs) & (hat <= 2 * 3 / nobs))
+
+    # alpha is small enough that no residual is large
+    kwargs = {"alpha": 1e-10}
+    if plot is influence_plot:
+        kwargs["external"] = False
+    fig = plot(res, **kwargs)
+
+    large = np.flatnonzero(hat > 2 * 2 / nobs)
+    assert [t.get_text() for t in fig.axes[0].texts] == [str(i) for i in large]
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 @pytest.mark.parametrize("flavor", ["np", "pd"])
 def test_plot_leverage_resid2_content(reg_data, close_figures, flavor):
     d = reg_data

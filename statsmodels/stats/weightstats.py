@@ -33,7 +33,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._validation import array_like, match_by_labels, string_like
 from statsmodels.tools._validation.labels import _match_elementwise
 from statsmodels.tools._validation.validation import _check_complex, _to_float
@@ -164,13 +164,13 @@ class DescrStatsW:
     >>> tstat; pval; df
     array([ 6.6904, 11.5261,  5.3981])
     array([8.393e-08, 1.225e-13, 4.431e-06])
-    np.float64(36.0)
+    36.0
 
     >>> tstat, pval, df = d1.ttest_mean([0, 1, 1])
     >>> tstat; pval; df
     array([ 6.6904,  3.8643, -0.2107])
     array([8.393e-08, 4.471e-04, 8.343e-01])
-    np.float64(36.0)
+    36.0
 
     # if weights are integers, then asrepeats can be used
 
@@ -241,7 +241,7 @@ class DescrStatsW:
     @cache_readonly
     def mean(self):
         """weighted mean of data"""
-        return self.sum / self.sum_weights
+        return np.divide(self.sum, self.sum_weights)
 
     @cache_readonly
     def demeaned(self):
@@ -254,6 +254,7 @@ class DescrStatsW:
         return np.dot((self.demeaned ** 2).T, self.weights)
 
     # need memoize instead of cache decorator
+    @_returns_python_scalars
     def var_ddof(self, ddof=0):
         """
         variance of data given ddof
@@ -277,6 +278,7 @@ class DescrStatsW:
         sumsquares = np.dot(((demeaned / scale) ** 2).T, self.weights)
         return sumsquares / (self.sum_weights - ddof) * scale * scale
 
+    @_returns_python_scalars
     def std_ddof(self, ddof=0):
         """
         standard deviation of data with given ddof
@@ -340,7 +342,7 @@ class DescrStatsW:
         if self.ddof != 0:
             # ddof correction,   (need copy of std)
             std = std * np.sqrt(
-                (self.sum_weights - self.ddof) / self.sum_weights
+                np.divide(self.sum_weights - self.ddof, self.sum_weights)
             )
 
         return std / np.sqrt(self.sum_weights - 1)
@@ -475,6 +477,7 @@ class DescrStatsW:
 
         return rslt
 
+    @_returns_python_scalars
     def tconfint_mean(self, alpha=0.05, alternative="two-sided"):
         """
         two-sided confidence interval for weighted mean of data
@@ -508,6 +511,9 @@ class DescrStatsW:
 
         .. versionchanged:: 0.16.0
 
+           The infinite limit of a one-sided interval has the shape of the other
+           limit. It was a scalar.
+
            Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
            ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
            released.
@@ -519,6 +525,7 @@ class DescrStatsW:
         )
         return ci
 
+    @_returns_python_scalars
     def zconfint_mean(self, alpha=0.05, alternative="two-sided"):
         """
         two-sided confidence interval for weighted mean of data
@@ -553,6 +560,9 @@ class DescrStatsW:
 
         .. versionchanged:: 0.16.0
 
+           The infinite limit of a one-sided interval has the shape of the other
+           limit. It was a scalar.
+
            Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
            ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
            released.
@@ -561,6 +571,7 @@ class DescrStatsW:
 
         return _zconfint_generic(self.mean, self.std_mean, alpha, alternative)
 
+    @_returns_python_scalars
     def ttest_mean(self, value=0, alternative="two-sided"):
         """
         ttest of Null hypothesis that mean is equal to value
@@ -601,7 +612,7 @@ class DescrStatsW:
         """
         value = _check_complex(value, "value")
         alternative = _replace_alternative_alias(alternative)
-        tstat = (self.mean - value) / self.std_mean
+        tstat = np.divide(np.subtract(self.mean, value), self.std_mean)
         dof = self.sum_weights - 1
         # TODO: use outsourced
         if alternative == "two-sided":
@@ -615,6 +626,7 @@ class DescrStatsW:
 
         return tstat, pvalue, dof
 
+    @_returns_python_scalars
     def ttost_mean(self, low, upp):
         """
         test of (non-)equivalence of one sample
@@ -665,6 +677,7 @@ class DescrStatsW:
         t2, pv2, df2 = self.ttest_mean(upp, alternative="smaller")
         return np.maximum(pv1, pv2), (t1, pv1, df1), (t2, pv2, df2)
 
+    @_returns_python_scalars
     def ztest_mean(self, value=0, alternative="two-sided"):
         """
         z-test of Null hypothesis that mean is equal to value
@@ -716,22 +729,22 @@ class DescrStatsW:
         >>> w1 = [5, 15]
         >>> d1 = sm.stats.DescrStatsW(x1, w1)
         >>> d1.ztest_mean(0.5)
-        (np.float64(2.516611), np.float64(0.011849))
+        (2.516611, 0.011849)
 
         This differs from the proportions_ztest because of the degrees of
         freedom correction:
         >>> sm.stats.proportions_ztest(15, 20.0, value=0.5)
-        (np.float64(2.581989), np.float64(0.009823))
+        (2.581989, 0.009823)
 
         We can replicate the results from ``proportions_ztest`` if we increase
         the weights to have artificially one more observation:
 
         >>> sm.stats.DescrStatsW(x1, np.array(w1)*21./20).ztest_mean(0.5)
-        (np.float64(2.581989), np.float64(0.009823))
+        (2.581989, 0.009823)
         """
         value = _check_complex(value, "value")
         alternative = _replace_alternative_alias(alternative)
-        tstat = (self.mean - value) / self.std_mean
+        tstat = np.divide(np.subtract(self.mean, value), self.std_mean)
         # TODO: use outsourced
         if alternative == "two-sided":
             pvalue = stats.norm.sf(np.abs(tstat)) * 2
@@ -744,6 +757,7 @@ class DescrStatsW:
 
         return tstat, pvalue
 
+    @_returns_python_scalars
     def ztost_mean(self, low, upp):
         """
         test of (non-)equivalence of one sample, based on z-test
@@ -889,7 +903,7 @@ def _tstat_generic(value1, value2, std_diff, dof, alternative, diff=0):
         always=True,
     )
     value1, value2, std_diff, diff = m.arrays
-    tstat = (value1 - value2 - diff) / std_diff
+    tstat = np.divide(np.subtract(value1 - value2, diff), std_diff)
     if alternative == "two-sided":
         pvalue = stats.t.sf(np.abs(tstat), dof) * 2
     elif alternative == "larger":
@@ -958,11 +972,11 @@ def _tconfint_generic(mean, std_mean, dof, alpha, alternative):
     elif alternative == "larger":
         tcrit = stats.t.ppf(alpha, dof)
         lower = mean + tcrit * std_mean
-        upper = np.inf
+        upper = np.full_like(lower, np.inf)[()]
     else:  # alternative == "smaller"
         tcrit = stats.t.ppf(1 - alpha, dof)
-        lower = -np.inf
         upper = mean + tcrit * std_mean
+        lower = np.full_like(upper, -np.inf)[()]
 
     return lower, upper
 
@@ -1021,7 +1035,7 @@ def _zstat_generic(value1, value2, std_diff, alternative, diff=0):
         always=True,
     )
     value1, value2, std_diff, diff = m.arrays
-    zstat = (value1 - value2 - diff) / std_diff
+    zstat = np.divide(np.subtract(value1 - value2, diff), std_diff)
     if alternative == "two-sided":
         pvalue = stats.norm.sf(np.abs(zstat)) * 2
     elif alternative == "larger":
@@ -1141,11 +1155,11 @@ def _zconfint_generic(mean, std_mean, alpha, alternative):
     elif alternative == "larger":
         zcrit = stats.norm.ppf(alpha)
         lower = mean + zcrit * std_mean
-        upper = np.inf
+        upper = np.full_like(lower, np.inf)[()]
     else:  # alternative == "smaller"
         zcrit = stats.norm.ppf(1 - alpha)
-        lower = -np.inf
         upper = mean + zcrit * std_mean
+        lower = np.full_like(upper, -np.inf)[()]
 
     return lower, upper
 
@@ -1286,8 +1300,8 @@ class CompareMeans:
         # this uses ``_var`` to use ddof=0 for formula
         d1 = self.d1
         d2 = self.d2
-        sem1 = d1._var / (d1.nobs - 1)
-        sem2 = d2._var / (d2.nobs - 1)
+        sem1 = np.divide(d1._var, d1.nobs - 1)
+        sem2 = np.divide(d2._var, d2.nobs - 1)
         # normalize by the larger contribution so their sum cannot overflow
         # although each variance is finite; a non positive or non finite
         # scale falls back to the plain sum
@@ -1305,7 +1319,8 @@ class CompareMeans:
         d1 = self.d1
         d2 = self.d2
         # could make var_pooled into attribute
-        nobs1, nobs2 = d1.nobs, d2.nobs
+        # NumPy floats give inf or nan if a divisor below is zero
+        nobs1, nobs2 = np.float64(d1.nobs), np.float64(d2.nobs)
         df_pooled = nobs1 + nobs2 - 2
         # weight the variances instead of the sums of squares, the latter
         # could overflow although the pooled variance is representable
@@ -1320,14 +1335,15 @@ class CompareMeans:
         b = var2 / scale
         return np.sqrt(scale) * np.sqrt((a + b) * (1.0 / nobs1 + 1.0 / nobs2))
 
+    @_returns_python_scalars
     def dof_satt(self):
         """degrees of freedom of Satterthwaite for unequal variance"""
         d1 = self.d1
         d2 = self.d2
         # this follows blindly the SPSS manual
         # except I use  ``_var`` which has ddof=0
-        sem1 = d1._var / (d1.nobs - 1)
-        sem2 = d2._var / (d2.nobs - 1)
+        sem1 = np.divide(d1._var, d1.nobs - 1)
+        sem2 = np.divide(d2._var, d2.nobs - 1)
         # normalize by the larger contribution so their sum cannot overflow
         # although each variance is finite; the ratios below are unchanged
         # by the rescaling
@@ -1341,6 +1357,7 @@ class CompareMeans:
         dof = 1.0 / (z1 + z2)
         return dof
 
+    @_returns_python_scalars
     def ttest_ind(self, alternative="two-sided", usevar="pooled", value=0):
         """
         ttest for the null hypothesis of identical means
@@ -1402,6 +1419,7 @@ class CompareMeans:
 
         return tstat, pval, dof
 
+    @_returns_python_scalars
     def ztest_ind(self, alternative="two-sided", usevar="pooled", value=0):
         """
         z-test for the null hypothesis of identical means
@@ -1454,6 +1472,7 @@ class CompareMeans:
 
         return tstat, pval
 
+    @_returns_python_scalars
     def tconfint_diff(
         self, alpha=0.05, alternative="two-sided", usevar="pooled"
     ):
@@ -1490,6 +1509,9 @@ class CompareMeans:
 
         .. versionchanged:: 0.16.0
 
+           The infinite limit of a one-sided interval has the shape of the other
+           limit. It was a scalar.
+
            Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
            ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
            released.
@@ -1513,6 +1535,7 @@ class CompareMeans:
         )
         return res
 
+    @_returns_python_scalars
     def zconfint_diff(
         self, alpha=0.05, alternative="two-sided", usevar="pooled"
     ):
@@ -1549,6 +1572,9 @@ class CompareMeans:
 
         .. versionchanged:: 0.16.0
 
+           The infinite limit of a one-sided interval has the shape of the other
+           limit. It was a scalar.
+
            Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
            ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
            released.
@@ -1570,6 +1596,7 @@ class CompareMeans:
         )
         return res
 
+    @_returns_python_scalars
     def ttost_ind(self, low, upp, usevar="pooled"):
         """
         test of equivalence for two independent samples, base on t-test
@@ -1612,6 +1639,7 @@ class CompareMeans:
         # TODO: remove tuple return, use same as for function tost_ind
         return np.maximum(tt1[1], tt2[1]), (tt1, tt2)
 
+    @_returns_python_scalars
     def ztost_ind(self, low, upp, usevar="pooled"):
         """
         test of equivalence for two independent samples, based on z-test
@@ -1667,6 +1695,7 @@ class CompareMeans:
 #        return stats.levene(d1.data, d2.data)
 
 
+@_returns_python_scalars
 def ttest_ind(
     x1,
     x2,
@@ -1745,6 +1774,7 @@ def ttest_ind(
     return tstat, pval, dof
 
 
+@_returns_python_scalars
 def ttost_ind(
     x1, x2, low, upp, usevar="pooled", weights=(None, None), transform=None
 ):
@@ -1841,6 +1871,7 @@ def ttost_ind(
     return pval, res[0], res[1]
 
 
+@_returns_python_scalars
 def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
     """
     test of (non-)equivalence for two dependent, paired sample
@@ -1942,6 +1973,7 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
     return np.maximum(pv1, pv2), (t1, pv1, df1), (t2, pv2, df2)
 
 
+@_returns_python_scalars
 def ztest(
     x1, x2=None, value=0, alternative="two-sided", usevar="pooled", ddof=1.0
 ):
@@ -2039,6 +2071,7 @@ def ztest(
     return _zstat_generic(x1_mean, x2_mean, std_diff, alternative, diff=value)
 
 
+@_returns_python_scalars
 def zconfint(
     x1,
     x2=None,
@@ -2101,6 +2134,9 @@ def zconfint(
 
     .. versionchanged:: 0.16.0
 
+       The infinite limit of a one-sided interval has the shape of the other limit. It
+       was a scalar.
+
        Complex ``x1`` and ``x2`` with a nonzero imaginary part are deprecated and give a
        ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
        released.
@@ -2143,6 +2179,7 @@ def zconfint(
     return ci
 
 
+@_returns_python_scalars
 def ztost(x1, low, upp, x2=None, usevar="pooled", ddof=1.0):
     """
     Equivalence test based on normal distribution

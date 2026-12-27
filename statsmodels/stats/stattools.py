@@ -9,6 +9,7 @@ These functions have not been formally tested.
 import numpy as np
 from scipy import stats
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, float_like, int_like
 from statsmodels.tools.sm_exceptions import (
     ValueWarning,
@@ -16,6 +17,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 
 
+@_returns_python_scalars
 def durbin_watson(resids, axis=0):
     r"""
     Calculates the Durbin-Watson statistic
@@ -121,6 +123,7 @@ def omni_normtest(resids, axis=0):
     return stats.normaltest(resids, axis=axis)
 
 
+@_returns_python_scalars
 def jarque_bera(resids, axis=0):
     r"""
     The Jarque-Bera test of normality
@@ -182,6 +185,7 @@ def jarque_bera(resids, axis=0):
     return jb, jb_pv, skew, kurtosis
 
 
+@_returns_python_scalars
 def robust_skewness(y, axis=0):
     """
     Calculates the four skewness measures in Kim & White
@@ -341,6 +345,7 @@ def expected_robust_kurtosis(ab=(5.0, 50.0), dg=(2.5, 25.0)):
     return expected_value
 
 
+@_returns_python_scalars
 def robust_kurtosis(y, axis=0, ab=(5.0, 50.0), dg=(2.5, 25.0), excess=True):
     """
     Calculates the four kurtosis measures in Kim & White
@@ -896,6 +901,7 @@ def _medcouple_1d(y, use_fast=True):
         return _medcouple_1d_legacy(y)
 
 
+@_returns_python_scalars
 def medcouple(y, axis=0, use_fast=True):
     """
     Calculate the medcouple robust measure of skew

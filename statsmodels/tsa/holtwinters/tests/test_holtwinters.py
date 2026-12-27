@@ -3783,3 +3783,16 @@ def test_bounds_outside_unit_interval(key, bound):
         ExponentialSmoothing(
             _trend_seasonal_data(), trend="add", damped_trend=True, bounds={key: bound}
         )
+
+
+def test_scalar_results_are_python_floats():
+    y = np.random.default_rng(0).normal(size=60) + 10 * np.arange(60) % 40 + 100
+    res = ExponentialSmoothing(
+        y, trend="add", damped_trend=True, seasonal="add", seasonal_periods=4
+    ).fit()
+    for name in ("sse", "aic", "aicc", "bic"):
+        assert type(getattr(res, name)) is float
+    names = ["smoothing_level", "smoothing_trend", "smoothing_seasonal"]
+    names += ["damping_trend", "initial_level", "initial_trend"]
+    for name in names:
+        assert type(res.params[name]) is float

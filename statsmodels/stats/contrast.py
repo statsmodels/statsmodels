@@ -9,6 +9,7 @@ from scipy.stats import f as fdist, t as student_t
 
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.stats.multitest import multipletests
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, bool_like, float_like
 from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.sm_exceptions import (
@@ -994,6 +995,7 @@ def _offset_constraint(r_matrix, params_est, params_alt):
     return diff_est - diff_alt
 
 
+@_returns_python_scalars
 def wald_test_noncent(params, r_matrix, value, results, diff=None, joint=True):
     """
     Noncentrality parameter for a wald test in model results
@@ -1048,6 +1050,7 @@ def wald_test_noncent(params, r_matrix, value, results, diff=None, joint=True):
     return nc
 
 
+@_returns_python_scalars
 def wald_test_noncent_generic(
     params, r_matrix, value, cov_params, diff=None, joint=True
 ):

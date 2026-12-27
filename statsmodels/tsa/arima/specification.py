@@ -462,11 +462,11 @@ class SARIMAXSpecification:
             self.trend_order = None
             self.trend_degree = None
         elif np.all(self.trend_terms == np.arange(len(self.trend_terms))):
-            self.trend_order = self.trend_terms[-1]
-            self.trend_degree = self.trend_terms[-1]
+            self.trend_order = int(self.trend_terms[-1])
+            self.trend_degree = int(self.trend_terms[-1])
         else:
             self.trend_order = self.trend_terms
-            self.trend_degree = self.trend_terms[-1]
+            self.trend_degree = int(self.trend_terms[-1])
 
         # Handle endog / exog
         # Standardize exog

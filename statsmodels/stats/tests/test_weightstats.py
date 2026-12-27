@@ -1723,3 +1723,46 @@ def test_ttost_paired_labels_columns(columns, expected, match_labels):
         result = ttost_paired(x1, x2, -1, 1)
     desired = ttost_paired(x1.to_numpy(), values2[:, expected], -1, 1)
     assert_allclose(_flat(result), _flat(desired), rtol=1e-13)
+
+
+def test_ttest_ztest_mean_zero_variance():
+    d = DescrStatsW(np.ones(5))
+    for func in (d.ttest_mean, d.ztest_mean):
+        with np.errstate(divide="ignore", invalid="ignore"):
+            stat, pvalue = func(0)[:2]
+        assert stat == np.inf
+        assert pvalue == 0
+
+
+@pytest.mark.parametrize("nobs2", [1, 5])
+def test_compare_means_one_observation(nobs2):
+    d1, d2 = DescrStatsW(np.array([1.0])), DescrStatsW(np.arange(nobs2) + 2.0)
+    cm = CompareMeans(d1, d2)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        assert np.isnan(cm.std_meandiff_separatevar)
+        assert np.isnan(cm.dof_satt())
+        assert np.isnan(cm.ttest_ind()[0]) == (nobs2 == 1)
+
+
+def test_test_methods_list_values():
+    # scalar statistics are compared to a sequence of values
+    rng = np.random.default_rng(0)
+    d1, d2 = DescrStatsW(rng.normal(size=20)), DescrStatsW(rng.normal(size=25))
+    cm = CompareMeans(d1, d2)
+    for func in (d1.ttest_mean, d1.ztest_mean, cm.ttest_ind, cm.ztest_ind):
+        result = func(value=[0.0, 0.1])[0]
+        assert_allclose(result, [func(value=0.0)[0], func(value=0.1)[0]])
+    for func in (d1.ttost_mean, d1.ztost_mean, cm.ttost_ind, cm.ztost_ind):
+        result = func([-1.0, -2.0], [1.0, 2.0])[0]
+        assert_allclose(result, [func(-1.0, 1.0)[0], func(-2.0, 2.0)[0]])
+
+
+def test_scalar_statistics_are_float():
+    x = np.random.default_rng(0).normal(size=20)
+    for data in (x, x[:, None]):
+        d = DescrStatsW(data)
+        for name in ("sum_weights", "nobs"):
+            assert type(getattr(d, name)) is float, name
+    d = DescrStatsW(x)
+    for name in ("sum", "mean", "var", "std", "std_mean", "sumsquares"):
+        assert type(getattr(d, name)) is float, name

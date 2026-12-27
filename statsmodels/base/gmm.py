@@ -16,7 +16,7 @@ from scipy import optimize, stats
 
 from statsmodels.base.model import LikelihoodModelResults, Model
 import statsmodels.stats.sandwich_covariance as smcov
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._validation import array_like
 from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import (
@@ -1198,6 +1198,7 @@ class GMMResults(LikelihoodModelResults):
         """
         return np.sqrt(np.diag(self._cov_params(**kwds)))
 
+    @_returns_python_scalars
     def jtest(self):
         """overidentification test
 
@@ -1220,6 +1221,7 @@ class GMMResults(LikelihoodModelResults):
         df = self.model.nmoms - nparams
         return jstat, stats.chi2.sf(jstat, df), df
 
+    @_returns_python_scalars
     def compare_j(self, other):
         """overidentification test for comparing two nested gmm estimates
 

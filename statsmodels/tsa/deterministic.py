@@ -906,8 +906,8 @@ class CalendarSeasonality(CalendarDeterministicTerm):
         "Q": {"MS": 3, "ME": 3},
         "A": {"MS": 12, "ME": 12, "QE": 4},
         "Y": {"MS": 12, "ME": 12, "QE": 4},
-        "QE": {"ME": 3},
-        "YE": {"ME": 12, "QE": 4},
+        "QE": {"MS": 3, "ME": 3},
+        "YE": {"MS": 12, "ME": 12, "QE": 4},
     }
 
     def __init__(self, freq: str, period: str) -> None:

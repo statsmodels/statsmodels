@@ -1279,8 +1279,8 @@ def test_equal_odds_small_cells(adjust, transform):
     result = ctab.StratifiedTable(tables).test_equal_odds(adjust=adjust)
     assert_allclose(result.statistic, expected, rtol=2e-13, atol=0)
     assert_allclose(result.pvalue, erfc(sqrt(expected / 2)), rtol=2e-13)
-    assert isinstance(result.statistic, np.float64)
-    assert isinstance(result.pvalue, np.float64)
+    assert type(result.statistic) is float
+    assert type(result.pvalue) is float
     assert set(vars(result)) == {"statistic", "pvalue"}
 
 
@@ -1917,3 +1917,17 @@ def test_ordinal_association_scores_array_like(convert):
 def test_mcnemar_rejects_non_2d(table):
     with pytest.raises(ValueError, match="table must have"):
         ctab.mcnemar(table)
+
+
+def test_riskratio_pvalue_zero_se():
+    # nobody is in the second column, so the standard error is 0
+    table = ctab.Table2x2(np.array([[10, 0], [12, 0]]), shift_zeros=False)
+    assert table.log_riskratio_se == 0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        assert np.isnan(table.log_riskratio_pvalue())
+
+
+def test_scalar_statistics_are_float():
+    table = ctab.Table2x2(np.array([[10, 4], [12, 7]]))
+    for name in ("oddsratio", "log_oddsratio", "log_oddsratio_se", "riskratio"):
+        assert type(getattr(table, name)) is float, name

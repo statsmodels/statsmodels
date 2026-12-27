@@ -42,6 +42,7 @@ from statsmodels.graphics._regressionplots_doc import (
 import statsmodels.regression._tools as reg_tools
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import (
+    _returns_python_scalars,
     cache_readonly,
     cached_data,
     cached_value,
@@ -237,13 +238,13 @@ class GLM(base.LikelihoodModel):
     COUTAX_FEMALEUNEMP   -2.427175e-06
     dtype: float64
     >>> gamma_results.scale
-    np.float64(0.0035842831)
+    0.0035842831
     >>> gamma_results.deviance
-    np.float64(0.087388516)
+    0.087388516
     >>> gamma_results.pearson_chi2
-    np.float64(0.086022796)
+    0.086022796
     >>> gamma_results.llf
-    np.float64(-83.017202)
+    -83.017202
 
     See Also
     --------
@@ -1395,7 +1396,7 @@ class GLM(base.LikelihoodModel):
                 return self._estimate_x2_scale(mu)
 
         if is_float_like(self.scaletype):
-            return np.array(float(self.scaletype))
+            return float(self.scaletype)
 
         if isinstance(self.scaletype, str):
             scaletype = string_like(self.scaletype, "scaletype", options=("x2", "dev"))
@@ -1403,9 +1404,11 @@ class GLM(base.LikelihoodModel):
                 return self._estimate_x2_scale(mu)
             else:  # scaletype == "dev"
                 self._check_df_resid_for_scale()
-                return self.family.deviance(
+                deviance = self.family.deviance(
                     self.endog, mu, self.var_weights, self.freq_weights, 1.0
-                ) / (self.df_resid)
+                )
+                # item, unlike float, keeps the complex mu of a derivative
+                return np.divide(deviance, self.df_resid).item()
         else:
             raise ValueError(
                 f"Scale {self.scaletype} with type {type(self.scaletype)} not understood"
@@ -1430,7 +1433,10 @@ class GLM(base.LikelihoodModel):
         # the number of trials, as in pearson_chi2
         self._check_df_resid_for_scale()
         resid = np.power(self.endog - mu, 2) * self.iweights * self.n_trials
-        return np.sum(resid / self.family.variance(mu)) / self.df_resid
+        # item, unlike float, keeps the complex mu of a derivative
+        return np.divide(
+            np.sum(resid / self.family.variance(mu)), self.df_resid
+        ).item()
 
     def estimate_tweedie_power(self, mu, method="brentq", low=1.01, high=5.0):
         """
@@ -1958,12 +1964,17 @@ class GLM(base.LikelihoodModel):
                 # the mean is outside of its domain, so that a step is only
                 # halved if it is not finite.
                 fit_kwargs["step_halving"] = "finite"
+        # bfgs, cg and ncg do not return the number of iterations, it is
+        # counted from the solutions that retall collects
+        count_iterations = method.lower() in ("bfgs", "cg", "ncg")
+        retall = fit_kwargs.pop("retall", False)
         rslt = super().fit(
             start_params=start_params,
             maxiter=maxiter,
             full_output=full_output,
             method=method,
             disp=disp,
+            retall=retall or count_iterations,
             **fit_kwargs,
         )
 
@@ -2007,13 +2018,17 @@ class GLM(base.LikelihoodModel):
             use_t=use_t,
         )
 
-        # TODO: iteration count is not always available
         history = {"iteration": 0}
         # LikelihoodModel.fit always returns the optimizer output, also with
         # the deprecated full_output=False
         glm_results.mle_retvals = rslt.mle_retvals
         if "iterations" in rslt.mle_retvals:
             history["iteration"] = rslt.mle_retvals["iterations"]
+        elif count_iterations:
+            # the first solution is start_params
+            history["iteration"] = len(rslt.mle_retvals["allvecs"]) - 1
+            if not retall:
+                del rslt.mle_retvals["allvecs"]
         glm_results.converged = rslt.mle_retvals["converged"]
         glm_results.method = method
         glm_results.fit_history = history
@@ -2626,6 +2641,14 @@ class GLM(base.LikelihoodModel):
 
         The estimation creates a new model with transformed design matrix,
         exog, and converts the results back to the original parameterization.
+        ``converged``, ``method``, ``fit_history`` and ``mle_retvals`` of the
+        results are those of the fit of this model, which is in
+        ``results_constrained``.
+
+        .. versionchanged:: 0.16.0
+
+           These attributes describe the constrained fit. They described a fit
+           with ``maxiter=0``, so that ``converged`` was False.
 
 
         Parameters
@@ -2646,6 +2669,14 @@ class GLM(base.LikelihoodModel):
         Returns
         -------
         results : Results instance
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Redundant constraints, which are implied by the others, do not
+           change the results. Before, the parameters could be wrong, for
+           example zero, or a ValueError was raised.
         """
 
         from statsmodels.base._constraints import (
@@ -2685,7 +2716,8 @@ class GLM(base.LikelihoodModel):
         else:
             res._results.normalized_cov_params = None
         res._results.scale = res_constr.scale
-        k_constr = len(q)
+        # without redundant constraints
+        k_constr = int(np.linalg.matrix_rank(R))
         # not those of the unconstrained model adjusted by k_constr, whose exog
         # can be collinear or have more columns than observations
         res._results.df_resid = res_constr.df_resid
@@ -2693,6 +2725,14 @@ class GLM(base.LikelihoodModel):
         res._results.constraints = LinearConstraints.from_formula_parser(lc)
         res._results.k_constr = k_constr
         res._results.results_constrained = res_constr
+        # report the constrained fit, not the dummy fit
+        res._results.converged = res_constr.converged
+        res._results.method = res_constr.method
+        res._results.fit_history = res_constr.fit_history
+        if hasattr(res_constr, "mle_retvals"):
+            # fit with a scipy optimizer, which has no mle_settings of IRLS
+            res._results.mle_retvals = res_constr.mle_retvals
+            del res._results.mle_settings
         return res
 
     @property
@@ -3041,6 +3081,7 @@ class GLMResults(base.LikelihoodModelResults):
             scale=self.scale,
         )
 
+    @_returns_python_scalars
     def llf_scaled(self, scale=None):
         """
         Return the log-likelihood at the given scale, using the
@@ -3094,6 +3135,7 @@ class GLMResults(base.LikelihoodModelResults):
         """
         return self._summary_cache("llf", self.llf_scaled)
 
+    @_returns_python_scalars
     def pseudo_rsquared(self, kind="cs"):
         """
         Pseudo R-squared
@@ -3131,7 +3173,7 @@ class GLMResults(base.LikelihoodModelResults):
         """
         kind = kind.lower()
         if kind.startswith("mcf"):
-            prsq = 1 - self.llf / self.llnull
+            prsq = 1 - np.divide(self.llf, self.llnull)
         elif kind.startswith("cox") or kind in ["cs", "lr"]:
             # llf and llnull are sums over the frequency weighted
             # observations, so the number of observations is wnobs
@@ -3186,6 +3228,7 @@ class GLMResults(base.LikelihoodModelResults):
         """
         return self.info_criteria("bic")
 
+    @_returns_python_scalars
     def info_criteria(self, crit, scale=None, dk_params=0):
         """
         Return an information criterion for the model
@@ -3319,6 +3362,11 @@ class GLMResults(base.LikelihoodModelResults):
             over observation is used.
             If average is False, then the results are the predictions for all
             observations, i.e., same length as ``exog``.
+
+            .. versionchanged:: 0.16.0
+
+               The average of a statistic with one value for each
+               observation has shape (1,). It was a scalar.
         agg_weights : ndarray, optional
             Keyword is only used if ``which`` is not None.
             Aggregation weights, only used if average is True.
@@ -3671,8 +3719,8 @@ class GLMResults(base.LikelihoodModelResults):
         """
         Get marginal effects of the fitted model
 
-        Warning: offset, exposure and weights (var_weights and freq_weights)
-        are not supported by margeff.
+        Warning: offset, exposure and var_weights are not supported by
+        margeff. The freq_weights of the model are used, see Notes.
 
         Parameters
         ----------
@@ -3743,20 +3791,44 @@ class GLMResults(base.LikelihoodModelResults):
         When using after Poisson, returns the expected number of events per
         period, assuming that the model is loglinear.
 
-        Status : unsupported features offset, exposure and weights. Default
-        handling of freq_weights for average effect "overall" might change.
+        Status : unsupported features offset, exposure and var_weights.
 
+        If the model has ``freq_weights``, then the marginal effects and their
+        standard errors are the same as those of the data with each observation
+        repeated by its frequency: the average of "overall" and the regressors
+        of "mean" and "median" are weighted. The weights are not used, and a
+        warning is issued, if `atexog` is an array, because it replaces the
+        observations of the model. To use weights with other values of the
+        regressors, specify `atexog` as a dictionary.
+
+        .. versionchanged:: 0.16.0
+
+           The ``freq_weights`` of the model are used. Before, they were
+           ignored with a warning, so the marginal effects of models with
+           ``freq_weights`` change for "overall", "mean" and "median".
         """
         if getattr(self.model, "offset", None) is not None:
             raise NotImplementedError("Margins with offset are not available.")
-        if np.any(self.model.var_weights != 1) or np.any(self.model.freq_weights != 1):
+        if np.any(self.model.var_weights != 1):
             warnings.warn(
-                "weights are not taken into account by margeff",
+                "var_weights are not taken into account by margeff",
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
+        weights = None
+        if np.any(self.model.freq_weights != 1):
+            weights = self.model.freq_weights
+            if atexog is not None and not isinstance(atexog, dict):
+                warnings.warn(
+                    "freq_weights are not taken into account by margeff if atexog "
+                    "is an array, which replaces the observations of the model. "
+                    "Specify atexog as a dictionary to use the freq_weights.",
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
         from statsmodels.discrete.discrete_margins import DiscreteMargins
 
-        return DiscreteMargins(self, (at, method, atexog, dummy, count))
+        return DiscreteMargins(
+            self, (at, method, atexog, dummy, count), weights=weights
+        )
 
     @Appender(base.LikelihoodModelResults.remove_data.__doc__)
     def remove_data(self):

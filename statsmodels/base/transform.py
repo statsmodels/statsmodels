@@ -2,6 +2,7 @@ import numpy as np
 from scipy.optimize import minimize_scalar
 
 from statsmodels.robust import mad
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, string_like
 
 
@@ -10,6 +11,7 @@ class BoxCox:
     Mixin class to allow for a Box-Cox transformation.
     """
 
+    @_returns_python_scalars
     def transform_boxcox(self, x, lmbda=None, method="guerrero", **kwargs):
         """
         Performs a Box-Cox transformation on the data array x. If lmbda is None,

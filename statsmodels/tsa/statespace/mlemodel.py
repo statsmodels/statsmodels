@@ -22,7 +22,7 @@ from statsmodels.base.covtype import (
 )
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -3478,7 +3478,7 @@ class MLEResults(_MLEResultsBase):
         self.nobs_effective = self.nobs - self.loglikelihood_burn
 
         P = self.filter_results.initial_diffuse_state_cov
-        self.k_diffuse_states = 0 if P is None else np.sum(np.diagonal(P) == 1)
+        self.k_diffuse_states = 0 if P is None else int(np.sum(np.diagonal(P) == 1))
 
         # Degrees of freedom (see DK 2012, section 7.4)
         k_free_params = self.params.size - len(self.fixed_params)
@@ -3977,6 +3977,7 @@ class MLEResults(_MLEResultsBase):
             self._cov_approx_complex_step, self._cov_approx_centered
         )
 
+    @_returns_python_scalars
     def info_criteria(self, criteria, method="standard"):
         r"""
         Information criteria

@@ -3633,3 +3633,21 @@ def test_maxlags_integral_float():
     res = VAR(y).fit(maxlags=2.0)
     assert_equal(res.k_ar, 2)
     assert_allclose(res.params, VAR(y).fit(maxlags=2).params, rtol=1e-12)
+
+
+def test_scalar_results_are_python_scalars():
+    res = VAR(np.random.default_rng(0).normal(size=(80, 2))).fit(1)
+    for name in ("aic", "bic", "hqic", "fpe"):
+        assert type(getattr(res, name)) is float
+        assert type(res.info_criteria[name]) is float
+    assert type(res.is_stable()) is bool
+    tests = [
+        res.test_causality(0, 1),
+        res.test_inst_causality(0),
+        res.test_normality(),
+        res.test_whiteness(),
+    ]
+    for test in tests:
+        assert type(test.test_statistic) is float
+        assert type(test.crit_value) is float
+        assert type(test.pvalue) is float

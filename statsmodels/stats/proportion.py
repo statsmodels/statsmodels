@@ -8,6 +8,7 @@ License: BSD-3
 """
 
 from statsmodels.compat.python import lzip
+from statsmodels.compat.scipy import SP_LT_118
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from scipy import optimize, stats
 from statsmodels.stats.base import AllPairsResults, LimitedIterationMixin
 from statsmodels.stats.power import normal_power_het, normal_sample_size_one_tail
 from statsmodels.stats.weightstats import _zstat_generic2
+from statsmodels.tools._decorators import _python_scalars, _returns_python_scalars
 from statsmodels.tools._validation import (
     PandasWrapper,
     array_like,
@@ -220,6 +222,7 @@ def _binom_test_rejected_above(func: Callable[[float], float], limit: float):
     return val
 
 
+@_returns_python_scalars
 def proportion_confint(
     count, nobs, alpha: float = 0.05, method="normal", alternative: str = "two-sided"
 ):
@@ -825,6 +828,7 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
     return region
 
 
+@_returns_python_scalars
 def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="normal"):
     """
     Find sample size for a desired margin of error of a proportion
@@ -958,6 +962,7 @@ def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="n
     return _wrap_results(match, n)
 
 
+@_returns_python_scalars
 def proportion_effectsize(prop1, prop2, method="normal"):
     """
     Effect size for a test comparing two proportions
@@ -1007,7 +1012,7 @@ def proportion_effectsize(prop1, prop2, method="normal"):
     --------
     >>> import statsmodels.api as sm
     >>> sm.stats.proportion_effectsize(0.5, 0.4)
-    np.float64(0.20135792)
+    0.20135792
     >>> sm.stats.proportion_effectsize([0.3, 0.4, 0.5], 0.4)
     array([-0.21015893,  0.        ,  0.20135792])
     """
@@ -1036,6 +1041,7 @@ def proportion_effectsize(prop1, prop2, method="normal"):
     return _wrap_results(match, es)
 
 
+@_returns_python_scalars
 def std_prop(prop, nobs):
     """
     Standard error for the estimate of a proportion
@@ -1153,6 +1159,7 @@ def _power_ztost(
     return power, (k_low, k_upp, z_low, z_upp)
 
 
+@_returns_python_scalars
 def binom_tost(count, nobs, low, upp):
     """
     Exact TOST test for one proportion using binomial distribution
@@ -1209,6 +1216,7 @@ def binom_tost(count, nobs, low, upp):
     return _wrap_results(match, (np.maximum(tt1, tt2), tt1, tt2))
 
 
+@_returns_python_scalars
 def binom_tost_reject_interval(low, upp, nobs, alpha=0.05):
     """
     Rejection region for binomial TOST
@@ -1389,6 +1397,14 @@ def binom_test_reject_interval(value, nobs, alpha=0.05, alternative="two-sided")
     return _wrap_results(match, (x_low, x_upp))
 
 
+def _binomtest_pvalue(count, nobs, prop):
+    """Two-sided p-value of binomtest for scalars, NaN if not integral"""
+    if not (is_int_like(count) and is_int_like(nobs)):
+        return np.nan
+    return stats.binomtest(int(count), n=int(nobs), p=prop).pvalue
+
+
+@_returns_python_scalars
 def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
     """
     Perform a test that the probability of success is p
@@ -1417,15 +1433,18 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
 
     Notes
     -----
-    This uses scipy.stats.binomtest for the two-sided alternative. Whether
-    it accepts arrays depends on the version of SciPy. Scalar ``count`` and
-    ``nobs`` that are floats with an integral value, such as ``30.0``, are
-    passed to it as integers.
+    This uses scipy.stats.binomtest for the two-sided alternative. The
+    p-value is NaN if `count` or `nobs` is not integral. Floats with an
+    integral value, such as ``30.0``, are used as integers.
 
-    The one-sided alternatives broadcast over `count`, `nobs` and `prop`,
-    which is used by `binom_tost` and `test_poisson_2indep`.
+    All alternatives broadcast over `count`, `nobs` and `prop`, which is used
+    by `binom_tost` and `test_poisson_2indep`.
 
     .. versionchanged:: 0.16.0
+
+       The two-sided alternative accepts arrays with every supported version of
+       SciPy. It raised a ``TypeError`` with SciPy 1.17 and older, also for a
+       ``count`` or ``nobs`` that is not integral, which now gives NaN.
 
        Complex ``count``, ``nobs`` and ``prop`` with a nonzero imaginary part are
        deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
@@ -1468,13 +1487,13 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
         raise ValueError("count must not exceed nobs")
 
     if alternative == "two-sided":
-        # binomtest in SciPy 1.15 and older accepts only integers for k and n,
-        # not a float with an integral value such as 30.0
-        if is_int_like(count):
-            count = int(count)
-        if is_int_like(nobs):
-            nobs = int(nobs)
-        pval = stats.binomtest(count, n=nobs, p=prop).pvalue
+        if SP_LT_118:
+            # binomtest accepts only scalars, and only integers for k and n
+            pval = np.vectorize(_binomtest_pvalue, otypes=[float])(
+                _to_float(count), _to_float(nobs), _to_float(prop)
+            )[()]
+        else:
+            pval = stats.binomtest(count, n=nobs, p=prop).pvalue
     elif alternative == "larger":
         # count - 1 of an unsigned integer count of 0 wraps around
         pval = stats.binom.sf(np.subtract(_to_float(count), 1), nobs, prop)
@@ -1483,6 +1502,7 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
     return _wrap_results(match, pval)
 
 
+@_returns_python_scalars
 def power_binom_tost(low, upp, nobs, p_alt=None, alpha=0.05):
     """
     Power for exact binomial equivalence test
@@ -1606,6 +1626,7 @@ class _ZtostCritLimits(tuple):
         return super().__len__()
 
 
+@_returns_python_scalars
 def power_ztost_prop(
     low,
     upp,
@@ -1779,6 +1800,7 @@ def power_ztost_prop(
         critval_continuity=critval_continuity,
     )
     power, limits = _wrap_results(match, (np.maximum(power, 0), limits))
+    limits = _python_scalars(limits)
     if nested_limits is None:
         return power, _ZtostCritLimits((limits,))
     if nested_limits:
@@ -1832,6 +1854,7 @@ def _more_than_two_samples(count, nobs):
     return np.prod(shape) > 2
 
 
+@_returns_python_scalars
 def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var=False):
     """
     Test for proportions based on normal (z) test
@@ -1975,6 +1998,7 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
     return _zstat_generic2(diff, std_diff, alternative)
 
 
+@_returns_python_scalars
 def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
     """
     Equivalence test based on normal distribution
@@ -2061,6 +2085,7 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
     )
 
 
+@_returns_python_scalars
 def proportions_chisquare(count, nobs, value=None):
     """
     Test for proportions based on chisquare test
@@ -2304,6 +2329,7 @@ def proportions_chisquare_pairscontrol(
     return AllPairsResults(pvals, all_pairs, multitest_method=multitest_method)
 
 
+@_returns_python_scalars
 def confint_proportions_2indep(
     count1,
     nobs1,
@@ -2858,6 +2884,7 @@ class ScoreTestProportionsResult(LimitedIterationMixin[float]):
     prop2_null: float
 
 
+@_returns_python_scalars
 def score_test_proportions_2indep(
     count1,
     nobs1,
@@ -3122,6 +3149,7 @@ class Proportions2indepTestResult(LimitedIterationMixin[float]):
     prop2_null: float | None = None
 
 
+@_returns_python_scalars
 def test_proportions_2indep(
     count1,
     nobs1,
@@ -3742,6 +3770,7 @@ class PowerProportionsResult(NamedTuple):
     alpha: float
 
 
+@_returns_python_scalars
 def power_proportions_2indep(
     diff,
     prop2,
@@ -3873,6 +3902,7 @@ def power_proportions_2indep(
         return _wrap_results(match, pow_)
 
 
+@_returns_python_scalars
 def samplesize_proportions_2indep_onetail(
     diff, prop2, power, ratio=1, alpha=0.05, value=0, alternative="two-sided"
 ):

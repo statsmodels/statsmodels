@@ -3,6 +3,7 @@ import pandas as pd
 from scipy.stats.distributions import chi2, norm
 
 from statsmodels.graphics import utils
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools._validation.labels import _match_to_first
 
@@ -699,6 +700,7 @@ class SurvfuncRight:
 
         return plot_survfunc(self, ax)
 
+    @_returns_python_scalars
     def quantile(self, p):
         """
         Estimated quantile of a survival distribution
@@ -756,6 +758,7 @@ class SurvfuncRight:
 
         return self.surv_times[ii[0]]
 
+    @_returns_python_scalars
     def quantile_ci(self, p, alpha=0.05, method="cloglog"):
         """
         Returns a confidence interval for a survival quantile
@@ -965,6 +968,7 @@ class SurvfuncRight:
         return lcb, ucb
 
 
+@_returns_python_scalars
 def survdiff(time, status, group, weight_type=None, strata=None,
              entry=None, **kwargs):
     """

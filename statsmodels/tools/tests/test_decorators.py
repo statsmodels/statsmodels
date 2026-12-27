@@ -2,6 +2,7 @@ import ast
 from pathlib import Path
 import re
 
+import numpy as np
 from numpy.testing import assert_equal
 import pytest
 
@@ -319,3 +320,51 @@ def test_cached_data():
     assert isinstance(vars(Example)["a"], cache_readonly)
     assert not isinstance(vars(Example)["b"], _decorators.cached_data)
     assert vars(Example)["a"].__name__ == "a"
+
+
+@pytest.mark.parametrize("decorator", [cache_readonly, cache_writable()])
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (np.float64(1.5), 1.5),
+        (np.float32(2.5), 2.5),
+        (np.int64(3), 3),
+        (np.bool_(True), True),
+        (np.array(3.5), 3.5),
+        (np.array(4), 4),
+    ],
+)
+def test_cache_python_scalar(decorator, value, expected):
+    class Example:
+        @decorator
+        def stat(self):
+            return value
+
+    ex = Example()
+    # the computed value and the cached value
+    for result in (ex.stat, ex.stat, ex._cache["stat"]):
+        assert type(result) is type(expected)
+        assert result == expected
+
+
+@pytest.mark.parametrize("decorator", [cache_readonly, cache_writable()])
+@pytest.mark.parametrize(
+    "value",
+    [
+        np.array([1.5]),
+        np.array([[2.5]]),
+        np.datetime64("2000-01-01"),
+        np.str_("a"),
+        np.complex128(1 + 1j),
+        np.array("b"),
+        1.5,
+        "c",
+    ],
+)
+def test_cache_other_values_unchanged(decorator, value):
+    class Example:
+        @decorator
+        def stat(self):
+            return value
+
+    assert Example().stat is value

@@ -54,7 +54,11 @@ from statsmodels.emplike.elregress import (
 
 # need import in module instead of lazily to copy `__doc__`
 from statsmodels.regression._prediction import PredictionResults
-from statsmodels.tools._decorators import cache_readonly, cache_writable
+from statsmodels.tools._decorators import (
+    _returns_python_scalars,
+    cache_readonly,
+    cache_writable,
+)
 from statsmodels.tools._lstsq import (
     ScaledLstsq,
     column_scaled_rank,
@@ -2470,6 +2474,7 @@ class YuleWalkerResult(NamedTuple):
     Rinv: np.ndarray | None
 
 
+@_returns_python_scalars
 def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, *,
                 result_object: bool | None = None):
     r"""
@@ -2585,7 +2590,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     >>> res.rho
     array([ 1.28310031, -0.45240924, -0.20770299,  0.04794365])
     >>> res.sigma
-    np.float64(16.80802273)
+    16.80802273
 
     References
     ----------
@@ -2662,6 +2667,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     return rho, sigma
 
 
+@_returns_python_scalars
 def burg(endog, order=1, demean=True):
     """
     Compute Burg's AP(p) parameter estimator.
@@ -2714,7 +2720,7 @@ def burg(endog, order=1, demean=True):
     >>> rho
     array([ 1.30934186, -0.48086633, -0.20185982,  0.05501941])
     >>> sigma2
-    np.float64(271.2467307)
+    271.2467307
 
     """
     # Avoid circular imports
@@ -2817,6 +2823,38 @@ def _constant_endog(model):
     if weights is not None:
         endog = endog[weights != 0]
     return bool(endog.size and np.max(endog) == np.min(endog))
+
+
+def _implicit_constant_restrictions(exog, df_model):
+    """
+    Restrictions under which the fitted values are constant
+
+    For a design with an implicit constant, for example a full set of dummy
+    variables.
+
+    Parameters
+    ----------
+    exog : ndarray
+        Design matrix that spans the constant without having a constant column.
+    df_model : int
+        The rank of exog minus 1, the number of restrictions.
+
+    Returns
+    -------
+    ndarray
+        Matrix with df_model rows that span the rows of the demeaned exog, so
+        that ``r_matrix @ params`` is zero if and only if the fitted values are
+        constant. It has no rows if exog does not span the constant, which
+        ``hasconst=True`` does not check.
+    """
+    # the columns are scaled so that the rank does not depend on their units
+    scale = np.linalg.norm(exog, axis=0)
+    scale[scale == 0] = 1
+    _, s, vt = np.linalg.svd((exog - exog.mean(0)) / scale, full_matrices=False)
+    # demeaning lowers the rank by one only if exog spans the constant
+    if np.any(s[df_model:] > max(exog.shape) * np.finfo(float).eps):
+        df_model = 0
+    return vt[:df_model] * scale
 
 
 def _validate_use_t(use_t):
@@ -3095,7 +3133,7 @@ class RegressionResults(base.LikelihoodModelResults):
         if self.k_constant:
             if _constant_endog(self.model):
                 return np.nan
-            return 1 - self.ssr / self.centered_tss
+            return 1 - np.divide(self.ssr, self.centered_tss)
         if np.all(self.uncentered_tss == 0):
             return np.nan
         return 1 - self.ssr / self.uncentered_tss
@@ -3167,6 +3205,12 @@ class RegressionResults(base.LikelihoodModelResults):
            Returns nan when the model has a constant and the dependent
            variable is constant, as ``rsquared`` does, instead of a number
            computed from rounding noise.
+
+        .. versionchanged:: 0.16.0
+
+           With a robust ``cov_type`` and an implicit constant, for example a
+           full set of dummy variables, the test that the fitted values are
+           constant is computed. Before, nan was returned.
         """
         if self.k_constant and _constant_endog(self.model):
             return np.nan
@@ -3175,18 +3219,16 @@ class RegressionResults(base.LikelihoodModelResults):
             k_params = self.normalized_cov_params.shape[0]
             mat = np.eye(k_params)
             const_idx = self.model.data.const_idx
-            # TODO: What if model includes implicit constant, e.g., all
-            #       dummies but no constant regressor?
-            # TODO: Restats as LM test by projecting orthogonalizing
-            #       to constant?
             if self.model.data.k_constant == 1:
-                # if constant is implicit, return nan see #2444
                 if const_idx is None:
-                    return np.nan
-
-                idx = lrange(k_params)
-                idx.pop(const_idx)
-                mat = mat[idx]  # remove constant
+                    # implicit constant, e.g., all dummies
+                    mat = _implicit_constant_restrictions(
+                        self.model.exog, int(self.df_model)
+                    )
+                else:
+                    idx = lrange(k_params)
+                    idx.pop(const_idx)
+                    mat = mat[idx]  # remove constant
                 if mat.size == 0:  # see  #3642
                     return np.nan
             aliased = getattr(self, "aliased", None)
@@ -3204,7 +3246,7 @@ class RegressionResults(base.LikelihoodModelResults):
             return float(ft.fvalue)
         else:
             # for standard homoscedastic case
-            return self.mse_model / self.mse_resid
+            return np.divide(self.mse_model, self.mse_resid)
 
     @cache_readonly
     def f_pvalue(self):
@@ -3215,11 +3257,22 @@ class RegressionResults(base.LikelihoodModelResults):
 
            Nan where ``fvalue`` is nan because the dependent variable is
            constant.
+
+        .. versionchanged:: 0.16.0
+
+           With a robust ``cov_type``, the p-value of ``f_test``, for example
+           with the number of groups minus 1 as denominator degrees of freedom
+           if ``cov_type="cluster"``. Before, ``df_resid`` was used unless
+           ``fvalue`` had been accessed first.
         """
         # Special case for df_model 0
         if self.df_model == 0:
             return np.full_like(self.fvalue, np.nan)
-        return stats.f.sf(self.fvalue, self.df_model, self.df_resid)
+        fvalue = self.fvalue
+        if "f_pvalue" in self._cache:
+            # stored by fvalue, which uses f_test with a robust covariance
+            return self._cache["f_pvalue"]
+        return stats.f.sf(fvalue, self.df_model, self.df_resid)
 
     @cache_readonly
     def bse(self):
@@ -3246,6 +3299,7 @@ class RegressionResults(base.LikelihoodModelResults):
         """
         return self.info_criteria("bic")
 
+    @_returns_python_scalars
     def info_criteria(self, crit, dk_params=0):
         """
         Return an information criterion for the model.
@@ -3569,6 +3623,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
 
+    @_returns_python_scalars
     def compare_lm_test(self, restricted, demean=True, use_lr=False, fix_psd=True):
         """
         Use Lagrange Multiplier test to test a set of linear restrictions.
@@ -3761,6 +3816,7 @@ class RegressionResults(base.LikelihoodModelResults):
         p_value = stats.chi2.sf(lm_value, df_diff)
         return lm_value, p_value, df_diff
 
+    @_returns_python_scalars
     def compare_f_test(self, restricted):
         """
         Use F test to test whether restricted model is correct.
@@ -3824,10 +3880,11 @@ class RegressionResults(base.LikelihoodModelResults):
         df_restr = restricted.df_resid
 
         df_diff = df_restr - df_full
-        f_value = (ssr_restr - ssr_full) / df_diff / ssr_full * df_full
+        f_value = np.divide(ssr_restr - ssr_full, df_diff) / ssr_full * df_full
         p_value = stats.f.sf(f_value, df_diff, df_full)
         return f_value, p_value, df_diff
 
+    @_returns_python_scalars
     def compare_lr_test(self, restricted, large_sample=False, fix_psd=True):
         """
         Likelihood ratio test to test whether restricted model is correct.
@@ -4946,6 +5003,7 @@ class OLSResults(RegressionResults):
             self, method, alpha, labels=labels, order=order, cutoff=cutoff
         )
 
+    @_returns_python_scalars
     def el_test(
         self,
         b0_vals,
@@ -5130,13 +5188,13 @@ class OLSResults(RegressionResults):
         ACIDCONC     -0.152123
         dtype: float64
         >>> fitted.rsquared
-        np.float64(0.91357690)
+        0.91357690
 
         Test that the slope on the first variable is 0
 
         >>> fitted.el_test([0], [1], result_object=True)
-        ELTestResult(statistic=np.float64(27.248146...),
-                     pvalue=np.float64(1.789466...e-07),
+        ELTestResult(statistic=27.248146...,
+                     pvalue=1.789466...e-07,
                      weights=None, nuisance_params=None)
 
         """

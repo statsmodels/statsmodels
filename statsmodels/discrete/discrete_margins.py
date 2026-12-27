@@ -7,6 +7,7 @@ import warnings
 import numpy as np
 from scipy.stats import norm
 
+from statsmodels.stats.weightstats import DescrStatsW
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
@@ -216,7 +217,7 @@ def _get_count_index(X, const_idx):
     return count_ind, count
 
 
-def _get_margeff_exog(exog, at, atexog, ind):
+def _get_margeff_exog(exog, at, atexog, ind, weights=None):
     """
     Builds the exog array at which marginal effects are evaluated.
 
@@ -238,6 +239,10 @@ def _get_margeff_exog(exog, at, atexog, ind):
         Boolean array that is True for the non-constant columns of
         `exog`. Used when `at` is "zero" to leave the constant column
         equal to one.
+    weights : ndarray or None, optional
+        Frequency weights of the observations, used for the mean and the
+        median.
+        None gives every observation the same weight.
 
     Returns
     -------
@@ -259,9 +264,16 @@ def _get_margeff_exog(exog, at, atexog, ind):
 
     # NOTE: we should fill in atexog after we process at
     if at == "mean":
-        exog = np.atleast_2d(exog.mean(0))
+        exog = np.atleast_2d(np.average(exog, axis=0, weights=weights))
     elif at == "median":
-        exog = np.atleast_2d(np.median(exog, axis=0))
+        if weights is None:
+            exog = np.atleast_2d(np.median(exog, axis=0))
+        else:
+            # the median of the data with each row repeated by its weight, a
+            # row with zero weight is not in these data
+            keep = weights > 0
+            descr = DescrStatsW(exog[keep], weights=weights[keep])
+            exog = descr.quantile([0.5], return_pandas=False)
     elif at == "zero":
         exog = np.zeros((1, exog.shape[1]))
         exog[0, ~ind] = 1
@@ -358,7 +370,7 @@ def _get_dummy_effects(effects, exog, dummy_ind, method, model, params):
     return effects
 
 
-def _effects_at(effects, at):
+def _effects_at(effects, at, weights=None):
     """
     Reduces `effects` according to the `at` option.
 
@@ -369,6 +381,10 @@ def _effects_at(effects, at):
     at : str
         One of "overall", "mean", "median", "zero", or "all". See
         `get_margeff` for details.
+    weights : ndarray or None, optional
+        Frequency weights of the observations, used for the average if
+        `at` is "overall".
+        None gives every observation the same weight.
 
     Returns
     -------
@@ -379,12 +395,14 @@ def _effects_at(effects, at):
     if at == "all":
         return effects
     elif at == "overall":
-        return effects.mean(0)
+        return np.average(effects, axis=0, weights=weights)
     else:
         return effects[0, :]
 
 
-def _margeff_cov_params_dummy(model, cov_margins, params, exog, dummy_ind, method, J):
+def _margeff_cov_params_dummy(
+    model, cov_margins, params, exog, dummy_ind, method, J, weights=None
+):
     r"""
     Returns the Jacobian for discrete regressors for use in margeff_cov_params.
 
@@ -418,6 +436,10 @@ def _margeff_cov_params_dummy(model, cov_margins, params, exog, dummy_ind, metho
     J : int
         The number of response categories of the model. This is 1 except
         for multinomial and ordinal models.
+    weights : ndarray or None, optional
+        Frequency weights of the observations, used for the average over
+        the rows of `exog`.
+        None gives every observation the same weight.
 
     Returns
     -------
@@ -432,7 +454,7 @@ def _margeff_cov_params_dummy(model, cov_margins, params, exog, dummy_ind, metho
         exog1[:, i] = 1
         dfdb0 = model._derivative_predict(params, exog0, method)
         dfdb1 = model._derivative_predict(params, exog1, method)
-        dfdb = (dfdb1 - dfdb0).mean(0)
+        dfdb = np.average(dfdb1 - dfdb0, axis=0, weights=weights)
         if J > 1:
             # the effects are stacked by choice, K per choice
             K = cov_margins.shape[0] // J
@@ -443,7 +465,9 @@ def _margeff_cov_params_dummy(model, cov_margins, params, exog, dummy_ind, metho
     return cov_margins
 
 
-def _margeff_cov_params_count(model, cov_margins, params, exog, count_ind, method, J):
+def _margeff_cov_params_count(
+    model, cov_margins, params, exog, count_ind, method, J, weights=None
+):
     r"""
     Returns the Jacobian for discrete regressors for use in margeff_cov_params.
 
@@ -477,6 +501,10 @@ def _margeff_cov_params_count(model, cov_margins, params, exog, count_ind, metho
     J : int
         The number of response categories of the model. This is 1 except
         for multinomial and ordinal models.
+    weights : ndarray or None, optional
+        Frequency weights of the observations, used for the average over
+        the rows of `exog`.
+        None gives every observation the same weight.
 
     Returns
     -------
@@ -490,7 +518,7 @@ def _margeff_cov_params_count(model, cov_margins, params, exog, count_ind, metho
         dfdb0 = model._derivative_predict(params, exog0, method)
         exog0[:, i] += 2
         dfdb1 = model._derivative_predict(params, exog0, method)
-        dfdb = (dfdb1 - dfdb0).mean(0) / 2
+        dfdb = np.average(dfdb1 - dfdb0, axis=0, weights=weights) / 2
         if J > 1:
             # the effects are stacked by choice, K per choice
             K = cov_margins.shape[0] // J
@@ -502,7 +530,17 @@ def _margeff_cov_params_count(model, cov_margins, params, exog, count_ind, metho
 
 
 def margeff_cov_params(
-    model, params, exog, cov_params, at, derivative, dummy_ind, count_ind, method, J
+    model,
+    params,
+    exog,
+    cov_params,
+    at,
+    derivative,
+    dummy_ind,
+    count_ind,
+    method,
+    J,
+    weights=None,
 ):
     """
     Computes the variance-covariance of marginal effects by the delta method.
@@ -548,6 +586,10 @@ def margeff_cov_params(
     J : int
         The number of response categories of the model. This is 1 except
         for multinomial and ordinal models.
+    weights : ndarray or None, optional
+        Frequency weights of the observations, used for the average if
+        `at` is "overall".
+        None gives every observation the same weight.
 
     Returns
     -------
@@ -577,7 +619,8 @@ def margeff_cov_params(
             # averaging the Jacobian of the effect at each observation, which
             # would have shape (k_effects, nobs, k_params), GH#4158.
             def func(params, exog, method):
-                return derivative(params, exog, method).mean(0)
+                effects = derivative(params, exog, method)
+                return np.average(effects, axis=0, weights=weights)
 
         else:
             func = derivative
@@ -591,11 +634,11 @@ def margeff_cov_params(
             jacobian_mat = jacobian_mat.squeeze()  # exog was 2d row vector
         if dummy_ind is not None:
             jacobian_mat = _margeff_cov_params_dummy(
-                model, jacobian_mat, params, exog, dummy_ind, method, J
+                model, jacobian_mat, params, exog, dummy_ind, method, J, weights
             )
         if count_ind is not None:
             jacobian_mat = _margeff_cov_params_count(
-                model, jacobian_mat, params, exog, count_ind, method, J
+                model, jacobian_mat, params, exog, count_ind, method, J, weights
             )
     else:
         jacobian_mat = derivative
@@ -605,7 +648,17 @@ def margeff_cov_params(
 
 
 def margeff_cov_with_se(
-    model, params, exog, cov_params, at, derivative, dummy_ind, count_ind, method, J
+    model,
+    params,
+    exog,
+    cov_params,
+    at,
+    derivative,
+    dummy_ind,
+    count_ind,
+    method,
+    J,
+    weights=None,
 ):
     """
     See margeff_cov_params.
@@ -622,7 +675,17 @@ def margeff_cov_with_se(
         the diagonal of `cov_me`.
     """
     cov_me = margeff_cov_params(
-        model, params, exog, cov_params, at, derivative, dummy_ind, count_ind, method, J
+        model,
+        params,
+        exog,
+        cov_params,
+        at,
+        derivative,
+        dummy_ind,
+        count_ind,
+        method,
+        J,
+        weights=weights,
     )
     return cov_me, np.sqrt(np.diag(cov_me))
 
@@ -766,6 +829,12 @@ class DiscreteMargins:
     kwargs : dict, optional
         Keyword args are passed to `get_margeff`. This is the same as
         results.get_margeff. See there for more information.
+    weights : ndarray, optional
+        Frequency weights of the observations of the model. They are used for
+        the averages over the observations and for the mean and the median of
+        the regressors, but not if `atexog` replaces the exog of the model.
+
+        .. versionadded:: 0.16.0
 
     Attributes
     ----------
@@ -784,10 +853,11 @@ class DiscreteMargins:
         if `at` is "all".
     """
 
-    def __init__(self, results, args, kwargs=None):
+    def __init__(self, results, args, kwargs=None, weights=None):
         kwargs = {} if kwargs is None else kwargs
         self._cache = {}
         self.results = results
+        self._weights = weights
         self.get_margeff(*args, **kwargs)
 
     def _reset(self):
@@ -1137,8 +1207,13 @@ class DiscreteMargins:
         self.dummy_idx = dummy_idx
         self.count_idx = count_idx
 
+        # the weights belong to the observations of the model, which an array
+        # atexog replaces
+        replaced = atexog is not None and not isinstance(atexog, dict)
+        weights = None if replaced else self._weights
+
         # get the exogenous variables
-        exog = _get_margeff_exog(exog, at, atexog, effects_idx)
+        exog = _get_margeff_exog(exog, at, atexog, effects_idx, weights)
 
         # get base marginal effects, handled by sub-classes
         effects = model._derivative_exog(params, exog, method, dummy_idx, count_idx)
@@ -1148,7 +1223,7 @@ class DiscreteMargins:
         K = int(effects_idx.sum())
         effects_idx = np.tile(effects_idx, J)  # adjust for multi-equation.
 
-        effects = _effects_at(effects, at)
+        effects = _effects_at(effects, at, weights)
 
         if at == "all":
             if J > 1:
@@ -1168,6 +1243,8 @@ class DiscreteMargins:
                 count_idx,
                 method,
                 J,
+                # exog has one row unless the effects are averaged
+                weights=weights if at == "overall" else None,
             )
 
             # reshape for multi-equation

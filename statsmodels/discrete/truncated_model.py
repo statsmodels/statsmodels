@@ -75,6 +75,10 @@ class TruncatedLFGeneric(CountModel):
     """ + base._missing_param_doc,
        )
 
+    # the mean is not the inverse link of one linear predictor, so that
+    # get_prediction uses the delta method
+    _mean_by_delta = True
+
     def __init__(self, endog, exog, truncation=0, offset=None,
                  exposure=None, missing="none", **kwargs):
         super().__init__(
@@ -473,6 +477,15 @@ class TruncatedLFGeneric(CountModel):
             raise ValueError(
                 f"argument which == {which} not handled")
 
+    def _derivative_exog(self, params, exog=None, transform="dydx",
+                         dummy_idx=None, count_idx=None):
+        """NotImplemented"""
+        # CountModel._derivative_exog is the derivative of exp(x'b), which is
+        # not the mean of a truncated distribution
+        raise NotImplementedError(
+            "Marginal effects are not available for truncated count models."
+        )
+
 
 class TruncatedLFPoisson(TruncatedLFGeneric):
     __doc__ = """
@@ -494,6 +507,14 @@ class TruncatedLFPoisson(TruncatedLFGeneric):
         the support of the distribution. pmf(k) = 0 for k <= truncation.
         Observations with ``endog <= truncation`` are dropped from the
         data of the model.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The ``get_margeff`` method of the results raises
+       ``NotImplementedError``. It returned the coefficients times the mean
+       of the truncated distribution, which are not its marginal effects.
     """.format(
            params=base._model_params_doc,
            extra_params="""offset : array_like, optional
@@ -574,6 +595,14 @@ class TruncatedLFNegativeBinomialP(TruncatedLFGeneric):
         the support of the distribution. pmf(k) = 0 for k <= truncation.
         Observations with ``endog <= truncation`` are dropped from the
         data of the model.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The ``get_margeff`` method of the results raises
+       ``NotImplementedError``. It returned the coefficients times the mean
+       of the truncated distribution, which are not its marginal effects.
     """.format(
            params=base._model_params_doc,
            extra_params="""offset : array_like, optional
@@ -682,6 +711,12 @@ class TruncatedLFGeneralizedPoisson(TruncatedLFGeneric):
        truncated counts, so that the default fit could fail to converge or
        stop at a negative ``alpha`` outside of the parameter space, for
        example for counts that are not overdispersed.
+
+    .. versionchanged:: 0.16.0
+
+       The ``get_margeff`` method of the results raises
+       ``NotImplementedError``. It returned the coefficients times the mean
+       of the truncated distribution, which are not its marginal effects.
     """.format(
            params=base._model_params_doc,
            extra_params="""offset : array_like, optional
@@ -1058,6 +1093,11 @@ class HurdleCountModel(CountModel):
        a ``ValueError``, or a ``TypeError`` if it is not a string. Before,
        it raised a ``NotImplementedError``.
 
+    .. versionchanged:: 0.16.0
+
+       The ``get_margeff`` method of the results raises
+       ``NotImplementedError``. Before, it raised an ``IndexError``.
+
     References
     ----------
     not yet
@@ -1083,6 +1123,10 @@ class HurdleCountModel(CountModel):
 
     """ + base._missing_param_doc,
        )
+
+    # the mean is not the inverse link of one linear predictor, so that
+    # get_prediction uses the delta method
+    _mean_by_delta = True
 
     # two models with their own parameters use exog
     _fit_collinear_supported = False
@@ -1688,6 +1732,15 @@ class HurdleCountModel(CountModel):
         else:
             raise ValueError(f"which = {which} is not available")
 
+    def _derivative_exog(self, params, exog=None, transform="dydx",
+                         dummy_idx=None, count_idx=None):
+        """NotImplemented"""
+        # CountModel._derivative_exog is the derivative of exp(x'b), which is
+        # not the mean of a hurdle model
+        raise NotImplementedError(
+            "Marginal effects are not available for hurdle models."
+        )
+
 
 class TruncatedLFGenericResults(CountResults):
     __doc__ = _discrete_results_docs % {
@@ -1811,7 +1864,7 @@ class L1HurdleCountResults(HurdleCountResults):
         # self.trimmed is a boolean array with T/F telling whether or not that
         # entry in params has been zeroed out.
         self.trimmed = mlefit.mle_retvals["trimmed"]
-        self.nnz_params = (~self.trimmed).sum()
+        self.nnz_params = int((~self.trimmed).sum())
 
         # Set degrees of freedom. Adjust for extra parameters not included in
         # df_model. Unlike L1CountResults, df_resid does not add k_extra back,

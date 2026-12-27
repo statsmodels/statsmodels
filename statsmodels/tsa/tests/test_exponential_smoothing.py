@@ -4292,3 +4292,16 @@ def test_box_transform():
     derivative = (transform.forward(z + step) - transform.forward(z - step)) / 2e-6
     assert np.all(derivative[:4] > 0)
     assert derivative[4] < 0
+
+
+@pytest.mark.parametrize("pandas", [True, False])
+def test_ets_scalar_results_are_python_floats(pandas):
+    y = np.random.default_rng(0).normal(size=60) + 10 * np.arange(60) % 40 + 100
+    y = pd.Series(y) if pandas else y
+    res = ETSModel(
+        y, trend="add", damped_trend=True, seasonal="add", seasonal_periods=4
+    ).fit(disp=False)
+    names = ["scale", "mean_resid", "scale_resid", "alpha", "beta", "gamma", "phi"]
+    names += ["initial_level", "initial_trend", "smoothing_level", "damping_trend"]
+    for name in names:
+        assert type(getattr(res, name)) is float

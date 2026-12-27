@@ -180,6 +180,12 @@ class PredictionResultsBase:
         return res
 
 
+def _order_limits(ci, deriv):
+    """Interchange the transformed limits where the transformation decreases"""
+    decreasing = np.asarray(deriv) < 0
+    return np.where(decreasing[:, None], ci[:, ::-1], ci)
+
+
 class PredictionResultsMonotonic(PredictionResultsBase):
     """
     Prediction results of a monotonic transformation of a linear predictor
@@ -276,6 +282,12 @@ class PredictionResultsMonotonic(PredictionResultsBase):
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.
 
+        .. versionchanged:: 0.16.0
+
+           The limits are in increasing order if the prediction decreases with
+           the linear predictor, as with the inverse power link. Before, the
+           lower and the upper limit were interchanged.
+
         Parameters
         ----------
         method : {"endpoint", "delta"}, optional
@@ -301,7 +313,7 @@ class PredictionResultsMonotonic(PredictionResultsBase):
         method = string_like(
             method, "method", options=("endpoint", "delta"), lower=False
         )
-        tmp = np.linspace(0, 1, 6)
+        tmp = np.linspace(0.1, 1, 6)
         # TODO: drop check?
         is_linear = (self.func(tmp) == tmp).all()
         if method == "endpoint" and not is_linear:
@@ -309,6 +321,8 @@ class PredictionResultsMonotonic(PredictionResultsBase):
                 self.linpred, self.linpred_se, alpha, dist_args=self.dist_args
             )
             ci = self.func(ci_linear)
+            if self.deriv is not None:
+                ci = _order_limits(ci, self.deriv(self.linpred))
         elif method == "delta" or is_linear:
             ci = self._conf_int_generic(
                 self.predicted, self.se, alpha, dist_args=self.dist_args
@@ -322,8 +336,9 @@ class PredictionResultsDelta(PredictionResultsBase):
 
     def __init__(self, results_delta, **kwds):
 
-        predicted = results_delta.predicted()
-        var_pred = results_delta.var()
+        predicted = np.atleast_1d(results_delta.predicted())
+        # predicted drops axes of length 1 that var can keep
+        var_pred = np.reshape(results_delta.var(), predicted.shape)
 
         super().__init__(predicted, var_pred, **kwds)
 
@@ -397,6 +412,12 @@ class PredictionResultsMean(PredictionResultsBase):
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.
 
+        .. versionchanged:: 0.16.0
+
+           The limits are in increasing order if the prediction decreases with
+           the linear predictor, as with the inverse power link. Before, the
+           lower and the upper limit were interchanged.
+
         Parameters
         ----------
         method : {"endpoint", "delta"}, optional
@@ -431,11 +452,14 @@ class PredictionResultsMean(PredictionResultsBase):
             # there is no endpoint transformation
             method, is_linear = "delta", False
         else:
-            tmp = np.linspace(0, 1, 6)
+            tmp = np.linspace(0.1, 1, 6)
             is_linear = (self.link.inverse(tmp) == tmp).all()
         if method == "endpoint" and not is_linear:
             ci_linear = self.linpred.conf_int(alpha=alpha, obs=False)
-            ci = self.link.inverse(ci_linear)
+            ci = _order_limits(
+                self.link.inverse(ci_linear),
+                self.link.inverse_deriv(self.linpred.predicted),
+            )
         elif method == "delta" or is_linear:
             se = self.se_mean
             q = self.dist.ppf(1 - alpha / 2.0, *self.dist_args)
@@ -702,7 +726,8 @@ def get_prediction_linear(
         Is used to select rows and columns of cov_params, if the prediction
         function only depends on a subset of parameters. If None, the first
         ``exog.shape[1]`` parameters are selected when there are more
-        parameters than columns of exog, and all parameters otherwise.
+        parameters than columns of exog, and all parameters otherwise. Hurdle
+        models select the parameters of the count model.
 
         .. versionchanged:: 0.16.0
 
@@ -734,7 +759,9 @@ def get_prediction_linear(
     k1 = exog.shape[1]
     if index is None and len(self.params) > k1:
         # TODO: we allow endpoint transformation only for the first link
-        index = np.arange(k1)
+        # the linear predictor of a hurdle model is the one of the count
+        # model, whose parameters follow those of the zero model
+        index = getattr(self.model, "_k_zero", 0) + np.arange(k1)
     # get linear prediction and standard errors
     covb = self.cov_params(column=index)
     var_pred = (exog * np.dot(covb, exog.T).T).sum(1)
@@ -889,6 +916,11 @@ def get_prediction_delta(
         observation is used.
         If average is False, then the results are the predictions for all
         observations, i.e., same length as ``exog``.
+
+        .. versionchanged:: 0.16.0
+
+           The average of a statistic with one value for each
+           observation has shape (1,). It was a scalar.
     agg_weights : ndarray, optional
         Aggregation weights, only used if average is True.
         The weights are not normalized.
@@ -986,6 +1018,11 @@ def get_prediction(
         over observation is used.
         If average is False, then the results are the predictions for all
         observations, i.e., same length as ``exog``.
+
+        .. versionchanged:: 0.16.0
+
+           The average of a statistic with one value for each
+           observation has shape (1,). It was a scalar.
     agg_weights : ndarray, optional
         Aggregation weights, only used if average is True.
         The weights are not normalized.
@@ -1018,6 +1055,9 @@ def get_prediction(
        if the results have it.
     """
     use_endpoint = getattr(self.model, "_use_endpoint", True)
+    # the mean of truncated and hurdle models is not the inverse link of one
+    # linear predictor
+    mean_by_delta = getattr(self.model, "_mean_by_delta", False)
 
     if which == "linear":
         res = get_prediction_linear(
@@ -1026,6 +1066,26 @@ def get_prediction(
             transform=transform,
             row_labels=row_labels,
             pred_kwds=pred_kwds,
+        )
+
+    elif (which == "mean") and mean_by_delta and (average is False):
+        _, row_labels = _get_exog_predict(
+            self, exog=exog, transform=transform, row_labels=row_labels
+        )
+        mean = get_prediction_delta(
+            self,
+            exog=exog,
+            which=which,
+            transform=transform,
+            row_labels=row_labels,
+            pred_kwds=pred_kwds,
+        )
+        res = PredictionResultsBase(
+            mean.predicted,
+            mean.var_pred,
+            df=getattr(self, "df_resid_inference", self.df_resid),
+            dist=["norm", "t"][self.use_t],
+            row_labels=mean.row_labels,
         )
 
     elif (which == "mean") and (use_endpoint is True) and (average is False):

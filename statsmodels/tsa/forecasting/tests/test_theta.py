@@ -685,3 +685,10 @@ def test_summary_parameter_table(use_mle):
     assert_allclose(values, res.params.to_numpy(), rtol=5e-4)
     digits = [len(row[1].replace("-", "").replace(".", "").lstrip("0")) for row in rows]
     assert max(digits) <= 4
+
+
+@pytest.mark.parametrize("use_mle", [True, False])
+def test_sigma2_is_python_float(use_mle):
+    y = np.random.default_rng(0).normal(size=60).cumsum() + 50
+    res = ThetaModel(y, period=4, deseasonalize=False).fit(use_mle=use_mle)
+    assert type(res.sigma2) is float

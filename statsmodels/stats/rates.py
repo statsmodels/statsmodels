@@ -17,6 +17,7 @@ from statsmodels.stats._inference_tools import _mover_confint
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.power import normal_power_het
 from statsmodels.stats.weightstats import _zstat_generic2
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import PandasWrapper, array_like, string_like
 from statsmodels.tools._validation.labels import _inputs_paired, _match_elementwise
 from statsmodels.tools._validation.validation import _check_complex, _to_float
@@ -167,6 +168,9 @@ def test_poisson(
     Test for one sample poisson mean or rate
 
     .. versionchanged:: 0.16.0
+
+       The nan ``statistic`` of the methods 'exact-c' and 'midp-c' has the shape of
+       ``pvalue``. It was a scalar.
 
        NumPy integer and boolean ``count`` and ``nobs`` are converted to double. The
        square roots of int8 and uint8 counts were half precision, which changed the
@@ -323,7 +327,7 @@ def test_poisson(
             msg = 'alternative should be "two-sided", "larger" or "smaller"'
             raise ValueError(msg)
 
-        statistic = np.nan
+        statistic = np.full_like(pvalue, np.nan)
         dist = "Poisson"
 
     elif method == "sqrt":
@@ -364,6 +368,7 @@ def test_poisson(
     return res
 
 
+@_returns_python_scalars
 def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-sided"):
     """
     Confidence interval for a Poisson mean or rate
@@ -375,6 +380,9 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     smaller or equal to alpha / 2.
 
     .. versionchanged:: 0.16.0
+
+       The limit 0 or infinity of a one-sided interval is a float with the shape of the
+       other limit. It was a scalar, and 0 was an integer.
 
        Integer and boolean ``count`` and ``exposure`` are converted to double. The
        square roots of int8 and uint8 counts were half precision, which changed the
@@ -640,14 +648,15 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
         raise ValueError(f"unknown method {method}")
 
     if alternative == "larger":
-        ci = (0, ci[1])
+        ci = (np.zeros_like(ci[1]), ci[1])
     elif alternative == "smaller":
-        ci = (ci[0], np.inf)
+        ci = (ci[0], np.full_like(ci[0], np.inf))
 
     ci = (np.maximum(ci[0], 0), ci[1])
     return wrap(ci)
 
 
+@_returns_python_scalars
 def tolerance_int_poisson(
     count,
     exposure,
@@ -696,6 +705,9 @@ def tolerance_int_poisson(
     Notes
     -----
     .. versionchanged:: 0.16.0
+
+       The limit 0 or infinity of a one-sided interval is a float with the shape of the
+       other limit. It was a scalar, and 0 was an integer.
 
        Complex ``count``, ``exposure``, ``prob``, ``exposure_new`` and ``alpha`` with a
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
@@ -769,17 +781,18 @@ def tolerance_int_poisson(
         low_pred = stats.poisson.ppf(prob_tail / 2, low)
         upp_pred = stats.poisson.ppf(1 - prob_tail / 2, upp)
     elif alternative == "larger":
-        low_pred = 0
         upp_pred = stats.poisson.ppf(1 - prob_tail, upp)
+        low_pred = np.zeros_like(upp_pred)
     else:  # alternative == "smaller"
         low_pred = stats.poisson.ppf(prob_tail, low)
-        upp_pred = np.inf
+        upp_pred = np.full_like(low_pred, np.inf)
 
     # clip -1 of ppf(0)
     low_pred = np.maximum(low_pred, 0)
     return wrap((low_pred, upp_pred))
 
 
+@_returns_python_scalars
 def confint_quantile_poisson(
     count,
     exposure,
@@ -832,6 +845,9 @@ def confint_quantile_poisson(
     Notes
     -----
     .. versionchanged:: 0.16.0
+
+       The limit 0 or infinity of a one-sided interval is a float with the shape of the
+       other limit. It was a scalar, and 0 was an integer.
 
        Complex ``count``, ``exposure``, ``prob``, ``exposure_new`` and ``alpha`` with a
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
@@ -894,11 +910,11 @@ def confint_quantile_poisson(
         low_pred = stats.poisson.ppf(prob, low)
         upp_pred = stats.poisson.ppf(prob, upp)
     elif alternative == "larger":
-        low_pred = 0
         upp_pred = stats.poisson.ppf(prob, upp)
+        low_pred = np.zeros_like(upp_pred)
     else:  # alternative == "smaller"
         low_pred = stats.poisson.ppf(prob, low)
-        upp_pred = np.inf
+        upp_pred = np.full_like(low_pred, np.inf)
 
     # clip -1 of ppf(0)
     low_pred = np.maximum(low_pred, 0)
@@ -1319,6 +1335,9 @@ def test_poisson_2indep(
 
     .. versionchanged:: 0.16.0
 
+       The nan ``statistic`` of the methods 'exact-cond' and 'cond-midp' has the shape
+       of ``pvalue``. It was a scalar.
+
        NumPy integer and boolean counts and exposures are converted to double. The
        products of int8 counts overflowed and gave wrong score tests.
 
@@ -1541,7 +1560,6 @@ def test_poisson_2indep(
 
             bp = r_d / (1 + r_d)
             y_total = y1 + y2
-            stat = np.nan
             pvalue = proportion.binom_test(
                 y1, y_total, prop=bp, alternative=alternative
             )
@@ -1549,6 +1567,7 @@ def test_poisson_2indep(
                 # not inplace in case we still want binom pvalue
                 pvalue = pvalue - 0.5 * stats.binom.pmf(y1, y_total, bp)
 
+            stat = np.full_like(pvalue, np.nan)
             dist = "binomial"
         elif method.startswith("etest"):
             if method.endswith("wald"):
@@ -1696,6 +1715,7 @@ def _score_diff(y1, n1, y2, n2, value=0, return_cmle=False):
         return stat
 
 
+@_returns_python_scalars
 def etest_poisson_2indep(
     count1,
     exposure1,
@@ -2355,6 +2375,7 @@ def nonequivalence_poisson_2indep(
     return res
 
 
+@_returns_python_scalars
 def confint_poisson_2indep(
     count1,
     exposure1,
@@ -2778,6 +2799,7 @@ def _check_rates(rate1, rate2):
         )
 
 
+@_returns_python_scalars
 def power_poisson_ratio_2indep(
     rate1,
     rate2,
@@ -3144,6 +3166,7 @@ def _var_null_open_margins(v0_low, v0_upp, low, upp):
     return v0_low, v0_upp
 
 
+@_returns_python_scalars
 def power_equivalence_poisson_2indep(
     rate1,
     rate2,
@@ -3517,6 +3540,7 @@ class PowerDiffResult(PowerResult):
     std_null: float
 
 
+@_returns_python_scalars
 def power_poisson_diff_2indep(
     rate1,
     rate2,
@@ -3792,6 +3816,7 @@ class PowerNegbinRatioResult(PowerResult):
     std_null: float
 
 
+@_returns_python_scalars
 def power_negbin_ratio_2indep(
     rate1,
     rate2,
@@ -4016,6 +4041,7 @@ def power_negbin_ratio_2indep(
     return wrap(pow_)
 
 
+@_returns_python_scalars
 def power_equivalence_neginb_2indep(
     rate1,
     rate2,

@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 from scipy import linalg, stats
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, int_like, is_int_like
 from statsmodels.tools.rng_qrng import check_random_state
 import statsmodels.tsa.tsatools as tsa
@@ -272,6 +273,7 @@ def parse_lutkepohl_data(path):  # pragma: no cover
     return data, date_range
 
 
+@_returns_python_scalars
 def norm_signif_level(alpha=0.05):
     """
     Compute the two-sided critical value of the standard normal distribution.
@@ -460,6 +462,7 @@ def get_index(lst, name):
 
 
 # method used repeatedly in Sims-Zha error bands
+@_returns_python_scalars
 def eigval_decomp(sym_array):
     """
     Compute the eigenvalue decomposition of a symmetric array

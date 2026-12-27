@@ -25,6 +25,7 @@ __all__ = [
     "multipletests",
 ]
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -91,6 +92,7 @@ for _alias_sub_list in _alias_list:
         multitest_alias[_alias] = _formal_name
 
 
+@_returns_python_scalars
 def multipletests(
     pvals, alpha=0.05, method="hs", maxiter=1, is_sorted=False, returnsorted=False
 ):
@@ -680,6 +682,7 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     return LocalFDRCorrectionResult(fdr=fdr, lfdr=lfdr)
 
 
+@_returns_python_scalars
 def fdrcorrection_twostage(
     pvals, alpha=0.05, method="bky", maxiter=1, iter=None, is_sorted=False
 ):
@@ -1113,11 +1116,12 @@ class NullDistribution:
         mz = minimize(fun, np.r_[0.0, 0, 3], method="Nelder-Mead")
         mean, sd, prob = xform(mz["x"])
 
-        self.mean = mean
-        self.sd = sd
-        self.null_proportion = prob
+        self.mean = float(mean)
+        self.sd = float(sd)
+        self.null_proportion = float(prob)
 
     # The fitted null density function
+    @_returns_python_scalars
     def pdf(self, zscores):
         """
         Evaluates the fitted empirical null Z-score density
@@ -1135,5 +1139,5 @@ class NullDistribution:
             points.
         """
 
-        zval = (zscores - self.mean) / self.sd
+        zval = np.subtract(zscores, self.mean) / self.sd
         return np.exp(-0.5 * zval**2 - np.log(self.sd) - 0.5 * np.log(2 * np.pi))
