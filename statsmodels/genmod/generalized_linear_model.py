@@ -2829,6 +2829,14 @@ class GLMResults(base.LikelihoodModelResults):
     See Also
     --------
     statsmodels.base.model.LikelihoodModelResults
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       With pandas data, ``mu``, ``null``, ``resid_anscombe_scaled``,
+       ``resid_anscombe_unscaled`` and ``cov_params_default`` are pandas
+       objects, as ``fittedvalues``. They were arrays.
     """
 
     def __init__(
@@ -4023,7 +4031,12 @@ class GLMResults(base.LikelihoodModelResults):
 
 class GLMResultsWrapper(lm.RegressionResultsWrapper):
     _attrs = {
+        "cov_params_default": "cov",
+        "mu": "rows",
+        "null": "rows",
         "resid_anscombe": "rows",
+        "resid_anscombe_scaled": "rows",
+        "resid_anscombe_unscaled": "rows",
         "resid_deviance": "rows",
         "resid_pearson": "rows",
         "resid_response": "rows",
