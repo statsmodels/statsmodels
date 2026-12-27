@@ -1,0 +1,3 @@
+- ``converged``, ``fit_history``, ``method`` and ``mle_retvals`` of the
+  results of ``GLM.fit_constrained`` are those of the constrained fit.
+  ``converged`` was always False. :pr:`12543`
