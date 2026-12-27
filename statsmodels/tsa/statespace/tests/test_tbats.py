@@ -10,8 +10,10 @@ R's parameters and seed states, with ``initialization_method="known"``.
 
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
+import copy
 import json
 from pathlib import Path
+import pickle
 import warnings
 
 import numpy as np
@@ -1162,6 +1164,61 @@ def test_fit_conserve_memory():
         atol=1e-8,
     )
     assert len(res.simulate(5, anchor="end")) == 5
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_conserve_memory_size(use_pandas):
+    # No output stores a covariance of the 54 states for each period
+    endog = DATA["elec"][:190]
+    new = DATA["elec"][190:195]
+    if use_pandas:
+        index = pd.period_range("1995-01", periods=195, freq="M")
+        endog = pd.Series(endog, index=index[:190])
+        new = pd.Series(new, index=index[190:])
+    params = [0.3, 0.01]
+    fit_kwargs = {"maxiter": 1, "disp": False, "warn_convergence": False}
+    res = BATSModel(endog, periods=[52]).fit(params, **fit_kwargs)
+    full = BATSModel(endog, periods=[52]).smooth(res.params)
+    outs = (res, res.append(new), res.extend(new))
+    fulls = (full, full.append(new), full.extend(new))
+    for out, expected in zip(outs, fulls, strict=True):
+        assert out.smoothed_state is None
+        assert out.smoother_results is None
+        assert out.filtered_state_cov is None
+        assert out.states.predicted_cov is None
+        cov = out.predicted_state_cov
+        assert cov.shape == (54, 54, out.nobs + 1)
+        assert cov.strides[-1] == 0
+        assert_allclose(cov, expected.predicted_state_cov, atol=1e-9)
+        assert out.filter_results.predicted_state_cov is cov
+        assert_allclose(out.forecast(3), expected.forecast(3))
+        # Results that store the covariances still do after append
+        assert expected.smoothed_state is not None
+    # nbytes is the size that the view would have if it was stored
+    for out in outs[:2]:
+        assert len(pickle.dumps(out)) < out.predicted_state_cov.nbytes
+    with pytest.raises(ValueError, match="smoother results"):
+        res.news(res.append(new[:1]), start=191, periods=1)
+    # A copy has the view of the covariances, and the original keeps it
+    expected = res.get_prediction(start=150, end=192, dynamic=5)
+    for func in (lambda x: pickle.loads(pickle.dumps(x)), copy.copy, copy.deepcopy):
+        clone = func(res)
+        cov = clone.predicted_state_cov
+        assert cov.strides[-1] == 0
+        assert clone.filter_results.predicted_state_cov is cov
+        predicted = clone.get_prediction(start=150, end=192, dynamic=5)
+        assert_allclose(predicted.predicted_mean, expected.predicted_mean)
+        assert_allclose(predicted.conf_int(), expected.conf_int())
+        assert res.predicted_state_cov.shape == (54, 54, 191)
+
+
+def test_pickle_stored_covariances():
+    res = TBATSModel(DATA["elec"], periods=[12], harmonics=[2]).smooth([0.3, 0, 0])
+    clone = pickle.loads(pickle.dumps(res))
+    assert_allclose(clone.predicted_state_cov, res.predicted_state_cov)
+    assert_allclose(clone.smoothed_state, res.smoothed_state)
+    res.remove_data()
+    assert pickle.loads(pickle.dumps(res)).predicted_state_cov is None
 
 
 @pytest.mark.parametrize("initialization_method", ["concentrated", "start", "known"])

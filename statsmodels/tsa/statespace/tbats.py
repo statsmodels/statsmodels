@@ -5,6 +5,7 @@ Author: Leoyzen Liu
 License: Simplified-BSD
 """
 
+from copy import copy
 import warnings
 
 import numpy as np
@@ -1200,6 +1201,14 @@ class TBATSModel(InnovationsMLEModel):
             llf_obs = llf_obs + self._box_cox_jacobian(params)
         return llf_obs
 
+    def _conserve_memory_options(self):
+        # The output that results with conserve_memory=True do not store
+        conserve = MEMORY_NO_FILTERED_COV | MEMORY_NO_SMOOTHING
+        if not self._has_missing:
+            # The results rebuild them from the last one
+            conserve |= MEMORY_NO_PREDICTED_COV
+        return self.ssm.conserve_memory | conserve
+
     def _score_obs_harvey(self, params, *args, **kwargs):
         # Harvey's formula has the derivatives of the errors only
         score = super()._score_obs_harvey(params, *args, **kwargs)
@@ -1414,11 +1423,7 @@ class TBATSModel(InnovationsMLEModel):
             # Without smoothing, MLEModel.fit returns the filter results
             saved = self.ssm.conserve_memory
             if conserve_memory:
-                conserve = MEMORY_NO_FILTERED_COV | MEMORY_NO_SMOOTHING
-                if not self._has_missing:
-                    # The results rebuild them from the last one
-                    conserve |= MEMORY_NO_PREDICTED_COV
-                self.ssm.set_conserve_memory(saved | conserve)
+                self.ssm.set_conserve_memory(self._conserve_memory_options())
             # Only the final estimates are checked, at the end
             self._in_fit = True
             try:
@@ -1605,18 +1610,20 @@ class TBATSResults(MLEResults):
     """
 
     def __init__(self, model, params, filter_results, cov_type=None, **kwargs):
-        if filter_results.memory_no_predicted_cov:
-            # Without missing values, every predicted covariance of the states
-            # is the variance of the next innovation, the last one. A
-            # read-only view of it serves dynamic prediction, `extend` and
-            # `simulate` without storing them all
-            last = filter_results.predicted_state_cov[..., -1]
-            shape = last.shape + (filter_results.nobs + 1,)
-            filter_results.predicted_state_cov = np.broadcast_to(last[..., None], shape)
+        no_predicted_cov = filter_results.memory_no_predicted_cov
+        super().__init__(model, params, filter_results, cov_type, **kwargs)
+        if no_predicted_cov:
+            # After MLEResults, which copies the covariances of pandas data
+            # into the DataFrame `states.predicted_cov`
+            self._repeat_predicted_cov(
+                filter_results.predicted_state_cov[..., -1:], filter_results.nobs + 1
+            )
             filter_results.conserve_memory &= ~MEMORY_NO_PREDICTED_COV
             filter_results.memory_no_predicted_cov = False
             filter_results.memory_no_predicted = filter_results.memory_no_predicted_mean
-        super().__init__(model, params, filter_results, cov_type, **kwargs)
+        if self.smoothed_state is None:
+            # Results of the filter, for which `append` and `extend` filter
+            self.smoother_results = None
 
         seeds = np.real(np.asarray(model._seed_states))
         names = model.state_names[: seeds.shape[0]]
@@ -1643,6 +1650,36 @@ class TBATSResults(MLEResults):
         }
         if not model._in_fit:
             model._warn_not_admissible()
+
+    def _repeat_predicted_cov(self, last, n):
+        # Without missing values, every predicted covariance of the states is
+        # the variance of the next innovation, the last one. A read-only view
+        # of it serves dynamic prediction, `extend` and `simulate` without
+        # storing them all
+        cov = np.broadcast_to(last, (*last.shape[:2], n))
+        self.predicted_state_cov = cov
+        self.filter_results.predicted_state_cov = cov
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        cov = state["predicted_state_cov"]
+        if cov is not None and cov.shape[-1] > 1 and cov.strides[-1] == 0:
+            # Pickle writes every element of the view of _repeat_predicted_cov
+            last = cov[..., :1]
+            results = copy(self.filter_results)
+            results.predicted_state_cov = last
+            state["predicted_state_cov"] = last
+            state["filter_results"] = results
+            if self.smoother_results is self.filter_results:
+                state["smoother_results"] = results
+            state["_n_predicted_cov"] = cov.shape[-1]
+        return state
+
+    def __setstate__(self, state):
+        super().__setstate__(state)
+        n = self.__dict__.pop("_n_predicted_cov", None)
+        if n is not None:
+            self._repeat_predicted_cov(self.predicted_state_cov, n)
 
     def _untransform(self, x):
         # The inverse Box-Cox transformation, which keeps pandas labels
@@ -2113,6 +2150,8 @@ class TBATSResults(MLEResults):
                 self.params, fixed=self.fixed_params
             )
             fit_kwargs.setdefault("start_params", start_params)
+        elif self.filter_results.memory_no_filtered_cov:
+            fit_kwargs.setdefault("conserve_memory", mod._conserve_memory_options())
         return super()._apply(mod, refit=refit, fit_kwargs=fit_kwargs)
 
     def _seed_state_kwargs(self, kwargs):
