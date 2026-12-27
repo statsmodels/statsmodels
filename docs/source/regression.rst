@@ -86,10 +86,8 @@ If the columns of the design matrix are linearly dependent, the parameters
 are not identified. ``fit`` returns the minimum-norm solution and a
 ``SingularMatrixWarning``, and the standard errors and tests of the individual
 parameters in the dependency are not meaningful. The method ``fit_collinear``
-of the models fits the model without the columns that are collinear with
-preceding columns, as R's ``lm`` and Stata's ``regress`` do. The results are
-those of the model without the dropped columns, and have NaN for the
-parameters of the dropped columns.
+drops the columns that are collinear with preceding columns, creates a new
+model from the other columns and returns its results.
 
 .. code-block:: python
 
@@ -101,17 +99,22 @@ parameters of the dropped columns.
     exog = sm.add_constant(np.column_stack((x, x[:, 0] + x[:, 1])))
     y = exog[:, :3] @ [1.0, 0.5, -0.3] + rng.standard_normal(100)
     res = sm.OLS(y, exog).fit_collinear()
-    print(res.params.round(4))  # the last column is NaN
-    print(res.aliased)      # True for the dropped column
+    print(res.model.dropped_names)  # ['x3']
+    print(res.params.round(4))  # const, x1 and x2
 
-Which columns are dropped depends on the order of the columns, see
-:func:`~statsmodels.stats.multicollinearity.collinear_index`, which finds the
-columns without fitting a model. See
-:meth:`~statsmodels.regression.linear_model.OLS.fit_collinear` for the
-properties of the results. The method is available for the linear regression
-models, :class:`~statsmodels.genmod.generalized_linear_model.GLM`,
-:class:`~statsmodels.robust.robust_linear_model.RLM` and the discrete choice
-models with a single linear predictor.
+The results have no parameters for the dropped columns. The new model never has
+a formula, so that ``predict`` needs the columns of its design matrix and not
+the variables of the formula.
+
+Which columns are dropped depends on the order of the columns. The function
+:func:`~statsmodels.stats.multicollinearity.collinear_index` finds the columns
+without fitting a model, with a smaller default tolerance. See
+:meth:`~statsmodels.regression.linear_model.OLS.fit_collinear` for the details.
+The method is available for the linear regression models,
+:class:`~statsmodels.genmod.generalized_linear_model.GLM`,
+:class:`~statsmodels.genmod.generalized_estimating_equations.GEE`,
+:class:`~statsmodels.robust.robust_linear_model.RLM` and the discrete models,
+except for zero-inflated and hurdle models.
 
 References
 ^^^^^^^^^^
