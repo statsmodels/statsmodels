@@ -95,6 +95,20 @@ def _clip_arma(x):
     return np.clip(x, -_ARMA_BOUND, _ARMA_BOUND)
 
 
+def _box_cox_transform(x, lmbda):
+    # The Box-Cox transformation as an analytic function of lmbda, also at 0
+    # where it is log(x). BoxCox.transform_boxcox returns log(x) for lmbda
+    # within 1e-8 of 0, which drops the derivative of complex-step
+    # differentiation.
+    log_x = np.log(x)
+    z = lmbda * log_x
+    # The series of expm1(z) / z to z^5, which is exact to double precision
+    # for |z| < 0.01, where the derivative of the ratio loses digits
+    series = 1 + z / 2 * (1 + z / 3 * (1 + z / 4 * (1 + z / 5 * (1 + z / 6))))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(np.abs(z) < 0.01, log_x * series, np.expm1(z) / lmbda)
+
+
 def _trigonometric_seasonal(periods, harmonics):
     # Design and transition blocks of the trigonometric seasonal states,
     # ordered as s_1, ..., s_k, s*_1, ..., s*_k for each period
@@ -296,8 +310,9 @@ def _seeds_from_original(values, lmbda):
     with np.errstate(divide="ignore", invalid="ignore"):
         if lmbda == 0:
             return np.log(values)
-        powers = np.sign(values) * np.exp(lmbda * np.log(np.abs(values)))
-        return (powers - 1) / lmbda
+        out = _box_cox_transform(np.abs(values), lmbda)
+        # -|x|^lmbda - 1 = -(|x|^lmbda - 1) - 2 for negative values
+        return np.where(values > 0, out, -out - 2 / lmbda)
 
 
 def _inv_box_cox(x, lmbda):
@@ -949,8 +964,7 @@ class TBATSModel(InnovationsMLEModel):
                 or lmbda != last
                 or np.iscomplexobj(lmbda) != np.iscomplexobj(last)
             ):
-                endog, _ = _box_cox.transform_boxcox(self.endog[:, 0], lmbda)
-                self.ssm.bind(endog)
+                self.ssm.bind(_box_cox_transform(self.endog[:, 0], lmbda))
                 self._box_cox_lambda = lmbda
         alpha = params[i]
         i += 1
@@ -1127,6 +1141,31 @@ class TBATSModel(InnovationsMLEModel):
             llf_obs = llf_obs + self._box_cox_jacobian(params)
         return llf_obs
 
+    def _score_obs_harvey(self, params, *args, **kwargs):
+        # Harvey's formula has the derivatives of the errors only
+        score = super()._score_obs_harvey(params, *args, **kwargs)
+        if self.box_cox:
+            # The derivative of _box_cox_jacobian with respect to lambda
+            burn = self.ssm.loglikelihood_burn
+            score[burn:, 0] += self._log_endog[burn:]
+        return score
+
+    @Appender(MLEModel.observed_information_matrix.__doc__)
+    def observed_information_matrix(self, params, *args, **kwargs):
+        self._check_oim()
+        return super().observed_information_matrix(params, *args, **kwargs)
+
+    def _check_oim(self):
+        # The information matrix of Harvey (1989) is the expected Hessian if
+        # endog does not depend on the parameters
+        if self.box_cox:
+            raise NotImplementedError(
+                "The observed information matrix of Harvey (1989), which "
+                'cov_type "oim" and "robust" use, does not allow the Box-Cox '
+                "transformation, because the transformed endog depends on "
+                'lambda. Use cov_type "opg", "approx" or "robust_approx".'
+            )
+
     def fit(
         self,
         start_params=None,
@@ -1195,6 +1234,9 @@ class TBATSModel(InnovationsMLEModel):
         ValueError
             If the loglikelihood is not finite at `start_params`, for example
             because they are not admissible.
+        NotImplementedError
+            If `cov_type` is "oim" or "robust" for a model with the Box-Cox
+            transformation. Use "approx" or "robust_approx".
 
         See Also
         --------
@@ -1223,6 +1265,9 @@ class TBATSModel(InnovationsMLEModel):
         else:
             value = default_maxiter if maxiter is None else maxiter
             maxiters = dict.fromkeys(methods, value)
+        if kwargs.get("cov_type") in ("oim", "robust", "robust_oim"):
+            # Raise before the optimization and not after it
+            self._check_oim()
         restarts = int_like(restarts, "restarts")
         conserve_memory = bool_like(conserve_memory, "conserve_memory")
         if restarts < 0:
@@ -1505,8 +1550,7 @@ class TBATSResults(MLEResults):
         endog = self.model.endog[:, 0]
         if self._box_cox_lambda is None:
             return endog
-        endog, _ = _box_cox.transform_boxcox(endog, self._box_cox_lambda)
-        return endog
+        return _box_cox_transform(endog, self._box_cox_lambda)
 
     @cache_readonly
     def llf_obs(self):

@@ -34,6 +34,7 @@ from statsmodels.tsa.statespace.tbats import (
     BATSModel,
     TBATSModel,
     TBATSResults,
+    _box_cox_transform,
     _clip_arma,
     _distinct_harmonics,
     _innovations_errors,
@@ -1203,7 +1204,9 @@ def test_start_initialization_box_cox(name):
     assert abs(lmbda - lmbda0) > 1e-3
     base = lmbda0 * mod._start_seeds + 1
     assert np.all(base > 0)
-    expected = (base ** (lmbda / lmbda0) - 1) / lmbda
+    # (base ** (lmbda / lmbda0) - 1) / lmbda, without cancellation
+    log_values = np.log1p(lmbda0 * mod._start_seeds) / lmbda0
+    expected = np.expm1(lmbda * log_values) / lmbda
     known = TBATSModel(
         endog, initialization_method="known", initial_state=expected, **kwargs
     )
@@ -1222,6 +1225,73 @@ def test_start_initialization_box_cox(name):
     numerical = (mod.loglike(up) - mod.loglike(down)) / (2 * step)
     score = mod.score(params, approx_complex_step=True)
     assert_allclose(score[0], numerical, rtol=1e-5)
+
+
+def test_box_cox_transform():
+    x = np.array([0.2, 1.0, 3.0, 120.0])
+    log_x = np.log(x)
+    assert_equal(_box_cox_transform(x, 0.0), log_x)
+    for lmbda in (1e-12, 7.8e-9, 1e-6):
+        # The first terms of the series in lambda
+        expected = log_x + lmbda * log_x**2 / 2 + lmbda**2 * log_x**3 / 6
+        assert_allclose(_box_cox_transform(x, lmbda), expected, rtol=1e-14)
+        # and of its derivative, by complex step
+        derivative = _box_cox_transform(x, lmbda + 1e-20j).imag / 1e-20
+        expected = log_x**2 / 2 + lmbda * log_x**3 / 3
+        assert_allclose(derivative, expected, rtol=1e-10)
+    for lmbda in (-0.5, 0.01, 0.3, 1.0, 2.0):
+        power = x**lmbda
+        expected = (power - 1) / lmbda
+        assert_allclose(_box_cox_transform(x, lmbda), expected, rtol=1e-12)
+        derivative = _box_cox_transform(x, lmbda + 1e-20j).imag / 1e-20
+        expected = (power * (lmbda * log_x - 1) + 1) / lmbda**2
+        assert_allclose(derivative, expected, rtol=1e-10)
+        # The seed states of "start", which keep the sign of the value
+        expected = (-(x**lmbda) - 1) / lmbda
+        assert_allclose(_seeds_from_original(-x, lmbda), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("initialization_method", ["concentrated", "start"])
+@pytest.mark.parametrize("lmbda", [0.0, 7.8e-9, 1e-4, 0.3])
+def test_box_cox_score(initialization_method, lmbda):
+    # The transformation was log(x) for lambda below 1e-8, a constant for
+    # complex-step differentiation, which gave wrong standard errors
+    endog, kwargs, params, _ = _spec("elec_boxcox")
+    mod = TBATSModel(endog, initialization_method=initialization_method, **kwargs)
+    params = params.copy()
+    params[0] = lmbda
+    step = 1e-4
+    up, down = params.copy(), params.copy()
+    up[0] += step
+    down[0] -= step
+    numerical = (mod.loglike(up) - mod.loglike(down)) / (2 * step)
+    score = mod.score(params)
+    assert_allclose(score[0], numerical, rtol=1e-4)
+    # Harvey's score includes the Jacobian of the transformation, here -1182.
+    # It sums larger terms, so it has fewer correct digits
+    assert_allclose(mod.score(params, score_method="harvey"), score, rtol=1e-3)
+
+
+def test_box_cox_oim():
+    endog, kwargs, params, _ = _spec("elec_boxcox")
+    mod = TBATSModel(endog, **kwargs)
+    for cov_type in ("oim", "robust", "robust_oim"):
+        with pytest.raises(NotImplementedError, match="robust_approx"):
+            mod.smooth(params, cov_type=cov_type)
+
+        # fit raises before the first iteration
+        def callback(x):
+            raise AssertionError("The optimizer ran.")
+
+        with pytest.raises(NotImplementedError, match="robust_approx"):
+            mod.fit(params, cov_type=cov_type, callback=callback, disp=False)
+    with pytest.raises(NotImplementedError, match="robust_approx"):
+        _ = mod.smooth(params).cov_params_oim
+    assert np.all(np.isfinite(mod.smooth(params, cov_type="robust_approx").bse))
+    # Without the transformation, they are available
+    kwargs["box_cox"] = False
+    mod = TBATSModel(endog, **kwargs)
+    assert np.all(np.isfinite(mod.smooth(params[1:], cov_type="oim").bse))
 
 
 def test_tbats_select_candidate_initialization_invalid():
