@@ -1319,8 +1319,9 @@ class TBATSModel(InnovationsMLEModel):
             predicted covariances are all the variance of the next innovation
             (unless `endog` has missing values). These (k_states, k_states,
             nobs) arrays need almost all the memory of the results with long
-            seasonal periods. In-sample dynamic predictions and predictions
-            with `information_set` "filtered" or "smoothed" need
+            seasonal periods. The covariances in `states` are then None, also
+            after `append` and `extend`, and predictions with
+            `information_set` "filtered" or "smoothed" and `news` need
             ``conserve_memory=False``. Default is True.
         **kwargs
             Passed to `MLEModel.fit` for each optimizer. ``return_params=True``
