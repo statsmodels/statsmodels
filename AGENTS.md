@@ -568,9 +568,9 @@ used".** Never tick "No AI tools were used" for work you did.
   (for example with `gh pr edit --body`) has the same failure mode as writing
   it: re-read the current body and preserve the `AI Disclosure` section.
 - **Confirm the check passes.** After opening or editing a PR, look at the
-  `AI Policy Disclosure Check` result (`gh pr checks`). If it fails, a bot
-  comment on the PR says what is wrong and includes the section to use. Fix the
-  description; the check re-runs when it is edited. Do not leave it failing.
+  `AI Policy Disclosure Check` result (`gh pr checks`). If it fails, the log and
+  the summary of the run say what is wrong and include the section to use. Fix
+  the description; the check re-runs when it is edited. Do not leave it failing.
 
 ## Working in this repo as an agent
 
