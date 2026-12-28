@@ -1518,8 +1518,10 @@ class HurdleCountModel(CountModel):
         .. versionchanged:: 0.16.0
 
             The rows of the zero model parameters are in the order of the
-            data. Before, the rows with zero counts came first, which also
-            affected ``get_influence`` of the results.
+            data. Before, the rows with zero counts came first. This also
+            changes ``d_params``, ``dfbetas``, ``params_one``,
+            ``cooks_distance`` and ``resid_score`` of ``get_influence`` of
+            the results.
         """
         k_zero = self._k_zero
         params_zero = params[:k_zero]

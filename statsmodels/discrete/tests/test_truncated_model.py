@@ -1366,6 +1366,13 @@ class CheckHurdleDefinitions:
         hess_num = approx_hess(params, model.loglike)
         assert_allclose(hess, hess_num, rtol=1e-4, atol=1e-6 * np.abs(hess_num).max())
 
+    def test_loglikeobs_zero_model(self):
+        # row by row, a zero has probability prob_zero in the zero model and
+        # every other count 1 - prob_zero
+        llf = self.model.model1.loglikeobs(self.params[: self.k_zero])
+        prob = np.where(self.endog > 0, 1 - self.prob_zero, self.prob_zero)
+        assert_allclose(llf, np.log(prob), rtol=1e-10)
+
     def test_score_obs(self):
         # row by row, the zeros and the nonzero counts are mixed in the data
         endog, exog = self.endog, self.exog
@@ -1387,7 +1394,10 @@ class CheckHurdleDefinitions:
 
         score_obs = self.model.score_obs(self.params)
         score_num = approx_fprime(self.params, loglikeobs, centered=True)
-        assert_allclose(score_obs, score_num, rtol=1e-6, atol=1e-6)
+        # atol is for the error of the numerical derivative, up to 5e-9 here.
+        # The scores go down to 4e-6, and are zero for a zero count in the
+        # columns of the count model.
+        assert_allclose(score_obs, score_num, rtol=1e-6, atol=5e-8)
 
     def test_predict(self):
         model, params = self.model, self.params
@@ -1473,7 +1483,11 @@ def test_hurdle_influence_row_order():
         params.append(res.params)
         infl.append(res.get_influence())
     assert_allclose(params[0], params[1], rtol=1e-6)
-    assert_allclose(infl[0].d_params[order], infl[1].d_params, atol=1e-7)
+    # d_params is zero up to rounding for a zero count in the columns of the
+    # count model, and up to 0.05 elsewhere. The Hessian of the zero model is
+    # numerical, and its rounding error depends on the order of the rows. This
+    # changes d_params by up to 1e-7.
+    assert_allclose(infl[0].d_params[order], infl[1].d_params, atol=5e-7)
     assert_allclose(infl[0].cooks_distance[0][order], infl[1].cooks_distance[0],
                     rtol=1e-5)
 
