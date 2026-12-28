@@ -1469,20 +1469,26 @@ class CountModel(DiscreteModel):
         if not skip_hessian:
             self._cov_params_from_hessian(mlefit._results)
 
-    def _cov_params_from_hessian(self, results):
+    def _cov_params_from_hessian(self, results, drop_last=False):
         """
         Set normalized_cov_params of results from the Hessian at its params
 
         As ``LikelihoodModel.fit`` does, the covariance is the inverse of the
         negative Hessian if that is positive definite. Otherwise a
         HessianInversionWarning is issued and the covariance is not changed.
+        If ``drop_last`` is True, the last parameter is held fixed and its
+        entries in the covariance are nan.
         """
         hessian = -1 * self.hessian(results.params)
+        if drop_last:
+            hessian = hessian[:-1, :-1]
         if np.all(np.isfinite(hessian)):
             eigvals, eigvecs = np.linalg.eigh(hessian)
             if np.min(eigvals) > 0:
                 hinv = eigvecs.dot(np.diag(1.0 / eigvals)).dot(eigvecs.T)
                 hinv = np.asfortranarray((hinv + hinv.T) / 2.0)
+                if drop_last:
+                    hinv = np.pad(hinv, (0, 1), constant_values=np.nan)
                 results.normalized_cov_params = hinv
                 return
         warnings.warn(

@@ -118,7 +118,7 @@ class TestZeroTruncatedNBPModel(CheckResults):
         data = datasets.randhie.load()
         exog = add_constant(np.asarray(data.exog)[:, :3], prepend=False)
         mod = TruncatedLFNegativeBinomialP(data.endog, exog, truncation=0)
-        cls.res1 = mod.fit(maxiter=500)
+        cls.res1 = mod.fit(maxiter=500, gtol=1e-8)
         res2 = RandHIE()
         res2.zero_truncted_nbp()
         cls.res2 = res2
@@ -1865,13 +1865,16 @@ def test_fit_accepts_start_params_split_across_components(dist, zerodist):
             ),
         )
 
+    # the log-likelihood is flat in alpha of the zero model, with the default
+    # gtol a second fit moves the estimate
+    kwds = {"disp": 0, "maxiter": 500, "gtol": 1e-8}
     mod = HurdleCountModel(endog, exog, dist=dist, zerodist=zerodist)
     with ctx():
-        res_default = mod.fit(disp=0)
+        res_default = mod.fit(**kwds)
 
     mod2 = HurdleCountModel(endog, exog, dist=dist, zerodist=zerodist)
     with ctx():
-        res_explicit = mod2.fit(start_params=res_default.params, disp=0)
+        res_explicit = mod2.fit(start_params=res_default.params, **kwds)
     assert_allclose(res_explicit.params, res_default.params, atol=1e-6, rtol=1e-6)
 
 

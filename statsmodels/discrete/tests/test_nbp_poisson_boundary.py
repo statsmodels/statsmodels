@@ -866,3 +866,74 @@ def test_truncated_loglike_poisson_limit(alpha, p):
     expected = TruncatedLFPoisson(endog, exog).loglike(params)
     model = TruncatedLFNegativeBinomialP(endog, exog, p=p)
     assert_allclose(model.loglike(np.r_[params, alpha]), expected, rtol=1e-11)
+
+
+@pytest.mark.parametrize("method", ["bfgs", "newton", "nm"])
+@pytest.mark.parametrize("p", [1, 2])
+@pytest.mark.parametrize("seed", [0, 1, 5])
+def test_truncated_fit_poisson_limit(seed, p, method):
+    # The estimate of alpha is 0. The fit stepped to a negative alpha, where
+    # the log-likelihood is nan.
+    endog, exog = _hurdle_data(seed, None)
+    limit = TruncatedLFPoisson(endog, exog).fit(method="newton", disp=0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = TruncatedLFNegativeBinomialP(endog, exog, p=p).fit(method=method, disp=0)
+    assert res.mle_retvals["converged"]
+    assert res.params[-1] == 0
+    assert np.isnan(res.bse[-1])
+    assert_allclose(res.params[:-1], limit.params, rtol=1e-6)
+    assert_allclose(res.bse[:-1], limit.bse, rtol=1e-4)
+    assert_allclose(res.llf, limit.llf, rtol=1e-10)
+    # inference on the other parameters does not depend on the nan
+    assert_allclose(res.t_test("x1 = 0").tvalue, limit.t_test("x1 = 0").tvalue, rtol=1e-4)
+
+
+@pytest.mark.parametrize("dist", ["poisson", "negbin"])
+@pytest.mark.parametrize("seed, shape", [(0, 8), (1, 8), (1, None)])
+def test_hurdle_fit_poisson_limit(seed, shape, dist):
+    # The estimate of alpha is 0 in the zero model
+    endog, exog = _hurdle_data(seed, shape)
+    kwds = {"maxiter": 200, "disp": 0}
+    limit = HurdleCountModel(endog, exog, dist=dist).fit(**kwds)
+    model = HurdleCountModel(endog, exog, dist=dist, zerodist="negbin")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = model.fit(**kwds)
+    assert all(res.mle_retvals["converged"])
+    assert res.params[2] == 0
+    assert np.isnan(res.bse[2])
+    keep = np.arange(len(res.params)) != 2
+    assert_allclose(res.params[keep], limit.params, rtol=1e-4)
+    assert_allclose(res.bse[keep], limit.bse, rtol=1e-3)
+    assert_allclose(res.llf, limit.llf, rtol=1e-9)
+
+
+@pytest.mark.parametrize("p", [1, 2])
+@pytest.mark.parametrize("seed", range(4))
+def test_truncated_fit_overdispersed(seed, p):
+    # an interior maximum, the covariance includes alpha
+    endog, exog = _hurdle_data(seed, 1)
+    model = TruncatedLFNegativeBinomialP(endog, exog, p=p)
+    res = model.fit(maxiter=300, disp=0)
+    assert res.mle_retvals["converged"]
+    assert res.params[-1] > 0.1
+    assert_allclose(model.score(res.params), 0, atol=1e-2)
+    assert np.isfinite(res.bse).all()
+    newton = model.fit(start_params=res.params, method="newton", disp=0)
+    assert_allclose(res.params, newton.params, rtol=1e-3, atol=1e-5)
+    assert_allclose(res.bse, newton.bse, rtol=1e-3)
+
+
+def test_truncated_fit_start_params_alpha():
+    endog, exog = _hurdle_data(1, None)
+    model = TruncatedLFNegativeBinomialP(endog, exog)
+    limit = TruncatedLFPoisson(endog, exog).fit(method="newton", disp=0)
+    # maxiter=0 gives the results at start_params, also at the bound
+    start_params = np.r_[limit.params, 0]
+    res = model.fit(start_params=start_params, maxiter=0, disp=0, warn_convergence=False)
+    assert_allclose(res.params, start_params, rtol=1e-14)
+    assert_allclose(res.bse[:-1], limit.bse, rtol=1e-4)
+    assert np.isfinite(model.hessian(start_params)).all()
+    with pytest.raises(ValueError, match="must not be negative"):
+        model.fit(start_params=np.r_[limit.params, -0.1], disp=0)
