@@ -1,13 +1,17 @@
 from pathlib import Path
 
 import numpy as np
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+from scipy import sparse
 
 import statsmodels.api as sm
 from statsmodels.formula._manager import FormulaManager
-from statsmodels.stats.mediation import Mediation
+from statsmodels.regression.mixed_linear_model import VCSpec
+from statsmodels.regression.process_regression import ProcessMLE
+from statsmodels.stats.mediation import Mediation, _resample_exog_vc
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 # Compare to mediation R package vignette
 df = [
@@ -281,33 +285,181 @@ def test_bootstrap_glm_row_data(name):
     assert_allclose(result.ADE_avg[0], coef[1], rtol=1e-8)
 
 
-@pytest.mark.parametrize("vc_formula", [None, {"cl": "0 + C(cl)"}])
-def test_bootstrap_mixedlm_groups(vc_formula):
-    # The groups and the variance components are resampled with the rows.
+def test_bootstrap_glm_n_trials():
+    # The number of trials of binomial counts is resampled with the rows.
     rs = np.random.default_rng(8723)
-    n_groups = 25
-    groups = np.repeat(np.arange(n_groups), 8)
-    cl = np.tile(np.repeat([0, 1], 4), n_groups)
+    n = 80
+    x = np.column_stack((np.ones(n), rs.normal(size=(n, 2))))
+    n_trials = rs.integers(1, 30, n)
+    successes = rs.binomial(n_trials, 1 / (1 + np.exp(-x @ [0.2, 0.5, 0.3])))
+    counts = np.column_stack((successes, n_trials - successes))
+    family = sm.families.Binomial()
+    model = Mediation(
+        sm.GLM(counts, x, family=family),
+        sm.OLS(x[:, 2], x[:, :2]),
+        exposure=(1, 1),
+        mediator=2,
+        outcome_predict_kwargs={"which": "linear"},
+    )
+    result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    # The direct effect on the linear predictor is the exposure coefficient.
+    rows = np.random.default_rng(42).integers(0, n, n)
+    expected = sm.GLM(counts[rows], x[rows], family=family).fit()
+    assert_allclose(result.ADE_avg[0], expected.params[1], rtol=1e-8)
+
+
+@pytest.mark.parametrize("name", ["offset", "weights", "dep_data"])
+def test_bootstrap_gee(name):
+    # The bootstrap raised a TypeError for a GEE model without weights. The
+    # groups, and the optional inputs, are resampled together with the rows.
+    rs = np.random.default_rng(8723)
+    n_groups = 40
+    n = 6 * n_groups
+    groups = np.repeat(np.arange(n_groups), 6)
+    nested = np.tile(np.repeat([0, 1], 3), n_groups)
+    x = np.column_stack((np.ones(n), rs.normal(size=(n, 2))))
+    y = x @ [0.0, 0.5, 1.0] + rs.normal(size=n_groups)[groups]
+    y += rs.normal(size=(n_groups, 2))[groups, nested] + rs.normal(size=n)
+    values = {
+        "offset": rs.normal(size=n),
+        "weights": rs.integers(1, 5, n),
+        "dep_data": nested[:, None],
+    }[name]
+
+    def outcome_model(rows):
+        cov_struct = sm.cov_struct.Exchangeable()
+        if name == "dep_data":
+            cov_struct = sm.cov_struct.Nested()
+        kwds = {name: values[rows]}
+        return sm.GEE(y[rows], x[rows], groups[rows], cov_struct=cov_struct, **kwds)
+
+    model = Mediation(
+        outcome_model(np.arange(n)),
+        sm.OLS(x[:, 2], x[:, :2]),
+        exposure=(1, 1),
+        mediator=2,
+    )
+    result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    rows = np.random.default_rng(42).integers(0, n, n)
+    expected = outcome_model(rows).fit()
+    assert_allclose(result.ADE_avg[0], expected.params[1], rtol=1e-8)
+
+
+@pytest.mark.parametrize("name", ["exog_scale", "exog_smooth", "exog_noise"])
+def test_bootstrap_process_mle(name):
+    # The design matrices of the covariance are resampled with the rows. With
+    # repeated time points in a group the full fit often raises a LinAlgError, so
+    # this compares a single step from the same parameters.
+    rs = np.random.default_rng(8723)
+    n_groups = 30
+    n = 4 * n_groups
+    groups = np.repeat(np.arange(n_groups), 4)
+    time = rs.uniform(0, 3, n)
+    x = np.column_stack((np.ones(n), rs.normal(size=(n, 2))))
+    y = x @ [0.0, 0.5, 1.0] + rs.normal(size=n)
+    designs = {
+        key: np.ones((n, 1)) for key in ("exog_scale", "exog_smooth", "exog_noise")
+    }
+    designs[name] = np.column_stack((np.ones(n), rs.normal(size=n)))
+
+    def outcome_model(rows):
+        kwds = {key: value[rows] for key, value in designs.items()}
+        return ProcessMLE(y[rows], x[rows], time=time[rows], groups=groups[rows], **kwds)
+
+    start_params = np.array([0.0, 0.4, 0.8, 0.1, 0.1, 0.1, 0.1])
+    fit_kwargs = {"start_params": start_params, "method": "bfgs", "maxiter": 1}
+    model = Mediation(
+        outcome_model(np.arange(n)),
+        sm.OLS(x[:, 2], x[:, :2]),
+        exposure=(1, 1),
+        mediator=2,
+        outcome_fit_kwargs=fit_kwargs,
+    )
+    with pytest.warns(ConvergenceWarning):
+        result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    rows = np.random.default_rng(42).integers(0, n, n)
+    with pytest.warns(ConvergenceWarning):
+        expected = outcome_model(rows).fit(**fit_kwargs)
+    assert_allclose(result.ADE_avg[0], expected.params[1], rtol=1e-8)
+
+
+def _mixedlm_data(n_groups, n_rows):
+    # half of the rows of each group belong to each of its two clusters
+    rs = np.random.default_rng(8723)
+    groups = np.repeat(np.arange(n_groups), n_rows)
+    cl = np.tile(np.repeat([0, 1], n_rows // 2), n_groups)
     treat = rs.standard_normal(len(groups))
     med = 0.7 * treat + rs.standard_normal(len(groups))
-    y = med + 0.5 * treat + 2 * rs.standard_normal(n_groups)[groups]
+    slope = 0.5 + rs.standard_normal(n_groups)[groups]
+    y = med + slope * treat + 2 * rs.standard_normal(n_groups)[groups]
     y += rs.standard_normal((n_groups, 2))[groups, cl]
     y += 0.5 * rs.standard_normal(len(groups))
     df = pd.DataFrame({"y": y, "treat": treat, "med": med, "g": groups, "cl": cl})
     # shuffled, the rows of a group are not next to each other
-    df = df.sample(frac=1, random_state=0).reset_index(drop=True)
+    return df.sample(frac=1, random_state=0).reset_index(drop=True)
+
+
+@pytest.mark.parametrize("n_groups, n_rows", [(25, 8), (30, 2)])
+@pytest.mark.parametrize(
+    "kwds",
+    [
+        {},
+        {"re_formula": "~treat"},
+        {"vc_formula": {"cl": "0 + C(cl)"}},
+        {"vc_formula": {"cl": "0 + C(cl)"}, "use_sparse": True},
+    ],
+    ids=["intercept", "slope", "vc", "sparse_vc"],
+)
+@pytest.mark.filterwarnings("ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning")
+def test_bootstrap_mixedlm_groups(kwds, n_groups, n_rows):
+    # The groups, the random effects design and the variance components are
+    # resampled with the rows.
+    df = _mixedlm_data(n_groups, n_rows)
 
     def outcome_model(data):
-        fml = "y ~ treat + med"
-        return sm.MixedLM.from_formula(fml, data, groups="g", vc_formula=vc_formula)
+        return sm.MixedLM.from_formula("y ~ treat + med", data, groups="g", **kwds)
 
     mediator_model = sm.OLS.from_formula("med ~ treat", df)
     model = Mediation(outcome_model(df), mediator_model, "treat", "med")
     result = model.fit(method="bootstrap", n_rep=1, rng=42)
 
     rows = np.random.default_rng(42).integers(0, len(df), len(df))
+    # with 2 rows in each group, some groups are not drawn at all
+    assert (df["g"].iloc[rows].nunique() < n_groups) == (n_rows == 2)
     expected = outcome_model(df.iloc[rows].reset_index(drop=True)).fit()
     assert_allclose(result.ADE_avg[0], expected.params["treat"], rtol=1e-6)
+
+
+@pytest.mark.parametrize("sparse_type", [None, sparse.csr_array, sparse.bsr_array])
+def test_resample_exog_vc(sparse_type):
+    # The matrices and their column names belong to the groups that were drawn.
+    # BSR arrays are valid design matrices, but cannot be indexed by row.
+    df = _mixedlm_data(30, 2)
+    # different cluster names in each group
+    df["cl"] += 2 * df["g"]
+    vc_formula = {"cl": "0 + C(cl)"}
+    model = sm.MixedLM.from_formula("y ~ treat", df, groups="g", vc_formula=vc_formula)
+    if sparse_type is not None:
+        vc = model.exog_vc
+        mats = [[sparse_type(mat) for mat in vc.mats[0]]]
+        vc = VCSpec(vc.names, vc.colnames, mats)
+        model = sm.MixedLM(df["y"], model.exog, groups=df["g"], exog_vc=vc)
+    rows = np.random.default_rng(42).integers(0, len(df), len(df))
+    vc = _resample_exog_vc(model, rows)
+    drawn = df.iloc[rows]
+    labels = np.unique(drawn["g"])
+    assert len(labels) < 30
+    assert vc.names == ["cl"]
+    assert len(vc.mats[0]) == len(vc.colnames[0]) == len(labels)
+    for label, mat, names in zip(labels, vc.mats[0], vc.colnames[0], strict=True):
+        clusters = [2 * label, 2 * label + 1]
+        assert names == [f"C(cl)[{cl}]" for cl in clusters]
+        cl = drawn["cl"][drawn["g"] == label].to_numpy()
+        mat = mat if sparse_type is None else mat.toarray()
+        assert_equal(mat, cl[:, None] == clusters)
 
 
 def test_bootstrap_phreg():

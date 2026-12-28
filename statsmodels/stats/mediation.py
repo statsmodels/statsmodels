@@ -384,11 +384,13 @@ class Mediation:
 
                 For WLS models, the bootstrap now resamples the weights
                 with the observations. Previously the weights stayed in
-                their original order. The same applies to the other
-                inputs with one row per observation, for example the
-                offset of a GLM or the groups of a MixedLM. The bootstrap
-                of a PHReg or GEE model without weights no longer raises
-                a ``TypeError``.
+                their original order. The same applies to the other inputs
+                with one row for each observation, such as the offset,
+                exposure and weights of a GLM, a discrete model or a GEE,
+                the number of trials of a GLM, and the groups, ``exog_re``
+                and variance components of a MixedLM. The bootstrap of a
+                PHReg or GEE model without weights no longer raises a
+                ``TypeError``.
         n_rep : int, optional
             The number of simulation replications.
         rng : int, array_like of int, numpy.random.Generator, numpy.random.RandomState, optional
@@ -402,6 +404,23 @@ class Mediation:
         -------
         MediationResults
             Results of the mediation analysis.
+
+        Notes
+        -----
+        The bootstrap draws single observations, also if the model has groups.
+        The groups stay fixed: each drawn observation keeps its group, and
+        whole groups are not resampled. The intervals do not contain the
+        variation between the groups, so they can be far too narrow if the
+        exposure is constant within the groups. The parametric method takes
+        this variation from the covariance of the estimated parameters.
+
+        An observation can be drawn more than once, and then the times within
+        its group are not distinct. The bootstrap therefore raises an error for
+        ``GEE`` with ``Autoregressive(grid=False)``, the default of
+        ``Autoregressive``, and often for ``ProcessMLE``. It also raises an
+        error for ``GEE`` with ``Equivalence``.
+        ``GLS``, ``GLSAR``, ``OrdinalGEE``, ``NominalGEE`` and ``GEE`` with a
+        `constraint` raise an error with both methods.
         """
 
         rng = check_random_state(rng)
