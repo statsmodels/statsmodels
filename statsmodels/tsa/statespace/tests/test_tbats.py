@@ -11,6 +11,7 @@ R's parameters and seed states, with ``initialization_method="known"``.
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import copy
+import inspect
 import json
 from pathlib import Path
 import pickle
@@ -1786,11 +1787,11 @@ def test_pandas_box_cox_results():
 
 def test_keyword_only_options():
     endog = DATA["macro"][:60]
-    # Passed by unpacking: a direct call with too many arguments is flagged
-    # by static analysis (CodeQL) although the TypeError is the point
-    extra = (None, None, (1, 0))
-    with pytest.raises(TypeError):
-        TBATSModel(endog, *extra)
+    # From the signatures: static analysis (CodeQL) flags a call with too many
+    # positional arguments, although the TypeError would be the point
+    for func, name in ((TBATSModel, "order"), (tbats_select, "box_cox")):
+        parameter = inspect.signature(func).parameters[name]
+        assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
     mod = TBATSModel(endog, trend=True)
     with pytest.raises(TypeError):
         mod.fit(None, "nm")
@@ -1803,8 +1804,6 @@ def test_keyword_only_options():
         res.get_prediction(0, 10, False, "predicted", False, None, "simulated")
     with pytest.raises(TypeError):
         res.predict(0, 10, False, "predicted", False, True)
-    with pytest.raises(TypeError):
-        tbats_select(endog, *(None, False))
     # The options shared with MLEResults keep their positions
     assert_allclose(res.forecast(5, False), res.forecast(steps=5))
 
