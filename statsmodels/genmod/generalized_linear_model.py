@@ -3912,10 +3912,18 @@ class GLMResults(base.LikelihoodModelResults):
             this holds the summary tables and text, which can be printed or
             converted to various output formats.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The names of the offset and of the exposure are shown if the model
+           has them.
+
         See Also
         --------
         statsmodels.iolib.summary.Summary : class to hold summary results
         """
+        from statsmodels.iolib.summary2 import _offset_exposure_items
 
         top_left = [
             ("Dep. Variable:", None),
@@ -3928,6 +3936,9 @@ class GLMResults(base.LikelihoodModelResults):
             ("No. Iterations:", ["{:d}".format(self.fit_history["iteration"])]),
             ("Covariance Type:", [self.cov_type]),
         ]
+        top_left.extend(
+            (label, [name]) for label, name in _offset_exposure_items(self.model)
+        )
 
         def _prsquared():
             try:
@@ -4003,6 +4014,13 @@ class GLMResults(base.LikelihoodModelResults):
         smry : Summary instance
             this holds the summary tables and text, which can be printed or
             converted to various output formats.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The names of the offset and of the exposure are shown if the model
+           has them.
 
         See Also
         --------
