@@ -1,0 +1,9 @@
+- With pandas data, more results are Series or DataFrames. They were arrays.
+  These are ``het_scale`` of the linear models, ``resid_recursive`` of
+  ``RecursiveLS``, ``resid_distance`` of ``MultivariateLS``, and
+  ``score_obsv``, ``hessv``, ``covjac``, ``covjhj``, ``bsejac`` and
+  ``bsejhj`` of ``OrderedModel``, ``BetaModel`` and ``QuantRegSmoothed``. Use
+  ``iloc`` to select by position. :pr:`12627`
+- ``resid`` and ``fittedvalues`` have dtype float for pandas data with one
+  observation, for example after ``extend``. The dtype was object.
+  :pr:`12627`
