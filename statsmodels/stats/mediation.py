@@ -408,8 +408,9 @@ class Mediation:
         Notes
         -----
         The bootstrap draws single observations, also if the model has groups.
-        The groups stay fixed: each drawn observation keeps its group, and
-        whole groups are not resampled. The intervals do not contain the
+        They are drawn from all groups together: each drawn observation keeps
+        its group, and a group without any drawn observation is left out.
+        Whole groups are not resampled. The intervals do not contain the
         variation between the groups, so they can be far too narrow if the
         exposure is constant within the groups. The parametric method takes
         this variation from the covariance of the estimated parameters.
