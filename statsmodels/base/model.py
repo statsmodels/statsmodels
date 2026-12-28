@@ -2370,6 +2370,11 @@ class LikelihoodModelResults(Results):
         design matrix of the model. There can be problems in non-OLS models
         where the rank of the covariance of the noise is not full.
 
+        .. versionchanged:: 0.16.0
+
+           The p-value of the F test is that of the chi-square test if the
+           residual degrees of freedom are infinite. Before, it was nan.
+
         Examples
         --------
         >>> import numpy as np
@@ -2495,6 +2500,11 @@ class LikelihoodModelResults(Results):
         is assumed invertible. Here, pX is the generalized inverse of the
         design matrix of the model. There can be problems in non-OLS models
         where the rank of the covariance of the noise is not full.
+
+        .. versionchanged:: 0.16.0
+
+           The p-value of the F test is that of the chi-square test if the
+           residual degrees of freedom are infinite. Before, it was nan.
 
         .. versionchanged:: 0.16.0
 
