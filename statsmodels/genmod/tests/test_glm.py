@@ -1332,6 +1332,101 @@ def test_summary_title():
     assert res.summary(title="Gaussian GLM").tables[0].title == "Gaussian GLM"
 
 
+def _offset_exposure_data():
+    rng = np.random.default_rng(2002)
+    exog = add_constant(rng.standard_normal(60))
+    log_area = pd.Series(rng.uniform(0, 1, size=60), name="log_area")
+    n_years = pd.Series(rng.uniform(1, 5, size=60), name="n_years")
+    endog = rng.poisson(n_years * np.exp(log_area + exog @ [0.2, 0.3]))
+    return endog, exog, log_area, n_years
+
+
+@pytest.mark.parametrize("method", ["summary", "summary2"])
+@pytest.mark.parametrize("use_offset", [True, False])
+@pytest.mark.parametrize("use_exposure", [True, False])
+def test_summary_names_offset_exposure(method, use_offset, use_exposure):
+    # GH 2002
+    endog, exog, log_area, n_years = _offset_exposure_data()
+    res = GLM(
+        endog,
+        exog,
+        family=sm.families.Poisson(),
+        offset=log_area if use_offset else None,
+        exposure=n_years if use_exposure else None,
+    ).fit()
+    text = str(getattr(res, method)())
+    assert ("log_area" in text) is use_offset
+    assert ("offset" in text.lower()) is use_offset
+    assert ("n_years" in text) is use_exposure
+    assert ("exposure" in text.lower()) is use_exposure
+
+
+@pytest.mark.parametrize("method", ["summary", "summary2"])
+def test_summary_offset_exposure_without_name(method):
+    # GH 2002, arrays have no name, and the names are None in models that
+    # were pickled by statsmodels 0.14
+    endog, exog, log_area, n_years = _offset_exposure_data()
+    res = GLM(
+        endog,
+        exog,
+        family=sm.families.Poisson(),
+        offset=log_area.to_numpy(),
+        exposure=n_years.to_numpy(),
+    ).fit()
+    text = str(getattr(res, method)())
+    assert "offset" in text.lower()
+    assert "exposure" in text.lower()
+
+    res.model._offset_name = res.model._exposure_name = None
+    text_none = str(getattr(res, method)())
+    assert "offset" in text_none.lower()
+    assert "exposure" in text_none.lower()
+    assert "None" not in text_none
+
+
+@pytest.mark.parametrize("method", ["summary", "summary2"])
+@pytest.mark.parametrize("use_offset", [True, False])
+def test_summary_offset_with_constraints(method, use_offset):
+    # GH 2002, fit_constrained uses an offset internally, which is not one
+    # that the user gave
+    endog, exog, log_area, _ = _offset_exposure_data()
+    res = GLM(
+        endog,
+        exog,
+        family=sm.families.Poisson(),
+        offset=log_area if use_offset else None,
+    ).fit_constrained("x1 = 0.3")
+    # summary2 wraps the notes at the bottom to the width of the table
+    text = " ".join(str(getattr(res, method)()).split())
+    assert "linear equality constraints" in text
+    assert ("log_area" in text) is use_offset
+    assert ("offset" in text.lower()) is use_offset
+
+
+@pytest.mark.parametrize("method", ["summary", "summary2"])
+@pytest.mark.parametrize("name, shown", [(None, "offset"), (0, "0")])
+def test_summary_offset_series_name(method, name, shown):
+    # GH 2002, a Series can have no name or one that is not a str
+    endog, exog, log_area, _ = _offset_exposure_data()
+    res = GLM(
+        endog, exog, family=sm.families.Poisson(), offset=log_area.rename(name)
+    ).fit()
+    text = str(getattr(res, method)())
+    assert re.search(rf"Offset:\s+{shown}\s", text)
+
+
+@pytest.mark.parametrize("method", ["summary", "summary2"])
+def test_summary_offset_latex_escaped(method):
+    # GH 2002, an unescaped underscore is an error in LaTeX
+    endog, exog, log_area, _ = _offset_exposure_data()
+    res = GLM(
+        endog, exog, family=sm.families.Poisson(), offset=log_area
+    ).fit()
+    latex = getattr(res, method)().as_latex()
+    assert "log\\_area" in latex
+    assert "log_area" not in latex
+
+
 def check_score_hessian(results):
     # compare models core and hessian with numerical derivatives
 

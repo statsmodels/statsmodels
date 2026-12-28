@@ -361,6 +361,30 @@ _model_types = {"OLS": "Ordinary least squares",
                 }
 
 
+def _offset_exposure_items(model):
+    """
+    Labels and names of the offset and exposure of a model
+
+    Parameters
+    ----------
+    model : Model
+        The model. Only GLM and its subclasses keep the names.
+
+    Returns
+    -------
+    list of tuple
+        A tuple (label, name) for each of offset and exposure that was given
+        to the model, empty if there was none.
+    """
+    items = []
+    for key in ["offset", "exposure"]:
+        if getattr(model, f"_has_{key}", False):
+            name = getattr(model, f"{key}_name")
+            # None for example in models pickled by statsmodels 0.14
+            items.append((f"{key.capitalize()}:", key if name is None else str(name)))
+    return items
+
+
 def summary_model(results):
     """
     Create a dict with information about the model
@@ -399,6 +423,8 @@ def summary_model(results):
     info["Model Family:"] = lambda x: x.family.__class__.__name__
     info["Link Function:"] = lambda x: x.family.link.__class__.__name__
     info["Dependent Variable:"] = lambda x: x.model.endog_names
+    for label, name in _offset_exposure_items(results.model):
+        info[label] = lambda x, name=name: name
     info["Date:"] = time_now
     info["No. Observations:"] = lambda x: f"{int(x.nobs):#6d}"
     info["Df Model:"] = lambda x: d_or_f(x.df_model)
