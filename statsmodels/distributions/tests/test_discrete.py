@@ -1557,6 +1557,19 @@ class TestTruncationArgument:
         assert_allclose(truncatednegbin.cdf(k, mu, alpha, p, -1), nbinom.cdf(k, n, prob), rtol=1e-12)
         assert_equal(truncatednegbin.ppf([0.1, 0.5, 0.9], mu, alpha, p, -1), nbinom.ppf([0.1, 0.5, 0.9], n, prob))
 
+    @pytest.mark.parametrize("trunc", [-1, 0, 2])
+    def test_negbin_poisson_limit(self, trunc):
+        # alpha = 0 is the truncated Poisson distribution, the pmf was nan
+        k = np.arange(12)
+        args = (3.5, 0, 2.0, trunc)
+        expected = truncatedpoisson.pmf(k, 3.5, trunc)
+        assert_allclose(truncatednegbin.pmf(k, *args), expected, rtol=1e-12)
+        assert_allclose(truncatednegbin.cdf(k, *args), np.cumsum(expected), rtol=1e-12)
+        # alpha can be an array, only the first value was returned
+        pmf = truncatednegbin.pmf(5, 3.5, np.array([0, 0.4]), 2.0, trunc)
+        desired = [expected[5], truncatednegbin.pmf(5, 3.5, 0.4, 2.0, trunc)]
+        assert_allclose(pmf, desired, rtol=1e-12)
+
     def test_array_poisson(self):
         # each element is normalised with its own truncation point
         mu = np.array([3.0, 3.0, 4.5, 2.0])

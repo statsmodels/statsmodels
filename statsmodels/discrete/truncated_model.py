@@ -26,12 +26,15 @@ from statsmodels.discrete.discrete_model import (
     _discrete_results_docs,
     _DiscreteResultsWrapper,
     _l1_results_attr,
+    _log_alpha_start_params,
+    _start_at_poisson_limit,
     _validate_l1_method,
 )
 from statsmodels.distributions.discrete import (
     truncatednegbin,
     truncatedpoisson,
 )
+from statsmodels.stats._delta_method import NonlinearDeltaCov
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import (
     array_like,
@@ -40,11 +43,99 @@ from statsmodels.tools._validation import (
     int_like,
     string_like,
 )
-from statsmodels.tools.numdiff import approx_hess
+from statsmodels.tools.numdiff import approx_fprime, approx_hess
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 
-class TruncatedLFGeneric(CountModel):
+class _CountFitMixin:
+    """
+    Fit and Hessian shared by the truncated and the censored count models
+
+    If the model has a dispersion parameter alpha that must not be negative,
+    ``fit`` never evaluates the log-likelihood at a negative alpha, where it
+    is nan.
+    """
+
+    def _alpha_index(self):
+        # positions in params of the alpha that must not be negative
+        return [-1] if self._nonnegative_alpha else []
+
+    def _get_start_params(self):
+        # estimates of model_main for the endog of this model
+        offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
+        if np.size(offset) == 1 and offset == 0:
+            offset = None
+        model = self.model_main.__class__(self.endog, self.exog,
+                                          offset=offset)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", category=ConvergenceWarning)
+            start_params = model.fit(disp=0).params
+        if self._nonnegative_alpha:
+            # truncation and censoring can hide overdispersion from the main
+            # model, and the optimizer makes no progress from alpha near 0
+            start_params[-1] = max(start_params[-1], 0.1)
+        return start_params
+
+    def _fit_mle(self, start_params, method, maxiter, **kwargs):
+        """
+        CountModel.fit, for alpha >= 0 if the model has that restriction
+
+        As in ``NegativeBinomialP.fit``, the optimizer works with log(alpha)
+        unless it is "newton" or "ncg", and the estimate at alpha = 0, the
+        Poisson limit, is returned if it is the maximum.
+        """
+        if not self._nonnegative_alpha:
+            return super().fit(start_params=start_params, method=method,
+                               maxiter=maxiter, **kwargs)
+
+        use_lnalpha = (method not in ("newton", "ncg") and
+                       not _start_at_poisson_limit(start_params, maxiter))
+        if use_lnalpha:
+            start_params = _log_alpha_start_params(start_params)
+        skip_hessian = kwargs.pop("skip_hessian", False)
+        # the covariance is computed with respect to alpha after the fit,
+        # LikelihoodModel.fit uses the Hessian of the optimizer for "newton"
+        cov_after_fit = not skip_hessian and method != "newton"
+        # maxiter=0 gives the results at start_params
+        limit = self._poisson_limit() if maxiter != 0 else None
+
+        # if the limit can be the maximum, the warnings of the optimizer are
+        # issued only if its estimate is kept
+        with warnings.catch_warnings(record=limit is not None) as caught:
+            if limit is not None:
+                warnings.simplefilter("always")
+            try:
+                self.model_main._transparams = use_lnalpha
+                mlefit = super().fit(start_params=start_params, method=method,
+                                     maxiter=maxiter,
+                                     skip_hessian=skip_hessian or cov_after_fit,
+                                     **kwargs)
+            finally:
+                self.model_main._transparams = False
+            if use_lnalpha:
+                self._log_alpha_to_alpha(mlefit, skip_hessian=True)
+            if cov_after_fit:
+                self._cov_params_from_hessian(mlefit._results)
+        if limit is not None:
+            self._select_poisson_limit(mlefit, limit, skip_hessian, caught)
+        return mlefit
+
+    def _cov_params_from_hessian(self, results):
+        # alpha = 0 is on the bound, the covariance is that of the other
+        # parameters in the Poisson model
+        super()._cov_params_from_hessian(
+            results, drop_last=results.params[-1] == 0
+        )
+
+    def _hessian(self, params):
+        if not self._nonnegative_alpha:
+            return approx_hess(params, self.loglike)
+        # forward differences do not step to a negative alpha
+        hess = approx_fprime(np.asarray(params, dtype=float), self.score)
+        return (hess + hess.T) / 2
+
+
+class TruncatedLFGeneric(_CountFitMixin, CountModel):
     __doc__ = """
     Generic Truncated model for count data
 
@@ -123,13 +214,16 @@ class TruncatedLFGeneric(CountModel):
         init_kwds = self.model_main._get_init_kwds()
         kwds = {"p": init_kwds["p"]} if "p" in init_kwds else {}
         for i in range(self.trunc + 1):
-            yield self.model_main.__class__(
+            model = self.model_main.__class__(
                 np.ones_like(self.endog) * i,
                 self.exog,
                 offset=getattr(self, "offset", None),
                 exposure=self._exposure_main(),
                 **kwds,
                 )
+            # params hold log(alpha) while fit optimizes over it
+            model._transparams = getattr(self.model_main, "_transparams", False)
+            yield model
 
     def loglike(self, params):
         """
@@ -225,18 +319,6 @@ class TruncatedLFGeneric(CountModel):
         """
         return self.score_obs(params).sum(0)
 
-    def _get_start_params(self):
-        # estimates of the untruncated model for the truncated counts
-        offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
-        if np.size(offset) == 1 and offset == 0:
-            offset = None
-        model = self.model_main.__class__(self.endog, self.exog,
-                                          offset=offset)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", category=ConvergenceWarning)
-            start_params = model.fit(disp=0).params
-        return start_params
-
     def fit(self, start_params=None, method="bfgs", maxiter=35,
             full_output=1, disp=1, callback=None,
             cov_type="nonrobust", cov_kwds=None, use_t=None, **kwargs):
@@ -247,10 +329,10 @@ class TruncatedLFGeneric(CountModel):
         k_params = self.df_model + 1 + self.k_extra
         self.df_resid = self.endog.shape[0] - k_params
 
-        mlefit = super().fit(
-            start_params=start_params,
-            method=method,
-            maxiter=maxiter,
+        mlefit = self._fit_mle(
+            start_params,
+            method,
+            maxiter,
             disp=disp,
             full_output=full_output,
             callback=lambda x: x,
@@ -327,7 +409,7 @@ class TruncatedLFGeneric(CountModel):
             The Hessian, second derivative of the log-likelihood function,
             evaluated at `params`
         """
-        return approx_hess(params, self.loglike)
+        return self._hessian(params)
 
     def predict(self, params, exog=None, exposure=None, offset=None,
                 which="mean", y_values=None):
@@ -602,6 +684,14 @@ class TruncatedLFNegativeBinomialP(TruncatedLFGeneric):
        The ``get_margeff`` method of the results raises
        ``NotImplementedError``. It returned the coefficients times the mean
        of the truncated distribution, which are not its marginal effects.
+
+    .. versionchanged:: 0.16.0
+
+       ``fit`` optimizes over log(alpha) unless ``method`` is "newton" or
+       "ncg", and returns the Poisson estimate with alpha = 0 if that is the
+       maximum. The standard error of alpha is then nan. Before, the
+       optimizer could step to a negative alpha, where the log-likelihood is
+       nan.
     """.format(
            params=base._model_params_doc,
            extra_params="""offset : array_like, optional
@@ -643,6 +733,15 @@ class TruncatedLFNegativeBinomialP(TruncatedLFGeneric):
         self.result_class_wrapper = TruncatedLFGenericResultsWrapper
         self.result_class_reg = L1TruncatedLFGenericResults
         self.result_class_reg_wrapper = L1TruncatedLFGenericResultsWrapper
+
+    def _poisson_model(self):
+        return TruncatedLFPoisson(
+            self.endog,
+            self.exog,
+            offset=getattr(self, "offset", None),
+            exposure=self._exposure_main(),
+            truncation=self.trunc,
+        )
 
     def _predict_mom_trunc0(self, params, mu):
         """
@@ -788,7 +887,7 @@ class TruncatedLFGeneralizedPoisson(TruncatedLFGeneric):
         return np.append(start_params, res.x)
 
 
-class _RCensoredGeneric(CountModel):
+class _RCensoredGeneric(_CountFitMixin, CountModel):
     __doc__ = """
     Generic right Censored model for count data
 
@@ -913,18 +1012,11 @@ class _RCensoredGeneric(CountModel):
             full_output=1, disp=1, callback=None,
             cov_type="nonrobust", cov_kwds=None, use_t=None, **kwargs):
         if start_params is None:
-            offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
-            if np.size(offset) == 1 and offset == 0:
-                offset = None
-            model = self.model_main.__class__(self.endog, self.exog,
-                                              offset=offset)
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", category=ConvergenceWarning)
-                start_params = model.fit(disp=0).params
-        mlefit = super().fit(
-            start_params=start_params,
-            method=method,
-            maxiter=maxiter,
+            start_params = self._get_start_params()
+        mlefit = self._fit_mle(
+            start_params,
+            method,
+            maxiter,
             disp=disp,
             full_output=full_output,
             callback=lambda x: x,
@@ -996,7 +1088,7 @@ class _RCensoredGeneric(CountModel):
             The Hessian, second derivative of the log-likelihood function,
             evaluated at `params`
         """
-        return approx_hess(params, self.loglike)
+        return self._hessian(params)
 
 
 class _RCensored(_RCensoredGeneric):
@@ -1048,6 +1140,10 @@ class _RCensored(_RCensoredGeneric):
         self.result_class_reg = L1TruncatedLFGenericResults
         self.result_class_reg_wrapper = L1TruncatedLFGenericResultsWrapper
 
+    def _poisson_model(self):
+        # model_main does not use offset and exposure
+        return _RCensored(self.endog, self.exog, model=Poisson)
+
     def _prob_nonzero(self, mu, params):
         """
         Probability that count is not zero
@@ -1098,6 +1194,14 @@ class HurdleCountModel(CountModel):
 
        The ``get_margeff`` method of the results raises
        ``NotImplementedError``. Before, it raised an ``IndexError``.
+
+    .. versionchanged:: 0.16.0
+
+       With "negbin", ``fit`` optimizes over log(alpha) unless ``method`` is
+       "newton" or "ncg", and returns the Poisson estimate with alpha = 0 if
+       that is the maximum. The standard error of alpha is then nan. Before,
+       the optimizer could step to a negative alpha, where the
+       log-likelihood is nan.
 
     References
     ----------
@@ -1208,6 +1312,11 @@ class HurdleCountModel(CountModel):
         belongs to the zero model and ``params[_k_zero:]`` to the main model.
         """
         return self.k_exog + self.k_extra1
+
+    def _alpha_index(self):
+        # positions in params of the alpha that must not be negative
+        index = [self._k_zero - 1] if self.k_extra1 else []
+        return index + ([-1] if self.k_extra2 else [])
 
     def loglike(self, params):
         """
@@ -1745,7 +1854,32 @@ class HurdleCountModel(CountModel):
         )
 
 
-class TruncatedLFGenericResults(CountResults):
+class _AlphaBoundaryResultsMixin:
+    """
+    Delta method for results that can have a dispersion parameter of 0
+    """
+
+    def _get_wald_nonlinear(self, func, deriv=None):
+        # At alpha = 0, the Poisson limit, the covariance of alpha is nan and a
+        # numerical derivative with respect to alpha is not accurate. The
+        # delta method keeps this alpha fixed.
+        params = np.asarray(self.params)
+        free = np.ones(len(params), dtype=bool)
+        free[self.model._alpha_index()] = False
+        free |= params != 0
+        if free.all() or deriv is not None:
+            return super()._get_wald_nonlinear(func, deriv=deriv)
+
+        def func_free(params_free):
+            params_all = np.zeros(len(params), dtype=params_free.dtype)
+            params_all[free] = params_free
+            return func(params_all)
+
+        cov_params = np.asarray(self.cov_params())[np.ix_(free, free)]
+        return NonlinearDeltaCov(func_free, params[free], cov_params)
+
+
+class TruncatedLFGenericResults(_AlphaBoundaryResultsMixin, CountResults):
     __doc__ = _discrete_results_docs % {
         "one_line_description": "A results class for Generic Truncated",
         "extra_attr": ""}
@@ -1806,7 +1940,7 @@ wrap.populate_wrapper(L1TruncatedLFGenericResultsWrapper,
                       L1TruncatedLFGenericResults)
 
 
-class HurdleCountResults(CountResults):
+class HurdleCountResults(_AlphaBoundaryResultsMixin, CountResults):
     __doc__ = _discrete_results_docs % {
         "one_line_description": "A results class for Hurdle model",
         "extra_attr": ""}
