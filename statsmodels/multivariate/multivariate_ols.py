@@ -896,6 +896,10 @@ class MultivariateLSResults(LikelihoodModelResults):
 
         For each observation, resid_i' inv(cov_resid) resid_i, with shape
         (nobs,).
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
         """
         resid = self.resid
         cov = self.cov_resid
@@ -1286,7 +1290,7 @@ _ENDOG_COLUMNS = ("params", "bse", "tvalues", "pvalues")
 
 class MultivariateLSResultsWrapper(RegressionResultsWrapper):
     # copied and adapted from Multinomial wrapper
-    _attrs = {"resid": "rows"}
+    _attrs = {"resid": "rows", "resid_distance": "rows"}
     _wrap_attrs = wrap.union_dicts(RegressionResultsWrapper._wrap_attrs,
                                    _attrs)
     _methods = {"conf_int": "multivariate_confint"}

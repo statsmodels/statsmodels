@@ -495,6 +495,34 @@ def test_wald_test_shapes(k_constraints, use_f):
     assert_allclose(wt_arr.pvalue, wt.pvalue, rtol=1e-12)
 
 
+@pytest.mark.parametrize("scalar", [True, False])
+@pytest.mark.parametrize("k_constraints", [1, 2])
+def test_f_test_infinite_df(k_constraints, scalar):
+    # the p-value was nan, the limit of the F test is the chi2 test
+    rng = np.random.default_rng(12345)
+    endog = rng.standard_normal(100).cumsum()
+    res = sm.tsa.SARIMAX(endog, order=(2, 0, 0)).fit(disp=False)
+    assert np.isinf(res.df_resid)
+    r_matrix = np.eye(3)[:k_constraints]
+
+    ft = res.wald_test(r_matrix, use_f=True, scalar=scalar)
+    wt = res.wald_test(r_matrix, use_f=False, scalar=scalar)
+    assert ft.distribution == "F"
+    assert np.shape(ft.pvalue) == np.shape(wt.pvalue)
+    assert_allclose(ft.statistic * k_constraints, wt.statistic, rtol=1e-12)
+    assert_allclose(ft.pvalue, wt.pvalue, rtol=1e-12)
+    assert_allclose(res.f_test(r_matrix).pvalue, wt.pvalue, rtol=1e-12)
+
+
+@pytest.mark.parametrize("df_num", [1, 3])
+def test_contrast_results_f_limit(df_num):
+    # the p-value is continuous in df_denom
+    limit = smc.ContrastResults(F=2.5, df_num=df_num, df_denom=np.inf)
+    large = smc.ContrastResults(F=2.5, df_num=df_num, df_denom=1e8)
+    assert type(limit.pvalue) is float
+    assert_allclose(limit.pvalue, large.pvalue, rtol=1e-6)
+
+
 def test_contrast_results_empty_str_repr():
     empty = smc.ContrastResults()
     assert empty.distribution is None

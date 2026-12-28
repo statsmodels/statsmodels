@@ -1720,3 +1720,18 @@ class TestClusterJKvsRSandwich:
             res2.results_cluster_crv_jk_wls.cov,
             rtol=1e-5,
         )
+
+
+@pytest.mark.parametrize("cov_type", ["HC0", "HC1", "HC2", "HC3"])
+def test_het_scale_labels(cov_type):
+    # a Series with pandas data, as the residuals
+    rng = np.random.default_rng(0)
+    exog = pd.DataFrame({"const": 1.0, "x": rng.normal(size=20)})
+    exog.index = [f"r{i}" for i in range(20)]
+    endog = exog["x"] + rng.normal(size=20)
+    res = OLS(endog, exog).fit(cov_type=cov_type)
+    assert isinstance(res.het_scale, pd.Series)
+    pd.testing.assert_index_equal(res.het_scale.index, exog.index)
+    res_np = OLS(endog.to_numpy(), exog.to_numpy()).fit(cov_type=cov_type)
+    assert type(res_np.het_scale) is np.ndarray
+    assert_allclose(res.het_scale, res_np.het_scale, rtol=1e-12)

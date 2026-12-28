@@ -1,0 +1,2 @@
+- ``AnovaRM`` with the formulaic engine no longer raises a ``KeyError`` when
+  the within factors are not listed in alphabetical order. :pr:`12628`
