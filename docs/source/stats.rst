@@ -315,8 +315,9 @@ Interrater Reliability and Agreement
 ------------------------------------
 
 The main function that statsmodels has currently available for interrater
-agreement measures and tests is Cohen's Kappa. Fleiss' Kappa is currently
-only implemented as a measures but without associated results statistics.
+agreement measures and tests is Cohen's Kappa. Fleiss' kappa can also
+return a test of kappa = 0 based on its large sample standard error
+under the null hypothesis.
 Krippendorff's alpha measures agreement for nominal, ordinal, interval and
 ratio data with any number of raters and missing ratings, with a bootstrap
 confidence interval in :func:`krippendorff_alpha_bootstrap`.
@@ -329,6 +330,7 @@ confidence interval in :func:`krippendorff_alpha_bootstrap`.
 
    cohens_kappa
    fleiss_kappa
+   FleissKappaResults
    krippendorff_alpha
    krippendorff_alpha_bootstrap
    KrippendorffAlphaBootstrapResult
