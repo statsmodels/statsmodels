@@ -2829,6 +2829,14 @@ class GLMResults(base.LikelihoodModelResults):
     See Also
     --------
     statsmodels.base.model.LikelihoodModelResults
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       With pandas data, ``mu``, ``null``, ``resid_anscombe_scaled``,
+       ``resid_anscombe_unscaled`` and ``cov_params_default`` are pandas
+       objects, as ``fittedvalues``. They were arrays.
     """
 
     def __init__(
@@ -4020,10 +4028,68 @@ class GLMResults(base.LikelihoodModelResults):
 
         return smry
 
+    def pred_table(self, threshold=0.5):
+        """
+        Prediction table for binary Binomial data.
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        threshold : float, optional
+            Number between 0 and 1. Threshold above which a prediction is
+            considered 1 and below which a prediction is considered 0.
+
+        Returns
+        -------
+        ndarray
+            The 2 by 2 array of counts. ``pred_table[i, j]`` refers to the
+            number of times "i" was observed and the model predicted "j".
+            Correct predictions are along the diagonal.
+
+        Raises
+        ------
+        ValueError
+            If `threshold` is not a number between 0 and 1.
+        NotImplementedError
+            If the family is not Binomial, or the Binomial data is not binary
+            (proportions or counts with more than one trial).
+
+        Notes
+        -----
+        ``freq_weights`` are not used, so the table counts the rows of the
+        data.
+        """
+        threshold = float_like(threshold, "threshold")
+        if not 0 <= threshold <= 1:
+            raise ValueError(f"threshold must be in [0, 1], got {threshold}")
+        if not isinstance(self.family, families.Binomial):
+            raise NotImplementedError(
+                "pred_table is only available for the Binomial family."
+            )
+        if np.any(self._n_trials != 1):
+            raise NotImplementedError(
+                "pred_table is only available for binary data with one trial "
+                "per observation."
+            )
+        actual = self.model.endog
+        if not np.isin(actual, [0, 1]).all():
+            raise NotImplementedError(
+                "pred_table is only available for binary endog with values 0 and 1."
+            )
+        pred = np.asarray(self.predict() > threshold, dtype=float)
+        bins = np.array([0, 0.5, 1])
+        return np.histogram2d(actual, pred, bins=bins)[0]
+
 
 class GLMResultsWrapper(lm.RegressionResultsWrapper):
     _attrs = {
+        "cov_params_default": "cov",
+        "mu": "rows",
+        "null": "rows",
         "resid_anscombe": "rows",
+        "resid_anscombe_scaled": "rows",
+        "resid_anscombe_unscaled": "rows",
         "resid_deviance": "rows",
         "resid_pearson": "rows",
         "resid_response": "rows",

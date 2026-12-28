@@ -2894,6 +2894,10 @@ class RegressionResults(base.LikelihoodModelResults):
         adjusted squared residuals for heteroscedasticity robust standard
         errors. Is only available after `HC#_se` or `cov_HC#` is called.
         See HC#_se for more information.
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
     history
         Estimation history for iterative estimators.
     model
@@ -4044,8 +4048,8 @@ class RegressionResults(base.LikelihoodModelResults):
             number of lags to use
 
           ``kernel`` : callable or str, optional
-            kernels currently available kernels are ['bartlett', 'uniform'],
-            default is Bartlett
+            Available kernels are 'bartlett' (default), 'uniform',
+            and 'quadratic_spectral'.
 
           ``use_correction``: bool, optional
             If true, use small sample correction
@@ -4148,8 +4152,8 @@ class RegressionResults(base.LikelihoodModelResults):
           ``maxlags`` : int, required
             number of lags to use
           ``kernel`` : callable or str, optional
-            The available kernels are ['bartlett', 'uniform']. The default is
-            Bartlett.
+            Available kernels are 'bartlett' (default), 'uniform',
+            and 'quadratic_spectral'.
           ``use_correction`` : {False, 'hac', 'cluster'}, optional
             If False the sandwich covariance is calculated without small
             sample correction. If `use_correction = 'cluster'` (default),
@@ -4194,8 +4198,8 @@ class RegressionResults(base.LikelihoodModelResults):
           ``maxlags`` : int, required
             number of lags to use
           ``kernel`` : callable or str, optional
-            Available kernels are ['bartlett', 'uniform'], default
-            is Bartlett
+            Available kernels are 'bartlett' (default), 'uniform',
+            and 'quadratic_spectral'.
           ``use_correction`` : {False, 'hac', 'cluster'}, optional
             If False the sandwich covariance is calculated without
             small sample correction.
@@ -5447,7 +5451,8 @@ class RegressionResultsWrapper(wrap.ResultsWrapper):
     """
 
     # chisq, sresid, weights, bcov_unscaled and bcov_scaled are attributes of
-    # RLMResults, whose wrapper inherits these
+    # RLMResults, whose wrapper inherits these. score_obsv to bsejhj are those
+    # of the generic likelihood models, e.g. OrderedModel.
     _attrs = {
         "chisq": "columns",
         "sresid": "rows",
@@ -5464,6 +5469,13 @@ class RegressionResultsWrapper(wrap.ResultsWrapper):
         "HC1_se": "columns",
         "HC2_se": "columns",
         "HC3_se": "columns",
+        "het_scale": "rows",
+        "score_obsv": "rows_params",
+        "hessv": "cov",
+        "covjac": "cov",
+        "covjhj": "cov",
+        "bsejac": "columns",
+        "bsejhj": "columns",
     }
 
     _wrap_attrs = wrap.union_dicts(base.LikelihoodResultsWrapper._attrs, _attrs)

@@ -23,13 +23,13 @@ from statsmodels.discrete.discrete_model import (
     Poisson,
     Probit,
     _discrete_results_docs,
+    _DiscreteResultsWrapper,
     _log_alpha_start_params,
     _start_at_poisson_limit,
     _validate_l1_method,
 )
 from statsmodels.distributions import zigenpoisson, zinegbin, zipoisson
 from statsmodels.genmod.generalized_linear_model import _one_column_as_1d
-import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import array_like
 from statsmodels.tools.data import _to_pandas
@@ -1204,6 +1204,7 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
             p=p,
         )
         self.distribution = zinegbin
+        self._nonnegative_alpha = True
         self.k_exog += 1
         self.k_extra += 1
         self.exog_names.append("alpha")
@@ -1496,14 +1497,14 @@ class L1ZeroInflatedPoissonResults(L1CountResults, ZeroInflatedPoissonResults):
     pass
 
 
-class ZeroInflatedPoissonResultsWrapper(lm.RegressionResultsWrapper):
+class ZeroInflatedPoissonResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
 wrap.populate_wrapper(ZeroInflatedPoissonResultsWrapper, ZeroInflatedPoissonResults)
 
 
-class L1ZeroInflatedPoissonResultsWrapper(lm.RegressionResultsWrapper):
+class L1ZeroInflatedPoissonResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
@@ -1541,7 +1542,7 @@ class L1ZeroInflatedGeneralizedPoissonResults(
     pass
 
 
-class ZeroInflatedGeneralizedPoissonResultsWrapper(lm.RegressionResultsWrapper):
+class ZeroInflatedGeneralizedPoissonResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
@@ -1550,7 +1551,7 @@ wrap.populate_wrapper(
 )
 
 
-class L1ZeroInflatedGeneralizedPoissonResultsWrapper(lm.RegressionResultsWrapper):
+class L1ZeroInflatedGeneralizedPoissonResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
@@ -1591,7 +1592,7 @@ class L1ZeroInflatedNegativeBinomialResults(
     pass
 
 
-class ZeroInflatedNegativeBinomialResultsWrapper(lm.RegressionResultsWrapper):
+class ZeroInflatedNegativeBinomialResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
@@ -1600,7 +1601,7 @@ wrap.populate_wrapper(
 )
 
 
-class L1ZeroInflatedNegativeBinomialResultsWrapper(lm.RegressionResultsWrapper):
+class L1ZeroInflatedNegativeBinomialResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 

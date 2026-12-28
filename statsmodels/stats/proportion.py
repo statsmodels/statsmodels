@@ -1493,7 +1493,13 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
                 _to_float(count), _to_float(nobs), _to_float(prop)
             )[()]
         else:
-            pval = stats.binomtest(count, n=nobs, p=prop).pvalue
+            # binomtest computes in the common dtype of its arguments, which
+            # is float32 if count, nobs and prop are float32 or float16
+            pval = stats.binomtest(
+                np.asarray(count, dtype=np.float64),
+                n=np.asarray(nobs, dtype=np.float64),
+                p=np.asarray(prop, dtype=np.float64),
+            ).pvalue
     elif alternative == "larger":
         # count - 1 of an unsigned integer count of 0 wraps around
         pval = stats.binom.sf(np.subtract(_to_float(count), 1), nobs, prop)

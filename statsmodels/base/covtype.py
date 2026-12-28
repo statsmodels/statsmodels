@@ -448,8 +448,8 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         number of lags to use
 
       ``kernel`` : callable or str, optional
-        currently available kernels are ['bartlett', 'uniform'],
-        default is Bartlett
+        Available kernels are 'bartlett' (default), 'uniform',
+        and 'quadratic_spectral'.
 
       ``use_correction``: bool, optional
         If true, use small sample correction
@@ -580,8 +580,8 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       ``maxlags`` : int, required
         number of lags to use
       ``kernel`` : callable or str, optional
-        The available kernels are ['bartlett', 'uniform']. The default is
-        Bartlett.
+        Available kernels are 'bartlett' (default), 'uniform',
+        and 'quadratic_spectral'.
       ``use_correction`` : {False, 'hac', 'cluster'}, optional
         If False the sandwich covariance is calculated without small
         sample correction. If `use_correction = 'cluster'` (default),
@@ -637,8 +637,8 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       ``maxlags`` : int, required
         number of lags to use
       ``kernel`` : callable or str, optional
-        Available kernels are ['bartlett', 'uniform'], default
-        is Bartlett
+        Available kernels are 'bartlett' (default), 'uniform',
+        and 'quadratic_spectral'.
       ``use_correction`` : {False, 'hac', 'cluster'}, optional
         If False the sandwich covariance is calculated without
         small sample correction.

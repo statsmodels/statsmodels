@@ -1,0 +1,5 @@
+- ``fit_regularized`` of ``NegativeBinomial``, ``NegativeBinomialP``,
+  ``ZeroInflatedNegativeBinomialP`` and ``TruncatedLFNegativeBinomialP`` with
+  ``method="l1"`` keeps the dispersion parameter ``alpha`` nonnegative. For
+  data without overdispersion, the fit could stop before the maximum, raise
+  an error or not finish. :pr:`12614`

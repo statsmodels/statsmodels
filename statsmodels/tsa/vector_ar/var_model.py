@@ -2010,6 +2010,10 @@ class VARResults(VARProcess):
     def resid_corr(self):
         """
         Centered residual correlation matrix
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
         """
         return self.resid_acorr(0)[0]
 
@@ -2096,13 +2100,25 @@ class VARResults(VARProcess):
 
     @cache_readonly
     def stderr_endog_lagged(self):
-        """Stderr_endog_lagged"""
+        """
+        Standard errors of the lagged endogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         start = self.k_exog
         return self.stderr[start:]
 
     @cache_readonly
     def stderr_dt(self):
-        """Stderr_dt"""
+        """
+        Standard errors of the deterministic terms and exogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         end = self.k_exog
         return self.stderr[:end]
 
@@ -2116,13 +2132,25 @@ class VARResults(VARProcess):
 
     @cache_readonly
     def tvalues_endog_lagged(self):
-        """tvalues_endog_lagged"""
+        """
+        t-statistics of the lagged endogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         start = self.k_exog
         return self.tvalues[start:]
 
     @cache_readonly
     def tvalues_dt(self):
-        """tvalues_dt"""
+        """
+        t-statistics of the deterministic terms and exogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         end = self.k_exog
         return self.tvalues[:end]
 
@@ -2136,13 +2164,25 @@ class VARResults(VARProcess):
 
     @cache_readonly
     def pvalues_endog_lagged(self):
-        """pvalues_endog_lagged"""
+        """
+        p-values of the lagged endogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         start = self.k_exog
         return self.pvalues[start:]
 
     @cache_readonly
     def pvalues_dt(self):
-        """pvalues_dt"""
+        """
+        p-values of the deterministic terms and exogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         end = self.k_exog
         return self.pvalues[:end]
 
@@ -3042,6 +3082,7 @@ class VARResultsWrapper(wrap.ResultsWrapper):
         "params": "columns_eq",
         "pvalues": "columns_eq",
         "tvalues": "columns_eq",
+        "resid_corr": "cov_eq",
         "sigma_u": "cov_eq",
         "sigma_u_mle": "cov_eq",
         "stderr": "columns_eq",
@@ -3049,6 +3090,16 @@ class VARResultsWrapper(wrap.ResultsWrapper):
     _wrap_attrs = wrap.union_dicts(TimeSeriesResultsWrapper._wrap_attrs, _attrs)
     _methods = {"conf_int": "multivariate_confint"}
     _wrap_methods = wrap.union_dicts(TimeSeriesResultsWrapper._wrap_methods, _methods)
+
+    def __getattribute__(self, attr):
+        # The parts of a labelled result have the labels of their rows
+        name, _, part = attr.partition("_")
+        if name in ("stderr", "tvalues", "pvalues") and part in ("dt", "endog_lagged"):
+            value = super().__getattribute__(name)
+            if isinstance(value, pd.DataFrame):
+                k_exog = self.k_exog
+                return value.iloc[:k_exog] if part == "dt" else value.iloc[k_exog:]
+        return super().__getattribute__(attr)
 
 
 wrap.populate_wrapper(VARResultsWrapper, VARResults)

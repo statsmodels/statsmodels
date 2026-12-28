@@ -36,6 +36,7 @@ from statsmodels.tools.numdiff import (
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     DomainWarning,
+    HessianInversionWarning,
     PerfectSeparationWarning,
     SpecificationWarning,
     ValueWarning,
@@ -2894,7 +2895,7 @@ def testTweediePowerEstimate():
     # Sample may be too small for this...
     # assert_allclose(res1.scale, np.exp(res2.params[0]), rtol=0.25)
     p = model1.estimate_tweedie_power(res1.mu)
-    assert_allclose(p, res2.params[1], rtol=0.25)
+    assert_allclose(p, np.asarray(res2.params)[1], rtol=0.25)
 
 
 def test_glm_lasso_6431():
@@ -4124,17 +4125,20 @@ def test_glm_fit_cov_p_fallback_on_linalg_error():
 
     from numpy.linalg import LinAlgError as _LinAlgError
 
-    data = cpunish.load_pandas()
-    mod = sm.GLM(data.endog, data.exog, family=sm.families.Poisson())
+    rng = np.random.default_rng(9776)
+    exog = np.column_stack((np.ones(80), rng.normal(size=(80, 2))))
+    endog = rng.poisson(np.exp(exog @ [0.3, 0.3, -0.2]))
+    mod = sm.GLM(endog, exog, family=sm.families.Poisson())
+    kwds = {"method": "bfgs", "max_start_irls": 0, "disp": False}
+    expected = mod.fit(**kwds)
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        with patch("numpy.linalg.inv", side_effect=_LinAlgError("singular")):
-            res = mod.fit(method="bfgs", max_start_irls=0, disp=False)
+    with patch("numpy.linalg.inv", side_effect=_LinAlgError("singular")):
+        with pytest.warns(HessianInversionWarning, match="Inverting hessian"):
+            res = mod.fit(**kwds)
 
-    # BFGS sets normalized_cov_params via its own Hinv; the fixed fallback
-    # must propagate that value instead of discarding it.
-    assert res.normalized_cov_params is not None
+    # LikelihoodModel.fit computes normalized_cov_params without inv; the
+    # fallback must propagate that value instead of discarding it.
+    assert_allclose(res.bse, expected.bse, rtol=1e-6)
 
 
 def test_int_scale():
@@ -6175,3 +6179,85 @@ def test_gradient_fit_counts_iterations(method, retall):
     assert ("allvecs" in res.mle_retvals) is retall
     if retall:
         assert len(res.mle_retvals["allvecs"]) == len(solutions) + 1
+
+
+@pytest.mark.parametrize("threshold", [0.3, 0.5, 0.7])
+def test_pred_table_binary_binomial(threshold):
+    # GLM pred_table matches the Logit implementation for binary data
+    data = sm.datasets.spector.load()
+    endog = data.endog
+    exog = add_constant(data.exog)
+    res_glm = GLM(endog, exog, family=sm.families.Binomial()).fit()
+    res_logit = discrete.Logit(endog, exog).fit(disp=0)
+    assert_equal(res_glm.pred_table(threshold), res_logit.pred_table(threshold))
+
+
+def test_pred_table_binary_binomial_zeros():
+    # Intercept-only model, which predicts all zeros
+    nobs = 10
+    endog = np.zeros(nobs)
+    endog[[1, 3]] = 1
+    res = GLM(endog, np.ones((nobs, 1)), family=sm.families.Binomial()).fit()
+    assert_equal(res.pred_table(), np.array([[8.0, 0.0], [2.0, 0.0]]))
+
+
+def test_pred_table_not_supported():
+    rng = np.random.default_rng(9876)
+    nobs = 50
+    exog = add_constant(rng.standard_normal(nobs))
+
+    endog = rng.standard_normal(nobs)
+    res = GLM(endog, exog, family=sm.families.Gaussian()).fit()
+    with pytest.raises(NotImplementedError):
+        res.pred_table()
+
+    endog = rng.integers(0, 5, size=nobs)
+    res = GLM(endog, exog, family=sm.families.Poisson()).fit()
+    with pytest.raises(NotImplementedError):
+        res.pred_table()
+
+    # Count endog with more than one trial per observation
+    successes = rng.integers(1, 6, size=nobs)
+    failures = rng.integers(1, 6, size=nobs)
+    counts = np.column_stack((successes, failures))
+    res = GLM(counts, exog, family=sm.families.Binomial()).fit()
+    with pytest.raises(NotImplementedError):
+        res.pred_table()
+
+    # Count endog where the observed proportions happen to be 0 or 1
+    counts = np.zeros((nobs, 2))
+    counts[::2, 1] = 5
+    counts[1::2, 0] = 5
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", PerfectSeparationWarning)
+        res = GLM(counts, exog, family=sm.families.Binomial()).fit()
+    with pytest.raises(NotImplementedError):
+        res.pred_table()
+
+    # Proportion endog
+    endog = rng.uniform(0.05, 0.95, size=nobs)
+    res = GLM(endog, exog, family=sm.families.Binomial()).fit()
+    with pytest.raises(NotImplementedError):
+        res.pred_table()
+
+
+@pytest.mark.parametrize("threshold", [np.nan, 1.5, -0.1, True, "0.5", None])
+def test_pred_table_invalid_threshold(threshold):
+    data = sm.datasets.spector.load()
+    exog = add_constant(data.exog)
+    res = GLM(data.endog, exog, family=sm.families.Binomial()).fit()
+    with pytest.raises((TypeError, ValueError)):
+        res.pred_table(threshold)
+
+
+def test_pred_table_threshold_bounds():
+    data = sm.datasets.spector.load()
+    endog = data.endog
+    exog = add_constant(data.exog)
+    res = GLM(endog, exog, family=sm.families.Binomial()).fit()
+    n0 = (endog == 0).sum()
+    n1 = (endog == 1).sum()
+    # A threshold of 0 predicts every observation as 1, a threshold of 1
+    # predicts every observation as 0.
+    assert_equal(res.pred_table(0.0), np.array([[0.0, n0], [0.0, n1]]))
+    assert_equal(res.pred_table(1.0), np.array([[n0, 0.0], [n1, 0.0]]))

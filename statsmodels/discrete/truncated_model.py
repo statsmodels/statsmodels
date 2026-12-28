@@ -24,6 +24,7 @@ from statsmodels.discrete.discrete_model import (
     NegativeBinomialP,
     Poisson,
     _discrete_results_docs,
+    _DiscreteResultsWrapper,
     _l1_results_attr,
     _validate_l1_method,
 )
@@ -31,7 +32,6 @@ from statsmodels.distributions.discrete import (
     truncatednegbin,
     truncatedpoisson,
 )
-import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import (
     array_like,
@@ -103,6 +103,21 @@ class TruncatedLFGeneric(CountModel):
         self._init_keys.extend(["truncation"])
         self._null_drop_keys = []
 
+    def _truncated_models(self):
+        # The main model for each of the truncated counts as endog
+        # TODO: can we rewrite this without creating new models
+        # the models for the truncated counts need the same `p` as model_main
+        init_kwds = self.model_main._get_init_kwds()
+        kwds = {"p": init_kwds["p"]} if "p" in init_kwds else {}
+        for i in range(self.trunc + 1):
+            yield self.model_main.__class__(
+                np.ones_like(self.endog) * i,
+                self.exog,
+                offset=getattr(self, "offset", None),
+                exposure=self._exposure_main(),
+                **kwds,
+                )
+
     def loglike(self, params):
         """
         Log-likelihood of Generic Truncated model.
@@ -136,20 +151,11 @@ class TruncatedLFGeneric(CountModel):
         """
         llf_main = self.model_main.loglikeobs(params)
 
-        yt = self.trunc + 1
-
-        # equivalent ways to compute truncation probability
-        # pmf0 = np.zeros_like(self.endog, dtype=np.float64)
-        # for i in range(self.trunc + 1):
-        #     model = self.model_main.__class__(np.ones_like(self.endog) * i,
-        #                                       self.exog)
-        #     pmf0 += np.exp(model.loglikeobs(params))
-        #
-        # pmf1 = self.model_main.predict(
-        #     params, which="prob", y_values=np.arange(yt)).sum(-1)
-
-        pmf = self.predict(
-            params, which="prob-base", y_values=np.arange(yt)).sum(-1)
+        # The probabilities of predict are not accurate if alpha of a negative
+        # binomial model is almost 0, and can be 1
+        pmf = np.zeros_like(self.endog, dtype=np.float64)
+        for model in self._truncated_models():
+            pmf += np.exp(model.loglikeobs(params))
 
         # Skip pmf = 1 to avoid warnings
         log_1_m_pmf = np.full_like(pmf, -np.inf)
@@ -179,19 +185,8 @@ class TruncatedLFGeneric(CountModel):
         score_main = self.model_main.score_obs(params)
 
         pmf = np.zeros_like(self.endog, dtype=np.float64)
-        # TODO: can we rewrite to following without creating new models
         score_trunc = np.zeros_like(score_main, dtype=np.float64)
-        # the models for the truncated counts need the same `p` as model_main
-        init_kwds = self.model_main._get_init_kwds()
-        kwds = {"p": init_kwds["p"]} if "p" in init_kwds else {}
-        for i in range(self.trunc + 1):
-            model = self.model_main.__class__(
-                np.ones_like(self.endog) * i,
-                self.exog,
-                offset=getattr(self, "offset", None),
-                exposure=self._exposure_main(),
-                **kwds,
-                )
+        for model in self._truncated_models():
             pmf_i = np.exp(model.loglikeobs(params))
             score_trunc += (model.score_obs(params).T * pmf_i).T
             pmf += pmf_i
@@ -288,6 +283,10 @@ class TruncatedLFGeneric(CountModel):
                 alpha=alpha_p, trim_mode=trim_mode,
                 auto_trim_tol=auto_trim_tol,
                 size_trim_tol=size_trim_tol, qc_tol=qc_tol, **kwargs).params
+            if self._nonnegative_alpha:
+                # truncation hides overdispersion from the main model, and the
+                # optimizer can stop at once if it starts at the bound
+                start_params[-1] = max(start_params[-1], 0.1)
         cntfit = super(CountModel, self).fit_regularized(
                 start_params=start_params, method=method, maxiter=maxiter,
                 full_output=full_output, disp=disp, callback=callback,
@@ -615,6 +614,7 @@ class TruncatedLFNegativeBinomialP(TruncatedLFGeneric):
             missing=missing,
             **kwargs
             )
+        self._nonnegative_alpha = True
         self.model_main = NegativeBinomialP(
             self.endog,
             self.exog,
@@ -1028,6 +1028,7 @@ class _RCensored(_RCensoredGeneric):
         self.k_extra = k_extra = self.model_main.k_extra
         if k_extra > 0:
             self.exog_names.extend(self.model_main.exog_names[-k_extra:])
+        self._nonnegative_alpha = self.model_main._nonnegative_alpha
 
         self.result_class = TruncatedLFGenericResults
         self.result_class_wrapper = TruncatedLFGenericResultsWrapper
@@ -1497,6 +1498,10 @@ class HurdleCountModel(CountModel):
         start_params2 = results2.params
         start_params = np.append(start_params1, start_params2)
 
+        # the extra parameters are the dispersions of the two components
+        lower = np.full(k_params, -np.inf)
+        lower[self.k_exog : k_zero] = 0
+        lower[k_zero + self.k_exog :] = 0
         cntfit = super(CountModel, self).fit_regularized(
             start_params=start_params,
             method=method,
@@ -1509,6 +1514,7 @@ class HurdleCountModel(CountModel):
             auto_trim_tol=auto_trim_tol,
             size_trim_tol=size_trim_tol,
             qc_tol=qc_tol,
+            lower=lower,
             **kwargs,
         )
         # params comes from this joint refit, not from either component fit,
@@ -1771,7 +1777,7 @@ class L1TruncatedLFGenericResults(L1CountResults, TruncatedLFGenericResults):
     pass
 
 
-class TruncatedLFGenericResultsWrapper(lm.RegressionResultsWrapper):
+class TruncatedLFGenericResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
@@ -1779,7 +1785,7 @@ wrap.populate_wrapper(TruncatedLFGenericResultsWrapper,
                       TruncatedLFGenericResults)
 
 
-class L1TruncatedLFGenericResultsWrapper(lm.RegressionResultsWrapper):
+class L1TruncatedLFGenericResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
@@ -1869,7 +1875,7 @@ class L1HurdleCountResults(HurdleCountResults):
             return np.sqrt(np.diag(self.cov_params()))
 
 
-class HurdleCountResultsWrapper(lm.RegressionResultsWrapper):
+class HurdleCountResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
@@ -1877,7 +1883,7 @@ wrap.populate_wrapper(HurdleCountResultsWrapper,
                       HurdleCountResults)
 
 
-class L1HurdleCountResultsWrapper(lm.RegressionResultsWrapper):
+class L1HurdleCountResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 

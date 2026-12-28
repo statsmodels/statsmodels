@@ -642,7 +642,9 @@ class TreatmentEffect:
 
         if results_select is not None:
             self.results_select = results_select
-            self.prob_select = np.clip(results_select.predict(), *ps_bounds)
+            self.prob_select = np.clip(
+                np.asarray(results_select.predict()), *ps_bounds
+            )
 
         self.model_pool = model
         endog = model.endog

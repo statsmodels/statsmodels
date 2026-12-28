@@ -1317,7 +1317,9 @@ cdef class {{prefix}}KalmanFilter(object):
         if self.filter_timing == TIMING_INIT_PREDICTED:
             predicted_cov_t += 1
 
-        if self.stability_method & STABILITY_FORCE_SYMMETRY:
+        # The converged predicted covariance matrix is a copy of the one that
+        # was made symmetric when the filter converged
+        if self.stability_method & STABILITY_FORCE_SYMMETRY and not self.converged:
             # Enforce symmetry of predicted covariance matrix
             # $P_{t+1} = 0.5 * (P_{t+1} + P_{t+1}')$
             # See Grewal (2001), Section 6.3.1.1

@@ -316,6 +316,9 @@ class DiscreteModel(base.LikelihoodModel):
         super().__init__(endog, exog, **kwargs)
         self.raise_on_perfect_prediction = False  # keep for backwards compat
         self.k_extra = 0
+        # True if the last parameter is a dispersion parameter and the
+        # log-likelihood is nan if it is negative
+        self._nonnegative_alpha = False
 
     def initialize(self):
         """
@@ -545,6 +548,9 @@ class DiscreteModel(base.LikelihoodModel):
         kwargs["auto_trim_tol"] = auto_trim_tol
         kwargs["qc_tol"] = qc_tol
         kwargs["qc_verbose"] = qc_verbose
+        if self._nonnegative_alpha:
+            kwargs["lower"] = np.full(len(self.exog_names), -np.inf)
+            kwargs["lower"][-1] = 0
 
         # Define default keyword arguments to be passed to super(...).fit()
         if maxiter == "defined_by_method":
@@ -585,13 +591,17 @@ class DiscreteModel(base.LikelihoodModel):
         """
         Computes cov_params on a reduced parameter space
         corresponding to the nonzero parameters resulting from the
-        l1 regularized fit.
+        l1 regularized fit. A parameter on its lower bound is also left out,
+        since the likelihood may not be defined on the other side of it.
 
         Returns a full cov_params matrix, with entries corresponding
         to zero'd values set to np.nan.
         """
-        H = likelihood_model.hessian(xopt)
-        trimmed = retvals["trimmed"]
+        at_bound = retvals.get("at_bound", False)
+        # numerical derivatives across a bound can be nan and are not used
+        with np.errstate(**({"invalid": "ignore"} if np.any(at_bound) else {})):
+            H = likelihood_model.hessian(xopt)
+        trimmed = retvals["trimmed"] | at_bound
         nz_idx = np.nonzero(~trimmed)[0]
         nnz_params = (~trimmed).sum()
         if nnz_params > 0:
@@ -3797,6 +3807,7 @@ class MNLogit(MultinomialModel):
             # represented exactly as int64 and stay floats.
             categories = categories.astype(int)
         self._endog_categories = categories
+        self.data.category_names = categories
         ynames = self._ynames_map
         ynames = MultinomialResults._maybe_convert_ynames_int(ynames)
         # use range below to ensure sortedness
@@ -4354,6 +4365,7 @@ class NegativeBinomial(CountModel):
         if loglike_method in ["nb2", "nb1"]:
             self.exog_names.append("alpha")
             self.k_extra = 1
+            self._nonnegative_alpha = True
         else:
             self.k_extra = 0
         # store keys for extras if we need to recreate model instance
@@ -5152,6 +5164,7 @@ class NegativeBinomialP(CountModel):
         self.exog_names.append("alpha")
         self.k_extra = 1
         self._transparams = False
+        self._nonnegative_alpha = True
 
     def _get_init_kwds(self):
         kwds = super()._get_init_kwds()
@@ -5987,6 +6000,10 @@ class DiscreteResults(base.LikelihoodModelResults):
         """
         Response residuals. The response residuals are defined as
         `endog - predict()`, where predict is the predicted mean.
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
         """
         return self.model.endog - self.predict()
 
@@ -5995,6 +6012,10 @@ class DiscreteResults(base.LikelihoodModelResults):
         """
         Pearson residuals defined as response residuals divided by standard
         deviation implied by the model.
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
         """
         var_ = np.asarray(self.predict(which="var"))
         return self.resid_response / np.sqrt(var_)
@@ -6033,6 +6054,10 @@ class DiscreteResults(base.LikelihoodModelResults):
         With a robust ``cov_type`` it is the covariance of the parameter
         estimates times the negative Hessian. It is used by the Takeuchi and
         the generalized BIC information criteria in `info_criteria`.
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data. It was an array.
         """
         return pinfer.im_ratio(self)
 
@@ -6708,6 +6733,10 @@ class PoissonResults(CountResults):
         where :math:`\\mu_i = \\exp(x_i^\\prime \\beta)` is the fitted mean,
         including the offset and exposure of the model, which is also the
         variance of the Poisson distribution.
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
         """
         # Pearson residuals
         p = self.predict()  # fittedvalues is still linear
@@ -7214,6 +7243,11 @@ class MultinomialResults(DiscreteResults):
         where :math:`y` is the nobs x J indicator matrix of the observed
         categories and :math:`p` are the predicted probabilities. The
         residuals are a nobs x J array.
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data, with the columns of ``predict``. It
+           was an array.
         """
         # `endog` holds the 1-dim category codes for the multinomial models,
         # so the base class version does not conform with `predict`. `wendog`
@@ -7314,96 +7348,108 @@ class L1MultinomialResults(MultinomialResults):
 # Results Wrappers
 
 
-class OrderedResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(OrderedResultsWrapper, OrderedResults)
-
-
-class CountResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(CountResultsWrapper, CountResults)
-
-
-class NegativeBinomialResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(NegativeBinomialResultsWrapper, NegativeBinomialResults)
-
-
-class NegativeBinomialPResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(NegativeBinomialPResultsWrapper, NegativeBinomialPResults)
-
-
-class GeneralizedPoissonResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(GeneralizedPoissonResultsWrapper, GeneralizedPoissonResults)
-
-
-class PoissonResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(PoissonResultsWrapper, PoissonResults)
-
-
-class L1CountResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-class L1PoissonResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(L1PoissonResultsWrapper, L1PoissonResults)
-
-
-class L1NegativeBinomialResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(L1NegativeBinomialResultsWrapper, L1NegativeBinomialResults)
-
-
-class L1GeneralizedPoissonResultsWrapper(lm.RegressionResultsWrapper):
-    pass
-
-
-wrap.populate_wrapper(L1GeneralizedPoissonResultsWrapper, L1GeneralizedPoissonResults)
-
-
-class BinaryResultsWrapper(lm.RegressionResultsWrapper):
+class _DiscreteResultsWrapper(lm.RegressionResultsWrapper):
     _attrs = {
-        "resid_dev": "rows",
-        "resid_generalized": "rows",
+        "im_ratio": "cov",
         "resid_pearson": "rows",
         "resid_response": "rows",
     }
     _wrap_attrs = wrap.union_dicts(lm.RegressionResultsWrapper._wrap_attrs, _attrs)
 
 
+class OrderedResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(OrderedResultsWrapper, OrderedResults)
+
+
+class CountResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(CountResultsWrapper, CountResults)
+
+
+class NegativeBinomialResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(NegativeBinomialResultsWrapper, NegativeBinomialResults)
+
+
+class NegativeBinomialPResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(NegativeBinomialPResultsWrapper, NegativeBinomialPResults)
+
+
+class GeneralizedPoissonResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(GeneralizedPoissonResultsWrapper, GeneralizedPoissonResults)
+
+
+class PoissonResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(PoissonResultsWrapper, PoissonResults)
+
+
+class L1CountResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+class L1PoissonResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(L1PoissonResultsWrapper, L1PoissonResults)
+
+
+class L1NegativeBinomialResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(L1NegativeBinomialResultsWrapper, L1NegativeBinomialResults)
+
+
+class L1GeneralizedPoissonResultsWrapper(_DiscreteResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(L1GeneralizedPoissonResultsWrapper, L1GeneralizedPoissonResults)
+
+
+class BinaryResultsWrapper(_DiscreteResultsWrapper):
+    _attrs = {
+        "resid_dev": "rows",
+        "resid_generalized": "rows",
+    }
+    _wrap_attrs = wrap.union_dicts(_DiscreteResultsWrapper._wrap_attrs, _attrs)
+
+
 wrap.populate_wrapper(BinaryResultsWrapper, BinaryResults)
 
 
-class L1BinaryResultsWrapper(lm.RegressionResultsWrapper):
+class L1BinaryResultsWrapper(BinaryResultsWrapper):
     pass
 
 
 wrap.populate_wrapper(L1BinaryResultsWrapper, L1BinaryResults)
 
 
-class MultinomialResultsWrapper(lm.RegressionResultsWrapper):
-    _attrs = {"resid_misclassified": "rows"}
-    _wrap_attrs = wrap.union_dicts(lm.RegressionResultsWrapper._wrap_attrs, _attrs)
+class MultinomialResultsWrapper(_DiscreteResultsWrapper):
+    _attrs = {
+        "fittedvalues": "categories",
+        "resid_misclassified": "rows",
+        "resid_pearson": "categories",
+        "resid_response": "categories",
+    }
+    _wrap_attrs = wrap.union_dicts(_DiscreteResultsWrapper._wrap_attrs, _attrs)
     _methods = {"conf_int": "multivariate_confint"}
     _wrap_methods = wrap.union_dicts(
         lm.RegressionResultsWrapper._wrap_methods, _methods
@@ -7413,7 +7459,7 @@ class MultinomialResultsWrapper(lm.RegressionResultsWrapper):
 wrap.populate_wrapper(MultinomialResultsWrapper, MultinomialResults)
 
 
-class L1MultinomialResultsWrapper(lm.RegressionResultsWrapper):
+class L1MultinomialResultsWrapper(MultinomialResultsWrapper):
     pass
 
 

@@ -882,7 +882,7 @@ class MultivariateLSResults(LikelihoodModelResults):
     @cache_readonly
     def fittedvalues(self):
         """The fitted values, with shape (nobs, k_endog)"""
-        return self.predict()
+        return self.model.predict(self.params)
 
     @cache_readonly
     def resid(self):
@@ -896,6 +896,10 @@ class MultivariateLSResults(LikelihoodModelResults):
 
         For each observation, resid_i' inv(cov_resid) resid_i, with shape
         (nobs,).
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
         """
         resid = self.resid
         cov = self.cov_resid
@@ -1020,16 +1024,20 @@ class MultivariateLSResults(LikelihoodModelResults):
         ndarray or DataFrame
             The predictions, with shape (nobs, k_endog). A DataFrame if exog
             is a pandas object or the formula is applied to it, with the row
-            labels of exog. Its columns are the endog names if the model was
-            fit with ``use_endog_names=True``, and 0, 1, ..., k_endog - 1
-            otherwise.
+            labels of exog, or if exog is None and the model was fit with
+            pandas data, with the row labels of the data. Its columns are the
+            endog names if the model was fit with ``use_endog_names=True``,
+            and 0, 1, ..., k_endog - 1 otherwise.
 
             .. versionchanged:: 0.16.0
 
                The columns can be the endog names, see ``use_endog_names``
-               of ``MultivariateLS.fit``.
+               of ``MultivariateLS.fit``. The predictions for the data of
+               the model are a DataFrame if the data are pandas objects.
         """
         pred = super().predict(exog, transform, *args, **kwargs)
+        if exog is None:
+            pred = self.model.data.attach_in_sample(pred)
         if isinstance(pred, pd.DataFrame):
             if self._use_endog_names:
                 pred.columns = self.model.endog_names
@@ -1282,7 +1290,7 @@ _ENDOG_COLUMNS = ("params", "bse", "tvalues", "pvalues")
 
 class MultivariateLSResultsWrapper(RegressionResultsWrapper):
     # copied and adapted from Multinomial wrapper
-    _attrs = {"resid": "rows"}
+    _attrs = {"resid": "rows", "resid_distance": "rows"}
     _wrap_attrs = wrap.union_dicts(RegressionResultsWrapper._wrap_attrs,
                                    _attrs)
     _methods = {"conf_int": "multivariate_confint"}

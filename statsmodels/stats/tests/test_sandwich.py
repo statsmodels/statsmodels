@@ -549,6 +549,53 @@ def test_cov_hc_pandas(func):
     assert_allclose(cov, expected, rtol=1e-10)
 
 
+def test_weights_quadratic_spectral():
+    # R sandwich::kweights(0:3 / bw, kernel = "Quadratic Spectral"), bw = 4, 2
+    weights_4 = [1.0, 0.913945578243569, 0.686930730064059, 0.397910399103425]
+    weights_2 = [1.0, 0.686930730064059, 0.137860581674594, -0.0856501971841269]
+    assert_allclose(sw.weights_quadratic_spectral(3), weights_4, rtol=1e-12)
+    assert_allclose(sw.weights_quadratic_spectral(3, 2), weights_2, rtol=1e-12)
+    assert_allclose(sw.weights_quadratic_spectral(0), [1.0], rtol=1e-15)
+
+
+def test_weights_quadratic_spectral_near_zero():
+    # the series and the formula agree where they meet, z = 0.1
+    bandwidth = 12 * np.pi * np.array([1 + 1e-8, 1 - 1e-8])
+    weights = [sw.weights_quadratic_spectral(1, bw)[1] for bw in bandwidth]
+    assert_allclose(weights, 0.9990003570767271, rtol=1e-10)
+
+
+@pytest.mark.parametrize("nlags, error", [(-1, ValueError), (2.5, TypeError)])
+def test_weights_quadratic_spectral_invalid_nlags(nlags, error):
+    with pytest.raises(error, match="nlags"):
+        sw.weights_quadratic_spectral(nlags)
+
+
+@pytest.mark.parametrize("bandwidth", [-1, 0, np.nan, np.inf, -np.inf])
+def test_weights_quadratic_spectral_invalid_bandwidth(bandwidth):
+    with pytest.raises(ValueError, match="bandwidth"):
+        sw.weights_quadratic_spectral(3, bandwidth)
+
+
+def test_weights_quadratic_spectral_bandwidth_type():
+    with pytest.raises(TypeError, match="bandwidth"):
+        sw.weights_quadratic_spectral(3, "invalid")
+
+
+@pytest.mark.parametrize("kernel", [sw.weights_quadratic_spectral, "quadratic_spectral"])
+def test_weights_quadratic_spectral_as_kernel(kernel):
+    # it can replace the Bartlett weights, which also have bandwidth nlags + 1
+    rng = np.random.default_rng(0)
+    exog = add_constant(rng.standard_normal((50, 2)))
+    res = OLS(exog.sum(1) + rng.standard_normal(50), exog).fit()
+    res_hac = res.get_robustcov_results("HAC", maxlags=49, kernel=kernel)
+    cov = sw.cov_hac(
+        res, nlags=49, weights_func=sw.weights_quadratic_spectral, use_correction=False
+    )
+    assert_allclose(res_hac.cov_params(), cov, rtol=1e-12)
+    assert (np.linalg.eigvalsh(cov) > 0).all()
+
+
 def test_cov_hac_negative_nlags():
     # a negative nlags used to leak a bare IndexError from the kernel loop
     rs = np.random.RandomState(12345)

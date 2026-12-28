@@ -455,6 +455,9 @@ class RLMResults(base.LikelihoodModelResults):
 
     Attributes
     ----------
+    aicr : float
+        Robust version of the Akaike information criterion. Only comparable
+        between models with the same scale.
     bcov_scaled : ndarray
         p x p scaled covariance matrix specified in the model fit method.
         The default is H1. H1 is defined as
@@ -480,6 +483,9 @@ class RLMResults(base.LikelihoodModelResults):
     bcov_unscaled : ndarray
         The usual p x p covariance matrix with scale set equal to 1.  It
         is then just equivalent to normalized_cov_params.
+    bicr : float
+        Robust version of the Schwarz information criterion. Only comparable
+        between models with the same scale.
     bse : ndarray
         An array of the standard errors of the parameters.  The standard
         errors are taken from the robust covariance matrix specified in the
@@ -630,6 +636,126 @@ class RLMResults(base.LikelihoodModelResults):
     def chisq(self):
         return (self.params / self.bse) ** 2
 
+    @cache_readonly
+    def aicr(self):
+        """
+        Robust version of the Akaike information criterion
+
+        Notes
+        -----
+        .. versionadded:: 0.16.0
+
+        The criterion of [1]_ is ``2 * sum(M.rho(sresid)) + alpha * p`` with
+        ``p = df_model + 1`` and
+        ``alpha = 2 * sum(M.psi(sresid)**2) / sum(M.psi_deriv(sresid))``.
+        It is NaN if the scale is zero or if the sum of
+        ``M.psi_deriv(sresid)`` is not positive, because the penalty is then
+        not defined.
+
+        Smaller values are better. RLM does not have a likelihood, so the
+        value cannot be compared with the aic of other models.
+
+        .. warning::
+
+           Two values are only comparable if the models have the same `endog`,
+           the same norm and the same scale. By default each fit estimates its
+           own scale. A model that fits badly then has a large scale, which
+           hides the bad fit, and the criterion tends to select models that
+           are too small. Estimate the scale in the largest model and hold it
+           fixed in all other models, as in the example.
+
+        References
+        ----------
+        .. [1] Ronchetti, E. (1985). "Robust model selection in regression."
+           Statistics & Probability Letters, 3(1), 21-23.
+
+        Examples
+        --------
+        Compare the full model with a model without the regressor AIRFLOW. The
+        scale of the full model is used in both models.
+
+        >>> import statsmodels.api as sm
+        >>> data = sm.datasets.stackloss.load()
+        >>> exog = sm.add_constant(data.exog)
+        >>> full = sm.RLM(data.endog, exog).fit()
+        >>> small_model = sm.RLM(data.endog, exog.drop(columns="AIRFLOW"))
+        >>> small = small_model.fit(start_scale=full.scale, update_scale=False)
+        >>> print(f"{full.aicr:.2f}, {small.aicr:.2f}")
+        31.03, 73.62
+
+        The full model is better. The small model wrongly looks better if it
+        estimates its own, larger scale.
+
+        >>> small_own = small_model.fit()
+        >>> print(f"{full.scale:.2f}, {small_own.scale:.2f}")
+        2.44, 5.35
+        >>> print(f"{small_own.aicr:.2f}")
+        21.44
+        """
+        norm = self.model.M
+        s_psi_deriv = np.sum(norm.psi_deriv(self.sresid))
+        if self.scale == 0 or s_psi_deriv <= 0:
+            return np.nan
+        alpha = 2 * np.sum(norm.psi(self.sresid) ** 2) / s_psi_deriv
+        return 2 * np.sum(norm.rho(self.sresid)) + alpha * (self.df_model + 1)
+
+    @cache_readonly
+    def bicr(self):
+        """
+        Robust version of the Schwarz (Bayesian) information criterion
+
+        Notes
+        -----
+        .. versionadded:: 0.16.0
+
+        The criterion of [1]_ is ``2 * sum(M.rho(sresid)) + log(nobs) * p``
+        with ``p = df_model + 1``. It is NaN if the scale is zero.
+
+        Smaller values are better. RLM does not have a likelihood, so the
+        value cannot be compared with the bic of other models.
+
+        .. warning::
+
+           Two values are only comparable if the models have the same `endog`,
+           the same norm and the same scale. By default each fit estimates its
+           own scale. A model that fits badly then has a large scale, which
+           hides the bad fit, and the criterion tends to select models that
+           are too small. Estimate the scale in the largest model and hold it
+           fixed in all other models, as in the example.
+
+        References
+        ----------
+        .. [1] Machado, J.A.F. (1993). "Robust model selection and
+           M-estimation." Econometric Theory, 9(3), 478-493.
+
+        Examples
+        --------
+        Compare the full model with a model without the regressor AIRFLOW. The
+        scale of the full model is used in both models.
+
+        >>> import statsmodels.api as sm
+        >>> data = sm.datasets.stackloss.load()
+        >>> exog = sm.add_constant(data.exog)
+        >>> full = sm.RLM(data.endog, exog).fit()
+        >>> small_model = sm.RLM(data.endog, exog.drop(columns="AIRFLOW"))
+        >>> small = small_model.fit(start_scale=full.scale, update_scale=False)
+        >>> print(f"{full.bicr:.2f}, {small.bicr:.2f}")
+        36.96, 69.19
+
+        The full model is better. The small model wrongly looks better if it
+        estimates its own, larger scale.
+
+        >>> small_own = small_model.fit()
+        >>> print(f"{full.scale:.2f}, {small_own.scale:.2f}")
+        2.44, 5.35
+        >>> print(f"{small_own.bicr:.2f}")
+        25.61
+        """
+        if self.scale == 0:
+            return np.nan
+        loss = 2 * np.sum(self.model.M.rho(self.sresid))
+        return loss + np.log(self.nobs) * (self.df_model + 1)
+
     def summary(self, yname=None, xname=None, title=None, alpha=0.05, return_fmt=None):
         """
         Summarize the fitted model
@@ -764,7 +890,10 @@ class RLMResults(base.LikelihoodModelResults):
 
 
 class RLMResultsWrapper(lm.RegressionResultsWrapper):
-    pass
+    _attrs = {
+        "cov_params_default": "cov",
+    }
+    _wrap_attrs = wrap.union_dicts(lm.RegressionResultsWrapper._wrap_attrs, _attrs)
 
 
 wrap.populate_wrapper(RLMResultsWrapper, RLMResults)

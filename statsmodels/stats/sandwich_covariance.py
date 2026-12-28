@@ -108,6 +108,7 @@ from scipy import linalg
 from statsmodels.stats.moment_helpers import se_cov
 from statsmodels.tools._validation import (
     array_like,
+    float_like,
     int_like,
     match_by_labels,
     string_like,
@@ -130,6 +131,7 @@ __all__ = [
     "cov_white_simple",
     "se_cov",
     "weights_bartlett",
+    "weights_quadratic_spectral",
     "weights_uniform",
 ]
 
@@ -775,7 +777,80 @@ def weights_uniform(nlags):
     return np.ones(nlags + 1)
 
 
-kernel_dict = {"bartlett": weights_bartlett, "uniform": weights_uniform}
+def weights_quadratic_spectral(nlags, bandwidth=None):
+    """
+    Quadratic Spectral weights for HAC
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    nlags : int
+       Highest lag in the kernel window. Must be non-negative.
+    bandwidth : float, optional
+       Finite, positive kernel bandwidth. Default is ``nlags + 1``,
+       the bandwidth of `weights_bartlett`.
+
+    Returns
+    -------
+    kernel : ndarray, (nlags+1,)
+        weights for Quadratic Spectral kernel
+
+    Notes
+    -----
+    The weights do not become zero at the bandwidth, in contrast to Bartlett
+    weights. The covariance is only guaranteed to be positive semidefinite if
+    `nlags` includes all lags, ``nobs - 1``.
+
+    References
+    ----------
+    Andrews, Donald W. K. "Heteroskedasticity and autocorrelation consistent
+    covariance matrix estimation." Econometrica 59, no. 3 (1991): 817-858.
+    """
+    nlags = int_like(nlags, "nlags")
+    if nlags < 0:
+        raise ValueError("nlags must be non-negative")
+    bandwidth = float_like(bandwidth, "bandwidth", optional=True)
+    if bandwidth is None:
+        bandwidth = nlags + 1.0
+    elif not np.isfinite(bandwidth) or bandwidth <= 0:
+        raise ValueError("bandwidth must be finite and positive")
+    z = 6 * np.pi * np.arange(nlags + 1) / (5 * bandwidth)
+    # the formula loses precision near 0, use its Taylor series there
+    small = z < 0.1
+    s = np.where(small, 1.0, z)
+    return np.where(
+        small,
+        1 - z**2 / 10 + z**4 / 280 - z**6 / 15120,
+        3 / s**2 * (np.sin(s) / s - np.cos(s)),
+    )
+
+
+def _bandwidth_quadratic_spectral(x):
+    """
+    Automatic bandwidth of Andrews (1991) for the Quadratic Spectral kernel
+
+    Parameters
+    ----------
+    x : ndarray, (nobs,)
+        The series, which is approximated by an AR(1) with a constant.
+
+    Returns
+    -------
+    bandwidth : float
+        The bandwidth.
+    """
+    lagged = x[:-1] - x[:-1].mean()
+    rho = lagged @ x[1:] / (lagged @ lagged)
+    alpha = 4 * rho**2 / (1 - rho) ** 4
+    return float(1.3221 * (alpha * x.shape[0]) ** 0.2)
+
+
+kernel_dict = {
+    "bartlett": weights_bartlett,
+    "uniform": weights_uniform,
+    "quadratic_spectral": weights_quadratic_spectral,
+}
 
 
 def S_hac_simple(x, nlags=None, weights_func=weights_bartlett):

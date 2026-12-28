@@ -581,9 +581,13 @@ class RecursiveLSResults(MLEResults):
 
         Returns
         -------
-        resid_recursive : ndarray
+        resid_recursive : ndarray or Series
             An array of length `nobs` holding the recursive
             residuals.
+
+            .. versionchanged:: 0.16.0
+
+               This is a Series for pandas data. It was always an ndarray.
 
         These quantities are defined in, for example, Harvey (1989)
         section 5.4. In fact, there he defines the standardized innovations in
@@ -1324,7 +1328,7 @@ class RecursiveLSResultsWrapper(MLEResultsWrapper):
         The results instance to wrap.
     """
 
-    _attrs = {}
+    _attrs = {"resid_recursive": "rows"}
     _wrap_attrs = wrap.union_dicts(MLEResultsWrapper._wrap_attrs,
                                    _attrs)
     _methods = {}

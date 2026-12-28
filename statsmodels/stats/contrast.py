@@ -44,7 +44,8 @@ class ContrastResults:
         ``effect`` is given.
     df_denom : float, optional
         The denominator degrees of freedom of a t or F test, or the degrees
-        of freedom of a chi2 test.
+        of freedom of a chi2 test. If it is infinite in an F test, the
+        p-value is that of the chi2 test of ``df_num * F``.
     df_num : float, optional
         The numerator degrees of freedom of an F test.
     alpha : float, optional
@@ -80,7 +81,11 @@ class ContrastResults:
             self.df_num = df_num
             self.dist = fdist
             self.dist_args = (df_num, df_denom)
-            self.pvalue = fdist.sf(F, df_num, df_denom)
+            if np.isinf(df_denom):
+                # the limit of the F distribution, for which scipy returns nan
+                self.pvalue = stats.chi2.sf(df_num * F, df_num)
+            else:
+                self.pvalue = fdist.sf(F, df_num, df_denom)
         elif t is not None:
             self.distribution = "t"
             self.tvalue = t

@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 
 from statsmodels.stats.inter_rater import (
+    FleissKappaResults,
     KrippendorffAlphaBootstrapResult,
     aggregate_raters,
     cohens_kappa,
@@ -123,6 +124,62 @@ def test_fleiss_kappa():
     # currently only example from Wikipedia page
     kappa_wp = 0.210
     assert_almost_equal(fleiss_kappa(table1), kappa_wp, decimal=3)
+
+
+def test_fleiss_kappa_results():
+    table = aggregate_raters(diagnoses)[0]
+    res = fleiss_kappa(table, return_results=True)
+    assert isinstance(res, FleissKappaResults)
+    # Reference z from R package irr, kappam.fleiss(diagnoses),
+    # published example data in irr (kappam.fleiss).
+    assert_allclose(res.zvalue, 17.651830582991369, rtol=1e-12)
+    assert_allclose(res.kappa, fleiss_kappa(table), rtol=1e-12)
+    assert_allclose(res.var_null, res.std_error_null**2, rtol=1e-12)
+    assert_allclose(res.pvalue_two_sided, 9.8511e-70, rtol=1e-4)
+    # Computed here as 2 * norm.sf(z) for the z above, not taken
+    # from irr; one sided is half of it here because z is positive.
+    assert_allclose(
+        res.pvalue_one_sided, res.pvalue_two_sided / 2, rtol=1e-12
+    )
+    assert_equal(res.n_subjects, 30)
+    assert_equal(res.n_raters, 6)
+
+
+def test_fleiss_kappa_results_negative():
+    # Every subject is split evenly, so kappa is negative and the
+    # one-sided p value for kappa > 0 is near one.
+    table = np.array([[1, 1], [1, 1], [1, 1], [1, 1]], float)
+    res = fleiss_kappa(table, return_results=True)
+    assert res.statistic < 0
+    assert res.zvalue < 0
+    assert res.pvalue_one_sided > 0.5
+    assert_allclose(
+        res.pvalue_two_sided, 2 * (1 - res.pvalue_one_sided), rtol=1e-12
+    )
+
+
+def test_fleiss_kappa_results_errors():
+    with pytest.raises(ValueError, match="only supported"):
+        fleiss_kappa(table1, method="randolph", return_results=True)
+    with pytest.raises(ValueError, match="one category"):
+        fleiss_kappa([[2, 0], [2, 0]], return_results=True)
+    with pytest.raises(ValueError, match="at least two"):
+        fleiss_kappa([[1, 0], [0, 1]], return_results=True)
+    with pytest.raises(ValueError, match="same number of ratings"):
+        fleiss_kappa([[2, 0], [1, 0]], return_results=True)
+    with pytest.raises(ValueError, match="same number of ratings"):
+        fleiss_kappa([[2, 0], [1, 0]])
+    with pytest.raises(ValueError, match="at least one subject"):
+        fleiss_kappa(np.empty((0, 2)), return_results=True)
+    with pytest.raises(ValueError, match="at least one rating"):
+        fleiss_kappa([[0, 0], [0, 0]], return_results=True)
+    # The default return is unchanged: a plain float, no results object.
+    default = fleiss_kappa(table1)
+    assert isinstance(default, float)
+    assert_allclose(
+        default, fleiss_kappa(table1, return_results=True).statistic,
+        rtol=1e-12,
+    )
 
 
 def test_fleis_randolph():

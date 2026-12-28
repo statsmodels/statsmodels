@@ -7,6 +7,7 @@ import itertools
 import warnings
 
 import numpy as np
+import pandas as pd
 from scipy.special import expit, logsumexp
 
 import statsmodels.base.model as base
@@ -911,6 +912,15 @@ class ConditionalMNLogit(_ConditionalModel):
        ``k_cat - 1`` intercepts, which the conditional model does not have.
        ``k_params`` is the number of parameters; it was ``exog.shape[1]``.
 
+    .. versionchanged:: 0.16.0
+
+       With at least two columns in ``exog`` and three categories, ``bse`` of
+       the results, and so ``tvalues``, ``pvalues``, ``conf_int`` and
+       ``summary``, assigned the standard errors to the wrong parameters. The
+       rows and columns of ``cov_params`` are now ordered by category and then
+       by the columns of ``exog``, as in ``MNLogit``. They were ordered by the
+       columns of ``exog`` first.
+
     References
     ----------
     Gary Chamberlain (1980).  Analysis of covariance with qualitative
@@ -930,6 +940,12 @@ class ConditionalMNLogit(_ConditionalModel):
         # one parameter for each column of exog and category but the first
         self.k_params = self.df_model
         self._ynames_map = {j: str(j) for j in range(self.k_cat)}
+        # the labels of the results, as in MNLogit
+        self.data.category_names = pd.RangeIndex(self.k_cat)
+        self.data.cov_names = pd.MultiIndex.from_product(
+            ([str(j) for j in range(1, self.k_cat)], self.data.xnames),
+            names=(self.endog_names, None),
+        )
         self.J = self.k_cat  # Unfortunate name, needed for results
         self.K = self.exog.shape[1]  # for compatibility with MNLogit
 
@@ -1071,6 +1087,10 @@ class ConditionalMNLogit(_ConditionalModel):
         )
 
         rslt.params = rslt.params.reshape((self.exog.shape[1], -1))
+        if rslt.normalized_cov_params is not None:
+            # loglike uses the parameters by row, MultinomialResults by column
+            ix = np.arange(rslt.params.size).reshape(rslt.params.shape).ravel("F")
+            rslt.normalized_cov_params = rslt.normalized_cov_params[np.ix_(ix, ix)]
         rslt = _ConditionalMNLogitResults(self, rslt)
 
         # Not clear what the null likelihood should be, there is no intercept
@@ -1198,3 +1218,11 @@ class _ConditionalMNLogitResults(MultinomialResults):
         # MultinomialResults adds the J - 1 intercepts that df_model of MNLogit
         # excludes
         return self.df_model
+
+    @property
+    def im_ratio(self):
+        """Not available, the model has no score of the observations"""
+        raise NotImplementedError(
+            "im_ratio is not available for conditional models, they do not have "
+            "a score for each observation."
+        )

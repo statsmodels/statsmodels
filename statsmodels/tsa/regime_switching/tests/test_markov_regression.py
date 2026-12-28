@@ -4735,3 +4735,21 @@ def test_markov_labels_no_trend(option):
         other = exog.set_axis(exog.index + pd.DateOffset(years=1))
         with pytest.raises(ValueError, match="indices for endog and exog"):
             markov_regression.MarkovRegression(endog, 2, trend="n", exog=other)
+
+
+def test_t_test():
+    # raised because the results do not have df_resid
+    rng = np.random.default_rng(12620)
+    endog = 5.0 * (np.arange(120) // 15 % 2) + rng.normal(size=120)
+    res = markov_regression.MarkovRegression(endog, 2).fit(disp=False)
+    test = res.t_test(np.eye(len(res.params)))
+    assert test.distribution == "norm"
+    assert_allclose(test.sd, res.bse)
+    assert_allclose(test.statistic, res.tvalues)
+    assert_allclose(test.pvalue, res.pvalues)
+    assert_allclose(test.conf_int(), res.conf_int())
+    # the means of the regimes
+    test = res.t_test("const[0] = const[1]")
+    wald = res.wald_test("const[0] = const[1]", scalar=True)
+    assert_allclose(test.statistic**2, wald.statistic)
+    assert_allclose(test.pvalue, wald.pvalue)
