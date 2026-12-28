@@ -22,7 +22,11 @@ import pandas as pd
 from pandas.testing import assert_index_equal
 import pytest
 
-from statsmodels.discrete.conditional_models import ConditionalLogit, ConditionalPoisson
+from statsmodels.discrete.conditional_models import (
+    ConditionalLogit,
+    ConditionalMNLogit,
+    ConditionalPoisson,
+)
 from statsmodels.discrete.count_model import ZeroInflatedPoisson
 from statsmodels.discrete.discrete_model import (
     GeneralizedPoisson,
@@ -138,6 +142,9 @@ MODELS = {
     "ConditionalPoisson": lambda f: ConditionalPoisson(
         f(COUNT), f(X), groups=GROUPS
     ).fit(disp=0),
+    "ConditionalMNLogit": lambda f: ConditionalMNLogit(
+        f(LEVEL), f(X), groups=GROUPS
+    ).fit(start_params=np.zeros(4), disp=0),
     "OrderedModel": lambda f: OrderedModel(f(LEVEL), f(X)).fit(disp=0),
     "BetaModel": lambda f: BetaModel(f(PROPORTION), f(EXOG)).fit(disp=0),
     "PHReg": lambda f: PHReg(f(PROPORTION), f(X)).fit(),
@@ -167,7 +174,7 @@ OPTIMIZER = {"fit_history", "history", "mle_retvals", "mle_settings"}
 # Models without inference for params, or without params
 NO_INFERENCE = {"OLS-regularized", "ExponentialSmoothing", "VECM", "STL"}
 # The confidence intervals have an additional level for the equations
-CONF_INT_BY_EQUATION = {"MNLogit", "MultivariateLS"}
+CONF_INT_BY_EQUATION = {"MNLogit", "ConditionalMNLogit", "MultivariateLS"}
 # f_test raises, because the results do not have df_resid
 NO_F_TEST = {"ConditionalLogit", "ConditionalPoisson", "MarkovRegression"}
 
