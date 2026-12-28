@@ -1,13 +1,15 @@
 name: AI Policy Disclosure Check
 
+# GitHub blocks pull_request_target in public repositories by default. A pull_request
+# run has a read-only token when the pull request comes from a fork, so this check cannot
+# comment. It says what to change in the log and in the summary of the run instead.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions: {}
 
-# The comment is created if missing and updated otherwise; serialize runs for a PR so
-# that a burst of edits cannot race and post the comment twice.
+# A new edit or commit cancels the running check, which has the old description.
 concurrency:
   group: ai-policy-check-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -16,8 +18,6 @@ jobs:
   check-disclosure:
     name: Check AI disclosure in PR description
     runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
     steps:
       - name: Verify AI Disclosure section is completed
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -45,7 +45,7 @@ jobs:
             const PLACEHOLDERS = ["<name(s)", "<e.g. drafting"];
             const placeholderStillPresent = PLACEHOLDERS.some((p) => body.includes(p));
 
-            // Work out what went wrong so that the comment can say so precisely.
+            // Work out what went wrong so that the message can say so precisely.
             let problem = null;
             if (noAiChecked && aiUsedChecked) {
               problem = "both";
@@ -63,7 +63,11 @@ jobs:
               problem = "placeholder";
             }
 
-            const COMMENT_MARKER = "<!-- ai-policy-check -->";
+            if (!problem) {
+              core.info("The AI Disclosure section looks complete.");
+              return;
+            }
+
             const POLICY = "https://www.statsmodels.org/devel/dev/ai-policy.html";
 
             const PROBLEMS = {
@@ -106,46 +110,21 @@ jobs:
               "      have verified the statistical/numerical correctness of the change.",
             ].join("\n");
 
-            let message = null;
-            if (problem) {
-              message = [
-                COMMENT_MARKER,
-                "Thanks for the pull request! " + PROBLEMS[problem],
-                "",
-                `Per the [AI Policy](${POLICY}), every pull request must state whether AI ` +
-                  "tools were used. Please edit the PR description so it includes the " +
-                  "section below, tick **exactly one** box, and, if AI tools were used, " +
-                  "replace the placeholders with the tool name(s) and how they were used.",
-                "",
-                "````markdown",
-                SECTION,
-                "````",
-                "",
-                "This check re-runs automatically when the description is edited.",
-              ].join("\n");
-            }
+            const message = [
+              PROBLEMS[problem],
+              "",
+              `Per the [AI Policy](${POLICY}), every pull request must state whether AI ` +
+                "tools were used. Please edit the PR description so it includes the " +
+                "section below, tick **exactly one** box, and, if AI tools were used, " +
+                "replace the placeholders with the tool name(s) and how they were used.",
+              "",
+              "````markdown",
+              SECTION,
+              "````",
+              "",
+              "This check runs again when the description is edited. It cannot run while " +
+                "the pull request has a merge conflict.",
+            ].join("\n");
 
-            const { owner, repo } = context.repo;
-            const issue_number = pr.number;
-            const comments = await github.paginate(github.rest.issues.listComments, {
-              owner, repo, issue_number, per_page: 100,
-            });
-            const existing = comments.find(
-              (c) => c.user.type === "Bot" && c.body.includes(COMMENT_MARKER)
-            );
-
-            if (message) {
-              if (existing) {
-                await github.rest.issues.updateComment({
-                  owner, repo, comment_id: existing.id, body: message,
-                });
-              } else {
-                await github.rest.issues.createComment({ owner, repo, issue_number, body: message });
-              }
-              core.setFailed("AI Disclosure section in the PR description is incomplete.");
-            } else if (existing) {
-              await github.rest.issues.updateComment({
-                owner, repo, comment_id: existing.id,
-                body: COMMENT_MARKER + "\nThanks, the AI Disclosure section looks complete.",
-              });
-            }
+            await core.summary.addRaw(message, true).write();
+            core.setFailed(message);
