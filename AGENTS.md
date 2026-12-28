@@ -186,6 +186,48 @@ dedicated cleanup:
   and don't silently "fix" the docstring to match buggy behavior without
   flagging the underlying bug.
 
+### Docstring examples
+
+CI runs the examples in the docstrings. The last step of the documentation
+workflow is `python tools/check_docstring_examples.py -n auto`. Every docstring
+with `>>>` runs on its own, in a temporary directory and with an empty
+namespace, so an example passes only if it stands on its own. Run the check
+after you change an example. Arguments that start with `statsmodels` select
+modules (for example `statsmodels.tsa`), all other arguments go to pytest.
+
+- **Make the example self-contained.** Import everything it uses at the top,
+  from the public path where there is one (`import statsmodels.api as sm`,
+  `from statsmodels.tsa.api import X`), and define all the data: a small
+  literal, `sm.datasets.<name>.load_pandas()`, or simulated data. Do not use
+  names that are defined elsewhere in the module or files of the working
+  directory.
+- **Make the output reproducible.** Numbers are compared to the number of
+  decimals that the docstring shows, whitespace is normalized, and `...` matches
+  any text. Show optimizer and simulation results with few decimals
+  (`res.params.round(3)`). Show a summary with `print(res.summary().tables[1])`,
+  since the header has the date and time. No memory addresses, dates, times or
+  values that are zero only up to rounding.
+- **Draw random data from a seeded generator,** for example
+  `rng = np.random.default_rng(12345)`, not `np.random.seed` or the legacy
+  `np.random` functions. If the function draws random numbers itself, pass
+  `rng=`.
+- **Select by name, not by position:** `res.params["x1"]`, `df.loc[:, "JAN":]`.
+  Use `iloc` only for rows that have no name.
+- **Assign what you do not want to print.** A statement that returns an object
+  prints its repr, so assign figures and axes (`fig = ...`).
+- **Use `# doctest: +SKIP` only for a line that cannot run in CI,** for example
+  one that opens a web browser or needs a file of the user. If an example
+  fails for a reason that is not fixed yet, add the docstring to
+  `KNOWN_FAILURES` in `tools/check_docstring_examples.py` with the reason, and
+  remove the entry in the pull request that fixes it.
+- **A documented number that differs from today's output is a question, not a
+  typo.** Find out why before you change it (`git log -S'<number>' -- <file>`,
+  a closed form, or another package). If the code is wrong, fix it in its own
+  `BUG:` commit, not by editing the docstring.
+- **Name R only where it differs.** Do not write "same as R" or "verified
+  against R" in a docstring. Where results or defaults differ from R, say so and
+  name the function and the package, because a user who compares needs to know.
+
 ### Release notes and version directives
 
 A missing or incomplete release note is among the most frequent points raised
