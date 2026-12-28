@@ -882,7 +882,7 @@ class MultivariateLSResults(LikelihoodModelResults):
     @cache_readonly
     def fittedvalues(self):
         """The fitted values, with shape (nobs, k_endog)"""
-        return self.predict()
+        return self.model.predict(self.params)
 
     @cache_readonly
     def resid(self):
@@ -1020,16 +1020,20 @@ class MultivariateLSResults(LikelihoodModelResults):
         ndarray or DataFrame
             The predictions, with shape (nobs, k_endog). A DataFrame if exog
             is a pandas object or the formula is applied to it, with the row
-            labels of exog. Its columns are the endog names if the model was
-            fit with ``use_endog_names=True``, and 0, 1, ..., k_endog - 1
-            otherwise.
+            labels of exog, or if exog is None and the model was fit with
+            pandas data, with the row labels of the data. Its columns are the
+            endog names if the model was fit with ``use_endog_names=True``,
+            and 0, 1, ..., k_endog - 1 otherwise.
 
             .. versionchanged:: 0.16.0
 
                The columns can be the endog names, see ``use_endog_names``
-               of ``MultivariateLS.fit``.
+               of ``MultivariateLS.fit``. The predictions for the data of
+               the model are a DataFrame if the data are pandas objects.
         """
         pred = super().predict(exog, transform, *args, **kwargs)
+        if exog is None:
+            pred = self.model.data.attach_in_sample(pred)
         if isinstance(pred, pd.DataFrame):
             if self._use_endog_names:
                 pred.columns = self.model.endog_names

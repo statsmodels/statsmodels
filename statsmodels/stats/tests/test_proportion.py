@@ -733,6 +733,17 @@ def test_binom_test_two_sided_array_like(convert, dtype):
     assert_allclose(pval, [0.0437479701823997, 0.861177494257064], rtol=1e-12)
 
 
+@pytest.mark.parametrize("dtype", [np.float16, np.float32])
+def test_binom_test_two_sided_low_precision(dtype):
+    # SciPy 1.18 computes binomtest in the common dtype of its arguments, so
+    # in single precision if count, nobs and prop all are: 0.6636 instead of
+    # 0.8238 for 9 of 20. R binom.test(k, 20, 0.5) for k = 1, 5 and 9
+    count = np.array([1, 5, 9], dtype=dtype)
+    pval = smprop.binom_test(count, dtype(20), prop=dtype(0.5))
+    expected = [4.0054321289062493e-05, 0.041389465332031285, 0.82380294799804732]
+    assert_allclose(pval, expected, rtol=1e-12)
+
+
 def test_binom_test_two_sided_broadcasts():
     count = np.array([[5], [10]])
     prop = np.array([0.2, 0.5, 0.7])

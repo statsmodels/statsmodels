@@ -1,0 +1,174 @@
+"""
+The predictions for the data of a model are labelled if the data are
+
+``results.predict()`` has the labels of ``results.predict(exog)`` for the
+exog of the model, and is an array for NumPy data.
+"""
+
+import inspect
+import warnings
+
+import numpy as np
+from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
+from pandas.testing import assert_frame_equal, assert_index_equal, assert_series_equal
+import pytest
+
+from statsmodels.discrete._diagnostics_count import (
+    test_poisson_zeroinflation_broek as zeroinflation_broek,
+    test_poisson_zeroinflation_jh as zeroinflation_jh,
+    test_poisson_zeros as poisson_zeros,
+)
+from statsmodels.discrete.count_model import ZeroInflatedPoisson
+from statsmodels.discrete.diagnostic import CountDiagnostic
+from statsmodels.discrete.discrete_model import (
+    Logit,
+    Poisson,
+)
+from statsmodels.discrete.truncated_model import HurdleCountModel
+from statsmodels.duration.hazard_regression import PHReg
+from statsmodels.formula.api import ols
+from statsmodels.gam.api import BSplines, GLMGam
+from statsmodels.genmod.families import Poisson as PoissonFamily
+from statsmodels.genmod.generalized_estimating_equations import GEE
+from statsmodels.genmod.generalized_linear_model import GLM
+from statsmodels.miscmodels.ordinal_model import OrderedModel
+from statsmodels.multivariate.multivariate_ols import MultivariateLS
+from statsmodels.othermod.betareg import BetaModel
+from statsmodels.regression.linear_model import OLS
+from statsmodels.regression.mixed_linear_model import MixedLM
+from statsmodels.regression.quantile_regression import QuantReg
+from statsmodels.robust.robust_linear_model import RLM
+from statsmodels.stats._diagnostic_other import lm_test_glm
+
+NOBS = 90
+RNG = np.random.default_rng(20261227)
+# labels that are neither sorted nor positions
+INDEX = pd.Index([f"r{i}" for i in RNG.permutation(NOBS)])
+EXOG = pd.DataFrame({"const": 1.0, "x": RNG.normal(size=NOBS)}, index=INDEX)
+Y = pd.Series(EXOG["x"] + RNG.normal(size=NOBS), name="y")
+COUNT = pd.Series(RNG.poisson(np.exp(0.8 + 0.2 * EXOG["x"])), index=INDEX, name="c")
+BINARY = (Y > 0).astype(int)
+LEVEL = pd.Series(np.digitize(Y, [-0.5, 0.5]), index=INDEX, name="o")
+PROPORTION = pd.Series(RNG.uniform(0.05, 0.95, size=NOBS), index=INDEX, name="p")
+GROUPS = np.arange(NOBS) % 15
+
+MODELS = {
+    "ols": lambda y, x: OLS(y(Y), x(EXOG)).fit(),
+    "ols_elastic_net": lambda y, x: OLS(y(Y), x(EXOG)).fit_regularized(alpha=0.1),
+    "quantreg": lambda y, x: QuantReg(y(Y), x(EXOG)).fit(),
+    "rlm": lambda y, x: RLM(y(Y), x(EXOG)).fit(),
+    "mixedlm": lambda y, x: MixedLM(y(Y), x(EXOG), groups=GROUPS).fit(),
+    "glm": lambda y, x: GLM(y(COUNT), x(EXOG), family=PoissonFamily()).fit(),
+    "gee": lambda y, x: GEE(y(Y), x(EXOG), groups=GROUPS).fit(),
+    "logit": lambda y, x: Logit(y(BINARY), x(EXOG)).fit(disp=0),
+    "poisson": lambda y, x: Poisson(y(COUNT), x(EXOG)).fit(disp=0),
+    "zip": lambda y, x: ZeroInflatedPoisson(y(COUNT), x(EXOG)).fit(disp=0),
+    "hurdle": lambda y, x: HurdleCountModel(y(COUNT), x(EXOG)).fit(disp=0),
+    "ordered": lambda y, x: OrderedModel(y(LEVEL), x(EXOG[["x"]])).fit(disp=0),
+    "beta": lambda y, x: BetaModel(y(PROPORTION), x(EXOG)).fit(disp=0),
+}
+CASES = [(name, {}) for name in MODELS]
+CASES += [
+    ("glm", {"which": "linear"}),
+    ("poisson", {"which": "prob"}),
+    ("poisson", {"which": "var"}),
+    ("poisson", {"which": "prob", "y_values": [0]}),
+    ("zip", {"which": "prob-zero"}),
+    ("ordered", {"which": "linpred"}),
+]
+
+
+def same(x):
+    return x
+
+
+def fit(name, y, x):
+    with warnings.catch_warnings():
+        # the convergence of the fits does not matter
+        warnings.simplefilter("ignore")
+        return MODELS[name](y, x)
+
+
+@pytest.mark.parametrize("name, kwargs", CASES)
+def test_in_sample(name, kwargs):
+    res = fit(name, same, same)
+    exog = EXOG[["x"]] if name == "ordered" else EXOG
+    expected = res.predict(exog, **kwargs)
+    predicted = res.predict(**kwargs)
+    assert_index_equal(predicted.index, INDEX)
+    if expected.ndim == 1:
+        assert_series_equal(predicted, expected)
+    else:
+        assert_frame_equal(predicted, expected)
+    # an array for new data without labels
+    assert type(res.predict(np.asarray(exog), **kwargs)) is np.ndarray
+
+    res = fit(name, np.asarray, np.asarray)
+    predicted_np = res.predict(**kwargs)
+    assert type(predicted_np) is np.ndarray
+    assert_allclose(predicted_np, predicted, rtol=1e-6)
+
+
+def test_missing():
+    data = EXOG.assign(y=Y)
+    data.loc[INDEX[[3, 7]], "y"] = np.nan
+    data.loc[INDEX[5], "x"] = np.nan
+    expected = INDEX.delete([3, 5, 7])
+    res = ols("y ~ x", data).fit()
+    assert_index_equal(res.predict().index, expected)
+    assert_series_equal(res.predict(), res.fittedvalues)
+    res = OLS(data["y"], data[["const", "x"]], missing="drop").fit()
+    assert_index_equal(res.predict().index, expected)
+
+
+def test_gam_new_smooth():
+    # new values for the smooth terms are not the data of the model
+    smoother = BSplines(EXOG[["x"]], df=[5], degree=[3], include_intercept=False)
+    res = GLMGam(Y, smoother=smoother).fit()
+    assert_series_equal(res.predict(), res.fittedvalues)
+    new = np.asarray(EXOG[["x"]])[::-1]
+    for predicted in (res.predict(None, new), res.predict(exog_smooth=new)):
+        assert type(predicted) is np.ndarray
+        assert_allclose(predicted, res.fittedvalues.iloc[::-1])
+
+
+@pytest.mark.parametrize("use_endog_names", [True, False])
+def test_multivariate_ls(use_endog_names):
+    endog = pd.DataFrame({"a": Y, "b": PROPORTION})
+    res = MultivariateLS(endog, EXOG).fit(use_endog_names=use_endog_names)
+    columns = ["a", "b"] if use_endog_names else [0, 1]
+    predicted = res.predict()
+    assert_equal(list(predicted.columns), columns)
+    assert_frame_equal(predicted, res.predict(EXOG))
+    assert type(res._results.fittedvalues) is np.ndarray
+
+
+def test_other_output():
+    # PHReg returns a Bunch, which is not labelled
+    predicted = PHReg(PROPORTION, EXOG[["x"]]).fit().predict()
+    assert type(predicted.predicted_values) is np.ndarray
+
+
+def test_signature_and_doc():
+    # as for the method of the results without the wrapper
+    res = fit("ols", same, same)
+    assert inspect.signature(res.predict) == inspect.signature(res._results.predict)
+    assert res.predict.__doc__ == res._results.predict.__doc__
+
+
+def test_functions_of_results():
+    # functions that use the in-sample prediction give the same results
+    res = fit("poisson", same, same)
+    res_np = fit("poisson", np.asarray, np.asarray)
+    for func in (zeroinflation_jh, zeroinflation_broek, poisson_zeros):
+        assert_allclose(func(res).statistic, func(res_np).statistic, rtol=1e-6)
+    probs = CountDiagnostic(res).probs_predicted
+    assert type(probs) is np.ndarray
+    test = CountDiagnostic(res).test_chisquare_prob()
+    test_np = CountDiagnostic(res_np).test_chisquare_prob()
+    assert_allclose(test.statistic, test_np.statistic, rtol=1e-6)
+    extra = np.asarray(EXOG["x"]) ** 2
+    lm = lm_test_glm(fit("glm", same, same), extra)
+    lm_np = lm_test_glm(fit("glm", np.asarray, np.asarray), extra)
+    assert_allclose(lm.c1, lm_np.c1, rtol=1e-6)
