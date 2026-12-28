@@ -1066,11 +1066,13 @@ class AnovaRM:
         factors = [*within, subject]
         mgr = FormulaManager()
         x = mgr.get_matrices("*".join(factors), data=self.data, pandas=False)
-        term_slices = mgr.get_term_name_slices(x)
-        for key in term_slices:
+        # formulaic keys the slices by Term objects, which are not found by the
+        # name of an interaction such as ":".join(factors). Use the names.
+        term_slices = {}
+        for key, term_slice in mgr.get_term_name_slices(x).items():
             ind = np.array([False] * x.shape[1])
-            ind[term_slices[key]] = True
-            term_slices[key] = np.array(ind)
+            ind[term_slice] = True
+            term_slices[str(key)] = ind
         term_exclude = [":".join(factors)]
         ind = _not_slice(term_slices, term_exclude, x.shape[1])
         x = x[:, ind]
