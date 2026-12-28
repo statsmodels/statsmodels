@@ -703,6 +703,38 @@ def test_start_params_long_series():
     assert_equal(short, np.r_[0.09, np.full(4, 0.001)])
 
 
+def test_start_params_box_cox_short_series():
+    # Guerrero's method needs two full periods. With fewer, lambda starts at 1
+    n = 23
+    rng = np.random.default_rng(0)
+    endog = np.exp(3 + 0.3 * np.sin(2 * np.pi * np.arange(n + 1) / 12))
+    endog *= np.exp(0.05 * rng.standard_normal(n + 1))
+    kwargs = {"periods": [12], "harmonics": [1], "box_cox": True}
+    with warnings.catch_warnings():
+        # NumPy warned about the standard deviation of one period
+        warnings.simplefilter("error")
+        mod = TBATSModel(endog[:n], **kwargs)
+        start = mod.start_params
+        assert start[0] == 1.0
+        assert np.isfinite(mod.loglike(start))
+        # The value is inside of the bounds
+        bounded = TBATSModel(endog[:n], box_cox_bounds=(-1.0, 0.5), **kwargs)
+        assert bounded.start_params[0] == 0.5
+        # Two full periods are enough to estimate it
+        full = TBATSModel(endog[: n + 1], **kwargs)
+        assert 0 < full.start_params[0] < 1
+        # A missing value does not count
+        endog[5] = np.nan
+        known = {"initialization_method": "known", "initial_state": [20.0, 0, 0]}
+        assert TBATSModel(endog, **kwargs, **known).start_params[0] == 1.0
+    with warnings.catch_warnings():
+        # The estimates of a series this short can be on the admissible limit
+        warnings.simplefilter("ignore", EstimationWarning)
+        res = mod.fit(disp=False)
+    assert res.llf >= mod.loglike(start)
+    assert 0 <= res.params[0] <= 1
+
+
 def _estimation_warnings(func):
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")

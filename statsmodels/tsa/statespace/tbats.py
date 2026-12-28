@@ -869,11 +869,17 @@ class TBATSModel(InnovationsMLEModel):
         if self.box_cox:
             lower, upper = self.box_cox_bounds
             window = int(np.max(self.periods)) if self.seasonal else 4
-            _, lmbda = _box_cox.transform_boxcox(
-                endog[~np.isnan(endog)], bounds=(lower, upper), window_length=window
-            )
-            margin = 0.01 * (upper - lower)
-            params.append(np.clip(lmbda, lower + margin, upper - margin))
+            observed = endog[~np.isnan(endog)]
+            if observed.shape[0] < 2 * window:
+                # Guerrero's method compares the variation of at least two
+                # full periods. Without them, start from no transformation.
+                params.append(np.clip(1.0, lower, upper))
+            else:
+                _, lmbda = _box_cox.transform_boxcox(
+                    observed, bounds=(lower, upper), window_length=window
+                )
+                margin = 0.01 * (upper - lower)
+                params.append(np.clip(lmbda, lower + margin, upper - margin))
         params.append(0.09)
         if self.trend:
             params.append(0.05)
