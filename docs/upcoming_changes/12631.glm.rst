@@ -1,0 +1,7 @@
+- ``fit_regularized`` of ``HurdleCountModel`` with ``zerodist="negbin"`` and of
+  ``TruncatedLFNegativeBinomialP`` works if the estimate of ``alpha`` is 0. It
+  raised a ``LinAlgError``. :pr:`12631`
+- The standard error of ``alpha`` is nan if ``fit_regularized`` of a negative
+  binomial model with ``method="l1"`` estimates ``alpha`` as 0. :pr:`12631`
+- The log-likelihood of ``TruncatedLFNegativeBinomialP`` is accurate for
+  ``alpha`` close to 0. :pr:`12631`
