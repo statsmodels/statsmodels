@@ -2554,8 +2554,9 @@ def test_kernelreg_local_linear_ridge(n_near):
     )
     target = np.r_[np.sqrt(weights) * y, np.sqrt(ridge) * local_constant, 0, 0]
     expected = np.linalg.lstsq(augmented, target, rcond=None)[0]
-    # atol for the slopes of a single observation, which are 0
-    npt.assert_allclose(coef[:, 0], expected, rtol=1e-10, atol=1e-14)
+    # atol for the slopes of a single observation, which are 0 up to rounding:
+    # the condition number of 47 times eps is 1e-14
+    npt.assert_allclose(coef[:, 0], expected, rtol=1e-10, atol=1e-12)
     if n_near == 1:
         npt.assert_allclose(coef[0, 0], y[0], rtol=1e-12)
         # the slopes are 0, atol as rtol does not apply at 0
