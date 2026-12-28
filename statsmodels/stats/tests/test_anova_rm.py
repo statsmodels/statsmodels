@@ -9,6 +9,8 @@ from numpy.testing import (
 import pandas as pd
 import pytest
 
+import statsmodels.formula
+from statsmodels.formula._manager import HAVE_FORMULAIC, HAVE_PATSY
 from statsmodels.stats.anova import AnovaRM
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning
 
@@ -231,3 +233,28 @@ def test_subject_name_is_part_of_a_term(subject, factor):
     res = AnovaRM(df, "DV", subject, within=[factor, "B", "D"]).fit()
     expected.index = expected.index.str.replace("A", factor)
     assert_frame_equal(res.anova_table, expected)
+
+
+ENGINES = (["patsy"] if HAVE_PATSY else []) + (["formulaic"] if HAVE_FORMULAIC else [])
+
+
+@pytest.fixture(params=ENGINES)
+def engine(request, monkeypatch):
+    monkeypatch.setattr(statsmodels.formula.options, "formula_engine", request.param)
+    return request.param
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("within", [["D", "B", "A"], ["B", "D", "A"], ["B", "A", "D"]])
+def test_within_factors_not_in_sorted_order(engine, within):
+    # formulaic keys the terms by objects that a string finds only if the
+    # factors of the interaction are in sorted order: a KeyError otherwise.
+    expected = AnovaRM(data, "DV", "id", within=["A", "B", "D"]).fit().anova_table
+    res = AnovaRM(data, "DV", "id", within=within).fit().anova_table
+    # the rows list the factors in the order of within, as with patsy
+    pos = {name: i for i, name in enumerate(within)}
+    expected.index = [
+        ":".join(sorted(label.split(":"), key=pos.get)) for label in expected.index
+    ]
+    assert_frame_equal(res.loc[expected.index], expected)
+    assert len(res) == len(expected)
