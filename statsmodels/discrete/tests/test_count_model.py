@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 from scipy import special, stats
 
+from statsmodels import option_context
 import statsmodels.api as sm
 from statsmodels.discrete.truncated_model import (
     TruncatedLFNegativeBinomialP,
@@ -23,6 +24,7 @@ from statsmodels.tools.numdiff import approx_fprime, approx_hess
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     HessianInversionWarning,
+    LabelMatchingWarning,
     MissingDataError,
     ValueWarning,
 )
@@ -1951,6 +1953,7 @@ def test_zi_missing_drop(model_class, p, extra, use_exog_infl, kind):
     assert model.exog_names == expected.exog_names
     assert_equal(model.exog_infl, expected.exog_infl)
     assert len(model.endog) == len(complete)
+    assert sorted(model._init_keys) == sorted(set(model._init_keys))
 
     params = np.full(len(model.exog_names), 0.2)
     assert_allclose(model.loglikeobs(params), expected.loglikeobs(params), rtol=1e-12)
@@ -1992,3 +1995,75 @@ def test_zi_missing_raise():
         sm.ZeroInflatedPoisson(
             data["y"], data[["const", "x"]], exog_infl=data[["z"]], missing="raise"
         )
+
+
+@pytest.mark.parametrize("model_class, p", _ZI_MODELS)
+@pytest.mark.parametrize("dtype", [bool, np.int8, np.uint8, np.float32])
+@pytest.mark.parametrize("use_pandas", [True, False])
+def test_zi_missing_exog_infl_dtype(model_class, p, dtype, use_pandas):
+    data = _zi_missing_data()
+    # 0 and 1, which all dtypes hold exactly
+    exog_infl = pd.DataFrame({"const": 1.0, "z": (data["z"] > 0).astype(float)})
+    has_nan = dtype == np.float32
+    if has_nan:
+        exog_infl = exog_infl.where(data["z"].notna())
+    kwds = {} if p is None else {"p": p}
+
+    def create(exog_infl):
+        if not use_pandas:
+            exog_infl = exog_infl.to_numpy()
+        return model_class(
+            data["y"], data[["const", "x"]], exog_infl=exog_infl, missing="drop", **kwds
+        )
+
+    model = create(exog_infl.astype(dtype))
+    expected = create(exog_infl)
+    assert len(model.endog) == len(data) - 2 - has_nan
+    assert model.exog_infl.dtype == np.float64
+    assert_equal(model.exog_infl, expected.exog_infl)
+    params = np.full(len(model.exog_names), 0.2)
+    assert_allclose(model.loglikeobs(params), expected.loglikeobs(params), rtol=1e-12)
+    assert_allclose(model.score(params), expected.score(params), rtol=1e-12)
+
+
+@pytest.mark.parametrize("model_class, p", _ZI_MODELS)
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("formula", [False, True])
+def test_zi_missing_exog_infl_labels(model_class, p, option, formula):
+    # exog_infl has the labels of endog in another order, and its row with a
+    # missing value is not one of those of endog and exog
+    data = _zi_missing_data()
+    exog_infl = data[["const", "z"]]
+    reordered = exog_infl.iloc[::-1]
+    kwds = {} if p is None else {"p": p}
+
+    def create(exog_infl):
+        if formula:
+            return model_class.from_formula(
+                "y ~ x", data, exog_infl=exog_infl, **kwds
+            )
+        return model_class(
+            data["y"], data[["const", "x"]], exog_infl=exog_infl, missing="drop", **kwds
+        )
+
+    def by_hand(exog_infl):
+        # pair the rows by position and keep the complete ones
+        rows = np.column_stack([data[["y", "const", "x"]], exog_infl])
+        rows = rows[~np.isnan(rows).any(axis=1)]
+        return model_class(rows[:, 0], rows[:, 1:3], exog_infl=rows[:, 3:], **kwds)
+
+    with option_context("future.match_labels", option):
+        if option:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", LabelMatchingWarning)
+                model = create(reordered)
+            expected = by_hand(exog_infl)
+        else:
+            with pytest.warns(LabelMatchingWarning, match="another order"):
+                model = create(reordered)
+            expected = by_hand(reordered)
+    assert len(model.endog) == len(data) - 3
+    assert_equal(model.endog, expected.endog)
+    assert_equal(model.exog_infl, expected.exog_infl)
+    params = np.full(len(model.exog_names), 0.2)
+    assert_allclose(model.loglikeobs(params), expected.loglikeobs(params), rtol=1e-12)

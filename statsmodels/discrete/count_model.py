@@ -141,7 +141,10 @@ class GenericZeroInflated(CountModel):
         self.exog_names[:] = infl_names + list(self.exog_names)
         self.exog_infl = np.asarray(self.exog_infl, dtype=np.float64)
 
-        self._init_keys.extend(["exog_infl", "inflation"])
+        # exog_infl is already in the list if Model.__init__ handled its missing rows
+        if "exog_infl" not in self._init_keys:
+            self._init_keys.append("exog_infl")
+        self._init_keys.append("inflation")
         self._null_drop_keys = ["exog_infl"]
 
     def _get_exogs(self):

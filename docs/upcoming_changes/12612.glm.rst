@@ -1,3 +1,3 @@
 - The zero-inflated models drop rows with missing values when ``offset``,
-  ``exposure`` or ``exog_infl`` is given, instead of raising ``ValueError``.
+  ``exposure`` or ``exog_infl`` is given, instead of raising an error.
   :pr:`12612`
