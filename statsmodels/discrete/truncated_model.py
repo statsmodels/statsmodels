@@ -692,6 +692,12 @@ class TruncatedLFNegativeBinomialP(TruncatedLFGeneric):
        maximum. The standard error of alpha is then nan. Before, the
        optimizer could step to a negative alpha, where the log-likelihood is
        nan.
+
+    .. versionchanged:: 0.16.0
+
+       If the estimate of alpha is 0, a robust ``cov_type`` keeps alpha fixed
+       at 0, as "nonrobust" does. The standard errors of the other parameters
+       counted alpha as free and could be several times too large.
     """.format(
            params=base._model_params_doc,
            extra_params="""offset : array_like, optional
