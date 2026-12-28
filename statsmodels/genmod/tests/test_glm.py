@@ -4213,18 +4213,29 @@ def test_non_invertible_hessian_fails_summary():
         res.summary()
 
 
-def test_glm_fit_cov_p_fallback_on_linalg_error():
+@pytest.mark.parametrize("scale", [None, "X2", "dev", 2.5])
+@pytest.mark.parametrize("family", ["poisson", "gaussian", "gamma"])
+def test_glm_fit_cov_p_fallback_on_linalg_error(family, scale):
     # GH-9776: when np.linalg.inv raises LinAlgError the non-IRLS fit path
-    # must fall back to rslt.normalized_cov_params/scale rather than None.
+    # must fall back to rslt.normalized_cov_params rather than None. It is
+    # computed with scale = 1 and must not be divided by the scale.
     from unittest.mock import patch
 
     from numpy.linalg import LinAlgError as _LinAlgError
 
     rng = np.random.default_rng(9776)
     exog = np.column_stack((np.ones(80), rng.normal(size=(80, 2))))
-    endog = rng.poisson(np.exp(exog @ [0.3, 0.3, -0.2]))
-    mod = sm.GLM(endog, exog, family=sm.families.Poisson())
-    kwds = {"method": "bfgs", "max_start_irls": 0, "disp": False}
+    mean = np.exp(exog @ [0.3, 0.3, -0.2])
+    if family == "poisson":
+        endog, sm_family = rng.poisson(mean), sm.families.Poisson()
+    elif family == "gaussian":
+        endog = exog @ [1, 1, 1] + 3 * rng.normal(size=80)
+        sm_family = sm.families.Gaussian()
+    else:
+        endog = mean * rng.gamma(4, 1 / 4, size=80)
+        sm_family = sm.families.Gamma(sm.families.links.Log())
+    mod = sm.GLM(endog, exog, family=sm_family)
+    kwds = {"method": "bfgs", "max_start_irls": 0, "disp": False, "scale": scale}
     expected = mod.fit(**kwds)
 
     with patch("numpy.linalg.inv", side_effect=_LinAlgError("singular")):
@@ -4233,7 +4244,8 @@ def test_glm_fit_cov_p_fallback_on_linalg_error():
 
     # LikelihoodModel.fit computes normalized_cov_params without inv; the
     # fallback must propagate that value instead of discarding it.
-    assert_allclose(res.bse, expected.bse, rtol=1e-6)
+    assert_allclose(res.scale, expected.scale, rtol=1e-12)
+    assert_allclose(res.cov_params(), expected.cov_params(), rtol=1e-6)
 
 
 def test_int_scale():

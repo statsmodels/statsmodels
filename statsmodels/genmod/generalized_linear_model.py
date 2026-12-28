@@ -1997,10 +1997,8 @@ class GLM(base.LikelihoodModel):
                 HessianInversionWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
-            if rslt.normalized_cov_params is not None:
-                cov_p = rslt.normalized_cov_params / scale
-            else:
-                cov_p = None
+            # computed with scale = 1, so it does not include the scale
+            cov_p = rslt.normalized_cov_params
 
         results_class = getattr(self, "_results_class", GLMResults)
         results_class_wrapper = getattr(
