@@ -4913,6 +4913,31 @@ class NominalGEEResults(_MulticategoryGEEResults):
         base = (1 - endog.sum(1)) / (1 - prob.sum(1))
         return (endog / prob - base[:, None]).ravel()
 
+    @staticmethod
+    def _exog_name_index(name, exog_names):
+        # The position of a covariate given in exog_values of
+        # plot_distribution
+        if name in exog_names:
+            return exog_names.index(name)
+
+        # Names used to be cut at the first "["
+        full_names = [x for x in exog_names if x.split("[")[0] == name]
+        if not full_names:
+            raise ValueError(f"{name} is not a variable in the model")
+        if len(full_names) > 1:
+            raise ValueError(
+                f"{name} is not a variable in the model. Use the names of its "
+                f"columns: {', '.join(full_names)}"
+            )
+        warnings.warn(
+            f"{name} is not the full name of a variable in the model. Use "
+            f"{full_names[0]} instead. This will raise after statsmodels 0.18 "
+            "is released.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return exog_names.index(full_names[0])
+
     def plot_distribution(self, ax=None, exog_values=None):
         """
         Plot the fitted probabilities of endog in an nominal model,
@@ -4925,6 +4950,19 @@ class NominalGEEResults(_MulticategoryGEEResults):
            held fixed at their mean divided by the number of categories
            minus one.
 
+        .. versionchanged:: 0.16.0
+
+           The keys of the dictionaries in ``exog_values`` are the full
+           names of the covariates, such as ``"C(g)[T.b]"``. The names were
+           cut at the first ``[``, so that only ``"C(g)"`` was accepted, and
+           it set the first of the columns with that name. ``"C(g)"`` now
+           raises a ``ValueError`` if there are several such columns.
+
+        .. deprecated:: 0.16.0
+
+           A name cut at the first ``[`` is deprecated if one column has it,
+           and will raise after statsmodels 0.18 is released.
+
         Parameters
         ----------
         ax : matplotlib.axes.Axes, optional
@@ -4936,7 +4974,9 @@ class NominalGEEResults(_MulticategoryGEEResults):
             fixed.  The values P(endog=y | exog) are plotted for all
             possible values of y, at the given exog value.  Variables
             not included in a dictionary are held fixed at the mean
-            value.
+            value.  The names are those of the columns of the design, so
+            that a categorical term of a formula has one name per dummy
+            variable, such as ``"C(g)[T.b]"``.
 
         Returns
         -------
@@ -4986,8 +5026,7 @@ class NominalGEEResults(_MulticategoryGEEResults):
         # The first of the ncut rows of an observation holds its covariates
         # in the first k columns
         exog_means = self.model.exog[::ncut, 0:k].mean(0)
-        exog_names = self.model.exog_names[0:k]
-        exog_names = [x.split("[")[0] for x in exog_names]
+        exog_names = [str(x) for x in self.model._exog_orig_names()]
 
         params = np.reshape(self.params, (ncut, len(self.params) // ncut))
 
@@ -4996,11 +5035,7 @@ class NominalGEEResults(_MulticategoryGEEResults):
             exog = exog_means.copy()
 
             for k in ev.keys():
-                if k not in exog_names:
-                    raise ValueError(f"{k} is not a variable in the model")
-
-                ii = exog_names.index(k)
-                exog[ii] = ev[k]
+                exog[self._exog_name_index(k, exog_names)] = ev[k]
 
             lpr = np.dot(params, exog)
             pr = link(lpr)

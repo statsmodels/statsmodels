@@ -2453,6 +2453,44 @@ class TestGEE:
         with pytest.raises(ValueError, match="c is not a variable"):
             res.plot_distribution(ax=ax, exog_values=[{"c": 1.0}])
 
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    def test_nominal_plot_distribution_categorical(self, close_figures):
+        # The dummy variables of a categorical term have names with brackets
+        rng = np.random.default_rng(8127)
+        n = 600
+        data = pd.DataFrame({"g": rng.choice(list("abc"), n), "x": rng.normal(size=n)})
+        data["s"] = np.where(rng.uniform(size=n) < 0.4, "m", "f")
+        data["y"] = rng.integers(0, 3, n)
+        groups = np.repeat(np.arange(n // 4), 4)
+        res = gee.NominalGEE.from_formula("y ~ C(g) + C(s) + x", groups, data).fit()
+        coef = res.params.to_numpy().reshape(2, 5)
+
+        def prob(g_b, g_c, s_m):
+            # baseline-category logit, x at its mean
+            expval = np.exp(coef @ [1.0, g_b, g_c, s_m, data["x"].mean()])
+            return np.r_[expval, 1] / (1 + expval.sum())
+
+        s_mean = (data["s"] == "m").mean()
+        exog_values = [
+            {"C(g)[T.b]": 1, "C(g)[T.c]": 0},
+            {"C(g)[T.b]": 0, "C(g)[T.c]": 1, "C(s)[T.m]": 1},
+        ]
+        fig = res.plot_distribution(exog_values=exog_values)
+        lines = fig.axes[0].lines
+        assert_allclose(lines[0].get_ydata(), prob(1, 0, s_mean), rtol=1e-10)
+        assert_allclose(lines[1].get_ydata(), prob(0, 1, 1), rtol=1e-10)
+
+        # A name cut at the bracket is deprecated if it is that of one column
+        exog_values = [{"C(g)[T.b]": 0, "C(g)[T.c]": 0, "C(s)": 1}]
+        with pytest.warns(FutureWarning, match=r"Use C\(s\)\[T\.m\] instead"):
+            fig = res.plot_distribution(exog_values=exog_values)
+        assert_allclose(fig.axes[0].lines[0].get_ydata(), prob(0, 0, 1), rtol=1e-10)
+
+        # and ambiguous if it is that of several columns
+        with pytest.raises(ValueError, match=r"columns: C\(g\)\[T\.b\], C\(g\)\[T\.c\]"):
+            res.plot_distribution(exog_values=[{"C(g)": 1}])
+
     def test_poisson(self):
         # library(gee)
         # Z = read.csv("results/gee_poisson_1.csv", header=FALSE)
