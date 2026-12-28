@@ -826,7 +826,9 @@ def test_truncated_fit_regularized_poisson_limit(seed):
     endog, exog = endog[endog > 0], exog[endog > 0]
     limit = TruncatedLFPoisson(endog, exog).fit_regularized(alpha=0.5, disp=0)
     model = TruncatedLFNegativeBinomialP(endog, exog)
-    res = model.fit_regularized(alpha=0.5, disp=0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = model.fit_regularized(alpha=0.5, disp=0)
     assert res.params[-1] == 0
     assert_allclose(res.params[:-1], limit.params, rtol=1e-3)
     assert_allclose(res.bse[:-1], limit.bse, rtol=1e-3)
@@ -841,7 +843,9 @@ def test_hurdle_fit_regularized_poisson_limit(seed, shape, dist):
     kwds = {"alpha": 0.5, "disp": 0}
     limit = HurdleCountModel(endog, exog, dist=dist).fit_regularized(**kwds)
     model = HurdleCountModel(endog, exog, dist=dist, zerodist="negbin")
-    res = model.fit_regularized(**kwds)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = model.fit_regularized(**kwds)
     assert all(res.mle_retvals["converged"])
     assert res.params[2] == 0
     assert np.isnan(res.bse[2])

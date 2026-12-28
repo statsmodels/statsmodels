@@ -597,8 +597,11 @@ class DiscreteModel(base.LikelihoodModel):
         Returns a full cov_params matrix, with entries corresponding
         to zero'd values set to np.nan.
         """
-        H = likelihood_model.hessian(xopt)
-        trimmed = retvals["trimmed"] | retvals.get("at_bound", False)
+        at_bound = retvals.get("at_bound", False)
+        # numerical derivatives across a bound can be nan and are not used
+        with np.errstate(**({"invalid": "ignore"} if np.any(at_bound) else {})):
+            H = likelihood_model.hessian(xopt)
+        trimmed = retvals["trimmed"] | at_bound
         nz_idx = np.nonzero(~trimmed)[0]
         nnz_params = (~trimmed).sum()
         if nnz_params > 0:
