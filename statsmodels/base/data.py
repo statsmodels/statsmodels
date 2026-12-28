@@ -588,6 +588,8 @@ class ModelData:
             return self.attach_columns(obj)
         elif how == "rows":
             return self.attach_rows(obj)
+        elif how == "rows_params":
+            return self.attach_rows_params(obj)
         elif how == "cov":
             return self.attach_cov(obj)
         elif how == "dates":
@@ -622,6 +624,9 @@ class ModelData:
         return result
 
     def attach_rows(self, result):
+        return result
+
+    def attach_rows_params(self, result):
         return result
 
     def attach_in_sample(self, result):
@@ -754,12 +759,18 @@ class PandasData(ModelData):
             squeezed = squeezed[None, :]
         # May be zero-dim, for example in the case of forecast one step in tsa
         if squeezed.ndim < 2:
-            out = Series(squeezed)
+            # a Series of a 0-d array has dtype object
+            out = Series(np.atleast_1d(squeezed))
         else:
             out = DataFrame(result)
             out.columns = self.ynames
         out.index = self.row_labels[-len(result) :]
         return out
+
+    def attach_rows_params(self, result):
+        # one row for each observation and one column for each parameter
+        index = self.row_labels[-len(result) :]
+        return DataFrame(result, index=index, columns=self.param_names)
 
     def attach_in_sample(self, result):
         # predictions for the data of the model, labelled as those for a
