@@ -316,6 +316,9 @@ class DiscreteModel(base.LikelihoodModel):
         super().__init__(endog, exog, **kwargs)
         self.raise_on_perfect_prediction = False  # keep for backwards compat
         self.k_extra = 0
+        # True if the last parameter is a dispersion parameter and the
+        # log-likelihood is nan if it is negative
+        self._nonnegative_alpha = False
 
     def initialize(self):
         """
@@ -545,6 +548,9 @@ class DiscreteModel(base.LikelihoodModel):
         kwargs["auto_trim_tol"] = auto_trim_tol
         kwargs["qc_tol"] = qc_tol
         kwargs["qc_verbose"] = qc_verbose
+        if self._nonnegative_alpha:
+            kwargs["lower"] = np.full(len(self.exog_names), -np.inf)
+            kwargs["lower"][-1] = 0
 
         # Define default keyword arguments to be passed to super(...).fit()
         if maxiter == "defined_by_method":
@@ -4342,6 +4348,7 @@ class NegativeBinomial(CountModel):
         if loglike_method in ["nb2", "nb1"]:
             self.exog_names.append("alpha")
             self.k_extra = 1
+            self._nonnegative_alpha = True
         else:
             self.k_extra = 0
         # store keys for extras if we need to recreate model instance
@@ -5140,6 +5147,7 @@ class NegativeBinomialP(CountModel):
         self.exog_names.append("alpha")
         self.k_extra = 1
         self._transparams = False
+        self._nonnegative_alpha = True
 
     def _get_init_kwds(self):
         kwds = super()._get_init_kwds()

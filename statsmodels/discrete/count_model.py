@@ -1175,6 +1175,7 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
             self.endog, self.exog, offset=offset, exposure=exposure, p=p
         )
         self.distribution = zinegbin
+        self._nonnegative_alpha = True
         self.k_exog += 1
         self.k_extra += 1
         self.exog_names.append("alpha")

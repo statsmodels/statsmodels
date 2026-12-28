@@ -301,6 +301,10 @@ class TruncatedLFGeneric(CountModel):
                 alpha=alpha_p, trim_mode=trim_mode,
                 auto_trim_tol=auto_trim_tol,
                 size_trim_tol=size_trim_tol, qc_tol=qc_tol, **kwargs).params
+            if self._nonnegative_alpha:
+                # truncation hides overdispersion from the main model, and the
+                # optimizer can stop at once if it starts at the bound
+                start_params[-1] = max(start_params[-1], 0.1)
         cntfit = super(CountModel, self).fit_regularized(
                 start_params=start_params, method=method, maxiter=maxiter,
                 full_output=full_output, disp=disp, callback=callback,
@@ -628,6 +632,7 @@ class TruncatedLFNegativeBinomialP(TruncatedLFGeneric):
             missing=missing,
             **kwargs
             )
+        self._nonnegative_alpha = True
         self.model_main = NegativeBinomialP(
             self.endog,
             self.exog,
