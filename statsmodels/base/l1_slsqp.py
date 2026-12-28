@@ -142,7 +142,7 @@ def fit_l1_slsqp(
     if lower is not None:
         # slsqp can stop within rounding error of a bound
         lower = lower[:k_params]
-        params = np.where(params <= lower + 1e-12, lower, params)
+        params = np.where(params <= lower + 1e-10, lower, params)
 
     # Post-process
     def qc_score(params):
@@ -181,6 +181,8 @@ def fit_l1_slsqp(
             "fopt": fopt, "converged": converged, "iterations": iterations,
             "gopt": gopt, "hopt": hopt, "trimmed": trimmed,
             "warnflag": warnflag}
+        if lower is not None:
+            retvals["at_bound"] = params == lower
 
     # Return
     if full_output:

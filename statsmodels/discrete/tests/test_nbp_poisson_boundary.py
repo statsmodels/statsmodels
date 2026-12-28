@@ -34,7 +34,11 @@ from statsmodels.discrete.discrete_model import (
     NegativeBinomialP,
     Poisson,
 )
-from statsmodels.discrete.truncated_model import TruncatedLFNegativeBinomialP
+from statsmodels.discrete.truncated_model import (
+    HurdleCountModel,
+    TruncatedLFNegativeBinomialP,
+    TruncatedLFPoisson,
+)
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, HessianInversionWarning
 from statsmodels.tools.tools import add_constant
 
@@ -780,6 +784,9 @@ def test_fit_regularized_poisson_limit(model_class, kwds, seed, penalty):
     assert res.params[-1] == 0
     assert_allclose(res.params[:-1], limit.params, rtol=1e-3)
     assert_allclose(res.llf, limit.llf, rtol=1e-6)
+    # alpha is not part of the covariance if it is on the bound
+    assert np.isnan(res.bse[-1])
+    assert_allclose(res.bse[:-1], limit.bse, rtol=1e-3)
 
 
 @pytest.mark.parametrize("p", [1, 2])
@@ -801,3 +808,57 @@ def test_truncated_fit_regularized_start(seed, p):
     assert expected.params[-1] > 0.01
     assert_allclose(res.params, expected.params, rtol=1e-2)
     assert_allclose(res.llf, expected.llf, rtol=1e-6)
+
+
+def _hurdle_data(seed, shape):
+    rng = np.random.default_rng(seed)
+    exog = np.column_stack([np.ones(600), rng.normal(size=600)])
+    mean = np.exp(0.6 + 0.3 * exog[:, 1])
+    if shape is not None:
+        mean *= rng.gamma(shape, 1 / shape, size=600)
+    return rng.poisson(mean), exog
+
+
+@pytest.mark.parametrize("seed", [0, 1, 5])
+def test_truncated_fit_regularized_poisson_limit(seed):
+    # The numerical Hessian used alpha < 0 and the fit raised a LinAlgError
+    endog, exog = _hurdle_data(seed, None)
+    endog, exog = endog[endog > 0], exog[endog > 0]
+    limit = TruncatedLFPoisson(endog, exog).fit_regularized(alpha=0.5, disp=0)
+    model = TruncatedLFNegativeBinomialP(endog, exog)
+    res = model.fit_regularized(alpha=0.5, disp=0)
+    assert res.params[-1] == 0
+    assert_allclose(res.params[:-1], limit.params, rtol=1e-3)
+    assert_allclose(res.bse[:-1], limit.bse, rtol=1e-3)
+
+
+@pytest.mark.parametrize("dist", ["poisson", "negbin"])
+@pytest.mark.parametrize("seed, shape", [(0, 3), (1, 8), (1, None)])
+def test_hurdle_fit_regularized_poisson_limit(seed, shape, dist):
+    # The estimate of alpha is 0 in the zero model. The fit raised a
+    # LinAlgError.
+    endog, exog = _hurdle_data(seed, shape)
+    kwds = {"alpha": 0.5, "disp": 0}
+    limit = HurdleCountModel(endog, exog, dist=dist).fit_regularized(**kwds)
+    model = HurdleCountModel(endog, exog, dist=dist, zerodist="negbin")
+    res = model.fit_regularized(**kwds)
+    assert all(res.mle_retvals["converged"])
+    assert res.params[2] == 0
+    assert np.isnan(res.bse[2])
+    keep = np.arange(len(res.params)) != 2
+    assert_allclose(res.params[keep], limit.params, rtol=1e-3, atol=1e-6)
+    assert_allclose(res.bse[keep], limit.bse, rtol=1e-3)
+    assert_allclose(res.llf, limit.llf, rtol=1e-6)
+
+
+@pytest.mark.parametrize("p", [1, 2])
+@pytest.mark.parametrize("alpha", [1e-17, 1e-14, 1e-11])
+def test_truncated_loglike_poisson_limit(alpha, p):
+    # The probability of a truncated count was 1 or inaccurate, so that the
+    # log-likelihood was inf and the optimizer stopped before the maximum
+    endog, exog = _hurdle_data(1, None)
+    endog, exog = endog[endog > 0], exog[endog > 0]
+    params = np.array([0.6, 0.3])
+    expected = TruncatedLFPoisson(endog, exog).loglike(params)
+    model = TruncatedLFNegativeBinomialP(endog, exog, p=p)
+    assert_allclose(model.loglike(np.r_[params, alpha]), expected, rtol=1e-11)

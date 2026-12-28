@@ -591,13 +591,14 @@ class DiscreteModel(base.LikelihoodModel):
         """
         Computes cov_params on a reduced parameter space
         corresponding to the nonzero parameters resulting from the
-        l1 regularized fit.
+        l1 regularized fit. A parameter on its lower bound is also left out,
+        since the likelihood may not be defined on the other side of it.
 
         Returns a full cov_params matrix, with entries corresponding
         to zero'd values set to np.nan.
         """
         H = likelihood_model.hessian(xopt)
-        trimmed = retvals["trimmed"]
+        trimmed = retvals["trimmed"] | retvals.get("at_bound", False)
         nz_idx = np.nonzero(~trimmed)[0]
         nnz_params = (~trimmed).sum()
         if nnz_params > 0:

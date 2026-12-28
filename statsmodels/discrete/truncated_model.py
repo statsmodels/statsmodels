@@ -116,6 +116,21 @@ class TruncatedLFGeneric(CountModel):
             exposure = np.exp(exposure)
         return exposure
 
+    def _truncated_models(self):
+        # The main model for each of the truncated counts as endog
+        # TODO: can we rewrite this without creating new models
+        # the models for the truncated counts need the same `p` as model_main
+        init_kwds = self.model_main._get_init_kwds()
+        kwds = {"p": init_kwds["p"]} if "p" in init_kwds else {}
+        for i in range(self.trunc + 1):
+            yield self.model_main.__class__(
+                np.ones_like(self.endog) * i,
+                self.exog,
+                offset=getattr(self, "offset", None),
+                exposure=self._exposure_main(),
+                **kwds,
+                )
+
     def loglike(self, params):
         """
         Log-likelihood of Generic Truncated model.
@@ -149,20 +164,11 @@ class TruncatedLFGeneric(CountModel):
         """
         llf_main = self.model_main.loglikeobs(params)
 
-        yt = self.trunc + 1
-
-        # equivalent ways to compute truncation probability
-        # pmf0 = np.zeros_like(self.endog, dtype=np.float64)
-        # for i in range(self.trunc + 1):
-        #     model = self.model_main.__class__(np.ones_like(self.endog) * i,
-        #                                       self.exog)
-        #     pmf0 += np.exp(model.loglikeobs(params))
-        #
-        # pmf1 = self.model_main.predict(
-        #     params, which="prob", y_values=np.arange(yt)).sum(-1)
-
-        pmf = self.predict(
-            params, which="prob-base", y_values=np.arange(yt)).sum(-1)
+        # The probabilities of predict are not accurate if alpha of a negative
+        # binomial model is almost 0, and can be 1
+        pmf = np.zeros_like(self.endog, dtype=np.float64)
+        for model in self._truncated_models():
+            pmf += np.exp(model.loglikeobs(params))
 
         # Skip pmf = 1 to avoid warnings
         log_1_m_pmf = np.full_like(pmf, -np.inf)
@@ -192,19 +198,8 @@ class TruncatedLFGeneric(CountModel):
         score_main = self.model_main.score_obs(params)
 
         pmf = np.zeros_like(self.endog, dtype=np.float64)
-        # TODO: can we rewrite to following without creating new models
         score_trunc = np.zeros_like(score_main, dtype=np.float64)
-        # the models for the truncated counts need the same `p` as model_main
-        init_kwds = self.model_main._get_init_kwds()
-        kwds = {"p": init_kwds["p"]} if "p" in init_kwds else {}
-        for i in range(self.trunc + 1):
-            model = self.model_main.__class__(
-                np.ones_like(self.endog) * i,
-                self.exog,
-                offset=getattr(self, "offset", None),
-                exposure=self._exposure_main(),
-                **kwds,
-                )
+        for model in self._truncated_models():
             pmf_i = np.exp(model.loglikeobs(params))
             score_trunc += (model.score_obs(params).T * pmf_i).T
             pmf += pmf_i
@@ -1046,6 +1041,7 @@ class _RCensored(_RCensoredGeneric):
         self.k_extra = k_extra = self.model_main.k_extra
         if k_extra > 0:
             self.exog_names.extend(self.model_main.exog_names[-k_extra:])
+        self._nonnegative_alpha = self.model_main._nonnegative_alpha
 
         self.result_class = TruncatedLFGenericResults
         self.result_class_wrapper = TruncatedLFGenericResultsWrapper
@@ -1515,6 +1511,10 @@ class HurdleCountModel(CountModel):
         start_params2 = results2.params
         start_params = np.append(start_params1, start_params2)
 
+        # the extra parameters are the dispersions of the two components
+        lower = np.full(k_params, -np.inf)
+        lower[self.k_exog : k_zero] = 0
+        lower[k_zero + self.k_exog :] = 0
         cntfit = super(CountModel, self).fit_regularized(
             start_params=start_params,
             method=method,
@@ -1527,6 +1527,7 @@ class HurdleCountModel(CountModel):
             auto_trim_tol=auto_trim_tol,
             size_trim_tol=size_trim_tol,
             qc_tol=qc_tol,
+            lower=lower,
             **kwargs,
         )
         # params comes from this joint refit, not from either component fit,
