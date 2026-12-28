@@ -34,6 +34,7 @@ from statsmodels.distributions.discrete import (
     truncatednegbin,
     truncatedpoisson,
 )
+from statsmodels.stats._delta_method import NonlinearDeltaCov
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import (
     array_like,
@@ -54,6 +55,10 @@ class _CountFitMixin:
     ``fit`` never evaluates the log-likelihood at a negative alpha, where it
     is nan.
     """
+
+    def _alpha_index(self):
+        # positions in params of the alpha that must not be negative
+        return [-1] if self._nonnegative_alpha else []
 
     def _get_start_params(self):
         # estimates of model_main for the endog of this model
@@ -1308,6 +1313,11 @@ class HurdleCountModel(CountModel):
         """
         return self.k_exog + self.k_extra1
 
+    def _alpha_index(self):
+        # positions in params of the alpha that must not be negative
+        index = [self._k_zero - 1] if self.k_extra1 else []
+        return index + ([-1] if self.k_extra2 else [])
+
     def loglike(self, params):
         """
         Log-likelihood of Generic Hurdle model.
@@ -1844,7 +1854,32 @@ class HurdleCountModel(CountModel):
         )
 
 
-class TruncatedLFGenericResults(CountResults):
+class _AlphaBoundaryResultsMixin:
+    """
+    Delta method for results that can have a dispersion parameter of 0
+    """
+
+    def _get_wald_nonlinear(self, func, deriv=None):
+        # At alpha = 0, the Poisson limit, the covariance of alpha is nan and a
+        # numerical derivative with respect to alpha is not accurate. The
+        # delta method keeps this alpha fixed.
+        params = np.asarray(self.params)
+        free = np.ones(len(params), dtype=bool)
+        free[self.model._alpha_index()] = False
+        free |= params != 0
+        if free.all() or deriv is not None:
+            return super()._get_wald_nonlinear(func, deriv=deriv)
+
+        def func_free(params_free):
+            params_all = np.zeros(len(params), dtype=params_free.dtype)
+            params_all[free] = params_free
+            return func(params_all)
+
+        cov_params = np.asarray(self.cov_params())[np.ix_(free, free)]
+        return NonlinearDeltaCov(func_free, params[free], cov_params)
+
+
+class TruncatedLFGenericResults(_AlphaBoundaryResultsMixin, CountResults):
     __doc__ = _discrete_results_docs % {
         "one_line_description": "A results class for Generic Truncated",
         "extra_attr": ""}
@@ -1905,7 +1940,7 @@ wrap.populate_wrapper(L1TruncatedLFGenericResultsWrapper,
                       L1TruncatedLFGenericResults)
 
 
-class HurdleCountResults(CountResults):
+class HurdleCountResults(_AlphaBoundaryResultsMixin, CountResults):
     __doc__ = _discrete_results_docs % {
         "one_line_description": "A results class for Hurdle model",
         "extra_attr": ""}

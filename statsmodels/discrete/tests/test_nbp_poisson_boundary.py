@@ -937,3 +937,72 @@ def test_truncated_fit_start_params_alpha():
     assert np.isfinite(model.hessian(start_params)).all()
     with pytest.raises(ValueError, match="must not be negative"):
         model.fit(start_params=np.r_[limit.params, -0.1], disp=0)
+
+
+PREDICT_LIMIT_CASES = [
+    pytest.param(
+        TruncatedLFNegativeBinomialP,
+        TruncatedLFPoisson,
+        {},
+        ["mean", "mean-main", "linear", "var", "prob"],
+        id="truncated",
+    )
+] + [
+    pytest.param(
+        HurdleCountModel,
+        HurdleCountModel,
+        {"dist": dist, "zerodist": zerodist},
+        ["mean", "mean-main", "linear", "var", "prob", "prob-zero", "prob-main",
+         "prob-trunc", "mean-nonzero"],
+        id=f"hurdle-{dist}-{zerodist}",
+    )
+    for dist, zerodist in [
+        ("negbin", "negbin"), ("negbin", "poisson"), ("poisson", "negbin")
+    ]
+]
+
+
+@pytest.mark.parametrize("regularized", [False, True])
+@pytest.mark.parametrize("model_class, poisson_class, kwds, which", PREDICT_LIMIT_CASES)
+def test_truncated_get_prediction_poisson_limit(
+    model_class, poisson_class, kwds, which, regularized
+):
+    # At alpha = 0 the predictions and their standard errors were nan
+    rng = np.random.default_rng(1)
+    exog = np.column_stack([np.ones(600), rng.normal(size=600)])
+    endog = rng.poisson(np.exp(0.6 + 0.3 * exog[:, 1]))
+    if model_class is TruncatedLFNegativeBinomialP:
+        endog, exog = endog[endog > 0], exog[endog > 0]
+    model, model_poisson = model_class(endog, exog, **kwds), poisson_class(endog, exog)
+    if regularized:
+        res = model.fit_regularized(alpha=0.5, disp=0)
+        res_poisson = model_poisson.fit_regularized(alpha=0.5, disp=0)
+    else:
+        res = model.fit(disp=0, maxiter=300)
+        res_poisson = model_poisson.fit(disp=0, maxiter=300)
+    assert_allclose(res.params[res.model._alpha_index()], 0, atol=0)
+
+    for stat in which:
+        for average in (False, True):
+            kwds_pred = {"which": stat, "average": average}
+            pred = res.get_prediction(exog[:3], **kwds_pred)
+            expected = res_poisson.get_prediction(exog[:3], **kwds_pred)
+            assert_allclose(pred.predicted, expected.predicted, rtol=1e-4, atol=1e-10)
+            assert_allclose(pred.se, expected.se, rtol=1e-3, atol=1e-10)
+
+
+def test_truncated_get_prediction_poisson_limit_robust():
+    # With a robust covariance alpha has a variance, but its numerical
+    # derivative at 0 made the standard errors up to 1000 times too large
+    rng = np.random.default_rng(1)
+    exog = np.column_stack([np.ones(600), rng.normal(size=600)])
+    endog = rng.poisson(np.exp(0.6 + 0.3 * exog[:, 1]))
+    endog, exog = endog[endog > 0], exog[endog > 0]
+    res = TruncatedLFNegativeBinomialP(endog, exog).fit(disp=0, cov_type="HC0")
+    res_poisson = TruncatedLFPoisson(endog, exog).fit(disp=0, cov_type="HC0")
+    assert res.params[-1] == 0
+    for which in ("mean", "var", "prob"):
+        kwds = {"y_values": [1, 2, 3]} if which == "prob" else {}
+        se = res.get_prediction(exog[:3], which=which, **kwds).se
+        expected = res_poisson.get_prediction(exog[:3], which=which, **kwds).se
+        assert_allclose(se, expected, rtol=0.25)

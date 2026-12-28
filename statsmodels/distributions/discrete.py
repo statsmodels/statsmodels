@@ -378,7 +378,11 @@ class truncatednegbin_gen(rv_discrete):
         ``mu >= 0``.
     alpha : array_like
         Dispersion parameter of the negative binomial distribution,
-        ``alpha > 0``.
+        ``alpha >= 0``. ``alpha=0`` is the truncated Poisson distribution.
+
+        .. versionchanged:: 0.16.0
+
+           ``alpha=0`` is supported. The pmf was nan.
     p : array_like
         Power of ``mu`` in the variance of the negative binomial
         distribution. ``p=1`` is the NB1 and ``p=2`` is the NB2 model.
@@ -400,15 +404,20 @@ class truncatednegbin_gen(rv_discrete):
     """
 
     def _argcheck(self, mu, alpha, p, truncation):
-        return (mu >= 0) & (truncation >= -1)
+        return (mu >= 0) & (alpha >= 0) & (truncation >= -1)
 
     def _get_support(self, mu, alpha, p, truncation):
         return truncation + 1, self.b
 
     def _logpmf(self, x, mu, alpha, p, truncation):
-        size, prob = self.convert_params(mu, alpha, p)
+        poisson_limit = np.equal(alpha, 0)
+        size, prob = self.convert_params(mu, np.where(poisson_limit, 1, alpha), p)
         # the probability of the observable region is P(X > truncation)
-        return nbinom.logpmf(x, size, prob) - nbinom.logsf(truncation, size, prob)
+        logpmf = nbinom.logpmf(x, size, prob) - nbinom.logsf(truncation, size, prob)
+        if np.any(poisson_limit):
+            limit = truncatedpoisson._logpmf(x, mu, truncation)
+            logpmf = np.where(poisson_limit, limit, logpmf)
+        return logpmf
 
     def _pmf(self, x, mu, alpha, p, truncation):
         return np.exp(self._logpmf(x, mu, alpha, p, truncation))

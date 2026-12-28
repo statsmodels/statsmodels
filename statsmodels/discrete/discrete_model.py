@@ -5790,6 +5790,9 @@ class NegativeBinomialP(CountModel):
         internal use in Censored model, will be refactored or removed
         """
         alpha = params[-1]
+        if alpha == 0:
+            # the Poisson limit
+            return -np.expm1(-mu)
         p = self.parameterization
         # P(y = 0) = (1 + alpha * mu**(p - 1)) ** (-mu**(2 - p) / alpha)
         prob_nz = -np.expm1(-(mu ** (2 - p)) / alpha * np.log1p(alpha * mu ** (p - 1)))
@@ -6248,6 +6251,12 @@ class DiscreteResults(base.LikelihoodModelResults):
            of ``exp(x'b)``, which is not the mean of these models. Those of
            the linear predictor of the hurdle model use the covariance of the
            count model instead of the zero model.
+
+        .. versionchanged:: 0.16.0
+
+           The predictions and standard errors of the truncated and hurdle
+           models with an estimate of ``alpha = 0`` are those of the Poisson
+           limit. They were nan.
         """
         pred_kwds = kwargs
         # y_values is explicit so we can add it to the docstring
