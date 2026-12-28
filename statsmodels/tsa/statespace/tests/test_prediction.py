@@ -888,3 +888,17 @@ def test_prediction_results_forecasts_error_cov(information_set, means_first, en
     desired_cov = np.einsum("ij,jkt,lk->ilt", design, state_cov, design)
     desired_cov += mod["obs_cov"][:, :, None]
     assert_allclose(cov, desired_cov, rtol=1e-12)
+
+def test_se_mean_clamps_tiny_negative_variance():
+    # GH 7305: Floating-point dust around 0 in var_pred_mean (e.g. -1e-26)
+    # should clamp to 0.0 so se_mean and conf_int() don't return NaN.
+    from statsmodels.tsa.statespace.sarimax import SARIMAX
+
+    base = np.array([10.0, 20, 30, 40, 50, 60, 70, 80, 90, 100])
+    data = np.repeat(base[:, np.newaxis], 20, axis=1).T.ravel()[:100]
+    mod = SARIMAX(data, order=(10, 0, 10), seasonal_order=(0, 1, 0, 52))
+    res = mod.fit(disp=False)
+    fcast = res.get_forecast(5)
+
+    assert np.all(np.isfinite(fcast.se_mean))
+    assert np.all(np.isfinite(fcast.conf_int(alpha=0.5)))

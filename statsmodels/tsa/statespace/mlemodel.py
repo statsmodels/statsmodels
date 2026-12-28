@@ -6352,8 +6352,10 @@ class PredictionResults(pred.PredictionResults):
 
     @property
     def se_mean(self):
-        # Replace negative values with np.nan to avoid a RuntimeWarning
+        # Clamp tiny negative values from floating-point error to 0, and
+        # replace genuinely negative values with np.nan to avoid a RuntimeWarning
         var_pred_mean = self.var_pred_mean.copy()
+        var_pred_mean[(var_pred_mean < 0) & np.isclose(var_pred_mean, 0, atol=1e-12)] = 0.0
         var_pred_mean[var_pred_mean < 0] = np.nan
         if var_pred_mean.ndim == 1:
             se_mean = np.sqrt(var_pred_mean)
