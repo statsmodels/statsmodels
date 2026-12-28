@@ -3479,6 +3479,16 @@ class _MulticategoryGEEResults(GEEResults):
                 exog = np.asarray(exog)[:, None]
         return super()._transform_predict_exog(exog, transform=transform)
 
+    def _exog_offset_means(self):
+        # The means of the covariates and of the offset over the observations
+        # used in the fit, for plot_distribution. The offset is None if the
+        # model has none.
+        exog, offset = self.model._exog_fit()
+        exog = array_like(exog, "exog", ndim=2)
+        if offset is not None:
+            offset = array_like(offset, "offset", ndim=1).mean()
+        return exog.mean(0), offset
+
 
 def _drop_scale_params_doc(doc):
     # OrdinalGEE.fit and NominalGEE.fit have no ddof_scale, scaling_factor
@@ -4097,6 +4107,12 @@ class OrdinalGEEResults(_MulticategoryGEEResults):
            ``I(x ** 2)``, is no longer taken for the intercept of a
            threshold, which raised a ``ValueError``.
 
+        .. versionchanged:: 0.16.0
+
+           The probabilities use the link function of the family and the
+           offset of the model. The logistic function was used for every
+           link, and the offset was ignored.
+
         Parameters
         ----------
         ax : matplotlib.axes.Axes, optional
@@ -4108,7 +4124,7 @@ class OrdinalGEEResults(_MulticategoryGEEResults):
             fixed.  The values P(endog=y | exog) are plotted for all
             possible values of y, at the given exog value.  Variables
             not included in a dictionary are held fixed at the mean
-            value.
+            value, and so is the offset of the model, if it has one.
 
         Returns
         -------
@@ -4151,9 +4167,9 @@ class OrdinalGEEResults(_MulticategoryGEEResults):
                 {},
             ]
 
-        exog_means = self.model.exog.mean(0)
-        # The intercepts of the thresholds are the first columns
-        ix_icept = list(range(len(self.model.endog_values) - 1))
+        exog_means, offset = self._exog_offset_means()
+        # The names of the covariates follow those of the thresholds
+        exog_names = self.model.exog_names[self.model.ncut :]
 
         for ev in exog_values:
 
@@ -4161,32 +4177,15 @@ class OrdinalGEEResults(_MulticategoryGEEResults):
                 if k not in self.model.exog_names:
                     raise ValueError(f"{k} is not a variable in the model")
 
-            # Get the fitted probability for each level, at the given
-            # covariate values.
-            pr = []
-            for j in ix_icept:
+            # User-specified values, the other covariates at their means
+            exog = exog_means.copy()
+            for i, vn in enumerate(exog_names):
+                if vn in ev:
+                    exog[i] = ev[vn]
 
-                xp = np.zeros_like(self.params)
-                xp[j] = 1.0
-                for i, vn in enumerate(self.model.exog_names):
-                    if i in ix_icept:
-                        continue
-                    # User-specified value
-                    if vn in ev:
-                        xp[i] = ev[vn]
-                    # Mean value
-                    else:
-                        xp[i] = exog_means[i]
+            prob = self.model.predict(self.params, exog=exog[None, :], offset=offset)
 
-                p = 1 / (1 + np.exp(-np.dot(xp, self.params)))
-                pr.append(p)
-
-            pr.insert(0, 1)
-            pr.append(0)
-            pr = np.asarray(pr)
-            prd = -np.diff(pr)
-
-            ax.plot(self.model.endog_values, prd, "o-")
+            ax.plot(self.model.endog_values, prob[0], "o-")
 
         ax.set_xlabel("Response value")
         ax.set_ylabel("Probability")
@@ -4925,6 +4924,11 @@ class NominalGEEResults(_MulticategoryGEEResults):
            held fixed at their mean divided by the number of categories
            minus one.
 
+        .. versionchanged:: 0.16.0
+
+           The probabilities include the offset of the model, which was
+           ignored.
+
         Parameters
         ----------
         ax : matplotlib.axes.Axes, optional
@@ -4936,7 +4940,7 @@ class NominalGEEResults(_MulticategoryGEEResults):
             fixed.  The values P(endog=y | exog) are plotted for all
             possible values of y, at the given exog value.  Variables
             not included in a dictionary are held fixed at the mean
-            value.
+            value, and so is the offset of the model, if it has one.
 
         Returns
         -------
@@ -4979,17 +4983,11 @@ class NominalGEEResults(_MulticategoryGEEResults):
                 {},
             ]
 
-        link = self.model.family.link.inverse
-        ncut = self.model.family.ncut
-
-        k = int(self.model.exog.shape[1] / ncut)
-        # The first of the ncut rows of an observation holds its covariates
-        # in the first k columns
-        exog_means = self.model.exog[::ncut, 0:k].mean(0)
-        exog_names = self.model.exog_names[0:k]
+        exog_means, offset = self._exog_offset_means()
+        # The first block of columns of the expanded design has one column per
+        # covariate, named "name[category]"
+        exog_names = self.model.exog_names[: len(exog_means)]
         exog_names = [x.split("[")[0] for x in exog_names]
-
-        params = np.reshape(self.params, (ncut, len(self.params) // ncut))
 
         for ev in exog_values:
 
@@ -5002,11 +5000,9 @@ class NominalGEEResults(_MulticategoryGEEResults):
                 ii = exog_names.index(k)
                 exog[ii] = ev[k]
 
-            lpr = np.dot(params, exog)
-            pr = link(lpr)
-            pr = np.r_[pr, 1 - pr.sum()]
+            prob = self.model.predict(self.params, exog=exog[None, :], offset=offset)
 
-            ax.plot(self.model.endog_values, pr, "o-")
+            ax.plot(self.model.endog_values, prob[0], "o-")
 
         ax.set_xlabel("Response value")
         ax.set_ylabel("Probability")
