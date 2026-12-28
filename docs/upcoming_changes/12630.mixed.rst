@@ -1,0 +1,3 @@
+- ``wald_test`` and ``f_test`` of the ``MixedLM`` results accept restrictions
+  with one column per fixed effect, as ``t_test`` does. They raised a
+  ValueError. ``t_test`` accepts tuples ``(R, q)``. :pr:`12630`

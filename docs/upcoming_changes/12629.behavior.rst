@@ -1,0 +1,5 @@
+- The standard errors of ``ConditionalMNLogit`` are assigned to the correct
+  parameters. With at least two columns in ``exog`` and three categories,
+  ``bse``, ``tvalues``, ``pvalues``, ``conf_int`` and ``summary`` were wrong.
+  The rows and columns of ``cov_params`` are now ordered by category and then
+  by the columns of ``exog``, as in ``MNLogit``. :pr:`12629`

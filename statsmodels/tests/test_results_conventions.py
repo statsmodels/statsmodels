@@ -22,7 +22,11 @@ import pandas as pd
 from pandas.testing import assert_index_equal
 import pytest
 
-from statsmodels.discrete.conditional_models import ConditionalLogit, ConditionalPoisson
+from statsmodels.discrete.conditional_models import (
+    ConditionalLogit,
+    ConditionalMNLogit,
+    ConditionalPoisson,
+)
 from statsmodels.discrete.count_model import ZeroInflatedPoisson
 from statsmodels.discrete.discrete_model import (
     GeneralizedPoisson,
@@ -138,6 +142,9 @@ MODELS = {
     "ConditionalPoisson": lambda f: ConditionalPoisson(
         f(COUNT), f(X), groups=GROUPS
     ).fit(disp=0),
+    "ConditionalMNLogit": lambda f: ConditionalMNLogit(
+        f(LEVEL), f(X), groups=GROUPS
+    ).fit(start_params=np.zeros(4), disp=0),
     "OrderedModel": lambda f: OrderedModel(f(LEVEL), f(X)).fit(disp=0),
     "BetaModel": lambda f: BetaModel(f(PROPORTION), f(EXOG)).fit(disp=0),
     "PHReg": lambda f: PHReg(f(PROPORTION), f(X)).fit(),
@@ -167,25 +174,23 @@ OPTIMIZER = {"fit_history", "history", "mle_retvals", "mle_settings"}
 # Models without inference for params, or without params
 NO_INFERENCE = {"OLS-regularized", "ExponentialSmoothing", "VECM", "STL"}
 # The confidence intervals have an additional level for the equations
-CONF_INT_BY_EQUATION = {"MNLogit", "MultivariateLS"}
-# t_test raises, because the results do not have df_resid
-NO_T_TEST = {"ConditionalLogit", "ConditionalPoisson", "MarkovRegression"}
+CONF_INT_BY_EQUATION = {"MNLogit", "ConditionalMNLogit", "MultivariateLS"}
+# f_test raises, because the results do not have df_resid
+NO_F_TEST = {"ConditionalLogit", "ConditionalPoisson", "MarkovRegression"}
 
 # Arrays with one row for each observation or parameter that have no labels with
 # pandas data. Remove an attribute from this list after adding the labels.
-GENERIC_MLE = {"bsejac", "bsejhj", "covjac", "covjhj", "hessv", "score_obsv"}
 UNLABELLED = {
     "OLS": {"eigenvals"},
-    "OLS-HC1": {"eigenvals", "het_scale"},
+    "OLS-HC1": {"eigenvals"},
     "WLS": {"eigenvals"},
     "GLS": {"eigenvals"},
     "GLSAR": {"eigenvals"},
     "QuantReg": {"eigenvals"},
-    "RecursiveLS": {"llf_obs", "llf_recursive_obs", "resid_recursive"},
-    "MultivariateLS": {"resid_distance"},
+    "RecursiveLS": {"llf_obs", "llf_recursive_obs"},
     "Logit-l1": {"trimmed"},
-    "OrderedModel": {"endog", "exog"} | GENERIC_MLE,
-    "BetaModel": {"endog", "exog"} | GENERIC_MLE,
+    "OrderedModel": {"endog", "exog"},
+    "BetaModel": {"endog", "exog"},
     # no labels at all
     "PHReg": {
         "bse",
@@ -308,7 +313,7 @@ def test_hypothesis_tests(name, convert):
     res, members = fit(name, convert)
     if not hasattr(res, "t_test") or np.ndim(members["params"]) != 1:
         pytest.skip("no t_test for a vector of parameters")
-    assert hasattr(res, "df_resid") == (name not in NO_T_TEST)
+    assert hasattr(res, "df_resid") == (name not in NO_F_TEST)
     k_params = len(members["params"])
     # the t_test of MixedLM is for the fixed effects
     k_effects = len(members.get("fe_params", members["params"]))
@@ -316,8 +321,10 @@ def test_hypothesis_tests(name, convert):
         joint = res.wald_test(np.eye(j, k_params), scalar=True)
         assert type(joint.statistic) is float
         assert type(joint.pvalue) is float
-        if name in NO_T_TEST:
-            continue
+        if name not in NO_F_TEST:
+            f_test = res.f_test(np.eye(j, k_params))
+            assert type(f_test.pvalue) is float
+            assert np.isfinite(f_test.pvalue)
         test = res.t_test(np.eye(j, k_effects))
         for attr in ("effect", "sd", "statistic", "tvalue", "pvalue"):
             assert_equal(np.shape(getattr(test, attr)), (j,), err_msg=attr)

@@ -318,6 +318,9 @@ class DiscreteModel(base.LikelihoodModel):
         super().__init__(endog, exog, **kwargs)
         self.raise_on_perfect_prediction = False  # keep for backwards compat
         self.k_extra = 0
+        # True if the last parameter is a dispersion parameter and the
+        # log-likelihood is nan if it is negative
+        self._nonnegative_alpha = False
 
     def initialize(self):
         """
@@ -547,6 +550,9 @@ class DiscreteModel(base.LikelihoodModel):
         kwargs["auto_trim_tol"] = auto_trim_tol
         kwargs["qc_tol"] = qc_tol
         kwargs["qc_verbose"] = qc_verbose
+        if self._nonnegative_alpha:
+            kwargs["lower"] = np.full(len(self.exog_names), -np.inf)
+            kwargs["lower"][-1] = 0
 
         # Define default keyword arguments to be passed to super(...).fit()
         if maxiter == "defined_by_method":
@@ -587,13 +593,17 @@ class DiscreteModel(base.LikelihoodModel):
         """
         Computes cov_params on a reduced parameter space
         corresponding to the nonzero parameters resulting from the
-        l1 regularized fit.
+        l1 regularized fit. A parameter on its lower bound is also left out,
+        since the likelihood may not be defined on the other side of it.
 
         Returns a full cov_params matrix, with entries corresponding
         to zero'd values set to np.nan.
         """
-        H = likelihood_model.hessian(xopt)
-        trimmed = retvals["trimmed"]
+        at_bound = retvals.get("at_bound", False)
+        # numerical derivatives across a bound can be nan and are not used
+        with np.errstate(**({"invalid": "ignore"} if np.any(at_bound) else {})):
+            H = likelihood_model.hessian(xopt)
+        trimmed = retvals["trimmed"] | at_bound
         nz_idx = np.nonzero(~trimmed)[0]
         nnz_params = (~trimmed).sum()
         if nnz_params > 0:
@@ -1216,7 +1226,7 @@ class CountModel(DiscreteModel):
         check_rank=True,
         **kwargs,
     ):
-        self._check_kwargs(kwargs)
+        self._check_kwargs(kwargs, self._row_inputs)
         from statsmodels.base.data import _match_extra_rows
 
         extras = _match_extra_rows(
@@ -1279,6 +1289,19 @@ class CountModel(DiscreteModel):
 
         if exposure is not None and exposure.shape[0] != endog.shape[0]:
             raise ValueError("exposure is not the same length as endog")
+
+    def _exposure_main(self):
+        """
+        Exposure in the original scale for creating the underlying model.
+
+        ``CountModel.__init__`` stores the log of exposure, but the count
+        models that truncated and zero-inflated models use for the main
+        distribution take exposure on the original scale and log it again.
+        """
+        exposure = getattr(self, "exposure", None)
+        if exposure is not None:
+            exposure = np.exp(exposure)
+        return exposure
 
     def _get_init_kwds(self):
         # this is a temporary fixup because exposure has been transformed
@@ -1467,20 +1490,26 @@ class CountModel(DiscreteModel):
         if not skip_hessian:
             self._cov_params_from_hessian(mlefit._results)
 
-    def _cov_params_from_hessian(self, results):
+    def _cov_params_from_hessian(self, results, drop_last=False):
         """
         Set normalized_cov_params of results from the Hessian at its params
 
         As ``LikelihoodModel.fit`` does, the covariance is the inverse of the
         negative Hessian if that is positive definite. Otherwise a
         HessianInversionWarning is issued and the covariance is not changed.
+        If ``drop_last`` is True, the last parameter is held fixed and its
+        entries in the covariance are nan.
         """
         hessian = -1 * self.hessian(results.params)
+        if drop_last:
+            hessian = hessian[:-1, :-1]
         if np.all(np.isfinite(hessian)):
             eigvals, eigvecs = np.linalg.eigh(hessian)
             if np.min(eigvals) > 0:
                 hinv = eigvecs.dot(np.diag(1.0 / eigvals)).dot(eigvecs.T)
                 hinv = np.asfortranarray((hinv + hinv.T) / 2.0)
+                if drop_last:
+                    hinv = np.pad(hinv, (0, 1), constant_values=np.nan)
                 results.normalized_cov_params = hinv
                 return
         warnings.warn(
@@ -4350,6 +4379,7 @@ class NegativeBinomial(CountModel):
         if loglike_method in ["nb2", "nb1"]:
             self.exog_names.append("alpha")
             self.k_extra = 1
+            self._nonnegative_alpha = True
         else:
             self.k_extra = 0
         # store keys for extras if we need to recreate model instance
@@ -5148,6 +5178,7 @@ class NegativeBinomialP(CountModel):
         self.exog_names.append("alpha")
         self.k_extra = 1
         self._transparams = False
+        self._nonnegative_alpha = True
 
     def _get_init_kwds(self):
         kwds = super()._get_init_kwds()
@@ -5780,6 +5811,9 @@ class NegativeBinomialP(CountModel):
         internal use in Censored model, will be refactored or removed
         """
         alpha = params[-1]
+        if alpha == 0:
+            # the Poisson limit
+            return -np.expm1(-mu)
         p = self.parameterization
         # P(y = 0) = (1 + alpha * mu**(p - 1)) ** (-mu**(2 - p) / alpha)
         prob_nz = -np.expm1(-(mu ** (2 - p)) / alpha * np.log1p(alpha * mu ** (p - 1)))
@@ -6238,6 +6272,12 @@ class DiscreteResults(base.LikelihoodModelResults):
            of ``exp(x'b)``, which is not the mean of these models. Those of
            the linear predictor of the hurdle model use the covariance of the
            count model instead of the zero model.
+
+        .. versionchanged:: 0.16.0
+
+           The predictions and standard errors of the truncated and hurdle
+           models with an estimate of ``alpha = 0`` are those of the Poisson
+           limit. They were nan.
         """
         pred_kwds = kwargs
         # y_values is explicit so we can add it to the docstring

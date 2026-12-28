@@ -697,7 +697,7 @@ def test_cusum():
     # equivalence
     d = res.nobs_diffuse
     cusum = res.cusum * np.std(res.resid_recursive[d:], ddof=1)
-    cusum -= res.resid_recursive[d]
+    cusum -= res.resid_recursive.iloc[d]
     cusum /= np.std(res.resid_recursive[d + 1 :], ddof=1)
     cusum = cusum[1:]
     assert_allclose(cusum, results_stata.iloc[3:]["cusum"], atol=1e-6, rtol=1e-5)
@@ -1422,3 +1422,24 @@ def test_rsquared_zero_endog(exog):
     assert res.ssr == 0
     with np.errstate(divide="ignore", invalid="ignore"):
         assert np.isnan(res.rsquared)
+
+
+@pytest.mark.parametrize("periods", [1, 3])
+def test_resid_recursive_labels(periods):
+    # a Series with pandas data, also after extending by one observation
+    index = pd.period_range("2000-01", periods=30, freq="M")
+    rng = np.random.default_rng(0)
+    new_exog = pd.DataFrame({"const": 1.0, "x": rng.normal(size=30)}, index=index)
+    new_endog = pd.Series(new_exog["x"] + rng.normal(size=30), name="y")
+    n = 30 - periods
+    res = RecursiveLS(new_endog.iloc[:n], new_exog.iloc[:n]).fit()
+    ext = res.extend(new_endog.iloc[n:], exog=new_exog.iloc[n:])
+    for r, expected in ((res, index[:n]), (ext, index[n:])):
+        assert isinstance(r.resid_recursive, pd.Series)
+        pd.testing.assert_index_equal(r.resid_recursive.index, expected)
+        assert_allclose(r.resid_recursive, r._results.resid_recursive, rtol=1e-12)
+        # the dtype was object with one observation
+        assert r.resid.dtype == r.fittedvalues.dtype == float
+
+    res = RecursiveLS(new_endog.to_numpy(), new_exog.to_numpy()).fit()
+    assert type(res.resid_recursive) is np.ndarray
