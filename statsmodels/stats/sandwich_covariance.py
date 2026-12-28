@@ -412,6 +412,38 @@ def cov_hc3(results):
     return cov_hc3_
 
 
+def _hessian_inv(results):
+    """
+    Inverse Hessian of a model, without a dispersion parameter held at 0
+
+    Parameters
+    ----------
+    results : result instance
+        A results instance without wrapper. If its model defines
+        ``_alpha_index``, the positions of the parameters that must not be
+        negative, those that are exactly 0 are on the bound.
+
+    Returns
+    -------
+    ndarray (k_params, k_params)
+        The inverse of the Hessian of the parameters that are not on the
+        bound. The rows and columns of the others are nan.
+    """
+    params = np.asarray(results.params)
+    hessian = np.asarray(results.model.hessian(results.params))
+    fixed = np.zeros(len(hessian), dtype=bool)
+    if hasattr(results.model, "_alpha_index"):
+        index = results.model._alpha_index()
+        fixed[index] = params[index] == 0
+    if not fixed.any():
+        return np.linalg.inv(hessian)
+
+    free = np.ix_(~fixed, ~fixed)
+    hessian_inv = np.full_like(hessian, np.nan)
+    hessian_inv[free] = np.linalg.inv(hessian[free])
+    return hessian_inv
+
+
 def _get_sandwich_arrays(results, cov_type=""):
     """
     Helper function to get scores from results
@@ -435,7 +467,8 @@ def _get_sandwich_arrays(results, cov_type=""):
         The observation-wise score/jacobian array.
     hessian_inv : ndarray
         The inverse Hessian, or an equivalent normalized covariance, used
-        as the bread of the sandwich.
+        as the bread of the sandwich. The rows and columns of parameters
+        that are held fixed on the bound of the parameter space are nan.
     nobs : float
         The number of observations used in the small sample correction
         factor. This is the number of rows of ``xu``, or, for a model fitted
@@ -472,10 +505,10 @@ def _get_sandwich_arrays(results, cov_type=""):
         # assume we have a results instance
         if hasattr(results.model, "jac"):
             xu = results.model.jac(results.params)
-            hessian_inv = np.linalg.inv(results.model.hessian(results.params))
+            hessian_inv = _hessian_inv(results)
         elif hasattr(results.model, "score_obs"):
             xu = results.model.score_obs(results.params)
-            hessian_inv = np.linalg.inv(results.model.hessian(results.params))
+            hessian_inv = _hessian_inv(results)
         else:
             xu = results.model.wexog * results.wresid[:, None]
 
@@ -616,7 +649,9 @@ def _HCCM2(hessian_inv, scale):
     ----------
     hessian_inv : ndarray (k_vars, k_vars)
        inverse Hessian, i.e., (X'X)^(-1), usually
-       results.normalized_cov_params
+       results.normalized_cov_params. Parameters with only nan in their
+       row are held fixed. They do not affect the covariance of the others,
+       and their own is nan.
     scale : ndarray (k_vars, k_vars)
        scale matrix
 
@@ -630,6 +665,12 @@ def _HCCM2(hessian_inv, scale):
         scale = scale[:, None]
 
     xxi = hessian_inv
+    fixed = np.isnan(xxi).all(axis=1)
+    if fixed.any():
+        free = np.ix_(~fixed, ~fixed)
+        H = np.full_like(xxi, np.nan)
+        H[free] = xxi[free] @ scale[free] @ xxi[free].T
+        return H
     H = np.dot(np.dot(xxi, scale), xxi.T)
     return H
 

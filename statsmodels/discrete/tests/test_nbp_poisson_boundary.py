@@ -39,6 +39,7 @@ from statsmodels.discrete.truncated_model import (
     TruncatedLFNegativeBinomialP,
     TruncatedLFPoisson,
 )
+from statsmodels.stats.sandwich_covariance import cov_cluster
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, HessianInversionWarning
 from statsmodels.tools.tools import add_constant
 
@@ -992,8 +993,8 @@ def test_truncated_get_prediction_poisson_limit(
 
 
 def test_truncated_get_prediction_poisson_limit_robust():
-    # With a robust covariance alpha has a variance, but its numerical
-    # derivative at 0 made the standard errors up to 1000 times too large
+    # The numerical derivative with respect to alpha at 0 is not accurate. It
+    # made the standard errors up to 1000 times too large
     rng = np.random.default_rng(1)
     exog = np.column_stack([np.ones(600), rng.normal(size=600)])
     endog = rng.poisson(np.exp(0.6 + 0.3 * exog[:, 1]))
@@ -1005,4 +1006,87 @@ def test_truncated_get_prediction_poisson_limit_robust():
         kwds = {"y_values": [1, 2, 3]} if which == "prob" else {}
         se = res.get_prediction(exog[:3], which=which, **kwds).se
         expected = res_poisson.get_prediction(exog[:3], which=which, **kwds).se
-        assert_allclose(se, expected, rtol=0.25)
+        assert_allclose(se, expected, rtol=1e-3)
+
+
+def _truncated_limit_data():
+    # underdispersed counts, the estimate of alpha is 0
+    rng = np.random.default_rng(1)
+    exog = np.column_stack([np.ones(600), rng.normal(size=600)])
+    endog = rng.binomial(6, np.minimum(np.exp(0.6 + 0.3 * exog[:, 1]) / 6, 0.95))
+    return endog[endog > 0], exog[endog > 0]
+
+
+@pytest.mark.parametrize(
+    "cov_type, cov_kwds",
+    [
+        ("HC0", {}),
+        ("HAC", {"maxlags": 3}),
+        ("cluster", {"groups": "unit"}),
+        ("cluster", {"groups": "both"}),
+        ("hac-panel", {"groups": "unit", "maxlags": 2}),
+        ("hac-groupsum", {"time": "time", "maxlags": 2}),
+    ],
+    ids=["HC0", "HAC", "cluster", "cluster-2way", "hac-panel", "hac-groupsum"],
+)
+def test_truncated_robust_cov_poisson_limit(cov_type, cov_kwds):
+    # The sandwich counted alpha as free, although its score is not 0 on the
+    # bound, and the standard errors could be several times too large
+    endog, exog = _truncated_limit_data()
+    index = np.arange(len(endog))
+    labels = {"unit": index // 20, "time": index % 20}
+    labels["both"] = np.column_stack([labels["unit"], labels["time"]])
+    cov_kwds = {
+        key: labels[value] if isinstance(value, str) else value
+        for key, value in cov_kwds.items()
+    }
+    cov_kwds["use_correction"] = False
+    if cov_type == "HC0":
+        cov_kwds = {}
+    res, res_poisson = (
+        model_class(endog, exog).fit(
+            disp=0, maxiter=300, cov_type=cov_type, cov_kwds=dict(cov_kwds)
+        )
+        for model_class in (TruncatedLFNegativeBinomialP, TruncatedLFPoisson)
+    )
+    assert res.params[-1] == 0
+    assert_allclose(res.cov_params()[:-1, :-1], res_poisson.cov_params(), rtol=1e-4)
+    assert np.isnan(res.cov_params()[-1]).all()
+    assert np.isnan(res.cov_params()[:, -1]).all()
+
+    # alpha does not affect the tests of the other parameters
+    tt = res.t_test(np.eye(3)[:2])
+    assert_allclose(tt.sd, res_poisson.bse, rtol=1e-4)
+    wald = res.wald_test(np.eye(3)[:2])
+    expected = res_poisson.wald_test(np.eye(2))
+    assert_allclose(wald.statistic, expected.statistic, rtol=1e-4)
+
+
+def test_truncated_cov_cluster_function_poisson_limit():
+    # the functions keep the shape of the covariance
+    endog, exog = _truncated_limit_data()
+    groups = np.arange(len(endog)) % 40
+    res = TruncatedLFNegativeBinomialP(endog, exog).fit(disp=0, maxiter=300)
+    res_poisson = TruncatedLFPoisson(endog, exog).fit(disp=0, maxiter=300)
+    cov = cov_cluster(res, groups, use_correction=False)
+    assert cov.shape == (3, 3)
+    expected = cov_cluster(res_poisson, groups, use_correction=False)
+    assert_allclose(cov[:-1, :-1], expected, rtol=1e-4)
+    assert np.isnan(cov[-1]).all()
+
+
+def test_truncated_robust_cov_overdispersed():
+    # alpha > 0 is a free parameter
+    rng = np.random.default_rng(0)
+    exog = np.column_stack([np.ones(600), rng.normal(size=600)])
+    mean = np.exp(0.6 + 0.3 * exog[:, 1])
+    endog = rng.poisson(mean * rng.gamma(1, 1, size=600))
+    endog, exog = endog[endog > 0], exog[endog > 0]
+    res = TruncatedLFNegativeBinomialP(endog, exog).fit(
+        disp=0, maxiter=300, cov_type="HC0"
+    )
+    assert res.params[-1] > 0.1
+    score_obs = res.model.score_obs(res.params)
+    hessian_inv = np.linalg.inv(res.model.hessian(res.params))
+    expected = hessian_inv @ score_obs.T @ score_obs @ hessian_inv
+    assert_allclose(res.cov_params(), expected, rtol=1e-8)
