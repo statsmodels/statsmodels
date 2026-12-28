@@ -173,19 +173,17 @@ NO_F_TEST = {"ConditionalLogit", "ConditionalPoisson", "MarkovRegression"}
 
 # Arrays with one row for each observation or parameter that have no labels with
 # pandas data. Remove an attribute from this list after adding the labels.
-GENERIC_MLE = {"bsejac", "bsejhj", "covjac", "covjhj", "hessv", "score_obsv"}
 UNLABELLED = {
     "OLS": {"eigenvals"},
-    "OLS-HC1": {"eigenvals", "het_scale"},
+    "OLS-HC1": {"eigenvals"},
     "WLS": {"eigenvals"},
     "GLS": {"eigenvals"},
     "GLSAR": {"eigenvals"},
     "QuantReg": {"eigenvals"},
-    "RecursiveLS": {"llf_obs", "llf_recursive_obs", "resid_recursive"},
-    "MultivariateLS": {"resid_distance"},
+    "RecursiveLS": {"llf_obs", "llf_recursive_obs"},
     "Logit-l1": {"trimmed"},
-    "OrderedModel": {"endog", "exog"} | GENERIC_MLE,
-    "BetaModel": {"endog", "exog"} | GENERIC_MLE,
+    "OrderedModel": {"endog", "exog"},
+    "BetaModel": {"endog", "exog"},
     # no labels at all
     "PHReg": {
         "bse",

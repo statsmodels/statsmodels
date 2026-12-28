@@ -3204,12 +3204,26 @@ class ResultMixin:
 
     @cache_readonly
     def score_obsv(self):
-        """Cached Jacobian of log-likelihood"""
+        """
+        Cached Jacobian of log-likelihood
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
+        """
         return self.model.score_obs(self.params)
 
     @cache_readonly
     def hessv(self):
-        """Cached Hessian of log-likelihood"""
+        """
+        Cached Hessian of log-likelihood
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
+        """
         return self.model.hessian(self.params)
 
     @cache_readonly
@@ -3217,6 +3231,11 @@ class ResultMixin:
         """
         Covariance of parameters based on outer product of jacobian of
         log-likelihood
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
         """
         #  if not hasattr(self, '_results'):
         #      raise ValueError('need to call fit first')
@@ -3233,6 +3252,11 @@ class ResultMixin:
         dot product of Hessian, Jacobian, Jacobian, Hessian of likelihood
 
         name should be covhjh
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
         """
         jacv = self.score_obsv
         hessv = self.hessv
@@ -3242,12 +3266,26 @@ class ResultMixin:
 
     @cache_readonly
     def bsejhj(self):
-        """Standard deviation of parameter estimates based on covHJH"""
+        """
+        Standard deviation of parameter estimates based on covHJH
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
+        """
         return np.sqrt(np.diag(self.covjhj))
 
     @cache_readonly
     def bsejac(self):
-        """Standard deviation of parameter estimates based on covjac"""
+        """
+        Standard deviation of parameter estimates based on covjac
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
+        """
         return np.sqrt(np.diag(self.covjac))
 
     def bootstrap(self, nrep=100, method="nm", disp=0, store=1, rng=None):
