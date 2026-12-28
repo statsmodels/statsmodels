@@ -194,19 +194,6 @@ class TruncatedLFGeneric(_CountFitMixin, CountModel):
         self._init_keys.extend(["truncation"])
         self._null_drop_keys = []
 
-    def _exposure_main(self):
-        """
-        Exposure in the original scale for creating the underlying model.
-
-        ``CountModel.__init__`` stores the log of exposure, but the count
-        models used for the untruncated distribution take exposure on the
-        original scale and log it again.
-        """
-        exposure = getattr(self, "exposure", None)
-        if exposure is not None:
-            exposure = np.exp(exposure)
-        return exposure
-
     def _truncated_models(self):
         # The main model for each of the truncated counts as endog
         # TODO: can we rewrite this without creating new models

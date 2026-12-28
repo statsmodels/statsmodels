@@ -1218,7 +1218,7 @@ class CountModel(DiscreteModel):
         check_rank=True,
         **kwargs,
     ):
-        self._check_kwargs(kwargs)
+        self._check_kwargs(kwargs, self._row_inputs)
         from statsmodels.base.data import _match_extra_rows
 
         extras = _match_extra_rows(
@@ -1281,6 +1281,19 @@ class CountModel(DiscreteModel):
 
         if exposure is not None and exposure.shape[0] != endog.shape[0]:
             raise ValueError("exposure is not the same length as endog")
+
+    def _exposure_main(self):
+        """
+        Exposure in the original scale for creating the underlying model.
+
+        ``CountModel.__init__`` stores the log of exposure, but the count
+        models that truncated and zero-inflated models use for the main
+        distribution take exposure on the original scale and log it again.
+        """
+        exposure = getattr(self, "exposure", None)
+        if exposure is not None:
+            exposure = np.exp(exposure)
+        return exposure
 
     def _get_init_kwds(self):
         # this is a temporary fixup because exposure has been transformed
