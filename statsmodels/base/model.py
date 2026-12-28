@@ -2305,16 +2305,15 @@ class LikelihoodModelResults(Results):
         _sd = np.sqrt(np.diag(self.cov_params(r_matrix=r_matrix, cov_p=cov_p)))
         _t = (_effect - q_matrix) * recipr(_sd)
 
-        df_resid = getattr(self, "df_resid_inference", self.df_resid)
-
         if use_t:
+            df_resid = getattr(self, "df_resid_inference", self.df_resid)
             return ContrastResults(effect=_effect, t=_t, sd=_sd, df_denom=df_resid)
         else:
+            # do not use df_resid, some results do not have it
             return ContrastResults(
                 effect=_effect,
                 statistic=_t,
                 sd=_sd,
-                df_denom=df_resid,
                 distribution="norm",
             )
 
@@ -2370,6 +2369,11 @@ class LikelihoodModelResults(Results):
         is assumed invertible. Here, pX is the generalized inverse of the
         design matrix of the model. There can be problems in non-OLS models
         where the rank of the covariance of the noise is not full.
+
+        .. versionchanged:: 0.16.0
+
+           The p-value of the F test is that of the chi-square test if the
+           residual degrees of freedom are infinite. Before, it was nan.
 
         Examples
         --------
@@ -2496,6 +2500,11 @@ class LikelihoodModelResults(Results):
         is assumed invertible. Here, pX is the generalized inverse of the
         design matrix of the model. There can be problems in non-OLS models
         where the rank of the covariance of the noise is not full.
+
+        .. versionchanged:: 0.16.0
+
+           The p-value of the F test is that of the chi-square test if the
+           residual degrees of freedom are infinite. Before, it was nan.
 
         .. versionchanged:: 0.16.0
 
@@ -3195,12 +3204,26 @@ class ResultMixin:
 
     @cache_readonly
     def score_obsv(self):
-        """Cached Jacobian of log-likelihood"""
+        """
+        Cached Jacobian of log-likelihood
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
+        """
         return self.model.score_obs(self.params)
 
     @cache_readonly
     def hessv(self):
-        """Cached Hessian of log-likelihood"""
+        """
+        Cached Hessian of log-likelihood
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
+        """
         return self.model.hessian(self.params)
 
     @cache_readonly
@@ -3208,6 +3231,11 @@ class ResultMixin:
         """
         Covariance of parameters based on outer product of jacobian of
         log-likelihood
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
         """
         #  if not hasattr(self, '_results'):
         #      raise ValueError('need to call fit first')
@@ -3224,6 +3252,11 @@ class ResultMixin:
         dot product of Hessian, Jacobian, Jacobian, Hessian of likelihood
 
         name should be covhjh
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
         """
         jacv = self.score_obsv
         hessv = self.hessv
@@ -3233,12 +3266,26 @@ class ResultMixin:
 
     @cache_readonly
     def bsejhj(self):
-        """Standard deviation of parameter estimates based on covHJH"""
+        """
+        Standard deviation of parameter estimates based on covHJH
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
+        """
         return np.sqrt(np.diag(self.covjhj))
 
     @cache_readonly
     def bsejac(self):
-        """Standard deviation of parameter estimates based on covjac"""
+        """
+        Standard deviation of parameter estimates based on covjac
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
+        """
         return np.sqrt(np.diag(self.covjac))
 
     def bootstrap(self, nrep=100, method="nm", disp=0, store=1, rng=None):

@@ -29,6 +29,7 @@ from statsmodels.discrete.truncated_model import (
 )
 from statsmodels.miscmodels.ordinal_model import OrderedModel
 from statsmodels.othermod.betareg import BetaModel
+from statsmodels.regression.quantile_regression import QuantRegSmoothed
 
 NOBS = 300
 RNG = np.random.default_rng(0)
@@ -182,3 +183,34 @@ def test_arrays_stay_arrays():
     for name in ("resid_response", "resid_pearson", "fittedvalues", "im_ratio"):
         assert type(getattr(res, name)) is np.ndarray
     assert res.conf_int().shape == (2, 2, 2)
+
+
+@pytest.mark.parametrize(
+    "fit",
+    [
+        lambda f: OrderedModel(f(COUNTS.clip(upper=2)), f(EXOG[["x1"]])).fit(
+            method="bfgs", disp=0
+        ),
+        lambda f: BetaModel(f(PROPORTION), f(EXOG), exog_precision=f(EXOG)).fit(disp=0),
+        lambda f: QuantRegSmoothed(f(PROPORTION), f(EXOG)).fit(),
+    ],
+    ids=["OrderedModel", "BetaModel", "QuantRegSmoothed"],
+)
+def test_generic_likelihood(fit):
+    res = fit(lambda x: x)
+    names = res.params.index
+    for name in ("hessv", "covjac", "covjhj"):
+        _check_cov(res, name)
+    for name in ("bsejac", "bsejhj"):
+        value = getattr(res, name)
+        assert isinstance(value, pd.Series)
+        assert_index_equal(value.index, names)
+        assert_allclose(value, getattr(res._results, name), rtol=1e-12)
+    # one row for each observation and one column for each parameter
+    assert_index_equal(res.score_obsv.index, INDEX)
+    assert_index_equal(res.score_obsv.columns, names)
+    assert_allclose(res.score_obsv, res._results.score_obsv, rtol=1e-12)
+
+    res = fit(np.asarray)
+    for name in ("hessv", "covjac", "covjhj", "bsejac", "bsejhj", "score_obsv"):
+        assert type(getattr(res, name)) is np.ndarray, name

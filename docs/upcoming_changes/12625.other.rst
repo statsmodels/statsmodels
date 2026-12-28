@@ -1,0 +1,3 @@
+- ``t_test`` works for the results of ``ConditionalLogit``,
+  ``ConditionalPoisson`` and the Markov switching models. It raised an
+  ``AttributeError`` for ``df_resid``. :pr:`12625`

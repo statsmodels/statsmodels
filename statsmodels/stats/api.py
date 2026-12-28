@@ -174,6 +174,7 @@ from .sandwich_covariance import (
     cov_white_simple,
     se_cov,
     weights_bartlett,
+    weights_quadratic_spectral,
     weights_uniform,
 )
 from .stattools import durbin_watson, jarque_bera, omni_normtest
@@ -350,6 +351,7 @@ __all__ = [
     "vif",
     "vif_ridge",
     "weights_bartlett",
+    "weights_quadratic_spectral",
     "weights_uniform",
     "wellek_to_f2",
     "zconfint",

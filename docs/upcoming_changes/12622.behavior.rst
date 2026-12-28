@@ -1,0 +1,6 @@
+- ``OrdinalGEEResults.plot_distribution`` uses the link function of the family
+  and the offset of the model, and ``NominalGEEResults.plot_distribution`` uses
+  the offset. The logistic function was used for every link and the offset was
+  ignored, so the plotted probabilities were wrong for an ordinal model with
+  another link and for models with an offset. The offset is held at its mean.
+  Other plots are unchanged. :issue:`12621`, :pr:`12622`

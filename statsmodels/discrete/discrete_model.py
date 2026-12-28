@@ -316,6 +316,9 @@ class DiscreteModel(base.LikelihoodModel):
         super().__init__(endog, exog, **kwargs)
         self.raise_on_perfect_prediction = False  # keep for backwards compat
         self.k_extra = 0
+        # True if the last parameter is a dispersion parameter and the
+        # log-likelihood is nan if it is negative
+        self._nonnegative_alpha = False
 
     def initialize(self):
         """
@@ -545,6 +548,9 @@ class DiscreteModel(base.LikelihoodModel):
         kwargs["auto_trim_tol"] = auto_trim_tol
         kwargs["qc_tol"] = qc_tol
         kwargs["qc_verbose"] = qc_verbose
+        if self._nonnegative_alpha:
+            kwargs["lower"] = np.full(len(self.exog_names), -np.inf)
+            kwargs["lower"][-1] = 0
 
         # Define default keyword arguments to be passed to super(...).fit()
         if maxiter == "defined_by_method":
@@ -585,13 +591,17 @@ class DiscreteModel(base.LikelihoodModel):
         """
         Computes cov_params on a reduced parameter space
         corresponding to the nonzero parameters resulting from the
-        l1 regularized fit.
+        l1 regularized fit. A parameter on its lower bound is also left out,
+        since the likelihood may not be defined on the other side of it.
 
         Returns a full cov_params matrix, with entries corresponding
         to zero'd values set to np.nan.
         """
-        H = likelihood_model.hessian(xopt)
-        trimmed = retvals["trimmed"]
+        at_bound = retvals.get("at_bound", False)
+        # numerical derivatives across a bound can be nan and are not used
+        with np.errstate(**({"invalid": "ignore"} if np.any(at_bound) else {})):
+            H = likelihood_model.hessian(xopt)
+        trimmed = retvals["trimmed"] | at_bound
         nz_idx = np.nonzero(~trimmed)[0]
         nnz_params = (~trimmed).sum()
         if nnz_params > 0:
@@ -4342,6 +4352,7 @@ class NegativeBinomial(CountModel):
         if loglike_method in ["nb2", "nb1"]:
             self.exog_names.append("alpha")
             self.k_extra = 1
+            self._nonnegative_alpha = True
         else:
             self.k_extra = 0
         # store keys for extras if we need to recreate model instance
@@ -5140,6 +5151,7 @@ class NegativeBinomialP(CountModel):
         self.exog_names.append("alpha")
         self.k_extra = 1
         self._transparams = False
+        self._nonnegative_alpha = True
 
     def _get_init_kwds(self):
         kwds = super()._get_init_kwds()

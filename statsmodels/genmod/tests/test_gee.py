@@ -2491,6 +2491,150 @@ class TestGEE:
         with pytest.raises(ValueError, match=r"columns: C\(g\)\[T\.b\], C\(g\)\[T\.c\]"):
             res.plot_distribution(exog_values=[{"C(g)": 1}])
 
+    @staticmethod
+    def _plot_distribution_data(ncat):
+        # covariates whose means are not 0, and a skewed offset, whose mean is
+        # neither 0 nor its median
+        rng = np.random.default_rng(3916)
+        n = 600
+        exog = rng.standard_normal((n, 2)) + [0.3, -0.2]
+        exog = pd.DataFrame(exog, columns=["a", "b"])
+        offset = rng.exponential(0.8, n)
+        latent = exog.to_numpy() @ [1.0, -0.5] + offset + rng.logistic(size=n)
+        cuts = np.quantile(latent, np.arange(1, ncat) / ncat)
+        endog = np.digitize(latent, cuts)
+        groups = np.repeat(np.arange(n // 4), 4)
+        return endog, exog, groups, offset
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    @pytest.mark.parametrize(
+        "link, cdf, ncat, use_offset",
+        [
+            (families.links.Logit, stats.logistic.cdf, 4, True),
+            (families.links.Probit, stats.norm.cdf, 4, False),
+            (families.links.Probit, stats.norm.cdf, 2, True),
+            (families.links.Cauchy, stats.cauchy.cdf, 4, True),
+        ],
+    )
+    def test_ordinal_plot_distribution_link_offset(
+        self, link, cdf, ncat, use_offset, close_figures
+    ):
+        # The probabilities are those of the link of the family, with the
+        # offset of the model at its mean
+        endog, exog, groups, offset = self._plot_distribution_data(ncat)
+        if not use_offset:
+            offset = None
+        family = families.Binomial(link())
+        res = gee.OrdinalGEE(endog, exog, groups, family=family, offset=offset).fit()
+        fig = res.plot_distribution(exog_values=[{}, {"a": 1.0}])
+
+        icept, slopes = res.params.values[: ncat - 1], res.params.values[ncat - 1 :]
+        off_mean = offset.mean() if use_offset else 0.0
+        a_mean, b_mean = exog.mean(axis=0)
+        rows = [[a_mean, b_mean], [1.0, b_mean]]
+        for line, x in zip(fig.axes[0].lines, rows, strict=True):
+            prob_gt = cdf(icept + np.dot(x, slopes) + off_mean)
+            assert_allclose(line.get_ydata(), -np.diff(np.r_[1, prob_gt, 0]))
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    @pytest.mark.parametrize("ncat", [2, 4])
+    def test_nominal_plot_distribution_offset(self, ncat, close_figures):
+        # The offset of the model, at its mean, is added to the linear
+        # predictors of all categories except the largest, the baseline
+        endog, exog, groups, offset = self._plot_distribution_data(ncat)
+        exog = tools.add_constant(exog)
+        res = gee.NominalGEE(endog, exog, groups, offset=offset).fit()
+        fig = res.plot_distribution(exog_values=[{}, {"a": 1.0}])
+
+        coef = res.params.values.reshape(ncat - 1, 3)
+        _, a_mean, b_mean = exog.mean(axis=0)
+        rows = [[1.0, a_mean, b_mean], [1.0, 1.0, b_mean]]
+        for line, x in zip(fig.axes[0].lines, rows, strict=True):
+            expval = np.exp(coef @ x + offset.mean())
+            assert_allclose(line.get_ydata(), np.r_[expval, 1] / (1 + expval.sum()))
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    def test_ordinal_plot_distribution_negative(self, close_figures):
+        # The constraint a_0 - a_1 = -0.5 on the intercepts of the thresholds
+        # makes P(y = 1) = P(y > 0) - P(y > 1) negative
+        endog, exog, groups, _ = self._plot_distribution_data(3)
+        constraint = (np.array([[1.0, -1.0, 0.0, 0.0]]), np.array([-0.5]))
+        res = gee.OrdinalGEE(endog, exog, groups, constraint=constraint).fit()
+        with pytest.warns(ValueWarning, match="probabilities are negative"):
+            fig = res.plot_distribution()
+        assert fig.axes[0].lines[0].get_ydata()[1] < 0
+
+    @staticmethod
+    def _plot_distribution_lines(model_class, data):
+        # data has the columns y, a, b, off and groups
+        model = model_class(
+            data["y"],
+            data[["a", "b"]],
+            data["groups"],
+            offset=data["off"],
+            missing="drop",
+        )
+        fig = model.fit().plot_distribution(exog_values=[{}, {"a": 1.0}])
+        return np.array([line.get_ydata() for line in fig.axes[0].lines])
+
+    @staticmethod
+    def _plot_distribution_frame():
+        # small non-negative integers, which all dtypes hold exactly
+        rng = np.random.default_rng(7351)
+        n = 400
+        data = pd.DataFrame(
+            {
+                "a": rng.integers(0, 2, n),
+                "b": rng.integers(0, 2, n),
+                "off": rng.integers(0, 2, n),
+            },
+            dtype=np.float64,
+        )
+        latent = data["a"] - 0.5 * data["b"] + data["off"] + rng.logistic(size=n)
+        data["y"] = np.digitize(latent, [0.0, 1.5])
+        data["groups"] = np.repeat(np.arange(n // 4), 4)
+        return data
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+    def test_plot_distribution_missing(self, model_class, close_figures):
+        # The means are those of the observations used in the fit, without
+        # those dropped for a missing covariate or offset
+        data = self._plot_distribution_frame()
+        data.loc[::7, "a"] = np.nan
+        data.loc[3::11, "off"] = np.nan
+        result = self._plot_distribution_lines(model_class, data)
+        expected = self._plot_distribution_lines(model_class, data.dropna())
+        assert_allclose(result, expected)
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    @pytest.mark.parametrize("dtype", [bool, np.int8, np.uint8, np.intp, np.float32])
+    def test_plot_distribution_dtypes(self, dtype, close_figures):
+        # The results are those of float64 data. OrdinalGEE and NominalGEE
+        # share the code that computes the means.
+        data = self._plot_distribution_frame()
+        expected = self._plot_distribution_lines(gee.OrdinalGEE, data)
+        data = data.astype({"a": dtype, "b": dtype, "off": dtype})
+        result = self._plot_distribution_lines(gee.OrdinalGEE, data)
+        # rtol: the means are computed in double precision for every dtype
+        assert_allclose(result, expected, rtol=1e-12)
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    def test_plot_distribution_nullable(self, nullable_dtype, close_figures):
+        data = self._plot_distribution_frame()
+        data.loc[::7, "a"] = np.nan
+        data.loc[3::11, "off"] = np.nan
+        expected = self._plot_distribution_lines(gee.OrdinalGEE, data)
+        data = data.astype(dict.fromkeys(["a", "b", "off"], nullable_dtype))
+        result = self._plot_distribution_lines(gee.OrdinalGEE, data)
+        assert_allclose(result, expected)
+
     def test_poisson(self):
         # library(gee)
         # Z = read.csv("results/gee_poisson_1.csv", header=FALSE)
