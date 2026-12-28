@@ -559,10 +559,15 @@ def test_weights_quadratic_spectral():
 
 
 def test_weights_quadratic_spectral_near_zero():
-    # the series and the formula agree where they meet, z = 0.1
-    bandwidth = 12 * np.pi * np.array([1 + 1e-8, 1 - 1e-8])
+    # the series and the formula agree where they meet, z = 0.1. The weight
+    # changes by 2e-11 if z changes by 1e-9, and the z**6 term of the series is
+    # 6.6e-11 at z = 0.1, so z has to be within 1e-15 of 0.1 for the tolerance
+    # to see that term
+    bandwidth = 12 * np.pi * np.array([1 + 1e-14, 1 - 1e-14])
+    z = 6 * np.pi / (5 * bandwidth)
+    assert z[0] < 0.1 <= z[1]
     weights = [sw.weights_quadratic_spectral(1, bw)[1] for bw in bandwidth]
-    assert_allclose(weights, 0.9990003570767271, rtol=1e-10)
+    assert_allclose(weights, 0.9990003570767271, rtol=1e-13)
 
 
 @pytest.mark.parametrize("nlags, error", [(-1, ValueError), (2.5, TypeError)])
