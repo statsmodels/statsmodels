@@ -253,6 +253,30 @@ def test_missing_rows_and_groups(df, cls):
     _check_same(mod.fit_collinear(**kwds), ref)
 
 
+@pytest.mark.parametrize("as_pandas", [False, True], ids=["array", "pandas"])
+def test_missing_rows_mnlogit(df, as_pandas):
+    # MNLogit keeps the endog that it was created with, for its categories
+    get_data, cls, _, fit_kwds = MODELS["mnlogit"]
+    endog, exog = get_data(df)
+    exog.loc[[3, 40], "x1"] = np.nan
+    exog.loc[70, "x4"] = np.nan
+    exog_kept = exog.drop(columns="x3")
+    if as_pandas:
+        endog = endog.map({0: "none", 1: "one", 2: "more"})
+    else:
+        endog, exog, exog_kept = map(np.asarray, (endog, exog, exog_kept))
+    mod = cls(endog, exog, missing="drop")
+    assert len(mod.data.orig_endog) == len(mod.data.orig_exog) == len(endog) - 3
+    res = mod.fit_collinear(**fit_kwds)
+    ref = cls(endog, exog_kept, missing="drop").fit(**fit_kwds)
+    _check_same(res, ref)
+    assert_equal(res.model._ynames_map, ref.model._ynames_map)
+    if as_pandas:
+        index = exog.index.delete([3, 40, 70])
+        assert_equal(list(mod.data.orig_endog.index), list(index))
+        assert_equal(list(res.predict().index), list(index))
+
+
 def test_functions_of_results(df):
     # functions that use the design matrix of the model of the results
     res = OLS(df["y"], _design(df)).fit_collinear()
