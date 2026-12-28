@@ -1986,3 +1986,24 @@ def test_drop_groups(model_class, nobs, msg):
     with pytest.warns(ModelWarning, match=f"^Dropped {msg}"):
         model = model_class(endog, exog, groups=groups)
     assert model.nobs == nobs
+
+
+@pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])
+def test_t_test(model_class):
+    # raised because the results do not have df_resid
+    rng = np.random.default_rng(12620)
+    exog = pd.DataFrame(rng.normal(size=(60, 2)), columns=["x1", "x2"])
+    endog = pd.Series(np.tile([0, 1, 1], 20))
+    res = model_class(endog, exog, groups=np.repeat(np.arange(20), 3)).fit(disp=False)
+    for restriction in (np.eye(2), "x1 = 0, x2 = 0"):
+        test = res.t_test(restriction)
+        assert test.distribution == "norm"
+        assert_allclose(test.effect, res.params)
+        assert_allclose(test.sd, res.bse)
+        assert_allclose(test.statistic, res.tvalues)
+        assert_allclose(test.pvalue, res.pvalues)
+        assert_allclose(test.conf_int(), res.conf_int())
+    test = res.t_test("x1 = x2")
+    wald = res.wald_test("x1 = x2", scalar=True)
+    assert_allclose(test.statistic**2, wald.statistic)
+    assert_allclose(test.pvalue, wald.pvalue)
