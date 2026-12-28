@@ -43,7 +43,6 @@ from statsmodels.tsa.statespace.tbats import (
     _clip_arma,
     _distinct_harmonics,
     _innovations_errors,
-    _innovations_errors_loop,
     _innovations_loglike,
     _inv_box_cox,
     _inv_box_cox_derivative,
@@ -391,6 +390,35 @@ def test_transform_params_roundtrip():
     assert_allclose(mod.transform_params(mod.untransform_params(params)), params)
     start = mod.start_params
     assert_allclose(mod.transform_params(mod.untransform_params(start)), start)
+
+
+def _innovations_errors_loop(y, w, F, g, x0):
+    """
+    One-step errors of an innovations state space model, with scalar loops
+
+    The recursion of `_innovations_errors` written element by element, as a
+    reference for a compiled implementation. The parameters and the result
+    are those of `_innovations_errors`.
+    """
+    dtype = np.result_type(y, w, F, g, x0)
+    nobs = y.shape[0]
+    k = x0.shape[0]
+    errors = np.empty(nobs, dtype=dtype)
+    x = np.array(x0, dtype=dtype)
+    x_new = np.empty(k, dtype=dtype)
+    for t in range(nobs):
+        forecast = 0.0
+        for j in range(k):
+            forecast += w[j] * x[j]
+        e = y[t] - forecast
+        errors[t] = e
+        for i in range(k):
+            value = g[i] * e
+            for j in range(k):
+                value += F[i, j] * x[j]
+            x_new[i] = value
+        x, x_new = x_new, x
+    return errors
 
 
 @pytest.mark.parametrize("name", CASES)

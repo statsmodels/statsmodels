@@ -4,7 +4,7 @@
 One-step errors of the innovations state space form of TBATS
 
 The compiled version of ``statsmodels.tsa.statespace.tbats.
-_innovations_errors_loop``, for float64 only. Complex values, of
+_innovations_errors``, for float64 only. Complex values, of
 complex-step differentiation, use the Kalman filter.
 
 Private: the only caller is ``TBATSModel.loglike``, which passes arrays of

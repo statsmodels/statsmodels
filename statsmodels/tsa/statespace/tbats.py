@@ -174,11 +174,6 @@ def _innovations_errors(y, w, F, g, x0):
     ndarray
         The errors e_1, ..., e_n, complex if any input is.
 
-    See Also
-    --------
-    _innovations_errors_loop
-        The same recursion with scalar loops in place of the matrix-vector
-        products.
     """
     dtype = np.result_type(y, w, F, g, x0)
     errors = np.empty(y.shape[0], dtype=dtype)
@@ -187,35 +182,6 @@ def _innovations_errors(y, w, F, g, x0):
         e = y[t] - w @ x
         errors[t] = e
         x = F @ x + g * e
-    return errors
-
-
-def _innovations_errors_loop(y, w, F, g, x0):
-    """
-    One-step errors of an innovations state space model, with scalar loops
-
-    The recursion of `_innovations_errors` written element by element, as a
-    reference for a compiled implementation. The parameters and the result
-    are those of `_innovations_errors`.
-    """
-    dtype = np.result_type(y, w, F, g, x0)
-    nobs = y.shape[0]
-    k = x0.shape[0]
-    errors = np.empty(nobs, dtype=dtype)
-    x = np.array(x0, dtype=dtype)
-    x_new = np.empty(k, dtype=dtype)
-    for t in range(nobs):
-        forecast = 0.0
-        for j in range(k):
-            forecast += w[j] * x[j]
-        e = y[t] - forecast
-        errors[t] = e
-        for i in range(k):
-            value = g[i] * e
-            for j in range(k):
-                value += F[i, j] * x[j]
-            x_new[i] = value
-        x, x_new = x_new, x
     return errors
 
 
@@ -233,9 +199,9 @@ def _innovations_loglike(model, params, errors=_innovations_errors, update=True)
     params : ndarray
         The transformed parameters, including any fixed ones.
     errors : callable, optional
-        The recursion of the errors: `_innovations_errors` (default),
-        `_innovations_errors_loop` or the compiled
-        `_tbats._innovations_errors`, which takes C-contiguous float64 arrays.
+        The recursion of the errors: `_innovations_errors` (default) or the
+        compiled `_tbats._innovations_errors`, which takes C-contiguous
+        float64 arrays.
     update : bool, optional
         Whether to put the parameters into the matrices of the model and to
         check that it is admissible. False if the caller has done it.
