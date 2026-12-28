@@ -14,6 +14,7 @@ from statsmodels.iolib.summary import Summary
 from statsmodels.robust import norms
 from statsmodels.robust.robust_linear_model import RLM
 from statsmodels.robust.scale import HuberScale, iqr, mad
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, SingularMatrixWarning
 
 DECIMAL_4 = 4
 DECIMAL_3 = 3
@@ -707,3 +708,85 @@ def test_mad_iqr_nonpositive_c_raises():
     # valid normalization constants unchanged
     assert np.isfinite(mad(x)).all()
     assert np.isfinite(iqr(x)).all()
+
+
+class TestInfoCriteria:
+    @classmethod
+    def setup_class(cls):
+        data = load_stackloss()
+        cls.endog = data.endog
+        cls.exog = sm.add_constant(data.exog)
+
+    @pytest.mark.parametrize("crit, expected", [("aicr", 29.5231), ("bicr", 36.3361)])
+    def test_sas(self, crit, expected):
+        # SAS/STAT 14.1 User's Guide, The ROBUSTREG Procedure, Figure 98.8,
+        # https://support.sas.com/documentation/onlinedoc/stat/141/rreg.pdf
+        # proc robustreg data=stack; model y = x1 x2 x3; run;
+        # The default is M estimation with the bisquare norm, c=4.685, and the
+        # median scale, which are TukeyBiweight() and "mad" here.
+        res = RLM(self.endog, self.exog, M=norms.TukeyBiweight()).fit(tol=1e-10)
+        # SAS prints 4 decimals
+        assert_allclose(getattr(res, crit), expected, rtol=2e-6)
+
+    @pytest.mark.parametrize("scale", [1.0, 3.2])
+    def test_least_squares(self, scale):
+        # With rho = z**2 / 2 and a fixed scale the criteria are the Gaussian
+        # aic and bic with known variance, without the constant of the llf
+        res = RLM(self.endog, self.exog, M=norms.LeastSquares()).fit(
+            start_scale=scale, update_scale=False
+        )
+        resid = self.endog - self.exog @ np.linalg.lstsq(self.exog, self.endog)[0]
+        ssr = np.sum(resid**2) / scale**2
+        nobs, k_params = self.exog.shape
+        # psi_deriv is 1, so alpha is 2 * ssr / nobs, which estimates 2
+        assert_allclose(
+            res.aicr, ssr + 2 * ssr / nobs * k_params, rtol=1e-10
+        )
+        assert_allclose(
+            res.bicr, ssr + np.log(nobs) * k_params, rtol=1e-10
+        )
+
+    @pytest.mark.parametrize("crit", ["aicr", "bicr"])
+    def test_rank_deficient(self, crit):
+        # a redundant column is not counted as a parameter
+        exog = np.column_stack((self.exog, self.exog[:, 1] + self.exog[:, 2]))
+        res = RLM(self.endog, self.exog).fit(tol=1e-10)
+        with pytest.warns(SingularMatrixWarning, match="rank-deficient"):
+            res_deficient = RLM(self.endog, exog).fit(tol=1e-10)
+        assert_allclose(
+            getattr(res_deficient, crit), getattr(res, crit), rtol=1e-7
+        )
+
+    @pytest.mark.parametrize("crit", ["aicr", "bicr"])
+    def test_common_scale(self, crit):
+        # Dropping a strong regressor is only penalized at a common scale
+        rng = np.random.default_rng(12345)
+        nobs = 200
+        exog = sm.add_constant(rng.standard_normal(nobs))
+        endog = exog @ [1.0, 2.0] + rng.standard_normal(nobs)
+        full = RLM(endog, exog).fit()
+        small_model = RLM(endog, exog[:, :1])
+        small = small_model.fit(start_scale=full.scale, update_scale=False)
+        assert small.scale == full.scale
+        assert getattr(small, crit) > getattr(full, crit) + 100
+        # at its own scale the loss of the small model does not show the bad fit
+        small_own = small_model.fit()
+        assert getattr(small_own, crit) < getattr(small, crit) - 100
+
+    @pytest.mark.parametrize("crit", ["aicr", "bicr"])
+    def test_zero_scale(self, crit):
+        # a perfect fit
+        with pytest.warns(ConvergenceWarning, match="Estimated scale is 0.0"):
+            res = RLM(np.zeros(10), np.ones(10)).fit()
+        assert res.scale == 0
+        assert np.isnan(getattr(res, crit))
+
+    def test_nonpositive_psi_deriv(self):
+        # all scaled residuals are -3 or 3, where psi of the norm decreases
+        endog = np.tile([-1.0, 1.0], 10)
+        res = RLM(endog, np.ones(20), M=norms.TukeyBiweight()).fit(
+            start_scale=1 / 3, update_scale=False
+        )
+        assert_allclose(np.abs(res.sresid), 3, rtol=1e-10)
+        assert np.isnan(res.aicr)
+        assert np.isfinite(res.bicr)
