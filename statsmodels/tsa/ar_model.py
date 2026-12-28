@@ -437,9 +437,9 @@ class AutoReg(tsa_model.TimeSeriesModel):
               estimation. Supports cov_kwds.
 
               - `maxlags` integer (required) : number of lags to use.
-              - `kernel` callable or str (optional) : kernel
-                  currently available kernels are ['bartlett', 'uniform'],
-                  default is Bartlett.
+              - `kernel` callable or str (optional) :
+                  Available kernels are 'bartlett' (default), 'uniform',
+                  and 'quadratic_spectral'.
               - `use_correction` bool (optional) : If true, use small sample
                   correction.
         cov_kwds : dict, optional

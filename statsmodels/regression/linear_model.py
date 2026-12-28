@@ -4044,8 +4044,8 @@ class RegressionResults(base.LikelihoodModelResults):
             number of lags to use
 
           ``kernel`` : callable or str, optional
-            kernels currently available kernels are ['bartlett', 'uniform'],
-            default is Bartlett
+            Available kernels are 'bartlett' (default), 'uniform',
+            and 'quadratic_spectral'.
 
           ``use_correction``: bool, optional
             If true, use small sample correction
@@ -4148,8 +4148,8 @@ class RegressionResults(base.LikelihoodModelResults):
           ``maxlags`` : int, required
             number of lags to use
           ``kernel`` : callable or str, optional
-            The available kernels are ['bartlett', 'uniform']. The default is
-            Bartlett.
+            Available kernels are 'bartlett' (default), 'uniform',
+            and 'quadratic_spectral'.
           ``use_correction`` : {False, 'hac', 'cluster'}, optional
             If False the sandwich covariance is calculated without small
             sample correction. If `use_correction = 'cluster'` (default),
@@ -4194,8 +4194,8 @@ class RegressionResults(base.LikelihoodModelResults):
           ``maxlags`` : int, required
             number of lags to use
           ``kernel`` : callable or str, optional
-            Available kernels are ['bartlett', 'uniform'], default
-            is Bartlett
+            Available kernels are 'bartlett' (default), 'uniform',
+            and 'quadratic_spectral'.
           ``use_correction`` : {False, 'hac', 'cluster'}, optional
             If False the sandwich covariance is calculated without
             small sample correction.

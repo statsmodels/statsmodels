@@ -108,6 +108,7 @@ from scipy import linalg
 from statsmodels.stats.moment_helpers import se_cov
 from statsmodels.tools._validation import (
     array_like,
+    float_like,
     int_like,
     match_by_labels,
     string_like,
@@ -785,9 +786,9 @@ def weights_quadratic_spectral(nlags, bandwidth=None):
     Parameters
     ----------
     nlags : int
-       highest lag in the kernel window, this does not include the zero lag
+       Highest lag in the kernel window. Must be non-negative.
     bandwidth : float, optional
-       The bandwidth of the kernel, larger than 0. Default is ``nlags + 1``,
+       Finite, positive kernel bandwidth. Default is ``nlags + 1``,
        the bandwidth of `weights_bartlett`.
 
     Returns
@@ -806,8 +807,14 @@ def weights_quadratic_spectral(nlags, bandwidth=None):
     Andrews, Donald W. K. "Heteroskedasticity and autocorrelation consistent
     covariance matrix estimation." Econometrica 59, no. 3 (1991): 817-858.
     """
+    nlags = int_like(nlags, "nlags")
+    if nlags < 0:
+        raise ValueError("nlags must be non-negative")
+    bandwidth = float_like(bandwidth, "bandwidth", optional=True)
     if bandwidth is None:
         bandwidth = nlags + 1.0
+    elif not np.isfinite(bandwidth) or bandwidth <= 0:
+        raise ValueError("bandwidth must be finite and positive")
     z = 6 * np.pi * np.arange(nlags + 1) / (5 * bandwidth)
     # the formula loses precision near 0, use its Taylor series there
     small = z < 0.1
@@ -839,7 +846,11 @@ def _bandwidth_quadratic_spectral(x):
     return float(1.3221 * (alpha * x.shape[0]) ** 0.2)
 
 
-kernel_dict = {"bartlett": weights_bartlett, "uniform": weights_uniform}
+kernel_dict = {
+    "bartlett": weights_bartlett,
+    "uniform": weights_uniform,
+    "quadratic_spectral": weights_quadratic_spectral,
+}
 
 
 def S_hac_simple(x, nlags=None, weights_func=weights_bartlett):

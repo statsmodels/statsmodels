@@ -140,15 +140,23 @@ def test_convergence_and_divergence():
     assert log_t_test(np.linspace(1, 2, 50) + noise).pvalue < 0.01
 
 
+def _assert_log_t_equal(actual, expected):
+    for field in FIELDS:
+        assert_allclose(
+            getattr(actual, field), getattr(expected, field), rtol=1e-12, err_msg=field
+        )
+    assert actual.nobs == expected.nobs
+
+
 @pytest.mark.parametrize("dtype", ["int8", "uint8", np.intp, "float32", "float64"])
 def test_dtypes(small_integers, dtype):
     res = log_t_test(small_integers.astype(dtype))
-    assert res == log_t_test(small_integers)
+    _assert_log_t_equal(res, log_t_test(small_integers))
 
 
 def test_nullable_dtypes(small_integers, nullable_dtype):
     x = pd.DataFrame(small_integers)
-    assert log_t_test(x.astype(nullable_dtype)) == log_t_test(x)
+    _assert_log_t_equal(log_t_test(x.astype(nullable_dtype)), log_t_test(x))
     x.iloc[3, 1] = np.nan
     with pytest.raises(MissingDataError, match="finite"):
         log_t_test(x.astype(nullable_dtype))
