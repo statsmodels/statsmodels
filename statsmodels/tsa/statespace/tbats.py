@@ -1007,6 +1007,10 @@ class TBATSModel(InnovationsMLEModel):
                 or np.iscomplexobj(lmbda) != np.iscomplexobj(last)
             ):
                 self.ssm.bind(_box_cox_transform(self.endog[:, 0], lmbda))
+                # The data are real. Only a complex step in lambda makes the
+                # transformed endog complex, and the next derivative must not
+                # switch to finite differences because of it
+                self.ssm._complex_endog = False
                 self._box_cox_lambda = lmbda
         alpha = params[i]
         i += 1

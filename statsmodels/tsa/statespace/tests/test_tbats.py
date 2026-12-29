@@ -1604,9 +1604,26 @@ def test_box_cox_score(initialization_method, lmbda):
     numerical = (mod.loglike(up) - mod.loglike(down)) / (2 * step)
     score = mod.score(params)
     assert_allclose(score[0], numerical, rtol=1e-4)
-    # Harvey's score includes the Jacobian of the transformation, here -1182.
-    # It sums larger terms, so it has fewer correct digits
-    assert_allclose(mod.score(params, score_method="harvey"), score, rtol=1e-3)
+    # Harvey's score includes the Jacobian of the transformation, here -1182
+    assert_allclose(mod.score(params, score_method="harvey"), score, rtol=1e-7)
+
+
+@pytest.mark.parametrize("score_method", ["approx", "harvey"])
+def test_box_cox_repeated_derivatives(score_method):
+    # The transformed endog stayed complex after a complex step, so that the
+    # next call used finite differences, or raised if asked for complex steps
+    endog, kwargs, params, _ = _spec("elec_boxcox")
+    mod = TBATSModel(endog, **kwargs)
+    first = mod.score(params, score_method=score_method)
+    for approx_complex_step in (None, True):
+        again = mod.score(
+            params,
+            score_method=score_method,
+            approx_complex_step=approx_complex_step,
+        )
+        assert_allclose(again, first, rtol=1e-12)
+    hessian = mod.hessian(params)
+    assert_allclose(mod.hessian(params), hessian, rtol=1e-12)
 
 
 def test_box_cox_oim():
