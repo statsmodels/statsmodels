@@ -1,0 +1,4 @@
+- ``VarmaPoly.getisinvertible`` uses the correct sign of the lag polynomial.
+  The result could be wrong with two or more MA lags, and with one lag the sign
+  of ``maeigenvalues`` changes. ``malags`` is the number of MA lags instead of
+  AR lags. :pr:`12645`
