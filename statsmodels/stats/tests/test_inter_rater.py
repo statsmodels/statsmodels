@@ -1100,6 +1100,42 @@ def test_cohens_kappa_empty_category(wt, kappa, ase):
     assert_allclose(res.std_kappa, ase, rtol=1e-13)
 
 
+@pytest.mark.parametrize(
+    "wt, kappa, kappa_max",
+    [
+        (None, 0.75, 0.75),
+        ("linear", 14 / 17, 14 / 17),
+        ("quadratic", 8 / 9, 8 / 9),
+    ],
+)
+def test_cohens_kappa_max_weighted(wt, kappa, kappa_max):
+    # GH 12661: kappa_max used the unweighted formula for weighted kappa,
+    # giving 0.75, below the weighted kappa of this table. The table itself
+    # attains the maximum for its margins (row sums 2, 1, 3; column sums
+    # 2, 2, 2), verified by enumerating all tables with these margins.
+    table = [[2, 0, 0], [0, 1, 0], [0, 1, 2]]
+    res = cohens_kappa(table, wt=wt)
+    assert_allclose(res.kappa, kappa, rtol=1e-13)
+    assert_allclose(res.kappa_max, kappa_max, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "wt, kappa_max",
+    [
+        ("linear", 0.9252336448598131),
+        ("quadratic", 0.948051948051948),
+    ],
+)
+def test_cohens_kappa_max_weighted_below_one(wt, kappa_max):
+    # Margins differ, so even the best table with these margins has
+    # kappa_max below 1; values verified by enumerating all integer
+    # tables with the same margins.
+    table = [[10, 2, 0], [3, 8, 1], [0, 2, 6]]
+    res = cohens_kappa(table, wt=wt)
+    assert_allclose(res.kappa_max, kappa_max, rtol=1e-13)
+    assert res.kappa < res.kappa_max
+
+
 @pytest.mark.parametrize("alpha, label", [(0.05, " 90%"), (0.0125, "97.5%")])
 def test_kappa_results_alpha(alpha, label):
     # KappaResults uses a given one-sided alpha for the interval, but only
