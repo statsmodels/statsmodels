@@ -885,4 +885,5 @@ def test_logit_inverse_deriv_large_z():
     assert np.all(np.isfinite(out))
     assert_allclose(out[1], out[3], rtol=1e-14)
     assert_allclose(out[2], 0.25, rtol=1e-14)
-    assert out[0] == 0.0 and out[4] == 0.0
+    assert out[0] == 0.0
+    assert out[4] == 0.0
