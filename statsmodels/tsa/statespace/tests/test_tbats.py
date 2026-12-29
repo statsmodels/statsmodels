@@ -1395,6 +1395,28 @@ def test_full_initial_state():
         )
 
 
+@pytest.mark.parametrize("full", [False, True])
+def test_initial_state_labels(full):
+    # The values of a Series are matched to the state names by label
+    endog, kwargs, params, seeds = _spec("multi_arma")
+    mod, res = _known_results("multi_arma")
+    if full:
+        seeds = np.r_[seeds, np.zeros(sum(mod.order))]
+    names = mod.state_names[: len(seeds)]
+    kwargs["initialization_method"] = "known"
+    state = pd.Series(seeds, index=names)
+    for value in (state, state.iloc[::-1], state.sort_index()):
+        other = TBATSModel(endog, initial_state=value, **kwargs)
+        assert_equal(other.initial_state, np.asarray(seeds))
+        assert_allclose(other.loglike(params), res.llf, rtol=1e-12)
+    # A default index has no names, so its values are used by position
+    other = TBATSModel(endog, initial_state=pd.Series(seeds), **kwargs)
+    assert_equal(other.initial_state, np.asarray(seeds))
+    # Other labels
+    with pytest.raises(ValueError, match="initial_state"):
+        TBATSModel(endog, initial_state=state.rename({"level": "l"}), **kwargs)
+
+
 def test_tbats_select():
     endog = DATA["macro"]
     sel = tbats_select(endog, box_cox=False, max_order=(1, 1), fast_fit=False)

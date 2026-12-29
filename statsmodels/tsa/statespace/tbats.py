@@ -28,6 +28,7 @@ from statsmodels.tools._validation import (
     float_like,
     int_like,
     is_int_like,
+    match_by_labels,
     string_like,
 )
 from statsmodels.tools.docstring_helpers import Appender
@@ -362,8 +363,9 @@ class TBATSModel(InnovationsMLEModel):
     initial_state : array_like, optional
         The initial states :math:`x_0`, in the order of ``state_names``:
         either the level, trend and seasonal states, with ARMA states that
-        start at zero, or all of the states but the innovation. Required if
-        `initialization_method` is "known".
+        start at zero, or all of the states but the innovation. The values of
+        a Series are matched to ``state_names`` by its labels, unless it has a
+        default index. Required if `initialization_method` is "known".
     concentrate_scale : bool, optional
         Whether to concentrate the variance of the errors out of the
         likelihood. Default is True.
@@ -588,13 +590,22 @@ class TBATSModel(InnovationsMLEModel):
                 raise ValueError(
                     'initial_state is required if initialization_method is "known".'
                 )
-            initial_state = array_like(initial_state, "initial_state", ndim=1)
+            labelled = initial_state
+            initial_state = array_like(labelled, "initial_state", ndim=1)
             if initial_state.shape[0] not in (self.k_seed_states, k_states):
                 raise ValueError(
                     f"initial_state must have {self.k_seed_states} elements "
                     f"(the seed states) or {k_states} (all of the states but "
                     f"the innovation), got {initial_state.shape[0]}."
                 )
+            match = match_by_labels(
+                labelled,
+                names=["initial_state"],
+                reference=self.state_names[: initial_state.shape[0]],
+                reference_name="the state names",
+                always=True,
+            )
+            initial_state = array_like(match.arrays[0], "initial_state", ndim=1)
         elif initial_state is not None:
             raise ValueError('initial_state requires initialization_method="known".')
         self.initial_state = initial_state
