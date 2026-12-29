@@ -900,5 +900,51 @@ def test_se_mean_clamps_tiny_negative_variance():
     res = mod.fit(disp=False)
     fcast = res.get_forecast(5)
 
+    assert_equal(fcast.se_mean[:4], 0.0)
     assert np.all(np.isfinite(fcast.se_mean))
     assert np.all(np.isfinite(fcast.conf_int(alpha=0.5)))
+
+
+def test_se_mean_negative_variance_stays_nan():
+    # Clearly negative variances (well below the scale-relative tolerance)
+    # must stay NaN rather than being masked as 0.0.
+    from statsmodels.tsa.statespace.sarimax import SARIMAX
+
+    rng = np.random.default_rng(12345)
+    n = 100
+    y = rng.normal(size=n)
+    res = SARIMAX(y, order=(1, 0, 0)).fit(disp=False)
+    pred = res.get_prediction(0, n - 1)
+
+    cov = pred.prediction_results.forecasts_error_cov
+    max_cov = np.nanmax(np.abs(cov))
+    cov[..., 0] = -1e-3 * max_cov
+
+    assert np.isnan(pred.se_mean[0])
+
+
+def test_se_mean_clamps_scaled_data_and_varmax():
+    # Tolerance must scale with variance magnitude so rescaled series and
+    # multi-output models clamp floating-point noise without returning NaN.
+    from statsmodels.tsa.statespace.sarimax import SARIMAX
+    from statsmodels.tsa.statespace.varmax import VARMAX
+
+    rng = np.random.default_rng(12345)
+    n = 200
+    ar_data = np.zeros(n)
+    eps = rng.normal(size=n)
+    for t in range(1, n):
+        ar_data[t] = 0.7 * ar_data[t - 1] + eps[t]
+
+    # Rescaled AR(1) series (scale = 1e3)
+    scaled_mod = SARIMAX(ar_data * 1e3, order=(1, 0, 1))
+    scaled_res = scaled_mod.fit(disp=False)
+    scaled_pred = scaled_res.get_prediction(0, n - 1, information_set="smoothed")
+    assert np.all(np.isfinite(scaled_pred.se_mean))
+
+    # Multi-output VARMAX
+    endog = np.column_stack([ar_data, ar_data * 2.0 + rng.normal(scale=0.1, size=n)])
+    vmax_mod = VARMAX(endog, order=(1, 0))
+    vmax_res = vmax_mod.fit(disp=False)
+    vmax_pred = vmax_res.get_prediction(0, n - 1, information_set="smoothed")
+    assert np.all(np.isfinite(vmax_pred.se_mean))
