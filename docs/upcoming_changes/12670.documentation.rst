@@ -1,0 +1,1 @@
+- Correct the missing factor of 4 in the documented Freeman–Tukey divergence formula. :pr:`12670`

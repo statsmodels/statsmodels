@@ -356,6 +356,18 @@ def test_rlm_start_values_errors():
         model.fit(start_params=start_params)
 
 
+def test_init_keys_norm():
+    # The models that are made from the init keywords, for example by
+    # Mediation, used the default norm
+    data = load_stackloss()
+    norm = norms.TukeyBiweight(c=3.5)
+    mod = RLM(data.endog, sm.add_constant(data.exog), M=norm)
+    kwds = mod._get_init_kwds()
+    assert kwds["M"] is norm
+    res = RLM(mod.endog, mod.exog, **kwds).fit()
+    assert_allclose(res.params, mod.fit().params, rtol=1e-12)
+
+
 @pytest.mark.parametrize("update_scale", [True, False])
 def test_rlm_start_scale(update_scale):
     data = load_stackloss()
@@ -792,13 +804,89 @@ class TestInfoCriteria:
         assert np.isfinite(res.bicr)
 
 
-def test_init_keys_norm():
-    # The models that are made from the init keywords, for example by
-    # Mediation, used the default norm
-    data = load_stackloss()
-    norm = norms.TukeyBiweight(c=3.5)
-    mod = RLM(data.endog, sm.add_constant(data.exog), M=norm)
-    kwds = mod._get_init_kwds()
-    assert kwds["M"] is norm
-    res = RLM(mod.endog, mod.exog, **kwds).fit()
-    assert_allclose(res.params, mod.fit().params, rtol=1e-12)
+class TestGetPrediction:
+    # GH 8304
+
+    @classmethod
+    def setup_class(cls):
+        data = sm.datasets.stackloss.load_pandas()
+        cls.endog = data.endog
+        cls.exog = sm.add_constant(data.exog, prepend=False)
+        cls.exog_new = cls.exog.iloc[[2, 5, 11]] + 0.5
+
+    @pytest.mark.parametrize("cov", ["H1", "H2", "H3"])
+    def test_sas_cov(self, cov):
+        # Standard errors from the covariance matrices of SAS. These are rounded
+        # to 4 or 5 decimals, which matters for large exog, so use small exog.
+        from .results.results_rlm import Huber
+
+        cov_sas = getattr(Huber(), cov.lower())
+        res = RLM(self.endog, self.exog).fit(cov=cov)
+        exog = np.vstack((np.eye(4), [[1, 1, 1, 0], [1, -1, 2, 0], [1, 1, 1, 1]]))
+        se = np.sqrt(np.diag(exog @ cov_sas @ exog.T))
+        assert_allclose(res.get_prediction(exog).se_mean, se, rtol=1e-3)
+
+    def test_least_squares(self):
+        # with the least squares norm, RLM is OLS
+        res = RLM(self.endog, self.exog, M=norms.LeastSquares()).fit()
+        res_ols = sm.OLS(self.endog, self.exog).fit(use_t=False)
+        frame = res.get_prediction(self.exog_new).summary_frame(alpha=0.1)
+        expected = res_ols.get_prediction(self.exog_new).summary_frame(alpha=0.1)
+        # no prediction interval for new observations
+        columns = ["mean", "mean_se", "mean_ci_lower", "mean_ci_upper"]
+        pd.testing.assert_frame_equal(frame, expected[columns], rtol=1e-8)
+
+    @pytest.mark.parametrize("cov", ["H1", "H2", "H3"])
+    def test_t_test(self, cov):
+        res = RLM(self.endog, self.exog, M=norms.TukeyBiweight()).fit(cov=cov)
+        pred = res.get_prediction(self.exog_new)
+        tt = res.t_test(self.exog_new.to_numpy())
+        assert_allclose(pred.predicted_mean, tt.effect, rtol=1e-10)
+        assert_allclose(pred.se_mean, np.squeeze(tt.sd), rtol=1e-10)
+        assert_allclose(pred.conf_int(alpha=0.1), tt.conf_int(alpha=0.1), rtol=1e-10)
+        assert_allclose(pred.t_test()[1], tt.pvalue, rtol=1e-8)
+
+    def test_in_sample(self):
+        res = RLM(self.endog, self.exog).fit()
+        frame = res.get_prediction().summary_frame()
+        assert_allclose(frame["mean"], res.fittedvalues, rtol=1e-12)
+        pd.testing.assert_index_equal(frame.index, self.exog.index)
+
+    def test_one_row(self):
+        res = RLM(self.endog, self.exog).fit()
+        expected = res.get_prediction(self.exog_new).summary_frame().iloc[:1]
+        row = self.exog_new.iloc[0]
+        frame = res.get_prediction(row).summary_frame()
+        pd.testing.assert_frame_equal(frame, expected)
+        frame = res.get_prediction(row.to_numpy()).summary_frame()
+        assert_allclose(frame, expected, rtol=1e-12)
+
+    def test_one_column(self):
+        res = RLM(self.endog, np.ones(len(self.endog))).fit()
+        pred = res.get_prediction([1.0, 2.0])
+        assert_allclose(pred.predicted_mean, res.params.iloc[0] * np.array([1, 2]))
+        assert_allclose(pred.se_mean, res.bse.iloc[0] * np.array([1, 2]))
+
+    def test_formula(self):
+        data = self.exog.assign(STACKLOSS=self.endog)
+        res = RLM.from_formula("STACKLOSS ~ np.log(AIRFLOW) + WATERTEMP", data).fit()
+        new = data.iloc[[2, 5, 11]]
+        exog = np.column_stack((np.ones(3), np.log(new["AIRFLOW"]), new["WATERTEMP"]))
+        frame = res.get_prediction(new).summary_frame()
+        pd.testing.assert_index_equal(frame.index, new.index)
+        assert_allclose(frame["mean"], res.predict(new), rtol=1e-12)
+        expected = res.get_prediction(exog, transform=False).summary_frame()
+        assert_allclose(frame, expected, rtol=1e-12)
+
+    def test_row_labels(self):
+        res = RLM(self.endog, self.exog).fit()
+        labels = ["a", "b", "c"]
+        pred = res.get_prediction(self.exog_new, row_labels=labels)
+        assert list(pred.summary_frame().index) == labels
+
+    def test_remove_data(self):
+        res = RLM(self.endog, self.exog).fit()
+        expected = res.get_prediction(self.exog_new).summary_frame()
+        res.remove_data()
+        frame = res.get_prediction(self.exog_new).summary_frame()
+        pd.testing.assert_frame_equal(frame, expected)

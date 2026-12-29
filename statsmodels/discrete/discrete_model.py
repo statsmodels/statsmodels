@@ -6532,7 +6532,7 @@ class DiscreteResults(base.LikelihoodModelResults):
         .. versionchanged:: 0.16.0
 
            The names of the offset and of the exposure are shown if the model
-           has them.
+           has them. The AIC and the BIC are shown.
 
         See Also
         --------
@@ -6558,6 +6558,8 @@ class DiscreteResults(base.LikelihoodModelResults):
             ("Log-Likelihood:", None),
             ("LL-Null:", [f"{self.llnull:#8.5g}"]),
             ("LLR p-value:", [f"{self.llr_pvalue:#6.4g}"]),
+            ("AIC:", [f"{self.aic:#8.4g}"]),
+            ("BIC:", [f"{self.bic:#8.4g}"]),
         ]
 
         if hasattr(self, "cov_type"):
