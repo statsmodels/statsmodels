@@ -135,7 +135,46 @@ def test_getisinvertible_matches_ma1_boundary():
         ma = np.array([[[1.0]], [[theta]]])
         vp = VarmaPoly(np.array([[[1.0]]]), ma)
         assert bool(vp.getisinvertible()) == expected
-        assert_allclose(vp.maeigenvalues, [theta])
+        assert_allclose(vp.maeigenvalues, [-theta])
+
+
+@pytest.mark.parametrize(
+    "theta", [(1.5, 0.6), (0.2, -0.9), (-1.5, 0.6), (0.4, 0.3, -0.2), (0.9, 0.9, 0.9)]
+)
+def test_getisinvertible_matches_roots(theta):
+    # The sign of the lag polynomial was wrong, which matters with 2 or more lags
+    roots = np.roots(np.r_[theta[::-1], 1])
+    ma = np.r_[1, theta][:, None, None]
+    vp = VarmaPoly(np.array([[[1.0]]]), ma)
+    assert vp.getisinvertible() == bool((np.abs(roots) > 1).all())
+    assert_allclose(
+        np.sort(np.abs(vp.maeigenvalues)), np.sort(1 / np.abs(roots)), rtol=1e-8
+    )
+    # the same lag polynomial with -ma as the AR part
+    vp_ar = VarmaPoly(ma)
+    assert vp_ar.getisstationary() == vp.getisinvertible()
+
+
+def test_getisinvertible_structural():
+    # the lag 0 matrix is not the identity, the reduced form has the lags
+    # (1.5, 0.6), which are invertible, and (0.2, -0.9), which are not
+    lag0 = np.array([[2.0, 0.5], [0.0, 1.0]])
+    for theta2, expected in [((0.3, 0.2), True), ((0.2, -0.9), False)]:
+        lags = np.array([np.diag([1.5, theta2[0]]), np.diag([0.6, theta2[1]])])
+        ma = np.concatenate([lag0[None], lags @ lag0])
+        vp = VarmaPoly(np.eye(2)[None], ma)
+        assert vp.isindependent
+        reduced = vp.reduceform(ma)
+        companion = np.block([[-reduced[1], -reduced[2]], [np.eye(2), np.zeros((2, 2))]])
+        assert vp.getisinvertible() == (np.abs(np.linalg.eigvals(companion)).max() < 1)
+        assert vp.getisinvertible() == expected
+
+
+def test_malags():
+    # malags was the number of lags of ar
+    ar = np.stack([np.eye(2)] * 3)
+    assert VarmaPoly(ar, np.stack([np.eye(2)] * 2)).malags == 2
+    assert VarmaPoly(ar).malags == 1
 
 
 def test_vstackarma_minus1_and_hstackarma_minus1_reshape_lags():
