@@ -2590,7 +2590,9 @@ class LikelihoodModelResults(Results):
             if hasattr(self, "df_resid_inference"):
                 df_resid = self.df_resid_inference
             else:
-                df_resid = self.df_resid
+                # some results do not have df_resid, their inference is
+                # asymptotic
+                df_resid = getattr(self, "df_resid", np.inf)
 
             F /= J
             return ContrastResults(F=F, df_denom=df_resid, df_num=J)  # invcov.shape[0])

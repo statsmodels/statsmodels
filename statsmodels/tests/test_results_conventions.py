@@ -17,7 +17,7 @@ from functools import cache
 import warnings
 
 import numpy as np
-from numpy.testing import assert_equal
+from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 from pandas.testing import assert_index_equal
 import pytest
@@ -175,8 +175,8 @@ OPTIMIZER = {"fit_history", "history", "mle_retvals", "mle_settings"}
 NO_INFERENCE = {"OLS-regularized", "ExponentialSmoothing", "VECM", "STL"}
 # The confidence intervals have an additional level for the equations
 CONF_INT_BY_EQUATION = {"MNLogit", "ConditionalMNLogit", "MultivariateLS"}
-# f_test raises, because the results do not have df_resid
-NO_F_TEST = {"ConditionalLogit", "ConditionalPoisson", "MarkovRegression"}
+# f_test is asymptotic, because the results do not have df_resid
+NO_DF_RESID = {"ConditionalLogit", "ConditionalPoisson", "MarkovRegression"}
 
 # Arrays with one row for each observation or parameter that have no labels with
 # pandas data. Remove an attribute from this list after adding the labels.
@@ -313,7 +313,7 @@ def test_hypothesis_tests(name, convert):
     res, members = fit(name, convert)
     if not hasattr(res, "t_test") or np.ndim(members["params"]) != 1:
         pytest.skip("no t_test for a vector of parameters")
-    assert hasattr(res, "df_resid") == (name not in NO_F_TEST)
+    assert hasattr(res, "df_resid") == (name not in NO_DF_RESID)
     k_params = len(members["params"])
     # the t_test of MixedLM is for the fixed effects
     k_effects = len(members.get("fe_params", members["params"]))
@@ -321,10 +321,13 @@ def test_hypothesis_tests(name, convert):
         joint = res.wald_test(np.eye(j, k_params), scalar=True)
         assert type(joint.statistic) is float
         assert type(joint.pvalue) is float
-        if name not in NO_F_TEST:
-            f_test = res.f_test(np.eye(j, k_params))
-            assert type(f_test.pvalue) is float
-            assert np.isfinite(f_test.pvalue)
+        f_test = res.f_test(np.eye(j, k_params))
+        assert type(f_test.pvalue) is float
+        assert np.isfinite(f_test.pvalue)
+        if name in NO_DF_RESID:
+            chi2_test = res.wald_test(np.eye(j, k_params), use_f=False, scalar=True)
+            assert_allclose(f_test.pvalue, chi2_test.pvalue, rtol=1e-10)
+            assert_allclose(f_test.statistic * j, chi2_test.statistic, rtol=1e-10)
         test = res.t_test(np.eye(j, k_effects))
         for attr in ("effect", "sd", "statistic", "tvalue", "pvalue"):
             assert_equal(np.shape(getattr(test, attr)), (j,), err_msg=attr)
