@@ -887,3 +887,11 @@ def test_logit_inverse_deriv_large_z():
     assert_allclose(out[2], 0.25, rtol=1e-14)
     assert out[0] == 0.0
     assert out[4] == 0.0
+
+    # Preserve holomorphicity for complex-step differentiation (e.g. margeff)
+    h = 1e-20
+    x = np.array([-2.5, -0.3, 0.0, 0.3, 2.5])
+    d_cs = np.imag(link.inverse_deriv(x + 1j * h)) / h
+    t = np.exp(x)
+    d_exact = t * (1.0 - t) / (1.0 + t) ** 3
+    assert_allclose(d_cs, d_exact, rtol=1e-14, atol=1e-15)
