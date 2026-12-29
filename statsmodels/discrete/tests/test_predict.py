@@ -596,3 +596,50 @@ def test_get_prediction_count_log_link(model):
     width = stats.norm.isf(0.025) * _se_delta(x[:3], np.asarray(res.cov_params())[:3, :3])
     ci = np.exp(np.column_stack([linpred - width, linpred + width]))
     assert_allclose(frame[["ci_lower", "ci_upper"]], ci, rtol=1e-10)
+
+
+@pytest.mark.parametrize("row_labels", [None, ["a", "b", "c"]])
+def test_prediction_prob_several_values(row_labels):
+    # conf_int had shape (n, 2 * m), and summary_frame raised
+    rng = np.random.default_rng(0)
+    exog = np.column_stack([np.ones(200), rng.standard_normal(200)])
+    endog = rng.poisson(np.exp(0.5 + 0.3 * exog[:, 1]))
+    res = Poisson(endog, exog).fit(disp=0)
+    values = [0, 2, 5]
+    kwds = {"which": "prob", "row_labels": row_labels}
+    pred = res.get_prediction(exog[:3], y_values=values, **kwds)
+    ci = pred.conf_int()
+    assert ci.shape == (3, 3, 2)
+    frame = pred.summary_frame()
+    labels = range(3) if row_labels is None else row_labels
+    assert list(frame.index) == [(row, value) for row in labels for value in values]
+    for j, value in enumerate(values):
+        single = res.get_prediction(exog[:3], y_values=[value], **kwds)
+        assert_allclose(ci[:, j], single.conf_int().reshape(3, 2), rtol=1e-6)
+        part = frame.xs(value, level=1)
+        assert_allclose(part, single.summary_frame(), rtol=1e-6)
+        assert_allclose(part[["ci_lower", "ci_upper"]], ci[:, j], rtol=1e-14)
+
+    # without y_values the columns are 0, 1, ..., max(endog)
+    frame = res.get_prediction(exog[:3], **kwds).summary_frame()
+    assert len(frame) == 3 * (endog.max() + 1)
+    assert_allclose(frame["predicted"].groupby(level=0).sum(), 1, atol=0.01)
+
+
+def test_prediction_prob_transform_row_labels():
+    # transform and row_labels were ignored if which is not mean or linear
+    rng = np.random.default_rng(0)
+    data = pd.DataFrame({"x": rng.uniform(1, 5, 100)}, index=np.arange(100) + 1000)
+    data["y"] = rng.poisson(data["x"])
+    res = Poisson.from_formula("y ~ np.log(x)", data).fit(disp=0)
+    kwds = {"which": "prob", "y_values": [1]}
+    pred = res.get_prediction(data[:3], **kwds)
+    design = np.column_stack([np.ones(3), np.log(data["x"][:3])])
+    pred2 = res.get_prediction(design, transform=False, **kwds)
+    assert_allclose(pred2.predicted, pred.predicted, rtol=1e-12)
+    index = pred.summary_frame().index
+    assert list(index.get_level_values(0) if index.nlevels > 1 else index) == [
+        1000,
+        1001,
+        1002,
+    ]
