@@ -183,7 +183,7 @@ def test_fleiss_kappa_results_errors():
 
 
 # Reference values from R package irrCAC 1.4, which implements the variance
-# of Gwet (2014) for a sample of subjects:
+# of Gwet (2021), equation 4, for a sample of subjects:
 # > library(irrCAC)
 # > options(digits = 17)
 # > r <- fleiss.kappa.dist(table)  # subjects in rows, categories in columns
@@ -259,7 +259,8 @@ def test_fleiss_kappa_conf_int_upper_limit():
     assert_allclose(ci[0], 0.50492118459970803, rtol=1e-6)
     assert_equal(ci[1], 1.0)
 
-    # perfect agreement, kappa is 1 and has no sampling variation
+    # perfect agreement, the subjects do not differ in the sample, so that
+    # the standard error is 0 and the interval has zero width
     res = fleiss_kappa([[3, 0], [0, 3], [3, 0]], return_results=True)
     assert_equal(res.statistic, 1.0)
     assert_equal(res.std_error, 0.0)
@@ -269,11 +270,21 @@ def test_fleiss_kappa_conf_int_upper_limit():
 def test_fleiss_kappa_conf_int_one_subject():
     # one subject has no variation between subjects, the test of kappa = 0
     # is still available
-    res = fleiss_kappa([[3, 1]], return_results=True)
+    with warnings.catch_warnings():
+        # nan is returned without a division by zero
+        warnings.simplefilter("error")
+        res = fleiss_kappa([[3, 1]], return_results=True)
+        ci_t = res.conf_int()
+        ci_norm = res.conf_int(use_t=False)
     assert_allclose(res.std_error_null, 0.40824829046386296, rtol=1e-12)
     assert np.isnan(res.std_error)
-    assert np.isnan(res.conf_int()).all()
-    assert np.isnan(res.conf_int(use_t=False)).all()
+    assert np.isnan(ci_t).all()
+    assert np.isnan(ci_norm).all()
+    # the arguments are checked also if the limits are nan
+    with pytest.raises(ValueError, match="alpha must be between 0 and 1"):
+        res.conf_int(alpha=1.5)
+    with pytest.warns(FutureWarning, match="Passing use_t of type str"):
+        res.conf_int(use_t="yes")
 
 
 @pytest.mark.parametrize("alpha", [0, 1, -0.05, 1.5, np.nan])

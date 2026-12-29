@@ -83,7 +83,7 @@ class FleissKappaResults:
         Large sample standard error of kappa that does not assume
         kappa = 0, see Notes. This is the standard error of the confidence
         interval in :meth:`conf_int`. It is ``nan`` if there is only one
-        subject.
+        subject, and it can be 0, see Notes.
     std_error_null : float
         Large sample standard error under the null hypothesis kappa = 0.
         This is not the general standard error and should not be used to
@@ -110,11 +110,12 @@ class FleissKappaResults:
 
     Notes
     -----
-    ``std_error`` is the standard error of Gwet (2014) for a sample of
-    subjects. Kappa is a function of the observed agreement, which is the
-    mean of the agreement :math:`p_i` of the raters on subject i, and of
-    the category proportions, which are the means of the proportions
-    :math:`p_{ij}` of the ratings of subject i that are in category j.
+    ``std_error`` is the standard error of Gwet (2021), equations 4 to 6,
+    for a sample of subjects from a large population. Kappa is a function
+    of the observed agreement, which is the mean of the agreement
+    :math:`p_i` of the raters on subject i, and of the category
+    proportions, which are the means of the proportions :math:`p_{ij}` of
+    the ratings of subject i that are in category j.
     With chance agreement :math:`P_e = \sum_j p_j^2` and the linear
     approximation of kappa in these means, each of the N subjects has the
     value
@@ -132,17 +133,21 @@ class FleissKappaResults:
 
     The subjects are assumed to be a random sample, and the approximation
     is for a large number of subjects. In contrast to ``std_error_null``,
-    this standard error is valid for any value of kappa. The R package
-    irrCAC (``fleiss.kappa.raw`` and ``fleiss.kappa.dist``) reports the
-    same standard error.
+    this standard error is valid for any value of kappa.
+
+    ``std_error`` is 0 if :math:`\kappa_i` is the same for all subjects,
+    for example if the raters agree on every subject, so that kappa is 1.
+    The confidence interval then has zero width, because the sample has
+    no variation between subjects, and not because kappa is known exactly.
 
     The tests of kappa = 0 in ``zvalue``, ``pvalue_two_sided`` and
     ``pvalue_one_sided`` use ``std_error_null``.
 
     References
     ----------
-    Gwet, Kilem L. 2014. Handbook of Inter-Rater Reliability. 4th ed.
-    Gaithersburg, MD: Advanced Analytics.
+    Gwet, Kilem L. 2021. "Large-Sample Variance of Fleiss Generalized
+    Kappa." Educational and Psychological Measurement 81 (4): 781-90.
+    https://doi.org/10.1177/0013164420973080
     """
 
     statistic: float
@@ -187,21 +192,27 @@ class FleissKappaResults:
         -----
         The limits are ``statistic`` minus and plus the critical value
         times ``std_error``, the standard error that does not assume
-        kappa = 0. The t distribution and the upper limit of at most 1
-        are the choices of the R package irrCAC. The limits are ``nan`` if
-        there is only one subject.
+        kappa = 0 (Gwet 2021, equations 13 and 14). If the upper limit
+        computed in this way is larger than 1, then 1 is returned. The
+        lower limit is not restricted.
+
+        The limits are ``nan`` if there is only one subject. Both limits
+        are equal to ``statistic`` if ``std_error`` is 0, see the Notes of
+        the class.
         """
         alpha = float_like(alpha, "alpha")
+        use_t = bool_like(use_t, "use_t")
         if not 0 < alpha < 1:
             raise ValueError(f"alpha must be between 0 and 1, got {alpha}")
-        if np.isnan(self.std_error):
-            return np.nan, np.nan
-        if bool_like(use_t, "use_t"):
+        if use_t:
             crit = stats.t.isf(alpha / 2, self.n_subjects - 1)
         else:
             crit = stats.norm.isf(alpha / 2)
+        # std_error is nan if there is only one subject, both limits are
+        # nan then
         half_width = float(crit * self.std_error)
-        return self.statistic - half_width, min(self.statistic + half_width, 1.0)
+        upper = float(np.minimum(self.statistic + half_width, 1.0))
+        return self.statistic - half_width, upper
 
 
 def _int_ifclose(x, dec=1, width=4):
@@ -387,11 +398,12 @@ def _fleiss_standard_error_null(p_cat, n_subjects, n_raters):
 def _fleiss_standard_error(p_rat, p_rat_exp, kappa, p_mean_exp):
     """Large sample SE of Fleiss' kappa that does not assume kappa = 0.
 
-    Gwet (2014): ``p_rat`` is the agreement of the raters on each subject,
-    with mean ``p_mean``, and ``p_rat_exp`` is ``sum(p_j p_ij)`` for each
-    subject, where ``p_ij`` is the proportion of the ratings of subject i
-    in category j and ``p_j`` is the mean of ``p_ij``. The mean of
-    ``p_rat_exp`` is the chance agreement ``p_mean_exp``. With
+    Gwet (2021), equations 4 to 6: ``p_rat`` is the agreement of the
+    raters on each subject, with mean ``p_mean``, and ``p_rat_exp`` is
+    ``sum(p_j p_ij)`` for each subject, where ``p_ij`` is the proportion
+    of the ratings of subject i in category j and ``p_j`` is the mean of
+    ``p_ij``. The mean of ``p_rat_exp`` is the chance agreement
+    ``p_mean_exp``. With
     ``kappa = (p_mean - p_mean_exp) / (1 - p_mean_exp)``, the derivative
     of kappa is ``1 / (1 - p_mean_exp)`` with respect to ``p_mean`` and
     ``-(1 - kappa) / (1 - p_mean_exp)`` with respect to ``p_mean_exp``,
@@ -457,7 +469,7 @@ def fleiss_kappa(table, method="fleiss", return_results=False):
         the same number of ratings. The standard error ``std_error_null``
         is under the null hypothesis, so it should not be used to form a
         confidence interval. The confidence interval of the method
-        ``conf_int`` uses the standard error ``std_error`` of Gwet (2014).
+        ``conf_int`` uses the standard error ``std_error`` of Gwet (2021).
         The one-sided p value
         is for kappa > 0, the upper tail ``P(Z >= zvalue)``.
 
@@ -511,8 +523,9 @@ def fleiss_kappa(table, method="fleiss", return_results=False):
     Raters." Psychological Bulletin 86 (5): 974-77.
     https://doi.org/10.1037/0033-2909.86.5.974
 
-    Gwet, Kilem L. 2014. Handbook of Inter-Rater Reliability. 4th ed.
-    Gaithersburg, MD: Advanced Analytics.
+    Gwet, Kilem L. 2021. "Large-Sample Variance of Fleiss Generalized
+    Kappa." Educational and Psychological Measurement 81 (4): 781-90.
+    https://doi.org/10.1177/0013164420973080
 
     Randolph, Justus J. 2005 "Free-Marginal Multirater Kappa (multirater
     K [free]): An Alternative to Fleiss' Fixed-Marginal Multirater Kappa."
