@@ -116,7 +116,7 @@ cdef to_restricted(double[::1] p, np.int64_t[::1] sel, double[:, ::1] bounds):
         a = lb + a * (ub - lb)
     if sel[1]:
         lb = bounds[1, 0]
-        ub = min(a, bounds[1, 1])
+        ub = bounds[1, 1]
         b = lb + b * (ub - lb)
     if sel[2]:
         lb = bounds[2, 0]

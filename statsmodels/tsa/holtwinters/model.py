@@ -98,7 +98,9 @@ def opt_wrapper(func):
     def f(*args, **kwargs):
         # The smoothers return the array of residuals
         err = func(*args, **kwargs)
-        return err.T @ err
+        # The sum is inf where the parameters make a multiplicative trend explode
+        with np.errstate(over="ignore"):
+            return err.T @ err
 
     return f
 
@@ -237,6 +239,13 @@ class ExponentialSmoothing(TimeSeriesModel):
     This is a full implementation of the holt winters exponential smoothing as
     per [1]_. This includes all the unstable methods as well as the stable
     methods.
+
+    .. versionchanged:: 0.16.0
+
+       ``smoothing_trend`` can be larger than ``smoothing_level``. The fit
+       restricted it to at most ``smoothing_level``, which is the limit of the
+       trend parameter of an ETS model, the product of ``smoothing_level`` and
+       ``smoothing_trend``. The estimates change where that limit was binding.
 
     See the notebook `Exponential Smoothing
     <../examples/notebooks/generated/exponential_smoothing.html>`__
@@ -481,13 +490,12 @@ class ExponentialSmoothing(TimeSeriesModel):
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
 
+        if values.get("smoothing_trend", 0.0) > 1:
+            raise ValueError("smoothing_trend must be <= 1")
         if "smoothing_level" in values:
             alpha = values["smoothing_level"]
             if alpha <= 0.0:
                 raise ValueError("smoothing_level must be in (0, 1)")
-            beta = values.get("smoothing_trend", 0.0)
-            if beta > alpha:
-                raise ValueError("smoothing_trend must be <= smoothing_level")
             gamma = values.get("smoothing_seasonal", 0.0)
             if gamma > 1 - alpha:
                 raise ValueError("smoothing_seasonal must be <= 1 - smoothing_level")
@@ -646,11 +654,6 @@ class ExponentialSmoothing(TimeSeriesModel):
                 raise ValueError(f"{name} must not contain '{key}'")
 
     def _check_bound_feasibility(self, bounds):
-        if bounds[1][0] > bounds[0][1]:
-            raise ValueError(
-                "The bounds for smoothing_trend and smoothing_level are "
-                "incompatible since smoothing_trend <= smoothing_level."
-            )
         if bounds[2][0] > (1 - bounds[0][1]):
             raise ValueError(
                 "The bounds for smoothing_seasonal and smoothing_level "
@@ -673,7 +676,7 @@ class ExponentialSmoothing(TimeSeriesModel):
                     step = bound[1] - bound[0]
                     lb = bound[0] + 0.005 * step
                     if i == 1:
-                        ub = min(bound[1], alpha) - 0.005 * step
+                        ub = bound[1] - 0.005 * step
                     else:
                         ub = min(bound[1], 1 - alpha) - 0.005 * step
                     args.append(np.linspace(lb, ub, ns))
@@ -691,19 +694,13 @@ class ExponentialSmoothing(TimeSeriesModel):
         b_bounds = bounds[1]
         g_bounds = bounds[2]
         if sel[1] and sel[2]:
+            b = np.linspace(b_bounds[0], b_bounds[1], ns)
             for a in points:
-                b_lb = b_bounds[0]
-                b_ub = min(b_bounds[1], a)
                 g_lb = g_bounds[0]
                 g_ub = min(g_bounds[1], 1 - a)
                 # g_lb <= g_ub, since _check_bound_feasibility ensures that
                 # g_lb <= 1 - a for every a in points
-                if b_lb > b_ub:
-                    # infeasible point
-                    continue
-                nb = int(np.ceil(ns * np.sqrt(a)))
                 ng = int(np.ceil(ns * np.sqrt(1 - a)))
-                b = np.linspace(b_lb, b_ub, nb)
                 g = np.linspace(g_lb, g_ub, ng)
                 both = np.stack(np.meshgrid(b, g)).reshape(2, -1).T
                 final = np.empty((both.shape[0], 3))
@@ -711,16 +708,11 @@ class ExponentialSmoothing(TimeSeriesModel):
                 final[:, 1:] = both
                 combined.append(final)
         elif sel[1]:
+            b = np.linspace(b_bounds[0], b_bounds[1], ns)
             for a in points:
-                b_lb = b_bounds[0]
-                b_ub = min(b_bounds[1], a)
-                if b_lb > b_ub:
-                    # infeasible point
-                    continue
-                nb = int(np.ceil(ns * np.sqrt(a)))
-                final = np.empty((nb, 2))
+                final = np.empty((ns, 2))
                 final[:, 0] = a
-                final[:, 1] = np.linspace(b_lb, b_ub, nb)
+                final[:, 1] = b
                 combined.append(final)
         else:  # sel[2]
             for a in points:
@@ -800,17 +792,10 @@ class ExponentialSmoothing(TimeSeriesModel):
         if "smoothing_level" in fixed:
             # Update bounds if fixed alpha
             alpha = fixed["smoothing_level"]
-            # beta <= alpha
-            if bounds[1][1] > alpha:
-                bounds[1] = (bounds[1][0], alpha)
             # gamma <= 1 - alpha
             if bounds[2][1] > (1 - alpha):
                 bounds[2] = (bounds[2][0], 1 - alpha)
             # gamma <= 1 - alpha
-        if "smoothing_trend" in fixed:
-            # beta <= alpha
-            beta = fixed["smoothing_trend"]
-            bounds[0] = (max(beta, bounds[0][0]), bounds[0][1])
         if "smoothing_seasonal" in fixed:
             gamma = fixed["smoothing_seasonal"]
             # gamma <= 1 - alpha => alpha <= 1 - gamma
@@ -1780,6 +1765,11 @@ class Holt(ExponentialSmoothing):
     -----
     This is a full implementation of the Holt's exponential smoothing as
     per [1]_. `Holt` is a restricted version of :class:`ExponentialSmoothing`.
+
+    .. versionchanged:: 0.16.0
+
+       The fit no longer restricts ``smoothing_trend`` to at most
+       ``smoothing_level``.
 
     See the notebook `Exponential Smoothing
     <../examples/notebooks/generated/exponential_smoothing.html>`__

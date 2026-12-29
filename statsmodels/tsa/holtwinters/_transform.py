@@ -3,8 +3,8 @@ Transformation of the Holt-Winters smoothing parameters
 
 ``ExponentialSmoothing`` optimizes the smoothing parameters alpha, beta and
 gamma in an unrestricted space. ``to_restricted`` maps them to values that
-satisfy their bounds and the constraints beta <= alpha and
-gamma <= 1 - alpha, and ``to_unrestricted`` is its inverse. The Cython
+satisfy their bounds and the constraint gamma <= 1 - alpha, and
+``to_unrestricted`` is its inverse. The Cython
 smoothers in ``_exponential_smoothers`` use their own copy of
 ``to_restricted``. The pure-Python twin of the smoothers in ``_smoothers``
 uses this one.
@@ -18,8 +18,7 @@ LOWER_BOUND = np.sqrt(np.finfo(float).eps)
 def to_restricted(p, sel, bounds):
     """
     Transform parameters from the unrestricted [0,1] space
-    to satisfy both the bounds and the 2 constraints
-    beta <= alpha and gamma <= (1-alpha)
+    to satisfy both the bounds and the constraint gamma <= (1-alpha)
 
     Parameters
     ----------
@@ -36,7 +35,7 @@ def to_restricted(p, sel, bounds):
     -------
     tuple
         The transformed (alpha, beta, gamma) parameters that satisfy the
-        bounds and the constraints.
+        bounds and the constraint.
     """
     a, b, g = p[:3]
 
@@ -46,7 +45,7 @@ def to_restricted(p, sel, bounds):
         a = lb + a * (ub - lb)
     if sel[1]:
         lb = bounds[1, 0]
-        ub = min(a, bounds[1, 1])
+        ub = bounds[1, 1]
         b = lb + b * (ub - lb)
     if sel[2]:
         lb = bounds[2, 0]
@@ -77,7 +76,7 @@ def to_unrestricted(p, sel, bounds):
         The transformed (alpha, beta, gamma) parameters, all in (0,1).
     """
     # eps < a < 1 - eps
-    # eps < b <= a
+    # eps < b < 1
     # eps < g <= 1 - a
 
     a, b, g = p[:3]
@@ -88,7 +87,7 @@ def to_unrestricted(p, sel, bounds):
         a = (a - lb) / (ub - lb)
     if sel[1]:
         lb = bounds[1, 0]
-        ub = min(p[0], bounds[1, 1])
+        ub = bounds[1, 1]
         b = (b - lb) / (ub - lb)
     if sel[2]:
         lb = bounds[2, 0]
