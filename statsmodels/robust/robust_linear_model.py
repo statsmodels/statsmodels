@@ -756,6 +756,74 @@ class RLMResults(base.LikelihoodModelResults):
         loss = 2 * np.sum(self.model.M.rho(self.sresid))
         return loss + np.log(self.nobs) * (self.df_model + 1)
 
+    def get_prediction(self, exog=None, transform=True, row_labels=None):
+        """
+        Compute prediction results for the mean
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        exog : array_like, optional
+            The values for which you want to predict. If None, then the exog
+            of the model is used.
+        transform : bool, optional
+            If the model was fit via a formula, do you want to pass
+            exog through the formula. Default is True. E.g., if you fit
+            a model y ~ log(x1) + log(x2), and transform is True, then
+            you can pass a data structure that contains x1 and x2 in
+            their original form. Otherwise, you'd need to log the data
+            first.
+        row_labels : list of str, optional
+            If row_labels are provided, then they will replace the generated
+            labels.
+
+        Returns
+        -------
+        PredictionResultsMean
+            The prediction results instance contains the predicted mean and
+            its variance and can on demand calculate confidence intervals and
+            a summary table.
+
+        See Also
+        --------
+        RLMResults.predict
+
+        Notes
+        -----
+        The standard errors use the robust covariance matrix of the parameters
+        that was chosen with the ``cov`` argument of `RLM.fit`. As for the
+        parameters, the confidence intervals use the normal distribution.
+
+        There are no prediction intervals for new observations. They need an
+        assumption about the distribution of the errors, including outliers.
+
+        Examples
+        --------
+        >>> import statsmodels.api as sm
+        >>> data = sm.datasets.stackloss.load_pandas()
+        >>> exog = sm.add_constant(data.exog)
+        >>> res = sm.RLM(data.endog, exog).fit()
+        >>> pred = res.get_prediction(exog.iloc[:3])
+        >>> frame = pred.summary_frame(alpha=0.05)
+        """
+        from statsmodels.base._prediction_inference import (
+            PredictionResultsMean,
+            _get_exog_predict,
+        )
+
+        exog, row_labels = _get_exog_predict(
+            self, exog=exog, transform=transform, row_labels=row_labels
+        )
+        predicted_mean = self.model.predict(self.params, exog)
+        var_pred_mean = (exog * np.dot(self.cov_params(), exog.T).T).sum(1)
+        return PredictionResultsMean(
+            predicted_mean,
+            var_pred_mean,
+            dist="norm",
+            row_labels=row_labels,
+        )
+
     def summary(self, yname=None, xname=None, title=None, alpha=0.05, return_fmt=None):
         """
         Summarize the fitted model
