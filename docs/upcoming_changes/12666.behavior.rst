@@ -1,0 +1,5 @@
+- With an exact diffuse initialization, ``get_prediction`` of state space models
+  returns infinite variances and confidence limits for predictions that depend
+  on a diffuse state that the observations have not identified yet, for example
+  with ``dynamic=0``. Only the finite part of the variance was returned.
+  :pr:`12666`
