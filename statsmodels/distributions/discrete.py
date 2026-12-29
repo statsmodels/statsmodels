@@ -1,7 +1,7 @@
 from statsmodels.compat.scipy import apply_where
 
 import numpy as np
-from scipy.special import gammaln
+from scipy.special import betainc, gammaln
 from scipy.stats import nbinom, poisson, rv_discrete
 
 from statsmodels.base.model import GenericLikelihoodModel
@@ -413,10 +413,47 @@ class truncatednegbin_gen(rv_discrete):
         poisson_limit = np.equal(alpha, 0)
         size, prob = self.convert_params(mu, np.where(poisson_limit, 1, alpha), p)
         # the probability of the observable region is P(X > truncation)
-        logpmf = nbinom.logpmf(x, size, prob) - nbinom.logsf(truncation, size, prob)
+        with np.errstate(invalid="ignore"):
+            # nan if prob rounds to 1, which is replaced
+            logpmf = nbinom.logpmf(x, size, prob)
+            logpmf = logpmf - nbinom.logsf(truncation, size, prob)
+        logpmf = self._logpmf_small_alpha(logpmf, x, mu, alpha, p, truncation)
         if np.any(poisson_limit):
             limit = truncatedpoisson._logpmf(x, mu, truncation)
             logpmf = np.where(poisson_limit, limit, logpmf)
+        return logpmf
+
+    def _logpmf_small_alpha(self, logpmf, x, mu, alpha, p, truncation):
+        """Replace logpmf close to the Poisson limit, where prob rounds to 1"""
+        # avoids a circular import
+        from statsmodels.discrete.discrete_model import _nbinom_poisson_expansion
+
+        logpmf, x, mu, alpha, p, truncation = np.broadcast_arrays(
+            logpmf, x, mu, alpha, p, truncation
+        )
+        # alpha=0 is handled by the caller, mu=0 does not need the expansion
+        use = (alpha > 0) & (mu > 0) & (x > truncation)
+        if not use.any():
+            return logpmf
+        x, mu, alpha, p, truncation = (
+            np.asarray(value[use], dtype=float)
+            for value in (x, mu, alpha, p, truncation)
+        )
+        mask, expansion = _nbinom_poisson_expansion(x, mu, alpha, 2 - p, deriv=0)
+        # P(X > truncation) in terms of 1 - prob, without rounding prob
+        ratio = alpha[mask] * mu[mask] ** (p[mask] - 1)
+        size = mu[mask] / ratio
+        observed = truncation[mask] >= 0
+        sf = np.ones(mask.sum())
+        sf[observed] = betainc(
+            truncation[mask][observed] + 1,
+            size[observed],
+            ratio[observed] / (1 + ratio[observed]),
+        )
+        values = logpmf[use]
+        values[mask] = expansion[0] - np.log(sf)
+        logpmf = logpmf.copy()
+        logpmf[use] = values
         return logpmf
 
     def _pmf(self, x, mu, alpha, p, truncation):
