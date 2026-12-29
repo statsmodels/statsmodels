@@ -1236,6 +1236,10 @@ class LikelihoodModel(Model):
         for key in ("missing_row_idx", "_row_labels_all"):
             if hasattr(self.data, key):
                 setattr(model.data, key, getattr(self.data, key))
+        # the keywords are arrays, keep the names that the summary shows
+        for key in ("offset", "exposure", "freq_weights", "var_weights"):
+            if hasattr(self, f"_{key}_name"):
+                setattr(model, f"_{key}_name", getattr(self, f"_{key}_name"))
         model.dropped_names = [names[i] for i in dropped]
         # predict selects columns by name, also after remove_data
         model._exog_labels = [names[i] for i in kept] if is_frame else None

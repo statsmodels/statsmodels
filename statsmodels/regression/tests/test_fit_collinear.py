@@ -237,6 +237,27 @@ def test_same_as_model_without_column(df, case, as_pandas):
         assert_allclose(actual, expected, rtol=1e-6)
 
 
+@pytest.mark.parametrize("cls", [sm.GLM, sm.Poisson, TruncatedLFPoisson])
+def test_names_of_offset_and_exposure(df, cls):
+    endog, exog = _truncated_data(df)
+    kwds = {} if cls is not sm.GLM else {"family": families.Poisson()}
+    for name in ["offset", "exposure"]:
+        values = _row_values(len(endog))
+        kwds[name] = pd.Series(values, index=endog.index, name=f"my_{name}")
+    res = cls(endog, exog, **kwds).fit_collinear(disp=0)
+    assert res.model.offset_name == "my_offset"
+    assert res.model.exposure_name == "my_exposure"
+    for text in [res.summary().as_text(), res.summary2().as_text()]:
+        assert "my_offset" in text
+        assert "my_exposure" in text
+
+    # neither was given
+    del kwds["offset"], kwds["exposure"]
+    res = cls(endog, exog, **kwds).fit_collinear(disp=0)
+    assert res.model.offset_name is None
+    assert res.model.exposure_name is None
+
+
 @pytest.mark.parametrize("cls", [OLS, sm.GLM])
 def test_missing_rows_and_groups(df, cls):
     # groups for the covariance have the rows that the model drops
