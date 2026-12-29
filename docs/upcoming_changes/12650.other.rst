@@ -1,0 +1,3 @@
+- ``f_test`` no longer raises for results without ``df_resid``, for example
+  ``ConditionalLogit``, ``ConditionalPoisson`` and ``MarkovRegression``. It uses
+  the chi-square limit of the F distribution. :pr:`12650`

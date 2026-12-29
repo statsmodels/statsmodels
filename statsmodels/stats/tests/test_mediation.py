@@ -430,7 +430,10 @@ def test_bootstrap_mixedlm_groups(kwds, n_groups, n_rows):
     # with 2 rows in each group, some groups are not drawn at all
     assert (df["g"].iloc[rows].nunique() < n_groups) == (n_rows == 2)
     expected = outcome_model(df.iloc[rows].reset_index(drop=True)).fit()
-    assert_allclose(result.ADE_avg[0], expected.params["treat"], rtol=1e-6)
+    # Rounding changes where the optimizer stops, which moves the estimate by up
+    # to 2e-5 with 2 rows in each group. Inputs that are not resampled change it
+    # by 0.2 or more.
+    assert_allclose(result.ADE_avg[0], expected.params["treat"], rtol=1e-3)
 
 
 @pytest.mark.parametrize("sparse_type", [None, sparse.csr_array, sparse.bsr_array])
@@ -460,6 +463,42 @@ def test_resample_exog_vc(sparse_type):
         cl = drawn["cl"][drawn["g"] == label].to_numpy()
         mat = mat if sparse_type is None else mat.toarray()
         assert_equal(mat, cl[:, None] == clusters)
+
+
+@pytest.mark.parametrize("n_groups, n_rows", [(25, 8), (30, 2)])
+@pytest.mark.parametrize(
+    "kwds",
+    [
+        {},
+        {"re_formula": "~treat"},
+        {"vc_formula": {"cl": "0 + C(cl)"}},
+        {"vc_formula": {"cl": "0 + C(cl)"}, "use_sparse": True},
+    ],
+    ids=["intercept", "slope", "vc", "sparse_vc"],
+)
+def test_bootstrap_mixedlm_fixed_variances(kwds, n_groups, n_rows):
+    # Without the optimization, the fixed effects are the GLS estimates at the
+    # starting values of the variances. They depend on all resampled inputs, but not
+    # on where an optimizer stops: with 2 rows in each group, many groups only have
+    # copies of one row, and the likelihood with a random slope has no maximum.
+    df = _mixedlm_data(n_groups, n_rows)
+    fit_kwargs = {"do_cg": False}
+
+    def outcome_model(data):
+        return sm.MixedLM.from_formula("y ~ treat + med", data, groups="g", **kwds)
+
+    model = Mediation(
+        outcome_model(df),
+        sm.OLS.from_formula("med ~ treat", df),
+        "treat",
+        "med",
+        outcome_fit_kwargs=fit_kwargs,
+    )
+    result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    rows = np.random.default_rng(42).integers(0, len(df), len(df))
+    expected = outcome_model(df.iloc[rows].reset_index(drop=True)).fit(**fit_kwargs)
+    assert_allclose(result.ADE_avg[0], expected.params["treat"], rtol=1e-8)
 
 
 def test_bootstrap_phreg():

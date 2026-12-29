@@ -56,14 +56,16 @@ def _var_normal(norm):
     >>> v = _var_normal(norms.HuberT())
     >>> eff = 1 / v
     >>> v, eff
-    (1.0526312909084732, 0.9500002599551741)
+    (np.float64(1.05263129131111), np.float64(0.9500002595917941))
 
     References
     ----------
     Menenez et al., but it's also in all text books for robust statistics.
     """
     num = stats.norm.expect(lambda x: norm.psi(x) ** 2)
-    denom = stats.norm.expect(norm.psi_deriv)**2
+    # E[psi'(x)] = E[x psi(x)] for a continuous psi. The integrand has no jumps,
+    # unlike psi_deriv of HuberT and Hampel, which quad does not integrate exactly
+    denom = stats.norm.expect(lambda x: x * norm.psi(x)) ** 2
     return num / denom
 
 

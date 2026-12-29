@@ -323,14 +323,14 @@ class GenericZeroInflated(CountModel):
         )
 
         if np.size(alpha) == 1 and alpha != 0:
+            # do not penalize the dispersion parameter if alpha is a scalar.
+            # k_exog and k_extra include it
+            k_dispersion = self.k_extra - self.k_inflate
             k_params = self.k_exog + self.k_inflate
             alpha = alpha * np.ones(k_params)
-        extra = self.k_extra - self.k_inflate
-        alpha_p = (
-            alpha[: -(self.k_extra - extra)]
-            if (self.k_extra and np.size(alpha) > 1)
-            else alpha
-        )
+            alpha[k_params - k_dispersion :] = 0
+        # the parameters of the inflation model are first
+        alpha_p = alpha[self.k_inflate :] if np.size(alpha) > 1 else alpha
         if start_params is None:
             offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
             if np.size(offset) == 1 and offset == 0:
@@ -988,6 +988,14 @@ class ZeroInflatedGeneralizedPoisson(GenericZeroInflated):
         A reference to the exogenous design.
     exog_infl : ndarray
         A reference to the zero-inflated exogenous design.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       ``fit_regularized`` does not penalize the dispersion parameter if
+       ``alpha`` is a scalar, as documented and like the other count models.
+       Pass an array with one weight for each parameter to penalize it.
     """.format(
         params=base._model_params_doc,
         extra_params=_doc_zi_params
@@ -1165,6 +1173,12 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
        maximum of the log-likelihood, or at a negative alpha with a
        log-likelihood of nan. At alpha = 0, ``get_distribution`` and
        ``predict(which="prob")`` returned nan.
+
+    .. versionchanged:: 0.16.0
+
+       ``fit_regularized`` does not penalize the dispersion parameter if
+       ``alpha`` is a scalar, as documented and like the other count models.
+       Pass an array with one weight for each parameter to penalize it.
     """.format(
         params=base._model_params_doc,
         extra_params=_doc_zi_params

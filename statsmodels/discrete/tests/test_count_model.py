@@ -1294,21 +1294,71 @@ def test_zinb_log_alpha_cov_params_at_start(p, alpha, invertible):
         assert np.all(np.isnan(res.bse))
 
 
+@pytest.mark.parametrize("model_class, p", _ZI_MODELS)
+@pytest.mark.parametrize("penalty", [0.1, 5])
+def test_zi_fit_regularized_scalar_alpha_weights(model_class, p, penalty):
+    # The dispersion was penalized, unlike in the other count models
+    endog, exog, exog_infl = _zi_simulated()
+    kwds = {} if p is None else {"p": p}
+    model = model_class(endog, exog, exog_infl=exog_infl, **kwds)
+    weights = np.full(len(model.exog_names), float(penalty))
+    if p is not None:
+        weights[-1] = 0
+    fit_kwds = {"disp": False, "maxiter": 500, "trim_mode": "off"}
+    with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+        res = model.fit_regularized(alpha=penalty, **fit_kwds)
+        expected = model.fit_regularized(alpha=weights, **fit_kwds)
+    assert_allclose(res.params, expected.params, rtol=1e-8, atol=1e-10)
+    # The first order condition holds at the estimate: the score is the
+    # penalty times the sign of the parameter, and 0 for the dispersion
+    free = np.abs(res.params) > 1e-3
+    score = model.score(res.params)
+    assert_allclose(score[free], (weights * np.sign(res.params))[free], atol=0.05)
+    if p is not None:
+        assert free[-1]
+
+
+@pytest.mark.parametrize("model_class, p", _ZI_MODELS)
+def test_zi_fit_regularized_start_weights(model_class, p, monkeypatch):
+    # The fit of the main model for the start_params used the weights of the
+    # first parameters, which are those of the inflation model
+    endog, exog, exog_infl = _zi_simulated()
+    kwds = {} if p is None else {"p": p}
+    model = model_class(endog, exog, exog_infl=exog_infl, **kwds)
+    used = []
+    fit_regularized = model.model_main.fit_regularized
+
+    def record(*args, **kwargs):
+        used.append(kwargs["alpha"])
+        return fit_regularized(*args, **kwargs)
+
+    monkeypatch.setattr(model.model_main, "fit_regularized", record)
+    weights = np.arange(1.0, len(model.exog_names) + 1) / 10
+    with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+        model.fit_regularized(alpha=weights, disp=False, maxiter=500)
+        model.fit_regularized(alpha=0.5, disp=False, maxiter=500)
+    assert_allclose(used[0], weights[2:])
+    expected = np.full(len(weights) - 2, 0.5)
+    if p is not None:
+        expected[-1] = 0
+    assert_allclose(used[1], expected)
+
+
 @pytest.mark.parametrize("model_class, p", _ZI_MODELS[:2])
 def test_zi_fit_regularized_scalar_alpha(model_class, p):
-    # a scalar alpha is the same weight on every parameter
+    # a scalar alpha is the same weight on every parameter but the dispersion
     endog, exog, exog_infl = _zi_simulated(nobs=300)
     kwds = {} if p is None else {"p": p}
     model = model_class(endog, exog, exog_infl=exog_infl, **kwds)
-    k_params = len(model.exog_names)
+    weights = 0.1 * np.ones(len(model.exog_names))
+    if p is not None:
+        weights[-1] = 0
     res_mle = model.fit(method="bfgs", maxiter=500, disp=False)
 
     with warns_or_none(ConvergenceWarning, match=QC_MATCH):
         res_scalar = model.fit_regularized(alpha=0.1, disp=False, maxiter=500)
     with warns_or_none(ConvergenceWarning, match=QC_MATCH):
-        res_array = model.fit_regularized(
-            alpha=0.1 * np.ones(k_params), disp=False, maxiter=500
-        )
+        res_array = model.fit_regularized(alpha=weights, disp=False, maxiter=500)
     assert_allclose(res_scalar.params, res_array.params, rtol=1e-8, atol=1e-10)
     # a small penalty is close to the unpenalized estimate (interior optimum)
     assert_allclose(res_scalar.params, res_mle.params, rtol=0.05, atol=0.03)

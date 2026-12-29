@@ -2094,3 +2094,55 @@ def test_conditional_mnlogit_skip_hessian_and_im_ratio():
     assert res.normalized_cov_params is None
     with pytest.raises(NotImplementedError, match="im_ratio is not available"):
         _ = res.im_ratio
+
+
+@pytest.mark.parametrize("use_formula", [False, True])
+@pytest.mark.parametrize("conditional", [False, True])
+def test_wald_test_terms_multinomial(conditional, use_formula):
+    # params has a column for each equation, and wald_test_terms raised
+    from statsmodels.discrete.discrete_model import MNLogit
+
+    rng = np.random.default_rng(0)
+    nobs = 400
+    data = pd.DataFrame(rng.standard_normal((nobs, 2)), columns=["x1", "x2"])
+    data["g"] = rng.integers(0, 3, nobs)
+    data["group"] = np.arange(nobs) // 5
+    utility = np.column_stack([np.zeros(nobs), data["x1"], 0.5 * data["x2"]])
+    data["y"] = np.argmax(utility + rng.gumbel(size=(nobs, 3)), axis=1)
+    kwds = {"groups": "group"} if use_formula else {"groups": data["group"]}
+    if not conditional:
+        kwds = {}
+    model_class = ConditionalMNLogit if conditional else MNLogit
+    if use_formula:
+        rhs = "0 + x1 + x2" if conditional else "x1 + x2 + C(g)"
+        model = model_class.from_formula(f"y ~ {rhs}", data, **kwds)
+    else:
+        model = model_class(data["y"], data[["x1", "x2"]], **kwds)
+    fit_kwds = {"rng": 0} if conditional else {"disp": 0}
+    res = model.fit(**fit_kwds)
+    table = res.wald_test_terms(scalar=True).table.drop(index="1", errors="ignore")
+    params, k_eq = np.asarray(res.params), res.params.shape[1]
+    cov = np.asarray(res.cov_params())
+    names = list(res.params.index)
+    for term in table.index:
+        rows = [i for i, name in enumerate(names) if name.startswith(term)]
+        # the coefficients are stacked by equation
+        index = np.ravel([[i + k * len(names) for i in rows] for k in range(k_eq)])
+        beta = params.ravel("F")[index]
+        statistic = beta @ np.linalg.solve(cov[np.ix_(index, index)], beta)
+        assert table.loc[term, "df_constraint"] == len(index)
+        assert_allclose(table.loc[term, "statistic"], statistic, rtol=1e-8)
+    assert set(table.index) >= {"x1", "x2"}
+    if use_formula and not conditional:
+        assert table.loc["C(g)", "df_constraint"] == 4
+
+
+@pytest.mark.parametrize("crit", ["tic", "gbic"])
+def test_mnlogit_info_criteria_not_available(crit):
+    # It raised a ValueError about the shape of params
+    rng = np.random.default_rng(0)
+    exog = rng.standard_normal((200, 2))
+    endog = rng.integers(0, 3, 200)
+    res = ConditionalMNLogit(endog, exog, groups=np.arange(200) // 5).fit(rng=0)
+    with pytest.raises(NotImplementedError):
+        res.info_criteria(crit)
