@@ -1159,17 +1159,17 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
 
     .. versionchanged:: 0.16.0
 
+       At alpha = 0, the default and the robust covariances keep alpha fixed.
+       They counted it as free, and the default covariance was nan if the
+       Hessian was not negative definite, as with underdispersed counts.
+
+    .. versionchanged:: 0.16.0
+
        ``fit`` returns the zero-inflated Poisson estimate with alpha = 0
        when it is the maximum. The fit stopped at a small alpha, below the
        maximum of the log-likelihood, or at a negative alpha with a
        log-likelihood of nan. At alpha = 0, ``get_distribution`` and
        ``predict(which="prob")`` returned nan.
-
-    .. versionchanged:: 0.16.0
-
-       At alpha = 0, the default and the robust covariances keep alpha fixed.
-       They counted it as free, and the default covariance was nan if the
-       Hessian was not negative definite, as with underdispersed counts.
     """.format(
         params=base._model_params_doc,
         extra_params=_doc_zi_params
