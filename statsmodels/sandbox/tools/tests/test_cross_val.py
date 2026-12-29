@@ -204,18 +204,16 @@ def test_split_accepts_list_input():
 
 
 def test_kstepahead_slice_mode_default_kall():
-    # The 3 folds, the last one testing 7:9, are the known behaviour of the
-    # deprecated KStepAhead, not a reference: the split that tests 8:10 is
-    # missing, so the last observation is never in a test set.
+    # the last fold, which tests 8:10, was missing
     ks = KStepAhead(10, k=2, start=5)
     folds = list(ks)
-    assert_equal(len(folds), 3)  # range(start, n - k) == range(5, 8)
+    assert_equal(len(folds), 4)
     train_slice, test_slice = folds[0]
     assert_equal(train_slice, slice(None, 5, None))
     assert_equal(test_slice, slice(5, 7, None))  # kall=True: both steps
     train_slice, test_slice = folds[-1]
-    assert_equal(train_slice, slice(None, 7, None))
-    assert_equal(test_slice, slice(7, 9, None))
+    assert_equal(train_slice, slice(None, 8, None))
+    assert_equal(test_slice, slice(8, 10, None))
 
 
 def test_kstepahead_slice_mode_kall_false():

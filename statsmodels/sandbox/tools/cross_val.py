@@ -309,8 +309,11 @@ class KStepAhead:
 
        ``KStepAhead`` is deprecated and will be removed in statsmodels
        0.18.0. Use ``sklearn.model_selection.TimeSeriesSplit``
-       instead. It is known to stop one split early, so that the last
-       observation is never in a test set.
+       instead.
+
+    .. versionchanged:: 0.16.0
+
+       The last split, with the last observation in the test set, is included.
     """
 
     def __init__(self, n, k=1, start=None, kall=True, return_slice=True):
@@ -373,7 +376,7 @@ class KStepAhead:
         k = self.k
         start = self.start
         if self.return_slice:
-            for i in range(start, n - k):
+            for i in range(start, n - k + 1):
                 train_slice = slice(None, i, None)
                 if self.kall:
                     test_slice = slice(i, i + k)
@@ -382,7 +385,7 @@ class KStepAhead:
                 yield train_slice, test_slice
 
         else:  # for compatibility with other iterators
-            for i in range(start, n - k):
+            for i in range(start, n - k + 1):
                 train_index = np.zeros(n, dtype=bool)
                 train_index[:i] = True
                 test_index = np.zeros(n, dtype=bool)

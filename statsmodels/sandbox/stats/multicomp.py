@@ -1028,7 +1028,7 @@ def tukey_pvalues(std_range, nm, df):
 
        statsmodels.sandbox.stats.multicomp.tukey_pvalues is not used by
        statsmodels and is deprecated. It will be removed in statsmodels
-       0.18.0. It is known to fail with SciPy 1.16 or newer.
+       0.18.0.
        scipy.stats.studentized_range.sf computes the p-value of the
        studentized range.
     """
@@ -1049,8 +1049,7 @@ def multicontrast_pvalues(tstat, tcorr, df=None, dist="t", alternative="two-side
 
        statsmodels.sandbox.stats.multicomp.multicontrast_pvalues is not used
        by statsmodels and is deprecated. It will be removed in statsmodels
-       0.18.0. It is known to fail with SciPy 1.16 or newer and to
-       return the global p-value for each contrast.
+       0.18.0. It is known to return the global p-value for each contrast.
 
     currently only for t distribution, normal distribution not added yet
     alternative is ignored
