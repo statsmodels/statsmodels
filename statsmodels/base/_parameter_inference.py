@@ -758,10 +758,17 @@ def im_ratio(results):
     return im_ratio
 
 
+def _get_im_ratio(results):
+    # the attribute of the results raises if im_ratio is not available
+    if hasattr(results, "im_ratio"):
+        return results.im_ratio
+    return im_ratio(results)
+
+
 @_returns_python_scalars
 def tic(results):
     """Takeuchi information criterion for misspecified models"""
-    imr = getattr(results, "im_ratio", im_ratio(results))
+    imr = _get_im_ratio(results)
     tic = -2 * results.llf + 2 * np.trace(imr)
     return tic
 
@@ -780,7 +787,7 @@ def gbic(results, gbicp=False):
     self = getattr(results, "_results", results)
     k_params = self.df_model + 1
     nobs = k_params + self.df_resid
-    imr = getattr(results, "im_ratio", im_ratio(results))
+    imr = _get_im_ratio(results)
     imr_logdet = np.linalg.slogdet(imr)[1]
     gbic_val = -2 * self.llf + k_params * np.log(nobs) - imr_logdet  # LL equ. (20)
     gbicp_val = gbic_val + np.trace(imr)  # LL equ. (23)
