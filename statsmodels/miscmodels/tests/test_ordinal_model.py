@@ -1403,3 +1403,11 @@ def test_rank_deficient_predictors(distr):
         warnings.simplefilter("error", SpecificationWarning)
         OrderedModel(y, np.column_stack((x, x**2)), distr=distr)
         OrderedModel(y, None, offset=x, distr=distr)
+
+
+def test_rank_deficient_formula_warning_location():
+    x = np.arange(12.0)
+    data = pd.DataFrame({"y": np.arange(12) % 3, "x": x, "duplicate": x})
+    with pytest.warns(SpecificationWarning, match="rank deficient") as caught:
+        OrderedModel.from_formula("y ~ x + duplicate", data)
+    assert Path(caught[0].filename).resolve() == Path(__file__).resolve()

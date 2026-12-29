@@ -228,7 +228,7 @@ class OrderedModel(GenericLikelihoodModel):
                 "The design matrix is numerically rank deficient. Individual "
                 "coefficients and standard errors may be unreliable.",
                 SpecificationWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         # adjust df
