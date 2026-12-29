@@ -194,6 +194,11 @@ def test_fleiss_kappa_results_errors():
 # The limits are computed from the unrounded coeff and stderr because
 # r$conf.int is a string with 3 decimals, "(0.319,0.541)" for the first
 # table and "(0.001,0.419)" for the second.
+# The limits are compared with rtol=1e-6 because the critical value of the
+# t distribution in scipy 1.14 and 1.15 has a relative difference of 2.5e-11
+# to qt for 9 degrees of freedom (2.2621571628540997 versus
+# 2.2621571627982049), and in the lower limit 0.00097 of the second table
+# this is a relative difference of 5e-9.
 fleiss_irrcac_cases = [
     # the diagnoses data of Fleiss (1971), 30 subjects and 6 raters,
     # fleiss.kappa.raw(diagnoses) reports the same se and interval
@@ -225,9 +230,9 @@ def test_fleiss_kappa_conf_int_irrcac(data, std_error, ci_t95, ci_t90, ci_norm95
     table = aggregate_raters(diagnoses)[0] if data == "diagnoses" else table1
     res = fleiss_kappa(table, return_results=True)
     assert_allclose(res.std_error, std_error, rtol=1e-12)
-    assert_allclose(res.conf_int(), ci_t95, rtol=1e-10)
-    assert_allclose(res.conf_int(alpha=0.1), ci_t90, rtol=1e-10)
-    assert_allclose(res.conf_int(use_t=False), ci_norm95, rtol=1e-10)
+    assert_allclose(res.conf_int(), ci_t95, rtol=1e-6)
+    assert_allclose(res.conf_int(alpha=0.1), ci_t90, rtol=1e-6)
+    assert_allclose(res.conf_int(use_t=False), ci_norm95, rtol=1e-6)
     ci = res.conf_int()
     assert isinstance(ci, tuple)
     assert all(isinstance(limit, float) for limit in ci)
@@ -251,7 +256,7 @@ def test_fleiss_kappa_conf_int_upper_limit():
     assert_allclose(res.statistic, 0.86592178770949713, rtol=1e-12)
     assert_allclose(res.std_error, 0.14043536685165603, rtol=1e-12)
     ci = res.conf_int()
-    assert_allclose(ci[0], 0.50492118459970803, rtol=1e-10)
+    assert_allclose(ci[0], 0.50492118459970803, rtol=1e-6)
     assert_equal(ci[1], 1.0)
 
     # perfect agreement, kappa is 1 and has no sampling variation
