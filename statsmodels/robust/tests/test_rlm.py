@@ -824,11 +824,9 @@ class TestGetPrediction:
         columns = ["mean", "mean_se", "mean_ci_lower", "mean_ci_upper"]
         pd.testing.assert_frame_equal(frame, expected[columns], rtol=1e-8)
 
-    @pytest.mark.parametrize("use_t", [False, True])
     @pytest.mark.parametrize("cov", ["H1", "H2", "H3"])
-    def test_t_test(self, cov, use_t):
+    def test_t_test(self, cov):
         res = RLM(self.endog, self.exog, M=norms.TukeyBiweight()).fit(cov=cov)
-        res.use_t = use_t
         pred = res.get_prediction(self.exog_new)
         tt = res.t_test(self.exog_new.to_numpy())
         assert_allclose(pred.predicted_mean, tt.effect, rtol=1e-10)

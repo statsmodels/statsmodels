@@ -793,8 +793,7 @@ class RLMResults(base.LikelihoodModelResults):
         -----
         The standard errors use the robust covariance matrix of the parameters
         that was chosen with the ``cov`` argument of `RLM.fit`. As for the
-        parameters, the confidence intervals use the normal distribution,
-        unless ``use_t`` is True.
+        parameters, the confidence intervals use the normal distribution.
 
         There are no prediction intervals for new observations. They need an
         assumption about the distribution of the errors, including outliers.
@@ -821,8 +820,7 @@ class RLMResults(base.LikelihoodModelResults):
         return PredictionResultsMean(
             predicted_mean,
             var_pred_mean,
-            df=self.df_resid,
-            dist="t" if self.use_t else "norm",
+            dist="norm",
             row_labels=row_labels,
         )
 
