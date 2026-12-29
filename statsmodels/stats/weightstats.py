@@ -1272,7 +1272,7 @@ class CompareMeans:
             of Satterthwaite if ``use_t`` is True.
         value : float, optional
             difference between the means under the Null hypothesis.
-        xname : list of str, optional
+        xname : sequence of str, optional
             Names of the compared means, one for each row of the table. The
             default uses the column names of DataFrames and the names of
             Series. If the two samples have different names, then both are
@@ -1285,6 +1285,13 @@ class CompareMeans:
         -------
         smry : SimpleTable
             Summary table of the hypothesis test results.
+
+        Raises
+        ------
+        TypeError
+            If ``xname`` is not a sequence of str.
+        ValueError
+            If ``xname`` does not have one name for each row.
 
         Notes
         -----
@@ -1325,8 +1332,23 @@ class CompareMeans:
         params = np.atleast_1d(d1.mean - d2.mean - value)
 
         title = "Test for equality of means"
+        k_rows = tstat.shape[0]
         if xname is None:
-            xname = self._get_names(tstat.shape[0])
+            xname = self._get_names(k_rows)
+        else:
+            # a str, dict or set is iterable, but not a sequence of names
+            if (
+                not np.iterable(xname)
+                or not hasattr(xname, "__len__")
+                or isinstance(xname, (str, dict, set))
+                or not all(isinstance(name, str) for name in xname)
+            ):
+                raise TypeError("xname must be a sequence of str")
+            if len(xname) != k_rows:
+                raise ValueError(
+                    f"xname must have one name for each row, {k_rows}, but has "
+                    f"{len(xname)}"
+                )
 
         from statsmodels.iolib.summary import summary_params
 

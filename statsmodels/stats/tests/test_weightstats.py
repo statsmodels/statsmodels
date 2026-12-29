@@ -1848,9 +1848,25 @@ class TestCompareMeansSummaryNames:
     def test_xname(self):
         for data in ((self.df1, self.df2), (self.x1, self.x2)):
             cm = CompareMeans.from_data(*data)
-            assert self._names(cm.summary(xname=["a", "b"])) == ["a", "b"]
-            with pytest.raises(ValueError, match="same length"):
-                cm.summary(xname=["a"])
+            for xname in (["a", "b"], ("a", "b"), np.array(["a", "b"]), self.df1.columns):
+                assert self._names(cm.summary(xname=xname)) == list(xname)
+
+    @pytest.mark.parametrize(
+        "xname",
+        [5, "ab", [1, 2], ["a", None], {"a": 1, "b": 2}, {"a", "b"}, iter("ab")],
+        ids=["int", "str", "list_int", "list_none", "dict", "set", "iterator"],
+    )
+    def test_xname_wrong_type(self, xname):
+        cm = CompareMeans.from_data(self.df1, self.df2)
+        with pytest.raises(TypeError, match="xname must be a sequence of str"):
+            cm.summary(xname=xname)
+
+    @pytest.mark.parametrize("xname", [[], ["a"], ["a", "b", "c"]])
+    def test_xname_wrong_length(self, xname):
+        cm = CompareMeans.from_data(self.df1, self.df2)
+        msg = f"xname must have one name for each row, 2, but has {len(xname)}"
+        with pytest.raises(ValueError, match=msg):
+            cm.summary(xname=xname)
 
     def test_latex(self):
         ser1, ser2 = self.df1["Age"].rename("log_age"), self.df2["Age"].rename("log_age")
