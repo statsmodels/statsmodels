@@ -3785,6 +3785,42 @@ def test_bounds_outside_unit_interval(key, bound):
         )
 
 
+@pytest.mark.parametrize(
+    "kwargs, n_params",
+    [
+        ({}, 2),
+        ({"trend": "add"}, 4),
+        ({"trend": "add", "damped_trend": True}, 5),
+        ({"seasonal": "add", "seasonal_periods": 4}, 6),
+        ({"trend": "add", "seasonal": "add", "seasonal_periods": 4}, 8),
+    ],
+)
+def test_aicc_correction(kwargs, n_params):
+    # AICc = AIC + 2 q (q + 1) / (n - q - 1), where q counts the smoothing
+    # parameters, the initial states and the error variance
+    y = np.random.default_rng(0).normal(size=40) + 100
+    q = n_params + 1
+    res = ExponentialSmoothing(y, **kwargs).fit()
+    assert_allclose(res.aicc - res.aic, 2 * q * (q + 1) / (40 - q - 1), rtol=1e-10)
+    # q + 2 is the smallest number of observations with a finite AICc
+    known = {"initialization_method": "known", "initial_level": 100}
+    if "trend" in kwargs:
+        known["initial_trend"] = 0.1
+    if "seasonal" in kwargs:
+        known["initial_seasonal"] = [1, -1, 2, -2]
+    for nobs, correction in ((q + 2, 2 * q * (q + 1)), (q + 1, np.inf)):
+        mod = ExponentialSmoothing(y[:nobs], **kwargs, **known)
+        params = {"smoothing_level": 0.5}
+        if "trend" in kwargs:
+            params["smoothing_trend"] = 0.2
+        if "damped_trend" in kwargs:
+            params["damping_trend"] = 0.9
+        if "seasonal" in kwargs:
+            params["smoothing_seasonal"] = 0.1
+        res = mod.fit(optimized=False, **params)
+        assert_allclose(res.aicc - res.aic, correction, rtol=1e-10)
+
+
 def test_scalar_results_are_python_floats():
     y = np.random.default_rng(0).normal(size=60) + 10 * np.arange(60) % 40 + 100
     res = ExponentialSmoothing(
