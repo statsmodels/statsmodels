@@ -1,0 +1,5 @@
+- ``MarkovAutoregression`` keeps every regime stationary if some autoregressive
+  coefficients switch and one before the last lag does not. ``fit`` could
+  return non-stationary coefficients for all but the last regime, and
+  ``untransform_params`` was not the inverse of ``transform_params`` with an
+  ``order`` of 3 or more. :pr:`12667`
