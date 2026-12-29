@@ -1889,7 +1889,9 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
         sample and ``p2`` of the second one.
     prop_var : False or float in (0, 1), optional
         If prop_var is false, then the variance of the proportion estimate is
-        calculated based on the sample proportion. Alternatively, a proportion
+        calculated based on the sample proportion. In the two-sample test, this
+        is the proportion of the pooled samples if value is 0, and the
+        proportion of each sample if it is not. Alternatively, a proportion
         can be specified to calculate this variance. Common use case is to
         use the proportion under the Null hypothesis to specify the variance
         of the proportion estimate.
@@ -1928,6 +1930,12 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
     produces the same p-value as ``proportions_chisquare``, since the
     chisquare is the distribution of the square of a standard normal
     distribution.
+
+    .. versionchanged:: 0.16.0
+
+       The two-sample test with a nonzero ``value`` uses the variances of the
+       two samples. It used the variance of the pooled samples, which is only
+       valid if the proportions are equal under the null hypothesis.
 
     .. versionchanged:: 0.16.0
 
@@ -1998,6 +2006,10 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
             )
         p_pooled = prop_var
     var_ = p_pooled * (1 - p_pooled) * nobs_fact
+    if k_sample == 2 and not prop_var:
+        # pooling is only valid if the proportions are equal under the null
+        var_unpooled = np.sum(prop * (1 - prop) / nobs)
+        var_ = np.where(np.asarray(value) == 0, var_, var_unpooled)[()]
     std_diff = np.sqrt(var_)
     from statsmodels.stats.weightstats import _zstat_generic2
 
@@ -2024,7 +2036,9 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
         prop_var determines which proportion is used for the calculation
         of the standard deviation of the proportion estimate
         The available options for string are 'sample' (default), 'null' and
-        'limits'. If prop_var is a float, then it is used directly.
+        'limits'. If prop_var is a float, then it is used directly. 'null'
+        and 'limits' are only available for one sample: with two samples, low
+        and upp are differences and not proportions.
 
     Returns
     -------
@@ -2037,7 +2051,14 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
 
     Notes
     -----
-    checked only for 1 sample case
+    With two samples and ``prop_var='sample'``, the variances of the two samples
+    are used at a nonzero margin, see ``proportions_ztest``.
+
+    .. versionchanged:: 0.16.0
+
+       With two samples, the variance of the pooled samples is not used at
+       nonzero margins, and ``prop_var`` of 'null' or 'limits' raises a
+       ``ValueError``. The p-values of these cases were wrong.
 
     .. versionchanged:: 0.16.0
 
@@ -2059,6 +2080,11 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
     if np.any(np.asarray(low) >= np.asarray(upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
+        )
+    if prop_var in ("limits", "null") and np.broadcast(count, nobs).size == 2:
+        raise ValueError(
+            f"prop_var={prop_var!r} is only available for one sample, because low "
+            "and upp are not proportions with two samples"
         )
     if prop_var == "limits":
         prop_var_low = low
