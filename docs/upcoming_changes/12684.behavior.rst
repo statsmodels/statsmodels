@@ -1,0 +1,5 @@
+- Five coefficients of the critical values of ``mackinnoncrit`` and ``coint``
+  for ``regression="c"`` (or ``trend="c"``) with 2, 3, 5 and 7 variables are
+  corrected to those of MacKinnon (2010). The critical values of finite
+  samples change, most for the 1% value with 2 variables, which increases by
+  ``11 / nobs**2``. :issue:`10271`, :pr:`12684`
