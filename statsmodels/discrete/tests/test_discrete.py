@@ -259,7 +259,7 @@ class CheckModelResults(CheckModelMixin):
         n_lines = len(ltx.splitlines())
         if not isinstance(self.res1.model, MNLogit):
             # skip MNLogit which creates several params tables
-            assert n_lines == 19 + np.size(self.res1.params)
+            assert n_lines == 21 + np.size(self.res1.params)
         assert "Covariance Type:" in ltx
 
     def test_distr(self):
@@ -3502,7 +3502,7 @@ def test_issue_339():
     exog = sm.add_constant(exog, prepend=True)
     res1 = sm.MNLogit(data.endog, exog).fit(method="newton", disp=0)
     # strip the header from the test
-    smry = "\n".join(res1.summary().as_text().split("\n")[9:])
+    smry = "\n".join(res1.summary().as_text().split("\n")[11:])
     cur_dir = Path(__file__).resolve().parent
     test_case_file = Path(cur_dir).joinpath("results", "mn_logit_summary.txt")
     with Path(test_case_file).open(encoding="utf-8") as fd:
@@ -7678,3 +7678,28 @@ def test_summary_offset_pickle_and_remove_data():
     res.remove_data()
     res = pickle.loads(pickle.dumps(res))
     assert re.search(r"Offset:\s+log_area\s", str(res.summary()))
+
+
+@pytest.mark.parametrize("regularized", [False, True])
+@pytest.mark.parametrize("model", [Logit, Probit, MNLogit, Poisson, NegativeBinomial])
+def test_summary_aic_bic(model, regularized):
+    # GH 926
+    rng = np.random.default_rng(926)
+    exog = sm.add_constant(rng.normal(size=(300, 2)))
+    if model in (Logit, Probit):
+        endog = rng.binomial(1, 0.4, size=300)
+    elif model is MNLogit:
+        endog = rng.integers(0, 3, size=300)
+    else:
+        endog = rng.negative_binomial(2, 0.4, size=300)
+    mod = model(endog, exog)
+    if regularized:
+        # the L1 results count only the nonzero parameters
+        res = mod.fit_regularized(alpha=5, disp=0)
+    else:
+        res = mod.fit(disp=0, maxiter=200)
+    text = str(res.summary())
+    for label, value in [("AIC:", res.aic), ("BIC:", res.bic)]:
+        match = re.search(re.escape(label) + r"\s+(\S+)", text)
+        assert match is not None
+        assert_allclose(float(match.group(1)), value, rtol=1e-3)
