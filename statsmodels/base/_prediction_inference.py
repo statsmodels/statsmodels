@@ -110,10 +110,7 @@ class PredictionResultsBase:
         q = self.dist.ppf(1 - alpha / 2.0, *dist_args)
         lower = center - q * se
         upper = center + q * se
-        ci = np.column_stack((lower, upper))
-        # if we want to stack at a new last axis, for lower.ndim > 1
-        # np.concatenate((lower[..., None], upper[..., None]), axis=-1)
-        return ci
+        return np.stack((np.atleast_1d(lower), np.atleast_1d(upper)), axis=-1)
 
     def conf_int(self, *, alpha=0.05, **kwds):
         """Confidence interval for the predicted value
@@ -144,6 +141,12 @@ class PredictionResultsBase:
         ci : ndarray
             Array of shape (n, 2) with the lower and the upper limit of the
             confidence interval of each of the n predictions in the columns.
+            If the predictions have shape (n, m), for example the
+            probabilities of m values, then the shape is (n, m, 2).
+
+            .. versionchanged:: 0.16.0
+
+               The shape was (n, 2 * m) for predictions of shape (n, m).
         """
 
         ci = self._conf_int_generic(
@@ -164,19 +167,33 @@ class PredictionResultsBase:
         -------
         DataFrame
             A DataFrame with columns 'predicted', 'se', 'ci_lower', 'ci_upper'.
+            If the predictions have shape (n, m), for example the
+            probabilities of m values, then it has n * m rows and a MultiIndex
+            with the row and the value, or its position if it is not known.
+
+            .. versionchanged:: 0.16.0
+
+               Predictions of shape (n, m) are supported. They raised.
         """
         ci = self.conf_int(alpha=alpha)
         to_include = {}
-        to_include["predicted"] = self.predicted
-        to_include["se"] = self.se
-        to_include["ci_lower"] = ci[:, 0]
-        to_include["ci_upper"] = ci[:, 1]
+        to_include["predicted"] = np.ravel(self.predicted)
+        to_include["se"] = np.ravel(self.se)
+        to_include["ci_lower"] = np.ravel(ci[..., 0])
+        to_include["ci_upper"] = np.ravel(ci[..., 1])
 
         self.table = to_include
-        # pandas dict does not handle 2d_array
-        # data = np.column_stack(list(to_include.values()))
-        # names = ....
-        res = pd.DataFrame(to_include, index=self.row_labels, columns=to_include.keys())
+        index = self.row_labels
+        if np.ndim(self.predicted) == 2:
+            nobs, k_values = self.predicted.shape
+            values = getattr(self, "column_labels", None)
+            index = pd.MultiIndex.from_product(
+                (
+                    range(nobs) if index is None else index,
+                    range(k_values) if values is None else values,
+                )
+            )
+        res = pd.DataFrame(to_include, index=index, columns=to_include.keys())
         return res
 
 
@@ -951,7 +968,9 @@ def get_prediction_delta(
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
     exog_given = exog
-    exog, _ = _get_exog_predict(self, exog=exog, transform=transform)
+    exog, row_labels = _get_exog_predict(
+        self, exog=exog, transform=transform, row_labels=row_labels
+    )
     pred_kwds = _match_pred_kwds(self, pred_kwds, exog_given)
     if agg_weights is None:
         agg_weights = np.array(1.0)
@@ -969,7 +988,12 @@ def get_prediction_delta(
     nlpm = self._get_wald_nonlinear(f_pred)
     # TODO: currently returns NonlinearDeltaCov
     # the average is not a prediction for each row
-    res = PredictionResultsDelta(nlpm, row_labels=None if average else row_labels)
+    y_values = pred_kwds.get("y_values")
+    res = PredictionResultsDelta(
+        nlpm,
+        row_labels=None if average else row_labels,
+        column_labels=None if y_values is None else np.ravel(y_values),
+    )
     return res
 
 
@@ -1053,6 +1077,12 @@ def get_prediction(
 
        The t distribution uses ``df_resid_inference`` instead of ``df_resid``
        if the results have it.
+
+    .. versionchanged:: 0.16.0
+
+       ``transform`` and ``row_labels`` are used for every ``which``. They were
+       ignored if ``which`` was not "mean" or "linear", and ``summary_frame``
+       did not have the row labels of ``exog``.
     """
     use_endpoint = getattr(self.model, "_use_endpoint", True)
     # the mean of truncated and hurdle models is not the inverse link of one
@@ -1162,6 +1192,8 @@ def get_prediction(
             which=which,
             average=average,
             agg_weights=agg_weights,
+            transform=transform,
+            row_labels=row_labels,
             pred_kwds=pred_kwds,
         )
 
