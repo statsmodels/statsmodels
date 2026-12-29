@@ -5,11 +5,13 @@ Test SVAR estimation
 from statsmodels.compat.platform import PLATFORM_WIN
 
 from contextlib import nullcontext
+import pickle
 import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
+from pandas.testing import assert_frame_equal, assert_index_equal
 import pytest
 from scipy import stats
 
@@ -1593,3 +1595,49 @@ def test_maxlags_numpy_int_scalar(int_type):
     assert_allclose(res.A, expected.A, rtol=1e-12)
     assert_allclose(res.params, expected.params, rtol=1e-12)
     assert_allclose(res.llf, expected.llf, rtol=1e-12)
+
+
+def test_results_labels():
+    rng = np.random.default_rng(56312)
+    index = pd.period_range("2000-01", periods=80, freq="M")
+    names = ["a", "b", "c"]
+    endog = pd.DataFrame(rng.normal(size=(80, 3)), index, names)
+    endog = endog + 0.5 * endog.shift(1, fill_value=0)
+    A = np.array([[1, 0, 0], ["E", 1, 0], ["E", "E", 1]])
+    B = np.array([["E", 0, 0], [0, "E", 0], [0, 0, "E"]])
+    model = SVAR(endog, svar_type="AB", A=A, B=B)
+    res = model.fit(maxlags=2)
+    # a later fit with other regressors does not change the earlier results
+    res1 = model.fit(maxlags=1, trend="ct")
+    res_np = SVAR(endog.to_numpy(), svar_type="AB", A=A, B=B).fit(maxlags=2)
+    assert type(res_np) is SVARResults
+
+    lags = ["L1.a", "L1.b", "L1.c", "L2.a", "L2.b", "L2.c"]
+    regressors = ["const", *lags]
+    assert list(res1.params.index) == ["const", "trend", "L1.a", "L1.b", "L1.c"]
+    for attr in ("params", "bse", "stderr", "tvalues", "pvalues"):
+        value_np = getattr(res_np, attr)
+        assert type(value_np) is np.ndarray
+        expected = pd.DataFrame(value_np, regressors, names)
+        assert_frame_equal(getattr(res, attr), expected)
+    for attr in ("sigma_u", "sigma_u_mle", "resid_corr", "A", "B", "A_solve",
+                 "B_solve"):
+        value_np = getattr(res_np, attr)
+        assert type(value_np) is np.ndarray
+        expected = pd.DataFrame(value_np, names, names)
+        assert_frame_equal(getattr(res, attr), expected)
+    for attr in ("fittedvalues", "resid"):
+        value_np = getattr(res_np, attr)
+        assert type(value_np) is np.ndarray
+        expected = pd.DataFrame(value_np, index[2:], names)
+        assert_frame_equal(getattr(res, attr), expected)
+    cov = res.cov_params()
+    assert_allclose(cov, res_np.cov_params(), rtol=1e-12)
+    assert_index_equal(cov.index, pd.MultiIndex.from_product((regressors, names)))
+    assert type(res.A_mask) is np.ndarray
+
+    assert_allclose(res.irf(3).svar_irfs, res_np.irf(3).svar_irfs, rtol=1e-12)
+    assert_allclose(res.fevd(3).decomp, res_np.fevd(3).decomp, rtol=1e-12)
+    loaded = pickle.loads(pickle.dumps(res))
+    assert_frame_equal(loaded.A, res.A)
+    assert_frame_equal(loaded.params, res.params)

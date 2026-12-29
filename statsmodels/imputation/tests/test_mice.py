@@ -894,10 +894,15 @@ class TestMICE:
         # Smoke test for results
         result.summary()
 
-    def test_MICE_PHReg(self):
-        # MICE.combine must pool results from models that do not wrap their
-        # results, such as PHRegResults.
+    @pytest.mark.parametrize("wrapped", [True, False])
+    def test_MICE_PHReg(self, wrapped):
+        # MICE.combine must pool wrapped results and results of models that do
+        # not wrap them.
         from statsmodels.duration.hazard_regression import PHReg
+
+        class UnwrappedPHReg(PHReg):
+            def fit(self, *args, **kwargs):
+                return super().fit(*args, **kwargs)._results
 
         rng = np.random.default_rng(4431)
         n = 80
@@ -912,7 +917,7 @@ class TestMICE:
         imp_data = mice.MICEData(df, rng=rng)
         mi = mice.MICE(
             "t ~ x + z",
-            PHReg,
+            PHReg if wrapped else UnwrappedPHReg,
             imp_data,
             n_skip=1,
             init_kwds={"status": "d", "ties": "efron"},
@@ -922,8 +927,7 @@ class TestMICE:
 
         assert issubclass(result.__class__, mice.MICEResults)
         assert len(mi.results_list) == m
-        # PHReg results are not wrapped, so there is no _results attribute
-        assert not hasattr(mi.results_list[0], "_results")
+        assert hasattr(mi.results_list[0], "_results") == wrapped
 
         # Compare with Rubin's rules computed directly from the results
         params = np.array([r.params for r in mi.results_list])

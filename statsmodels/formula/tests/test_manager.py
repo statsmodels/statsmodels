@@ -982,8 +982,7 @@ def test_get_term_name_slices_alt(engine, data):
     fomula = "y ~ 1 + x + z + c"
     _, rhs = mgr.get_matrices(fomula, data)
     tns = mgr.get_term_name_slices(rhs)
-    keys = ("c", "x", "z")
-    keys += ("Intercept",) if engine == "patsy" else ("1",)
+    keys = ("Intercept", "c", "x", "z")
     for key in keys:
         assert key in tns
         assert isinstance(tns[key], slice)
@@ -999,8 +998,7 @@ def test_get_term_name_alt(engine, data):
     _, rhs = mgr.get_matrices(fomula, data)
     model_spec = mgr.get_model_spec(rhs)
     terms = model_spec.terms[:]  # copy
-    names = ("Intercept",) if engine == "patsy" else ("1",)
-    names += ("c", "x", "z")
+    names = ("Intercept", "c", "x", "z")
     for term, name in zip(terms, names, strict=True):
         term_name = mgr.get_term_name(term)
         assert term_name == name, (terms, names)

@@ -28,9 +28,8 @@ from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 try:
     from scipy.stats._mvn import mvndst
 except ImportError:
-
-    def mvndst(*args, **kwargs):
-        raise ImportError("mvndst not available. Much use SciPy < 1.16.0")
+    # removed in SciPy 1.16
+    mvndst = None
 
 
 _EXPANDED_NORMAL = (
@@ -1067,9 +1066,8 @@ _informcode = {
 def mvstdnormcdf(lower, upper, corrcoef, **kwds):
     """standardized multivariate normal cumulative distribution function
 
-    This is a wrapper for scipy.stats._mvn.mvndst which calculates
-    a rectangular integral over a standardized multivariate normal
-    distribution.
+    This calculates a rectangular integral over a standardized multivariate
+    normal distribution with scipy.
 
     This function assumes standardized scale, that is the variance in each dimension
     is one, but correlation can be arbitrary, covariance = correlation matrix
@@ -1078,8 +1076,11 @@ def mvstdnormcdf(lower, upper, corrcoef, **kwds):
 
        ``mvstdnormcdf`` is deprecated and will be removed in statsmodels
        0.18.0. Use ``scipy.stats.multivariate_normal.cdf`` with
-       ``lower_limit`` instead. It is known to raise ImportError with SciPy
-       >= 1.16.
+       ``lower_limit`` instead.
+
+    .. versionchanged:: 0.16.0
+
+       SciPy 1.16 and newer are supported. It raised an ImportError.
 
     Parameters
     ----------
@@ -1122,18 +1123,14 @@ def mvstdnormcdf(lower, upper, corrcoef, **kwds):
 
     >>> import numpy as np
     >>> from statsmodels.sandbox.distributions.extras import mvstdnormcdf
-    >>> print(mvstdnormcdf([-np.inf,-np.inf], [0.0,np.inf], 0.5))
+    >>> prob = mvstdnormcdf([-np.inf, -np.inf], [0.0, np.inf], 0.5)
+    >>> print(round(prob, 4))
     0.5
-    >>> corr = [[1.0, 0, 0.5],[0,1,0],[0.5,0,1]]
-    >>> print(mvstdnormcdf([-np.inf,-np.inf,-100.0], [0.0,0.0,0.0], corr, abseps=1e-6))
-    0.166666399198
-    >>> print(mvstdnormcdf([-np.inf,-np.inf,-100.0],[0.0,0.0,0.0],corr, abseps=1e-8))
-    something wrong completion with ERROR > EPS and MAXPTS function values used;
-                        increase MAXPTS to decrease ERROR; 1.048330348e-006
-    0.166666546218
-    >>> print(mvstdnormcdf([-np.inf,-np.inf,-100.0],[0.0,0.0,0.0], corr,
-    ...     maxpts=100000, abseps=1e-8))
-    0.166666588293
+    >>> corr = [[1.0, 0, 0.5], [0, 1, 0], [0.5, 0, 1]]
+    >>> prob = mvstdnormcdf([-np.inf, -np.inf, -100.0], [0.0, 0.0, 0.0], corr,
+    ...                     abseps=1e-6, maxpts=100000)
+    >>> print(round(prob, 4))
+    0.1667
 
     """
     _deprecated("mvstdnormcdf", _MVN_CDF)
@@ -1163,6 +1160,19 @@ def _mvstdnormcdf(lower, upper, corrcoef, **kwds):
     else:
         raise ValueError("corrcoef has incorrect dimension")
 
+    if mvndst is None:
+        corr = np.eye(n)
+        corr[np.tril_indices(n, -1)] = correl
+        corr = np.tril(corr) + np.tril(corr, -1).T
+        # the tolerances are the defaults of mvndst
+        kwds.setdefault("abseps", 1e-6)
+        kwds.setdefault("releps", 1e-6)
+        # the integration is randomized, a fixed seed makes it reproducible
+        kwds.setdefault("rng", np.random.default_rng(0))
+        return stats.multivariate_normal.cdf(
+            upper, cov=corr, allow_singular=True, lower_limit=lower, **kwds
+        )
+
     if "maxpts" not in kwds:
         if n > 2:
             kwds["maxpts"] = 10000 * n
@@ -1185,15 +1195,18 @@ def _mvstdnormcdf(lower, upper, corrcoef, **kwds):
 def mvnormcdf(upper, mu, cov, lower=None, **kwds):
     """multivariate normal cumulative distribution function
 
-    This is a wrapper for scipy.stats._mvn.mvndst which calculates
-    a rectangular integral over a multivariate normal distribution.
+    This calculates a rectangular integral over a multivariate normal
+    distribution with scipy.
 
     .. deprecated:: 0.16.0
 
        ``mvnormcdf`` is deprecated and will be removed in statsmodels 0.18.0.
        Use ``scipy.stats.multivariate_normal.cdf`` with
-       ``lower_limit`` instead. It is known to raise ImportError with SciPy
-       >= 1.16.
+       ``lower_limit`` instead.
+
+    .. versionchanged:: 0.16.0
+
+       SciPy 1.16 and newer are supported. It raised an ImportError.
 
     Parameters
     ----------

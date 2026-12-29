@@ -3256,7 +3256,8 @@ class LikelihoodModelResults(Results):
         # Delete the cached values. Storing None would not reset them, because
         # cache_readonly caches None like any other value
         for name in data_attrs:
-            self._cache.pop(name, None)
+            # results do not have a cache before the first cached value
+            getattr(self, "_cache", {}).pop(name, None)
 
         def wipe(obj, att):
             # get to last element in attribute path
