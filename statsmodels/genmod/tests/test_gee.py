@@ -3698,6 +3698,48 @@ def test_regularized_poisson():
     assert_allclose(result.params, 0.7 * np.r_[0, 1, 0, -1, 0], rtol=0.01, atol=0.12)
 
 
+@pytest.mark.parametrize("scale", [None, "X2", 2.0])
+@pytest.mark.parametrize("family", [families.Gaussian(), families.Poisson()])
+def test_regularized_bse_no_penalty(family, scale):
+    # With a negligible penalty the estimates and the robust standard errors
+    # are those of fit, for every scale
+    rng = np.random.default_rng(20261229)
+    groups = np.repeat(np.arange(60), 4)
+    x = rng.normal(size=(240, 2))
+    effect = np.repeat(rng.normal(size=60), 4)
+    if isinstance(family, families.Gaussian):
+        y = x @ [1, 0.8] + 2 * effect + 3 * rng.normal(size=240)
+    else:
+        y = rng.poisson(np.exp(x @ [0.3, 0.2] + 0.5 * effect))
+    model = gee.GEE(
+        y, x, groups=groups, family=family, cov_struct=cov_struct.Exchangeable()
+    )
+    options = {"ztol": 0, "ctol": 1e-11, "update_assoc": 1}
+    res = model.fit_regularized(1e-14, scale=scale, **options)
+    expected = model.fit(scale=scale, ctol=1e-11)
+    assert_allclose(res.params, expected.params, rtol=1e-6)
+    assert_allclose(res.bse, expected.bse, rtol=1e-6)
+
+
+@pytest.mark.parametrize("factor", [0.01, 100])
+def test_regularized_bse_units(factor):
+    # In other units of y, with the penalty in the same units, the estimates
+    # and standard errors are multiplied by the factor
+    rng = np.random.default_rng(20261230)
+    groups = np.repeat(np.arange(60), 4)
+    x = rng.normal(size=(240, 3))
+    y = x @ [1, 0.8, 0] + rng.normal(size=240)
+    options = {"ztol": 0, "maxiter": 200}
+    res = gee.GEE(y, x, groups=groups).fit_regularized(
+        0.1, ctol=1e-10, eps=1e-6, **options
+    )
+    scaled = gee.GEE(factor * y, x, groups=groups).fit_regularized(
+        factor * 0.1, ctol=factor * 1e-10, eps=factor * 1e-6, **options
+    )
+    assert_allclose(scaled.params, factor * res.params, rtol=1e-6)
+    assert_allclose(scaled.bse, factor * res.bse, rtol=1e-6)
+
+
 def test_regularized_gaussian():
 
     # Example 1 from Wang et al.
