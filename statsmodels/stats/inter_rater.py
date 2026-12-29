@@ -43,6 +43,7 @@ from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
+    bool_like,
     float_like,
     int_like,
     match_by_labels,
@@ -70,7 +71,7 @@ class ResultsBunch(dict):
 
 @dataclass(frozen=True, slots=True)
 class FleissKappaResults:
-    """Results for Fleiss' kappa test of kappa = 0.
+    r"""Results for Fleiss' kappa, test of kappa = 0 and confidence interval.
 
     .. versionadded:: 0.16.0
 
@@ -78,10 +79,16 @@ class FleissKappaResults:
     ----------
     statistic : float
         Fleiss' kappa.
+    std_error : float
+        Large sample standard error of kappa that does not assume
+        kappa = 0, see Notes. This is the standard error of the confidence
+        interval in :meth:`conf_int`. It is ``nan`` if there is only one
+        subject.
     std_error_null : float
         Large sample standard error under the null hypothesis kappa = 0.
         This is not the general standard error and should not be used to
-        form a confidence interval for kappa.
+        form a confidence interval for kappa, use ``std_error`` or
+        :meth:`conf_int` instead.
     var_null : float
         Large sample variance under the null hypothesis kappa = 0.
     zvalue : float
@@ -100,9 +107,46 @@ class FleissKappaResults:
         Number of ratings per subject.
     method : str
         Method used, currently ``"fleiss"``.
+
+    Notes
+    -----
+    ``std_error`` is the standard error of Gwet (2014) for a sample of
+    subjects. Kappa is a function of the observed agreement, which is the
+    mean of the agreement :math:`p_i` of the raters on subject i, and of
+    the category proportions, which are the means of the proportions
+    :math:`p_{ij}` of the ratings of subject i that are in category j.
+    With chance agreement :math:`P_e = \sum_j p_j^2` and the linear
+    approximation of kappa in these means, each of the N subjects has the
+    value
+
+    .. math::
+
+       \kappa_i = \frac{p_i - P_e}{1 - P_e} - 2 (1 - \kappa)
+                  \frac{\sum_j p_j p_{ij} - P_e}{1 - P_e}
+
+    and the variance of kappa is estimated by
+
+    .. math::
+
+       \frac{1}{N (N - 1)} \sum_i (\kappa_i - \kappa)^2
+
+    The subjects are assumed to be a random sample, and the approximation
+    is for a large number of subjects. In contrast to ``std_error_null``,
+    this standard error is valid for any value of kappa. The R package
+    irrCAC (``fleiss.kappa.raw`` and ``fleiss.kappa.dist``) reports the
+    same standard error.
+
+    The tests of kappa = 0 in ``zvalue``, ``pvalue_two_sided`` and
+    ``pvalue_one_sided`` use ``std_error_null``.
+
+    References
+    ----------
+    Gwet, Kilem L. 2014. Handbook of Inter-Rater Reliability. 4th ed.
+    Gaithersburg, MD: Advanced Analytics.
     """
 
     statistic: float
+    std_error: float
     std_error_null: float
     var_null: float
     zvalue: float
@@ -116,6 +160,48 @@ class FleissKappaResults:
     def kappa(self):
         """Fleiss' kappa, alias for ``statistic``."""
         return self.statistic
+
+    def conf_int(self, alpha=0.05, use_t=True):
+        """
+        Confidence interval for Fleiss' kappa.
+
+        Parameters
+        ----------
+        alpha : float, optional
+            Significance level for the confidence interval, coverage is
+            ``1 - alpha``. The default 0.05 gives a 95% interval.
+        use_t : bool, optional
+            If True (the default), the interval uses the t distribution
+            with ``n_subjects - 1`` degrees of freedom. If False, it uses
+            the normal distribution.
+
+        Returns
+        -------
+        lower : float
+            Lower confidence limit.
+        upper : float
+            Upper confidence limit. It is not larger than 1, the largest
+            value of kappa.
+
+        Notes
+        -----
+        The limits are ``statistic`` minus and plus the critical value
+        times ``std_error``, the standard error that does not assume
+        kappa = 0. The t distribution and the upper limit of at most 1
+        are the choices of the R package irrCAC. The limits are ``nan`` if
+        there is only one subject.
+        """
+        alpha = float_like(alpha, "alpha")
+        if not 0 < alpha < 1:
+            raise ValueError(f"alpha must be between 0 and 1, got {alpha}")
+        if np.isnan(self.std_error):
+            return np.nan, np.nan
+        if bool_like(use_t, "use_t"):
+            crit = stats.t.isf(alpha / 2, self.n_subjects - 1)
+        else:
+            crit = stats.norm.isf(alpha / 2)
+        half_width = float(crit * self.std_error)
+        return self.statistic - half_width, min(self.statistic + half_width, 1.0)
 
 
 def _int_ifclose(x, dec=1, width=4):
@@ -298,6 +384,31 @@ def _fleiss_standard_error_null(p_cat, n_subjects, n_raters):
     )
 
 
+def _fleiss_standard_error(p_rat, p_rat_exp, kappa, p_mean_exp):
+    """Large sample SE of Fleiss' kappa that does not assume kappa = 0.
+
+    Gwet (2014): ``p_rat`` is the agreement of the raters on each subject,
+    with mean ``p_mean``, and ``p_rat_exp`` is ``sum(p_j p_ij)`` for each
+    subject, where ``p_ij`` is the proportion of the ratings of subject i
+    in category j and ``p_j`` is the mean of ``p_ij``. The mean of
+    ``p_rat_exp`` is the chance agreement ``p_mean_exp``. With
+    ``kappa = (p_mean - p_mean_exp) / (1 - p_mean_exp)``, the derivative
+    of kappa is ``1 / (1 - p_mean_exp)`` with respect to ``p_mean`` and
+    ``-(1 - kappa) / (1 - p_mean_exp)`` with respect to ``p_mean_exp``,
+    and the derivative of ``p_mean_exp`` with respect to ``p_j`` is
+    ``2 p_j``. The variance is the variance between subjects of the linear
+    approximation divided by the number of subjects.
+    """
+    n_subjects = p_rat.shape[0]
+    if n_subjects < 2:
+        return np.nan
+    kappa_sub = (
+        p_rat - p_mean_exp - 2 * (1 - kappa) * (p_rat_exp - p_mean_exp)
+    ) / (1 - p_mean_exp)
+    var = np.sum((kappa_sub - kappa) ** 2) / (n_subjects * (n_subjects - 1))
+    return np.sqrt(var)
+
+
 @_returns_python_scalars
 def fleiss_kappa(table, method="fleiss", return_results=False):
     """
@@ -339,11 +450,15 @@ def fleiss_kappa(table, method="fleiss", return_results=False):
         If False (the default), return only the kappa statistic as a
         float, as before. If True, return a :class:`FleissKappaResults`
         with the large sample
-        standard error, z statistic, and p values for testing kappa = 0.
+        standard error, z statistic, and p values for testing kappa = 0,
+        and with the standard error and the confidence interval that do
+        not assume kappa = 0.
         Only supported for ``method="fleiss"``. Every subject must have
-        the same number of ratings. The standard error is under
-        the null hypothesis, not the general standard error, so it should
-        not be used to form a confidence interval. The one-sided p value
+        the same number of ratings. The standard error ``std_error_null``
+        is under the null hypothesis, so it should not be used to form a
+        confidence interval. The confidence interval of the method
+        ``conf_int`` uses the standard error ``std_error`` of Gwet (2014).
+        The one-sided p value
         is for kappa > 0, the upper tail ``P(Z >= zvalue)``.
 
         .. versionadded:: 0.16.0
@@ -370,8 +485,8 @@ def fleiss_kappa(table, method="fleiss", return_results=False):
 
     Notes
     -----
-    Variance and hypothesis tests are only available for Fleiss kappa
-    with ``return_results=True``.
+    Variance, hypothesis tests and confidence intervals are only available
+    for Fleiss kappa with ``return_results=True``.
 
     Interrater agreement measures like Fleiss's kappa measure agreement
     relative to chance agreement. Different authors have proposed ways of
@@ -395,6 +510,9 @@ def fleiss_kappa(table, method="fleiss", return_results=False):
     "Large Sample Variance of Kappa in the Case of Different Sets of
     Raters." Psychological Bulletin 86 (5): 974-77.
     https://doi.org/10.1037/0033-2909.86.5.974
+
+    Gwet, Kilem L. 2014. Handbook of Inter-Rater Reliability. 4th ed.
+    Gaithersburg, MD: Advanced Analytics.
 
     Randolph, Justus J. 2005 "Free-Marginal Multirater Kappa (multirater
     K [free]): An Alternative to Fleiss' Fixed-Marginal Multirater Kappa."
@@ -480,8 +598,14 @@ def fleiss_kappa(table, method="fleiss", return_results=False):
     if not return_results:
         return kappa
     zvalue = kappa / std_error_null
+    # every subject has n_rat ratings, so that p_cat is also the mean over
+    # subjects of the proportions of the ratings of a subject
+    std_error = _fleiss_standard_error(
+        p_rat, table.dot(p_cat) / n_rat, kappa, p_mean_exp
+    )
     return FleissKappaResults(
         statistic=float(kappa),
+        std_error=float(std_error),
         std_error_null=float(std_error_null),
         var_null=float(std_error_null**2),
         zvalue=float(zvalue),
