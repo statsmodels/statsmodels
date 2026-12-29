@@ -1867,6 +1867,13 @@ class VECMResults:
 
         Notes
         -----
+        .. versionchanged:: 0.16.0
+
+           With a cointegration rank of 2 or more, the standard errors were
+           assigned to the wrong elements of beta and of the deterministic
+           terms if two or more rows are estimated. The t-values, p-values and
+           confidence intervals of these elements were wrong as well.
+
         See p. 297 in [1]_. Using the rule
 
         .. math::
@@ -1894,7 +1901,9 @@ class VECMResults:
         )
         first_rows = np.zeros((r, r))
         last_rows_1d = np.sqrt(np.diag(mat1.dot(mat2)))
-        last_rows = last_rows_1d.reshape((self.neqs - r + det, r), order="F")
+        # the relations vary fastest in the Kronecker products, so the diagonal
+        # runs along the rows of beta
+        last_rows = last_rows_1d.reshape((self.neqs - r + det, r))
         return vstack((first_rows, last_rows))
 
     @cache_readonly

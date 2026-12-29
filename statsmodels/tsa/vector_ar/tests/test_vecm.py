@@ -2055,6 +2055,41 @@ def test_vecm_inference_arrays(deterministic):
     assert_allclose(conf_int["lower"][rank:], beta - crit * stderr, rtol=1e-12)
 
 
+@pytest.mark.parametrize("coint_rank", [1, 2, 3])
+@pytest.mark.parametrize("deterministic", DETERMINISTIC)
+def test_vecm_stderr_coint_gls(deterministic, coint_rank):
+    # Given alpha and sigma_u the VECM is linear in the free elements of beta
+    # and of the deterministic terms in the cointegration relation, so GLS
+    # with one column for each (variable, relation) pair gives their standard
+    # errors (Luetkepohl 2005, p. 297). At the ML estimates of alpha and
+    # sigma_u, GLS also gives the ML estimates of these elements.
+    y = _danish().to_numpy()
+    res = VECM(
+        y, k_ar_diff=1, coint_rank=coint_rank, deterministic=deterministic
+    ).fit()
+    coint_det, det = _det_terms(deterministic, len(y))
+    z0, z1, z2 = _regressors(y, 1, coint_det, det)
+    whiten = np.linalg.inv(np.linalg.cholesky(res.sigma_u))
+    alpha = whiten @ res.alpha
+    free = [
+        (i, j) for i in range(coint_rank, z1.shape[1]) for j in range(coint_rank)
+    ]
+    columns = [np.outer(z1[:, i], alpha[:, j]).ravel() for i, j in free]
+    columns += [np.outer(z, w).ravel() for z in z2.T for w in whiten.T]
+    x = np.column_stack(columns)
+    # the first coint_rank rows of beta are normalized to the identity
+    lhs = z0 @ whiten.T - z1[:, :coint_rank] @ alpha.T
+    q, r = np.linalg.qr(x)
+    r_inv = np.linalg.inv(r)
+    params = r_inv @ (q.T @ lhs.ravel())
+    bse = np.sqrt(np.sum(r_inv**2, axis=1))
+    beta = np.vstack((res.beta, res.det_coef_coint))
+    stderr = np.vstack((res.stderr_beta, res.stderr_det_coef_coint))
+    assert_allclose([beta[ij] for ij in free], params[: len(free)], rtol=1e-6)
+    assert_allclose([stderr[ij] for ij in free], bse[: len(free)], rtol=1e-6)
+    assert_array_equal(res.stderr_coint, stderr)
+
+
 @pytest.mark.parametrize("deterministic", ["n", "ci", "colo"])
 @pytest.mark.parametrize("k_ar_diff", [0, 2])
 def test_vecm_cov_var_repr(deterministic, k_ar_diff):
