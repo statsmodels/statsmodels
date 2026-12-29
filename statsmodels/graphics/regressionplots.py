@@ -723,6 +723,17 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
     and the given explanatory variable after removing the effect of all other
     explanatory variables in exog.
 
+    The slope of the line in each subplot is the coefficient of its
+    explanatory variable in `results`. For the linear models with weights or
+    a covariance matrix of the errors, such as WLS and GLS, the variables are
+    the whitened ones, `wendog` and `wexog` of the model. An `offset` of OLS
+    is subtracted from the response.
+
+    .. versionchanged:: 0.16.0
+
+       Before, the weights, the covariance matrix and the offset were
+       ignored, so that the slopes were those of OLS without an offset.
+
     References
     ----------
     See http://www.itl.nist.gov/div898/software/dataplot/refman1/auxillar/partregr.htm
@@ -753,9 +764,13 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
 
     exog_name, exog_idx = utils.maybe_name_or_idx(exog_idx, results.model)
 
-    # TODO: maybe add option for using wendog, wexog instead
-    y = pd.Series(results.model.endog, name=results.model.endog_names)
-    exog = results.model.exog
+    model = results.model
+    if isinstance(model, RegressionModel):
+        # The regression that gives results.params
+        endog, exog = model.wendog, model.wexog
+    else:
+        endog, exog = model.endog, model.exog
+    y = pd.Series(endog, name=model.endog_names)
 
     k_vars = exog.shape[1]
     # this function does not make sense if k_vars=1

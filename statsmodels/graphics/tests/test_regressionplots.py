@@ -497,6 +497,33 @@ def test_plot_partregress_grid_content(
         assert_allclose(line[:, 1], beta[col] * line[:, 0], rtol=1e-7, atol=1e-10)
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("model", ["wls", "gls", "glsar", "offset"])
+def test_plot_partregress_grid_slopes(reg_data, close_figures, model):
+    # The slopes are the coefficients of the model
+    d = reg_data
+    nobs = d.endog.shape[0]
+    if model == "wls":
+        res = sm.WLS(d.endog, d.exog, weights=np.linspace(0.1, 4, nobs)).fit()
+    elif model == "gls":
+        distance = np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+        res = sm.GLS(d.endog, d.exog, sigma=0.8**distance).fit()
+    elif model == "glsar":
+        res = sm.GLSAR(d.endog, d.exog, rho=0.6).fit()
+    else:
+        res = sm.OLS(d.endog, d.exog, offset=d.exog[:, 1] ** 2).fit()
+    ols_params = sm.OLS(d.endog, d.exog).fit().params
+    assert np.all(np.abs(res.params / ols_params - 1) > 1e-3)
+    fig = plot_partregress_grid(res)
+    assert len(fig.axes) == d.exog.shape[1]
+    for ax, param in zip(fig.axes, res.params, strict=True):
+        x, y = ax.lines[0].get_xydata().T
+        assert_allclose(x @ y / (x @ x), param, rtol=1e-8)
+        line = ax.lines[1].get_xydata()
+        assert_allclose(line[:, 1], param * line[:, 0], rtol=1e-8, atol=1e-10)
+
+
 def _studentized(exog, y):
     # internally and externally studentized residuals and Cook's distance of
     # an OLS fit, from the textbook formulas
