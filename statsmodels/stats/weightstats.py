@@ -1224,7 +1224,36 @@ class CompareMeans:
             DescrStatsW(data2, weights=weights2, ddof=ddof2),
         )
 
-    def summary(self, use_t=True, alpha=0.05, usevar="pooled", value=0):
+    def _get_names(self, k):
+        """
+        Names of the k compared means, from the pandas labels of the data
+
+        The columns are compared by position. If the names of the two samples
+        differ, then both are shown. Without names for both samples, the
+        comparisons are numbered.
+        """
+        names = []
+        for d in (self.d1, self.d2):
+            # do not use the default labels of a DataFrame, 0, 1, ...
+            if d._data_columns is not None and not isinstance(
+                d._data_columns, pd.RangeIndex
+            ):
+                names.append([str(name) for name in d._data_columns])
+            elif d._data_name is not None:
+                names.append([str(d._data_name)])
+
+        if len(names) == 2:
+            # one column is compared with each column of the other sample
+            k_names = max(len(names[0]), len(names[1]))
+            names1, names2 = (nam * k_names if len(nam) == 1 else nam for nam in names)
+            if len(names1) == len(names2) == k:
+                return [
+                    name1 if name1 == name2 else f"{name1} - {name2}"
+                    for name1, name2 in zip(names1, names2, strict=True)
+                ]
+        return [f"subset #{ii + 1:d}" for ii in range(k)]
+
+    def summary(self, use_t=True, alpha=0.05, usevar="pooled", value=0, xname=None):
         """
         summarize the results of the hypothesis test
 
@@ -1243,6 +1272,14 @@ class CompareMeans:
             of Satterthwaite if ``use_t`` is True.
         value : float, optional
             difference between the means under the Null hypothesis.
+        xname : list of str, optional
+            Names of the compared means, one for each row of the table. The
+            default uses the column names of DataFrames and the names of
+            Series. If the two samples have different names, then both are
+            shown, for example "x1 - x2". If a sample has no names, then the
+            rows are numbered, "subset #1", "subset #2", ...
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -1251,6 +1288,11 @@ class CompareMeans:
 
         Notes
         -----
+        .. versionchanged:: 0.16.0
+
+           The rows have the names of pandas data. Before, they were always
+           numbered.
+
         .. versionchanged:: 0.16.0
 
            Complex ``alpha`` and ``value`` with a nonzero imaginary part are deprecated
@@ -1283,7 +1325,8 @@ class CompareMeans:
         params = np.atleast_1d(d1.mean - d2.mean - value)
 
         title = "Test for equality of means"
-        xname = [f"subset #{ii + 1:d}" for ii in range(tstat.shape[0])]
+        if xname is None:
+            xname = self._get_names(tstat.shape[0])
 
         from statsmodels.iolib.summary import summary_params
 
