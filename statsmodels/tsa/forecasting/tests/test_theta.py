@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels.datasets import macrodata
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tsa.forecasting.theta import ThetaModel
 from statsmodels.tsa.seasonal import seasonal_decompose
@@ -374,10 +375,13 @@ def test_seasonality_test_decision(difference, reject):
     # The data are deseasonalized only if the period-th autocorrelation is
     # significant at 10%, using the differences if difference is True
     rng = np.random.default_rng([20261120, 5])
-    y = 100 + np.cumsum(rng.standard_normal(NOBS))
+    # Differencing halves this pattern and amplifies the noise, so that it is
+    # significant in the levels but not in the differences
+    y = 100 + 1.25 * np.sin(2 * np.pi * np.arange(NOBS) / PERIOD)
+    y += rng.standard_normal(NOBS)
     x = np.diff(y) if difference else y
     rho = acf(x, nlags=PERIOD, fft=True)
-    stat = x.shape[0] * rho[-1] ** 2 / np.sum(rho[:-1] ** 2)
+    stat = x.shape[0] * rho[-1] ** 2 / (1 + 2 * np.sum(rho[1:-1] ** 2))
     assert bool(stat > stats.chi2.ppf(0.9, 1)) is reject
 
     mod = ThetaModel(y, period=PERIOD, difference=difference, method="additive")
@@ -391,6 +395,24 @@ def test_seasonality_test_decision(difference, reject):
     else:
         # Not deseasonalized, so the additive seasonal component is zero
         assert_allclose(season, np.zeros(PERIOD))
+
+
+def test_seasonality_test_uses_bartlett_variance():
+    # The seasonally adjusted US unemployment rate, 1969Q1-1979Q4, is strongly
+    # autocorrelated but has no significant autocorrelation at lag 4. The test
+    # is the one of forecast::thetaf in R, which does not deseasonalize if
+    # abs(r[m]) / sqrt((1 + 2 * sum(r[-m]^2)) / n) <= qnorm(0.95)
+    data = macrodata.load_pandas().data
+    y = data.loc[data.year.between(1969, 1979), "unemp"].to_numpy()
+    _, confint = acf(
+        y, nlags=4, alpha=0.1, bartlett_confint=True, result_object=False
+    )
+    assert confint[4, 0] < 0 < confint[4, 1]
+
+    res = ThetaModel(y, period=4).fit()
+    assert_allclose(res.forecast_components(4)["seasonal"], np.ones(4))
+    expected = ThetaModel(y, deseasonalize=False).fit().forecast(4)
+    assert_allclose(res.forecast(4), expected)
 
 
 # list and tuple are left out: ThetaModel.fit raises AttributeError for them

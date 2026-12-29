@@ -83,6 +83,13 @@ class ThetaModel:
         Whether to test the period-th autocorrelation. If this test
         rejects using a size of 10%, then decomposition is used. Set to
         False to skip the test.
+
+        .. versionchanged:: 0.16.0
+           The variance of the period-th autocorrelation uses Bartlett's
+           formula. The squared autocorrelations at the lower lags were
+           counted once instead of twice, so that the test rejected too
+           often for autocorrelated data without a seasonal pattern.
+
     method : {"auto", "additive", "multiplicative", "add", "mul"}, optional
         The model used for the seasonal decomposition. "auto" uses a
         multiplicative decomposition if y is strictly positive and all
@@ -202,7 +209,8 @@ class ThetaModel:
             y = np.diff(y)
         rho = acf(y, nlags=self._period, fft=True)
         nobs = y.shape[0]
-        stat = nobs * rho[-1] ** 2 / np.sum(rho[:-1] ** 2)
+        # Bartlett's formula, var(rho[m]) = (1 + 2 * sum(rho[1:m] ** 2)) / nobs
+        stat = nobs * rho[-1] ** 2 / (1 + 2 * np.sum(rho[1:-1] ** 2))
         # CV is 10% from a chi2(1), 1.645**2
         self._has_seasonality = stat > 2.705543454095404
 
