@@ -211,10 +211,11 @@ class ExpandedNormal(rv_continuous):
             self._herm_cdf = lambda x: 0.0
 
         # warn if pdf(x) < 0 for some values of x within 4 sigma
-        r = np.real_if_close(self._herm_pdf.roots())
-        r = (r - self._mu) / self._sigma
-        if r[(np.imag(r) == 0) & (np.abs(r) < 4)].any():
-            mesg = f"PDF has zeros at {r} "
+        # the roots are in units of sigma from the mean
+        r = self._herm_pdf.roots()
+        r = np.sort(np.real(r[(np.imag(r) == 0) & (np.abs(r) < 4)]))
+        if r.size > 0:
+            mesg = f"PDF has zeros at {self._mu + self._sigma * r}"
             warnings.warn(
                 mesg, RuntimeWarning, stacklevel=_stacklevel_outside_statsmodels()
             )
