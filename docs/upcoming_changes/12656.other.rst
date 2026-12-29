@@ -1,0 +1,2 @@
+- ``remove_data`` no longer raises an AttributeError if no value has been cached
+  yet, for example directly after ``PHReg.fit``. :pr:`12656`

@@ -793,6 +793,17 @@ def test_unknown_init_kwargs_warn(kwds):
         PHReg.from_formula("time ~ x", df, status="status", **kw)
 
 
+def test_remove_data_without_cached_values():
+    # remove_data raised an AttributeError before a value was cached
+    rng = np.random.default_rng(0)
+    exog = rng.standard_normal((50, 2))
+    res = PHReg(rng.exponential(size=50), exog).fit()
+    params = np.array(res.params)
+    res.remove_data()
+    assert_allclose(res.params, params, rtol=1e-15)
+    assert res.model.exog is None
+
+
 def test_known_init_kwargs_no_warning():
     rng = np.random.default_rng(1)
     n = 40
