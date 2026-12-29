@@ -863,7 +863,9 @@ class TestWLSOLSRobustSmall:
             assert_allclose(res1.params, res2.params, rtol=1e-13)
             assert_allclose(res1.cov_params(), res2.cov_params(), rtol=1e-13)
             assert_allclose(res1.bse, res2.bse, rtol=1e-13)
-            assert_allclose(res1.pvalues, res2.pvalues, rtol=1e-13)
+            # The smallest p-value is about 1e-34, so far in the tail that it
+            # magnifies the relative rounding error of its t-value
+            assert_allclose(res1.pvalues, res2.pvalues, rtol=1e-11)
             mat = np.eye(len(res1.params))
             ft1 = res1.f_test(mat)
             ft2 = res2.f_test(mat)
