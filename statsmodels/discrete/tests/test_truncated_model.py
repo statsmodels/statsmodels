@@ -1495,10 +1495,10 @@ def test_hurdle_singular_zero_model_hessian():
     assert np.isnan(res.bse[:2]).all() == warned
     assert np.isfinite(res.bse[2:]).all()
 
-    # the probability of a zero is the frequency of zeros
-    mu_zero, alpha_zero = np.exp(res.params[0]), res.params[1]
-    prob_zero = (1 + alpha_zero * mu_zero) ** (-1 / alpha_zero)
-    assert_allclose(prob_zero, np.mean(endog == 0), rtol=1e-4)
+    # The probability of a zero is the frequency of zeros. It is not computed
+    # from the negative binomial formula of the zero model, since the optimizer
+    # may stop at alpha = 0 (the Poisson limit), where the formula divides by 0.
+    assert_allclose(res.predict(which="prob-zero"), np.mean(endog == 0), rtol=1e-4)
     # the mean of the zero truncated Poisson is the mean of the nonzero counts
     mu = np.exp(res.params[2])
     assert_allclose(mu / (1 - np.exp(-mu)), endog[endog > 0].mean(), rtol=1e-5)
