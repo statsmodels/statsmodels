@@ -2627,6 +2627,12 @@ class LikelihoodModelResults(Results):
            columns were taken as positions in the parameters, which start
            with those of the inflation or zero model.
 
+        .. versionchanged:: 0.16.0
+
+           A term of a model with several equations, ``MNLogit`` for example,
+           has the coefficients of its columns in all equations. These models
+           raised.
+
         Parameters
         ----------
         skip_single : bool, optional
@@ -2709,6 +2715,12 @@ class LikelihoodModelResults(Results):
         model_spec = getattr(result.model.data, "model_spec", None)
 
         identity = np.eye(len(result.params))
+        if np.ndim(result.params) == 2:
+            # the coefficients of a term in all equations, MNLogit for example.
+            # wald_test stacks the columns of params
+            k_eq = np.shape(result.params)[1]
+        else:
+            k_eq = 1
         constraints = []
         combined = defaultdict(list)
         if model_spec is not None:
@@ -2717,7 +2729,7 @@ class LikelihoodModelResults(Results):
                 cols = mgr.get_slice(model_spec, term)
                 cols = slice(cols.start + offset, cols.stop + offset)
                 name = mgr.get_term_name(term)
-                constraint_matrix = identity[cols]
+                constraint_matrix = np.kron(np.eye(k_eq), identity[cols])
 
                 # check if in combined
                 for cname in combine_terms:
@@ -2739,17 +2751,17 @@ class LikelihoodModelResults(Results):
             # parameters are not only the coefficients of exog (state space
             # models, for example) name them in param_names.
             param_names = getattr(result.model, "param_names", None)
-            if param_names is None:
+            if param_names is None or k_eq > 1:
                 param_names = result.model.exog_names
             for col, name in enumerate(param_names):
-                constraint_matrix = np.atleast_2d(identity[col])
+                constraint_matrix = np.kron(np.eye(k_eq), identity[[col]])
 
                 # check if in combined
                 for cname in combine_terms:
                     if cname in name:
                         combined[cname].append(constraint_matrix)
 
-                if skip_single:
+                if skip_single and k_eq == 1:
                     continue
 
                 constraints.append((name, constraint_matrix))
