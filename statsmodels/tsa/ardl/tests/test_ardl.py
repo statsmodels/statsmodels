@@ -2194,6 +2194,45 @@ def test_uecm_order_forms(order):
         UECM(y, [1, 2], x, 2)
 
 
+@pytest.mark.parametrize("use_t", [True, False])
+def test_uecm_ci_pvalues(use_t):
+    y = dane_data.lrm
+    x = dane_data[["lry", "ibo", "ide"]]
+    res = UECM(y, 3, x, {"lry": 1, "ibo": 3, "ide": 2}).fit(use_t=use_t)
+    # the element of the endogenous variable is normalized to 1
+    names = ["const", "lry", "ibo", "ide"]
+    if use_t:
+        # multipliers(uecm(...)) of the R package ARDL 0.2.5
+        expected = [
+            6.10744458156e-10,
+            8.35847226478e-10,
+            1.05861889835e-10,
+            6.00923936060e-03,
+        ]
+        assert_allclose(res.ci_pvalues[names], expected, rtol=1e-6)
+    else:
+        expected = 2 * stats.norm.sf(np.abs(res.ci_tvalues[names]))
+        assert_allclose(res.ci_pvalues[names], expected, rtol=1e-10)
+    # the p-value of an element is alpha if a bound of its interval is 0
+    ci = res.ci_conf_int(alpha=res.ci_pvalues["ide"])
+    # atol: the bound is a difference of numbers of size 3
+    assert_allclose(np.abs(ci.loc["ide"]).min(), 0, atol=1e-10)
+
+
+@pytest.mark.parametrize("use_t", [True, False])
+def test_uecm_ci_summary_alpha(use_t):
+    y = dane_data.lrm
+    x = dane_data[["lry", "ibo", "ide"]]
+    res = UECM(y, 3, x, 3).fit(use_t=use_t)
+    header, *rows = res.ci_summary(alpha=0.5).tables[0].data
+    stat = "t" if use_t else "z"
+    assert header[1:] == ["coef", "std err", stat, f"P>|{stat}|", "[0.25", "0.75]"]
+    ci = np.asarray(res.ci_conf_int(0.5))
+    # the table shows three decimals of numbers below 10
+    shown = np.array([[float(v) for v in row[5:]] for row in rows])
+    assert_allclose(shown, ci, atol=5.01e-4)
+
+
 def test_uecm_results_ci_types():
     # pandas input gives pandas output of the cointegrating vector, labelled
     # by the level variables, and ndarray input gives ndarrays
