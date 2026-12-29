@@ -1320,11 +1320,11 @@ class CheckHurdleDefinitions:
         cls.mu = np.exp(exog @ pm[:k])
         cls.alpha = pm[k] if cls.dist == "negbin" else None
 
-    def count_pmf(self, mu, support):
+    def count_pmf(self, mu, support, alpha=None):
         mu = np.asarray(mu)[:, None]
         if self.dist == "poisson":
             return stats.poisson.pmf(support, mu)
-        size = 1 / self.alpha
+        size = 1 / (self.alpha if alpha is None else alpha)
         return stats.nbinom.pmf(support, size, size / (size + mu))
 
     def hurdle_pmf(self, rows, support):
@@ -1359,6 +1359,39 @@ class CheckHurdleDefinitions:
         hess = model.hessian(params)
         hess_num = approx_hess(params, model.loglike)
         assert_allclose(hess, hess_num, rtol=1e-4, atol=1e-6 * np.abs(hess_num).max())
+
+    def test_loglikeobs_zero_model(self):
+        # row by row, a zero has probability prob_zero in the zero model and
+        # every other count 1 - prob_zero
+        llf = self.model.model1.loglikeobs(self.params[: self.k_zero])
+        prob = np.where(self.endog > 0, 1 - self.prob_zero, self.prob_zero)
+        assert_allclose(llf, np.log(prob), rtol=1e-10)
+
+    def test_score_obs(self):
+        # row by row, the zeros and the nonzero counts are mixed in the data
+        endog, exog = self.endog, self.exog
+        rows = np.arange(len(endog))
+        nonzero = endog > 0
+
+        def loglikeobs(params):
+            mu = np.exp(exog @ params[:3])
+            if self.zerodist == "poisson":
+                prob_zero = np.exp(-mu)
+            else:
+                prob_zero = (1 + params[3] * mu) ** (-1 / params[3])
+            mu = np.exp(exog @ params[self.k_zero : self.k_zero + 3])
+            pmf = self.count_pmf(mu, np.arange(endog.max() + 1), params[-1])
+            llf_nonzero = np.log1p(-prob_zero) + np.log(
+                pmf[rows, endog] / (1 - pmf[:, 0])
+            )
+            return np.where(nonzero, llf_nonzero, np.log(prob_zero))
+
+        score_obs = self.model.score_obs(self.params)
+        score_num = approx_fprime(self.params, loglikeobs, centered=True)
+        # atol is for the error of the numerical derivative, up to 5e-9 here.
+        # The scores go down to 4e-6, and are zero for a zero count in the
+        # columns of the count model.
+        assert_allclose(score_obs, score_num, rtol=1e-6, atol=5e-8)
 
     def test_predict(self):
         model, params = self.model, self.params
@@ -1429,6 +1462,28 @@ class TestHurdlePoissonNegbinDefinitions(CheckHurdleDefinitions):
 class TestHurdleNegbinNegbinDefinitions(CheckHurdleDefinitions):
     dist = "negbin"
     zerodist = "negbin"
+
+
+def test_hurdle_influence_row_order():
+    # each observation keeps its influence if the data are sorted
+    endog, exog = _simulate_negbin_counts()
+    endog = endog.copy()
+    endog[::7] = 0
+    order = np.argsort(endog, kind="stable")
+    params = []
+    infl = []
+    for idx in (np.arange(len(endog)), order):
+        res = HurdleCountModel(endog[idx], exog[idx]).fit(method="newton", disp=False)
+        params.append(res.params)
+        infl.append(res.get_influence())
+    assert_allclose(params[0], params[1], rtol=1e-6)
+    # d_params is zero up to rounding for a zero count in the columns of the
+    # count model, and up to 0.05 elsewhere. The Hessian of the zero model is
+    # numerical, and its rounding error depends on the order of the rows. This
+    # changes d_params by up to 1e-7.
+    assert_allclose(infl[0].d_params[order], infl[1].d_params, atol=5e-7)
+    assert_allclose(infl[0].cooks_distance[0][order], infl[1].cooks_distance[0],
+                    rtol=1e-5)
 
 
 def test_hurdle_offset_exposure_not_implemented():
