@@ -430,7 +430,10 @@ def test_bootstrap_mixedlm_groups(kwds, n_groups, n_rows):
     # with 2 rows in each group, some groups are not drawn at all
     assert (df["g"].iloc[rows].nunique() < n_groups) == (n_rows == 2)
     expected = outcome_model(df.iloc[rows].reset_index(drop=True)).fit()
-    assert_allclose(result.ADE_avg[0], expected.params["treat"], rtol=1e-6)
+    # Rounding changes where the optimizer stops, which moves the estimate by up
+    # to 2e-5 with 2 rows in each group. Inputs that are not resampled change it
+    # by 0.2 or more.
+    assert_allclose(result.ADE_avg[0], expected.params["treat"], rtol=1e-3)
 
 
 @pytest.mark.parametrize("sparse_type", [None, sparse.csr_array, sparse.bsr_array])
