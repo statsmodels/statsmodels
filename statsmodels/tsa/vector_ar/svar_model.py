@@ -8,12 +8,16 @@ Lütkepohl (2005) New Introduction to Multiple Time Series Analysis
 
 from statsmodels.compat.pandas import deprecate_kwarg
 
+from copy import copy
 import warnings
 
 import numpy as np
 import numpy.linalg as npl
 from numpy.linalg import slogdet
+from pandas import MultiIndex
 
+from statsmodels.base.data import PandasData
+import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import dict_like, int_like, string_like
 from statsmodels.tools.numdiff import approx_hess
@@ -33,6 +37,7 @@ from statsmodels.tsa.vector_ar.var_model import (
     VAR,
     VARProcess,
     VARResults,
+    VARResultsWrapper,
     forecast,
 )
 
@@ -479,7 +484,20 @@ class SVAR(tsbase.TimeSeriesModel):
         A_mask = self.A_mask
         B_mask = self.B_mask
 
-        return SVARResults(
+        model = self
+        labelled = isinstance(self.data, PandasData)
+        if labelled:
+            # The names of the parameters depend on the lags and the trend of
+            # this fit, so the results get a copy of the model, as in VAR
+            model = copy(self)
+            model.data = copy(self.data)
+            model.data._cache = self.data._cache.copy()
+            model.data.xnames = util.make_lag_names(self.endog_names, lags, k_trend)
+            model.data.cov_names = MultiIndex.from_product(
+                (model.data.xnames, model.data.ynames)
+            )
+
+        results = SVARResults(
             y,
             z,
             var_params,
@@ -488,12 +506,13 @@ class SVAR(tsbase.TimeSeriesModel):
             names=self.endog_names,
             trend=trend,
             dates=self.data.dates,
-            model=self,
+            model=model,
             A=A,
             B=B,
             A_mask=A_mask,
             B_mask=B_mask,
         )
+        return SVARResultsWrapper(results) if labelled else results
 
     def loglike(self, params):
         """
@@ -1028,6 +1047,21 @@ class SVARResults(SVARProcess, VARResults):
     stderr : ndarray
     trendorder : int or None
     tvalues : ndarray
+
+    Notes
+    -----
+    With pandas data, the results of `SVAR.fit` are labelled as those of
+    ``VAR``: `params` and its statistics are DataFrames with the names of the
+    regressors and of the equations, `resid` and `fittedvalues` have the row
+    labels of the data, and `sigma_u`, `A`, `B`, `A_solve` and `B_solve` are
+    DataFrames with the names of the variables on both axes. The arrays
+    `A_mask` and `B_mask` are not labelled.
+
+    .. versionchanged:: 0.16.0
+
+       With pandas data, these results are Series or DataFrames. They were
+       arrays. Use ``iloc`` to select by position, and ``np.asarray(A)[A_mask]``
+       for the estimated entries of `A`.
     """
 
     _model_type = "SVAR"
@@ -1119,8 +1153,8 @@ class SVARResults(SVARProcess, VARResults):
 
         A square ndarray with a row and a column for each entry of A and B
         marked "E", in the order of the parameters of `SVAR.loglike`: those
-        of A and then those of B, each in row-major order (``A[A_mask]``
-        and ``B[B_mask]``).
+        of A and then those of B, each in row-major order
+        (``np.asarray(A)[A_mask]`` and ``np.asarray(B)[B_mask]``).
 
         .. versionadded:: 0.16.0
 
@@ -1479,6 +1513,23 @@ class SVARResults(SVARProcess, VARResults):
         lower = ma_sort[index[0], :, :, :]
         upper = ma_sort[index[1], :, :, :]
         return ErrorBand(lower, upper)
+
+
+class SVARResultsWrapper(VARResultsWrapper):
+    """
+    Wrapper of SVARResults that attaches the labels of pandas data
+
+    Parameters
+    ----------
+    results : SVARResults
+        The results instance to wrap.
+    """
+
+    _attrs = {"A": "cov_eq", "B": "cov_eq", "A_solve": "cov_eq", "B_solve": "cov_eq"}
+    _wrap_attrs = wrap.union_dicts(VARResultsWrapper._wrap_attrs, _attrs)
+
+
+wrap.populate_wrapper(SVARResultsWrapper, SVARResults)
 
 
 class _SVARFEVD(FEVD):

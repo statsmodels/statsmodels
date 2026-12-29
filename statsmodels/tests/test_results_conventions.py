@@ -60,6 +60,7 @@ from statsmodels.tsa.api import (
     ARIMA,
     SARIMAX,
     STL,
+    SVAR,
     UECM,
     VAR,
     VARMAX,
@@ -164,6 +165,9 @@ MODELS = {
     "ExponentialSmoothing": lambda f: ExponentialSmoothing(f(TS), trend="add").fit(),
     "ETSModel": lambda f: ETSModel(f(TS)).fit(disp=0),
     "VAR": lambda f: VAR(f(TS_MULTI)).fit(2),
+    "SVAR": lambda f: SVAR(
+        f(TS_MULTI[["a", "b"]]), svar_type="A", A=np.array([[1, 0], ["E", 1]])
+    ).fit(maxlags=2),
     "VECM": lambda f: VECM(f(TS_MULTI)).fit(),
     "STL": lambda f: STL(f(TS), period=4).fit(),
 }
@@ -191,18 +195,6 @@ UNLABELLED = {
     "Logit-l1": {"trimmed"},
     "OrderedModel": {"endog", "exog"},
     "BetaModel": {"endog", "exog"},
-    # no labels at all
-    "PHReg": {
-        "bse",
-        "martingale_residuals",
-        "normalized_cov_params",
-        "params",
-        "pvalues",
-        "schoenfeld_residuals",
-        "score_residuals",
-        "standard_errors",
-        "tvalues",
-    },
     "ARIMA": {"llf_obs"},
     "SARIMAX": {"llf_obs"},
     "UnobservedComponents": {"llf_obs"},
@@ -210,8 +202,7 @@ UNLABELLED = {
     "DynamicFactor": {"llf_obs"},
     "MarkovRegression": {"joint_likelihoods", "joint_loglikelihoods", "llf_obs"},
     "VAR": {"endog", "endog_lagged"},
-    # no labels at all
-    "VECM": {"fittedvalues", "resid"},
+    "SVAR": {"endog", "endog_lagged"},
 }
 
 # These use one row for each observation and level, and always have labels
