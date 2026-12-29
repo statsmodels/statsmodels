@@ -310,15 +310,11 @@ def _movmoment(x, k, windowsize=3, lag="lagged"):
     # Note: expandarr increases the array size by 2*(windsize-1)
 
     # sl = slice(2*(windsize-1)+1+lead or None, -(2*(windsize-1)+lead)+1 or None)
-    print(sl)
 
     if xext.ndim == 1:
         return np.correlate(xext**k, avgkern, "full")[sl]
         # return np.correlate(xext**k, avgkern, 'same')[windsize-lead:-(windsize+lead)]
     else:
-        print(xext.shape)
-        print(avgkern[:, None].shape)
-
         # try first with 2d along columns, possibly ndim with axis
         return signal.correlate(xext**k, avgkern[:, None], "full")[sl, :]
 

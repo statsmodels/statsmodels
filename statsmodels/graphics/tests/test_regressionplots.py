@@ -1941,3 +1941,25 @@ def test_plots_pandas_results(pandas_results, close_figures):
         fig_np.axes[0].lines[0].get_xydata(),
         rtol=1e-6,
     )
+
+
+@pytest.mark.matplotlib
+def test_influence_plot_labels_inside(close_figures):
+    # the label of a point close to the right edge was cut off
+    rng = np.random.default_rng(0)
+    exog = np.column_stack([np.ones(40), rng.standard_normal(40)])
+    exog[3, 1] = 8
+    index = [f"a long label {i}" for i in range(40)]
+    endog = Series(exog.sum(1) + rng.standard_normal(40), index=index)
+    exog = DataFrame(exog, index=index, columns=["const", "x"])
+    fig = influence_plot(sm.OLS(endog, exog).fit())
+    fig.canvas.draw()
+    ax = fig.axes[0]
+    labels = {text.get_text(): text for text in ax.texts}
+    assert index[3] in labels
+    for text in labels.values():
+        extent = text.get_window_extent()
+        assert extent.x0 >= 0
+        assert extent.x1 <= fig.bbox.x1
+    # the label ends at the point instead of starting there
+    assert labels[index[3]].get_ha() == "right"

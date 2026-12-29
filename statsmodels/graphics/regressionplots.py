@@ -1161,14 +1161,19 @@ def _influence_plot(
     labels = results.model.data.row_labels
     if labels is None:
         labels = lrange(len(resid))
-    ax = utils.annotate_axes(
-        np.where(large_points)[0],
-        labels,
-        lzip(leverage, resid),
-        lzip(-((psize / 2) ** 0.5), (psize / 2) ** 0.5),
-        "x-large",
-        ax,
-    )
+    # labels of points in the right half end at the point, to stay in the axes
+    offset = (psize / 2) ** 0.5
+    right = leverage > np.mean(ax.get_xlim())
+    for i in np.where(large_points)[0]:
+        ax = utils.annotate_axes(
+            [i],
+            labels,
+            lzip(leverage, resid),
+            lzip(np.where(right, offset, -offset), offset),
+            "x-large",
+            ax,
+            ha="right" if right[i] else "left",
+        )
 
     # TODO: make configurable or let people do it ex-post?
     font = {"fontsize": 16, "color": "black"}

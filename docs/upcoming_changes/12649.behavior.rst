@@ -1,0 +1,3 @@
+- With formulaic, the tables of ``wald_test_terms`` and ``anova_lm`` with
+  ``typ=3`` name the intercept ``Intercept``, as with patsy. It was ``1``.
+  :pr:`12649`
