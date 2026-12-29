@@ -311,6 +311,13 @@ class DiscreteModel(base.LikelihoodModel):
     statsmodels.model.LikelihoodModel.
     """
 
+    # Set by the models that support offset or exposure. The defaults are for
+    # the other models and for models pickled by earlier versions.
+    _has_offset = False
+    _has_exposure = False
+    _offset_name = None
+    _exposure_name = None
+
     def __init__(self, endog, exog, check_rank=True, **kwargs):
         self._check_rank = check_rank
         super().__init__(endog, exog, **kwargs)
@@ -319,6 +326,46 @@ class DiscreteModel(base.LikelihoodModel):
         # True if the last parameter is a dispersion parameter and the
         # log-likelihood is nan if it is negative
         self._nonnegative_alpha = False
+
+    @property
+    def offset_name(self):
+        """
+        Name of the offset variable if available. If offset is not a Series,
+        defaults to 'offset'. None if the model has no offset.
+
+        .. versionadded:: 0.16.0
+        """
+        return self._offset_name
+
+    @property
+    def exposure_name(self):
+        """
+        Name of the exposure variable if available. If exposure is not a Series,
+        defaults to 'exposure'. None if the model has no exposure.
+
+        .. versionadded:: 0.16.0
+        """
+        return self._exposure_name
+
+    def _set_offset_exposure_names(self, offset=None, exposure=None):
+        """
+        Keep whether offset and exposure were given, and their names
+
+        Parameters
+        ----------
+        offset : array_like, optional
+            The offset as given by the user.
+        exposure : array_like, optional
+            The exposure as given by the user.
+        """
+        self._has_offset = offset is not None
+        self._has_exposure = exposure is not None
+        if offset is not None:
+            is_named = data_tools.is_series(offset)
+            self._offset_name = offset.name if is_named else "offset"
+        if exposure is not None:
+            is_named = data_tools.is_series(exposure)
+            self._exposure_name = exposure.name if is_named else "exposure"
 
     def initialize(self):
         """
@@ -692,6 +739,8 @@ class BinaryModel(DiscreteModel):
             )["offset"]
         super().__init__(endog, exog, offset=offset, check_rank=check_rank, **kwargs)
         if not issubclass(self.__class__, MultinomialModel):
+            # MNLogit ignores the offset, so it is not shown in the summary
+            self._set_offset_exposure_names(offset=offset)
             if not np.all((self.endog >= 0) & (self.endog <= 1)):
                 raise ValueError("endog must be in the unit interval.")
 
@@ -1237,6 +1286,7 @@ class CountModel(DiscreteModel):
             exposure=exposure,
             **kwargs,
         )
+        self._set_offset_exposure_names(offset=offset, exposure=exposure)
         # ndim=1 uses a single column, such as df[["off"]], as 1d
         if exposure is not None:
             self.exposure = array_like(
@@ -6469,10 +6519,19 @@ class DiscreteResults(base.LikelihoodModelResults):
             Class that holds the summary tables and text, which can be printed
             or converted to various output formats.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The names of the offset and of the exposure are shown if the model
+           has them.
+
         See Also
         --------
         statsmodels.iolib.summary.Summary : Class that hold summary results.
         """
+
+        from statsmodels.iolib.summary2 import _offset_exposure_items
 
         top_left = [
             ("Dep. Variable:", None),
@@ -6495,6 +6554,9 @@ class DiscreteResults(base.LikelihoodModelResults):
 
         if hasattr(self, "cov_type"):
             top_left.append(("Covariance Type:", [self.cov_type]))
+        top_left.extend(
+            (label, [name]) for label, name in _offset_exposure_items(self.model)
+        )
 
         if title is None:
             title = self.model.__class__.__name__ + " " + "Regression Results"
@@ -6552,6 +6614,13 @@ class DiscreteResults(base.LikelihoodModelResults):
         Summary
             Instance that contains the summary tables and text, which can be
             printed or converted to various output formats.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The names of the offset and of the exposure are shown if the model
+           has them.
 
         See Also
         --------

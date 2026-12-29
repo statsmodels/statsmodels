@@ -1,0 +1,4 @@
+- ``summary`` and ``summary2`` of the discrete models with offset or exposure,
+  for example ``Logit`` and ``Poisson``, show their names. The models have the
+  new attributes ``offset_name`` and ``exposure_name``, as ``GLM``.
+  :issue:`2002`, :pr:`12664`

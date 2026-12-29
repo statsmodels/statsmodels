@@ -368,7 +368,8 @@ def _offset_exposure_items(model):
     Parameters
     ----------
     model : Model
-        The model. Only GLM and its subclasses keep the names.
+        The model. Only GLM, the discrete models and their subclasses keep the
+        names.
 
     Returns
     -------

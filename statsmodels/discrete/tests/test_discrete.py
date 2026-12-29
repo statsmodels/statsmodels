@@ -7562,3 +7562,119 @@ def test_binary_cdf_pdf_small_integers(model_class, func, dtype):
     assert_allclose(result, getattr(mod, func)(x.astype(float)), rtol=1e-14)
     dist = stats.logistic if model_class is Logit else stats.norm
     assert_allclose(result, getattr(dist, func)([0.0, 1, 2, 20]), rtol=1e-12)
+
+
+def _offset_exposure_data(binary):
+    rng = np.random.default_rng(2002)
+    exog = np.column_stack([np.ones(200), rng.standard_normal(200)])
+    log_area = pd.Series(rng.uniform(0, 1, size=200), name="log_area")
+    n_years = pd.Series(rng.uniform(1, 3, size=200), name="n_years")
+    linpred = log_area.to_numpy() + exog @ [0.2, 0.3]
+    if binary:
+        endog = (linpred + rng.logistic(size=200) > 0).astype(float)
+    else:
+        mu = n_years.to_numpy() * np.exp(linpred)
+        endog = rng.negative_binomial(2, 2 / (2 + mu))
+    return endog, exog, log_area, n_years
+
+
+@pytest.mark.parametrize("method", ["summary", "summary2"])
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+def test_summary_names_offset_binary(model_class, method):
+    # GH 2002
+    endog, exog, log_area, _ = _offset_exposure_data(binary=True)
+    res = model_class(endog, exog, offset=log_area).fit(disp=0)
+    assert res.model.offset_name == "log_area"
+    assert res.model.exposure_name is None
+    text = str(getattr(res, method)())
+    assert re.search(r"Offset:\s+log_area\s", text)
+    assert "Exposure:" not in text
+
+    res = model_class(endog, exog).fit(disp=0)
+    assert res.model.offset_name is None
+    assert "Offset:" not in str(getattr(res, method)())
+
+
+@pytest.mark.parametrize("method", ["summary", "summary2"])
+def test_summary_mnlogit_ignored_offset(method):
+    # GH 2002, MNLogit ignores the offset, so the summary must not show it
+    endog, exog, log_area, _ = _offset_exposure_data(binary=False)
+    endog = np.minimum(endog, 2)
+    with pytest.warns(FutureWarning, match="MNLogit does not use an offset"):
+        res = MNLogit(endog, exog, offset=log_area).fit(disp=0)
+    assert res.model.offset_name is None
+    # the summary fits the null model, which warns again
+    with pytest.warns(FutureWarning, match="MNLogit does not use an offset"):
+        summary = getattr(res, method)()
+    assert "Offset:" not in str(summary)
+
+
+@pytest.mark.parametrize("method", ["summary", "summary2"])
+@pytest.mark.parametrize("use_offset", [True, False])
+@pytest.mark.parametrize("use_exposure", [True, False])
+@pytest.mark.parametrize(
+    "model_class",
+    [
+        Poisson,
+        NegativeBinomial,
+        NegativeBinomialP,
+        GeneralizedPoisson,
+        ZeroInflatedPoisson,
+        TruncatedLFPoisson,
+    ],
+)
+def test_summary_names_offset_exposure_count(
+    model_class, use_exposure, use_offset, method
+):
+    # GH 2002
+    endog, exog, log_area, n_years = _offset_exposure_data(binary=False)
+    if model_class is TruncatedLFPoisson:
+        endog = endog + 1
+    mod = model_class(
+        endog,
+        exog,
+        offset=log_area if use_offset else None,
+        exposure=n_years if use_exposure else None,
+    )
+    assert mod.offset_name == ("log_area" if use_offset else None)
+    assert mod.exposure_name == ("n_years" if use_exposure else None)
+    res = mod.fit(method="bfgs", maxiter=500, disp=0)
+    text = str(getattr(res, method)())
+    assert bool(re.search(r"Offset:\s+log_area\s", text)) is use_offset
+    assert ("Offset:" in text) is use_offset
+    assert bool(re.search(r"Exposure:\s+n_years\s", text)) is use_exposure
+    assert ("Exposure:" in text) is use_exposure
+
+
+@pytest.mark.parametrize("method", ["summary", "summary2"])
+def test_summary_offset_exposure_without_name(method):
+    # GH 2002, arrays and a Series without a name
+    endog, exog, log_area, n_years = _offset_exposure_data(binary=False)
+    res = Poisson(
+        endog, exog, offset=log_area.to_numpy(), exposure=n_years.rename(None)
+    ).fit(disp=0)
+    text = str(getattr(res, method)())
+    assert re.search(r"Offset:\s+offset\s", text)
+    assert re.search(r"Exposure:\s+exposure\s", text)
+
+
+@pytest.mark.parametrize("method", ["summary", "summary2"])
+@pytest.mark.parametrize("use_offset", [True, False])
+def test_summary_offset_with_constraints(use_offset, method):
+    # GH 2002, fit_constrained uses an offset internally, which is not one
+    # that the user gave
+    endog, exog, log_area, _ = _offset_exposure_data(binary=False)
+    offset = log_area if use_offset else None
+    res = Poisson(endog, exog, offset=offset).fit_constrained("x1 = 0.3", disp=0)
+    text = str(getattr(res, method)())
+    assert ("Offset:" in text) is use_offset
+
+
+def test_summary_offset_pickle_and_remove_data():
+    # GH 2002
+    endog, exog, log_area, _ = _offset_exposure_data(binary=False)
+    res = Poisson(endog, exog, offset=log_area).fit(disp=0)
+    res.summary()
+    res.remove_data()
+    res = pickle.loads(pickle.dumps(res))
+    assert re.search(r"Offset:\s+log_area\s", str(res.summary()))
