@@ -901,6 +901,13 @@ def test_se_mean_clamps_tiny_negative_variance():
     fcast = res.get_forecast(5)
 
     assert_equal(fcast.se_mean[:4], 0.0)
+    # Ensure the small positive standard error (~1e-5) is not clamped to 0.0.
+    assert fcast.se_mean[4] > 0
+    assert_allclose(
+        fcast.se_mean[4],
+        np.sqrt(fcast.var_pred_mean[4]),
+        rtol=1e-12,
+    )
     assert np.all(np.isfinite(fcast.se_mean))
     assert np.all(np.isfinite(fcast.conf_int(alpha=0.5)))
 
@@ -919,8 +926,14 @@ def test_se_mean_negative_variance_stays_nan():
     cov = pred.prediction_results.forecasts_error_cov
     max_cov = np.nanmax(np.abs(cov))
     cov[..., 0] = -1e-3 * max_cov
+    # Catches a too-loose tolerance (e.g. 1e-6 * max_cov).
+    cov[..., 1] = -1e-9 * max_cov
+    # Tiny negative rounding noise below 1e-12 * max_cov clamps to 0.0.
+    cov[..., 2] = -1e-14 * max_cov
 
     assert np.isnan(pred.se_mean[0])
+    assert np.isnan(pred.se_mean[1])
+    assert pred.se_mean[2] == 0.0
 
 
 def test_se_mean_clamps_scaled_data_and_varmax():

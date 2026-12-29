@@ -6368,7 +6368,7 @@ class PredictionResults(pred.PredictionResults):
         else:
             se_mean = np.sqrt(var_pred_mean.T.diagonal())
         return se_mean
-    
+
     def conf_int(self, method="endpoint", alpha=0.05, **kwds):
         # TODO: this performs metadata wrapping, and that should be handled
         #       by attach_* methods. However, they do not currently support

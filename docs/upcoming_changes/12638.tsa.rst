@@ -1,5 +1,5 @@
-Fixed :meth:`PredictionResults.se_mean <statsmodels.tsa.statespace.mlemodel.PredictionResults.se_mean>`
-returning ``NaN`` (and causing ``conf_int()`` to return missing values) when
-floating-point rounding produces tiny negative values in ``var_pred_mean``;
-values within a scale-relative tolerance of zero are now clamped to ``0.0``
-(:issue:`7305`, :pr:`12638`).
+- Fixed :meth:`PredictionResults.se_mean <statsmodels.tsa.statespace.mlemodel.PredictionResults.se_mean>`
+  returning ``NaN`` (and causing ``conf_int()`` to return missing values) when
+  floating-point rounding produces tiny negative values in ``var_pred_mean``;
+  values within a scale-relative tolerance of zero are now clamped to ``0.0``.
+  :issue:`7305`, :pr:`12638`
