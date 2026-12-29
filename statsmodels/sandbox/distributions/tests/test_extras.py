@@ -4,8 +4,6 @@ Created on Sun Apr 17 22:13:36 2011
 @author: josef
 """
 
-from statsmodels.compat.scipy import SP_LT_116
-
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_almost_equal
 import pytest
@@ -252,13 +250,6 @@ def test_get_u_argskwargs_u_args_is_silently_dropped():
     assert u_kwargs == {"loc": 3}
 
 
-@pytest.mark.skipif(
-    not SP_LT_116,
-    reason=(
-        "mvstdnormcdf/mvnormcdf delegate to mvndst, a compiled scipy.stats "
-        "Fortran routine removed in SciPy >= 1.16.0"
-    ),
-)
 class TestMvstdnormcdf:
     def test_mvstdnormcdf_matches_docstring_example(self):
         result = mvstdnormcdf([-np.inf, -np.inf], [0.0, np.inf], 0.5)

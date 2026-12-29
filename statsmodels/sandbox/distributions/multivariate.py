@@ -115,8 +115,7 @@ def funbgh(s, a, b, R, df):
 
        ``funbgh`` is not used by statsmodels and is deprecated. It will be
        removed in statsmodels 0.18.0. It is known to scale the
-       limits by ``sqrt(df + 0.5)`` instead of ``sqrt(df)`` and to raise
-       ImportError with SciPy >= 1.16.
+       limits by ``sqrt(df + 0.5)`` instead of ``sqrt(df)``.
     """
     _deprecated("funbgh")
     sqrt_df = np.sqrt(df + 0.5)
@@ -136,8 +135,7 @@ def funbgh2(s, a, b, R, df):
     .. deprecated:: 0.16.0
 
        ``funbgh2`` is not used by statsmodels and is deprecated. It will be
-       removed in statsmodels 0.18.0. It is known to raise
-       ImportError with SciPy >= 1.16.
+       removed in statsmodels 0.18.0.
     """
     _deprecated("funbgh2")
     return _funbgh2(s, a, b, R, df)
@@ -181,8 +179,11 @@ def mvstdtprob(a, b, R, df, ieps=1e-5, quadkwds=None):
 
        ``mvstdtprob`` is deprecated and will be removed in statsmodels
        0.18.0. Use ``scipy.stats.multivariate_t.cdf`` with
-       ``lower_limit`` and a positive definite shape matrix instead. It is
-       known to raise ImportError with SciPy >= 1.16.
+       ``lower_limit`` and a positive definite shape matrix instead.
+
+    .. versionchanged:: 0.16.0
+
+       SciPy 1.16 and newer are supported. It raised an ImportError.
 
     Parameters
     ----------

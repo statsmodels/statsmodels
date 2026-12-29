@@ -33,8 +33,6 @@ import warnings
 # request that fixes the example.
 KNOWN_FAILURES = {
     "statsmodels.robust.tools._var_normal": "integrates across jumps",
-    "statsmodels.sandbox.distributions.extras.mvstdnormcdf": "needs SciPy < 1.16",
-    "statsmodels.sandbox.distributions.mv_normal.expect_mc_bounds": "random",
     "statsmodels.tsa.statespace.mlemodel.MLEResults.extend": "object dtype",
     "statsmodels.tsa.tsatools.lagmat": "gh-12529",
 }
