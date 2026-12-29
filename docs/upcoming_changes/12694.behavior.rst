@@ -1,0 +1,5 @@
+- ``ExponentialSmoothing`` and ``Holt`` in ``statsmodels.tsa.holtwinters`` no
+  longer restrict ``smoothing_trend`` to at most ``smoothing_level``. Where this
+  limit was binding, the estimates change and the sum of squared errors is
+  smaller. ``fix_params`` and ``bounds`` now accept a ``smoothing_trend`` above
+  ``smoothing_level``. :pr:`12694`
