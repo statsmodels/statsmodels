@@ -1,4 +1,4 @@
-from itertools import combinations
+from itertools import combinations, permutations
 
 import numpy as np
 from numpy.testing import assert_allclose
@@ -1465,15 +1465,8 @@ def test_conditional_mnlogit_two_categories():
     model_logit = ConditionalLogit(endog, exog, groups=groups)
     model = ConditionalMNLogit(endog, exog, groups=groups)
 
-    # The likelihoods are compared through their differences between
-    # parameters, the scores agree
-    params0 = np.zeros(2)
-    for params in [np.array([0.7, -0.3]), np.array([-0.2, 1.1])]:
-        assert_allclose(
-            model.loglike(params) - model.loglike(params0),
-            model_logit.loglike(params) - model_logit.loglike(params0),
-            rtol=1e-10,
-        )
+    for params in [np.zeros(2), np.array([0.7, -0.3]), np.array([-0.2, 1.1])]:
+        assert_allclose(model.loglike(params), model_logit.loglike(params), rtol=1e-10)
         assert_allclose(model.score(params), model_logit.score(params), rtol=1e-8)
 
     result_logit = model_logit.fit(method="newton", tol=1e-12)
@@ -1481,6 +1474,33 @@ def test_conditional_mnlogit_two_categories():
     assert result.params.shape == (2, 1)
     assert_allclose(result.params.ravel(), result_logit.params, rtol=1e-6)
     assert_allclose(result.bse.ravel(), result_logit.bse, rtol=1e-4)
+    assert_allclose(result.llf, result_logit.llf, rtol=1e-10)
+
+
+def test_conditional_mnlogit_repeated_categories():
+    # Given the number of members in each category, a group has one outcome for
+    # each distinct arrangement of the categories. The group sizes differ, and
+    # the categories occur between zero and three times in a group.
+    groups = np.repeat([0, 1, 2, 3], [3, 4, 5, 4])
+    endog = np.array([0, 1, 2, 2, 0, 2, 1, 1, 0, 1, 1, 2, 0, 0, 2, 0])
+    exog = np.random.default_rng(20261229).standard_normal((endog.size, 2))
+    model = ConditionalMNLogit(endog, exog, groups=groups)
+
+    # Without effects all arrangements are equally likely. Their numbers are
+    # 3! / (1! 1! 1!), 4! / (1! 1! 2!), 5! / (1! 3! 1!) and 4! / (3! 0! 1!).
+    assert_allclose(
+        model.loglike(np.zeros(4)), -np.log([6, 12, 20, 4]).sum(), rtol=1e-12
+    )
+
+    params = np.array([[0.4, -0.7], [1.1, 0.2]])
+    linpred = exog @ np.column_stack([np.zeros(2), params])
+    expected = 0.0
+    for group in range(4):
+        rows = np.flatnonzero(groups == group)
+        outcomes = np.array(sorted(set(permutations(endog[rows].tolist()))))
+        totals = linpred[rows, outcomes].sum(1)
+        expected += linpred[rows, endog[rows]].sum() - logsumexp(totals)
+    assert_allclose(model.loglike(params.ravel()), expected, rtol=1e-12)
 
 
 @pytest.mark.parametrize(
