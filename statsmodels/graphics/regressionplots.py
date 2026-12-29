@@ -897,8 +897,7 @@ def plot_ccpr_grid(results, exog_idx=None, grid=None, fig=None):
     Returns
     -------
     Figure
-        If `ax` is None, the created figure.  Otherwise the figure to which
-        `ax` is connected.
+        If `fig` is None, the created figure.  Otherwise `fig` itself.
 
     See Also
     --------
