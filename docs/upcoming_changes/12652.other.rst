@@ -1,0 +1,8 @@
+- ``mvstdnormcdf``, ``mvnormcdf``, ``mvstdtprob``, the ``cdf`` methods of
+  ``MVNormal`` and ``MVT``, and ``tukey_pvalues`` in the sandbox work with
+  SciPy 1.16 and newer. They raised an ImportError. :pr:`12652`
+- The unconditional expectation of ``expect_mc_bounds`` in the sandbox is
+  correct if more than one iteration is needed. It was too small. :pr:`12652`
+- ``KStepAhead`` in the sandbox includes the last split. :pr:`12652`
+- ``expect_mc_bounds``, ``movmean``, ``movvar`` and ``movmoment`` in the sandbox
+  no longer print. :pr:`12652`

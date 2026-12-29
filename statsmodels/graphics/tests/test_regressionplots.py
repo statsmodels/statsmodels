@@ -497,6 +497,33 @@ def test_plot_partregress_grid_content(
         assert_allclose(line[:, 1], beta[col] * line[:, 0], rtol=1e-7, atol=1e-10)
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("model", ["wls", "gls", "glsar", "offset"])
+def test_plot_partregress_grid_slopes(reg_data, close_figures, model):
+    # The slopes are the coefficients of the model
+    d = reg_data
+    nobs = d.endog.shape[0]
+    if model == "wls":
+        res = sm.WLS(d.endog, d.exog, weights=np.linspace(0.1, 4, nobs)).fit()
+    elif model == "gls":
+        distance = np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+        res = sm.GLS(d.endog, d.exog, sigma=0.8**distance).fit()
+    elif model == "glsar":
+        res = sm.GLSAR(d.endog, d.exog, rho=0.6).fit()
+    else:
+        res = sm.OLS(d.endog, d.exog, offset=d.exog[:, 1] ** 2).fit()
+    ols_params = sm.OLS(d.endog, d.exog).fit().params
+    assert np.all(np.abs(res.params / ols_params - 1) > 1e-3)
+    fig = plot_partregress_grid(res)
+    assert len(fig.axes) == d.exog.shape[1]
+    for ax, param in zip(fig.axes, res.params, strict=True):
+        x, y = ax.lines[0].get_xydata().T
+        assert_allclose(x @ y / (x @ x), param, rtol=1e-8)
+        line = ax.lines[1].get_xydata()
+        assert_allclose(line[:, 1], param * line[:, 0], rtol=1e-8, atol=1e-10)
+
+
 def _studentized(exog, y):
     # internally and externally studentized residuals and Cook's distance of
     # an OLS fit, from the textbook formulas
@@ -1941,3 +1968,25 @@ def test_plots_pandas_results(pandas_results, close_figures):
         fig_np.axes[0].lines[0].get_xydata(),
         rtol=1e-6,
     )
+
+
+@pytest.mark.matplotlib
+def test_influence_plot_labels_inside(close_figures):
+    # the label of a point close to the right edge was cut off
+    rng = np.random.default_rng(0)
+    exog = np.column_stack([np.ones(40), rng.standard_normal(40)])
+    exog[3, 1] = 8
+    index = [f"a long label {i}" for i in range(40)]
+    endog = Series(exog.sum(1) + rng.standard_normal(40), index=index)
+    exog = DataFrame(exog, index=index, columns=["const", "x"])
+    fig = influence_plot(sm.OLS(endog, exog).fit())
+    fig.canvas.draw()
+    ax = fig.axes[0]
+    labels = {text.get_text(): text for text in ax.texts}
+    assert index[3] in labels
+    for text in labels.values():
+        extent = text.get_window_extent()
+        assert extent.x0 >= 0
+        assert extent.x1 <= fig.bbox.x1
+    # the label ends at the point instead of starting there
+    assert labels[index[3]].get_ha() == "right"

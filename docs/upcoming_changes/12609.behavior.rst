@@ -1,0 +1,14 @@
+- ``Mediation.fit(method="bootstrap")`` now resamples the inputs with one row for
+  each observation together with the observations, such as the offset, exposure
+  and weights of a ``GLM``, a discrete model or a ``GEE``, the number of trials
+  of a ``GLM``, and the groups, ``exog_re`` and variance components of a
+  ``MixedLM``. They kept their original order, so the bootstrap estimates and
+  intervals were wrong. The bootstrap of a ``PHReg`` or ``GEE`` model without
+  weights no longer raises a ``TypeError``. The bootstrap still draws single
+  observations, not whole groups, and leaves out a group without any drawn
+  observation. Its intervals can be far too narrow if the exposure is constant
+  within the groups. It raises an
+  error for ``GEE`` with ``Equivalence`` or ``Autoregressive(grid=False)``, and
+  often for ``ProcessMLE``. ``GLS``, ``GLSAR``, ``OrdinalGEE``, ``NominalGEE``
+  and ``GEE`` with a ``constraint`` raise an error with both methods.
+  :pr:`12609`

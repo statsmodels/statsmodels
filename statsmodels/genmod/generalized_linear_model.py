@@ -1997,10 +1997,8 @@ class GLM(base.LikelihoodModel):
                 HessianInversionWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
-            if rslt.normalized_cov_params is not None:
-                cov_p = rslt.normalized_cov_params / scale
-            else:
-                cov_p = None
+            # computed with scale = 1, so it does not include the scale
+            cov_p = rslt.normalized_cov_params
 
         results_class = getattr(self, "_results_class", GLMResults)
         results_class_wrapper = getattr(
@@ -3912,16 +3910,16 @@ class GLMResults(base.LikelihoodModelResults):
             this holds the summary tables and text, which can be printed or
             converted to various output formats.
 
+        See Also
+        --------
+        statsmodels.iolib.summary.Summary : class to hold summary results
+
         Notes
         -----
         .. versionchanged:: 0.16.0
 
            The names of the offset and of the exposure are shown if the model
            has them.
-
-        See Also
-        --------
-        statsmodels.iolib.summary.Summary : class to hold summary results
         """
         from statsmodels.iolib.summary2 import _offset_exposure_items
 
@@ -4015,16 +4013,16 @@ class GLMResults(base.LikelihoodModelResults):
             this holds the summary tables and text, which can be printed or
             converted to various output formats.
 
+        See Also
+        --------
+        statsmodels.iolib.summary2.Summary : class to hold summary results
+
         Notes
         -----
         .. versionchanged:: 0.16.0
 
            The names of the offset and of the exposure are shown if the model
            has them.
-
-        See Also
-        --------
-        statsmodels.iolib.summary2.Summary : class to hold summary results
         """
         from statsmodels.iolib import summary2
 

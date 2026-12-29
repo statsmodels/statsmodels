@@ -724,7 +724,7 @@ class VarmaPoly:
             self.isindependent = True
         else:
             self.isindependent = not (ma[0] == np.eye(nvars)).all()
-        self.malags = ar.shape[0]
+        self.malags = self.ma.shape[0]
         self.hasexog = nvarall > nvars
         self.arm1 = -ar[1:]
 
@@ -834,8 +834,9 @@ class VarmaPoly:
         Parameters
         ----------
         a : ndarray, optional
-            The lag polynomial array to check. If None, uses the reduced
-            form of ``self.ar``.
+            The lag polynomial array to check, without lag 0 and with the
+            opposite sign, as in ``-ar[1:]``. If None, uses the reduced form
+            of ``self.ar``.
 
         Returns
         -------
@@ -871,8 +872,9 @@ class VarmaPoly:
         Parameters
         ----------
         a : ndarray, optional
-            The lag polynomial array to check. If None, uses the reduced
-            form of ``self.ma``.
+            The lag polynomial array to check, without lag 0 and with the
+            opposite sign, as in ``-ma[1:]``. If None, uses the reduced form
+            of ``self.ma``.
 
         Returns
         -------
@@ -885,6 +887,12 @@ class VarmaPoly:
         Attaches ``maeigenvalues``, the eigenvalues sorted by absolute
         value, as a complex array.
 
+        .. versionchanged:: 0.16.0
+
+           The sign of the lag polynomial was wrong, so that the result could be
+           wrong with two or more lags. With one lag only the sign of
+           ``maeigenvalues`` changes.
+
         References
         ----------
         Formula taken from NAG manual.
@@ -892,9 +900,9 @@ class VarmaPoly:
         if a is not None:
             _a = a
         elif self.isindependent:
-            _a = self.reduceform(self.ma)[1:]
+            _a = -self.reduceform(self.ma)[1:]
         else:
-            _a = self.ma[1:]
+            _a = -self.ma[1:]
         if _a.shape[0] == 0:
             # no ma lags
             self.maeigenvalues = np.array([], dtype=complex)

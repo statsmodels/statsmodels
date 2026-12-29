@@ -1,19 +1,25 @@
 import itertools
 import math
 from pathlib import Path
+import pickle
 import warnings
 
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_equal
 import pandas as pd
+from pandas.testing import assert_frame_equal, assert_index_equal, assert_series_equal
 import pytest
 from scipy.special import logsumexp
 
 from statsmodels.discrete.conditional_models import ConditionalLogit
-from statsmodels.duration.hazard_regression import PHReg
+from statsmodels.duration.hazard_regression import PHReg, PHRegResults
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib.summary2 import Summary
-from statsmodels.tools.sm_exceptions import SpecificationWarning, ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    SpecificationWarning,
+    ValueWarning,
+)
 
 # All the R results
 from .results import (
@@ -785,6 +791,17 @@ def test_unknown_init_kwargs_warn(kwds):
     df = pd.DataFrame({"time": time, "status": status, "x": exog[:, 0]})
     with pytest.warns(ValueWarning, match="unknown kwargs"):
         PHReg.from_formula("time ~ x", df, status="status", **kw)
+
+
+def test_remove_data_without_cached_values():
+    # remove_data raised an AttributeError before a value was cached
+    rng = np.random.default_rng(0)
+    exog = rng.standard_normal((50, 2))
+    res = PHReg(rng.exponential(size=50), exog).fit()
+    params = np.array(res.params)
+    res.remove_data()
+    assert_allclose(res.params, params, rtol=1e-15)
+    assert res.model.exog is None
 
 
 def test_known_init_kwargs_no_warning():
@@ -1870,3 +1887,126 @@ def test_exact_martingale_residuals_sum(name):
         for g in np.unique(strata):
             assert_allclose(np.nansum(resid[strata == g]), 0, atol=1e-10)
     assert_allclose(res.martingale_residuals, mod._martingale_residuals(res.params))
+
+
+def _label_data():
+    # unsorted times, a shuffled index of strings, a stratum without events,
+    # observations that leave before the first event and a missing value
+    rng = np.random.default_rng(34958)
+    n = 80
+    index = pd.Index([f"r{i}" for i in rng.permutation(n)])
+    data = pd.DataFrame(rng.normal(size=(n, 2)), index=index, columns=["x1", "x2"])
+    data["time"] = rng.exponential(size=n)
+    data["status"] = (rng.uniform(size=n) < 0.7).astype(float)
+    data["strata"] = np.arange(n) % 4
+    data.loc[data["strata"] == 3, "status"] = 0
+    data.loc[index[[9, 50]], "time"] = 1e-6
+    data.loc[index[[9, 50]], "status"] = 0
+    data.loc[index[7], "x1"] = np.nan
+    return data
+
+
+def _fit_labels(data, ties):
+    mod = PHReg(
+        data["time"],
+        data[["x1", "x2"]],
+        status=data["status"],
+        strata=data["strata"],
+        ties=ties,
+        missing="drop",
+    )
+    return mod.fit()
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+def test_results_labels(ties):
+    data = _label_data()
+    res = _fit_labels(data, ties)
+    complete = data.dropna()
+    res_np = PHReg(
+        complete["time"].to_numpy(),
+        complete[["x1", "x2"]].to_numpy(),
+        status=complete["status"].to_numpy(),
+        strata=complete["strata"].to_numpy(),
+        ties=ties,
+    ).fit()
+    assert type(res_np) is PHRegResults
+    names = pd.Index(["x1", "x2"])
+
+    for attr in ("params", "bse", "standard_errors", "tvalues", "pvalues"):
+        value, value_np = getattr(res, attr), getattr(res_np, attr)
+        assert type(value_np) is np.ndarray
+        assert_series_equal(value, pd.Series(value_np, index=names))
+    for value, value_np in (
+        (res.cov_params(), res_np.cov_params()),
+        (res.normalized_cov_params, res_np.normalized_cov_params),
+    ):
+        assert type(value_np) is np.ndarray
+        assert_frame_equal(value, pd.DataFrame(value_np, names, names))
+    assert_frame_equal(res.conf_int(), pd.DataFrame(res_np.conf_int(), names))
+
+    value_np = res_np.martingale_residuals
+    assert type(value_np) is np.ndarray
+    assert_series_equal(
+        res.martingale_residuals, pd.Series(value_np, index=complete.index)
+    )
+    for attr in ("score_residuals", "schoenfeld_residuals"):
+        value_np = getattr(res_np, attr)
+        assert type(value_np) is np.ndarray
+        assert_frame_equal(
+            getattr(res, attr), pd.DataFrame(value_np, complete.index, names)
+        )
+    # the unused observations are NaN at their own labels
+    unused = complete.index[complete["strata"] == 3].union(data.index[[9, 50]])
+    assert res.martingale_residuals[unused].isna().all()
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+def test_results_labels_row_order(ties):
+    # each label has the values of its observation for any order of the rows
+    data = _label_data()
+    res = _fit_labels(data, ties)
+    res_sorted = _fit_labels(data.sort_values("time"), ties)
+    for attr in ("martingale_residuals", "score_residuals", "schoenfeld_residuals"):
+        value = getattr(res, attr).sort_index()
+        expected = getattr(res_sorted, attr).sort_index()
+        assert_allclose(value, expected, rtol=1e-10, atol=1e-12)
+        assert_index_equal(value.index, expected.index)
+
+
+def test_results_labels_formula():
+    data = _label_data()
+    res = PHReg.from_formula(
+        "time ~ x1 + x2", data, status="status", strata="strata"
+    ).fit()
+    expected = _fit_labels(data, "breslow")
+    assert_series_equal(res.params, expected.params)
+    assert_series_equal(res.martingale_residuals, expected.martingale_residuals)
+
+
+@pytest.mark.parametrize("alpha", [0.001, 100])
+def test_results_labels_refit(alpha):
+    # the refit model is fit to arrays, its results are labelled too
+    data = _label_data()
+    model = _fit_labels(data, "breslow").model
+    with warnings.catch_warnings():
+        # without selected variables the refit does not iterate
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = model.fit_regularized(alpha=alpha, refit=True)
+    assert (res.params != 0).all() == (alpha < 1)
+    names = pd.Index(["x1", "x2"])
+    assert_index_equal(res.params.index, names)
+    assert_index_equal(res.bse.index, names)
+    assert_index_equal(res.martingale_residuals.index, data.dropna().index)
+
+
+def test_results_labels_pickle():
+    res = _fit_labels(_label_data(), "breslow")
+    loaded = pickle.loads(pickle.dumps(res))
+    assert_series_equal(loaded.params, res.params)
+    # cache a residual, which remove_data drops
+    assert res.martingale_residuals.notna().any()
+    res.remove_data()
+    loaded = pickle.loads(pickle.dumps(res))
+    assert_series_equal(loaded.params, res.params)
+    assert_series_equal(loaded.bse, res.bse)
