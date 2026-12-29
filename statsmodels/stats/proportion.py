@@ -3723,9 +3723,8 @@ def _std_2prop_power(diff, p2, ratio=1, alpha=0.05, value=0):
 
     helper function for power and sample size computation
     """
-    if value != 0:
-        msg = "non-zero diff under null, value, is not yet implemented"
-        raise NotImplementedError(msg)
+    if not -1 < value < 1:
+        raise ValueError(f"value must be in the range (-1, 1), got {value}")
 
     nobs_ratio = ratio
     p1 = p2 + diff
@@ -3733,7 +3732,16 @@ def _std_2prop_power(diff, p2, ratio=1, alpha=0.05, value=0):
     # be useful for different options for the null variance
     p_pooled = (p1 + p2 * ratio) / (1 + ratio)
     # probabilities for the variance for the null statistic
-    p1_vnull, p2_vnull = p_pooled, p_pooled
+    if value == 0:
+        p1_vnull, p2_vnull = p_pooled, p_pooled
+    else:
+        # Constrained maximum likelihood estimate under the null,
+        # p1 - p2 = value, at the proportions of the alternative. This is the
+        # estimate of the score test with nobs1 = 1 and nobs2 = ratio.
+        res = score_test_proportions_2indep(
+            p1, 1, p2 * ratio, ratio, value=value, compare="diff", correction=False
+        )
+        p1_vnull, p2_vnull = res.prop1_null, res.prop2_null
     p2_alt = p2
     p1_alt = p2_alt + diff
 
@@ -3751,7 +3759,7 @@ class PowerProportionsResult(NamedTuple):
     power : float
         Power of the test.
     p_pooled : float
-        Pooled proportion, used for `std_null`.
+        Pooled proportion, used for `std_null` if ``value`` is zero.
     std_null : float
         Standard error of the difference under the null hypothesis
         (without ``sqrt(nobs1)``).
@@ -3795,7 +3803,16 @@ def power_proportions_2indep(
     This assumes that the variance is based on the pooled proportion
     under the null and the non-pooled variance under the alternative
 
+    If ``value`` is not zero, then this is the power of the score test for
+    the null hypothesis that the difference of the proportions is ``value``,
+    for example a non-inferiority margin. The variance under the null is then
+    based on the constrained maximum likelihood estimate of the proportions,
+    see Notes.
+
     .. versionchanged:: 0.16.0
+
+       ``value`` can be different from zero. This raised a
+       ``NotImplementedError``.
 
        NumPy integer and boolean sample sizes are converted to double. The square roots
        of int8 and uint8 sample sizes were half precision, which changed the power.
@@ -3830,11 +3847,13 @@ def power_proportions_2indep(
         Significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
     value : float, optional
-        currently only `value=0`, i.e., equality testing, is supported
+        Difference between proportion 1 and 2 under the null hypothesis, in
+        the interval (-1, 1). The default 0 is the test for equality.
     alternative : {'two-sided', 'larger', 'smaller'}, optional
         Alternative hypothesis whether the power is calculated for a
         two-sided (default) or one sided test. The one-sided test can be
-        either 'larger', 'smaller'.
+        either 'larger', 'smaller', that is the difference of the proportions
+        is larger or smaller than ``value``.
     return_results : bool, optional
         If true, then a results instance with extra information is returned,
         otherwise only the computed power is returned.
@@ -3846,6 +3865,57 @@ def power_proportions_2indep(
         :class:`PowerProportionsResult` namedtuple is returned.
         If return_results is False, then only the power is returned as a
         float, or as an ndarray if an argument is array_like.
+
+    See Also
+    --------
+    samplesize_proportions_2indep_onetail : Sample size for a given power.
+    test_proportions_2indep : Hypothesis test for two independent proportions.
+
+    Notes
+    -----
+    The power is based on the normal distribution of the difference of the
+    sample proportions, with the standard deviation ``std_null`` under the
+    null hypothesis and ``std_alt`` under the alternative.
+
+    If ``value`` is not zero, then ``std_null`` uses the proportions that
+    maximize the likelihood under the constraint ``p1 - p2 = value`` when the
+    proportions in the samples are those of the alternative, [1]_. These are
+    the constrained estimates in the score test of
+    :func:`test_proportions_2indep` with ``method="score"`` and
+    ``compare="diff"``. The power does not include the small sample
+    correction of the variance, ``correction``, of that test. The constrained
+    estimates are the pooled proportion if ``value`` is zero.
+
+    References
+    ----------
+    .. [1] Farrington, C. P., and G. Manning. 1990. "Test Statistics and
+       Sample Size Formulae for Comparative Binomial Trials with Null
+       Hypothesis of Non-Zero Risk Difference or Non-Unity Relative Risk."
+       Statistics in Medicine 9 (12): 1447-54.
+
+    Examples
+    --------
+    Power of a non-inferiority test with margin 0.1, if both proportions are
+    0.75 and there are 300 observations in each sample. The null hypothesis is
+    that the first proportion is smaller than the second by 0.1 or more.
+
+    >>> from statsmodels.stats.proportion import power_proportions_2indep
+    >>> res = power_proportions_2indep(
+    ...     0, 0.75, 300, alpha=0.025, value=-0.1, alternative="larger"
+    ... )
+    >>> print(f"{res.power:.4f}")
+    0.8064
+
+    The sample size in each group for a power of 0.9
+
+    >>> from statsmodels.stats.proportion import (
+    ...     samplesize_proportions_2indep_onetail,
+    ... )
+    >>> nobs1 = samplesize_proportions_2indep_onetail(
+    ...     0, 0.75, 0.9, alpha=0.025, value=-0.1, alternative="larger"
+    ... )
+    >>> print(f"{nobs1:.2f}")
+    394.91
     """
     match = _match_elementwise(
         diff,
@@ -3886,7 +3956,7 @@ def power_proportions_2indep(
     )
 
     pow_ = normal_power_het(
-        diff,
+        diff - value,
         nobs1,
         alpha,
         std_null=std_null,
@@ -3923,6 +3993,9 @@ def samplesize_proportions_2indep_onetail(
     which is negligible in the common case when alternative and null are
     far apart.
 
+    The standard deviations under the null and under the alternative are
+    those of :func:`power_proportions_2indep`.
+
     Parameters
     ----------
     diff : float or array_like
@@ -3939,7 +4012,11 @@ def samplesize_proportions_2indep_onetail(
         Significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
     value : float, optional
-        Currently only `value=0`, i.e., equality testing, is supported
+        Difference between proportion 1 and 2 under the null hypothesis, in
+        the interval (-1, 1). The default 0 is the test for equality. If
+        ``value`` is not zero, then the variance under the null is based on
+        the constrained maximum likelihood estimate of the proportions, as in
+        the score test for the difference.
     alternative : {'two-sided', 'larger', 'smaller'}, optional
         Alternative hypothesis whether the power is calculated for a
         two-sided (default) or one sided test. In the case of a one-sided
@@ -3951,9 +4028,16 @@ def samplesize_proportions_2indep_onetail(
         Number of observations in sample 1. An ndarray if an argument is
         array_like, a Series if diff or prop2 is a Series.
 
+    See Also
+    --------
+    power_proportions_2indep : Power for a given sample size.
+
     Notes
     -----
     .. versionchanged:: 0.16.0
+
+       ``value`` can be different from zero. This raised a
+       ``NotImplementedError``.
 
        Complex ``diff``, ``prop2``, ``power``, ``ratio``, ``alpha`` and ``value`` with a
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
@@ -4021,7 +4105,7 @@ def samplesize_proportions_2indep_onetail(
     )
 
     nobs = normal_sample_size_one_tail(
-        diff, power, alpha, std_null=std_null, std_alternative=std_alt
+        diff - value, power, alpha, std_null=std_null, std_alternative=std_alt
     )
     return _wrap_results(match, nobs)
 
