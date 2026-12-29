@@ -25,6 +25,8 @@ from numpy.testing import (
 import pandas as pd
 import pytest
 
+from statsmodels import datasets
+from statsmodels.stats.stattools import jarque_bera
 from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tsa.statespace import sarimax, tools
 from statsmodels.tsa.statespace.initialization import Initialization
@@ -34,6 +36,7 @@ from statsmodels.tsa.statespace.kalman_filter import (
     PredictionResults,
 )
 from statsmodels.tsa.statespace.kalman_smoother import KalmanSmoother
+from statsmodels.tsa.statespace.mlemodel import MLEModel
 from statsmodels.tsa.statespace.representation import (
     FrozenRepresentation,
     Representation,
@@ -1222,6 +1225,61 @@ def test_predict_dynamic_without_effect_warns(level, start, end, dynamic, messag
     o = np.minimum(np.minimum(periods, origin), 20).astype(int)
     desired = phi ** (periods - o + 1) * endog[o - 1]
     assert_allclose(pred, desired, rtol=1e-12)
+
+
+@pytest.mark.parametrize("filter_univariate", [False, True])
+@pytest.mark.parametrize("k_endog", [1, 2])
+def test_standardized_forecasts_error_missing(k_endog, filter_univariate):
+    # Missing observations have no standardized forecast error. They had 0,
+    # which the residual tests used as an observation.
+    rng = np.random.default_rng(20261229)
+    endog = rng.standard_normal((200, k_endog)).cumsum(0)
+    endog[4::5, 0] = np.nan
+    endog[10] = np.nan
+    mod = MLEModel(endog, k_states=1, k_posdef=1, initialization="diffuse")
+    mod["design"] = np.arange(1.0, k_endog + 1)[:, None]
+    mod["transition", 0, 0] = 1
+    mod["selection", 0, 0] = 1
+    mod["state_cov", 0, 0] = 1
+    mod["obs_cov"] = np.eye(k_endog) + 0.5
+    mod.ssm.filter_univariate = filter_univariate
+    res = mod.ssm.filter()
+    resid = res.standardized_forecasts_error
+    assert_equal(np.isnan(resid), np.isnan(endog.T))
+    # t = 0 is the diffuse period, whose error has no finite variance
+    for t in (4, 5, 11, 199):
+        obs = ~np.isnan(endog[t])
+        chol = np.linalg.cholesky(res.forecasts_error_cov[np.ix_(obs, obs, [t])][..., 0])
+        expected = np.linalg.solve(chol, res.forecasts_error[obs, t])
+        if not filter_univariate:
+            assert_allclose(resid[obs, t], expected, rtol=1e-8)
+
+
+def test_residual_tests_missing():
+    # The residual tests leave out the missing observations
+    gdp = datasets.macrodata.load_pandas().data["realgdp"].to_numpy()
+    endog = np.diff(100 * np.log(gdp))
+    endog[4:200:5] = np.nan
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0), trend="c")
+    res = mod.smooth([0.5, 0.3, 0.7])
+    # Closed form of the prediction error decomposition: the variance after a
+    # gap of one period is sigma2 * (1 + phi**2)
+    mean = 0.5 / (1 - 0.3)
+    dev = endog - mean
+    pred, var = np.zeros_like(endog), np.zeros_like(endog)
+    var[0] = 0.7 / (1 - 0.3**2)
+    for t in range(1, len(endog)):
+        gap = np.isnan(endog[t - 1])
+        pred[t] = 0.3**2 * dev[t - 2] if gap else 0.3 * dev[t - 1]
+        var[t] = 0.7 * (1 + 0.3**2) if gap else 0.7
+    resid = (dev - pred) / np.sqrt(var)
+    assert_allclose(res.standardized_forecasts_error[0], resid, rtol=1e-8)
+    observed = resid[~np.isnan(resid)]
+    assert len(observed) == 162
+    actual = res.test_normality("jarquebera")[0]
+    assert_allclose(actual, jarque_bera(observed), rtol=1e-8)
+    # documented to be NaN with missing observations
+    assert np.all(np.isnan(res.test_serial_correlation("ljungbox", lags=4)))
 
 
 def test_standardized_forecasts_error():

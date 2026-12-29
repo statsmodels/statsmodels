@@ -530,7 +530,7 @@ class RecursiveLSResults(MLEResults):
     @property
     def _observed(self):
         # The periods in which the dependent variable is observed. The
-        # filter skips the others, whose recursive residual is zero.
+        # filter skips the others, whose recursive residual is NaN.
         return ~np.isnan(self.filter_results.endog[0])
 
     @property
@@ -588,6 +588,11 @@ class RecursiveLSResults(MLEResults):
             .. versionchanged:: 0.16.0
 
                This is a Series for pandas data. It was always an ndarray.
+
+            .. versionchanged:: 0.16.0
+
+               The residual is NaN in the periods in which the dependent
+               variable is missing. It was 0.
 
         These quantities are defined in, for example, Harvey (1989)
         section 5.4. In fact, there he defines the standardized innovations in
@@ -652,7 +657,8 @@ class RecursiveLSResults(MLEResults):
         d = max(self.nobs_diffuse, self.loglikelihood_burn)
         resid = self.resid_recursive[d:]
         sigma = np.std(resid[self._observed[d:]], ddof=1)
-        return np.cumsum(resid) / sigma
+        # nancumsum: the missing periods do not change the sum
+        return np.nancumsum(resid) / sigma
 
     @cache_readonly
     def cusum_squares(self):
@@ -688,7 +694,7 @@ class RecursiveLSResults(MLEResults):
            Series B (Methodological) 37 (2): 149-92.
         """
         d = max(self.nobs_diffuse, self.loglikelihood_burn)
-        numer = np.cumsum(self.resid_recursive[d:]**2)
+        numer = np.nancumsum(self.resid_recursive[d:]**2)
         denom = numer[-1]
         return numer / denom
 

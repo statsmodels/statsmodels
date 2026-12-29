@@ -357,6 +357,7 @@ def test_missing_endog_cusum(missing, constraints):
     ).fit()
     for name in ("ssr", "df_resid", "llf_recursive", "rsquared", "mse_total"):
         assert_allclose(getattr(res, name), getattr(res_drop, name), rtol=1e-8)
+    assert np.array_equal(np.isnan(res.resid_recursive), ~observed)
     d = max(res.nobs_diffuse, res.loglikelihood_burn)
     cusum = res.cusum[observed[d:]]
     cusum_squares = res.cusum_squares[observed[d:]]

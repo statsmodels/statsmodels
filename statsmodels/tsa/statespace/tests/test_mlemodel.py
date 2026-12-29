@@ -59,6 +59,7 @@ from statsmodels.tsa.statespace.tests.results import (
     results_sarimax,
     results_var_misc,
 )
+from statsmodels.tsa.stattools import acf
 
 current_path = Path(__file__).resolve().parent
 
@@ -4363,6 +4364,23 @@ def test_news_time_varying_dataset_beyond_end_raises(tvp_vintages):
     nobs = res_previous.nobs
     with pytest.raises(ValueError, match="previous dataset as the `comparison`"):
         res_updated.news(endog[:nobs], exog=exog[:nobs], impact_date=nobs + 2)
+
+
+@pytest.mark.matplotlib
+def test_plot_diagnostics_missing(close_figures):
+    # The correlogram leaves out the residuals of missing observations, unless
+    # the user chooses another treatment
+    rng = np.random.default_rng(20261229)
+    endog = rng.standard_normal(100)
+    endog[4::5] = np.nan
+    res = sarimax.SARIMAX(endog, order=(1, 0, 0)).smooth([0.5, 1.0])
+    resid = res.filter_results.standardized_forecasts_error[0]
+    for acf_kwargs, missing in ((None, "conservative"), ({"missing": "drop"}, "drop")):
+        fig = res.plot_diagnostics(lags=5, acf_kwargs=acf_kwargs)
+        markers = [line for line in fig.axes[3].lines if line.get_marker() == "o"]
+        expected = acf(resid, nlags=5, missing=missing)
+        assert np.all(np.isfinite(expected))
+        assert_allclose(markers[0].get_ydata(), expected, rtol=1e-12)
 
 
 @pytest.mark.matplotlib
