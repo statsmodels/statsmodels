@@ -274,7 +274,7 @@ class Logit(Link):
             The value of the derivative of the inverse of the logit function
         """
         z = _to_float(z)
-        t = np.exp(z)
+        t = np.exp(-np.abs(z))
         return t / (1 + t) ** 2
 
     def deriv2(self, p):
