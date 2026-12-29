@@ -7596,6 +7596,20 @@ def test_summary_names_offset_binary(model_class, method):
 
 
 @pytest.mark.parametrize("method", ["summary", "summary2"])
+def test_summary_mnlogit_ignored_offset(method):
+    # GH 2002, MNLogit ignores the offset, so the summary must not show it
+    endog, exog, log_area, _ = _offset_exposure_data(binary=False)
+    endog = np.minimum(endog, 2)
+    with pytest.warns(FutureWarning, match="MNLogit does not use an offset"):
+        res = MNLogit(endog, exog, offset=log_area).fit(disp=0)
+    assert res.model.offset_name is None
+    # the summary fits the null model, which warns again
+    with pytest.warns(FutureWarning, match="MNLogit does not use an offset"):
+        summary = getattr(res, method)()
+    assert "Offset:" not in str(summary)
+
+
+@pytest.mark.parametrize("method", ["summary", "summary2"])
 @pytest.mark.parametrize("use_offset", [True, False])
 @pytest.mark.parametrize("use_exposure", [True, False])
 @pytest.mark.parametrize(

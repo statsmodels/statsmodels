@@ -738,8 +738,9 @@ class BinaryModel(DiscreteModel):
                 type(self).__name__, endog, {"offset": offset}, kwargs
             )["offset"]
         super().__init__(endog, exog, offset=offset, check_rank=check_rank, **kwargs)
-        self._set_offset_exposure_names(offset=offset)
         if not issubclass(self.__class__, MultinomialModel):
+            # MNLogit ignores the offset, so it is not shown in the summary
+            self._set_offset_exposure_names(offset=offset)
             if not np.all((self.endog >= 0) & (self.endog <= 1)):
                 raise ValueError("endog must be in the unit interval.")
 
