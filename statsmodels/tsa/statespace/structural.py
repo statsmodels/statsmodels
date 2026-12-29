@@ -1552,6 +1552,13 @@ class UnobservedComponentsResults(MLEResults):
                           without smoother output
             - `offset`: an integer giving the offset in the state vector where
                         this component begins
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The variances of components with two or more harmonics include the
+           covariances of the harmonics. They were left out.
         """
         # If present, freq_seasonal components always follows level/trend
         #  and seasonal.
@@ -1562,10 +1569,9 @@ class UnobservedComponentsResults(MLEResults):
         # Additionally, there can be multiple components of this type.
         # These facts make this property messier in implementation than the
         # others.
-        # Fortunately, the states are conditionally mutually independent
-        # (conditional on previous timestep's states), so that the calculations
-        # of the variances are simple summations of individual variances and
-        # the calculation of the returned state is likewise a summation.
+        # The returned state is the sum of these states, and its variance is the
+        # sum of all elements of their covariance matrix: given the data, the
+        # states are correlated.
         out = []
         spec = self.specification
         if spec.freq_seasonal:
@@ -1581,17 +1587,12 @@ class UnobservedComponentsResults(MLEResults):
                 # Only the gamma_jt terms enter the measurement equation (cf.
                 # D&K 2012 (3.7))
                 states_in_sum = np.arange(0, 2 * h, 2)
+                in_sum = np.ix_(offset + states_in_sum, offset + states_in_sum)
 
                 filtered_state = np.sum(
                     [self.filtered_state[offset + j] for j in states_in_sum], axis=0
                 )
-                filtered_cov = np.sum(
-                    [
-                        self.filtered_state_cov[offset + j, offset + j]
-                        for j in states_in_sum
-                    ],
-                    axis=0,
-                )
+                filtered_cov = self.filtered_state_cov[in_sum].sum(axis=(0, 1))
 
                 item = Bunch(
                     filtered=filtered_state,
@@ -1606,13 +1607,7 @@ class UnobservedComponentsResults(MLEResults):
                         [self.smoothed_state[offset + j] for j in states_in_sum], axis=0
                     )
                 if self.smoothed_state_cov is not None:
-                    item.smoothed_cov = np.sum(
-                        [
-                            self.smoothed_state_cov[offset + j, offset + j]
-                            for j in states_in_sum
-                        ],
-                        axis=0,
-                    )
+                    item.smoothed_cov = self.smoothed_state_cov[in_sum].sum(axis=(0, 1))
                 out.append(item)
                 previous_f_seas_offset += 2 * h
         return out
