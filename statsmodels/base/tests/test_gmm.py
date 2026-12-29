@@ -285,6 +285,55 @@ def test_fit_optimizers_converge(optim_method):
     assert_allclose(res.params, _params_2sls(y, x, z), rtol=1e-3)
 
 
+@pytest.mark.parametrize(
+    "optim_method, optim_args, match",
+    [
+        ("bfgs", {"maxiter": 1}, "returned the flag 1"),
+        ("nm", {"maxiter": 1}, "returned the flag 2"),
+        ("ncg", {"maxiter": 1}, "returned the flag 1"),
+        ("cg", {"maxiter": 1}, "returned the flag 1"),
+        # fmin_ncg stops after its first short step and reports success
+        ("ncg", {"avextol": 10.0}, "gradient of the objective"),
+    ],
+)
+def test_fitgmm_cu_not_converged_warns(optim_method, optim_args, match):
+    y, x, z = _simulated_iv()
+    mod = IVGMM(y, x, z)
+    with pytest.warns(ConvergenceWarning, match=match):
+        params = mod.fitgmm_cu(
+            np.zeros(3),
+            optim_method=optim_method,
+            optim_args={"disp": 0, **optim_args},
+        )
+    assert params.shape == (3,)
+
+
+@pytest.mark.parametrize("optim_method", ["bfgs", "cg"])
+def test_fit_cue_not_converged_warns(optim_method):
+    # the first, 2SLS step starts at its optimum, only the CUE step fails
+    y, x, z = _simulated_iv()
+    w0inv = z.T @ z / z.shape[0]
+    mod = IVGMM(y, x, z)
+    with pytest.warns(ConvergenceWarning, match="returned the flag 1") as record:
+        mod.fit(
+            _params_2sls(y, x, z),
+            maxiter="cue",
+            inv_weights=w0inv,
+            optim_method=optim_method,
+            optim_args={"disp": 0, "maxiter": 1},
+        )
+    assert len(record) == 1
+
+
+@pytest.mark.parametrize("optim_method", ["bfgs", "nm", "cg"])
+def test_fit_cue_converges(optim_method):
+    y, x, z = _simulated_iv()
+    mod = IVGMM(y, x, z)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        mod.fit(maxiter="cue", optim_method=optim_method, optim_args={"disp": 0})
+
+
 @pytest.mark.parametrize("maxiter", [0, "cue"])
 @pytest.mark.parametrize("k_instr", [1, 2], ids=["exact", "overidentified"])
 def test_fit_one_regressor_iv(k_instr, maxiter):
