@@ -405,3 +405,33 @@ def test_ndarray_cumulants_match_list_and_are_not_mutated():
     assert en_arr.pdf(x).shape == en_list.pdf(x).shape
     npt.assert_allclose(en_arr.pdf(x), en_list.pdf(x), rtol=1e-10)
     npt.assert_allclose(en_arr.cdf(x), en_list.cdf(x), rtol=1e-10)
+
+
+@pytest.mark.parametrize("mean, scale", [(0, 1), (10, 1), (-3, 5), (2, 0.1)])
+def test_expanded_normal_zeros_warning(mean, scale):
+    # The roots were standardized twice, so that the warning and the reported
+    # zeros depended on the mean and the variance
+    from statsmodels.distributions.edgeworth import ExpandedNormal
+
+    # the third cumulant scales with scale ** 3
+    cum = [mean, scale**2, 1.5 * scale**3, 0]
+    with pytest.warns(RuntimeWarning, match="PDF has zeros") as record:
+        dist = ExpandedNormal(cum)
+    message = str(record[0].message)
+    zeros = np.fromstring(message[message.index("[") + 1 : -1], sep=" ")
+    assert len(zeros) > 0
+    # printed with 8 decimals
+    npt.assert_allclose(dist.pdf(zeros) * scale, 0, atol=1e-5)
+    npt.assert_array_less(np.abs(zeros - mean), 4 * scale)
+    # the pdf is negative on one side of a zero
+    assert dist.pdf(mean + scale * np.linspace(-4, 4, 1001)).min() < 0
+
+
+@pytest.mark.parametrize("mean, scale", [(0, 1), (10, 1), (-3, 5)])
+def test_expanded_normal_no_zeros_no_warning(mean, scale):
+    from statsmodels.distributions.edgeworth import ExpandedNormal
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        dist = ExpandedNormal([mean, scale**2, 0.1 * scale**3, 0.1 * scale**4])
+    assert dist.pdf(mean + scale * np.linspace(-4, 4, 1001)).min() > 0
