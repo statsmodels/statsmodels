@@ -144,10 +144,27 @@ def test_multivariate_ls(use_endog_names):
     assert type(res._results.fittedvalues) is np.ndarray
 
 
-def test_other_output():
-    # PHReg returns a Bunch, which is not labelled
-    predicted = PHReg(PROPORTION, EXOG[["x"]]).fit().predict()
-    assert type(predicted.predicted_values) is np.ndarray
+@pytest.mark.parametrize("pred_type", ["lhr", "hr", "cumhaz", "surv"])
+def test_phreg_bunch(pred_type):
+    # PHReg returns a Bunch, whose arrays are labelled for the data
+    res = PHReg(PROPORTION, EXOG[["x"]]).fit()
+    res_np = PHReg(np.asarray(PROPORTION), np.asarray(EXOG[["x"]])).fit()
+    predicted = res.predict(pred_type=pred_type)
+    expected = res_np.predict(pred_type=pred_type)
+    attrs = ["predicted_values"]
+    if pred_type == "lhr":
+        attrs.append("standard_errors")
+    else:
+        assert predicted.standard_errors is None
+    for attr in attrs:
+        value, value_np = getattr(predicted, attr), getattr(expected, attr)
+        assert type(value_np) is np.ndarray
+        assert_series_equal(value, pd.Series(value_np, index=PROPORTION.index))
+    # new data are not labelled, neither are the predictions of the model
+    new = res.predict(exog=EXOG[["x"]], endog=PROPORTION, pred_type=pred_type)
+    assert type(new.predicted_values) is np.ndarray
+    model_predicted = res.model.predict(np.asarray(res.params))
+    assert type(model_predicted.predicted_values) is np.ndarray
 
 
 def test_signature_and_doc():
