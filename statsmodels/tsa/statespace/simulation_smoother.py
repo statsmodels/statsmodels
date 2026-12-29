@@ -767,11 +767,11 @@ class SimulationSmoothResults:
         ):
             self._check_explosive_stationary(prefix)
 
-        # The Kalman filter runs only if there is output to smooth
-        if self.simulation_output != 0:
-            self.model._check_chandrasekhar_initialization(
-                self._simulation_smoother.simulated_kfilter.filter_method
-            )
+        # The initialization may have changed since the smoother was created
+        kfilter = self._simulation_smoother.simulated_kfilter
+        kfilter.set_filter_method(
+            self.model._valid_filter_method(kfilter.filter_method), False
+        )
 
         # Perform simulation smoothing
         self._simulation_smoother.simulate(simulation_output)

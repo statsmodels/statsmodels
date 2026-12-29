@@ -260,9 +260,17 @@ def diffuse_model(case):
         )
     if case == "exact_diffuse":
         return sarimax.SARIMAX(endog, order=(1, 1, 0), use_exact_diffuse=True)
+    if case == "exact_diffuse_ar":
+        # The recursions are also right for this one
+        return sarimax.SARIMAX(
+            endog,
+            order=(1, 0, 0),
+            enforce_stationarity=False,
+            use_exact_diffuse=True,
+        )
 
     mod = sarimax.SARIMAX(endog, order=(2, 0, 0))
-    if case == "diffuse":
+    if case == "diffuse_ar":
         mod.ssm.initialize_diffuse()
     else:
         # A diffuse block within a block
@@ -275,29 +283,61 @@ def diffuse_model(case):
     return mod
 
 
-@pytest.mark.parametrize("method", ["loglike", "smooth", "simulation_smoother"])
+@pytest.mark.parametrize("univariate", [False, True])
 @pytest.mark.parametrize(
     "case",
-    ["integrated", "nonstationary", "exact_diffuse", "diffuse", "nested"],
+    [
+        "integrated",
+        "nonstationary",
+        "exact_diffuse",
+        "exact_diffuse_ar",
+        "diffuse_ar",
+        "nested",
+    ],
 )
-def test_invalid_initialization(case, method):
+def test_diffuse_initialization(case, univariate):
+    # The usual prediction step is used, so the results are the same
+    desired_mod = diffuse_model(case)
     mod = diffuse_model(case)
+    mod.ssm.filter_univariate = desired_mod.ssm.filter_univariate = univariate
     mod.ssm.filter_chandrasekhar = True
-    mod.update(mod.start_params)
-    match = (
-        "Cannot use Chandrasekhar recursions with diffuse or approximate"
-        " diffuse initialization."
-    )
-    if method == "simulation_smoother":
-        sim = mod.simulation_smoother()
-        with pytest.raises(RuntimeError, match=match):
-            sim.simulate(rng=np.random.default_rng(0))
-    else:
-        with pytest.raises(RuntimeError, match=match):
-            getattr(mod, method)(mod.start_params)
+    params = mod.start_params
 
-    # Simulating new data does not run the Kalman filter
-    mod.simulate(mod.start_params, 10, rng=np.random.default_rng(0))
+    assert_allclose(mod.loglike(params), desired_mod.loglike(params), rtol=1e-10)
+    assert_allclose(mod.score(params), desired_mod.score(params), rtol=1e-6)
+
+    res = mod.smooth(params)
+    desired = desired_mod.smooth(params)
+    assert_allclose(res.smoothed_state, desired.smoothed_state, rtol=1e-10)
+    assert_allclose(
+        res.smoothed_state_cov, desired.smoothed_state_cov, rtol=1e-10, atol=1e-10
+    )
+    assert not res.filter_results.filter_chandrasekhar
+    # The option of the model is kept
+    assert mod.ssm.filter_chandrasekhar
+
+    states = []
+    for model in (mod, desired_mod):
+        sim = model.simulation_smoother()
+        sim.simulate(rng=np.random.default_rng(0))
+        states.append(sim.simulated_state)
+    assert_allclose(states[0], states[1], rtol=1e-10)
+
+
+def test_simulation_smoother_initialization_changes():
+    # The initialization that counts is that of the simulation
+    endog = np.random.default_rng(1234).standard_normal(50)
+    params = [0.5, 0.4, 1.3]
+    states = []
+    for chandrasekhar in (True, False):
+        mod = sarimax.SARIMAX(endog, order=(1, 0, 1))
+        mod.update(params)
+        mod.ssm.filter_chandrasekhar = chandrasekhar
+        sim = mod.simulation_smoother()
+        mod.ssm.initialize_approximate_diffuse()
+        sim.simulate(rng=np.random.default_rng(0))
+        states.append(sim.simulated_state)
+    assert_allclose(states[0], states[1], rtol=1e-10)
 
 
 def test_known_stationary_initialization():
