@@ -133,9 +133,11 @@ class ThetaModel:
     4. Forecast the series
     5. Reseasonalize if the data was deseasonalized.
 
-    The seasonality test examines where the autocorrelation at the
-    seasonal period is different from zero. The seasonality is then
-    removed using a seasonal decomposition with a multiplicative trend.
+    The seasonality test examines whether the autocorrelation at the
+    seasonal period is different from zero. The variance of the
+    autocorrelation uses Bartlett's formula, and the test has a size of
+    10%. The seasonality is then removed using a seasonal decomposition
+    with a multiplicative trend.
     If the seasonality estimate is non-positive then an additive trend
     is used instead. The default deseasonalizing method can be changed
     using the options.
