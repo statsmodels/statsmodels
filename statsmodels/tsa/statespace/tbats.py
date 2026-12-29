@@ -610,6 +610,9 @@ class TBATSModel(InnovationsMLEModel):
             raise ValueError('initial_state requires initialization_method="known".')
         self.initial_state = initial_state
         self._seed_states = initial_state
+        # Whether the seed states count as parameters. Known ones do if they
+        # are the estimates of other results, see TBATSResults._apply
+        self._seeds_estimated = self.initialization_method != "known"
 
         if self.box_cox:
             self._log_endog = np.where(missing_endog, 0.0, np.log(endog))
@@ -1617,8 +1620,8 @@ class TBATSResults(MLEResults):
             self.initial_state = seeds
         self._box_cox_lambda = float(np.real(params[0])) if model.box_cox else None
 
-        # The seed states are estimated unless they are known
-        if model.initialization_method != "known":
+        self._seeds_estimated = model._seeds_estimated
+        if self._seeds_estimated:
             self.df_model = self.df_model + model.k_seed_states
             self.df_resid = self.nobs_effective - self.df_model
 
@@ -2127,6 +2130,12 @@ class TBATSResults(MLEResults):
 
     def _apply(self, mod, refit=False, fit_kwargs=None):
         fit_kwargs = {} if fit_kwargs is None else dict(fit_kwargs)
+        if mod.initialization_method == "known" and np.array_equal(
+            mod.initial_state, np.asarray(self.initial_state)
+        ):
+            # The seed states of these results count as parameters of the new
+            # ones if they do here, so that the information criteria agree
+            mod._seeds_estimated = self._seeds_estimated
         if refit:
             # The estimates can be on the limit of the admissible parameters,
             # which is tighter for a longer sample
@@ -2189,7 +2198,8 @@ class TBATSResults(MLEResults):
         -----
         Without `refit`, the seed states, like the parameters, are those of
         these results (``initialization_method="known"``), so the results of
-        the original periods do not change.
+        the original periods do not change. Seed states that were estimated
+        still count as parameters in ``df_model`` and the information criteria.
         """
         copy_initialization = bool_like(copy_initialization, "copy_initialization")
         refit = bool_like(refit, "refit")

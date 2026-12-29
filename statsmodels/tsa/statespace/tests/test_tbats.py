@@ -1379,6 +1379,38 @@ def test_append_refit():
     assert_allclose(copied.initial_state, res.initial_state)
 
 
+@pytest.mark.parametrize("initialization_method", ["concentrated", "start", "known"])
+def test_append_df_model(initialization_method):
+    # Seed states that were estimated stay parameters in results that keep them
+    endog, kwargs, params, seeds = _spec("macro_damped")
+    if initialization_method == "known":
+        kwargs["initial_state"] = seeds
+    mod = TBATSModel(endog[:180], initialization_method=initialization_method, **kwargs)
+    res = mod.smooth(params)
+    k_seeds = 0 if initialization_method == "known" else mod.k_seed_states
+    df_model = len(params) + 1 + k_seeds
+    assert res.df_model == df_model
+    appended = res.append(endog[180:190])
+    again = appended.append(endog[190:])
+    applied = res.apply(endog, copy_initialization=True)
+    for other in (appended, again, applied):
+        assert other.model.initialization_method == "known"
+        assert other.df_model == df_model
+        assert other.df_resid == other.nobs_effective - df_model
+        assert_allclose(other.aic, -2 * other.llf + 2 * df_model)
+    refit = res.append(
+        endog[180:], refit=True, copy_initialization=True, fit_kwargs={"disp": False}
+    )
+    assert refit.df_model == df_model
+    # Seed states given by the user are not estimated
+    given = res.append(
+        endog[180:],
+        initialization_method="known",
+        initial_state=np.asarray(res.initial_state) + 1,
+    )
+    assert given.df_model == len(params) + 1
+
+
 def test_full_initial_state():
     # All of the states but the innovation, ARMA states included
     endog, kwargs, params, seeds = _spec("multi_arma")
