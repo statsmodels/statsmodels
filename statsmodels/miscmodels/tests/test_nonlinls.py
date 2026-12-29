@@ -9,7 +9,7 @@ way.
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
-from scipy import optimize
+from scipy import optimize, stats
 
 from statsmodels.miscmodels.nonlinls import Myfunc, NonlinearLS
 
@@ -66,7 +66,7 @@ def test_errors(data):
     with pytest.warns(FutureWarning, match=DEPRECATION):
         mod_w = Myfunc(y, x, sigma=sigma)
 
-    assert_allclose(mod.predict(None, params), expfunc(x, *params), rtol=1e-15)
+    assert_allclose(mod.predict(params), expfunc(x, *params), rtol=1e-15)
     assert_allclose(mod.geterrors(params), resid, rtol=1e-15)
     assert_allclose(mod.geterrors(params, weights=2.0), 2 * resid, rtol=1e-15)
     assert_allclose(mod_w.geterrors(params), resid / sigma, rtol=1e-14)
@@ -193,3 +193,36 @@ def test_correlated_errors_raises(data):
     with pytest.warns(FutureWarning, match=DEPRECATION):
         with pytest.raises(ValueError, match="correlated errors"):
             NonlinearLS(y, x, sigma=np.eye(y.shape[0]))
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_results(data, weighted):
+    # predict had the arguments in another order than the other models, so that
+    # bse, resid and all that depends on them raised
+    y, x = data
+    sigma = 0.05 * (1 + x / 4) if weighted else None
+    with pytest.warns(FutureWarning, match=DEPRECATION):
+        mod = Myfunc(y, x, sigma=sigma)
+    res = mod.fit(nparams=3)
+    popt, pcov = optimize.curve_fit(expfunc, x, y, p0=[0.1] * 3, sigma=sigma)
+    bse = np.sqrt(np.diag(pcov))
+    assert_allclose(res.cov_params(), pcov, rtol=1e-5)
+    assert_allclose(res.bse, bse, rtol=1e-5)
+    assert_allclose(res.tvalues, popt / bse, rtol=1e-5)
+    pvalues = 2 * stats.t.sf(np.abs(popt / bse), 47)
+    assert_allclose(res.pvalues, pvalues, rtol=1e-3)
+    q = stats.t.ppf(0.975, 47)
+    expected = np.column_stack([popt - q * bse, popt + q * bse])
+    assert_allclose(res.conf_int(), expected, rtol=1e-5)
+
+    fitted = expfunc(x, *res.params)
+    assert_allclose(res.fittedvalues, fitted, rtol=1e-14)
+    assert_allclose(res.resid, y - fitted, rtol=1e-12)
+    wresid = (y - fitted) / (1 if sigma is None else sigma)
+    assert_allclose(res.wresid, wresid, rtol=1e-12)
+    assert_allclose(res.ssr, wresid @ wresid, rtol=1e-12)
+    assert_allclose(res.scale, wresid @ wresid / 47, rtol=1e-12)
+    sd = np.sqrt(res.ssr / 50) * (1 if sigma is None else sigma)
+    assert_allclose(res.llf, stats.norm.logpdf(y, fitted, sd).sum(), rtol=1e-10)
+    assert f"{res.params[0]:.4f}" in str(res.summary())
+    assert f"{res.bse[0]:.4f}" in str(res.summary2())

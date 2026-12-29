@@ -9,7 +9,10 @@ import warnings
 import numpy as np
 from scipy import optimize
 
+from statsmodels.base.data import handle_data
 from statsmodels.base.model import Model
+from statsmodels.regression.linear_model import RegressionResults
+from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import int_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
@@ -52,6 +55,22 @@ class Results:
 # def _weighted_general_function(params, xdata, ydata, function, weights):
 #    return weights * (function(xdata, *params) - ydata)
 #
+
+
+class _NonlinearLSResults(RegressionResults):
+    """RegressionResults with the residuals of the non-linear function"""
+
+    @cache_readonly
+    def wresid(self):
+        return self.model.geterrors(self.params)
+
+    @cache_readonly
+    def resid(self):
+        return self.model.geterrors(self.params, weights=1)
+
+    @cache_readonly
+    def fittedvalues(self):
+        return self.model.predict(self.params)
 
 
 class NonlinearLS(Model):  # or subclass a model
@@ -102,11 +121,6 @@ class NonlinearLS(Model):  # or subclass a model
         Available options are 'none', 'drop', and 'raise'. Currently not
         used in `__init__`.
 
-    Warnings
-    --------
-    Weights are not correctly handled yet in the results statistics,
-    but are included when estimating the parameters.
-
     Examples
     --------
     A subclass defines the non-linear function in ``_predict``:
@@ -133,8 +147,10 @@ class NonlinearLS(Model):  # or subclass a model
 
     >>> myres.params.round(2)
     array([2.36, 1.2 , 0.5 ])
-    >>> myres.bse
-    >>> myres.tvalues
+    >>> myres.bse.round(3)
+    array([0.122, 0.141, 0.06 ])
+    >>> myres.tvalues.round(2)
+    array([19.36,  8.51,  8.44])
     """
 
     # NOTE: This needs to call super for data checking
@@ -161,25 +177,30 @@ class NonlinearLS(Model):  # or subclass a model
             self.weights = None
             self.sigma = None
 
-    def predict(self, exog, params=None):
+    def predict(self, params, exog=None):
         """
         Return the predicted values for `params`
 
+        .. versionchanged:: 0.16.0
+
+           The order of the arguments is that of the other models. `exog` was
+           the first one, so that the results of `fit` raised, for example for
+           `bse`.
+
         Parameters
         ----------
-        exog : array_like
+        params : array_like
+            The parameters at which to evaluate the prediction function.
+        exog : array_like, optional
             Not used directly, present for signature compatibility with
             `Model.predict`. The exogenous data stored on the instance is
             used instead.
-        params : array_like, optional
-            The parameters at which to evaluate the prediction function.
 
         Returns
         -------
         ndarray
             The predicted values from `_predict`.
         """
-        # copied from GLS, Model has different signature
         return self._predict(params)
 
     def _predict(self, params):
@@ -245,6 +266,26 @@ class NonlinearLS(Model):  # or subclass a model
         """
         return (self.geterrors(params) ** 2).sum()
 
+    def loglike(self, params):
+        """
+        Log-likelihood for normal errors, concentrated over the scale
+
+        Parameters
+        ----------
+        params : array_like
+            The parameters at which to evaluate the log-likelihood.
+
+        Returns
+        -------
+        float
+            The value of the log-likelihood.
+        """
+        nobs2 = len(self.endog) / 2
+        llf = -nobs2 * (np.log(self.errorsumsquares(params) * np.pi / nobs2) + 1)
+        if self.weights is not None:
+            llf += np.log(self.weights).sum()
+        return llf
+
     def fit(self, start_value=None, nparams=None, **kw):
         """
         Estimate the parameters of the model by non-linear least squares
@@ -309,22 +350,19 @@ class NonlinearLS(Model):  # or subclass a model
         fitres.params = popt
         fitres.pcov = pcov
         fitres.rawres = res
-        self.wendog = self.endog  # add weights
+        self.wendog = np.asarray(self.endog)
         self.wexog = self.jac_predict(popt)
+        if self.weights is not None:
+            self.wendog = self.weights * self.wendog
+            self.wexog = self.weights[:, None] * self.wexog
+        # names for summary, the parameters are those of the linearized model
+        self.data = handle_data(self.endog, self.wexog, "none", False)
+        self.k_constant = 0
         pinv_wexog = np.linalg.pinv(self.wexog)
         self.normalized_cov_params = np.dot(pinv_wexog, np.transpose(pinv_wexog))
 
-        # TODO: check effect of `weights` on result statistics
-        # I think they are correctly included in cov_params
-        # maybe not anymore, I'm not using pcov of leastsq
-        # direct calculation with jac_predict misses the weights
-
-        # if not weights is None
-        #     fitres.wexogw = self.weights * self.jacpredict(popt)
-        from statsmodels.regression.linear_model import RegressionResults
-
         beta = popt
-        lfit = RegressionResults(
+        lfit = _NonlinearLSResults(
             self, beta, normalized_cov_params=self.normalized_cov_params
         )
 

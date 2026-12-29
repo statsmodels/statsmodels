@@ -4647,7 +4647,7 @@ class RegressionResults(base.LikelihoodModelResults):
         etext.append(self.cov_kwds["description"])
         rank_deficient = cached(
             "rank_deficient",
-            lambda: self.model.exog.shape[0] < self.model.exog.shape[1],
+            lambda: self.model.wexog.shape[0] < self.model.wexog.shape[1],
         )
         if rank_deficient:
             wstr = "The input rank is higher than the number of observations."
@@ -4758,7 +4758,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 "model does not contain a constant."
             )
         etext.append(self.cov_kwds["description"])
-        if self.model.exog.shape[0] < self.model.exog.shape[1]:
+        if self.model.wexog.shape[0] < self.model.wexog.shape[1]:
             wstr = "The input rank is higher than the number of observations."
             etext.append(wstr)
 
