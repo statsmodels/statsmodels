@@ -3019,7 +3019,9 @@ def score_test_proportions_2indep(
             p = np.copysign(1.0, q) * np.sqrt(
                 (tmp2 / (3 * tmp3)) ** 2 - tmp1 / (3 * tmp3)
             )
-            a = (np.pi + np.arccos(q / p**3)) / 3
+            # rounding can put q / p**3 outside of [-1, 1] if the cubic has
+            # a double root, for some tables with a count of 0 or nobs
+            a = (np.pi + np.arccos(np.clip(q / p**3, -1, 1))) / 3
 
             prop0 = 2 * p * np.cos(a) - tmp2 / (3 * tmp3)
             prop1 = prop0 + diff

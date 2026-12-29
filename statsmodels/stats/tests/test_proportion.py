@@ -1753,6 +1753,43 @@ def test_score_test_2indep():
         assert_allclose(pv0, pv1, rtol=1e-8)
 
 
+def test_score_test_2indep_diff_boundary():
+    # The constrained estimate is on the boundary for these tables, one of
+    # the proportions is 0 or 1. The argument of arccos in the solution of the
+    # cubic equation was 1 + 4.4e-16 and the statistic and p-value were nan.
+    # R, gsDesign 4.0.0, adj = 1 is the correction nobs / (nobs - 1):
+    # library(gsDesign)
+    # testBinomial(x1 = 0, x2 = 84, n1 = 150, n2 = 300, delta0 = -0.2, adj = 0)
+    # testBinomial(x1 = 0, x2 = 84, n1 = 150, n2 = 300, delta0 = -0.2, adj = 1)
+    # testBinomial(x1 = 100, x2 = 81, n1 = 100, n2 = 100, delta0 = 0.1, adj = 0)
+    # testBinomial(x1 = 20, x2 = 10, n1 = 20, n2 = 30, delta0 = 0.5, adj = 0)
+    res = score_test_proportions_2indep(0, 150, 84, 300, value=-0.2, correction=False)
+    assert_allclose(res.statistic, -3.464101615137759, rtol=1e-12)
+    assert_allclose([res.prop1_null, res.prop2_null], [0, 0.2], atol=1e-14)
+    res = score_test_proportions_2indep(0, 150, 84, 300, value=-0.2)
+    assert_allclose(res.statistic, -3.460250472629599, rtol=1e-12)
+    res = score_test_proportions_2indep(100, 100, 81, 100, value=0.1, correction=False)
+    assert_allclose(res.statistic, 3, rtol=1e-12)
+    assert_allclose([res.prop1_null, res.prop2_null], [1, 0.9], atol=1e-14)
+    res = score_test_proportions_2indep(20, 20, 10, 30, value=0.5, correction=False)
+    assert_allclose(res.statistic, 1.825741858350555, rtol=1e-12)
+    assert_allclose([res.prop1_null, res.prop2_null], [1, 0.5], atol=1e-14)
+
+    res = smprop.test_proportions_2indep(
+        0, 150, 84, 300, value=-0.2, method="score", alternative="smaller"
+    )
+    assert_allclose(res.statistic, -3.460250472629599, rtol=1e-12)
+    assert_allclose(res.pvalue, stats.norm.cdf(-3.460250472629599), rtol=1e-11)
+
+    # no table has a nan statistic
+    count1 = np.arange(101)[:, None]
+    count2 = np.arange(101)
+    for value in [-0.5, -0.2, 0.1, 0.3]:
+        res = score_test_proportions_2indep(count1, 100, count2, 100, value=value)
+        assert np.isfinite(res.statistic).all()
+        assert np.isfinite(res.pvalue).all()
+
+
 @pytest.mark.parametrize(
     "func, match",
     [
