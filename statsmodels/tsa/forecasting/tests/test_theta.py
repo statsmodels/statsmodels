@@ -379,10 +379,6 @@ def test_seasonality_test_decision(difference, reject):
     # significant in the levels but not in the differences
     y = 100 + 1.25 * np.sin(2 * np.pi * np.arange(NOBS) / PERIOD)
     y += rng.standard_normal(NOBS)
-    x = np.diff(y) if difference else y
-    rho = acf(x, nlags=PERIOD, fft=True)
-    stat = x.shape[0] * rho[-1] ** 2 / (1 + 2 * np.sum(rho[1:-1] ** 2))
-    assert bool(stat > stats.chi2.ppf(0.9, 1)) is reject
 
     mod = ThetaModel(y, period=PERIOD, difference=difference, method="additive")
     res = mod.fit()
@@ -395,6 +391,26 @@ def test_seasonality_test_decision(difference, reject):
     else:
         # Not deseasonalized, so the additive seasonal component is zero
         assert_allclose(season, np.zeros(PERIOD))
+
+
+@pytest.mark.parametrize(
+    "y, reject",
+    [
+        # Statistic 3.38, but 2.16 if the sum includes the seasonal lag
+        ([3, 1, 7, 4, 4, 7, 1, 1, 5, 3, 7, 5], True),
+        # Statistic 2.13, but 3.47 if the sum leaves out the lag before it, and
+        # 2.81 if the squares are not doubled
+        ([5, 9, 7, 1, 9, 4, 2, 7, 3, 4, 9, 4, 8, 9, 5, 9], False),
+        # Statistic 1.50, but 4.70 without the leading 1
+        ([9, 11, 9, 10, 12, 11, 13, 13, 13, 12, 10, 9], False),
+    ],
+)
+def test_seasonality_test_statistic(y, reject):
+    # The critical value is 2.71. Each series gets the other decision if the
+    # variance (1 + 2 * (r[1]^2 + r[2]^2 + r[3]^2)) / n is changed as described
+    res = ThetaModel(np.array(y, dtype=float), period=4, method="additive").fit()
+    seasonal = res.forecast_components(4)["seasonal"]
+    assert bool(np.any(seasonal != 0)) is reject
 
 
 def test_seasonality_test_uses_bartlett_variance():
