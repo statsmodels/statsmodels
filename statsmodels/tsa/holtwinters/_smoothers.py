@@ -47,6 +47,8 @@ class HoltWintersArgs:
     transform : bool, optional
         Whether alpha, beta and gamma in ``p`` are in the unrestricted space,
         so that a smoother maps them with ``to_restricted``. Default is False.
+    restrict_trend : bool, optional
+        Whether ``to_restricted`` imposes beta <= alpha. Default is True.
 
     Notes
     -----
@@ -54,7 +56,9 @@ class HoltWintersArgs:
     ``ExponentialSmoothing`` sets them on the Cython arguments.
     """
 
-    def __init__(self, xi, p, bounds, y, m, n, transform=False):
+    def __init__(
+        self, xi, p, bounds, y, m, n, transform=False, restrict_trend=True
+    ):
         self._xi = xi
         self._p = p
         self._bounds = bounds
@@ -65,6 +69,7 @@ class HoltWintersArgs:
         self._m = m
         self._n = n
         self._transform = transform
+        self._restrict_trend = restrict_trend
 
     @property
     def xi(self):
@@ -140,7 +145,9 @@ def holt_init(x, hw_args: HoltWintersArgs):
 
     # Ensure alpha and beta satisfy the requirements
     if hw_args.transform:
-        alpha, beta, _ = to_restricted(hw_args.p, hw_args.xi, hw_args.bounds)
+        alpha, beta, _ = to_restricted(
+            hw_args.p, hw_args.xi, hw_args.bounds, hw_args._restrict_trend
+        )
     else:
         alpha, beta = hw_args.p[:2]
     # Level, trend and dampening
@@ -265,7 +272,9 @@ def holt_win_init(x, hw_args: HoltWintersArgs):
     """
     hw_args.p[hw_args.xi.astype(bool)] = x
     if hw_args.transform:
-        alpha, beta, gamma = to_restricted(hw_args.p, hw_args.xi, hw_args.bounds)
+        alpha, beta, gamma = to_restricted(
+            hw_args.p, hw_args.xi, hw_args.bounds, hw_args._restrict_trend
+        )
     else:
         alpha, beta, gamma = hw_args.p[:3]
 

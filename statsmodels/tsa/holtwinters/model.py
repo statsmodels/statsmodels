@@ -215,6 +215,14 @@ class ExponentialSmoothing(TimeSeriesModel):
         parameters must lie in [0, 1]. For the initial values, use None to
         indicate a non-binding constraint, e.g., (0, None) constrains a
         parameter to be non-negative.
+    restrict_trend : bool, optional
+        Should ``smoothing_trend`` be at most ``smoothing_level``. If True, the
+        default, the estimates, the bounds and the values in
+        :meth:`fix_params` must satisfy this limit. If False,
+        ``smoothing_trend`` can be any value between 0 and 1. See Notes.
+
+        .. versionadded:: 0.16.0
+
     dates : array_like of datetime, optional
         An array-like object of datetime objects. If a Pandas object is given
         for endog, it is assumed to have a DateIndex.
@@ -240,12 +248,12 @@ class ExponentialSmoothing(TimeSeriesModel):
     per [1]_. This includes all the unstable methods as well as the stable
     methods.
 
-    .. versionchanged:: 0.16.0
-
-       ``smoothing_trend`` can be larger than ``smoothing_level``. The fit
-       restricted it to at most ``smoothing_level``, which is the limit of the
-       trend parameter of an ETS model, the product of ``smoothing_level`` and
-       ``smoothing_trend``. The estimates change where that limit was binding.
+    The recursions use ``smoothing_trend`` itself, for which every value
+    between 0 and 1 is valid. The limit that `restrict_trend` imposes is that
+    of the trend parameter of an ETS model, which is the product of
+    ``smoothing_level`` and ``smoothing_trend``. If the estimates satisfy
+    ``smoothing_trend = smoothing_level``, the limit is binding, and a model
+    with ``restrict_trend=False`` can have a smaller sum of squared errors.
 
     See the notebook `Exponential Smoothing
     <../examples/notebooks/generated/exponential_smoothing.html>`__
@@ -271,6 +279,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         initial_seasonal=None,
         use_boxcox=False,
         bounds=None,
+        restrict_trend=True,
         dates=None,
         freq=None,
         missing="none",
@@ -337,6 +346,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         self._estimate_trend = estimated and self.trend is not None
         self._estimate_seasonal = estimated and self.seasonal is not None
         self._bounds = self._check_bounds(bounds)
+        self._restrict_trend = bool_like(restrict_trend, "restrict_trend", strict=True)
         if is_bool_like(use_boxcox, strict=True):
             use_boxcox = bool(use_boxcox)
         elif is_int_like(use_boxcox, strict=True):
@@ -490,12 +500,18 @@ class ExponentialSmoothing(TimeSeriesModel):
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
 
-        if values.get("smoothing_trend", 0.0) > 1:
+        if not self._restrict_trend and values.get("smoothing_trend", 0.0) > 1:
             raise ValueError("smoothing_trend must be <= 1")
         if "smoothing_level" in values:
             alpha = values["smoothing_level"]
             if alpha <= 0.0:
                 raise ValueError("smoothing_level must be in (0, 1)")
+            beta = values.get("smoothing_trend", 0.0)
+            if self._restrict_trend and beta > alpha:
+                raise ValueError(
+                    "smoothing_trend must be <= smoothing_level unless "
+                    "restrict_trend=False"
+                )
             gamma = values.get("smoothing_seasonal", 0.0)
             if gamma > 1 - alpha:
                 raise ValueError("smoothing_seasonal must be <= 1 - smoothing_level")
@@ -654,6 +670,12 @@ class ExponentialSmoothing(TimeSeriesModel):
                 raise ValueError(f"{name} must not contain '{key}'")
 
     def _check_bound_feasibility(self, bounds):
+        if self._restrict_trend and bounds[1][0] > bounds[0][1]:
+            raise ValueError(
+                "The bounds for smoothing_trend and smoothing_level are "
+                "incompatible since smoothing_trend <= smoothing_level "
+                "unless restrict_trend=False."
+            )
         if bounds[2][0] > (1 - bounds[0][1]):
             raise ValueError(
                 "The bounds for smoothing_seasonal and smoothing_level "
@@ -661,8 +683,7 @@ class ExponentialSmoothing(TimeSeriesModel):
                 "1 - smoothing_level."
             )
 
-    @staticmethod
-    def _setup_brute(sel, bounds, alpha):
+    def _setup_brute(self, sel, bounds, alpha):
         # More points when fewer parameters
         ns = 87 // sel[:3].sum()
 
@@ -676,7 +697,8 @@ class ExponentialSmoothing(TimeSeriesModel):
                     step = bound[1] - bound[0]
                     lb = bound[0] + 0.005 * step
                     if i == 1:
-                        ub = bound[1] - 0.005 * step
+                        b_max = alpha if self._restrict_trend else 1.0
+                        ub = min(bound[1], b_max) - 0.005 * step
                     else:
                         ub = min(bound[1], 1 - alpha) - 0.005 * step
                     args.append(np.linspace(lb, ub, ns))
@@ -694,13 +716,20 @@ class ExponentialSmoothing(TimeSeriesModel):
         b_bounds = bounds[1]
         g_bounds = bounds[2]
         if sel[1] and sel[2]:
-            b = np.linspace(b_bounds[0], b_bounds[1], ns)
             for a in points:
+                b_max = a if self._restrict_trend else 1.0
+                b_lb = b_bounds[0]
+                b_ub = min(b_bounds[1], b_max)
                 g_lb = g_bounds[0]
                 g_ub = min(g_bounds[1], 1 - a)
                 # g_lb <= g_ub, since _check_bound_feasibility ensures that
                 # g_lb <= 1 - a for every a in points
+                if b_lb > b_ub:
+                    # infeasible point
+                    continue
+                nb = int(np.ceil(ns * np.sqrt(b_max)))
                 ng = int(np.ceil(ns * np.sqrt(1 - a)))
+                b = np.linspace(b_lb, b_ub, nb)
                 g = np.linspace(g_lb, g_ub, ng)
                 both = np.stack(np.meshgrid(b, g)).reshape(2, -1).T
                 final = np.empty((both.shape[0], 3))
@@ -708,11 +737,17 @@ class ExponentialSmoothing(TimeSeriesModel):
                 final[:, 1:] = both
                 combined.append(final)
         elif sel[1]:
-            b = np.linspace(b_bounds[0], b_bounds[1], ns)
             for a in points:
-                final = np.empty((ns, 2))
+                b_max = a if self._restrict_trend else 1.0
+                b_lb = b_bounds[0]
+                b_ub = min(b_bounds[1], b_max)
+                if b_lb > b_ub:
+                    # infeasible point
+                    continue
+                nb = int(np.ceil(ns * np.sqrt(b_max)))
+                final = np.empty((nb, 2))
                 final[:, 0] = a
-                final[:, 1] = b
+                final[:, 1] = np.linspace(b_lb, b_ub, nb)
                 combined.append(final)
         else:  # sel[2]
             for a in points:
@@ -792,10 +827,17 @@ class ExponentialSmoothing(TimeSeriesModel):
         if "smoothing_level" in fixed:
             # Update bounds if fixed alpha
             alpha = fixed["smoothing_level"]
+            # beta <= alpha
+            if self._restrict_trend and bounds[1][1] > alpha:
+                bounds[1] = (bounds[1][0], alpha)
             # gamma <= 1 - alpha
             if bounds[2][1] > (1 - alpha):
                 bounds[2] = (bounds[2][0], 1 - alpha)
             # gamma <= 1 - alpha
+        if self._restrict_trend and "smoothing_trend" in fixed:
+            # beta <= alpha
+            beta = fixed["smoothing_trend"]
+            bounds[0] = (max(beta, bounds[0][0]), bounds[0][1])
         if "smoothing_seasonal" in fixed:
             gamma = fixed["smoothing_seasonal"]
             # gamma <= 1 - alpha => alpha <= 1 - gamma
@@ -930,7 +972,15 @@ class ExponentialSmoothing(TimeSeriesModel):
         orig_bounds = self._construct_bounds()
 
         bounds = np.array(orig_bounds[:3], dtype=float)
-        hw_args = HoltWintersArgs(sel.astype(np.int64), params, bounds, y, m, self.nobs)
+        hw_args = HoltWintersArgs(
+            sel.astype(np.int64),
+            params,
+            bounds,
+            y,
+            m,
+            self.nobs,
+            restrict_trend=self._restrict_trend,
+        )
         params = self._get_starting_values(
             params,
             start_params,
@@ -955,7 +1005,9 @@ class ExponentialSmoothing(TimeSeriesModel):
         initial_p = self._enforce_bounds(params, sel, lb, ub)
         # Transform to unrestricted space
         params[sel] = initial_p
-        params[:3] = to_unrestricted(params, sel, hw_args.bounds)
+        params[:3] = to_unrestricted(
+            params, sel, hw_args.bounds, self._restrict_trend
+        )
         initial_p = params[sel]
         # Ensure parameters are transformed internally
         hw_args.transform = True
@@ -1006,7 +1058,7 @@ class ExponentialSmoothing(TimeSeriesModel):
             success = res.success
         # finally transform to restricted space
         params[sel] = res.x
-        params[:3] = to_restricted(params, sel, hw_args.bounds)
+        params[:3] = to_restricted(params, sel, hw_args.bounds, self._restrict_trend)
         res.x = params[sel]
 
         if not success:
@@ -1753,6 +1805,12 @@ class Holt(ExponentialSmoothing):
         is "known"; setting it with any other method raises a ValueError.
         To fix some initial values and estimate the others, use
         ``initialization_method="estimated"`` and :meth:`fix_params`.
+    restrict_trend : bool, optional
+        Should ``smoothing_trend`` be at most ``smoothing_level``. If False,
+        ``smoothing_trend`` can be any value between 0 and 1. Default is
+        True. See the Notes of :class:`ExponentialSmoothing`.
+
+        .. versionadded:: 0.16.0
 
     See Also
     --------
@@ -1765,11 +1823,6 @@ class Holt(ExponentialSmoothing):
     -----
     This is a full implementation of the Holt's exponential smoothing as
     per [1]_. `Holt` is a restricted version of :class:`ExponentialSmoothing`.
-
-    .. versionchanged:: 0.16.0
-
-       The fit no longer restricts ``smoothing_trend`` to at most
-       ``smoothing_level``.
 
     See the notebook `Exponential Smoothing
     <../examples/notebooks/generated/exponential_smoothing.html>`__
@@ -1789,6 +1842,8 @@ class Holt(ExponentialSmoothing):
         initialization_method="estimated",
         initial_level=None,
         initial_trend=None,
+        *,
+        restrict_trend=True,
     ):
         trend = "mul" if exponential else "add"
         super().__init__(
@@ -1798,6 +1853,7 @@ class Holt(ExponentialSmoothing):
             initialization_method=initialization_method,
             initial_level=initial_level,
             initial_trend=initial_trend,
+            restrict_trend=restrict_trend,
         )
 
     def fit(
