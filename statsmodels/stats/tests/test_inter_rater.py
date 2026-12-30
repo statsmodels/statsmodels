@@ -1136,6 +1136,31 @@ def test_cohens_kappa_max_weighted_below_one(wt, kappa_max):
     assert res.kappa < res.kappa_max
 
 
+def test_cohens_kappa_max_asymmetric_weights():
+    # Asymmetric weights and differing row/column margins (rows 12, 12, 8;
+    # columns 13, 12, 7), so transposing the weights or swapping the
+    # margins in the LP gives a different value (0.962). Enumerating all
+    # integer tables with these margins, the smallest weighted
+    # disagreement is 5, attained by [[12, 0, 0], [0, 12, 0], [1, 0, 7]],
+    # and the expected disagreement under independence is 421 / 256, so
+    # kappa_max = 1 - (5 / 32) / (421 / 256) = 381 / 421.
+    table = [[10, 2, 0], [3, 8, 1], [0, 2, 6]]
+    weights = [[0, 1, 4], [2, 0, 1], [5, 3, 0]]
+    res = cohens_kappa(table, weights=weights)
+    assert_allclose(res.kappa_max, 381 / 421, rtol=1e-13)
+    assert res.kappa < res.kappa_max
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_cohens_kappa_max_zero_weights():
+    # All-zero weights give an expected disagreement of zero, so both
+    # kappa and kappa_max are nan.
+    table = [[10, 2, 0], [3, 8, 1], [0, 2, 6]]
+    res = cohens_kappa(table, weights=np.zeros((3, 3)))
+    assert np.isnan(res.kappa)
+    assert np.isnan(res.kappa_max)
+
+
 @pytest.mark.parametrize("alpha, label", [(0.05, " 90%"), (0.0125, "97.5%")])
 def test_kappa_results_alpha(alpha, label):
     # KappaResults uses a given one-sided alpha for the interval, but only

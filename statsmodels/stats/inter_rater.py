@@ -976,6 +976,13 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
        Before, they depended on rounding errors, and NumPy emitted a
        ``RuntimeWarning``.
 
+    .. versionchanged:: 0.16.0
+
+       ``kappa_max`` in the results is now the maximum of the weighted
+       kappa given the observed margins. It was computed with the
+       unweighted formula, so for weighted kappa it could be below the
+       kappa of the table itself.
+
     Kappa depends on the prevalence of the categories, not only on the
     accuracy of the raters. Chance agreement is computed from the margins of
     the table. If one category is rare, both raters mostly assign the common
@@ -1257,6 +1264,12 @@ class KappaResults(ResultsBunch):
     kappa_max : float
         Maximum value that kappa can attain given the observed marginal
         frequencies.
+
+        .. versionchanged:: 0.16.0
+
+           For weighted kappa, this is now the maximum of the weighted
+           kappa given the margins. It was computed with the unweighted
+           formula and could be below ``kappa``.
     weights : ndarray or None
         The matrix of disagreement weights used to compute the weighted
         kappa. ``None`` for the simple, unweighted kappa.
