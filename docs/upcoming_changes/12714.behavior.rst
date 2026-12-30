@@ -1,0 +1,3 @@
+- ``summary_frame`` of ``get_prediction`` with ``which="prob"``,
+  ``average=True`` and ``y_values`` has the ``y_values`` as index. It was
+  the position of each value. :issue:`8016`, :pr:`12714`
