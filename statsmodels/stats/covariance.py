@@ -96,6 +96,13 @@ def transform_corr_normal(
                A single spearman correlation gives a float. It gave an array
                with one element.
 
+            .. versionchanged:: 0.16.0
+
+               The variance for "kendall", "quadrant" and "spearman" is
+               evaluated at the transformed correlation `corr`. It was
+               evaluated at the correlation before the transformation, which
+               gave a variance that was too large.
+
         ``TransformCorrNormalResult`` has the same length and contents as
         the plain ``(corr_n, var)`` tuple it replaces, so it unpacks and
         indexes identically. See
@@ -149,20 +156,22 @@ def transform_corr_normal(
         # np.multiply converts a list and keeps a Series
         corr_n = np.sin(np.multiply(np.pi / 2, corr))
         if return_var:
+            # the formulas are in terms of the correlation of the normal
+            # distribution, not of Kendall's tau
+            rho = np.sin(np.pi / 2 * rho)
             var = (1 - rho**2) * np.pi**2 * (
                   1./9 - 4 / np.pi**2 * np.arcsin(rho / 2)**2)
 
     elif method == "quadrant":
         corr_n = np.sin(np.multiply(np.pi / 2, corr))
         if return_var:
+            rho = np.sin(np.pi / 2 * rho)
             var = (1 - rho**2) * (np.pi**2 / 4 - np.arcsin(rho)**2)
 
     elif method.startswith("spearman"):
         corr_n = 2 * np.sin(np.multiply(np.pi / 6, corr))
-        # not clear which rho is in formula, should be normalized rho,
-        # but original corr coefficient seems to match results in articles
-        # rho = corr_n
         if return_var:
+            rho = 2 * np.sin(np.pi / 6 * rho)
             # odeint only works if grid of rho is large, i.e., many points
             # e.g., rho = np.linspace(0, 1, 101)
             shape = np.shape(rho)
