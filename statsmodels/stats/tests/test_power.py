@@ -114,7 +114,7 @@ class CheckPowerMixin:
     @pytest.mark.matplotlib
     def test_power_plot(self, close_figures):
         if self.cls in [smp.FTestPower, smp.FTestPowerF2]:
-            pytest.skip("plot_power does not support df_num")
+            pytest.skip("needs the df of the constraints, see test_ftest_plot_power")
         fig = plt.figure()
         ax = fig.add_subplot(2, 1, 1)
         fig = self.cls().plot_power(
@@ -946,6 +946,78 @@ class TestFtestPowerF2(CheckPowerMixin):
         cls.cls = smp.FTestPowerF2
         # precision for test_power
         cls.decimal = 5
+
+
+# class, name of the df of the constraints, power of f2 used as effect size
+FTEST_PLOT_CASES = [(smp.FTestPower, "df_denom", 0.5), (smp.FTestPowerF2, "df_num", 1)]
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("box", [list, np.array, pd.Series])
+@pytest.mark.parametrize("cls, df_name, exponent", FTEST_PLOT_CASES)
+def test_ftest_plot_power(close_figures, cls, df_name, exponent, box):
+    # GH 8403
+    # > pwr.f2.test(u=5, v=19, f2=0.3**2, sig.level=0.1), nobs = u + v + 1
+    power_r = 0.235454222377575
+    effect_size = np.array([0.02, 0.09]) ** exponent
+    kwds = {df_name: 5}
+
+    fig = cls().plot_power(
+        nobs=box([15, 25, 40]), effect_size=box(effect_size), alpha=0.1, **kwds
+    )
+    ax = fig.axes[0]
+    assert ax.get_xlabel() == "Number of Observations"
+    assert len(ax.lines) == 2
+    assert_allclose(ax.lines[1].get_xdata(), [15, 25, 40])
+    assert_allclose(ax.lines[1].get_ydata()[1], power_r, rtol=1e-5)
+
+    fig = cls().plot_power(
+        "es", nobs=box([15, 25]), effect_size=box(effect_size), alpha=0.1, **kwds
+    )
+    ax = fig.axes[0]
+    assert [line.get_label() for line in ax.lines] == ["N=15.00", "N=25.00"]
+    assert_allclose(ax.lines[1].get_xdata(), effect_size)
+    assert_allclose(ax.lines[1].get_ydata()[1], power_r, rtol=1e-5)
+
+    fig = cls().plot_power(
+        "alpha",
+        nobs=box([15, 25]),
+        effect_size=effect_size[1],
+        alpha=box([0.05, 0.1]),
+        **kwds,
+    )
+    ax = fig.axes[0]
+    assert_allclose(ax.lines[1].get_xdata(), [0.05, 0.1])
+    assert_allclose(ax.lines[1].get_ydata()[1], power_r, rtol=1e-5)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("cls, df_name, exponent", FTEST_PLOT_CASES)
+def test_ftest_plot_power_ncc(close_figures, cls, df_name, exponent):
+    # without correction nobs is the sum of both df, 3 + 20
+    ax = plt.figure().add_subplot()
+    fig = cls().plot_power(
+        nobs=[23], effect_size=[0.09**exponent], ax=ax, title="", ncc=0, **{df_name: 3}
+    )
+    assert fig is ax.figure
+    assert ax.get_title() == ""
+    expected = smp.ftest_power_f2(0.09, 3, 20, 0.05, ncc=0)
+    assert_allclose(ax.lines[0].get_ydata(), expected, rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("cls, df_name, exponent", FTEST_PLOT_CASES)
+def test_ftest_plot_power_invalid(close_figures, cls, df_name, exponent):
+    # nobs = 6 leaves no degrees of freedom for the residuals
+    with pytest.raises(
+        ValueError, match=rf"nobs must be larger than {df_name} \+ ncc, 6"
+    ):
+        cls().plot_power(nobs=np.arange(6, 10), effect_size=[0.3], **{df_name: 5})
+    with pytest.raises(TypeError, match=df_name):
+        cls().plot_power(nobs=np.arange(10, 20), effect_size=[0.3])
 
 
 def test_power_solver():
