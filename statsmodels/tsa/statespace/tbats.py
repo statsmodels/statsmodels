@@ -38,11 +38,13 @@ from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     EstimationWarning,
+    SingularMatrixWarning,
     SpecificationWarning,
     ValueWarning,
     _stacklevel_outside_statsmodels,
 )
 from statsmodels.tools.tools import Bunch
+from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
 from statsmodels.tsa.statespace.tools import (
     constrain_stationary_univariate,
     unconstrain_stationary_univariate,
@@ -1039,32 +1041,62 @@ class TBATSModel(InnovationsMLEModel):
             # The limit on the growth over the sample is tighter for a longer
             # sample, where the start values may not be admissible
             trial = self._shrink_to_admissible(trial, fixed=fixed)
-            llf = self.loglike(trial, transformed=True, includes_fixed=True)
-            if best is None or llf > best_llf:
-                best, best_llf = trial, llf
+            trials = [trial]
+            if any(self.order) and not self._has_fixed_params:
+                trials += self._arma_start(trial)
+            for trial in trials:
+                llf = self.loglike(trial, transformed=True, includes_fixed=True)
+                if best is None or llf > best_llf:
+                    best, best_llf = trial, llf
         return best
 
-    def _shrink_to_admissible(
-        self, params, prefixes=("alpha", "beta", "gamma"), fixed=()
-    ):
-        # The parameters, with the smoothing parameters whose names start with
-        # prefixes, other than the fixed ones, moved toward zero until the
-        # model is admissible. The parameters are unchanged if they are
-        # admissible, or if this does not make them so.
+    def _arma_start(self, params):
+        # The start parameters params, which have no ARMA errors, with an ARMA
+        # model of their residuals, or none if it is not stationary and
+        # invertible. The likelihood has several maxima, with different shares
+        # of the autocorrelation in the level and in the ARMA errors.
+        if not np.isfinite(self.loglike(params)):
+            return []
+        resid = np.real(np.asarray(self.filter(params, cov_type="none").resid))
+        resid = resid.ravel()
+        if np.any(np.isnan(resid)):
+            return []
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SingularMatrixWarning)
+                arma, _ = hannan_rissanen(resid, *self.order, demean=False)
+        except (ValueError, np.linalg.LinAlgError):
+            # Too few observations
+            return []
+        if not (arma.is_stationary and arma.is_invertible):
+            return []
+        params = params.copy()
+        first = self.param_names.index(f"{'ar' if self.order[0] else 'ma'}.L1")
+        arma_params = np.r_[arma.ar_params, arma.ma_params]
+        params[first : first + arma_params.size] = arma_params
+        return [self._shrink_to_admissible(params)]
+
+    def _shrink_to_admissible(self, params, fixed=()):
+        # The parameters, with the smoothing parameters other than the fixed
+        # ones moved toward zero until the model is admissible: those of the
+        # seasonal components if that is enough, which leaves the level and
+        # trend as they are, and otherwise all of them. The parameters are
+        # unchanged if they are admissible, or if this does not make them so.
         params = np.array(params, dtype=float)
         if not self.check_admissible:
             return params
-        shrink = np.array(
-            [
-                name.startswith(prefixes) and name not in fixed
-                for name in self.param_names
-            ]
-        )
-        for factor in _SHRINK_FACTORS:
-            trial = np.where(shrink, factor * params, params)
-            self._update_matrices(trial)
-            if self._check_admissible():
-                return trial
+        for prefixes in (("gamma",), ("alpha", "beta", "gamma")):
+            shrink = np.array(
+                [
+                    name.startswith(prefixes) and name not in fixed
+                    for name in self.param_names
+                ]
+            )
+            for factor in _SHRINK_FACTORS:
+                trial = np.where(shrink, factor * params, params)
+                self._update_matrices(trial)
+                if self._check_admissible():
+                    return trial
         return params
 
     @Appender(MLEModel.transform_params.__doc__)

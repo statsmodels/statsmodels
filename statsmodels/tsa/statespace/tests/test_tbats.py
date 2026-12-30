@@ -712,8 +712,9 @@ def test_start_params_long_series():
     assert np.isfinite(mod.loglike(start))
     # The optimizers take steps relative to the start values, so not zero
     assert np.all(start > 0)
-    # All of the start values are scaled by the same factor
-    assert_allclose(start[1:], 0.01 * start[0], rtol=1e-12)
+    # Only the seasonal smoothing parameters are moved toward zero
+    assert start[0] in (0.1, 0.3, 0.6, 1.0)
+    assert np.all(start[1:] <= 0.01 * start[0])
     # Fixed parameters keep their values
     with mod.fix_params({"gamma1.seasonal1": 1e-4}):
         fixed = mod.start_params
@@ -730,12 +731,9 @@ def test_start_params_likelihood(noise, alpha):
     kwargs = {"periods": [12], "harmonics": [2], "trend": True, "damped_trend": True}
     mod = TBATSModel(endog, **kwargs)
     start = mod.start_params
-    # The smoothing parameters are shrunk together until they are admissible
-    scale = start[0] / alpha
-    assert 0 < scale <= 1
-    expected = np.r_[alpha, 0.1 * alpha, np.full(2, 0.01 * alpha)]
-    assert_allclose(np.delete(start, 2), scale * expected, rtol=1e-12)
-    assert_equal(start[2], 0.98)
+    assert_allclose(start[:3], [alpha, 0.1 * alpha, 0.98], rtol=1e-12)
+    # The seasonal smoothing parameters are shrunk until they are admissible
+    assert np.all((start[3:] > 0) & (start[3:] <= 0.01 * alpha))
     other = 1.1 - alpha
     expected = np.r_[other, 0.1 * other, 0.98, np.full(2, 0.01 * other)]
     with mod._marginal_likelihood():
@@ -2625,3 +2623,48 @@ def test_fit_stages_start_from_best(monkeypatch):
     assert len(fits) == 3
     for (_, previous), (start, _) in pairwise(fits):
         assert_allclose(start, previous)
+
+
+def test_start_params_long_period():
+    # Seasonal smoothing parameters that are not admissible do not move the
+    # level, which has the same start values as without seasonality
+    rng = np.random.default_rng(0)
+    t = np.arange(800)
+    endog = 100 + np.cumsum(rng.standard_normal(800))
+    endog += 5 * np.cos(2 * np.pi * t / 7) + 10 * np.cos(2 * np.pi * t / 365.25)
+    mod = TBATSModel(endog, periods=[7, 365.25], harmonics=[2, 1])
+    assert mod.start_params[0] == 1.0
+    res = mod.fit(disp=False)
+    assert_allclose(res.params[0], 1.0, atol=0.15)
+
+
+def test_start_params_arma(monkeypatch):
+    # The autocorrelation is in the ARMA errors, not in the level
+    rng = np.random.default_rng(0)
+    errors = rng.standard_normal(400)
+    noise = np.zeros(400)
+    for t in range(1, 400):
+        noise[t] = 0.7 * noise[t - 1] + errors[t]
+    mod = TBATSModel(100 + noise, order=(1, 0))
+    start = mod.start_params
+    assert_allclose(start[1], 0.65, atol=0.15)
+    assert start[0] < 0.5
+    params = np.array([0.1, 0.0])
+    # Too few observations, or a missing one, for an ARMA model of the residuals
+    mod = TBATSModel(100 + noise[:8], order=(1, 1))
+    assert mod._arma_start(np.array([0.1, 0.0, 0.0])) == []
+    noise[5] = np.nan
+    mod = TBATSModel(
+        100 + noise,
+        order=(1, 0),
+        initialization_method="known",
+        initial_state=[100.0],
+    )
+    assert mod._arma_start(params) == []
+    assert_equal(mod.start_params[1], 0.0)
+    # An ARMA model that is not stationary is not used
+    mod = TBATSModel(DATA["macro"], order=(1, 0))
+    assert len(mod._arma_start(params)) == 1
+    arma = SimpleNamespace(is_stationary=False, is_invertible=True)
+    monkeypatch.setattr(tbats, "hannan_rissanen", lambda *args, **kwargs: (arma, None))
+    assert mod._arma_start(params) == []
