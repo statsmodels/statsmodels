@@ -505,3 +505,31 @@ def test_no_interp2d():
     lf = TableDist(alpha, size, crit)
     assert_almost_equal(lf.crit(0.15, 5), lf.crit3(0.15, 5), decimal=3)
     assert 0 < lf.prob(0.30, 5) < 1
+
+
+@pytest.mark.parametrize(
+    "alpha, size, crit_table, match",
+    [
+        ([0.01, np.nan, 0.1], [10, 20], [[1, 2, 3], [1, 2, 3]], "alpha must be non-empty and finite"),
+        ([0.01, 0.05, np.inf], [10, 20], [[1, 2, 3], [1, 2, 3]], "alpha must be non-empty and finite"),
+        ([-np.inf, 0.05], [10, 20], [[1, 2], [1, 2]], "alpha must be non-empty and finite"),
+        ([], [10], np.empty((1, 0)), "alpha must be non-empty and finite"),
+        ([0.05, 0.1], [10, np.nan, 30], [[1, 2], [1, 2], [1, 2]], "size must be non-empty and finite"),
+        ([0.05, 0.1], [10, np.inf], [[1, 2], [1, 2]], "size must be non-empty and finite"),
+        ([0.05], [], np.empty((0, 1)), "size must be non-empty and finite"),
+    ],
+)
+def test_tabledist_rejects_nonfinite_or_empty_grid(alpha, size, crit_table, match):
+    with pytest.raises(ValueError, match=match):
+        TableDist(alpha, size, crit_table)
+
+
+@pytest.mark.filterwarnings("error")
+def test_tabledist_singleton_grid():
+    td = TableDist([0.05], [1.0], [[1.0]])
+    assert td.signcrit == 0.0
+    assert_allclose(td.crit3(0.05, 1.0), 1.0)
+    assert_allclose(td.crit3([0.01, 0.05, 0.1], 1.0), [np.nan, 1.0, np.nan])
+    assert np.isnan(td.crit3(0.05, 2.0))
+    assert_allclose(td.crit(0.05, 1.0), 1.0)
+    assert_allclose(td.prob(1.0, 1.0), 0.05)
