@@ -13,6 +13,7 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import itertools
 from pathlib import Path
+import re
 import warnings
 
 import numpy as np
@@ -4771,6 +4772,48 @@ def test_summary_names_title():
     assert_allclose(values[:, 0], res.params, atol=5e-5)
     assert_allclose(values[:, 1], res.bse, atol=5e-4)
     assert_allclose(values[:, 4:], res.conf_int(alpha=0.1), atol=5e-4)
+
+
+@pytest.mark.parametrize("use_exposure", [False, True])
+@pytest.mark.parametrize("use_offset", [False, True])
+def test_summary_offset_exposure(use_offset, use_exposure):
+    # GH 2002
+    endog, exog, groups = _small_cluster_data()
+    nobs = len(endog)
+    offset = pd.Series(np.linspace(0, 0.1, nobs), name="log_area")
+    exposure = pd.Series(np.linspace(1, 2, nobs), name="n_years")
+    kwds = {}
+    if use_offset:
+        kwds["offset"] = offset
+    if use_exposure:
+        kwds["exposure"] = exposure
+    family = families.Poisson()
+    res = gee.GEE(np.abs(endog), exog, groups, family=family, **kwds).fit()
+
+    smry = res.summary()
+    cells = [[str(cell.data).strip() for cell in row] for row in smry.tables[0]]
+    header = {row[0]: row[1] for row in cells}
+    assert header.get("Offset:") == ("log_area" if use_offset else None)
+    assert header.get("Exposure:") == ("n_years" if use_exposure else None)
+    # the header has no other new rows
+    assert len(cells) == 8 + use_offset + use_exposure
+
+    # arrays have no name
+    kwds = {key: np.asarray(value) for key, value in kwds.items()}
+    res = gee.GEE(np.abs(endog), exog, groups, family=family, **kwds).fit()
+    text = res.summary().tables[0].as_text()
+    assert bool(re.search(r"Offset:\s+offset\s", text)) == use_offset
+    assert bool(re.search(r"Exposure:\s+exposure\s", text)) == use_exposure
+
+
+def test_summary_constraint_no_offset():
+    # The constraint is applied with an internal offset, which is not one of
+    # the user and is not shown
+    endog, exog, groups = _small_cluster_data()
+    constraint = (np.array([[0.0, 1.0, 0.0]]), np.array([0.5]))
+    res = gee.GEE(endog, exog, groups, constraint=constraint).fit()
+    assert res.model._offset_exposure is not None
+    assert "Offset:" not in res.summary().as_text()
 
 
 def test_stationary_covsolve():

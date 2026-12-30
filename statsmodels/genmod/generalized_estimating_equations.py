@@ -3098,7 +3098,15 @@ class GEEResults(GLMResults):
         See Also
         --------
         statsmodels.iolib.summary.Summary : class to hold summary results
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The names of the offset and of the exposure are shown if the model
+           has them.
         """
+        from statsmodels.iolib.summary2 import _offset_exposure_items
 
         top_left = [
             ("Dep. Variable:", None),
@@ -3115,6 +3123,9 @@ class GEEResults(GLMResults):
                 ],
             ),
         ]
+        top_left.extend(
+            (label, [name]) for label, name in _offset_exposure_items(self.model)
+        )
 
         NY = [len(y) for y in self.model.endog_li]
 
