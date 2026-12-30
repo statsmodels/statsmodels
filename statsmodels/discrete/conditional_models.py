@@ -937,6 +937,14 @@ class ConditionalMNLogit(_ConditionalModel):
        by the columns of ``exog``, as in ``MNLogit``. They were ordered by the
        columns of ``exog`` first.
 
+    .. versionchanged:: 0.16.0
+
+       ``loglike`` was too low by a constant if a category occurs more than
+       once in a group, and so was ``llf`` of the results, while ``aic`` and
+       ``bic`` were too high. With two categories ``llf`` now equals the value
+       of ``ConditionalLogit``. The parameter estimates and standard errors do
+       not change.
+
     References
     ----------
     Gary Chamberlain (1980).  Analysis of covariance with qualitative
@@ -975,6 +983,12 @@ class ConditionalMNLogit(_ConditionalModel):
         self._group_labels = list(grx.keys())
         self._group_labels.sort()
         self._grp_ix = [grx[k] for k in self._group_labels]
+        # loglike sums over the permutations of endog in a group. Permutations
+        # that only exchange equal categories are the same outcome, so each
+        # outcome is counted n_1! n_2! ... times, for n_j members in category j.
+        self._log_repeats = sum(
+            gammaln(np.bincount(self.endog[ii]) + 1).sum() for ii in self._grp_ix
+        )
 
     def fit(
         self,
@@ -1151,7 +1165,7 @@ class ConditionalMNLogit(_ConditionalModel):
             denom = np.sum(x[jj, list(itertools.permutations(y))], axis=1)
             ll += x[(jj, y)].sum() - logsumexp(denom)
 
-        return ll
+        return ll + self._log_repeats
 
     def score(self, params):
         """

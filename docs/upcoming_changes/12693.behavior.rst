@@ -1,0 +1,5 @@
+- ``loglike`` of ``ConditionalMNLogit`` and ``llf`` of its results were too low
+  by a constant if a category occurs more than once in a group, and ``aic`` and
+  ``bic`` were too high. With two categories, ``llf`` now equals that of
+  ``ConditionalLogit``. The parameter estimates and standard errors do not
+  change. :pr:`12693`
