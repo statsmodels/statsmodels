@@ -23,6 +23,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import optimize
+from scipy.special import logsumexp
 from scipy.stats import chi2, kurtosis, norm, skew
 
 from statsmodels.graphics import utils
@@ -807,6 +808,102 @@ def _moment_start(endog, skew0=None, kurt0=None):
         if target is not None and not np.isclose(val, target, rtol=1e-6, atol=1e-6):
             return None
     return np.array([endog.mean() + std * mean, std**2 * var])
+
+
+def _moment_tilt_start(endog, skew0=None, kurt0=None):
+    """
+    Mean and variance of exponentially tilted weights with given moments
+
+    Parameters
+    ----------
+    endog : ndarray
+        The data, a 1-d array that is not constant.
+    skew0 : float, optional
+        The skewness.
+    kurt0 : float, optional
+        The excess kurtosis.  If both `skew0` and `kurt0` are given, the
+        weights have both.
+
+    Returns
+    -------
+    ndarray or None
+        The mean and the variance, or None if this construction finds no
+        such weights.
+
+    Notes
+    -----
+    The weights are proportional to the exponential of a polynomial of
+    degree 4 in the data, so that they are positive and can be large at both
+    ends and in the middle, like the weights ``1 / (nobs * (1 + p))``, with a
+    polynomial ``p`` of degree 4 in the data, that maximize the empirical
+    likelihood.  The empirical likelihood is maximized over the four
+    coefficients, subject to the moments, from equal weights and from
+    weights tilted by each Legendre polynomial of degree 1 to 4 in both
+    directions, and the weights with the largest one are used.
+    """
+    low, high = endog.min(), endog.max()
+    u = (2 * endog - low - high) / (high - low)
+    basis = np.polynomial.legendre.legvander(u, 4)[:, 1:]
+    given = [skew0 is not None, kurt0 is not None]
+    target = np.array([val for val in (skew0, kurt0) if val is not None], dtype=float)
+
+    def weights(coef):
+        tilt = basis @ coef
+        w = np.exp(tilt - tilt.max())
+        return w / w.sum()
+
+    def neg_loglike(coef):
+        # the mean of -log(nobs * w) and its gradient
+        tilt = basis @ coef
+        value = logsumexp(tilt, b=1 / tilt.size) - tilt.mean()
+        return value, weights(coef) @ basis - basis.mean(0)
+
+    def moments(coef):
+        # the differences of the moments from the target and their derivatives
+        w = weights(coef)
+        dev = u - w @ u
+        centered = basis - w @ basis
+        mean_deriv = (w * dev) @ centered
+        var, third, fourth = (w @ dev**power for power in (2, 3, 4))
+        var_deriv = (w * dev**2) @ centered
+        third_deriv = (w * dev**3) @ centered - 3 * var * mean_deriv
+        fourth_deriv = (w * dev**4) @ centered - 4 * third * mean_deriv
+        skew = third / var**1.5
+        kurt = fourth / var**2
+        value = np.array([skew, kurt - 3])[given] - target
+        deriv = np.array(
+            [
+                third_deriv / var**1.5 - 1.5 * skew * var_deriv / var,
+                fourth_deriv / var**2 - 2 * kurt * var_deriv / var,
+            ]
+        )[given]
+        return value, deriv
+
+    best = None
+    for start in np.vstack([np.zeros(4), 2 * np.eye(4), -2 * np.eye(4)]):
+        # weights that are too concentrated have a variance of 0
+        with np.errstate(all="ignore"):
+            res = optimize.minimize(
+                neg_loglike,
+                start,
+                method="SLSQP",
+                jac=True,
+                constraints={
+                    "type": "eq",
+                    "fun": lambda coef: moments(coef)[0],
+                    "jac": lambda coef: moments(coef)[1],
+                },
+            )
+            diff = np.abs(moments(res.x)[0])
+        if np.all(diff <= 1e-6 * (1 + np.abs(target))) and (
+            best is None or res.fun < best.fun
+        ):
+            best = res
+    if best is None:
+        return None
+    w = weights(best.x)
+    mean = w @ endog
+    return np.array([mean, w @ (endog - mean) ** 2])
 
 
 def DescStat(endog):
@@ -1923,10 +2020,12 @@ class DescStatUV(_OptFuncts):
         ``(0, 0)``.  The variance stays positive, and the steps of the search
         do not depend on the location and the scale of the data.
 
-        If no weights meet the hypothesis with the sample mean and variance,
-        the search also starts from the mean and the variance of weights
-        that do, if ``_moment_start`` finds them, and the smaller minimum at
-        which the Newton iteration converges is kept.
+        The surface has local minima, so that the search also starts from the
+        mean and the variance of exponentially tilted weights that meet the
+        hypothesis, if ``_moment_tilt_start`` finds them, and, if no weights
+        meet it with the sample mean and variance, from those of
+        ``_moment_start``.  The smallest minimum at which the Newton
+        iteration converges is kept.
         """
         mean = self.endog.mean()
         var = self.endog.var()
@@ -1944,13 +2043,16 @@ class DescStatUV(_OptFuncts):
         objective(np.zeros(2))
         start_converged = self._converged
         res, converged = search(np.zeros(2))
-        if not start_converged and var > 0:
-            start = _moment_start(self.endog, skew0, kurt0)
-            if start is not None:
-                start = np.array([(start[0] - mean) / std, np.log(start[1] / var)])
-                other, other_converged = search(start)
-                if (other_converged, -other[1]) > (converged, -res[1]):
-                    res = other
+        if var > 0:
+            starts = [_moment_tilt_start(self.endog, skew0, kurt0)]
+            if not start_converged:
+                starts.append(_moment_start(self.endog, skew0, kurt0))
+            for start in starts:
+                if start is not None:
+                    start = np.array([(start[0] - mean) / std, np.log(start[1] / var)])
+                    other, other_converged = search(start)
+                    if (other_converged, -other[1]) > (converged, -res[1]):
+                        res, converged = other, other_converged
             objective(res[0])
         return res
 
@@ -2018,13 +2120,17 @@ class DescStatUV(_OptFuncts):
 
         Notes
         -----
-        If no weights meet the hypothesis with the sample mean and variance,
-        the search over the mean and the variance also starts from those of
-        weights that do, and the smaller of the two minima is used.
+        The empirical likelihood ratio can have several local maxima in the
+        mean and the variance.  The search starts from the sample mean and
+        variance and from those of weights that meet the hypothesis and have
+        a large empirical likelihood, and the smallest minimum of the
+        statistic is used.  A smaller minimum can still be missed, mostly in
+        small samples.
 
         .. versionchanged:: 0.16.0
 
-           Only the sample mean and variance were used as a start.
+           Only the sample mean and variance were used as a start, so that
+           the statistic could be too large.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.skew0 = skew0
@@ -2118,13 +2224,17 @@ class DescStatUV(_OptFuncts):
            the iteration limit of the Newton iteration for the Lagrange
            multiplier.
 
-        If no weights meet the hypothesis with the sample mean and variance,
-        the search over the mean and the variance also starts from those of
-        weights that do, and the smaller of the two minima is used.
+        The empirical likelihood ratio can have several local maxima in the
+        mean and the variance.  The search starts from the sample mean and
+        variance and from those of weights that meet the hypothesis and have
+        a large empirical likelihood, and the smallest minimum of the
+        statistic is used.  A smaller minimum can still be missed, mostly in
+        small samples.
 
         .. versionchanged:: 0.16.0
 
-           Only the sample mean and variance were used as a start.
+           Only the sample mean and variance were used as a start, so that
+           the statistic could be too large.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.kurt0 = kurt0
@@ -2231,13 +2341,17 @@ class DescStatUV(_OptFuncts):
            the iteration limit of the Newton iteration for the Lagrange
            multiplier, or nan.
 
-        If no weights meet the hypothesis with the sample mean and variance,
-        the search over the mean and the variance also starts from those of
-        weights that do, and the smaller of the two minima is used.
+        The empirical likelihood ratio can have several local maxima in the
+        mean and the variance.  The search starts from the sample mean and
+        variance and from those of weights that meet the hypothesis and have
+        a large empirical likelihood, and the smallest minimum of the
+        statistic is used.  A smaller minimum can still be missed, mostly in
+        small samples.
 
         .. versionchanged:: 0.16.0
 
-           Only the sample mean and variance were used as a start.
+           Only the sample mean and variance were used as a start, so that
+           the statistic could be too large.
 
         For data with three distinct values, the weights that meet the
         hypothesis are isolated points, at which the estimating equations
