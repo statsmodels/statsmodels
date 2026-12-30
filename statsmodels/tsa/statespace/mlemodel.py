@@ -6366,8 +6366,16 @@ class PredictionResults(pred.PredictionResults):
 
     @property
     def se_mean(self):
-        # Replace negative values with np.nan to avoid a RuntimeWarning
+        # Scale tolerance to the largest one-step forecast error variance so
+        # rounding error around zero (which scales with the square of the data)
+        # is clamped across data scales without masking genuinely negative
+        # variances. 1e-12 leaves ~4 orders of magnitude above float64 machine
+        # epsilon for cancellation in Kalman filter covariance updates.
+        max_cov = np.nanmax(np.abs(self.prediction_results.results.forecasts_error_cov))
+        atol = 1e-12 * max_cov if np.isfinite(max_cov) and max_cov > 0 else 1e-12
+
         var_pred_mean = self.var_pred_mean.copy()
+        var_pred_mean[(var_pred_mean < 0) & np.isclose(var_pred_mean, 0, atol=atol)] = 0.0
         var_pred_mean[var_pred_mean < 0] = np.nan
         if var_pred_mean.ndim == 1:
             se_mean = np.sqrt(var_pred_mean)
