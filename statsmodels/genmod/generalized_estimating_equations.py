@@ -5078,6 +5078,26 @@ class _MultinomialLogit(Link):
     def __init__(self, ncut):
         self.ncut = ncut
 
+    def __call__(self, p):
+        """
+        The multinomial logit transform, which is not implemented.
+
+        Parameters
+        ----------
+        p : array_like
+            Probabilities
+
+        Raises
+        ------
+        NotImplementedError
+            Always. ``Link.__call__`` returns the exception class instead of
+            raising it, so that the null model of the results failed later
+            with a ``TypeError``.
+        """
+        raise NotImplementedError(
+            "The multinomial logit link of NominalGEE only has the inverse transform"
+        )
+
     def inverse(self, lpr):
         """
         Inverse of the multinomial logit transform, which gives the
