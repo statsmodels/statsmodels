@@ -5862,7 +5862,9 @@ class MLEResults(_MLEResultsBase):
             Bartlett formula result, see section 7.2 in [1].
         acf_kwargs : dict, optional
             Optional dictionary of keyword arguments that are directly passed
-            on to the correlogram Matplotlib plot produced by plot_acf().
+            on to the correlogram Matplotlib plot produced by plot_acf(). The
+            default of ``missing`` is "conservative", which leaves out the
+            residuals of missing observations.
 
         Returns
         -------
@@ -5958,8 +5960,8 @@ class MLEResults(_MLEResultsBase):
         ax = fig.add_subplot(224)
         from statsmodels.graphics.tsaplots import plot_acf
 
-        if acf_kwargs is None:
-            acf_kwargs = {}
+        # The residuals of missing observations are NaN
+        acf_kwargs = {"missing": "conservative", **(acf_kwargs or {})}
         plot_acf(
             resid,
             ax=ax,

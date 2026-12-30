@@ -1823,6 +1823,8 @@ class FilterResults(FrozenRepresentation):
                     reorder_missing_vector(
                         kalman_filter.standardized_forecast_error,
                         self.missing, prefix=self.prefix))
+                # The filter leaves the errors of missing observations at 0
+                self._standardized_forecasts_error[self.missing.astype(bool)] = np.nan
             else:
                 self._standardized_forecasts_error = np.array(
                     kalman_filter.standardized_forecast_error, copy=True)
@@ -2190,6 +2192,14 @@ class FilterResults(FrozenRepresentation):
         :math:`L_t v_t^s = v_t`; the latter equation is the form required to
         use a linear solver to recover :math:`v_t^s`. Since :math:`L_t` is
         lower triangular, we can use a triangular solver (?TRTRS).
+
+        The standardized forecast errors of missing observations are NaN.
+
+        .. versionchanged:: 0.16.0
+
+           The standardized forecast errors of missing observations were 0 for
+           most models, and the residual tests of the results used these zeros
+           as data.
         """
         if (self._standardized_forecasts_error is None
                 and not self.memory_no_forecast):
