@@ -1062,8 +1062,10 @@ class TBATSModel(InnovationsMLEModel):
         if np.any(np.isnan(resid)):
             return []
         try:
-            with warnings.catch_warnings():
+            with warnings.catch_warnings(), np.errstate(all="ignore"):
+                # The estimates are only start values
                 warnings.simplefilter("ignore", SingularMatrixWarning)
+                warnings.simplefilter("ignore", EstimationWarning)
                 arma, _ = hannan_rissanen(resid, *self.order, demean=False)
         except (ValueError, np.linalg.LinAlgError):
             # Too few observations

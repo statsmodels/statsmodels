@@ -2638,6 +2638,18 @@ def test_start_params_long_period():
     assert_allclose(res.params[0], 1.0, atol=0.15)
 
 
+def test_start_params_arma_no_warnings():
+    # Those of the auxiliary ARMA models do not concern the user
+    rng = np.random.default_rng(0)
+    for nobs in (10, 14, 40):
+        endog = 100 + rng.standard_normal(nobs)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            for order in ((1, 0), (0, 2), (2, 2)):
+                start = TBATSModel(endog, order=order).start_params
+                assert np.all(np.isfinite(start))
+
+
 def test_start_params_arma(monkeypatch):
     # The autocorrelation is in the ARMA errors, not in the level
     rng = np.random.default_rng(0)
