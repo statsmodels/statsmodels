@@ -32,6 +32,7 @@ from scipy.stats import nbinom
 
 import statsmodels.api as sm
 from statsmodels.discrete.count_model import (
+    ZeroInflatedGeneralizedPoisson,
     ZeroInflatedNegativeBinomialP,
     ZeroInflatedPoisson,
 )
@@ -49,7 +50,11 @@ from statsmodels.discrete.discrete_model import (
     Poisson,
     Probit,
 )
-from statsmodels.discrete.truncated_model import TruncatedLFPoisson
+from statsmodels.discrete.truncated_model import (
+    HurdleCountModel,
+    TruncatedLFNegativeBinomialP,
+    TruncatedLFPoisson,
+)
 import statsmodels.formula.api as smf
 from statsmodels.genmod.tests.results import results_poisson_large_exog as large_exog
 from statsmodels.iolib.summary import Summary
@@ -7698,6 +7703,40 @@ def test_summary_aic_bic(model, regularized):
         res = mod.fit_regularized(alpha=5, disp=0)
     else:
         res = mod.fit(disp=0, maxiter=200)
+    text = str(res.summary())
+    for label, value in [("AIC:", res.aic), ("BIC:", res.bic)]:
+        match = re.search(re.escape(label) + r"\s+(\S+)", text)
+        assert match is not None
+        assert_allclose(float(match.group(1)), value, rtol=1e-3)
+
+
+@pytest.mark.parametrize(
+    "model_class",
+    [
+        GeneralizedPoisson,
+        NegativeBinomialP,
+        ZeroInflatedPoisson,
+        ZeroInflatedNegativeBinomialP,
+        ZeroInflatedGeneralizedPoisson,
+        TruncatedLFPoisson,
+        TruncatedLFNegativeBinomialP,
+        HurdleCountModel,
+    ],
+)
+def test_summary_aic_bic_count_models(model_class):
+    # GH 926, the summaries of the models with a dispersion parameter and of
+    # the zero-inflated, truncated and hurdle models show the rows as well
+    rng = np.random.default_rng(926)
+    nobs = 400
+    x = rng.standard_normal(nobs)
+    exog = np.column_stack([np.ones(nobs), x])
+    mu = np.exp(0.5 + 0.3 * x)
+    # overdispersed counts with extra zeros, zeros are dropped for truncation
+    endog = rng.negative_binomial(2, 2 / (2 + mu))
+    endog = np.where(rng.uniform(size=nobs) < 0.3, 0, endog)
+    if model_class in (TruncatedLFPoisson, TruncatedLFNegativeBinomialP):
+        exog, endog = exog[endog > 0], endog[endog > 0]
+    res = model_class(endog, exog).fit(disp=0, maxiter=300)
     text = str(res.summary())
     for label, value in [("AIC:", res.aic), ("BIC:", res.bic)]:
         match = re.search(re.escape(label) + r"\s+(\S+)", text)

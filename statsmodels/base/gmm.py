@@ -188,6 +188,18 @@ class GMM(Model):
     `has_optimal_weights` option of `fit` and `GMMResults.calc_cov_params`
     for alternatives.
 
+    The covariance uses the numerical derivative of the moment conditions,
+    `gradient_momcond`. A subclass can override this method, for example with
+    the analytic derivative. This is recommended if a parameter needs a step
+    much smaller than 1e-4 and is not the coefficient of a column of `exog`.
+
+    .. versionchanged:: 0.16.0
+
+       The standard errors of models with nonlinear moment conditions are
+       corrected for regressors with large values, if the parameters are the
+       coefficients of the columns of `exog`. The step size of the numerical
+       derivative was too large, see `gradient_momcond`.
+
     .. versionchanged:: 0.16.0
 
        Integer and boolean instruments are converted to double. The cross
@@ -921,16 +933,39 @@ class GMM(Model):
         self.nobs_moms, self.k_moms = momcond.shape
         return momcond.mean(0)
 
-    def gradient_momcond(self, params, epsilon=1e-4, centered=True):
+    def _gradient_step(self, params):
+        """Step sizes of the numerical derivative in `gradient_momcond`"""
+        step = 1e-4
+        exog = self.exog
+        params = np.abs(np.asarray(params))
+        if exog is None or exog.ndim != 2 or exog.shape[1] != params.shape[0]:
+            return step
+        # If the parameters are coefficients, a step of 1e-4 / exog_max changes
+        # the linear predictor by 1e-4 in any units of exog. The change needs
+        # to be larger if the linear predictor is large, so that it is not lost
+        # in rounding. This also applies to parameters that are not
+        # coefficients of exog. The step is never larger than 1e-4.
+        exog_max = np.abs(exog).max(axis=0)
+        linpred_max = np.max(params * exog_max)
+        return step * np.minimum(1, np.maximum(1, step * linpred_max) / exog_max)
+
+    def gradient_momcond(self, params, epsilon=None, centered=True):
         """gradient of moment conditions
 
         Parameters
         ----------
         params : ndarray
             parameter at which the moment conditions are evaluated
-        epsilon : float
-            stepsize for finite difference calculation
-        centered : bool
+        epsilon : float or ndarray, optional
+            stepsize for finite difference calculation, one for all parameters
+            or one for each parameter. The default is 1e-4. If `exog` has one
+            column for each parameter, then the default is smaller for the
+            parameters of columns with values larger than 1.
+
+            .. versionchanged:: 0.16.0
+
+               The default was 1e-4 for all parameters.
+        centered : bool, optional
             This refers to the finite difference calculation. If `centered`
             is true, then the centered finite difference calculation is
             used. Otherwise the one-sided forward differences are used.
@@ -944,6 +979,8 @@ class GMM(Model):
         """
 
         momcond = self.momcond_mean
+        if epsilon is None:
+            epsilon = self._gradient_step(params)
 
         # TODO: approx_fprime has centered keyword
         if centered:

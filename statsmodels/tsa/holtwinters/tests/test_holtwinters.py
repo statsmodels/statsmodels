@@ -1145,6 +1145,30 @@ def test_equivalence_cython_python(hw_twin_case):
     _assert_hw_twins_agree(sse_py_transform, sse_cy, y)
 
 
+def test_equivalence_cython_python_restrict_trend(hw_twin_case):
+    # Without restrict_trend, both smoothers map a value of beta in the
+    # unrestricted space to itself, also if it is above alpha
+    trend, seasonal, _, p, _ = hw_twin_case
+    nobs = housing_data.shape[0]
+    y = np.squeeze(np.asarray(housing_data))
+    m = 12 if seasonal else 0
+    xi = np.ones_like(p).astype(np.int64)
+    bounds = np.array([[0.0, 1.0]] * 3)
+    p = p.copy()
+    p[:3] = 0.2, 0.6, 0.1
+    py_func = PY_SMOOTHERS[(seasonal, trend)]
+    cy_func = SMOOTHERS[(seasonal, trend)]
+    expected = cy_func(p, HoltWintersArgs(xi, p.copy(), bounds, y, m, nobs))
+    unrestricted = p.copy()
+    unrestricted[:3] = to_unrestricted(p, xi, bounds, restrict_trend=False)
+    assert_allclose(unrestricted[1], 0.6, rtol=1e-12)
+    for func, args in ((py_func, PyHoltWintersArgs), (cy_func, HoltWintersArgs)):
+        hw_args = args(
+            xi, p.copy(), bounds, y, m, nobs, transform=True, restrict_trend=False
+        )
+        _assert_hw_twins_agree(func(unrestricted, hw_args), expected, y)
+
+
 def test_equivalence_cython_python_model_usage(hw_twin_case):
     # Set xi and transform on the arguments as
     # ExponentialSmoothing._optimize_parameters sets them on the Cython
@@ -2138,25 +2162,29 @@ def test_minimizer_kwargs_error(ses):
 
 
 @pytest.mark.parametrize("params", [[0.8, 0.3, 0.9], [0.3, 0.8, 0.2], [0.5, 0.6, 0.6]])
-def test_to_restricted_equiv(params):
+@pytest.mark.parametrize("restrict_trend", [True, False])
+def test_to_restricted_equiv(params, restrict_trend):
     params = np.array(params)
     sel = np.array([True] * 3)
     bounds = np.array([[0.0, 1.0]] * 3)
+    restricted = to_restricted(params, sel, bounds, restrict_trend)
     assert_allclose(
-        to_restricted(params, sel, bounds),
-        _test_to_restricted(params, sel.astype(np.int64), bounds),
+        restricted,
+        _test_to_restricted(params, sel.astype(np.int64), bounds, restrict_trend),
     )
+    # beta is a share of its range, which ends at alpha or at 1
+    beta_max = restricted[0] if restrict_trend else 1.0
+    assert_allclose(restricted[1], params[1] * beta_max, rtol=1e-12)
 
 
 @pytest.mark.parametrize("params", [[0.8, 0.3, 0.1], [0.3, 0.2, 0.6], [0.5, 0.5, 0.5]])
-def test_restricted_round_tip(params):
+@pytest.mark.parametrize("restrict_trend", [True, False])
+def test_restricted_round_tip(params, restrict_trend):
     params = np.array(params)
     sel = np.array([True] * 3)
     bounds = np.array([[0.0, 1.0]] * 3)
-    assert_allclose(
-        params,
-        to_unrestricted(to_restricted(params, sel, bounds), sel, bounds),
-    )
+    restricted = to_restricted(params, sel, bounds, restrict_trend)
+    assert_allclose(params, to_unrestricted(restricted, sel, bounds, restrict_trend))
 
 
 def test_bad_bounds(ses):
@@ -2226,8 +2254,12 @@ def test_fixed_errors(ses):
         with mod.fix_params({"smoothing_level": -0.3}):
             pass
     mod = ExponentialSmoothing(ses, trend="add", initialization_method="estimated")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="smoothing_trend must be <= smoothing_level"):
         with mod.fix_params({"smoothing_level": 0.3, "smoothing_trend": 0.4}):
+            pass
+    mod = ExponentialSmoothing(ses, trend="add", restrict_trend=False)
+    with pytest.raises(ValueError, match="smoothing_trend must be <= 1"):
+        with mod.fix_params({"smoothing_trend": 1.4}):
             pass
     mod = ExponentialSmoothing(
         ses, trend="add", seasonal="add", initialization_method="estimated"
@@ -3187,6 +3219,119 @@ def _holt_winters_data(seed, alpha, beta, gamma, seasonal):
         slope = beta * (new_level - level) + (1 - beta) * slope
         level = new_level
     return y
+
+
+@pytest.mark.parametrize(
+    "seed, smoothing, seasonal, level, trend, gamma, sse",
+    [
+        (20261120, (0.1, 0.9, 0.0), None, 0.171599, 0.528074, None, 44.55446425),
+        (20261120, (0.1, 0.9, 0.0), "add", 0.170088, 0.531371, 0.037836, 44.20903211),
+        (20261121, (0.2, 0.7, 0.5), "add", 0.221809, 0.910595, 0.421122, 58.08999299),
+    ],
+)
+def test_restrict_trend(seed, smoothing, seasonal, level, trend, gamma, sse):
+    # Reference values from stats::HoltWinters in R 4.6.2, with the initial
+    # values given and factr=10 for the optimizer. Its beta is smoothing_trend,
+    # between 0 and 1. Its seasonal parameter updates with the new level, so
+    # smoothing_seasonal is gamma * (1 - alpha).
+    y = _holt_winters_data(seed, *smoothing, seasonal)
+    kwargs = {
+        "trend": "add",
+        "initialization_method": "known",
+        "initial_level": 20.0,
+        "initial_trend": 0.5,
+    }
+    expected = {"smoothing_level": level, "smoothing_trend": trend}
+    if seasonal:
+        kwargs["seasonal"] = "add"
+        kwargs["seasonal_periods"] = 4
+        kwargs["initial_seasonal"] = [2.0, -1.0, 0.5, -1.5]
+        expected["smoothing_seasonal"] = gamma
+
+    # The limit is the default and is binding for these data
+    res = ExponentialSmoothing(y, **kwargs).fit()
+    params = res.params
+    assert_allclose(params["smoothing_trend"], params["smoothing_level"], rtol=1e-4)
+    assert res.sse > 1.02 * sse
+
+    # The minimum is flat, so the parameters are less precise than the SSE
+    mod = ExponentialSmoothing(y, restrict_trend=False, **kwargs)
+    res = mod.fit()
+    assert_allclose(res.sse, sse, rtol=1e-7)
+    for name, value in expected.items():
+        assert_allclose(res.params[name], value, rtol=1e-3)
+
+    # Fixing one of the parameters does not restrict the other one
+    for name in ("smoothing_level", "smoothing_trend"):
+        with mod.fix_params({name: expected[name]}):
+            res = mod.fit()
+        assert_allclose(res.sse, sse, rtol=1e-7)
+    # Both can be fixed, and bounds with a smaller smoothing_level are feasible
+    with mod.fix_params({"smoothing_level": level, "smoothing_trend": trend}):
+        res = mod.fit(smoothing_seasonal=gamma, optimized=False)
+    assert_allclose(res.sse, sse, rtol=1e-7)
+    bounds = {"smoothing_level": (0.1, 0.25), "smoothing_trend": (0.3, 0.95)}
+    mod = ExponentialSmoothing(y, restrict_trend=False, bounds=bounds, **kwargs)
+    assert_allclose(mod.fit().sse, sse, rtol=1e-7)
+
+
+def test_restrict_trend_holt():
+    # Holt is ExponentialSmoothing with a trend and passes the option on
+    y = _holt_winters_data(20261120, 0.1, 0.9, 0.0, None)
+    res = Holt(y, restrict_trend=False).fit()
+    expected = ExponentialSmoothing(y, trend="add", restrict_trend=False).fit()
+    assert res.params["smoothing_trend"] > res.params["smoothing_level"]
+    assert_allclose(res.sse, expected.sse, rtol=1e-12)
+    with pytest.raises(TypeError, match="restrict_trend must be a bool"):
+        Holt(y, restrict_trend=0)
+
+
+def test_restrict_trend_exploding_start():
+    # Without the limit, the grid of starting values has points where the
+    # multiplicative trend explodes and the SSE is inf. They are not used, and
+    # their overflow gives no warning.
+    kwargs = {"trend": "mul", "seasonal": "mul", "seasonal_periods": 12}
+    expected = ExponentialSmoothing(housing_data, **kwargs).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = ExponentialSmoothing(housing_data, restrict_trend=False, **kwargs).fit()
+    # The limit is not binding for these data, so it does not matter
+    assert_allclose(res.sse, expected.sse, rtol=1e-5)
+
+
+@pytest.mark.parametrize("seasonal", [None, "add"])
+def test_brute_start_restrict_trend(seasonal):
+    # Least squares stopped after one evaluation returns its starting value,
+    # the best point of the grid. Without restrict_trend, the grid has points
+    # with smoothing_trend above smoothing_level, within the bounds.
+    y = _holt_winters_data(20261120, 0.1, 0.9, 0.0, seasonal)
+
+    def start(bounds, fixed):
+        mod = ExponentialSmoothing(
+            y,
+            trend="add",
+            seasonal=seasonal,
+            seasonal_periods=4,
+            bounds=bounds,
+            restrict_trend=False,
+        )
+        with (
+            mod.fix_params(fixed),
+            pytest.warns(ConvergenceWarning, match="Optimization failed"),
+        ):
+            res = mod.fit(method="least_squares", minimize_kwargs={"max_nfev": 1})
+        assert res.mle_retvals.nfev == 1
+        return res.params["smoothing_level"], res.params["smoothing_trend"]
+
+    # Without the bounds the best grid point is outside of them
+    _, beta = start(None, {})
+    assert beta < 0.6
+    alpha, beta = start({"smoothing_trend": (0.6, 0.8)}, {})
+    assert 0.6 <= beta <= 0.8
+    assert alpha < beta
+    # The grid of smoothing_trend for a fixed smoothing_level
+    _, beta = start(None, {"smoothing_level": 0.1})
+    assert beta > 0.1
 
 
 @pytest.mark.parametrize("seasonal", [None, "add"])

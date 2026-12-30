@@ -1,0 +1,4 @@
+- The standard errors of ``TreatmentEffect`` do not depend on the units of the
+  regressors of the selection model or of the outcome. They were wrong if a
+  regressor of the selection model has large values, by a large factor for an
+  income in dollars. The estimates do not change. :pr:`12703`

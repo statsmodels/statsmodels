@@ -1,0 +1,5 @@
+- ``ExponentialSmoothing`` and ``Holt`` in ``statsmodels.tsa.holtwinters`` have a
+  new argument ``restrict_trend``. With ``restrict_trend=False``,
+  ``smoothing_trend`` can be larger than ``smoothing_level``, which can give a
+  smaller sum of squared errors. The default, True, keeps the limit and the
+  estimates. :pr:`12694`

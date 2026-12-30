@@ -16,13 +16,17 @@ from statsmodels.emplike.descriptive import (
     DescStatMV,
     DescStatUV,
     EmpLikeTestResult,
+    _concordance,
+    _corr_start,
+    _corr_tilt_start,
+    _moment_start,
     _moment_tilt_start,
     _OptFuncts,
 )
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, LabelMatchingWarning
 
 from .results.el_results import DescStatRes
-from .test_regression import el_llr
+from .test_regression import el_llr, hull_margin
 
 
 def el_mean_llr(x, mu):
@@ -1592,6 +1596,8 @@ def three_values_brute_force(values, counts, skew0, kurt0, starts=200):
         ([0.0, 1.0, 10.0], (0.0, 0.0), None),
         ([0.0, 1.0, 10.0], (2.5, 4.4), None),
         ([0.0, 1.0, 2.0], (0.5, 0.0), None),
+        # a root of the polynomial has other moments and is dropped
+        ([0.0, 1.0, 3.0], (-2.54, 5.44), None),
         # With d = x - 1 and m its mean, the third central moment is
         # m * (1 - 3 * q + 2 * m**2), q the share of 0 and 2, and the excess
         # kurtosis is 0 only for m = 0 and q = 1 / 3.  The skewness is of
@@ -1628,6 +1634,224 @@ def test_joint_skew_kurt_three_values(values, args, shares):
     assert_allclose(res.llr, -2 * np.log(10 * res.weights).sum(), rtol=1e-12)
 
 
+@pytest.mark.parametrize("args", [(0.0, -2.5), (1.0, -1.5), (0.0, -3.0), (1.0, -3.0)])
+def test_joint_skew_kurt_three_values_impossible(args):
+    # An excess kurtosis below the squared skewness less 2 (Pearson's
+    # inequality).  The polynomial of the direct solution is 0 for every mean
+    # for an excess kurtosis of -3, so that the search is used for it.
+    x = np.repeat([0.0, 1.0, 10.0], [4, 3, 3])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(x).test_joint_skew_kurt(*args, return_weights=True)
+    assert res.llr == np.inf
+    assert res.pvalue == 0
+    assert res.weights.shape == x.shape
+    assert np.all(np.isnan(res.weights))
+
+
+def skew_kurt_brute_force(x, skew0, kurt0, starts=15):
+    """
+    -2 log empirical likelihood ratio of a skewness and an excess kurtosis
+
+    Maximizes sum(log(nobs * w)) over the weights directly, with SLSQP from
+    many starts, subject to the weighted moments.
+    """
+    nobs = len(x)
+    rng = np.random.default_rng(0)
+
+    def weights(z):
+        e = np.exp(z - z.max())
+        return e / e.sum()
+
+    def moment_diff(z):
+        return np.array(weighted_moments(x, weights(z))[2:]) - [skew0, kurt0]
+
+    best = np.inf
+    for k in range(starts):
+        z0 = rng.normal(scale=0.5 + k / 10, size=nobs) if k else np.zeros(nobs)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            res = optimize.minimize(
+                lambda z: -2 * np.sum(np.log(nobs * weights(z))),
+                z0,
+                method="SLSQP",
+                constraints=[{"type": "eq", "fun": moment_diff}],
+                options={"ftol": 1e-14, "maxiter": 1000},
+            )
+        if np.max(np.abs(moment_diff(res.x))) < 1e-8:
+            best = min(best, res.fun)
+    return best
+
+
+@pytest.mark.parametrize(
+    "seed, nobs, args",
+    [
+        (1, 6, (1.8, 2.3)),
+        (13, 7, (1.2, 5.3)),
+        (7, 9, (-0.6, 0.4)),
+        (6, 10, (2.3, 6.0)),
+        (23, 9, (-3.4, 10.6)),
+    ],
+)
+def test_joint_skew_kurt_second_start(seed, nobs, args):
+    # No weights meet the hypothesis with the sample mean and variance, and
+    # the search from these stops at 415, 485, 612 and 693 with a warning, and
+    # at 65.8 for the last.  The search from the mean and the variance of
+    # constructed weights finds the minimum.
+    x = np.random.default_rng(seed).standard_normal(nobs)
+    desc = DescStat(x)
+    desc.skew0, desc.kurt0 = args
+    desc._opt_skew_kurt(np.array([x.mean(), x.var()]))
+    assert not desc._converged
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = desc.test_joint_skew_kurt(*args, return_weights=True)
+    assert_allclose(res.llr, skew_kurt_brute_force(x, *args), rtol=1e-6)
+    assert_allclose(res.pvalue, stats.chi2.sf(res.llr, 2), rtol=1e-12)
+    assert_allclose(res.weights.sum(), 1, rtol=1e-8)
+    assert_allclose(weighted_moments(x, res.weights)[2:], args, rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "seed, nobs, skew0, kurt0",
+    [
+        (47, 14, 1.3, 1.17),
+        (41, 13, 0.53, -0.65),
+        (36, 5, 0.29, 0.69),
+        # close to the smallest kurtosis with the skewness
+        (6, 4, 1.21, -0.5201),
+        (2, 8, 1.0, 1e4),
+        # not with the middle observation that is the closest to the mean
+        (21, 4, -3.92, 13.366401),
+    ],
+)
+def test_moment_start_joint(seed, nobs, skew0, kurt0):
+    # Weights with the mean and the variance have the skewness and the
+    # kurtosis: a linear program finds weights that meet the four equations.
+    # The constructed weights have nearly all of their mass on three points,
+    # so that the smallest weight can be 0 within the precision of the
+    # program.
+    x = 3 + 2 * np.random.default_rng(seed).standard_normal(nobs)
+    mean, var = _moment_start(x, skew0, kurt0)
+    dev = (x - mean) / np.sqrt(var)
+    z = np.column_stack([dev, dev**2 - 1, dev**3 - skew0, dev**4 - 3 - kurt0])
+    assert hull_margin(z) > -1e-6
+    # which another variance does not have
+    dev = (x - mean) / np.sqrt(1.5 * var)
+    z = np.column_stack([dev, dev**2 - 1, dev**3 - skew0, dev**4 - 3 - kurt0])
+    assert hull_margin(z) < -1e-4
+
+
+@pytest.mark.parametrize(
+    "x, skew0, kurt0",
+    [
+        (np.ones(5), 0.0, None),
+        # needs a weight below the smallest one that is tried
+        (SCALE_DATA, 1.0, 1e10),
+        (SCALE_DATA, None, 1e10),
+        # below the squared skewness less 2
+        (SCALE_DATA, 1.0, -1.5),
+    ],
+)
+def test_moment_start_none(x, skew0, kurt0):
+    assert _moment_start(x, skew0, kurt0) is None
+
+
+@pytest.mark.parametrize(
+    "attr, args",
+    [
+        ("test_var", ((1 - 1e-10) * HALF_RANGE_SQ,)),
+        ("test_skew", (1e7,)),
+        ("test_kurt", (1e15,)),
+        ("test_joint_skew_kurt", (1.0, 1e10)),
+    ],
+)
+def test_uv_newton_not_converged_warns(attr, args):
+    # Some weights have these moments, but they are too small to be found.
+    # The statistic is then not an empirical likelihood ratio statistic, since
+    # the weights do not sum to 1.
+    with pytest.warns(ConvergenceWarning, match="Newton iteration") as rec:
+        res = getattr(DescStat(MOMENT_DATA), attr)(*args, return_weights=True)
+    assert [w.filename for w in rec] == [__file__]
+    assert np.isfinite(res.llr)
+    assert res.weights.sum() < 0.9
+
+
+@pytest.mark.thread_unsafe(reason="Patches DescStatMV._modif_newton")
+def test_mv_test_mean_newton_not_converged_warns(monkeypatch):
+    # A mean inside the convex hull, where the iteration converges, so that
+    # it is patched to report that it did not
+    mu = SCALE_XY.mean(0) + 0.1
+    expected = DescStat(SCALE_XY).mv_test_mean(mu, return_weights=True)
+    newton = DescStatMV._modif_newton
+
+    def not_converged(self, *args, **kwargs):
+        return newton(self, *args, **kwargs)[0], False
+
+    monkeypatch.setattr(DescStatMV, "_modif_newton", not_converged)
+    with pytest.warns(ConvergenceWarning, match="Newton iteration") as rec:
+        res = DescStat(SCALE_XY).mv_test_mean(mu, return_weights=True)
+    assert [w.filename for w in rec] == [__file__]
+    assert_allclose(res.llr, expected.llr, rtol=1e-15)
+    assert_allclose(res.weights, expected.weights, rtol=1e-15)
+
+
+def test_scalar_endog():
+    desc = DescStat(3.0)
+    assert isinstance(desc, DescStatUV)
+    assert desc.nobs == 1
+    assert_allclose(np.ravel(desc.endog), [3.0], rtol=1e-15)
+
+
+def test_ci_mean_bounds():
+    # brackets that are passed give the interval of the default ones
+    x = SCALE_DATA
+    desc = DescStat(x)
+    expected = el_mean_ci(x, 0.05)
+    ci = desc.ci_mean(
+        method="gamma", epsilon=1e-6, gamma_low=x.min() - 1e6, gamma_high=x.max() + 1e6
+    )
+    assert_allclose(ci, expected, rtol=1e-8)
+    ci = desc.ci_mean(method="nested-brent", epsilon=1e-6)
+    assert_allclose(ci, expected, rtol=1e-8)
+
+
+@pytest.mark.parametrize("func", [_corr_start, _corr_tilt_start])
+def test_corr_starts(func):
+    # weights with the means and the variances have the correlation
+    corr0 = -0.4
+    mean0, var0, mean1, var1 = func(SCALE_XY, corr0)
+    dev = (SCALE_XY - [mean0, mean1]) / np.sqrt([var0, var1])
+    z = np.column_stack([dev, dev**2 - 1, dev[:, 0] * dev[:, 1] - corr0])
+    assert hull_margin(z) > 0
+    # no weights have a correlation of 1
+    assert func(SCALE_XY, 1.0) is None
+
+
+def test_corr_start_near_one():
+    # needs a weight below the smallest one that is tried
+    assert _corr_start(SCALE_XY, 1 - 1e-12) is None
+
+
+@pytest.mark.parametrize(
+    "x, y, expected",
+    [
+        ([1, 1, 2, 3], [0, 1, 1, 5], 1),
+        ([1, 1, 2, 3], [5, 6, 5, 0], -1),
+        ([1, 1, 2, 3], [0, 2, 1, 5], 0),
+        # no pair differs in x, or in y
+        ([1, 1, 1, 1], [0, 2, 1, 5], 0),
+        ([0, 2, 1, 5], [1, 1, 1, 1], 0),
+    ],
+)
+def test_concordance(x, y, expected):
+    x, y = np.array(x, dtype=float), np.array(y, dtype=float)
+    prods = np.subtract.outer(x, x) * np.subtract.outer(y, y)
+    # the signs that every weighted covariance can have
+    assert expected == np.any(prods > 0) * 1 - np.any(prods < 0) * 1
+    assert _concordance(x, y) == expected
+
+
 @pytest.mark.parametrize("power", [6, 8, 10])
 def test_newton_small_weights(power):
     # A mean close to the largest observation needs weights as small as
@@ -1643,6 +1867,9 @@ def test_newton_small_weights(power):
     )
     assert converged
     assert_allclose(1 / (20 + z @ eta), el_llr(z)[1], rtol=1e-8)
+    # only the multiplier by default
+    eta_only = _OptFuncts(x)._modif_newton(np.zeros(1), z, np.ones(20))
+    assert_allclose(eta_only, eta, rtol=1e-15)
 
 
 # Labelled mu_array. Its elements are paired with the columns of endog by
@@ -1712,3 +1939,16 @@ def test_mv_test_mean_labels_unchanged(case, option):
         warnings.simplefilter("error", LabelMatchingWarning)
         actual = _mv_label_test(frame, mu_l)
     assert_allclose(actual, _mv_label_test(endog, mu), rtol=1e-12)
+
+
+def test_mv_test_mean_labels_replaced_endog():
+    # The labels of the original data are not used when endog was replaced by
+    # data with another number of columns
+    endog, mu = _mv_label_data()
+    desc = DescStatMV(pd.DataFrame(endog, columns=["a", "b", "c"]))
+    desc.endog = endog[:, :2]
+    mu_l = pd.Series(mu[:2], index=["b", "a"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        res = desc.mv_test_mean(mu_l, result_object=True)
+    assert_allclose(res[:2], _mv_label_test(endog[:, :2], mu[:2]), rtol=1e-12)

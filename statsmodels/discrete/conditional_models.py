@@ -8,7 +8,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from scipy.special import expit, logsumexp
+from scipy.special import expit, gammaln, logsumexp
 
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
@@ -691,9 +691,25 @@ class ConditionalPoisson(_ConditionalModel):
        Groups in which every count is the same positive number are used.
        They contribute to the conditional likelihood, but were dropped
        before, which gave wrong estimates.
+
+    .. versionchanged:: 0.16.0
+
+       ``loglike`` and ``llf`` of the results include the logarithm of the
+       multinomial coefficients, which do not depend on the parameters. They
+       were too low by this constant before. The parameter estimates and
+       standard errors do not change.
     """
 
     _drop_reason = "having only zero counts"
+
+    def __init__(self, endog, exog, missing="none", **kwargs):
+        super().__init__(endog, exog, missing=missing, **kwargs)
+        # Given its total, the counts of a group are multinomial. This is the
+        # logarithm of the multinomial coefficients, summed over the groups.
+        self._log_coef = sum(
+            gammaln(total + 1) - gammaln(np.asarray(y) + 1).sum()
+            for total, y in zip(self._sumy, self._endog_grp, strict=True)
+        )
 
     def _drop_group(self, y):
         # A group with a constant positive count contributes to the
@@ -720,7 +736,7 @@ class ConditionalPoisson(_ConditionalModel):
         if hasattr(self, "offset"):
             ofs = self._offset_grp
 
-        ll = 0.0
+        ll = self._log_coef
 
         for i in range(len(self._endog_grp)):
 
@@ -921,6 +937,14 @@ class ConditionalMNLogit(_ConditionalModel):
        by the columns of ``exog``, as in ``MNLogit``. They were ordered by the
        columns of ``exog`` first.
 
+    .. versionchanged:: 0.16.0
+
+       ``loglike`` was too low by a constant if a category occurs more than
+       once in a group, and so was ``llf`` of the results, while ``aic`` and
+       ``bic`` were too high. With two categories ``llf`` now equals the value
+       of ``ConditionalLogit``. The parameter estimates and standard errors do
+       not change.
+
     References
     ----------
     Gary Chamberlain (1980).  Analysis of covariance with qualitative
@@ -959,6 +983,12 @@ class ConditionalMNLogit(_ConditionalModel):
         self._group_labels = list(grx.keys())
         self._group_labels.sort()
         self._grp_ix = [grx[k] for k in self._group_labels]
+        # loglike sums over the permutations of endog in a group. Permutations
+        # that only exchange equal categories are the same outcome, so each
+        # outcome is counted n_1! n_2! ... times, for n_j members in category j.
+        self._log_repeats = sum(
+            gammaln(np.bincount(self.endog[ii]) + 1).sum() for ii in self._grp_ix
+        )
 
     def fit(
         self,
@@ -1135,7 +1165,7 @@ class ConditionalMNLogit(_ConditionalModel):
             denom = np.sum(x[jj, list(itertools.permutations(y))], axis=1)
             ll += x[(jj, y)].sum() - logsumexp(denom)
 
-        return ll
+        return ll + self._log_repeats
 
     def score(self, params):
         """
