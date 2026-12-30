@@ -248,7 +248,21 @@ class KalmanFilter(Representation):
     filter_concentrated = OptionWrapper("filter_method", FILTER_CONCENTRATED)
     """(bool) Flag for Kalman filtering with concentrated log-likelihood"""
     filter_chandrasekhar = OptionWrapper("filter_method", FILTER_CHANDRASEKHAR)
-    """(bool) Flag for filtering with Chandrasekhar recursions"""
+    """
+    (bool) Flag for filtering with Chandrasekhar recursions
+
+    The recursions require the stationary initialization, that is an initial
+    state covariance matrix that solves :math:`P_1 = T P_1 T' + R Q R'`. If
+    any state has a diffuse or approximate diffuse initialization, the usual
+    prediction step is used instead. The covariance matrix of a "known"
+    initialization is not checked: it must be the stationary one, or the
+    results are wrong.
+
+    .. versionchanged:: 0.16.0
+
+       The recursions are not used with a diffuse or approximate diffuse
+       initialization. They could give a wrong loglikelihood.
+    """
 
     inversion_methods = [
         "invert_univariate", "solve_lu", "invert_lu", "solve_cholesky",
@@ -467,6 +481,7 @@ class KalmanFilter(Representation):
                            loglikelihood_burn=None):
         if filter_method is None:
             filter_method = self.filter_method
+        filter_method = self._valid_filter_method(filter_method)
         if inversion_method is None:
             inversion_method = self.inversion_method
         if stability_method is None:
@@ -966,6 +981,19 @@ class KalmanFilter(Representation):
                 self["obs_cov"] = obs_cov
                 self.filter_concentrated = True
                 self._scale = None
+
+    def _valid_filter_method(self, filter_method):
+        # The Chandrasekhar recursions update the predicted state covariance
+        # matrix from its first change, which they compute assuming that the
+        # initial state covariance matrix is the stationary one. The usual
+        # prediction step gives the same results without that assumption. A
+        # "known" initialization may pass the stationary matrix, so only the
+        # diffuse ones are excluded.
+        if (filter_method & FILTER_CHANDRASEKHAR
+                and self.initialization is not None
+                and self.initialization._uses_diffuse()):
+            filter_method &= ~FILTER_CHANDRASEKHAR
+        return filter_method
 
     def _filter(self, filter_method=None, inversion_method=None,
                 stability_method=None, conserve_memory=None,
