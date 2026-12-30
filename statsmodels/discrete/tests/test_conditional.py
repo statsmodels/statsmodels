@@ -4,7 +4,8 @@ import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
-from scipy.special import gammaln, logsumexp
+from scipy import stats
+from scipy.special import gammaln, logsumexp, softmax
 
 from statsmodels.discrete.conditional_models import (
     ConditionalLogit,
@@ -1048,6 +1049,35 @@ def test_poisson_vs_group_dummies(use_offset):
     # the conditional score vanishes at the fixed effects estimates, the
     # terms of the score are of the order of the counts
     assert_allclose(model.score(result_fe.params[:2]), 0, atol=1e-6)
+
+
+@pytest.mark.parametrize("use_offset", [False, True])
+def test_poisson_multinomial(use_offset):
+    # Given its total, the counts of a group are multinomial. The group sizes
+    # differ, and one group has only zeros and is dropped.
+    groups = np.repeat([0, 1, 2, 3], [3, 4, 2, 5])
+    endog = np.array([2, 0, 5, 1, 1, 3, 4, 0, 0, 7, 0, 2, 2, 1])
+    rng = np.random.default_rng(20261230)
+    exog = rng.standard_normal((endog.size, 2))
+    offset = rng.uniform(-0.5, 0.5, endog.size)
+    kwds = {"offset": offset} if use_offset else {}
+    with pytest.warns(ModelWarning, match="Dropped 1 groups"):
+        model = ConditionalPoisson(endog, exog, groups=groups, **kwds)
+
+    def expected(params):
+        linpred = exog @ params + (offset if use_offset else 0)
+        llf = 0.0
+        for group in (0, 1, 3):
+            rows = groups == group
+            counts = endog[rows]
+            probs = softmax(linpred[rows])
+            llf += stats.multinomial.logpmf(counts, counts.sum(), probs)
+        return llf
+
+    for params in [np.zeros(2), np.array([0.7, -0.3])]:
+        assert_allclose(model.loglike(params), expected(params), rtol=1e-12)
+    result = model.fit()
+    assert_allclose(result.llf, expected(result.params), rtol=1e-12)
 
 
 def test_lasso_logistic():

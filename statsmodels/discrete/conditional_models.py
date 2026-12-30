@@ -8,7 +8,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from scipy.special import expit, logsumexp
+from scipy.special import expit, gammaln, logsumexp
 
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
@@ -691,9 +691,25 @@ class ConditionalPoisson(_ConditionalModel):
        Groups in which every count is the same positive number are used.
        They contribute to the conditional likelihood, but were dropped
        before, which gave wrong estimates.
+
+    .. versionchanged:: 0.16.0
+
+       ``loglike`` and ``llf`` of the results include the logarithm of the
+       multinomial coefficients, which do not depend on the parameters. They
+       were too low by this constant before. The parameter estimates and
+       standard errors do not change.
     """
 
     _drop_reason = "having only zero counts"
+
+    def __init__(self, endog, exog, missing="none", **kwargs):
+        super().__init__(endog, exog, missing=missing, **kwargs)
+        # Given its total, the counts of a group are multinomial. This is the
+        # logarithm of the multinomial coefficients, summed over the groups.
+        self._log_coef = sum(
+            gammaln(total + 1) - gammaln(np.asarray(y) + 1).sum()
+            for total, y in zip(self._sumy, self._endog_grp, strict=True)
+        )
 
     def _drop_group(self, y):
         # A group with a constant positive count contributes to the
@@ -720,7 +736,7 @@ class ConditionalPoisson(_ConditionalModel):
         if hasattr(self, "offset"):
             ofs = self._offset_grp
 
-        ll = 0.0
+        ll = self._log_coef
 
         for i in range(len(self._endog_grp)):
 
