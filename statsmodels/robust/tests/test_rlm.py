@@ -9,12 +9,17 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels import option_context
 import statsmodels.api as sm
 from statsmodels.iolib.summary import Summary
 from statsmodels.robust import norms
 from statsmodels.robust.robust_linear_model import RLM
 from statsmodels.robust.scale import HuberScale, iqr, mad
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, SingularMatrixWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    LabelMatchingWarning,
+    SingularMatrixWarning,
+)
 
 DECIMAL_4 = 4
 DECIMAL_3 = 3
@@ -878,3 +883,42 @@ class TestGetPrediction:
         res.remove_data()
         frame = res.get_prediction(self.exog_new).summary_frame()
         pd.testing.assert_frame_equal(frame, expected)
+
+    @pytest.mark.parametrize("dtype", ["int8", "uint8", "intp", "float32"])
+    def test_exog_dtypes(self, dtype):
+        # all values of exog are small integers, which each dtype holds exactly
+        res = RLM(self.endog, self.exog).fit()
+        new = self.exog.iloc[[2, 5, 11]]
+        expected = res.get_prediction(new).summary_frame()
+        frame = res.get_prediction(new.astype(dtype)).summary_frame()
+        pd.testing.assert_frame_equal(frame, expected)
+
+    def test_exog_nullable_dtype(self, nullable_dtype):
+        # a missing value is NaN in the row of the results, as for float64
+        res = RLM(self.endog, self.exog).fit()
+        new = self.exog.iloc[[2, 5, 11]].copy()
+        new.iloc[1, 0] = np.nan
+        expected = res.get_prediction(new).summary_frame()
+        assert expected.iloc[1].isna().all()
+        assert expected.iloc[[0, 2]].notna().all(axis=None)
+        frame = res.get_prediction(new.astype(nullable_dtype)).summary_frame()
+        pd.testing.assert_frame_equal(frame, expected)
+
+    def test_exog_columns_reordered(self):
+        res = RLM(self.endog, self.exog).fit()
+        expected = res.get_prediction(self.exog_new).summary_frame()
+        reordered = self.exog_new[self.exog_new.columns[::-1]]
+        # the columns are matched by name with the option, by position without
+        with option_context("future.match_labels", True):
+            frame = res.get_prediction(reordered).summary_frame()
+        pd.testing.assert_frame_equal(frame, expected)
+        with option_context("future.match_labels", False):
+            with pytest.warns(LabelMatchingWarning):
+                res.get_prediction(reordered)
+
+    def test_exog_columns_different_names(self):
+        res = RLM(self.endog, self.exog).fit()
+        other = self.exog_new.rename(columns={"AIRFLOW": "AIR"})
+        with option_context("future.match_labels", True):
+            with pytest.raises(ValueError, match="different labels"):
+                res.get_prediction(other)
