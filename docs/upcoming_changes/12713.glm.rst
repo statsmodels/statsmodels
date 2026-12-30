@@ -1,0 +1,4 @@
+- ``summary2`` of ``NominalGEE`` results with an offset raised a
+  ``TypeError``. ``null`` of ``NominalGEE`` results raises
+  ``NotImplementedError``, it was the mean of the indicators of all
+  categories. :pr:`12713`
