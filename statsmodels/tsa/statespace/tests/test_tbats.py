@@ -12,6 +12,7 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import copy
 import inspect
+from itertools import pairwise
 import json
 from pathlib import Path
 import pickle
@@ -2510,3 +2511,117 @@ def test_select_invalid_endog(select):
     assert isinstance(sel.model, BATSModel) == (select is bats_select)
     with pytest.raises(ValueError, match="seasonal period"):
         select(DATA["elec"], [np.nan])
+
+
+def test_smoothed_decomposition_requires_smoother():
+    mod = TBATSModel(DATA["elec"][:40])
+    with pytest.raises(ValueError, match="conserve_memory=False"):
+        mod.fit(disp=False).get_smoothed_decomposition()
+    contributions, *_ = mod.smooth([0.2]).get_smoothed_decomposition()
+    assert contributions.shape[1] == 40
+
+
+@pytest.mark.parametrize(
+    "seasonal, box_cox, trend, damped_trend, count, trends",
+    [
+        (False, False, None, None, 3, {(False, False), (True, False), (True, True)}),
+        (True, None, None, None, 12, {(False, False), (True, False), (True, True)}),
+        (True, True, None, True, 2, {(True, True)}),
+        (False, None, None, False, 4, {(False, False), (True, False)}),
+        (False, True, True, None, 2, {(True, False), (True, True)}),
+        (True, False, False, None, 2, {(False, False)}),
+        (True, False, False, False, 2, {(False, False)}),
+        (False, False, True, True, 1, {(True, True)}),
+    ],
+)
+def test_candidate_forms(seasonal, box_cox, trend, damped_trend, count, trends):
+    forms = tbats._candidate_forms(seasonal, box_cox, trend, damped_trend)
+    assert len(forms) == len({tuple(form.values()) for form in forms}) == count
+    assert {(form["trend"], form["damped_trend"]) for form in forms} == trends
+    assert {form["seasonal"] for form in forms} == {False, seasonal}
+    expected = {False, True} if box_cox is None else {box_cox}
+    assert {form["box_cox"] for form in forms} == expected
+
+
+def test_select_box_cox_candidates():
+    endog = np.exp(np.asarray(DATA["macro"][:60]) / 5000)
+    kwargs = {"trend": False, "arma_errors": False}
+    sel = tbats_select(endog, **kwargs)
+    assert set(sel.candidates["box_cox"]) == {False, True}
+    sel = tbats_select(endog - endog.mean(), **kwargs)
+    assert set(sel.candidates["box_cox"]) == {False}
+
+
+@pytest.mark.parametrize("nobs, seasonal", [(24, False), (25, True)])
+def test_select_index_period(nobs, seasonal):
+    # The period of the index needs more than two full periods
+    index = pd.period_range("2000-01", periods=nobs, freq="M")
+    rng = np.random.default_rng(0)
+    endog = pd.Series(10 + rng.standard_normal(nobs), index=index)
+    sel = tbats_select(
+        endog, box_cox=False, trend=False, arma_errors=False, max_harmonics=None
+    )
+    assert (True in set(sel.candidates["seasonal"])) == seasonal
+
+
+def test_select_skips_saturated_candidates():
+    # Four parameters, eight seed states and the scale are 13 estimates
+    endog = 10 + np.random.default_rng(0).standard_normal(14)
+    kwargs = {"box_cox": False, "trend": True, "arma_errors": False}
+    mod = BATSModel(endog, periods=[6], trend=True, damped_trend=True)
+    assert_equal(tbats._n_estimated(mod), 13)
+    for nobs, expected in ((13, 3), (14, 4)):
+        sel = bats_select(endog[:nobs], [6], **kwargs)
+        assert len(sel.candidates) == expected
+
+
+def test_select_keeps_better_model(monkeypatch):
+    # ARMA errors replace the model without them only if they are better
+    endog = 10 + np.random.default_rng(0).standard_normal(100)
+    monkeypatch.setattr(
+        tbats, "_residual_arma", lambda *args: ((1, 0), np.array([0.1]))
+    )
+    sel = tbats_select(endog, box_cox=False, trend=False)
+    assert list(sel.candidates["order"]) == [(0, 0), (1, 0)]
+    assert sel.candidates["aic"][1] > sel.candidates["aic"][0]
+    assert sel.model.order == (0, 0)
+
+
+def test_arma_start_params():
+    # The ARMA model of the residuals or no ARMA errors, whichever fits better
+    endog = 10 + np.random.default_rng(0).standard_normal(100)
+    mod = TBATSModel(endog, order=(1, 0))
+    start = tbats._arma_start_params(mod, np.array([0.1]), np.array([0.9]))
+    assert_allclose(start, [0.1, 0.0])
+    noise = np.zeros(100)
+    for t in range(1, 100):
+        noise[t] = -0.8 * noise[t - 1] + endog[t] - 10
+    mod = TBATSModel(noise, order=(1, 0))
+    start = tbats._arma_start_params(mod, np.array([0.1]), np.array([-0.8]))
+    assert_allclose(start, [0.1, -0.8])
+
+
+def test_fit_stages_start_from_best(monkeypatch):
+    mod = TBATSModel(DATA["macro"], trend=True, damped_trend=True)
+    fits = []
+    fit = tbats.MLEModel.fit
+
+    def record(self, start_params=None, **kwargs):
+        res = fit(self, start_params=start_params, **kwargs)
+        fits.append((np.asarray(start_params), np.asarray(res.params)))
+        return res
+
+    monkeypatch.setattr(tbats.MLEModel, "fit", record)
+    kwargs = {"disp": False, "maxiter": 8, "warn_convergence": False}
+    kwargs["cov_type"] = "none"
+    mod.fit(method=("nm", "powell"), restarts=0, **kwargs)
+    # The second optimizer starts from the result of the first
+    assert len(fits) == 2
+    assert np.any(fits[0][0] != fits[0][1])
+    assert_allclose(fits[1][0], fits[0][1])
+    # The restarts continue while they improve the fit
+    fits.clear()
+    mod.fit(method="nm", restarts=2, **kwargs)
+    assert len(fits) == 3
+    for (_, previous), (start, _) in pairwise(fits):
+        assert_allclose(start, previous)

@@ -531,7 +531,9 @@ class TBATSModel(InnovationsMLEModel):
     information criteria). They can be compared between models with different
     seed states, unlike the marginal likelihood, which the objective in
     ``mle_retvals`` is. Parameters other than the estimates can have a larger
-    ``llf``.
+    ``llf``. ``df_model`` counts every seed state, although a constant can move
+    between the level and the seasonal states of `BATSModel`, so that it counts
+    one more than the free values for each period there.
 
     The R function ``forecast::tbats`` [2]_ estimates the same model. With
     the same parameters and seed states, the errors, likelihood and
@@ -2426,6 +2428,21 @@ class TBATSResults(MLEResults):
         kwargs.setdefault("initial_state", np.asarray(self.initial_state))
         return kwargs
 
+    def get_smoothed_decomposition(
+        self, decomposition_of="smoothed_state", state_index=None
+    ):
+        if self.smoothed_state is None:
+            raise ValueError(
+                "get_smoothed_decomposition requires results that keep the "
+                "smoother output, from fit with conserve_memory=False or from "
+                "smooth."
+            )
+        return super().get_smoothed_decomposition(
+            decomposition_of=decomposition_of, state_index=state_index
+        )
+
+    get_smoothed_decomposition.__doc__ = MLEResults.get_smoothed_decomposition.__doc__
+
     def append(
         self,
         endog,
@@ -3038,8 +3055,8 @@ def tbats_select(
     (2011) [1]_. The candidates are the combinations of the Box-Cox
     transformation, the trend and its damping, with and without seasonality, so
     that a model without seasonality can be selected if `periods` is given. For
-    each of them with seasonality, the number of harmonics of each period is chosen in the
-    order of `periods`: the search doubles the number of harmonics, 1, 2, 4,
+    each of them with seasonality, the number of harmonics of each period is
+    chosen in the order of `periods`: the search doubles the number of harmonics, 1, 2, 4,
     ..., up to the largest possible number, until the information criterion
     did not improve twice in a row, and then moves up and down from the best
     of them, one at a time, while the criterion falls. Harmonics whose
@@ -3174,9 +3191,10 @@ def bats_select(
 
     Notes
     -----
-    The selection of ``forecast::bats`` in R, as `tbats_select` describes,
-    without the search for the number of harmonics: each seasonal period has
-    one state per season.
+    The selection is that of `tbats_select`, without the search for the number
+    of harmonics: each seasonal period has one state per season. It differs from
+    ``forecast::bats`` in R, which chooses the ARMA order of every candidate
+    model and estimates the parameters with fixed seed states.
 
     Examples
     --------
