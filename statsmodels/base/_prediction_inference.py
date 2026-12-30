@@ -170,10 +170,17 @@ class PredictionResultsBase:
             If the predictions have shape (n, m), for example the
             probabilities of m values, then it has n * m rows and a MultiIndex
             with the row and the value, or its position if it is not known.
+            The averages over the rows of the probabilities of given values
+            (``average=True`` and ``y_values``) have the values as index.
 
             .. versionchanged:: 0.16.0
 
                Predictions of shape (n, m) are supported. They raised.
+
+            .. versionchanged:: 0.16.0
+
+               The index of average probabilities is `y_values`. It was the
+               position of the value.
         """
         ci = self.conf_int(alpha=alpha)
         to_include = {}
@@ -987,13 +994,24 @@ def get_prediction_delta(
 
     nlpm = self._get_wald_nonlinear(f_pred)
     # TODO: currently returns NonlinearDeltaCov
-    # the average is not a prediction for each row
     y_values = pred_kwds.get("y_values")
+    column_labels = None if y_values is None else np.ravel(y_values)
+    if average:
+        # the average is not a prediction for each row
+        row_labels = None
     res = PredictionResultsDelta(
         nlpm,
-        row_labels=None if average else row_labels,
-        column_labels=None if y_values is None else np.ravel(y_values),
+        row_labels=row_labels,
+        column_labels=column_labels,
     )
+    if (
+        average
+        and which in ("prob", "prob-base")
+        and np.size(column_labels) == np.size(res.predicted)
+    ):
+        # one average probability for each of the y_values, which other
+        # statistics ignore
+        res.row_labels = column_labels
     return res
 
 

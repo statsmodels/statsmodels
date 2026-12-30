@@ -643,3 +643,37 @@ def test_prediction_prob_transform_row_labels():
         1001,
         1002,
     ]
+
+
+@pytest.mark.parametrize("y_values", [[1, 3, 5], (4,), np.array([0, 2])])
+@pytest.mark.parametrize("name", ["poisson", "nb", "zip", "truncated", "hurdle"])
+def test_prob_average_index(name, y_values):
+    # GH 8016, the index was the position of the value
+    rng = np.random.default_rng(8016)
+    exog = add_constant(rng.standard_normal(300))
+    endog = rng.poisson(2, size=300)
+    if name == "truncated":
+        endog, exog = endog[endog > 0], exog[endog > 0]
+    model_class = {
+        "poisson": Poisson,
+        "nb": NegativeBinomial,
+        "zip": ZeroInflatedPoisson,
+        "truncated": TruncatedLFPoisson,
+        "hurdle": HurdleCountModel,
+    }[name]
+    res = model_class(endog, exog).fit(disp=0)
+    values = list(y_values)
+
+    for which in ["prob", "prob-base"] if name == "truncated" else ["prob"]:
+        kwds = {"which": which, "y_values": y_values}
+        frame = res.get_prediction(average=True, **kwds).summary_frame()
+        assert frame.index.tolist() == values
+        assert_allclose(frame["predicted"], res.predict(**kwds).mean(0), rtol=1e-10)
+
+    # without y_values, the probabilities are those of 0, 1, 2, ...
+    frame = res.get_prediction(which="prob", average=True).summary_frame()
+    assert frame.index.tolist() == list(range(endog.max() + 1))
+
+    # the mean does not use y_values
+    frame = res.get_prediction(which="mean", average=True, y_values=[4]).summary_frame()
+    assert frame.index.tolist() == [0]
