@@ -1,0 +1,7 @@
+- ``GLMResults.get_influence`` gives corrected ``d_params``, ``dfbetas``,
+  ``d_linpred`` and ``d_fittedvalues``. They had the wrong sign with a
+  decreasing link function, for example the default link of the Gamma family,
+  and wrong values with ``freq_weights`` and, unless ``observed=False``, with
+  non-canonical links. Cook's distance was wrong in the last two cases. The
+  changes for ``GLMGam`` include the penalty. ``d_params`` and Cook's distance
+  are NaN for observations with a leverage of 1. :pr:`12702`

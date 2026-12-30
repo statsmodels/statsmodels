@@ -5058,8 +5058,12 @@ def test_get_influence_gamma_log_r():
     assert_allclose(infl.hat_matrix_diag, hat, rtol=1e-10)
     resid_std = (endog - mu) / mu / np.sqrt(res.scale * (1 - hat))
     assert_allclose(infl.resid_studentized, resid_std, rtol=1e-10)
-    cooks = resid_std**2 / 3 * hat / (1 - hat)
-    assert_allclose(infl.cooks_distance[0], cooks, rtol=1e-10)
+    # The score of an observation is (endog - mu) / mu / scale * exog
+    score_obs = ((endog - mu) / mu / res.scale)[:, None] * exog
+    d_params = score_obs @ xtwx_inv * res.scale / (1 - hat)[:, None]
+    assert_allclose(infl.d_params, d_params, rtol=1e-8)
+    cooks = np.einsum("ij,ij->i", score_obs, d_params) / 3 / (1 - hat)
+    assert_allclose(infl.cooks_distance[0], cooks, rtol=1e-8)
 
 
 def test_get_influence_observed_binomial_log_zero_weights():
@@ -5092,8 +5096,13 @@ def test_get_influence_observed_binomial_log_zero_weights():
     assert_allclose(infl.hat_matrix_diag, hat, rtol=1e-10, atol=1e-12)
     resid_std = (endog - mu) / np.sqrt(mu * (1 - mu) * (1 - hat))
     assert_allclose(infl.resid_studentized, resid_std, rtol=1e-10)
-    cooks = resid_std**2 / 4 * hat / (1 - hat)
-    assert_allclose(infl.cooks_distance[0], cooks, rtol=1e-10, atol=1e-12)
+    # The derivative of the log-likelihood with respect to the linear predictor
+    # is 1 for endog 1, those observations have influence but no leverage
+    score_obs = np.where(endog == 1, 1, -mu / (1 - mu))[:, None] * exog
+    d_params = score_obs @ xtwx_inv / (1 - hat)[:, None]
+    assert_allclose(infl.d_params, d_params, rtol=1e-8)
+    cooks = np.einsum("ij,ij->i", score_obs, d_params) / 4 / (1 - hat)
+    assert_allclose(infl.cooks_distance[0], cooks, rtol=1e-8)
 
 
 @pytest.mark.parametrize("family", ["gaussian", "inverse_gaussian"])
