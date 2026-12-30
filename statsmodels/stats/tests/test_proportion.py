@@ -1325,6 +1325,70 @@ def test_proportion_ztests():
     assert_array_less(0, res2[-1][1])  # expected should be positive
 
 
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+@pytest.mark.parametrize(
+    "count, nobs, value",
+    [
+        ([40, 60], [100, 100], 0.1),
+        ([25, 50], [50, 500], 0.1),
+        ([50, 25], [500, 50], -0.3),
+    ],
+)
+def test_proportions_ztest_nonzero_value(count, nobs, value, alternative):
+    # The null p1 - p2 = value does not imply equal proportions, so the two
+    # samples have separate variances, as in the Wald test
+    stat, pvalue = smprop.proportions_ztest(
+        count, nobs, value=value, alternative=alternative
+    )
+    p1, p2 = np.array(count) / nobs
+    var = p1 * (1 - p1) / nobs[0] + p2 * (1 - p2) / nobs[1]
+    assert_allclose(stat, (p1 - p2 - value) / np.sqrt(var), rtol=1e-12)
+    wald = smprop.test_proportions_2indep(
+        count[0],
+        nobs[0],
+        count[1],
+        nobs[1],
+        value=value,
+        method="wald",
+        alternative=alternative,
+    )
+    assert_allclose(stat, wald.statistic, rtol=1e-12)
+    assert_allclose(pvalue, wald.pvalue, rtol=1e-10)
+
+
+def test_proportions_ztest_two_sample_pooled():
+    # A null of equal proportions uses the pooled samples, and prop_var
+    # replaces the estimate for any value
+    count, nobs = np.array([25, 50]), np.array([50, 500])
+    diff = 0.5 - 0.1
+    pooled = 75 / 550
+    std = np.sqrt(pooled * (1 - pooled) * (1 / 50 + 1 / 500))
+    for value in (None, 0, 0.0):
+        stat = smprop.proportions_ztest(count, nobs, value=value)[0]
+        assert_allclose(stat, diff / std, rtol=1e-12)
+    std = np.sqrt(0.3 * 0.7 * (1 / 50 + 1 / 500))
+    stat = smprop.proportions_ztest(count, nobs, value=0.1, prop_var=0.3)[0]
+    assert_allclose(stat, (diff - 0.1) / std, rtol=1e-12)
+    # several null values
+    stat = smprop.proportions_ztest(count, nobs, value=np.array([0, 0.1]))[0]
+    expected = [smprop.proportions_ztest(count, nobs, value=v)[0] for v in (0, 0.1)]
+    assert_allclose(stat, expected, rtol=1e-12)
+
+
+def test_proportions_ztest_nonzero_value_size():
+    # exact size of the 5% test at p1 = 0.5 and p2 = 0.1; it was 0.17
+    x = np.arange(51)[:, None]
+    y = np.arange(501)
+    prob = stats.binom.pmf(x, 50, 0.5) * stats.binom.pmf(y, 500, 0.1)
+    # outcomes of negligible probability include those with zero variance
+    size = sum(
+        prob[i, j]
+        for i, j in np.argwhere(prob > 1e-7)
+        if smprop.proportions_ztest([i, j], [50, 500], value=0.4)[1] < 0.05
+    )
+    assert 0.04 < size < 0.07
+
+
 def test_proportions_ztest_more_than_two_samples():
     with pytest.raises(NotImplementedError, match="more than two samples"):
         smprop.proportions_ztest([3, 5, 7], [10, 10, 10])
@@ -3053,6 +3117,26 @@ def test_proportions_ztost_prop_var(prop_var):
     assert_allclose(res_upp, (z_upp, stats.norm.cdf(z_upp)), rtol=1e-13)
     pvalue_max = max(stats.norm.sf(z_low), stats.norm.cdf(z_upp))
     assert_allclose(pvalue, pvalue_max, rtol=1e-12)
+
+
+@pytest.mark.parametrize("low, upp", [(-0.1, 0.18), (0.05, 0.3)])
+def test_proportions_ztost_two_samples(low, upp):
+    pvalue, res_low, res_upp = smprop.proportions_ztost(
+        [20, 100], [100, 1000], low, upp
+    )
+    std = np.sqrt(0.2 * 0.8 / 100 + 0.1 * 0.9 / 1000)
+    z_low, z_upp = (0.1 - low) / std, (0.1 - upp) / std
+    assert_allclose(res_low, (z_low, stats.norm.sf(z_low)), rtol=1e-10)
+    assert_allclose(res_upp, (z_upp, stats.norm.cdf(z_upp)), rtol=1e-10)
+    assert_allclose(pvalue, max(res_low[1], res_upp[1]), rtol=1e-12)
+
+
+@pytest.mark.parametrize("prop_var", ["limits", "null"])
+def test_proportions_ztost_two_samples_prop_var(prop_var):
+    # the margins are differences with two samples, but were used as
+    # proportions
+    with pytest.raises(ValueError, match="only available for one sample"):
+        smprop.proportions_ztost([20, 100], [100, 1000], 0.05, 0.3, prop_var=prop_var)
 
 
 def test_proportions_ztost_invalid_interval_raises():
