@@ -2132,7 +2132,6 @@ class GEE(GLM):
             warnings.warn(
                 msg, SingularMatrixWarning, stacklevel=_stacklevel_outside_statsmodels()
             )
-        hm *= self.estimate_scale()
 
         return update, hm
 
@@ -2209,6 +2208,11 @@ class GEE(GLM):
         Notes
         -----
         This implementation assumes that the link is canonical.
+
+        .. versionchanged:: 0.16.0
+           The standard errors do not depend on the scale parameter. They were
+           divided by the scale, and so were wrong unless it was 1, for example
+           with the Gaussian family.
 
         .. versionchanged:: 0.16.0
            A model with a ``constraint`` raises ``NotImplementedError``.
