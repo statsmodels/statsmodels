@@ -15,6 +15,7 @@ References
 Owen, A. (2001). "Empirical Likelihood." Chapman and Hall
 """
 
+import functools
 import itertools
 import numbers
 from typing import NamedTuple
@@ -333,6 +334,33 @@ def _inside_hull(est_vect):
     """
     # a margin below the precision of the solution counts as the boundary
     return _hull_margin(est_vect) > np.sqrt(np.finfo(float).eps)
+
+
+def _bracket_limit(stat, estimate, bound):
+    """
+    Move a bound outward until it brackets a confidence limit
+
+    Parameters
+    ----------
+    stat : callable
+        The statistic less the critical value, a function of the parameter.
+    estimate : float
+        The estimate of the parameter, where `stat` is negative.
+    bound : float
+        The first bound.
+
+    Returns
+    -------
+    float
+        The first of `bound` and the bounds at 2, 4, ..., 1024 times its
+        distance from `estimate` at which `stat` is positive, or the last of
+        these if it is at none.
+    """
+    for _ in range(10):
+        if stat(bound) > 0:
+            break
+        bound = estimate + 2 * (bound - estimate)
+    return bound
 
 
 def _line_sign(endog):
@@ -1897,6 +1925,8 @@ class DescStatUV(_OptFuncts):
         ax.contour(mu_vect, var_vect, z, levels=levs)
         return fig
 
+    # the logarithm of negative weights, and differences of inf in the search
+    @np.errstate(invalid="ignore")
     def _powell_mean_var(self, opt, skew0=None, kurt0=None):
         """
         Minimize a function of the nuisance mean and variance with Powell
@@ -1933,7 +1963,10 @@ class DescStatUV(_OptFuncts):
         std = np.sqrt(var)
 
         def objective(params):
-            return opt(np.array([mean + std * params[0], var * np.exp(params[1])]))
+            llr = opt(np.array([mean + std * params[0], var * np.exp(params[1])]))
+            # Some weights can be negative where the Newton iteration does not
+            # converge.  They have no likelihood, and nan misleads the search.
+            return np.inf if np.any(self.new_weights < 0) else llr
 
         def search(start):
             res = optimize.fmin_powell(objective, start, full_output=1, disp=0)
@@ -2308,11 +2341,13 @@ class DescStatUV(_OptFuncts):
 
         upper_bound : float, optional
             Maximum value of skewness the upper limit can be.
-            Default is .99 confidence limit assuming normality.
+            Default is .99 confidence limit assuming normality, moved
+            outward until it brackets the limit.
 
         lower_bound : float, optional
             Minimum value of skewness the lower limit can be.
-            Default is .99 confidence level assuming normality.
+            Default is .99 confidence level assuming normality, moved
+            outward until it brackets the limit.
 
         Returns
         -------
@@ -2323,12 +2358,23 @@ class DescStatUV(_OptFuncts):
         -----
         If function returns f(a) and f(b) must have different signs, consider
         expanding lower and upper bounds
+
+        .. versionchanged:: 0.16.0
+
+           The default bounds are moved outward until they bracket the
+           limits.  They were not, so that this error was raised for many
+           data sets, mostly with heavier tails than the normal
+           distribution.
         """
         nobs = self.nobs
         endog = self.endog
+        estimate = skew(endog)
+        self.r0 = chi2.ppf(1 - sig, 1)
+        # the bounds and the root finders share the ends of the brackets
+        stat = functools.cache(self._ci_limits_skew)
         if upper_bound is None:
             upper_bound = (
-                skew(endog)
+                estimate
                 + 2.5
                 * (
                     (6.0 * nobs * (nobs - 1.0))
@@ -2336,9 +2382,10 @@ class DescStatUV(_OptFuncts):
                 )
                 ** 0.5
             )
+            upper_bound = _bracket_limit(stat, estimate, upper_bound)
         if lower_bound is None:
             lower_bound = (
-                skew(endog)
+                estimate
                 - 2.5
                 * (
                     (6.0 * nobs * (nobs - 1.0))
@@ -2346,9 +2393,9 @@ class DescStatUV(_OptFuncts):
                 )
                 ** 0.5
             )
-        self.r0 = chi2.ppf(1 - sig, 1)
-        llim = optimize.brentq(self._ci_limits_skew, lower_bound, skew(endog))
-        ulim = optimize.brentq(self._ci_limits_skew, skew(endog), upper_bound)
+            lower_bound = _bracket_limit(stat, estimate, lower_bound)
+        llim = optimize.brentq(stat, lower_bound, estimate)
+        ulim = optimize.brentq(stat, estimate, upper_bound)
         return llim, ulim
 
     def ci_kurt(self, sig=0.05, upper_bound=None, lower_bound=None):
@@ -2362,11 +2409,13 @@ class DescStatUV(_OptFuncts):
 
         upper_bound : float, optional
             Maximum value of kurtosis the upper limit can be.
-            Default is .99 confidence limit assuming normality.
+            Default is .99 confidence limit assuming normality, moved
+            outward until it brackets the limit.
 
         lower_bound : float, optional
             Minimum value of kurtosis the lower limit can be.
-            Default is .99 confidence limit assuming normality.
+            Default is .99 confidence limit assuming normality, moved
+            outward until it brackets the limit.
 
         Returns
         -------
@@ -2375,44 +2424,53 @@ class DescStatUV(_OptFuncts):
 
         Notes
         -----
-        For small n, upper_bound and lower_bound may have to be
-        provided by the user.  Consider using test_kurt to find
-        values close to the desired significance level.
-
         If function returns f(a) and f(b) must have different signs, consider
-        expanding the bounds.
+        expanding the bounds.  Consider using test_kurt to find values close
+        to the desired significance level.
+
+        .. versionchanged:: 0.16.0
+
+           The default bounds are moved outward until they bracket the
+           limits.  They were not, so that this error was raised for many
+           data sets, mostly with heavier tails than the normal
+           distribution.
         """
         endog = self.endog
         nobs = self.nobs
-        if upper_bound is None:
-            upper_bound = kurtosis(endog) + (
-                2.5
-                * (
-                    2.0
-                    * (
-                        (6.0 * nobs * (nobs - 1.0))
-                        / ((nobs - 2.0) * (nobs + 1.0) * (nobs + 3.0))
-                    )
-                    ** 0.5
-                )
-                * (((nobs**2.0) - 1.0) / ((nobs - 3.0) * (nobs + 5.0))) ** 0.5
-            )
-        if lower_bound is None:
-            lower_bound = kurtosis(endog) - (
-                2.5
-                * (
-                    2.0
-                    * (
-                        (6.0 * nobs * (nobs - 1.0))
-                        / ((nobs - 2.0) * (nobs + 1.0) * (nobs + 3.0))
-                    )
-                    ** 0.5
-                )
-                * (((nobs**2.0) - 1.0) / ((nobs - 3.0) * (nobs + 5.0))) ** 0.5
-            )
+        estimate = kurtosis(endog)
         self.r0 = chi2.ppf(1 - sig, 1)
-        llim = optimize.brentq(self._ci_limits_kurt, lower_bound, kurtosis(endog))
-        ulim = optimize.brentq(self._ci_limits_kurt, kurtosis(endog), upper_bound)
+        # the bounds and the root finders share the ends of the brackets
+        stat = functools.cache(self._ci_limits_kurt)
+        if upper_bound is None:
+            upper_bound = estimate + (
+                2.5
+                * (
+                    2.0
+                    * (
+                        (6.0 * nobs * (nobs - 1.0))
+                        / ((nobs - 2.0) * (nobs + 1.0) * (nobs + 3.0))
+                    )
+                    ** 0.5
+                )
+                * (((nobs**2.0) - 1.0) / ((nobs - 3.0) * (nobs + 5.0))) ** 0.5
+            )
+            upper_bound = _bracket_limit(stat, estimate, upper_bound)
+        if lower_bound is None:
+            lower_bound = estimate - (
+                2.5
+                * (
+                    2.0
+                    * (
+                        (6.0 * nobs * (nobs - 1.0))
+                        / ((nobs - 2.0) * (nobs + 1.0) * (nobs + 3.0))
+                    )
+                    ** 0.5
+                )
+                * (((nobs**2.0) - 1.0) / ((nobs - 3.0) * (nobs + 5.0))) ** 0.5
+            )
+            lower_bound = _bracket_limit(stat, estimate, lower_bound)
+        llim = optimize.brentq(stat, lower_bound, estimate)
+        ulim = optimize.brentq(stat, estimate, upper_bound)
         return llim, ulim
 
 

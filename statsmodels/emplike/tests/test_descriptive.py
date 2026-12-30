@@ -16,6 +16,7 @@ from statsmodels.emplike.descriptive import (
     DescStatMV,
     DescStatUV,
     EmpLikeTestResult,
+    _bracket_limit,
     _concordance,
     _corr_start,
     _corr_tilt_start,
@@ -510,6 +511,58 @@ def test_ci_skew_kurt_unit_variance(attr, moment):
         assert_allclose(res.llr, stats.chi2.ppf(0.95, 1), rtol=1e-6)
         # the limit is the moment of the reweighted data
         assert_allclose(weighted_moments(x, res.weights)[moment], limit, rtol=1e-6)
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize(
+    "attr, test, moment, nobs, seed",
+    [
+        ("ci_skew", "test_skew", 2, 30, 0),
+        ("ci_kurt", "test_kurt", 3, 30, 3),
+    ],
+)
+def test_ci_default_bounds_skewed(attr, test, moment, nobs, seed, sign):
+    # The default bounds, for normal data, did not bracket the limits, so that
+    # a ValueError was raised
+    x = sign * np.random.default_rng(seed).standard_exponential(nobs)
+    desc = DescStat(x)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ci = getattr(desc, attr)()
+    assert ci[0] < weighted_moments(x, np.full(nobs, 1 / nobs))[moment] < ci[1]
+    for limit in ci:
+        res = getattr(desc, test)(limit, return_weights=True)
+        assert_allclose(res.llr, stats.chi2.ppf(0.95, 1), rtol=1e-5)
+        assert_allclose(weighted_moments(x, res.weights)[moment], limit, rtol=1e-6)
+
+
+def test_bracket_limit():
+    calls = []
+
+    def stat(value):
+        calls.append(value)
+        return abs(value - 1.0) - 5.0
+
+    # a bound that brackets the limit is kept
+    assert _bracket_limit(stat, 1.0, 7.0) == 7.0
+    assert calls == [7.0]
+    # the distance from the estimate is doubled, on either side
+    assert _bracket_limit(stat, 1.0, 3.0) == 9.0
+    assert _bracket_limit(stat, 1.0, -1.0) == -7.0
+    # it stops if there is no limit
+    assert _bracket_limit(lambda value: -1.0, 0.0, 1.0) == 1024.0
+
+
+def test_skew_negative_weights():
+    # Weights were negative where the Newton iteration did not converge, and
+    # the search stopped there with a statistic of nan
+    x = np.random.default_rng(0).standard_exponential(300)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(x).test_skew(1.51, return_weights=True)
+    assert np.isfinite(res.llr)
+    assert res.weights.min() > 0
+    assert_allclose(weighted_moments(x, res.weights)[2], 1.51, rtol=1e-6)
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib and monkeypatches Axes.contour")
