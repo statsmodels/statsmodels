@@ -806,6 +806,11 @@ class RLMResults(base.LikelihoodModelResults):
         >>> res = sm.RLM(data.endog, exog).fit()
         >>> pred = res.get_prediction(exog.iloc[:3])
         >>> frame = pred.summary_frame(alpha=0.05)
+        >>> print(frame.round(3))
+             mean  mean_se  mean_ci_lower  mean_ci_upper
+        0  38.950    1.466         36.076         41.823
+        1  39.078    1.505         36.128         42.027
+        2  32.823    1.116         30.636         35.009
         """
         from statsmodels.base._prediction_inference import (
             PredictionResultsMean,
