@@ -2680,3 +2680,17 @@ def test_start_params_arma(monkeypatch):
     arma = SimpleNamespace(is_stationary=False, is_invertible=True)
     monkeypatch.setattr(tbats, "hannan_rissanen", lambda *args, **kwargs: (arma, None))
     assert mod._arma_start(params) == []
+
+
+def test_bootstrap_missing_values():
+    # The missing residuals are not drawn
+    endog = np.array(DATA["elec"][:60], dtype=float)
+    endog[[10, 20, 30]] = np.nan
+    mod = TBATSModel(
+        endog, initialization_method="known", initial_state=[float(endog[0])]
+    )
+    res = mod.smooth([0.3])
+    pred = res.get_forecast(
+        5, method="simulated", bootstrap=True, simulate_repetitions=200, rng=0
+    )
+    assert np.all(np.isfinite(pred.conf_int()))
