@@ -722,18 +722,23 @@ def test_start_params_long_series():
 
 @pytest.mark.parametrize(("noise", "alpha"), [(20.0, 0.1), (0.05, 1.0)])
 def test_start_params_likelihood(noise, alpha):
-    # The start values are those with the larger likelihood: a small alpha for
-    # a level that is hidden by noise, and 1 for a random walk
+    # The start values are those with the larger marginal likelihood: a small
+    # alpha for a level that is hidden by noise, and 1 for a random walk
     rng = np.random.default_rng(0)
     endog = 100 + np.cumsum(rng.standard_normal(200)) + noise * rng.standard_normal(200)
     kwargs = {"periods": [12], "harmonics": [2], "trend": True, "damped_trend": True}
     mod = TBATSModel(endog, **kwargs)
     start = mod.start_params
-    expected = np.r_[alpha, 0.1 * alpha, 0.98, np.full(2, 0.01 * alpha)]
-    assert_allclose(start, expected, rtol=1e-12)
+    # The smoothing parameters are shrunk together until they are admissible
+    scale = start[0] / alpha
+    assert 0 < scale <= 1
+    expected = np.r_[alpha, 0.1 * alpha, np.full(2, 0.01 * alpha)]
+    assert_allclose(np.delete(start, 2), scale * expected, rtol=1e-12)
+    assert_equal(start[2], 0.98)
     other = 1.1 - alpha
     expected = np.r_[other, 0.1 * other, 0.98, np.full(2, 0.01 * other)]
-    assert mod.loglike(start) > mod.loglike(expected)
+    with mod._marginal_likelihood():
+        assert mod.loglike(start) > mod.loglike(expected)
 
 
 def test_start_params_box_cox_short_series():
@@ -764,7 +769,8 @@ def test_start_params_box_cox_short_series():
         # The estimates of a series this short can be on the admissible limit
         warnings.simplefilter("ignore", EstimationWarning)
         res = mod.fit(disp=False)
-    assert res.llf >= mod.loglike(start)
+    with mod._marginal_likelihood():
+        assert mod.loglike(res.params) >= mod.loglike(start)
     assert 0 <= res.params[0] <= 1
 
 
@@ -776,39 +782,191 @@ def _estimation_warnings(func):
 
 
 def test_fit_on_limit():
-    # The likelihood of independent noise increases as alpha falls to the
-    # limit of -0.01
+    # The likelihood of independent noise, maximized with respect to the seed
+    # state, increases as alpha falls to the limit of -0.01. The marginal
+    # likelihood does not, and the estimate is not on a limit that is a
+    # tolerance, so there is no warning.
     endog = 10 + np.random.default_rng(5).standard_normal(100)
     mod = TBATSModel(endog)
-    llf = [mod.loglike([alpha]) for alpha in (0.0, -0.005, -0.0099)]
-    assert np.all(np.diff(llf) > 0)
+    alphas = (0.0, -0.005, -0.0099)
+    assert np.all(np.diff([mod.loglike([alpha]) for alpha in alphas]) > 0)
+    model = TBATSModel(endog, check_admissible=False)
+    with model._marginal_likelihood():
+        assert np.all(np.diff([model.loglike([alpha]) for alpha in alphas]) < 0)
     res, record = _estimation_warnings(lambda: mod.fit(disp=False))
-    assert len(record) == 1
-    assert "on the limit of the admissible" in str(record[0].message)
-    assert record[0].filename == __file__
+    assert not record
+    assert res.params[0] > -1e-3
     # The model is left at the estimates
     assert_allclose(mod["g", 0, 0], res.params[0])
+    # Estimates with fixed seed states can be on the limit
+    mod = TBATSModel(endog, initialization_method="start")
+    limit = np.expm1(np.log(10) / 100)
+    _, record = _estimation_warnings(lambda: mod._warn_on_limit([-0.999 * limit]))
+    assert len(record) == 1
+    assert "on the limit of the admissible" in str(record[0].message)
+    _, record = _estimation_warnings(lambda: mod._warn_on_limit([0.5]))
+    assert not record
     # Without the limit there is nothing to warn about
-    mod = TBATSModel(endog, check_admissible=False)
-    fit_kwargs = {"method": "nm", "maxiter": 5, "warn_convergence": False}
-    _, record = _estimation_warnings(lambda: mod.fit(disp=False, **fit_kwargs))
+    mod = TBATSModel(endog, initialization_method="start", check_admissible=False)
+    _, record = _estimation_warnings(lambda: mod._warn_on_limit([-limit]))
     assert not record
-    # A maximum inside of the limit
-    mod = TBATSModel(DATA["macro"])
-    _, record = _estimation_warnings(lambda: mod.fit(disp=False))
-    assert not record
+
+
+def _marginal_reference(mod, params):
+    # The likelihood of y without the seed states: with the errors
+    # e = L^{-1} (y - X0 x0) of the recursion, X = L^{-1} X0 and a basis N of
+    # the space orthogonal to X, that of N'e, times |X'X|^{-1/2}
+    mod.loglike(params)
+    w, F, g = (np.array(a) for a in mod._innovations_matrices())
+    y = mod.ssm.endog[0]
+    n, k = y.shape[0], mod.k_seed_states
+    e = _innovations_errors(y, w, F, g, np.zeros(w.shape[0]))
+    X = np.column_stack(
+        [
+            -_innovations_errors(np.zeros(n), w, F, g, np.eye(w.shape[0])[i])
+            for i in range(k)
+        ]
+    )
+    u, s, _ = np.linalg.svd(X)
+    rank = np.sum(s > 1e-9 * s[0])
+    resid = u[:, rank:].T @ e
+    n -= rank
+    llf = norm.logpdf(resid, scale=np.sqrt(resid @ resid / n)).sum()
+    llf -= np.log(s[:rank]).sum()
+    if mod.box_cox:
+        nobs = y.shape[0]
+        llf += (params[0] - 1) * np.log(mod.endog).sum() * n / nobs
+    return llf, rank
+
+
+@pytest.mark.parametrize(
+    "model, kwargs",
+    [
+        (TBATSModel, {}),
+        (TBATSModel, {"trend": True, "order": (1, 1)}),
+        (TBATSModel, {"periods": [12], "harmonics": [3], "box_cox": True}),
+        # The second harmonic of 12 is the first of 6
+        (TBATSModel, {"periods": [12, 6], "harmonics": [2, 2]}),
+        (BATSModel, {"periods": [12], "trend": True, "damped_trend": True}),
+        (BATSModel, {"periods": [12, 4], "box_cox": True}),
+        (BATSModel, {"periods": [4, 7]}),
+    ],
+)
+def test_marginal_likelihood(model, kwargs):
+    endog = DATA["elec"][:80]
+    mod = model(endog, **kwargs)
+    params = mod.start_params
+    expected, rank = _marginal_reference(mod, params)
+    assert_equal(mod._seed_rank(), rank)
+    profile = mod.loglike(params)
+    with mod._marginal_likelihood():
+        actual = mod.loglike(params)
+        score = approx_fprime(params, mod.loglike, centered=True)
+        complex_score = approx_fprime_cs(params, mod.loglike)
+    assert_allclose(actual, expected, rtol=1e-8)
+    assert_allclose(np.squeeze(complex_score), np.squeeze(score), rtol=1e-4, atol=1e-3)
+    # Outside of fit, the likelihood is that at the least squares seed states
+    assert_allclose(mod.loglike(params), profile, rtol=1e-14)
+    # A variance that is a parameter is estimated by the concentrated scale
+    free = model(endog, concentrate_scale=False, **kwargs)
+    scale = mod.filter(params, cov_type="none").scale
+    with free._marginal_likelihood():
+        assert_allclose(free.loglike(np.r_[params, scale]), actual, rtol=1e-10)
+        for factor in (0.98, 1.02):
+            assert free.loglike(np.r_[params, factor * scale]) < actual
+
+
+@pytest.mark.parametrize("model", [TBATSModel, BATSModel])
+def test_fit_marginal_likelihood(model):
+    # The estimates are a maximum of the marginal likelihood, inside of the
+    # unit circle, close to the parameters of the simulated data
+    rng = np.random.default_rng(0)
+    n, gamma = 240, 0.1
+    season = 5 * np.cos(2 * np.pi * np.arange(12) / 12)
+    level, endog = 100.0, np.empty(n)
+    for t in range(n):
+        e = rng.standard_normal()
+        endog[t] = level + season[t % 12] + e
+        level += 0.3 * e
+        season[t % 12] += gamma * e
+    kwargs = {"harmonics": [5]} if model is TBATSModel else {}
+    mod = model(endog, periods=[12], **kwargs)
+    res = mod.fit(disp=False)
+    params = np.asarray(res.params)
+    assert mod._largest_modulus() < 1 + 1e-4
+    assert_allclose(params[0], 0.3, atol=0.15)
+    if model is BATSModel:
+        assert_allclose(params[1], gamma, atol=0.1)
+    with mod._marginal_likelihood():
+        best = mod.loglike(params)
+        for step in 0.02 * np.vstack([np.eye(params.size), -np.eye(params.size)]):
+            assert mod.loglike(params + step) < best
+    assert_allclose(res.llf, mod.loglike(params))
+    # The Hessian of the marginal likelihood gives the standard errors. That of
+    # an estimate on the unit circle, as here with TBATS, can be missing.
+    variances = np.diag(res.cov_params_approx)
+    assert 0 < variances[0] < 0.1**2
+    if model is BATSModel:
+        assert 0 < variances[1] < 0.1**2
+    assert mod.check_admissible
+
+
+def test_fit_start_params_outside_unit_circle():
+    # Only zeros of alpha and beta with different signs can be admissible by
+    # shrinking both, where the optimizers stay
+    mod = TBATSModel(DATA["macro"], trend=True, damped_trend=True)
+    params = np.array([1.2123, -0.018, 0.9958])
+    mod._update_matrices(params)
+    assert mod._largest_modulus() > 1.01
+    assert np.isfinite(mod.loglike(params))
+    res = mod.fit(params, disp=False)
+    assert_allclose(res.llf, mod.fit(disp=False).llf, atol=0.1)
+
+
+def test_start_params_fast_season():
+    # A seasonal pattern that changes quickly is a second maximum, which the
+    # small start values of gamma do not reach
+    rng = np.random.default_rng(1)
+    n = 108
+    season = np.array([4.0, 1.0, -3.0, -2.0])
+    endog = np.empty(n)
+    for t in range(n):
+        e = rng.standard_normal()
+        endog[t] = 50 + season[t % 4] + e
+        season[t % 4] += 0.9 * e
+    mod = BATSModel(endog, periods=[4])
+    assert_equal(mod.start_params[1], 0.6)
+    res = mod.fit(disp=False)
+    assert res.params[1] > 0.7
 
 
 @pytest.mark.parametrize("fast_fit", [True, False])
 def test_tbats_select_on_limit(fast_fit):
-    # One warning, for the selected model and not for each candidate
+    # The bound of the default estimates is not a tolerance, so there is no
+    # warning, for the candidates either
     endog = 10 + np.random.default_rng(5).standard_normal(100)
     sel, record = _estimation_warnings(
         lambda: tbats_select(endog, box_cox=False, arma_errors=False, fast_fit=fast_fit)
     )
     assert len(sel.candidates) == 3
-    assert sel.model._on_admissible_limit()
-    assert len(record) == 1
+    assert not record
+
+
+@pytest.mark.parametrize("select", [tbats_select, bats_select])
+def test_select_without_seasonality(select):
+    # Without seasonality in the data, the selected model has none, and with it
+    # the model has
+    rng = np.random.default_rng(3)
+    endog = np.cumsum(rng.standard_normal(96)) + 100
+    kwargs = {"box_cox": False, "trend": False, "arma_errors": False}
+    sel = select(endog, [12], **kwargs)
+    assert set(sel.candidates["seasonal"]) == {False, True}
+    assert not sel.model.seasonal
+    assert sel.model.k_seed_states == 1
+    endog += 5 * np.cos(2 * np.pi * np.arange(96) / 12)
+    sel = select(endog, [12], period_names=["year"], **kwargs)
+    assert sel.model.seasonal
+    assert_equal(sel.model.period_names, ["year"])
 
 
 def test_fit():
@@ -1375,7 +1533,7 @@ def test_start_initialization():
     mod = TBATSModel(endog, initialization_method="start", **kwargs)
     # The least squares seed states at start_params
     concentrated = TBATSModel(endog, **kwargs)
-    concentrated.update(concentrated.start_params)
+    concentrated.update(mod.start_params)
     seeds = np.asarray(concentrated._seed_states)
     assert_allclose(mod._start_seeds, seeds, rtol=1e-12)
     # They do not change with the parameters, and the loglikelihood is that of
@@ -1492,8 +1650,8 @@ def test_tbats_select():
     candidates = sel.candidates
     # No trend, a trend, a damped trend, and one with ARMA errors at most
     assert_equal(
-        list(candidates.columns[:5]),
-        ["box_cox", "trend", "damped_trend", "harmonics", "order"],
+        list(candidates.columns),
+        ["seasonal", "box_cox", "trend", "damped_trend", "harmonics", "order", "aic"],
     )
     assert len(candidates) in (3, 4)
     assert_equal(list(candidates["trend"][:3]), [False, True, True])
@@ -1531,12 +1689,12 @@ def test_tbats_select_fast(candidate_initialization):
         disp=False,
     )
     assert_allclose(candidates["aic"][1], expected.aic, rtol=1e-10)
-    # The selected model is refit with concentrated seed states, which are
-    # the best seed states at the same parameters, by the default optimizer
+    # The selected model is refit with concentrated seed states by the default
+    # optimizer. The likelihood of fixed seed states has a wider limit.
     res = sel.results
     assert res.model.initialization_method == "concentrated"
     assert [stage["method"] for stage in res.mle_retvals["stages"]] == ["lbfgs"]
-    assert res.aic <= candidates["aic"].min() + 1e-8
+    assert_allclose(res.aic, candidates["aic"].min(), atol=3)
     best = candidates.iloc[int(np.argmin(candidates["aic"]))]
     assert (res.model.trend, res.model.damped_trend, res.model.order) == (
         best["trend"],
@@ -1733,11 +1891,12 @@ def test_tbats_select_harmonics():
     # Each period starts at one harmonic, then the search starts at the
     # largest number, period by period
     harmonics = list(candidates["harmonics"])
-    assert harmonics[:2] == [(1, 1), (2, 1)]
-    assert harmonics[2][1] == 2
-    assert all(k <= 2 for pair in harmonics for k in pair)
-    # The selected model is refit, which can only improve its fit
-    assert sel.results.aic <= candidates["aic"].min() + 1e-8
+    assert harmonics[:3] == [None, (1, 1), (2, 1)]
+    assert harmonics[3][1] == 2
+    assert all(k <= 2 for pair in harmonics[1:] for k in pair)
+    # The selected model is refit. Its objective is the marginal likelihood, so
+    # the AIC can change in either direction, by little
+    assert_allclose(sel.results.aic, candidates["aic"].min(), atol=1)
     # A model with ARMA errors starts from the selected model, which it
     # nests, so it is worse by at most the penalty of its parameters
     last = candidates.iloc[-1]
@@ -1818,7 +1977,8 @@ def test_distinct_harmonics(periods, expected):
 def test_tbats_select_distinct_harmonics():
     sel = _select_quick(DATA["elec"], periods=[4, 12])
     # Harmonic 3 of 12 is harmonic 1 of 4
-    assert max(k for _, k in sel.candidates["harmonics"]) <= 2
+    seasonal = sel.candidates[sel.candidates["seasonal"]]
+    assert max(k for _, k in seasonal["harmonics"]) <= 2
 
 
 @pytest.mark.skipif(PYTHON_IMPL_WASM, reason="no subprocesses in Pyodide")
@@ -1881,10 +2041,11 @@ def test_tbats_select_max_harmonics(monkeypatch):
 
 def test_tbats_select_harmonics_order():
     sel = _select_quick(DATA["macro"], periods=[12], trend=True, damped_trend=False)
-    harmonics = [k for (k,) in sel.candidates["harmonics"]]
-    # The quarterly GDP has no period of 12
+    seasonal = sel.candidates[sel.candidates["seasonal"]]
+    harmonics = [k for (k,) in seasonal["harmonics"]]
     assert harmonics[:3] == [1, 2, 4]
-    assert sel.model.harmonics[0] < 5
+    # The quarterly GDP has no period of 12
+    assert not sel.model.seasonal
 
 
 def test_tbats_select_arma_without_periods():
@@ -2075,11 +2236,14 @@ def test_bats_r_known(name):
 
 @pytest.mark.parametrize("name", ["usacc_trend", "multi_7_30"])
 def test_bats_r_fit(name):
-    # The seed states are estimated by least squares, so the fit reaches at
-    # least the likelihood of R
-    endog, kwargs, _, _ = _bats_spec(name)
-    res = BATSModel(endog, **kwargs).fit(disp=False)
-    assert res.llf > _r_llf(RESULTS_BATS_R[name], endog.shape[0])
+    # The marginal likelihood is at least that of R's estimates, with smoothing
+    # parameters moved inside of the unit circle
+    endog, kwargs, params, _ = _bats_spec(name)
+    mod = BATSModel(endog, **kwargs)
+    res = mod.fit(disp=False)
+    with mod._marginal_likelihood():
+        params = mod._shrink_to_admissible(params)
+        assert mod.loglike(res.params) > mod.loglike(params)
     # As in R, the seed states of each period sum to zero, which does not
     # change the likelihood
     seeds = np.asarray(res.initial_state)
@@ -2184,11 +2348,8 @@ def test_bats_select():
     assert isinstance(res.model, BATSModel)
     assert_equal(res.model.periods, [12])
     assert sel.candidates["harmonics"].isna().all()
-    # forecast::bats selects BATS(1, {0,0}, 0.848, {12}); its AIC counts
-    # the same parameters and seed states
-    nobs = endog.shape[0]
-    r_aic = r["aic"] + nobs * (np.log(2 * np.pi) + 1 - np.log(nobs))
-    assert res.aic < r_aic + 1e-6
+    # The model of forecast::bats has the same seasonality
+    assert "{12}" in r["name"]
     quick = bats_select(endog, box_cox=False, trend=False, arma_errors=False)
     assert quick.results._model_name() == "BATS(1, {0,0}, -, {12})"
 

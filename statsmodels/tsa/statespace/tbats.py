@@ -5,6 +5,7 @@ Author: Leoyzen Liu
 License: Simplified-BSD
 """
 
+from contextlib import contextmanager
 from copy import copy
 import warnings
 
@@ -48,7 +49,7 @@ from statsmodels.tsa.statespace.tools import (
 )
 
 from ._tbats import _innovations_errors as _compiled_innovations_errors
-from .innovations import InnovationsMLEModel
+from .innovations import _UNIT_CIRCLE_GROWTH, InnovationsMLEModel
 from .kalman_filter import (
     MEMORY_CONSERVE,
     MEMORY_NO_FILTERED_COV,
@@ -84,6 +85,10 @@ _SHRINK_FACTORS = (1.0, 1 - 1e-6, 0.999, 0.99, 0.9, *0.5 ** np.arange(1, 11), 0.
 _START_ALPHA = (0.1, 1.0)
 _START_BETA_RATIO = 0.1
 _START_GAMMA_RATIO = 0.01
+# The values of alpha to start from, with larger values of gamma, for a
+# seasonal pattern that changes quickly. The likelihood can have a second
+# maximum there.
+_START_ALPHA_SEASONAL = (0.1, 0.3, 0.6)
 # The tolerance of the parameters, on their scales, of the quick fits of the
 # candidate models in the selection
 _SCREEN_XTOL = 0.01
@@ -202,7 +207,30 @@ def _innovations_errors(y, w, F, g, x0):
     return errors
 
 
-def _innovations_loglike(model, params, errors=_innovations_errors, update=True):
+def _solve_seeds(regressors, y_tilde, rank):
+    # The least squares seed states, and half of the log of the determinant of
+    # X'X on the space that the regressors X identify, which has dimension
+    # rank: the columns of a BATS model are collinear for any parameters
+    if not (np.iscomplexobj(regressors) or np.iscomplexobj(y_tilde)):
+        solver = QRSVD(regressors)
+        with np.errstate(divide="ignore"):
+            log_det = np.sum(np.log(solver.singular_values[:rank]))
+        return solver.solve(y_tilde), log_det
+    # Solve without conjugation, so that the seed states are analytic in the
+    # parameters, as complex-step differentiation requires, in a real basis of
+    # the directions that the regressors identify
+    _, s, vt = np.linalg.svd(np.real(regressors), full_matrices=False)
+    keep = s > default_rcond(*regressors.shape) * s[0]
+    basis = vt[keep].T / s[keep]
+    w = regressors @ basis
+    cross = w.T @ w
+    log_det = np.sum(np.log(s[keep])) + 0.5 * np.log(np.linalg.det(cross))
+    return basis @ np.linalg.solve(cross, w.T @ y_tilde), log_det
+
+
+def _innovations_loglike(
+    model, params, errors=_innovations_errors, update=True, marginal=False
+):
     r"""
     Loglikelihood of a TBATS model from the recursion of the errors
 
@@ -222,6 +250,8 @@ def _innovations_loglike(model, params, errors=_innovations_errors, update=True)
     update : bool, optional
         Whether to put the parameters into the matrices of the model and to
         check that it is admissible. False if the caller has done it.
+    marginal : bool, optional
+        Whether to return the marginal loglikelihood, see the Notes.
 
     Returns
     -------
@@ -237,6 +267,14 @@ def _innovations_loglike(model, params, errors=_innovations_errors, update=True)
     recursion gives :math:`\tilde{y}_t`, the concentrated seed states are
     the least squares coefficients of :math:`\\tilde{y}_t` on the rows
     :math:`w' D^{t-1}`, and the errors follow without a second pass.
+
+    With a flat prior of the seed states, the marginal likelihood of a model
+    with r seed states and regressors X of these rows is that of n - r
+    observations with the same sum of squared errors, times
+    :math:`|X'X|^{-1/2}`. It is the restricted likelihood of a regression with
+    correlated errors. A variance that is a parameter is not integrated: the
+    loglikelihood is lower than its largest value by the same amount as the
+    concentrated likelihood, so that the estimate is the concentrated scale.
     """
     if update:
         model._update_matrices(params)
@@ -259,22 +297,26 @@ def _innovations_loglike(model, params, errors=_innovations_errors, update=True)
         regressors = regressors[:, : x0.shape[0]]
     else:
         regressors = regressors[:, : model.k_seed_states]
-        if np.iscomplexobj(regressors) or np.iscomplexobj(y_tilde):
-            # Without conjugation, so that the seed states are analytic
-            x0 = np.linalg.solve(regressors.T @ regressors, regressors.T @ y_tilde)
-        else:
-            x0 = QRSVD(regressors).solve(y_tilde)
+        rank = model._seed_rank()
+        x0, log_det = _solve_seeds(regressors, y_tilde, rank)
     resid = y_tilde - regressors @ x0
 
     burn = model.ssm.loglikelihood_burn
     resid = resid[burn:]
     nobs = resid.shape[0]
     sse = np.sum(resid**2)
-    if model.concentrate_scale:
-        scale = sse / nobs
-        return -0.5 * nobs * (np.log(2 * np.pi) + np.log(scale) + 1)
-    scale = params[-1]
-    return -0.5 * nobs * np.log(2 * np.pi * scale) - 0.5 * sse / scale
+    concentrated = -0.5 * nobs * (np.log(2 * np.pi) + np.log(sse / nobs) + 1)
+    llf = concentrated
+    if not model.concentrate_scale:
+        scale = params[-1]
+        llf = -0.5 * nobs * np.log(2 * np.pi * scale) - 0.5 * sse / scale
+    if marginal:
+        n = nobs - rank
+        llf = llf - concentrated - log_det
+        llf = llf - 0.5 * n * (np.log(2 * np.pi) + np.log(sse / n) + 1)
+        if np.isnan(llf):
+            return -np.inf
+    return llf
 
 
 def _plot_index(index):
@@ -384,7 +426,8 @@ class TBATSModel(InnovationsMLEModel):
         How the initial (seed) states are set. "concentrated" (the default)
         computes them by least squares at each set of parameters, as in
         De Livera, Hyndman and Snyder (2011), so that the likelihood is
-        concentrated with respect to them. "start" computes them by least
+        concentrated with respect to them, and `fit` maximizes their marginal
+        likelihood, see the Notes. "start" computes them by least
         squares once, at `start_params`, and keeps them fixed, as R's
         ``forecast::tbats`` does at its own start values: fits are faster, but
         the likelihood is lower. With the Box-Cox
@@ -410,7 +453,8 @@ class TBATSModel(InnovationsMLEModel):
         Whether the loglikelihood is -inf at parameters for which the model
         is not forecastable, that is, at which an eigenvalue of the discount
         matrix :math:`D = F - g w'` grows by more than a factor of 10 over
-        the sample, :math:`|\lambda|^{n} > 10`. Default is True.
+        the sample, :math:`|\lambda|^{n} > 10`. `fit` with the concentrated
+        initialization restricts them to the unit circle. Default is True.
     period_names : sequence of str, optional
         The names of the seasonal periods, used in the parameter and state
         names. Default is "seasonal" for one period and "seasonal1",
@@ -463,23 +507,31 @@ class TBATSModel(InnovationsMLEModel):
     model is not forecastable (see `check_admissible`). ``phi`` is restricted
     to (0.8, 1).
 
-    With the concentrated initialization, the seed states can use an
-    eigenvalue of :math:`D` with a modulus above 1 to fit the first
-    observations better, so the likelihood often increases up to the limit of
-    `check_admissible`, and the estimates end on it. `fit` then issues an
-    ``EstimationWarning``: the estimates depend on the limit, which is a
-    tolerance and not a property of the data, and their standard errors, which
-    assume a maximum inside of the limit, are not reliable. The limit is
-    tighter for a longer sample, so estimates on it are not admissible if the
-    model is applied to more observations.
+    With the concentrated initialization, `fit` maximizes the marginal
+    likelihood of the parameters, which integrates the seed states with a flat
+    prior, over the parameters for which the eigenvalues of :math:`D` are not
+    outside of the unit circle. It is the restricted likelihood (REML) of a
+    regression on the seed states. The likelihood that is maximized with
+    respect to the seed states, as in [1]_, often has no maximum: with
+    eigenvalues outside of the circle, the seed states can fit the first
+    observations, and it increases up to any limit on the eigenvalues. Its
+    estimates of the seasonal smoothing parameters are then too small or
+    negative, and its forecast intervals too narrow.
+
+    Estimates can be on the unit circle, for example with a seasonal smoothing
+    parameter of zero, which is a seasonal pattern that does not change. Their
+    standard errors assume a maximum inside of it and are not reliable.
 
     The model is written in the innovations form and filtered with the
     Kalman filter. The likelihood includes the Jacobian
     of the Box-Cox transformation, so it is the likelihood of the
-    untransformed `endog`. With the concentrated initialization, the
-    likelihood is the profile likelihood with respect to the seed states,
-    which are counted as parameters in ``df_model`` (and so in the
-    information criteria).
+    untransformed `endog`. With the concentrated initialization, `loglike`
+    and the ``llf`` of the results are the likelihood at the least squares
+    seed states, which are counted as parameters in ``df_model`` (and so in the
+    information criteria). They can be compared between models with different
+    seed states, unlike the marginal likelihood, which the objective in
+    ``mle_retvals`` is. Parameters other than the estimates can have a larger
+    ``llf``.
 
     The R function ``forecast::tbats`` [2]_ estimates the same model. With
     the same parameters and seed states, the errors, likelihood and
@@ -529,6 +581,8 @@ class TBATSModel(InnovationsMLEModel):
         dates=None,
         freq=None,
     ):
+        # Whether loglike is the marginal likelihood, see _marginal_likelihood
+        self._marginal = False
         # Model options
         self.trend = bool_like(trend, "trend")
         self.damped_trend = bool_like(damped_trend, "damped_trend")
@@ -737,6 +791,13 @@ class TBATSModel(InnovationsMLEModel):
     # The seasonal components, trigonometric in TBATS
     _n_gamma = 2
     _name = "TBATS"
+    # The larger start values of gamma
+    _start_gamma = (0.02, 0.08)
+
+    def _fast_gamma(self, alpha, gamma):
+        # gamma1 changes the seasonal pattern in the current period, and
+        # gamma2 only later
+        return [gamma, _START_GAMMA_RATIO * alpha] * self.k_periods
 
     def _period_specs(self):
         # The period and number of harmonics of each seasonal component
@@ -939,15 +1000,32 @@ class TBATSModel(InnovationsMLEModel):
                 )
                 margin = 0.01 * (upper - lower)
                 params.append(np.clip(lmbda, lower + margin, upper - margin))
+        starts = [
+            (alpha, [_START_GAMMA_RATIO * alpha] * self.k_gamma)
+            for alpha in _START_ALPHA
+        ]
+        if self.seasonal and self.initialization_method == "concentrated":
+            starts += [
+                (alpha, self._fast_gamma(alpha, gamma))
+                for alpha in _START_ALPHA_SEASONAL
+                for gamma in self._start_gamma
+            ]
+        with self._marginal_likelihood():
+            return self._best_start(params, starts)
+
+    def _best_start(self, params, starts):
+        # The start parameters with the largest likelihood. params are those
+        # before alpha, and starts has alpha and the gammas of each trial.
+        endog = self.endog[:, 0]
         best, best_llf = None, -np.inf
-        for alpha in _START_ALPHA:
+        for alpha, gamma in starts:
             trial = [*params, alpha]
             if self.trend:
                 trial.append(_START_BETA_RATIO * alpha)
             if self.damped_trend:
                 # As in ETSModel
                 trial.append(0.98)
-            trial += [_START_GAMMA_RATIO * alpha] * self.k_gamma
+            trial += gamma
             trial += [0.0] * sum(self.order)
             if not self.concentrate_scale:
                 trial.append(1.0 if self.box_cox else np.nanvar(endog))
@@ -1126,6 +1204,52 @@ class TBATSModel(InnovationsMLEModel):
         stationary_cov[-1, -1] = self.ssm["state_cov", 0, 0]
         self.ssm.initialization.stationary_cov = stationary_cov
 
+    def _seed_rank(self):
+        # The number of seed states that the data identify. A constant can move
+        # between the level and the seasonal states of a period of BATS, and
+        # periods can have frequencies in common
+        frequencies = {
+            round(j / period, 10)
+            for period, k in self._period_specs()
+            for j in self._seasonal_frequencies(k)
+        }
+        return 1 + self.trend + self._n_gamma * len(frequencies)
+
+    def _seasonal_frequencies(self, k):
+        # The index j of the frequencies j / m of a period, which have two
+        # states each
+        return range(1, k + 1)
+
+    @contextmanager
+    def _marginal_likelihood(self):
+        # Within this context, loglike is the objective of fit. For estimated
+        # seed states, this is their marginal likelihood. The profile
+        # likelihood increases as eigenvalues of D leave the unit circle, as
+        # the seed states can then fit the first observations, and has no
+        # maximum. The marginal likelihood does not have this property.
+        saved = self._marginal
+        self._marginal = self.initialization_method == "concentrated"
+        try:
+            yield
+        finally:
+            self._marginal = saved
+
+    @contextmanager
+    def _hessian_likelihood(self):
+        # The covariance of the estimates uses the Hessian of the objective of
+        # fit, whose steps can leave the admissible parameters
+        saved = self.check_admissible
+        self.check_admissible = False
+        try:
+            with self._marginal_likelihood():
+                yield
+        finally:
+            self.check_admissible = saved
+
+    @property
+    def _max_growth(self):
+        return _UNIT_CIRCLE_GROWTH if self._marginal else super()._max_growth
+
     def _compute_seed_states(self, complex_step=False):
         # De Livera et al. (2011), Section 3.4: with zero seed states the
         # one-step errors are y_tilde, and the seed states are the least
@@ -1139,17 +1263,7 @@ class TBATSModel(InnovationsMLEModel):
         y_tilde = np.array(kfilter.forecast_error[0], copy=True)
         w = _seed_regressors(self._innovations_matrices()[0], self.D, self.nobs)
         w = w[:, : self.k_seed_states]
-        if np.iscomplexobj(w) or np.iscomplexobj(y_tilde):
-            # Solve without conjugation, so that the seed states are analytic
-            # in the parameters, as complex-step differentiation requires. The
-            # columns of w of a BATS model are collinear for any parameters,
-            # so solve in a real basis of the directions that w identifies.
-            _, s, vt = np.linalg.svd(np.real(w), full_matrices=False)
-            keep = s > default_rcond(*w.shape) * s[0]
-            basis = vt[keep].T / s[keep]
-            w = w @ basis
-            return basis @ np.linalg.solve(w.T @ w, w.T @ y_tilde)
-        return QRSVD(w).solve(y_tilde)
+        return _solve_seeds(w, y_tilde, self._seed_rank())[0]
 
     @Appender(MLEModel.update.__doc__)
     def update(
@@ -1204,12 +1318,15 @@ class TBATSModel(InnovationsMLEModel):
             self._update_matrices(params)
             if not self._check_admissible():
                 return -np.inf
-        if (
-            not self._has_missing
-            and not kwargs
-            and not complex_step
-            and not np.iscomplexobj(params)
-        ):
+        is_complex = complex_step or np.iscomplexobj(params)
+        if self._marginal:
+            if not self.check_admissible:
+                self._update_matrices(params)
+            errors = _innovations_errors if is_complex else _compiled_innovations_errors
+            llf = _innovations_loglike(
+                self, params, errors=errors, update=False, marginal=True
+            )
+        elif not self._has_missing and not kwargs and not is_complex:
             # The recursion of the errors, in one pass, in place of the two
             # passes of the Kalman filter, which is needed for missing values
             # and complex-step differentiation
@@ -1227,7 +1344,13 @@ class TBATSModel(InnovationsMLEModel):
                 **kwargs,
             )
         if self.box_cox:
-            llf = llf + np.sum(self._box_cox_jacobian(params))
+            jacobian = np.sum(self._box_cox_jacobian(params))
+            if self._marginal:
+                # The seed states are on the scale of the transformed endog,
+                # so integrating them removes their part of the Jacobian
+                nobs = self.nobs - self.ssm.loglikelihood_burn
+                jacobian = jacobian * (nobs - self._seed_rank()) / nobs
+            llf = llf + jacobian
         return llf - penalty
 
     @Appender(MLEModel.loglikeobs.__doc__)
@@ -1323,13 +1446,15 @@ class TBATSModel(InnovationsMLEModel):
         self.update(params, transformed=True, includes_fixed=True)
         if not self._check_admissible():
             self._warn_not_admissible()
-        elif self._on_admissible_limit():
+        elif not self._marginal and self._on_admissible_limit():
+            # The limit is a tolerance, unlike the unit circle of the marginal
+            # likelihood
             warnings.warn(
                 "The estimates are on the limit of the admissible parameters: "
                 "the largest modulus of the eigenvalues of the discount matrix "
                 f"is {self._largest_modulus():.5g}. They depend on the limit, "
                 "and their standard errors, which assume a maximum inside of "
-                "it, are not reliable. See the Notes of TBATSModel.",
+                "it, are not reliable. See check_admissible of the model.",
                 EstimationWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
@@ -1347,6 +1472,9 @@ class TBATSModel(InnovationsMLEModel):
     ):
         """
         Fit the model by maximum likelihood
+
+        With the concentrated initialization, the estimates maximize the
+        marginal likelihood, see the Notes of `TBATSModel`.
 
         Parameters
         ----------
@@ -1412,8 +1540,9 @@ class TBATSModel(InnovationsMLEModel):
         Warns
         -----
         EstimationWarning
-            If the estimates are on the limit of the admissible parameters,
-            see the Notes of `TBATSModel`.
+            If the estimates with `initialization_method` "start" or "known"
+            are on the limit of the admissible parameters, see
+            `check_admissible` of `TBATSModel`.
 
         See Also
         --------
@@ -1465,9 +1594,10 @@ class TBATSModel(InnovationsMLEModel):
                 f"seed states and the scale, but endog has only {observed.size} "
                 "observations."
             )
+        default = self.start_params
         if start_params is None:
             # As in MLEModel.fit, the default includes any fixed parameters
-            start_params = self.start_params
+            start_params = default
             kwargs.update(transformed=True, includes_fixed=True)
         # The start parameters, transformed and with any fixed parameters,
         # like the estimates of each optimizer
@@ -1477,7 +1607,27 @@ class TBATSModel(InnovationsMLEModel):
             includes_fixed=kwargs.get("includes_fixed", False),
         )
         kwargs.update(transformed=True, includes_fixed=True)
-        llf = self.loglike(start_params, transformed=True, includes_fixed=True)
+
+        def objective(params):
+            with self._marginal_likelihood():
+                return self.loglike(params, transformed=True, includes_fixed=True)
+
+        llf = objective(start_params)
+        if not np.isfinite(llf) and np.isfinite(
+            self.loglike(start_params, transformed=True, includes_fixed=True)
+        ):
+            # Parameters that the loglikelihood allows and the objective does
+            # not, with eigenvalues of D outside of the unit circle
+            with self._marginal_likelihood():
+                start_params = self._shrink_to_admissible(
+                    start_params, fixed=self._fixed_params or ()
+                )
+            # With smoothing parameters of different signs, only zeros can be
+            # admissible, from which the optimizers do not always move away
+            start_params, llf = max(
+                ((params, objective(params)) for params in (start_params, default)),
+                key=lambda pair: pair[1],
+            )
         if not np.isfinite(llf):
             raise ValueError(
                 "The loglikelihood is not finite at start_params, which are "
@@ -1504,7 +1654,7 @@ class TBATSModel(InnovationsMLEModel):
             # Only the final estimates are checked, at the end
             self._in_fit = True
             try:
-                with np.errstate(invalid=invalid):
+                with np.errstate(invalid=invalid), self._marginal_likelihood():
                     return MLEModel.fit(
                         self,
                         start_params=params,
@@ -1524,20 +1674,24 @@ class TBATSModel(InnovationsMLEModel):
         for name in methods[:-1]:
             new = run(name, best, False)
             stages.append({"method": name, **(new.mle_retvals or {})})
-            if new.llf > best_llf:
-                best, best_llf = new.params, new.llf
+            new_llf = objective(new.params)
+            if new_llf > best_llf:
+                best, best_llf = new.params, new_llf
         res = run(methods[-1], best, True)
+        res_llf = objective(res.params)
         for _ in range(restarts):
             new = run(methods[-1], res.params, True)
+            new_llf = objective(new.params)
             # Stop when the restart does not improve the fit
-            improved = new.llf > res.llf + 1e-6 * abs(res.llf)
-            if new.llf > res.llf:
-                res = new
+            improved = new_llf > res_llf + 1e-6 * abs(res_llf)
+            if new_llf > res_llf:
+                res, res_llf = new, new_llf
             if not improved:
                 break
         if stages and isinstance(res.mle_retvals, dict):
             res.mle_retvals["stages"] = stages
-        self._warn_on_limit(np.asarray(res.params))
+        with self._marginal_likelihood():
+            self._warn_on_limit(np.asarray(res.params))
         return res
 
 
@@ -1589,6 +1743,14 @@ class BATSModel(TBATSModel):
 
     _n_gamma = 1
     _name = "BATS"
+    _start_gamma = (0.2, 0.6)
+
+    def _fast_gamma(self, alpha, gamma):
+        return [gamma] * self.k_periods
+
+    def _seasonal_frequencies(self, k):
+        # All of the frequencies of the period but zero, that of the level
+        return range(1, k)
 
     def __init__(self, endog, periods=None, **kwargs):
         if kwargs.get("harmonics") is not None:
@@ -1746,6 +1908,14 @@ class TBATSResults(MLEResults):
         )
         if not model._in_fit:
             model._warn_not_admissible()
+
+    def _cov_params_approx(self, *args, **kwargs):
+        with self.model._hessian_likelihood():
+            return super()._cov_params_approx(*args, **kwargs)
+
+    def _cov_params_robust_approx(self, *args, **kwargs):
+        with self.model._hessian_likelihood():
+            return super()._cov_params_robust_approx(*args, **kwargs)
 
     def _repeat_predicted_cov(self, last, n):
         # Without missing values, every predicted covariance of the states is
@@ -2733,8 +2903,8 @@ class TBATSSelectionResults:
         The results of the selected model.
     candidates : DataFrame
         One row for each fitted model, in the order of the fits, with its
-        options ``box_cox``, ``trend``, ``damped_trend``, ``harmonics`` and
-        ``order``, and its information criterion.
+        options ``seasonal``, ``box_cox``, ``trend``, ``damped_trend``,
+        ``harmonics`` and ``order``, and its information criterion.
     ic : str
         The information criterion of the selection.
 
@@ -2833,7 +3003,8 @@ def tbats_select(
         several times longer. Default is True.
     n_jobs : int, optional
         The number of processes that select the harmonics of the forms of the
-        model (the combinations of `box_cox`, `trend` and `damped_trend`) in
+        model (the combinations of seasonality, `box_cox`, `trend` and
+        `damped_trend`) in
         parallel with joblib, as ``use.parallel`` does in the R package
         forecast. -1 uses all CPUs. Default is 1, no parallel processes.
         Processes take time to start, so this pays off for long series.
@@ -2864,8 +3035,10 @@ def tbats_select(
     Notes
     -----
     The selection is similar to that of De Livera, Hyndman and Snyder
-    (2011) [1]_. For each combination of the Box-Cox transformation, the trend and
-    its damping, the number of harmonics of each period is chosen in the
+    (2011) [1]_. The candidates are the combinations of the Box-Cox
+    transformation, the trend and its damping, with and without seasonality, so
+    that a model without seasonality can be selected if `periods` is given. For
+    each of them with seasonality, the number of harmonics of each period is chosen in the
     order of `periods`: the search doubles the number of harmonics, 1, 2, 4,
     ..., up to the largest possible number, until the information criterion
     did not improve twice in a row, and then moves up and down from the best
@@ -3092,6 +3265,20 @@ def _n_estimated(model):
     return n
 
 
+def _selected_spec(model):
+    # The options of a candidate model that the selection chooses
+    spec = {
+        "seasonal": model.seasonal,
+        "box_cox": model.box_cox,
+        "trend": model.trend,
+        "damped_trend": model.damped_trend,
+        "order": model.order,
+    }
+    if model.harmonics is not None and model.seasonal:
+        spec["harmonics"] = list(model.harmonics)
+    return spec
+
+
 def _tbats_select(
     endog,
     periods,
@@ -3204,7 +3391,8 @@ def _tbats_select(
         # The variance of the errors is zero
         with np.errstate(divide="ignore", invalid="ignore"):
             res = mod.smooth([1.0], cov_type="none")
-        columns = ["box_cox", "trend", "damped_trend", "harmonics", "order", ic]
+        columns = ["seasonal", "box_cox", "trend", "damped_trend"]
+        columns += ["harmonics", "order", ic]
         return TBATSSelectionResults(res, pd.DataFrame(columns=columns), ic)
 
     # TBATS needs periods larger than 2 for one harmonic, BATS integers
@@ -3300,16 +3488,19 @@ def _tbats_select(
 
     candidates = []
 
-    def fit(start_params=None, **spec):
-        mod = model_class(
+    def build(initialization_method, *, seasonal, **spec):
+        if seasonal:
+            spec.update(periods=periods, period_names=period_names)
+        return model_class(
             endog,
-            periods=periods,
-            initialization_method=screen_initialization,
-            period_names=period_names,
+            initialization_method=initialization_method,
             dates=dates,
             freq=freq,
             **spec,
         )
+
+    def fit(start_params=None, **spec):
+        mod = build(screen_initialization, **spec)
         # The estimated parameters must be fewer than the observations
         if _n_estimated(mod) >= nobs:
             return None, np.inf
@@ -3324,10 +3515,11 @@ def _tbats_select(
             res = mod.fit(start_params=start_params, **screen_kwargs)
         value = getattr(res, ic)
         harmonics = None
-        if trigonometric and periods is not None:
+        if trigonometric and mod.seasonal:
             harmonics = tuple(int(k) for k in mod.harmonics)
         candidates.append(
             {
+                "seasonal": mod.seasonal,
                 "box_cox": mod.box_cox,
                 "trend": mod.trend,
                 "damped_trend": mod.damped_trend,
@@ -3339,10 +3531,10 @@ def _tbats_select(
         return res, value
 
     def search_form(spec):
-        # The best model of a form (box_cox, trend, damped_trend), choosing
+        # The best model of a form (seasonal, box_cox, trend, damped_trend), choosing
         # the harmonics of each period, and the rows of its candidates
         first = len(candidates)
-        if not trigonometric or periods is None:
+        if not trigonometric or not spec["seasonal"]:
             res, value = fit(**spec)
         else:
             harmonics = [1] * len(max_k)
@@ -3353,19 +3545,25 @@ def _tbats_select(
                 )
         return res, value, candidates[first:]
 
-    forms = []
-    for use_box_cox in box_cox_options:
-        for use_trend in trend_options:
-            if not use_trend:
-                damped_options = [False]
-            elif damped_trend is None:
-                damped_options = [False, True]
-            else:
-                damped_options = [damped_trend]
-            forms += [
-                {"box_cox": use_box_cox, "trend": use_trend, "damped_trend": damped}
-                for damped in damped_options
-            ]
+    # A model without seasonality is a candidate as well
+    seasonal_options = [False] if periods is None else [False, True]
+    trend_forms = []
+    for use_trend in trend_options:
+        if not use_trend:
+            damped_options = [False]
+        elif damped_trend is None:
+            damped_options = [False, True]
+        else:
+            damped_options = [damped_trend]
+        trend_forms += [
+            {"trend": use_trend, "damped_trend": damped} for damped in damped_options
+        ]
+    forms = [
+        {"seasonal": use_seasonal, "box_cox": use_box_cox, **trend_form}
+        for use_seasonal in seasonal_options
+        for use_box_cox in box_cox_options
+        for trend_form in trend_forms
+    ]
     if n_jobs == 1:
         searched = [search_form(form) for form in forms]
     else:
@@ -3398,61 +3596,28 @@ def _tbats_select(
             if order != (0, 0):
                 arma = ARIMA(resid, order=(order[0], 0, order[1]), trend="n").fit()
         if order != (0, 0):
-            mod = best.model
-            spec = {
-                "box_cox": mod.box_cox,
-                "trend": mod.trend,
-                "damped_trend": mod.damped_trend,
-                "order": order,
-            }
-            if trigonometric and periods is not None:
-                spec["harmonics"] = list(mod.harmonics)
+            spec = {**_selected_spec(best.model), "order": order}
             # Start from the selected model, with the ARMA model of its
             # residuals or, if that fits worse, without ARMA errors, which is
             # the selected model. The ARMA parameters are the last ones.
-            arma_mod = model_class(
-                endog,
-                periods=periods,
-                initialization_method=screen_initialization,
-                period_names=period_names,
-                dates=dates,
-                freq=freq,
-                **spec,
-            )
+            arma_mod = build(screen_initialization, **spec)
             start = np.r_[best.params, np.zeros(sum(order))]
             # The estimates can be on the boundary of the admissible
             # parameters, where rounding makes them inadmissible in the larger
             # model
-            starts = [
-                np.r_[best.params, arma.arparams, arma.maparams],
-                arma_mod._shrink_to_admissible(start),
-            ]
-            llfs = [arma_mod.loglike(start) for start in starts]
+            with arma_mod._marginal_likelihood():
+                starts = [
+                    np.r_[best.params, arma.arparams, arma.maparams],
+                    arma_mod._shrink_to_admissible(start),
+                ]
+                llfs = [arma_mod.loglike(start) for start in starts]
             res, value = fit(start_params=starts[int(np.argmax(llfs))], **spec)
             best, best_value = min(
                 (best, best_value), (res, value), key=lambda pair: pair[1]
             )
 
     if refit:
-        # The parameters are admissible whatever the seed states
-        mod = best.model
-        spec = {
-            "box_cox": mod.box_cox,
-            "trend": mod.trend,
-            "damped_trend": mod.damped_trend,
-            "order": mod.order,
-        }
-        if trigonometric and periods is not None:
-            spec["harmonics"] = list(mod.harmonics)
-        final = model_class(
-            endog,
-            periods=periods,
-            initialization_method=initialization_method,
-            period_names=period_names,
-            dates=dates,
-            freq=freq,
-            **spec,
-        )
+        final = build(initialization_method, **_selected_spec(best.model))
         best = final.fit(start_params=best.params, **fit_kwargs)
     else:
         best.model._warn_on_limit(np.asarray(best.params))
