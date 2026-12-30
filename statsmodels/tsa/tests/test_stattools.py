@@ -2265,6 +2265,12 @@ def test_ccovf_adjusted_shorter_y(fft):
     assert_allclose(unadjusted, np.array([2, 2, 2, 2, 2, 1]) / 6)
 
 
+def test_acf_two_columns_raises():
+    x = np.arange(8.0).reshape(4, 2)
+    with pytest.raises(ValueError, match="x is required to have ndim 1"):
+        acf(x)
+
+
 @pytest.mark.parametrize("fft", [False, True])
 @pytest.mark.parametrize("missing", ["none", "drop", "conservative"])
 def test_acf_large_finite_values(fft, missing):
@@ -2286,6 +2292,7 @@ def test_ccf_large_finite_values(fft, sx, sy):
     y = np.array([-1.0, 3.0, -3.0, 1.0]) * sy
     with np.errstate(over="raise", invalid="raise"):
         result = ccf(x, y, adjusted=False, fft=fft)
+    # Lag 0 is exactly zero, so only atol can allow for roundoff there.
     assert_allclose(result, [0.0, -0.25, 0.4, -0.15], atol=1e-14)
 
 

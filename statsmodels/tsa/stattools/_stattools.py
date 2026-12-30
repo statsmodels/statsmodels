@@ -1016,7 +1016,7 @@ def _rescale_for_correlation(x):
     """Avoid overflow in lag products without changing correlation units."""
     # A centered FFT coefficient can be as large as 2 * n * max(abs(x)).
     # Ignore NaNs here so acovf can still apply its missing-data policy.
-    peak = np.fmax.reduce(np.abs(x), initial=0.0)
+    peak = np.fmax.reduce(np.abs(x), axis=None, initial=0.0)
     limit = np.sqrt(np.finfo(float).max) / (2 * max(x.size, 1))
     if np.isfinite(peak) and peak > limit:
         # A power of two preserves small differences between large values.
@@ -1166,6 +1166,8 @@ def acf(
 
        Returns 1.0 for lag 0 and NaN for lags 1 and higher when `x` is
        constant.
+       Large finite values are rescaled before computing autocorrelations
+       to avoid overflow.
 
     References
     ----------
@@ -2046,6 +2048,8 @@ def ccf(
     .. versionchanged:: 0.16.0
 
        Returns NaN when either series is constant.
+       Large finite values in either series are rescaled before computing
+       cross-correlations to avoid overflow.
 
     .. deprecated:: 0.16.0
 
