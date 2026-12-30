@@ -976,6 +976,13 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
        Before, they depended on rounding errors, and NumPy emitted a
        ``RuntimeWarning``.
 
+    .. versionchanged:: 0.16.0
+
+       ``kappa_max`` in the results is now the maximum of the weighted
+       kappa given the observed margins. It was computed with the
+       unweighted formula, so for weighted kappa it could be below the
+       kappa of the table itself.
+
     Kappa depends on the prevalence of the categories, not only on the
     accuracy of the raters. Chance agreement is computed from the margins of
     the table. If one category is rare, both raters mostly assign the common
@@ -1064,6 +1071,12 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
         else:
             kappa = (agree / nobs - agree_exp) / (1 - agree_exp)
 
+        if one_category:
+            kappa_max = one_category_value
+        else:
+            kappa_max = (np.minimum(freq_row, freq_col).sum() - agree_exp) / \
+                        (1 - agree_exp)
+
         if return_results and one_category:
             var_kappa = var_kappa0 = one_category_value
         elif return_results:
@@ -1136,6 +1149,37 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
             kappa = one_category_value
         else:
             kappa = 1 - (weights * table).sum() / nobs / (weights * prob_exp).sum()
+        if one_category:
+            kappa_max = one_category_value
+        elif return_results:
+            # Weighted kappa is 1 - D / D_exp, where D is the weighted
+            # disagreement and D_exp its expectation under independence.
+            # D_exp is fixed by the margins, so kappa is largest when D is
+            # smallest over all tables with the observed margins. That
+            # minimum is a transportation problem with the disagreement
+            # weights as costs.
+            from scipy.optimize import linprog
+
+            ncat = table.shape[0]
+            d_exp = (weights * prob_exp).sum()
+            if d_exp == 0:
+                kappa_max = np.nan
+            else:
+                a_eq = np.zeros((2 * ncat, ncat * ncat))
+                for i in range(ncat):
+                    a_eq[i, i * ncat:(i + 1) * ncat] = 1
+                    a_eq[ncat + i, i::ncat] = 1
+                res_lp = linprog(
+                    weights.ravel(),
+                    A_eq=a_eq,
+                    b_eq=np.concatenate([freq_row, freq_col]),
+                    bounds=(0, None),
+                    method="highs",
+                )
+                kappa_max = 1 - res_lp.fun / d_exp
+        else:
+            kappa_max = np.nan
+
         # TODO: add var_kappa for weighted version
         if return_results and one_category:
             var_kappa = var_kappa0 = one_category_value
@@ -1158,12 +1202,6 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
             var_kappa0 = (freqse * (w - (w_col + w_row[:, None]))**2).sum()
             var_kappa0 -= agree_wexp**2
             var_kappa0 *= fac
-
-    if same_category:
-        kappa_max = np.nan
-    else:
-        kappa_max = (np.minimum(freq_row, freq_col).sum() - agree_exp) / \
-                    (1 - agree_exp)
 
     if return_results:
         res = KappaResults(
@@ -1226,6 +1264,12 @@ class KappaResults(ResultsBunch):
     kappa_max : float
         Maximum value that kappa can attain given the observed marginal
         frequencies.
+
+        .. versionchanged:: 0.16.0
+
+           For weighted kappa, this is now the maximum of the weighted
+           kappa given the margins. It was computed with the unweighted
+           formula and could be below ``kappa``.
     weights : ndarray or None
         The matrix of disagreement weights used to compute the weighted
         kappa. ``None`` for the simple, unweighted kappa.

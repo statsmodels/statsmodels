@@ -1,0 +1,4 @@
+- ``cohens_kappa`` now reports the maximum of the weighted kappa given
+  the observed margins as ``kappa_max``. It was computed with the
+  unweighted formula, so for weighted kappa it could be below the kappa
+  of the table itself. :issue:`12661`, :pr:`12662`
