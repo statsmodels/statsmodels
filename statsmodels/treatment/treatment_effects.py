@@ -195,6 +195,37 @@ class _TEGMMGeneric1(GMM):
         else:
             self.k_select = len(res_select.model.data.param_names)
 
+    def gradient_momcond(self, params, epsilon=None, centered=True):
+        """
+        Derivative of the mean of the moment conditions
+
+        Parameters
+        ----------
+        params : ndarray
+            Parameters at which the derivative is evaluated.
+        epsilon : float or ndarray, optional
+            Step size of the finite differences. By default, the step of a
+            parameter of the selection model is relative to the largest
+            absolute value of its regressor, so that the derivative does not
+            depend on the units of the regressors.
+        centered : bool, optional
+            If True, then centered finite differences are used.
+
+        Returns
+        -------
+        ndarray
+            The derivative, (k_moms, k_params).
+        """
+        if epsilon is None:
+            # The moments are linear in the effects and in the parameters of
+            # the outcome models. The difference is exact for any step that is
+            # not lost in the rounding of the parameter.
+            epsilon = 1e-4 * np.maximum(1, np.abs(params))
+            if self.k_select > 0:
+                exog_max = np.abs(self.results_select.model.exog).max(axis=0)
+                epsilon[-self.k_select:] = np.finfo(float).eps ** (1 / 3) / exog_max
+        return super().gradient_momcond(params, epsilon=epsilon, centered=centered)
+
 
 class _IPWGMM(_TEGMMGeneric1):
     """
@@ -613,6 +644,13 @@ class TreatmentEffect:
     See `Treatment Effect notebook
     <../examples/notebooks/generated/treatment_effect.html>`__
     for an overview.
+
+    .. versionchanged:: 0.16.0
+
+       The standard errors do not depend on the units of the regressors of the
+       selection model or of the outcome. Before, they were wrong, by a large
+       factor for regressors with values in the thousands, except for ``ra``,
+       which has no selection model.
 
     """
 
