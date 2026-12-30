@@ -582,8 +582,35 @@ def summary_params(results, yname=_UNUSED, xname=None, alpha=.05, use_t=True,
     return data
 
 
+def _equation_params(result):
+    """
+    Parameter table of each equation of a multinomial model
+
+    Parameters
+    ----------
+    result : MultinomialResults
+        The result instance to summarize.
+
+    Returns
+    -------
+    dict
+        The DataFrame of ``summary_params`` for each equation. The keys are
+        the names of the equations, as in ``summary2`` of the results.
+    """
+    result = getattr(result, "_results", result)
+    conf_int = result.conf_int()
+    _, names = result._get_endog_name(None, None)
+    return {
+        name: summary_params((result, result.params[:, i], result.bse[:, i],
+                              result.tvalues[:, i], result.pvalues[:, i],
+                              conf_int[i]))
+        for i, name in enumerate(names)
+    }
+
+
 # Vertical summary instance for multiple models
-def _col_params(result, float_format="%.4f", stars=True, include_r2=False):
+def _col_params(result, float_format="%.4f", stars=True, include_r2=False,
+                table=None):
     """
     Stack coefficients and standard errors in single column
 
@@ -597,16 +624,24 @@ def _col_params(result, float_format="%.4f", stars=True, include_r2=False):
         If True, append significance stars to the coefficients.
     include_r2 : bool, optional
         If True, include R-squared and adjusted R-squared in the column.
+    table : DataFrame, optional
+        The parameter table, default is that of ``summary_params``.
 
     Returns
     -------
     DataFrame
-        Single-column DataFrame with coefficients and standard errors
-        stacked into a single index.
+        DataFrame with coefficients and standard errors stacked into a
+        single index. It has one column, or one for each equation of a
+        multinomial model.
     """
 
+    if table is None and hasattr(result.model, "_ynames_map"):
+        cols = {name: _col_params(result, float_format, stars, table=eq).iloc[:, 0]
+                for name, eq in _equation_params(result).items()}
+        return pd.concat(cols, axis=1)
+
     # Extract parameters
-    res = summary_params(result)
+    res = summary_params(result) if table is None else table
     # Format float
     for col in res.columns[:2]:
         res[col] = res[col].apply(lambda x: float_format % x)
@@ -739,12 +774,19 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
 
            A tuple, an array or any other sequence of results is accepted,
            as well as a list.
+
+        .. versionchanged:: 0.16.0
+
+           Results of MNLogit and ConditionalMNLogit are supported. They have
+           one column for each category of endog except the reference
+           category, for example "y=1" and "y=2".
     float_format : str, optional
         float format for coefficients and standard errors
         Default : '%.4f'
     model_names : sequence of str, optional
         Must have same length as the number of results. If the names are not
-        unique, a roman number will be appended to all model names
+        unique, a roman number will be appended to all model names. The
+        category is appended to the name of a multinomial model.
     stars : bool, optional
         print significance stars
     info_dict : dict, optional
@@ -826,13 +868,22 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
     cols = [_col_params(x, stars=stars, float_format=float_format,
                         include_r2=include_r2) for x in results]
 
+    # multinomial models have one column for each equation
+    n_cols = [x.shape[1] for x in cols]
+
     # Unique column names (pandas has problems merging otherwise)
     if model_names:
-        colnames = _make_unique(model_names)
+        colnames = []
+        for name, x in zip(model_names, cols, strict=False):
+            colnames += ([name] if x.shape[1] == 1
+                         else [f"{name} {eq}" for eq in x.columns])
+        # extra names count when the names are made unique
+        colnames = _make_unique(colnames + model_names[len(cols):])
     else:
-        colnames = _make_unique([x.columns[0] for x in cols])
-    for i in range(len(cols)):
-        cols[i].columns = [colnames[i]]
+        colnames = _make_unique([name for x in cols for name in x.columns])
+    names = iter(colnames)
+    for x in cols:
+        x.columns = [next(names) for _ in x.columns]
 
     def merg(x, y):
         return x.merge(y, how="outer", right_index=True, left_index=True)
@@ -904,7 +955,9 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
     for df, name in zip(cols, _make_unique([df.columns[0] for df in cols]), strict=True):
         df.columns = [name]
 
-    info = reduce(merg, cols)
+    # the model info is the same for all equations of a model
+    repeats = np.repeat(np.arange(len(results)), n_cols)
+    info = reduce(merg, cols).iloc[:, repeats]
 
     if fe_dict:
         fe_cols = [_col_info(x, fe_dict) for x in results]
@@ -912,7 +965,7 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
                             _make_unique([df.columns[0] for df in fe_cols]),
                             strict=True):
             df.columns = [name]
-        fe_info = reduce(merg, fe_cols)
+        fe_info = reduce(merg, fe_cols).iloc[:, repeats]
 
         # the R-squared rows end the params block; place them after the
         # fixed-effects indicators and before the other model info rows

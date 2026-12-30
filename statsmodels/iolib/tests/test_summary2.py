@@ -810,6 +810,119 @@ def test_summary_col_r2_blank_for_other_models(ols_res, logit_res):
     assert tab.loc["R-squared Adj.", "z"] == ""
 
 
+def _multinomial_data(n=300):
+    rng = np.random.default_rng(12345)
+    x = pd.DataFrame(rng.standard_normal((n, 2)), columns=["x1", "x2"])
+    # the category labels are not 0, 1, 2
+    z = 0.4 * x["x1"] + rng.logistic(size=n)
+    y = pd.Series(np.digitize(z, [-0.7, 0.7]) + 5, name="y")
+    return y, x
+
+
+@pytest.fixture(scope="module")
+def mnlogit_res():
+    from statsmodels.discrete.discrete_model import MNLogit
+
+    y, x = _multinomial_data()
+    return MNLogit(y, add_constant(x)).fit(disp=0)
+
+
+def _expected_column(res, i):
+    # coefficients and standard errors of equation i, computed independently
+    params, bse = np.asarray(res.params), np.asarray(res.bse)
+    pvalues = np.asarray(res.pvalues)
+    out = []
+    for coef, se, pvalue in zip(params[:, i], bse[:, i], pvalues[:, i], strict=True):
+        n_stars = sum(pvalue < level for level in (0.1, 0.05, 0.01))
+        out += [f"{coef:.4f}" + "*" * n_stars, f"({se:.4f})"]
+    return out
+
+
+def test_summary_col_mnlogit(mnlogit_res):
+    tab = summary_col(mnlogit_res, stars=True).tables[0]
+    assert list(tab.index) == ["const", "", "x1", "", "x2", ""]
+    # one column for each category but the reference category 5
+    assert list(tab.columns) == ["y=6", "y=7"]
+    for i in range(2):
+        assert list(tab.iloc[:, i]) == _expected_column(mnlogit_res, i)
+    # the stars are those of the p-values of the equation
+    assert "*" not in tab["y=6"].iloc[2]
+    assert tab["y=7"].iloc[2].endswith("***")
+
+
+def test_summary_col_mnlogit_arrays(mnlogit_res):
+    from statsmodels.discrete.discrete_model import MNLogit
+
+    y, x = _multinomial_data()
+    res = MNLogit(y.to_numpy(), add_constant(x.to_numpy())).fit(disp=0)
+    tab = summary_col(res).tables[0]
+    expected = summary_col(mnlogit_res).tables[0]
+    assert list(tab.columns) == list(expected.columns)
+    assert_equal(tab.to_numpy(), expected.to_numpy())
+
+
+def test_summary_col_mnlogit_other_models(mnlogit_res):
+    y, x = _multinomial_data()
+    ols = OLS(y, add_constant(x[["x1"]])).fit()
+    info = {"N": lambda res: f"{int(res.nobs)}", "Model": lambda res: res.model_name}
+    ols.model_name, mnlogit_res.model_name = "ols", "mnl"
+    try:
+        tab = summary_col([ols, mnlogit_res, ols], info_dict=info).tables[0]
+    finally:
+        del mnlogit_res.model_name
+    assert list(tab.columns) == ["y I", "y=6 I", "y=7 I", "y II"]
+    # the R-squared rows are blank and the model info is repeated
+    assert list(tab.loc["R-squared"].iloc[1:3]) == ["", ""]
+    assert list(tab.loc["N"]) == ["300"] * 4
+    assert list(tab.loc["Model"]) == ["ols", "mnl", "mnl", "ols"]
+    alone = summary_col(mnlogit_res).tables[0]
+    assert_equal(tab.iloc[:6, 1:3].to_numpy(), alone.to_numpy())
+    assert list(tab["y I"]) == list(tab["y II"])
+    assert tab["y I"].iloc[4] == ""
+
+
+def test_summary_col_mnlogit_names(mnlogit_res, ols_res):
+    results = [mnlogit_res, ols_res, mnlogit_res]
+    tab = summary_col(results, model_names=["A", "B", "C"]).tables[0]
+    assert list(tab.columns) == ["A y=6", "A y=7", "B", "C y=6", "C y=7"]
+    tab = summary_col([mnlogit_res] * 2, model_names=["A", "A"]).tables[0]
+    assert list(tab.columns) == ["A y=6 I", "A y=7 I", "A y=6 II", "A y=7 II"]
+
+
+def test_summary_col_mnlogit_order(mnlogit_res):
+    tab = summary_col(
+        mnlogit_res, regressor_order=["x2", "const"], drop_omitted=True
+    ).tables[0]
+    assert list(tab.index) == ["x2", "", "const", ""]
+    full = summary_col(mnlogit_res).tables[0]
+    assert_equal(tab.to_numpy(), full.to_numpy()[[4, 5, 0, 1]])
+
+
+def test_summary_col_mnlogit_fixed_effects():
+    from statsmodels.discrete.discrete_model import MNLogit
+
+    y, x = _multinomial_data()
+    data = x.assign(y=y, g=np.arange(len(y)) % 3)
+    mnl = MNLogit.from_formula("y ~ x1 + C(g)", data).fit(disp=0)
+    ols = OLS.from_formula("y ~ x1", data).fit()
+    tab = summary_col([ols, mnl], fixed_effects=["g"]).tables[0]
+    assert list(tab.loc["g FE"]) == ["", "Yes", "Yes"]
+    assert not any("C(g)" in name for name in tab.index)
+
+
+def test_summary_col_conditional_mnlogit():
+    from statsmodels.discrete.conditional_models import ConditionalMNLogit
+
+    y, x = _multinomial_data(120)
+    groups = np.arange(len(y)) // 6
+    res = ConditionalMNLogit(y - 5, x, groups=groups).fit(rng=0)
+    tab = summary_col(res, stars=True).tables[0]
+    assert list(tab.columns) == ["y=1", "y=2"]
+    assert list(tab.index) == ["x1", "", "x2", ""]
+    for i in range(2):
+        assert list(tab.iloc[:, i]) == _expected_column(res, i)
+
+
 def test_summary_col_info_dict_per_model(ols_res, logit_res):
     from statsmodels.iolib.summary2 import summary_col
 
