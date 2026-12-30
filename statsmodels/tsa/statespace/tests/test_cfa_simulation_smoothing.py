@@ -10,7 +10,7 @@ import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
-from scipy.linalg import cho_solve_banded
+from scipy.linalg import block_diag, cho_solve_banded
 
 from statsmodels import datasets
 from statsmodels.tsa.statespace import (
@@ -476,3 +476,108 @@ def test_posterior_moments_before_simulate():
     # With zero variates the draw is the posterior mean
     sim_cfa.simulate(variates=np.zeros((k_states, nobs)), update_posterior=False)
     assert_allclose(sim_cfa.simulated_state, res.smoothed_state, rtol=1e-8)
+
+
+def time_varying_model(k_states, varying, missing):
+    # A model in which the matrices named in `varying` change in every period
+    nobs = 8
+    k_endog = 2
+    rng = np.random.default_rng(20261225)
+    endog = rng.standard_normal((nobs, k_endog))
+    if missing:
+        endog[0, 0] = np.nan
+        endog[3] = np.nan
+        endog[4:6, 1] = np.nan
+        endog[-1, 0] = np.nan
+
+    mod = mlemodel.MLEModel(endog, k_states=k_states, k_posdef=k_states)
+    k = slice(None, k_states)
+    matrices = {
+        "design": np.array([[1.0, 0.4], [-0.3, 0.8]])[:, k],
+        "obs_intercept": np.array([0.5, -0.2]),
+        "obs_cov": np.array([[1.0, 0.3], [0.3, 0.8]]),
+        "transition": np.array([[0.7, 0.2], [-0.1, 0.5]])[k, k],
+        "state_intercept": np.array([0.4, -0.3])[k],
+        "selection": np.array([[1.0, 0.3], [0.0, 1.0]])[k, k],
+        "state_cov": np.array([[0.6, 0.2], [0.2, 0.4]])[k, k],
+    }
+    for name, matrix in matrices.items():
+        if name in varying:
+            factors = rng.uniform(0.3, 2.0, size=nobs)
+            matrix = matrix[..., None] * factors
+        mod[name] = matrix
+    mod.ssm.initialize_known(
+        np.array([1.0, -1.0])[k], np.array([[2.0, 0.3], [0.3, 1.0]])[k, k]
+    )
+    return mod
+
+
+def dense_posterior(mod):
+    # Posterior moments of (alpha_1', ..., alpha_n')' from the joint normal
+    # distribution of the states and the observations
+    nobs, k_states = mod.nobs, mod.k_states
+
+    def at(name, t):
+        matrix = mod[name]
+        static_ndim = 1 if name.endswith("intercept") else 2
+        return matrix[..., t] if matrix.ndim > static_ndim else matrix
+
+    means = [mod.ssm.initialization.constant]
+    cov = np.zeros((nobs * k_states, nobs * k_states))
+    var = mod.ssm.initialization.stationary_cov
+    blocks = [slice(k_states * t, k_states * (t + 1)) for t in range(nobs)]
+    for t in range(nobs):
+        cov[blocks[t], blocks[t]] = var
+        cross = var
+        for s in range(t + 1, nobs):
+            cross = at("transition", s - 1) @ cross
+            cov[blocks[s], blocks[t]] = cross
+            cov[blocks[t], blocks[s]] = cross.T
+        T, R = at("transition", t), at("selection", t)
+        var = T @ var @ T.T + R @ at("state_cov", t) @ R.T
+        means.append(at("state_intercept", t) + T @ means[t])
+    mean = np.concatenate(means[:nobs])
+
+    Z = block_diag(*[at("design", t) for t in range(nobs)])
+    H = block_diag(*[at("obs_cov", t) for t in range(nobs)])
+    d = np.concatenate([at("obs_intercept", t) for t in range(nobs)])
+    y = mod.endog.ravel()
+    observed = ~np.isnan(y)
+    Z, d, y = Z[observed], d[observed], y[observed]
+    H = H[np.ix_(observed, observed)]
+
+    gain = cov @ Z.T @ np.linalg.inv(Z @ cov @ Z.T + H)
+    mean = mean + gain @ (y - d - Z @ mean)
+    return mean.reshape(nobs, k_states).T, cov - gain @ Z @ cov
+
+
+TIME_VARYING = [
+    "design",
+    "obs_intercept",
+    "obs_cov",
+    "transition",
+    "state_intercept",
+    "selection",
+    "state_cov",
+]
+
+
+@pytest.mark.parametrize("missing", [False, True])
+@pytest.mark.parametrize(
+    "varying",
+    [[name] for name in TIME_VARYING] + [TIME_VARYING],
+    ids=[*TIME_VARYING, "all"],
+)
+@pytest.mark.parametrize("k_states", [1, 2])
+def test_cfa_time_varying(k_states, varying, missing):
+    # The CFA used the state intercept, transition and selected state
+    # covariance matrices of the wrong periods
+    mod = time_varying_model(k_states, varying, missing)
+    mean, cov = dense_posterior(mod)
+
+    sim = mod.simulation_smoother(method="cfa")
+    sim.simulate(np.zeros((k_states, mod.nobs)))
+    # atol for elements that are close to zero
+    assert_allclose(sim.posterior_mean, mean, rtol=1e-10, atol=1e-12)
+    assert_allclose(sim.simulated_state, mean, rtol=1e-10, atol=1e-12)
+    assert_allclose(sim.posterior_cov, cov, rtol=1e-10, atol=1e-12)
