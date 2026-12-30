@@ -1665,7 +1665,7 @@ def test_moment_start_none(x, skew0, kurt0):
     [
         ("test_var", ((1 - 1e-10) * HALF_RANGE_SQ,)),
         ("test_skew", (1e7,)),
-        ("test_kurt", (1e10,)),
+        ("test_kurt", (1e15,)),
         ("test_joint_skew_kurt", (1.0, 1e10)),
     ],
 )
