@@ -41,6 +41,7 @@ from statsmodels.tools.sm_exceptions import (
     ValueWarning,
     _stacklevel_outside_statsmodels,
 )
+from statsmodels.tools.tools import Bunch
 from statsmodels.tsa.statespace.tools import (
     constrain_stationary_univariate,
     unconstrain_stationary_univariate,
@@ -315,6 +316,19 @@ def _inv_box_cox(x, lmbda):
         return base ** (1 / lmbda)
 
 
+def _untransform(x, lmbda):
+    # The inverse Box-Cox transformation, which keeps pandas labels. Without a
+    # transformation, lmbda is None.
+    if lmbda is None:
+        return x
+    values = _inv_box_cox(np.asarray(x), lmbda)
+    if isinstance(x, pd.Series):
+        return pd.Series(values, index=x.index, name=x.name)
+    if isinstance(x, pd.DataFrame):
+        return pd.DataFrame(values, index=x.index, columns=x.columns)
+    return values
+
+
 def _inv_box_cox_mean(mean, var, lmbda):
     # The mean of the inverse Box-Cox transformation of a variable with the
     # given mean and variance, to second order: f(m) + f''(m) var / 2
@@ -351,7 +365,9 @@ class TBATSModel(InnovationsMLEModel):
     harmonics : array_like of int, optional
         The number of harmonics :math:`k_i` of each seasonal period. Required
         if `periods` is given, with one value for each period, and
-        :math:`2 k_i` must be smaller than the period.
+        :math:`2 k_i` must be smaller than the period. Harmonics of two
+        periods with the same frequency, such as the first of 24 and the
+        seventh of 168, cannot be told apart and only add parameters.
     order : tuple of int, optional
         The order (p, q) of the ARMA model of the errors. Default is (0, 0).
     trend : bool, optional
@@ -564,6 +580,13 @@ class TBATSModel(InnovationsMLEModel):
             self._seasonal_block(i, period, k)
             for i, (period, k) in enumerate(self._period_specs())
         ]
+        # The columns of TBATSResults.components
+        names = ["level", "trend", "arma_error", *period_names]
+        if len(set(names)) < len(names):
+            raise ValueError(
+                "period_names must be distinct, and different from the names of "
+                'the other components, "level", "trend" and "arma_error".'
+            )
         self.k_gamma = self._n_gamma * self.k_periods
         self.k_harmonics = sum(block[0].size for block in self._seasonal_blocks)
 
@@ -589,6 +612,8 @@ class TBATSModel(InnovationsMLEModel):
         if self.k_endog != 1:
             raise ValueError("endog must be univariate.")
         endog = self.endog[:, 0]
+        if np.any(np.isinf(endog)):
+            raise ValueError("endog must not have infinite values.")
         missing_endog = np.isnan(endog)
         self._has_missing = bool(np.any(missing_endog))
         if self.box_cox and not np.all(endog[~missing_endog] > 0):
@@ -676,8 +701,10 @@ class TBATSModel(InnovationsMLEModel):
         # The periods, harmonics and names of the seasonal components
         if periods is not None:
             periods = array_like(periods, "periods", ndim=1)
-            if periods.size == 0 or np.any(periods <= 2):
+            if periods.size == 0 or not np.all((periods > 2) & np.isfinite(periods)):
                 raise ValueError("Each seasonal period must be larger than 2.")
+            if np.unique(periods).size < periods.size:
+                raise ValueError("The seasonal periods must be distinct.")
             if harmonics is None:
                 raise ValueError("harmonics is required if periods is given.")
             harmonics = array_like(harmonics, "harmonics", ndim=1, dtype=None)
@@ -760,8 +787,10 @@ class TBATSModel(InnovationsMLEModel):
     @Appender(MLEModel.prepare_data.__doc__)
     def prepare_data(self):
         endog, exog = super().prepare_data()
+        if np.iscomplexobj(endog):
+            raise ValueError("endog must be real.")
         # The recursion of the errors is compiled for double precision only
-        return endog.astype(np.result_type(endog, np.float64)), exog
+        return endog.astype(np.float64), exog
 
     def clone(self, endog, exog=None, **kwargs):
         """
@@ -1016,6 +1045,11 @@ class TBATSModel(InnovationsMLEModel):
 
     def _update_matrices(self, params):
         # Put the parameters into w, F, g and the state covariance
+        if len(params) != len(self.param_names):
+            raise ValueError(
+                f"params must have {len(self.param_names)} elements, one for each "
+                f"of param_names, got {len(params)}."
+            )
         i = 0
         if self.box_cox:
             lmbda = params[i]
@@ -1219,6 +1253,15 @@ class TBATSModel(InnovationsMLEModel):
             llf_obs = llf_obs + self._box_cox_jacobian(params)
         return llf_obs
 
+    @Appender(MLEModel.simulate.__doc__)
+    def simulate(self, params, nsimulations, *args, **kwargs):
+        # TBATSResults.simulate calls this method, so both are on the scale of
+        # endog
+        sim = super().simulate(params, nsimulations, *args, **kwargs)
+        if not self.box_cox:
+            return sim
+        return _untransform(sim, float(np.real(self._box_cox_lambda)))
+
     def _conserve_memory_options(self):
         # The output that results with conserve_memory=True do not store
         conserve = MEMORY_NO_FILTERED_COV | MEMORY_NO_SMOOTHING
@@ -1359,7 +1402,9 @@ class TBATSModel(InnovationsMLEModel):
         ------
         ValueError
             If the loglikelihood is not finite at `start_params`, for example
-            because they are not admissible.
+            because they are not admissible, if `endog` is constant, or if it
+            has no more observations than the model has estimated parameters,
+            counting the seed states and the scale.
         NotImplementedError
             If `cov_type` is "oim" or "robust" for a model with the Box-Cox
             transformation. Use "approx" or "robust_approx".
@@ -1407,6 +1452,19 @@ class TBATSModel(InnovationsMLEModel):
         if kwargs.get("return_params", False):
             raise ValueError("return_params=True is not supported.")
         kwargs.setdefault("optim_complex_step", False)
+        observed = self.endog[~np.isnan(self.endog)]
+        if observed.size and np.ptp(observed) == 0:
+            raise ValueError(
+                "endog is constant, so the variance of the errors is zero and the "
+                "parameters cannot be estimated."
+            )
+        n_estimated = _n_estimated(self)
+        if n_estimated >= observed.size:
+            raise ValueError(
+                f"The model has {n_estimated} estimated parameters, including the "
+                f"seed states and the scale, but endog has only {observed.size} "
+                "observations."
+            )
         if start_params is None:
             # As in MLEModel.fit, the default includes any fixed parameters
             start_params = self.start_params
@@ -1518,6 +1576,15 @@ class BATSModel(TBATSModel):
     and :math:`s^{(i)}_{t-m_i}` in the measurement equation, as in
     ``forecast::bats``. Its parameters are those of `TBATSModel` with one
     ``gamma.<period name>`` for each period.
+
+    Examples
+    --------
+    >>> import statsmodels.api as sm
+    >>> from statsmodels.tsa.statespace.tbats import BATSModel
+    >>> data = sm.datasets.elec_equip.load().data
+    >>> mod = BATSModel(data, periods=[12], trend=True)
+    >>> res = mod.fit(disp=False)
+    >>> fcast = res.forecast(12)
     """
 
     _n_gamma = 1
@@ -1536,8 +1603,13 @@ class BATSModel(TBATSModel):
                 raise ValueError("period_names requires periods.")
             return np.empty(0), None, []
         periods = array_like(periods, "periods", ndim=1)
-        if periods.size == 0 or np.any(periods < 2) or np.any(periods % 1):
+        # nan and inf fail the comparison of the remainder
+        with np.errstate(invalid="ignore"):
+            valid = (periods >= 2) & (periods % 1 == 0)
+        if periods.size == 0 or not np.all(valid):
             raise ValueError("Each seasonal period must be an integer larger than 1.")
+        if np.unique(periods).size < periods.size:
+            raise ValueError("The seasonal periods must be distinct.")
         if period_names is None:
             period_names = (
                 ["seasonal"]
@@ -1610,7 +1682,7 @@ class TBATSResults(MLEResults):
     ----------
     initial_state : Series or ndarray
         The seed states at the parameters.
-    specification : dict
+    specification : Bunch
         The options of the model.
 
     See Also
@@ -1625,7 +1697,9 @@ class TBATSResults(MLEResults):
     `get_forecast`, `simulate` and `seasonally_adjusted` are on the scale of
     `endog`: the inverse Box-Cox transformation of the values of the
     transformed model. The predictions are the median of the predictive
-    distribution, or with ``bias_adjust=True`` its mean.
+    distribution, or with ``bias_adjust=True`` its mean. `sse`, `mse` and
+    `mae` are those of `resid`, so they cannot be compared between models with
+    a different Box-Cox parameter.
     """
 
     def __init__(self, model, params, filter_results, cov_type=None, **kwargs):
@@ -1651,22 +1725,25 @@ class TBATSResults(MLEResults):
         else:
             self.initial_state = seeds
         self._box_cox_lambda = float(np.real(params[0])) if model.box_cox else None
+        self._llf_jacobian = 0.0
+        if model.box_cox:
+            self._llf_jacobian = float(np.sum(model._box_cox_jacobian(params)))
 
         self._seeds_estimated = model._seeds_estimated
         if self._seeds_estimated:
             self.df_model = self.df_model + model.k_seed_states
             self.df_resid = self.nobs_effective - self.df_model
 
-        self.specification = {
-            "periods": model.periods,
-            "harmonics": model.harmonics,
-            "order": model.order,
-            "trend": model.trend,
-            "damped_trend": model.damped_trend,
-            "box_cox": model.box_cox,
-            "initialization_method": model.initialization_method,
-            "concentrate_scale": model.concentrate_scale,
-        }
+        self.specification = Bunch(
+            periods=model.periods,
+            harmonics=model.harmonics,
+            order=model.order,
+            trend=model.trend,
+            damped_trend=model.damped_trend,
+            box_cox=model.box_cox,
+            initialization_method=model.initialization_method,
+            concentrate_scale=model.concentrate_scale,
+        )
         if not model._in_fit:
             model._warn_not_admissible()
 
@@ -1702,14 +1779,7 @@ class TBATSResults(MLEResults):
 
     def _untransform(self, x):
         # The inverse Box-Cox transformation, which keeps pandas labels
-        if self._box_cox_lambda is None:
-            return x
-        values = _inv_box_cox(np.asarray(x), self._box_cox_lambda)
-        if isinstance(x, pd.Series):
-            return pd.Series(values, index=x.index, name=x.name)
-        if isinstance(x, pd.DataFrame):
-            return pd.DataFrame(values, index=x.index, columns=x.columns)
-        return values
+        return _untransform(x, self._box_cox_lambda)
 
     def _transformed_endog(self):
         # endog on the scale of the model, Box-Cox transformed if it is
@@ -1733,10 +1803,9 @@ class TBATSResults(MLEResults):
         """
         (float) The value of the log-likelihood function evaluated at `params`.
         """
-        llf = super().llf
-        if self.model.box_cox:
-            llf = llf + np.sum(self.model._box_cox_jacobian(self.params))
-        return llf
+        # The term of the Jacobian does not need the data, which remove_data
+        # removes
+        return super().llf + self._llf_jacobian
 
     @cache_readonly
     def fittedvalues(self):
@@ -1760,11 +1829,13 @@ class TBATSResults(MLEResults):
         """
         (DataFrame or ndarray) The level, trend, seasonal and ARMA components
 
-        The components of each period after its observation: the level, the
-        trend, the sum of the seasonal states :math:`s_j` of each period and
-        the ARMA error :math:`d_t`, on the scale of the Box-Cox transformed
-        `endog`. Given the seed states, they are determined by the
-        observations, so filtered and smoothed values are the same.
+        The components of period :math:`t`, on the scale of the Box-Cox
+        transformed `endog`: the level :math:`l_t` and the trend :math:`b_t`
+        after its observation, the seasonal effect of each seasonal period in
+        :math:`y_t`, which is :math:`s^{(i)}_{t-1}` in the notation of
+        `TBATSModel`, and the ARMA error :math:`d_t`. Given the seed states,
+        they are determined by the observations, so filtered and smoothed
+        values are the same.
         """
         model = self.model
         # x_{t-1} of period t is the predicted state of period t, and x_t
@@ -1776,7 +1847,9 @@ class TBATSResults(MLEResults):
             out.append(current[:, model._trend_state_offset])
         offset = model._seasonal_state_offset
         for design, _, _ in model._seasonal_blocks:
-            out.append(current[:, offset : offset + design.size] @ design)
+            # The effect in y_t is that of x_{t-1}. The seasonal states of x_t
+            # have been rotated to period t + 1
+            out.append(states[:-1, offset : offset + design.size] @ design)
             offset += design.size
         p, q = model.order
         if p + q:
@@ -1855,8 +1928,8 @@ class TBATSResults(MLEResults):
             The information set to condition each prediction on. Default is
             "predicted". See `get_prediction`.
         signal_only : bool, optional
-            Whether to predict only the signal, without the innovation and
-            the ARMA error. Default is False.
+            Present for compatibility. The model has no measurement error, so
+            the signal is the prediction of `endog`, and this has no effect.
         bias_adjust : bool, optional
             Whether to return the mean of the predictive distribution of
             `endog` instead of its median. They differ only with the Box-Cox
@@ -1896,8 +1969,8 @@ class TBATSResults(MLEResults):
             sample. Can also be a date string to parse or a datetime type.
             Default is 1.
         signal_only : bool, optional
-            Whether to forecast only the signal, without the innovation and
-            the ARMA error. Default is False.
+            Present for compatibility. The model has no measurement error, so
+            the signal is the prediction of `endog`, and this has no effect.
         bias_adjust : bool, optional
             Whether to return the mean of the forecast distribution of `endog`
             instead of its median. They differ only with the Box-Cox
@@ -1958,8 +2031,8 @@ class TBATSResults(MLEResults):
             "predicted". Only "predicted" with `method` "simulated", and with
             the results of `fit` with ``conserve_memory=True``.
         signal_only : bool, optional
-            Whether to predict only the signal, without the innovation and
-            the ARMA error. Default is False. Only with `method` "exact".
+            Present for compatibility. The model has no measurement error, so
+            the signal is the prediction of `endog`, and this has no effect.
         index : array_like, optional
             Optional index to use for the new results object.
         method : {"exact", "simulated"}, optional
@@ -1977,7 +2050,7 @@ class TBATSResults(MLEResults):
         bootstrap : bool, optional
             Whether the simulations draw the innovations from the residuals
             instead of the normal distribution. Default is False.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        rng : int, array_like of int, Generator, or RandomState, optional
             The random number generator of the simulations. If None, a new
             ``Generator`` is created with fresh entropy from the operating
             system; an int or array of ints seeds a new ``Generator``.
@@ -2031,12 +2104,14 @@ class TBATSResults(MLEResults):
             )
             if simulate_repetitions < 2:
                 raise ValueError("simulate_repetitions must be at least 2.")
-            if dynamic is not False or information_set != "predicted" or signal_only:
+            if dynamic is not False or information_set != "predicted":
                 raise NotImplementedError(
                     'method="simulated" supports only one-step in-sample '
                     'predictions (dynamic=False, information_set="predicted") '
-                    "of endog (signal_only=False) and forecasts."
+                    "and forecasts."
                 )
+        elif bootstrap or rng is not None:
+            raise ValueError('bootstrap and rng require method="simulated".')
         prediction = (
             super()
             .get_prediction(
@@ -2077,8 +2152,8 @@ class TBATSResults(MLEResults):
             sample. Can also be a date string to parse or a datetime type.
             Default is 1.
         signal_only : bool, optional
-            Whether to forecast only the signal, without the innovation and
-            the ARMA error. Default is False.
+            Present for compatibility. The model has no measurement error, so
+            the signal is the prediction of `endog`, and this has no effect.
         method : {"exact", "simulated"}, optional
             How the prediction intervals are computed. Default is "exact".
             See `get_prediction`.
@@ -2154,11 +2229,6 @@ class TBATSResults(MLEResults):
             # first steps of the paths
             out[n_in_sample:] = paths[out_of_sample - n_forecasts :]
         return self._untransform(out)
-
-    @Appender(MLEResults.simulate.__doc__)
-    def simulate(self, nsimulations, *args, **kwargs):
-        sim = super().simulate(nsimulations, *args, **kwargs)
-        return self._untransform(sim)
 
     def _apply(self, mod, refit=False, fit_kwargs=None):
         fit_kwargs = {} if fit_kwargs is None else dict(fit_kwargs)
@@ -2794,14 +2864,15 @@ def tbats_select(
     Notes
     -----
     The selection is similar to that of De Livera, Hyndman and Snyder
-    (2011). For each combination of the Box-Cox transformation, the trend and
+    (2011) [1]_. For each combination of the Box-Cox transformation, the trend and
     its damping, the number of harmonics of each period is chosen in the
     order of `periods`: the search doubles the number of harmonics, 1, 2, 4,
     ..., up to the largest possible number, until the information criterion
     did not improve twice in a row, and then moves up and down from the best
     of them, one at a time, while the criterion falls. Harmonics whose
     frequency is also that of a harmonic of a shorter period are not used. Of
-    these models, the one with the smallest information criterion is kept. With `arma_errors`, the ARMA order of its errors is selected by
+    these models, the one with the smallest information criterion is kept. With
+    `arma_errors`, the ARMA order of its errors is selected by
     `arma_order_select_ic` on its residuals, and the model with ARMA errors
     replaces it if its information criterion is smaller.
 
@@ -2933,6 +3004,14 @@ def bats_select(
     The selection of ``forecast::bats`` in R, as `tbats_select` describes,
     without the search for the number of harmonics: each seasonal period has
     one state per season.
+
+    Examples
+    --------
+    >>> import statsmodels.api as sm
+    >>> from statsmodels.tsa.statespace.tbats import bats_select
+    >>> data = sm.datasets.elec_equip.load().data
+    >>> sel = bats_select(data, periods=[12], box_cox=False, arma_errors=False)
+    >>> fcast = sel.results.forecast(12)
     """
     return _tbats_select(
         endog,
@@ -3003,12 +3082,14 @@ def _distinct_harmonics(periods, max_k):
 
 
 def _n_estimated(model):
-    # The parameters, seed states and concentrated scale, as in df_model
-    return (
-        len(model.param_names)
-        + model.k_seed_states
-        + int(model.ssm.filter_concentrated)
-    )
+    # The free parameters, estimated seed states and concentrated scale, as in
+    # df_model
+    n = len(model.param_names) + int(model.ssm.filter_concentrated)
+    if model._has_fixed_params:
+        n -= len(model._fixed_params)
+    if model._seeds_estimated:
+        n += model.k_seed_states
+    return n
 
 
 def _tbats_select(
@@ -3090,11 +3171,21 @@ def _tbats_select(
         screen_kwargs["cov_type"] = "none"
 
     # The model checks endog, and gives it as an array with its index
-    data_model = TBATSModel(endog, dates=dates, freq=freq)
+    data_model = TBATSModel(
+        endog,
+        initialization_method="known",
+        initial_state=[0.0],
+        dates=dates,
+        freq=freq,
+    )
     y = np.asarray(data_model.endog).ravel()
     nobs = y.shape[0]
-    observed = y[~np.isnan(y)]
-    if observed.size and np.ptp(observed) == 0:
+    if np.any(np.isnan(y)):
+        raise ValueError(
+            "The selection does not allow missing values in endog. TBATSModel and "
+            'BATSModel do, with initialization_method="known".'
+        )
+    if nobs and np.ptp(y) == 0:
         # As in the R package forecast, a constant level that is not
         # estimated: its error variance is zero
         warnings.warn(
@@ -3103,10 +3194,10 @@ def _tbats_select(
             SpecificationWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
-        mod = TBATSModel(
+        mod = model_class(
             endog,
             initialization_method="known",
-            initial_state=observed[:1],
+            initial_state=y[:1],
             dates=dates,
             freq=freq,
         )
@@ -3119,8 +3210,10 @@ def _tbats_select(
     # TBATS needs periods larger than 2 for one harmonic, BATS integers
     def bad_periods(periods):
         if trigonometric:
-            return np.any(periods <= 2)
-        return np.any(periods < 2) or np.any(periods % 1)
+            return not np.all((periods > 2) & np.isfinite(periods))
+        # nan and inf fail the comparison of the remainder
+        with np.errstate(invalid="ignore"):
+            return not np.all((periods >= 2) & (periods % 1 == 0))
 
     period_message = (
         "Each seasonal period must be larger than 2."

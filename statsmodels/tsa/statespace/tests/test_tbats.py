@@ -186,11 +186,25 @@ def test_r_components(name):
     seasons = [key for key in r["components"] if key.startswith("season")]
     scale = np.max(np.abs(r["components"]["level"]))
     for key in seasons:
-        # R's seasonal component of period t is that of period t - 1
         assert_allclose(
-            components[:-1, i], r["components"][key][1:], rtol=0, atol=1e-13 * scale
+            components[:, i], r["components"][key], rtol=0, atol=1e-13 * scale
         )
         i += 1
+
+
+@pytest.mark.parametrize("model", [TBATSModel, BATSModel])
+def test_components_seasonal_period(model):
+    # A peak in December is in December in the seasonal component, which is
+    # what seasonally_adjusted removes from endog
+    index = pd.period_range("2010-01", periods=96, freq="M")
+    noise = np.random.default_rng(0).normal(scale=0.5, size=96)
+    endog = pd.Series(100 + 10.0 * (index.month == 12) + noise, index=index)
+    kwargs = {"harmonics": [5]} if model is TBATSModel else {}
+    mod = model(endog, periods=[12], **kwargs)
+    res = mod.smooth(mod.start_params, cov_type="none")
+    seasonal = res.components["seasonal"]
+    assert seasonal.groupby(index.month).mean().idxmax() == 12
+    assert_allclose(endog - res.seasonally_adjusted, seasonal, atol=1e-10)
 
 
 # R's forecast intervals of models with both a trend and seasonality do not
@@ -2095,7 +2109,7 @@ def test_bats_model():
     # The seasonal component is the oldest seasonal state
     assert_allclose(
         res.components["year"],
-        res.filter_results.predicted_state[13, 1:],
+        res.filter_results.predicted_state[13, :-1],
     )
     assert_allclose(
         res.seasonally_adjusted,
@@ -2214,3 +2228,124 @@ def test_bats_complex_step_collinear_seeds(params, monkeypatch):
     numerical = approx_fprime(params, mod.loglike, centered=True)
     assert_allclose(score, numerical, rtol=1e-5, atol=1e-5)
     assert_allclose(mod.score_obs(params).sum(0), score, rtol=1e-8, atol=1e-8)
+
+
+@pytest.mark.parametrize("model", [TBATSModel, BATSModel])
+def test_fit_too_few_observations(model):
+    kwargs = {"harmonics": [5]} if model is TBATSModel else {}
+    # alpha, the gammas, the level, the seasonal states and the scale
+    n_estimated = 15 if model is TBATSModel else 16
+    mod = model(DATA["elec"][:n_estimated], periods=[12], **kwargs)
+    with pytest.raises(ValueError, match=f"{n_estimated} estimated parameters"):
+        mod.fit(disp=False)
+    mod = model(DATA["elec"][: n_estimated + 1], periods=[12], **kwargs)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", EstimationWarning)
+        res = mod.fit(disp=False, maxiter=5, warn_convergence=False)
+    assert_equal(res.df_model, n_estimated)
+    # Known seed states and fixed parameters are not estimated
+    mod = model(
+        DATA["elec"][:n_estimated],
+        periods=[12],
+        initialization_method="known",
+        initial_state=np.zeros(mod.k_seed_states),
+        **kwargs,
+    )
+    with mod.fix_params({mod.param_names[-1]: 0.0}):
+        assert_equal(tbats._n_estimated(mod), len(mod.param_names))
+
+
+@pytest.mark.parametrize("model", [TBATSModel, BATSModel])
+def test_invalid_endog_values(model):
+    endog = DATA["elec"].copy()
+    with pytest.raises(ValueError, match="constant"):
+        model(np.full(60, 3.0)).fit(disp=False)
+    with pytest.raises(ValueError, match="infinite"):
+        model(np.r_[endog, np.inf])
+    with pytest.raises(ValueError, match="real"):
+        model(endog.astype(complex))
+    expected = model(endog).loglike([0.5])
+    assert_allclose(model(endog.astype(np.longdouble)).loglike([0.5]), expected)
+
+
+@pytest.mark.parametrize("model", [TBATSModel, BATSModel])
+@pytest.mark.parametrize("periods", [[np.nan], [np.inf], [12, 12]])
+def test_invalid_periods(model, periods):
+    kwargs = {"harmonics": [2] * len(periods)} if model is TBATSModel else {}
+    with pytest.raises(ValueError, match="period"):
+        model(DATA["elec"], periods=periods, **kwargs)
+
+
+@pytest.mark.parametrize("names", [["a", "a"], ["level", "b"]])
+def test_period_names_distinct(names):
+    kwargs = {"periods": [12, 7], "harmonics": [1, 1], "period_names": names}
+    with pytest.raises(ValueError, match="distinct"):
+        TBATSModel(DATA["elec"], **kwargs)
+
+
+def test_wrong_number_of_params():
+    mod = TBATSModel(DATA["elec"], periods=[12], harmonics=[2])
+    for params in ([0.1, 0.01], [0.1, 0.01, 0.01, 0.0]):
+        with pytest.raises(ValueError, match="must have 3 elements"):
+            mod.loglike(params)
+
+
+def test_model_simulate_scale():
+    # The model and the results simulate endog, not its transformation
+    _, res = _known_results("elec_boxcox")
+    kwargs = {
+        "state_shocks": np.linspace(-0.01, 0.01, 24),
+        "initial_state": np.real(res.filter_results.predicted_state[:, 0]),
+    }
+    expected = res.simulate(24, **kwargs)
+    actual = res.model.simulate(res.params, 24, **kwargs)
+    assert_allclose(actual, expected)
+    endog = res.model.endog
+    assert np.all((actual > endog.min() / 2) & (actual < 2 * endog.max()))
+
+
+def test_simulation_options_exact():
+    _, res = _known_results("multi_arma")
+    for kwargs in ({"rng": 0}, {"bootstrap": True}):
+        with pytest.raises(ValueError, match="simulated"):
+            res.get_forecast(3, **kwargs)
+
+
+def test_signal_only():
+    # Documented to have no effect
+    _, res = _known_results("multi_arma")
+    assert_allclose(res.forecast(3, signal_only=True), res.forecast(3))
+    kwargs = {"method": "simulated", "simulate_repetitions": 10, "rng": 0}
+    assert_allclose(
+        res.get_forecast(3, signal_only=True, **kwargs).conf_int(),
+        res.get_forecast(3, **kwargs).conf_int(),
+    )
+
+
+def test_specification_attributes():
+    _, res = _known_results("multi_arma")
+    assert_equal(res.specification.order, res.model.order)
+    assert_equal(res.specification["order"], res.model.order)
+
+
+def test_summary_after_remove_data():
+    _, res = _known_results("elec_boxcox")
+    llf = res.llf
+    before = str(res.summary())
+    res.remove_data()
+    assert_allclose(res.llf, llf)
+    assert "TBATS(" in before
+    assert "TBATS(" in str(res.summary())
+
+
+@pytest.mark.parametrize("select", [tbats_select, bats_select])
+def test_select_invalid_endog(select):
+    endog = DATA["elec"].copy()
+    endog[3] = np.nan
+    with pytest.raises(ValueError, match="does not allow missing values"):
+        select(endog, [12])
+    with pytest.warns(SpecificationWarning, match="constant"):
+        sel = select(np.full(50, 3.0))
+    assert isinstance(sel.model, BATSModel) == (select is bats_select)
+    with pytest.raises(ValueError, match="seasonal period"):
+        select(DATA["elec"], [np.nan])
