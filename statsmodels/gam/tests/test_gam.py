@@ -1696,6 +1696,38 @@ def test_glmgam_hat_matrix_penalized(family, alpha):
     assert_allclose(res.scale, scale, rtol=1e-8)
 
 
+def test_glmgam_influence_penalized():
+    # The changes in the parameters use the information matrix with the
+    # penalty. Without the division by 1 - hii they are the derivative of the
+    # estimates with respect to the weight of an observation.
+    rng = np.random.default_rng(20261230)
+    n = 60
+    x = np.sort(rng.uniform(-2, 2, n))
+    y = rng.poisson(np.exp(0.5 + np.sin(x)))
+    smoother = BSplines(x[:, None], df=[6], degree=[3])
+
+    def fit(weights):
+        model = GLMGam(
+            y,
+            np.ones((n, 1)),
+            smoother=smoother,
+            alpha=[5.0],
+            family=Poisson(),
+            freq_weights=weights,
+        )
+        return model.fit(tol=1e-13, maxiter=200)
+
+    res = fit(np.ones(n))
+    infl = res.get_influence()
+    for i in [0, 20, 40, 59]:
+        change = 1e-4 * (np.arange(n) == i)
+        deriv = (fit(1 + change).params - fit(1 - change).params) / 2e-4
+        d_params = infl.d_params[i] * (1 - infl.hat_matrix_diag[i])
+        # atol: numerical error of the derivative, relative to the size of the
+        # standard errors
+        assert_allclose(d_params / res.bse, deriv / res.bse, rtol=1e-6, atol=1e-6)
+
+
 def test_pirls_convergence_at_iteration_limit():
     # GH-12136: only the last update meets the deviance tolerance.
     from statsmodels.genmod.families import Poisson

@@ -593,6 +593,10 @@ class GLMGamResults(GLMResults):
 
         return self.wald_test(constraints, df_constraints=df_constraints)
 
+    def _inverse_information(self, wexog):
+        # the information matrix includes the penalty, as in the hat matrix
+        return self.normalized_cov_params * self.scale
+
     def get_hat_matrix_diag(self, observed=True, _axis=1, _warn=True):
         """
         Compute the diagonal of the hat matrix

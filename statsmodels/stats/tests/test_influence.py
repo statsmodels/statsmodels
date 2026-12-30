@@ -9,7 +9,7 @@ from pathlib import Path
 import warnings
 
 import numpy as np
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_array_equal
 import pandas as pd
 import pytest
 
@@ -23,7 +23,7 @@ from statsmodels.stats.outliers_influence import (
     summary_table,
     variance_inflation_factor,
 )
-from statsmodels.tools.sm_exceptions import SingularMatrixWarning
+from statsmodels.tools.sm_exceptions import DomainWarning, SingularMatrixWarning
 from statsmodels.tools.testing import warns_or_none
 
 # numpy warnings for sqrt(1 - hii) if the hat diagonal is one up to rounding
@@ -127,6 +127,122 @@ def test_glminfluence_direct_constructor():
 
     assert_allclose(infl_direct.cooks_distance[0],
                     infl_method.cooks_distance[0], rtol=1e-12)
+
+
+def _scotland_data():
+    from statsmodels.datasets import scotland
+
+    data = scotland.load_pandas().data
+    exog = np.column_stack([np.ones(32), data[["COUTAX", "UNEMPF", "AGE"]]])
+    return data["YES"].to_numpy(dtype=float), exog
+
+
+@pytest.mark.parametrize("observed", [True, False])
+def test_glm_influence_decreasing_link_r(observed):
+    # The mean decreases in the linear predictor with the default link of the
+    # Gamma family, d_params had the wrong sign. The link is canonical, the
+    # observed and expected information are the same. From R 4.6.2
+    # > f <- glm(YES ~ COUTAX + UNEMPF + AGE, family = Gamma(), data = d,
+    # +          control = glm.control(epsilon = 1e-14, maxit = 100))
+    # > i <- c(31, 13, 14, 27)
+    # > dfbeta(f)[i, ]; cooks.distance(f)[i]; hatvalues(f)[i]
+    dfbeta_r = [
+        [-0.003036848339129, 1.41600820584e-06, 4.26443752034e-06, 1.35326973828e-04],
+        [-0.002238806412732, 1.52594521059e-06, 6.26943889250e-05, -2.65186504259e-05],
+        [-0.003219756988065, 1.23105955572e-06, 3.97180099938e-05, 9.25656128840e-05],
+        [0.000547620841112, -1.16684853513e-06, -2.32330748138e-05, 6.35313172882e-05],
+    ]
+    cooks_r = [0.164183462199, 0.150015362583, 0.111204344723, 0.105618044305]
+    hat_r = [0.4060204623056, 0.2538010336986, 0.0929847539033, 0.2535075819053]
+    endog, exog = _scotland_data()
+    with pytest.warns(DomainWarning, match="InversePower link"):
+        mod = GLM(endog, exog, family=families.Gamma())
+    res = mod.fit(tol=1e-13, tol_criterion="params")
+    infl = res.get_influence(observed=observed)
+    idx = np.array([31, 13, 14, 27]) - 1
+    assert_allclose(infl.hat_matrix_diag[idx], hat_r, rtol=1e-8)
+    assert_allclose(infl.d_params[idx], dfbeta_r, rtol=1e-6)
+    assert_allclose(infl.cooks_distance[0][idx], cooks_r, rtol=1e-8)
+    # the residuals have the sign of endog - mean
+    assert_array_equal(np.sign(infl.resid_studentized), np.sign(res.resid_response))
+
+
+def test_glm_influence_leverage_one():
+    # An observation with its own dummy has a leverage of 1, and its score and
+    # 1 - hii are rounding error. The other observations have the values of
+    # the model without that observation and without the dummy.
+    endog, exog = _scotland_data()
+    family = families.Gamma(families.links.Log())
+    dummy = np.arange(32) == 4
+    mod = GLM(endog, np.column_stack([exog, dummy]), family=family)
+    infl = mod.fit(tol=1e-13, tol_criterion="params").get_influence()
+    assert_allclose(infl.hat_matrix_diag[4], 1, rtol=1e-10)
+    assert np.all(np.isnan(infl.d_params[4]))
+    assert np.isnan(infl.cooks_distance[0][4])
+
+    res = GLM(endog[~dummy], exog[~dummy], family=family).fit(
+        tol=1e-13, tol_criterion="params"
+    )
+    d_params = res.get_influence().d_params
+    # atol: d_params of COUTAX is about 1e-6, the smallest coefficient
+    assert_allclose(infl.d_params[~dummy, :4], d_params, rtol=1e-6, atol=1e-13)
+
+
+@pytest.mark.parametrize("freq_weights", [False, True])
+@pytest.mark.parametrize("family", ["gamma", "poisson", "probit", "cloglog"])
+def test_glm_influence_weight_derivative(family, freq_weights):
+    # d_params without the division by 1 - hii is the derivative of the
+    # estimates with respect to the log of the weight of an observation. The
+    # derivative is computed from fits with changed weights.
+    if family in ("gamma", "poisson"):
+        endog, exog = _scotland_data()
+    else:
+        endog = data_bin["constrict"].to_numpy(dtype=float)
+        exog = data_bin[["const", "log_rate", "log_volumne"]].to_numpy()
+    if family == "poisson":
+        endog = np.round(endog)
+    links = families.links
+    fam = {
+        "gamma": families.Gamma(links.Log()),
+        "poisson": families.Poisson(),
+        "probit": families.Binomial(links.Probit()),
+        "cloglog": families.Binomial(links.CLogLog()),
+    }[family]
+    weights = np.arange(len(endog)) % 4 + 1.0 if freq_weights else np.ones(len(endog))
+
+    def fit(weights, start_params=None):
+        mod = GLM(endog, exog, family=fam, freq_weights=weights)
+        return mod.fit(
+            start_params=start_params,
+            tol=1e-13,
+            tol_criterion="params",
+            maxiter=300,
+        )
+
+    res = fit(weights)
+    infl = res.get_influence()
+    # the observations with the largest influence and some others
+    for i in [*np.argsort(-infl.cooks_distance[0])[:3], 0, 5, 10]:
+        change = np.zeros(len(endog))
+        change[i] = 1e-4 * weights[i]
+        deriv = (
+            fit(weights + change, res.params).params
+            - fit(weights - change, res.params).params
+        ) / 2e-4
+        d_params = infl.d_params[i] * (1 - infl.hat_matrix_diag[i])
+        # atol: numerical error of the derivative, relative to the size of the
+        # standard errors
+        assert_allclose(d_params / res.bse, deriv / res.bse, rtol=1e-6, atol=1e-7)
+
+    # Created directly, it used the exog without the weights of the information
+    assert_allclose(GLMInfluence(res).d_params, infl.d_params, rtol=1e-10)
+
+    # Cook's distance is the quadratic form of the changes in the parameters
+    hessian = res.model.hessian(res.params, observed=True)
+    cooks = -np.einsum("ij,jk,ik->i", infl.d_params, hessian, infl.d_params)
+    assert_allclose(infl.cooks_distance[0], cooks / exog.shape[1], rtol=1e-7)
+    linpred = np.einsum("ij,ij->i", exog, infl.d_params)
+    assert_allclose(infl.d_linpred, linpred, rtol=1e-12)
 
 
 def _logit_closed_form(endog, exog, params):
