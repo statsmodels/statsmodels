@@ -4241,6 +4241,18 @@ class MLEResults(_MLEResultsBase):
             In-sample predictions and out-of-sample forecasts.
         get_forecast
             Out-of-sample forecasts and results including confidence intervals.
+
+        Notes
+        -----
+        With an exact diffuse initialization (`use_exact_diffuse`), the
+        variance of a prediction is infinite as long as the observations that
+        it uses do not identify the diffuse states, for example with
+        ``dynamic=0``.
+
+        .. versionchanged:: 0.16.0
+
+           Before, these variances were finite and too small, and so were the
+           confidence intervals.
         """
         if start is None:
             start = 0

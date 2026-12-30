@@ -1928,7 +1928,9 @@ class UnobservedComponentsResults(MLEResults):
 
             # Get the predicted values and confidence intervals
             predict = self.filter_results.forecasts[0]
-            std_errors = np.sqrt(self.filter_results.forecasts_error_cov[0, 0])
+            # Those of predict are infinite in the exact diffuse periods
+            prediction = self.filter_results.predict()
+            std_errors = np.sqrt(prediction.forecasts_error_cov[0, 0])
             ci_lower = predict - critical_value * std_errors
             ci_upper = predict + critical_value * std_errors
 
