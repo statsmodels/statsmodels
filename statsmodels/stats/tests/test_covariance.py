@@ -35,37 +35,35 @@ def test_transform_corr_normal_list(method):
     assert_allclose(res.to_numpy(), expected, rtol=1e-13)
 
 
-def test_transform_corr_normal():
-
-    # numbers from footnote of Table 1 Boudt, Cornelissen, Croux 2012
-    vp, vgr, vs, vk, vmcd = np.array(
-        [[0.92, 0.92, 1.02, 1.01, 1.45], [0.13, 0.13, 0.16, 0.15, 0.20]]
-    ).T
-
+@pytest.mark.parametrize(
+    "method, expected",
+    [
+        ("pearson", [0.92, 0.13]),
+        ("gauss_rank", [0.92, 0.13]),
+        ("spearman", [1.02, 0.16]),
+        ("kendall", [1.01, 0.15]),
+        ("kendal", [1.01, 0.15]),  # accepted for "kendall"
+        ("quadrant", [None, 0.58]),
+    ],
+)
+def test_transform_corr_normal_var_published(method, expected):
+    # Asymptotic variances at a normal distribution with correlation 0.2 and
+    # 0.8. Footnote of Table 1 of Boudt, Cornelissen and Croux (2012), and
+    # Croux and Dehon (2010) for the quadrant correlation. The input is the
+    # population value of each correlation measure at that distribution.
     rho = np.array([0.2, 0.8])
-    for method in ["pearson", "gauss_rank"]:
-        r, v = transform_corr_normal(rho, method, return_var=True)
-        assert_equal(r, rho)
-        assert_allclose(v, vp, atol=0.05)
-
-    method = "kendal"
-    r, v = transform_corr_normal(rho, method, return_var=True)
-    # hardcoded transformation from BCC 2012 (round trip test)
-    assert_allclose(2 / np.pi * np.arcsin(r), rho, atol=0.05)
-    assert_allclose(v, vk, atol=0.05)
-
-    method = "quadrant"
-    rho_ = 0.8  # Croux, Dehon 2010
-    r, v = transform_corr_normal(rho_, method, return_var=True)
-    # hardcoded transformation from BCC 2012 (round trip test)
-    assert_allclose(2 / np.pi * np.arcsin(r), rho_, atol=0.05)
-    assert_allclose(v, 0.58, atol=0.05)
-
-    method = "spearman"
-    r, v = transform_corr_normal(rho, method, return_var=True)
-    # hardcoded transformation from BCC 2012 (round trip test)
-    assert_allclose(6 / np.pi * np.arcsin(r / 2), rho, atol=0.05)
-    assert_allclose(v, vs, atol=0.05)
+    if method in ("pearson", "gauss_rank"):
+        corr = rho
+    elif method == "spearman":
+        corr = 6 / np.pi * np.arcsin(rho / 2)
+    else:
+        corr = 2 / np.pi * np.arcsin(rho)
+    res = transform_corr_normal(corr, method, return_var=True)
+    assert_allclose(res.corr, rho, rtol=1e-12)
+    for var, value in zip(res.var, expected, strict=True):
+        if value is not None:
+            # atol: the published values are rounded to 2 decimals
+            assert_allclose(var, value, rtol=0, atol=0.0051)
 
 
 @pytest.mark.parametrize(
@@ -249,9 +247,6 @@ def test_transform_corr_normal_spearman_var_matrix():
     for r in [0.2, -0.5, 0.8]:
         var_r = transform_corr_normal(r, "spearman", return_var=True).var
         assert_allclose(res.var[corr == r], var_r, rtol=1e-5)
-    # Boudt, Cornelissen and Croux (2012), see test_transform_corr_normal
-    assert_allclose(res.var[0, 2], 1.02, atol=0.05)
-    assert_allclose(res.var[1, 2], 0.16, atol=0.05)
     # the variance at a correlation of one is zero up to the integration error
     assert np.all(np.diag(res.var) < 1e-3)
 
