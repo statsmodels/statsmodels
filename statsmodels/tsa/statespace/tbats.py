@@ -3279,6 +3279,173 @@ def _selected_spec(model):
     return spec
 
 
+def _screen_fit_kwargs(fit_kwargs, fast_fit):
+    # The arguments of fit for the candidates: with fast_fit, one loose
+    # Nelder-Mead optimizer, unless the user chooses an optimizer
+    screen_kwargs = dict(fit_kwargs)
+    if fast_fit and "method" not in fit_kwargs:
+        method_kwargs = dict_like(
+            fit_kwargs.get("method_kwargs"), "method_kwargs", optional=True
+        )
+        nm_kwargs = {} if method_kwargs is None else method_kwargs.get("nm", {})
+        screen_kwargs["method"] = "nm"
+        screen_kwargs["method_kwargs"] = {"nm": {"xtol": _SCREEN_XTOL, **nm_kwargs}}
+        screen_kwargs.setdefault("restarts", 3)
+    return screen_kwargs
+
+
+def _constant_selection(model_class, endog, y, ic, **kwargs):
+    # A constant level that is not estimated, for a constant endog
+    mod = model_class(
+        endog, initialization_method="known", initial_state=y[:1], **kwargs
+    )
+    # The variance of the errors is zero
+    with np.errstate(divide="ignore", invalid="ignore"):
+        res = mod.smooth([1.0], cov_type="none")
+    columns = ["seasonal", "box_cox", "trend", "damped_trend"]
+    columns += ["harmonics", "order", ic]
+    return TBATSSelectionResults(res, pd.DataFrame(columns=columns), ic)
+
+
+def _valid_periods(periods, trigonometric):
+    # TBATS needs periods larger than 2 for one harmonic, BATS integers
+    if trigonometric:
+        return np.all((periods > 2) & np.isfinite(periods))
+    # nan and inf fail the comparison of the remainder
+    with np.errstate(invalid="ignore"):
+        return np.all((periods >= 2) & (periods % 1 == 0))
+
+
+def _index_period(data_model, trigonometric):
+    # The period of the frequency of the index, as R uses frequency(y)
+    if data_model._index_freq is None:
+        return None
+    from statsmodels.tsa.tsatools import freq_to_period
+
+    try:
+        periods = np.array([freq_to_period(data_model._index_freq)], dtype=float)
+    except ValueError:
+        return None
+    if _valid_periods(periods, trigonometric) and periods[0] < data_model.nobs / 2:
+        return periods
+    return None
+
+
+def _check_select_periods(periods, period_names, nobs, trigonometric):
+    # The distinct periods that are given, or None, and their names
+    periods = array_like(periods, "periods", ndim=1)
+    if not _valid_periods(periods, trigonometric):
+        raise ValueError(
+            "Each seasonal period must be larger than 2."
+            if trigonometric
+            else "Each seasonal period must be an integer of at least 2."
+        )
+    if np.any(periods >= nobs / 2):
+        raise ValueError(
+            "Each seasonal period must be smaller than half the number of "
+            f"observations, {nobs}."
+        )
+    keep = np.sort(np.unique(periods, return_index=True)[1])
+    if keep.size < periods.size:
+        warnings.warn(
+            "Repeated seasonal periods are dropped.",
+            ValueWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        periods = periods[keep]
+        if period_names is not None:
+            period_names = [list(period_names)[i] for i in keep]
+    if periods.size == 0:
+        return None, period_names
+    return np.asarray(periods, dtype=float), period_names
+
+
+def _largest_harmonics(periods, max_harmonics, trigonometric):
+    # The largest number of harmonics of each period, with 2k < m
+    if periods is None or not trigonometric:
+        if max_harmonics is not None:
+            raise ValueError("max_harmonics requires periods.")
+        return []
+    max_k = _distinct_harmonics(periods, np.ceil(periods / 2).astype(np.intp) - 1)
+    if max_harmonics is None:
+        limit = _MAX_HARMONICS
+    else:
+        limit = array_like(max_harmonics, "max_harmonics", ndim=1, dtype=None)
+        if limit.size == 1:
+            limit = np.repeat(limit, periods.size)
+        if limit.shape != periods.shape or not all(
+            is_int_like(k) and k >= 1 for k in limit
+        ):
+            raise ValueError(
+                "max_harmonics must be a positive integer, or one for each period."
+            )
+        limit = limit.astype(np.intp)
+    return [int(k) for k in np.minimum(max_k, limit)]
+
+
+def _candidate_forms(seasonal, box_cox, trend, damped_trend):
+    # The combinations of the options that are None, which are not given. A model
+    # without seasonality is a candidate as well.
+    trends = [(True, False), (True, True)]
+    if trend is None and not damped_trend:
+        trends = [(False, False), *trends]
+    elif trend is False:
+        trends = [(False, False)]
+    if damped_trend is not None:
+        trends = [pair for pair in trends if pair[1] == damped_trend or not pair[0]]
+    return [
+        {
+            "seasonal": use_seasonal,
+            "box_cox": use_box_cox,
+            "trend": use_trend,
+            "damped_trend": use_damped,
+        }
+        for use_seasonal in ([False, True] if seasonal else [False])
+        for use_box_cox in ([False, True] if box_cox is None else [box_cox])
+        for use_trend, use_damped in trends
+    ]
+
+
+def _residual_arma(res, max_order, ic):
+    # The order of an ARMA model of the residuals, and its parameters
+    from statsmodels.tsa.arima.model import ARIMA
+    from statsmodels.tsa.stattools import arma_order_select_ic
+
+    # The ARMA orders are limited by the observations left
+    free = res.model.nobs - 1 - _n_estimated(res.model)
+    max_ar, max_ma = (max(0, min(order, free)) for order in max_order)
+    if max(max_ar, max_ma) == 0:
+        return (0, 0), None
+    resid = np.real(np.asarray(res.resid))
+    # The ARMA models of the residuals are auxiliary, and some of their fits do
+    # not converge
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        warnings.simplefilter("ignore", EstimationWarning)
+        selection = arma_order_select_ic(
+            resid, max_ar=max_ar, max_ma=max_ma, ic=ic, trend="n"
+        )
+        order = tuple(int(o) for o in getattr(selection, f"{ic}_min_order"))
+        if order == (0, 0):
+            return order, None
+        arma = ARIMA(resid, order=(order[0], 0, order[1]), trend="n").fit()
+    return order, np.r_[arma.arparams, arma.maparams]
+
+
+def _arma_start_params(model, params, arma_params):
+    # Start from the selected model, with the ARMA model of its residuals or, if
+    # that fits worse, without ARMA errors, which is the selected model. The ARMA
+    # parameters are the last ones.
+    with model._marginal_likelihood():
+        # The estimates can be on the boundary of the admissible parameters,
+        # where rounding makes them inadmissible in the larger model
+        starts = [
+            np.r_[params, arma_params],
+            model._shrink_to_admissible(np.r_[params, np.zeros(arma_params.size)]),
+        ]
+        return max(starts, key=model.loglike)
+
+
 def _tbats_select(
     endog,
     periods,
@@ -3303,9 +3470,6 @@ def _tbats_select(
     # The selection of tbats_select and bats_select. candidate_initialization
     # sets the seed states of the candidates, and fast_fit fits them by one
     # loose Nelder-Mead optimizer; either refits the selected model.
-    from statsmodels.tsa.arima.model import ARIMA
-    from statsmodels.tsa.stattools import arma_order_select_ic
-
     if model_class is None:
         model_class = TBATSModel
     # Trigonometric seasonal components, with harmonics to select
@@ -3342,17 +3506,10 @@ def _tbats_select(
     )
     if screen_initialization is None:
         screen_initialization = initialization_method
-    screen_kwargs = dict(fit_kwargs)
-    screen_fit = fast_fit and "method" not in fit_kwargs
-    if screen_fit:
-        method_kwargs = dict_like(
-            fit_kwargs.get("method_kwargs"), "method_kwargs", optional=True
-        )
-        nm_kwargs = {} if method_kwargs is None else method_kwargs.get("nm", {})
-        screen_kwargs["method"] = "nm"
-        screen_kwargs["method_kwargs"] = {"nm": {"xtol": _SCREEN_XTOL, **nm_kwargs}}
-        screen_kwargs.setdefault("restarts", 3)
-    refit = screen_fit or screen_initialization != initialization_method
+    screen_kwargs = _screen_fit_kwargs(fit_kwargs, fast_fit)
+    refit = (
+        screen_kwargs != fit_kwargs or screen_initialization != initialization_method
+    )
     if refit:
         # The covariance of the candidates is not used
         screen_kwargs["cov_type"] = "none"
@@ -3381,89 +3538,15 @@ def _tbats_select(
             SpecificationWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
-        mod = model_class(
-            endog,
-            initialization_method="known",
-            initial_state=y[:1],
-            dates=dates,
-            freq=freq,
-        )
-        # The variance of the errors is zero
-        with np.errstate(divide="ignore", invalid="ignore"):
-            res = mod.smooth([1.0], cov_type="none")
-        columns = ["seasonal", "box_cox", "trend", "damped_trend"]
-        columns += ["harmonics", "order", ic]
-        return TBATSSelectionResults(res, pd.DataFrame(columns=columns), ic)
+        return _constant_selection(model_class, endog, y, ic, dates=dates, freq=freq)
 
-    # TBATS needs periods larger than 2 for one harmonic, BATS integers
-    def bad_periods(periods):
-        if trigonometric:
-            return not np.all((periods > 2) & np.isfinite(periods))
-        # nan and inf fail the comparison of the remainder
-        with np.errstate(invalid="ignore"):
-            return not np.all((periods >= 2) & (periods % 1 == 0))
-
-    period_message = (
-        "Each seasonal period must be larger than 2."
-        if trigonometric
-        else "Each seasonal period must be an integer of at least 2."
-    )
     if periods is None:
-        # The period of the frequency of the index, as R uses frequency(y)
-        index_freq = data_model._index_freq
-        if index_freq is not None:
-            from statsmodels.tsa.tsatools import freq_to_period
-
-            try:
-                period = freq_to_period(index_freq)
-            except ValueError:
-                period = 1
-            if not bad_periods(np.array([period])) and period < nobs / 2:
-                periods = [period]
+        periods = _index_period(data_model, trigonometric)
     else:
-        periods = array_like(periods, "periods", ndim=1)
-        if bad_periods(periods):
-            raise ValueError(period_message)
-        if np.any(periods >= nobs / 2):
-            raise ValueError(
-                "Each seasonal period must be smaller than half the number of "
-                f"observations, {nobs}."
-            )
-        keep = np.sort(np.unique(periods, return_index=True)[1])
-        if keep.size < periods.size:
-            warnings.warn(
-                "Repeated seasonal periods are dropped.",
-                ValueWarning,
-                stacklevel=_stacklevel_outside_statsmodels(),
-            )
-            periods = periods[keep]
-            if period_names is not None:
-                period_names = [list(period_names)[i] for i in keep]
-        if periods.size == 0:
-            periods = None
-
-    # The largest number of harmonics of each period, with 2k < m
-    max_k = []
-    if periods is not None:
-        periods = np.asarray(periods, dtype=float)
-    if periods is not None and trigonometric:
-        max_k = _distinct_harmonics(periods, np.ceil(periods / 2).astype(np.intp) - 1)
-        if max_harmonics is None:
-            max_k = np.minimum(max_k, _MAX_HARMONICS)
-        else:
-            limit = array_like(max_harmonics, "max_harmonics", ndim=1, dtype=None)
-            if limit.size == 1:
-                limit = np.repeat(limit, periods.size)
-            if limit.shape != periods.shape or not all(
-                is_int_like(k) and k >= 1 for k in limit
-            ):
-                raise ValueError(
-                    "max_harmonics must be a positive integer, or one for each period."
-                )
-            max_k = np.minimum(max_k, limit.astype(np.intp))
-        max_k = [int(k) for k in max_k]
-    elif max_harmonics is not None:
-        raise ValueError("max_harmonics requires periods.")
+        periods, period_names = _check_select_periods(
+            periods, period_names, nobs, trigonometric
+        )
+    max_k = _largest_harmonics(periods, max_harmonics, trigonometric)
 
     # The model checks the periods and their names
     seasonal = {}
@@ -3477,15 +3560,6 @@ def _tbats_select(
         dates=dates,
         freq=freq,
     )
-    if box_cox is None:
-        box_cox_options = [False, True] if np.all(base.endog > 0) else [False]
-    else:
-        box_cox_options = [box_cox]
-    if trend is None:
-        trend_options = [True] if damped_trend else [False, True]
-    else:
-        trend_options = [trend]
-
     candidates = []
 
     def build(initialization_method, *, seasonal, **spec):
@@ -3545,25 +3619,12 @@ def _tbats_select(
                 )
         return res, value, candidates[first:]
 
-    # A model without seasonality is a candidate as well
-    seasonal_options = [False] if periods is None else [False, True]
-    trend_forms = []
-    for use_trend in trend_options:
-        if not use_trend:
-            damped_options = [False]
-        elif damped_trend is None:
-            damped_options = [False, True]
-        else:
-            damped_options = [damped_trend]
-        trend_forms += [
-            {"trend": use_trend, "damped_trend": damped} for damped in damped_options
-        ]
-    forms = [
-        {"seasonal": use_seasonal, "box_cox": use_box_cox, **trend_form}
-        for use_seasonal in seasonal_options
-        for use_box_cox in box_cox_options
-        for trend_form in trend_forms
-    ]
+    forms = _candidate_forms(
+        periods is not None,
+        box_cox if box_cox is not None or np.all(base.endog > 0) else False,
+        trend,
+        damped_trend,
+    )
     if n_jobs == 1:
         searched = [search_form(form) for form in forms]
     else:
@@ -3579,39 +3640,14 @@ def _tbats_select(
             f"endog has too few observations, {nobs}, for the candidate models."
         )
 
-    # The ARMA orders are limited by the observations left
-    free = nobs - 1 - _n_estimated(best.model)
-    max_order = tuple(max(0, min(order, free)) for order in max_order)
-    if arma_errors and max(max_order) > 0:
-        resid = np.real(np.asarray(best.resid))
-        # The ARMA models of the residuals are auxiliary, and some of their
-        # fits do not converge
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", ConvergenceWarning)
-            warnings.simplefilter("ignore", EstimationWarning)
-            selection = arma_order_select_ic(
-                resid, max_ar=max_order[0], max_ma=max_order[1], ic=ic, trend="n"
-            )
-            order = tuple(int(o) for o in getattr(selection, f"{ic}_min_order"))
-            if order != (0, 0):
-                arma = ARIMA(resid, order=(order[0], 0, order[1]), trend="n").fit()
+    if arma_errors:
+        order, arma_params = _residual_arma(best, max_order, ic)
         if order != (0, 0):
             spec = {**_selected_spec(best.model), "order": order}
-            # Start from the selected model, with the ARMA model of its
-            # residuals or, if that fits worse, without ARMA errors, which is
-            # the selected model. The ARMA parameters are the last ones.
-            arma_mod = build(screen_initialization, **spec)
-            start = np.r_[best.params, np.zeros(sum(order))]
-            # The estimates can be on the boundary of the admissible
-            # parameters, where rounding makes them inadmissible in the larger
-            # model
-            with arma_mod._marginal_likelihood():
-                starts = [
-                    np.r_[best.params, arma.arparams, arma.maparams],
-                    arma_mod._shrink_to_admissible(start),
-                ]
-                llfs = [arma_mod.loglike(start) for start in starts]
-            res, value = fit(start_params=starts[int(np.argmax(llfs))], **spec)
+            start_params = _arma_start_params(
+                build(screen_initialization, **spec), best.params, arma_params
+            )
+            res, value = fit(start_params=start_params, **spec)
             best, best_value = min(
                 (best, best_value), (res, value), key=lambda pair: pair[1]
             )
