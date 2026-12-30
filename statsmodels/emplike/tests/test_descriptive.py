@@ -20,6 +20,7 @@ from statsmodels.emplike.descriptive import (
     _concordance,
     _corr_start,
     _corr_tilt_start,
+    _feasible_means,
     _moment_start,
     _OptFuncts,
 )
@@ -513,10 +514,68 @@ def test_ci_skew_kurt_unit_variance(attr, moment):
         assert_allclose(weighted_moments(x, res.weights)[moment], limit, rtol=1e-6)
 
 
+@pytest.mark.parametrize(
+    "dist, nobs, seed, ratio, main",
+    [
+        ("standard_exponential", 30, 1, 0.35, 158.19),
+        ("standard_exponential", 30, 1, 0.4377, 144.41),
+        ("standard_normal", 10, 1, 0.2, 38.19),
+        ("standard_normal", 10, 1, 0.35, 27.33),
+    ],
+)
+def test_var_local_minima(dist, nobs, seed, ratio, main):
+    # The search over the mean stopped at a local minimum, without a warning
+    x = getattr(np.random.default_rng(seed), dist)(nobs)
+    var = ratio * x.var()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = DescStat(x).test_var(var, return_weights=True)
+    assert_allclose(res.weights.sum(), 1, rtol=1e-10)
+    assert_allclose(weighted_moments(x, res.weights)[1], var, rtol=1e-8)
+    assert res.llr < main / 4
+
+    # the smallest statistic on a grid of means for which weights exist
+    def llr(mean):
+        z = np.column_stack((x - mean, (x - mean) ** 2 - var))
+        return el_llr(z)[0] if hull_margin(z) > 1e-6 else np.inf
+
+    grid = np.linspace(x.min(), x.max(), 2001)[1:-1]
+    values = [llr(mean) for mean in grid]
+    # the grid is 2e-3 of the range or closer to the minimum
+    assert_allclose(res.llr, min(values), rtol=1e-3)
+    assert res.llr <= min(values) * (1 + 1e-8)
+
+
+@pytest.mark.parametrize("var, share", [(0.25, 0.5), (0.24, 0.6), (0.09, 0.9)])
+def test_var_binary_data(var, share):
+    # The variance p * (1 - p) leaves two values of the share p of ones
+    x = np.r_[np.zeros(6), np.ones(10)]
+    res = DescStat(x).test_var(var, return_weights=True)
+    expected = -2 * (6 * np.log(16 * (1 - share) / 6) + 10 * np.log(16 * share / 10))
+    assert_allclose(res.llr, expected, rtol=1e-6)
+    assert_allclose(res.weights @ x, share, rtol=1e-6)
+
+
+def test_feasible_means():
+    x = np.array([3.0, 0.0, 1.0, 1.0, 7.0])
+    # one interval for a large variance, where (7 - m) * m is at least 12
+    assert_allclose(_feasible_means(x, 12.0), [[3.0, 4.0]])
+    # the gap from 3 to 7 is excluded where (7 - m) * (m - 3) is above 3
+    outer = np.sqrt(3.5**2 - 3)
+    assert_allclose(
+        _feasible_means(x, 3.0), [[3.5 - outer, 4.0], [6.0, 3.5 + outer]]
+    )
+    # the mean of a variance that is not possible, or only at the bound
+    for var in (-1.0, 0.0, 3.5**2, 20.0):
+        assert_allclose(_feasible_means(x, var), [[3.5, 3.5]])
+
+
 @pytest.mark.parametrize("sign", [1, -1])
 @pytest.mark.parametrize(
     "attr, test, moment, nobs, seed",
     [
+        ("ci_var", "test_var", 1, 20, 1),
+        ("ci_var", "test_var", 1, 30, 1),
         ("ci_skew", "test_skew", 2, 30, 0),
         ("ci_kurt", "test_kurt", 3, 30, 3),
     ],

@@ -363,6 +363,46 @@ def _bracket_limit(stat, estimate, bound):
     return bound
 
 
+def _feasible_means(endog, var):
+    """
+    Intervals of the means of weighted data with a given variance
+
+    Parameters
+    ----------
+    endog : ndarray
+        The data, 1-d.
+    var : float
+        The variance of the weighted data.
+
+    Returns
+    -------
+    ndarray
+        The lower and the upper ends of the intervals, in two columns.  These
+        can be equal.  The only row is the middle of the range if the
+        variance is not between 0 and its maximum.
+
+    Notes
+    -----
+    With the mean m the variance is at most (max - m) * (m - min), and at
+    least (b - m) * (m - a) for the neighboring observations a < m < b.  A
+    variance that is small relative to the gaps between the observations thus
+    leaves several intervals.
+    """
+    values = np.unique(endog)
+    middle = (values[0] + values[-1]) / 2
+    outer2 = ((values[-1] - values[0]) / 2) ** 2 - var
+    if var <= 0 or outer2 <= 0:
+        return np.array([[middle, middle]])
+    outer = np.sqrt(outer2)
+    center = (values[1:] + values[:-1]) / 2
+    half = np.diff(values) / 2
+    wide = half**2 > var
+    root = np.sqrt(half[wide] ** 2 - var)
+    low = np.append(middle - outer, center[wide] + root)
+    upp = np.append(center[wide] - root, middle + outer)
+    return np.column_stack((low, upp))[low <= upp]
+
+
 def _line_sign(endog):
     """
     The sign of the slope of points on a line
@@ -1762,6 +1802,13 @@ class DescStatUV(_OptFuncts):
            converges close to the bound.  A `sig2_0` close to it gave a large
            statistic, with weights that did not sum to 1.
 
+        .. versionchanged:: 0.16.0
+
+           The statistic is minimized over the mean, where it can have
+           several local minima.  The search starts from the best of a grid
+           of means.  It could stop at a local minimum without a warning, so
+           that the statistic was too large.
+
         Examples
         --------
         >>> import numpy as np
@@ -1775,19 +1822,38 @@ class DescStatUV(_OptFuncts):
         self.sig2_0 = sig2_0
         mu_max = max(self.endog)
         mu_min = min(self.endog)
+
+        def objective(mean):
+            llr = self._opt_var(mean)
+            return llr if self._converged else np.inf
+
+        # The statistic has local minima in the mean: search around the best
+        # of about 40 means that can have the variance
+        intervals = _feasible_means(self.endog, sig2_0)
+        length = np.sum(intervals[:, 1] - intervals[:, 0]) or 1.0
+        best = np.inf
+        low, upp = intervals[0]
+        for start, stop in intervals:
+            num = max(int(np.ceil(40 * (stop - start) / length)), 1)
+            grid = np.linspace(start, stop, num + 2)
+            for i in range(1, len(grid) - 1):
+                llr = objective(grid[i])
+                if llr < best:
+                    best, mean, low, upp = llr, grid[i], grid[i - 1], grid[i + 1]
         # the default tolerance for the mean in the units of the data
         res = optimize.fminbound(
-            self._opt_var,
-            mu_min,
-            mu_max,
+            objective,
+            low,
+            upp,
             xtol=1e-5 * (self.endog.std() or 1.0),
             full_output=1,
             disp=0,
         )
         # the minimum and the error flag, the second and third of the output
-        llr = res[1]
+        if res[1] <= best:
+            mean = res[0]
         # the weights at the minimum, not at the last point that was tried
-        self._opt_var(res[0])
+        llr = self._opt_var(mean)
         bound = ((mu_max - mu_min) / 2) ** 2
         if not self._converged and (
             sig2_0 < 0 or sig2_0 > bound or sig2_0 == 0 < bound
@@ -1817,13 +1883,15 @@ class DescStatUV(_OptFuncts):
             The minimum value the lower confidence interval can
             take. The p-value from test_var(lower_bound) must be lower
             than the significance level. Default is the lower limit of
-            the 99.98% confidence interval assuming normality.
+            the 99.98% confidence interval assuming normality, moved outward
+            until it brackets the limit.
 
         upper_bound : float, optional
             The maximum value the upper confidence interval
             can take. The p-value from test_var(upper_bound) must be lower
             than the significance level.  Default is the upper limit of
-            the 99.98% confidence interval assuming normality.
+            the 99.98% confidence interval assuming normality, moved outward
+            until it brackets the limit.
 
         sig : float, optional
             The significance level. Default is .05
@@ -1850,21 +1918,31 @@ class DescStatUV(_OptFuncts):
         If the function returns the error f(a) and f(b) must have
         different signs, consider lowering lower_bound and raising
         upper_bound.
+
+        .. versionchanged:: 0.16.0
+
+           The default bounds are moved outward until they bracket the
+           limits.  They were not, so that this error was raised for data
+           with heavier tails than the normal distribution.
         """
         endog = self.endog
+        self.r0 = chi2.ppf(1 - sig, 1)
+        # the bounds and the root finders share the ends of the brackets
+        stat = functools.cache(self._ci_limits_var)
         if upper_bound is None:
             upper_bound = ((self.nobs - 1) * endog.var()) / (
                 chi2.ppf(0.0001, self.nobs - 1)
             )
+            upper_bound = _bracket_limit(stat, endog.var(), upper_bound)
         if lower_bound is None:
             lower_bound = ((self.nobs - 1) * endog.var()) / (
                 chi2.ppf(0.9999, self.nobs - 1)
             )
-        self.r0 = chi2.ppf(1 - sig, 1)
+            lower_bound = _bracket_limit(stat, endog.var(), lower_bound)
         # the default tolerance of brentq in the units of the variance
         xtol = 2e-12 * (endog.var() or 1.0)
-        llim = optimize.brentq(self._ci_limits_var, lower_bound, endog.var(), xtol=xtol)
-        ulim = optimize.brentq(self._ci_limits_var, endog.var(), upper_bound, xtol=xtol)
+        llim = optimize.brentq(stat, lower_bound, endog.var(), xtol=xtol)
+        ulim = optimize.brentq(stat, endog.var(), upper_bound, xtol=xtol)
         return llim, ulim
 
     def plot_contour(
