@@ -22,6 +22,7 @@ from statsmodels.emplike.descriptive import (
     _corr_tilt_start,
     _feasible_means,
     _moment_start,
+    _moment_tilt_start,
     _OptFuncts,
 )
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, LabelMatchingWarning
@@ -425,9 +426,9 @@ def test_warns_without_convergence(monkeypatch, attr):
     # only this warning, attributed to the caller
     assert [w.category for w in rec] == [ConvergenceWarning]
     assert rec[0].filename == __file__
-    # the optimizer reported that it stopped before it converged; test_corr
-    # searches from several starts and restarts the best
-    assert len(outputs) == 1 or attr == "test_corr"
+    # the optimizer reported that it stopped before it converged; all but
+    # test_var search from several starts, and test_corr restarts the best
+    assert len(outputs) == 1 or attr != "test_var"
     assert all(out[flag_pos] != 0 for out in outputs)
     # the statistic is the smallest value where the optimizer stopped, above
     # the minimum
@@ -886,17 +887,18 @@ def test_uv_impossible_moments(attr, args):
     [
         ("test_var", (0.9 * HALF_RANGE_SQ,), [1], 136.91696062434374),
         ("test_kurt", (-1.8,), [3], 47.054401140087116),
-        ("test_joint_skew_kurt", (1.0, -0.7), [2, 3], 52.710228209003965),
+        ("test_joint_skew_kurt", (1.0, -0.7), [2, 3], 51.898308),
     ],
 )
 def test_uv_possible_moments_near_bound(attr, args, moments, expected):
     # Inside the bounds the statistic is unchanged: the values before the
     # change, which the searches over the nuisance parameters find within
-    # their tolerance
+    # their tolerance.  The last is from moments_brute_force, since the search
+    # stopped at a local minimum of 52.71.
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         res = getattr(DescStat(MOMENT_DATA), attr)(*args, return_weights=True)
-    assert_allclose(res.llr, expected, rtol=1e-6)
+    assert_allclose(res.llr, expected, rtol=1e-5)
     # the weights sum to 1 and have the hypothesized moments
     assert_allclose(res.weights.sum(), 1, rtol=1e-10)
     assert_allclose(
@@ -1545,6 +1547,101 @@ def corr_brute_force(xy, corr0, starts=40):
         if abs(corr_of_weights(xy, weights(res.x)) - corr0) < 1e-9:
             best = min(best, res.fun)
     return best
+
+
+def moments_brute_force(x, moments, targets, starts=25):
+    """
+    -2 log empirical likelihood ratio of moments, by brute force
+
+    Maximizes sum(log(nobs * w)) over the weights directly, with SLSQP from
+    many starts, subject to the weighted moments, given by their positions
+    in weighted_moments.
+    """
+    nobs = len(x)
+    rng = np.random.default_rng(0)
+
+    def weights(z):
+        e = np.exp(z - z.max())
+        return e / e.sum()
+
+    def diff(z):
+        return np.array(weighted_moments(x, weights(z)))[moments] - targets
+
+    best = np.inf
+    for k in range(starts):
+        z0 = rng.normal(scale=0.5 + k / 12, size=nobs) if k else np.zeros(nobs)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            res = optimize.minimize(
+                lambda z: -2 * np.sum(np.log(nobs * weights(z))),
+                z0,
+                method="SLSQP",
+                constraints=[{"type": "eq", "fun": diff}],
+                options={"ftol": 1e-14, "maxiter": 1000},
+            )
+        if np.max(np.abs(diff(res.x))) < 1e-8:
+            best = min(best, res.fun)
+    return best
+
+
+@pytest.mark.parametrize(
+    "attr, moments, seed, nobs, args",
+    [
+        ("test_skew", [2], 15, 10, (-1.3,)),
+        ("test_skew", [2], 2, 9, (2.1,)),
+        ("test_skew", [2], 7, 9, (0.3,)),
+        ("test_kurt", [3], 19, 8, (-1.5,)),
+        ("test_kurt", [3], 1, 10, (-1.3,)),
+        ("test_joint_skew_kurt", [2, 3], 6, 6, (-1.5, 1.0)),
+        ("test_joint_skew_kurt", [2, 3], 22, 7, (2.7, 6.0)),
+        ("test_joint_skew_kurt", [2, 3], 12, 6, (0.2, -1.7)),
+    ],
+)
+def test_skew_kurt_local_minima(attr, moments, seed, nobs, args):
+    # The statistic has local minima in the mean and the variance, and the
+    # search stopped at one without a warning: 13.73, 22.18 and 1.98 instead
+    # of 8.60, 12.63 and 1.80 for the skewness, 3.02 and 5.85 instead of 1.11
+    # and 1.73 for the kurtosis, and 18.55, 29.21 and 21.31 instead of 0.08,
+    # 4.11 and 3.28 for both.
+    x = np.random.default_rng(seed).standard_normal(nobs)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = getattr(DescStat(x), attr)(*args, return_weights=True)
+    # Powell's method stops at a relative change of the statistic of 1e-4
+    assert_allclose(res.llr, moments_brute_force(x, moments, args), rtol=1e-4)
+    assert_allclose(res.pvalue, stats.chi2.sf(res.llr, len(args)), rtol=1e-12)
+    assert_allclose(res.weights.sum(), 1, rtol=1e-8)
+    assert_allclose(
+        np.array(weighted_moments(x, res.weights))[moments], args, rtol=1e-6
+    )
+    assert_allclose(res.llr, -2 * np.log(nobs * res.weights).sum(), rtol=1e-10)
+
+
+@pytest.mark.parametrize("skew0, kurt0", [(0.4, None), (None, 1.5), (0.4, 1.5)])
+def test_moment_tilt_start(skew0, kurt0):
+    # Positive weights with the mean and the variance have the moments, so
+    # that the Newton iteration converges, and the statistic there is close
+    # to the minimum
+    desc = DescStat(MOMENT_DATA)
+    desc.skew0, desc.kurt0 = skew0, kurt0
+    start = _moment_tilt_start(MOMENT_DATA, skew0, kurt0)
+    if kurt0 is None:
+        at_start = desc._opt_skew(start)
+        res = desc.test_skew(skew0, return_weights=True)
+    elif skew0 is None:
+        at_start = desc._opt_kurt(start)
+        res = desc.test_kurt(kurt0, return_weights=True)
+    else:
+        at_start = desc._opt_skew_kurt(start)
+        res = desc.test_joint_skew_kurt(skew0, kurt0, return_weights=True)
+    assert_allclose(res.weights.sum(), 1, rtol=1e-8)
+    assert res.llr * (1 - 1e-8) <= at_start < 1.5 * res.llr
+
+
+def test_moment_tilt_start_impossible():
+    # an excess kurtosis below the squared skewness less 2
+    assert _moment_tilt_start(MOMENT_DATA, 1.0, -1.5) is None
+    assert _moment_tilt_start(MOMENT_DATA, None, -2.5) is None
 
 
 @pytest.mark.parametrize("seed", [7, 14, 38])
