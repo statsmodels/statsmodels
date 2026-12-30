@@ -20,7 +20,7 @@ from statsmodels.iolib.summary import forg
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.iolib.tableformatting import fmt_params
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools._lstsq import QRSVD
+from statsmodels.tools._lstsq import QRSVD, default_rcond
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -1107,8 +1107,14 @@ class TBATSModel(InnovationsMLEModel):
         w = w[:, : self.k_seed_states]
         if np.iscomplexobj(w) or np.iscomplexobj(y_tilde):
             # Solve without conjugation, so that the seed states are analytic
-            # in the parameters, as complex-step differentiation requires
-            return np.linalg.solve(w.T @ w, w.T @ y_tilde)
+            # in the parameters, as complex-step differentiation requires. The
+            # columns of w of a BATS model are collinear for any parameters,
+            # so solve in a real basis of the directions that w identifies.
+            _, s, vt = np.linalg.svd(np.real(w), full_matrices=False)
+            keep = s > default_rcond(*w.shape) * s[0]
+            basis = vt[keep].T / s[keep]
+            w = w @ basis
+            return basis @ np.linalg.solve(w.T @ w, w.T @ y_tilde)
         return QRSVD(w).solve(y_tilde)
 
     @Appender(MLEModel.update.__doc__)

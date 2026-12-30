@@ -2182,3 +2182,35 @@ def test_bats_select():
 def test_bats_select_invalid():
     with pytest.raises(ValueError, match="integer"):
         bats_select(DATA["elec"], periods=[12.5])
+
+
+@pytest.mark.parametrize("params", [[0.0, 0.0], [0.4, 0.1]])
+def test_bats_complex_step_collinear_seeds(params, monkeypatch):
+    # The seasonal states of a period sum to the level, so the least squares
+    # problem of the seed states is singular. The complex steps of the score,
+    # which fit uses to check convergence, solved the singular normal
+    # equations, which raised LinAlgError or not, depending on the rounding.
+    endog = np.asarray(DATA["elec"])[:48]
+    mod = BATSModel(endog, periods=[12])
+    params = np.array(params)
+    seeds = mod._compute_seed_states
+    mod.update(params)
+    expected = seeds()
+    mod.update(params + np.array([1e-20j, 0]), complex_step=True)
+    conditions = []
+    solve = np.linalg.solve
+
+    def checked_solve(a, b):
+        conditions.append(np.linalg.cond(a))
+        return solve(a, b)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(np.linalg, "solve", checked_solve)
+        actual = seeds(complex_step=True)
+    assert len(conditions) == 1
+    assert conditions[0] < 10
+    assert_allclose(actual.real, expected, rtol=1e-8, atol=1e-8)
+    score = mod.score(params, approx_complex_step=True)
+    numerical = approx_fprime(params, mod.loglike, centered=True)
+    assert_allclose(score, numerical, rtol=1e-5, atol=1e-5)
+    assert_allclose(mod.score_obs(params).sum(0), score, rtol=1e-8, atol=1e-8)
