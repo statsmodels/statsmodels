@@ -15,6 +15,7 @@ import inspect
 import json
 from pathlib import Path
 import pickle
+from types import SimpleNamespace
 import warnings
 
 import numpy as np
@@ -31,6 +32,7 @@ from statsmodels.tools.sm_exceptions import (
     SpecificationWarning,
     ValueWarning,
 )
+from statsmodels.tsa.statespace import tbats
 from statsmodels.tsa.statespace._tbats import (
     _innovations_errors as _compiled_innovations_errors,
 )
@@ -48,6 +50,7 @@ from statsmodels.tsa.statespace.tbats import (
     _inv_box_cox_derivative,
     _inv_box_cox_mean,
     _plot_index,
+    _search_harmonics,
     _seeds_from_original,
     _seeds_to_original,
     bats_select,
@@ -114,6 +117,10 @@ def _spec(name):
         "damped_trend": damped,
         "box_cox": box_cox,
     }
+    if name == "elec_arma21_boxcox":
+        # An eigenvalue of the discount matrix at these estimates grows by 12
+        # over the sample, which is more than check_admissible allows
+        kwargs["check_admissible"] = False
     seeds = np.atleast_1d(np.asarray(r["seed_states"], dtype=float))
     # R lists the ARMA states, which start at zero, among the seed states
     seeds = seeds[: seeds.size - len(ar) - len(ma)]
@@ -475,7 +482,8 @@ def test_innovations_loglike(name, initialization, concentrate_scale, errors):
 def test_loglike_without_admissibility_check(name):
     # The compiled recursion updates the matrices also without the check
     endog, kwargs, params, _ = _spec(name)
-    mod = TBATSModel(endog, check_admissible=False, **kwargs)
+    kwargs["check_admissible"] = False
+    mod = TBATSModel(endog, **kwargs)
     jacobian = np.sum(mod._box_cox_jacobian(params)) if mod.box_cox else 0.0
     expected = MLEModel.loglike(mod, params) + jacobian
     # The matrices of other parameters
@@ -578,24 +586,22 @@ def test_not_admissible():
 
 
 def test_not_admissible_growth():
-    # D = 1 - alpha. At alpha = -0.009 its eigenvalue, 1.009, is inside R's
-    # tolerance, but over 600 periods it grows by 1.009 ** 600 = 217 > 100
+    # D = 1 - alpha, whose eigenvalue may grow by at most 10 over the sample
     endog = np.cumsum(np.random.default_rng(0).standard_normal(600))
-    mod = TBATSModel(endog)
-    assert_equal(mod.param_names, ["alpha"])
-    assert mod.loglike([-0.009]) == -np.inf
-    assert np.isfinite(mod.loglike([0.5]))
-    # Over 100 periods it grows by 2.45
-    assert np.isfinite(TBATSModel(endog[:100]).loglike([-0.009]))
-    # Above R's tolerance at any length
-    assert TBATSModel(endog[:10]).loglike([-0.011]) == -np.inf
+    for nobs in (10, 100, 600):
+        mod = TBATSModel(endog[:nobs])
+        assert_equal(mod.param_names, ["alpha"])
+        limit = 1 - 10 ** (1 / nobs)
+        assert np.isfinite(mod.loglike([0.9999 * limit]))
+        assert mod.loglike([1.0001 * limit]) == -np.inf
+        assert np.isfinite(mod.loglike([0.5]))
 
 
 def test_apply_not_admissible():
-    # D = 1 - alpha = 1.009 grows by 88 over 500 periods, and by 217, more
-    # than the limit of 100, over 600
+    # D = 1 - alpha = 1.0045 grows by 9.4 over 500 periods, and by 14.8, more
+    # than the limit of 10, over 600
     endog = np.cumsum(np.random.default_rng(0).standard_normal(600))
-    params = np.array([-0.009])
+    params = np.array([-0.0045])
     res = TBATSModel(endog[:500]).smooth(params)
     with pytest.warns(EstimationWarning, match="not admissible for these 600"):
         applied = res.apply(endog)
@@ -603,7 +609,7 @@ def test_apply_not_admissible():
     # zero state on D^(t - 1)
     one = np.ones(1)
     errors = _innovations_errors(endog, one, np.ones((1, 1)), params, np.zeros(1))
-    powers = 1.009 ** np.arange(600)
+    powers = 1.0045 ** np.arange(600)
     seed = powers @ errors / (powers @ powers)
     assert_allclose(applied.initial_state, [seed], rtol=1e-9)
     assert_allclose(applied.resid, errors - powers * seed, rtol=1e-7, atol=1e-9)
@@ -630,7 +636,7 @@ def test_append_refit_on_limit():
     # Estimates on the limit are not admissible for a longer sample, but refit
     # starts from admissible ones
     endog = np.cumsum(np.random.default_rng(0).standard_normal(600))
-    params = [-0.0092]
+    params = [-0.0045]
     mod = TBATSModel(endog[:500])
     assert np.isfinite(mod.loglike(params))
     res = mod.smooth(params)
@@ -679,8 +685,8 @@ def test_shrink_to_admissible():
 
 
 def test_start_params_long_series():
-    # Two years of hourly data. gamma = 0.001 grows by more than the limit
-    # over 17520 periods
+    # Two years of hourly data, over which the start values that a shorter
+    # sample uses can grow by more than the limit
     n = 17520
     t = np.arange(n)
     endog = 100 + 10 * np.sin(2 * np.pi * t / 24) + 4 * np.sin(2 * np.pi * t / 168)
@@ -689,18 +695,31 @@ def test_start_params_long_series():
     mod = TBATSModel(endog, **kwargs)
     start = mod.start_params
     assert np.isfinite(mod.loglike(start))
-    assert start[0] == 0.09
     # The optimizers take steps relative to the start values, so not zero
-    assert np.all((start[1:] > 0) & (start[1:] < 0.001))
-    assert mod.loglike(np.r_[0.09, np.full(4, 0.001)]) == -np.inf
+    assert np.all(start > 0)
+    # All of the start values are scaled by the same factor
+    assert_allclose(start[1:], 0.01 * start[0], rtol=1e-12)
     # Fixed parameters keep their values
     with mod.fix_params({"gamma1.seasonal1": 1e-4}):
         fixed = mod.start_params
         assert fixed[mod.param_names.index("gamma1.seasonal1")] == 1e-4
         assert np.isfinite(mod.loglike(fixed, includes_fixed=True))
-    # Shorter samples start at the values of forecast::tbats
-    short = TBATSModel(endog[:2000], **kwargs).start_params
-    assert_equal(short, np.r_[0.09, np.full(4, 0.001)])
+
+
+@pytest.mark.parametrize(("noise", "alpha"), [(20.0, 0.1), (0.05, 1.0)])
+def test_start_params_likelihood(noise, alpha):
+    # The start values are those with the larger likelihood: a small alpha for
+    # a level that is hidden by noise, and 1 for a random walk
+    rng = np.random.default_rng(0)
+    endog = 100 + np.cumsum(rng.standard_normal(200)) + noise * rng.standard_normal(200)
+    kwargs = {"periods": [12], "harmonics": [2], "trend": True, "damped_trend": True}
+    mod = TBATSModel(endog, **kwargs)
+    start = mod.start_params
+    expected = np.r_[alpha, 0.1 * alpha, 0.98, np.full(2, 0.01 * alpha)]
+    assert_allclose(start, expected, rtol=1e-12)
+    other = 1.1 - alpha
+    expected = np.r_[other, 0.1 * other, 0.98, np.full(2, 0.01 * other)]
+    assert mod.loglike(start) > mod.loglike(expected)
 
 
 def test_start_params_box_cox_short_series():
@@ -1323,11 +1342,12 @@ def test_append_extend_apply(initialization_method):
 
 
 @pytest.mark.parametrize("name", ["macro_trend", "macro_level"])
-def test_start_initialization_r(name):
+def test_start_initialization_r(name, monkeypatch):
     # forecast::tbats computes the seed states once, by least squares at its
-    # starting values, which are start_params for these models, and keeps
-    # them fixed
+    # starting values, and keeps them fixed
     endog, kwargs, params, seeds = _spec(name)
+    start_r = np.array([0.09, 0.05][: len(params)])
+    monkeypatch.setattr(TBATSModel, "start_params", start_r)
     mod = TBATSModel(endog, initialization_method="start", **kwargs)
     assert_allclose(mod._start_seeds, seeds, rtol=1e-10)
     nobs = mod.nobs
@@ -1370,7 +1390,10 @@ def test_append_refit():
     refit = res.append(endog[180:], refit=True, fit_kwargs={"disp": False})
     assert refit.model.initialization_method == "concentrated"
     assert refit.nobs == endog.size
-    expected = TBATSModel(endog, **kwargs).fit(start_params=res.params, disp=False)
+    # The estimates can be on the limit, which is tighter for more observations
+    mod = TBATSModel(endog, **kwargs)
+    start_params = mod._shrink_to_admissible(res.params)
+    expected = mod.fit(start_params=start_params, disp=False)
     assert_allclose(refit.llf, expected.llf, rtol=1e-8)
     copied = res.append(
         endog[180:], refit=True, copy_initialization=True, fit_kwargs={"disp": False}
@@ -1488,7 +1511,7 @@ def test_tbats_select_fast(candidate_initialization):
     )
     expected = mod.fit(
         method="nm",
-        method_kwargs={"nm": {"xtol": 1.0}},
+        method_kwargs={"nm": {"xtol": 0.01}},
         restarts=3,
         cov_type="none",
         disp=False,
@@ -1551,9 +1574,11 @@ def test_start_initialization_box_cox(name):
     res = mod.smooth(params)
     # The model transforms by exp(lmbda * log(x)), which rounds differently
     assert_allclose(res.initial_state, expected, rtol=1e-10)
-    # At the start parameters, they are the least squares seed states
+    # At the start parameters, they are the least squares seed states. The
+    # transformation to the scale of endog and back rounds small values
+    # relative to 1
     mod.update(mod.start_params)
-    assert_allclose(mod._seed_states, mod._start_seeds, rtol=1e-12)
+    assert_allclose(mod._seed_states, mod._start_seeds, rtol=1e-12, atol=1e-13)
     # The derivative with respect to lambda, by complex step
     step = 1e-6
     up, down = params.copy(), params.copy()
@@ -1793,23 +1818,59 @@ def test_tbats_select_n_jobs():
     assert_allclose(parallel.results.params, serial.results.params, rtol=1e-10)
 
 
-def test_tbats_select_removes_harmonics():
-    # The quarterly GDP has no period of 12: from the largest number, 5,
-    # harmonics are removed one at a time while the AIC falls
+@pytest.mark.parametrize("max_k", [1, 2, 3, 5, 6, 13, 40])
+def test_search_harmonics(max_k):
+    # The number doubles until the criterion did not improve twice in a row,
+    # or to the largest, and then moves up and down from the best
+    def search(criterion):
+        fitted = []
+
+        def fit(start_params, harmonics, **spec):
+            assert harmonics[0] == 3
+            fitted.append(harmonics[1])
+            return SimpleNamespace(params=None), criterion(harmonics[1])
+
+        res = SimpleNamespace(params=None)
+        out, _, value = _search_harmonics(fit, {}, 1, max_k, [3, 1], res, criterion(1))
+        assert len(set(fitted)) == len(fitted)
+        assert all(1 < k <= max_k for k in fitted)
+        assert out[0] == 3
+        assert value == criterion(out[1])
+        return out[1], fitted
+
+    # One minimum
+    for best in range(1, max_k + 1):
+        assert search(lambda k, best=best: abs(k - best))[0] == best
+    # Stops when more harmonics do not help
+    _, fitted = search(lambda k: k)
+    assert max(fitted, default=1) <= 4
+    # Passes over a local minimum at 2
+    if max_k >= 5:
+        assert search(lambda k: {1: 9, 2: 7, 3: 8, 4: 8}.get(k, 5 - k / 50))[0] == max_k
+
+
+def test_tbats_select_max_harmonics(monkeypatch):
+    # The search is limited to 24 harmonics unless max_harmonics is given
+    limits = []
+
+    def search(fit, spec, i, max_k, harmonics, res, value):
+        limits.append(max_k)
+        return harmonics, res, value
+
+    monkeypatch.setattr(tbats, "_search_harmonics", search)
+    endog = DATA["macro"]
+    kwargs = {"trend": False, "arma_errors": False}
+    _select_quick(endog, periods=[12, 60.5], **kwargs)
+    _select_quick(endog, periods=[12, 60.5], max_harmonics=28, **kwargs)
+    assert limits == [5, 24, 5, 28]
+
+
+def test_tbats_select_harmonics_order():
     sel = _select_quick(DATA["macro"], periods=[12], trend=True, damped_trend=False)
     harmonics = [k for (k,) in sel.candidates["harmonics"]]
-    assert harmonics[:2] == [1, 5]
-    assert_equal(np.diff(harmonics[1:]), -1)
+    # The quarterly GDP has no period of 12
+    assert harmonics[:3] == [1, 2, 4]
     assert sel.model.harmonics[0] < 5
-
-
-def test_tbats_select_many_harmonics():
-    # A period with more than 6 harmonics starts from 5, 6 and 7
-    sel = _select_quick(DATA["co2"], periods=[52.18])
-    harmonics = [k for (k,) in sel.candidates["harmonics"]]
-    assert harmonics[:4] == [1, 5, 6, 7]
-    # From the best of them, the search moves in one direction
-    assert len(set(np.diff(harmonics[3:]))) <= 2
 
 
 def test_tbats_select_arma_without_periods():

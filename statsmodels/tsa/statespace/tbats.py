@@ -77,6 +77,21 @@ _MAX_SEED_GROWTH = 1e8
 # admissible inside of the region. At zero, the largest eigenvalue of D is 1.
 _SHRINK_FACTORS = (1.0, 1 - 1e-6, 0.999, 0.99, 0.9, *0.5 ** np.arange(1, 11), 0.0)
 
+# The start values of alpha, of which the one with the largest likelihood is
+# used, and the ratios of the start values of beta and gamma to it: the trend
+# and the seasonal components change more slowly than the level
+_START_ALPHA = (0.1, 1.0)
+_START_BETA_RATIO = 0.1
+_START_GAMMA_RATIO = 0.01
+# The tolerance of the parameters, on their scales, of the quick fits of the
+# candidate models in the selection
+_SCREEN_XTOL = 0.01
+# The largest number of harmonics of a period that the selection tries unless
+# max_harmonics is given. The AIC of a few years of daily data falls up to more
+# than 100 harmonics of the annual period, whose forecasts are not better than
+# those of a few, and which take minutes to fit.
+_MAX_HARMONICS = 24
+
 _box_cox = BoxCox()
 
 
@@ -355,8 +370,8 @@ class TBATSModel(InnovationsMLEModel):
         De Livera, Hyndman and Snyder (2011), so that the likelihood is
         concentrated with respect to them. "start" computes them by least
         squares once, at `start_params`, and keeps them fixed, as R's
-        ``forecast::tbats`` does: estimates are closer to R's and fits are
-        faster, but the likelihood is lower. With the Box-Cox
+        ``forecast::tbats`` does at its own start values: fits are faster, but
+        the likelihood is lower. With the Box-Cox
         transformation, as in R, they are fixed on the scale of `endog` and
         transformed with the Box-Cox parameter of each evaluation. "known"
         uses `initial_state`.
@@ -378,9 +393,8 @@ class TBATSModel(InnovationsMLEModel):
     check_admissible : bool, optional
         Whether the loglikelihood is -inf at parameters for which the model
         is not forecastable, that is, at which an eigenvalue of the discount
-        matrix :math:`D = F - g w'` has a modulus of 1.01 or more, or grows
-        by more than 100 over the sample, :math:`|\lambda|^{n} > 100`.
-        Default is True.
+        matrix :math:`D = F - g w'` grows by more than a factor of 10 over
+        the sample, :math:`|\lambda|^{n} > 10`. Default is True.
     period_names : sequence of str, optional
         The names of the seasonal periods, used in the parameter and state
         names. Default is "seasonal" for one period and "seasonal1",
@@ -839,16 +853,18 @@ class TBATSModel(InnovationsMLEModel):
     @property
     def _param_scale(self):
         # Scale of the parameters in the optimization, so that a step of the
-        # optimizer changes each parameter by a sensible amount
+        # optimizer changes each parameter by a sensible amount: the smallest
+        # start values of the smoothing parameters
+        alpha = min(_START_ALPHA)
         scale = []
         if self.box_cox:
-            scale.append(0.001)
-        scale.append(0.01)
+            scale.append(0.1)
+        scale.append(alpha)
         if self.trend:
-            scale.append(0.01)
+            scale.append(_START_BETA_RATIO * alpha)
         if self.damped_trend:
             scale.append(0.01)
-        scale += [1e-5] * self.k_gamma
+        scale += [_START_GAMMA_RATIO * alpha] * self.k_gamma
         scale += [0.1] * sum(self.order)
         if not self.concentrate_scale:
             scale.append(0.01)
@@ -894,24 +910,30 @@ class TBATSModel(InnovationsMLEModel):
                 )
                 margin = 0.01 * (upper - lower)
                 params.append(np.clip(lmbda, lower + margin, upper - margin))
-        params.append(0.09)
-        if self.trend:
-            params.append(0.05)
-        if self.damped_trend:
-            params.append(0.98)
-        params += [0.001] * self.k_gamma
-        params += [0.0] * sum(self.order)
-        if not self.concentrate_scale:
-            params.append(1.0 if self.box_cox else np.nanvar(endog))
-        params = np.array(params, dtype=float)
-        fixed = ()
-        if self._has_fixed_params:
-            params[self._fixed_params_index] = list(self._fixed_params.values())
-            fixed = self._fixed_params
-        # The limit on the growth over the sample is tighter for a longer
-        # sample, and gamma = 0.001 is not admissible for several thousand
-        # observations
-        return self._shrink_to_admissible(params, prefixes=("gamma",), fixed=fixed)
+        best, best_llf = None, -np.inf
+        for alpha in _START_ALPHA:
+            trial = [*params, alpha]
+            if self.trend:
+                trial.append(_START_BETA_RATIO * alpha)
+            if self.damped_trend:
+                # As in ETSModel
+                trial.append(0.98)
+            trial += [_START_GAMMA_RATIO * alpha] * self.k_gamma
+            trial += [0.0] * sum(self.order)
+            if not self.concentrate_scale:
+                trial.append(1.0 if self.box_cox else np.nanvar(endog))
+            trial = np.array(trial, dtype=float)
+            fixed = ()
+            if self._has_fixed_params:
+                trial[self._fixed_params_index] = list(self._fixed_params.values())
+                fixed = self._fixed_params
+            # The limit on the growth over the sample is tighter for a longer
+            # sample, where the start values may not be admissible
+            trial = self._shrink_to_admissible(trial, fixed=fixed)
+            llf = self.loglike(trial, transformed=True, includes_fixed=True)
+            if best is None or llf > best_llf:
+                best, best_llf = trial, llf
+        return best
 
     def _shrink_to_admissible(
         self, params, prefixes=("alpha", "beta", "gamma"), fixed=()
@@ -1103,7 +1125,7 @@ class TBATSModel(InnovationsMLEModel):
             # results at such parameters, for example those of a fit applied
             # to a longer sample, need the seed states too
             if self.check_admissible and not self._check_admissible(
-                tol=np.inf, max_growth=_MAX_SEED_GROWTH
+                max_growth=_MAX_SEED_GROWTH
             ):
                 seeds = np.full(self.k_seed_states, np.nan)
             else:
@@ -2713,8 +2735,8 @@ def tbats_select(
     max_harmonics : int or array_like of int, optional
         The largest number of harmonics of each period, one value for all
         periods or one for each. The number of harmonics :math:`k` of a period
-        :math:`m` is also limited by :math:`2k < m`. Default is no further
-        limit.
+        :math:`m` is also limited by :math:`2k < m`. Default is 24, which is
+        enough for the daily pattern of half-hourly data.
     max_order : tuple of int, optional
         The largest orders (p, q) of the ARMA errors. Default is (4, 2).
     ic : {"aic", "aicc", "bic", "hqic"}, optional
@@ -2768,13 +2790,12 @@ def tbats_select(
     The selection is similar to that of De Livera, Hyndman and Snyder
     (2011). For each combination of the Box-Cox transformation, the trend and
     its damping, the number of harmonics of each period is chosen in the
-    order of `periods`, as in the R package forecast: with at most 6 possible
-    harmonics, the search starts at the largest number and removes one at a
-    time while the information criterion falls; otherwise it compares 5, 6
-    and 7 harmonics and moves down from 5 or up from 7 while the criterion
-    falls. Harmonics whose frequency is also that of a harmonic of a shorter
-    period are not used. Of these models, the one with the smallest information criterion
-    is kept. With `arma_errors`, the ARMA order of its errors is selected by
+    order of `periods`: the search doubles the number of harmonics, 1, 2, 4,
+    ..., up to the largest possible number, until the information criterion
+    did not improve twice in a row, and then moves up and down from the best
+    of them, one at a time, while the criterion falls. Harmonics whose
+    frequency is also that of a harmonic of a shorter period are not used. Of
+    these models, the one with the smallest information criterion is kept. With `arma_errors`, the ARMA order of its errors is selected by
     `arma_order_select_ic` on its residuals, and the model with ARMA errors
     replaces it if its information criterion is smaller.
 
@@ -2930,10 +2951,10 @@ def bats_select(
 
 
 def _search_harmonics(fit, spec, i, max_k, harmonics, res, value):
-    # The number of harmonics of period i, in the order of forecast::tbats.
-    # With at most 6, start at the largest and remove one at a time while the
-    # criterion falls; otherwise compare 5, 6 and 7, and move down from 5 or
-    # up from 7 while it falls. res and value are those of one harmonic, and
+    # The number of harmonics of period i. The criterion often has several
+    # local minima, so double the number, up to the largest, until it did not
+    # improve twice in a row, and then move up and down from the best number
+    # while the criterion falls. res and value are those of one harmonic, and
     # the best number fitted is kept.
     start = res.params
     fits = {1: (res, value)}
@@ -2946,16 +2967,16 @@ def _search_harmonics(fit, spec, i, max_k, harmonics, res, value):
             fits[k] = fit(start_params=start, harmonics=trial, **spec)
         return fits[k][1]
 
-    if max_k <= 6:
-        k = max_k
-        while k > 1 and criterion(k) > criterion(k - 1):
-            k -= 1
-    else:
-        k = min((5, 6, 7), key=criterion)
-        step = {5: -1, 6: 0, 7: 1}[k]
-        while step and 1 <= k + step <= max_k and criterion(k) > criterion(k + step):
+    k, best, misses = 1, value, 0
+    while k < max_k and misses < 2:
+        k = min(2 * k, max_k)
+        misses = 0 if criterion(k) < best else misses + 1
+        best = min(best, criterion(k))
+    center = min(fits, key=criterion)
+    for step in (1, -1):
+        k = center
+        while 1 <= k + step <= max_k and criterion(k + step) < criterion(k):
             k += step
-    # The best of the numbers fitted, which include one harmonic
     k = min(fits, key=criterion)
     out = list(harmonics)
     out[i] = k
@@ -3055,7 +3076,7 @@ def _tbats_select(
         )
         nm_kwargs = {} if method_kwargs is None else method_kwargs.get("nm", {})
         screen_kwargs["method"] = "nm"
-        screen_kwargs["method_kwargs"] = {"nm": {"xtol": 1.0, **nm_kwargs}}
+        screen_kwargs["method_kwargs"] = {"nm": {"xtol": _SCREEN_XTOL, **nm_kwargs}}
         screen_kwargs.setdefault("restarts", 3)
     refit = screen_fit or screen_initialization != initialization_method
     if refit:
@@ -3140,7 +3161,9 @@ def _tbats_select(
         periods = np.asarray(periods, dtype=float)
     if periods is not None and trigonometric:
         max_k = _distinct_harmonics(periods, np.ceil(periods / 2).astype(np.intp) - 1)
-        if max_harmonics is not None:
+        if max_harmonics is None:
+            max_k = np.minimum(max_k, _MAX_HARMONICS)
+        else:
             limit = array_like(max_harmonics, "max_harmonics", ndim=1, dtype=None)
             if limit.size == 1:
                 limit = np.repeat(limit, periods.size)

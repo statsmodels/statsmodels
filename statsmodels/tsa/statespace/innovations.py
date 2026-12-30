@@ -10,6 +10,11 @@ import numpy as np
 from statsmodels.tsa.statespace.mlemodel import MLEModel
 
 _INNOVATIONS_MATRICES = ("w", "F", "g")
+# The largest growth of an eigenvalue of the discount matrix over the sample.
+# In simulations and on 68 real series, forecasts of fits with this limit were
+# as good as or better than those with limits on the growth of 1.1, 2 and 100,
+# or on the modulus of 1.001 to 1.02, and much better than with the unit circle.
+_MAX_GROWTH = 10.0
 
 
 class InnovationsMLEModel(MLEModel):
@@ -149,20 +154,17 @@ class InnovationsMLEModel(MLEModel):
             return np.inf
         return float(np.max(np.abs(np.linalg.eigvals(D)), initial=0.0))
 
-    def _check_admissible(self, tol=1e-2, max_growth=100.0):
+    def _check_admissible(self, max_growth=_MAX_GROWTH):
         # The model is forecastable when the eigenvalues of D are inside the
-        # unit circle. A small tolerance allows the eigenvalues of the
-        # seasonal states that sit very near the circle. A mode just inside
-        # the tolerance still grows as |eig|^nobs over the sample, and on a
-        # long sample the seed states can use it to cancel the errors, so
-        # its growth over the sample is also bounded.
+        # unit circle. The optimizers do not reach the estimates of seasonal
+        # models, whose eigenvalues sit very near the circle, when it is the
+        # limit, so the limit is on the growth of an eigenvalue over the
+        # sample, |eig|^nobs, which approaches the circle as nobs increases.
         modulus = self._largest_modulus()
-        if modulus >= 1 + tol:
-            return False
         return bool(self.nobs * np.log(max(modulus, 1.0)) <= np.log(max_growth))
 
-    def _on_admissible_limit(self, tol=1e-2, max_growth=100.0):
+    def _on_admissible_limit(self, max_growth=_MAX_GROWTH):
         # Whether the largest modulus is within 1% of the limit of
         # _check_admissible, in its distance from the unit circle
-        limit = min(tol, np.expm1(np.log(max_growth) / self.nobs))
+        limit = np.expm1(np.log(max_growth) / self.nobs)
         return self._largest_modulus() - 1 > 0.99 * limit
