@@ -1,0 +1,2 @@
+- ``OrderedModel`` now emits a ``SpecificationWarning`` when the predictor
+  matrix is numerically rank deficient. :issue:`8730`, :pr:`12675`
