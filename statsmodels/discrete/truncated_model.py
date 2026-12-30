@@ -23,6 +23,7 @@ from statsmodels.discrete.discrete_model import (
     L1CountResults,
     NegativeBinomialP,
     Poisson,
+    _AlphaBoundaryResultsMixin,
     _discrete_results_docs,
     _DiscreteResultsWrapper,
     _l1_results_attr,
@@ -34,7 +35,6 @@ from statsmodels.distributions.discrete import (
     truncatednegbin,
     truncatedpoisson,
 )
-from statsmodels.stats._delta_method import NonlinearDeltaCov
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import (
     array_like,
@@ -55,10 +55,6 @@ class _CountFitMixin:
     ``fit`` never evaluates the log-likelihood at a negative alpha, where it
     is nan.
     """
-
-    def _alpha_index(self):
-        # positions in params of the alpha that must not be negative
-        return [-1] if self._nonnegative_alpha else []
 
     def _get_start_params(self):
         # estimates of model_main for the endog of this model
@@ -119,13 +115,6 @@ class _CountFitMixin:
         if limit is not None:
             self._select_poisson_limit(mlefit, limit, skip_hessian, caught)
         return mlefit
-
-    def _cov_params_from_hessian(self, results):
-        # alpha = 0 is on the bound, the covariance is that of the other
-        # parameters in the Poisson model
-        super()._cov_params_from_hessian(
-            results, drop_last=results.params[-1] == 0
-        )
 
     def _hessian(self, params):
         if not self._nonnegative_alpha:
@@ -1847,31 +1836,6 @@ class HurdleCountModel(CountModel):
         raise NotImplementedError(
             "Marginal effects are not available for hurdle models."
         )
-
-
-class _AlphaBoundaryResultsMixin:
-    """
-    Delta method for results that can have a dispersion parameter of 0
-    """
-
-    def _get_wald_nonlinear(self, func, deriv=None):
-        # At alpha = 0, the Poisson limit, the covariance of alpha is nan and a
-        # numerical derivative with respect to alpha is not accurate. The
-        # delta method keeps this alpha fixed.
-        params = np.asarray(self.params)
-        free = np.ones(len(params), dtype=bool)
-        free[self.model._alpha_index()] = False
-        free |= params != 0
-        if free.all() or deriv is not None:
-            return super()._get_wald_nonlinear(func, deriv=deriv)
-
-        def func_free(params_free):
-            params_all = np.zeros(len(params), dtype=params_free.dtype)
-            params_all[free] = params_free
-            return func(params_all)
-
-        cov_params = np.asarray(self.cov_params())[np.ix_(free, free)]
-        return NonlinearDeltaCov(func_free, params[free], cov_params)
 
 
 class TruncatedLFGenericResults(_AlphaBoundaryResultsMixin, CountResults):

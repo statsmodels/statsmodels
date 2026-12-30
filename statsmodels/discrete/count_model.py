@@ -22,6 +22,7 @@ from statsmodels.discrete.discrete_model import (
     NegativeBinomialP,
     Poisson,
     Probit,
+    _AlphaBoundaryResultsMixin,
     _discrete_results_docs,
     _DiscreteResultsWrapper,
     _log_alpha_start_params,
@@ -1151,7 +1152,8 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
     alpha is not positive at its estimate with alpha = 0, ``fit`` returns
     that estimate, with every ``method``, whenever the log-likelihood at the
     estimate of the optimizer is nan or not higher. The covariance of the
-    parameters is then computed from the Hessian at alpha = 0, and
+    parameters is then that of the zero-inflated Poisson model, with alpha
+    fixed at 0 and nan as its standard error, and
     ``mle_retvals`` holds only ``converged``, True, and ``warnflag``, 0.
     With ``maxiter=0`` no optimization runs, and ``fit`` returns the results
     at ``start_params``. At alpha = 0, ``get_distribution`` and
@@ -1162,6 +1164,12 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
        ``fit`` optimized over alpha with every method, and could step to a
        negative alpha, with a log-likelihood of nan, when the counts of the
        main model are not overdispersed.
+
+    .. versionchanged:: 0.16.0
+
+       At alpha = 0, the default and the robust covariances keep alpha fixed.
+       They counted it as free, and the default covariance was nan if the
+       Hessian was not negative definite, as with underdispersed counts.
 
     .. versionchanged:: 0.16.0
 
@@ -1575,7 +1583,9 @@ wrap.populate_wrapper(
 )
 
 
-class ZeroInflatedNegativeBinomialResults(ZeroInflatedResults):
+class ZeroInflatedNegativeBinomialResults(
+    _AlphaBoundaryResultsMixin, ZeroInflatedResults
+):
     __doc__ = _discrete_results_docs % {
         "one_line_description": "A results class for Zero-Inflated Generalized Negative Binomial",
         "extra_attr": "",

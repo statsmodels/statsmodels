@@ -51,6 +51,7 @@ from statsmodels.distributions import genpoisson_p
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.genmod.generalized_linear_model import _one_column_as_1d
 import statsmodels.regression.linear_model as lm
+from statsmodels.stats._delta_method import NonlinearDeltaCov
 from statsmodels.tools import data as data_tools, tools
 from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._validation import (
@@ -366,6 +367,10 @@ class DiscreteModel(base.LikelihoodModel):
         if exposure is not None:
             is_named = data_tools.is_series(exposure)
             self._exposure_name = exposure.name if is_named else "exposure"
+
+    def _alpha_index(self):
+        # positions in params of the alpha that must not be negative
+        return [-1] if self._nonnegative_alpha else []
 
     def initialize(self):
         """
@@ -1532,16 +1537,18 @@ class CountModel(DiscreteModel):
         if not skip_hessian:
             self._cov_params_from_hessian(mlefit._results)
 
-    def _cov_params_from_hessian(self, results, drop_last=False):
+    def _cov_params_from_hessian(self, results):
         """
         Set normalized_cov_params of results from the Hessian at its params
 
         As ``LikelihoodModel.fit`` does, the covariance is the inverse of the
         negative Hessian if that is positive definite. Otherwise a
         HessianInversionWarning is issued and the covariance is not changed.
-        If ``drop_last`` is True, the last parameter is held fixed and its
-        entries in the covariance are nan.
+        An estimate of alpha = 0 is on the bound. It is held fixed, so that the
+        covariance of the other parameters is that of the model at alpha = 0,
+        and the entries of alpha are nan.
         """
+        drop_last = self._nonnegative_alpha and results.params[-1] == 0
         hessian = -1 * self.hessian(results.params)
         if drop_last:
             hessian = hessian[:-1, :-1]
@@ -4340,7 +4347,8 @@ class NegativeBinomial(CountModel):
     positive at its estimate with alpha = 0, ``fit`` returns that estimate,
     with every ``method``, whenever the log-likelihood at the estimate of
     the optimizer is nan or not higher. The covariance of the parameters is
-    then computed from the Hessian at alpha = 0, and ``mle_retvals`` holds
+    then that of the Poisson model, with alpha fixed at 0 and nan as its
+    standard error, and ``mle_retvals`` holds
     only ``converged``, True, and ``warnflag``, 0. With ``maxiter=0`` no
     optimization runs, and ``fit`` returns the results at ``start_params``.
     At alpha = 0, ``get_distribution`` and ``predict(which="prob")`` give
@@ -4361,6 +4369,12 @@ class NegativeBinomial(CountModel):
        log-likelihood, or with ``method="ncg"`` at a log-likelihood of nan.
        At alpha = 0, ``get_distribution`` and ``predict(which="prob")``
        returned nan.
+
+    .. versionchanged:: 0.16.0
+
+       At alpha = 0, the default and the robust covariances keep alpha fixed.
+       They counted it as free, and the default covariance was nan if the
+       Hessian was not negative definite, as with underdispersed counts.
 
     References
     ----------
@@ -5600,7 +5614,8 @@ class NegativeBinomialP(CountModel):
         estimate with alpha = 0, the fit returns that estimate, with every
         ``method``, whenever the log-likelihood at the estimate of the
         optimizer is nan or not higher. The covariance of the parameters is
-        then computed from the Hessian at alpha = 0, and ``mle_retvals``
+        then that of the Poisson model, with alpha fixed at 0 and nan as its
+        standard error, and ``mle_retvals``
         holds only ``converged``, True, and ``warnflag``, 0. With
         ``maxiter=0`` no optimization runs, and the fit returns the results
         at ``start_params``. At alpha = 0, ``get_distribution`` and
@@ -5613,6 +5628,12 @@ class NegativeBinomialP(CountModel):
            the log-likelihood, or at a negative alpha with a log-likelihood
            of nan. At alpha = 0, ``get_distribution`` and
            ``predict(which="prob")`` returned nan.
+
+        .. versionchanged:: 0.16.0
+
+           At alpha = 0, the default and the robust covariances keep alpha fixed.
+           They counted it as free, and the default covariance was nan if the
+           Hessian was not negative definite, as with underdispersed counts.
         """
         use_transparams = bool_like(use_transparams, "use_transparams", optional=True)
         if use_transparams is None:
@@ -6689,7 +6710,32 @@ class CountResults(DiscreteResults):
         return CountDiagnostic(self, y_max=y_max)
 
 
-class NegativeBinomialResults(CountResults):
+class _AlphaBoundaryResultsMixin:
+    """
+    Delta method for results that can have a dispersion parameter of 0
+    """
+
+    def _get_wald_nonlinear(self, func, deriv=None):
+        # At alpha = 0, the Poisson limit, the covariance of alpha is nan and a
+        # numerical derivative with respect to alpha is not accurate. The
+        # delta method keeps this alpha fixed.
+        params = np.asarray(self.params)
+        free = np.ones(len(params), dtype=bool)
+        free[self.model._alpha_index()] = False
+        free |= params != 0
+        if free.all() or deriv is not None:
+            return super()._get_wald_nonlinear(func, deriv=deriv)
+
+        def func_free(params_free):
+            params_all = np.zeros(len(params), dtype=params_free.dtype)
+            params_all[free] = params_free
+            return func(params_all)
+
+        cov_params = np.asarray(self.cov_params())[np.ix_(free, free)]
+        return NonlinearDeltaCov(func_free, params[free], cov_params)
+
+
+class NegativeBinomialResults(_AlphaBoundaryResultsMixin, CountResults):
     __doc__ = _discrete_results_docs % {
         "one_line_description": "A results class for NegativeBinomial 1 and 2",
         "extra_attr": "",
@@ -6709,6 +6755,9 @@ class NegativeBinomialResults(CountResults):
         This is the delta method standard error, ``bse[-1] / params[-1]``,
         inf at alpha = 0.
         """
+        if self.params[-1] == 0:
+            # alpha on the bound has the standard error nan
+            return np.inf
         with np.errstate(divide="ignore"):
             return self.bse[-1] / self.params[-1]
 

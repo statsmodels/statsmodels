@@ -48,6 +48,12 @@ _REFERENCE = json.loads(
 )
 
 
+def _hessian_inv_limit(model, params):
+    # inverse of the negative Hessian for alpha fixed at 0, with nan for alpha
+    hessian = model.hessian(params)[:-1, :-1]
+    return np.pad(np.linalg.inv(-hessian), (0, 1), constant_values=np.nan)
+
+
 def _case_id(case):
     return f"{case['model']}-p{case['p']:g}-alpha{case['alpha']:g}"
 
@@ -257,10 +263,9 @@ def test_fit_poisson_limit(model_class, kwds, seed, llf_limit, llf_ref, method):
     if llf_ref is not None:
         # the estimates computed with R are close to the limit
         assert_allclose(res.llf, llf_ref, rtol=1e-7)
-    # the covariance is the inverse of the negative Hessian at alpha = 0
-    hessian = model.hessian(res.params)
-    assert_allclose(res.cov_params(), np.linalg.inv(-hessian), rtol=1e-8)
-    assert np.all(np.isfinite(res.bse))
+    # the covariance is that of the other parameters, alpha is on the bound
+    assert_allclose(res.cov_params(), _hessian_inv_limit(model, res.params), rtol=1e-8)
+    assert np.all(np.isfinite(res.bse[:-1]))
 
 
 @pytest.mark.parametrize("method", ["bfgs", "newton"])
@@ -410,11 +415,17 @@ def test_fit_start_params_at_poisson_limit(model_class, kwds, fit_kwds):
     assert res.params[-1] == 0
     # tolerance as in test_fit_poisson_limit
     assert_allclose(res.params[:-1], res_limit.params, rtol=1e-10)
-    hessian_inv = np.linalg.inv(-model.hessian(res.params))
+    hessian_inv = _hessian_inv_limit(model, res.params)
     if fit_kwds.get("cov_type") == "HC0":
         # the sandwich at the limit
         score_obs = model.score_obs(res.params)
-        cov = hessian_inv @ score_obs.T @ score_obs @ hessian_inv
+        cov = hessian_inv.copy()
+        cov[:-1, :-1] = (
+            hessian_inv[:-1, :-1]
+            @ score_obs[:, :-1].T
+            @ score_obs[:, :-1]
+            @ hessian_inv[:-1, :-1]
+        )
     else:
         cov = hessian_inv
     assert_allclose(res.cov_params(), cov, rtol=1e-8)
@@ -1090,3 +1101,82 @@ def test_truncated_robust_cov_overdispersed():
     hessian_inv = np.linalg.inv(res.model.hessian(res.params))
     expected = hessian_inv @ score_obs.T @ score_obs @ hessian_inv
     assert_allclose(res.cov_params(), expected, rtol=1e-8)
+
+
+UNDERDISPERSED_CASES = [
+    pytest.param(NegativeBinomial, {"loglike_method": "nb1"}, id="nb1"),
+    pytest.param(NegativeBinomial, {"loglike_method": "nb2"}, id="nb2"),
+    pytest.param(NegativeBinomialP, {"p": 1.5}, id="nbp1.5"),
+    pytest.param(ZeroInflatedNegativeBinomialP, {"p": 1}, id="zinbp1"),
+    pytest.param(ZeroInflatedNegativeBinomialP, {"p": 2}, id="zinbp2"),
+]
+
+
+def _fit_underdispersed(model_class, kwds, **fit_kwds):
+    # the Hessian at alpha = 0 is not negative definite for these counts
+    rng = np.random.default_rng(0)
+    exog = add_constant(rng.standard_normal(600))
+    endog = rng.binomial(4, np.minimum(np.exp(0.8 + 0.4 * exog[:, 1]) / 4, 0.95))
+    limit_class = Poisson
+    if model_class is ZeroInflatedNegativeBinomialP:
+        endog[rng.uniform(size=600) < 0.3] = 0
+        limit_class = ZeroInflatedPoisson
+    fit_kwds = {"disp": 0, "method": "bfgs", "maxiter": 1000, **fit_kwds}
+    res = model_class(endog, exog, **kwds).fit(**fit_kwds)
+    limit = limit_class(endog, exog).fit(**fit_kwds)
+    assert res.params[-1] == 0
+    return res, limit
+
+
+@pytest.mark.parametrize(
+    "cov_type, cov_kwds",
+    [
+        ("nonrobust", None),
+        ("HC0", None),
+        ("cluster", {"groups": np.arange(600) // 10, "use_correction": False}),
+        ("HAC", {"maxlags": 3}),
+    ],
+    ids=["nonrobust", "HC0", "cluster", "HAC"],
+)
+@pytest.mark.parametrize("model_class, kwds", UNDERDISPERSED_CASES)
+def test_cov_params_poisson_limit(model_class, kwds, cov_type, cov_kwds):
+    # The default covariance was nan and the robust ones counted alpha as free
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", HessianInversionWarning)
+        res, limit = _fit_underdispersed(
+            model_class, kwds, cov_type=cov_type, cov_kwds=cov_kwds
+        )
+    k_params = len(res.params)
+    assert_allclose(res.cov_params()[:-1, :-1], limit.cov_params(), rtol=5e-3)
+    assert_allclose(res.bse[:-1], limit.bse, rtol=2e-3)
+    assert np.isnan(res.cov_params()[-1]).all()
+    assert np.isnan(res.cov_params()[:, -1]).all()
+    wald = res.wald_test(np.eye(k_params)[:-1], scalar=True)
+    expected = limit.wald_test(np.eye(k_params - 1), scalar=True)
+    assert_allclose(wald.statistic, expected.statistic, rtol=5e-3)
+
+
+@pytest.mark.parametrize("model_class, kwds", UNDERDISPERSED_CASES)
+def test_get_prediction_untruncated_poisson_limit(model_class, kwds):
+    res, limit = _fit_underdispersed(model_class, kwds)
+    exog = res.model.exog[:3]
+    if model_class is ZeroInflatedNegativeBinomialP:
+        exog = exog[:, : res.model.k_exog]
+    for which, average in [("mean", False), ("mean", True), ("prob", False)]:
+        kwds_pred = {"which": which, "average": average}
+        if model_class is ZeroInflatedNegativeBinomialP:
+            kwds_pred["exog_infl"] = np.ones((3, 1))
+        pred = res.get_prediction(exog, **kwds_pred)
+        expected = limit.get_prediction(exog, **kwds_pred)
+        assert_allclose(pred.predicted, expected.predicted, rtol=1e-4, atol=1e-8)
+        assert_allclose(pred.se, expected.se, rtol=5e-3, atol=1e-8)
+
+
+@pytest.mark.parametrize("at", ["overall", "mean"])
+@pytest.mark.parametrize("model_class, kwds", UNDERDISPERSED_CASES[:3])
+def test_get_margeff_poisson_limit(model_class, kwds, at):
+    # the marginal effects on the mean do not depend on alpha
+    res, limit = _fit_underdispersed(model_class, kwds)
+    marg, expected = res.get_margeff(at=at), limit.get_margeff(at=at)
+    assert_allclose(marg.margeff, expected.margeff, rtol=1e-4)
+    assert_allclose(marg.margeff_se, expected.margeff_se, rtol=1e-3)

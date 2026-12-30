@@ -11,6 +11,7 @@ from statsmodels.stats.weightstats import DescrStatsW
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+from statsmodels.tools.tools import nan_dot
 
 # margeff helper functions ####
 
@@ -644,7 +645,8 @@ def margeff_cov_params(
         jacobian_mat = derivative
 
     # NOTE: this will not go through for at == 'all'
-    return np.dot(np.dot(jacobian_mat, cov_params), jacobian_mat.T)
+    # the covariance of a dispersion parameter fixed at 0 is nan
+    return nan_dot(nan_dot(jacobian_mat, cov_params), jacobian_mat.T)
 
 
 def margeff_cov_with_se(
