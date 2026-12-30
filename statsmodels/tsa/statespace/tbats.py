@@ -3100,6 +3100,11 @@ def tbats_select(
     `arma_order_select_ic` on its residuals, and the model with ARMA errors
     replaces it if its information criterion is smaller.
 
+    With `ic` "aic", the default, ARMA errors are often selected for series that
+    have none, since the best of many orders is compared. In simulations this
+    happened in almost half of the series, with little effect on the forecasts.
+    "bic" selected none in the same series.
+
     Each candidate is a maximum likelihood estimation, so the selection can
     take long for long series or many periods. With `fast_fit`, the
     candidates are fit quickly and only the selected model is fit with
