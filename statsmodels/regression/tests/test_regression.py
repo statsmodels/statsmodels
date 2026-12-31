@@ -26,7 +26,7 @@ from scipy.linalg import toeplitz
 from scipy.signal import lfilter
 from scipy.stats import chi2, laplace, t as student_t
 
-from statsmodels.datasets import longley
+from statsmodels.datasets import longley, sunspots
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import (
@@ -597,6 +597,58 @@ class TestGLS:
         assert_equal(mod.endog.shape[0], 13)
         assert_equal(mod.exog.shape[0], 13)
         assert_equal(mod.sigma.shape, (13, 13))
+
+
+@pytest.mark.parametrize(
+    "sigma_kind, params, bse, llf, aic, bic",
+    [
+        (
+            "ar1",
+            [1.01031059737609e05, 7.15454851461066e-02, -5.39838309654831e-01],
+            [1.41310890275482e04, 1.06237548304706e-02, 1.53865050889808e-01],
+            -121.413660247304,
+            250.827320494608,
+            253.917675383567,
+        ),
+        (
+            "1d",
+            [8.52121242257305e04, 5.99403685975307e-02, -3.67334714148446e-01],
+            [1.40746301070652e04, 1.05559240754690e-02, 1.54304191552973e-01],
+            -122.183331497612,
+            252.366662995223,
+            255.457017884182,
+        ),
+        (
+            "ar1_het",
+            [9.92141852443313e04, 6.92496249848245e-02, -5.16786767400717e-01],
+            [1.43046285982320e04, 1.03906571991124e-02, 1.54668691802491e-01],
+            -121.468766130410,
+            250.937532260820,
+            254.027887149779,
+        ),
+    ],
+)
+def test_gls_matches_nlme_ml(sigma_kind, params, bse, llf, aic, bic):
+    # gls(TOTEMP ~ GNP + POP, method="ML") of nlme with corAR1(0.6, fixed=TRUE)
+    # and varFixed(~GNP), see results/generate_results_gls_glsar.R
+    data = longley.load_pandas()
+    exog = add_constant(data.exog[["GNP", "POP"]])
+    variance = data.exog["GNP"].to_numpy() / 1000
+    corr = 0.6 ** toeplitz(np.arange(16))
+    sigma = {
+        "ar1": corr,
+        "1d": variance,
+        "ar1_het": corr * np.sqrt(np.outer(variance, variance)),
+    }[sigma_kind]
+    model = GLS(data.endog, exog, sigma=sigma)
+    res = model.fit()
+    assert_allclose(res.params, params, rtol=1e-9)
+    assert_allclose(res.bse, bse, rtol=1e-9)
+    assert_allclose(res.llf, llf, rtol=1e-12)
+    assert_allclose(model.loglike(res.params), llf, rtol=1e-12)
+    # nlme counts the scale as a parameter, statsmodels does not
+    assert_allclose(res.aic + 2, aic, rtol=1e-12)
+    assert_allclose(res.bic + np.log(16), bic, rtol=1e-12)
 
 
 def _gls_missing_data(sigma_kind, seed):
@@ -2886,6 +2938,47 @@ def test_regularized_options():
     assert_allclose(result1.params, result2.params)
 
 
+# Written by results/generate_results_regularized.R with glmnet. The rows
+# "profile", for profile_scale=True, are not compared: the fits do not
+# minimize the penalized profile likelihood
+REGULARIZED_R = pd.read_csv(
+    Path(__file__).parent / "results" / "regularized_r.csv",
+    index_col=["name", "weighted", "offset", "L1_wt", "alpha"],
+).drop("profile")
+
+
+@pytest.mark.parametrize("case", list(REGULARIZED_R.index))
+def test_fit_regularized_matches_glmnet(case):
+    name, weighted, use_offset, L1_wt, alpha = case
+    cur_dir = Path(__file__).resolve().parent
+    data = np.loadtxt(cur_dir / "results" / "lasso_data.csv", delimiter=",")[:100]
+    i = np.arange(1, 101)
+    exog = data[:, 1:] / 100
+    weights = 1.0 + (i - 1) % 4 if weighted else np.ones(100)
+    offset = (i % 5 - 2) / 4 * use_offset
+    # glmnet divides the L2 penalty by the scale of endog, which is one here
+    endog = data[:, 0] / 200
+    scale = np.sqrt(weights @ (endog - offset) ** 2 / weights.sum())
+    endog = offset + (endog - offset) / scale
+    if weighted:
+        model = WLS(endog, exog, weights=weights)
+    else:
+        model = OLS(endog, exog, offset=offset if use_offset else None)
+
+    expected = REGULARIZED_R.loc[case].to_numpy()
+    if name == "sqrt_lasso":
+        pytest.importorskip("cvxopt")
+        res = model.fit_regularized(method="sqrt_lasso", alpha=alpha)
+        # the conic solver stops at a tolerance of about 1e-7 for the objective
+        assert_allclose(res.params, expected, atol=5e-5)
+        return
+    if name == "vector":
+        alpha = alpha * np.array([0.5, 1, 0, 2, 1.5])
+    kwds = {"maxiter": 500, "cnvrg_tol": 1e-13} if L1_wt > 0 else {}
+    res = model.fit_regularized(alpha=alpha, L1_wt=L1_wt, **kwds)
+    assert_allclose(res.params, expected, atol=1e-10)
+
+
 def test_burg():
     rnd = np.random.RandomState(12345)
     e = rnd.randn(10001)
@@ -4533,6 +4626,55 @@ def test_yule_walker_df(method):
     res = yule_walker(x, order=1, method=method, df=df, result_object=True)
     assert_allclose(res.rho, [r1 / r0], rtol=1e-10)
     assert_allclose(res.sigma, np.sqrt(r0 - r1**2 / r0), rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "kwds, rho, sigma, rinv",
+    [
+        (
+            {},
+            [1.3017408739899670, -0.4670410509910711]
+            + [-0.2131321795518536, 0.0560804025106837],
+            16.4135103816667,
+            [0.003700232711207590, -0.004787573965216956]
+            + [0.001830834510641133, 0.000520149587569704],
+        ),
+        (
+            {"df": 300},
+            [1.3023201761237551, -0.4675001136371905]
+            + [-0.2132992544765065, 0.0563365597305873],
+            16.6455793927234,
+            [0.003597672344372366, -0.004656869695373312]
+            + [0.001782322126777823, 0.000505028811154411],
+        ),
+        (
+            {"df": 300, "method": "mle"},
+            [1.2831003105694763, -0.4524092437409213]
+            + [-0.2077029855757481, 0.0479436480895399],
+            17.0582800115087,
+            [0.003428704886362684, -0.004375286131879152]
+            + [0.001629291986275238, 0.000502385062957824],
+        ),
+        (
+            {"demean": False},
+            [1.577287432089603, -0.632423919645114]
+            + [-0.301238720916148, 0.293129160578098],
+            16.8766753909057,
+            [0.00320928419300322, -0.00522777270790165]
+            + [0.00287128563720934, -0.00056565196020361],
+        ),
+    ],
+)
+def test_yule_walker_matches_r_acf(kwds, rho, sigma, rinv):
+    # The autocovariances of acf in R with the divisor changed from n to n - k
+    # or df - k, solve and toeplitz, see results/generate_results_gls_glsar.R.
+    # With the divisor n the script gives the estimates of ar.yw.
+    endog = sunspots.load_pandas().data["SUNACTIVITY"]
+    res = yule_walker(endog, order=4, inv=True, **kwds)
+    assert_allclose(res.rho, rho, rtol=1e-10)
+    assert_allclose(res.sigma, sigma, rtol=1e-12)
+    # the first row of the inverse
+    assert_allclose(res.Rinv[0], rinv, rtol=1e-9)
 
 
 @pytest.mark.parametrize("df", [0, -5, np.nan])

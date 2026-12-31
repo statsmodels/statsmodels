@@ -1,6 +1,7 @@
 """Tests for quantile regression models."""
 
 import itertools
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -166,6 +167,50 @@ def test_robust_vcov_rquantreg(q, bse_r):
     data = sm.datasets.engel.load_pandas().data
     res = QuantReg.from_formula("foodexp ~ income", data).fit(q=q, kernel="gau")
     assert_allclose(res.bse.values, bse_r, rtol=1e-7)
+
+
+# Written by results/generate_results_quantreg_kernels.R with the summary.rq
+# code of R quantreg
+KERNELS_R = pd.read_csv(
+    Path(__file__).parent / "results" / "quantreg_kernels_r.csv",
+    index_col=["q", "kernel", "bandwidth"],
+)
+
+
+@pytest.mark.parametrize("vcov", ["robust", "iid"])
+@pytest.mark.parametrize("bandwidth", ["hsheather", "bofinger", "chamberlain"])
+@pytest.mark.parametrize("kernel", ["gau", "epa", "biw", "cos", "par"])
+@pytest.mark.parametrize("q", [0.1, 0.5, 0.75])
+def test_kernel_bse_matches_r(q, kernel, bandwidth, vcov):
+    data = sm.datasets.engel.load_pandas().data
+    res = QuantReg.from_formula("foodexp ~ income", data).fit(
+        q=q, vcov=vcov, kernel=kernel, bandwidth=bandwidth, bandwidth_scale="resid"
+    )
+    expected = KERNELS_R.loc[(q, kernel, bandwidth)]
+    # IRLS stops at p_tol=1e-6; R solves the linear program exactly
+    assert_allclose(res.params, expected[["const", "income"]], rtol=1e-6)
+    assert_allclose(
+        res.bse, expected[[f"{vcov}_const", f"{vcov}_income"]], rtol=2e-6
+    )
+
+
+def test_bandwidth_stata_quartiles():
+    # Stata uses the 59th of the 235 ordered residuals as the lower quartile;
+    # statsmodels interpolates, as R does. Stata 12: qreg foodexp income,
+    # q(.75) vce(iid, kernel(epan2)), e(kbwidth) and e(sparsity)
+    data = sm.datasets.engel.load_pandas().data
+    res = QuantReg.from_formula("foodexp ~ income", data).fit(
+        q=0.75, vcov="iid", bandwidth_scale="resid"
+    )
+    iqr = np.subtract(*np.percentile(res.resid, [75, 25]))
+    iqr_stata = np.subtract(
+        *np.percentile(res.resid, [75, 25], method="averaged_inverted_cdf")
+    )
+    kbwidth = res.bandwidth * iqr_stata / iqr
+    assert_allclose(kbwidth, 59.62067927472172, rtol=1e-6)
+    u = res.resid / kbwidth
+    density = np.mean(np.where(np.abs(u) < 1, 0.75 * (1 - u**2), 0)) / kbwidth
+    assert_allclose(1 / density, 223.784434936344, rtol=1e-6)
 
 
 def test_robust_vcov_heteroskedastic():
