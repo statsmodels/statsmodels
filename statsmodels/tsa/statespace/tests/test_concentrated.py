@@ -12,8 +12,9 @@ from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 
+from statsmodels.datasets import macrodata
 from statsmodels.tools.tools import Bunch
-from statsmodels.tsa.statespace import sarimax, varmax
+from statsmodels.tsa.statespace import sarimax, structural, varmax
 from statsmodels.tsa.statespace.kalman_filter import (
     MEMORY_CONSERVE,
     MEMORY_NO_FORECAST_COV,
@@ -346,7 +347,9 @@ def test_concentrated_exact_diffuse_closed_form(univariate, burn, memory):
     # Independent scalar diffuse recursion: the first innovation is diffuse
     # (F_inf=1); the second has F=7/4 and v=-1/2. At t=1 the two finite
     # innovations have F=97/56, v=-9/14 and F=623/388, v=79/97.
-    # Their standardized squared errors sum to 58/89, so scale=29/89.
+    # The standardized squared errors of t=1 sum to 58/89 and that of the
+    # finite innovation at t=0, in the diffuse period, is 1/7, so the scale is
+    # 495/1869, or 29/89 with burn=1, which excludes t=0.
     # Include log(2*pi) for the diffuse innovation, as in the existing
     # exact-diffuse test convention (Durbin and Koopman, section 7.2.5).
     mod = KalmanSmoother(2, 1)
@@ -360,7 +363,7 @@ def test_concentrated_exact_diffuse_closed_form(univariate, burn, memory):
     mod.filter_concentrated = True
     mod.filter_univariate = univariate
     mod.loglikelihood_burn = burn
-    expected = -4.004213273294209 if burn == 0 else -2.227986760129886
+    expected = -3.974110692922838 if burn == 0 else -2.227986760129886
     assert_allclose(mod.loglike(conserve_memory=memory), expected,
                     rtol=1e-12)
 
@@ -449,21 +452,22 @@ def test_concentrated_exact_diffuse_loglike(univariate, burn, memory):
 @pytest.mark.parametrize("memory", [0, MEMORY_NO_FORECAST_COV,
                                    MEMORY_NO_LIKELIHOOD, MEMORY_CONSERVE])
 def test_concentrated_exact_diffuse_kfas(memory):
-    # R 4.6.1, KFAS 1.6.0. The model of the closed form test with the scale
-    # fixed at its estimate 29 / 89 (common scale of obs_cov and state_cov):
+    # R 4.6.2, KFAS 1.6.0. The model of the closed form test with the scale
+    # fixed at its estimate 495 / 1869 (common scale of obs_cov and
+    # state_cov), which maximizes the log-likelihood of KFAS:
     #
     #   library(KFAS)
     #   y <- rbind(c(1, 0), c(0, 1))
-    #   s <- 29 / 89
+    #   s <- 495 / 1869
     #   mod <- SSModel(y ~ -1 + SSMcustom(
     #       Z = array(c(1, 0.5), c(2, 1)), T = matrix(0.75), R = matrix(1),
     #       Q = matrix(0.25 * s), a1 = matrix(0), P1 = matrix(0),
     #       P1inf = matrix(1)), H = diag(c(1, 1.5) * s))
-    #   format(logLik(mod), digits=15)  # "-3.08527474008954"
+    #   format(logLik(mod), digits=15)  # "-3.05517215971763"
     #
     # KFAS omits the term -0.5 * log(2 * pi) of a diffuse innovation, which
     # the log-likelihood of statsmodels includes (one in this model).
-    kfas = -3.08527474008954
+    kfas = -3.05517215971763
     expected = kfas - 0.5 * np.log(2 * np.pi)
     mod = KalmanSmoother(2, 1)
     mod.bind(np.asfortranarray([[1., 0.], [0., 1.]]))
@@ -474,10 +478,46 @@ def test_concentrated_exact_diffuse_kfas(memory):
     mod["state_cov"] = [[0.25]]
     mod.initialize_diffuse()
     mod.filter_concentrated = True
-    assert_allclose(mod.smooth().scale, 29 / 89, rtol=1e-12)
+    assert_allclose(mod.smooth().scale, 495 / 1869, rtol=1e-12)
     assert_allclose(mod.loglike(conserve_memory=memory), expected, rtol=1e-10)
     assert_allclose(mod.loglikeobs().sum(), expected, rtol=1e-10)
     assert_allclose(mod.smooth().llf, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("memory", [0, MEMORY_NO_LIKELIHOOD, MEMORY_CONSERVE])
+def test_concentrated_exact_diffuse_scale_kfas(memory):
+    # The missing second observation puts a finite innovation, at t = 4, into
+    # the diffuse period of the seasonal states, and it enters the scale.
+    # R 4.6.2, KFAS 1.6.0, with y the data below:
+    #
+    #   f <- function(ls) {
+    #     s <- exp(ls)
+    #     logLik(SSModel(y ~ SSMtrend(1, Q = 0.2 * s) +
+    #       SSMseasonal(4, Q = 0.1 * s, sea.type = "dummy"), H = s))
+    #   }
+    #   o <- optimize(f, c(-10, 5), maximum = TRUE, tol = 1e-12)
+    #   exp(o$maximum)  # 0.126866331977
+    #   o$objective     # -29.8503322964
+    #
+    # KFAS omits the term -0.5 * log(2 * pi) of the four diffuse innovations.
+    endog = macrodata.load_pandas().data["unemp"].to_numpy()[:40].copy()
+    endog[1] = np.nan
+    mod = structural.UnobservedComponents(
+        endog, "llevel", seasonal=4, use_exact_diffuse=True
+    )
+    mod.ssm.filter_concentrated = True
+    params = [1.0, 0.2, 0.1]
+    res = mod.filter(params)
+    expected = -29.8503322964 - 2 * np.log(2 * np.pi)
+
+    assert res.nobs_diffuse == 6
+    # The maximum is found numerically in R
+    assert_allclose(res.scale, 0.126866331977, rtol=1e-7)
+    assert_allclose(res.llf, expected, rtol=1e-10)
+    assert_allclose(
+        mod.ssm.loglike(conserve_memory=memory), expected, rtol=1e-10
+    )
+    assert_allclose(mod.loglikeobs(params).sum(), expected, rtol=1e-10)
 
 
 class BivariateLocalLevel(MLEModel):

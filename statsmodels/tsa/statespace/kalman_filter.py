@@ -116,6 +116,31 @@ def _nonpositive_variance_periods(kfilter, initialization):
     return np.any(nonpositive, axis=1)
 
 
+def _diffuse_scale_obs(kfilter, loglikelihood_burn):
+    # Observations in the exact diffuse periods that do not reduce the diffuse
+    # covariance matrix, such as those before a regressor is first nonzero,
+    # have a finite forecast error variance and enter a concentrated scale like
+    # later observations. Returns the first period whose terms enter the scale
+    # and the number of such observations from it to the end of the diffuse
+    # periods
+    nobs_diffuse = kfilter.nobs_diffuse
+    # If the diffuse periods last until the end of the sample, the states may
+    # not be identified, and the scale is left undefined
+    if nobs_diffuse >= kfilter.model.nobs:
+        return max(loglikelihood_burn, nobs_diffuse), 0
+    if loglikelihood_burn == 0:
+        return 0, kfilter.nobs_kendog_diffuse_nonsingular
+    Finf = np.diagonal(np.array(kfilter.forecast_error_diffuse_cov)).real
+    F = np.diagonal(np.array(kfilter.forecast_error_cov)).real
+    finite = (
+        (Finf <= kfilter.tolerance_diffuse) & (F > kfilter.tolerance_diffuse)
+    )
+    return (
+        loglikelihood_burn,
+        np.sum(finite[loglikelihood_burn:nobs_diffuse]),
+    )
+
+
 class KalmanFilter(Representation):
     r"""
     State space representation of a time series process, with Kalman filter
@@ -1184,31 +1209,16 @@ class KalmanFilter(Representation):
             # associated with a singular forecast error covariance matrix
             nobs_k_endog -= kfilter.nobs_kendog_univariate_singular
 
+            # Add the finite innovations within the diffuse periods
+            start, nobs_finite = _diffuse_scale_obs(kfilter, loglikelihood_burn)
+            nobs_k_endog += nobs_finite
+
             if not (kwargs["conserve_memory"] & MEMORY_NO_LIKELIHOOD):
-                scale = np.sum(kfilter.scale[d:]) / nobs_k_endog
+                scale = np.sum(kfilter.scale[start:]) / nobs_k_endog
             else:
                 scale = kfilter.scale[0] / nobs_k_endog
 
-            if kfilter.nobs_diffuse > 0:
-                # The counter records finite innovations within diffuse
-                # periods. They contribute both log(scale) and v' F^-1 v,
-                # unless their period is excluded by loglikelihood_burn.
-                if loglikelihood_burn == 0:
-                    nobs_k_endog += kfilter.nobs_kendog_diffuse_nonsingular
-                elif loglikelihood_burn < kfilter.nobs_diffuse:
-                    Finf = np.array(kfilter.forecast_error_diffuse_cov)
-                    F = np.array(kfilter.forecast_error_cov)
-                    finite = (
-                        (np.diagonal(Finf).real <= kfilter.tolerance_diffuse) &
-                        (np.diagonal(F).real > kfilter.tolerance_diffuse))
-                    nobs_k_endog += np.sum(
-                        finite[
-                            loglikelihood_burn:kfilter.nobs_diffuse])
-                loglike -= 0.5 * (
-                    nobs_k_endog * np.log(scale) +
-                    np.sum(kfilter.scale[loglikelihood_burn:]) / scale)
-            else:
-                loglike -= 0.5 * nobs_k_endog * (1 + np.log(scale))
+            loglike -= 0.5 * nobs_k_endog * (1 + np.log(scale))
 
         # NaN if a forecast error variance after the burn-in is not positive,
         # for the stationary initialization of an explosive transition matrix
@@ -1275,7 +1285,11 @@ class KalmanFilter(Representation):
             # associated with a singular forecast error covariance matrix
             nobs_k_endog -= kfilter.nobs_kendog_univariate_singular
 
-            scale = np.sum(kfilter.scale[d:]) / nobs_k_endog
+            # Add the finite innovations within the diffuse periods
+            start, nobs_finite = _diffuse_scale_obs(kfilter, loglikelihood_burn)
+            nobs_k_endog += nobs_finite
+
+            scale = np.sum(kfilter.scale[start:]) / nobs_k_endog
 
             # Need to modify this for diffuse initialization, since for
             # diffuse periods we only need to add in the scale value if the
@@ -1708,6 +1722,16 @@ class FilterResults(FrozenRepresentation):
         The scale of the model: concentrated out of the loglikelihood if the
         filter method includes FILTER_CONCENTRATED, the given scale within
         `KalmanFilter.fixed_scale`, and 1 otherwise.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       With exact diffuse initialization, a concentrated scale also uses the
+       observations in the diffuse periods that do not reduce the diffuse
+       covariance matrix, such as those before a regressor is first nonzero.
+       They were left out of the estimate, although their terms were in the
+       loglikelihood.
     """
     _filter_attributes = [
         "filter_method", "inversion_method", "stability_method",
@@ -1886,6 +1910,7 @@ class FilterResults(FrozenRepresentation):
 
         # Diffuse objects
         self.nobs_diffuse = kalman_filter.nobs_diffuse
+        self._tolerance_diffuse = kalman_filter.tolerance_diffuse
         self.initial_diffuse_state_cov = None
         self.forecasts_error_diffuse_cov = None
         self.predicted_diffuse_state_cov = None
@@ -2037,9 +2062,17 @@ class FilterResults(FrozenRepresentation):
             # associated with a singular forecast error covariance matrix
             nobs_k_endog -= kalman_filter.nobs_kendog_univariate_singular
 
+            # Add the finite innovations within the diffuse periods. If only
+            # the sum of the scale terms is stored, it includes all of them
+            burn = (
+                0 if self.memory_no_likelihood else self.loglikelihood_burn
+            )
+            start, nobs_finite = _diffuse_scale_obs(kalman_filter, burn)
+            nobs_k_endog += nobs_finite
+
             scale_obs = np.array(kalman_filter.scale, copy=True)
             if not self.memory_no_likelihood:
-                scale = np.sum(scale_obs[d:]) / nobs_k_endog
+                scale = np.sum(scale_obs[start:]) / nobs_k_endog
             else:
                 scale = scale_obs[0] / nobs_k_endog
             self.scale = _python_scalar(scale)

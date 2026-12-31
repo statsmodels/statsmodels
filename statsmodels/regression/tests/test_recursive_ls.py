@@ -1256,6 +1256,54 @@ def _clone_data(use_pandas):
     return endog, exog
 
 
+@pytest.mark.parametrize("constrained", [False, True])
+@pytest.mark.parametrize("data", ["spector", "break"])
+def test_late_identification(data, constrained):
+    # A regressor that is zero in the first periods is identified late. The
+    # recursive residuals before that were left out of the scale and ssr
+    if data == "spector":
+        from statsmodels.datasets import spector
+
+        dta = spector.load_pandas()
+        endog = dta.endog.to_numpy()
+        exog = add_constant(dta.exog).to_numpy()
+    else:
+        rng = np.random.default_rng(20261231)
+        x = rng.standard_normal(60)
+        dummy = (np.arange(60) >= 30).astype(float)
+        exog = np.column_stack([np.ones(60), x, dummy])
+        endog = exog @ [1.0, 2.0, 3.0] + rng.standard_normal(60)
+    k_exog = exog.shape[1]
+
+    if constrained:
+        # The coefficients of the first two columns are equal
+        constraint = np.zeros((1, k_exog))
+        constraint[0, :2] = [1, -1]
+        transform = np.delete(np.eye(k_exog), 1, axis=1)
+        transform[1, 0] = 1
+        ols = OLS(endog, exog @ transform).fit()
+        params = transform @ ols.params
+        bse = np.sqrt(np.diag(transform @ ols.cov_params() @ transform.T))
+        mod = RecursiveLS(endog, exog, constraints=(constraint, [0]))
+    else:
+        ols = OLS(endog, exog).fit()
+        params, bse = ols.params, ols.bse
+        mod = RecursiveLS(endog, exog)
+    res = mod.fit()
+
+    assert res.nobs_diffuse > k_exog
+    assert_allclose(res.params, params)
+    assert_allclose(res.bse, bse)
+    assert_allclose(res.scale, ols.scale)
+    assert_allclose(res.ssr, ols.ssr)
+    assert_allclose(res.mse_resid, ols.mse_resid)
+    # The restricted design of OLS may have no constant
+    assert_allclose(res.rsquared, 1 - ols.ssr / ols.centered_tss)
+    assert_equal(res.df_resid, ols.df_resid)
+    # The concentrated loglikelihood equals that with the scale fixed
+    assert_allclose(mod.loglike([]), res.llf)
+
+
 @pytest.mark.parametrize("use_pandas", [False, True])
 @pytest.mark.parametrize("constraints", [None, "x1 = 0.4"])
 def test_clone(use_pandas, constraints):
