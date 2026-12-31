@@ -724,7 +724,8 @@ class ExponentialSmoothingResults(MLEResults):
         The initial (filtered, at time t=0) values of the level, trend and
         seasonal states. A one-row DataFrame, with the state names as columns,
         if the data are pandas objects (indexed by the period before the
-        sample if the data have a date index with a frequency).
+        sample if the model has a date index, with a given or inferred
+        frequency).
     """
     def __init__(self, model, params, filter_results, cov_type=None,
                  **kwargs):
@@ -733,11 +734,10 @@ class ExponentialSmoothingResults(MLEResults):
         # Save the states
         self.initial_state = model._initial_state
         if isinstance(self.data, PandasData):
-            index = self.data.row_labels
             self.initial_state = pd.DataFrame(
                 [model._initial_state], columns=model.state_names[1:])
             if model._index_dates and model._index_freq is not None:
-                self.initial_state.index = index.shift(-1)[:1]
+                self.initial_state.index = model._index.shift(-1)[:1]
 
     @Appender(MLEResults.summary.__doc__)
     def summary(self, alpha=.05, start=None):
