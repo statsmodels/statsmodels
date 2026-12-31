@@ -6,6 +6,7 @@ License: Simplified-BSD
 """
 
 import contextlib
+from pathlib import Path
 
 import numpy as np
 from numpy.testing import assert_allclose
@@ -14,7 +15,13 @@ import pytest
 
 from statsmodels import datasets
 from statsmodels.tools.sm_exceptions import OutputWarning
-from statsmodels.tsa.statespace import dynamic_factor_mq, mlemodel, sarimax, varmax
+from statsmodels.tsa.statespace import (
+    dynamic_factor,
+    dynamic_factor_mq,
+    mlemodel,
+    sarimax,
+    varmax,
+)
 from statsmodels.tsa.statespace.tests.test_impulse_responses import TVSS
 
 dta = datasets.macrodata.load_pandas().data
@@ -395,3 +402,111 @@ def test_smoothed_signal_decomposition_state_index(partition):
             totals[i] += part
     for actual, desired in zip(totals, full, strict=True):
         assert_allclose(actual, desired, rtol=1e-12, atol=1e-15)
+
+
+# Weights, autocovariances and impacts of revisions against KFAS and MARSS,
+# from results/generate_results_smoother.R
+@pytest.fixture(scope="module")
+def r_smoother():
+    path = Path(__file__).parent / "results" / "results_smoother_R.csv"
+    return pd.read_csv(path).groupby(["case", "name"])["value"].apply(np.asarray)
+
+
+def _r_smoother_data():
+    endog = 100 * np.log(dta[["realgdp", "realcons"]]).diff().iloc[1:13]
+    endog.iloc[1, 0] = endog.iloc[4, 1] = endog.iloc[6] = np.nan
+    return endog
+
+
+def _r_smoother_var():
+    mod = varmax.VARMAX(
+        _r_smoother_data(), order=(1, 0), trend="c", measurement_error=True
+    )
+    return mod.smooth([0.5, 0.6, 0.5, -0.2, 0.3, 0.1, 0.9, 0.4, 0.6, 0.1, 0.2])
+
+
+@pytest.mark.parametrize("case", ["var", "dfm"])
+def test_smoothed_decomposition_kfas(case, r_smoother):
+    # In R each contribution is the output of the smoother with all other
+    # observations, intercepts and elements of the initial mean set to zero
+    if case == "var":
+        res = _r_smoother_var()
+    else:
+        # The regressor is in the observation intercept
+        mod = dynamic_factor.DynamicFactor(
+            _r_smoother_data(),
+            k_factors=1,
+            factor_order=2,
+            exog=dta["tbilrate"].diff().iloc[1:13],
+        )
+        res = mod.smooth([0.8, 0.5, 0.2, -0.3, 0.3, 0.4, 0.3, 0.2])
+    desired = r_smoother[case]
+    nobs, k, m = 12, 2, 2
+    names = ["data", "obs_intercept", "state_intercept", "prior"]
+    states = res.filter_results.get_smoothed_decomposition()
+    signals = res.filter_results.get_smoothed_decomposition("smoothed_signal")
+    frames = res.get_smoothed_decomposition("smoothed_state")
+    design = res.model["design"]
+    for name, state, signal, frame in zip(names, states, signals, frames, strict=True):
+        # From [state, t, from, j] in R to [t, state, j, from]
+        shape, axes = (m, nobs, k, nobs), (1, 0, 3, 2)
+        if name == "prior":
+            shape, axes = (m, nobs, m), (1, 0, 2)
+        weights = desired[name].reshape(shape, order="F").transpose(axes)
+        # The contributions of missing observations are NaN, and zero in R
+        assert_allclose(np.nan_to_num(state), weights, atol=1e-12)
+        assert_allclose(np.nan_to_num(frame.to_numpy()).sum(), weights.sum(), atol=1e-10)
+        weights = np.einsum("km,tm...->tk...", design, weights)
+        assert_allclose(np.nan_to_num(signal), weights, atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "lag, name", [(1, "lag1_marss"), (1, "lag1"), (2, "lag2"), (3, "lag3")]
+)
+def test_smoothed_state_autocovariance_r(lag, name, r_smoother):
+    # Vtt1T of MARSSkfss, and KFAS with lags in the state vector
+    res = _r_smoother_var().filter_results
+    desired = r_smoother["autocov"][name].reshape(2, 2, 12, order="F")
+    actual = res.smoothed_state_autocovariance(lag)
+    assert_allclose(actual[..., lag:], desired[..., lag:], atol=1e-13)
+    # Cov(t, t + lag)
+    actual = res.smoothed_state_autocovariance(-lag)[..., : 12 - lag]
+    assert_allclose(actual.transpose(1, 0, 2), desired[..., lag:], atol=1e-13)
+
+
+def test_revision_impacts_kfas(r_smoother):
+    # In R one value is revised at a time
+    previous = _r_smoother_data()
+    updated = previous.copy()
+    revisions = [(2, 0, 1.5), (5, 0, -0.5), (10, 1, 1), (11, 0, 2)]
+    for t, i, value in revisions:
+        updated.iloc[t, i] = value
+    mod = varmax.VARMAX(previous, order=(1, 0), trend="c")
+    res = mod.smooth([0.5, 0.6, 0.5, -0.2, 0.3, 0.1, 0.9, 0.4, 0.6])
+    # Impacts on the 12 periods and two forecasts of both variables
+    desired = r_smoother["revisions"]["impact"].reshape(2, 14, 4, order="F")
+    desired = desired.transpose(1, 0, 2).reshape(28, 4)
+    index = previous.index
+    rows = pd.MultiIndex.from_product([index.union(index + 2), previous.columns])
+    kwargs = {
+        "comparison_type": "updated",
+        "start": index[0],
+        "end": index[-1] + 2,
+        "tolerance": -1,
+    }
+
+    news = res.news(updated, revisions_details_start=True, **kwargs)
+    actual = news.revision_details_by_impact["impact"].unstack([2, 3]).loc[rows]
+    assert_allclose(actual, desired, atol=1e-12)
+    dates = [index[t] for t, _, _ in revisions]
+    assert actual.columns.get_level_values(0).tolist() == dates
+    actual = news.revision_details_by_update["impact"]
+    actual = actual.droplevel([2, 3]).unstack([0, 1]).loc[rows]
+    assert_allclose(actual, desired, atol=1e-12)
+
+    # The impacts of the revisions before the 11th period are added up. That
+    # period has a revision; the details are not compared for other periods.
+    news = res.news(updated, revisions_details_start=10, **kwargs)
+    actual = news.revision_details_by_impact["impact"].unstack([2, 3]).loc[rows]
+    grouped = np.c_[desired[:, :2].sum(axis=1), desired[:, 2:]]
+    assert_allclose(actual, grouped, atol=1e-12)

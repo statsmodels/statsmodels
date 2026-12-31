@@ -5,6 +5,7 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -13,7 +14,7 @@ import pandas as pd
 import pytest
 from scipy.stats import norm
 
-from statsmodels.datasets import macrodata
+from statsmodels.datasets import elec_equip, macrodata, nile
 import statsmodels.iolib.summary
 from statsmodels.tools.sm_exceptions import OutputWarning, SpecificationWarning
 from statsmodels.tsa.statespace import structural
@@ -1368,3 +1369,213 @@ def test_summary_model_name_named_trend(level):
                                autoregressive=1)
     res = mod.smooth(mod.start_params)
     assert_equal(_summary_model_rows(res), [level, "+ AR(1)"])
+
+
+# Components, forecasts and estimates of KFAS, from
+# results/generate_results_ucm_components.R
+RESULTS = Path(__file__).parent / "results"
+
+KFAS_COMPONENTS = {
+    "full": (
+        {
+            "level": "lltrend",
+            "seasonal": 4,
+            "cycle": True,
+            "stochastic_cycle": True,
+            "damped_cycle": True,
+            "autoregressive": 2,
+            "mle_regression": False,
+        },
+        [0.1, 0.02, 0.003, 0.01, 0.04, 0.05, 2 * np.pi / 10, 0.9, 0.5, -0.3],
+        [
+            "level",
+            "trend",
+            "seasonal",
+            "cycle",
+            "autoregressive",
+            "regression_coefficients",
+        ],
+    ),
+    "trig": (
+        {
+            "level": "llevel",
+            "freq_seasonal": [
+                {"period": 12, "harmonics": 4},
+                {"period": 7, "harmonics": 2},
+            ],
+        },
+        [0.1, 0.05, 0.004, 0.002],
+        ["level", "freq_seasonal"],
+    ),
+    "deterministic": (
+        {
+            "level": "lldtrend",
+            "seasonal": 4,
+            "stochastic_seasonal": False,
+            "cycle": True,
+        },
+        [0.1, 0.02, 2 * np.pi / 10],
+        ["level", "trend", "seasonal", "cycle"],
+    ),
+}
+
+
+@pytest.fixture(scope="module")
+def kfas_components():
+    return pd.read_csv(RESULTS / "results_ucm_components_R.csv")
+
+
+def _smooth_kfas_case(case, use_exact_diffuse):
+    kwargs, params, names = KFAS_COMPONENTS[case]
+    nobs, nforecast = 60, 8
+    endog = dta["unemp"].to_numpy()[:nobs].copy()
+    endog[[20, 21, 22, 40]] = np.nan
+    exog = future = None
+    if case == "full":
+        exog = dta["infl"].to_numpy()[:nobs]
+        future = dta["infl"].to_numpy()[nobs : nobs + nforecast]
+    mod = UnobservedComponents(
+        endog, exog=exog, use_exact_diffuse=use_exact_diffuse, **kwargs
+    )
+    res = mod.smooth(params)
+    components = {}
+    for name in names:
+        component = getattr(res, name)
+        if name == "freq_seasonal":
+            components.update({f"{name}{i}": c for i, c in enumerate(component)})
+        else:
+            components[name] = component
+    return res, components, res.get_forecast(nforecast, exog=future)
+
+
+@pytest.mark.parametrize("case", list(KFAS_COMPONENTS))
+def test_components_kfas(case, kfas_components):
+    # Filtered and smoothed components with their variances, loglikelihood and
+    # forecasts, with missing data, against KFAS
+    res, components, forecast = _smooth_kfas_case(case, True)
+    desired = kfas_components.filter(regex=rf"^{case}\.")
+    desired.columns = desired.columns.str.removeprefix(f"{case}.")
+    nobs, d = res.nobs, res.nobs_diffuse
+    assert_equal(d, desired["d"][0])
+    # KFAS leaves out the constant of the loglikelihood in the diffuse periods
+    llf = res.llf + d * 0.5 * np.log(2 * np.pi)
+    assert_allclose(llf, desired["llf"][0], rtol=1e-10)
+    for name, component in components.items():
+        for key in ["filtered", "filtered_cov", "smoothed", "smoothed_cov"]:
+            if name.startswith("freq_seasonal") and key.endswith("cov"):
+                # Not compared: KFAS has the variance of the sum of the
+                # harmonics, freq_seasonal the sum of their variances
+                continue
+            # Filtered moments of the diffuse periods are not finite
+            start = d if key.startswith("filtered") else 0
+            assert_allclose(
+                np.squeeze(component[key])[start:],
+                desired[f"{name}.{key}"][start:nobs],
+                rtol=1e-7,
+                atol=1e-10,
+                err_msg=f"{name}.{key}",
+            )
+    assert_allclose(forecast.predicted_mean, desired["muhat"][nobs:], rtol=1e-10)
+    assert_allclose(forecast.se_mean, desired["forecast.se"][nobs:], rtol=1e-10)
+
+
+@pytest.mark.parametrize("case", list(KFAS_COMPONENTS))
+def test_components_kfas_approximate_diffuse(case, kfas_components):
+    # The default prior variance of 1e6 is not infinite, so the values agree
+    # with the exact diffuse ones of KFAS to fewer digits. The smoothed
+    # variances of the first periods have large rounding errors with this
+    # initialization and are not compared.
+    res, components, forecast = _smooth_kfas_case(case, False)
+    desired = kfas_components.filter(regex=rf"^{case}\.")
+    desired.columns = desired.columns.str.removeprefix(f"{case}.")
+    nobs, d = res.nobs, res.loglikelihood_burn
+    assert_equal(d, desired["d"][0])
+    for name, component in components.items():
+        smoothed = np.squeeze(component.smoothed)
+        assert_allclose(smoothed, desired[f"{name}.smoothed"][:nobs], atol=2e-6)
+        if not name.startswith("freq_seasonal"):
+            assert_allclose(
+                np.squeeze(component.smoothed_cov)[d:],
+                desired[f"{name}.smoothed_cov"][d:nobs],
+                rtol=2e-6,
+            )
+    assert_allclose(forecast.predicted_mean, desired["muhat"][nobs:], rtol=1e-7)
+    assert_allclose(forecast.se_mean, desired["forecast.se"][nobs:], rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "dconstant",
+        "llevel",
+        "rwalk",
+        "dtrend",
+        "lldtrend",
+        "rwdrift",
+        "lltrend",
+        "strend",
+        "rtrend",
+        "damped_cycle",
+        "seasonal",
+        "ar2_exog",
+    ],
+)
+def test_fit_kfas(spec):
+    # Maximum likelihood estimates and standard errors against KFAS
+    unemp, infl = dta["unemp"].to_numpy(), dta["infl"].to_numpy()
+    gdp = 100 * np.log(dta["realgdp"].to_numpy())
+    volume = nile.load_pandas().data["volume"].to_numpy()
+    endog, kwargs = {
+        "dconstant": (volume, {}),
+        "llevel": (volume, {}),
+        "rwalk": (unemp, {}),
+        "dtrend": (volume, {}),
+        "lldtrend": (infl, {}),
+        "rwdrift": (gdp, {}),
+        "lltrend": (100 * np.log(dta["realgovt"].to_numpy()), {}),
+        "strend": (unemp, {}),
+        "rtrend": (unemp, {}),
+        "damped_cycle": (
+            gdp,
+            {
+                "level": "rwdrift",
+                "cycle": True,
+                "stochastic_cycle": True,
+                "damped_cycle": True,
+                "cycle_period_bounds": (6, 48),
+            },
+        ),
+        "seasonal": (
+            100 * np.log(elec_equip.load_pandas().data.iloc[:, 0].to_numpy()),
+            {"level": "rwalk", "seasonal": 12},
+        ),
+        "ar2_exog": (
+            infl,
+            {
+                "level": False,
+                "irregular": False,
+                "autoregressive": 2,
+                "exog": dta["tbilrate"].to_numpy(),
+            },
+        ),
+    }[spec]
+    desired = pd.read_csv(RESULTS / "results_ucm_estimates_R.csv")
+    desired = desired[desired["spec"] == spec]
+    params = desired["estimate"].to_numpy()
+    mod = UnobservedComponents(
+        endog, **{"level": spec, "use_exact_diffuse": True, **kwargs}
+    )
+    res = mod.smooth(params, cov_type="approx")
+    llf = res.llf + res.nobs_diffuse * 0.5 * np.log(2 * np.pi)
+    assert_allclose(llf, desired["llf"].iloc[0], rtol=1e-10)
+    # The Hessians are numerical, that of the cycle is the least precise
+    rtol = 5e-4 if spec == "damped_cycle" else 1e-6
+    assert_allclose(res.bse, desired["bse"], rtol=rtol)
+    # The loglikelihood of the cycle has several maxima, and the default
+    # starting values lead to a lower one
+    start_params = [0.3, 0.3, 0.3, 0.85] if spec == "damped_cycle" else None
+    res = mod.fit(start_params, disp=False, maxiter=500, pgtol=1e-8, factr=1e3)
+    # The estimates are as precise as the optimizer; the variance of the
+    # irregular in strend is half a standard error from zero
+    rtol = 2e-3 if spec == "strend" else 5e-4
+    assert_allclose(res.params, params, rtol=rtol)
