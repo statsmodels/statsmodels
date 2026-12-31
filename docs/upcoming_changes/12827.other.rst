@@ -1,0 +1,6 @@
+- ``FrankCopula.theta_from_tau`` now returns correct values for extreme
+  Kendall's tau: the previous ``least_squares`` bounds capped |theta|
+  near 709, so tau=0.999 returned 709.78 instead of 3998.35. The solve
+  is now a bracketed Brent root-find seeded by an explicit
+  approximation (Barak 2026), several times faster on typical calls,
+  and |tau| >= 1 raises ``ValueError``. :pr:`12827`
