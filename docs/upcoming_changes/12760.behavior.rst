@@ -1,0 +1,5 @@
+- ``hdrboxplot`` computes the density level of a quantile without the floating
+  point error of ``1 - alpha``. Where ``(n - 1) * (1 - alpha)`` is an integer,
+  for example for 61 curves, the 90% band is narrower and one outlier fewer
+  can be found with the default ``threshold``, as 1982 in the El Nino data.
+  :pr:`12760`
