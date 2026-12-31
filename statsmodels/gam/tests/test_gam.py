@@ -304,6 +304,27 @@ def test_logitgam_penalized_loglike(alpha):
         )
 
 
+@pytest.mark.parametrize("alpha", [0.001, 0.1, 10])
+def test_logitgam_mgcv(alpha):
+    # see results/generate_results_logit_gam.R
+    # mgcv minimizes -2 loglik + sp b'S b, sp = 2 alpha. The standard errors
+    # are those of the Bayesian covariance Vp of mgcv, not of Ve.
+    results_dir = Path(__file__).resolve().parent / "results"
+    data = pd.read_csv(results_dir / "prediction_from_mgcv.csv")
+    expected = pd.read_csv(results_dir / "results_logit_gam.csv")
+    expected = expected.loc[expected["case"] == f"gam_{alpha}", "value"].to_numpy()
+    params, bse, (loglik, penalized) = np.split(expected, [8, 16])
+    x = data["x"].to_numpy()
+    bsplines = BSplines(x, df=[8], degree=[3], include_intercept=True)
+    mod = LogitGam(data["ybin"].to_numpy(), bsplines, alpha=alpha)
+    res = mod.fit(disp=0, maxiter=1000, gtol=1e-8)
+    assert_allclose(res.params, params, rtol=1e-5)
+    assert_allclose(res.bse, bse, rtol=1e-5)
+    # llf includes the penalty
+    assert_allclose(res.llf, penalized, rtol=1e-9)
+    assert_allclose(mod.loglike(res.params, pen_weight=0), loglik, rtol=1e-6)
+
+
 def multivariate_sample_data(seed=1):
     n = 1000
     x1 = np.linspace(-1, 1, n)

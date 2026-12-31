@@ -1411,3 +1411,25 @@ def test_rank_deficient_formula_warning_location():
     with pytest.warns(SpecificationWarning, match="rank deficient") as caught:
         OrderedModel.from_formula("y ~ x + duplicate", data)
     assert Path(caught[0].filename).resolve() == Path(__file__).resolve()
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_average_prediction_r(weighted):
+    # average probabilities by the delta method, avg_predictions of
+    # marginaleffects for ordinal::clm, see
+    # othermod/tests/results/generate_results_betareg_inference.R
+    path = Path(__file__).parent / "results"
+    data = pd.read_csv(path / "ologit_ucla.csv")
+    ref = pd.read_csv(path / "results_ordinal_prediction.csv")
+    ref = ref.loc[ref["case"] == ("weighted" if weighted else "average"), "value"]
+    predicted, se, lower, upper = ref.to_numpy().reshape(4, 3)
+    endog = pd.Categorical(data["apply"], categories=_UCLA_LEVELS, ordered=True)
+    model = OrderedModel(pd.Series(endog), data[_UCLA_VARS], distr="logit")
+    res = model.fit(method="bfgs", disp=0, gtol=1e-8)
+    # agg_weights are not normalized, those of marginaleffects are
+    weights = (data["gpa"] / data["gpa"].mean()).to_numpy() if weighted else None
+    pred = res.get_prediction(which="prob", average=True, agg_weights=weights)
+    assert_allclose(pred.predicted, predicted, rtol=1e-6)
+    # rtol: numerical derivatives of marginaleffects
+    assert_allclose(pred.se, se, rtol=1e-5)
+    assert_allclose(pred.conf_int(), np.column_stack((lower, upper)), rtol=1e-5)
