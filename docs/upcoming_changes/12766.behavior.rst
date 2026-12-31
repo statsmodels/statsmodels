@@ -1,0 +1,4 @@
+- ``CovarianceReduction.fit`` without ``start_params`` optimizes from several
+  starting values and returns the best result. Before, it started at the first
+  ``dim`` columns of the identity matrix and could return a local maximum.
+  :pr:`12766`
