@@ -21,6 +21,10 @@ from statsmodels.stats.diagnostic import recursive_olsresiduals
 from statsmodels.tools import add_constant
 from statsmodels.tools.eval_measures import aic, bic
 from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tsa.statespace.kalman_filter import (
+    MEMORY_CONSERVE,
+    MEMORY_NO_FORECAST_COV,
+)
 
 current_path = Path(__file__).resolve().parent
 
@@ -1254,6 +1258,139 @@ def _clone_data(use_pandas):
         endog = pd.Series(endog, index=index, name="y")
         exog = pd.DataFrame(exog, index=index, columns=["const", "x1"])
     return endog, exog
+
+
+def test_identified_by_last_observation():
+    # Only the last observation identifies the coefficient of a dummy for it.
+    # The scale, and with it every result, was NaN
+    rng = np.random.default_rng(20261231)
+    nobs = 20
+    dummy = (np.arange(nobs) == nobs - 1).astype(float)
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs), dummy])
+    endog = exog @ [1.0, 0.5, 2.0] + rng.standard_normal(nobs)
+    ols = OLS(endog, exog).fit()
+    mod = RecursiveLS(endog, exog)
+    res = mod.fit()
+
+    assert_equal(res.nobs_diffuse, nobs)
+    assert_allclose(res.params, ols.params)
+    assert_allclose(res.bse, ols.bse)
+    assert_allclose(res.scale, ols.scale)
+    assert_allclose(res.ssr, ols.ssr)
+    assert_equal(res.df_resid, ols.df_resid)
+    with mod.ssm.fixed_scale(ols.scale):
+        assert_allclose(mod.filter().llf, res.llf)
+
+    # A coefficient that no observation identifies still gives NaN
+    collinear = np.column_stack([exog, 2 * exog[:, 1]])
+    assert np.isnan(RecursiveLS(endog, collinear).fit().scale)
+
+
+@pytest.mark.parametrize("constrained", [False, True])
+@pytest.mark.parametrize("data", ["spector", "break"])
+def test_late_identification(data, constrained):
+    # A regressor that is zero in the first periods is identified late. The
+    # recursive residuals before that were left out of the scale and ssr
+    if data == "spector":
+        from statsmodels.datasets import spector
+
+        dta = spector.load_pandas()
+        endog = dta.endog.to_numpy()
+        exog = add_constant(dta.exog).to_numpy()
+    else:
+        rng = np.random.default_rng(20261231)
+        x = rng.standard_normal(60)
+        dummy = (np.arange(60) >= 30).astype(float)
+        exog = np.column_stack([np.ones(60), x, dummy])
+        endog = exog @ [1.0, 2.0, 3.0] + rng.standard_normal(60)
+    k_exog = exog.shape[1]
+
+    if constrained:
+        # The coefficients of the first two columns are equal
+        constraint = np.zeros((1, k_exog))
+        constraint[0, :2] = [1, -1]
+        transform = np.delete(np.eye(k_exog), 1, axis=1)
+        transform[1, 0] = 1
+        ols = OLS(endog, exog @ transform).fit()
+        params = transform @ ols.params
+        bse = np.sqrt(np.diag(transform @ ols.cov_params() @ transform.T))
+        mod = RecursiveLS(endog, exog, constraints=(constraint, [0]))
+    else:
+        ols = OLS(endog, exog).fit()
+        params, bse = ols.params, ols.bse
+        mod = RecursiveLS(endog, exog)
+    res = mod.fit()
+
+    assert res.nobs_diffuse > k_exog
+    assert_allclose(res.params, params)
+    assert_allclose(res.bse, bse)
+    assert_allclose(res.scale, ols.scale)
+    assert_allclose(res.ssr, ols.ssr)
+    assert_allclose(res.mse_resid, ols.mse_resid)
+    # The restricted design of OLS may have no constant
+    assert_allclose(res.rsquared, 1 - ols.ssr / ols.centered_tss)
+    assert_equal(res.df_resid, ols.df_resid)
+    # The concentrated loglikelihood equals that with the scale fixed
+    assert_allclose(mod.loglike([]), res.llf)
+
+
+def test_constraint_filter_llf():
+    # The noiseless rows of the constraints had a log(scale) term in the llf
+    # of filter and in loglikeobs
+    from statsmodels.datasets import stackloss
+
+    dta = stackloss.load_pandas()
+    mod = RecursiveLS(
+        dta.endog,
+        add_constant(dta.exog),
+        constraints="AIRFLOW = WATERTEMP",
+    )
+    llf = mod.loglike([])
+
+    assert_allclose(mod.fit().llf, llf)
+    assert_allclose(mod.filter().llf, llf)
+    assert_allclose(mod.loglikeobs([]).sum(), llf)
+    mod.ssm.set_conserve_memory(MEMORY_NO_FORECAST_COV)
+    assert_allclose(mod.filter().llf, llf)
+
+
+@pytest.mark.parametrize(
+    "memory", [MEMORY_NO_FORECAST_COV, MEMORY_CONSERVE]
+)
+def test_filter_conserve_memory(memory):
+    # Filtering with these options raised a ValueError
+    rng = np.random.default_rng(20261231)
+    exog = np.column_stack([np.ones(30), rng.standard_normal(30)])
+    endog = exog @ [1.0, 2.0] + rng.standard_normal(30)
+    ols = OLS(endog, exog).fit()
+    mod = RecursiveLS(endog, exog)
+    llf = mod.filter().llf
+
+    mod.ssm.set_conserve_memory(memory)
+    res = mod.filter()
+
+    assert_allclose(res.scale, ols.scale)
+    assert_allclose(res.ssr, ols.ssr)
+    assert_allclose(res.llf, llf)
+
+
+def test_constraint_residual_in_diffuse_period():
+    # The first observation identifies the intercept, which the constraint
+    # fixes, so the constraint has a residual in the diffuse periods. ssr left
+    # it out
+    rng = np.random.default_rng(20261231)
+    dummy = (np.arange(30) >= 10).astype(float)
+    exog = np.column_stack([np.ones(30), dummy])
+    endog = exog @ [1.0, 2.0] + rng.standard_normal(30)
+    # Least squares with the intercept fixed at 2
+    ols = OLS(endog - 2, dummy).fit()
+
+    res = RecursiveLS(endog, exog, constraints=([[1, 0]], [2])).fit()
+
+    assert_allclose(res.params, [2, ols.params[0]])
+    assert_allclose(res.scale, ols.scale)
+    assert_allclose(res.ssr, ols.ssr)
+    assert_allclose(res.mse_resid, ols.mse_resid)
 
 
 @pytest.mark.parametrize("use_pandas", [False, True])
