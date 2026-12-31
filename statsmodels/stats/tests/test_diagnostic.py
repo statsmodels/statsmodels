@@ -2524,6 +2524,106 @@ def test_reset_errors():
         smsdia.linear_reset(res_binary, test_type="exog")
 
 
+@pytest.mark.parametrize("units", [1, 1e6, 1e9])
+@pytest.mark.parametrize(
+    "test_type, cov_type, f_stat",
+    [
+        ("fitted", "nonrobust", 188.382328923234),
+        ("fitted", "HC1", 153.246589854338),
+        ("exog", "nonrobust", 71.1997965062916),
+        ("exog", "HC1", 60.814011049962),
+    ],
+)
+def test_reset_large_units_r_reference(units, test_type, cov_type, f_stat):
+    # R 4.6.2, lmtest 0.9.40 and sandwich 3.1.3: resettest(f, 2:3, type) with
+    # type "fitted" or "regressor", and vcov = vcovHC(x, "HC1") for HC1, on
+    # data divided by 1000, the statistic does not depend on the units
+    data = macrodata.load_pandas().data
+    columns = ["realcons", "realgdp", "realdpi"]
+    data[columns] = data[columns] * units
+    exog = add_constant(data[["realgdp", "realdpi", "tbilrate"]])
+    res = OLS(data["realcons"], exog).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        actual = smsdia.linear_reset(
+            res, test_type=test_type, use_f=True, cov_type=cov_type
+        )
+    assert actual.df_num == (2 if test_type == "fitted" else 6)
+    # rtol: the references differ from each other by up to 1e-10
+    assert_allclose(actual.statistic, f_stat, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "test_type, f_stat, df_num",
+    [("fitted", 18.0295230281512, 3), ("exog", 24.310393426216, 6)],
+)
+def test_reset_years_r_reference(test_type, f_stat, df_num):
+    # R 4.6.2, lmtest 0.9.40: resettest(infl ~ I(year - 1984) + unemp, 2:4)
+    # with type "fitted" or "regressor". The powers of years that are not
+    # centred are numerically collinear, also in resettest with "regressor"
+    data = macrodata.load_pandas().data
+    res = OLS(data["infl"], add_constant(data[["year", "unemp"]])).fit()
+    actual = smsdia.linear_reset(res, power=4, test_type=test_type, use_f=True)
+    assert actual.df_num == df_num
+    assert_allclose(actual.statistic, f_stat, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "k_constant, power", [(1, [2, 4]), (1, [3]), (0, 3), (0, [2, 4])]
+)
+def test_reset_not_centred(k_constant, power):
+    # with gaps in the powers, or without a constant, centring would change
+    # the hypothesis, the powers are only scaled
+    rng = np.random.default_rng(20261231)
+    x = rng.standard_normal((200, 2)) + 1
+    exog = add_constant(x)[:, 1 - k_constant :]
+    endog = x @ [1.0, 1.0] + 0.2 * x[:, 0] ** 2 + rng.standard_normal(200)
+    res = OLS(endog, exog).fit()
+    actual = smsdia.linear_reset(res, power=power, use_f=True)
+
+    used = [2, 3] if power == 3 else power
+    fitted = res.fittedvalues[:, None]
+    aug_exog = np.column_stack([exog] + [fitted**p for p in used])
+    r_matrix = np.eye(len(used), aug_exog.shape[1], k=exog.shape[1])
+    expected = OLS(endog, aug_exog).fit().wald_test(r_matrix, use_f=True)
+    assert_allclose(actual.statistic, expected.statistic, rtol=1e-8)
+
+
+def test_reset_collinear_exog_large_units():
+    # a duplicated column does not change the fitted values or their powers
+    data = macrodata.load_pandas().data
+    data[["realcons", "realgdp"]] = data[["realcons", "realgdp"]] * 1e6
+    exog = add_constant(data[["realgdp", "tbilrate"]]).to_numpy()
+    endog = data["realcons"].to_numpy()
+    expected = smsdia.linear_reset(OLS(endog, exog).fit(), use_f=True)
+    with pytest.warns(SingularMatrixWarning):
+        res = OLS(endog, np.column_stack([exog, exog[:, 2]])).fit()
+    with pytest.warns(SingularMatrixWarning):
+        actual = smsdia.linear_reset(res, use_f=True)
+    assert actual.df_num == expected.df_num == 2
+    assert_allclose(actual.statistic, expected.statistic, rtol=1e-8)
+
+
+@pytest.mark.filterwarnings(
+    "ignore::statsmodels.tools.sm_exceptions.SingularMatrixWarning"
+)
+def test_reset_redundant_powers_not_centred():
+    # the cube of a regressor with 3 values is redundant, and then the powers
+    # of the regressors as they are are used, as before
+    rng = np.random.default_rng(12345)
+    x = rng.standard_normal(200)
+    count = rng.integers(0, 3, 200).astype(float)
+    exog = np.column_stack([np.ones(200), x, count])
+    endog = exog @ [1.0, 1.0, 1.0] + 0.3 * x**2 + rng.standard_normal(200)
+    actual = smsdia.linear_reset(OLS(endog, exog).fit(), test_type="exog", use_f=True)
+
+    aug = exog[:, 1:]
+    aug_exog = np.column_stack([exog, aug**2, aug**3])
+    r_matrix = np.eye(4, 7, k=3)
+    expected = OLS(endog, aug_exog).fit().wald_test(r_matrix, use_f=True)
+    assert_allclose(actual.statistic, expected.statistic, rtol=1e-8)
+
+
 def test_reset_princomp_no_constant():
     # Without a constant the principal component is computed from the raw
     # exog, which is neither demeaned nor standardized, so it is the
