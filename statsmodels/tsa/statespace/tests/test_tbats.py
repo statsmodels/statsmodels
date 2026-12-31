@@ -46,7 +46,6 @@ from statsmodels.tsa.statespace.tbats import (
     _clip_arma,
     _distinct_harmonics,
     _innovations_errors,
-    _innovations_loglike,
     _inv_box_cox,
     _inv_box_cox_derivative,
     _inv_box_cox_mean,
@@ -412,44 +411,10 @@ def test_transform_params_roundtrip():
     assert_allclose(mod.transform_params(mod.untransform_params(start)), start)
 
 
-def _innovations_errors_loop(y, w, F, g, x0):
-    """
-    One-step errors of an innovations state space model, with scalar loops
-
-    The recursion of `_innovations_errors` written element by element, as a
-    reference for a compiled implementation. The parameters and the result
-    are those of `_innovations_errors`.
-    """
-    dtype = np.result_type(y, w, F, g, x0)
-    nobs = y.shape[0]
-    k = x0.shape[0]
-    errors = np.empty(nobs, dtype=dtype)
-    x = np.array(x0, dtype=dtype)
-    x_new = np.empty(k, dtype=dtype)
-    for t in range(nobs):
-        forecast = 0.0
-        for j in range(k):
-            forecast += w[j] * x[j]
-        e = y[t] - forecast
-        errors[t] = e
-        for i in range(k):
-            value = g[i] * e
-            for j in range(k):
-                value += F[i, j] * x[j]
-            x_new[i] = value
-        x, x_new = x_new, x
-    return errors
-
-
 @pytest.mark.parametrize("name", CASES)
 @pytest.mark.parametrize("initialization", ["concentrated", "start", "known"])
 @pytest.mark.parametrize("concentrate_scale", [True, False])
-@pytest.mark.parametrize(
-    "errors",
-    [_innovations_errors, _innovations_errors_loop, _compiled_innovations_errors],
-    ids=["matrix", "loop", "compiled"],
-)
-def test_innovations_loglike(name, initialization, concentrate_scale, errors):
+def test_innovations_loglike(name, initialization, concentrate_scale):
     # The recursion of the errors gives the loglikelihood of the Kalman filter
     endog, kwargs, params, seeds = _spec(name)
     if initialization == "known":
@@ -462,30 +427,24 @@ def test_innovations_loglike(name, initialization, concentrate_scale, errors):
     jacobian = np.sum(mod._box_cox_jacobian(params)) if mod.box_cox else 0.0
     # The loglikelihood of the Kalman filter, without the Jacobian
     expected = MLEModel.loglike(mod, params)
-    assert_allclose(
-        _innovations_loglike(mod, params, errors=errors), expected, rtol=1e-12
-    )
-    # TBATS.loglike uses the compiled recursion
     assert_allclose(mod.loglike(params), expected + jacobian, rtol=1e-12)
     # The errors, from the seed states of the Kalman filter
     res = mod.filter(params)
     w, F, g = mod["w"][0], mod["F"], mod["g"][:, 0]
     x0 = res.predicted_state[:-1, 0]
-    assert_allclose(
-        errors(mod.ssm.endog[0], w, F, g, x0),
-        res.forecasts_error[0],
-        rtol=1e-10,
-        atol=1e-10,
-    )
+    for errors in (_innovations_errors, _compiled_innovations_errors):
+        assert_allclose(
+            errors(mod.ssm.endog[0], w, F, g, x0),
+            res.forecasts_error[0],
+            rtol=1e-10,
+            atol=1e-10,
+        )
     # Complex-step derivative of the loglikelihood with respect to alpha
     index = mod.param_names.index("alpha")
     step = np.zeros(params.shape[0], dtype=complex)
     step[index] = 1e-20j
-    expected = mod.loglike(params + step, complex_step=True)
-    if errors is _compiled_innovations_errors:
-        # The compiled recursion is for float64 only
-        return
-    actual = _innovations_loglike(mod, params + step, errors=errors)
+    expected = MLEModel.loglike(mod, params + step, complex_step=True)
+    actual = mod.loglike(params + step, complex_step=True)
     # The derivative is small relative to the terms of the loglikelihood,
     # so that its relative rounding error is larger
     assert_allclose(actual.imag, expected.imag, rtol=1e-8)
@@ -515,8 +474,6 @@ def test_loglike_missing_values():
     endog[10] = np.nan
     mod = TBATS(endog, initialization_method="known", initial_state=seeds, **kwargs)
     assert_allclose(mod.loglike(params), MLEModel.loglike(mod, params), rtol=1e-12)
-    with pytest.raises(ValueError, match="missing values"):
-        _innovations_loglike(mod, params)
     # The predicted covariances change after the missing value, so the
     # results keep them all
     res = mod.fit(params, disp=0)
@@ -545,14 +502,13 @@ def test_innovations_errors_shapes():
         )
 
 
-def test_innovations_loglike_not_admissible():
+def test_loglike_not_admissible():
     endog, kwargs, params, _ = _spec("macro_damped")
     mod = TBATS(endog, **kwargs)
     # alpha large enough that D has an eigenvalue outside of the unit circle
     params = params.copy()
     params[mod.param_names.index("alpha")] = 3.0
     assert mod.loglike(params) == -np.inf
-    assert _innovations_loglike(mod, params) == -np.inf
 
 
 @pytest.mark.parametrize("bound", ["lambda", "phi"])
@@ -2364,7 +2320,7 @@ def test_bats_complex_step_collinear_seeds(params, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(np.linalg, "solve", checked_solve)
-        actual = seeds(complex_step=True)
+        actual = seeds()
     assert len(conditions) == 1
     assert conditions[0] < 10
     assert_allclose(actual.real, expected, rtol=1e-8, atol=1e-8)

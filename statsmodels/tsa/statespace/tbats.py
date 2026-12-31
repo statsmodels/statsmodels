@@ -53,9 +53,7 @@ from statsmodels.tsa.statespace.tools import (
 from ._tbats import _innovations_errors as _compiled_innovations_errors
 from .innovations import _UNIT_CIRCLE_GROWTH, InnovationsMLEModel
 from .kalman_filter import (
-    MEMORY_CONSERVE,
     MEMORY_NO_FILTERED_COV,
-    MEMORY_NO_FORECAST,
     MEMORY_NO_PREDICTED_COV,
     MEMORY_NO_SMOOTHING,
 )
@@ -170,35 +168,8 @@ def _seed_regressors(w, D, nobs):
 
 
 def _innovations_errors(y, w, F, g, x0):
-    r"""
-    One-step errors of an innovations state space model
-
-    Reference implementation of the recursion
-
-    .. math::
-
-        e_t & = y_t - w' x_{t-1} \\
-        x_t & = F x_{t-1} + g e_t
-
-    Parameters
-    ----------
-    y : ndarray
-        The observations, without missing values, shape (nobs,).
-    w : ndarray
-        The measurement vector, shape (k,).
-    F : ndarray
-        The transition matrix, shape (k, k).
-    g : ndarray
-        The persistence vector, shape (k,).
-    x0 : ndarray
-        The initial state, shape (k,).
-
-    Returns
-    -------
-    ndarray
-        The errors e_1, ..., e_n, complex if any input is.
-
-    """
+    # The recursion of _tbats._innovations_errors for complex values, which
+    # complex-step differentiation uses
     dtype = np.result_type(y, w, F, g, x0)
     errors = np.empty(y.shape[0], dtype=dtype)
     x = np.array(x0, dtype=dtype)
@@ -228,97 +199,6 @@ def _solve_seeds(regressors, y_tilde, rank):
     cross = w.T @ w
     log_det = np.sum(np.log(s[keep])) + 0.5 * np.log(np.linalg.det(cross))
     return basis @ np.linalg.solve(cross, w.T @ y_tilde), log_det
-
-
-def _innovations_loglike(
-    model, params, errors=_innovations_errors, update=True, marginal=False
-):
-    r"""
-    Loglikelihood of a TBATS model from the recursion of the errors
-
-    Reference implementation of ``TBATS.loglike`` without the Kalman
-    filter, for endog without missing values.
-
-    Parameters
-    ----------
-    model : TBATS
-        The model.
-    params : ndarray
-        The transformed parameters, including any fixed ones.
-    errors : callable, optional
-        The recursion of the errors: `_innovations_errors` (default) or the
-        compiled `_tbats._innovations_errors`, which takes C-contiguous
-        float64 arrays.
-    update : bool, optional
-        Whether to put the parameters into the matrices of the model and to
-        check that it is admissible. False if the caller has done it.
-    marginal : bool, optional
-        Whether to return the marginal loglikelihood, see the Notes.
-
-    Returns
-    -------
-    float
-        The loglikelihood, without the Jacobian of the Box-Cox
-        transformation. -inf if the model is not admissible.
-
-    Notes
-    -----
-    The errors are linear in the initial state, :math:`e_t = \tilde{y}_t -
-    w' D^{t-1} x_0`, where :math:`\tilde{y}_t` are the errors of the
-    recursion from :math:`x_0 = 0` and :math:`D = F - g w'`. One pass of the
-    recursion gives :math:`\tilde{y}_t`, the concentrated seed states are
-    the least squares coefficients of :math:`\\tilde{y}_t` on the rows
-    :math:`w' D^{t-1}`, and the errors follow without a second pass.
-
-    With a flat prior of the seed states, the marginal likelihood of a model
-    with r seed states and regressors X of these rows is that of n - r
-    observations with the same sum of squared errors, times
-    :math:`|X'X|^{-1/2}`. It is the restricted likelihood of a regression with
-    correlated errors. A variance that is a parameter is not integrated: the
-    loglikelihood is lower than its largest value by the same amount as the
-    concentrated likelihood, so that the estimate is the concentrated scale.
-    """
-    if update:
-        model._update_matrices(params)
-        if model.check_admissible and not model._check_admissible():
-            return -np.inf
-    y = np.ascontiguousarray(model.ssm.endog[0])
-    if np.any(np.isnan(y)):
-        raise ValueError("The recursion does not allow missing values in endog.")
-    w, F, g = (np.ascontiguousarray(a) for a in model._innovations_matrices())
-    k = w.shape[0]
-    # The errors of the recursion from a zero initial state
-    y_tilde = errors(y, w, F, g, np.zeros(k))
-    # The rows w' D^(t-1)
-    regressors = _seed_regressors(w, model.D, model.nobs)
-    fixed = model._fixed_seeds()
-    if fixed is not None:
-        x0 = np.asarray(fixed)
-        if not np.all(np.isfinite(x0)):
-            return -np.inf
-        regressors = regressors[:, : x0.shape[0]]
-    else:
-        regressors = regressors[:, : model.k_seed_states]
-        rank = model._seed_rank()
-        x0, log_det = _solve_seeds(regressors, y_tilde, rank)
-    resid = y_tilde - regressors @ x0
-
-    burn = model.ssm.loglikelihood_burn
-    resid = resid[burn:]
-    nobs = resid.shape[0]
-    sse = np.sum(resid**2)
-    concentrated = -0.5 * nobs * (np.log(2 * np.pi) + np.log(sse / nobs) + 1)
-    llf = concentrated
-    if not model.concentrate_scale:
-        scale = params[-1]
-        llf = -0.5 * nobs * np.log(2 * np.pi * scale) - 0.5 * sse / scale
-    if marginal:
-        n = nobs - rank
-        llf = llf - concentrated - log_det
-        llf = llf - 0.5 * n * (np.log(2 * np.pi) + np.log(sse / n) + 1)
-        if np.isnan(llf):
-            return -np.inf
-    return llf
 
 
 def _plot_index(index):
@@ -1287,20 +1167,53 @@ class TBATS(InnovationsMLEModel):
     def _max_growth(self):
         return _UNIT_CIRCLE_GROWTH if self._marginal else super()._max_growth
 
-    def _compute_seed_states(self, complex_step=False):
-        # De Livera et al. (2011), Section 3.4: with zero seed states the
-        # one-step errors are y_tilde, and the seed states are the least
-        # squares coefficients of y_tilde on the rows w' D^(t - 1)
-        dtype = self.ssm["transition"].dtype
-        self.ssm.initialization.constant = np.zeros(self.k_states, dtype=dtype)
-        kfilter = self.ssm._filter(
-            conserve_memory=MEMORY_CONSERVE & ~MEMORY_NO_FORECAST,
-            complex_step=complex_step,
-        )
-        y_tilde = np.array(kfilter.forecast_error[0], copy=True)
-        w = _seed_regressors(self._innovations_matrices()[0], self.D, self.nobs)
-        w = w[:, : self.k_seed_states]
-        return _solve_seeds(w, y_tilde, self._seed_rank())[0]
+    def _zero_seed_errors(self):
+        # The errors of the recursion from zero seed states, y_tilde, and the
+        # rows w' D^(t - 1): the errors from the seed states x_0 are
+        # y_tilde_t - w' D^(t - 1) x_0
+        y = np.ascontiguousarray(self.ssm.endog[0])
+        w, F, g = (np.ascontiguousarray(a) for a in self._innovations_matrices())
+        is_complex = np.iscomplexobj(y) or np.iscomplexobj(F)
+        errors = _innovations_errors if is_complex else _compiled_innovations_errors
+        y_tilde = errors(y, w, F, g, np.zeros(w.shape[0]))
+        return y_tilde, _seed_regressors(w, self.D, self.nobs)
+
+    def _compute_seed_states(self):
+        # De Livera et al. (2011), Section 3.4: the least squares coefficients
+        # of y_tilde on the rows w' D^(t - 1)
+        y_tilde, regressors = self._zero_seed_errors()
+        regressors = regressors[:, : self.k_seed_states]
+        return _solve_seeds(regressors, y_tilde, self._seed_rank())[0]
+
+    def _innovations_loglike(self, params):
+        # The loglikelihood at the current matrices of the model from the
+        # recursion of the errors, without the Jacobian of the Box-Cox
+        # transformation, for endog without missing values
+        y_tilde, regressors = self._zero_seed_errors()
+        x0 = self._fixed_seeds()
+        if x0 is None:
+            rank = self._seed_rank()
+            regressors = regressors[:, : self.k_seed_states]
+            x0, log_det = _solve_seeds(regressors, y_tilde, rank)
+        burn = self.ssm.loglikelihood_burn
+        resid = (y_tilde - regressors[:, : x0.shape[0]] @ x0)[burn:]
+        nobs = resid.shape[0]
+        sse = np.sum(resid**2)
+        concentrated = -0.5 * nobs * (np.log(2 * np.pi) + np.log(sse / nobs) + 1)
+        llf = concentrated
+        if not self.concentrate_scale:
+            scale = params[-1]
+            llf = -0.5 * nobs * np.log(2 * np.pi * scale) - 0.5 * sse / scale
+        if self._marginal:
+            # With a flat prior of the seed states, the marginal likelihood is
+            # that of nobs - rank observations with the same sum of squared
+            # errors, times |X'X|^(-1/2) of the regressors X. A variance that is
+            # a parameter lowers it by as much as the concentrated likelihood, so
+            # that its estimate is the concentrated scale.
+            n = nobs - rank
+            llf = llf - concentrated - log_det
+            llf = llf - 0.5 * n * (np.log(2 * np.pi) + np.log(sse / n) + 1)
+        return -np.inf if np.isnan(llf) else llf
 
     @Appender(MLEModel.update.__doc__)
     def update(
@@ -1320,7 +1233,7 @@ class TBATS(InnovationsMLEModel):
             ):
                 seeds = np.full(self.k_seed_states, np.nan)
             else:
-                seeds = self._compute_seed_states(complex_step=complex_step)
+                seeds = self._compute_seed_states()
         self._seed_states = seeds
         constant = np.zeros(self.k_states, dtype=np.result_type(seeds, params))
         constant[: seeds.shape[0]] = seeds
@@ -1351,28 +1264,10 @@ class TBATS(InnovationsMLEModel):
         )
         if not np.all(np.isfinite(params)):
             return -np.inf
-        if self.check_admissible:
-            self._update_matrices(params)
-            if not self._check_admissible():
-                return -np.inf
-        is_complex = complex_step or np.iscomplexobj(params)
-        if self._marginal:
-            if not self.check_admissible:
-                self._update_matrices(params)
-            errors = _innovations_errors if is_complex else _compiled_innovations_errors
-            llf = _innovations_loglike(
-                self, params, errors=errors, update=False, marginal=True
-            )
-        elif not self._has_missing and not kwargs and not is_complex:
-            # The recursion of the errors, in one pass, in place of the two
-            # passes of the Kalman filter, which is needed for missing values
-            # and complex-step differentiation
-            if not self.check_admissible:
-                self._update_matrices(params)
-            llf = _innovations_loglike(
-                self, params, errors=_compiled_innovations_errors, update=False
-            )
-        else:
+        self._update_matrices(params)
+        if self.check_admissible and not self._check_admissible():
+            return -np.inf
+        if self._has_missing or kwargs:
             llf = super().loglike(
                 params,
                 transformed=True,
@@ -1380,6 +1275,10 @@ class TBATS(InnovationsMLEModel):
                 complex_step=complex_step,
                 **kwargs,
             )
+        else:
+            # One pass of the recursion of the errors, in place of the two of
+            # the Kalman filter
+            llf = self._innovations_loglike(params)
         if self.box_cox:
             jacobian = np.sum(self._box_cox_jacobian(params))
             if self._marginal:
@@ -1842,11 +1741,11 @@ class BATS(TBATS):
     def _seasonal_state_names(self, name, k):
         return [f"{name}.L{j}" for j in range(k)]
 
-    def _compute_seed_states(self, complex_step=False):
+    def _compute_seed_states(self):
         # A constant can move between the level and the seasonal states of a
         # period without changing the fit. As in forecast::bats, the seed
         # states of each period sum to zero.
-        seeds = np.array(super()._compute_seed_states(complex_step=complex_step))
+        seeds = np.array(super()._compute_seed_states())
         offset = self._seasonal_state_offset
         for _, k in self._period_specs():
             mean = seeds[offset : offset + k].mean()
