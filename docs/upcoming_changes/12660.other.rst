@@ -1,0 +1,2 @@
+- ``GMM.fit`` with ``maxiter="cue"`` and ``GMM.fitgmm_cu`` issue a
+  ``ConvergenceWarning`` when the optimizer does not converge. :pr:`12660`

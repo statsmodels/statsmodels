@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 from scipy.special import logsumexp
 
+from statsmodels.base.covtype import _warn_unknown_cov_kwds
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
@@ -1398,6 +1399,12 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
                'approx_complex_step' and 'approx_centered' are used, and the
                dict is not changed. Before, both keys were removed from the
                dict and ignored.
+
+            .. deprecated:: 0.16.0
+
+               Any other key, such as a misspelled one, gives a
+               ``FutureWarning`` and has no effect. It will raise a
+               ``TypeError`` after statsmodels 0.18 is released.
         method : str, optional
             The `method` determines which solver from `scipy.optimize`
             is used, and it can be chosen from among the following strings:
@@ -2233,6 +2240,10 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
         # Handle covariance matrix calculation; copy cov_kwds so that the
         # caller's dict does not change
         cov_kwds = {} if cov_kwds is None else dict(cov_kwds)
+        if cov_type != "custom":
+            _warn_unknown_cov_kwds(
+                cov_kwds, ("approx_complex_step", "approx_centered")
+            )
         self._cov_approx_complex_step = cov_kwds.pop("approx_complex_step", True)
         self._cov_approx_centered = cov_kwds.pop("approx_centered", False)
         try:

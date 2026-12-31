@@ -9,6 +9,7 @@ from scipy.stats import f as fdist, t as student_t
 
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.stats.multitest import multipletests
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, bool_like, float_like
 from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.sm_exceptions import (
@@ -43,7 +44,8 @@ class ContrastResults:
         ``effect`` is given.
     df_denom : float, optional
         The denominator degrees of freedom of a t or F test, or the degrees
-        of freedom of a chi2 test.
+        of freedom of a chi2 test. If it is infinite in an F test, the
+        p-value is that of the chi2 test of ``df_num * F``.
     df_num : float, optional
         The numerator degrees of freedom of an F test.
     alpha : float, optional
@@ -79,7 +81,11 @@ class ContrastResults:
             self.df_num = df_num
             self.dist = fdist
             self.dist_args = (df_num, df_denom)
-            self.pvalue = fdist.sf(F, df_num, df_denom)
+            if np.isinf(df_denom):
+                # the limit of the F distribution, for which scipy returns nan
+                self.pvalue = stats.chi2.sf(df_num * F, df_num)
+            else:
+                self.pvalue = fdist.sf(F, df_num, df_denom)
         elif t is not None:
             self.distribution = "t"
             self.tvalue = t
@@ -113,9 +119,12 @@ class ContrastResults:
             self.statistic = None
             self.pvalue = np.nan
 
-        # cleanup
-        # should we return python scalar?
+        # a float for a scalar statistic, otherwise 1-d also with one element
         self.pvalue = np.squeeze(self.pvalue)
+        if np.ndim(self.statistic) == np.ndim(self.pvalue) == 0:
+            self.pvalue = float(self.pvalue)
+        else:
+            self.pvalue = np.atleast_1d(self.pvalue)
 
         if self.effect is not None:
             self.c_names = [f"c{ii:d}" for ii in range(len(self.effect))]
@@ -991,6 +1000,7 @@ def _offset_constraint(r_matrix, params_est, params_alt):
     return diff_est - diff_alt
 
 
+@_returns_python_scalars
 def wald_test_noncent(params, r_matrix, value, results, diff=None, joint=True):
     """
     Noncentrality parameter for a wald test in model results
@@ -1045,6 +1055,7 @@ def wald_test_noncent(params, r_matrix, value, results, diff=None, joint=True):
     return nc
 
 
+@_returns_python_scalars
 def wald_test_noncent_generic(
     params, r_matrix, value, cov_params, diff=None, joint=True
 ):

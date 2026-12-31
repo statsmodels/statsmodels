@@ -1,9 +1,12 @@
+import pickle
+
 import numpy as np
 from numpy.testing import (
     assert_allclose,
     assert_array_equal,
 )
 import pandas as pd
+from pandas.testing import assert_frame_equal
 import pytest
 from scipy import linalg, special, stats
 
@@ -24,6 +27,7 @@ from statsmodels.tsa.vector_ar.util import seasonal_dummies
 from statsmodels.tsa.vector_ar.var_model import VAR, VARProcess
 from statsmodels.tsa.vector_ar.vecm import (
     VECM,
+    VECMResults,
     coint_johansen,
     select_coint_rank,
     select_order,
@@ -1897,13 +1901,13 @@ def test_vecm_urca_vars(case, deterministic, seasons):
     rtol = 1e-6
     # both normalize the first rank rows of beta to the identity; atol
     # because the off-diagonal zeros are zero up to rounding
-    assert_allclose(res.beta[:rank], np.eye(rank), atol=1e-12)
+    assert_allclose(res.beta.iloc[:rank], np.eye(rank), atol=1e-12)
     beta = np.vstack((res.beta, res.det_coef_coint))
     assert_allclose(beta[rank:], ref["beta"][rank:], rtol=rtol)
     assert_allclose(res.alpha, ref["alpha"], rtol=rtol)
     assert_allclose(res.gamma, ref["gamma"], rtol=rtol)
     if "const" in ref:
-        assert_allclose(res.const[:, 0], ref["const"], rtol=rtol)
+        assert_allclose(res.const.iloc[:, 0], ref["const"], rtol=rtol)
     else:
         assert res.const.shape == (4, 0)
     if "seasonal" in ref:
@@ -2051,6 +2055,41 @@ def test_vecm_inference_arrays(deterministic):
     assert_allclose(conf_int["lower"][rank:], beta - crit * stderr, rtol=1e-12)
 
 
+@pytest.mark.parametrize("coint_rank", [1, 2, 3])
+@pytest.mark.parametrize("deterministic", DETERMINISTIC)
+def test_vecm_stderr_coint_gls(deterministic, coint_rank):
+    # Given alpha and sigma_u the VECM is linear in the free elements of beta
+    # and of the deterministic terms in the cointegration relation, so GLS
+    # with one column for each (variable, relation) pair gives their standard
+    # errors (Luetkepohl 2005, p. 297). At the ML estimates of alpha and
+    # sigma_u, GLS also gives the ML estimates of these elements.
+    y = _danish().to_numpy()
+    res = VECM(
+        y, k_ar_diff=1, coint_rank=coint_rank, deterministic=deterministic
+    ).fit()
+    coint_det, det = _det_terms(deterministic, len(y))
+    z0, z1, z2 = _regressors(y, 1, coint_det, det)
+    whiten = np.linalg.inv(np.linalg.cholesky(res.sigma_u))
+    alpha = whiten @ res.alpha
+    free = [
+        (i, j) for i in range(coint_rank, z1.shape[1]) for j in range(coint_rank)
+    ]
+    columns = [np.outer(z1[:, i], alpha[:, j]).ravel() for i, j in free]
+    columns += [np.outer(z, w).ravel() for z in z2.T for w in whiten.T]
+    x = np.column_stack(columns)
+    # the first coint_rank rows of beta are normalized to the identity
+    lhs = z0 @ whiten.T - z1[:, :coint_rank] @ alpha.T
+    q, r = np.linalg.qr(x)
+    r_inv = np.linalg.inv(r)
+    params = r_inv @ (q.T @ lhs.ravel())
+    bse = np.sqrt(np.sum(r_inv**2, axis=1))
+    beta = np.vstack((res.beta, res.det_coef_coint))
+    stderr = np.vstack((res.stderr_beta, res.stderr_det_coef_coint))
+    assert_allclose([beta[ij] for ij in free], params[: len(free)], rtol=1e-6)
+    assert_allclose([stderr[ij] for ij in free], bse[: len(free)], rtol=1e-6)
+    assert_array_equal(res.stderr_coint, stderr)
+
+
 @pytest.mark.parametrize("deterministic", ["n", "ci", "colo"])
 @pytest.mark.parametrize("k_ar_diff", [0, 2])
 def test_vecm_cov_var_repr(deterministic, k_ar_diff):
@@ -2188,14 +2227,14 @@ def test_summary_tables(deterministic, k_ar_diff):
         expected += ["lin_trend"] * ("lo" in deterministic)
         expected += [f"L1.{n}" for n in res.names] * k_ar_diff
         assert names == expected
-        params = np.r_[res.det_coef[i], res.gamma[i]]
+        params = np.r_[res.det_coef.iloc[i], res.gamma.iloc[i]]
         assert_allclose([float(row[1]) for row in rows], params, atol=5e-5)
     for i in range(neqs):
         rows = tables[lagged + i].data[1:]
         assert [row[0].strip() for row in rows] == ["ec1"]
-        assert_allclose(float(rows[0][1]), res.alpha[i, 0], atol=5e-5)
+        assert_allclose(float(rows[0][1]), res.alpha.iloc[i, 0], atol=5e-5)
     rows = tables[-1].data[1:]
-    coint = np.r_[res.beta[:, 0], res.det_coef_coint[:, 0]]
+    coint = np.r_[res.beta.iloc[:, 0], res.det_coef_coint.iloc[:, 0]]
     assert_allclose([float(row[1]) for row in rows], coint, atol=5e-5)
 
 
@@ -2248,8 +2287,12 @@ def test_vecm_endog_forms(form):
     expected = VECM(endog, k_ar_diff=1, coint_rank=1, deterministic="co").fit()
     assert res.names == expected_names
     for name in ("alpha", "beta", "gamma", "det_coef", "sigma_u"):
-        assert getattr(res, name).dtype == np.float64
-        assert_allclose(getattr(res, name), getattr(expected, name), rtol=1e-8)
+        value = getattr(res, name)
+        if isinstance(data, pd.DataFrame):
+            assert (value.dtypes == np.float64).all()
+        else:
+            assert value.dtype == np.float64
+        assert_allclose(value, getattr(expected, name), rtol=1e-8)
     assert_allclose(res.llf, expected.llf, rtol=1e-12)
     assert_allclose(res.predict(3), expected.predict(3), rtol=1e-10)
     if form == "datetime":
@@ -2902,3 +2945,128 @@ def test_options_numpy_int_scalar(name, int_type):
     assert_allclose(res.det_coef, expected.det_coef, rtol=1e-12)
     assert_allclose(res.llf, expected.llf, rtol=1e-12)
     assert_allclose(res.predict(steps=3), expected.predict(steps=3), rtol=1e-12)
+
+
+def _label_data():
+    rng = np.random.default_rng(82641)
+    index = pd.period_range("2000-01", periods=80, freq="M")
+    endog = pd.DataFrame(rng.normal(size=(80, 3)), index, ["a", "b", "c"])
+    endog = endog.cumsum()
+    exog = pd.DataFrame(rng.normal(size=(80, 1)), index, ["z"])
+    return endog, exog
+
+
+@pytest.mark.parametrize(
+    "kwds, exog_names, coint_det, det, lags",
+    [
+        (
+            {"deterministic": "cili", "seasons": 4, "k_ar_diff": 2, "exog": True},
+            True,
+            ["const", "lin_trend"],
+            ["season1", "season2", "season3", "exog1"],
+            2,
+        ),
+        (
+            {"deterministic": "colo", "exog_coint": True},
+            False,
+            ["exog_coint1"],
+            ["const", "lin_trend"],
+            1,
+        ),
+        ({"k_ar_diff": 0}, False, [], [], 0),
+        ({"coint_rank": 0, "deterministic": "co"}, False, [], ["const"], 1),
+        ({"coint_rank": 3, "deterministic": "ci"}, False, ["const"], [], 1),
+    ],
+)
+def test_results_labels(kwds, exog_names, coint_det, det, lags):
+    endog, exog = _label_data()
+    kwds = dict(kwds)
+    kwds_np = dict(kwds)
+    for key in ("exog", "exog_coint"):
+        if key in kwds:
+            kwds[key] = exog
+            kwds_np[key] = exog.to_numpy()
+    res = VECM(endog, **kwds).fit()
+    res_np = VECM(endog.to_numpy(), **kwds_np).fit()
+    assert type(res_np) is VECMResults
+
+    eq = ["a", "b", "c"]
+    ec = [f"ec{i + 1}" for i in range(kwds.get("coint_rank", 1))]
+    gamma = [f"L{i + 1}.{name}" for i in range(lags) for name in eq]
+    const = [n for n in det if n == "const"]
+    lin_trend = [n for n in det if n == "lin_trend"]
+    season = [n for n in det if n.startswith("season")]
+    exog_det = [n for n in det if n.startswith("exog")]
+    var_coefs = pd.MultiIndex.from_product(
+        ([f"L{i + 1}.{name}" for i in range(lags + 1) for name in eq], eq)
+    )
+    labels = {
+        "alpha": (eq, ec),
+        "beta": (eq, ec),
+        "det_coef_coint": (coint_det, ec),
+        "const_coint": (["const"], ec),
+        "lin_trend_coint": (["lin_trend"], ec),
+        "gamma": (eq, gamma),
+        "det_coef": (eq, det),
+        "const": (eq, const),
+        "seasonal": (eq, season),
+        "lin_trend": (eq, lin_trend),
+        "exog_coefs": (eq, exog_det),
+        "sigma_u": (eq, eq),
+        "stderr_coint": (eq + coint_det, ec),
+        "cov_var_repr": (var_coefs, var_coefs),
+    }
+    if "exog_coint" in kwds:
+        labels["exog_coint_coefs"] = (["exog_coint1"], ec)
+    for name in ("alpha", "beta", "det_coef_coint", "gamma", "det_coef"):
+        for stat in ("stderr", "tvalues", "pvalues"):
+            labels[f"{stat}_{name}"] = labels[name]
+
+    for attr, (index, columns) in labels.items():
+        value, value_np = getattr(res, attr), getattr(res_np, attr)
+        assert type(value_np) is np.ndarray, attr
+        expected = pd.DataFrame(value_np, index=index, columns=columns)
+        assert_frame_equal(value, expected, obj=attr)
+
+    index = endog.index[res.k_ar :]
+    for attr in ("fittedvalues", "resid"):
+        value_np = getattr(res_np, attr)
+        assert type(value_np) is np.ndarray
+        assert_frame_equal(getattr(res, attr), pd.DataFrame(value_np, index, eq))
+
+    if res.coint_rank > 0:
+        # the loading coefficients and the relations have the same names
+        assert_frame_equal(
+            res.alpha @ res.beta.T,
+            pd.DataFrame(res_np.alpha @ res_np.beta.T, eq, eq),
+        )
+    assert_allclose(res.irf(3).irfs, res_np.irf(3).irfs, rtol=1e-10)
+    res.summary()
+
+
+def test_results_labels_forecast():
+    # forecasts are arrays, also if there are as many as observations
+    endog, _ = _label_data()
+    res = VECM(endog).fit()
+    res_np = VECM(endog.to_numpy()).fit()
+    for steps in (3, len(endog)):
+        predicted = res.predict(steps)
+        assert type(predicted) is np.ndarray
+        assert_allclose(predicted, res_np.predict(steps), rtol=1e-10)
+
+
+def test_results_labels_large_rank():
+    # a coint_rank larger than neqs is the model of rank neqs
+    endog, _ = _label_data()
+    with pytest.warns(FutureWarning, match="coint_rank"):
+        res = VECM(endog, coint_rank=4).fit()
+    assert list(res.alpha.columns) == ["ec1", "ec2", "ec3"]
+    assert list(res.beta.columns) == ["ec1", "ec2", "ec3"]
+
+
+def test_results_labels_pickle():
+    endog, _ = _label_data()
+    res = VECM(endog).fit()
+    loaded = pickle.loads(pickle.dumps(res))
+    assert_frame_equal(loaded.alpha, res.alpha)
+    assert_frame_equal(loaded.resid, res.resid)

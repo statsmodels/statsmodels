@@ -841,7 +841,9 @@ class TheilGLSResults(RegressionResults):
         :math:`n \cdot SSR / (n - tr(H))^2`, see Golub, Heath and Wahba
         (1979), with the sum of squared whitened residuals :math:`SSR`.
         """
-        return self.nobs * self.ssr / (self.nobs - self.hat_matrix_trace) ** 2
+        return np.divide(
+            self.nobs * self.ssr, (self.nobs - self.hat_matrix_trace) ** 2
+        )
 
     @cache_readonly
     def cv(self):

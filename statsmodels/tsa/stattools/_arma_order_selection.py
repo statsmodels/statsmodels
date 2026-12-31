@@ -140,9 +140,9 @@ def arma_order_select_ic(
     ... )
     >>> res = sm.tsa.arma_order_select_ic(y, ic=["aic", "bic"], trend="n")
     >>> res.aic_min_order
-    (np.int64(2), np.int64(2))
+    (2, 2)
     >>> res.bic_min_order
-    (np.int64(3), np.int64(0))
+    (3, 0)
     """
     max_ar = int_like(max_ar, "max_ar")
     max_ma = int_like(max_ma, "max_ma")
@@ -227,7 +227,7 @@ def arma_order_select_ic(
             )
         ncols = values.shape[1]
         loc = np.nanargmin(values)
-        min_res.update({i + "_min_order": (loc // ncols, loc % ncols)})
+        min_res.update({i + "_min_order": (int(loc // ncols), int(loc % ncols))})
     res.update(min_res)
 
     return Bunch(**res)

@@ -1,0 +1,4 @@
+- The rows of ``CompareMeans.summary`` have the column names of DataFrames or
+  the names of Series, instead of "subset #1". If the names of the two samples
+  differ, then both are shown. The new option ``xname`` sets the names.
+  :issue:`4774`, :pr:`12672`

@@ -11,6 +11,7 @@ import pandas as pd
 from scipy import integrate, stats
 
 from statsmodels.stats.correlation_tools import corr_clipped
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, bool_like
 from statsmodels.tools._validation.validation import _to_float
 
@@ -36,6 +37,7 @@ class TransformCorrNormalResult(NamedTuple):
     var: np.ndarray
 
 
+@_returns_python_scalars
 def transform_corr_normal(
     corr, method, return_var=False, possdef=True, *, result_object: bool | None = None
 ):
@@ -88,6 +90,18 @@ def transform_corr_normal(
         var : ndarray or None
             asymptotic variance of the correlation. ``None`` when
             ``return_var`` is False, since it is not computed in that case.
+
+            .. versionchanged:: 0.16.0
+
+               A single spearman correlation gives a float. It gave an array
+               with one element.
+
+            .. versionchanged:: 0.16.0
+
+               The variance for "kendall", "quadrant" and "spearman" is
+               evaluated at the transformed correlation `corr`. It was
+               evaluated at the correlation before the transformation, which
+               gave a variance that was too large.
 
         ``TransformCorrNormalResult`` has the same length and contents as
         the plain ``(corr_n, var)`` tuple it replaces, so it unpacks and
@@ -142,22 +156,25 @@ def transform_corr_normal(
         # np.multiply converts a list and keeps a Series
         corr_n = np.sin(np.multiply(np.pi / 2, corr))
         if return_var:
+            # the formulas are in terms of the correlation of the normal
+            # distribution, not of Kendall's tau
+            rho = np.sin(np.pi / 2 * rho)
             var = (1 - rho**2) * np.pi**2 * (
                   1./9 - 4 / np.pi**2 * np.arcsin(rho / 2)**2)
 
     elif method == "quadrant":
         corr_n = np.sin(np.multiply(np.pi / 2, corr))
         if return_var:
+            rho = np.sin(np.pi / 2 * rho)
             var = (1 - rho**2) * (np.pi**2 / 4 - np.arcsin(rho)**2)
 
     elif method.startswith("spearman"):
         corr_n = 2 * np.sin(np.multiply(np.pi / 6, corr))
-        # not clear which rho is in formula, should be normalized rho,
-        # but original corr coefficient seems to match results in articles
-        # rho = corr_n
         if return_var:
+            rho = 2 * np.sin(np.pi / 6 * rho)
             # odeint only works if grid of rho is large, i.e., many points
             # e.g., rho = np.linspace(0, 1, 101)
+            shape = np.shape(rho)
             rho = np.atleast_1d(rho)
             # The variance is an even function of rho, and odeint needs
             # monotonic time points: integrate over the sorted absolute
@@ -195,7 +212,7 @@ def transform_corr_normal(
             # fact = 1 - 9 / 4 * pi2i * np.arcsin(rhos / 2)**2
             fact2 = np.zeros_like(rho_abs) * np.nan
             fact2[idx] = fact[1:]
-            var *= fact2.reshape(rho.shape)
+            var = (var * fact2.reshape(rho.shape)).reshape(shape)
     else:
         raise ValueError("method not recognized")
 

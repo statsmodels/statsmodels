@@ -517,7 +517,8 @@ def test_pandas():
     assert_allclose(res_pd.hat_matrix_diag, res.hat_matrix_diag, rtol=1e-13)
     assert isinstance(res_pd.bse, pd.Series)
     assert isinstance(res_pd.cov_params(), pd.DataFrame)
-    assert_allclose(res_pd.cov_params(), res.cov_params(), rtol=1e-13)
+    # a change of the data in the last digit changes cov_params by up to 4e-13
+    assert_allclose(res_pd.cov_params(), res.cov_params(), rtol=1e-11)
     assert isinstance(res_pd.fittedvalues, pd.Series)
     frame = res_pd.get_prediction().summary_frame()
     assert frame.index.equals(data.index)

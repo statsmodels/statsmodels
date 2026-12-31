@@ -7,7 +7,6 @@ Author: Josef Perktold
 
 from statsmodels.compat.pandas import assert_series_equal
 
-from contextlib import nullcontext
 import copy
 from io import BytesIO
 import pickle
@@ -525,19 +524,16 @@ def test_predict_after_remove_data(name, ndim):
     # because the scale was computed from the removed residuals
     data = _remove_data_data()
     exog_2d, exog_new = _remove_data_exog(name, ndim)
-    warn = name == "NegativeBinomial"
 
     full = REMOVE_DATA_MODELS[name](*data)
     expected = full.predict(exog_2d)
-    with pytest.warns(UserWarning, match="log-link") if warn else nullcontext():
-        pred_full = full.get_prediction(exog_2d)
+    pred_full = full.get_prediction(exog_2d)
 
     res = REMOVE_DATA_MODELS[name](*data)
     res.remove_data()
     assert res.model.exog is None
     assert_allclose(res.predict(exog_new), expected, rtol=1e-13)
-    with pytest.warns(UserWarning, match="log-link") if warn else nullcontext():
-        pred = res.get_prediction(exog_new)
+    pred = res.get_prediction(exog_new)
     assert_allclose(pred.predicted, pred_full.predicted, rtol=1e-13)
     assert_allclose(pred.se, pred_full.se, rtol=1e-13)
     assert pred.predicted.shape == (exog_2d.shape[0],)
@@ -556,18 +552,15 @@ def test_predict_old_pickle_1d_exog(name):
     # number of columns is read as before
     data = _remove_data_data()
     exog_2d, exog_new = _remove_data_exog(name, 1)
-    warn = name == "NegativeBinomial"
 
     full = REMOVE_DATA_MODELS[name](*data)
     expected = full.predict(exog_2d)
-    with pytest.warns(UserWarning, match="log-link") if warn else nullcontext():
-        pred_full = full.get_prediction(exog_2d)
+    pred_full = full.get_prediction(exog_2d)
 
     res = _pickled_before_k_exog_cols(REMOVE_DATA_MODELS[name](*data))
     assert not hasattr(res.model, "_k_exog_cols")
     assert_allclose(res.predict(exog_new), expected, rtol=1e-13)
-    with pytest.warns(UserWarning, match="log-link") if warn else nullcontext():
-        pred = res.get_prediction(exog_new)
+    pred = res.get_prediction(exog_new)
     assert_allclose(pred.predicted, pred_full.predicted, rtol=1e-13)
     assert_allclose(pred.se, pred_full.se, rtol=1e-13)
 

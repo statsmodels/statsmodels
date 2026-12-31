@@ -441,9 +441,9 @@ def test_MI_t_test_rubin(hypothesis):
     t = r.t_test(hypothesis)
     assert t.distribution == "t"
     assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
-    assert_allclose(t.sd, [[expected["sd"]]], rtol=1e-10)
+    assert_allclose(t.sd, [expected["sd"]], rtol=1e-10)
     assert_allclose(t.df_denom, [expected["df_57"]], rtol=1e-10)
-    assert np.shape(t.pvalue) == ()
+    assert np.shape(t.pvalue) == (1,)
     assert_allclose(t.pvalue, expected["pvalue_57"], rtol=1e-9)
     assert_allclose(t.conf_int(), [expected["conf_int_57"]], rtol=1e-10)
 
@@ -474,7 +474,7 @@ def test_MI_tests_normal():
     z = expected["tvalue"]
     assert t.distribution == "norm"
     assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
-    assert_allclose(t.sd, [[expected["sd"]]], rtol=1e-10)
+    assert_allclose(t.sd, [expected["sd"]], rtol=1e-10)
     assert_allclose(t.pvalue, 2 * stats.norm.sf(abs(z)), rtol=1e-9)
     b = np.asarray(res.params)[1:]
     stat = b @ np.linalg.solve(r.cov_params()[1:, 1:], b)

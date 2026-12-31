@@ -1387,3 +1387,27 @@ def test_margeff_raises():
     marg = _ucla_results_polr("logit").get_margeff(at="all")
     with pytest.raises(ValueError, match="Only margeff are available"):
         marg.summary_frame()
+
+
+@pytest.mark.parametrize("distr", ["probit", "logit"])
+def test_rank_deficient_predictors(distr):
+    # GH 8730: only the sum of the slopes on identical columns is identified.
+    x = np.arange(12.0)
+    y = np.array([0, 1, 2, 0, 2, 1, 0, 2, 1, 1, 2, 0])
+    with pytest.warns(SpecificationWarning, match="rank deficient"):
+        model = OrderedModel(y, np.column_stack((x, x)), distr=distr)
+    assert model.df_model == 2
+    assert model.df_resid == len(y) - 4
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", SpecificationWarning)
+        OrderedModel(y, np.column_stack((x, x**2)), distr=distr)
+        OrderedModel(y, None, offset=x, distr=distr)
+
+
+def test_rank_deficient_formula_warning_location():
+    x = np.arange(12.0)
+    data = pd.DataFrame({"y": np.arange(12) % 3, "x": x, "duplicate": x})
+    with pytest.warns(SpecificationWarning, match="rank deficient") as caught:
+        OrderedModel.from_formula("y ~ x + duplicate", data)
+    assert Path(caught[0].filename).resolve() == Path(__file__).resolve()

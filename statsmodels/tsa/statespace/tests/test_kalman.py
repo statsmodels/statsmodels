@@ -1089,6 +1089,36 @@ def test_filtered_timing_converged_last_predicted_state_cov(k_states, filter_uni
     )
 
 
+@pytest.mark.parametrize("filtered_timing", [False, True])
+@pytest.mark.parametrize("filter_univariate", [False, True])
+def test_converged_predicted_state_cov_is_symmetric(filter_univariate, filtered_timing):
+    # The filter makes each predicted state covariance matrix exactly
+    # symmetric. Once it has converged it copies the converged matrix and does
+    # not make it symmetric again, since that matrix was symmetric already
+    k_states = 3
+    endog = np.random.default_rng(5820).standard_normal((60, 2))
+    kf = KalmanFilter(2, k_states, k_posdef=k_states)
+    kf.bind(endog)
+    kf["design"] = np.array([[1.0, 0.3, 0.1], [0.0, 1.0, 0.7]])
+    kf["obs_cov"] = np.array([[1.0, 0.2], [0.2, 0.6]])
+    kf["transition"] = np.array([[0.5, 0.1, 0.0], [0.2, 0.3, 0.1], [0.0, 0.4, 0.2]])
+    kf["selection"] = np.eye(k_states)
+    kf["state_cov"] = np.array([[1.0, 0.2, 0.1], [0.2, 0.5, 0.3], [0.1, 0.3, 0.8]])
+    kf.initialize_known(np.zeros(k_states), np.eye(k_states))
+    kf.timing_init_filtered = filtered_timing
+    kf.filter_univariate = filter_univariate
+
+    res = kf.filter()
+    assert res.converged
+    assert res.period_converged < kf.nobs - 2
+    cov = res.predicted_state_cov
+    assert np.all(cov == cov.transpose(1, 0, 2))
+    # Rounding makes the matrices asymmetric if the filter does not symmetrize
+    kf.stability_method = 0
+    cov = kf.filter().predicted_state_cov
+    assert np.any(cov != cov.transpose(1, 0, 2))
+
+
 @pytest.mark.parametrize("scale", [2.0**-10, 2.0**-7, 2.0**7])
 def test_steady_state_units(scale):
     # The filter stops updating the covariance matrices once they reach a

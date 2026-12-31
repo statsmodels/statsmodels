@@ -156,7 +156,11 @@ import numpy as np
 from scipy import stats
 
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import (
+    _python_scalar,
+    _returns_python_scalars,
+    cache_readonly,
+)
 from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
@@ -172,7 +176,7 @@ class ResultsGeneric:
     """
 
     def __init__(self, **kwds):
-        self.__dict__.update(kwds)
+        self.__dict__.update({k: _python_scalar(v) for k, v in kwds.items()})
 
 
 class TestResults(ResultsGeneric):
@@ -365,6 +369,7 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
     return tres
 
 
+@_returns_python_scalars
 def cm_test_robust(resid, resid_deriv, instruments, weights=1):
     """
     Score/lagrange multiplier of Wooldridge
@@ -453,6 +458,7 @@ def cm_test_robust(resid, resid_deriv, instruments, weights=1):
     return stat, pval, stat2
 
 
+@_returns_python_scalars
 def lm_robust(score, constraint_matrix, score_deriv_inv, cov_score, cov_params=None):
     """
     General formula for score/LM test
@@ -515,6 +521,7 @@ def lm_robust(score, constraint_matrix, score_deriv_inv, cov_score, cov_params=N
     return lm_stat  # , lm_stat2
 
 
+@_returns_python_scalars
 def lm_robust_subset(
     score, k_constraints, score_deriv=None, cov_score=None, *, score_deriv_inv=None
 ):
@@ -631,6 +638,7 @@ def lm_robust_subset(
     return lm_stat, pval  # , lm_stat2
 
 
+@_returns_python_scalars
 def lm_robust_subset_parts(
     score,
     k_constraints,
@@ -707,6 +715,7 @@ def lm_robust_subset_parts(
     return lm_stat, pval
 
 
+@_returns_python_scalars
 def lm_robust_reparameterized(score, params_deriv, score_deriv, cov_score):
     """
     Robust generalized score test for transformed parameters
@@ -882,6 +891,7 @@ def conditional_moment_test_generic(
     return res
 
 
+@_returns_python_scalars
 def conditional_moment_test_regression(
     mom_test,
     mom_test_deriv=None,

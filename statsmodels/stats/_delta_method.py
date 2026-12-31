@@ -7,6 +7,8 @@ License: BSD-3
 import numpy as np
 from scipy import stats
 
+from statsmodels.tools._decorators import _returns_python_scalars
+
 
 class NonlinearDeltaCov:
     """
@@ -117,6 +119,7 @@ class NonlinearDeltaCov:
             predicted = predicted.squeeze()
         return predicted
 
+    @_returns_python_scalars
     def wald_test(self, value):
         """
         Joint hypothesis tests that H0: f(params) = value

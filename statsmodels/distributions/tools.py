@@ -472,7 +472,7 @@ def _eval_bernstein_1d(x, fvals, method="binom"):
         bp_values = (fvals * poly_base).sum(-1)
     elif method == "bpoly":
         bpb = interpolate.BPoly(fvals[:, None], [0.0, 1])
-        bp_values = bpb(x)
+        bp_values = bpb(x)[()]
     else:  # method == "beta"
         # Divide by 0 RuntimeWarning here
         with warnings.catch_warnings():

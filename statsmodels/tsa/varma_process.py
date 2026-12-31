@@ -34,6 +34,7 @@ import warnings
 import numpy as np
 from scipy import signal
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.tsatools import lagmat
@@ -723,7 +724,7 @@ class VarmaPoly:
             self.isindependent = True
         else:
             self.isindependent = not (ma[0] == np.eye(nvars)).all()
-        self.malags = ar.shape[0]
+        self.malags = self.ma.shape[0]
         self.hasexog = nvarall > nvars
         self.arm1 = -ar[1:]
 
@@ -825,6 +826,7 @@ class VarmaPoly:
         a = np.concatenate((self.ar[1:], self.ma[1:]), 0)
         return a.swapaxes(1, 2).reshape(-1, self.nvarall)
 
+    @_returns_python_scalars
     def getisstationary(self, a=None):
         """
         Check whether the auto-regressive lag-polynomial is stationary
@@ -832,8 +834,9 @@ class VarmaPoly:
         Parameters
         ----------
         a : ndarray, optional
-            The lag polynomial array to check. If None, uses the reduced
-            form of ``self.ar``.
+            The lag polynomial array to check, without lag 0 and with the
+            opposite sign, as in ``-ar[1:]``. If None, uses the reduced form
+            of ``self.ar``.
 
         Returns
         -------
@@ -861,6 +864,7 @@ class VarmaPoly:
         self.areigenvalues = ev
         return (np.abs(ev) < 1).all()
 
+    @_returns_python_scalars
     def getisinvertible(self, a=None):
         """
         Check whether the moving-average lag-polynomial is invertible
@@ -868,8 +872,9 @@ class VarmaPoly:
         Parameters
         ----------
         a : ndarray, optional
-            The lag polynomial array to check. If None, uses the reduced
-            form of ``self.ma``.
+            The lag polynomial array to check, without lag 0 and with the
+            opposite sign, as in ``-ma[1:]``. If None, uses the reduced form
+            of ``self.ma``.
 
         Returns
         -------
@@ -882,6 +887,12 @@ class VarmaPoly:
         Attaches ``maeigenvalues``, the eigenvalues sorted by absolute
         value, as a complex array.
 
+        .. versionchanged:: 0.16.0
+
+           The sign of the lag polynomial was wrong, so that the result could be
+           wrong with two or more lags. With one lag only the sign of
+           ``maeigenvalues`` changes.
+
         References
         ----------
         Formula taken from NAG manual.
@@ -889,9 +900,9 @@ class VarmaPoly:
         if a is not None:
             _a = a
         elif self.isindependent:
-            _a = self.reduceform(self.ma)[1:]
+            _a = -self.reduceform(self.ma)[1:]
         else:
-            _a = self.ma[1:]
+            _a = -self.ma[1:]
         if _a.shape[0] == 0:
             # no ma lags
             self.maeigenvalues = np.array([], dtype=complex)

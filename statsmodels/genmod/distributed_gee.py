@@ -427,7 +427,7 @@ class DistributedGEE:
             (families.Binomial, families.Poisson, families.NegativeBinomial),
         ):
             return 1.0
-        return pearson / (self.nobs - self.k_params)
+        return float(pearson / (self.nobs - self.k_params))
 
     def fit(self, maxiter=50, ctol=1e-8, use_t=False):
         """

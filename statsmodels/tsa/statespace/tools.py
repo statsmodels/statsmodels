@@ -13,6 +13,7 @@ from pandas.api.types import is_bool_dtype, is_integer_dtype
 from scipy.linalg import solve_sylvester
 from scipy.linalg.blas import find_best_blas_type
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, is_int_like
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
@@ -496,6 +497,7 @@ def concat(series, axis=0, allow_mix=False):
     return concatenated
 
 
+@_returns_python_scalars
 def is_invertible(polynomial, threshold=1 - 1e-10):
     r"""
     Determine if a polynomial is invertible
@@ -2488,6 +2490,7 @@ def compute_smoothed_state_weights(results, compute_t=None, compute_j=None,
         scale=results.filter_results.scale)
 
 
+@_returns_python_scalars
 def get_impact_dates(previous_model, updated_model, impact_date=None,
                      start=None, end=None, periods=None):
     """

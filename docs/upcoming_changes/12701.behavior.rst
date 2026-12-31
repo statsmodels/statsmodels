@@ -1,0 +1,3 @@
+- ``loglike`` of ``ConditionalPoisson`` and ``llf`` of its results include the
+  logarithm of the multinomial coefficients. They were too low by this constant.
+  The parameter estimates and standard errors do not change. :pr:`12701`

@@ -7,7 +7,7 @@ from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 from scipy import stats
-from scipy.special import poch, stirling2
+from scipy.special import gammaln, poch, stirling2
 from scipy.stats import nbinom, poisson
 
 from statsmodels.distributions.discrete import (
@@ -1557,6 +1557,19 @@ class TestTruncationArgument:
         assert_allclose(truncatednegbin.cdf(k, mu, alpha, p, -1), nbinom.cdf(k, n, prob), rtol=1e-12)
         assert_equal(truncatednegbin.ppf([0.1, 0.5, 0.9], mu, alpha, p, -1), nbinom.ppf([0.1, 0.5, 0.9], n, prob))
 
+    @pytest.mark.parametrize("trunc", [-1, 0, 2])
+    def test_negbin_poisson_limit(self, trunc):
+        # alpha = 0 is the truncated Poisson distribution, the pmf was nan
+        k = np.arange(12)
+        args = (3.5, 0, 2.0, trunc)
+        expected = truncatedpoisson.pmf(k, 3.5, trunc)
+        assert_allclose(truncatednegbin.pmf(k, *args), expected, rtol=1e-12)
+        assert_allclose(truncatednegbin.cdf(k, *args), np.cumsum(expected), rtol=1e-12)
+        # alpha can be an array, only the first value was returned
+        pmf = truncatednegbin.pmf(5, 3.5, np.array([0, 0.4]), 2.0, trunc)
+        desired = [expected[5], truncatednegbin.pmf(5, 3.5, 0.4, 2.0, trunc)]
+        assert_allclose(pmf, desired, rtol=1e-12)
+
     def test_array_poisson(self):
         # each element is normalised with its own truncation point
         mu = np.array([3.0, 3.0, 4.5, 2.0])
@@ -1659,3 +1672,37 @@ class TestTruncatedNBP:
 
         tnb_logpmf = truncatednegbin.logpmf(5, 5, 0.1, 2, 5)
         assert np.isneginf(tnb_logpmf)
+
+
+@pytest.mark.parametrize("p", [1, 1.5, 2])
+@pytest.mark.parametrize("truncation", [-1, 0, 2])
+def test_truncatednegbin_small_alpha(p, truncation):
+    # prob = size / (size + mu) rounds to 1 for small alpha. The pmf had errors
+    # of 1e-3 at alpha=1e-12 and was nan at alpha=1e-16
+    x = np.arange(truncation + 1, truncation + 12)
+    mu = np.array([1e-3, 0.5, 3.0, 20.0])[:, None]
+    limit = truncatedpoisson.pmf(x, mu, truncation)
+    for alpha in [1e-9, 1e-12, 1e-16, 1e-25]:
+        pmf = truncatednegbin.pmf(x, mu, alpha, p, truncation)
+        # the difference from the Poisson distribution is of order
+        # alpha * x**2 / mu
+        assert_allclose(pmf, limit, rtol=max(2e5 * alpha, 1e-11))
+    total = truncatednegbin.pmf(np.arange(100), mu, 1e-13, p, truncation).sum(1)
+    assert_allclose(total, 1, rtol=1e-11)
+
+
+@pytest.mark.parametrize("p", [1, 2])
+@pytest.mark.parametrize("truncation", [0, 1])
+def test_truncatednegbin_small_alpha_product(p, truncation):
+    # pmf from its definition with a product instead of the gamma function
+    mu = 2.5
+    for alpha in [1e-1, 1e-2, 1e-3, 1e-5, 1e-7]:
+        size = mu ** (2 - p) / alpha
+        x = np.arange(15)
+        log_ratio = [np.log1p(np.arange(k) / size).sum() for k in x]
+        logpmf = log_ratio + x * np.log(mu) - gammaln(x + 1)
+        logpmf -= (size + x) * np.log1p(mu / size)
+        pmf = np.exp(logpmf)
+        expected = pmf[truncation + 1 :] / (1 - pmf[: truncation + 1].sum())
+        result = truncatednegbin.pmf(x[truncation + 1 :], mu, alpha, p, truncation)
+        assert_allclose(result, expected, rtol=1e-9)

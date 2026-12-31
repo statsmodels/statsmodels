@@ -18,10 +18,10 @@ import pytest
 from scipy import stats
 from scipy.stats import t
 
-from statsmodels.datasets import macrodata
+from statsmodels.datasets import grunfeld, macrodata
 from statsmodels.regression.linear_model import OLS, WLS
 import statsmodels.stats.sandwich_covariance as sw
-from statsmodels.tools.sm_exceptions import InvalidTestWarning
+from statsmodels.tools.sm_exceptions import InvalidTestWarning, ValueWarning
 from statsmodels.tools.tools import add_constant
 
 from .results import (
@@ -863,7 +863,9 @@ class TestWLSOLSRobustSmall:
             assert_allclose(res1.params, res2.params, rtol=1e-13)
             assert_allclose(res1.cov_params(), res2.cov_params(), rtol=1e-13)
             assert_allclose(res1.bse, res2.bse, rtol=1e-13)
-            assert_allclose(res1.pvalues, res2.pvalues, rtol=1e-13)
+            # The smallest p-value is about 1e-34, so far in the tail that it
+            # magnifies the relative rounding error of its t-value
+            assert_allclose(res1.pvalues, res2.pvalues, rtol=1e-11)
             mat = np.eye(len(res1.params))
             ft1 = res1.f_test(mat)
             ft2 = res2.f_test(mat)
@@ -1062,6 +1064,49 @@ def test_cluster_more_than_two_dimensions_raises(ols_panel):
     groups3 = np.stack([np.column_stack([groups, time])] * 2, axis=-1)
     with pytest.raises(ValueError, match="only two groups are supported"):
         res.get_robustcov_results("cluster", groups=groups3)
+
+
+@pytest.mark.parametrize(
+    "cov_type, keyword, df_denom",
+    [("cluster", "groups", 9), ("hac-groupsum", "time", 9), ("HC1", None, 197)],
+)
+def test_f_pvalue_before_fvalue(cov_type, keyword, df_denom):
+    # f_pvalue used df_resid if it was accessed before fvalue, not the number
+    # of firms minus 1
+    data = grunfeld.load_pandas().data
+    data = data[data["firm"] != "American Steel"].sort_values(["firm", "year"])
+    exog = add_constant(data[["value", "capital"]])
+    firm = np.unique(data["firm"], return_inverse=True)[1]
+    year = np.unique(data["year"], return_inverse=True)[1]
+    cov_kwds = {
+        None: {},
+        "groups": {"groups": firm},
+        "time": {"time": year, "maxlags": 2},
+    }[keyword]
+    mod = OLS(data["invest"], exog)
+
+    first = mod.fit(cov_type=cov_type, cov_kwds=cov_kwds).f_pvalue
+    res = mod.fit(cov_type=cov_type, cov_kwds=cov_kwds)
+    ft = res.f_test(np.eye(3)[1:])
+    assert ft.df_denom == df_denom
+    assert_allclose(res.fvalue, ft.fvalue, rtol=1e-12)
+    assert_allclose(first, stats.f.sf(ft.fvalue, 2, df_denom), rtol=1e-10)
+    assert_allclose(res.f_pvalue, first, rtol=1e-12)
+
+
+def test_f_pvalue_few_clusters():
+    # 3 groups identify 2 restrictions, fewer than the 4 slopes
+    rng = np.random.default_rng(4321)
+    groups = np.repeat(np.arange(3), 20)
+    exog = add_constant(rng.standard_normal((60, 4)))
+    mod = OLS(exog.sum(1) + rng.standard_normal(60), exog)
+    fit_kwds = {"cov_type": "cluster", "cov_kwds": {"groups": groups}}
+    with pytest.warns(ValueWarning, match="does not have full rank"):
+        first = mod.fit(**fit_kwds).f_pvalue
+    with pytest.warns(ValueWarning, match="does not have full rank"):
+        ft = mod.fit(**fit_kwds).f_test(np.eye(5)[1:])
+    assert ft.df_num == 2
+    assert_allclose(first, ft.pvalue, rtol=1e-10)
 
 
 def test_hac_panel_requires_groups_or_time(ols_panel):
@@ -1677,3 +1722,18 @@ class TestClusterJKvsRSandwich:
             res2.results_cluster_crv_jk_wls.cov,
             rtol=1e-5,
         )
+
+
+@pytest.mark.parametrize("cov_type", ["HC0", "HC1", "HC2", "HC3"])
+def test_het_scale_labels(cov_type):
+    # a Series with pandas data, as the residuals
+    rng = np.random.default_rng(0)
+    exog = pd.DataFrame({"const": 1.0, "x": rng.normal(size=20)})
+    exog.index = [f"r{i}" for i in range(20)]
+    endog = exog["x"] + rng.normal(size=20)
+    res = OLS(endog, exog).fit(cov_type=cov_type)
+    assert isinstance(res.het_scale, pd.Series)
+    pd.testing.assert_index_equal(res.het_scale.index, exog.index)
+    res_np = OLS(endog.to_numpy(), exog.to_numpy()).fit(cov_type=cov_type)
+    assert type(res_np.het_scale) is np.ndarray
+    assert_allclose(res.het_scale, res_np.het_scale, rtol=1e-12)

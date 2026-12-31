@@ -1991,7 +1991,7 @@ class ETSResults(base.StateSpaceMLEResults):
         self._fittedvalues = yhat
         # scale is concentrated in this model formulation and corresponds to
         # mean squared residuals, see docstring of model.loglike
-        scale = np.mean(self._residuals**2)
+        scale = float(np.mean(self._residuals**2))
         super().__init__(model, params, scale=scale)
 
         # get model definition
@@ -2023,25 +2023,25 @@ class ETSResults(base.StateSpaceMLEResults):
         self.initial_state = np.zeros(model._k_initial_states)
 
         self.level = states[:, 0]
-        self.initial_level = internal_params[4]
+        self.initial_level = float(internal_params[4])
         self.initial_state[0] = self.initial_level
-        self.alpha = self.params[0]
+        self.alpha = float(self.params[0])
         self.smoothing_level = self.alpha
         if self.has_trend:
             self.slope = states[:, 1]
-            self.initial_trend = internal_params[5]
+            self.initial_trend = float(internal_params[5])
             self.initial_state[1] = self.initial_trend
-            self.beta = self.params[1]
+            self.beta = float(self.params[1])
             self.smoothing_trend = self.beta
         if self.has_seasonal:
             self.season = states[:, self.model._seasonal_index]
             # See GH 7893
             self.initial_seasonal = internal_params[6:][::-1]
             self.initial_state[self.model._seasonal_index :] = self.initial_seasonal
-            self.gamma = self.params[self.model._seasonal_index]
+            self.gamma = float(self.params[self.model._seasonal_index])
             self.smoothing_seasonal = self.gamma
         if self.damped_trend:
-            self.phi = internal_params[3]
+            self.phi = float(internal_params[3])
             self.damping_trend = self.phi
 
         # degrees of freedom of model
@@ -2049,8 +2049,8 @@ class ETSResults(base.StateSpaceMLEResults):
         self.df_model = k_free_params + 1
 
         # standardized forecasting error
-        self.mean_resid = np.mean(self.resid)
-        self.scale_resid = np.std(self.resid, ddof=1)
+        self.mean_resid = float(np.mean(self.resid))
+        self.scale_resid = float(np.std(self.resid, ddof=1))
         self.standardized_forecasts_error = (
             self.resid - self.mean_resid
         ) / self.scale_resid
@@ -2939,11 +2939,13 @@ class ETSResults(base.StateSpaceMLEResults):
 
 class ETSResultsWrapper(wrap.ResultsWrapper):
     _attrs = {
+        "cov_params_approx": "cov",
         "fittedvalues": "rows",
         "level": "rows",
         "resid": "rows",
         "season": "rows",
         "slope": "rows",
+        "zvalues": "columns",
     }
     _wrap_attrs = wrap.union_dicts(tsbase.TimeSeriesResultsWrapper._wrap_attrs, _attrs)
     _methods = {"predict": "dates", "forecast": "dates"}
@@ -2969,9 +2971,12 @@ _PARAM_INDEXED = {
     "params": "columns",
     "bse": "columns",
     "tvalues": "columns",
+    "zvalues": "columns",
     "pvalues": "columns",
     "conf_int": "columns",
     "cov_params": "cov",
+    "cov_params_approx": "cov",
+    "cov_params_default": "cov",
 }
 
 
@@ -3160,8 +3165,11 @@ class PredictionResults:
                 self.simulation_results = pd.concat(sim_results, axis=0).iloc[ndiscard:]
             else:
                 self.simulation_results = np.concatenate(sim_results, axis=0)[ndiscard:]
-            # ddof=1 is the default of pandas, but not of numpy
-            self.forecast_variance = self.simulation_results.var(axis=1, ddof=1)
+            # ddof=1 is the default of pandas, but not of numpy. The wrapper
+            # attaches the index, which can be given to get_prediction.
+            self.forecast_variance = np.asarray(
+                self.simulation_results.var(axis=1, ddof=1)
+            )
         else:  # method == 'exact'
             steps = np.ones(ndynamic + nsmooth)
             if ndynamic > 0:
@@ -3180,7 +3188,14 @@ class PredictionResults:
 
     @property
     def var_pred_mean(self):
-        """The variance of the predicted mean"""
+        """
+        The variance of the predicted mean
+
+        .. versionchanged:: 0.16.0
+
+           This is a Series with the index of ``predicted_mean`` for pandas
+           data also if the method is "exact".
+        """
         return self.forecast_variance
 
     def pred_int(self, alpha=0.05):
@@ -3270,6 +3285,8 @@ class PredictionResultsWrapper(wrap.ResultsWrapper):
     _attrs = {
         "predicted_mean": "dates",
         "endog": "dates",
+        "forecast_variance": "dates",
+        "var_pred_mean": "dates",
     }
     _wrap_attrs = wrap.union_dicts(_attrs)
 

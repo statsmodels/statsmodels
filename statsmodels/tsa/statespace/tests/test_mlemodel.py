@@ -59,6 +59,7 @@ from statsmodels.tsa.statespace.tests.results import (
     results_sarimax,
     results_var_misc,
 )
+from statsmodels.tsa.stattools import acf
 
 current_path = Path(__file__).resolve().parent
 
@@ -1336,6 +1337,36 @@ def test_diagnostics():
     # Smoke tests for other options
     res.test_heteroskedasticity(method=None, alternative="decreasing", use_f=False)
     res.test_serial_correlation(method="boxpierce")
+
+
+@pytest.mark.parametrize(
+    "kwargs, h",
+    [
+        ({}, 20),
+        ({"subset_length": 1 / 3}, 20),
+        # The fraction is of the 59 residuals after the burn, not of all 60
+        ({"subset_length": 0.41}, 24),
+        ({"subset_length": 12}, 12),
+        ({"subset_length": 12.0}, 12),
+    ],
+)
+def test_heteroskedasticity_subset_length(kwargs, h):
+    endog = np.random.default_rng(1234).standard_normal(60).cumsum()
+    res = sarimax.SARIMAX(endog, order=(1, 1, 0)).smooth([0.2, 1.0])
+    assert res.loglikelihood_burn == 1
+
+    resid = res.filter_results.standardized_forecasts_error[0, 1:]
+    stat = np.sum(resid[-h:] ** 2) / np.sum(resid[:h] ** 2)
+    pvalue = 2 * min(stats.f.cdf(stat, h, h), stats.f.sf(stat, h, h))
+    actual = res.test_heteroskedasticity(method="breakvar", **kwargs)
+    assert_allclose(actual, [[stat, pvalue]])
+
+
+@pytest.mark.parametrize("subset_length", [0, -1, 2.5])
+def test_heteroskedasticity_subset_length_invalid(subset_length):
+    _, res = get_dummy_mod()
+    with pytest.raises(ValueError, match="subset_length"):
+        res.test_heteroskedasticity(method="breakvar", subset_length=subset_length)
 
 
 def test_small_sample_serial_correlation_test():
@@ -3458,6 +3489,34 @@ def test_cov_params_approx_finite_difference(approx_centered, approx_type):
     assert_allclose(res.cov_params_default, desired, rtol=0.1)
 
 
+@pytest.mark.parametrize("approx_centered", [False, True])
+def test_cov_params_robust_approx_finite_difference(approx_centered):
+    # The Hessian of "robust_approx" ignored approx_centered and used forward
+    # differences
+    infl = macrodata.load_pandas().data["infl"].to_numpy()
+    mod = sarimax.SARIMAX(infl, order=(1, 0, 1))
+    params = [0.98, -0.61, 5.3]
+    cov_kwds = {"approx_complex_step": False, "approx_centered": approx_centered}
+    with pytest.warns(PrecisionWarning, match="finite differences"):
+        res = mod.smooth(params, cov_type="robust_approx", cov_kwds=cov_kwds)
+    cov_opg = mod.smooth(params, cov_type="opg", cov_kwds=cov_kwds).cov_params_default
+    with pytest.warns(PrecisionWarning, match="finite differences"):
+        hessian = res.nobs_effective * mod.hessian(
+            params,
+            method="approx",
+            approx_complex_step=False,
+            approx_centered=approx_centered,
+        )
+    desired = np.linalg.pinv(hessian @ cov_opg @ hessian)
+    assert_allclose(res.cov_params_default, desired, rtol=1e-8)
+
+    if approx_centered:
+        # Close to the complex-step result, the errors of the standard errors
+        # are about 0.1% with centered and 1.5% with forward differences
+        desired = mod.smooth(params, cov_type="robust_approx").bse
+        assert_allclose(res.bse, desired, rtol=5e-3)
+
+
 @pytest.mark.parametrize("method", ["fit", "smooth", "filter"])
 def test_cov_kwds_not_changed(method):
     # The dict of the caller is not changed, so that a second call with it
@@ -4308,6 +4367,23 @@ def test_news_time_varying_dataset_beyond_end_raises(tvp_vintages):
 
 
 @pytest.mark.matplotlib
+def test_plot_diagnostics_missing(close_figures):
+    # The correlogram leaves out the residuals of missing observations, unless
+    # the user chooses another treatment
+    rng = np.random.default_rng(20261229)
+    endog = rng.standard_normal(100)
+    endog[4::5] = np.nan
+    res = sarimax.SARIMAX(endog, order=(1, 0, 0)).smooth([0.5, 1.0])
+    resid = res.filter_results.standardized_forecasts_error[0]
+    for acf_kwargs, missing in ((None, "conservative"), ({"missing": "drop"}, "drop")):
+        fig = res.plot_diagnostics(lags=5, acf_kwargs=acf_kwargs)
+        markers = [line for line in fig.axes[3].lines if line.get_marker() == "o"]
+        expected = acf(resid, nlags=5, missing=missing)
+        assert np.all(np.isfinite(expected))
+        assert_allclose(markers[0].get_ydata(), expected, rtol=1e-12)
+
+
+@pytest.mark.matplotlib
 @pytest.mark.parametrize("use_dates", [False, True])
 def test_plot_diagnostics_variable_name(close_figures, use_dates):
     # A variable given by name, a truncated name in the title, the dates or
@@ -4879,7 +4955,7 @@ def test_fit_converged_short_of_maximum_warns(fixed):
     assert_allclose(retvals["predicted_gain"], 0.5 * score @ cov @ score, rtol=1e-6)
     # The increase found is no more than the distance to the maximum, which
     # BFGS finds from the estimate
-    kwargs = {"method": "bfgs", "gtol": 1e-8, "maxiter": 1000, "disp": False}
+    kwargs = {"method": "bfgs", "gtol": 1e-7, "maxiter": 1000, "disp": False}
     if fixed:
         desired = mod.fit_constrained(
             {"ma.L1": -0.2}, start_params=res.params[free], **kwargs

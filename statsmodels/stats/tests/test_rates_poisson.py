@@ -300,11 +300,8 @@ def test_confint_poisson_midp_vectorized(count, nobs, alternative):
             for c, n, a in zip(*(x.ravel() for x in args), strict=True)
         ]
         for i, bound in enumerate(ci):
-            # the limit 0 or inf of a one-sided interval is a scalar
-            one_sided = alternative == ("larger", "smaller")[i]
-            assert np.shape(bound) == (() if one_sided else args[0].shape)
-            actual = np.broadcast_to(bound, args[0].shape).ravel()
-            assert_equal(actual, [limits[i] for limits in expected])
+            assert np.shape(bound) == args[0].shape
+            assert_equal(np.ravel(bound), [limits[i] for limits in expected])
 
 
 # "midp-c" inverts the test for each element

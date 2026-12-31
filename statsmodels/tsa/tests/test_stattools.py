@@ -1482,15 +1482,12 @@ def test_coint():
 
     # trend = 'c'
     res = res_egranger["c"] = {}
-    # first critical value res[0][1] has a discrepancy starting at 4th decimal
     res[0] = [
         -5.760696844656,
         -3.952043522638,
         -3.367006313729,
         -3.065831247948,
     ]
-    # manually adjusted to have higher precision as in other cases
-    res[0][1] = -3.952321293401682
     res[1] = [
         -5.781087068772,
         -4.367111915942,
@@ -1550,11 +1547,11 @@ def test_coint():
             assert_allclose(res1[i].coint_t, res[i][0], rtol=1e-11)
             r2 = res[i][1:]
             r1 = res1[i].critical_values
-            assert_allclose(r1, r2, rtol=0, atol=6e-7)
+            assert_allclose(r1, r2, rtol=1e-11)
 
     # use default autolag #4490
     res1_0 = coint(y[:, 0], y[:, 1], trend="ct", maxlag=4)
-    assert_allclose(res1_0.critical_values, res_egranger["ct"][0][1:], rtol=0, atol=6e-7)
+    assert_allclose(res1_0.critical_values, res_egranger["ct"][0][1:], rtol=1e-11)
     # the following is just a regression test
     assert_allclose(
         [res1_0.coint_t, res1_0.pvalue],

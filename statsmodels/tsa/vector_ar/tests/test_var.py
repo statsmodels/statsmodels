@@ -12,6 +12,7 @@ import warnings
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
+from pandas.testing import assert_frame_equal
 import pytest
 from scipy import linalg, stats
 
@@ -2627,6 +2628,41 @@ def test_var_refit_exog_names(use_pandas, trend):
             ]
 
 
+@pytest.mark.parametrize("use_exog", [False, True])
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        ({"maxlags": 1}, {"maxlags": 3}),
+        ({"maxlags": 3}, {"maxlags": 1}),
+        ({"maxlags": 2}, {"maxlags": 4, "ic": "bic", "trend": "ct"}),
+        # the same number of regressors with other names
+        ({"maxlags": 1, "trend": "ct"}, {"maxlags": 2, "trend": "n"}),
+    ],
+)
+def test_var_refit_keeps_earlier_results(first, second, use_exog):
+    # GH-769, the second fit changed the names of the results of the first
+    names = ["realgdp", "realinv"]
+    data = np.log(macrodata.load_pandas().data[names]).diff().iloc[1:]
+    exog = None
+    if use_exog:
+        rng = np.random.default_rng(769)
+        exog = pd.DataFrame({"x": rng.standard_normal(len(data))}, index=data.index)
+    mod = VAR(data, exog=exog)
+    res = mod.fit(**first)
+    res2 = mod.fit(**second)
+    for result, kwargs in [(res, first), (res2, second)]:
+        fresh = VAR(data, exog=exog).fit(**kwargs)
+        for attr in ["params", "bse", "tvalues", "pvalues"]:
+            assert_frame_equal(getattr(result, attr), getattr(fresh, attr))
+        assert_frame_equal(result.cov_params(), fresh.cov_params())
+        assert result.model.exog_names == fresh.model.exog_names
+        assert result.model.nobs == fresh.model.nobs
+        assert result.model.k_trend == fresh.model.k_trend
+    # the data are shared, not copied
+    assert res.model.endog is mod.endog
+    assert res.model.data.orig_endog is mod.data.orig_endog
+
+
 def _var_predict_written_out(y, params, lags, k_trend, start, end, exog=None):
     # Predictions of the zero-indexed observations start, ..., end:
     # y_t = B_d' d_t + B_x' x_t + sum_i B_i' y_{t-i} with the trend terms
@@ -3597,3 +3633,21 @@ def test_maxlags_integral_float():
     res = VAR(y).fit(maxlags=2.0)
     assert_equal(res.k_ar, 2)
     assert_allclose(res.params, VAR(y).fit(maxlags=2).params, rtol=1e-12)
+
+
+def test_scalar_results_are_python_scalars():
+    res = VAR(np.random.default_rng(0).normal(size=(80, 2))).fit(1)
+    for name in ("aic", "bic", "hqic", "fpe"):
+        assert type(getattr(res, name)) is float
+        assert type(res.info_criteria[name]) is float
+    assert type(res.is_stable()) is bool
+    tests = [
+        res.test_causality(0, 1),
+        res.test_inst_causality(0),
+        res.test_normality(),
+        res.test_whiteness(),
+    ]
+    for test in tests:
+        assert type(test.test_statistic) is float
+        assert type(test.crit_value) is float
+        assert type(test.pvalue) is float

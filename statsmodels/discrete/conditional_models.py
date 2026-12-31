@@ -7,7 +7,8 @@ import itertools
 import warnings
 
 import numpy as np
-from scipy.special import expit, logsumexp
+import pandas as pd
+from scipy.special import expit, gammaln, logsumexp
 
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
@@ -690,9 +691,25 @@ class ConditionalPoisson(_ConditionalModel):
        Groups in which every count is the same positive number are used.
        They contribute to the conditional likelihood, but were dropped
        before, which gave wrong estimates.
+
+    .. versionchanged:: 0.16.0
+
+       ``loglike`` and ``llf`` of the results include the logarithm of the
+       multinomial coefficients, which do not depend on the parameters. They
+       were too low by this constant before. The parameter estimates and
+       standard errors do not change.
     """
 
     _drop_reason = "having only zero counts"
+
+    def __init__(self, endog, exog, missing="none", **kwargs):
+        super().__init__(endog, exog, missing=missing, **kwargs)
+        # Given its total, the counts of a group are multinomial. This is the
+        # logarithm of the multinomial coefficients, summed over the groups.
+        self._log_coef = sum(
+            gammaln(total + 1) - gammaln(np.asarray(y) + 1).sum()
+            for total, y in zip(self._sumy, self._endog_grp, strict=True)
+        )
 
     def _drop_group(self, y):
         # A group with a constant positive count contributes to the
@@ -719,7 +736,7 @@ class ConditionalPoisson(_ConditionalModel):
         if hasattr(self, "offset"):
             ofs = self._offset_grp
 
-        ll = 0.0
+        ll = self._log_coef
 
         for i in range(len(self._endog_grp)):
 
@@ -911,6 +928,23 @@ class ConditionalMNLogit(_ConditionalModel):
        ``k_cat - 1`` intercepts, which the conditional model does not have.
        ``k_params`` is the number of parameters; it was ``exog.shape[1]``.
 
+    .. versionchanged:: 0.16.0
+
+       With at least two columns in ``exog`` and three categories, ``bse`` of
+       the results, and so ``tvalues``, ``pvalues``, ``conf_int`` and
+       ``summary``, assigned the standard errors to the wrong parameters. The
+       rows and columns of ``cov_params`` are now ordered by category and then
+       by the columns of ``exog``, as in ``MNLogit``. They were ordered by the
+       columns of ``exog`` first.
+
+    .. versionchanged:: 0.16.0
+
+       ``loglike`` was too low by a constant if a category occurs more than
+       once in a group, and so was ``llf`` of the results, while ``aic`` and
+       ``bic`` were too high. With two categories ``llf`` now equals the value
+       of ``ConditionalLogit``. The parameter estimates and standard errors do
+       not change.
+
     References
     ----------
     Gary Chamberlain (1980).  Analysis of covariance with qualitative
@@ -924,12 +958,18 @@ class ConditionalMNLogit(_ConditionalModel):
         # endog must be integers
         self.endog = self.endog.astype(int)
 
-        self.k_cat = self.endog.max() + 1
+        self.k_cat = int(self.endog.max()) + 1
         self.df_model = (self.k_cat - 1) * self.exog.shape[1]
         self.df_resid = self.nobs - self.df_model
         # one parameter for each column of exog and category but the first
         self.k_params = self.df_model
         self._ynames_map = {j: str(j) for j in range(self.k_cat)}
+        # the labels of the results, as in MNLogit
+        self.data.category_names = pd.RangeIndex(self.k_cat)
+        self.data.cov_names = pd.MultiIndex.from_product(
+            ([str(j) for j in range(1, self.k_cat)], self.data.xnames),
+            names=(self.endog_names, None),
+        )
         self.J = self.k_cat  # Unfortunate name, needed for results
         self.K = self.exog.shape[1]  # for compatibility with MNLogit
 
@@ -943,6 +983,12 @@ class ConditionalMNLogit(_ConditionalModel):
         self._group_labels = list(grx.keys())
         self._group_labels.sort()
         self._grp_ix = [grx[k] for k in self._group_labels]
+        # loglike sums over the permutations of endog in a group. Permutations
+        # that only exchange equal categories are the same outcome, so each
+        # outcome is counted n_1! n_2! ... times, for n_j members in category j.
+        self._log_repeats = sum(
+            gammaln(np.bincount(self.endog[ii]) + 1).sum() for ii in self._grp_ix
+        )
 
     def fit(
         self,
@@ -1071,6 +1117,10 @@ class ConditionalMNLogit(_ConditionalModel):
         )
 
         rslt.params = rslt.params.reshape((self.exog.shape[1], -1))
+        if rslt.normalized_cov_params is not None:
+            # loglike uses the parameters by row, MultinomialResults by column
+            ix = np.arange(rslt.params.size).reshape(rslt.params.shape).ravel("F")
+            rslt.normalized_cov_params = rslt.normalized_cov_params[np.ix_(ix, ix)]
         rslt = _ConditionalMNLogitResults(self, rslt)
 
         # Not clear what the null likelihood should be, there is no intercept
@@ -1115,7 +1165,7 @@ class ConditionalMNLogit(_ConditionalModel):
             denom = np.sum(x[jj, list(itertools.permutations(y))], axis=1)
             ll += x[(jj, y)].sum() - logsumexp(denom)
 
-        return ll
+        return ll + self._log_repeats
 
     def score(self, params):
         """
@@ -1198,3 +1248,11 @@ class _ConditionalMNLogitResults(MultinomialResults):
         # MultinomialResults adds the J - 1 intercepts that df_model of MNLogit
         # excludes
         return self.df_model
+
+    @property
+    def im_ratio(self):
+        """Not available, the model has no score of the observations"""
+        raise NotImplementedError(
+            "im_ratio is not available for conditional models, they do not have "
+            "a score for each observation."
+        )

@@ -19,7 +19,7 @@ import statsmodels.base.wrapper as wrap
 from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.iolib.summary import Summary, summary_params
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -600,9 +600,9 @@ class ARDL(AutoReg):
               estimation. Supports cov_kwds.
 
               - `maxlags` integer (required) : number of lags to use.
-              - `kernel` callable or str (optional) : kernel
-                  currently available kernels are ['bartlett', 'uniform'],
-                  default is Bartlett.
+              - `kernel` callable or str (optional) :
+                  Available kernels are 'bartlett' (default), 'uniform',
+                  and 'quadratic_spectral'.
               - `use_correction` bool (optional) : If true, use small sample
                   correction.
         cov_kwds : dict, optional
@@ -2880,11 +2880,21 @@ class UECMResults(ARDLResults):
 
     @cache_readonly
     def ci_pvalues(self) -> np.ndarray | pd.Series:
-        """P-values of normalized cointegrating relationship"""
+        """
+        P-values of normalized cointegrating relationship
+
+        They use the Student t distribution with ``df_resid`` degrees of
+        freedom if ``use_t`` is True, and the normal distribution otherwise.
+
+        .. versionchanged:: 0.16.0
+
+           The normal distribution was used also if ``use_t`` is True.
+        """
+        dist = stats.t(self.df_resid) if self.use_t else stats.norm()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            # 2 * (1 - stats.norm.cdf(|t|)) loses the upper tail
-            pvalues = 2 * stats.norm.sf(np.abs(self.ci_tvalues))
+            # 2 * (1 - cdf(|t|)) loses the upper tail
+            pvalues = 2 * dist.sf(np.abs(self.ci_tvalues))
         return self._ci_wrap(pvalues, "ci_pvalues")
 
     def ci_conf_int(self, alpha: float = 0.05) -> Float64Array | pd.DataFrame:
@@ -2935,9 +2945,13 @@ class UECMResults(ARDLResults):
         Summary
             A table of the parameters of the relationship with their
             standard errors, t-values, p-values and confidence intervals.
+
+            .. versionchanged:: 0.16.0
+
+               The intervals use ``alpha``. They were always 95% intervals.
         """
 
-        def _ci(alpha=alpha):
+        def _ci(alpha):
             return np.asarray(self.ci_conf_int(alpha))
 
         smry = Summary()
@@ -2956,7 +2970,7 @@ class UECMResults(ARDLResults):
             conf_int=_ci,
             model=model,
         )
-        tab = summary_params(data)
+        tab = summary_params(data, alpha=alpha, use_t=self.use_t)
         tab.title = "Cointegrating Vector"
         smry.tables.append(tab)
 
@@ -3026,6 +3040,7 @@ class UECMResults(ARDLResults):
         return lag_repr
 
     @deprecate_kwarg("seed", "rng")
+    @_returns_python_scalars
     def bounds_test(
         self,
         case: Literal[1, 2, 3, 4, 5],
@@ -3069,9 +3084,9 @@ class UECMResults(ARDLResults):
               estimation. Supports cov_kwds.
 
               - `maxlags` integer (required) : number of lags to use.
-              - `kernel` callable or str (optional) : kernel
-                  currently available kernels are ['bartlett', 'uniform'],
-                  default is Bartlett.
+              - `kernel` callable or str (optional) :
+                  Available kernels are 'bartlett' (default), 'uniform',
+                  and 'quadratic_spectral'.
               - `use_correction` bool (optional) : If true, use small sample
                   correction.
         cov_kwds : dict, optional

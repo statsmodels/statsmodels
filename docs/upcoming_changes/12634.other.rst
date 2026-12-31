@@ -1,0 +1,3 @@
+- ``truncatednegbin`` supports ``alpha=0``, the truncated Poisson distribution,
+  where the pmf was nan. With an array for ``alpha``, ``pmf`` returned only the
+  first value. :pr:`12634`

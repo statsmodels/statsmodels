@@ -767,6 +767,12 @@ class SimulationSmoothResults:
         ):
             self._check_explosive_stationary(prefix)
 
+        # The initialization may have changed since the smoother was created
+        kfilter = self._simulation_smoother.simulated_kfilter
+        kfilter.set_filter_method(
+            self.model._valid_filter_method(kfilter.filter_method), False
+        )
+
         # Perform simulation smoothing
         self._simulation_smoother.simulate(simulation_output)
 

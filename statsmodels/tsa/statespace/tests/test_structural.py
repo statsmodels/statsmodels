@@ -1110,7 +1110,10 @@ def test_components():
     )
     assert_allclose(
         freq_seasonal.smoothed_cov,
-        res.smoothed_state_cov[5, 5] + res.smoothed_state_cov[7, 7],
+        res.smoothed_state_cov[5, 5]
+        + res.smoothed_state_cov[7, 7]
+        + res.smoothed_state_cov[5, 7]
+        + res.smoothed_state_cov[7, 5],
         rtol=1e-12,
     )
     assert res_filtered.freq_seasonal[0].smoothed is None
@@ -1122,6 +1125,37 @@ def test_components():
     )
     assert res_filtered.regression_coefficients.smoothed is None
     assert res_filtered.regression_coefficients.smoothed_cov is None
+
+
+def test_freq_seasonal_cov():
+    # Reference: R 4.6.2, KFAS 1.6.0, V and Ptt of KFS for
+    # SSModel(y ~ SSMtrend(1, Q = 0.05) + SSMseasonal(12, Q = 0.004,
+    #   sea.type = "trigonometric", harmonics = 1:4) + SSMseasonal(7,
+    #   Q = 0.002, sea.type = "trigonometric", harmonics = 1:2), H = 0.1),
+    # summed over the harmonics that enter the observation equation
+    endog = dta["unemp"].to_numpy()[:60].copy()
+    endog[[20, 21, 22, 40]] = np.nan
+    mod = UnobservedComponents(
+        endog,
+        "llevel",
+        freq_seasonal=[{"period": 12, "harmonics": 4}, {"period": 7, "harmonics": 2}],
+        use_exact_diffuse=True,
+    )
+    res = mod.smooth([0.1, 0.05, 0.004, 0.002])
+    smoothed = [
+        [0.146013373418, 0.0844406623354, 0.0766584937564, 0.142064626834],
+        [0.0716822228969, 0.0389625714714, 0.0375446098731, 0.0694912509916],
+    ]
+    filtered = [
+        [0.203670026808, 0.156233543758, 0.142064626834],
+        [0.108801121594, 0.0874836054651, 0.0694912509916],
+    ]
+    for i in range(2):
+        component = res.freq_seasonal[i]
+        assert_allclose(
+            component.smoothed_cov[[0, 19, 29, 59]], smoothed[i], rtol=1e-6
+        )
+        assert_allclose(component.filtered_cov[[19, 29, 59]], filtered[i], rtol=1e-6)
 
 
 def test_components_not_in_model():

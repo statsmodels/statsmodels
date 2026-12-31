@@ -539,7 +539,7 @@ def _test_poisson_dispersion_generic(
     else:
         # we do not have controls and can use overall fit
         nobs = endog_v.shape[0]
-        rsquared_noncentered = 1 - res_ols.ssr / res_ols.uncentered_tss
+        rsquared_noncentered = 1 - np.divide(res_ols.ssr, res_ols.uncentered_tss)
         stat_ols = nobs * rsquared_noncentered
         pval_ols = stats.chi2.sf(stat_ols, k_constraints)
 
@@ -648,7 +648,7 @@ def test_poisson_zeroinflation_jh(results_poisson, exog_infl=None):
     endog = results_poisson.model.endog
     exog = results_poisson.model.exog
 
-    mu = results_poisson.predict()
+    mu = np.asarray(results_poisson.predict())
     prob_zero = np.exp(-mu)
 
     cov_poi = results_poisson.cov_params()
@@ -754,7 +754,7 @@ def test_poisson_zeroinflation_broek(results_poisson):
 
     """
 
-    mu = results_poisson.predict()
+    mu = np.asarray(results_poisson.predict())
     prob_zero = np.exp(-mu)
     endog = results_poisson.model.endog
     # nobs = len(endog)
@@ -812,7 +812,7 @@ def test_poisson_zeros(results):
 
     """
     x = results.model.exog
-    mean = results.predict()
+    mean = np.asarray(results.predict())
     prob0 = np.exp(-mean)
     counts = (results.model.endog == 0).astype(int)
     diff = counts.sum() - prob0.sum()

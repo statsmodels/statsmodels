@@ -2804,7 +2804,7 @@ class MixedLM(base.LikelihoodModel):
         else:
             qf /= self.n_totobs
 
-        return qf
+        return float(qf)
 
     def fit(
         self,
@@ -3444,6 +3444,18 @@ class _mixedlm_distribution:
         return y
 
 
+def _is_restriction_tuple(restrictions):
+    # Whether restrictions is a tuple (R, q). A tuple of numbers is a single
+    # restriction, and a tuple of rows of the same length is a matrix.
+    if not isinstance(restrictions, tuple) or len(restrictions) != 2:
+        return False
+    r_matrix, q_matrix = restrictions
+    ndim = np.ndim(r_matrix)
+    return ndim == 2 or (
+        ndim == 1 and (np.ndim(q_matrix) == 0 or len(q_matrix) != len(r_matrix))
+    )
+
+
 class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
     """
     Class to contain results of fitting a linear mixed effects model
@@ -3749,22 +3761,59 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
     # Need to override since t-tests are only used for fixed effects
     # parameters.
+    def _pad_restrictions(self, r_matrix, func):
+        """
+        Add columns of zeros for the variance parameters to restrictions
+
+        Parameters
+        ----------
+        r_matrix : array_like, str or tuple
+            The restrictions as passed to `func`.
+        func : str
+            The name of the method that the user called, for the messages.
+
+        Returns
+        -------
+        array_like, str or tuple
+            The restrictions on all parameters if `r_matrix` has one column
+            per fixed effect. Otherwise, `r_matrix` is returned unchanged.
+        """
+        if isinstance(r_matrix, (str, dict)) or (
+            isinstance(r_matrix, (list, tuple))
+            and any(isinstance(r, str) for r in r_matrix)
+        ):
+            return r_matrix
+        is_tuple = _is_restriction_tuple(r_matrix)
+        shape = np.shape(r_matrix[0] if is_tuple else r_matrix)
+        if len(shape) not in (1, 2) or shape[-1] != self.k_fe:
+            return r_matrix
+        # the columns of a DataFrame are matched to the fixed effects
+        r_matrix = _match_constraint_labels(
+            r_matrix, self.model.exog_names, f"{type(self).__name__}.{func}"
+        )
+        r_matrix, q_matrix = r_matrix if is_tuple else (r_matrix, None)
+        r_matrix = np.atleast_2d(array_like(r_matrix, "r_matrix", maxdim=2))
+        r_matrix = np.pad(r_matrix, ((0, 0), (0, self.k_re2 + self.k_vc)))
+        return (r_matrix, q_matrix) if is_tuple else r_matrix
+
     def t_test(self, r_matrix, use_t=None):
         """
         Compute a t-test for each linear hypothesis of the form Rb = q
 
         Parameters
         ----------
-        r_matrix : array_like, str or list of str
+        r_matrix : array_like, str, list of str or tuple
             A restriction matrix with one column per fixed effect, tested
             against zero, or linear restrictions on named fixed effects given
             as a comma-separated string or a list of strings. A
-            one-dimensional array is a single restriction. The columns of a
+            one-dimensional array is a single restriction. A tuple of arrays
+            in the form (R, q) tests ``R b = q``. The columns of a
             DataFrame, or the index of a Series, are matched to the names of
             the fixed effects, see :ref:`labelled_inputs`.
 
             .. versionchanged:: 0.16.0
-               Accept string expressions for fixed-effect restrictions.
+               Accept string expressions for fixed-effect restrictions, and
+               tuples (R, q).
         use_t : bool, optional
             If use_t is None, then the default of the model is used.
             If use_t is True, then the p-values are based on the t
@@ -3811,6 +3860,8 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             r_matrix = _match_constraint_labels(
                 r_matrix, self.model.exog_names, f"{type(self).__name__}.t_test"
             )
+            if _is_restriction_tuple(r_matrix):
+                r_matrix, q_matrix = r_matrix
             r_matrix = np.atleast_2d(array_like(r_matrix, "r_matrix", maxdim=2))
             if r_matrix.size == 0:
                 raise ValueError("r_matrix must not be empty")
@@ -3823,6 +3874,118 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         r_matrix = np.concatenate((r_matrix, z0), axis=1)
         constraints = r_matrix if q_matrix is None else (r_matrix, q_matrix)
         return super().t_test(constraints, use_t=use_t)
+
+    def f_test(self, r_matrix, cov_p=None, invcov=None):
+        """
+        Compute the F-test for a joint linear hypothesis
+
+        This is a special case of `wald_test` that always uses the F
+        distribution.
+
+        Parameters
+        ----------
+        r_matrix : array_like, str, or tuple
+            The restrictions, see `wald_test`.
+        cov_p : array_like, optional
+            An alternative estimate for the covariance matrix of all
+            parameters. The default is the covariance of the results.
+        invcov : array_like, optional
+            A q x q array to specify an inverse covariance matrix based on a
+            restrictions matrix.
+
+        Returns
+        -------
+        ContrastResults
+            The results for the test are attributes of this results instance.
+
+        See Also
+        --------
+        wald_test : Perform a Wald-test using a quadratic form.
+        t_test : Test each linear hypothesis separately.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           `r_matrix` can have one column per fixed effect.
+        """
+        r_matrix = self._pad_restrictions(r_matrix, "f_test")
+        return super().f_test(r_matrix, cov_p=cov_p, invcov=invcov)
+
+    def wald_test(
+        self,
+        r_matrix,
+        cov_p=None,
+        invcov=None,
+        use_f=None,
+        df_constraints=None,
+        scalar=True,
+    ):
+        """
+        Compute a Wald-test for a joint linear hypothesis
+
+        Parameters
+        ----------
+        r_matrix : array_like, str, or tuple
+            One of:
+
+            - array : A restriction matrix, tested against zero, with one
+              column per fixed effect or one column per parameter. The
+              variance parameters follow the fixed effects in ``params``.
+            - str : The full hypotheses to test can be given as a string.
+            - tuple : A tuple of arrays in the form (R, q), which tests
+              ``R b = q``.
+
+            The columns of a DataFrame, or the index of a Series, are matched
+            to the names of the fixed effects or of all parameters, see
+            :ref:`labelled_inputs`.
+        cov_p : array_like, optional
+            An alternative estimate for the covariance matrix of all
+            parameters. The default is the covariance of the results.
+        invcov : array_like, optional
+            A q x q array to specify an inverse covariance matrix based on a
+            restrictions matrix.
+        use_f : bool, optional
+            If True, then the F-distribution is used. If False, then the
+            asymptotic distribution, chisquare is used. The default is the
+            F-distribution if ``use_t`` of the results is True.
+        df_constraints : int, optional
+            The number of constraints. If not provided the number of
+            constraints is determined from r_matrix.
+        scalar : bool, optional
+            Flag indicating whether the Wald test statistic and its p-value
+            should be returned as floats (the default) or as arrays of shape
+            (1,).
+
+        Returns
+        -------
+        ContrastResults
+            The results for the test are attributes of this results instance.
+
+        See Also
+        --------
+        f_test : Perform an F tests on model parameters.
+        t_test : Test each linear hypothesis separately.
+
+        Notes
+        -----
+        A variance of zero is on the boundary of the parameter space, where
+        the distribution of the Wald statistic is not chisquare. The p-value
+        of a test that a variance is zero is not valid.
+
+        .. versionchanged:: 0.16.0
+
+           `r_matrix` can have one column per fixed effect.
+        """
+        r_matrix = self._pad_restrictions(r_matrix, "wald_test")
+        return super().wald_test(
+            r_matrix,
+            cov_p=cov_p,
+            invcov=invcov,
+            use_f=use_f,
+            df_constraints=df_constraints,
+            scalar=scalar,
+        )
 
     def summary(self, yname=None, xname_fe=None, xname_re=None, title=None, alpha=0.05):
         """

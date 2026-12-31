@@ -1,10 +1,11 @@
-from itertools import combinations
+from itertools import combinations, permutations
 
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
-from scipy.special import gammaln, logsumexp
+from scipy import stats
+from scipy.special import gammaln, logsumexp, softmax
 
 from statsmodels.discrete.conditional_models import (
     ConditionalLogit,
@@ -1050,6 +1051,35 @@ def test_poisson_vs_group_dummies(use_offset):
     assert_allclose(model.score(result_fe.params[:2]), 0, atol=1e-6)
 
 
+@pytest.mark.parametrize("use_offset", [False, True])
+def test_poisson_multinomial(use_offset):
+    # Given its total, the counts of a group are multinomial. The group sizes
+    # differ, and one group has only zeros and is dropped.
+    groups = np.repeat([0, 1, 2, 3], [3, 4, 2, 5])
+    endog = np.array([2, 0, 5, 1, 1, 3, 4, 0, 0, 7, 0, 2, 2, 1])
+    rng = np.random.default_rng(20261230)
+    exog = rng.standard_normal((endog.size, 2))
+    offset = rng.uniform(-0.5, 0.5, endog.size)
+    kwds = {"offset": offset} if use_offset else {}
+    with pytest.warns(ModelWarning, match="Dropped 1 groups"):
+        model = ConditionalPoisson(endog, exog, groups=groups, **kwds)
+
+    def expected(params):
+        linpred = exog @ params + (offset if use_offset else 0)
+        llf = 0.0
+        for group in (0, 1, 3):
+            rows = groups == group
+            counts = endog[rows]
+            probs = softmax(linpred[rows])
+            llf += stats.multinomial.logpmf(counts, counts.sum(), probs)
+        return llf
+
+    for params in [np.zeros(2), np.array([0.7, -0.3])]:
+        assert_allclose(model.loglike(params), expected(params), rtol=1e-12)
+    result = model.fit()
+    assert_allclose(result.llf, expected(result.params), rtol=1e-12)
+
+
 def test_lasso_logistic():
 
     rs = np.random.RandomState(3423948)
@@ -1367,7 +1397,7 @@ def test_conditional_mnlogit_2d():
     )
     assert_allclose(
         result.bse,
-        np.asarray([[0.68099698, 0.70142727], [0.65190315, 0.59653771]]),
+        np.asarray([[0.68099698, 0.65190315], [0.70142727, 0.59653771]]),
         rtol=1e-5,
         atol=1e-5,
     )
@@ -1391,7 +1421,7 @@ def test_conditional_mnlogit_3d():
 
     assert_allclose(
         result.bse,
-        np.asarray([[0.682965, 0.60472], [0.672947, 0.42401], [0.722631, 0.33663]]),
+        np.asarray([[0.682965, 0.672947], [0.722631, 0.60472], [0.42401, 0.33663]]),
         atol=1e-5,
         rtol=1e-5,
     )
@@ -1465,15 +1495,8 @@ def test_conditional_mnlogit_two_categories():
     model_logit = ConditionalLogit(endog, exog, groups=groups)
     model = ConditionalMNLogit(endog, exog, groups=groups)
 
-    # The likelihoods are compared through their differences between
-    # parameters, the scores agree
-    params0 = np.zeros(2)
-    for params in [np.array([0.7, -0.3]), np.array([-0.2, 1.1])]:
-        assert_allclose(
-            model.loglike(params) - model.loglike(params0),
-            model_logit.loglike(params) - model_logit.loglike(params0),
-            rtol=1e-10,
-        )
+    for params in [np.zeros(2), np.array([0.7, -0.3]), np.array([-0.2, 1.1])]:
+        assert_allclose(model.loglike(params), model_logit.loglike(params), rtol=1e-10)
         assert_allclose(model.score(params), model_logit.score(params), rtol=1e-8)
 
     result_logit = model_logit.fit(method="newton", tol=1e-12)
@@ -1481,6 +1504,33 @@ def test_conditional_mnlogit_two_categories():
     assert result.params.shape == (2, 1)
     assert_allclose(result.params.ravel(), result_logit.params, rtol=1e-6)
     assert_allclose(result.bse.ravel(), result_logit.bse, rtol=1e-4)
+    assert_allclose(result.llf, result_logit.llf, rtol=1e-10)
+
+
+def test_conditional_mnlogit_repeated_categories():
+    # Given the number of members in each category, a group has one outcome for
+    # each distinct arrangement of the categories. The group sizes differ, and
+    # the categories occur between zero and three times in a group.
+    groups = np.repeat([0, 1, 2, 3], [3, 4, 5, 4])
+    endog = np.array([0, 1, 2, 2, 0, 2, 1, 1, 0, 1, 1, 2, 0, 0, 2, 0])
+    exog = np.random.default_rng(20261229).standard_normal((endog.size, 2))
+    model = ConditionalMNLogit(endog, exog, groups=groups)
+
+    # Without effects all arrangements are equally likely. Their numbers are
+    # 3! / (1! 1! 1!), 4! / (1! 1! 2!), 5! / (1! 3! 1!) and 4! / (3! 0! 1!).
+    assert_allclose(
+        model.loglike(np.zeros(4)), -np.log([6, 12, 20, 4]).sum(), rtol=1e-12
+    )
+
+    params = np.array([[0.4, -0.7], [1.1, 0.2]])
+    linpred = exog @ np.column_stack([np.zeros(2), params])
+    expected = 0.0
+    for group in range(4):
+        rows = np.flatnonzero(groups == group)
+        outcomes = np.array(sorted(set(permutations(endog[rows].tolist()))))
+        totals = linpred[rows, outcomes].sum(1)
+        expected += linpred[rows, endog[rows]].sum() - logsumexp(totals)
+    assert_allclose(model.loglike(params.ravel()), expected, rtol=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -1986,3 +2036,163 @@ def test_drop_groups(model_class, nobs, msg):
     with pytest.warns(ModelWarning, match=f"^Dropped {msg}"):
         model = model_class(endog, exog, groups=groups)
     assert model.nobs == nobs
+
+
+@pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])
+def test_t_test(model_class):
+    # raised because the results do not have df_resid
+    rng = np.random.default_rng(12620)
+    exog = pd.DataFrame(rng.normal(size=(60, 2)), columns=["x1", "x2"])
+    endog = pd.Series(np.tile([0, 1, 1], 20))
+    res = model_class(endog, exog, groups=np.repeat(np.arange(20), 3)).fit(disp=False)
+    for restriction in (np.eye(2), "x1 = 0, x2 = 0"):
+        test = res.t_test(restriction)
+        assert test.distribution == "norm"
+        assert_allclose(test.effect, res.params)
+        assert_allclose(test.sd, res.bse)
+        assert_allclose(test.statistic, res.tvalues)
+        assert_allclose(test.pvalue, res.pvalues)
+        assert_allclose(test.conf_int(), res.conf_int())
+    test = res.t_test("x1 = x2")
+    wald = res.wald_test("x1 = x2", scalar=True)
+    assert_allclose(test.statistic**2, wald.statistic)
+    assert_allclose(test.pvalue, wald.pvalue)
+
+
+def _conditional_mnlogit_pairs(k_exog, convert=np.asarray):
+    # With two members in each group, the conditional multinomial logit is a
+    # Logit for the order of the pair. The regressors of the coefficients of
+    # category j are the differences of exog, for pairs with a member in j.
+    rng = np.random.default_rng(20261228)
+    n_pairs, k_cat = 400, 3
+    # different scales, so that the standard errors differ
+    exog = rng.normal(size=(2 * n_pairs, k_exog)) * np.arange(1, k_exog + 1)
+    first = rng.integers(0, k_cat, size=n_pairs)
+    second = (first + rng.integers(1, k_cat, size=n_pairs)) % k_cat
+    endog = np.column_stack([first, second]).ravel()
+    groups = np.repeat(np.arange(n_pairs), 2)
+    sign = (first[:, None] == np.arange(1, k_cat)).astype(float)
+    sign -= second[:, None] == np.arange(1, k_cat)
+    diff = exog[0::2] - exog[1::2]
+    # by category and then by column of exog
+    exog_logit = np.column_stack([diff * s[:, None] for s in sign.T])
+    # Logit needs both outcomes, reverse the order of every other pair
+    y = np.arange(n_pairs) % 2
+    res_logit = Logit(y, exog_logit * (2 * y - 1)[:, None]).fit(disp=0, tol=1e-12)
+
+    model = ConditionalMNLogit(convert(endog), convert(exog), groups=groups)
+    params = np.zeros(k_exog * (k_cat - 1))
+    res = model.fit(start_params=params, method="newton", tol=1e-12, disp=0)
+    return res, res_logit
+
+
+@pytest.mark.parametrize("k_exog", [1, 2, 3])
+def test_conditional_mnlogit_inference_logit(k_exog):
+    # the standard errors were assigned to the wrong parameters
+    res, res_logit = _conditional_mnlogit_pairs(k_exog)
+    # the Hessian of the conditional model is numerical
+    tol = {"rtol": 1e-5, "atol": 1e-8}
+    for name in ("params", "bse", "tvalues", "pvalues"):
+        value = getattr(res, name)
+        assert value.shape == (k_exog, 2)
+        assert_allclose(value.ravel("F"), getattr(res_logit, name), **tol)
+    assert_allclose(res.cov_params(), res_logit.cov_params(), **tol)
+    assert_allclose(res.conf_int().reshape(-1, 2), res_logit.conf_int(), **tol)
+
+    # these raised for all hypotheses
+    r_matrix = np.eye(2 * k_exog)[:2]
+    for hypothesis in (r_matrix, r_matrix[:1] - r_matrix[1:]):
+        tt = res.t_test(hypothesis)
+        tt_logit = res_logit.t_test(hypothesis)
+        for name in ("effect", "sd", "tvalue", "pvalue"):
+            assert_allclose(getattr(tt, name), getattr(tt_logit, name), **tol)
+        for use_f in (False, True):
+            wt = res.wald_test(hypothesis, use_f=use_f)
+            wt_logit = res_logit.wald_test(hypothesis, use_f=use_f)
+            assert_allclose(wt.statistic, wt_logit.statistic, **tol)
+    by_name = res.t_test("y2_x1 = y1_x1")
+    contrast = np.zeros(2 * k_exog)
+    contrast[[0, k_exog]] = -1, 1
+    assert_allclose(by_name.tvalue, res.t_test(contrast).tvalue, rtol=1e-12)
+
+
+def test_conditional_mnlogit_labels():
+    def convert(x):
+        if x.ndim == 1:
+            return pd.Series(x, name="choice")
+        return pd.DataFrame(x, columns=["a", "b"])
+
+    res, res_logit = _conditional_mnlogit_pairs(2, convert)
+    names = [("1", "a"), ("1", "b"), ("2", "a"), ("2", "b")]
+    cov = res.cov_params()
+    assert list(cov.index) == list(cov.columns) == names
+    assert cov.index.names == ["choice", None]
+    # conf_int raised a ValueError
+    conf_int = res.conf_int()
+    assert list(conf_int.index) == names
+    assert list(conf_int.columns) == ["lower", "upper"]
+    assert_allclose(conf_int, res_logit.conf_int(), rtol=1e-5, atol=1e-8)
+    assert list(res.fittedvalues.columns) == [1, 2]
+    effect = res.t_test("y2_a = 0").effect
+    assert_allclose(effect, res.params.loc["a"].iloc[1], rtol=1e-12)
+
+
+def test_conditional_mnlogit_skip_hessian_and_im_ratio():
+    df, _ = gen_mnlogit(60)
+    model = ConditionalMNLogit.from_formula("y ~ 0 + x1 + x2", groups="g", data=df)
+    res = model.fit(start_params=np.zeros(4), skip_hessian=True, disp=0)
+    assert res.normalized_cov_params is None
+    with pytest.raises(NotImplementedError, match="im_ratio is not available"):
+        _ = res.im_ratio
+
+
+@pytest.mark.parametrize("use_formula", [False, True])
+@pytest.mark.parametrize("conditional", [False, True])
+def test_wald_test_terms_multinomial(conditional, use_formula):
+    # params has a column for each equation, and wald_test_terms raised
+    from statsmodels.discrete.discrete_model import MNLogit
+
+    rng = np.random.default_rng(0)
+    nobs = 400
+    data = pd.DataFrame(rng.standard_normal((nobs, 2)), columns=["x1", "x2"])
+    data["g"] = rng.integers(0, 3, nobs)
+    data["group"] = np.arange(nobs) // 5
+    utility = np.column_stack([np.zeros(nobs), data["x1"], 0.5 * data["x2"]])
+    data["y"] = np.argmax(utility + rng.gumbel(size=(nobs, 3)), axis=1)
+    kwds = {"groups": "group"} if use_formula else {"groups": data["group"]}
+    if not conditional:
+        kwds = {}
+    model_class = ConditionalMNLogit if conditional else MNLogit
+    if use_formula:
+        rhs = "0 + x1 + x2" if conditional else "x1 + x2 + C(g)"
+        model = model_class.from_formula(f"y ~ {rhs}", data, **kwds)
+    else:
+        model = model_class(data["y"], data[["x1", "x2"]], **kwds)
+    fit_kwds = {"rng": 0} if conditional else {"disp": 0}
+    res = model.fit(**fit_kwds)
+    table = res.wald_test_terms(scalar=True).table.drop(index="1", errors="ignore")
+    params, k_eq = np.asarray(res.params), res.params.shape[1]
+    cov = np.asarray(res.cov_params())
+    names = list(res.params.index)
+    for term in table.index:
+        rows = [i for i, name in enumerate(names) if name.startswith(term)]
+        # the coefficients are stacked by equation
+        index = np.ravel([[i + k * len(names) for i in rows] for k in range(k_eq)])
+        beta = params.ravel("F")[index]
+        statistic = beta @ np.linalg.solve(cov[np.ix_(index, index)], beta)
+        assert table.loc[term, "df_constraint"] == len(index)
+        assert_allclose(table.loc[term, "statistic"], statistic, rtol=1e-8)
+    assert set(table.index) >= {"x1", "x2"}
+    if use_formula and not conditional:
+        assert table.loc["C(g)", "df_constraint"] == 4
+
+
+@pytest.mark.parametrize("crit", ["tic", "gbic"])
+def test_mnlogit_info_criteria_not_available(crit):
+    # It raised a ValueError about the shape of params
+    rng = np.random.default_rng(0)
+    exog = rng.standard_normal((200, 2))
+    endog = rng.integers(0, 3, 200)
+    res = ConditionalMNLogit(endog, exog, groups=np.arange(200) // 5).fit(rng=0)
+    with pytest.raises(NotImplementedError):
+        res.info_criteria(crit)

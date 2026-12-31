@@ -32,6 +32,7 @@ from scipy.stats import nbinom
 
 import statsmodels.api as sm
 from statsmodels.discrete.count_model import (
+    ZeroInflatedGeneralizedPoisson,
     ZeroInflatedNegativeBinomialP,
     ZeroInflatedPoisson,
 )
@@ -49,7 +50,11 @@ from statsmodels.discrete.discrete_model import (
     Poisson,
     Probit,
 )
-from statsmodels.discrete.truncated_model import TruncatedLFPoisson
+from statsmodels.discrete.truncated_model import (
+    HurdleCountModel,
+    TruncatedLFNegativeBinomialP,
+    TruncatedLFPoisson,
+)
 import statsmodels.formula.api as smf
 from statsmodels.genmod.tests.results import results_poisson_large_exog as large_exog
 from statsmodels.iolib.summary import Summary
@@ -259,7 +264,7 @@ class CheckModelResults(CheckModelMixin):
         n_lines = len(ltx.splitlines())
         if not isinstance(self.res1.model, MNLogit):
             # skip MNLogit which creates several params tables
-            assert n_lines == 19 + np.size(self.res1.params)
+            assert n_lines == 21 + np.size(self.res1.params)
         assert "Covariance Type:" in ltx
 
     def test_distr(self):
@@ -3502,7 +3507,7 @@ def test_issue_339():
     exog = sm.add_constant(exog, prepend=True)
     res1 = sm.MNLogit(data.endog, exog).fit(method="newton", disp=0)
     # strip the header from the test
-    smry = "\n".join(res1.summary().as_text().split("\n")[9:])
+    smry = "\n".join(res1.summary().as_text().split("\n")[11:])
     cur_dir = Path(__file__).resolve().parent
     test_case_file = Path(cur_dir).joinpath("results", "mn_logit_summary.txt")
     with Path(test_case_file).open(encoding="utf-8") as fd:
@@ -6412,6 +6417,54 @@ def test_get_prediction_prob_y_values():
     assert_allclose(pred_avg.se, se_avg, rtol=1e-6)
 
 
+@pytest.mark.parametrize("nrows", [1, 5])
+def test_get_prediction_prob_one_y_value(nrows):
+    # se was a column next to 1-d predicted, so that tvalues had shape (n, n)
+    # and conf_int had shape (n, 2 n)
+    res = _fit_simulated("poisson")
+    rows = res.model.exog[:nrows]
+    cov = np.asarray(res.cov_params())
+    mean = np.exp(rows @ np.asarray(res.params))
+    pmf = stats.poisson.pmf(1, mean)
+    # d pmf(1) / d params = (pmf(0) - pmf(1)) * mean * x
+    jac = ((stats.poisson.pmf(0, mean) - pmf) * mean)[:, None] * rows
+    se = np.sqrt(np.einsum("ij,jk,ik->i", jac, cov, jac))
+    crit = stats.norm.ppf(0.975)
+
+    pred = res.get_prediction(rows, which="prob", y_values=[1])
+    assert_allclose(pred.predicted, pmf, rtol=1e-8, strict=True)
+    assert_allclose(pred.se, se, rtol=1e-6, strict=True)
+    assert_allclose(pred.tvalues, pmf / se, rtol=1e-6, strict=True)
+    ci = np.column_stack([pmf - crit * se, pmf + crit * se])
+    assert_allclose(pred.conf_int(), ci, rtol=1e-6, strict=True)
+    frame = pred.summary_frame()
+    assert_allclose(frame, np.column_stack([pmf, se, ci]), rtol=1e-6)
+
+
+def test_get_prediction_prob_one_row():
+    # se had shape (1, 3) next to predicted with shape (3,)
+    res = _fit_simulated("poisson")
+    y_values = np.arange(3)
+    row, others = res.model.exog[:1], res.model.exog[:4]
+    pred = res.get_prediction(row, which="prob", y_values=y_values)
+    expected = res.get_prediction(others, which="prob", y_values=y_values)
+    assert_allclose(pred.predicted, expected.predicted[0], strict=True)
+    assert_allclose(pred.se, expected.se[0], strict=True)
+    assert pred.conf_int().shape == (3, 2)
+    assert pred.summary_frame().shape == (3, 4)
+
+
+@pytest.mark.parametrize("kind", ["logit", "poisson"])
+def test_get_prediction_average_1d(kind):
+    # the average is one prediction, as the prediction of one row
+    res = _fit_simulated(kind)
+    pred = res.get_prediction(average=True)
+    for name in ["predicted", "var_pred", "se", "tvalues"]:
+        assert getattr(pred, name).shape == (1,), name
+    assert pred.conf_int().shape == (1, 2)
+    assert pred.summary_frame().shape == (1, 4)
+
+
 def test_summary_yname_list_mnlogit():
     # names of the equations in the parameter tables of MNLogit
     res = _fit_mnlogit_for_summary()
@@ -6669,8 +6722,8 @@ class TestMNLogitScoreTest:
         """score_test with exog_extra should not crash (GH#9273)."""
         res_drop = self.model_drop.fit(disp=0)
         test_result = res_drop.score_test(exog_extra=self.exog_extra)
-        assert np.isfinite(test_result.statistic.item())
-        assert 0 <= test_result.pvalue.item() <= 1
+        assert np.isfinite(test_result.statistic)
+        assert 0 <= test_result.pvalue <= 1
         # 2 extra columns * (J-1=2) equations = 4 constraints
         assert test_result.k_constraint == 4
 
@@ -6707,7 +6760,7 @@ class TestMNLogitScoreTest:
         wald_stat = float(wald.statistic)
 
         # Under correct specification, LM and Wald should be close
-        assert_allclose(lm_stat.item(), wald_stat, rtol=0.3)
+        assert_allclose(lm_stat, wald_stat, rtol=0.3)
 
     def test_score_test_hc0(self):
         """HC0 robust covariance should work for MNLogit score_test."""
@@ -6715,8 +6768,8 @@ class TestMNLogitScoreTest:
         res = res_drop.score_test(
             exog_extra=self.exog_extra, cov_type="HC0", demean=True
         )
-        assert np.isfinite(res.statistic.item())
-        assert 0 <= res.pvalue.item() <= 1
+        assert np.isfinite(res.statistic)
+        assert 0 <= res.pvalue <= 1
         assert res.k_constraint == 4
 
     def test_score_factor_consistency(self):
@@ -6765,8 +6818,8 @@ class TestMNLogitScoreTest:
 
         exog_extra = np.random.randn(n, 1)
         test_result = result.score_test(exog_extra=exog_extra)
-        assert np.isfinite(test_result.statistic.item())
-        assert 0 <= test_result.pvalue.item() <= 1
+        assert np.isfinite(test_result.statistic)
+        assert 0 <= test_result.pvalue <= 1
         # 1 extra column * (J-1=3) equations = 3 constraints
         assert test_result.k_constraint == 3
 
@@ -7514,3 +7567,178 @@ def test_binary_cdf_pdf_small_integers(model_class, func, dtype):
     assert_allclose(result, getattr(mod, func)(x.astype(float)), rtol=1e-14)
     dist = stats.logistic if model_class is Logit else stats.norm
     assert_allclose(result, getattr(dist, func)([0.0, 1, 2, 20]), rtol=1e-12)
+
+
+def _offset_exposure_data(binary):
+    rng = np.random.default_rng(2002)
+    exog = np.column_stack([np.ones(200), rng.standard_normal(200)])
+    log_area = pd.Series(rng.uniform(0, 1, size=200), name="log_area")
+    n_years = pd.Series(rng.uniform(1, 3, size=200), name="n_years")
+    linpred = log_area.to_numpy() + exog @ [0.2, 0.3]
+    if binary:
+        endog = (linpred + rng.logistic(size=200) > 0).astype(float)
+    else:
+        mu = n_years.to_numpy() * np.exp(linpred)
+        endog = rng.negative_binomial(2, 2 / (2 + mu))
+    return endog, exog, log_area, n_years
+
+
+@pytest.mark.parametrize("method", ["summary", "summary2"])
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+def test_summary_names_offset_binary(model_class, method):
+    # GH 2002
+    endog, exog, log_area, _ = _offset_exposure_data(binary=True)
+    res = model_class(endog, exog, offset=log_area).fit(disp=0)
+    assert res.model.offset_name == "log_area"
+    assert res.model.exposure_name is None
+    text = str(getattr(res, method)())
+    assert re.search(r"Offset:\s+log_area\s", text)
+    assert "Exposure:" not in text
+
+    res = model_class(endog, exog).fit(disp=0)
+    assert res.model.offset_name is None
+    assert "Offset:" not in str(getattr(res, method)())
+
+
+@pytest.mark.parametrize("method", ["summary", "summary2"])
+def test_summary_mnlogit_ignored_offset(method):
+    # GH 2002, MNLogit ignores the offset, so the summary must not show it
+    endog, exog, log_area, _ = _offset_exposure_data(binary=False)
+    endog = np.minimum(endog, 2)
+    with pytest.warns(FutureWarning, match="MNLogit does not use an offset"):
+        res = MNLogit(endog, exog, offset=log_area).fit(disp=0)
+    assert res.model.offset_name is None
+    # the summary fits the null model, which warns again
+    with pytest.warns(FutureWarning, match="MNLogit does not use an offset"):
+        summary = getattr(res, method)()
+    assert "Offset:" not in str(summary)
+
+
+@pytest.mark.parametrize("method", ["summary", "summary2"])
+@pytest.mark.parametrize("use_offset", [True, False])
+@pytest.mark.parametrize("use_exposure", [True, False])
+@pytest.mark.parametrize(
+    "model_class",
+    [
+        Poisson,
+        NegativeBinomial,
+        NegativeBinomialP,
+        GeneralizedPoisson,
+        ZeroInflatedPoisson,
+        TruncatedLFPoisson,
+    ],
+)
+def test_summary_names_offset_exposure_count(
+    model_class, use_exposure, use_offset, method
+):
+    # GH 2002
+    endog, exog, log_area, n_years = _offset_exposure_data(binary=False)
+    if model_class is TruncatedLFPoisson:
+        endog = endog + 1
+    mod = model_class(
+        endog,
+        exog,
+        offset=log_area if use_offset else None,
+        exposure=n_years if use_exposure else None,
+    )
+    assert mod.offset_name == ("log_area" if use_offset else None)
+    assert mod.exposure_name == ("n_years" if use_exposure else None)
+    res = mod.fit(method="bfgs", maxiter=500, disp=0)
+    text = str(getattr(res, method)())
+    assert bool(re.search(r"Offset:\s+log_area\s", text)) is use_offset
+    assert ("Offset:" in text) is use_offset
+    assert bool(re.search(r"Exposure:\s+n_years\s", text)) is use_exposure
+    assert ("Exposure:" in text) is use_exposure
+
+
+@pytest.mark.parametrize("method", ["summary", "summary2"])
+def test_summary_offset_exposure_without_name(method):
+    # GH 2002, arrays and a Series without a name
+    endog, exog, log_area, n_years = _offset_exposure_data(binary=False)
+    res = Poisson(
+        endog, exog, offset=log_area.to_numpy(), exposure=n_years.rename(None)
+    ).fit(disp=0)
+    text = str(getattr(res, method)())
+    assert re.search(r"Offset:\s+offset\s", text)
+    assert re.search(r"Exposure:\s+exposure\s", text)
+
+
+@pytest.mark.parametrize("method", ["summary", "summary2"])
+@pytest.mark.parametrize("use_offset", [True, False])
+def test_summary_offset_with_constraints(use_offset, method):
+    # GH 2002, fit_constrained uses an offset internally, which is not one
+    # that the user gave
+    endog, exog, log_area, _ = _offset_exposure_data(binary=False)
+    offset = log_area if use_offset else None
+    res = Poisson(endog, exog, offset=offset).fit_constrained("x1 = 0.3", disp=0)
+    text = str(getattr(res, method)())
+    assert ("Offset:" in text) is use_offset
+
+
+def test_summary_offset_pickle_and_remove_data():
+    # GH 2002
+    endog, exog, log_area, _ = _offset_exposure_data(binary=False)
+    res = Poisson(endog, exog, offset=log_area).fit(disp=0)
+    res.summary()
+    res.remove_data()
+    res = pickle.loads(pickle.dumps(res))
+    assert re.search(r"Offset:\s+log_area\s", str(res.summary()))
+
+
+@pytest.mark.parametrize("regularized", [False, True])
+@pytest.mark.parametrize("model", [Logit, Probit, MNLogit, Poisson, NegativeBinomial])
+def test_summary_aic_bic(model, regularized):
+    # GH 926
+    rng = np.random.default_rng(926)
+    exog = sm.add_constant(rng.normal(size=(300, 2)))
+    if model in (Logit, Probit):
+        endog = rng.binomial(1, 0.4, size=300)
+    elif model is MNLogit:
+        endog = rng.integers(0, 3, size=300)
+    else:
+        endog = rng.negative_binomial(2, 0.4, size=300)
+    mod = model(endog, exog)
+    if regularized:
+        # the L1 results count only the nonzero parameters
+        res = mod.fit_regularized(alpha=5, disp=0)
+    else:
+        res = mod.fit(disp=0, maxiter=200)
+    text = str(res.summary())
+    for label, value in [("AIC:", res.aic), ("BIC:", res.bic)]:
+        match = re.search(re.escape(label) + r"\s+(\S+)", text)
+        assert match is not None
+        assert_allclose(float(match.group(1)), value, rtol=1e-3)
+
+
+@pytest.mark.parametrize(
+    "model_class",
+    [
+        GeneralizedPoisson,
+        NegativeBinomialP,
+        ZeroInflatedPoisson,
+        ZeroInflatedNegativeBinomialP,
+        ZeroInflatedGeneralizedPoisson,
+        TruncatedLFPoisson,
+        TruncatedLFNegativeBinomialP,
+        HurdleCountModel,
+    ],
+)
+def test_summary_aic_bic_count_models(model_class):
+    # GH 926, the summaries of the models with a dispersion parameter and of
+    # the zero-inflated, truncated and hurdle models show the rows as well
+    rng = np.random.default_rng(926)
+    nobs = 400
+    x = rng.standard_normal(nobs)
+    exog = np.column_stack([np.ones(nobs), x])
+    mu = np.exp(0.5 + 0.3 * x)
+    # overdispersed counts with extra zeros, zeros are dropped for truncation
+    endog = rng.negative_binomial(2, 2 / (2 + mu))
+    endog = np.where(rng.uniform(size=nobs) < 0.3, 0, endog)
+    if model_class in (TruncatedLFPoisson, TruncatedLFNegativeBinomialP):
+        exog, endog = exog[endog > 0], endog[endog > 0]
+    res = model_class(endog, exog).fit(disp=0, maxiter=300)
+    text = str(res.summary())
+    for label, value in [("AIC:", res.aic), ("BIC:", res.bic)]:
+        match = re.search(re.escape(label) + r"\s+(\S+)", text)
+        assert match is not None
+        assert_allclose(float(match.group(1)), value, rtol=1e-3)

@@ -32,6 +32,7 @@ from statsmodels.gam.generalized_additive_model import (
 )
 from statsmodels.gam.smooth_basis import (
     BSplines,
+    CubicSplines,
     CyclicCubicSplines,
     GenericSmoothers,
     PolynomialSmoother,
@@ -782,6 +783,41 @@ def test_select_penweight_kfold_cost_cv_iterator():
     assert_allclose(alpha_cv, [alphas[0][np.argmin(errors.mean(1))]], rtol=1e-15)
 
 
+@pytest.mark.parametrize("smoother_class", [CubicSplines, CyclicCubicSplines])
+def test_select_penweight_kfold_cubic_splines(smoother_class):
+    # These smoothers do not have derivatives of the basis, which raised
+    # TypeError. The CV error of each alpha is that of penalized least squares
+    # on the training rows with the penalty matrix of the full data.
+    y, exog, _ = _gam_one_smooth_data()
+    rng = np.random.default_rng(20261225)
+    x_smooth = rng.uniform(-1, 1, (len(y), 2))
+    smoother = smoother_class(x_smooth, df=[6, 5], constraints="center")
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0, 1.0])
+    alphas = [np.array([0.01, 1.0]), np.array([0.1, 10.0])]
+
+    alpha_cv, res_cv = model.select_penweight_kfold(
+        alphas=alphas, cv_iterator=KFold(k_folds=4)
+    )
+
+    x = np.column_stack([exog, smoother.basis])
+    errors = []
+    for alpha in res_cv.alphas_grid:
+        penalty = block_diag(
+            np.zeros((1, 1)),
+            *[a * s.cov_der2 for a, s in zip(alpha, smoother.smoothers, strict=True)],
+        )
+        errors.append([])
+        for train, test in KFold(k_folds=4).split(x):
+            xtr = x[train]
+            params = np.linalg.solve(xtr.T @ xtr + 2 * penalty, xtr.T @ y[train])
+            resid = y[test] - x[test] @ params
+            errors[-1].append(np.linalg.norm(resid) / len(resid))
+    errors = np.array(errors)
+    assert_allclose(res_cv.cv_error, errors.mean(1), rtol=1e-8)
+    assert_allclose(res_cv.cv_std, errors.std(1), rtol=1e-6)
+    assert_allclose(alpha_cv, res_cv.alphas_grid[np.argmin(errors.mean(1))])
+
+
 def test_train_test_smoothers():
     n = 6
     x = np.zeros(shape=(n, 2))
@@ -807,6 +843,15 @@ def test_train_test_smoothers():
         [5.0, 25.0, 125.0, 11.0, 121.0, 1331.0],
     ]
     assert_allclose(test_smoother.basis, expected_test_basis)
+    # the second derivatives are those of the rows of each set
+    for train_s, test_s, full_s in zip(
+        train_smoother.smoothers,
+        test_smoother.smoothers,
+        poly.smoothers,
+        strict=True,
+    ):
+        assert_allclose(train_s.der2_basis, full_s.der2_basis[:3], rtol=1e-15)
+        assert_allclose(test_s.der2_basis, full_s.der2_basis[3:], rtol=1e-15)
 
 
 def test_base_penalties_path_cv_deprecated():
@@ -1651,6 +1696,38 @@ def test_glmgam_hat_matrix_penalized(family, alpha):
     assert_allclose(res.scale, scale, rtol=1e-8)
 
 
+def test_glmgam_influence_penalized():
+    # The changes in the parameters use the information matrix with the
+    # penalty. Without the division by 1 - hii they are the derivative of the
+    # estimates with respect to the weight of an observation.
+    rng = np.random.default_rng(20261230)
+    n = 60
+    x = np.sort(rng.uniform(-2, 2, n))
+    y = rng.poisson(np.exp(0.5 + np.sin(x)))
+    smoother = BSplines(x[:, None], df=[6], degree=[3])
+
+    def fit(weights):
+        model = GLMGam(
+            y,
+            np.ones((n, 1)),
+            smoother=smoother,
+            alpha=[5.0],
+            family=Poisson(),
+            freq_weights=weights,
+        )
+        return model.fit(tol=1e-13, maxiter=200)
+
+    res = fit(np.ones(n))
+    infl = res.get_influence()
+    for i in [0, 20, 40, 59]:
+        change = 1e-4 * (np.arange(n) == i)
+        deriv = (fit(1 + change).params - fit(1 - change).params) / 2e-4
+        d_params = infl.d_params[i] * (1 - infl.hat_matrix_diag[i])
+        # atol: numerical error of the derivative, relative to the size of the
+        # standard errors
+        assert_allclose(d_params / res.bse, deriv / res.bse, rtol=1e-6, atol=1e-6)
+
+
 def test_pirls_convergence_at_iteration_limit():
     # GH-12136: only the last update meets the deviance tolerance.
     from statsmodels.genmod.families import Poisson
@@ -2030,3 +2107,13 @@ def test_glmgam_missing_smooth_variable():
     assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-12)
     with pytest.raises(MissingDataError, match="exog contains inf or nans"):
         GLMGam(endog, exog, smoother=smoother, alpha=1.0)
+
+
+def test_scalar_results_are_python_floats():
+    rng = np.random.default_rng(0)
+    x = np.linspace(0, 1, 60)
+    y = np.sin(4 * x) + 0.1 * rng.normal(size=60)
+    smoother = BSplines(x, df=[6], degree=[3])
+    res = GLMGam(y, np.ones(60), smoother=smoother, alpha=0.1).fit()
+    for name in ("scale", "df_model", "df_resid"):
+        assert type(getattr(res, name)) is float

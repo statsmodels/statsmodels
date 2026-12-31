@@ -13,6 +13,7 @@ from warnings import warn
 import numpy as np
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
+from statsmodels.tools._decorators import _python_scalar
 from statsmodels.tools._validation import bool_like, is_bool_like, is_int_like
 from statsmodels.tools.sm_exceptions import ValueWarning
 
@@ -247,7 +248,21 @@ class KalmanFilter(Representation):
     filter_concentrated = OptionWrapper("filter_method", FILTER_CONCENTRATED)
     """(bool) Flag for Kalman filtering with concentrated log-likelihood"""
     filter_chandrasekhar = OptionWrapper("filter_method", FILTER_CHANDRASEKHAR)
-    """(bool) Flag for filtering with Chandrasekhar recursions"""
+    """
+    (bool) Flag for filtering with Chandrasekhar recursions
+
+    The recursions require the stationary initialization, that is an initial
+    state covariance matrix that solves :math:`P_1 = T P_1 T' + R Q R'`. If
+    any state has a diffuse or approximate diffuse initialization, the usual
+    prediction step is used instead. The covariance matrix of a "known"
+    initialization is not checked: it must be the stationary one, or the
+    results are wrong.
+
+    .. versionchanged:: 0.16.0
+
+       The recursions are not used with a diffuse or approximate diffuse
+       initialization. They could give a wrong loglikelihood.
+    """
 
     inversion_methods = [
         "invert_univariate", "solve_lu", "invert_lu", "solve_cholesky",
@@ -466,6 +481,7 @@ class KalmanFilter(Representation):
                            loglikelihood_burn=None):
         if filter_method is None:
             filter_method = self.filter_method
+        filter_method = self._valid_filter_method(filter_method)
         if inversion_method is None:
             inversion_method = self.inversion_method
         if stability_method is None:
@@ -558,12 +574,17 @@ class KalmanFilter(Representation):
             must form a matrix of full column rank, otherwise filtering
             raises a ``LinAlgError`` that says so. For example, the design
             matrix of a dynamic factor model with lagged factors in the state
-            vector has zero columns.
+            vector has zero columns. An observation intercept is not
+            supported: filtering raises a ``RuntimeError`` if any element of it
+            is not zero.
 
             .. versionchanged:: 0.16.0
 
                The error for a design matrix that is not of full column rank
-               names this requirement.
+               names this requirement. A nonzero observation intercept always
+               raises. It was accepted, and gave a wrong loglikelihood, if its
+               elements summed to zero or if the model had been filtered with
+               a zero intercept before.
         FILTER_CONCENTRATED
             Use the concentrated log-likelihood function. Will be used
             *in addition* to the other options.
@@ -591,6 +612,12 @@ class KalmanFilter(Representation):
            An observation covariance matrix that is not positive
            semi-definite raises a ``LinAlgError`` with univariate filtering.
            It could give a meaningless loglikelihood without an error.
+
+           With a time-varying non-diagonal observation covariance matrix,
+           univariate filtering (also in the exact diffuse periods) transforms
+           the design matrix and observation intercept of every period. A
+           constant design matrix or intercept kept the transformation of an
+           earlier period, which gave wrong results without an error.
 
         Examples
         --------
@@ -954,6 +981,19 @@ class KalmanFilter(Representation):
                 self["obs_cov"] = obs_cov
                 self.filter_concentrated = True
                 self._scale = None
+
+    def _valid_filter_method(self, filter_method):
+        # The Chandrasekhar recursions update the predicted state covariance
+        # matrix from its first change, which they compute assuming that the
+        # initial state covariance matrix is the stationary one. The usual
+        # prediction step gives the same results without that assumption. A
+        # "known" initialization may pass the stationary matrix, so only the
+        # diffuse ones are excluded.
+        if (filter_method & FILTER_CHANDRASEKHAR
+                and self.initialization is not None
+                and self.initialization._uses_diffuse()):
+            filter_method &= ~FILTER_CHANDRASEKHAR
+        return filter_method
 
     def _filter(self, filter_method=None, inversion_method=None,
                 stability_method=None, conserve_memory=None,
@@ -1783,6 +1823,8 @@ class FilterResults(FrozenRepresentation):
                     reorder_missing_vector(
                         kalman_filter.standardized_forecast_error,
                         self.missing, prefix=self.prefix))
+                # The filter leaves the errors of missing observations at 0
+                self._standardized_forecasts_error[self.missing.astype(bool)] = np.nan
             else:
                 self._standardized_forecasts_error = np.array(
                     kalman_filter.standardized_forecast_error, copy=True)
@@ -1997,9 +2039,10 @@ class FilterResults(FrozenRepresentation):
 
             scale_obs = np.array(kalman_filter.scale, copy=True)
             if not self.memory_no_likelihood:
-                self.scale = np.sum(scale_obs[d:]) / nobs_k_endog
+                scale = np.sum(scale_obs[d:]) / nobs_k_endog
             else:
-                self.scale = scale_obs[0] / nobs_k_endog
+                scale = scale_obs[0] / nobs_k_endog
+            self.scale = _python_scalar(scale)
 
             # Need to modify this for diffuse initialization, since for
             # diffuse periods we only need to add in the scale value if the
@@ -2149,6 +2192,14 @@ class FilterResults(FrozenRepresentation):
         :math:`L_t v_t^s = v_t`; the latter equation is the form required to
         use a linear solver to recover :math:`v_t^s`. Since :math:`L_t` is
         lower triangular, we can use a triangular solver (?TRTRS).
+
+        The standardized forecast errors of missing observations are NaN.
+
+        .. versionchanged:: 0.16.0
+
+           The standardized forecast errors of missing observations were 0 for
+           most models, and the residual tests of the results used these zeros
+           as data.
         """
         if (self._standardized_forecasts_error is None
                 and not self.memory_no_forecast):
@@ -2234,6 +2285,13 @@ class FilterResults(FrozenRepresentation):
            With the filtered timing convention (``timing_init_filtered``),
            out-of-sample forecasts and dynamic predictions were one period
            late. They equal those with the predicted timing convention.
+
+        .. versionchanged:: 0.16.0
+
+           With an exact diffuse initialization, the forecast error
+           covariances are infinite as long as the forecast depends on a
+           diffuse state that the observations have not identified yet.
+           Before, only their finite part was returned.
         """
         # Get the start and the end of the entire prediction range
         if start is None:
@@ -2332,9 +2390,12 @@ class FilterResults(FrozenRepresentation):
             kwargs["filter_method"] = (
                 self.model.filter_method & ~FILTER_CHANDRASEKHAR)
 
-            # TODO: there is a corner case here when the filter has not
-            #       exited the diffuse filter, in which case this known
-            #       initialization is not correct.
+            # If the filter has not exited the diffuse periods, this known
+            # initialization only has the finite part of the state covariance.
+            # The new filter only has missing observations, so its finite and
+            # infinite parts do not depend on each other. PredictionResults
+            # adds the infinite part.
+
             # Even if we have not stored all predicted values (means and covs),
             # we can still do pure out-of-sample forecasting because we will
             # always have stored the last predicted values. In this case, we
@@ -2468,6 +2529,11 @@ class PredictionResults(FilterResults):
     The provided ranges must be conformable, meaning that it must be that
     `end - start == nstatic + ndynamic + nforecast`.
 
+    With an exact diffuse initialization, the elements of the covariance
+    matrices of the forecasts and signals that grow without bound with the
+    variance of the diffuse states are infinite. `predicted_state_cov` and
+    `filtered_state_cov` are only the finite part, as in `FilterResults`.
+
     This class is essentially a view to the FilterResults object, but
     returning the appropriate ranges for everything.
     """
@@ -2554,6 +2620,9 @@ class PredictionResults(FilterResults):
 
                 # Subset to the correct time frame
                 value = value[..., self.start:self.end]
+
+                if attr == "forecasts_error_cov":
+                    self._add_diffuse(value, "predicted")
             elif attr in self.smoother_attributes:
                 if self.ndynamic > 0:
                     raise NotImplementedError(
@@ -2595,7 +2664,80 @@ class PredictionResults(FilterResults):
 
         return getattr(self, _attr)
 
-    def _compute_forecasts(self, states, states_cov, signal_only=False):
+    def _diffuse_factors(self, information_set):
+        """
+        Diffuse directions of the states that are not identified yet
+
+        Parameters
+        ----------
+        information_set : {"predicted", "filtered", "smoothed"}
+            The observations that the states are conditional on.
+
+        Returns
+        -------
+        list of ndarray
+            For each prediction, an array with k_states rows. Its product with
+            its transpose is the infinite part of the state covariance matrix.
+            There are no columns if the states are identified.
+
+        Notes
+        -----
+        Each observation that depends on the diffuse states identifies one
+        direction, whose column is removed. `predicted_diffuse_state_cov` of
+        the Kalman filter is the same up to rounding errors, but these cannot
+        be told from small infinite parts.
+        """
+        res = self.results
+        factors = [np.zeros((res.k_states, 0))] * self.end
+        if res.nobs_diffuse == 0:
+            return factors[self.start:]
+
+        values, vectors = np.linalg.eigh(res.initial_diffuse_state_cov.real)
+        ix = values > 1e-10 * values.max()
+        factor = vectors[:, ix] * np.sqrt(values[ix])
+        # The first period without observations
+        nobs = self.end - self.ndynamic - self.nforecast
+        for t in range(self.end):
+            if factor.shape[1] == 0:
+                break
+            if t < nobs:
+                transition = _period(res.transition, t)
+                if information_set == "predicted":
+                    factors[t] = factor
+                design = _period(res.design, t)[res.missing[:, t] == 0]
+                for loadings in design:
+                    loadings = _dot(loadings[None], factor)
+                    if loadings.any():
+                        rotation = np.linalg.qr(loadings.T, mode="complete")[0]
+                        factor = _dot(factor, rotation[:, 1:])
+                if information_set == "filtered":
+                    factors[t] = factor
+            else:
+                transition = _period(self.oos_results.transition, t - nobs)
+                factors[t] = factor
+            factor = _dot(transition, factor)
+
+        return factors[self.start:]
+
+    def _add_diffuse(self, forecasts_cov, information_set):
+        """Set elements of `forecasts_cov` with an infinite part to infinity"""
+        if forecasts_cov.shape[-1] != self.npredictions:
+            # Not stored for every period (`conserve_memory`)
+            return
+        design = self.design
+        if design.ndim == 2:
+            design = design[..., None]
+        for t, factor in enumerate(self._diffuse_factors(information_set)):
+            if factor.shape[1] == 0:
+                continue
+            loadings = _dot(_period(design, t), factor)
+            diffuse = _dot(loadings, loadings.T)
+            infinite = diffuse != 0
+            forecasts_cov[infinite, t] = np.copysign(np.inf, diffuse[infinite])
+
+    def _compute_forecasts(self, information_set, signal_only=False):
+        states = getattr(self, f"{information_set}_state")
+        states_cov = getattr(self, f"{information_set}_state_cov")
         d = self.obs_intercept
         Z = self.design
         H = self.obs_cov
@@ -2625,93 +2767,90 @@ class PredictionResults(FilterResults):
                    * Z.transpose(1, 0, 2)[None, :, None, ...])
             forecasts_error_cov = tmp.sum(axis=1).sum(axis=1)
 
+        self._add_diffuse(forecasts_error_cov, information_set)
         return forecasts, forecasts_error_cov
 
     @property
     def predicted_signal(self):
         if self._predicted_signal is None:
             self._predicted_signal, self._predicted_signal_cov = (
-                self._compute_forecasts(self.predicted_state,
-                                        self.predicted_state_cov,
-                                        signal_only=True))
+                self._compute_forecasts("predicted", signal_only=True))
         return self._predicted_signal
 
     @property
     def predicted_signal_cov(self):
         if self._predicted_signal_cov is None:
             self._predicted_signal, self._predicted_signal_cov = (
-                self._compute_forecasts(self.predicted_state,
-                                        self.predicted_state_cov,
-                                        signal_only=True))
+                self._compute_forecasts("predicted", signal_only=True))
         return self._predicted_signal_cov
 
     @property
     def filtered_signal(self):
         if self._filtered_signal is None:
             self._filtered_signal, self._filtered_signal_cov = (
-                self._compute_forecasts(self.filtered_state,
-                                        self.filtered_state_cov,
-                                        signal_only=True))
+                self._compute_forecasts("filtered", signal_only=True))
         return self._filtered_signal
 
     @property
     def filtered_signal_cov(self):
         if self._filtered_signal_cov is None:
             self._filtered_signal, self._filtered_signal_cov = (
-                self._compute_forecasts(self.filtered_state,
-                                        self.filtered_state_cov,
-                                        signal_only=True))
+                self._compute_forecasts("filtered", signal_only=True))
         return self._filtered_signal_cov
 
     @property
     def smoothed_signal(self):
         if self._smoothed_signal is None:
             self._smoothed_signal, self._smoothed_signal_cov = (
-                self._compute_forecasts(self.smoothed_state,
-                                        self.smoothed_state_cov,
-                                        signal_only=True))
+                self._compute_forecasts("smoothed", signal_only=True))
         return self._smoothed_signal
 
     @property
     def smoothed_signal_cov(self):
         if self._smoothed_signal_cov is None:
             self._smoothed_signal, self._smoothed_signal_cov = (
-                self._compute_forecasts(self.smoothed_state,
-                                        self.smoothed_state_cov,
-                                        signal_only=True))
+                self._compute_forecasts("smoothed", signal_only=True))
         return self._smoothed_signal_cov
 
     @property
     def filtered_forecasts(self):
         if self._filtered_forecasts is None:
             self._filtered_forecasts, self._filtered_forecasts_cov = (
-                self._compute_forecasts(self.filtered_state,
-                                        self.filtered_state_cov))
+                self._compute_forecasts("filtered"))
         return self._filtered_forecasts
 
     @property
     def filtered_forecasts_error_cov(self):
         if self._filtered_forecasts_cov is None:
             self._filtered_forecasts, self._filtered_forecasts_cov = (
-                self._compute_forecasts(self.filtered_state,
-                                        self.filtered_state_cov))
+                self._compute_forecasts("filtered"))
         return self._filtered_forecasts_cov
 
     @property
     def smoothed_forecasts(self):
         if self._smoothed_forecasts is None:
             self._smoothed_forecasts, self._smoothed_forecasts_cov = (
-                self._compute_forecasts(self.smoothed_state,
-                                        self.smoothed_state_cov))
+                self._compute_forecasts("smoothed"))
         return self._smoothed_forecasts
 
     @property
     def smoothed_forecasts_error_cov(self):
         if self._smoothed_forecasts_cov is None:
             self._smoothed_forecasts, self._smoothed_forecasts_cov = (
-                self._compute_forecasts(self.smoothed_state,
-                                        self.smoothed_state_cov))
+                self._compute_forecasts("smoothed"))
         return self._smoothed_forecasts_cov
+
+
+def _period(matrix, t):
+    """Real part of a time-invariant or time-varying system matrix at t"""
+    return matrix[..., t if matrix.shape[-1] > 1 else 0].real
+
+
+def _dot(a, b):
+    """Matrix product in which elements that are only rounding errors are 0"""
+    out = a @ b
+    out[np.abs(out) <= 1e-10 * (np.abs(a) @ np.abs(b))] = 0
+    return out
 
 
 def _warn_unknown_kwargs(model, kwargs):

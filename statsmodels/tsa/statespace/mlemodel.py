@@ -16,10 +16,13 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from statsmodels.base.covtype import _stacklevel_outside_statsmodels
+from statsmodels.base.covtype import (
+    _stacklevel_outside_statsmodels,
+    _warn_unknown_cov_kwds,
+)
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -582,6 +585,12 @@ class MLEModel(_MLEModelBase):
             - 'approx_centered' : bool, optional - If True, numerical
               approximations computed using finite difference methods use a
               centered approximation. Default is False.
+
+            .. deprecated:: 0.16.0
+
+               Any other key, such as a misspelled one, gives a
+               ``FutureWarning`` and has no effect. It will raise a
+               ``TypeError`` after statsmodels 0.18 is released.
 
             .. versionchanged:: 0.16.0
 
@@ -3469,7 +3478,7 @@ class MLEResults(_MLEResultsBase):
         self.nobs_effective = self.nobs - self.loglikelihood_burn
 
         P = self.filter_results.initial_diffuse_state_cov
-        self.k_diffuse_states = 0 if P is None else np.sum(np.diagonal(P) == 1)
+        self.k_diffuse_states = 0 if P is None else int(np.sum(np.diagonal(P) == 1))
 
         # Degrees of freedom (see DK 2012, section 7.4)
         k_free_params = self.params.size - len(self.fixed_params)
@@ -3493,6 +3502,10 @@ class MLEResults(_MLEResultsBase):
         # Handle covariance matrix calculation; copy cov_kwds so that the
         # caller's dict does not change
         cov_kwds = {} if cov_kwds is None else dict(cov_kwds)
+        if cov_type != "custom":
+            _warn_unknown_cov_kwds(
+                cov_kwds, ("approx_complex_step", "approx_centered")
+            )
         self._cov_approx_complex_step = cov_kwds.pop("approx_complex_step", True)
         self._cov_approx_centered = cov_kwds.pop("approx_centered", False)
         try:
@@ -3919,9 +3932,8 @@ class MLEResults(_MLEResultsBase):
             includes_fixed=True,
             method="approx",
             approx_complex_step=approx_complex_step,
+            approx_centered=approx_centered,
         )
-        # TODO: Case with "not approx_complex_step" is not
-        # hit in tests as of 2017-05-19
 
         if len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
@@ -3957,11 +3969,15 @@ class MLEResults(_MLEResultsBase):
            matrix decides whether ``summary`` warns that the covariance matrix
            is singular. The rank of the outer product of gradients matrix was
            used.
+
+           With ``approx_complex_step=False``, ``approx_centered=True`` also
+           applies to the Hessian. It was computed with forward differences.
         """
         return self._cov_params_robust_approx(
             self._cov_approx_complex_step, self._cov_approx_centered
         )
 
+    @_returns_python_scalars
     def info_criteria(self, criteria, method="standard"):
         r"""
         Information criteria
@@ -4225,6 +4241,18 @@ class MLEResults(_MLEResultsBase):
             In-sample predictions and out-of-sample forecasts.
         get_forecast
             Out-of-sample forecasts and results including confidence intervals.
+
+        Notes
+        -----
+        With an exact diffuse initialization (`use_exact_diffuse`), the
+        variance of a prediction is infinite as long as the observations that
+        it uses do not identify the diffuse states, for example with
+        ``dynamic=0``.
+
+        .. versionchanged:: 0.16.0
+
+           Before, these variances were finite and too small, and so were the
+           confidence intervals.
         """
         if start is None:
             start = 0
@@ -5834,7 +5862,9 @@ class MLEResults(_MLEResultsBase):
             Bartlett formula result, see section 7.2 in [1].
         acf_kwargs : dict, optional
             Optional dictionary of keyword arguments that are directly passed
-            on to the correlogram Matplotlib plot produced by plot_acf().
+            on to the correlogram Matplotlib plot produced by plot_acf(). The
+            default of ``missing`` is "conservative", which leaves out the
+            residuals of missing observations.
 
         Returns
         -------
@@ -5930,8 +5960,8 @@ class MLEResults(_MLEResultsBase):
         ax = fig.add_subplot(224)
         from statsmodels.graphics.tsaplots import plot_acf
 
-        if acf_kwargs is None:
-            acf_kwargs = {}
+        # The residuals of missing observations are NaN
+        acf_kwargs = {"missing": "conservative", **(acf_kwargs or {})}
         plot_acf(
             resid,
             ax=ax,
@@ -6336,8 +6366,16 @@ class PredictionResults(pred.PredictionResults):
 
     @property
     def se_mean(self):
-        # Replace negative values with np.nan to avoid a RuntimeWarning
+        # Scale tolerance to the largest one-step forecast error variance so
+        # rounding error around zero (which scales with the square of the data)
+        # is clamped across data scales without masking genuinely negative
+        # variances. 1e-12 leaves ~4 orders of magnitude above float64 machine
+        # epsilon for cancellation in Kalman filter covariance updates.
+        max_cov = np.nanmax(np.abs(self.prediction_results.results.forecasts_error_cov))
+        atol = 1e-12 * max_cov if np.isfinite(max_cov) and max_cov > 0 else 1e-12
+
         var_pred_mean = self.var_pred_mean.copy()
+        var_pred_mean[(var_pred_mean < 0) & np.isclose(var_pred_mean, 0, atol=atol)] = 0.0
         var_pred_mean[var_pred_mean < 0] = np.nan
         if var_pred_mean.ndim == 1:
             se_mean = np.sqrt(var_pred_mean)

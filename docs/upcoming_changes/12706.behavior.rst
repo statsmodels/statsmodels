@@ -1,0 +1,5 @@
+- ``DescStatUV.test_skew``, ``test_kurt`` and ``test_joint_skew_kurt`` start the
+  search over the mean and the variance also from weights that meet the
+  hypothesis. The search could stop at a local minimum without a warning, so
+  that the statistic was too large and the p-value too small. The limits of
+  ``ci_skew`` and ``ci_kurt`` can change as well. :pr:`12706`

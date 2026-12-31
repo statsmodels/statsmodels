@@ -2147,3 +2147,11 @@ def test_exog_oos_labels_series(option):
                 actual = res.forecast(3, exog=reordered)
             expected = res.forecast(3, exog=reordered.to_numpy())
     assert_allclose(actual, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("trend", ["n", "c"])
+def test_rsquared_zero_total_sum_of_squares(trend):
+    exog = np.random.default_rng(0).normal(size=(20, 1))
+    res = AutoReg(np.zeros(20), 0, trend=trend, exog=exog).fit()
+    with np.errstate(divide="ignore", invalid="ignore"):
+        assert np.isnan(res.rsquared)

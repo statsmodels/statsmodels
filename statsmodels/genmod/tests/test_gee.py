@@ -2453,6 +2453,188 @@ class TestGEE:
         with pytest.raises(ValueError, match="c is not a variable"):
             res.plot_distribution(ax=ax, exog_values=[{"c": 1.0}])
 
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    def test_nominal_plot_distribution_categorical(self, close_figures):
+        # The dummy variables of a categorical term have names with brackets
+        rng = np.random.default_rng(8127)
+        n = 600
+        data = pd.DataFrame({"g": rng.choice(list("abc"), n), "x": rng.normal(size=n)})
+        data["s"] = np.where(rng.uniform(size=n) < 0.4, "m", "f")
+        data["y"] = rng.integers(0, 3, n)
+        groups = np.repeat(np.arange(n // 4), 4)
+        res = gee.NominalGEE.from_formula("y ~ C(g) + C(s) + x", groups, data).fit()
+        coef = res.params.to_numpy().reshape(2, 5)
+
+        def prob(g_b, g_c, s_m):
+            # baseline-category logit, x at its mean
+            expval = np.exp(coef @ [1.0, g_b, g_c, s_m, data["x"].mean()])
+            return np.r_[expval, 1] / (1 + expval.sum())
+
+        s_mean = (data["s"] == "m").mean()
+        exog_values = [
+            {"C(g)[T.b]": 1, "C(g)[T.c]": 0},
+            {"C(g)[T.b]": 0, "C(g)[T.c]": 1, "C(s)[T.m]": 1},
+        ]
+        fig = res.plot_distribution(exog_values=exog_values)
+        lines = fig.axes[0].lines
+        assert_allclose(lines[0].get_ydata(), prob(1, 0, s_mean), rtol=1e-10)
+        assert_allclose(lines[1].get_ydata(), prob(0, 1, 1), rtol=1e-10)
+
+        # A name cut at the bracket is deprecated if it is that of one column
+        exog_values = [{"C(g)[T.b]": 0, "C(g)[T.c]": 0, "C(s)": 1}]
+        with pytest.warns(FutureWarning, match=r"Use C\(s\)\[T\.m\] instead"):
+            fig = res.plot_distribution(exog_values=exog_values)
+        assert_allclose(fig.axes[0].lines[0].get_ydata(), prob(0, 0, 1), rtol=1e-10)
+
+        # and ambiguous if it is that of several columns
+        with pytest.raises(ValueError, match=r"columns: C\(g\)\[T\.b\], C\(g\)\[T\.c\]"):
+            res.plot_distribution(exog_values=[{"C(g)": 1}])
+
+    @staticmethod
+    def _plot_distribution_data(ncat):
+        # covariates whose means are not 0, and a skewed offset, whose mean is
+        # neither 0 nor its median
+        rng = np.random.default_rng(3916)
+        n = 600
+        exog = rng.standard_normal((n, 2)) + [0.3, -0.2]
+        exog = pd.DataFrame(exog, columns=["a", "b"])
+        offset = rng.exponential(0.8, n)
+        latent = exog.to_numpy() @ [1.0, -0.5] + offset + rng.logistic(size=n)
+        cuts = np.quantile(latent, np.arange(1, ncat) / ncat)
+        endog = np.digitize(latent, cuts)
+        groups = np.repeat(np.arange(n // 4), 4)
+        return endog, exog, groups, offset
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    @pytest.mark.parametrize(
+        "link, cdf, ncat, use_offset",
+        [
+            (families.links.Logit, stats.logistic.cdf, 4, True),
+            (families.links.Probit, stats.norm.cdf, 4, False),
+            (families.links.Probit, stats.norm.cdf, 2, True),
+            (families.links.Cauchy, stats.cauchy.cdf, 4, True),
+        ],
+    )
+    def test_ordinal_plot_distribution_link_offset(
+        self, link, cdf, ncat, use_offset, close_figures
+    ):
+        # The probabilities are those of the link of the family, with the
+        # offset of the model at its mean
+        endog, exog, groups, offset = self._plot_distribution_data(ncat)
+        if not use_offset:
+            offset = None
+        family = families.Binomial(link())
+        res = gee.OrdinalGEE(endog, exog, groups, family=family, offset=offset).fit()
+        fig = res.plot_distribution(exog_values=[{}, {"a": 1.0}])
+
+        icept, slopes = res.params.values[: ncat - 1], res.params.values[ncat - 1 :]
+        off_mean = offset.mean() if use_offset else 0.0
+        a_mean, b_mean = exog.mean(axis=0)
+        rows = [[a_mean, b_mean], [1.0, b_mean]]
+        for line, x in zip(fig.axes[0].lines, rows, strict=True):
+            prob_gt = cdf(icept + np.dot(x, slopes) + off_mean)
+            assert_allclose(line.get_ydata(), -np.diff(np.r_[1, prob_gt, 0]))
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    @pytest.mark.parametrize("ncat", [2, 4])
+    def test_nominal_plot_distribution_offset(self, ncat, close_figures):
+        # The offset of the model, at its mean, is added to the linear
+        # predictors of all categories except the largest, the baseline
+        endog, exog, groups, offset = self._plot_distribution_data(ncat)
+        exog = tools.add_constant(exog)
+        res = gee.NominalGEE(endog, exog, groups, offset=offset).fit()
+        fig = res.plot_distribution(exog_values=[{}, {"a": 1.0}])
+
+        coef = res.params.values.reshape(ncat - 1, 3)
+        _, a_mean, b_mean = exog.mean(axis=0)
+        rows = [[1.0, a_mean, b_mean], [1.0, 1.0, b_mean]]
+        for line, x in zip(fig.axes[0].lines, rows, strict=True):
+            expval = np.exp(coef @ x + offset.mean())
+            assert_allclose(line.get_ydata(), np.r_[expval, 1] / (1 + expval.sum()))
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    def test_ordinal_plot_distribution_negative(self, close_figures):
+        # The constraint a_0 - a_1 = -0.5 on the intercepts of the thresholds
+        # makes P(y = 1) = P(y > 0) - P(y > 1) negative
+        endog, exog, groups, _ = self._plot_distribution_data(3)
+        constraint = (np.array([[1.0, -1.0, 0.0, 0.0]]), np.array([-0.5]))
+        res = gee.OrdinalGEE(endog, exog, groups, constraint=constraint).fit()
+        with pytest.warns(ValueWarning, match="probabilities are negative"):
+            fig = res.plot_distribution()
+        assert fig.axes[0].lines[0].get_ydata()[1] < 0
+
+    @staticmethod
+    def _plot_distribution_lines(model_class, data):
+        # data has the columns y, a, b, off and groups
+        model = model_class(
+            data["y"],
+            data[["a", "b"]],
+            data["groups"],
+            offset=data["off"],
+            missing="drop",
+        )
+        fig = model.fit().plot_distribution(exog_values=[{}, {"a": 1.0}])
+        return np.array([line.get_ydata() for line in fig.axes[0].lines])
+
+    @staticmethod
+    def _plot_distribution_frame():
+        # small non-negative integers, which all dtypes hold exactly
+        rng = np.random.default_rng(7351)
+        n = 400
+        data = pd.DataFrame(
+            {
+                "a": rng.integers(0, 2, n),
+                "b": rng.integers(0, 2, n),
+                "off": rng.integers(0, 2, n),
+            },
+            dtype=np.float64,
+        )
+        latent = data["a"] - 0.5 * data["b"] + data["off"] + rng.logistic(size=n)
+        data["y"] = np.digitize(latent, [0.0, 1.5])
+        data["groups"] = np.repeat(np.arange(n // 4), 4)
+        return data
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+    def test_plot_distribution_missing(self, model_class, close_figures):
+        # The means are those of the observations used in the fit, without
+        # those dropped for a missing covariate or offset
+        data = self._plot_distribution_frame()
+        data.loc[::7, "a"] = np.nan
+        data.loc[3::11, "off"] = np.nan
+        result = self._plot_distribution_lines(model_class, data)
+        expected = self._plot_distribution_lines(model_class, data.dropna())
+        assert_allclose(result, expected)
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    @pytest.mark.parametrize("dtype", [bool, np.int8, np.uint8, np.intp, np.float32])
+    def test_plot_distribution_dtypes(self, dtype, close_figures):
+        # The results are those of float64 data. OrdinalGEE and NominalGEE
+        # share the code that computes the means.
+        data = self._plot_distribution_frame()
+        expected = self._plot_distribution_lines(gee.OrdinalGEE, data)
+        data = data.astype({"a": dtype, "b": dtype, "off": dtype})
+        result = self._plot_distribution_lines(gee.OrdinalGEE, data)
+        # rtol: the means are computed in double precision for every dtype
+        assert_allclose(result, expected, rtol=1e-12)
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    def test_plot_distribution_nullable(self, nullable_dtype, close_figures):
+        data = self._plot_distribution_frame()
+        data.loc[::7, "a"] = np.nan
+        data.loc[3::11, "off"] = np.nan
+        expected = self._plot_distribution_lines(gee.OrdinalGEE, data)
+        data = data.astype(dict.fromkeys(["a", "b", "off"], nullable_dtype))
+        result = self._plot_distribution_lines(gee.OrdinalGEE, data)
+        assert_allclose(result, expected)
+
     def test_poisson(self):
         # library(gee)
         # Z = read.csv("results/gee_poisson_1.csv", header=FALSE)
@@ -3289,10 +3471,13 @@ class CheckConsistency:
             assert_allclose(res.cov_params_default, cov, rtol=rtol, atol=1e-10)
 
         # assert that we do not have a copy
-        assert_(res_robust.cov_params_default is res_robust.cov_robust)
-        assert_(res_naive.cov_params_default is res_naive.cov_naive)
-        assert_(res_robust_bc.cov_params_default is res_robust_bc.cov_robust_bc)
-        assert_(res_robust_kc.cov_params_default is res_robust_kc.cov_robust_kc)
+        for res, name in (
+            (res_robust, "cov_robust"),
+            (res_naive, "cov_naive"),
+            (res_robust_bc, "cov_robust_bc"),
+            (res_robust_kc, "cov_robust_kc"),
+        ):
+            assert res._results.cov_params_default is getattr(res._results, name)
 
         # check exception for misspelled cov_type
         with pytest.raises(ValueError):
@@ -3511,6 +3696,48 @@ def test_regularized_poisson():
     result = model.fit_regularized(0.0000001)
 
     assert_allclose(result.params, 0.7 * np.r_[0, 1, 0, -1, 0], rtol=0.01, atol=0.12)
+
+
+@pytest.mark.parametrize("scale", [None, "X2", 2.0])
+@pytest.mark.parametrize("family", [families.Gaussian(), families.Poisson()])
+def test_regularized_bse_no_penalty(family, scale):
+    # With a negligible penalty the estimates and the robust standard errors
+    # are those of fit, for every scale
+    rng = np.random.default_rng(20261229)
+    groups = np.repeat(np.arange(60), 4)
+    x = rng.normal(size=(240, 2))
+    effect = np.repeat(rng.normal(size=60), 4)
+    if isinstance(family, families.Gaussian):
+        y = x @ [1, 0.8] + 2 * effect + 3 * rng.normal(size=240)
+    else:
+        y = rng.poisson(np.exp(x @ [0.3, 0.2] + 0.5 * effect))
+    model = gee.GEE(
+        y, x, groups=groups, family=family, cov_struct=cov_struct.Exchangeable()
+    )
+    options = {"ztol": 0, "ctol": 1e-11, "update_assoc": 1}
+    res = model.fit_regularized(1e-14, scale=scale, **options)
+    expected = model.fit(scale=scale, ctol=1e-11)
+    assert_allclose(res.params, expected.params, rtol=1e-6)
+    assert_allclose(res.bse, expected.bse, rtol=1e-6)
+
+
+@pytest.mark.parametrize("factor", [0.01, 100])
+def test_regularized_bse_units(factor):
+    # In other units of y, with the penalty in the same units, the estimates
+    # and standard errors are multiplied by the factor
+    rng = np.random.default_rng(20261230)
+    groups = np.repeat(np.arange(60), 4)
+    x = rng.normal(size=(240, 3))
+    y = x @ [1, 0.8, 0] + rng.normal(size=240)
+    options = {"ztol": 0, "maxiter": 200}
+    res = gee.GEE(y, x, groups=groups).fit_regularized(
+        0.1, ctol=1e-10, eps=1e-6, **options
+    )
+    scaled = gee.GEE(factor * y, x, groups=groups).fit_regularized(
+        factor * 0.1, ctol=factor * 1e-10, eps=factor * 1e-6, **options
+    )
+    assert_allclose(scaled.params, factor * res.params, rtol=1e-6)
+    assert_allclose(scaled.bse, factor * res.bse, rtol=1e-6)
 
 
 def test_regularized_gaussian():
@@ -5217,6 +5444,70 @@ def test_margeff_numerical_derivative(margeff_independence):
         assert_allclose(marg.margeff, expected, rtol=1e-6)
 
 
+def _fit_margeff_offset(margeff_independence, name):
+    mod = margeff_independence["binomial" if name == "binomial" else "poisson"][0].model
+    family = families.Gaussian() if name == "gaussian" else mod.family
+    offset = np.linspace(-0.2, 1.5, len(mod.endog))
+    return gee.GEE(
+        mod.endog, mod.exog, mod.groups, family=family, offset=offset
+    ).fit()
+
+
+@pytest.mark.parametrize(
+    "name, method",
+    [("binomial", method) for method in ["dydx", "dyex", "eydx", "eyex"]]
+    + [("poisson", "dydx"), ("poisson", "dyex")]
+    + [("gaussian", "eydx"), ("gaussian", "eyex")],
+)
+def test_margeff_offset(margeff_independence, name, method):
+    # GH-2164, the offset was ignored
+    res = _fit_margeff_offset(margeff_independence, name)
+    with pytest.raises(NotImplementedError, match="Margins with offset"):
+        res.get_margeff(method=method)
+
+
+@pytest.mark.parametrize("at", ["overall", "mean", "all"])
+@pytest.mark.parametrize(
+    "name, method",
+    [
+        ("gaussian", "dydx"),
+        ("gaussian", "dyex"),
+        ("poisson", "eydx"),
+        ("poisson", "eyex"),
+    ],
+)
+def test_margeff_offset_no_effect(margeff_independence, name, method, at):
+    # the offset cancels: the effects are b, or b * x for the "ex" methods
+    res = _fit_margeff_offset(margeff_independence, name)
+    marg = res.get_margeff(at=at, method=method)
+    x = res.model.exog[:, 1:]
+    scale = x if method.endswith("ex") else np.ones_like(x)
+    if at != "all":
+        scale = scale.mean(0)
+        assert_allclose(marg.margeff_se, res.bse[1:] * scale, rtol=1e-6)
+    assert_allclose(marg.margeff, res.params[1:] * scale, rtol=1e-10)
+
+
+@pytest.mark.parametrize("name, method", [("gaussian", "dydx"), ("poisson", "eydx")])
+def test_margeff_offset_no_effect_discrete(margeff_independence, name, method):
+    # also for the discrete changes, whose standard errors are not available
+    res = _fit_margeff_offset(margeff_independence, name)
+    marg = res.get_margeff(at="all", method=method, dummy=True, count=True)
+    expected = np.tile(res.params[1:], (len(res.model.endog), 1))
+    assert_allclose(marg.margeff, expected, rtol=1e-10)
+
+
+def test_margeff_offset_zero(margeff_independence):
+    res = margeff_independence["binomial"][0]
+    mod = res.model
+    res_zero = gee.GEE(
+        mod.endog, mod.exog, mod.groups, family=mod.family, offset=np.zeros(300)
+    ).fit(cov_type="naive", ctol=1e-12)
+    assert_allclose(
+        res_zero.get_margeff().margeff, res.get_margeff().margeff, rtol=1e-10
+    )
+
+
 @pytest.mark.parametrize("dummy, count", [(True, False), (False, True), (True, True)])
 def test_margeff_dummy_count(margeff_independence, dummy, count):
     # discrete changes: the dummy from 0 to 1, and half the change of the
@@ -5302,7 +5593,7 @@ def test_margeff_dummy_count_binary_multicategory(
 
 @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
 def test_margeff_dummy_count_multicategory_offset(margeff_independence, model_class):
-    # with an offset of the user the discrete changes are not available, as
+    # with an offset of the user the marginal effects are not available, as
     # for a binomial GEE with an offset
     res_bin, _ = margeff_independence["binomial"]
     offset = np.linspace(-0.2, 0.2, len(res_bin.model.endog))
@@ -5311,8 +5602,8 @@ def test_margeff_dummy_count_multicategory_offset(margeff_independence, model_cl
     )
     assert_allclose(mod.offset, offset, rtol=1e-12)
     for res in [mod.fit(), mod_bin.fit()]:
-        for kwargs in [{"dummy": True}, {"count": True}]:
-            with pytest.raises(NotImplementedError, match="offset and exposure"):
+        for kwargs in [{}, {"dummy": True}, {"count": True}]:
+            with pytest.raises(NotImplementedError, match="Margins with offset"):
                 res.get_margeff(**kwargs)
 
 
@@ -5680,7 +5971,7 @@ def test_fay_graubard_saws(fg_mbn_ref, data_name, endog, corstr):
     assert_equal(res.cov_type, "fay_graubard")
     assert_allclose(res.cov_params(), cov, rtol=1e-9, atol=1e-12)
     assert_allclose(res.standard_errors("fay_graubard"), np.sqrt(np.diag(cov)))
-    assert res.cov_params_default is res.cov_robust_fg
+    assert res._results.cov_params_default is res._results.cov_robust_fg
 
 
 def test_fay_graubard_weights():
@@ -5800,7 +6091,7 @@ def test_morel_bokossa_neerchal_geesmv(fg_mbn_ref, data_name, endog, corstr):
     assert_equal(res.cov_type, "morel_bokossa_neerchal")
     assert_allclose(np.diag(res.cov_params()), var, rtol=1e-9)
     assert_allclose(res.standard_errors("morel_bokossa_neerchal"), np.sqrt(var))
-    assert res.cov_params_default is res.cov_robust_mbn
+    assert res._results.cov_params_default is res._results.cov_robust_mbn
 
 
 def test_morel_bokossa_neerchal_constraint():
@@ -7048,3 +7339,45 @@ def test_nominal_get_prediction_mean(regularized, which):
 
     average = res.get_prediction(which="mean", average=True)
     assert_allclose(average.predicted, probs(params).mean(), rtol=1e-12)
+
+
+@pytest.mark.parametrize("scale", [None, "X2", 2.5])
+def test_scalar_results_are_python_scalars(scale):
+    rng = np.random.default_rng(0)
+    x = np.column_stack([np.ones(40), rng.normal(size=(40, 2))])
+    y = x.sum(1) + rng.normal(size=40)
+    groups = np.repeat(np.arange(10), 4)
+    mod = gee.GEE(y, x, groups, constraint=(np.array([[0, 0, 1.0]]), np.zeros(1)))
+    res = mod.fit(scale=scale)
+    assert type(res.scale) is float
+    assert type(res.score_norm) is float
+    assert type(res.converged) is bool
+    assert [type(v) for v in res.model.qic(res.params, 1.0, res.cov_params())] == (
+        [float] * 3
+    )
+    assert type(res.cic(scale=1.0)) is float
+
+    full = gee.GEE(y, x, groups)
+    full.fit(scale=scale)
+    sub = gee.GEE(y, x[:, :2], groups).fit(scale=scale)
+    for test in (res.score_test(), full.compare_score_test(sub)):
+        assert type(test["statistic"]) is float
+        assert type(test["p-value"]) is float
+        assert type(test["df"]) is int
+
+
+def test_global_odds_ratio_zero_expected_value(monkeypatch):
+    # the update divides by the odds ratio of the expected values
+    rng = np.random.default_rng(0)
+    va = cov_struct.GlobalOddsRatio("ordinal")
+    model = gee.OrdinalGEE(
+        rng.integers(0, 3, 60),
+        rng.normal(size=(60, 1)),
+        np.repeat(range(20), 3),
+        cov_struct=va,
+    )
+    res = model.fit(maxiter=2)
+    monkeypatch.setattr(va, "pooled_odds_ratio", lambda tables: 0.0)
+    with np.errstate(divide="ignore"), pytest.warns(ConvergenceWarning, match="inf"):
+        va.update(res.params)
+    assert va.dep_params == 1.0

@@ -63,8 +63,12 @@ from statsmodels.formula._manager import FormulaManager, _match_constraint_label
 from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.genmod import cov_struct as cov_structs, families
 from statsmodels.genmod.families import varfuncs
-from statsmodels.genmod.families.links import Link
-from statsmodels.genmod.generalized_linear_model import GLM, GLMResults
+from statsmodels.genmod.families.links import Identity, Link, Log
+from statsmodels.genmod.generalized_linear_model import (
+    GLM,
+    GLMResults,
+    GLMResultsWrapper,
+)
 from statsmodels.graphics._regressionplots_doc import (
     _plot_added_variable_doc,
     _plot_ceres_residuals_doc,
@@ -588,6 +592,14 @@ _gee_results_doc = """
         norm of the score at the end of the iterative estimation.
     bse : ndarray
         The standard errors of the fitted GEE parameters.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       With pandas data, the residuals, ``mu``, ``null``, the covariances of
+       the parameter estimates and the result of ``standard_errors`` are
+       pandas objects, as ``resid`` and ``bse``. They were arrays.
 """
 
 _gee_example = """
@@ -1390,7 +1402,11 @@ class GEE(GLM):
         score_df = len(score2)
         # 1 - chi2.cdf(score_statistic, score_df) loses the upper tail
         score_pvalue = chi2.sf(score_statistic, score_df)
-        return {"statistic": score_statistic, "df": score_df, "p-value": score_pvalue}
+        return {
+            "statistic": float(score_statistic),
+            "df": score_df,
+            "p-value": float(score_pvalue),
+        }
 
     def estimate_scale(self):
         """
@@ -1409,7 +1425,7 @@ class GEE(GLM):
             ):
                 return 1.0
         elif is_float_like(self.scaletype):
-            return np.array(float(self.scaletype))
+            return float(self.scaletype)
 
         endog = self.endog_li
         cached_means = self.cached_means
@@ -1434,7 +1450,7 @@ class GEE(GLM):
 
         scale /= fsum * (nobs - self.ddof_scale) / float(nobs)
 
-        return scale
+        return float(scale)
 
     def mean_deriv(self, exog, lin_pred):
         """
@@ -2048,8 +2064,8 @@ class GEE(GLM):
         # attributes not needed during results__init__
         results.fit_history = self._fit_history
         self.fit_history = defaultdict(list)
-        results.score_norm = del_params
-        results.converged = del_params < ctol
+        results.score_norm = float(del_params)
+        results.converged = bool(del_params < ctol)
         results.cov_struct = self.cov_struct
         results.params_niter = params_niter
         results.first_dep_update = first_dep_update
@@ -2116,7 +2132,6 @@ class GEE(GLM):
             warnings.warn(
                 msg, SingularMatrixWarning, stacklevel=_stacklevel_outside_statsmodels()
             )
-        hm *= self.estimate_scale()
 
         return update, hm
 
@@ -2193,6 +2208,11 @@ class GEE(GLM):
         Notes
         -----
         This implementation assumes that the link is canonical.
+
+        .. versionchanged:: 0.16.0
+           The standard errors do not depend on the scale parameter. They were
+           divided by the scale, and so were wrong unless it was 1, for example
+           with the Gaussian family.
 
         .. versionchanged:: 0.16.0
            A model with a ``constraint`` raises ``NotImplementedError``.
@@ -2351,9 +2371,9 @@ class GEE(GLM):
         # 1 - chi2.cdf(score_statistic, score_df) loses the upper tail
         score_pvalue = chi2.sf(score_statistic, score_df)
         self.score_test_results = {
-            "statistic": score_statistic,
+            "statistic": float(score_statistic),
             "df": score_df,
-            "p-value": score_pvalue,
+            "p-value": float(score_pvalue),
         }
 
         mean_params = self.constraint.unpack_param(mean_params)
@@ -2444,7 +2464,7 @@ class GEE(GLM):
 
         means = np.concatenate(means)
 
-        return params, means, np.trace(np.dot(omega, cov_params))
+        return params, means, float(np.trace(np.dot(omega, cov_params)))
 
     def qic(self, params, scale, cov_params, n_step=1000):
         """
@@ -2531,7 +2551,7 @@ class GEE(GLM):
 
         from scipy.integrate import trapezoid
 
-        ql = trapezoid(qv, dx=xv[1] - xv[0])
+        ql = float(trapezoid(qv, dx=xv[1] - xv[0]))
 
         # the number of parameters that are not fixed by a constraint
         qicu = -2 * ql + 2 * len(params)
@@ -3205,6 +3225,14 @@ class GEEResults(GLMResults):
            thresholds ``c``. They are not available for such a model with an
            offset.
 
+        .. versionchanged:: 0.16.0
+
+           A model with an ``offset`` raises ``NotImplementedError`` if the
+           marginal effects depend on the offset. The offset was ignored, so
+           that these effects were those of an offset of zero. The effects
+           that do not depend on it are still available: "dydx" and "dyex"
+           with an identity link, and "eydx" and "eyex" with a log link.
+
         Parameters
         ----------
         at : {"overall", "mean", "median", "zero", "all"}, optional
@@ -3267,6 +3295,13 @@ class GEEResults(GLMResults):
         intervals use the t distribution with ``df_resid_inference``
         degrees of freedom, as for the parameters.
         """
+        if np.any(self.model.offset):
+            # The offset cancels in changes of a linear mean, and in changes
+            # of the log of an exponential mean
+            link = self.model.family.link
+            no_effect = Log if "ey" in str(method).lower() else Identity
+            if not isinstance(link, no_effect):
+                raise NotImplementedError("Margins with offset are not available.")
 
         if self.model.constraint is not None:
             warnings.warn(
@@ -3408,10 +3443,25 @@ class GEEResults(GLMResults):
 
 
 class GEEResultsWrapper(lm.RegressionResultsWrapper):
-    _attrs = {
-        "centered_resid": "rows",
-    }
+    # GEEResults inherits from GLMResults
+    _attrs = wrap.union_dicts(
+        GLMResultsWrapper._attrs,
+        {
+            "centered_resid": "rows",
+            "resid_centered": "rows",
+            "cov_naive": "cov",
+            "cov_robust": "cov",
+            "cov_robust_bc": "cov",
+            "cov_robust_kc": "cov",
+            "cov_robust_fg": "cov",
+            "cov_robust_mbn": "cov",
+        },
+    )
     _wrap_attrs = wrap.union_dicts(lm.RegressionResultsWrapper._wrap_attrs, _attrs)
+    _methods = {"standard_errors": "columns"}
+    _wrap_methods = wrap.union_dicts(
+        lm.RegressionResultsWrapper._wrap_methods, _methods
+    )
 
 
 wrap.populate_wrapper(GEEResultsWrapper, GEEResults)
@@ -3432,6 +3482,16 @@ class _MulticategoryGEEResults(GEEResults):
             else:
                 exog = np.asarray(exog)[:, None]
         return super()._transform_predict_exog(exog, transform=transform)
+
+    def _exog_offset_means(self):
+        # The means of the covariates and of the offset over the observations
+        # used in the fit, for plot_distribution. The offset is None if the
+        # model has none.
+        exog, offset = self.model._exog_fit()
+        exog = array_like(exog, "exog", ndim=2)
+        if offset is not None:
+            offset = array_like(offset, "offset", ndim=1).mean()
+        return exog.mean(0), offset
 
 
 def _drop_scale_params_doc(doc):
@@ -4051,6 +4111,12 @@ class OrdinalGEEResults(_MulticategoryGEEResults):
            ``I(x ** 2)``, is no longer taken for the intercept of a
            threshold, which raised a ``ValueError``.
 
+        .. versionchanged:: 0.16.0
+
+           The probabilities use the link function of the family and the
+           offset of the model. The logistic function was used for every
+           link, and the offset was ignored.
+
         Parameters
         ----------
         ax : matplotlib.axes.Axes, optional
@@ -4062,7 +4128,7 @@ class OrdinalGEEResults(_MulticategoryGEEResults):
             fixed.  The values P(endog=y | exog) are plotted for all
             possible values of y, at the given exog value.  Variables
             not included in a dictionary are held fixed at the mean
-            value.
+            value, and so is the offset of the model, if it has one.
 
         Returns
         -------
@@ -4105,9 +4171,9 @@ class OrdinalGEEResults(_MulticategoryGEEResults):
                 {},
             ]
 
-        exog_means = self.model.exog.mean(0)
-        # The intercepts of the thresholds are the first columns
-        ix_icept = list(range(len(self.model.endog_values) - 1))
+        exog_means, offset = self._exog_offset_means()
+        # The names of the covariates follow those of the thresholds
+        exog_names = self.model.exog_names[self.model.ncut :]
 
         for ev in exog_values:
 
@@ -4115,32 +4181,15 @@ class OrdinalGEEResults(_MulticategoryGEEResults):
                 if k not in self.model.exog_names:
                     raise ValueError(f"{k} is not a variable in the model")
 
-            # Get the fitted probability for each level, at the given
-            # covariate values.
-            pr = []
-            for j in ix_icept:
+            # User-specified values, the other covariates at their means
+            exog = exog_means.copy()
+            for i, vn in enumerate(exog_names):
+                if vn in ev:
+                    exog[i] = ev[vn]
 
-                xp = np.zeros_like(self.params)
-                xp[j] = 1.0
-                for i, vn in enumerate(self.model.exog_names):
-                    if i in ix_icept:
-                        continue
-                    # User-specified value
-                    if vn in ev:
-                        xp[i] = ev[vn]
-                    # Mean value
-                    else:
-                        xp[i] = exog_means[i]
+            prob = self.model.predict(self.params, exog=exog[None, :], offset=offset)
 
-                p = 1 / (1 + np.exp(-np.dot(xp, self.params)))
-                pr.append(p)
-
-            pr.insert(0, 1)
-            pr.append(0)
-            pr = np.asarray(pr)
-            prd = -np.diff(pr)
-
-            ax.plot(self.model.endog_values, prd, "o-")
+            ax.plot(self.model.endog_values, prob[0], "o-")
 
         ax.set_xlabel("Response value")
         ax.set_ylabel("Probability")
@@ -4867,6 +4916,31 @@ class NominalGEEResults(_MulticategoryGEEResults):
         base = (1 - endog.sum(1)) / (1 - prob.sum(1))
         return (endog / prob - base[:, None]).ravel()
 
+    @staticmethod
+    def _exog_name_index(name, exog_names):
+        # The position of a covariate given in exog_values of
+        # plot_distribution
+        if name in exog_names:
+            return exog_names.index(name)
+
+        # Names used to be cut at the first "["
+        full_names = [x for x in exog_names if x.split("[")[0] == name]
+        if not full_names:
+            raise ValueError(f"{name} is not a variable in the model")
+        if len(full_names) > 1:
+            raise ValueError(
+                f"{name} is not a variable in the model. Use the names of its "
+                f"columns: {', '.join(full_names)}"
+            )
+        warnings.warn(
+            f"{name} is not the full name of a variable in the model. Use "
+            f"{full_names[0]} instead. This will raise after statsmodels 0.18 "
+            "is released.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return exog_names.index(full_names[0])
+
     def plot_distribution(self, ax=None, exog_values=None):
         """
         Plot the fitted probabilities of endog in an nominal model,
@@ -4879,6 +4953,24 @@ class NominalGEEResults(_MulticategoryGEEResults):
            held fixed at their mean divided by the number of categories
            minus one.
 
+        .. versionchanged:: 0.16.0
+
+           The probabilities include the offset of the model, which was
+           ignored.
+
+        .. versionchanged:: 0.16.0
+
+           The keys of the dictionaries in ``exog_values`` are the full
+           names of the covariates, such as ``"C(g)[T.b]"``. The names were
+           cut at the first ``[``, so that only ``"C(g)"`` was accepted, and
+           it set the first of the columns with that name. ``"C(g)"`` now
+           raises a ``ValueError`` if there are several such columns.
+
+        .. deprecated:: 0.16.0
+
+           A name cut at the first ``[`` is deprecated if one column has it,
+           and will raise after statsmodels 0.18 is released.
+
         Parameters
         ----------
         ax : matplotlib.axes.Axes, optional
@@ -4890,7 +4982,10 @@ class NominalGEEResults(_MulticategoryGEEResults):
             fixed.  The values P(endog=y | exog) are plotted for all
             possible values of y, at the given exog value.  Variables
             not included in a dictionary are held fixed at the mean
-            value.
+            value, and so is the offset of the model, if it has one.  The
+            names are those of the columns of the design, so that a
+            categorical term of a formula has one name per dummy variable,
+            such as ``"C(g)[T.b]"``.
 
         Returns
         -------
@@ -4933,34 +5028,19 @@ class NominalGEEResults(_MulticategoryGEEResults):
                 {},
             ]
 
-        link = self.model.family.link.inverse
-        ncut = self.model.family.ncut
-
-        k = int(self.model.exog.shape[1] / ncut)
-        # The first of the ncut rows of an observation holds its covariates
-        # in the first k columns
-        exog_means = self.model.exog[::ncut, 0:k].mean(0)
-        exog_names = self.model.exog_names[0:k]
-        exog_names = [x.split("[")[0] for x in exog_names]
-
-        params = np.reshape(self.params, (ncut, len(self.params) // ncut))
+        exog_means, offset = self._exog_offset_means()
+        exog_names = [str(x) for x in self.model._exog_orig_names()]
 
         for ev in exog_values:
 
             exog = exog_means.copy()
 
             for k in ev.keys():
-                if k not in exog_names:
-                    raise ValueError(f"{k} is not a variable in the model")
+                exog[self._exog_name_index(k, exog_names)] = ev[k]
 
-                ii = exog_names.index(k)
-                exog[ii] = ev[k]
+            prob = self.model.predict(self.params, exog=exog[None, :], offset=offset)
 
-            lpr = np.dot(params, exog)
-            pr = link(lpr)
-            pr = np.r_[pr, 1 - pr.sum()]
-
-            ax.plot(self.model.endog_values, pr, "o-")
+            ax.plot(self.model.endog_values, prob[0], "o-")
 
         ax.set_xlabel("Response value")
         ax.set_ylabel("Probability")

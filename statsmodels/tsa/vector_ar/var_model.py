@@ -12,6 +12,7 @@ from statsmodels.compat.pandas import deprecate_kwarg
 from statsmodels.compat.python import lrange
 
 from collections import defaultdict
+from copy import copy
 from io import StringIO
 import warnings
 
@@ -22,7 +23,11 @@ from scipy import stats
 import statsmodels.base.wrapper as wrap
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.iolib.table import SimpleTable
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import (
+    _python_scalars,
+    _returns_python_scalars,
+    cache_readonly,
+)
 from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools._validation import (
     array_like,
@@ -131,7 +136,7 @@ def is_stable(coefs, verbose=False):
         for val in np.abs(eigs):
             print(val)
 
-    return (np.abs(eigs) < 1).all()
+    return bool((np.abs(eigs) < 1).all())
 
 
 def var_acf(coefs, sig_u, nlags=None):
@@ -373,6 +378,7 @@ def forecast_interval(y, coefs, trend_coefs, sig_u, steps=5, alpha=0.05, exog=1)
     return ForecastInterval(point_forecast, forc_lower, forc_upper)
 
 
+@_returns_python_scalars
 def var_loglike(resid, omega, nobs):
     r"""
     Returns the value of the VAR(p) log-likelihood
@@ -666,7 +672,8 @@ class LagOrderResults:
     def __init__(self, ics, selected_orders, vecm=False):
         self.title = ("VECM" if vecm else "VAR") + " Order Selection"
         self.title += " (* highlights the minimums)"
-        self.ics = ics
+        self.ics = {key: _python_scalars(list(val)) for key, val in ics.items()}
+        selected_orders = {key: int(val) for key, val in selected_orders.items()}
         self.selected_orders = selected_orders
         self.vecm = vecm
         self.aic = selected_orders["aic"]
@@ -933,6 +940,14 @@ class VAR(TimeSeriesModel):
            first fit. Each fit added the regressor names again, which made
            the model's ``exog_names`` wrong and pandas results raise an
            error.
+
+        .. versionchanged:: 0.16.0
+
+           The ``model`` of the results is a copy, which shares the data
+           arrays with this model. It was this model, whose regressor names
+           each fit replaces, so that a later fit with another lag order or
+           trend gave the pandas ``params``, ``bse`` and other results of an
+           earlier fit wrong labels or made them raise an error.
         """
         # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
         # and overflows there
@@ -999,6 +1014,15 @@ class VAR(TimeSeriesModel):
             (self.data.xnames, self.data.ynames)
         )
         return self._estimate_var(lags, trend=trend)
+
+    def _copy_for_results(self):
+        # fit changes nobs, k_trend and the names in the data of the model.
+        # The results need those of their own fit, so they get a copy that
+        # shares the arrays. The names are in the cache of the data.
+        model = copy(self)
+        model.data = copy(self.data)
+        model.data._cache = self.data._cache.copy()
+        return model
 
     def _estimate_var(self, lags, offset=0, trend="c", warn_singular=True):
         """
@@ -1096,7 +1120,7 @@ class VAR(TimeSeriesModel):
             names=self.endog_names,
             trend=trend,
             dates=self.data.dates,
-            model=self,
+            model=self._copy_for_results(),
             exog=self.exog,
         )
         varfit._rank_deficient = rank_deficient
@@ -1783,6 +1807,8 @@ class VARResults(VARProcess):
         Order of VAR process
     k_trend : int
     model : VAR
+        A copy of the model that was fit, with the regressor names of this
+        fit.
     names : list of str
         variable names
     neqs : int
@@ -1984,6 +2010,10 @@ class VARResults(VARProcess):
     def resid_corr(self):
         """
         Centered residual correlation matrix
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
         """
         return self.resid_acorr(0)[0]
 
@@ -2070,13 +2100,25 @@ class VARResults(VARProcess):
 
     @cache_readonly
     def stderr_endog_lagged(self):
-        """Stderr_endog_lagged"""
+        """
+        Standard errors of the lagged endogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         start = self.k_exog
         return self.stderr[start:]
 
     @cache_readonly
     def stderr_dt(self):
-        """Stderr_dt"""
+        """
+        Standard errors of the deterministic terms and exogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         end = self.k_exog
         return self.stderr[:end]
 
@@ -2090,13 +2132,25 @@ class VARResults(VARProcess):
 
     @cache_readonly
     def tvalues_endog_lagged(self):
-        """tvalues_endog_lagged"""
+        """
+        t-statistics of the lagged endogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         start = self.k_exog
         return self.tvalues[start:]
 
     @cache_readonly
     def tvalues_dt(self):
-        """tvalues_dt"""
+        """
+        t-statistics of the deterministic terms and exogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         end = self.k_exog
         return self.tvalues[:end]
 
@@ -2110,13 +2164,25 @@ class VARResults(VARProcess):
 
     @cache_readonly
     def pvalues_endog_lagged(self):
-        """pvalues_endog_lagged"""
+        """
+        p-values of the lagged endogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         start = self.k_exog
         return self.pvalues[start:]
 
     @cache_readonly
     def pvalues_dt(self):
-        """pvalues_dt"""
+        """
+        p-values of the deterministic terms and exogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         end = self.k_exog
         return self.pvalues[:end]
 
@@ -2959,7 +3025,12 @@ class VARResults(VARProcess):
         else:
             fpe = np.inf
 
-        return {"aic": aic, "bic": bic, "hqic": hqic, "fpe": fpe}
+        return {
+            "aic": float(aic),
+            "bic": float(bic),
+            "hqic": float(hqic),
+            "fpe": float(fpe),
+        }
 
     @property
     def aic(self):
@@ -3011,6 +3082,7 @@ class VARResultsWrapper(wrap.ResultsWrapper):
         "params": "columns_eq",
         "pvalues": "columns_eq",
         "tvalues": "columns_eq",
+        "resid_corr": "cov_eq",
         "sigma_u": "cov_eq",
         "sigma_u_mle": "cov_eq",
         "stderr": "columns_eq",
@@ -3018,6 +3090,16 @@ class VARResultsWrapper(wrap.ResultsWrapper):
     _wrap_attrs = wrap.union_dicts(TimeSeriesResultsWrapper._wrap_attrs, _attrs)
     _methods = {"conf_int": "multivariate_confint"}
     _wrap_methods = wrap.union_dicts(TimeSeriesResultsWrapper._wrap_methods, _methods)
+
+    def __getattribute__(self, attr):
+        # The parts of a labelled result have the labels of their rows
+        name, _, part = attr.partition("_")
+        if name in ("stderr", "tvalues", "pvalues") and part in ("dt", "endog_lagged"):
+            value = super().__getattribute__(name)
+            if isinstance(value, pd.DataFrame):
+                k_exog = self.k_exog
+                return value.iloc[:k_exog] if part == "dt" else value.iloc[k_exog:]
+        return super().__getattribute__(attr)
 
 
 wrap.populate_wrapper(VARResultsWrapper, VARResults)

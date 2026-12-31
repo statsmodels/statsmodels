@@ -42,10 +42,32 @@ from functools import cache, partial
 
 import numpy as np
 from scipy import stats
+from scipy.interpolate import interp1d
 
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._validation import array_like, string_like
 
 from .tabledist import TableDist
+
+
+class _LillieforsTable(TableDist):
+    """
+    TableDist that interpolates the log critical values linearly in log(size)
+
+    The critical values are close to proportional to 1 / sqrt(size), so linear
+    interpolation in size gives values that are too large between the sizes in
+    the table.
+    """
+
+    @cache_readonly
+    def polyn(self):
+        log_size = np.log(self.size)
+
+        def interpolator(crit):
+            log_crit = interp1d(log_size, np.log(crit))
+            return lambda n: np.exp(log_crit(np.log(n)))
+
+        return [interpolator(crit) for crit in self.crit_table.T]
 
 
 def _make_asymptotic_function(params):
@@ -74,6 +96,7 @@ def _make_asymptotic_function(params):
     return f
 
 
+@_returns_python_scalars
 def ksstat(x, cdf, alternative="two-sided", args=()):
     """
     Calculate statistic for the Kolmogorov-Smirnov test for goodness of fit
@@ -191,10 +214,11 @@ def get_lilliefors_table(dist="norm"):
     asym_params = np.array([acv_data[key] for key in sorted(acv_data)])
     asymp_fn = _make_asymptotic_function(asym_params[::-1])
 
-    lf = TableDist(alpha, size, crit_lf, asymptotic=asymp_fn)
+    lf = _LillieforsTable(alpha, size, crit_lf, asymptotic=asymp_fn)
     return lf
 
 
+@_returns_python_scalars
 def pval_lf(d_max, n):
     """
     Approximate pvalues for Lilliefors test
@@ -243,6 +267,7 @@ def pval_lf(d_max, n):
     return pval
 
 
+@_returns_python_scalars
 def kstest_fit(x, dist="norm", pvalmethod="table"):
     """
     Test assumed normal or exponential distribution using Lilliefors' test
@@ -280,9 +305,10 @@ def kstest_fit(x, dist="norm", pvalmethod="table"):
     where cv_alpha is the critical value for a test with size alpha,
     b_alpha is an alpha-specific intercept term and c[1] and c[2] are
     coefficients that are shared across all alphas.
-    Values in the table are linearly interpolated. Values outside the
-    range are returned as bounds, 0.990 for large and 0.001 for small
-    pvalues.
+    Between the sample sizes in the table, the logs of the critical values
+    are linearly interpolated in log(n). The pvalue is then linearly
+    interpolated between the critical values. Values outside the range are
+    returned as bounds, 0.990 for large and 0.001 for small pvalues.
 
     For implementation details, see lilliefors_critical_value_simulation.py in
     the test directory.
@@ -292,6 +318,13 @@ def kstest_fit(x, dist="norm", pvalmethod="table"):
        Complex ``x`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+    .. versionchanged:: 0.16.0
+
+       The critical values are interpolated in logs between the sample sizes
+       in the table. They were interpolated linearly in the sample size, which
+       gave pvalues that were too large, for example about 0.07 instead of
+       0.05 for 150 observations.
     """
     dist = string_like(dist, "dist", options=("norm", "exp"))
     pvalmethod = string_like(pvalmethod, "pvalmethod", options=("approx", "table"))

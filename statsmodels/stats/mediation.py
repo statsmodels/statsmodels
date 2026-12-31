@@ -20,9 +20,34 @@ import inspect
 
 import numpy as np
 import pandas as pd
+from scipy import sparse
 
 from statsmodels.graphics.utils import maybe_name_or_idx
+from statsmodels.regression.mixed_linear_model import VCSpec
 from statsmodels.tools.rng_qrng import check_random_state
+
+
+def _resample_exog_vc(model, rows):
+    """
+    Variance components of a MixedLM for the resampled rows
+
+    The design matrices are split by group, with the rows of a group in the
+    order of the data.
+    """
+    exog_vc = model.exog_vc
+    groups = np.asarray(model.groups)[rows]
+    position = np.empty(len(groups), dtype=int)
+    for ix in model.row_indices.values():
+        position[ix] = np.arange(len(ix))
+    drawn = [position[rows[groups == group]] for group in model.group_labels]
+    # a group without any resampled row is not part of the new model
+    keep = [i for i, ix in enumerate(drawn) if len(ix) > 0]
+    mats = [
+        [(m[i].tocsr() if sparse.issparse(m[i]) else m[i])[drawn[i]] for i in keep]
+        for m in exog_vc.mats
+    ]
+    colnames = [[names[i] for i in keep] for names in exog_vc.colnames]
+    return VCSpec(exog_vc.names, colnames, mats)
 
 
 class Mediation:
@@ -328,10 +353,15 @@ class Mediation:
                 ii = rng.integers(0, len(endog), len(endog))
             endog = endog[ii]
             exog = exog[ii, :]
-            # The weights of a WLS model follow the resampled rows. OLS has no
-            # weights argument, so it is not affected.
-            if "weights" in init_kwargs:
-                init_kwargs["weights"] = init_kwargs["weights"][ii]
+            # The other inputs by observation follow the resampled rows. Those
+            # of GLM, GEE and ProcessMLE are not all listed in _row_inputs.
+            extra = ("n_trials", "dep_data", "exog_scale", "exog_smooth", "exog_noise")
+            for key in (*model._row_inputs, *extra):
+                value = init_kwargs.get(key)
+                if np.ndim(value) > 0:
+                    init_kwargs[key] = np.asarray(value)[ii]
+            if "exog_vc" in init_kwargs and model.exog_vc.names:
+                init_kwargs["exog_vc"] = _resample_exog_vc(model, ii)
         outcome_model = klass(endog, exog, **init_kwargs)
         return outcome_model.fit(**fit_kwargs)
 
@@ -354,7 +384,13 @@ class Mediation:
 
                 For WLS models, the bootstrap now resamples the weights
                 with the observations. Previously the weights stayed in
-                their original order.
+                their original order. The same applies to the other inputs
+                with one row for each observation, such as the offset,
+                exposure and weights of a GLM, a discrete model or a GEE,
+                the number of trials of a GLM, and the groups, ``exog_re``
+                and variance components of a MixedLM. The bootstrap of a
+                PHReg or GEE model without weights no longer raises a
+                ``TypeError``.
         n_rep : int, optional
             The number of simulation replications.
         rng : int, array_like of int, numpy.random.Generator, numpy.random.RandomState, optional
@@ -368,6 +404,24 @@ class Mediation:
         -------
         MediationResults
             Results of the mediation analysis.
+
+        Notes
+        -----
+        The bootstrap draws single observations, also if the model has groups.
+        They are drawn from all groups together: each drawn observation keeps
+        its group, and a group without any drawn observation is left out.
+        Whole groups are not resampled. The intervals do not contain the
+        variation between the groups, so they can be far too narrow if the
+        exposure is constant within the groups. The parametric method takes
+        this variation from the covariance of the estimated parameters.
+
+        An observation can be drawn more than once, and then the times within
+        its group are not distinct. The bootstrap therefore raises an error for
+        ``GEE`` with ``Autoregressive(grid=False)``, the default of
+        ``Autoregressive``, and often for ``ProcessMLE``. It also raises an
+        error for ``GEE`` with ``Equivalence``.
+        ``GLS``, ``GLSAR``, ``OrdinalGEE``, ``NominalGEE`` and ``GEE`` with a
+        `constraint` raise an error with both methods.
         """
 
         rng = check_random_state(rng)

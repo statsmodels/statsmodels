@@ -1097,6 +1097,12 @@ class FactorResults:
             `reg`. 'ols' and 'gls' are unofficial, unverified methods, see
             Notes.
 
+            .. versionchanged:: 0.16.0
+
+               'ols' regresses the data on the loadings. Before, the result
+               was also multiplied by the correlation matrix of the factors,
+               which was wrong after an oblique rotation.
+
         Returns
         -------
         coeff_matrix : ndarray
@@ -1115,7 +1121,6 @@ class FactorResults:
         statsmodels.multivariate.factor.FactorResults.factor_scoring
         """
         L = self.loadings
-        # TODO: check row versus column convention for T
         uni = 1 - self.communality  # self.uniqueness
         method = string_like(
             method, "method", options=("bartlett", "regression", "reg", "ols", "gls")
@@ -1129,9 +1134,9 @@ class FactorResults:
             # if orthogonal then corr_f is just eye
             s_mat = corr_f.dot(L.T.dot(np.linalg.inv(corr))).T
         elif method == "ols":
-            # not verified
-            corr_f = self._corr_factors()
-            s_mat = corr_f.dot(np.linalg.pinv(L)).T
+            # least squares regression on the loadings, which does not
+            # depend on the correlation of the factors
+            s_mat = np.linalg.pinv(L).T
         else:  # method == "gls"
             # not verified
             # s_mat = np.linalg.inv(1*np.eye(L.shape[1]) + L.T.dot(L/(uni[:,None])))
@@ -1158,6 +1163,11 @@ class FactorResults:
             Method to use for factor scoring.
             'regression' can be abbreviated to `reg`. 'ols' and 'gls' are
             unofficial, unverified methods, see Notes.
+
+            .. versionchanged:: 0.16.0
+
+               The 'ols' scores after an oblique rotation changed, see
+               :meth:`factor_score_params`.
         transform : bool, optional
             If transform is true and endog is provided, then it will be
             standardized using mean and scale of original data, which has to

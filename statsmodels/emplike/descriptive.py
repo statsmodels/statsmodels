@@ -15,6 +15,7 @@ References
 Owen, A. (2001). "Empirical Likelihood." Chapman and Hall
 """
 
+import functools
 import itertools
 import numbers
 from typing import NamedTuple
@@ -23,9 +24,11 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import optimize
+from scipy.special import logsumexp
 from scipy.stats import chi2, kurtosis, norm, skew
 
 from statsmodels.graphics import utils
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -332,6 +335,73 @@ def _inside_hull(est_vect):
     """
     # a margin below the precision of the solution counts as the boundary
     return _hull_margin(est_vect) > np.sqrt(np.finfo(float).eps)
+
+
+def _bracket_limit(stat, estimate, bound):
+    """
+    Move a bound outward until it brackets a confidence limit
+
+    Parameters
+    ----------
+    stat : callable
+        The statistic less the critical value, a function of the parameter.
+    estimate : float
+        The estimate of the parameter, where `stat` is negative.
+    bound : float
+        The first bound.
+
+    Returns
+    -------
+    float
+        The first of `bound` and the bounds at 2, 4, ..., 1024 times its
+        distance from `estimate` at which `stat` is positive, or the last of
+        these if it is at none.
+    """
+    for _ in range(10):
+        if stat(bound) > 0:
+            break
+        bound = estimate + 2 * (bound - estimate)
+    return bound
+
+
+def _feasible_means(endog, var):
+    """
+    Intervals of the means of weighted data with a given variance
+
+    Parameters
+    ----------
+    endog : ndarray
+        The data, 1-d.
+    var : float
+        The variance of the weighted data.
+
+    Returns
+    -------
+    ndarray
+        The lower and the upper ends of the intervals, in two columns.  These
+        can be equal.  The only row is the middle of the range if the
+        variance is not between 0 and its maximum.
+
+    Notes
+    -----
+    With the mean m the variance is at most (max - m) * (m - min), and at
+    least (b - m) * (m - a) for the neighboring observations a < m < b.  A
+    variance that is small relative to the gaps between the observations thus
+    leaves several intervals.
+    """
+    values = np.unique(endog)
+    middle = (values[0] + values[-1]) / 2
+    outer2 = ((values[-1] - values[0]) / 2) ** 2 - var
+    if var <= 0 or outer2 <= 0:
+        return np.array([[middle, middle]])
+    outer = np.sqrt(outer2)
+    center = (values[1:] + values[:-1]) / 2
+    half = np.diff(values) / 2
+    wide = half**2 > var
+    root = np.sqrt(half[wide] ** 2 - var)
+    low = np.append(middle - outer, center[wide] + root)
+    upp = np.append(center[wide] - root, middle + outer)
+    return np.column_stack((low, upp))[low <= upp]
 
 
 def _line_sign(endog):
@@ -806,6 +876,102 @@ def _moment_start(endog, skew0=None, kurt0=None):
         if target is not None and not np.isclose(val, target, rtol=1e-6, atol=1e-6):
             return None
     return np.array([endog.mean() + std * mean, std**2 * var])
+
+
+def _moment_tilt_start(endog, skew0=None, kurt0=None):
+    """
+    Mean and variance of exponentially tilted weights with given moments
+
+    Parameters
+    ----------
+    endog : ndarray
+        The data, a 1-d array that is not constant.
+    skew0 : float, optional
+        The skewness.
+    kurt0 : float, optional
+        The excess kurtosis.  If both `skew0` and `kurt0` are given, the
+        weights have both.
+
+    Returns
+    -------
+    ndarray or None
+        The mean and the variance, or None if this construction finds no
+        such weights.
+
+    Notes
+    -----
+    The weights are proportional to the exponential of a polynomial of
+    degree 4 in the data, so that they are positive and can be large at both
+    ends and in the middle, like the weights ``1 / (nobs * (1 + p))``, with a
+    polynomial ``p`` of degree 4 in the data, that maximize the empirical
+    likelihood.  The empirical likelihood is maximized over the four
+    coefficients, subject to the moments, from equal weights and from
+    weights tilted by each Legendre polynomial of degree 1 to 4 in both
+    directions, and the weights with the largest one are used.
+    """
+    low, high = endog.min(), endog.max()
+    u = (2 * endog - low - high) / (high - low)
+    basis = np.polynomial.legendre.legvander(u, 4)[:, 1:]
+    given = [skew0 is not None, kurt0 is not None]
+    target = np.array([val for val in (skew0, kurt0) if val is not None], dtype=float)
+
+    def weights(coef):
+        tilt = basis @ coef
+        w = np.exp(tilt - tilt.max())
+        return w / w.sum()
+
+    def neg_loglike(coef):
+        # the mean of -log(nobs * w) and its gradient
+        tilt = basis @ coef
+        value = logsumexp(tilt, b=1 / tilt.size) - tilt.mean()
+        return value, weights(coef) @ basis - basis.mean(0)
+
+    def moments(coef):
+        # the differences of the moments from the target and their derivatives
+        w = weights(coef)
+        dev = u - w @ u
+        centered = basis - w @ basis
+        mean_deriv = (w * dev) @ centered
+        var, third, fourth = (w @ dev**power for power in (2, 3, 4))
+        var_deriv = (w * dev**2) @ centered
+        third_deriv = (w * dev**3) @ centered - 3 * var * mean_deriv
+        fourth_deriv = (w * dev**4) @ centered - 4 * third * mean_deriv
+        skew = third / var**1.5
+        kurt = fourth / var**2
+        value = np.array([skew, kurt - 3])[given] - target
+        deriv = np.array(
+            [
+                third_deriv / var**1.5 - 1.5 * skew * var_deriv / var,
+                fourth_deriv / var**2 - 2 * kurt * var_deriv / var,
+            ]
+        )[given]
+        return value, deriv
+
+    best = None
+    for start in np.vstack([np.zeros(4), 2 * np.eye(4), -2 * np.eye(4)]):
+        # weights that are too concentrated have a variance of 0
+        with np.errstate(all="ignore"):
+            res = optimize.minimize(
+                neg_loglike,
+                start,
+                method="SLSQP",
+                jac=True,
+                constraints={
+                    "type": "eq",
+                    "fun": lambda coef: moments(coef)[0],
+                    "jac": lambda coef: moments(coef)[1],
+                },
+            )
+            diff = np.abs(moments(res.x)[0])
+        if np.all(diff <= 1e-6 * (1 + np.abs(target))) and (
+            best is None or res.fun < best.fun
+        ):
+            best = res
+    if best is None:
+        return None
+    w = weights(best.x)
+    mean = w @ endog
+    return np.array([mean, w @ (endog - mean) ** 2])
 
 
 def DescStat(endog):
@@ -1440,6 +1606,7 @@ class DescStatUV(_OptFuncts):
         self.endog = np.squeeze(endog)
         self.nobs = endog.shape[0]
 
+    @_returns_python_scalars
     def test_mean(self, mu0, return_weights=False, *, result_object=None):
         """
         Returns - 2 x log-likelihood ratio, p-value and weights
@@ -1520,6 +1687,7 @@ class DescStatUV(_OptFuncts):
             return EmpLikeTestResult(llr, pval, new_weights)
         return llr, pval
 
+    @_returns_python_scalars
     def ci_mean(
         self,
         sig=0.05,
@@ -1645,6 +1813,7 @@ class DescStatUV(_OptFuncts):
             mu_high = np.sum(weights_high * endog)
             return mu_low, mu_high
 
+    @_returns_python_scalars
     def test_var(self, sig2_0, return_weights=False, *, result_object=None):
         """
         Returns  -2 x log-likelihood ratio and the p-value for the
@@ -1730,6 +1899,13 @@ class DescStatUV(_OptFuncts):
            converges close to the bound.  A `sig2_0` close to it gave a large
            statistic, with weights that did not sum to 1.
 
+        .. versionchanged:: 0.16.0
+
+           The statistic is minimized over the mean, where it can have
+           several local minima.  The search starts from the best of a grid
+           of means.  It could stop at a local minimum without a warning, so
+           that the statistic was too large.
+
         Examples
         --------
         >>> import numpy as np
@@ -1743,19 +1919,38 @@ class DescStatUV(_OptFuncts):
         self.sig2_0 = sig2_0
         mu_max = max(self.endog)
         mu_min = min(self.endog)
+
+        def objective(mean):
+            llr = self._opt_var(mean)
+            return llr if self._converged else np.inf
+
+        # The statistic has local minima in the mean: search around the best
+        # of about 40 means that can have the variance
+        intervals = _feasible_means(self.endog, sig2_0)
+        length = np.sum(intervals[:, 1] - intervals[:, 0]) or 1.0
+        best = np.inf
+        low, upp = intervals[0]
+        for start, stop in intervals:
+            num = max(int(np.ceil(40 * (stop - start) / length)), 1)
+            grid = np.linspace(start, stop, num + 2)
+            for i in range(1, len(grid) - 1):
+                llr = objective(grid[i])
+                if llr < best:
+                    best, mean, low, upp = llr, grid[i], grid[i - 1], grid[i + 1]
         # the default tolerance for the mean in the units of the data
         res = optimize.fminbound(
-            self._opt_var,
-            mu_min,
-            mu_max,
+            objective,
+            low,
+            upp,
             xtol=1e-5 * (self.endog.std() or 1.0),
             full_output=1,
             disp=0,
         )
         # the minimum and the error flag, the second and third of the output
-        llr = res[1]
+        if res[1] <= best:
+            mean = res[0]
         # the weights at the minimum, not at the last point that was tried
-        self._opt_var(res[0])
+        llr = self._opt_var(mean)
         bound = ((mu_max - mu_min) / 2) ** 2
         if not self._converged and (
             sig2_0 < 0 or sig2_0 > bound or sig2_0 == 0 < bound
@@ -1785,13 +1980,15 @@ class DescStatUV(_OptFuncts):
             The minimum value the lower confidence interval can
             take. The p-value from test_var(lower_bound) must be lower
             than the significance level. Default is the lower limit of
-            the 99.98% confidence interval assuming normality.
+            the 99.98% confidence interval assuming normality, moved outward
+            until it brackets the limit.
 
         upper_bound : float, optional
             The maximum value the upper confidence interval
             can take. The p-value from test_var(upper_bound) must be lower
             than the significance level.  Default is the upper limit of
-            the 99.98% confidence interval assuming normality.
+            the 99.98% confidence interval assuming normality, moved outward
+            until it brackets the limit.
 
         sig : float, optional
             The significance level. Default is .05
@@ -1818,21 +2015,31 @@ class DescStatUV(_OptFuncts):
         If the function returns the error f(a) and f(b) must have
         different signs, consider lowering lower_bound and raising
         upper_bound.
+
+        .. versionchanged:: 0.16.0
+
+           The default bounds are moved outward until they bracket the
+           limits.  They were not, so that this error was raised for data
+           with heavier tails than the normal distribution.
         """
         endog = self.endog
+        self.r0 = chi2.ppf(1 - sig, 1)
+        # the bounds and the root finders share the ends of the brackets
+        stat = functools.cache(self._ci_limits_var)
         if upper_bound is None:
             upper_bound = ((self.nobs - 1) * endog.var()) / (
                 chi2.ppf(0.0001, self.nobs - 1)
             )
+            upper_bound = _bracket_limit(stat, endog.var(), upper_bound)
         if lower_bound is None:
             lower_bound = ((self.nobs - 1) * endog.var()) / (
                 chi2.ppf(0.9999, self.nobs - 1)
             )
-        self.r0 = chi2.ppf(1 - sig, 1)
+            lower_bound = _bracket_limit(stat, endog.var(), lower_bound)
         # the default tolerance of brentq in the units of the variance
         xtol = 2e-12 * (endog.var() or 1.0)
-        llim = optimize.brentq(self._ci_limits_var, lower_bound, endog.var(), xtol=xtol)
-        ulim = optimize.brentq(self._ci_limits_var, endog.var(), upper_bound, xtol=xtol)
+        llim = optimize.brentq(stat, lower_bound, endog.var(), xtol=xtol)
+        ulim = optimize.brentq(stat, endog.var(), upper_bound, xtol=xtol)
         return llim, ulim
 
     def plot_contour(
@@ -1893,6 +2100,8 @@ class DescStatUV(_OptFuncts):
         ax.contour(mu_vect, var_vect, z, levels=levs)
         return fig
 
+    # the logarithm of negative weights, and differences of inf in the search
+    @np.errstate(invalid="ignore")
     def _powell_mean_var(self, opt, skew0=None, kurt0=None):
         """
         Minimize a function of the nuisance mean and variance with Powell
@@ -1919,17 +2128,22 @@ class DescStatUV(_OptFuncts):
         ``(0, 0)``.  The variance stays positive, and the steps of the search
         do not depend on the location and the scale of the data.
 
-        If no weights meet the hypothesis with the sample mean and variance,
-        the search also starts from the mean and the variance of weights
-        that do, if ``_moment_start`` finds them, and the smaller minimum at
-        which the Newton iteration converges is kept.
+        The surface has local minima, so that the search also starts from the
+        mean and the variance of exponentially tilted weights that meet the
+        hypothesis, if ``_moment_tilt_start`` finds them, and, if no weights
+        meet it with the sample mean and variance, from those of
+        ``_moment_start``.  The smallest minimum at which the Newton
+        iteration converges is kept.
         """
         mean = self.endog.mean()
         var = self.endog.var()
         std = np.sqrt(var)
 
         def objective(params):
-            return opt(np.array([mean + std * params[0], var * np.exp(params[1])]))
+            llr = opt(np.array([mean + std * params[0], var * np.exp(params[1])]))
+            # Some weights can be negative where the Newton iteration does not
+            # converge.  They have no likelihood, and nan misleads the search.
+            return np.inf if np.any(self.new_weights < 0) else llr
 
         def search(start):
             res = optimize.fmin_powell(objective, start, full_output=1, disp=0)
@@ -1940,16 +2154,20 @@ class DescStatUV(_OptFuncts):
         objective(np.zeros(2))
         start_converged = self._converged
         res, converged = search(np.zeros(2))
-        if not start_converged and var > 0:
-            start = _moment_start(self.endog, skew0, kurt0)
-            if start is not None:
-                start = np.array([(start[0] - mean) / std, np.log(start[1] / var)])
-                other, other_converged = search(start)
-                if (other_converged, -other[1]) > (converged, -res[1]):
-                    res = other
+        if var > 0:
+            starts = [_moment_tilt_start(self.endog, skew0, kurt0)]
+            if not start_converged:
+                starts.append(_moment_start(self.endog, skew0, kurt0))
+            for start in starts:
+                if start is not None:
+                    start = np.array([(start[0] - mean) / std, np.log(start[1] / var)])
+                    other, other_converged = search(start)
+                    if (other_converged, -other[1]) > (converged, -res[1]):
+                        res, converged = other, other_converged
             objective(res[0])
         return res
 
+    @_returns_python_scalars
     def test_skew(self, skew0, return_weights=False, *, result_object=None):
         """
         Returns  -2 x log-likelihood and p-value for the hypothesized
@@ -2013,13 +2231,17 @@ class DescStatUV(_OptFuncts):
 
         Notes
         -----
-        If no weights meet the hypothesis with the sample mean and variance,
-        the search over the mean and the variance also starts from those of
-        weights that do, and the smaller of the two minima is used.
+        The empirical likelihood ratio can have several local maxima in the
+        mean and the variance.  The search starts from the sample mean and
+        variance and from those of weights that meet the hypothesis and have
+        a large empirical likelihood, and the smallest minimum of the
+        statistic is used.  A smaller minimum can still be missed, mostly in
+        small samples.
 
         .. versionchanged:: 0.16.0
 
-           Only the sample mean and variance were used as a start.
+           Only the sample mean and variance were used as a start, so that
+           the statistic could be too large.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.skew0 = skew0
@@ -2036,6 +2258,7 @@ class DescStatUV(_OptFuncts):
             return EmpLikeTestResult(llr, p_val, self.new_weights.T)
         return llr, p_val
 
+    @_returns_python_scalars
     def test_kurt(self, kurt0, return_weights=False, *, result_object=None):
         """
         Returns -2 x log-likelihood and the p-value for the hypothesized
@@ -2112,13 +2335,17 @@ class DescStatUV(_OptFuncts):
            the iteration limit of the Newton iteration for the Lagrange
            multiplier.
 
-        If no weights meet the hypothesis with the sample mean and variance,
-        the search over the mean and the variance also starts from those of
-        weights that do, and the smaller of the two minima is used.
+        The empirical likelihood ratio can have several local maxima in the
+        mean and the variance.  The search starts from the sample mean and
+        variance and from those of weights that meet the hypothesis and have
+        a large empirical likelihood, and the smallest minimum of the
+        statistic is used.  A smaller minimum can still be missed, mostly in
+        small samples.
 
         .. versionchanged:: 0.16.0
 
-           Only the sample mean and variance were used as a start.
+           Only the sample mean and variance were used as a start, so that
+           the statistic could be too large.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
         self.kurt0 = kurt0
@@ -2141,6 +2368,7 @@ class DescStatUV(_OptFuncts):
             return EmpLikeTestResult(llr, p_val, self.new_weights.T)
         return llr, p_val
 
+    @_returns_python_scalars
     def test_joint_skew_kurt(
         self, skew0, kurt0, return_weights=False, *, result_object=None
     ):
@@ -2224,13 +2452,17 @@ class DescStatUV(_OptFuncts):
            the iteration limit of the Newton iteration for the Lagrange
            multiplier, or nan.
 
-        If no weights meet the hypothesis with the sample mean and variance,
-        the search over the mean and the variance also starts from those of
-        weights that do, and the smaller of the two minima is used.
+        The empirical likelihood ratio can have several local maxima in the
+        mean and the variance.  The search starts from the sample mean and
+        variance and from those of weights that meet the hypothesis and have
+        a large empirical likelihood, and the smallest minimum of the
+        statistic is used.  A smaller minimum can still be missed, mostly in
+        small samples.
 
         .. versionchanged:: 0.16.0
 
-           Only the sample mean and variance were used as a start.
+           Only the sample mean and variance were used as a start, so that
+           the statistic could be too large.
 
         For data with three distinct values, the weights that meet the
         hypothesis are isolated points, at which the estimating equations
@@ -2301,11 +2533,13 @@ class DescStatUV(_OptFuncts):
 
         upper_bound : float, optional
             Maximum value of skewness the upper limit can be.
-            Default is .99 confidence limit assuming normality.
+            Default is .99 confidence limit assuming normality, moved
+            outward until it brackets the limit.
 
         lower_bound : float, optional
             Minimum value of skewness the lower limit can be.
-            Default is .99 confidence level assuming normality.
+            Default is .99 confidence level assuming normality, moved
+            outward until it brackets the limit.
 
         Returns
         -------
@@ -2316,12 +2550,23 @@ class DescStatUV(_OptFuncts):
         -----
         If function returns f(a) and f(b) must have different signs, consider
         expanding lower and upper bounds
+
+        .. versionchanged:: 0.16.0
+
+           The default bounds are moved outward until they bracket the
+           limits.  They were not, so that this error was raised for many
+           data sets, mostly with heavier tails than the normal
+           distribution.
         """
         nobs = self.nobs
         endog = self.endog
+        estimate = skew(endog)
+        self.r0 = chi2.ppf(1 - sig, 1)
+        # the bounds and the root finders share the ends of the brackets
+        stat = functools.cache(self._ci_limits_skew)
         if upper_bound is None:
             upper_bound = (
-                skew(endog)
+                estimate
                 + 2.5
                 * (
                     (6.0 * nobs * (nobs - 1.0))
@@ -2329,9 +2574,10 @@ class DescStatUV(_OptFuncts):
                 )
                 ** 0.5
             )
+            upper_bound = _bracket_limit(stat, estimate, upper_bound)
         if lower_bound is None:
             lower_bound = (
-                skew(endog)
+                estimate
                 - 2.5
                 * (
                     (6.0 * nobs * (nobs - 1.0))
@@ -2339,9 +2585,9 @@ class DescStatUV(_OptFuncts):
                 )
                 ** 0.5
             )
-        self.r0 = chi2.ppf(1 - sig, 1)
-        llim = optimize.brentq(self._ci_limits_skew, lower_bound, skew(endog))
-        ulim = optimize.brentq(self._ci_limits_skew, skew(endog), upper_bound)
+            lower_bound = _bracket_limit(stat, estimate, lower_bound)
+        llim = optimize.brentq(stat, lower_bound, estimate)
+        ulim = optimize.brentq(stat, estimate, upper_bound)
         return llim, ulim
 
     def ci_kurt(self, sig=0.05, upper_bound=None, lower_bound=None):
@@ -2355,11 +2601,13 @@ class DescStatUV(_OptFuncts):
 
         upper_bound : float, optional
             Maximum value of kurtosis the upper limit can be.
-            Default is .99 confidence limit assuming normality.
+            Default is .99 confidence limit assuming normality, moved
+            outward until it brackets the limit.
 
         lower_bound : float, optional
             Minimum value of kurtosis the lower limit can be.
-            Default is .99 confidence limit assuming normality.
+            Default is .99 confidence limit assuming normality, moved
+            outward until it brackets the limit.
 
         Returns
         -------
@@ -2368,44 +2616,53 @@ class DescStatUV(_OptFuncts):
 
         Notes
         -----
-        For small n, upper_bound and lower_bound may have to be
-        provided by the user.  Consider using test_kurt to find
-        values close to the desired significance level.
-
         If function returns f(a) and f(b) must have different signs, consider
-        expanding the bounds.
+        expanding the bounds.  Consider using test_kurt to find values close
+        to the desired significance level.
+
+        .. versionchanged:: 0.16.0
+
+           The default bounds are moved outward until they bracket the
+           limits.  They were not, so that this error was raised for many
+           data sets, mostly with heavier tails than the normal
+           distribution.
         """
         endog = self.endog
         nobs = self.nobs
-        if upper_bound is None:
-            upper_bound = kurtosis(endog) + (
-                2.5
-                * (
-                    2.0
-                    * (
-                        (6.0 * nobs * (nobs - 1.0))
-                        / ((nobs - 2.0) * (nobs + 1.0) * (nobs + 3.0))
-                    )
-                    ** 0.5
-                )
-                * (((nobs**2.0) - 1.0) / ((nobs - 3.0) * (nobs + 5.0))) ** 0.5
-            )
-        if lower_bound is None:
-            lower_bound = kurtosis(endog) - (
-                2.5
-                * (
-                    2.0
-                    * (
-                        (6.0 * nobs * (nobs - 1.0))
-                        / ((nobs - 2.0) * (nobs + 1.0) * (nobs + 3.0))
-                    )
-                    ** 0.5
-                )
-                * (((nobs**2.0) - 1.0) / ((nobs - 3.0) * (nobs + 5.0))) ** 0.5
-            )
+        estimate = kurtosis(endog)
         self.r0 = chi2.ppf(1 - sig, 1)
-        llim = optimize.brentq(self._ci_limits_kurt, lower_bound, kurtosis(endog))
-        ulim = optimize.brentq(self._ci_limits_kurt, kurtosis(endog), upper_bound)
+        # the bounds and the root finders share the ends of the brackets
+        stat = functools.cache(self._ci_limits_kurt)
+        if upper_bound is None:
+            upper_bound = estimate + (
+                2.5
+                * (
+                    2.0
+                    * (
+                        (6.0 * nobs * (nobs - 1.0))
+                        / ((nobs - 2.0) * (nobs + 1.0) * (nobs + 3.0))
+                    )
+                    ** 0.5
+                )
+                * (((nobs**2.0) - 1.0) / ((nobs - 3.0) * (nobs + 5.0))) ** 0.5
+            )
+            upper_bound = _bracket_limit(stat, estimate, upper_bound)
+        if lower_bound is None:
+            lower_bound = estimate - (
+                2.5
+                * (
+                    2.0
+                    * (
+                        (6.0 * nobs * (nobs - 1.0))
+                        / ((nobs - 2.0) * (nobs + 1.0) * (nobs + 3.0))
+                    )
+                    ** 0.5
+                )
+                * (((nobs**2.0) - 1.0) / ((nobs - 3.0) * (nobs + 5.0))) ** 0.5
+            )
+            lower_bound = _bracket_limit(stat, estimate, lower_bound)
+        llim = optimize.brentq(stat, lower_bound, estimate)
+        ulim = optimize.brentq(stat, estimate, upper_bound)
         return llim, ulim
 
 
@@ -2453,6 +2710,7 @@ class DescStatMV(_OptFuncts):
         self.endog = endog
         self.nobs = endog.shape[0]
 
+    @_returns_python_scalars
     def mv_test_mean(self, mu_array, return_weights=False, *, result_object=None):
         """
         Returns -2 x log likelihood and the p-value
@@ -2679,6 +2937,7 @@ class DescStatMV(_OptFuncts):
             ax.plot(self.endog[:, 0], self.endog[:, 1], "bo")
         return fig
 
+    @_returns_python_scalars
     def test_corr(self, corr0, return_weights=0, *, result_object=None):
         """
         Returns -2 x log-likelihood ratio and  p-value for the

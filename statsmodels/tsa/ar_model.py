@@ -437,9 +437,9 @@ class AutoReg(tsa_model.TimeSeriesModel):
               estimation. Supports cov_kwds.
 
               - `maxlags` integer (required) : number of lags to use.
-              - `kernel` callable or str (optional) : kernel
-                  currently available kernels are ['bartlett', 'uniform'],
-                  default is Bartlett.
+              - `kernel` callable or str (optional) :
+                  Available kernels are 'bartlett' (default), 'uniform',
+                  and 'quadratic_spectral'.
               - `use_correction` bool (optional) : If true, use small sample
                   correction.
         cov_kwds : dict, optional
@@ -1272,9 +1272,9 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         omitted.
         """
         if self.model.k_constant:
-            return 1 - self.ssr / self.centered_tss
+            return 1 - np.divide(self.ssr, self.centered_tss)
         else:
-            return 1 - self.ssr / self.uncentered_tss
+            return 1 - np.divide(self.ssr, self.uncentered_tss)
 
     @cache_readonly
     def ssr(self):
@@ -2392,7 +2392,7 @@ def ar_select_order(
                 ics.append((0, ic_no_data()))
                 continue
             res = OLS(y, x[:, sel]).fit()
-            lags = tuple(np.where(mask)[0] + 1)
+            lags = tuple((np.where(mask)[0] + 1).tolist())
             lags = lags or 0
             ics.append((lags, compute_ics(res)))
 

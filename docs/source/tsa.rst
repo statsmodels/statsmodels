@@ -85,6 +85,8 @@ Descriptive Statistics and Tests
    stattools.kpss
    stattools.KPSSResult
    stattools.leybourne
+   stattools.log_t_test
+   stattools.LogTResult
    stattools.range_unit_root_test
    stattools.RURResult
    stattools.zivot_andrews

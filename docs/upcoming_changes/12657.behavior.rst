@@ -1,0 +1,6 @@
+- If the estimate of ``alpha`` is 0, ``NegativeBinomial``, ``NegativeBinomialP``
+  and ``ZeroInflatedNegativeBinomialP`` keep it fixed in the default and in the
+  robust covariances. The other standard errors are those of the Poisson or the
+  zero-inflated Poisson model, and the standard error of ``alpha`` is nan. The
+  covariance counted ``alpha`` as free, and the default one was nan with
+  underdispersed counts. :pr:`12657`

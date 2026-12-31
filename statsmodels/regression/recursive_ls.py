@@ -511,7 +511,7 @@ class RecursiveLSResults(MLEResults):
         # need to adjust df's. Missing values of endog are not observations.
         q = max(self.loglikelihood_burn, self.k_diffuse_states)
         self.df_model = q - self.model.k_constraints
-        n_missing = np.sum(~self._observed[self.loglikelihood_burn:])
+        n_missing = int(np.sum(~self._observed[self.loglikelihood_burn:]))
         self.df_resid = self.nobs_effective - n_missing - self.df_model
 
         # Save _init_kwds
@@ -530,7 +530,7 @@ class RecursiveLSResults(MLEResults):
     @property
     def _observed(self):
         # The periods in which the dependent variable is observed. The
-        # filter skips the others, whose recursive residual is zero.
+        # filter skips the others, whose recursive residual is NaN.
         return ~np.isnan(self.filter_results.endog[0])
 
     @property
@@ -581,9 +581,18 @@ class RecursiveLSResults(MLEResults):
 
         Returns
         -------
-        resid_recursive : ndarray
+        resid_recursive : ndarray or Series
             An array of length `nobs` holding the recursive
             residuals.
+
+            .. versionchanged:: 0.16.0
+
+               This is a Series for pandas data. It was always an ndarray.
+
+            .. versionchanged:: 0.16.0
+
+               The residual is NaN in the periods in which the dependent
+               variable is missing. It was 0.
 
         These quantities are defined in, for example, Harvey (1989)
         section 5.4. In fact, there he defines the standardized innovations in
@@ -648,7 +657,8 @@ class RecursiveLSResults(MLEResults):
         d = max(self.nobs_diffuse, self.loglikelihood_burn)
         resid = self.resid_recursive[d:]
         sigma = np.std(resid[self._observed[d:]], ddof=1)
-        return np.cumsum(resid) / sigma
+        # nancumsum: the missing periods do not change the sum
+        return np.nancumsum(resid) / sigma
 
     @cache_readonly
     def cusum_squares(self):
@@ -684,7 +694,7 @@ class RecursiveLSResults(MLEResults):
            Series B (Methodological) 37 (2): 149-92.
         """
         d = max(self.nobs_diffuse, self.loglikelihood_burn)
-        numer = np.cumsum(self.resid_recursive[d:]**2)
+        numer = np.nancumsum(self.resid_recursive[d:]**2)
         denom = numer[-1]
         return numer / denom
 
@@ -776,9 +786,9 @@ class RecursiveLSResults(MLEResults):
     def rsquared(self):
         """R-squared"""
         if self.k_constant:
-            return 1 - self.ssr / self.centered_tss
+            return 1 - np.divide(self.ssr, self.centered_tss)
         else:
-            return 1 - self.ssr / self.uncentered_tss
+            return 1 - np.divide(self.ssr, self.uncentered_tss)
 
     @cache_readonly
     def mse_model(self):
@@ -1324,7 +1334,7 @@ class RecursiveLSResultsWrapper(MLEResultsWrapper):
         The results instance to wrap.
     """
 
-    _attrs = {}
+    _attrs = {"resid_recursive": "rows"}
     _wrap_attrs = wrap.union_dicts(MLEResultsWrapper._wrap_attrs,
                                    _attrs)
     _methods = {}

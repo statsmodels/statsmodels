@@ -348,7 +348,7 @@ class LeastSquares(RobustNorm):
                 \psi(z) = z
         """
 
-        return np.asarray(z)
+        return np.asarray(z)[()]
 
     def weights(self, z):
         r"""
@@ -372,7 +372,7 @@ class LeastSquares(RobustNorm):
         """
 
         z = np.asarray(z)
-        return np.ones(z.shape, np.float64)
+        return np.ones(z.shape, np.float64)[()]
 
     def psi_deriv(self, z):
         r"""
@@ -397,7 +397,7 @@ class LeastSquares(RobustNorm):
         Used to estimate the robust covariance matrix.
         """
         z = np.asarray(z)
-        return np.ones(z.shape, np.float64)
+        return np.ones(z.shape, np.float64)[()]
 
 
 class HuberT(RobustNorm):

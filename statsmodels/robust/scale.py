@@ -20,6 +20,7 @@ from scipy import stats
 from scipy.stats import norm as Gaussian
 
 from statsmodels.tools import tools
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     float_like,
@@ -44,6 +45,7 @@ def _nan_reduction(a, axis):
     return np.full(shape, np.nan) if shape else np.nan
 
 
+@_returns_python_scalars
 def mad(a, c=GAUSSIAN_3_4, axis=0, center=np.median):
     # c \approx .6745
     """
@@ -94,6 +96,7 @@ def mad(a, c=GAUSSIAN_3_4, axis=0, center=np.median):
     return np.median(err, axis=axis)
 
 
+@_returns_python_scalars
 def iqr(a, c=GAUSSIAN_IQR, axis=0):
     """
     The normalized interquartile range along given axis of an array
@@ -292,7 +295,7 @@ class Huber:
     ...        3.03, 3.10, 3.37, 3.4, 3.4, 3.4, 3.5, 3.6, 3.7, 3.7, 3.7, 3.7,
     ...        3.77, 5.28, 28.95])
     >>> sm.robust.scale.huber(chem_data)
-    (array(3.20549808), array(0.6736526))
+    (3.20549808, 0.6736526)
     """
 
     def __init__(self, c=1.5, tol=1.0e-08, maxiter=1000, norm=None):
@@ -303,6 +306,7 @@ class Huber:
         tmp = 2 * Gaussian.cdf(c) - 1
         self.gamma = tmp + c**2 * (1 - tmp) - 2 * c * Gaussian.pdf(c)
 
+    @_returns_python_scalars
     def __call__(self, a, mu=None, initscale=None, axis=0):
         """
         Compute Huber's proposal 2 estimate of scale
@@ -337,10 +341,15 @@ class Huber:
 
         Returns
         -------
-        mu : ndarray
-            The estimated location.
-        scale : ndarray
-            The estimated scale.
+        mu : float or ndarray
+            The estimated location, a float for 1d data.
+        scale : float or ndarray
+            The estimated scale, a float for 1d data.
+
+            .. versionchanged:: 0.16.0
+
+               `mu` and `scale` are floats for 1d data. They were
+               0-dimensional arrays.
 
         Notes
         -----
@@ -505,6 +514,7 @@ class HuberScale:
     def __repr__(self):
         return f"{self.__class__.__name__}(d={self.d})"
 
+    @_returns_python_scalars
     def __call__(self, df_resid, nobs, resid):
         """
         Compute Huber's scale for the given residuals
@@ -606,6 +616,7 @@ class MScale:
     def __call__(self, data, **kwds):
         return self.fit(data, **kwds)
 
+    @_returns_python_scalars
     def fit(self, data, start_scale="mad", maxiter=100, rtol=1e-6, atol=1e-8):
         """
         Estimate M-scale using iteration
@@ -684,6 +695,7 @@ class ScaleTrimmedResult(NamedTuple):
     scale_correction: float
 
 
+@_returns_python_scalars
 def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=None):
     """
     Scale estimate based on symmetrically trimmed sample
@@ -748,7 +760,7 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
     >>> rng = np.random.default_rng(12345)
     >>> x = 2 * rng.standard_normal(100)
     >>> scale_trimmed(x, 0.1).scale
-    np.float64(2.0117)
+    2.0117
 
     for t distribution
 
@@ -870,6 +882,7 @@ def _winsor(x, c):
     return np.minimum(x**2, c**2)
 
 
+@_returns_python_scalars
 def scale_tau(
     data,
     cm=4.5,

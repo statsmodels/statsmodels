@@ -23,6 +23,7 @@ import inspect
 import os
 from pathlib import Path
 import pkgutil
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,7 +32,6 @@ import warnings
 # Docstrings whose examples fail, with the reason. Remove the entry in the pull
 # request that fixes the example.
 KNOWN_FAILURES = {
-    "statsmodels.robust.tools._var_normal": "integrates across jumps",
     "statsmodels.sandbox.distributions.extras.mvstdnormcdf": "needs SciPy < 1.16",
     "statsmodels.sandbox.distributions.mv_normal.expect_mc_bounds": "random",
     "statsmodels.tsa.statespace.mlemodel.MLEResults.extend": "object dtype",
@@ -106,6 +106,11 @@ def main():
             if name not in KNOWN_FAILURES:
                 path = Path(directory) / f"{name}.txt"
                 path.write_text(doc + "\n", encoding="utf-8")
+        # As conftest.py it is also loaded by the workers of pytest-xdist
+        shutil.copy(
+            Path(__file__).with_name("retry_downloads.py"),
+            Path(directory) / "conftest.py",
+        )
         # pytest runs in the empty directory because some examples write files
         command = [
             sys.executable, "-m", "pytest", "--rootdir=.", "--doctest-glob=*.txt",

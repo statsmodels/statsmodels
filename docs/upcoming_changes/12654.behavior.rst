@@ -1,0 +1,6 @@
+- ``conf_int`` of ``get_prediction`` has shape ``(n, m, 2)`` if there are ``m``
+  predictions for each row, for example with ``which="prob"``. It was
+  ``(n, 2 * m)``. ``summary_frame`` no longer raises for them. :pr:`12654`
+- ``get_prediction`` uses ``transform`` and ``row_labels`` for every ``which``.
+  They were ignored if it was not "mean" or "linear", and ``summary_frame`` did
+  not have the row labels of ``exog``. :pr:`12654`

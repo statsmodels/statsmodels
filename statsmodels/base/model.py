@@ -23,6 +23,7 @@ from statsmodels.stats.contrast import (
     t_test_pairwise,
 )
 from statsmodels.tools._decorators import (
+    _returns_python_scalars,
     cache_readonly,
     cached_data,
     cached_value,
@@ -1687,7 +1688,15 @@ class Results:
         Returns
         -------
         ndarray or pandas object
-            See self.model.predict.
+            See self.model.predict. The predictions for a pandas `exog`, or
+            for the data of the model if `exog` is None and these are pandas
+            objects, are a Series or DataFrame with the row labels of the
+            data.
+
+            .. versionchanged:: 0.16.0
+
+               The predictions for the data of the model are pandas objects
+               if the data are. They were always an ndarray.
 
         Notes
         -----
@@ -2030,6 +2039,7 @@ class LikelihoodModelResults(Results):
             else:
                 return stats.norm.sf(np.abs(self.tvalues)) * 2
 
+    @_returns_python_scalars
     def cov_params(
         self, r_matrix=None, column=None, scale=None, cov_p=None, other=None
     ):
@@ -2188,13 +2198,22 @@ class LikelihoodModelResults(Results):
         ContrastResults
             The results for the test are attributes of this results instance.
             The available results have the same elements as the parameter table
-            in `summary()`.
+            in `summary()`. ``effect``, ``sd``, ``tvalue``, ``statistic`` and
+            ``pvalue`` are 1-d arrays with one element for each restriction.
 
         See Also
         --------
         tvalues : Individual t statistics for the estimated parameters.
         f_test : Perform an F tests on model parameters.
         patsy.DesignInfo.linear_constraint : Specify a linear constraint.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With a single restriction, ``sd``, ``tvalue``, ``statistic`` and
+           ``pvalue`` have shape (1,), like ``effect``. Before, ``pvalue`` was
+           a 0-d array and the others had shape (1, 1).
 
         Examples
         --------
@@ -2222,11 +2241,11 @@ class LikelihoodModelResults(Results):
         >>> T_test.effect
         array([-1829.2026])
         >>> T_test.sd
-        array([[455.3908]])
+        array([455.3908])
         >>> T_test.tvalue
-        array([[-4.0168]])
+        array([-4.0168])
         >>> T_test.pvalue
-        array(0.003033)
+        array([0.003033])
 
         Alternatively, you can specify the hypothesis tests using a string
 
@@ -2283,22 +2302,18 @@ class LikelihoodModelResults(Results):
         _effect = np.dot(r_matrix, params)
 
         # Perform the test
-        if num_ttests > 1:
-            _sd = np.sqrt(np.diag(self.cov_params(r_matrix=r_matrix, cov_p=cov_p)))
-        else:
-            _sd = np.sqrt(self.cov_params(r_matrix=r_matrix, cov_p=cov_p))
+        _sd = np.sqrt(np.diag(self.cov_params(r_matrix=r_matrix, cov_p=cov_p)))
         _t = (_effect - q_matrix) * recipr(_sd)
 
-        df_resid = getattr(self, "df_resid_inference", self.df_resid)
-
         if use_t:
+            df_resid = getattr(self, "df_resid_inference", self.df_resid)
             return ContrastResults(effect=_effect, t=_t, sd=_sd, df_denom=df_resid)
         else:
+            # do not use df_resid, some results do not have it
             return ContrastResults(
                 effect=_effect,
                 statistic=_t,
                 sd=_sd,
-                df_denom=df_resid,
                 distribution="norm",
             )
 
@@ -2355,6 +2370,11 @@ class LikelihoodModelResults(Results):
         design matrix of the model. There can be problems in non-OLS models
         where the rank of the covariance of the noise is not full.
 
+        .. versionchanged:: 0.16.0
+
+           The p-value of the F test is that of the chi-square test if the
+           residual degrees of freedom are infinite. Before, it was nan.
+
         Examples
         --------
         >>> import numpy as np
@@ -2374,9 +2394,9 @@ class LikelihoodModelResults(Results):
         Compare this to
 
         >>> results.fvalue
-        np.float64(330.2853)
+        330.2853
         >>> results.f_pvalue
-        np.float64(4.984e-10)
+        4.984e-10
 
         >>> B = np.array(([0,0,1,-1,0,0,0],[0,0,0,0,0,1,-1]))
 
@@ -2455,8 +2475,9 @@ class LikelihoodModelResults(Results):
             The number of constraints. If not provided the number of
             constraints is determined from r_matrix.
         scalar : bool, optional
-            Flag indicating whether the Wald test statistic should be
-            returned as a scalar float (the default) or as an array.
+            Flag indicating whether the Wald test statistic and its p-value
+            should be returned as floats (the default) or as arrays of shape
+            (1,).
 
         Returns
         -------
@@ -2479,6 +2500,18 @@ class LikelihoodModelResults(Results):
         is assumed invertible. Here, pX is the generalized inverse of the
         design matrix of the model. There can be problems in non-OLS models
         where the rank of the covariance of the noise is not full.
+
+        .. versionchanged:: 0.16.0
+
+           The p-value of the F test is that of the chi-square test if the
+           residual degrees of freedom are infinite. Before, it was nan.
+
+        .. versionchanged:: 0.16.0
+
+           With ``scalar=False``, the statistic and the p-value have shape
+           (1,). Before, the statistic had shape (1, 1) and the p-value was a
+           0-d array. With ``scalar=True``, the p-value is a Python float
+           instead of a NumPy scalar.
         """
         use_f = bool_like(use_f, "use_f", strict=True, optional=True)
         scalar = bool_like(scalar, "scalar", strict=True)
@@ -2550,14 +2583,16 @@ class LikelihoodModelResults(Results):
         else:
             F = np.dot(np.dot(Rbq.T, invcov), Rbq)
 
-        if scalar and F.size == 1:
-            F = float(np.squeeze(F))
+        if F.size == 1:
+            F = float(np.squeeze(F)) if scalar else F.reshape(1)
         if use_f:
             # Defer since only needed in F test
             if hasattr(self, "df_resid_inference"):
                 df_resid = self.df_resid_inference
             else:
-                df_resid = self.df_resid
+                # some results do not have df_resid, their inference is
+                # asymptotic
+                df_resid = getattr(self, "df_resid", np.inf)
 
             F /= J
             return ContrastResults(F=F, df_denom=df_resid, df_num=J)  # invcov.shape[0])
@@ -2593,6 +2628,12 @@ class LikelihoodModelResults(Results):
            coefficients of the term's columns. Before, the positions of the
            columns were taken as positions in the parameters, which start
            with those of the inflation or zero model.
+
+        .. versionchanged:: 0.16.0
+
+           A term of a model with several equations, ``MNLogit`` for example,
+           has the coefficients of its columns in all equations. These models
+           raised.
 
         Parameters
         ----------
@@ -2676,6 +2717,12 @@ class LikelihoodModelResults(Results):
         model_spec = getattr(result.model.data, "model_spec", None)
 
         identity = np.eye(len(result.params))
+        if np.ndim(result.params) == 2:
+            # the coefficients of a term in all equations, MNLogit for example.
+            # wald_test stacks the columns of params
+            k_eq = np.shape(result.params)[1]
+        else:
+            k_eq = 1
         constraints = []
         combined = defaultdict(list)
         if model_spec is not None:
@@ -2684,7 +2731,7 @@ class LikelihoodModelResults(Results):
                 cols = mgr.get_slice(model_spec, term)
                 cols = slice(cols.start + offset, cols.stop + offset)
                 name = mgr.get_term_name(term)
-                constraint_matrix = identity[cols]
+                constraint_matrix = np.kron(np.eye(k_eq), identity[cols])
 
                 # check if in combined
                 for cname in combine_terms:
@@ -2706,17 +2753,17 @@ class LikelihoodModelResults(Results):
             # parameters are not only the coefficients of exog (state space
             # models, for example) name them in param_names.
             param_names = getattr(result.model, "param_names", None)
-            if param_names is None:
+            if param_names is None or k_eq > 1:
                 param_names = result.model.exog_names
             for col, name in enumerate(param_names):
-                constraint_matrix = np.atleast_2d(identity[col])
+                constraint_matrix = np.kron(np.eye(k_eq), identity[[col]])
 
                 # check if in combined
                 for cname in combine_terms:
                     if cname in name:
                         combined[cname].append(constraint_matrix)
 
-                if skip_single:
+                if skip_single and k_eq == 1:
                     continue
 
                 constraints.append((name, constraint_matrix))
@@ -3050,7 +3097,8 @@ class LikelihoodModelResults(Results):
         # Delete the cached values. Storing None would not reset them, because
         # cache_readonly caches None like any other value
         for name in data_attrs:
-            self._cache.pop(name, None)
+            # results do not have a cache before the first cached value
+            getattr(self, "_cache", {}).pop(name, None)
 
         def wipe(obj, att):
             # get to last element in attribute path
@@ -3129,6 +3177,7 @@ class LikelihoodResultsWrapper(wrap.ResultsWrapper):
         "resid": "rows",
         "fittedvalues": "rows",
         "normalized_cov_params": "cov",
+        "cov_params_default": "cov",
     }
 
     _wrap_attrs = _attrs
@@ -3170,12 +3219,26 @@ class ResultMixin:
 
     @cache_readonly
     def score_obsv(self):
-        """Cached Jacobian of log-likelihood"""
+        """
+        Cached Jacobian of log-likelihood
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
+        """
         return self.model.score_obs(self.params)
 
     @cache_readonly
     def hessv(self):
-        """Cached Hessian of log-likelihood"""
+        """
+        Cached Hessian of log-likelihood
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
+        """
         return self.model.hessian(self.params)
 
     @cache_readonly
@@ -3183,6 +3246,11 @@ class ResultMixin:
         """
         Covariance of parameters based on outer product of jacobian of
         log-likelihood
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
         """
         #  if not hasattr(self, '_results'):
         #      raise ValueError('need to call fit first')
@@ -3199,6 +3267,11 @@ class ResultMixin:
         dot product of Hessian, Jacobian, Jacobian, Hessian of likelihood
 
         name should be covhjh
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
         """
         jacv = self.score_obsv
         hessv = self.hessv
@@ -3208,12 +3281,26 @@ class ResultMixin:
 
     @cache_readonly
     def bsejhj(self):
-        """Standard deviation of parameter estimates based on covHJH"""
+        """
+        Standard deviation of parameter estimates based on covHJH
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
+        """
         return np.sqrt(np.diag(self.covjhj))
 
     @cache_readonly
     def bsejac(self):
-        """Standard deviation of parameter estimates based on covjac"""
+        """
+        Standard deviation of parameter estimates based on covjac
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
+        """
         return np.sqrt(np.diag(self.covjac))
 
     def bootstrap(self, nrep=100, method="nm", disp=0, store=1, rng=None):
@@ -3361,11 +3448,12 @@ class _LLRMixin:
 
     # methods copied from DiscreteResults, adjusted pseudo R2
 
+    @_returns_python_scalars
     def pseudo_rsquared(self, kind="mcf"):
         """McFadden's pseudo-R-squared. `1 - (llf / llnull)`"""
         kind = kind.lower()
         if kind.startswith("mcf"):
-            prsq = 1 - self.llf / self.llnull
+            prsq = 1 - np.divide(self.llf, self.llnull)
         elif kind.startswith("cox") or kind in ["cs", "lr"]:
             prsq = 1 - np.exp((self.llnull - self.llf) * (2 / self.nobs))
         else:
@@ -3620,6 +3708,11 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
             over observation is used.
             If average is False, then the results are the predictions for all
             observations, i.e., same length as ``exog``.
+
+            .. versionchanged:: 0.16.0
+
+               The average of a statistic with one value for each
+               observation has shape (1,). It was a scalar.
         agg_weights : ndarray, optional
             Aggregation weights, only used if average is True.
             The weights are not normalized.

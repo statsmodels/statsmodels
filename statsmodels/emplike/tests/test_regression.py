@@ -7,6 +7,7 @@ import pytest
 from scipy import optimize, stats
 
 from statsmodels.datasets import stackloss
+from statsmodels.emplike.elregress import _pair_start, _subset_starts
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools import add_constant
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
@@ -588,3 +589,112 @@ def test_el_test_slope_nonstochastic(slope):
         assert out.statistic == np.inf
         assert out.pvalue == 0
         assert np.all(np.isnan(out.weights))
+
+
+# More pairs of neighbouring residuals than the 64 that are all checked
+MANY_RNG = np.random.default_rng(1)
+MANY_X = MANY_RNG.standard_normal(80)
+MANY_Y = 1 + 0.5 * MANY_X + 0.3 * MANY_RNG.standard_normal(80)
+_MANY_DX = np.subtract.outer(MANY_X, MANY_X)
+MANY_SLOPES = (
+    np.subtract.outer(MANY_Y, MANY_Y)[_MANY_DX != 0] / _MANY_DX[_MANY_DX != 0]
+)
+
+
+@pytest.mark.parametrize(
+    "end, fraction",
+    [("min", 0.5), ("max", 0.5), ("min", 0.95), ("min", 1.05), ("max", 1.05)],
+)
+def test_el_test_slope_many_obs(end, fraction):
+    # Weights meet a slope between the smallest and the largest slope of a
+    # pair only, as for the 20 observations of the tests above.  Weights exist
+    # between none of the 64 pairs that are checked for 0.95, so that only the
+    # value from the steepest pair of observations finds the minimum.
+    slope = fraction * getattr(MANY_SLOPES, end)()
+    exog = add_constant(MANY_X)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = OLS(MANY_Y, exog).fit().el_test([slope], [1], ret_params=True)
+    if fraction < 1:
+        expected = intercept_profile(MANY_Y, exog, [1], [slope])
+        assert_allclose(out.statistic, expected, rtol=1e-7)
+        assert_el_solution(MANY_Y, exog, out)
+    else:
+        assert out.statistic == np.inf
+        assert out.pvalue == 0
+        assert np.all(np.isnan(out.weights))
+
+
+def test_el_test_slope_at_extreme_pair():
+    # Weights meet a slope this close to the largest slope of a pair only
+    # with nearly all of the weight on the pair, which counts as the boundary
+    slope = (1 - 1e-12) * PAIR_SLOPES.max()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = OLS(SLOPE_Y, add_constant(SLOPE_X)).fit().el_test(
+            [slope], [1], result_object=True
+        )
+    assert out.statistic == np.inf
+    assert out.pvalue == 0
+
+
+def test_el_test_nonstochastic_three_obs():
+    # The weighted means of x and x**2 are the sample means only for equal
+    # weights with three observations, and these give the least squares slope
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = OLS(SLOPE_Y[:3], add_constant(SLOPE_X[:3])).fit().el_test(
+            [3.0], [1], stochastic_exog=False, result_object=True
+        )
+    assert out.statistic == np.inf
+    assert out.pvalue == 0
+
+
+@pytest.mark.parametrize("b0_vals", [[0.9, -0.3], [5.0, 5.0]])
+def test_subset_starts_nonstochastic_constant_not_first(b0_vals):
+    # The values are checked with the restrictions on the moments of every
+    # column but the first, and finding none is not conclusive
+    exog = TWO_X[:, [1, 0, 2]]
+    values, exact = _subset_starts(TWO_Y, exog, [0, 2], b0_vals, False)
+    assert not exact
+    x = exog[:, 2]
+    resid = TWO_Y - exog[:, [0, 2]] @ b0_vals
+    ordered = np.unique(resid)
+
+    def margin(value):
+        z = exog * (resid - value)[:, None]
+        return hull_margin(np.column_stack([z, x - x.mean(), x**2 - np.mean(x**2)]))
+
+    expected = [v for v in (ordered[1:] + ordered[:-1]) / 2 if margin(v) > 1e-7]
+    assert_allclose(values, expected, rtol=1e-12)
+    assert (len(expected) > 0) == (b0_vals[0] < 1)
+
+
+def test_subset_starts_unknown():
+    # a nuisance column that is not a constant, or a constant of 0
+    x = SLOPE_X
+    for nuisance in (x**2, np.zeros_like(x)):
+        exog = np.column_stack([nuisance, x])
+        values, exact = _subset_starts(SLOPE_Y, exog, [1], [3.0], True)
+        assert values.size == 0
+        assert not exact
+
+
+@pytest.mark.parametrize(
+    "resid, x, expected",
+    [
+        # equal weights have a covariance of 0
+        ([1.0, 5.0, 1.0, 5.0], [-1.0, -1.0, 1.0, 1.0], [1.5]),
+        # the covariance has the sign of the only pair of values
+        ([0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0], []),
+    ],
+)
+def test_pair_start(resid, x, expected):
+    actual = _pair_start(np.array(resid), np.array(x), 2.0)
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+def test_pair_start_constant_regressor():
+    # no pair of observations differs in x, whose standard deviation is 0
+    with np.errstate(invalid="ignore"):
+        assert _pair_start(np.array([1.0, 2.0, 4.0]), np.ones(3), 1.0) == []

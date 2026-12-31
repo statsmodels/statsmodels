@@ -158,8 +158,16 @@ class GLMGamResults(GLMResults):
     edf : ndarray
         list of effective degrees of freedom for each column of the design
         matrix.
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
     hat_matrix_diag : ndarray
         diagonal of hat matrix
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
     gcv : float
         generalized cross-validation criterion computed as
         ``gcv = n * deviance / (n - hat_matrix_trace)**2``, where ``n`` is
@@ -209,10 +217,10 @@ class GLMGamResults(GLMResults):
         self.params = params
         self.normalized_cov_params = normalized_cov_params
         self.scale = scale
-        edf = self.edf.sum()
+        edf = float(self.edf.sum())
         self.df_model = edf - 1  # assume constant
         # frequency weights count observations
-        self.df_resid = self.model.wnobs - edf
+        self.df_resid = float(self.model.wnobs - edf)
 
         # we are setting the model df for the case when super is using it
         # df in model will be incorrect state when alpha/pen_weight changes
@@ -585,6 +593,10 @@ class GLMGamResults(GLMResults):
 
         return self.wald_test(constraints, df_constraints=df_constraints)
 
+    def _inverse_information(self, wexog):
+        # the information matrix includes the penalty, as in the hat matrix
+        return self.normalized_cov_params * self.scale
+
     def get_hat_matrix_diag(self, observed=True, _axis=1, _warn=True):
         """
         Compute the diagonal of the hat matrix
@@ -657,7 +669,7 @@ class GLMGamResults(GLMResults):
         # n * deviance / (n - edf)**2, n * SSR / (n - edf)**2 for the Gaussian
         # family; frequency weights count observations
         nobs = self.model.wnobs
-        return nobs * self.deviance / (nobs - self.hat_matrix_trace) ** 2
+        return np.divide(nobs * self.deviance, (nobs - self.hat_matrix_trace) ** 2)
 
     @cache_readonly
     def cv(self):
@@ -667,7 +679,11 @@ class GLMGamResults(GLMResults):
 
 
 class GLMGamResultsWrapper(GLMResultsWrapper):
-    pass
+    _attrs = {
+        "edf": "columns",
+        "hat_matrix_diag": "rows",
+    }
+    _wrap_attrs = wrap.union_dicts(GLMResultsWrapper._wrap_attrs, _attrs)
 
 
 wrap.populate_wrapper(GLMGamResultsWrapper, GLMGamResults)

@@ -12,7 +12,7 @@ from scipy import stats
 
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats.stattools import jarque_bera
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -165,6 +165,7 @@ _MISSING = {
 }
 
 
+@_returns_python_scalars
 def sign_test(samp, mu0=0):
     """
     Signs test
