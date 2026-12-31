@@ -3672,8 +3672,9 @@ def test_elastic_net_start_params_outside_domain():
     model = _elastic_net_case("invgauss-inverse", 1)
     start = np.array([0.0, -0.01, -0.02])
     assert np.any(model.predict(start) < 0)
+    # a small L1 penalty, a large one brings the estimates into the domain
     with pytest.warns(ConvergenceWarning, match="did not converge"):
-        res = model.fit_regularized(alpha=0.1, start_params=start)
+        res = model.fit_regularized(alpha=0.5, L1_wt=0.1, start_params=start)
     assert np.any(model.predict(res.params) < 0)
     assert not res.converged
 
@@ -6364,6 +6365,56 @@ def test_pred_table_invalid_threshold(threshold):
     res = GLM(data.endog, exog, family=sm.families.Binomial()).fit()
     with pytest.raises((TypeError, ValueError)):
         res.pred_table(threshold)
+
+
+@pytest.mark.parametrize("mean, alpha", [(0.05, 0.12), (0.02, 0.06)])
+def test_elastic_net_line_search_penalty(mean, alpha):
+    # The line search left out the L1 penalty, and from the unpenalized
+    # estimate the fit returned it, with converged True
+    nobs = 1000
+    endog = np.zeros(nobs)
+    endog[: int(mean * nobs)] = 1
+    model = GLM(endog, np.ones((nobs, 1)), family=sm.families.Poisson())
+    res = model.fit_regularized(
+        alpha=alpha, L1_wt=1.0, start_params=[np.log(mean)]
+    )
+    assert res.converged
+    # exp(b) - mean - alpha = 0 is the minimum for a negative coefficient b,
+    # the tolerance is that of the coordinate descent
+    assert_allclose(res.params, [np.log(mean + alpha)], rtol=1e-7)
+
+
+@pytest.mark.parametrize(
+    "family, nobs, share, coefs, alpha",
+    [
+        (sm.families.Poisson(), 1000, 0.2, [3, -4, 0.3], 0.3),
+        (sm.families.Binomial(), 500, 0.1, [-1, 4, 0.3], 0.01),
+    ],
+)
+def test_elastic_net_warm_start(family, nobs, share, coefs, alpha):
+    # a dummy of a group with a large effect, from the unpenalized estimates
+    rng = np.random.default_rng(20261231)
+    dummy = (rng.uniform(size=nobs) < share).astype(float)
+    exog = np.column_stack((np.ones(nobs), dummy, rng.normal(size=nobs)))
+    mean = family.link.inverse(exog @ coefs)
+    if isinstance(family, sm.families.Poisson):
+        endog = rng.poisson(mean)
+    else:
+        endog = (rng.uniform(size=nobs) < mean).astype(float)
+    model = GLM(endog, exog, family=family)
+    res = model.fit_regularized(
+        alpha=alpha, L1_wt=1.0, start_params=model.fit().params
+    )
+    assert res.converged
+
+    # the optimality conditions of -loglike / nobs + alpha * sum(abs(params))
+    grad = -model.score(res.params, scale=1) / nobs
+    nonzero = res.params != 0
+    # the tolerance of the coordinate descent
+    assert_allclose(
+        grad[nonzero], -alpha * np.sign(res.params[nonzero]), rtol=0, atol=1e-6
+    )
+    assert np.all(np.abs(grad[~nonzero]) <= alpha + 1e-6)
 
 
 def test_pred_table_threshold_bounds():
