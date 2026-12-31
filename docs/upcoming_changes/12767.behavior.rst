@@ -1,0 +1,5 @@
+- ``leybourne`` with ``method="mle"`` fits the ARIMA model from two more sets
+  of starting values and uses the fit with the highest likelihood. The
+  statistic changes, sometimes enough to reverse the conclusion, for data,
+  often persistent series, whose fit from the default start ends at a lower
+  maximum. :pr:`12767`
