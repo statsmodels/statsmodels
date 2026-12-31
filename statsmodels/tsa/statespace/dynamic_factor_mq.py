@@ -4158,6 +4158,10 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             else:
                 res._results._var_pred_mean = (
                     std * res._results._var_pred_mean * std.T)
+            if res._results._simulations is not None:
+                res._results._simulations = (
+                    res._results._simulations * std.reshape(1, -1, 1)
+                    + mean.reshape(1, -1, 1))
 
         return res
 
