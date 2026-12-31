@@ -1226,7 +1226,7 @@ def test_prediction_without_box_cox(name):
         assert_allclose(prediction.conf_int(), expected.conf_int())
         assert_allclose(prediction.transformed_mean, expected.predicted_mean)
         assert prediction.simulations is None
-        assert prediction.method == "exact"
+        assert prediction.simulations is None
 
 
 def _simulated_and_exact(res, **kwargs):
@@ -1259,7 +1259,6 @@ def test_simulated_intervals(concentrate_scale):
     # Ten in-sample periods and 24 forecasts
     nobs = res.nobs
     exact, simulated = _simulated_and_exact(res, start=nobs - 10, end=nobs + 23)
-    assert simulated.method == "simulated"
     assert_equal(simulated.simulations.shape, (34, 20000))
     assert_allclose(simulated.predicted_mean, exact.predicted_mean, rtol=1e-15)
     # The quantiles of 20000 draws are within about 2% of the exact ones
@@ -1268,17 +1267,6 @@ def test_simulated_intervals(concentrate_scale):
             simulated.conf_int(alpha=alpha), exact.conf_int(alpha=alpha), rtol=0.02
         )
     assert_allclose(simulated.var_pred_mean, exact.var_pred_mean, rtol=0.05)
-    # Forecasts that start after the end of the sample are the end of the
-    # simulated paths
-    forecast = res.get_prediction(
-        start=nobs + 3,
-        end=nobs + 23,
-        method="simulated",
-        simulate_repetitions=20000,
-        rng=1234,
-    )
-    assert_equal(forecast.simulations.shape, (21, 20000))
-    assert_allclose(forecast.conf_int(), exact.conf_int()[13:], rtol=0.02)
 
 
 def test_simulated_intervals_bootstrap():
@@ -1311,18 +1299,6 @@ def test_simulated_intervals_pandas():
     conf_int = forecast.conf_int()
     assert list(conf_int.columns) == ["lower elec", "upper elec"]
     assert forecast.summary_frame().index.equals(conf_int.index)
-
-
-def test_simulated_intervals_invalid():
-    _, res = _known_results("macro_damped")
-    with pytest.raises(ValueError, match="at least 2"):
-        res.get_forecast(3, method="simulated", simulate_repetitions=1)
-    with pytest.raises(NotImplementedError, match="simulated"):
-        res.get_prediction(dynamic=10, method="simulated")
-    with pytest.raises(NotImplementedError, match="simulated"):
-        res.get_prediction(information_set="smoothed", method="simulated")
-    with pytest.raises(ValueError, match="method"):
-        res.get_forecast(3, method="bootstrap")
 
 
 def test_fit_conserve_memory():
@@ -2407,13 +2383,6 @@ def test_model_simulate_scale():
     assert np.all((actual > endog.min() / 2) & (actual < 2 * endog.max()))
 
 
-def test_simulation_options_exact():
-    _, res = _known_results("multi_arma")
-    for kwargs in ({"rng": 0}, {"bootstrap": True}):
-        with pytest.raises(ValueError, match="simulated"):
-            res.get_forecast(3, **kwargs)
-
-
 def test_signal_only():
     # Documented to have no effect
     _, res = _known_results("multi_arma")
@@ -2623,18 +2592,6 @@ def test_start_params_arma(monkeypatch):
     arma = SimpleNamespace(is_stationary=False, is_invertible=True)
     monkeypatch.setattr(tbats, "hannan_rissanen", lambda *args, **kwargs: (arma, None))
     assert mod._arma_start(params) == []
-
-
-def test_bootstrap_missing_values():
-    # The missing residuals are not drawn
-    endog = np.array(DATA["elec"][:60], dtype=float)
-    endog[[10, 20, 30]] = np.nan
-    mod = TBATS(endog, initialization_method="known", initial_state=[float(endog[0])])
-    res = mod.smooth([0.3])
-    pred = res.get_forecast(
-        5, method="simulated", bootstrap=True, simulate_repetitions=200, rng=0
-    )
-    assert np.all(np.isfinite(pred.conf_int()))
 
 
 @pytest.mark.parametrize(

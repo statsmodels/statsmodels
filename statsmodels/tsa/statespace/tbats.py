@@ -34,7 +34,6 @@ from statsmodels.tools._validation import (
 )
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.parallel import parallel_func
-from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     EstimationWarning,
@@ -64,6 +63,7 @@ from .mlemodel import (
     PredictionResults,
     PredictionResultsWrapper,
     _handle_args,
+    _simulated_var,
 )
 
 # Bounds of the damping parameter
@@ -2121,11 +2121,7 @@ class TBATSResults(MLEResults):
         signal_only=False,
         index=None,
         *,
-        method="exact",
         bias_adjust=False,
-        simulate_repetitions=1000,
-        bootstrap=False,
-        rng=None,
         **kwargs,
     ):
         r"""
@@ -2155,27 +2151,14 @@ class TBATSResults(MLEResults):
             the signal is the prediction of `endog`, and this has no effect.
         index : array_like, optional
             Optional index to use for the new results object.
-        method : {"exact", "simulated"}, optional
-            How the prediction intervals are computed. "exact" (the default)
-            uses the normal distribution of the predictions of the
-            transformed `endog`; "simulated" uses the quantiles of simulated
-            values of `endog`.
         bias_adjust : bool, optional
             Whether `predicted_mean` is the mean of the predictive
             distribution of `endog` instead of its median. They differ only
             with the Box-Cox transformation. Default is False.
-        simulate_repetitions : int, optional
-            The number of simulated values of each period with `method`
-            "simulated", at least 2. Default is 1000.
-        bootstrap : bool, optional
-            Whether the simulations draw the innovations from the residuals
-            instead of the normal distribution. Default is False.
-        rng : int, array_like of int, Generator, or RandomState, optional
-            The random number generator of the simulations. If None, a new
-            ``Generator`` is created with fresh entropy from the operating
-            system; an int or array of ints seeds a new ``Generator``.
         **kwargs
-            Passed to `MLEResults.get_prediction`.
+            Passed to `MLEResults.get_prediction`, for example `method`
+            "simulated", `simulate_repetitions`, `bootstrap` and `rng` for
+            simulated prediction intervals.
 
         Returns
         -------
@@ -2190,21 +2173,17 @@ class TBATSResults(MLEResults):
         Notes
         -----
         With the Box-Cox transformation, the predictions of the transformed
-        `endog` are normal. The bounds of the "exact" prediction intervals of
-        `endog` are the inverse transformation of the bounds of their
-        intervals, so they keep their coverage. The predicted mean is the
-        inverse transformation of the predictions, the median of the
-        predictive distribution, or with `bias_adjust`, a second-order
-        approximation of its mean. The variance and standard error of the
-        predicted mean are those of the delta method.
+        `endog` are normal. The bounds of the prediction intervals of `endog`
+        are the inverse transformation of the bounds of their intervals, so
+        they keep their coverage. The predicted mean is the inverse
+        transformation of the predictions, the median of the predictive
+        distribution, or with `bias_adjust`, a second-order approximation of
+        its mean. The variance and standard error of the predicted mean are
+        those of the delta method.
 
-        With `method` "simulated", the in-sample predictions draw one
-        innovation for each period, and the forecasts simulate paths from the
-        end of the sample. The bounds of the intervals are quantiles of the
-        simulated values, and their variance is the variance of the
-        predictions. The predicted mean does not change.
+        With `method` "simulated", the simulated values are transformed to the
+        scale of `endog`, and the intervals and the variance are theirs.
         """
-        method = string_like(method, "method", options=("exact", "simulated"))
         no_output = {
             "filtered": self.filter_results.memory_no_filtered_cov,
             "smoothed": self.smoothed_state is None,
@@ -2216,22 +2195,6 @@ class TBATSResults(MLEResults):
                 "fit with conserve_memory=False or from smooth."
             )
         bias_adjust = bool_like(bias_adjust, "bias_adjust")
-        bootstrap = bool_like(bootstrap, "bootstrap")
-        simulated = method == "simulated"
-        if simulated:
-            simulate_repetitions = int_like(
-                simulate_repetitions, "simulate_repetitions"
-            )
-            if simulate_repetitions < 2:
-                raise ValueError("simulate_repetitions must be at least 2.")
-            if dynamic is not False or information_set != "predicted":
-                raise NotImplementedError(
-                    'method="simulated" supports only one-step in-sample '
-                    'predictions (dynamic=False, information_set="predicted") '
-                    "and forecasts."
-                )
-        elif bootstrap or rng is not None:
-            raise ValueError('bootstrap and rng require method="simulated".')
         prediction = (
             super()
             .get_prediction(
@@ -2239,30 +2202,21 @@ class TBATSResults(MLEResults):
                 end=end,
                 dynamic=dynamic,
                 information_set=information_set,
-                signal_only=signal_only,
                 index=index,
                 **kwargs,
             )
             ._results
         )
-        simulations = None
-        if simulated:
-            simulations = self._simulate_predictions(
-                prediction, start, end, index, simulate_repetitions, bootstrap, rng
-            )
         results_class, wrapper_class = self._prediction_classes
         return wrapper_class(
             results_class(
                 prediction,
                 box_cox_lambda=self._box_cox_lambda,
                 bias_adjust=bias_adjust,
-                simulations=simulations,
             )
         )
 
-    def get_forecast(
-        self, steps=1, signal_only=False, *, method="exact", bias_adjust=False, **kwargs
-    ):
+    def get_forecast(self, steps=1, signal_only=False, *, bias_adjust=False, **kwargs):
         r"""
         Out-of-sample forecasts and prediction intervals
 
@@ -2275,15 +2229,13 @@ class TBATSResults(MLEResults):
         signal_only : bool, optional
             Present for compatibility. The model has no measurement error, so
             the signal is the prediction of `endog`, and this has no effect.
-        method : {"exact", "simulated"}, optional
-            How the prediction intervals are computed. Default is "exact".
-            See `get_prediction`.
         bias_adjust : bool, optional
             Whether `predicted_mean` is the mean of the forecast distribution
             of `endog` instead of its median. Default is False.
         **kwargs
-            Passed to `get_prediction`, for example `simulate_repetitions`,
-            `bootstrap` and `rng` of simulated intervals.
+            Passed to `get_prediction`, for example `method` "simulated",
+            `simulate_repetitions`, `bootstrap` and `rng` of simulated
+            intervals.
 
         Returns
         -------
@@ -2298,58 +2250,9 @@ class TBATSResults(MLEResults):
         return super().get_forecast(
             steps,
             signal_only=signal_only,
-            method=method,
             bias_adjust=bias_adjust,
             **kwargs,
         )
-
-    def _simulate_predictions(
-        self, prediction, start, end, index, repetitions, bootstrap, rng
-    ):
-        # Simulated values of the transformed endog of each prediction: the
-        # one-step prediction plus an innovation for in-sample periods, and
-        # paths from the end of the sample for the forecasts
-        model = self.model
-        start = 0 if start is None else start
-        start, end, out_of_sample, _ = model._get_prediction_index(start, end, index)
-        npredictions = prediction._predicted_mean.shape[0]
-        n_in_sample = max(end - start + 1, 0)
-        n_forecasts = npredictions - n_in_sample
-        rng = check_random_state(rng)
-        if bootstrap:
-            resid = np.real(self.filter_results.forecasts_error[0])
-            resid = resid[np.isfinite(resid)]
-
-            def draw(size):
-                return rng.choice(resid, size=size)
-
-        else:
-            # The variance of the innovation, which includes a concentrated
-            # scale
-            sigma = np.sqrt(np.real(self.filter_results.state_cov[0, 0, 0]))
-
-            def draw(size):
-                return sigma * rng.standard_normal(size)
-
-        out = np.empty((npredictions, repetitions))
-        mean = np.real(prediction._predicted_mean)
-        out[:n_in_sample] = mean[:n_in_sample, None] + draw((n_in_sample, repetitions))
-        if n_forecasts:
-            model.update(self.params, transformed=True, includes_fixed=True)
-            w = np.real(model["w"])
-            F = np.real(model["F"])
-            g = np.real(model["g"])
-            x = np.real(self.filter_results.predicted_state[:-1, -1])
-            x = np.repeat(x[:, None], repetitions, axis=1)
-            paths = np.empty((out_of_sample, repetitions))
-            for h in range(out_of_sample):
-                shock = draw(repetitions)
-                paths[h] = w[0] @ x + shock
-                x = F @ x + g * shock
-            # Forecasts that start after the end of the sample skip the
-            # first steps of the paths
-            out[n_in_sample:] = paths[out_of_sample - n_forecasts :]
-        return self._untransform(out)
 
     def _apply(self, mod, refit=False, fit_kwargs=None):
         fit_kwargs = {} if fit_kwargs is None else dict(fit_kwargs)
@@ -2759,14 +2662,9 @@ class TBATSPredictionResults(PredictionResults):
     bias_adjust : bool, optional
         Whether `predicted_mean` is the mean of the predictive distribution
         instead of its median. Default is False.
-    simulations : ndarray, optional
-        Simulated values of `endog` of each prediction, shaped
-        (npredictions, repetitions), for simulated prediction intervals.
 
     Attributes
     ----------
-    method : str
-        "exact" or "simulated", how the prediction intervals are computed.
     bias_adjust : bool
         Whether `predicted_mean` is the mean of the predictive distribution.
     box_cox_lambda : float or None
@@ -2778,20 +2676,16 @@ class TBATSPredictionResults(PredictionResults):
 
     Notes
     -----
-    Without the Box-Cox transformation and simulations, these are the
-    predictions of `MLEResults.get_prediction`. See
+    Without the Box-Cox transformation, these are the predictions of
+    `MLEResults.get_prediction`. See
     `TBATSResults.get_prediction` for the other cases.
     """
 
-    def __init__(
-        self, prediction, box_cox_lambda=None, bias_adjust=False, simulations=None
-    ):
+    def __init__(self, prediction, box_cox_lambda=None, bias_adjust=False):
         # The predictions of the transformed endog, which are changed below
         self.__dict__.update(prediction.__dict__)
         self.box_cox_lambda = box_cox_lambda
         self.bias_adjust = bias_adjust
-        self.method = "exact" if simulations is None else "simulated"
-        self._simulations = simulations
         mean = self._predicted_mean
         var = self._var_pred_mean
         self._transformed_mean = mean
@@ -2803,8 +2697,9 @@ class TBATSPredictionResults(PredictionResults):
                 self._predicted_mean = _inv_box_cox(mean, box_cox_lambda)
             slope = _inv_box_cox_derivative(mean, box_cox_lambda)
             self._var_pred_mean = var * slope**2
-        if simulations is not None:
-            self._var_pred_mean = simulations.var(axis=1, ddof=1)
+            if self._simulations is not None:
+                self._simulations = _inv_box_cox(self._simulations, box_cox_lambda)
+                self._var_pred_mean = _simulated_var(self._simulations)
 
     @property
     def transformed_mean(self):
@@ -2815,20 +2710,6 @@ class TBATSPredictionResults(PredictionResults):
     def transformed_var(self):
         """(ndarray or Series) The variance of `transformed_mean`"""
         return self._wrap_pandas(self._transformed_var, "transformed_var")
-
-    @property
-    def simulations(self):
-        """
-        (ndarray, DataFrame or None) The simulated values of `endog`
-
-        One row for each prediction and one column for each repetition, or
-        None if the prediction intervals are not simulated.
-        """
-        if self._simulations is None:
-            return None
-        if self._use_pandas:
-            return pd.DataFrame(self._simulations, index=self._row_labels)
-        return self._simulations
 
     def conf_int(self, method="endpoint", alpha=0.05, **kwds):
         """
@@ -2849,21 +2730,17 @@ class TBATSPredictionResults(PredictionResults):
         ndarray or DataFrame
             The lower and upper bounds of the interval of each prediction.
         """
-        if self.box_cox_lambda is None and self._simulations is None:
+        if self.box_cox_lambda is None or self._simulations is not None:
             return super().conf_int(method=method, alpha=alpha, **kwds)
         alpha = float_like(alpha, "alpha")
         if not 0 < alpha < 1:
             raise ValueError("alpha must be between 0 and 1.")
-        if self._simulations is not None:
-            lower = np.quantile(self._simulations, alpha / 2, axis=1)
-            upper = np.quantile(self._simulations, 1 - alpha / 2, axis=1)
-        else:
-            var = np.array(self._transformed_var, dtype=float, copy=True)
-            # Rounding can make a zero variance negative
-            var[var < 0] = np.nan
-            half = norm.ppf(1 - alpha / 2) * np.sqrt(var)
-            lower = _inv_box_cox(self._transformed_mean - half, self.box_cox_lambda)
-            upper = _inv_box_cox(self._transformed_mean + half, self.box_cox_lambda)
+        var = np.array(self._transformed_var, dtype=float, copy=True)
+        # Rounding can make a zero variance negative
+        var[var < 0] = np.nan
+        half = norm.ppf(1 - alpha / 2) * np.sqrt(var)
+        lower = _inv_box_cox(self._transformed_mean - half, self.box_cox_lambda)
+        upper = _inv_box_cox(self._transformed_mean + half, self.box_cox_lambda)
         conf_int = np.column_stack([lower, upper])
         if self._row_labels is not None:
             name = self.model.data.ynames
