@@ -1982,6 +1982,13 @@ class ETSResults(base.StateSpaceMLEResults):
        information than others, such as the initial states of data in large
        units: for an ETS model of data scaled by 1e6, the covariance matrix
        could be wrong and `summary` warned that it was singular.
+
+    .. versionchanged:: 0.16.0
+
+       ``df_model`` of a seasonal model with estimated initial states is one
+       smaller: the last initial seasonal, which is computed from the others,
+       is not counted. It was counted in ``df_resid`` and in the information
+       criteria, so AIC was 2 and BIC log(nobs) too large.
     """
 
     def __init__(self, model, params, results):
@@ -2044,8 +2051,14 @@ class ETSResults(base.StateSpaceMLEResults):
             self.phi = float(internal_params[3])
             self.damping_trend = self.phi
 
-        # degrees of freedom of model
+        # Whether the last initial seasonal is computed from the others, see
+        # ETSModel._derive_last_initial_seasonal. It is then not a free
+        # parameter.
+        self._derived_last_seasonal = model._derive_last_initial_seasonal
+
+        # degrees of freedom of model: the free parameters and the variance
         k_free_params = self.k_params - len(self.fixed_params)
+        k_free_params -= int(self._derived_last_seasonal)
         self.df_model = k_free_params + 1
 
         # standardized forecasting error
@@ -2062,10 +2075,6 @@ class ETSResults(base.StateSpaceMLEResults):
 
         # Setup the cache
         self._cache = {}
-
-        # Whether the last initial seasonal is computed from the others, see
-        # ETSModel._derive_last_initial_seasonal. Used for the covariance.
-        self._derived_last_seasonal = model._derive_last_initial_seasonal
 
         # Handle covariance matrix calculation
         self._cov_approx_complex_step = True
