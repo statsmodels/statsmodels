@@ -936,7 +936,6 @@ def test_groups_missing_rows(use_formula):
         model(data).fit(groups=data["cluster"][:-1])
 
 
-
 def test_predict_arguments():
     # The predictions from their definitions
     time, status, exog, entry, strata, offset = _baseline_hazard_data()
@@ -1702,6 +1701,25 @@ def test_exact_r(name):
     assert_allclose(res.llf, case["loglik"][1], rtol=1e-10)
     # R uses the Breslow estimate of the hazard for the martingale residuals
     assert_allclose(res.martingale_residuals, case["resid_martingale"], rtol=1e-7)
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+def test_get_distribution_r(ties):
+    # R survival::survfit.coxph, see results/generate_results_survfunc.R. The
+    # mass that is left after the last failure time is put on that time, so
+    # the mean is the restricted mean up to the last failure time.
+    res = pd.read_csv(rdir / "survfunc_r.csv")
+    res = {name: g["value"].to_numpy() for name, g in res.groupby("name")}
+    data = np.loadtxt(rdir / "survival_data_100_5.csv")
+    model = PHReg(data[:, 0], data[:, 3:], status=data[:, 1], ties=ties)
+    result = model.fit()
+    for dist in (result.get_distribution(), model.get_distribution(result.params)):
+        assert_allclose(dist.mean()[:20], res[f"dist_mean_{ties}"], rtol=1e-10)
+        assert_allclose(dist.xk[0], res[f"dist_times_{ties}"], rtol=1e-12)
+        surv = 1 - np.cumsum(dist.pk[:3], axis=1)
+        expected = res[f"dist_surv_{ties}"].reshape(3, -1)
+        assert_allclose(surv[:, :-1], expected[:, :-1], rtol=0, atol=1e-12)
+        assert_allclose(surv[:, -1], 0, atol=1e-12)
 
 
 def test_exact_no_ties():
