@@ -1873,13 +1873,14 @@ def test_moment_start_none(x, skew0, kurt0):
     "attr, args",
     [
         ("test_var", ((1 - 1e-10) * HALF_RANGE_SQ,)),
-        ("test_skew", (1e7,)),
-        ("test_kurt", (1e15,)),
-        ("test_joint_skew_kurt", (1.0, 1e10)),
+        ("test_skew", (1e10,)),
+        ("test_kurt", (1e18,)),
+        ("test_joint_skew_kurt", (1.0, 1e14)),
     ],
 )
 def test_uv_newton_not_converged_warns(attr, args):
-    # Some weights have these moments, but they are too small to be found.
+    # Some weights have these moments, but they are too small to be found. For
+    # smaller moments, rounding errors decide whether the search finds them.
     # The statistic is then not an empirical likelihood ratio statistic, since
     # the weights do not sum to 1.
     with pytest.warns(ConvergenceWarning, match="Newton iteration") as rec:
