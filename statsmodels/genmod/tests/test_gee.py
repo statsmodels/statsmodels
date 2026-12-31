@@ -32,6 +32,7 @@ from statsmodels import tools
 import statsmodels.discrete.discrete_model as discrete
 from statsmodels.genmod import cov_struct, families
 import statsmodels.genmod.generalized_estimating_equations as gee
+from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.iolib.summary import Summary
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools.sm_exceptions import (
@@ -5495,6 +5496,29 @@ def test_margeff_offset_no_effect_discrete(margeff_independence, name, method):
     marg = res.get_margeff(at="all", method=method, dummy=True, count=True)
     expected = np.tile(res.params[1:], (len(res.model.endog), 1))
     assert_allclose(marg.margeff, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("name", ["offset", "exposure"])
+def test_null_offset_no_warning(name):
+    # the null model was created with the GEE arguments, for example groups,
+    # and GLM warned about unknown kwargs
+    rng = np.random.default_rng(12345)
+    nobs = 120
+    exog = np.column_stack((np.ones(nobs), rng.normal(size=nobs)))
+    groups = np.repeat(np.arange(30), 4)
+    offset = rng.uniform(0, 1, size=nobs)
+    endog = rng.poisson(np.exp(0.2 + 0.3 * exog[:, 1] + offset))
+    kwds = {name: offset if name == "offset" else np.exp(offset)}
+    family = families.Poisson()
+
+    res = gee.GEE(endog, exog, groups, family=family, **kwds).fit()
+    res_glm = GLM(endog, exog, family=family, **kwds).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res.summary2()
+        assert_allclose(res.null, res_glm.null, rtol=1e-10)
+        assert_allclose(res.llnull, res_glm.llnull, rtol=1e-10)
+        assert_allclose(res.null_deviance, res_glm.null_deviance, rtol=1e-10)
 
 
 def test_margeff_offset_zero(margeff_independence):

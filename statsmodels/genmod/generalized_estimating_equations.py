@@ -966,6 +966,16 @@ class GEE(GLM):
         # remove keys added by super that are not supported
         self._init_keys.remove("freq_weights")
         self._init_keys.remove("var_weights")
+        # keys that GLM does not have, the null model is a GLM
+        self._null_drop_keys = [
+            "groups",
+            "time",
+            "weights",
+            "dep_data",
+            "update_dep",
+            "constraint",
+            "cov_struct",
+        ]
 
         # Handle the family argument
         if family is None:
