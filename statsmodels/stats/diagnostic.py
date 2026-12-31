@@ -32,6 +32,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import stats
+from scipy.linalg import solve_triangular
 
 from statsmodels.regression.linear_model import GLS, OLS, WLS, RegressionResultsWrapper
 from statsmodels.stats._adnorm import anderson_statistic, normal_ad
@@ -42,6 +43,7 @@ from statsmodels.stats._lilliefors import (
     lilliefors,
 )
 from statsmodels.stats._results_store import ResultsStore
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -189,6 +191,7 @@ def _check_same_whitening(results_x, results_z):
         )
 
 
+@_returns_python_scalars
 def compare_cox(
     results_x, results_z, store=False, *, result_object: bool | None = None
 ):
@@ -329,7 +332,16 @@ def compare_cox(
     return q, pval
 
 
-def compare_j(results_x, results_z, store=False, *, result_object: bool | None = None):
+@_returns_python_scalars
+def compare_j(
+    results_x,
+    results_z,
+    store=False,
+    cov_type="nonrobust",
+    cov_kwds=None,
+    *,
+    result_object: bool | None = None,
+):
     """
     Compute the J-test for non-nested models
 
@@ -341,6 +353,19 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
         The result instance of second model.
     store : bool, default False
         If true, then the intermediate results are returned.
+    cov_type : str, default "nonrobust"
+        Covariance type of the auxiliary regression. The default is
+        "nonrobust" which uses the classic OLS covariance estimator. All
+        covariance types supported by ``OLS.fit`` are accepted. With a robust
+        covariance type the p-value uses the normal distribution instead of
+        the t distribution.
+
+        .. versionadded:: 0.16.0
+    cov_kwds : dict, default None
+        Dictionary of covariance options passed to ``OLS.fit``. See OLS.fit
+        for more details.
+
+        .. versionadded:: 0.16.0
     result_object : bool, optional
         Flag indicating whether to return the results as a
         ``NonNestedTestResult`` NamedTuple instead of a plain tuple. When
@@ -414,21 +439,24 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
     .. [1] Greene, W. H. Econometric Analysis. New Jersey. Prentice Hall;
        5th edition. (2002).
     """
-    # TODO: Allow cov to be specified
     result_object = bool_like(result_object, "result_object", optional=True)
+    cov_type = string_like(cov_type, "cov_type", lower=False)
+    cov_kwds = dict_like(cov_kwds, "cov_kwds", optional=True)
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="J comparison"))
     _check_same_whitening(results_x, results_z)
     y = results_x.model.wendog
     z = results_z.model.wexog
     yhat_x = results_x.model.whiten(results_x.fittedvalues)
-    res_zx = OLS(y, np.column_stack((yhat_x, z))).fit()
+    res_zx = OLS(y, np.column_stack((yhat_x, z))).fit(
+        cov_type=cov_type, cov_kwds=cov_kwds
+    )
     tstat = res_zx.tvalues[0]
     pval = res_zx.pvalues[0]
     if store:
         res = ResultsStore()
         res.res_zx = res_zx
-        res.dist = stats.t(res_zx.df_resid)
+        res.dist = stats.t(res_zx.df_resid) if res_zx.use_t else stats.norm
         res.teststat = tstat
         res.pvalue = pval
     else:
@@ -487,6 +515,7 @@ def _vuong_loglike_obs(results, name):
     return llobs
 
 
+@_returns_python_scalars
 def compare_vuong(results1, results2, correction="none", alternative="two-sided"):
     r"""
     Vuong test for non-nested likelihood models.
@@ -664,6 +693,7 @@ class PesaranTimmermannResult(NamedTuple):
     res_store: ResultsStore | None
 
 
+@_returns_python_scalars
 def pesaran_timmermann(actual, predicted, alternative="two-sided"):
     r"""
     Pesaran-Timmermann test of directional predictive accuracy.
@@ -1067,8 +1097,8 @@ def acorr_ljungbox(
     >>> data = sm.datasets.sunspots.load_pandas().data
     >>> res = sm.tsa.ARIMA(data["SUNACTIVITY"], order=(1, 0, 1)).fit()
     >>> sm.stats.acorr_ljungbox(res.resid, lags=[10])
-           lb_stat     lb_pvalue
-    10  214.108691  1.825879e-40
+          lb_stat  lb_pvalue
+    10     214.11   1.83e-40
     """
     # Avoid cyclic import
     from statsmodels.tsa.stattools._stattools import acf
@@ -1226,6 +1256,7 @@ class LMTestResult(NamedTuple):
     res_store: ResultsStore | None
 
 
+@_returns_python_scalars
 def acorr_lm(
     resid,
     nlags=None,
@@ -1450,6 +1481,7 @@ def het_arch(
     )
 
 
+@_returns_python_scalars
 def acorr_breusch_godfrey(
     res, nlags=None, store=False, *, result_object: bool | None = None
 ):
@@ -1613,6 +1645,7 @@ def _check_het_test(x: np.ndarray, test_name: str) -> None:
         )
 
 
+@_returns_python_scalars
 def het_breuschpagan(resid, exog_het, robust=True):
     r"""
     Breusch-Pagan Lagrange Multiplier test for heteroscedasticity
@@ -1692,6 +1725,7 @@ def het_breuschpagan(resid, exog_het, robust=True):
     return lm, stats.chi2.sf(lm, nvars - 1), fval, fpval
 
 
+@_returns_python_scalars
 def het_white(resid, exog, interaction_terms=True):
     """
     White's Lagrange Multiplier Test for Heteroscedasticity
@@ -1773,6 +1807,7 @@ class GoldfeldQuandtResult(NamedTuple):
     res_store: ResultsStore | None
 
 
+@_returns_python_scalars
 def het_goldfeldquandt(
     y,
     x,
@@ -1959,7 +1994,7 @@ def het_goldfeldquandt(
             )
     resols1 = OLS(y[:split], x[:split]).fit()
     resols2 = OLS(y[start2:], x[start2:]).fit()
-    fval = resols2.mse_resid / resols1.mse_resid
+    fval = np.divide(resols2.mse_resid, resols1.mse_resid)
     # if fval>1:
     if alternative == "increasing":
         fpval = stats.f.sf(fval, resols2.df_resid, resols1.df_resid)
@@ -2074,7 +2109,14 @@ def linear_reset(
     * Powers of the first principal component of :math:`X`. If the
       model includes a constant, this column is dropped before computing
       the principal component. In either case, the principal component
-      is extracted from the correlation matrix of remaining columns.
+      is extracted from the correlation matrix of remaining columns. All
+      columns are used if the constant is implicit, for example if exog has a
+      dummy variable for every level of a factor.
+
+    A power that is a linear combination of exog and of the other powers, such
+    as the cube of a regressor that takes 3 values, is not tested, and the
+    number of restrictions is smaller. A ``ValueError`` is raised if no power
+    is left, as for the fitted values of a model with only dummy variables.
 
     .. versionchanged:: 0.16.0
 
@@ -2082,6 +2124,21 @@ def linear_reset(
         the model and that of a ``GLS`` result uses its ``sigma``. It was an
         unweighted regression before, so the statistic and the p-value change
         for results of ``WLS`` and ``GLS`` but not for those of ``OLS``.
+
+    .. versionchanged:: 0.16.0
+
+        The added regressors are scaled before their powers are taken, and
+        also centred if the model has a constant and the powers are 2, 3, ...,
+        without gaps. Neither changes the test.
+        Before, the test could be wrong for data with large values, or with
+        a mean that is large relative to its variation, such as years.
+
+    .. versionchanged:: 0.16.0
+
+        Redundant powers are left out. Before, the result could depend on the
+        units of a regressor with few distinct values, and was arbitrary if no
+        power could be tested. ``test_type="princomp"`` with an implicit
+        constant raised a ``TypeError``.
 
     A ``GLSAR`` result has no ``sigma``, and the AR coefficients of the model
     are not used. Its auxiliary regression is a ``GLSAR`` model of order 1 with
@@ -2135,9 +2192,11 @@ def linear_reset(
         from statsmodels.multivariate.pca import PCA
 
         aug = exog
-        if res.k_constant:
+        const_idx = res.model.data.const_idx
+        # const_idx is None if the constant is implicit
+        if res.k_constant and const_idx is not None:
             retain = np.arange(aug.shape[1]).tolist()
-            retain.pop(int(res.model.data.const_idx))
+            retain.pop(int(const_idx))
             aug = aug[:, retain]
         pca = PCA(
             aug,
@@ -2147,7 +2206,41 @@ def linear_reset(
             method="nipals",
         )
         aug = pca.factors[:, :1]
-    aug_exog = np.hstack([exog] + [aug**p for p in power])
+    # The powers of columns with large values, or with a mean that is large
+    # relative to their variation, such as years, are numerically collinear.
+    # Scaling does not change the test. Centring does not change it either if
+    # the constant and all lower powers are in the augmented design.
+    centre = res.model.k_constant and max(power, default=1) == len(power) + 1
+    centred = aug - aug.mean(axis=0) if centre else aug
+    scale = np.abs(centred).max(axis=0)
+    centred = centred / np.where(scale > 0, scale, 1.0)
+    aug_exog = np.hstack([exog] + [centred**p for p in power])
+    norm = np.linalg.norm(aug_exog, axis=0)
+    unit_exog = aug_exog / np.where(norm > 0, norm, 1.0)
+    rank_exog = np.linalg.matrix_rank(unit_exog[:, : exog.shape[1]])
+    n_added = aug_exog.shape[1] - exog.shape[1]
+    if np.linalg.matrix_rank(unit_exog) - rank_exog < n_added:
+        # Some powers are redundant, for example the cube of a regressor that
+        # takes 3 values. Their coefficients are not identified, and testing
+        # them would depend on the units, so they are left out.
+        # The columns of the triangular factor have the ranks of those of
+        # unit_exog, and are much shorter
+        r = np.linalg.qr(unit_exog, mode="r")
+        tol = np.linalg.norm(r, 2) * max(unit_exog.shape) * np.finfo(r.dtype).eps
+        keep = list(range(exog.shape[1]))
+        rank = rank_exog
+        for column in range(exog.shape[1], aug_exog.shape[1]):
+            new_rank = np.linalg.matrix_rank(r[:, [*keep, column]], tol=tol)
+            if new_rank > rank:
+                keep.append(column)
+                rank = new_rank
+        if len(keep) == exog.shape[1]:
+            raise ValueError(
+                "All powers are linear combinations of the columns of exog, so "
+                "there is nothing to test. This happens, for example, if all "
+                "regressors are dummy variables."
+            )
+        aug_exog = aug_exog[:, keep]
     mod_class = res.model.__class__
     mod_kwds = {}
     if isinstance(res.model, WLS) and not isinstance(res.model, OLS):
@@ -2233,6 +2326,22 @@ def linear_harvey_collier(res, order_by=None, skip=None):
     -----
     This test is a t-test that the mean of the recursive ols residuals is zero.
     Calculating the recursive residuals might take some time for large samples.
+
+    The recursive residuals are those of the whitened data of the model,
+    ``wendog`` and ``wexog``, which are ``endog`` and ``exog`` for ``OLS``.
+
+    .. versionchanged:: 0.16.0
+
+        The test used the data before whitening, which ignored the weights of
+        ``WLS``, the ``sigma`` of ``GLS`` and the autocorrelation of
+        ``GLSAR`` results. The statistic and the p-value change for these
+        results.
+
+    .. versionchanged:: 0.16.0
+
+        The recursive residuals are accurate for large or nearly collinear
+        regressors, see
+        :func:`~statsmodels.stats.diagnostic.recursive_olsresiduals`.
     """
     # I think this has different ddof than
     # B.H. Baltagi, Econometrics, 2011, chapter 8
@@ -2246,6 +2355,7 @@ def linear_harvey_collier(res, order_by=None, skip=None):
 
 
 @deprecate_kwarg("center", None)
+@_returns_python_scalars
 def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None):
     """
     Rainbow test for linearity
@@ -2328,7 +2438,9 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
     Mahalanobis distance to the centroid of ``exog``. Using the centroid (the
     multivariate mean) as the center follows Utts (1982) [1]_; the subset used
     is the middle band of the distance ranks (the same slicing as the
-    ``order_by`` path), not the "closest ``frac``" subset of Utts. Because the
+    ``order_by`` path), not the "closest ``frac``" subset of Utts. R's
+    ``lmtest::raintest`` with ``order.by="mahalanobis"`` uses the closest
+    observations, so that its statistic differs. Because the
     centroid is order invariant and exact ties in distance are broken
     deterministically using the exog values, the returned statistic does not
     depend on the order of the rows of the data. The one exception is a pair of
@@ -2444,17 +2556,16 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
     nobs_mi = res_mi.model.endog.shape[0]
     ss_mi = res_mi.ssr
     ss = res.ssr
-    fstat = (ss - ss_mi) / (nobs - nobs_mi) / ss_mi * res_mi.df_resid
+    fstat = np.divide(ss - ss_mi, nobs - nobs_mi) / ss_mi * res_mi.df_resid
     pval = stats.f.sf(fstat, nobs - nobs_mi, res_mi.df_resid)
     return fstat, pval
 
 
+@_returns_python_scalars
 def linear_lm(resid, exog, func=None):
     """
     Lagrange multiplier test for linearity against functional alternative
 
-    # TODO: Remove the restriction
-    limitations: Assumes currently that the first column is integer.
     Currently it does not check whether the transformed variables contain NaNs,
     for example log of negative number.
 
@@ -2463,7 +2574,8 @@ def linear_lm(resid, exog, func=None):
     resid : array_like
         residuals of a regression
     exog : array_like
-        exogenous variables for which linearity is tested
+        exogenous variables for which linearity is tested. All columns are
+        transformed except constant columns, which can be in any position.
     func : callable, default None
         If func is None, then squares are used. func needs to take an array
         of exog and return an array of transformed variables.
@@ -2489,6 +2601,12 @@ def linear_lm(resid, exog, func=None):
        Integer and boolean ``exog`` are converted to double before ``func``
        is applied. The squares of small integer data overflowed and gave a
        wrong test.
+
+    .. versionchanged:: 0.16.0
+
+       The constant is found in any column. The first column was taken to be
+       the constant, so the result changes if the constant of ``exog`` is in
+       another column or if ``exog`` has no constant.
     """
     if func is None:
 
@@ -2498,16 +2616,19 @@ def linear_lm(resid, exog, func=None):
     m = match_by_labels(resid, exog, names=["resid", "exog"], func="linear_lm")
     resid, exog = m.arrays
     exog = array_like(exog, "exog", dtype=np.floating)
-    exog_aux = np.column_stack((exog, func(exog[:, 1:])))
+    non_const = np.ptp(exog, axis=0) != 0
+    exog_aux = np.column_stack((exog, func(exog[:, non_const])))
 
     nobs, k_vars = exog.shape
+    k_restr = non_const.sum()
     ls = OLS(resid, exog_aux).fit()
-    ftest = ls.f_test(np.eye(k_vars - 1, k_vars * 2 - 1, k_vars))
+    ftest = ls.f_test(np.eye(k_restr, k_vars + k_restr, k_vars))
     lm = nobs * ls.rsquared
-    lm_pval = stats.chi2.sf(lm, k_vars - 1)
+    lm_pval = stats.chi2.sf(lm, k_restr)
     return lm, lm_pval, ftest
 
 
+@_returns_python_scalars
 def spec_white(resid, exog):
     """
     White's Two-Moment Specification Test
@@ -2543,7 +2664,8 @@ def spec_white(resid, exog):
     Null hypothesis is homoscedastic and correctly specified.
 
     Assumes the OLS design matrix contains an intercept term and at least
-    one variable. The intercept is removed to calculate the test statistic.
+    one variable. The intercept can be in any column. It is removed to
+    calculate the test statistic.
 
     Interaction terms (squares and crosses of OLS regressors) are added to
     the design matrix to calculate the test statistic.
@@ -2551,6 +2673,11 @@ def spec_white(resid, exog):
     Degrees-of-freedom (full rank) = nvar + nvar * (nvar + 1) / 2
 
     Linearly dependent columns are removed to avoid singular matrix error.
+
+    .. versionchanged:: 0.16.0
+
+       The intercept was assumed to be the first column, and a design with the
+       intercept in another column raised a ``LinAlgError``.
 
     References
     ----------
@@ -2570,7 +2697,8 @@ def spec_white(resid, exog):
 
     # add interaction terms
     i0, i1 = np.triu_indices(x.shape[1])
-    exog = np.delete(x[:, i0] * x[:, i1], 0, 1)
+    exog = x[:, i0] * x[:, i1]
+    exog = exog[:, np.ptp(exog, axis=0) != 0]
 
     # collinearity check - see _fit_collinear
     atol = 1e-14
@@ -2643,14 +2771,37 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
 
     Notes
     -----
+    The recursion uses the whitened data of the model, ``wendog`` and
+    ``wexog``, whose errors are uncorrelated and have the same variance if the
+    model is correct. For ``OLS`` results these are ``endog`` and ``exog``. For
+    ``WLS``, ``GLS`` and ``GLSAR`` results, the residuals and the predictions
+    are those of the whitened endogenous variable, and the parameters are the
+    recursive estimates of the model. ``GLSAR`` has no whitened data for the
+    first observations, one for each autoregressive lag, which are left out.
+
+    .. versionchanged:: 0.16.0
+
+        The recursion used the data before whitening, which ignored the
+        weights of ``WLS``, the ``sigma`` of ``GLS`` and the autocorrelation
+        of ``GLSAR`` results. The returned arrays change for these results.
+
     It produces same recursive residuals as other version. This version updates
     the inverse of the X'X matrix and does not require matrix inversion during
     updating. looks efficient but no timing
+
+    The inverse is updated for a triangular transformation of the parameters,
+    which makes the regressors orthonormal in the initial window.
 
     The recursion starts from the inverse of the initial window crossprod
     (plus Ridge weight ``lamda``), falling back to its pseudo-inverse when
     that matrix is rank deficient, e.g. due to duplicated rows in the
     initial window.
+
+    .. versionchanged:: 0.16.0
+
+        The inverse of X'X was updated for the regressors as they are, so that
+        the returned values were inaccurate for large or nearly collinear
+        regressors, such as a year or a level in dollars next to a constant.
 
     Confidence interval in Greene and Brown, Durbin and Evans is the same as
     in Ploberger after a little bit of algebra.
@@ -2668,11 +2819,16 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     """
     if not isinstance(res, RegressionResultsWrapper):
         raise TypeError("res a regression results instance")
-    y = res.model.endog
-    x = res.model.exog
+    # the errors of the whitened data have the same variance
+    y = res.model.wendog
+    x = res.model.wexog
     # intialize with skip observations
     if order_by is not None:
-        order_by = _check_order_by(order_by, y.shape[0])
+        nobs_orig = res.model.endog.shape[0]
+        order_by = _check_order_by(order_by, nobs_orig)
+        # GLSAR has no whitened data for the first observations
+        order_by = order_by - (nobs_orig - y.shape[0])
+        order_by = order_by[order_by >= 0]
         x = x[order_by]
         y = y[order_by]
 
@@ -2684,10 +2840,26 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     rypred = np.nan * np.zeros(nobs)
     rvarraw = np.nan * np.zeros(nobs)
 
+    # add Ridge to start (not in jplv)
+    penalty = lamda * np.eye(nvars)
+    initial = x[:skip]
+    if lamda > 0:
+        initial = np.vstack([initial, np.sqrt(lamda) * np.eye(nvars)])
+    # Run the recursion for the parameters basis @ beta, whose regressors are
+    # orthonormal in the initial window (with the Ridge rows). Forming and
+    # updating (X'X)^{-1} for large or nearly collinear regressors lost
+    # precision. A rank deficient window is left as it is.
+    basis = None
+    norms = np.linalg.norm(initial, axis=0)
+    if np.all(norms > 0) and np.linalg.matrix_rank(initial / norms) == nvars:
+        basis = np.linalg.qr(initial, mode="r")
+        x = solve_triangular(basis, x.T, trans="T", check_finite=False).T
+        inverse = solve_triangular(basis, np.eye(nvars))
+        penalty = lamda * inverse.T @ inverse
+
     x0 = x[:skip]
     y0 = y[:skip]
-    # add Ridge to start (not in jplv)
-    xtx0 = np.dot(x0.T, x0) + lamda * np.eye(nvars)
+    xtx0 = np.dot(x0.T, x0) + penalty
     if np.linalg.matrix_rank(xtx0) < nvars:
         # Rank-deficient initial window, e.g. because with skip = nvars a
         # single duplicated row (discrete or discretized regressors)
@@ -2725,6 +2897,8 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
         rparams[i] = beta
         rvarraw[i] = np.squeeze(ft)
 
+    if basis is not None:
+        rparams = solve_triangular(basis, rparams.T, check_finite=False).T
     rresid_scaled = rresid / np.sqrt(rvarraw)  # N(0,sigma2) distributed
     nrr = nobs - skip
     # sigma2 = rresid_scaled[skip-1:].var(ddof=1)  # var or sum of squares ?
@@ -2761,6 +2935,7 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     )
 
 
+@_returns_python_scalars
 def breaks_hansen(olsresults):
     """
     Test for model stability, breaks in parameters for ols, Hansen 1992
@@ -2806,6 +2981,7 @@ def breaks_hansen(olsresults):
     return h, crit95
 
 
+@_returns_python_scalars
 def breaks_cusumolsresid(resid, ddof=0):
     """
     Cusum test for parameter stability based on ols residuals

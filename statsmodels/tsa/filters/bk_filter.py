@@ -83,7 +83,7 @@ def bkfilter(x, low=6, high=32, K=12):
 
     >>> import matplotlib.pyplot as plt
     >>> fig, ax = plt.subplots()
-    >>> cycles.plot(ax=ax, style=['r--', 'b-'])
+    >>> ax = cycles.plot(ax=ax, style=['r--', 'b-'])
     >>> plt.show()
 
     .. plot:: plots/bkf_plot.py

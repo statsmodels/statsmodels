@@ -23,7 +23,10 @@ import warnings
 import numpy as np
 
 from statsmodels.base import model
+from statsmodels.base.covtype import _drop_missing_rows_cov_kwds
+from statsmodels.base.data import PandasData
 import statsmodels.base.model as base
+import statsmodels.base.wrapper as wrap
 from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import (
@@ -94,7 +97,7 @@ _predict_docstring = """
 
     Types `surv` and `cumhaz` require estimation of the cumulative
     hazard function.
-
+%(results_notes_doc)s
     .. versionchanged:: 0.16.0
 
        `endog`, `strata` and `offset` are used by position. Before, with
@@ -124,6 +127,14 @@ _predict_pred_only_docstring = """
         If True, returns only an array of predicted values.  Otherwise
         returns a bunch containing the predicted values and standard
         errors."""
+
+_predict_labels_docstring = """
+    .. versionchanged:: 0.16.0
+
+       With pandas data and no `exog`, `predicted_values` and
+       `standard_errors` are Series with the row labels of the data. They
+       were arrays. Use ``iloc`` to select by position.
+"""
 
 _predict_transform_docstring = """
     transform : bool, optional
@@ -984,7 +995,16 @@ class PHReg(model.LikelihoodModel):
         groups : array_like, optional
             Labels indicating groups of observations that may be
             dependent.  If present, the standard errors account for
-            this dependence. Does not affect fitted values.
+            this dependence. Does not affect fitted values. If the model
+            dropped rows with missing values (``missing="drop"``), `groups`
+            can have one value for each row of the data or one for each
+            observation that is used.
+
+            .. versionchanged:: 0.16.0
+
+               The dropped rows are removed from `groups`. Before, `groups`
+               with one value for each row of the data raised a
+               ``ValueError``.
         **args
             Keyword arguments passed to the optimizer of
             `LikelihoodModel.fit`, for example `method`, `maxiter` and
@@ -993,11 +1013,12 @@ class PHReg(model.LikelihoodModel):
         Returns
         -------
         PHRegResults
-            Returns a results instance.
+            Returns a results instance. With pandas data it is wrapped, so
+            that its results have the labels of the data.
         """
 
-        # TODO process for missing values
         if groups is not None:
+            groups = _drop_missing_rows_cov_kwds(self, {"groups": groups})["groups"]
             if len(groups) != len(self.endog):
                 msg = f"len(groups) = {len(groups):d} and len(endog) = {len(self.endog):d} differ"
                 raise ValueError(msg)
@@ -1017,7 +1038,7 @@ class PHReg(model.LikelihoodModel):
 
         results = PHRegResults(self, fit_rslts.params, cov_params)
 
-        return results
+        return _wrap_pandas(results)
 
     def fit_regularized(
         self, method="elastic_net", alpha=0.0, start_params=None, refit=False, **kwargs
@@ -1092,7 +1113,7 @@ class PHReg(model.LikelihoodModel):
         defaults = {"maxiter": 50, "L1_wt": 1, "cnvrg_tol": 1e-10, "zero_tol": 1e-10}
         defaults.update(kwargs)
 
-        return fit_elasticnet(
+        results = fit_elasticnet(
             self,
             method=method,
             alpha=alpha,
@@ -1100,6 +1121,8 @@ class PHReg(model.LikelihoodModel):
             refit=refit,
             **defaults,
         )
+        # The refit model is fit to arrays, so its results are not wrapped
+        return _wrap_pandas(results) if refit else results
 
     def loglike(self, params):
         """
@@ -2117,6 +2140,7 @@ class PHReg(model.LikelihoodModel):
             "params_doc": _predict_params_doc,
             "cov_params_doc": _predict_cov_params_docstring,
             "extra_params_doc": _predict_pred_only_docstring,
+            "results_notes_doc": "",
         }
     )
     def predict(
@@ -2365,18 +2389,30 @@ class PHRegResults(base.LikelihoodModelResults):
     ----------
     model : class instance
         PHReg model instance that called fit.
-    normalized_cov_params : ndarray
+    normalized_cov_params : ndarray or DataFrame
         The sampling covariance matrix of the estimates
-    params : ndarray
+    params : ndarray or Series
         The coefficients of the fitted model.  Each coefficient is the
         log hazard ratio corresponding to a 1 unit difference in a
         single covariate while holding the other covariates fixed.
-    bse : ndarray
+    bse : ndarray or Series
         The standard errors of the fitted parameters.
 
     See Also
     --------
     statsmodels.LikelihoodModelResults
+
+    Notes
+    -----
+    With pandas data, the results for the parameters have the names of the
+    parameters, and the residuals and the predictions of `predict` without
+    `exog` have the row labels of the data.
+
+    .. versionchanged:: 0.16.0
+
+       With pandas data, including a formula with a DataFrame, these results
+       are Series or DataFrames. They were arrays. Use ``iloc`` to select by
+       position.
     """
 
     def __init__(self, model, params, cov_params, scale=1.0, covariance_type="naive"):
@@ -2431,6 +2467,7 @@ class PHRegResults(base.LikelihoodModelResults):
             "params_doc": "",
             "cov_params_doc": "",
             "extra_params_doc": _predict_transform_docstring,
+            "results_notes_doc": _predict_labels_docstring,
         }
     )
     def predict(
@@ -2442,7 +2479,7 @@ class PHRegResults(base.LikelihoodModelResults):
         transform=True,
         pred_type="lhr",
     ):
-        return super().predict(
+        predicted = super().predict(
             exog=exog,
             transform=transform,
             cov_params=self.cov_params(),
@@ -2451,6 +2488,12 @@ class PHRegResults(base.LikelihoodModelResults):
             offset=offset,
             pred_type=pred_type,
         )
+        if exog is None:
+            # the predictions for the data of the model have its row labels
+            label = self.model.data.attach_in_sample
+            predicted.predicted_values = label(predicted.predicted_values)
+            predicted.standard_errors = label(predicted.standard_errors)
+        return predicted
 
     def _group_stats(self, groups):
         """
@@ -2671,6 +2714,35 @@ class PHRegResults(base.LikelihoodModelResults):
             smry.add_text("Standard errors do not account for the regularization")
 
         return smry
+
+
+class PHRegResultsWrapper(base.LikelihoodResultsWrapper):
+    """
+    Wrapper of PHRegResults that attaches the labels of pandas data
+
+    Parameters
+    ----------
+    results : PHRegResults
+        The results instance to wrap.
+    """
+
+    _attrs = {
+        "standard_errors": "columns",
+        "martingale_residuals": "rows",
+        "score_residuals": "rows_params",
+        "schoenfeld_residuals": "rows_params",
+    }
+    _wrap_attrs = wrap.union_dicts(base.LikelihoodResultsWrapper._wrap_attrs, _attrs)
+
+
+wrap.populate_wrapper(PHRegResultsWrapper, PHRegResults)
+
+
+def _wrap_pandas(results):
+    """Wrap the results of a model with pandas data to label them"""
+    if isinstance(results.model.data, PandasData):
+        return PHRegResultsWrapper(results)
+    return results
 
 
 class rv_discrete_float:

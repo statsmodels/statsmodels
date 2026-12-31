@@ -121,7 +121,7 @@ def scatter_ellipse(data, level=0.9, varnames=None, ell_kwds=None,
     >>> from statsmodels.graphics.plot_grids import scatter_ellipse
     >>> data = sm.datasets.statecrime.load_pandas().data
     >>> fig = plt.figure(figsize=(8,8))
-    >>> scatter_ellipse(data, varnames=data.columns, fig=fig)
+    >>> fig = scatter_ellipse(data, varnames=data.columns, fig=fig)
     >>> plt.show()
 
     .. plot:: plots/graphics_plot_grids_scatter_ellipse.py

@@ -782,7 +782,6 @@ def x13_arima_analysis(
     x12path = _check_x12(x12path, prefer_x13)
 
     # write it to a tempfile
-    # TODO: make this more robust - give the user some control?
     with (
         tempfile.NamedTemporaryFile(
             delete=False, suffix=".spc", dir=tempdir

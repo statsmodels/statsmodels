@@ -1,0 +1,6 @@
+- ``wald_test_terms`` supports ``MNLogit`` and ``ConditionalMNLogit``. A term
+  has the coefficients of its columns in all equations. It raised.
+  :pr:`12651`
+- ``info_criteria`` of ``ConditionalMNLogit`` raises a NotImplementedError for
+  "tic" and "gbic" instead of a ValueError about the shape of ``params``.
+  :pr:`12651`

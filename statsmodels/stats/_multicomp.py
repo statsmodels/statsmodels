@@ -72,6 +72,7 @@ from statsmodels.graphics import utils
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats._dunnett_t3 import _dunnett_t3
 from statsmodels.stats.oneway import _match_groups
+from statsmodels.tools._decorators import _python_scalar, _returns_python_scalars
 from statsmodels.tools._validation import array_like, float_like, string_like
 from statsmodels.tools.sm_exceptions import (
     ValueWarning,
@@ -259,14 +260,14 @@ class TukeyHSDResults:
     ):
         self._multicomp = mc_object
         self._results_table = results_table
-        self.q_crit = q_crit
+        self.q_crit = q_crit = _python_scalar(q_crit)
         self.reject = reject
         self.meandiffs = meandiffs
         self.std_pairs = std_pairs
         self.confint = confint
-        self.df_total = df_total
+        self.df_total = _python_scalar(df_total)
         self.reject2 = reject2
-        self.variance = variance
+        self.variance = _python_scalar(variance)
         self.pvalues = pvalues
         self.alpha = alpha
         self.group_t = group_t
@@ -283,7 +284,7 @@ class TukeyHSDResults:
             self._qcrit_hsd = q_crit
 
         nobs_group = self._multicomp.groupstats.groupnobs
-        self.df_total_hsd = np.sum(nobs_group - 1)
+        self.df_total_hsd = _python_scalar(np.sum(nobs_group - 1))
 
     def __str__(self):
         return str(self._results_table)
@@ -653,6 +654,7 @@ class MultiComparison:
         )
         self.rankdata = self.ranks.groupmeanfilter
 
+    @_returns_python_scalars
     def kruskal(self, pairs=None, multimethod="T"):
         """
         pairwise comparison for kruskal-wallis test
@@ -693,7 +695,7 @@ class MultiComparison:
             pdiff = np.abs(meanranks[i] - meanranks[j])
             se = np.sqrt(
                 f * np.sum(1.0 / groupnobs[[i, j]])
-            )  # np.array([8,8]))) # Fixme groupnobs[[i,j]] ))
+            )
             Q = pdiff / se
 
             # TODO : print(statments, fix
@@ -701,6 +703,7 @@ class MultiComparison:
             print(stats.norm.sf(Q) * 2)
             return stats.norm.sf(Q) * 2
 
+    @_returns_python_scalars
     def allpairtest(self, testfunc, alpha=0.05, method="bonf", pvalidx=1):
         """run a pairwise test on all pairs with multiple test correction
 
@@ -1119,6 +1122,7 @@ def _varcorrection_pairs_unequal(var_all, nobs_all, df_all):
     return varjoint, dfjoint
 
 
+@_returns_python_scalars
 def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
     """
     Simultaneous Tukey HSD or Games-Howell comparisons from summary statistics
@@ -1202,7 +1206,8 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
     >>> res[8].round(4)
     array([0.6247, 0.0418, 0.9677, 0.3642, 0.8715, 0.1033])
     """
-    mean_all = np.asarray(mean_all)
+    # differences of small integer means wrap around
+    mean_all = array_like(mean_all, "mean_all", dtype=np.floating)
     # check if or when other ones need to be arrays
 
     n_means = len(mean_all)
@@ -1246,8 +1251,6 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
         df_total = df_pairs_[idx1, idx2]
 
     st_range = np.abs(meandiffs) / std_pairs  # studentized range statistic
-
-    # df_total_ = np.maximum(df_total, 5)  # TODO: smallest df in table
 
     if q_crit is None:
         q_crit = studentized_range.ppf(1 - alpha, n_means, df_total)

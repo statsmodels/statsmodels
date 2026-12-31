@@ -150,8 +150,6 @@ class MANOVA(Model):
                 and self.data is not None
                 and hasattr(self.data, "model_spec")
             ):
-                # TODO: patsy migration
-
                 mgr = FormulaManager()
                 terms = mgr.get_term_name_slices(self.data.model_spec)
                 hypotheses = []

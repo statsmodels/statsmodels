@@ -106,8 +106,8 @@ def hamilton_filter(x, h=8, p=4):
 
     >>> import matplotlib.pyplot as plt
     >>> fig, ax = plt.subplots()
-    >>> cycle.plot(ax=ax, style=['r--', 'b-'])
-    >>> ax.set_title("Cycle extracted using Hamilton Filter (h=8, p=4)")
+    >>> ax = cycle.plot(ax=ax, style=['r--', 'b-'])
+    >>> title = ax.set_title("Cycle extracted using Hamilton Filter (h=8, p=4)")
     >>> plt.show()
 
     .. plot:: plots/graphics-hamilton-filter.py

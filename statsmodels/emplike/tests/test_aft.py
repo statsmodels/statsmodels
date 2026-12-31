@@ -1,3 +1,4 @@
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -635,3 +636,31 @@ def test_labels_unchanged(case, option):
         warnings.simplefilter("error", LabelMatchingWarning)
         actual = _aft_label_params(labelled)
     assert_allclose(actual, _aft_label_params(data), rtol=1e-12)
+
+
+def test_aft_r():
+    # R emplik::WRegEst and WRegTest, with the intercept profiled out by
+    # optimize for the slope, see results/generate_results_emplike.R
+    res = pd.read_csv(Path(__file__).parent / "results" / "emplike_r.csv")
+    res = {name: g["value"].to_numpy() for name, g in res.groupby("name")}
+    endog, exog, censors = heart_arrays()
+    fit = emplikeAFT(endog, exog, censors).fit()
+    assert_allclose(fit.params, res["aft_params"], rtol=1e-10)
+    test = fit.test_beta([-0.04], [1])
+    assert_allclose(test[0], res["aft_test"][0], rtol=1e-6)
+
+    # three regressors
+    age = exog[:, 1]
+    fit = emplikeAFT(endog, np.column_stack([exog, (age / 10) ** 2]), censors).fit()
+    assert_allclose(fit.params, res["aft3_params"], rtol=1e-9)
+    test = fit.test_beta(res["aft3_b0"], [0, 1, 2], ftol=1e-9, maxiter=200)
+    assert_allclose(test, res["aft3_test"], rtol=1e-6)
+
+
+@pytest.mark.slow
+def test_aft_ci_beta_r():
+    # As in test_aft_r, with the limits found by uniroot
+    res = pd.read_csv(Path(__file__).parent / "results" / "emplike_r.csv")
+    fit = emplikeAFT(*heart_arrays()).fit()
+    expected = res.loc[res["name"] == "aft_ci", "value"]
+    assert_allclose(fit.ci_beta(1, 0, -0.06), expected, rtol=1e-6)

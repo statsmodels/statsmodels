@@ -158,8 +158,16 @@ class GLMGamResults(GLMResults):
     edf : ndarray
         list of effective degrees of freedom for each column of the design
         matrix.
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
     hat_matrix_diag : ndarray
         diagonal of hat matrix
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
     gcv : float
         generalized cross-validation criterion computed as
         ``gcv = n * deviance / (n - hat_matrix_trace)**2``, where ``n`` is
@@ -191,11 +199,33 @@ class GLMGamResults(GLMResults):
            statistic instead of the deviance.
     cv : float
         cross-validation criterion computed as
-        ``cv = ((resid_pearson / (1 - hat_matrix_diag))**2).sum() / nobs``
+        ``cv = ((resid_pearson / (1 - hat_matrix_diag))**2).sum() / nobs``.
+        With frequency weights ``f``, it is that of the data with each
+        observation repeated ``f`` times,
+        ``(f * (resid_pearson / (1 - hat_matrix_diag / f))**2).sum() / f.sum()``.
+
+        .. versionchanged:: 0.16.0
+
+           Before, with ``freq_weights``, each observation was counted once,
+           with the leverage of all its copies, and the sum was divided by
+           the sum of the frequency weights.
 
     Notes
     -----
     status: experimental
+
+    The covariance of the parameters of a fit with ``method="pirls"`` is based
+    on the expected hessian. ``edf``, ``hat_matrix_diag``,
+    ``get_hat_matrix_diag`` and ``get_influence`` use the expected hessian
+    too, also with ``observed=True``. The two hessians differ only for
+    non-canonical link functions.
+
+    .. versionchanged:: 0.16.0
+
+       After PIRLS, the hat matrix combined the observed hessian with the
+       covariance from the expected hessian, so that ``edf``, ``df_model``,
+       ``scale``, ``bse`` and the criteria for the choice of the penalization
+       were wrong for non-canonical link functions.
 
     Warning: some inherited methods might not correctly take account of the
     penalization.
@@ -209,10 +239,13 @@ class GLMGamResults(GLMResults):
         self.params = params
         self.normalized_cov_params = normalized_cov_params
         self.scale = scale
-        edf = self.edf.sum()
+        # whether normalized_cov_params comes from the observed hessian, the
+        # weights of the hat matrix have to come from the same hessian
+        self._observed_cov = kwds.pop("observed_cov", True)
+        edf = float(self.edf.sum())
         self.df_model = edf - 1  # assume constant
         # frequency weights count observations
-        self.df_resid = self.model.wnobs - edf
+        self.df_resid = float(self.model.wnobs - edf)
 
         # we are setting the model df for the case when super is using it
         # df in model will be incorrect state when alpha/pen_weight changes
@@ -540,8 +573,6 @@ class GLMGamResults(GLMResults):
         fig, ax = create_mpl_ax(ax)
 
         if cpr:
-            # TODO: resid_response does not make sense with nonlinear link
-            # use resid_working ?
             residual = self.resid_working[sort_index]
             cpr_ = y_est + residual
             ax.scatter(x, cpr_, s=4)
@@ -587,6 +618,14 @@ class GLMGamResults(GLMResults):
 
         return self.wald_test(constraints, df_constraints=df_constraints)
 
+    def _hat_weights(self, observed, scale=None, warn=True):
+        observed = observed and self._observed_cov
+        return super()._hat_weights(observed, scale=scale, warn=warn)
+
+    def _inverse_information(self, wexog):
+        # the information matrix includes the penalty, as in the hat matrix
+        return self.normalized_cov_params * self.scale
+
     def get_hat_matrix_diag(self, observed=True, _axis=1, _warn=True):
         """
         Compute the diagonal of the hat matrix
@@ -599,7 +638,8 @@ class GLMGamResults(GLMResults):
             In the case of a canonical link function both are the same.
             This is only relevant for models that implement both observed
             and expected Hessian, which is currently only GLM. Other
-            models only use the observed Hessian.
+            models only use the observed Hessian. After a fit with
+            ``method="pirls"`` the expected hessian is used in both cases.
 
             .. versionchanged:: 0.16.0
 
@@ -659,17 +699,25 @@ class GLMGamResults(GLMResults):
         # n * deviance / (n - edf)**2, n * SSR / (n - edf)**2 for the Gaussian
         # family; frequency weights count observations
         nobs = self.model.wnobs
-        return nobs * self.deviance / (nobs - self.hat_matrix_trace) ** 2
+        return np.divide(nobs * self.deviance, (nobs - self.hat_matrix_trace) ** 2)
 
     @cache_readonly
     def cv(self):
-        cv_ = ((self.resid_pearson / (1.0 - self.hat_matrix_diag)) ** 2).sum()
-        cv_ /= self.nobs
+        # hat_matrix_diag is the leverage of all freq_weights copies of an
+        # observation, leaving one out uses the leverage of one copy
+        freq = self.model.freq_weights
+        leverage = self.hat_matrix_diag / freq
+        cv_ = (freq * (self.resid_pearson / (1.0 - leverage)) ** 2).sum()
+        cv_ /= self.model.wnobs
         return cv_
 
 
 class GLMGamResultsWrapper(GLMResultsWrapper):
-    pass
+    _attrs = {
+        "edf": "columns",
+        "hat_matrix_diag": "rows",
+    }
+    _wrap_attrs = wrap.union_dicts(GLMResultsWrapper._wrap_attrs, _attrs)
 
 
 wrap.populate_wrapper(GLMGamResultsWrapper, GLMGamResults)
@@ -754,9 +802,8 @@ class GLMGam(PenalizedMixin, GLM):
     Status: experimental. This has full unit test coverage for the core
     results with Gaussian and Poisson (without offset and exposure). Other
     options and additional results might not be correctly supported yet.
-    (Binomial with counts, i.e., with n_trials, is most likely wrong in pirls.
-    User specified var or freq weights are most likely also not correct for
-    all results.)
+    (User specified var or freq weights are most likely not correct for all
+    results.)
     """
 
     _results_class = GLMGamResults
@@ -814,9 +861,6 @@ class GLMGam(PenalizedMixin, GLM):
         else:
             exog = smoother.basis
 
-        # TODO: check: xnames_linear will be None instead of empty list
-        #       if no exog_linear
-        # can smoother be empty ? I guess not allowed.
         if xnames_linear is None:
             xnames_linear = []
         xnames = xnames_linear + self.smoother.col_names
@@ -1056,14 +1100,27 @@ class GLMGam(PenalizedMixin, GLM):
         -----
         .. versionchanged:: 0.16.0
 
+           PIRLS, and with it ``select_penweight``, weights the observations
+           of a Binomial model with counts, ``endog`` with the columns
+           successes and failures, by the number of trials. Before, the
+           penalization was too strong relative to the data, ``bse``, ``edf``
+           and ``scale`` were wrong, and so were the estimates if the number
+           of trials differed between the observations.
+
+        .. versionchanged:: 0.16.0
+
            PIRLS now checks the latest change in deviance rather than the
            previous change. This can affect the number of iterations, the
            convergence flag and the fitted estimates.
 
-           If some weights of the observed hessian are negative, then the
-           hat matrix and ``edf`` of the results use the expected hessian
+           The hat matrix and ``edf`` of a fit with PIRLS use the expected
+           hessian, on which the covariance of the parameters is based.
+           Before, they combined it with the observed hessian, which gave
+           wrong values for non-canonical link functions, see
+           ``GLMGamResults``. With the other methods, if some weights of the
+           observed hessian are negative, then the expected hessian is used
            and a ``SpecificationWarning`` is issued. Before, ``edf``,
-           ``df_model`` and ``scale`` were nan.
+           ``df_model`` and ``scale`` were nan with any method.
 
            Perfect separation or prediction, where the fitted mean equals
            ``endog``, gives a ``PerfectSeparationWarning`` and the results,
@@ -1190,8 +1247,9 @@ class GLMGam(PenalizedMixin, GLM):
 
         nobs, n_columns = wlsexog.shape
 
-        # prior weights of GLM, freq_weights * var_weights
-        self.data_weights = self.iweights
+        # prior weights of GLM, freq_weights * var_weights, and the number of
+        # trials of a binomial model
+        self.data_weights = self.iweights * self.n_trials
 
         self.scaletype = scale
         # TODO: check default scale types
@@ -1269,6 +1327,7 @@ class GLMGam(PenalizedMixin, GLM):
             cov_type=cov_type,
             cov_kwds=cov_kwds,
             use_t=use_t,
+            observed_cov=False,
         )
 
         glm_results.method = "PIRLS"
@@ -1405,14 +1464,13 @@ class GLMGam(PenalizedMixin, GLM):
         has_scale = hasattr(self, "scale")
         scale_keep = getattr(self, "scale", None)
         scaletype_keep = self.scaletype
-        # TODO: use .copy() method when available for all types
         alpha_keep = copy.copy(self.alpha)
 
         # scale alpha: alpha times the penalty matrix of a smooth has the same
         # mean diagonal as X'WX, on its columns with a nonzero penalty, at the
         # starting mu of pirls
         mu = self.family.starting_mu(self.endog)
-        weights = self.iweights * self.family.weights(mu)
+        weights = self.iweights * self.n_trials * self.family.weights(mu)
         xwx_diag = np.einsum("ij,i,ij->j", self.exog, weights, self.exog)
         log_alpha_scale = np.zeros(self.k_smooths)
         for i, smoother in enumerate(self.smoother.smoothers):
@@ -1617,7 +1675,6 @@ class LogitGam(PenalizedMixin, Logit):
 
         self.smoother = smoother = _match_smoother(type(self).__name__, endog, smoother)
         self.alpha = alpha
-        self.pen_weight = 1  # TODO: pen weight should not be defined here!!
         penal = MultivariateGamPenalty(smoother, alpha=alpha)
 
         super().__init__(endog, smoother.basis, *args, penal=penal, **kwargs)
@@ -1809,8 +1866,6 @@ def make_augmented_matrix(endog, exog, penalty_matrix, weights):
     )
     nobs = x.shape[0]
 
-    # TODO: needs full because of broadcasting with weights
-    # check what weights should be doing
     rs = matrix_sqrt(s)
     x1 = np.vstack([x, rs])  # augmented x
     n_samp1es_x1 = x1.shape[0]

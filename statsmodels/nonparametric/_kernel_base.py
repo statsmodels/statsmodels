@@ -827,8 +827,14 @@ class EstimatorSettings:
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.nonparametric.api import EstimatorSettings, KDEMultivariate
+    >>> rng = np.random.default_rng(12345)
+    >>> data = rng.standard_normal((300, 2))
+    >>> var_type = 'cc'
     >>> settings = EstimatorSettings(efficient=True, randomize=True, n_jobs=3)
-    >>> k_dens = KDEMultivariate(data, var_type, defaults=settings)
+    >>> k_dens = KDEMultivariate(data, var_type, bw='cv_ml', defaults=settings,
+    ...                          rng=rng)
     """
 
     def __init__(
@@ -866,10 +872,18 @@ class LeaveOneOut:
 
     Examples
     --------
-    >>> X = np.random.normal(0, 1, [10,2])
+    >>> import numpy as np
+    >>> from statsmodels.nonparametric._kernel_base import LeaveOneOut
+    >>> X = np.arange(6).reshape(3, 2)
     >>> loo = LeaveOneOut(X)
     >>> for x in loo:
-    ...    print(x)
+    ...     print(x)
+    [[2 3]
+     [4 5]]
+    [[0 1]
+     [4 5]]
+    [[0 1]
+     [2 3]]
     """
 
     def __init__(self, X):

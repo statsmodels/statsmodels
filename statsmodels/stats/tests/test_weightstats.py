@@ -1723,3 +1723,152 @@ def test_ttost_paired_labels_columns(columns, expected, match_labels):
         result = ttost_paired(x1, x2, -1, 1)
     desired = ttost_paired(x1.to_numpy(), values2[:, expected], -1, 1)
     assert_allclose(_flat(result), _flat(desired), rtol=1e-13)
+
+
+def test_ttest_ztest_mean_zero_variance():
+    d = DescrStatsW(np.ones(5))
+    for func in (d.ttest_mean, d.ztest_mean):
+        with np.errstate(divide="ignore", invalid="ignore"):
+            stat, pvalue = func(0)[:2]
+        assert stat == np.inf
+        assert pvalue == 0
+
+
+@pytest.mark.parametrize("nobs2", [1, 5])
+def test_compare_means_one_observation(nobs2):
+    d1, d2 = DescrStatsW(np.array([1.0])), DescrStatsW(np.arange(nobs2) + 2.0)
+    cm = CompareMeans(d1, d2)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        assert np.isnan(cm.std_meandiff_separatevar)
+        assert np.isnan(cm.dof_satt())
+        assert np.isnan(cm.ttest_ind()[0]) == (nobs2 == 1)
+
+
+def test_test_methods_list_values():
+    # scalar statistics are compared to a sequence of values
+    rng = np.random.default_rng(0)
+    d1, d2 = DescrStatsW(rng.normal(size=20)), DescrStatsW(rng.normal(size=25))
+    cm = CompareMeans(d1, d2)
+    for func in (d1.ttest_mean, d1.ztest_mean, cm.ttest_ind, cm.ztest_ind):
+        result = func(value=[0.0, 0.1])[0]
+        assert_allclose(result, [func(value=0.0)[0], func(value=0.1)[0]])
+    for func in (d1.ttost_mean, d1.ztost_mean, cm.ttost_ind, cm.ztost_ind):
+        result = func([-1.0, -2.0], [1.0, 2.0])[0]
+        assert_allclose(result, [func(-1.0, 1.0)[0], func(-2.0, 2.0)[0]])
+
+
+def test_scalar_statistics_are_float():
+    x = np.random.default_rng(0).normal(size=20)
+    for data in (x, x[:, None]):
+        d = DescrStatsW(data)
+        for name in ("sum_weights", "nobs"):
+            assert type(getattr(d, name)) is float, name
+    d = DescrStatsW(x)
+    for name in ("sum", "mean", "var", "std", "std_mean", "sumsquares"):
+        assert type(getattr(d, name)) is float, name
+
+
+class TestCompareMeansSummaryNames:
+    # GH 4774
+
+    @classmethod
+    def setup_class(cls):
+        rng = np.random.default_rng(4774)
+        cls.x1 = rng.normal(size=(15, 2))
+        cls.x2 = rng.normal(size=(20, 2))
+        cls.df1 = pd.DataFrame(cls.x1, columns=["Age", "Income"])
+        cls.df2 = pd.DataFrame(cls.x2, columns=["Age", "Income"])
+
+    @staticmethod
+    def _names(smry):
+        return [row[0] for row in smry.data[1:]]
+
+    def _check(self, data1, data2, expected):
+        smry = CompareMeans.from_data(data1, data2).summary()
+        assert self._names(smry) == expected
+        # only the names differ from the summary for arrays
+        smry_np = CompareMeans.from_data(
+            np.asarray(data1), np.asarray(data2)
+        ).summary()
+        assert self._names(smry_np) == [
+            f"subset #{ii + 1}" for ii in range(len(expected))
+        ]
+        assert [row[1:] for row in smry.data] == [row[1:] for row in smry_np.data]
+
+    def test_same_names(self):
+        self._check(self.df1, self.df2, ["Age", "Income"])
+        # the typical case, one variable in two groups
+        self._check(self.df1["Age"], self.df2["Age"], ["Age"])
+
+    def test_different_names(self):
+        df2 = self.df2.rename(columns={"Income": "Salary"})
+        self._check(self.df1, df2, ["Age", "Income - Salary"])
+        self._check(self.df1["Age"], self.df2["Income"], ["Age - Income"])
+
+    def test_compared_by_position(self):
+        df2 = self.df2[["Income", "Age"]]
+        self._check(self.df1, df2, ["Age - Income", "Income - Age"])
+
+    def test_broadcast(self):
+        expected = ["Age", "Income - Age"]
+        for data2 in (self.df2["Age"], self.df2[["Age"]]):
+            self._check(self.df1, data2, expected)
+        self._check(self.df1["Age"], self.df2, ["Age", "Age - Income"])
+
+    def test_missing_names(self):
+        expected = ["subset #1", "subset #2"]
+        self._check(self.df1, self.x2, expected)
+        self._check(self.x1, self.df2, expected)
+        # default labels of pandas are not names
+        self._check(pd.DataFrame(self.x1), pd.DataFrame(self.x2), expected)
+        self._check(pd.Series(self.x1[:, 0]), self.df2["Age"], expected[:1])
+
+    def test_not_string(self):
+        # 0 is a name
+        ser1, ser2 = self.df1["Age"].rename(0), self.df2["Age"].rename(1)
+        self._check(ser1, ser2, ["0 - 1"])
+        columns = pd.MultiIndex.from_tuples([("a", 1), ("b", 2)])
+        self._check(
+            self.df1.set_axis(columns, axis=1),
+            self.df2.set_axis(columns, axis=1),
+            ["('a', 1)", "('b', 2)"],
+        )
+
+    def test_value_adds_rows(self):
+        # one comparison with several values under the null
+        cm = CompareMeans.from_data(self.df1["Age"], self.df2["Age"])
+        assert cm._get_names(2) == ["subset #1", "subset #2"]
+
+    @pytest.mark.parametrize("use_t", [True, False])
+    def test_other_constructors(self, use_t):
+        d1, d2 = DescrStatsW(self.df1), DescrStatsW(self.df2)
+        for cm in (CompareMeans(d1, d2), d1.get_compare(d2), d1.get_compare(self.df2)):
+            assert self._names(cm.summary(use_t=use_t)) == ["Age", "Income"]
+
+    def test_xname(self):
+        for data in ((self.df1, self.df2), (self.x1, self.x2)):
+            cm = CompareMeans.from_data(*data)
+            for xname in (["a", "b"], ("a", "b"), np.array(["a", "b"]), self.df1.columns):
+                assert self._names(cm.summary(xname=xname)) == list(xname)
+
+    @pytest.mark.parametrize(
+        "xname",
+        [5, "ab", [1, 2], ["a", None], {"a": 1, "b": 2}, {"a", "b"}, iter("ab")],
+        ids=["int", "str", "list_int", "list_none", "dict", "set", "iterator"],
+    )
+    def test_xname_wrong_type(self, xname):
+        cm = CompareMeans.from_data(self.df1, self.df2)
+        with pytest.raises(TypeError, match="xname must be a sequence of str"):
+            cm.summary(xname=xname)
+
+    @pytest.mark.parametrize("xname", [[], ["a"], ["a", "b", "c"]])
+    def test_xname_wrong_length(self, xname):
+        cm = CompareMeans.from_data(self.df1, self.df2)
+        msg = f"xname must have one name for each row, 2, but has {len(xname)}"
+        with pytest.raises(ValueError, match=msg):
+            cm.summary(xname=xname)
+
+    def test_latex(self):
+        ser1, ser2 = self.df1["Age"].rename("log_age"), self.df2["Age"].rename("log_age")
+        latex = CompareMeans.from_data(ser1, ser2).summary().as_latex_tabular()
+        assert r"log\_age" in latex

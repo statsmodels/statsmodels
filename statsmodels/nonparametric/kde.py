@@ -256,9 +256,8 @@ class KDEUnivariate:
 
     >>> nobs = 300
     >>> rng = np.random.default_rng(1234)
-    >>> dens = sm.nonparametric.KDEUnivariate(rng.normal(size=nobs))
-    >>> dens.fit()
-    >>> plt.plot(dens.cdf)
+    >>> dens = sm.nonparametric.KDEUnivariate(rng.normal(size=nobs)).fit()
+    >>> lines = plt.plot(dens.cdf)
     >>> plt.show()
     """
 
@@ -588,7 +587,7 @@ class KDEUnivariate:
         if probabilities is not None:
             return probabilities
         kern = self.kernel
-        if kern.domain is None:  # TODO: test for grid point at domain bound
+        if kern.domain is None:
             a = -np.inf
         else:
             # lowest point with a positive density, in the units of the data
@@ -656,10 +655,14 @@ class KDEUnivariate:
             # the observations, in the units of the data
             a = endog.min() + kern.domain[0] * kern.h
             b = endog.max() + kern.domain[1] * kern.h
+            pieces = [(a, b)]
         else:
-            a, b = -np.inf, np.inf
+            # quad over (-inf, inf) samples near 0 and misses a density far
+            # from it, so integrate the range of the data and the two tails
+            lo, hi = endog.min(), endog.max()
+            pieces = [(-np.inf, lo), (lo, hi), (hi, np.inf)]
         # TODO: below could run into integr problems, cf. stats.dist._entropy
-        return -integrate.quad(entr, a, b, args=(endog,))[0]
+        return -sum(integrate.quad(entr, a, b, args=(endog,))[0] for a, b in pieces)
 
     @cache_readonly
     def icdf(self):

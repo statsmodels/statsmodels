@@ -176,7 +176,20 @@ class SARIMAX(MLEModel):
     use_exact_diffuse : bool, optional
         Whether or not to use exact diffuse initialization for non-stationary
         states. Default is False (in which case approximate diffuse
-        initialization is used).
+        initialization is used). The variance of the approximate diffuse
+        states is the keyword argument `initial_variance`. If it is not given,
+        it is 1e6 (1e10 if the regression coefficients are in the state
+        vector) times the mean of the squared first differences of `endog`,
+        but not less than the mean of the squared `endog` up to 1e6 (1e10).
+        For a regression coefficient in the state vector, it is divided by the
+        mean square of the column of `exog`. With `concentrate_scale`, it is
+        relative to the scale and is 1e6 (1e10).
+
+        .. versionchanged:: 0.16.0
+
+           The default variance depends on the data. It was 1e6 (1e10) in all
+           units of the data, which is not diffuse for data with large values:
+           estimates and forecasts change.
     dates : array_like of datetime, optional
         If no index is given by `endog` or `exog`, an array-like object of
         datetime objects can be provided.
@@ -596,12 +609,6 @@ class SARIMAX(MLEModel):
         if self.state_regression and self.time_varying_regression:
             k_posdef += self._k_exog
 
-        # Diffuse initialization can be more sensistive to the variance value
-        # in the case of state regression, so set a higher than usual default
-        # variance
-        if self.state_regression:
-            kwargs.setdefault("initial_variance", 1e10)
-
         # Handle non-default loglikelihood burn
         self._loglikelihood_burn = kwargs.get("loglikelihood_burn")
 
@@ -710,11 +717,16 @@ class SARIMAX(MLEModel):
                             "enforce_stationarity", "enforce_invertibility",
                             "hamilton_representation", "concentrate_scale",
                             "trend_offset"] + list(kwargs.keys())
-        # TODO: I think the kwargs or not attached, need to recover from ???
 
-        # Initialize the state
+        # Initialize the state. Diffuse initialization can be more sensitive to
+        # the variance value in the case of state regression, so the default
+        # variance is higher there
+        if "initial_variance" not in kwargs:
+            self._set_data_prior(1e10 if self.state_regression else 1e6)
         if self.ssm.initialization is None:
             self.initialize_default()
+        elif kwargs.get("initialization") == "approximate_diffuse":
+            self.ssm.initialize_approximate_diffuse()
 
     def prepare_data(self):
         endog, exog = super().prepare_data()
@@ -833,10 +845,15 @@ class SARIMAX(MLEModel):
         approximate_diffuse_variance : float, optional
             The initial variance of the diffuse states if `use_exact_diffuse`
             is False. Default is the `initial_variance` of the state space
-            representation.
+            representation. If that is the default computed from the data,
+            the variance of each regression coefficient in the state vector is
+            divided by the mean square of its column of `exog`.
         """
+        regression_variances = []
         if approximate_diffuse_variance is None:
             approximate_diffuse_variance = self.ssm.initial_variance
+            if self.state_regression and not self.use_exact_diffuse:
+                regression_variances = self._regression_state_variances()
         if self.use_exact_diffuse:
             diffuse_type = "diffuse"
         else:
@@ -853,6 +870,8 @@ class SARIMAX(MLEModel):
             self.k_states,
             approximate_diffuse_variance=approximate_diffuse_variance)
 
+        # Regression states with their own variance are set one by one
+        end = self.k_states - len(regression_variances)
         if self.enforce_stationarity:
             # Differencing operators are at the beginning
             init.set((0, self._k_states_diff), diffuse_type)
@@ -861,15 +880,15 @@ class SARIMAX(MLEModel):
                       self._k_states_diff + self._k_order),
                      "stationary")
             # Regression components at the end
-            init.set((self._k_states_diff + self._k_order,
-                      self._k_states_diff + self._k_order + self._k_exog),
-                     diffuse_type)
+            init.set((self._k_states_diff + self._k_order, end), diffuse_type)
         # If we're not enforcing a stationarity, then we cannot initialize a
         # stationary component
         else:
-            init.set(None, diffuse_type)
+            init.set((0, end), diffuse_type)
+        for i, variance in enumerate(regression_variances, end):
+            init.set(i, diffuse_type, approximate_diffuse_variance=variance)
 
-        self.ssm.initialization = init
+        self.ssm.initialization = self._data_initialization = init
 
     @property
     def initial_design(self):
@@ -1052,7 +1071,7 @@ class SARIMAX(MLEModel):
                 if k_ma > 0:
                     Y = endog[k:]
                     X = lagmat(endog, k, trim="both")
-                    params_ar = np.linalg.pinv(X).dot(Y)
+                    params_ar = np.linalg.pinv(X, rtol=None).dot(Y)
                     residuals = Y - np.dot(X, params_ar)
 
                 # Run an ARMA(p,q) model using the just computed residuals as
@@ -1069,8 +1088,12 @@ class SARIMAX(MLEModel):
                     cols = polynomial_ma.nonzero()[0][1:] - 1
                     X = np.c_[X, lagmat(residuals, k_ma)[r-k:, cols]]
 
-                # Get the array of [ar_params, ma_params]
-                params = np.linalg.pinv(X).dot(Y)
+                # Get the array of [ar_params, ma_params]. If k_ar > 2 * k_ma,
+                # lagged residuals are linear combinations of the lags of endog.
+                # rtol=None is the cutoff that scales with the shape. The default
+                # of 1e-15 can keep the zero singular values, depending on the
+                # rounding, which gives huge parameters.
+                params = np.linalg.pinv(X, rtol=None).dot(Y)
                 residuals = Y - np.dot(X, params)
             except ValueError:
                 warn("Too few observations to estimate starting parameters"

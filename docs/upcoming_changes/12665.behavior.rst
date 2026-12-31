@@ -1,0 +1,3 @@
+- ``plot_partregress_grid`` uses the whitened variables of WLS, GLS and GLSAR,
+  and subtracts the ``offset`` of OLS, so that the slopes are the coefficients
+  of the model. They were those of OLS without an offset. :pr:`12665`

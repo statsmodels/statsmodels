@@ -9,12 +9,14 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels.datasets import macrodata, nile
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tsa.forecasting.theta import ThetaModel
 from statsmodels.tsa.seasonal import seasonal_decompose
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 from statsmodels.tsa.stattools import acf
 from statsmodels.tsa.tests._contract import series_forms
+from statsmodels.tsa.tests.results.results_theta_stl import AUSTOURISTS, BEER, THETA
 
 SMOKE_PARAMS = list(product(["array", "dataframe", "series"], [True, False]))
 SMOKE_IDS = [f"type: {typ}, exponential: {exp}" for typ, exp in SMOKE_PARAMS]
@@ -374,11 +376,10 @@ def test_seasonality_test_decision(difference, reject):
     # The data are deseasonalized only if the period-th autocorrelation is
     # significant at 10%, using the differences if difference is True
     rng = np.random.default_rng([20261120, 5])
-    y = 100 + np.cumsum(rng.standard_normal(NOBS))
-    x = np.diff(y) if difference else y
-    rho = acf(x, nlags=PERIOD, fft=True)
-    stat = x.shape[0] * rho[-1] ** 2 / np.sum(rho[:-1] ** 2)
-    assert bool(stat > stats.chi2.ppf(0.9, 1)) is reject
+    # Differencing halves this pattern and amplifies the noise, so that it is
+    # significant in the levels but not in the differences
+    y = 100 + 1.25 * np.sin(2 * np.pi * np.arange(NOBS) / PERIOD)
+    y += rng.standard_normal(NOBS)
 
     mod = ThetaModel(y, period=PERIOD, difference=difference, method="additive")
     res = mod.fit()
@@ -391,6 +392,44 @@ def test_seasonality_test_decision(difference, reject):
     else:
         # Not deseasonalized, so the additive seasonal component is zero
         assert_allclose(season, np.zeros(PERIOD))
+
+
+@pytest.mark.parametrize(
+    "y, reject",
+    [
+        # Statistic 3.38, but 2.16 if the sum includes the seasonal lag
+        ([3, 1, 7, 4, 4, 7, 1, 1, 5, 3, 7, 5], True),
+        # Statistic 2.13, but 3.47 if the sum leaves out the lag before it, and
+        # 2.81 if the squares are not doubled
+        ([5, 9, 7, 1, 9, 4, 2, 7, 3, 4, 9, 4, 8, 9, 5, 9], False),
+        # Statistic 1.50, but 4.70 without the leading 1
+        ([9, 11, 9, 10, 12, 11, 13, 13, 13, 12, 10, 9], False),
+    ],
+)
+def test_seasonality_test_statistic(y, reject):
+    # The critical value is 2.71. Each series gets the other decision if the
+    # variance (1 + 2 * (r[1]^2 + r[2]^2 + r[3]^2)) / n is changed as described
+    res = ThetaModel(np.array(y, dtype=float), period=4, method="additive").fit()
+    seasonal = res.forecast_components(4)["seasonal"]
+    assert bool(np.any(seasonal != 0)) is reject
+
+
+def test_seasonality_test_uses_bartlett_variance():
+    # The seasonally adjusted US unemployment rate, 1969Q1-1979Q4, is strongly
+    # autocorrelated but has no significant autocorrelation at lag 4. The test
+    # is the one of forecast::thetaf in R, which does not deseasonalize if
+    # abs(r[m]) / sqrt((1 + 2 * sum(r[-m]^2)) / n) <= qnorm(0.95)
+    data = macrodata.load_pandas().data
+    y = data.loc[data.year.between(1969, 1979), "unemp"].to_numpy()
+    _, confint = acf(
+        y, nlags=4, alpha=0.1, bartlett_confint=True, result_object=False
+    )
+    assert confint[4, 0] < 0 < confint[4, 1]
+
+    res = ThetaModel(y, period=4).fit()
+    assert_allclose(res.forecast_components(4)["seasonal"], np.ones(4))
+    expected = ThetaModel(y, deseasonalize=False).fit().forecast(4)
+    assert_allclose(res.forecast(4), expected)
 
 
 # list and tuple are left out: ThetaModel.fit raises AttributeError for them
@@ -685,3 +724,78 @@ def test_summary_parameter_table(use_mle):
     assert_allclose(values, res.params.to_numpy(), rtol=5e-4)
     digits = [len(row[1].replace("-", "").replace(".", "").lstrip("0")) for row in rows]
     assert max(digits) <= 4
+
+
+@pytest.mark.parametrize("use_mle", [True, False])
+def test_sigma2_is_python_float(use_mle):
+    y = np.random.default_rng(0).normal(size=60).cumsum() + 50
+    res = ThetaModel(y, period=4, deseasonalize=False).fit(use_mle=use_mle)
+    assert type(res.sigma2) is float
+
+
+def _fit_r_series(name, method, use_mle=False):
+    endog = {
+        "nile": nile.load_pandas().data["volume"],
+        "austourists": AUSTOURISTS,
+        "beer": BEER,
+    }[name]
+    mod = ThetaModel(
+        np.asarray(endog, dtype=float),
+        period=4,
+        deseasonalize=method != "none",
+        use_test=False,
+        method="auto" if method == "none" else method,
+    )
+    return mod.fit(use_mle=use_mle)
+
+
+@pytest.mark.parametrize(("name", "method"), list(THETA))
+def test_forecast_vs_r(name, method):
+    # R's forecast::forecast.theta_model (theta = 2) and forecTheta::otm (other
+    # theta). thetaf estimates the initial level of the SES, but ThetaModel
+    # sets it to the first observation, so the R script does this too.
+    expected = THETA[(name, method)]
+    res = _fit_r_series(name, method)
+    # The optimizer limits the precision of alpha
+    assert_allclose(res.params["alpha"], expected["alpha"], rtol=2e-5)
+    assert_allclose(res.params["b0"], expected["b0"], rtol=1e-9)
+    assert_allclose(res.forecast(8), expected["forecast"], rtol=2e-6)
+    for theta in (1.5, 4):
+        assert_allclose(res.forecast(8, theta=theta), expected[theta], rtol=2e-6)
+
+
+@pytest.mark.parametrize(("name", "method"), list(THETA))
+def test_prediction_intervals_vs_r(name, method):
+    # R uses the residual variance of the SES. The script replaces it by the ML
+    # estimate from the ARIMA(0,1,1) with drift that sigma2 is defined as.
+    expected = THETA[(name, method)]
+    res = _fit_r_series(name, method)
+    pi = res.prediction_intervals(8, alpha=0.1)
+    half_width = (pi["upper"] - pi["lower"]) / 2
+    r_half_width = np.asarray(expected["half_width"])
+    if method == "multiplicative":
+        # statsmodels also scales the noise of the deseasonalized series by
+        # the seasonal factors, R only scales the forecasts
+        r_half_width = r_half_width * res.forecast_components(8)["seasonal"]
+    # SARIMAX has an approximate diffuse initialization, R an exact one. The
+    # MA root of austourists is on the unit circle if it is not deseasonalized,
+    # where the likelihood is flat and the optimizer can stop early
+    rtol = 5e-4 if (name, method) == ("austourists", "none") else 1e-4
+    assert_allclose(half_width, r_half_width, rtol=rtol)
+    assert_allclose(res.sigma2, expected["mle"][2], rtol=2 * rtol)
+
+
+# The estimate of alpha is on the bound of 0 for austourists if it is not
+# deseasonalized
+@pytest.mark.parametrize(
+    ("name", "method"), [key for key in THETA if key != ("austourists", "none")]
+)
+def test_mle_vs_r(name, method):
+    # stats::arima with order (0, 1, 1) and a drift
+    b0, alpha, sigma2 = THETA[(name, method)]["mle"]
+    res = _fit_r_series(name, method, use_mle=True)
+    # The standard error of b0 is about sigma alpha / sqrt(nobs)
+    b0_se = np.sqrt(sigma2 / res.model.endog_orig.shape[0]) * alpha
+    assert_allclose(res.params["b0"], b0, atol=0.02 * b0_se)
+    assert_allclose(res.params["alpha"], alpha, rtol=5e-4)
+    assert_allclose(res.sigma2, sigma2, rtol=1e-4)

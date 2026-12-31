@@ -122,6 +122,9 @@ def violinplot(
     Identification of respondents as independent variable and (among other
     data) age as dependent variable.
 
+    >>> import matplotlib.pyplot as plt
+    >>> import numpy as np
+    >>> import statsmodels.api as sm
     >>> data = sm.datasets.anes96.load_pandas()
     >>> party_ID = np.arange(7)
     >>> labels = ["Strong Democrat", "Weak Democrat", "Independent-Democrat",
@@ -134,12 +137,12 @@ def violinplot(
     >>> age = [data.exog['age'][data.endog == id] for id in party_ID]
     >>> fig = plt.figure()
     >>> ax = fig.add_subplot(111)
-    >>> sm.graphics.violinplot(age, ax=ax, labels=labels,
-    ...                        plot_opts={'cutoff_val':5, 'cutoff_type':'abs',
-    ...                                   'label_fontsize':'small',
-    ...                                   'label_rotation':30})
-    >>> ax.set_xlabel("Party identification of respondent.")
-    >>> ax.set_ylabel("Age")
+    >>> fig = sm.graphics.violinplot(age, ax=ax, labels=labels,
+    ...                              plot_opts={'cutoff_val':5, 'cutoff_type':'abs',
+    ...                                         'label_fontsize':'small',
+    ...                                         'label_rotation':30})
+    >>> xlabel = ax.set_xlabel("Party identification of respondent.")
+    >>> ylabel = ax.set_ylabel("Age")
     >>> plt.show()
 
     .. plot:: plots/graphics_boxplot_violinplot.py
@@ -365,6 +368,9 @@ def beanplot(
     Identification of respondents as independent variable and (among other
     data) age as dependent variable.
 
+    >>> import matplotlib.pyplot as plt
+    >>> import numpy as np
+    >>> import statsmodels.api as sm
     >>> data = sm.datasets.anes96.load_pandas()
     >>> party_ID = np.arange(7)
     >>> labels = ["Strong Democrat", "Weak Democrat", "Independent-Democrat",
@@ -377,12 +383,12 @@ def beanplot(
     >>> age = [data.exog['age'][data.endog == id] for id in party_ID]
     >>> fig = plt.figure()
     >>> ax = fig.add_subplot(111)
-    >>> sm.graphics.beanplot(age, ax=ax, labels=labels,
-    ...                      plot_opts={'cutoff_val':5, 'cutoff_type':'abs',
-    ...                                 'label_fontsize':'small',
-    ...                                 'label_rotation':30})
-    >>> ax.set_xlabel("Party identification of respondent.")
-    >>> ax.set_ylabel("Age")
+    >>> fig = sm.graphics.beanplot(age, ax=ax, labels=labels,
+    ...                            plot_opts={'cutoff_val':5, 'cutoff_type':'abs',
+    ...                                       'label_fontsize':'small',
+    ...                                       'label_rotation':30})
+    >>> xlabel = ax.set_xlabel("Party identification of respondent.")
+    >>> ylabel = ax.set_ylabel("Age")
     >>> plt.show()
 
     .. plot:: plots/graphics_boxplot_beanplot.py

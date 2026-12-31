@@ -177,15 +177,15 @@ def arma_generate_sample(
     --------
     >>> import numpy as np
     >>> import statsmodels.api as sm
-    >>> np.random.seed(12345)
+    >>> rng = np.random.default_rng(12345)
     >>> arparams = np.array([.75, -.25])
     >>> maparams = np.array([.65, .35])
     >>> ar = np.r_[1, -arparams] # add zero-lag and negate
     >>> ma = np.r_[1, maparams] # add zero-lag
-    >>> y = sm.tsa.arma_generate_sample(ar, ma, 250)
+    >>> y = sm.tsa.arma_generate_sample(ar, ma, 250, distrvs=rng.standard_normal)
     >>> model = sm.tsa.ARIMA(y, order=(2, 0, 2), trend='n').fit()
-    >>> model.params
-    array([ 0.790456  , -0.2314185 ,  0.70071724,  0.40606905,  0.98005244])
+    >>> model.params.round(3)
+    array([ 0.822, -0.31 ,  0.618,  0.344,  0.923])
     """
     distrvs = np.random.standard_normal if distrvs is None else distrvs
     if np.ndim(nsample) == 0:
@@ -573,26 +573,28 @@ def arma_impulse_response(ar, ma, leads=100):
     --------
     AR(1)
 
+    >>> import numpy as np
+    >>> from statsmodels.tsa.arima_process import arma_impulse_response
     >>> arma_impulse_response([1.0, -0.8], [1.], leads=10)
-    array([ 1.        ,  0.8       ,  0.64      ,  0.512     ,  0.4096    ,
-            0.32768   ,  0.262144  ,  0.2097152 ,  0.16777216,  0.13421773])
+    array([1.        , 0.8       , 0.64      , 0.512     , 0.4096    ,
+           0.32768   , 0.262144  , 0.2097152 , 0.16777216, 0.13421773])
 
     this is the same as
 
     >>> 0.8**np.arange(10)
-    array([ 1.        ,  0.8       ,  0.64      ,  0.512     ,  0.4096    ,
-            0.32768   ,  0.262144  ,  0.2097152 ,  0.16777216,  0.13421773])
+    array([1.        , 0.8       , 0.64      , 0.512     , 0.4096    ,
+           0.32768   , 0.262144  , 0.2097152 , 0.16777216, 0.13421773])
 
     MA(2)
 
     >>> arma_impulse_response([1.0], [1., 0.5, 0.2], leads=10)
-    array([ 1. ,  0.5,  0.2,  0. ,  0. ,  0. ,  0. ,  0. ,  0. ,  0. ])
+    array([1. , 0.5, 0.2, 0. , 0. , 0. , 0. , 0. , 0. , 0. ])
 
     ARMA(1,2)
 
     >>> arma_impulse_response([1.0, -0.8], [1., 0.5, 0.2], leads=10)
-    array([ 1.        ,  1.3       ,  1.24      ,  0.992     ,  0.7936    ,
-            0.63488   ,  0.507904  ,  0.4063232 ,  0.32505856,  0.26004685])
+    array([1.        , 1.3       , 1.24      , 0.992     , 0.7936    ,
+           0.63488   , 0.507904  , 0.4063232 , 0.32505856, 0.26004685])
     """
     leads = _validate_lags(leads, "leads")
     impulse = np.zeros(leads)
@@ -1114,7 +1116,7 @@ class ArmaProcess:
 
     >>> import statsmodels.api as sm
     >>> import numpy as np
-    >>> np.random.seed(12345)
+    >>> rng = np.random.default_rng(12345)
     >>> arparams = np.array([.75, -.25])
     >>> maparams = np.array([.65, .35])
     >>> ar = np.r_[1, -arparams] # add zero-lag and negate
@@ -1126,12 +1128,12 @@ class ArmaProcess:
     True
     >>> arma_process.arroots
     array([1.5-1.32287566j, 1.5+1.32287566j])
-    >>> y = arma_process.generate_sample(250)
+    >>> y = arma_process.generate_sample(250, distrvs=rng.standard_normal)
     >>> model = sm.tsa.ARIMA(y, order=(2, 0, 2), trend='n').fit()
-    >>> model.params
-    array([ 0.790456  , -0.2314185 ,  0.70071724,  0.40606905,  0.98005244])
+    >>> model.params.round(3)
+    array([ 0.822, -0.31 ,  0.618,  0.344,  0.923])
 
-    The same ARMA(2,2) Using the from_coeffs class method
+    The same ARMA(2,2) using the from_coeffs class method
 
     >>> arma_process = sm.tsa.ArmaProcess.from_coeffs(arparams, maparams)
     >>> arma_process.arroots
@@ -1182,6 +1184,7 @@ class ArmaProcess:
 
         Examples
         --------
+        >>> import statsmodels.api as sm
         >>> arroots = [2, -2]
         >>> maroots = [3, 1.5]
         >>> arma_process = sm.tsa.ArmaProcess.from_roots(
@@ -1233,6 +1236,7 @@ class ArmaProcess:
 
         Examples
         --------
+        >>> import statsmodels.api as sm
         >>> arparams = [.75, -.25]
         >>> maparams = [.65, .35]
         >>> arma_process = sm.tsa.ArmaProcess.from_coeffs(arparams, maparams)

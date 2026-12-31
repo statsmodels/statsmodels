@@ -88,10 +88,14 @@ def mixture_rvs(prob, size, dist, kwargs=None, rng=None):
     distributions norm(-1,.5) and norm(1,.5) and we want to sample from the
     first with probability .75 and the second with probability .25.
 
+    >>> import numpy as np
     >>> from scipy import stats
+    >>> from statsmodels.distributions import mixture_rvs
+    >>> rng = np.random.default_rng(12345)
     >>> prob = [.75,.25]
     >>> Y = mixture_rvs(prob, 5000, dist=[stats.norm, stats.norm],
-    ...                 kwargs = (dict(loc=-1,scale=.5),dict(loc=1,scale=.5)))
+    ...                 kwargs=(dict(loc=-1,scale=.5),dict(loc=1,scale=.5)),
+    ...                 rng=rng)
     """
     if len(prob) != len(dist):
         raise ValueError("You must provide as many probabilities as distributions")

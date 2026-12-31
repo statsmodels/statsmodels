@@ -78,7 +78,7 @@ def cffilter(x, low=6, high=32, drift=True):
 
     >>> import matplotlib.pyplot as plt
     >>> fig, ax = plt.subplots()
-    >>> cf_cycles.plot(ax=ax, style=['r--', 'b-'])
+    >>> ax = cf_cycles.plot(ax=ax, style=['r--', 'b-'])
     >>> plt.show()
 
     .. plot:: plots/cff_plot.py

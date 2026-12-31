@@ -37,6 +37,7 @@ import warnings
 
 import numpy as np
 
+from statsmodels.tools._decorators import _python_scalar, _returns_python_scalars
 from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools._validation.labels import _match_to_first
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
@@ -710,8 +711,12 @@ class KernelReg(GenericKDE):
 
         Returns
         -------
-        aic : ndarray
+        aic : float
             The value of the AIC Hurvich criterion.
+
+            .. versionchanged:: 0.16.0
+
+               The value is a float.  It was an array with one element.
 
         Notes
         -----
@@ -774,10 +779,9 @@ class KernelReg(GenericKDE):
                 unit[i] = 1.0
                 trace += est(self, bw, unit, self.exog, point)[0].item()
                 unit[i] = 0.0
-        sigma = np.mean((self.endog - fitted) ** 2, keepdims=True)
+        sigma = np.mean((self.endog - fitted) ** 2)
         frac = (1 + trace / self.nobs) / (1 - (trace + 2) / self.nobs)
-        aic = np.log(sigma) + frac
-        return aic
+        return float(np.log(sigma) + frac)
 
     def cv_loo(self, bw, func):
         r"""
@@ -795,6 +799,10 @@ class KernelReg(GenericKDE):
         -------
         L : float
             The value of the CV function.
+
+            .. versionchanged:: 0.16.0
+
+               The value is a float.  It was an array with one element.
 
         Notes
         -----
@@ -831,7 +839,7 @@ class KernelReg(GenericKDE):
         for ii, X_not_i in enumerate(LOO_X):
             Y = next(LOO_Y)
             G = func(bw, endog=Y, exog=-X_not_i, data_predict=-self.exog[ii, :])[0]
-            L += (self.endog[ii] - G) ** 2
+            L += ((self.endog[ii] - G) ** 2).item()
 
         # Note: There might be a way to vectorize this. See p.72 in [1]
         return L / self.nobs
@@ -947,6 +955,7 @@ class KernelReg(GenericKDE):
         L = np.mean((G - Y) ** 2)
         return L
 
+    @_returns_python_scalars
     def r_squared(self):
         r"""
         Returns the R-Squared for the nonparametric regression
@@ -1115,6 +1124,12 @@ class KernelReg(GenericKDE):
         The tests are ``TestRegCoefC`` for continuous variables and
         ``TestRegCoefD`` for a discrete variable.  The bootstrap samples are
         drawn with the `rng` of the model.
+
+        The bootstrap samples under the null hypothesis are not built as in
+        ``npsigtest`` of the R package ``np``, so that the significance levels
+        of the two are not comparable.  In small samples with small bandwidths,
+        the test, in particular that of a discrete variable, rejects a true
+        null hypothesis more often than its level.
 
         With a `KernelCensoredReg` model and censored observations, the test
         rejects a true null hypothesis more often than its level in small
@@ -1605,6 +1620,10 @@ class KernelCensoredReg(KernelReg):
         L : float
             The value of the CV function
 
+            .. versionchanged:: 0.16.0
+
+               The value is a float.  It was an array with one element.
+
         Notes
         -----
         Calculates the cross-validation least-squares
@@ -1637,7 +1656,7 @@ class KernelCensoredReg(KernelReg):
             Y = next(LOO_Y)
             w = next(LOO_W)
             G = func(bw, endog=Y, exog=-X_not_i, data_predict=-self.exog[ii, :], W=w)[0]
-            L += (self.endog[ii] - G) ** 2
+            L += ((self.endog[ii] - G) ** 2).item()
 
         # Note: There might be a way to vectorize this. See p.72 in [1]
         return L / self.nobs
@@ -1833,7 +1852,7 @@ class TestRegCoefC:
         self.run()
 
     def run(self):
-        self.test_stat = self._compute_test_stat(self.endog, self.exog)
+        self.test_stat = _python_scalar(self._compute_test_stat(self.endog, self.exog))
         self.sig = self._compute_sig()
 
     def _refit(self, Y, X, weights):
@@ -2089,8 +2108,7 @@ class TestRegCoefD(TestRegCoefC):
             m1 = np.reshape(m1, (n, 1))
             zvec += (m1 - m0) ** 2
 
-        avg = zvec.sum(axis=0) / float(n)
-        return avg
+        return float(zvec.sum() / n)
 
     def _compute_sig(self):
         """Calculates the significance level of the variable tested"""

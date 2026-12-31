@@ -25,6 +25,7 @@ __all__ = [
     "multipletests",
 ]
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -91,6 +92,7 @@ for _alias_sub_list in _alias_list:
         multitest_alias[_alias] = _formal_name
 
 
+@_returns_python_scalars
 def multipletests(
     pvals, alpha=0.05, method="hs", maxiter=1, is_sorted=False, returnsorted=False
 ):
@@ -613,7 +615,8 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     --------
     >>> from statsmodels.stats.multitest import local_fdr_correction
     >>> import numpy as np
-    >>> pvals = np.random.rand(30)
+    >>> rng = np.random.default_rng(12345)
+    >>> pvals = rng.random(30)
     >>> lfdr = local_fdr_correction(pvals).lfdr
     """
     from scipy.optimize import isotonic_regression
@@ -679,6 +682,7 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     return LocalFDRCorrectionResult(fdr=fdr, lfdr=lfdr)
 
 
+@_returns_python_scalars
 def fdrcorrection_twostage(
     pvals, alpha=0.05, method="bky", maxiter=1, iter=None, is_sorted=False
 ):
@@ -894,7 +898,8 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
 
     >>> from statsmodels.stats.multitest import local_fdr
     >>> import numpy as np
-    >>> zscores = np.random.randn(30)
+    >>> rng = np.random.default_rng(12345)
+    >>> zscores = rng.standard_normal(30)
     >>> fdr = local_fdr(zscores)
 
     Use a Gaussian null distribution estimated from the data:
@@ -1111,11 +1116,12 @@ class NullDistribution:
         mz = minimize(fun, np.r_[0.0, 0, 3], method="Nelder-Mead")
         mean, sd, prob = xform(mz["x"])
 
-        self.mean = mean
-        self.sd = sd
-        self.null_proportion = prob
+        self.mean = float(mean)
+        self.sd = float(sd)
+        self.null_proportion = float(prob)
 
     # The fitted null density function
+    @_returns_python_scalars
     def pdf(self, zscores):
         """
         Evaluates the fitted empirical null Z-score density
@@ -1133,5 +1139,5 @@ class NullDistribution:
             points.
         """
 
-        zval = (zscores - self.mean) / self.sd
+        zval = np.subtract(zscores, self.mean) / self.sd
         return np.exp(-0.5 * zval**2 - np.log(self.sd) - 0.5 * np.log(2 * np.pi))

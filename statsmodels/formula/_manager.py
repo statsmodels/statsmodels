@@ -1279,7 +1279,9 @@ class FormulaManager:
         if self._using_patsy:
             return dict(spec.term_name_slices)
         else:
-            return spec.term_slices
+            return {
+                self.get_term_name(term): loc for term, loc in spec.term_slices.items()
+            }
 
     def get_model_spec(self, frame, optional=False):
         """
@@ -1328,6 +1330,8 @@ class FormulaManager:
         if self._using_patsy:
             return model_spec.slice(term)
         else:
+            if isinstance(term, str) and term == "Intercept":
+                term = "1"
             return model_spec.get_slice(term)
 
     def get_term_name(self, term):
@@ -1346,8 +1350,9 @@ class FormulaManager:
         """
         if self._using_patsy:
             return term.name()
-        else:
-            return str(term)
+        name = str(term)
+        # formulaic names the term of the intercept 1, but its column Intercept
+        return "Intercept" if name == "1" else name
 
     def get_description(self, spec_or_frame):
         """

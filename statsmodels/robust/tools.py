@@ -11,6 +11,7 @@ import warnings
 import numpy as np
 from scipy import integrate, optimize, stats
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import float_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
@@ -51,17 +52,20 @@ def _var_normal(norm):
     efficiency is 95%.
 
     >>> from statsmodels.robust import norms
+    >>> from statsmodels.robust.tools import _var_normal
     >>> v = _var_normal(norms.HuberT())
     >>> eff = 1 / v
     >>> v, eff
-    (1.0526312909084732, 0.9500002599551741)
+    (np.float64(1.05263129131111), np.float64(0.9500002595917941))
 
     References
     ----------
     Menenez et al., but it's also in all text books for robust statistics.
     """
     num = stats.norm.expect(lambda x: norm.psi(x) ** 2)
-    denom = stats.norm.expect(norm.psi_deriv)**2
+    # E[psi'(x)] = E[x psi(x)] for a continuous psi. The integrand has no jumps,
+    # unlike psi_deriv of HuberT and Hampel, which quad does not integrate exactly
+    denom = stats.norm.expect(lambda x: x * norm.psi(x)) ** 2
     return num / denom
 
 
@@ -93,10 +97,11 @@ def _var_normal_jump(norm):
     Examples
     --------
     >>> from statsmodels.robust import norms
+    >>> from statsmodels.robust.tools import _var_normal_jump
     >>> v = _var_normal_jump(norms.HuberT())
     >>> eff = 1 / v
     >>> v, eff
-    (1.0526312908510451, 0.950000260007003)
+    (np.float64(1.05263), np.float64(0.95000))
 
     References
     ----------
@@ -191,6 +196,7 @@ class TuningSEstimatorMeanResult(NamedTuple):
     all: np.ndarray
 
 
+@_returns_python_scalars
 def tuning_s_estimator_mean(norm, breakdown=None):
     """
     Tuning parameter and scale bias correction for S-estimators of mean
@@ -280,6 +286,7 @@ def tuning_s_estimator_mean(norm, breakdown=None):
     return res2
 
 
+@_returns_python_scalars
 def scale_bias_cov_biw(c, k_vars):
     """
     Multivariate scale bias correction for TukeyBiweight norm
@@ -317,6 +324,7 @@ def scale_bias_cov_biw(c, k_vars):
     return b, b / (c**2 / 6)
 
 
+@_returns_python_scalars
 def scale_bias_cov(norm, k_vars):
     """
     Multivariate scale bias correction
@@ -387,6 +395,7 @@ def tuning_s_cov(norm, k_vars, breakdown_point=0.5, limits=()):
     return p_tune
 
 
+@_returns_python_scalars
 def eff_mvmean(norm, k_vars):
     """
     Efficiency for M-estimator of multivariate mean at normal distribution
@@ -438,6 +447,7 @@ def eff_mvmean(norm, k_vars):
     return beta**2 / alpha, alpha, beta
 
 
+@_returns_python_scalars
 def eff_mvshape(norm, k_vars):
     """
     Efficiency of M-estimator of multivariate shape at normal distribution
@@ -551,7 +561,6 @@ def tuning_m_cov_eff(norm, k_vars, efficiency=0.95, eff_mean=True, limits=()):
 # relative efficiency for M and MM estimator of multivariate location
 # Table 2 from Kudraszow and Maronna JMA 2011
 # k in [1, 2, 3, 4, 5, 10], eff in [0.8, 0.9, 0.95
-# TODO: need to replace with more larger table and more digits.
 # (4, 0.95): 5.76 -. 5.81 to better match R rrcov and numerical integration
 _tukeybiweight_mvmean_eff_km = {
         (1, 0.8): 3.14, (2, 0.8): 3.51, (3, 0.8): 3.82, (4, 0.8): 4.1,
@@ -637,6 +646,7 @@ tukeybiweight_mvmean_eff_d = _convert_to_dict_mvmean_effs(eff_mean=True)
 tukeybiweight_mvshape_eff_d = _convert_to_dict_mvmean_effs(eff_mean=False)
 
 
+@_returns_python_scalars
 def tukeybiweight_mvmean_eff(k, eff, eff_mean=True):
     """
     Tuning parameter for biweight norm to achieve efficiency for mv-mean

@@ -111,9 +111,6 @@ class CheckKDE:
         # kde_vals = self.res1.evaluate(self.res1.support)
         kde_vals = [np.squeeze(self.res1.evaluate(xi)) for xi in self.res1.support]
         kde_vals = np.squeeze(kde_vals)  # kde_vals is a "column_list"
-        mask_valid = np.isfinite(kde_vals)
-        # TODO: nans at the boundaries
-        kde_vals[~mask_valid] = 0
         npt.assert_almost_equal(kde_vals, self.res_density, self.decimal_density)
 
 
@@ -131,9 +128,6 @@ class TestKDEGauss(CheckKDE):
         # kde_vals = self.res1.evaluate(self.res1.support)
         kde_vals = [self.res1.evaluate(xi) for xi in self.res1.support]
         kde_vals = np.squeeze(kde_vals)  # kde_vals is a "column_list"
-        mask_valid = np.isfinite(kde_vals)
-        # TODO: nans at the boundaries
-        kde_vals[~mask_valid] = 0
         npt.assert_almost_equal(kde_vals, self.res_density, self.decimal_density)
 
     # The following tests are regression tests
@@ -301,9 +295,6 @@ class TestKdeWeights(CheckKDE):
         # kde_vals = self.res1.evaluate(self.res1.support)
         kde_vals = [self.res1.evaluate(xi) for xi in self.res1.support]
         kde_vals = np.squeeze(kde_vals)  # kde_vals is a "column_list"
-        mask_valid = np.isfinite(kde_vals)
-        # TODO: nans at the boundaries
-        kde_vals[~mask_valid] = 0
         npt.assert_almost_equal(kde_vals, self.res_density, self.decimal_density)
 
 
@@ -351,9 +342,6 @@ class CheckKDEWeights:
         xx = self.res1.support
         kde_vals = [np.squeeze(self.res1.evaluate(xi)) for xi in xx]
         kde_vals = np.squeeze(kde_vals)  # kde_vals is a "column_list"
-        mask_valid = np.isfinite(kde_vals)
-        # TODO: nans at the boundaries
-        kde_vals[~mask_valid] = 0
         npt.assert_almost_equal(self.res1.density, kde_vals, self.decimal_density)
 
         # regression test, not compared to another package
@@ -900,6 +888,26 @@ def test_entropy_infinite_domain_kernel():
     kde = KDE(Xi).fit(kernel="gau", fft=False, bw="silverman")
 
     assert np.isfinite(kde.entropy)
+
+
+@pytest.mark.parametrize("fft", [True, False])
+def test_entropy_infinite_domain_kernel_does_not_depend_on_location(fft):
+    # quad over (-inf, inf) missed a density far from 0 and returned ~0
+    # GH#1313
+    x = np.random.default_rng(0).normal(0, 7, size=5000)
+    centred = KDE(x).fit(kernel="gau", fft=fft).entropy
+    shifted = KDE(x + 100).fit(kernel="gau", fft=fft).entropy
+
+    npt.assert_allclose(shifted, centred, rtol=1e-6)
+    npt.assert_allclose(centred, 0.5 * np.log(2 * np.pi * np.e * 49), rtol=1e-2)
+
+
+@pytest.mark.parametrize("fft", [True, False])
+def test_entropy_infinite_domain_kernel_includes_the_tails(fft):
+    # with a wide bandwidth most of the mass lies outside [min, max]; the
+    # middle piece alone gives 0.266
+    dens = KDE([0.0, 1.0]).fit(kernel="gau", bw=3.0, fft=fft)
+    npt.assert_allclose(dens.entropy, 2.53125, rtol=1e-4)
 
 
 @pytest.mark.parametrize("kernel", ["epa", "tri", "uni"])

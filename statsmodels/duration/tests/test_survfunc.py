@@ -57,6 +57,13 @@ fp = Path(cur_dir).joinpath("results", "bmt.csv")
 bmt = pd.read_csv(fp)
 
 
+@pytest.fixture(scope="module")
+def r_results():
+    # Written by results/generate_results_survfunc.R
+    res = pd.read_csv(cur_dir / "results" / "survfunc_r.csv")
+    return {name: g["value"].to_numpy() for name, g in res.groupby("name")}
+
+
 def test_survfunc1():
     # Test where all times have at least 1 event.
 
@@ -1903,3 +1910,122 @@ def test_labels_unchanged(site, case, option):
         warnings.simplefilter("error", LabelMatchingWarning)
         actual = func(labelled)
     assert_allclose(actual, func(data), rtol=1e-12)
+
+
+@pytest.mark.parametrize("weight_type", ["lr", "gb", "tw", "fh"])
+@pytest.mark.parametrize("design", ["none", "strata", "entry", "strata_entry"])
+def test_survdiff_three_groups_r(r_results, weight_type, design):
+    # R survival: the tests are built from coxph.detail at beta = 0. The
+    # logrank test is also the one of survdiff, the others of survMisc::comp.
+    nobs = len(bmt)
+    time = bmt["T"].to_numpy()
+    kwds = {}
+    if "strata" in design:
+        kwds["strata"] = np.arange(nobs) % 3
+    if "entry" in design:
+        kwds["entry"] = np.where(np.arange(nobs) % 2 == 0, 0, time // 3)
+    if weight_type != "lr":
+        kwds["weight_type"] = weight_type
+    if weight_type == "fh":
+        kwds["fh_p"] = 0.5
+    res = survdiff(time, bmt["Status"], bmt["Group"], **kwds)
+    assert_allclose(res, r_results[f"{design}_{weight_type}"], rtol=1e-10)
+    if design == "none" and weight_type in ("gb", "tw"):
+        comp = r_results["comp"][["gb", "tw"].index(weight_type)]
+        assert_allclose(res[0], comp, rtol=1e-10)
+    if design == "strata" and weight_type in ("lr", "fh"):
+        assert_allclose(res, r_results[f"survdiff_strata_{weight_type}"], rtol=1e-10)
+
+
+def test_quantile_r(r_results):
+    # R survival::quantile.survfit. The survival function is not equal to
+    # 1 - p at any of these p.
+    p = [0.1, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6]
+    df = bmt.loc[bmt["Group"] == "ALL"]
+    sf = SurvfuncRight(df["T"], df["Status"])
+    assert_allclose([sf.quantile(q) for q in p], r_results["quantile"])
+
+    nobs = len(bmt)
+    time = bmt["T"].to_numpy()
+    entry = np.where(np.arange(nobs) % 2 == 0, 0, time // 3)
+    sf = SurvfuncRight(time, bmt["Status"], entry=entry)
+    assert_allclose([sf.quantile(q) for q in p[:5]], r_results["quantile_entry"])
+    sf = SurvfuncRight(time, bmt["Status"], freq_weights=1 + np.arange(nobs) % 3)
+    assert_allclose([sf.quantile(q) for q in p[:5]], r_results["quantile_weights"])
+
+
+def test_quantile_exact_tie_r(r_results):
+    # S(6) = 1/2: R returns the midpoint of the event times 6 and 7, and
+    # statsmodels the later one
+    sf = SurvfuncRight(np.arange(1.0, 13), np.ones(12))
+    q = sf.quantile(0.5)
+    assert_allclose((q - 1 + q) / 2, r_results["quantile_tie"][0], rtol=1e-12)
+
+
+@pytest.mark.parametrize("entry", [False, True])
+def test_simultaneous_cb_r(r_results, entry):
+    # Complete band of R km.ci::km.ci(method="loghall"), which uses the same
+    # critical value 1.3581 for these data. It leaves out the last time.
+    time = np.arange(1.0, 101)
+    status = time % 7 != 0
+    entry = np.where(time % 3 == 0, time // 2, 0) if entry else None
+    name = "band_full" if entry is None else "band_entry"
+    sf = SurvfuncRight(time, status.astype(float), entry=entry)
+    lcb, ucb = sf.simultaneous_cb()
+    ix = np.isin(sf.surv_times, r_results[f"{name}_time"])
+    assert ix.sum() == len(ix) - 1
+    assert_allclose(lcb[ix], r_results[f"{name}_lower"], rtol=1e-10)
+    assert_allclose(ucb[ix], r_results[f"{name}_upper"], rtol=1e-10)
+
+
+def test_simultaneous_cb_critical_value_r(r_results):
+    # For the bmt ALL group km.ci uses the critical value 1.3364, for the
+    # range of times of the band, and statsmodels always 1.3581. On the scale
+    # of log(log(ucb) / log(S)) the width is proportional to the critical
+    # value.
+    df = bmt.loc[bmt["Group"] == "ALL"]
+    sf = SurvfuncRight(df["T"], df["Status"])
+    ix = np.isin(sf.surv_times, r_results["band_bmt_time"])
+    log_surv = np.log(sf.surv_prob[ix])
+    for limit, name in zip(sf.simultaneous_cb(), ("lower", "upper"), strict=True):
+        width = np.log(np.log(limit[ix]) / log_surv) * 1.3364 / 1.3581
+        expected = r_results[f"band_bmt_{name}"]
+        assert_allclose(np.exp(log_surv * np.exp(width)), expected, rtol=1e-10)
+
+
+def test_cumincidence_freq_weights_r(r_results):
+    # R survival::survfit with a multi-state outcome and case weights
+    nobs = len(bmt)
+    status = bmt["Status"].to_numpy()
+    cause = np.where(status == 0, 0, 1 + (np.arange(1, nobs + 1) % 3 == 0))
+    weights = 1 + np.arange(nobs) % 4
+    ci = CumIncidenceRight(bmt["T"], cause, freq_weights=weights)
+    assert_allclose(ci.times, r_results["cinc_time"])
+    assert_allclose(ci.cinc[0], r_results["cinc_1"], rtol=1e-12)
+    assert_allclose(ci.cinc[1], r_results["cinc_2"], rtol=1e-12)
+
+
+@pytest.mark.parametrize("bw_factor", [1, 2])
+@pytest.mark.parametrize("kernel", ["sum", "product"])
+def test_kernel_estimates_r(r_results, kernel, bw_factor):
+    # The local estimates are from R survival::survfit with the kernel weights
+    # as case weights, and the risk scores from survival::coxph
+    data = np.loadtxt(cur_dir / "results" / "survival_data_50_2.csv")
+    time, status, exog = data[:, 0], data[:, 1], data[:, 3:]
+    nobs = len(time)
+    kwds = {"exog": exog, "kernel": kernel, "bw_factor": bw_factor}
+    name = f"{kernel}_{bw_factor}"
+
+    sf = SurvfuncRight(time, status, **kwds)
+    assert_allclose(sf.surv_times, r_results["ksurv_time"])
+    assert_allclose(sf.surv_prob, r_results[f"ksurv_{name}"], rtol=1e-9)
+    # The weights are only used to average the local estimates
+    sf = SurvfuncRight(time, status, freq_weights=1 + np.arange(nobs) % 3, **kwds)
+    assert_allclose(sf.surv_prob, r_results[f"ksurv_{name}_fw"], rtol=1e-9)
+
+    cause = np.where(status == 0, 0, 1 + (np.arange(1, nobs + 1) % 3 == 0))
+    for dimred, label in ((True, "dimred"), (False, "exog")):
+        ci = CumIncidenceRight(time, cause, dimred=dimred, **kwds)
+        assert_allclose(ci.times, r_results["kcinc_time"])
+        expected = r_results[f"kcinc_{label}_{name}"]
+        assert_allclose(np.concatenate(ci.cinc), expected, rtol=1e-9, atol=1e-14)

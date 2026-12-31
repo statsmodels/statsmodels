@@ -1,0 +1,3 @@
+- State space results with ``cov_type="robust_approx"`` and
+  ``approx_complex_step=False`` use ``approx_centered=True`` for the Hessian
+  too, so their standard errors change. :pr:`12544`

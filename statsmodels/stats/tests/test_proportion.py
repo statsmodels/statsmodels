@@ -7,6 +7,7 @@ Author: Josef Perktold
 
 import copy
 import dataclasses
+from pathlib import Path
 import pickle
 import warnings
 
@@ -723,6 +724,43 @@ def test_binom_test_two_sided_integral_float(count, nobs):
     assert_allclose(pval, 0.0437479701823997, rtol=1e-12)
 
 
+@pytest.mark.parametrize("convert", [list, tuple, np.asarray, pd.Series])
+@pytest.mark.parametrize("dtype", [int, float])
+def test_binom_test_two_sided_array_like(convert, dtype):
+    # binomtest in SciPy 1.17 and older raised a TypeError for arrays.
+    # R binom.test(51, 235, 1/6), as in test_binom_test, and binom.test(40, 235, 1/6)
+    count = convert(np.array([51, 40], dtype=dtype))
+    pval = smprop.binom_test(count, 235, prop=1.0 / 6)
+    assert_allclose(pval, [0.0437479701823997, 0.861177494257064], rtol=1e-12)
+
+
+@pytest.mark.parametrize("dtype", [np.float16, np.float32])
+def test_binom_test_two_sided_low_precision(dtype):
+    # SciPy 1.18 computes binomtest in the common dtype of its arguments, so
+    # in single precision if count, nobs and prop all are: 0.6636 instead of
+    # 0.8238 for 9 of 20. R binom.test(k, 20, 0.5) for k = 1, 5 and 9
+    count = np.array([1, 5, 9], dtype=dtype)
+    pval = smprop.binom_test(count, dtype(20), prop=dtype(0.5))
+    expected = [4.0054321289062493e-05, 0.041389465332031285, 0.82380294799804732]
+    assert_allclose(pval, expected, rtol=1e-12)
+
+
+def test_binom_test_two_sided_broadcasts():
+    count = np.array([[5], [10]])
+    prop = np.array([0.2, 0.5, 0.7])
+    pval = smprop.binom_test(count, 20, prop=prop)
+    expected = [[smprop.binom_test(c, 20, prop=p) for p in prop] for c in (5, 10)]
+    assert pval.shape == (2, 3)
+    assert_allclose(pval, expected, rtol=1e-13)
+
+
+def test_binom_test_two_sided_not_integral():
+    pval = smprop.binom_test(np.array([5.5, 10, np.nan]), 20)
+    assert_equal(pval, [np.nan, 1, np.nan])
+    assert np.isnan(smprop.binom_test(5.5, 20))
+    assert np.isnan(smprop.binom_test(5, 20.5))
+
+
 @pytest.mark.parametrize("convert", [list, tuple, np.asarray])
 def test_binom_test_one_sided_array_like(convert):
     # The one-sided tests broadcast over count; a list or tuple raised a
@@ -1288,6 +1326,70 @@ def test_proportion_ztests():
     assert_array_less(0, res2[-1][1])  # expected should be positive
 
 
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+@pytest.mark.parametrize(
+    "count, nobs, value",
+    [
+        ([40, 60], [100, 100], 0.1),
+        ([25, 50], [50, 500], 0.1),
+        ([50, 25], [500, 50], -0.3),
+    ],
+)
+def test_proportions_ztest_nonzero_value(count, nobs, value, alternative):
+    # The null p1 - p2 = value does not imply equal proportions, so the two
+    # samples have separate variances, as in the Wald test
+    stat, pvalue = smprop.proportions_ztest(
+        count, nobs, value=value, alternative=alternative
+    )
+    p1, p2 = np.array(count) / nobs
+    var = p1 * (1 - p1) / nobs[0] + p2 * (1 - p2) / nobs[1]
+    assert_allclose(stat, (p1 - p2 - value) / np.sqrt(var), rtol=1e-12)
+    wald = smprop.test_proportions_2indep(
+        count[0],
+        nobs[0],
+        count[1],
+        nobs[1],
+        value=value,
+        method="wald",
+        alternative=alternative,
+    )
+    assert_allclose(stat, wald.statistic, rtol=1e-12)
+    assert_allclose(pvalue, wald.pvalue, rtol=1e-10)
+
+
+def test_proportions_ztest_two_sample_pooled():
+    # A null of equal proportions uses the pooled samples, and prop_var
+    # replaces the estimate for any value
+    count, nobs = np.array([25, 50]), np.array([50, 500])
+    diff = 0.5 - 0.1
+    pooled = 75 / 550
+    std = np.sqrt(pooled * (1 - pooled) * (1 / 50 + 1 / 500))
+    for value in (None, 0, 0.0):
+        stat = smprop.proportions_ztest(count, nobs, value=value)[0]
+        assert_allclose(stat, diff / std, rtol=1e-12)
+    std = np.sqrt(0.3 * 0.7 * (1 / 50 + 1 / 500))
+    stat = smprop.proportions_ztest(count, nobs, value=0.1, prop_var=0.3)[0]
+    assert_allclose(stat, (diff - 0.1) / std, rtol=1e-12)
+    # several null values
+    stat = smprop.proportions_ztest(count, nobs, value=np.array([0, 0.1]))[0]
+    expected = [smprop.proportions_ztest(count, nobs, value=v)[0] for v in (0, 0.1)]
+    assert_allclose(stat, expected, rtol=1e-12)
+
+
+def test_proportions_ztest_nonzero_value_size():
+    # exact size of the 5% test at p1 = 0.5 and p2 = 0.1; it was 0.17
+    x = np.arange(51)[:, None]
+    y = np.arange(501)
+    prob = stats.binom.pmf(x, 50, 0.5) * stats.binom.pmf(y, 500, 0.1)
+    # outcomes of negligible probability include those with zero variance
+    size = sum(
+        prob[i, j]
+        for i, j in np.argwhere(prob > 1e-7)
+        if smprop.proportions_ztest([i, j], [50, 500], value=0.4)[1] < 0.05
+    )
+    assert 0.04 < size < 0.07
+
+
 def test_proportions_ztest_more_than_two_samples():
     with pytest.raises(NotImplementedError, match="more than two samples"):
         smprop.proportions_ztest([3, 5, 7], [10, 10, 10])
@@ -1714,6 +1816,43 @@ def test_score_test_2indep():
         )[:2]
         assert_allclose(s0, s1, rtol=1e-8)
         assert_allclose(pv0, pv1, rtol=1e-8)
+
+
+def test_score_test_2indep_diff_boundary():
+    # The constrained estimate is on the boundary for these tables, one of
+    # the proportions is 0 or 1. The argument of arccos in the solution of the
+    # cubic equation was 1 + 4.4e-16 and the statistic and p-value were nan.
+    # R, gsDesign 4.0.0, adj = 1 is the correction nobs / (nobs - 1):
+    # library(gsDesign)
+    # testBinomial(x1 = 0, x2 = 84, n1 = 150, n2 = 300, delta0 = -0.2, adj = 0)
+    # testBinomial(x1 = 0, x2 = 84, n1 = 150, n2 = 300, delta0 = -0.2, adj = 1)
+    # testBinomial(x1 = 100, x2 = 81, n1 = 100, n2 = 100, delta0 = 0.1, adj = 0)
+    # testBinomial(x1 = 20, x2 = 10, n1 = 20, n2 = 30, delta0 = 0.5, adj = 0)
+    res = score_test_proportions_2indep(0, 150, 84, 300, value=-0.2, correction=False)
+    assert_allclose(res.statistic, -3.464101615137759, rtol=1e-12)
+    assert_allclose([res.prop1_null, res.prop2_null], [0, 0.2], atol=1e-14)
+    res = score_test_proportions_2indep(0, 150, 84, 300, value=-0.2)
+    assert_allclose(res.statistic, -3.460250472629599, rtol=1e-12)
+    res = score_test_proportions_2indep(100, 100, 81, 100, value=0.1, correction=False)
+    assert_allclose(res.statistic, 3, rtol=1e-12)
+    assert_allclose([res.prop1_null, res.prop2_null], [1, 0.9], atol=1e-14)
+    res = score_test_proportions_2indep(20, 20, 10, 30, value=0.5, correction=False)
+    assert_allclose(res.statistic, 1.825741858350555, rtol=1e-12)
+    assert_allclose([res.prop1_null, res.prop2_null], [1, 0.5], atol=1e-14)
+
+    res = smprop.test_proportions_2indep(
+        0, 150, 84, 300, value=-0.2, method="score", alternative="smaller"
+    )
+    assert_allclose(res.statistic, -3.460250472629599, rtol=1e-12)
+    assert_allclose(res.pvalue, stats.norm.cdf(-3.460250472629599), rtol=1e-11)
+
+    # no table has a nan statistic
+    count1 = np.arange(101)[:, None]
+    count2 = np.arange(101)
+    for value in [-0.5, -0.2, 0.1, 0.3]:
+        res = score_test_proportions_2indep(count1, 100, count2, 100, value=value)
+        assert np.isfinite(res.statistic).all()
+        assert np.isfinite(res.pvalue).all()
 
 
 @pytest.mark.parametrize(
@@ -2416,13 +2555,198 @@ def test_samplesize_2indep_one_sided(alternative):
     assert_allclose(n, n2, rtol=1e-13)
 
 
+def test_power_2indep_value():
+    # Power and sample size for a null difference that is not zero. The
+    # standard deviation under the null uses the constrained estimate of the
+    # proportions of the score test, Farrington and Manning (1990).
+    # R, gsDesign 4.0.0. ratio is n2 / n1 as in statsmodels, n is the total
+    # sample size and sigma0, sigma1 are for the total sample size:
+    # library(gsDesign)
+    # p1 <- c(0.75, 0.6, 0.35); p2 <- c(0.8, 0.65, 0.2)
+    # delta0 <- c(-0.15, -0.2, 0.05); ratio <- c(1, 2, 0.5)
+    # n1 <- c(500, 150, 400)
+    # r <- nBinomial(p1 = p1, p2 = p2, delta0 = delta0, alpha = 0.025,
+    #                sided = 1, ratio = ratio, n = n1 * (1 + ratio),
+    #                outtype = 3)
+    # r$Power; r$sigma0 / sqrt(1 + ratio); r$sigma1 / sqrt(1 + ratio)
+    # nBinomial(p1 = p1, p2 = p2, delta0 = delta0, alpha = 0.025, beta = 0.1,
+    #           sided = 1, ratio = ratio, outtype = 2)$n1
+    # nBinomial(p1 = p1, p2 = p2, delta0 = delta0, alpha = 0.05, beta = 0.2,
+    #           sided = 2, ratio = ratio, outtype = 2)$n1
+    prop1 = [0.75, 0.6, 0.35]
+    prop2 = [0.8, 0.65, 0.2]
+    value = [-0.15, -0.2, 0.05]
+    ratio = [1, 2, 0.5]
+    nobs1 = [500, 150, 400]
+    power = [0.9661573522670871, 0.8691847951841333, 0.7400656693593990]
+    std_null = [0.5913428093427546, 0.5966752334616943, 0.7774724793521692]
+    std_alt = [0.5894913061275797, 0.5947688626685160, 0.7399324293474373]
+    n_one_sided = [366.5211137277911, 165.8409840955515, 611.1177656166516]
+    n_two_sided = [273.9485139352298, 123.9558720584076, 460.7723707923981]
+    for i in range(3):
+        diff = prop1[i] - prop2[i]
+        kwds = dict(ratio=ratio[i], value=value[i])
+        res = power_proportions_2indep(
+            diff, prop2[i], nobs1[i], alpha=0.025, alternative="larger", **kwds
+        )
+        assert_allclose(res.power, power[i], rtol=1e-12)
+        assert_allclose(res.std_null, std_null[i], rtol=1e-12)
+        assert_allclose(res.std_alt, std_alt[i], rtol=1e-12)
+        # p_pooled is not used for std_null, it stays the pooled proportion
+        p_pooled = (prop1[i] + ratio[i] * prop2[i]) / (1 + ratio[i])
+        assert_allclose(res.p_pooled, p_pooled, rtol=1e-13)
+        # there is no power in the other tail
+        res = power_proportions_2indep(
+            diff, prop2[i], nobs1[i], alpha=0.025, alternative="smaller", **kwds
+        )
+        assert res.power < 1e-5
+        # two-sided with twice the level, the other tail is negligible
+        res = power_proportions_2indep(diff, prop2[i], nobs1[i], alpha=0.05, **kwds)
+        assert_allclose(res.power, power[i], rtol=1e-5)
+
+        n = samplesize_proportions_2indep_onetail(
+            diff, prop2[i], 0.9, alpha=0.025, alternative="larger", **kwds
+        )
+        assert_allclose(n, n_one_sided[i], rtol=1e-12)
+        n = samplesize_proportions_2indep_onetail(
+            diff, prop2[i], 0.8, alpha=0.05, **kwds
+        )
+        assert_allclose(n, n_two_sided[i], rtol=1e-12)
+
+    # diff, prop2 and nobs1 are array_like, the first elements are case 2
+    kwds = dict(ratio=2, alpha=0.025, value=-0.2, alternative="larger")
+    args = [-0.05, 0.1], [0.65, 0.5], [150, 300]
+    res = power_proportions_2indep(*args, **kwds)
+    res1 = power_proportions_2indep(0.1, 0.5, 300, **kwds)
+    for name in ["power", "p_pooled", "std_null", "std_alt"]:
+        assert_allclose(getattr(res, name)[1], getattr(res1, name), rtol=1e-13)
+    assert_allclose(res.power[0], power[1], rtol=1e-12)
+    assert_allclose(res.std_null[0], std_null[1], rtol=1e-12)
+    n = samplesize_proportions_2indep_onetail(*args[:2], 0.9, **kwds)
+    assert_allclose(n[0], n_one_sided[1], rtol=1e-12)
+    # pandas input keeps its index
+    diff = pd.Series(args[0], index=["a", "b"])
+    res2 = power_proportions_2indep(diff, *args[1:], **kwds)
+    assert_allclose(res2.power, res.power, rtol=1e-13)
+    for name in ["std_null", "std_alt"]:
+        std = getattr(res2, name)
+        assert isinstance(std, pd.Series)
+        assert list(std.index) == ["a", "b"]
+        assert_allclose(std, getattr(res, name), rtol=1e-13)
+
+
+def test_power_2indep_value_smaller():
+    # Alternative that the difference is smaller than the null value. This is
+    # the alternative "larger" if the two samples are exchanged, which gives
+    # the values from R gsDesign, with ratio = n1 / n2:
+    # nBinomial(p1 = 0.1, p2 = 0.12, delta0 = -0.05, alpha = 0.025, sided = 1,
+    #           ratio = 1 / 2, n = 600 * 3, outtype = 3)
+    # nBinomial(p1 = 0.1, p2 = 0.12, delta0 = -0.05, alpha = 0.025, beta = 0.1,
+    #           sided = 1, ratio = 1 / 2, outtype = 2)$n2
+    kwds = dict(ratio=2, alpha=0.025, value=0.05, alternative="smaller")
+    res = power_proportions_2indep(0.02, 0.1, 600, **kwds)
+    assert_allclose(res.power, 0.4397562566012055, rtol=1e-12)
+    # sigma0 and sigma1 of R are for the total sample size, 3 * nobs1
+    assert_allclose(res.std_null, 0.701381856356748 / np.sqrt(3), rtol=1e-12)
+    assert_allclose(res.std_alt, 0.6721606950722424 / np.sqrt(3), rtol=1e-12)
+    n = samplesize_proportions_2indep_onetail(0.02, 0.1, 0.9, **kwds)
+    assert_allclose(n, 1851.891258927903, rtol=1e-12)
+    # round trip of power and sample size
+    n = samplesize_proportions_2indep_onetail(0.02, 0.1, res.power, **kwds)
+    assert_allclose(n, 600, rtol=1e-10)
+
+    # the same with the samples exchanged
+    res2 = power_proportions_2indep(
+        -0.02, 0.12, 1200, ratio=0.5, alpha=0.025, value=-0.05, alternative="larger"
+    )
+    assert_allclose(res2.power, res.power, rtol=1e-12)
+
+
+def test_power_2indep_value_pass():
+    # Farrington and Manning score test in the documentation of PASS, chapter
+    # "Non-Inferiority Tests for the Difference Between Two Proportions".
+    # Example 1 and 4: P2 = 0.6, delta0 = -0.05, alpha = 0.025, N1 = N2,
+    # H1: P1 - P2 > delta0, power by the normal approximation
+    kwds = dict(alpha=0.025, value=-0.05, alternative="larger")
+    nobs1 = [50, 100, 150, 200]
+    res = power_proportions_2indep(0.1, 0.6, nobs1, **kwds)
+    assert_allclose(res.power, [0.34823, 0.60443, 0.77857, 0.88318], atol=6e-6)
+    res = power_proportions_2indep(0.05, 0.6, nobs1, **kwds)
+    assert_allclose(res.power, [0.17692, 0.30896, 0.43247, 0.54261], atol=6e-6)
+    # close to the null
+    res = power_proportions_2indep(-0.03, 0.6, nobs1, **kwds)
+    assert_allclose(res.power, [0.03959, 0.04733, 0.05405, 0.06029], atol=6e-6)
+
+    # Example 4 also has the power by binomial enumeration for P1 = 0.7, the
+    # probability of all tables for which the score test rejects. The normal
+    # approximation is close to it.
+    for nobs, power_exact in [(100, 0.60298), (200, 0.88573)]:
+        count1 = np.arange(nobs + 1)[:, None]
+        count2 = np.arange(nobs + 1)
+        pvalue = smprop.test_proportions_2indep(
+            count1,
+            nobs,
+            count2,
+            nobs,
+            value=-0.05,
+            method="score",
+            alternative="larger",
+            correction=False,
+        ).pvalue
+        prob = stats.binom.pmf(count1, nobs, 0.7) * stats.binom.pmf(count2, nobs, 0.6)
+        assert_allclose(prob[pvalue <= 0.025].sum(), power_exact, atol=6e-6)
+        res = power_proportions_2indep(0.1, 0.6, nobs, **kwds)
+        assert_allclose(res.power, power_exact, atol=0.003)
+
+    # Example 6, Machin et al. (1997, page 106): P2 = 0.5, delta0 = -0.2,
+    # delta1 = 0, one-sided alpha = 0.1, power 0.8. The sample size is 55 in
+    # each group, PASS reports the power 0.80009 for it.
+    kwds = dict(alpha=0.1, value=-0.2, alternative="larger")
+    n = samplesize_proportions_2indep_onetail(0, 0.5, 0.8, **kwds)
+    assert np.ceil(n) == 55
+    res = power_proportions_2indep(0, 0.5, 55, **kwds)
+    assert_allclose(res.power, 0.80009, atol=6e-6)
+
+
+def test_power_2indep_value_limits():
+    # the constrained estimate is the pooled proportion at value=0, so that
+    # the results are continuous in value
+    kwds = dict(ratio=2, alternative="smaller")
+    res0 = power_proportions_2indep(-0.1, 0.3, 150, **kwds)
+    res = power_proportions_2indep(-0.1, 0.3, 150, value=1e-10, **kwds)
+    assert_allclose(res.power, res0.power, rtol=1e-8)
+    assert_allclose(res.std_null, res0.std_null, rtol=1e-8)
+    n0 = samplesize_proportions_2indep_onetail(-0.1, 0.3, 0.8, **kwds)
+    n = samplesize_proportions_2indep_onetail(-0.1, 0.3, 0.8, value=-1e-10, **kwds)
+    assert_allclose(n, n0, rtol=1e-8)
+
+    # if the alternative is on the null, then the constrained estimate is the
+    # alternative and the power is the size of the test
+    res = power_proportions_2indep(-0.1, 0.3, 150, alpha=0.025, value=-0.1, **kwds)
+    assert_allclose(res.std_null, res.std_alt, rtol=1e-13)
+    assert_allclose(res.power, 0.025, rtol=1e-12)
+
+    # Alternative with a proportion on the boundary, prop1 = 0, for which the
+    # constrained estimate is on the boundary, (0, 0.5), see
+    # test_score_test_2indep_diff_boundary
+    res = power_proportions_2indep(-0.75, 0.75, 20, value=-0.5, alternative="smaller")
+    assert_allclose(res.std_null, 0.5, rtol=1e-13)
+    assert_allclose(res.std_alt, np.sqrt(0.75 * 0.25), rtol=1e-13)
+    power = stats.norm.cdf(
+        (stats.norm.ppf(0.05) * res.std_null + 0.25 * np.sqrt(20)) / res.std_alt
+    )
+    assert_allclose(res.power, power, rtol=1e-13)
+
+
 @pytest.mark.parametrize("func", ["power", "samplesize"])
-def test_power_2indep_value_not_implemented(func):
-    with pytest.raises(NotImplementedError, match="non-zero diff under null"):
+@pytest.mark.parametrize("value", [-1, 1, 1.5, np.nan])
+def test_power_2indep_value_invalid(func, value):
+    # the null difference of two proportions is inside (-1, 1)
+    with pytest.raises(ValueError, match="value must be in the range"):
         if func == "power":
-            power_proportions_2indep(-0.25, 0.75, 50, value=0.1)
+            power_proportions_2indep(-0.25, 0.75, 50, value=value)
         else:
-            samplesize_proportions_2indep_onetail(-0.25, 0.75, 0.9, value=0.1)
+            samplesize_proportions_2indep_onetail(-0.25, 0.75, 0.9, value=value)
 
 
 @pytest.mark.parametrize("count", np.arange(10, 90, 5))
@@ -3016,6 +3340,26 @@ def test_proportions_ztost_prop_var(prop_var):
     assert_allclose(res_upp, (z_upp, stats.norm.cdf(z_upp)), rtol=1e-13)
     pvalue_max = max(stats.norm.sf(z_low), stats.norm.cdf(z_upp))
     assert_allclose(pvalue, pvalue_max, rtol=1e-12)
+
+
+@pytest.mark.parametrize("low, upp", [(-0.1, 0.18), (0.05, 0.3)])
+def test_proportions_ztost_two_samples(low, upp):
+    pvalue, res_low, res_upp = smprop.proportions_ztost(
+        [20, 100], [100, 1000], low, upp
+    )
+    std = np.sqrt(0.2 * 0.8 / 100 + 0.1 * 0.9 / 1000)
+    z_low, z_upp = (0.1 - low) / std, (0.1 - upp) / std
+    assert_allclose(res_low, (z_low, stats.norm.sf(z_low)), rtol=1e-10)
+    assert_allclose(res_upp, (z_upp, stats.norm.cdf(z_upp)), rtol=1e-10)
+    assert_allclose(pvalue, max(res_low[1], res_upp[1]), rtol=1e-12)
+
+
+@pytest.mark.parametrize("prop_var", ["limits", "null"])
+def test_proportions_ztost_two_samples_prop_var(prop_var):
+    # the margins are differences with two samples, but were used as
+    # proportions
+    with pytest.raises(ValueError, match="only available for one sample"):
+        smprop.proportions_ztost([20, 100], [100, 1000], 0.05, 0.3, prop_var=prop_var)
 
 
 def test_proportions_ztost_invalid_interval_raises():
@@ -4437,3 +4781,127 @@ def test_labels_ztest_more_than_two_samples(site, kind, labels, option):
         warnings.simplefilter("error", LabelMatchingWarning)
         with pytest.raises(NotImplementedError, match="more than two samples"):
             _ZTESTS[site](count=count, nobs=nobs)
+
+
+# Reference values for the tests of proportions, see
+# results/generate_results_proportion_tests.R for the packages
+_cur_dir = Path(__file__).resolve().parent
+_r_2indep = pd.read_csv(_cur_dir / "results" / "proportion_tests_r_results.csv")
+_SAMPLES = ["count1", "nobs1", "count2", "nobs2"]
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+@pytest.mark.parametrize("compare", ["diff", "ratio", "odds-ratio"])
+def test_proportions_2indep_r(compare, alternative):
+    # R gsDesign testBinomial (score), TOSTER twoprop_test (wald, log), glm
+    # (logit) and the estimates and standard errors behind the intervals of
+    # contingencytables (adjusted methods), with and without a null of equality
+    df = _r_2indep.query("compare == @compare and alternative == @alternative")
+    assert len(df) == (45 if compare == "odds-ratio" else 36)
+    for row in df.itertuples():
+        method, nocorrection, _ = row.method.partition("-nocorrection")
+        res = smprop.test_proportions_2indep(
+            row.count1, row.nobs1, row.count2, row.nobs2, value=row.low,
+            method=method, compare=compare, alternative=alternative,
+            correction=not nocorrection,
+        )
+        assert_allclose(res, (row.statistic, row.pvalue), rtol=1e-10, err_msg=str(row))
+        if method == "score":
+            res = score_test_proportions_2indep(
+                row.count1, row.nobs1, row.count2, row.nobs2, value=row.low,
+                compare=compare, alternative=alternative,
+                correction=not nocorrection,
+            )
+            assert_allclose(res, (row.statistic, row.pvalue), rtol=1e-10)
+
+
+@pytest.mark.parametrize("compare", ["diff", "ratio", "odds-ratio"])
+def test_tost_proportions_2indep_r(compare):
+    # equivalence test of R TOSTER twoprop_test (wald, log), otherwise the
+    # larger p-value of the one-sided tests in test_proportions_2indep_r
+    df = _r_2indep.query("compare == @compare and alternative == 'equivalence'")
+    assert len(df) == (15 if compare == "odds-ratio" else 12)
+    for row in df.itertuples():
+        method, nocorrection, _ = row.method.partition("-nocorrection")
+        res = smprop.tost_proportions_2indep(
+            row.count1, row.nobs1, row.count2, row.nobs2, row.low, row.upp,
+            method=method, compare=compare, correction=not nocorrection,
+        )
+        assert_allclose(res, (row.statistic, row.pvalue), rtol=1e-10, err_msg=str(row))
+
+
+@pytest.mark.parametrize(
+    "alternative, one_sample, two_samples",
+    [
+        (
+            "two-sided",
+            (1.290994448735806, 0.1967056024589469),
+            (-2.124340018175178, 0.03364172171182351),
+        ),
+        (
+            "larger",
+            (1.290994448735806, 0.09835280122947343),
+            (-2.124340018175178, 0.9831791391440883),
+        ),
+        (
+            "smaller",
+            (1.290994448735806, 0.9016471987705266),
+            (-2.124340018175178, 0.01682086085591177),
+        ),
+    ],
+)
+def test_proportions_ztest_r(alternative, one_sample, two_samples):
+    # R prop.test with correct=FALSE, signed square root of the statistic. It
+    # uses the variance under the null, so prop_var=value in one sample.
+    res = smprop.proportions_ztest(
+        25, 80, value=0.25, alternative=alternative, prop_var=0.25
+    )
+    assert_allclose(res, one_sample, rtol=1e-10)
+    res = smprop.proportions_ztest([15, 30], [50, 60], alternative=alternative)
+    assert_allclose(res, two_samples, rtol=1e-10)
+
+
+def test_proportions_ztest_sample_variance_r():
+    # default variance in one sample, R contingencytables Wald_test_1x2
+    res = smprop.proportions_ztest(25, 80, value=0.25)
+    assert_allclose(res, (1.206045378311055, 0.227799993988229), rtol=1e-10)
+
+
+def test_proportions_ztost_one_sample_reference():
+    # sample variance, SAS PROC FREQ, see test_ztost
+    pvalue, low, upp = smprop.proportions_ztost(228, 762, 0.18, 0.38)
+    assert_allclose((low[0], upp[0]), (7.1865, -4.8701), atol=5e-5)
+    assert pvalue < 0.0001
+    # variance at the limits, R prop.test with correct=FALSE for each limit
+    pvalue, low, upp = smprop.proportions_ztost(
+        228, 762, 0.25, 0.33, prop_var="limits"
+    )
+    assert_allclose(low, (3.137279025690793, 0.0008526187999131848), rtol=1e-10)
+    assert_allclose(upp, (-1.807407794349161, 0.03534935977969992), rtol=1e-10)
+    assert_allclose(pvalue, 0.03534935977969992, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "low, upp, nobs, p_alt, variance_prop, power",
+    [
+        # Example 1, limits 0.5 -/+ 0.1 and 0.5 -/+ 0.05
+        (0.4, 0.6, [100, 200, 300], 0.5, None, [0.30226, 0.77632, 0.93604]),
+        (0.45, 0.55, [300, 500, 800], 0.5, None, [0.07604, 0.45113, 0.76667]),
+        # Examples 2 and 6, limits that are not symmetric in the latter
+        (0.45, 0.55, 1077, 0.5, None, 0.90006),
+        (0.5, 0.72, 224, 0.6, None, 0.90019),
+        # Example 4
+        (0.4, 0.6, [80, 120, 160], 0.5, None, [0.14068, 0.43759, 0.64149]),
+        # Example 7, variance of the statistics at the sample proportion
+        (0.4, 0.8, 52, 0.6, 0.6, 0.80608),
+    ],
+)
+def test_power_ztost_prop_norm_pass(low, upp, nobs, p_alt, variance_prop, power):
+    # Examples in PASS chapter 110, Equivalence Tests for One Proportion, with
+    # the normal approximation. PASS does not round the critical values to
+    # integers, so discrete=False is required.
+    res = smprop.power_ztost_prop(
+        low, upp, np.asarray(nobs), p_alt, variance_prop=variance_prop,
+        discrete=False, nested_limits=False,
+    )
+    assert_allclose(res[0], power, rtol=0, atol=6e-6)

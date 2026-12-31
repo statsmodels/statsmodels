@@ -1,0 +1,2 @@
+- ``NonlinearLS.predict`` has the signature ``predict(params, exog=None)``, as
+  the other models. It was ``predict(exog, params=None)``. :pr:`12647`

@@ -426,6 +426,13 @@ class Factor(Model):
         ``maxiter`` given in `opt` is a stop without convergence, so that the
         optimizer is restarted after it too, unless `max_restarts` is 0.
 
+        For a correlation matrix that is unchanged when some variables are
+        exchanged, for example a constructed autoregressive or block matrix,
+        the default start has the same symmetry, and ML estimation can stop at
+        a saddle point of the likelihood although the optimizer reports
+        convergence.  For such a matrix, compare with a fit from a random
+        start, see `rng`.
+
         .. versionchanged:: 0.16.0
 
            The columns of the loadings are signed so that their sums are
@@ -1097,6 +1104,12 @@ class FactorResults:
             `reg`. 'ols' and 'gls' are unofficial, unverified methods, see
             Notes.
 
+            .. versionchanged:: 0.16.0
+
+               'ols' regresses the data on the loadings. Before, the result
+               was also multiplied by the correlation matrix of the factors,
+               which was wrong after an oblique rotation.
+
         Returns
         -------
         coeff_matrix : ndarray
@@ -1115,7 +1128,6 @@ class FactorResults:
         statsmodels.multivariate.factor.FactorResults.factor_scoring
         """
         L = self.loadings
-        # TODO: check row versus column convention for T
         uni = 1 - self.communality  # self.uniqueness
         method = string_like(
             method, "method", options=("bartlett", "regression", "reg", "ols", "gls")
@@ -1129,9 +1141,9 @@ class FactorResults:
             # if orthogonal then corr_f is just eye
             s_mat = corr_f.dot(L.T.dot(np.linalg.inv(corr))).T
         elif method == "ols":
-            # not verified
-            corr_f = self._corr_factors()
-            s_mat = corr_f.dot(np.linalg.pinv(L)).T
+            # least squares regression on the loadings, which does not
+            # depend on the correlation of the factors
+            s_mat = np.linalg.pinv(L).T
         else:  # method == "gls"
             # not verified
             # s_mat = np.linalg.inv(1*np.eye(L.shape[1]) + L.T.dot(L/(uni[:,None])))
@@ -1158,6 +1170,11 @@ class FactorResults:
             Method to use for factor scoring.
             'regression' can be abbreviated to `reg`. 'ols' and 'gls' are
             unofficial, unverified methods, see Notes.
+
+            .. versionchanged:: 0.16.0
+
+               The 'ols' scores after an oblique rotation changed, see
+               :meth:`factor_score_params`.
         transform : bool, optional
             If transform is true and endog is provided, then it will be
             standardized using mean and scale of original data, which has to
@@ -1299,21 +1316,30 @@ class FactorResults:
 
         Examples
         --------
+        >>> import statsmodels.api as sm
+        >>> from statsmodels.multivariate.api import Factor
+        >>> df = sm.datasets.fair.load_pandas().data
         >>> mod = Factor(df, 3, smc=True)
         >>> res = mod.fit()
-        >>> res.get_loadings_frame(style='display', decimals=3, threshold=0.2)
+        >>> styled = res.get_loadings_frame(style='display', decimals=3,
+        ...                                 threshold=0.2)
 
         To get a sorted DataFrame, all styling options need to be turned off:
 
         >>> df_sorted = res.get_loadings_frame(style='display',
         ...             highlight_max=False, decimals=None, threshold=0)
 
-        Options except for highlighting are available for plain test or Latex
+        Options except for highlighting are available for plain text or LaTeX
         usage:
 
         >>> lds = res.get_loadings_frame(style='strings', decimals=3,
         ...                              threshold=0.3)
         >>> print(lds.to_latex())
+        \\begin{tabular}{llll}
+        \\toprule
+        ...
+        \\bottomrule
+        \\end{tabular}
         """
 
         loadings_df = pd.DataFrame(

@@ -83,20 +83,24 @@ def expect_mc(dist, func=lambda x: 1, size=50000):
 
     integrate probability that both observations are negative
 
-    >>> mvn = mve.MVNormal([0,0],2.)
-    >>> mve.expect_mc(mvn, lambda x: (x<np.array([0,0])).all(-1), size=100000)
-    0.25306000000000001
+    >>> import numpy as np
+    >>> from scipy import stats
+    >>> from statsmodels.sandbox.distributions import mv_normal as mve
+    >>> mvn = mve.MVNormal([0, 0], 2.)
+    >>> prob = mve.expect_mc(mvn, lambda x: (x < 0).all(-1), size=200000)
+    >>> prob.round(2)
+    np.float64(0.25)
 
     get tail probabilities of marginal distribution (should be 0.1)
 
     >>> c = stats.norm.isf(0.05, scale=np.sqrt(2.))
-    >>> expect_mc(mvn, lambda x: (np.abs(x)>np.array([c, c])), size=100000)
-    array([ 0.09969,  0.0986 ])
+    >>> mve.expect_mc(mvn, lambda x: np.abs(x) > c, size=100000).round(2)
+    array([0.1, 0.1])
 
     or calling the method
 
-    >>> mvn.expect_mc(lambda x: (np.abs(x)>np.array([c, c])), size=100000)
-    array([ 0.09937,  0.10075])
+    >>> mvn.expect_mc(lambda x: np.abs(x) > c, size=100000).round(2)
+    array([0.1, 0.1])
 
 
     """
@@ -126,9 +130,12 @@ def expect_mc_bounds(
     .. deprecated:: 0.16.0
 
        ``expect_mc_bounds`` is not used by statsmodels and is deprecated. It
-       will be removed in statsmodels 0.18.0. It is known to
-       give a wrong unconditional expectation, because it counts more draws
-       than it makes, and to print at every iteration.
+       will be removed in statsmodels 0.18.0.
+
+    .. versionchanged:: 0.16.0
+
+       The unconditional expectation was too small if more than one iteration
+       was needed, because more draws were counted than were made.
 
     Parameters
     ----------
@@ -165,23 +172,25 @@ def expect_mc_bounds(
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.sandbox.distributions import mv_normal as mve
     >>> mvn = mve.MVNormal([0,0],2.)
-    >>> mve.expect_mc_bounds(mvn, lambda x: np.ones(x.shape[0]),
-                                lower=[-10,-10],upper=[0,0])
-    0.24990416666666668
+    >>> prob = mve.expect_mc_bounds(mvn, lambda x: np.ones(x.shape[0]),
+    ...                             lower=[-10, -10], upper=[0, 0], size=200000)
+    >>> prob.round(2)
+    np.float64(0.25)
 
     get 3 marginal moments with one integration
 
     >>> mvn = mve.MVNormal([0,0],1.)
-    >>> mve.expect_mc_bounds(mvn, lambda x: np.dstack([x, x**2, x**3, x**4]),
-        lower=[-np.inf,-np.inf], upper=[np.inf,np.inf])
-    array([[  2.88629497e-03,   9.96706297e-01,  -2.51005344e-03,
-              2.95240921e+00],
-           [ -5.48020088e-03,   9.96004409e-01,  -2.23803072e-02,
-              2.96289203e+00]])
+    >>> mom = mve.expect_mc_bounds(mvn, lambda x: np.dstack([x, x**2, x**3, x**4]),
+    ...                            size=1_000_000)
+    >>> mom.round(1) + 0.0
+    array([[0., 1., 0., 3.],
+           [0., 1., 0., 3.]])
     >>> from scipy import stats
     >>> [stats.norm.moment(i) for i in [1,2,3,4]]
-    [0.0, 1.0, 0.0, 3.0]
+    [np.float64(0.0), np.float64(1.0), np.float64(0.0), np.float64(3.0)]
 
 
     """
@@ -206,18 +215,16 @@ def expect_mc_bounds(
     while True:
         remain = size - used  # just a temp variable
         rvs = dist.rvs(size=int(remain * overfact))
-        total += int(size * overfact)
+        total += rvs.shape[0]
 
         rvsok = rvs[((rvs >= lower) & (rvs <= upper)).all(-1)]
         rvsok = np.atleast_2d(rvsok)
         used += rvsok.shape[0]
 
         rvsli.append(rvsok)  # [:remain]) use extras instead
-        print(used)
         if used >= size:
             break
     rvs = np.vstack(rvsli)
-    print(rvs.shape)
     assert used == rvs.shape[0]  # saftey check
     mean_conditional = fun(rvs).mean(0)
     if conditional:
@@ -789,8 +796,7 @@ class MVNormal(MVElliptical):
 
        ``MVNormal`` is deprecated and will be removed in statsmodels 0.18.0.
        Use ``scipy.stats.multivariate_normal`` instead. Its
-       ``cdf`` method is known to raise ImportError with SciPy >= 1.16, and
-       its ``standardized`` and ``normalized2`` methods to return a
+       ``standardized`` and ``normalized2`` methods are known to return a
        distribution with a wrong mean.
     """
 
@@ -974,11 +980,10 @@ class MVT(MVElliptical):
     .. deprecated:: 0.16.0
 
        ``MVT`` is deprecated and will be removed in statsmodels 0.18.0.
-       Use ``scipy.stats.multivariate_t`` instead. Its ``cdf``
-       method is known to raise ImportError with SciPy >= 1.16, its
-       ``standardized`` and ``normalized2`` methods to return a distribution
-       with a wrong mean, and ``affine_transformed`` to check the rank of
-       the scale matrix only when it is not square.
+       Use ``scipy.stats.multivariate_t`` instead. Its
+       ``standardized`` and ``normalized2`` methods are known to return a
+       distribution with a wrong mean, and ``affine_transformed`` to check
+       the rank of the scale matrix only when it is not square.
     """
 
     __name__ = "Multivariate Student T Distribution"

@@ -9,9 +9,11 @@ import warnings
 import numpy as np
 from scipy import stats
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, bool_like, int_like
 
 
+@_returns_python_scalars
 def anderson_statistic(x, dist="norm", fit=True, params=(), axis=0):
     """
     Calculate the Anderson-Darling a2 statistic
@@ -74,6 +76,7 @@ def anderson_statistic(x, dist="norm", fit=True, params=(), axis=0):
     return a2
 
 
+@_returns_python_scalars
 def normal_ad(x, axis=0):
     """
     Anderson-Darling test for normal distribution unknown mean and variance

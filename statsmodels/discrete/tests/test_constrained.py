@@ -26,6 +26,7 @@ from .results import (
     results_glm_logit_constrained as reslogit,
     results_poisson_constrained as results,
 )
+from .results.results_r import load_results_r
 
 spector_data = datasets.spector.load()
 spector_data.endog = np.asarray(spector_data.endog)
@@ -513,8 +514,10 @@ class CheckGLMConstrainedMixin(CheckPoissonConstrainedMixin):
         assert_allclose(res1.bic_deviance, res2.bic, rtol=1e-10)
         #  assert_allclose(res1.bic, res2.infocrit[5], rtol=1e-10)
         assert_allclose(res1.deviance, res2.deviance, rtol=1e-10)
-        # TODO: which chi2 are these
-        # assert_allclose(res1.pearson_chi2, res2.chi2, rtol=1e-10)
+        # deviance_p is Stata's Pearson chi2, res2.chi2 is its Wald model test.
+        # Pearson chi2 is not stationary at the optimum, so it agrees less well
+        # than the deviance does.
+        assert_allclose(res1.pearson_chi2, res2.deviance_p, rtol=1e-6)
 
 
 class TestGLMLogitConstrained1(CheckGLMConstrainedMixin):
@@ -751,3 +754,20 @@ def test_poisson_constrained_interaction():
     assert_allclose(
         result.params[effect3], result_pooled.params["smokes_age34"], rtol=1e-8
     )
+
+
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+def test_binary_fit_constrained_r(model_class):
+    # x1 + x2 = 0.2, x3 = 0.1. R has the constraints substituted into the
+    # model, see results/generate_results_discrete.R
+    data, results_r = load_results_r("discrete")
+    ref = results_r["constrained"][model_class.__name__.lower()]
+    model = model_class(data["y_bin"], add_constant(data[["x1", "x2", "x3"]]))
+    res = model.fit_constrained(
+        "x1 + x2 = 0.2, x3 = 0.1", method="newton", tol=1e-10, disp=0
+    )
+    # the optimizer of glmmTMB limits the precision, llf is at the optimum
+    assert_allclose(res.params, ref["params"], rtol=2e-6)
+    # x3 has zero variance up to rounding
+    assert_allclose(res.cov_params(), ref["cov"], rtol=1e-6, atol=1e-14)
+    assert_allclose(res.llf, ref["llf"], rtol=1e-10)

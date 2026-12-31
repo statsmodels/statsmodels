@@ -34,6 +34,7 @@ import warnings
 import numpy as np
 from scipy import signal
 
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.tsatools import lagmat
@@ -256,21 +257,29 @@ def vargenerate(ar, u, initvalues=None):
 
     Examples
     --------
-    # generate random sample of VAR
-    nobs, nvars = 10, 2
-    u = numpy.random.randn(nobs,nvars)
-    a21 = np.array([[[ 1. ,  0. ],
-                     [ 0. ,  1. ]],
+    >>> import numpy as np
+    >>> from statsmodels.tsa.varma_process import vargenerate
 
-                    [[-0.8,  0. ],
-                     [ 0.,  -0.6]]])
-    vargenerate(a21,u)
+    Generate a random sample of a VAR
 
-    # Impulse Response to an initial shock to the first variable
-    imp = np.zeros((nobs, nvars))
-    imp[0,0] = 1
-    vargenerate(a21,imp)
+    >>> nobs, nvars = 10, 2
+    >>> rng = np.random.default_rng(12345)
+    >>> u = rng.standard_normal((nobs, nvars))
+    >>> a21 = np.array([[[1.0, 0.0], [0.0, 1.0]], [[-0.8, 0.0], [0.0, -0.6]]])
+    >>> sar = vargenerate(a21, u)
+    >>> sar.shape
+    (11, 2)
 
+    Impulse response to an initial shock to the first variable
+
+    >>> imp = np.zeros((nobs, nvars))
+    >>> imp[0, 0] = 1
+    >>> irf = vargenerate(a21, imp)
+    >>> irf[:4]
+    array([[0.  , 0.  ],
+           [1.  , 0.  ],
+           [0.8 , 0.  ],
+           [0.64, 0.  ]])
     """
     _deprecated("vargenerate")
     return _vargenerate(ar, u, initvalues)
@@ -340,15 +349,17 @@ def padone(x, front=0, back=0, axis=0, fillvalue=0):
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.tsa.varma_process import padone
     >>> padone(np.ones((2,3)),1,3,axis=1)
-    array([[ 0.,  1.,  1.,  1.,  0.,  0.,  0.],
-           [ 0.,  1.,  1.,  1.,  0.,  0.,  0.]])
+    array([[0., 1., 1., 1., 0., 0., 0.],
+           [0., 1., 1., 1., 0., 0., 0.]])
 
     >>> padone(np.ones((2,3)),1,1, fillvalue=np.nan)
-    array([[ NaN,  NaN,  NaN],
-           [  1.,   1.,   1.],
-           [  1.,   1.,   1.],
-           [ NaN,  NaN,  NaN]])
+    array([[nan, nan, nan],
+           [ 1.,  1.,  1.],
+           [ 1.,  1.,  1.],
+           [nan, nan, nan]])
     """
     _deprecated("padone", "numpy.pad")
     # primitive version
@@ -401,13 +412,15 @@ def trimone(x, front=0, back=0, axis=0):
 
     Examples
     --------
-    >>> xp = padone(np.ones((2,3)),1,3,axis=1)
+    >>> import numpy as np
+    >>> from statsmodels.tsa.varma_process import trimone
+    >>> xp = np.pad(np.ones((2, 3)), ((0, 0), (1, 3)))
     >>> xp
-    array([[ 0.,  1.,  1.,  1.,  0.,  0.,  0.],
-           [ 0.,  1.,  1.,  1.,  0.,  0.,  0.]])
+    array([[0., 1., 1., 1., 0., 0., 0.],
+           [0., 1., 1., 1., 0., 0., 0.]])
     >>> trimone(xp,1,3,1)
-    array([[ 1.,  1.,  1.],
-           [ 1.,  1.,  1.]])
+    array([[1., 1., 1.],
+           [1., 1., 1.]])
     """
     _deprecated("trimone", "slicing")
     shape = np.array(x.shape)
@@ -627,11 +640,16 @@ class _Var:
 
         Examples
         --------
-        Continuing the example of the class, the block of the first
-        equation is the matching block of the covariance of the VAR
-        estimates:
+        The block of the first equation is the matching block of the
+        covariance of the VAR estimates:
 
+        >>> import numpy as np
         >>> from statsmodels.tsa.api import VAR
+        >>> from statsmodels.tsa.varma_process import _Var
+        >>> rng = np.random.default_rng(12345)
+        >>> y = rng.standard_normal((100, 2))
+        >>> v = _Var(y)
+        >>> v.fit(1)
         >>> v.covmat()
         >>> cov = VAR(y).fit(1, trend="n").cov_params()
         >>> np.allclose(v.paramcov[:, :, 0], cov[0::2, 0::2])
@@ -686,23 +704,13 @@ class VarmaPoly:
 
     Examples
     --------
-
-    ar23 = np.array([[[ 1. ,  0. ],
-                     [ 0. ,  1. ]],
-
-                    [[-0.6,  0. ],
-                     [ 0.2, -0.6]],
-
-                    [[-0.1,  0. ],
-                     [ 0.1, -0.1]]])
-
-    ma22 = np.array([[[ 1. ,  0. ],
-                     [ 0. ,  1. ]],
-
-                    [[ 0.4,  0. ],
-                     [ 0.2, 0.3]]])
-
-
+    >>> import numpy as np
+    >>> from statsmodels.tsa.varma_process import VarmaPoly
+    >>> ar23 = np.array(
+    ...     [[[1, 0], [0, 1]], [[-0.6, 0], [0.2, -0.6]], [[-0.1, 0], [0.1, -0.1]]]
+    ... )
+    >>> ma22 = np.array([[[1, 0], [0, 1]], [[0.4, 0], [0.2, 0.3]]])
+    >>> vp = VarmaPoly(ar23, ma22)
     """
 
     def __init__(self, ar, ma=None):
@@ -716,7 +724,7 @@ class VarmaPoly:
             self.isindependent = True
         else:
             self.isindependent = not (ma[0] == np.eye(nvars)).all()
-        self.malags = ar.shape[0]
+        self.malags = self.ma.shape[0]
         self.hasexog = nvarall > nvars
         self.arm1 = -ar[1:]
 
@@ -818,6 +826,7 @@ class VarmaPoly:
         a = np.concatenate((self.ar[1:], self.ma[1:]), 0)
         return a.swapaxes(1, 2).reshape(-1, self.nvarall)
 
+    @_returns_python_scalars
     def getisstationary(self, a=None):
         """
         Check whether the auto-regressive lag-polynomial is stationary
@@ -825,8 +834,9 @@ class VarmaPoly:
         Parameters
         ----------
         a : ndarray, optional
-            The lag polynomial array to check. If None, uses the reduced
-            form of ``self.ar``.
+            The lag polynomial array to check, without lag 0 and with the
+            opposite sign, as in ``-ar[1:]``. If None, uses the reduced form
+            of ``self.ar``.
 
         Returns
         -------
@@ -854,6 +864,7 @@ class VarmaPoly:
         self.areigenvalues = ev
         return (np.abs(ev) < 1).all()
 
+    @_returns_python_scalars
     def getisinvertible(self, a=None):
         """
         Check whether the moving-average lag-polynomial is invertible
@@ -861,8 +872,9 @@ class VarmaPoly:
         Parameters
         ----------
         a : ndarray, optional
-            The lag polynomial array to check. If None, uses the reduced
-            form of ``self.ma``.
+            The lag polynomial array to check, without lag 0 and with the
+            opposite sign, as in ``-ma[1:]``. If None, uses the reduced form
+            of ``self.ma``.
 
         Returns
         -------
@@ -875,6 +887,12 @@ class VarmaPoly:
         Attaches ``maeigenvalues``, the eigenvalues sorted by absolute
         value, as a complex array.
 
+        .. versionchanged:: 0.16.0
+
+           The sign of the lag polynomial was wrong, so that the result could be
+           wrong with two or more lags. With one lag only the sign of
+           ``maeigenvalues`` changes.
+
         References
         ----------
         Formula taken from NAG manual.
@@ -882,9 +900,9 @@ class VarmaPoly:
         if a is not None:
             _a = a
         elif self.isindependent:
-            _a = self.reduceform(self.ma)[1:]
+            _a = -self.reduceform(self.ma)[1:]
         else:
-            _a = self.ma[1:]
+            _a = -self.ma[1:]
         if _a.shape[0] == 0:
             # no ma lags
             self.maeigenvalues = np.array([], dtype=complex)

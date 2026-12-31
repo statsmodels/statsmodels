@@ -1279,8 +1279,8 @@ def test_equal_odds_small_cells(adjust, transform):
     result = ctab.StratifiedTable(tables).test_equal_odds(adjust=adjust)
     assert_allclose(result.statistic, expected, rtol=2e-13, atol=0)
     assert_allclose(result.pvalue, erfc(sqrt(expected / 2)), rtol=2e-13)
-    assert isinstance(result.statistic, np.float64)
-    assert isinstance(result.pvalue, np.float64)
+    assert type(result.statistic) is float
+    assert type(result.pvalue) is float
     assert set(vars(result)) == {"statistic", "pvalue"}
 
 
@@ -1917,3 +1917,72 @@ def test_ordinal_association_scores_array_like(convert):
 def test_mcnemar_rejects_non_2d(table):
     with pytest.raises(ValueError, match="table must have"):
         ctab.mcnemar(table)
+
+
+def test_riskratio_pvalue_zero_se():
+    # nobody is in the second column, so the standard error is 0
+    table = ctab.Table2x2(np.array([[10, 0], [12, 0]]), shift_zeros=False)
+    assert table.log_riskratio_se == 0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        assert np.isnan(table.log_riskratio_pvalue())
+
+
+def test_scalar_statistics_are_float():
+    table = ctab.Table2x2(np.array([[10, 4], [12, 7]]))
+    for name in ("oddsratio", "log_oddsratio", "log_oddsratio_se", "riskratio"):
+        assert type(getattr(table, name)) is float, name
+
+
+# R values from results/generate_results_proportion_tests.R
+@pytest.mark.parametrize(
+    "ratio, null, pvalue_r",
+    [
+        ("oddsratio", 1, 0.009089947696295486),
+        ("oddsratio", 1.5, 0.1259520345789816),
+        ("riskratio", 1, 0.008372923517568723),
+        ("riskratio", 1.5, 0.280365182084034),
+    ],
+)
+def test_2x2_pvalue_r(ratio, null, pvalue_r):
+    # Wald tests of R glm with a binomial logit and log link, the null is an
+    # offset
+    table = ctab.Table2x2([[56, 14], [48, 32]])
+    pvalue = getattr(table, f"{ratio}_pvalue")(null)
+    assert_allclose(pvalue, pvalue_r, rtol=1e-11)
+    pvalue = getattr(table, f"log_{ratio}_pvalue")(np.log(null))
+    assert_allclose(pvalue, pvalue_r, rtol=1e-11)
+
+
+def test_2x2_estimates_r():
+    # R epitools oddsratio.wald and riskratio.wald with rev="both", standard
+    # errors from glm as in test_2x2_pvalue_r
+    table = ctab.Table2x2([[56, 14], [48, 32]])
+    assert_allclose(table.oddsratio, 2.666666666666667, rtol=1e-12)
+    assert_allclose(table.log_oddsratio_se, 0.375990754698899, rtol=1e-12)
+    ci_r = (1.276217870536434, 5.572019696074378)
+    assert_allclose(table.oddsratio_confint(), ci_r, rtol=1e-12)
+    assert_allclose(table.log_oddsratio_confint(), np.log(ci_r), rtol=1e-12)
+    assert_allclose(table.riskratio, 1.333333333333333, rtol=1e-12)
+    assert_allclose(table.log_riskratio_se, 0.1091089451179962, rtol=1e-12)
+    ci_r = (1.076626422763193, 1.651248511266387)
+    assert_allclose(table.riskratio_confint(), ci_r, rtol=1e-12)
+    ci_r = (1.114285985838695, 1.595441206630351)
+    assert_allclose(table.riskratio_confint(alpha=0.1), ci_r, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "k, bhapkar, pvalue_bhapkar, pvalue_stuart",
+    [
+        (0, 0.4731182795698924, 0.4915561011416406, 0.4927166772270877),
+        (1, 636.0276563121997, 1.558506237436136e-137, 1.184636633066431e-58),
+        (2, 15.42327497425335, 0.0004475879572153735, 0.001025727726558075),
+    ],
+)
+def test_homogeneity_r(k, bhapkar, pvalue_bhapkar, pvalue_stuart):
+    # R irr bhapkar and contingencytables Bhapkar_test_paired_cxc and
+    # Stuart_test_paired_cxc, from results/generate_results_proportion_tests.R
+    table = ctab.SquareTable(tables[k], shift_zeros=False)
+    res = table.homogeneity(method="bhapkar")
+    assert_allclose(res.statistic, bhapkar, rtol=1e-11)
+    assert_allclose(res.pvalue, pvalue_bhapkar, rtol=1e-9)
+    assert_allclose(table.homogeneity().pvalue, pvalue_stuart, rtol=1e-9)

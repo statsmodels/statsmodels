@@ -469,7 +469,7 @@ def anova2_lm_single(model, model_spec, n_rows, test, pr_test, robust):
 
     table = DataFrame(np.zeros((n_rows, len(names))), columns=names)
     robust_cov = _get_covariance(model, robust)
-    scale = model.ssr / model.df_resid
+    scale = np.divide(model.ssr, model.df_resid)
     col_order = []
     index = []
     for i, term in enumerate(terms_info):
@@ -572,7 +572,7 @@ def anova3_lm_single(model, model_spec, n_rows, test, pr_test, robust):
 
     table = DataFrame(np.zeros((n_rows, len(names))), columns=names)
     cov = _get_covariance(model, robust)
-    scale = model.ssr / model.df_resid
+    scale = np.divide(model.ssr, model.df_resid)
     index = []
     for i, term in enumerate(terms_info):
         # grab term, hypothesis is that term == 0
@@ -787,6 +787,11 @@ def anova_lm(*args, **kwargs):
     ...                 data=data).fit()
     >>> table = sm.stats.anova_lm(moore_lm, typ=2) # Type 2 Anova DataFrame
     >>> print(table)
+                                                   sum_sq    df          F    PR(>F)
+    C(fcategory, Sum)                           11.614700   2.0   0.276958  0.759564
+    C(partner_status, Sum)                     212.213778   1.0  10.120692  0.002874
+    C(fcategory, Sum):C(partner_status, Sum)   175.488928   2.0   4.184623  0.022572
+    Residual                                   817.763961  39.0        NaN       NaN
     """
     typ = kwargs.get("typ", 1)
 
@@ -952,6 +957,11 @@ class AnovaRM:
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+    .. versionchanged:: 0.16.0
+
+       The Anova table includes the factors whose name contains the name of the
+       ``subject`` column. They were left out before.
+
     References
     ----------
     .. [1] Rutherford, Andrew. Anova and ANCOVA: a GLM approach. John Wiley & Sons, 2011.
@@ -1056,11 +1066,13 @@ class AnovaRM:
         factors = [*within, subject]
         mgr = FormulaManager()
         x = mgr.get_matrices("*".join(factors), data=self.data, pandas=False)
-        term_slices = mgr.get_term_name_slices(x)
-        for key in term_slices:
+        # formulaic keys the slices by Term objects, which are not found by the
+        # name of an interaction such as ":".join(factors). Use the names.
+        term_slices = {}
+        for key, term_slice in mgr.get_term_name_slices(x).items():
             ind = np.array([False] * x.shape[1])
-            ind[term_slices[key]] = True
-            term_slices[key] = np.array(ind)
+            ind[term_slice] = True
+            term_slices[str(key)] = ind
         term_exclude = [":".join(factors)]
         ind = _not_slice(term_slices, term_exclude, x.shape[1])
         x = x[:, ind]
@@ -1082,7 +1094,10 @@ class AnovaRM:
         anova_table = pd.DataFrame(np.zeros((0, 4)), columns=columns)
 
         for key in term_slices:
-            if self.subject not in str(key) and str(key) not in ("Intercept", "1"):
+            if subject not in str(key).split(":") and str(key) not in (
+                "Intercept",
+                "1",
+            ):
                 #  Independent variables are orthogonal
                 ssr1, df_resid1 = _ssr_reduced_model(y, x, term_slices, params, [key])
                 df1 = df_resid1 - df_resid
@@ -1090,7 +1105,7 @@ class AnovaRM:
                 if str(key) == ":".join(factors[:-1]) or (
                     str(key) + ":" + subject not in term_slices
                 ):
-                    mse = ssr / df_resid
+                    mse = np.divide(ssr, df_resid)
                     df2 = df_resid
                 else:
                     ssr1, df_resid1 = _ssr_reduced_model(

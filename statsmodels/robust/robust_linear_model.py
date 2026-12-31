@@ -95,19 +95,39 @@ class RLM(base.LikelihoodModel):
     >>> data.exog = sm.add_constant(data.exog)
     >>> rlm_model = sm.RLM(data.endog, data.exog, M=sm.robust.norms.HuberT())
     >>> rlm_results = rlm_model.fit()
-    >>> rlm_results.params
-    array([  0.82938433,   0.92606597,  -0.12784672, -41.02649835])
-    >>> rlm_results.bse
-    array([ 0.11100521,  0.30293016,  0.12864961,  9.79189854])
+    >>> rlm_results.params.round(4)
+    const       -41.0265
+    AIRFLOW       0.8294
+    WATERTEMP     0.9261
+    ACIDCONC     -0.1278
+    dtype: float64
+    >>> rlm_results.bse.round(4)
+    const        9.7919
+    AIRFLOW      0.1110
+    WATERTEMP    0.3029
+    ACIDCONC     0.1286
+    dtype: float64
     >>> rlm_results_HC2 = rlm_model.fit(cov="H2")
-    >>> rlm_results_HC2.params
-    array([  0.82938433,   0.92606597,  -0.12784672, -41.02649835])
-    >>> rlm_results_HC2.bse
-    array([ 0.11945975,  0.32235497,  0.11796313,  9.08950419])
+    >>> rlm_results_HC2.params.round(4)
+    const       -41.0265
+    AIRFLOW       0.8294
+    WATERTEMP     0.9261
+    ACIDCONC     -0.1278
+    dtype: float64
+    >>> rlm_results_HC2.bse.round(4)
+    const        9.0895
+    AIRFLOW      0.1195
+    WATERTEMP    0.3224
+    ACIDCONC     0.1180
+    dtype: float64
     >>> mod = sm.RLM(data.endog, data.exog, M=sm.robust.norms.Hampel())
     >>> rlm_hamp_hub = mod.fit(scale_est=sm.robust.scale.HuberScale())
-    >>> rlm_hamp_hub.params
-    array([  0.73175452,   1.25082038,  -0.14794399, -40.27122257])
+    >>> rlm_hamp_hub.params.round(4)
+    const       -40.2712
+    AIRFLOW       0.7318
+    WATERTEMP     1.2508
+    ACIDCONC     -0.1479
+    dtype: float64
     """
 
     def __init__(self, endog, exog, M=None, missing="none", **kwargs):
@@ -185,7 +205,7 @@ class RLM(base.LikelihoodModel):
             The value of the deviance.
         """
         tmp_resid = self.endog - tmp_results.fittedvalues
-        return self.M(tmp_resid / tmp_results.scale).sum()
+        return float(self.M(tmp_resid / tmp_results.scale).sum())
 
     def _update_history(self, tmp_results, history, conv):
         history["params"].append(tmp_results.params)
@@ -363,9 +383,9 @@ class RLM(base.LikelihoodModel):
             wls_results = fake_wls.results(start_params)
 
         if not start_scale:
-            self.scale = self._estimate_scale(wls_results.resid, scale_est)
+            self.scale = float(self._estimate_scale(wls_results.resid, scale_est))
         else:
-            self.scale = start_scale
+            self.scale = float(start_scale)
             if not update_scale:
                 scale_est = "fixed"
 
@@ -403,7 +423,7 @@ class RLM(base.LikelihoodModel):
                 self.endog, self.exog, weights=self.weights, check_weights=True
             ).fit()
             if update_scale is True:
-                self.scale = self._estimate_scale(wls_results.resid, scale_est)
+                self.scale = float(self._estimate_scale(wls_results.resid, scale_est))
             history = self._update_history(wls_results, history, conv)
             iteration += 1
             converged = _check_convergence(criterion, iteration, tol, maxiter)
@@ -435,6 +455,9 @@ class RLMResults(base.LikelihoodModelResults):
 
     Attributes
     ----------
+    aicr : float
+        Robust version of the Akaike information criterion. Only comparable
+        between models with the same scale.
     bcov_scaled : ndarray
         p x p scaled covariance matrix specified in the model fit method.
         The default is H1. H1 is defined as
@@ -460,6 +483,9 @@ class RLMResults(base.LikelihoodModelResults):
     bcov_unscaled : ndarray
         The usual p x p covariance matrix with scale set equal to 1.  It
         is then just equivalent to normalized_cov_params.
+    bicr : float
+        Robust version of the Schwarz information criterion. Only comparable
+        between models with the same scale.
     bse : ndarray
         An array of the standard errors of the parameters.  The standard
         errors are taken from the robust covariance matrix specified in the
@@ -533,7 +559,6 @@ class RLMResults(base.LikelihoodModelResults):
         self._data_attr.extend(["weights"])
 
         self.cov_params_default = self.bcov_scaled
-        # TODO: "pvals" should come from chisq on bse?
 
     @cache_readonly
     def fittedvalues(self):
@@ -610,6 +635,199 @@ class RLMResults(base.LikelihoodModelResults):
     @cache_readonly
     def chisq(self):
         return (self.params / self.bse) ** 2
+
+    @cache_readonly
+    def aicr(self):
+        """
+        Robust version of the Akaike information criterion
+
+        Notes
+        -----
+        .. versionadded:: 0.16.0
+
+        The criterion of [1]_ is ``2 * sum(M.rho(sresid)) + alpha * p`` with
+        ``p = df_model + 1`` and
+        ``alpha = 2 * sum(M.psi(sresid)**2) / sum(M.psi_deriv(sresid))``.
+        It is NaN if the scale is zero or if the sum of
+        ``M.psi_deriv(sresid)`` is not positive, because the penalty is then
+        not defined.
+
+        Smaller values are better. RLM does not have a likelihood, so the
+        value cannot be compared with the aic of other models.
+
+        .. warning::
+
+           Two values are only comparable if the models have the same `endog`,
+           the same norm and the same scale. By default each fit estimates its
+           own scale. A model that fits badly then has a large scale, which
+           hides the bad fit, and the criterion tends to select models that
+           are too small. Estimate the scale in the largest model and hold it
+           fixed in all other models, as in the example.
+
+        References
+        ----------
+        .. [1] Ronchetti, E. (1985). "Robust model selection in regression."
+           Statistics & Probability Letters, 3(1), 21-23.
+
+        Examples
+        --------
+        Compare the full model with a model without the regressor AIRFLOW. The
+        scale of the full model is used in both models.
+
+        >>> import statsmodels.api as sm
+        >>> data = sm.datasets.stackloss.load()
+        >>> exog = sm.add_constant(data.exog)
+        >>> full = sm.RLM(data.endog, exog).fit()
+        >>> small_model = sm.RLM(data.endog, exog.drop(columns="AIRFLOW"))
+        >>> small = small_model.fit(start_scale=full.scale, update_scale=False)
+        >>> print(f"{full.aicr:.2f}, {small.aicr:.2f}")
+        31.03, 73.62
+
+        The full model is better. The small model wrongly looks better if it
+        estimates its own, larger scale.
+
+        >>> small_own = small_model.fit()
+        >>> print(f"{full.scale:.2f}, {small_own.scale:.2f}")
+        2.44, 5.35
+        >>> print(f"{small_own.aicr:.2f}")
+        21.44
+        """
+        norm = self.model.M
+        s_psi_deriv = np.sum(norm.psi_deriv(self.sresid))
+        if self.scale == 0 or s_psi_deriv <= 0:
+            return np.nan
+        alpha = 2 * np.sum(norm.psi(self.sresid) ** 2) / s_psi_deriv
+        return 2 * np.sum(norm.rho(self.sresid)) + alpha * (self.df_model + 1)
+
+    @cache_readonly
+    def bicr(self):
+        """
+        Robust version of the Schwarz (Bayesian) information criterion
+
+        Notes
+        -----
+        .. versionadded:: 0.16.0
+
+        The criterion of [1]_ is ``2 * sum(M.rho(sresid)) + log(nobs) * p``
+        with ``p = df_model + 1``. It is NaN if the scale is zero.
+
+        Smaller values are better. RLM does not have a likelihood, so the
+        value cannot be compared with the bic of other models.
+
+        .. warning::
+
+           Two values are only comparable if the models have the same `endog`,
+           the same norm and the same scale. By default each fit estimates its
+           own scale. A model that fits badly then has a large scale, which
+           hides the bad fit, and the criterion tends to select models that
+           are too small. Estimate the scale in the largest model and hold it
+           fixed in all other models, as in the example.
+
+        References
+        ----------
+        .. [1] Machado, J.A.F. (1993). "Robust model selection and
+           M-estimation." Econometric Theory, 9(3), 478-493.
+
+        Examples
+        --------
+        Compare the full model with a model without the regressor AIRFLOW. The
+        scale of the full model is used in both models.
+
+        >>> import statsmodels.api as sm
+        >>> data = sm.datasets.stackloss.load()
+        >>> exog = sm.add_constant(data.exog)
+        >>> full = sm.RLM(data.endog, exog).fit()
+        >>> small_model = sm.RLM(data.endog, exog.drop(columns="AIRFLOW"))
+        >>> small = small_model.fit(start_scale=full.scale, update_scale=False)
+        >>> print(f"{full.bicr:.2f}, {small.bicr:.2f}")
+        36.96, 69.19
+
+        The full model is better. The small model wrongly looks better if it
+        estimates its own, larger scale.
+
+        >>> small_own = small_model.fit()
+        >>> print(f"{full.scale:.2f}, {small_own.scale:.2f}")
+        2.44, 5.35
+        >>> print(f"{small_own.bicr:.2f}")
+        25.61
+        """
+        if self.scale == 0:
+            return np.nan
+        loss = 2 * np.sum(self.model.M.rho(self.sresid))
+        return loss + np.log(self.nobs) * (self.df_model + 1)
+
+    def get_prediction(self, exog=None, transform=True, row_labels=None):
+        """
+        Compute prediction results for the mean
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        exog : array_like, optional
+            The values for which you want to predict. If None, then the exog
+            of the model is used.
+        transform : bool, optional
+            If the model was fit via a formula, do you want to pass
+            exog through the formula. Default is True. E.g., if you fit
+            a model y ~ log(x1) + log(x2), and transform is True, then
+            you can pass a data structure that contains x1 and x2 in
+            their original form. Otherwise, you'd need to log the data
+            first.
+        row_labels : list of str, optional
+            If row_labels are provided, then they will replace the generated
+            labels.
+
+        Returns
+        -------
+        PredictionResultsMean
+            The prediction results instance contains the predicted mean and
+            its variance and can on demand calculate confidence intervals and
+            a summary table.
+
+        See Also
+        --------
+        RLMResults.predict
+
+        Notes
+        -----
+        The standard errors use the robust covariance matrix of the parameters
+        that was chosen with the ``cov`` argument of `RLM.fit`. As for the
+        parameters, the confidence intervals use the normal distribution.
+
+        There are no prediction intervals for new observations. They need an
+        assumption about the distribution of the errors, including outliers.
+
+        Examples
+        --------
+        >>> import statsmodels.api as sm
+        >>> data = sm.datasets.stackloss.load_pandas()
+        >>> exog = sm.add_constant(data.exog)
+        >>> res = sm.RLM(data.endog, exog).fit()
+        >>> pred = res.get_prediction(exog.iloc[:3])
+        >>> frame = pred.summary_frame(alpha=0.05)
+        >>> print(frame.round(3))
+             mean  mean_se  mean_ci_lower  mean_ci_upper
+        0  38.950    1.466         36.076         41.823
+        1  39.078    1.505         36.128         42.027
+        2  32.823    1.116         30.636         35.009
+        """
+        from statsmodels.base._prediction_inference import (
+            PredictionResultsMean,
+            _get_exog_predict,
+        )
+
+        exog, row_labels = _get_exog_predict(
+            self, exog=exog, transform=transform, row_labels=row_labels
+        )
+        predicted_mean = self.model.predict(self.params, exog)
+        var_pred_mean = (exog * np.dot(self.cov_params(), exog.T).T).sum(1)
+        return PredictionResultsMean(
+            predicted_mean,
+            var_pred_mean,
+            dist="norm",
+            row_labels=row_labels,
+        )
 
     def summary(self, yname=None, xname=None, title=None, alpha=0.05, return_fmt=None):
         """
@@ -745,7 +963,10 @@ class RLMResults(base.LikelihoodModelResults):
 
 
 class RLMResultsWrapper(lm.RegressionResultsWrapper):
-    pass
+    _attrs = {
+        "cov_params_default": "cov",
+    }
+    _wrap_attrs = wrap.union_dicts(lm.RegressionResultsWrapper._wrap_attrs, _attrs)
 
 
 wrap.populate_wrapper(RLMResultsWrapper, RLMResults)

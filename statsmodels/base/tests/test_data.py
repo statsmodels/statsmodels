@@ -18,10 +18,12 @@ import pytest
 
 from statsmodels import option_context
 from statsmodels.base import data as sm_data
+from statsmodels.datasets import macrodata
 from statsmodels.discrete.discrete_model import Logit
 from statsmodels.formula import handle_formula_data, options as formula_options
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
+from statsmodels.miscmodels.ordinal_model import OrderedModel
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning, MissingDataError
@@ -72,10 +74,7 @@ class TestArrays:
         np.testing.assert_equal(data.ynames, self.ynames)
 
     def test_labels(self):
-        # HACK: because numpy main after NA stuff assert_equal fails on
-        # pandas indices
-        # FIXME: see if this can be de-hacked
-        assert np.all(self.data.row_labels == self.row_labels)
+        np.testing.assert_array_equal(self.data.row_labels, self.row_labels)
 
 
 class TestArrays2dEndog(TestArrays):
@@ -1176,6 +1175,64 @@ def test_data_class_factory_formulaic():
     data = sm_data.handle_data(endog, exog)
     assert type(data) is sm_data.FormulaicData
     assert data.xnames == ["Intercept", "x"]
+
+
+@pytest.mark.parametrize("units", [1, 1e9, 1e14])
+def test_implicit_constant_units_r_reference(units):
+    # R 4.6.2: summary(lm(infl ~ 0 + realgdp + unemp)) on macrodata, the same
+    # for realgdp in billions and in dollars. There is no constant, and with
+    # realgdp in dollars a column of ones was not seen by the rank of exog
+    data = macrodata.load_pandas().data
+    exog = data[["realgdp", "unemp"]] * [units, 1]
+    res = OLS(data["infl"], exog).fit()
+    assert res.k_constant == 0
+    assert res.df_model == 2
+    assert_allclose(res.rsquared, 0.57959133387529, rtol=1e-10)
+    assert_allclose(res.rsquared_adj, 0.575408163068079, rtol=1e-10)
+    assert_allclose(res.fvalue, 138.553112121594, rtol=1e-10)
+
+
+def test_ordered_model_no_implicit_constant_large_units():
+    # OrderedModel raised "There should not be a constant in the model"
+    data = macrodata.load_pandas().data
+    exog = data[["realgdp", "unemp"]] * [1e9, 1]
+    endog = np.digitize(data["infl"], data["infl"].quantile([0.3, 0.7]))
+    mod = OrderedModel(endog, exog, distr="logit")
+    assert mod.k_constant == 0
+
+
+@pytest.mark.parametrize(
+    "columns, k_constant",
+    [
+        (["d0", "d1", "large"], 1),
+        (["large", "rest"], 1),
+        (["share0", "share1"], 1),
+        (["zero", "d0", "d1"], 1),
+        (["d0", "large"], 0),
+        (["d0", "d0", "large"], 0),
+        (["large", "large"], 0),
+        (["zero", "large"], 0),
+    ],
+)
+def test_implicit_constant_scaled_columns(columns, k_constant):
+    # a constant spanned by the columns is found, also next to large values
+    # and with collinear columns
+    rng = np.random.default_rng(20261231)
+    large = 1e13 * rng.uniform(1, 2, 100)
+    d0 = (np.arange(100) % 3 == 0).astype(float)
+    share = rng.uniform(size=100)
+    data = {
+        "d0": d0,
+        "d1": 1 - d0,
+        "large": large,
+        "rest": 3e13 - large,
+        "share0": share,
+        "share1": 1 - share,
+        "zero": np.zeros(100),
+    }
+    exog = np.column_stack([data[name] for name in columns])
+    model_data = sm_data.handle_data(rng.standard_normal(100), exog)
+    assert model_data.k_constant == k_constant
 
 
 @pytest.mark.parametrize(

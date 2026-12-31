@@ -27,7 +27,7 @@ from statsmodels.genmod.generalized_estimating_equations import GEE
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.graphics import utils
 from statsmodels.nonparametric.smoothers_lowess import lowess
-from statsmodels.regression.linear_model import GLS, OLS, WLS
+from statsmodels.regression.linear_model import GLS, OLS, WLS, RegressionModel
 from statsmodels.tools._validation import array_like, bool_like
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
@@ -68,8 +68,14 @@ __all__ = [
 
 # TODO: consider moving to influence module
 def _high_leverage(results):
-    # TODO: replace 1 with k_constant
-    return 2.0 * (results.df_model + 1) / results.nobs
+    # twice the mean of the diagonal of the hat matrix, the rank over nobs
+    if isinstance(results.model, RegressionModel):
+        # df_model excludes the constant only if there is one
+        k_constant = results.model.k_constant
+    else:
+        # GLM and the discrete models always subtract 1 from the rank
+        k_constant = 1
+    return 2.0 * (results.df_model + k_constant) / results.nobs
 
 
 def _obs_prediction_interval(results):
@@ -220,6 +226,7 @@ def plot_fit(results, exog_idx, y_true=None, ax=None, vlines=True, **kwargs):
     Load the Statewide Crime data set and perform linear regression with
     `poverty` and `hs_grad` as variables and `murder` as the response
 
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
 
     >>> data = sm.datasets.statecrime.load_pandas().data
@@ -236,9 +243,9 @@ def plot_fit(results, exog_idx, y_true=None, ax=None, vlines=True, **kwargs):
 
     >>> fig, ax = plt.subplots()
     >>> fig = sm.graphics.plot_fit(results, 0, ax=ax)
-    >>> ax.set_ylabel("Murder Rate")
-    >>> ax.set_xlabel("Poverty Level")
-    >>> ax.set_title("Linear Regression")
+    >>> ylabel = ax.set_ylabel("Murder Rate")
+    >>> xlabel = ax.set_xlabel("Poverty Level")
+    >>> title = ax.set_title("Linear Regression")
 
     >>> plt.show()
 
@@ -315,6 +322,7 @@ def plot_regress_exog(results, exog_idx, fig=None):
     rate, residuals versus the poverty rate, partial regression plot of poverty,
     and CCPR plot for poverty rate.
 
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
 
@@ -322,7 +330,7 @@ def plot_regress_exog(results, exog_idx, fig=None):
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> sm.graphics.plot_regress_exog(results, 'poverty', fig=fig)
+    >>> fig = sm.graphics.plot_regress_exog(results, 'poverty', fig=fig)
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_regress_exog.py
@@ -531,13 +539,14 @@ def plot_partregress(
     below the poverty line (poverty) , and in a single person household (single)
     are removed by OLS regression.
 
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
 
     >>> crime_data = sm.datasets.statecrime.load_pandas()
-    >>> sm.graphics.plot_partregress(endog='murder', exog_i='hs_grad',
-    ...                              exog_others=['urban', 'poverty', 'single'],
-    ...                              data=crime_data.data, obs_labels=False,
-    ...                              result_object=True)
+    >>> res = sm.graphics.plot_partregress(endog='murder', exog_i='hs_grad',
+    ...                                    exog_others=['urban', 'poverty', 'single'],
+    ...                                    data=crime_data.data, obs_labels=False,
+    ...                                    result_object=True)
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_partregress.py
@@ -714,6 +723,17 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
     and the given explanatory variable after removing the effect of all other
     explanatory variables in exog.
 
+    The slope of the line in each subplot is the coefficient of its
+    explanatory variable in `results`. For the linear models with weights or
+    a covariance matrix of the errors, such as WLS and GLS, the variables are
+    the whitened ones, `wendog` and `wexog` of the model. An `offset` of OLS
+    is subtracted from the response.
+
+    .. versionchanged:: 0.16.0
+
+       Before, the weights, the covariance matrix and the offset were
+       ignored, so that the slopes were those of OLS without an offset.
+
     References
     ----------
     See http://www.itl.nist.gov/div898/software/dataplot/refman1/auxillar/partregr.htm
@@ -726,6 +746,7 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
     regression plots.
 
     >>> from statsmodels.graphics.regressionplots import plot_partregress_grid
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
 
@@ -733,7 +754,7 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> plot_partregress_grid(results, fig=fig)
+    >>> fig = plot_partregress_grid(results, fig=fig)
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_partregress_grid.py
@@ -743,9 +764,13 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
 
     exog_name, exog_idx = utils.maybe_name_or_idx(exog_idx, results.model)
 
-    # TODO: maybe add option for using wendog, wexog instead
-    y = pd.Series(results.model.endog, name=results.model.endog_names)
-    exog = results.model.exog
+    model = results.model
+    if isinstance(model, RegressionModel):
+        # The regression that gives results.params
+        endog, exog = model.wendog, model.wexog
+    else:
+        endog, exog = model.endog, model.exog
+    y = pd.Series(endog, name=model.endog_names)
 
     k_vars = exog.shape[1]
     # this function does not make sense if k_vars=1
@@ -829,13 +854,14 @@ def plot_ccpr(results, exog_idx, ax=None):
     graduation rate ('hs_grad'), percentage of people in an urban area, and rate
     of poverty ('poverty').
 
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
 
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> sm.graphics.plot_ccpr(results, 'single')
+    >>> fig = sm.graphics.plot_ccpr(results, 'single')
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_ccpr.py
@@ -886,8 +912,7 @@ def plot_ccpr_grid(results, exog_idx=None, grid=None, fig=None):
     Returns
     -------
     Figure
-        If `ax` is None, the created figure.  Otherwise the figure to which
-        `ax` is connected.
+        If `fig` is None, the created figure.  Otherwise `fig` itself.
 
     See Also
     --------
@@ -913,6 +938,7 @@ def plot_ccpr_grid(results, exog_idx=None, grid=None, fig=None):
     variable on the outcome, murder rate, while accounting for the effect
     of all other variables in the model.
 
+    >>> import matplotlib.pyplot as plt
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
 
@@ -920,7 +946,7 @@ def plot_ccpr_grid(results, exog_idx=None, grid=None, fig=None):
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> sm.graphics.plot_ccpr_grid(results, fig=fig)
+    >>> fig = sm.graphics.plot_ccpr_grid(results, fig=fig)
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_ccpr_grid.py
@@ -993,6 +1019,7 @@ def abline_plot(
 
     Examples
     --------
+    >>> import matplotlib.pyplot as plt
     >>> import numpy as np
     >>> import statsmodels.api as sm
 
@@ -1002,7 +1029,7 @@ def abline_plot(
     >>> mod = sm.OLS(y,X).fit()
     >>> fig = sm.graphics.abline_plot(model_results=mod)
     >>> ax = fig.axes[0]
-    >>> ax.scatter(X[:,1], y)
+    >>> points = ax.scatter(X[:, 1], y)
     >>> ax.margins(.1)
     >>> plt.show()
 
@@ -1149,14 +1176,19 @@ def _influence_plot(
     labels = results.model.data.row_labels
     if labels is None:
         labels = lrange(len(resid))
-    ax = utils.annotate_axes(
-        np.where(large_points)[0],
-        labels,
-        lzip(leverage, resid),
-        lzip(-((psize / 2) ** 0.5), (psize / 2) ** 0.5),
-        "x-large",
-        ax,
-    )
+    # labels of points in the right half end at the point, to stay in the axes
+    offset = (psize / 2) ** 0.5
+    right = leverage > np.mean(ax.get_xlim())
+    for i in np.where(large_points)[0]:
+        ax = utils.annotate_axes(
+            [i],
+            labels,
+            lzip(leverage, resid),
+            lzip(np.where(right, offset, -offset), offset),
+            "x-large",
+            ax,
+            ha="right" if right[i] else "left",
+        )
 
     # TODO: make configurable or let people do it ex-post?
     font = {"fontsize": 16, "color": "black"}

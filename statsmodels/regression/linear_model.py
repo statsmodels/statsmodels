@@ -1,5 +1,4 @@
 # TODO: Determine which tests are valid for GLSAR, and under what conditions
-# TODO: Fix issue with constant and GLS
 # TODO: GLS: add options Iterative GLS, for iterative fgls if sigma is None
 # TODO: GLS: default if sigma is none should be two-step GLS
 """
@@ -55,7 +54,11 @@ from statsmodels.emplike.elregress import (
 
 # need import in module instead of lazily to copy `__doc__`
 from statsmodels.regression._prediction import PredictionResults
-from statsmodels.tools._decorators import cache_readonly, cache_writable
+from statsmodels.tools._decorators import (
+    _returns_python_scalars,
+    cache_readonly,
+    cache_writable,
+)
 from statsmodels.tools._lstsq import (
     ScaledLstsq,
     column_scaled_rank,
@@ -136,6 +139,16 @@ _fit_regularized_doc = r"""
             If True the penalized fit is computed using the profile
             (concentrated) log-likelihood for the Gaussian model.
             Otherwise the fit uses the residual sum of squares.
+            With the profile log-likelihood, the elastic net replaces
+            ``0.5*RSS/n`` in the objective function by ``log(RSS)/2``.
+
+            .. versionchanged:: 0.16.0
+
+               The elastic net with ``profile_scale=True`` minimizes this
+               objective function. Before, the coefficients could be far from
+               the minimum, and for WLS and GLS ``alpha`` was multiplied by
+               the mean weight, so that the estimates depended on the scale
+               of the weights.
         refit : bool, optional
             If True, the model is refit using only the variables that
             have non-zero coefficients in the regularized fit.  The
@@ -1118,12 +1131,13 @@ class GLS(RegressionModel):
 
     Examples
     --------
+    >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> data = sm.datasets.longley.load()
     >>> data.exog = sm.add_constant(data.exog)
     >>> ols_resid = sm.OLS(data.endog, data.exog).fit().resid
     >>> res_fit = sm.OLS(ols_resid[1:], ols_resid[:-1]).fit()
-    >>> rho = res_fit.params
+    >>> rho = res_fit.params["x1"]
 
     `rho` is a consistent estimator of the correlation of the residuals from
     an OLS fit of the longley data.  It is assumed that this is the true rho
@@ -1138,7 +1152,18 @@ class GLS(RegressionModel):
 
     >>> gls_model = sm.GLS(data.endog, data.exog, sigma=sigma)
     >>> gls_results = gls_model.fit()
-    >>> print(gls_results.summary())
+    >>> print(gls_results.summary().tables[1])
+    ==============================================================================
+                     coef    std err          t      P>|t|      [0.025      0.975]
+    ------------------------------------------------------------------------------
+    const        -3.8e+06   6.69e+05     -5.681      0.000   -5.31e+06   -2.29e+06
+    GNPDEFL      -13.0126     69.271     -0.188      0.855    -169.715     143.690
+    GNP           -0.0380      0.026     -1.451      0.181      -0.097       0.021
+    UNEMP         -2.1881      0.381     -5.737      0.000      -3.051      -1.325
+    ARMED         -1.1526      0.165     -6.993      0.000      -1.526      -0.780
+    POP           -0.0682      0.176     -0.388      0.707      -0.466       0.330
+    YEAR        1994.8490    341.652      5.839      0.000    1221.977    2767.721
+    ==============================================================================
     """
 
     # inputs with one row for each observation, see Model._row_inputs
@@ -1351,8 +1376,9 @@ class GLS(RegressionModel):
         if not np.isscalar(alpha):
             alpha = np.asarray(alpha)
         # Need to adjust since RSS/n term in elastic net uses nominal
-        # n in denominator
-        if self.sigma is not None:
+        # n in denominator. log(RSS) of the profile likelihood does not need it
+        profile = profile_scale and method == "elastic_net" and L1_wt != 0
+        if self.sigma is not None and not profile:
             if self.sigma.ndim == 2:
                 var_obs = np.diag(self.sigma)
             elif self.sigma.ndim == 1:
@@ -1448,14 +1474,19 @@ class WLS(RegressionModel):
     >>> wls_model = sm.WLS(Y,X, weights=list(range(1,8)))
     >>> results = wls_model.fit()
     >>> results.params
-    array([ 2.91666667,  0.0952381 ])
+    array([2.91666667, 0.0952381 ])
     >>> results.tvalues
-    array([ 2.0652652 ,  0.35684428])
+    array([2.0652652 , 0.35684428])
     >>> print(results.t_test([1, 0]))
-    <T test: effect=array([ 2.91666667]), sd=array([[ 1.41224801]]),
-     t=array([[ 2.0652652]]), p=array([[ 0.04690139]]), df_denom=5>
+                                 Test for Constraints
+    ==============================================================================
+                     coef    std err          t      P>|t|      [0.025      0.975]
+    ------------------------------------------------------------------------------
+    c0             2.9167      1.412      2.065      0.094      -0.714       6.547
+    ==============================================================================
+
     >>> print(results.f_test([0, 1]))
-    <F test: F=array([[ 0.12733784]]), p=[[ 0.73577409]], df_denom=5, df_num=1>
+    <F test: F=0.12733784, p=0.73577409, df_denom=5, df_num=1>
     """
 
     # inputs with one row for each observation, see Model._row_inputs
@@ -1607,10 +1638,12 @@ class WLS(RegressionModel):
         if not np.isscalar(alpha):
             alpha = np.asarray(alpha)
         # Need to adjust since RSS/n in elastic net uses nominal n in
-        # denominator
-        scale = np.sum(self.weights) / len(self.weights)
-        # the square root lasso objective scales with sqrt(RSS)
-        alpha = alpha * (np.sqrt(scale) if method == "sqrt_lasso" else scale)
+        # denominator. log(RSS) of the profile likelihood does not need it
+        profile = profile_scale and method == "elastic_net" and L1_wt != 0
+        if not profile:
+            scale = np.sum(self.weights) / len(self.weights)
+            # the square root lasso objective scales with sqrt(RSS)
+            alpha = alpha * (np.sqrt(scale) if method == "sqrt_lasso" else scale)
 
         rslt = OLS(self.wendog, self.wexog).fit_regularized(
             method=method,
@@ -1717,8 +1750,7 @@ class OLS(WLS):
     ==============================================================================
 
     >>> print(results.f_test(np.identity(2)))
-    <F test: F=array([[159.63031026]]), p=1.2607168903696672e-20,
-     df_denom=43, df_num=2>
+    <F test: F=159.63031, p=1.260717e-20, df_denom=43, df_num=2>
     """
 
     # Class-level defaults, see RegressionModel. These keep models unpickled from
@@ -1998,10 +2030,14 @@ class OLS(WLS):
         defaults = {"maxiter": 50, "cnvrg_tol": 1e-10, "zero_tol": 1e-8}
         defaults.update(kwargs)
 
-        if method == "sqrt_lasso" or L1_wt == 0:
-            # fit_elasticnet matches the labels of alpha for the elastic net
+        if method == "sqrt_lasso" or L1_wt == 0 or profile_scale:
+            # fit_elasticnet matches the labels of alpha for the elastic net,
+            # but the objective function below needs them matched already
             alpha = _match_alpha(
-                alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+                alpha,
+                self.exog_names,
+                f"{type(self).__name__}.fit_regularized",
+                lookup=method == "elastic_net" and L1_wt != 0,
             )
 
         if method == "sqrt_lasso":
@@ -2031,19 +2067,35 @@ class OLS(WLS):
             score_kwds = {"scale": 1}
             hess_kwds = {"scale": 1}
 
-        return fit_elasticnet(
-            self,
+        kwds = dict(
             method=method,
             alpha=alpha,
             L1_wt=L1_wt,
-            start_params=start_params,
             loglike_kwds=loglike_kwds,
             score_kwds=score_kwds,
             hess_kwds=hess_kwds,
-            refit=refit,
-            check_step=False,
+            # log(RSS) is not quadratic, so a Newton step can increase it
+            check_step=profile_scale,
             **defaults,
         )
+
+        if profile_scale and start_params is None and self.nobs > self.exog.shape[1]:
+            # log(RSS) is not convex, and zero can be a local minimum that is
+            # not the minimum. Start from the better of the fits that start at
+            # zero and at least squares
+            ls_params = np.linalg.lstsq(self.exog, self.wendog, rcond=None)[0]
+            fits = [
+                fit_elasticnet(self, start_params=start, **kwds).params
+                for start in (None, ls_params)
+            ]
+
+            def objective(params):
+                penalty = (1 - L1_wt) * params**2 / 2 + L1_wt * np.abs(params)
+                return -self.loglike(params) / self.nobs + np.sum(alpha * penalty)
+
+            start_params = min(fits, key=objective)
+
+        return fit_elasticnet(self, start_params=start_params, refit=refit, **kwds)
 
     def _sqrt_lasso(self, alpha, refit, zero_tol):
 
@@ -2189,6 +2241,7 @@ class GLSAR(GLS):
 
     Examples
     --------
+    >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> X = range(1,8)
     >>> X = sm.add_constant(X)
@@ -2197,11 +2250,11 @@ class GLSAR(GLS):
     >>> for i in range(6):
     ...     results = model.fit()
     ...     print("AR coefficients: {{0}}".format(model.rho))
-    ...     rho, sigma = sm.regression.yule_walker(results.resid,
-    ...                                            order=model.order)
+    ...     rho = sm.regression.yule_walker(results.resid, order=model.order,
+    ...                                     result_object=True).rho
     ...     model = sm.GLSAR(Y, X, rho)
     ...
-    AR coefficients: [ 0.  0.]
+    AR coefficients: [0. 0.]
     AR coefficients: [-0.52571491 -0.84496178]
     AR coefficients: [-0.6104153  -0.86656458]
     AR coefficients: [-0.60439494 -0.857867  ]
@@ -2210,13 +2263,17 @@ class GLSAR(GLS):
     >>> results.params
     array([-0.66661205,  1.60850853])
     >>> results.tvalues
-    array([ -2.10304127,  21.8047269 ])
+    array([-2.10304127, 21.8047269 ])
     >>> print(results.t_test([1, 0]))
-    <T test: effect=array([-0.66661205]), sd=array([[ 0.31697526]]),
-     t=array([[-2.10304127]]), p=array([[ 0.06309969]]), df_denom=3>
+                                 Test for Constraints
+    ==============================================================================
+                     coef    std err          t      P>|t|      [0.025      0.975]
+    ------------------------------------------------------------------------------
+    c0            -0.6666      0.317     -2.103      0.126      -1.675       0.342
+    ==============================================================================
+
     >>> print(results.f_test(np.identity(2)))
-    <F test: F=array([[ 1815.23061844]]), p=[[ 0.00002372]],
-     df_denom=3, df_num=2>
+    <F test: F=1815.2306, p=2.372472e-05, df_denom=3, df_num=2>
 
     Or, equivalently
 
@@ -2225,8 +2282,6 @@ class GLSAR(GLS):
     >>> model2.rho
     array([-0.60479146, -0.85841922])
     """
-    # TODO: Complete docstring
-
     def __init__(
         self, endog, exog=None, rho=1, missing="none", hasconst=None, **kwargs
     ):
@@ -2427,6 +2482,7 @@ class YuleWalkerResult(NamedTuple):
     Rinv: np.ndarray | None
 
 
+@_returns_python_scalars
 def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, *,
                 result_object: bool | None = None):
     r"""
@@ -2536,13 +2592,13 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     >>> import statsmodels.api as sm
     >>> from statsmodels.datasets.sunspots import load
     >>> data = load()
-    >>> rho, sigma = sm.regression.yule_walker(data.endog, order=4,
-    ...                                        method="mle")
+    >>> res = sm.regression.yule_walker(data.endog, order=4, method="mle",
+    ...                                 result_object=True)
 
-    >>> rho
+    >>> res.rho
     array([ 1.28310031, -0.45240924, -0.20770299,  0.04794365])
-    >>> sigma
-    16.808022730464351
+    >>> res.sigma
+    16.80802273
 
     References
     ----------
@@ -2619,6 +2675,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     return rho, sigma
 
 
+@_returns_python_scalars
 def burg(endog, order=1, demean=True):
     """
     Compute Burg's AP(p) parameter estimator.
@@ -2671,7 +2728,7 @@ def burg(endog, order=1, demean=True):
     >>> rho
     array([ 1.30934186, -0.48086633, -0.20185982,  0.05501941])
     >>> sigma2
-    271.2467306963966
+    271.2467307
 
     """
     # Avoid circular imports
@@ -2776,6 +2833,38 @@ def _constant_endog(model):
     return bool(endog.size and np.max(endog) == np.min(endog))
 
 
+def _implicit_constant_restrictions(exog, df_model):
+    """
+    Restrictions under which the fitted values are constant
+
+    For a design with an implicit constant, for example a full set of dummy
+    variables.
+
+    Parameters
+    ----------
+    exog : ndarray
+        Design matrix that spans the constant without having a constant column.
+    df_model : int
+        The rank of exog minus 1, the number of restrictions.
+
+    Returns
+    -------
+    ndarray
+        Matrix with df_model rows that span the rows of the demeaned exog, so
+        that ``r_matrix @ params`` is zero if and only if the fitted values are
+        constant. It has no rows if exog does not span the constant, which
+        ``hasconst=True`` does not check.
+    """
+    # the columns are scaled so that the rank does not depend on their units
+    scale = np.linalg.norm(exog, axis=0)
+    scale[scale == 0] = 1
+    _, s, vt = np.linalg.svd((exog - exog.mean(0)) / scale, full_matrices=False)
+    # demeaning lowers the rank by one only if exog spans the constant
+    if np.any(s[df_model:] > max(exog.shape) * np.finfo(float).eps):
+        df_model = 0
+    return vt[:df_model] * scale
+
+
 def _validate_use_t(use_t):
     """None or a bool, with a FutureWarning for other values"""
     if use_t is None or is_bool_like(use_t, strict=True):
@@ -2838,6 +2927,10 @@ class RegressionResults(base.LikelihoodModelResults):
         adjusted squared residuals for heteroscedasticity robust standard
         errors. Is only available after `HC#_se` or `cov_HC#` is called.
         See HC#_se for more information.
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
     history
         Estimation history for iterative estimators.
     model
@@ -3052,7 +3145,7 @@ class RegressionResults(base.LikelihoodModelResults):
         if self.k_constant:
             if _constant_endog(self.model):
                 return np.nan
-            return 1 - self.ssr / self.centered_tss
+            return 1 - np.divide(self.ssr, self.centered_tss)
         if np.all(self.uncentered_tss == 0):
             return np.nan
         return 1 - self.ssr / self.uncentered_tss
@@ -3124,6 +3217,12 @@ class RegressionResults(base.LikelihoodModelResults):
            Returns nan when the model has a constant and the dependent
            variable is constant, as ``rsquared`` does, instead of a number
            computed from rounding noise.
+
+        .. versionchanged:: 0.16.0
+
+           With a robust ``cov_type`` and an implicit constant, for example a
+           full set of dummy variables, the test that the fitted values are
+           constant is computed. Before, nan was returned.
         """
         if self.k_constant and _constant_endog(self.model):
             return np.nan
@@ -3132,18 +3231,16 @@ class RegressionResults(base.LikelihoodModelResults):
             k_params = self.normalized_cov_params.shape[0]
             mat = np.eye(k_params)
             const_idx = self.model.data.const_idx
-            # TODO: What if model includes implicit constant, e.g., all
-            #       dummies but no constant regressor?
-            # TODO: Restats as LM test by projecting orthogonalizing
-            #       to constant?
             if self.model.data.k_constant == 1:
-                # if constant is implicit, return nan see #2444
                 if const_idx is None:
-                    return np.nan
-
-                idx = lrange(k_params)
-                idx.pop(const_idx)
-                mat = mat[idx]  # remove constant
+                    # implicit constant, e.g., all dummies
+                    mat = _implicit_constant_restrictions(
+                        self.model.exog, int(self.df_model)
+                    )
+                else:
+                    idx = lrange(k_params)
+                    idx.pop(const_idx)
+                    mat = mat[idx]  # remove constant
                 if mat.size == 0:  # see  #3642
                     return np.nan
             if np.isnan(self.cov_params(r_matrix=mat)).any():
@@ -3155,7 +3252,7 @@ class RegressionResults(base.LikelihoodModelResults):
             return float(ft.fvalue)
         else:
             # for standard homoscedastic case
-            return self.mse_model / self.mse_resid
+            return np.divide(self.mse_model, self.mse_resid)
 
     @cache_readonly
     def f_pvalue(self):
@@ -3166,11 +3263,22 @@ class RegressionResults(base.LikelihoodModelResults):
 
            Nan where ``fvalue`` is nan because the dependent variable is
            constant.
+
+        .. versionchanged:: 0.16.0
+
+           With a robust ``cov_type``, the p-value of ``f_test``, for example
+           with the number of groups minus 1 as denominator degrees of freedom
+           if ``cov_type="cluster"``. Before, ``df_resid`` was used unless
+           ``fvalue`` had been accessed first.
         """
         # Special case for df_model 0
         if self.df_model == 0:
             return np.full_like(self.fvalue, np.nan)
-        return stats.f.sf(self.fvalue, self.df_model, self.df_resid)
+        fvalue = self.fvalue
+        if "f_pvalue" in self._cache:
+            # stored by fvalue, which uses f_test with a robust covariance
+            return self._cache["f_pvalue"]
+        return stats.f.sf(fvalue, self.df_model, self.df_resid)
 
     @cache_readonly
     def bse(self):
@@ -3197,6 +3305,7 @@ class RegressionResults(base.LikelihoodModelResults):
         """
         return self.info_criteria("bic")
 
+    @_returns_python_scalars
     def info_criteria(self, crit, dk_params=0):
         """
         Return an information criterion for the model.
@@ -3287,7 +3396,6 @@ class RegressionResults(base.LikelihoodModelResults):
         else:
             return np.inf
 
-    # TODO: make these properties reset bse
     def _HCCM(self, scale):
         H = np.dot(self.model.pinv_wexog, scale[:, None] * self.model.pinv_wexog.T)
         return H
@@ -3521,6 +3629,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
 
+    @_returns_python_scalars
     def compare_lm_test(self, restricted, demean=True, use_lr=False, fix_psd=True):
         """
         Use Lagrange Multiplier test to test a set of linear restrictions.
@@ -3713,6 +3822,7 @@ class RegressionResults(base.LikelihoodModelResults):
         p_value = stats.chi2.sf(lm_value, df_diff)
         return lm_value, p_value, df_diff
 
+    @_returns_python_scalars
     def compare_f_test(self, restricted):
         """
         Use F test to test whether restricted model is correct.
@@ -3776,10 +3886,11 @@ class RegressionResults(base.LikelihoodModelResults):
         df_restr = restricted.df_resid
 
         df_diff = df_restr - df_full
-        f_value = (ssr_restr - ssr_full) / df_diff / ssr_full * df_full
+        f_value = np.divide(ssr_restr - ssr_full, df_diff) / ssr_full * df_full
         p_value = stats.f.sf(f_value, df_diff, df_full)
         return f_value, p_value, df_diff
 
+    @_returns_python_scalars
     def compare_lr_test(self, restricted, large_sample=False, fix_psd=True):
         """
         Likelihood ratio test to test whether restricted model is correct.
@@ -3876,8 +3987,6 @@ class RegressionResults(base.LikelihoodModelResults):
         into account.
 
         """
-        # TODO: put into separate function, needs tests
-
         fix_psd = bool_like(fix_psd, "fix_psd", strict=True)
         # See mailing list discussion October 17,
         if large_sample:
@@ -3972,8 +4081,8 @@ class RegressionResults(base.LikelihoodModelResults):
             number of lags to use
 
           ``kernel`` : callable or str, optional
-            kernels currently available kernels are ['bartlett', 'uniform'],
-            default is Bartlett
+            Available kernels are 'bartlett' (default), 'uniform',
+            and 'quadratic_spectral'.
 
           ``use_correction``: bool, optional
             If true, use small sample correction
@@ -4063,7 +4172,6 @@ class RegressionResults(base.LikelihoodModelResults):
 
         - 'hac-groupsum': Driscoll and Kraay, heteroscedasticity and
           autocorrelation robust covariance for panel data
-          # TODO: more options needed here
 
           ``time`` : array_like, required
             index of time periods
@@ -4077,8 +4185,8 @@ class RegressionResults(base.LikelihoodModelResults):
           ``maxlags`` : int, required
             number of lags to use
           ``kernel`` : callable or str, optional
-            The available kernels are ['bartlett', 'uniform']. The default is
-            Bartlett.
+            Available kernels are 'bartlett' (default), 'uniform',
+            and 'quadratic_spectral'.
           ``use_correction`` : {False, 'hac', 'cluster'}, optional
             If False the sandwich covariance is calculated without small
             sample correction. If `use_correction = 'cluster'` (default),
@@ -4114,7 +4222,7 @@ class RegressionResults(base.LikelihoodModelResults):
           time series for each panel unit or cluster need to be stacked. The
           membership to a time series of an individual or group can be either
           specified by group indicators or by increasing time periods. One of
-          ``groups`` or ``time`` is required. # TODO: we need more options here
+          ``groups`` or ``time`` is required.
 
           ``groups`` : array_like of int
             indicator for groups
@@ -4123,8 +4231,8 @@ class RegressionResults(base.LikelihoodModelResults):
           ``maxlags`` : int, required
             number of lags to use
           ``kernel`` : callable or str, optional
-            Available kernels are ['bartlett', 'uniform'], default
-            is Bartlett
+            Available kernels are 'bartlett' (default), 'uniform',
+            and 'quadratic_spectral'.
           ``use_correction`` : {False, 'hac', 'cluster'}, optional
             If False the sandwich covariance is calculated without
             small sample correction.
@@ -4134,8 +4242,11 @@ class RegressionResults(base.LikelihoodModelResults):
         **Reminder**: ``use_correction`` in "hac-groupsum" and "hac-panel" is
         not bool, needs to be in {False, 'hac', 'cluster'}.
 
-        .. todo:: Currently there is no check for extra or misspelled keywords,
-             except in the case of cov_type `HCx`
+        .. deprecated:: 0.16.0
+
+           A keyword that no ``cov_type`` uses, such as a misspelled one, gives
+           a ``FutureWarning`` and has no effect. It will raise a ``TypeError``
+           after statsmodels 0.18 is released.
 
         .. versionchanged:: 0.16.0
 
@@ -4155,10 +4266,12 @@ class RegressionResults(base.LikelihoodModelResults):
 
         """
         from statsmodels.base.covtype import (
+            _ROBUST_COV_KWDS,
             _drop_missing_rows_cov_kwds,
             _hac_groupsum_groups,
             _hac_groupsum_n_groups,
             _match_cov_kwds_rows,
+            _warn_unknown_cov_kwds,
             descriptions,
             normalize_cov_type,
         )
@@ -4166,6 +4279,10 @@ class RegressionResults(base.LikelihoodModelResults):
 
         cov_type = normalize_cov_type(cov_type)
 
+        use_self = kwargs.pop("use_self", False)
+        if cov_type.upper() not in ("HC0", "HC1", "HC2", "HC3"):
+            # HCx raises if any kwargs
+            _warn_unknown_cov_kwds(kwargs, (*_ROBUST_COV_KWDS, "scale"))
         kwargs = _match_cov_kwds_rows(self.model, kwargs)
         kwargs = _drop_missing_rows_cov_kwds(self.model, kwargs)
         if "kernel" in kwargs:
@@ -4174,7 +4291,6 @@ class RegressionResults(base.LikelihoodModelResults):
             kwargs["weights_func"] = sw.kernel_dict[kwargs["weights_func"]]
         # TODO: make separate function that returns a robust cov plus info
 
-        use_self = kwargs.pop("use_self", False)
         if use_self:
             res = self
         else:
@@ -4302,11 +4418,6 @@ class RegressionResults(base.LikelihoodModelResults):
 
             res.cov_kwds["time"] = time = kwargs.get("time", None)
             res.cov_kwds["groups"] = groups = kwargs.get("groups", None)
-            # TODO: nlags is currently required
-            # nlags = kwargs.get('nlags', True)
-            # res.cov_kwds['nlags'] = nlags
-            # TODO: `nlags` or `maxlags`
-
             res.cov_kwds["maxlags"] = maxlags = kwargs["maxlags"]
             use_correction = kwargs.get("use_correction", "hac")
             res.cov_kwds["use_correction"] = use_correction
@@ -4338,11 +4449,6 @@ class RegressionResults(base.LikelihoodModelResults):
             # Driscoll-Kraay standard errors
 
             res.cov_kwds["time"] = time = np.asarray(kwargs["time"])
-            # TODO: nlags is currently required
-            # nlags = kwargs.get('nlags', True)
-            # res.cov_kwds['nlags'] = nlags
-            # TODO: `nlags` or `maxlags`
-
             res.cov_kwds["maxlags"] = maxlags = kwargs["maxlags"]
             use_correction = kwargs.get("use_correction", "cluster")
             res.cov_kwds["use_correction"] = use_correction
@@ -4574,7 +4680,7 @@ class RegressionResults(base.LikelihoodModelResults):
         etext.append(self.cov_kwds["description"])
         rank_deficient = cached(
             "rank_deficient",
-            lambda: self.model.exog.shape[0] < self.model.exog.shape[1],
+            lambda: self.model.wexog.shape[0] < self.model.wexog.shape[1],
         )
         if rank_deficient:
             wstr = "The input rank is higher than the number of observations."
@@ -4685,7 +4791,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 "model does not contain a constant."
             )
         etext.append(self.cov_kwds["description"])
-        if self.model.exog.shape[0] < self.model.exog.shape[1]:
+        if self.model.wexog.shape[0] < self.model.wexog.shape[1]:
             wstr = "The input rank is higher than the number of observations."
             etext.append(wstr)
 
@@ -4903,6 +5009,7 @@ class OLSResults(RegressionResults):
             self, method, alpha, labels=labels, order=order, cutoff=cutoff
         )
 
+    @_returns_python_scalars
     def el_test(
         self,
         b0_vals,
@@ -5087,12 +5194,13 @@ class OLSResults(RegressionResults):
         ACIDCONC     -0.152123
         dtype: float64
         >>> fitted.rsquared
-        0.9135769044606818
+        0.91357690
 
         Test that the slope on the first variable is 0
 
         >>> fitted.el_test([0], [1], result_object=True)
-        ELTestResult(statistic=27.24814635388..., pvalue=1.78946604419...e-07,
+        ELTestResult(statistic=27.248146...,
+                     pvalue=1.789466...e-07,
                      weights=None, nuisance_params=None)
 
         """
@@ -5376,7 +5484,8 @@ class RegressionResultsWrapper(wrap.ResultsWrapper):
     """
 
     # chisq, sresid, weights, bcov_unscaled and bcov_scaled are attributes of
-    # RLMResults, whose wrapper inherits these
+    # RLMResults, whose wrapper inherits these. score_obsv to bsejhj are those
+    # of the generic likelihood models, e.g. OrderedModel.
     _attrs = {
         "chisq": "columns",
         "sresid": "rows",
@@ -5393,6 +5502,13 @@ class RegressionResultsWrapper(wrap.ResultsWrapper):
         "HC1_se": "columns",
         "HC2_se": "columns",
         "HC3_se": "columns",
+        "het_scale": "rows",
+        "score_obsv": "rows_params",
+        "hessv": "cov",
+        "covjac": "cov",
+        "covjhj": "cov",
+        "bsejac": "columns",
+        "bsejhj": "columns",
     }
 
     _wrap_attrs = wrap.union_dicts(base.LikelihoodResultsWrapper._attrs, _attrs)

@@ -1,0 +1,2 @@
+- ``fittedvalues`` of ``MNLogit`` results, and ``conf_int`` of the results of
+  ``MNLogit.fit_regularized``, raised an error with pandas data. :pr:`12613`

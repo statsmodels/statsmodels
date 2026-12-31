@@ -32,6 +32,7 @@ from scipy.stats import chi2
 
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.tools import add_constant
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, float_like, int_like
 from statsmodels.tools._validation.labels import _match_to_first
 from statsmodels.tools.sm_exceptions import (
@@ -640,6 +641,7 @@ class AFTResults(OptAFT):
         params = WLS(self.model.endog, self.model.exog, wts).fit().params
         self.params = np.asarray(params).view(_CallableParams)
 
+    @_returns_python_scalars
     def test_beta(self, b0_vals, param_nums, ftol=10**-5, maxiter=30):
         """
         Returns the profile log likelihood for regression parameters
@@ -784,12 +786,12 @@ class AFTResults(OptAFT):
         Test that the slope is 0
 
         >>> res.test_beta([0], [1])
-        (np.float64(4.6234877...), np.float64(0.0315370...))
+        (4.6234877..., 0.0315370...)
 
         Test the intercept and the slope jointly
 
         >>> res.test_beta([3.5, -0.035], [0, 1])
-        (np.float64(11.8067966721...), np.float64(0.00273015106...))
+        (11.8067966721..., 0.00273015106...)
         """
         b0_vals = _legacy_arg(
             b0_vals,

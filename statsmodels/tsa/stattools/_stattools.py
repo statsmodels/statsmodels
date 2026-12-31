@@ -19,6 +19,7 @@ from scipy.signal import correlate
 from statsmodels.regression.linear_model import OLS, yule_walker
 from statsmodels.stats._results_store import ResultsStore
 from statsmodels.stats.base import LimitedIterationMixin
+from statsmodels.tools._decorators import _python_scalars, _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -368,7 +369,6 @@ Critical Values: {self.critical_values}
 # tests with good size and power, Econometrica, Vol 69 (6) pp 1519-1554
 # TODO: include drift keyword, only valid with regression == "c"
 # just changes the distribution of the test statistic to a t distribution
-# TODO: autolag is untested
 def adfuller(
     x,
     maxlag: int | None = None,
@@ -561,6 +561,7 @@ def adfuller(
                 )
                 resstore.autolag_results = alres
 
+            icbest = float(icbest)
             bestlag -= startlag  # convert to lag not column index
         usedlag = bestlag
     else:
@@ -586,7 +587,7 @@ def adfuller(
 
     # Get approx p-value and critical values
     pvalue = mackinnonp(adfstat, regression=regression, N=1)
-    critvalues = mackinnoncrit(N=1, regression=regression, nobs=nobs)
+    critvalues = mackinnoncrit(N=1, regression=regression, nobs=nobs).tolist()
     critvalues = {
         "1%": critvalues[0],
         "5%": critvalues[1],
@@ -857,7 +858,9 @@ def block_jackknife(x, statistic, n_blocks=-1):
     Examples
     --------
     >>> import numpy as np
-    >>> x = np.random.normal(size=100)
+    >>> from statsmodels.tsa.stattools import block_jackknife
+    >>> rng = np.random.default_rng(12345)
+    >>> x = rng.standard_normal(100)
     >>> theta_jack, se = block_jackknife(x, np.mean, n_blocks=10)
     """
     x = array_like(x, "x", ndim=1)
@@ -1009,6 +1012,18 @@ class AcfResult(NamedTuple):
     pvalues: np.ndarray | None
 
 
+def _rescale_for_correlation(x):
+    """Avoid overflow in lag products without changing correlation units."""
+    # A centered FFT coefficient can be as large as 2 * n * max(abs(x)).
+    # Ignore NaNs here so acovf can still apply its missing-data policy.
+    peak = np.fmax.reduce(np.abs(x), axis=None, initial=0.0)
+    limit = np.sqrt(np.finfo(float).max) / (2 * max(x.size, 1))
+    if np.isfinite(peak) and peak > limit:
+        # A power of two preserves small differences between large values.
+        return np.ldexp(x, -np.frexp(peak)[1])
+    return x
+
+
 def acf(
     x,
     adjusted=False,
@@ -1151,6 +1166,8 @@ def acf(
 
        Returns 1.0 for lag 0 and NaN for lags 1 and higher when `x` is
        constant.
+       Large finite values are rescaled before computing autocorrelations
+       to avoid overflow.
 
     References
     ----------
@@ -1196,6 +1213,7 @@ def acf(
             f"({nobs}), got {nlags}"
         )
 
+    x = _rescale_for_correlation(x)
     avf = acovf(x, adjusted=adjusted, demean=True, fft=fft, missing=missing)
     with np.errstate(invalid="ignore", divide="ignore"):
         acf = avf[: nlags + 1] / avf[0]
@@ -2030,6 +2048,8 @@ def ccf(
     .. versionchanged:: 0.16.0
 
        Returns NaN when either series is constant.
+       Large finite values in either series are rescaled before computing
+       cross-correlations to avoid overflow.
 
     .. deprecated:: 0.16.0
 
@@ -2064,6 +2084,8 @@ def ccf(
     if alpha is not None and not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
+    x = _rescale_for_correlation(x)
+    y = _rescale_for_correlation(y)
     x_valid = x[~np.isnan(x)]
     y_valid = y[~np.isnan(y)]
     is_constant = (x_valid.size > 0 and np.ptp(x_valid) == 0) or (
@@ -2481,7 +2503,6 @@ def pccf(
 
 
 # moved from sandbox.tsa.examples.try_ld_nitime, via nitime
-# TODO: check what to return, for testing and trying out returns everything
 class LevinsonDurbinResult(NamedTuple):
     """
     Result of :func:`levinson_durbin`.
@@ -2510,6 +2531,7 @@ class LevinsonDurbinResult(NamedTuple):
     phi: np.ndarray
 
 
+@_returns_python_scalars
 def levinson_durbin(s, nlags=10, isacov=False):
     """
     Levinson-Durbin recursion for autoregressive processes
@@ -2696,6 +2718,7 @@ class BreakvarHeteroskedasticityResult(NamedTuple):
     pvalue: float | np.ndarray
 
 
+@_returns_python_scalars
 def breakvar_heteroskedasticity_test(
     resid, subset_length=1 / 3, alternative="two-sided", use_f=True
 ):
@@ -2987,7 +3010,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
             raise ValueError(
                 "maxlag must be a non-empty list containing only positive integers"
             )
-        maxlag = lags.max()
+        maxlag = int(lags.max())
 
     nobs = x.shape[0]
     if nobs <= 3 * maxlag + int(addconst):
@@ -3001,7 +3024,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
 
     resli = {}
 
-    for mlg in lags:
+    for mlg in lags.tolist():
         result = {}
         mxlg = mlg
 
@@ -3083,6 +3106,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
             ftres.df_num,
         )
 
+        result = {key: _python_scalars(val) for key, val in result.items()}
         resli[mxlg] = (result, [res2down, res2djoint, rconstr])
 
     return resli
@@ -3657,7 +3681,8 @@ def diebold_mariano_test(
     ...     return ratio - np.log(ratio) - 1
 
     >>> res = diebold_mariano_test(y, forecast_a, forecast_b, criterion=qlike)
-    >>> res.statistic, res.pvalue  # doctest: +SKIP
+    >>> print(f"{res.statistic:.3f}, {res.pvalue:.2e}")
+    4.073, 4.64e-05
     """
 
     forecast_a, forecast_b = _match_to_first(
@@ -4093,6 +4118,7 @@ Critical Values: {self.critical_values}
 """
 
 
+@_returns_python_scalars
 def kpss(
     x,
     regression: Literal["c", "ct"] = "c",
@@ -4431,6 +4457,7 @@ Critical Values: {self.critical_values}
 """
 
 
+@_returns_python_scalars
 def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
     """
     Range unit-root test for stationarity
@@ -4591,10 +4618,10 @@ look-up table. The actual p-value is {direction} than the p-value returned.
         )
 
     crit_dict = {
-        "10%": inter_crit[0, 3],
-        "5%": inter_crit[0, 2],
-        "2.5%": inter_crit[0, 1],
-        "1%": inter_crit[0, 0],
+        "10%": float(inter_crit[0, 3]),
+        "5%": float(inter_crit[0, 2]),
+        "2.5%": float(inter_crit[0, 1]),
+        "1%": float(inter_crit[0, 0]),
     }
 
     if store:
@@ -4826,7 +4853,7 @@ class ZivotAndrewsUnitRoot:
         # ZA cv table contains quantiles multiplied by 100
         pvalue = np.interp(stat, stats, pcnts) / 100.0
         cv = [1.0, 5.0, 10.0]
-        crit_value = np.interp(cv, pcnts, stats)
+        crit_value = np.interp(cv, pcnts, stats).tolist()
         cvdict = {
             "1%": crit_value[0],
             "5%": crit_value[1],
@@ -5092,6 +5119,7 @@ class ZivotAndrewsUnitRoot:
         df_resid = nreg - (k_fixed + ndummy + 1)
         return r_level_endog / np.sqrt(ssr / df_resid)
 
+    @_returns_python_scalars
     def run(self, x, trim=0.15, maxlag=None, regression="c", autolag="AIC"):
         """
         Zivot-Andrews structural-break unit-root test

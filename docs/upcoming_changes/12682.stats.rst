@@ -1,0 +1,6 @@
+- ``score_test_proportions_2indep``, and ``test_proportions_2indep`` with
+  ``method="score"``, returned nan with the warning "invalid value
+  encountered in arccos" for ``compare="diff"`` and a ``value`` that is not
+  zero, for some tables with a count of 0 or equal to its number of
+  observations, for example counts 0 of 150 and 84 of 300 with
+  ``value=-0.2``. :pr:`12682`

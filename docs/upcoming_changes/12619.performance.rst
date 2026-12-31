@@ -1,0 +1,4 @@
+- The Kalman filter does less work once it has converged, which speeds up the
+  likelihood of the state space models in which it converges, such as
+  :class:`~statsmodels.tsa.statespace.sarimax.SARIMAX`. The results do not
+  change. :pr:`12619`

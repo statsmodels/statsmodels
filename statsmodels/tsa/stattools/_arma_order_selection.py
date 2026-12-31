@@ -134,11 +134,15 @@ def arma_order_select_ic(
     >>> arparams = np.r_[1, -arparams]
     >>> maparams = np.r_[1, maparams]
     >>> nobs = 250
-    >>> np.random.seed(2014)
-    >>> y = arma_generate_sample(arparams, maparams, nobs)
+    >>> rng = np.random.default_rng(12345)
+    >>> y = arma_generate_sample(
+    ...     arparams, maparams, nobs, distrvs=rng.standard_normal
+    ... )
     >>> res = sm.tsa.arma_order_select_ic(y, ic=["aic", "bic"], trend="n")
     >>> res.aic_min_order
+    (2, 2)
     >>> res.bic_min_order
+    (3, 0)
     """
     max_ar = int_like(max_ar, "max_ar")
     max_ma = int_like(max_ma, "max_ma")
@@ -223,7 +227,7 @@ def arma_order_select_ic(
             )
         ncols = values.shape[1]
         loc = np.nanargmin(values)
-        min_res.update({i + "_min_order": (loc // ncols, loc % ncols)})
+        min_res.update({i + "_min_order": (int(loc // ncols), int(loc % ncols))})
     res.update(min_res)
 
     return Bunch(**res)

@@ -22,13 +22,6 @@ Stable URL: http://www.jstor.org/stable/2290063
 Notes
 -----
 Reference above not read yet.
-
-TODO:
-
-* add starting values based on OLS
-* bugs: store_params does not seem to be defined, I think this was a module
-  global for debugging - commented out
-* parameter restriction: check whether version with some fixed parameters works
 """
 # mostly copied from the examples directory written for trying out generic mle.
 

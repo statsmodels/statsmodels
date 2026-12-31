@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pandas as pd
 from pandas.api.types import is_integer_dtype
@@ -12,6 +14,7 @@ from statsmodels.tools._validation import (
     match_by_labels,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import DomainWarning
 
 """
 Elastic net regularization.
@@ -106,6 +109,19 @@ def _match_alpha(alpha, names, func, lookup=False):
     if lookup and integer_labels and not match.matched:
         return alpha
     return alpha.to_numpy()
+
+
+def _new_model(model, *args, **kwargs):
+    """
+    A model of the same class as `model`, with other data
+
+    Helper for `fit_elasticnet`. A `model` with a link that does not respect
+    the domain of the family has given a DomainWarning when it was created,
+    which is not repeated for the internal models.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DomainWarning)
+        return model.__class__(*args, **kwargs)
 
 
 def _gen_npfuncs(k, L1_wt, alpha, loglike_kwds, score_kwds, hess_kwds):
@@ -211,6 +227,8 @@ def _coord_descent(model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
         # Sweep through the parameters
         params_save = params.copy()
         full_sweep = not params_zero.any()
+        # True if a step of this sweep would have left the domain of the model
+        limited = False
         for k in range(k_exog):
 
             # Under the active set method, a parameter that becomes zero
@@ -228,14 +246,16 @@ def _coord_descent(model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
                 offset += model_offset
 
             # Create a one-variable model for optimization.
-            model_1var = model.__class__(
-                model.endog, model.exog[:, k], offset=offset, **init_args)
+            model_1var = _new_model(
+                model, model.endog, model.exog[:, k], offset=offset,
+                **init_args)
 
             # Do the one-dimensional optimization.
             func, grad, hess = fgh_list[k]
             params[k] = _opt_1d(
                 func, grad, hess, model_1var, params[k], alpha[k]*L1_wt,
                 tol=btol, check_step=check_step)
+            limited |= getattr(model_1var, "_step_limited", False)
 
             # Update the active set
             if itr > 0 and np.abs(params[k]) < zero_tol:
@@ -246,7 +266,10 @@ def _coord_descent(model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
         pchange = np.max(np.abs(params - params_save))
         if pchange < cnvrg_tol:
             if full_sweep:
-                converged = True
+                # If steps are shortened to stay in the domain, the estimates
+                # are on its boundary, where coordinate descent can stop short
+                # of the minimum
+                converged = not limited
                 break
             # The parameters that are zero were skipped, so the next sweep
             # goes through all parameters, and a parameter that does not
@@ -255,6 +278,12 @@ def _coord_descent(model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
 
     # Set approximate zero coefficients to be exactly zero
     params[np.abs(params) < zero_tol] = 0
+
+    # Estimates outside of the domain, possible from start_params outside of
+    # it, do not minimize the objective function
+    in_domain = getattr(model, "_in_domain", None)
+    if in_domain is not None and not in_domain(params):
+        converged = False
 
     # itr is the zero-based index of the last sweep that was run;
     # itr + 1 is the number of sweeps completed.
@@ -554,8 +583,8 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     cov = np.zeros((k_exog, k_exog))
     init_args = {k: getattr(model, k, None) for k in model._init_keys}
     if len(ii) > 0:
-        model1 = model.__class__(
-            model.endog, model.exog[:, ii], **init_args)
+        model1 = _new_model(
+            model, model.endog, model.exog[:, ii], **init_args)
         rslt = model1.fit()
         params[ii] = rslt.params
         cov[np.ix_(ii, ii)] = rslt.normalized_cov_params
@@ -563,7 +592,8 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
         # Hack: no variables were selected but we need to run fit in
         # order to get the correct results class.  So just fit a model
         # with one variable.
-        model1 = model.__class__(model.endog, model.exog[:, 0], **init_args)
+        model1 = _new_model(
+            model, model.endog, model.exog[:, 0], **init_args)
         rslt = model1.fit(maxiter=0)
 
     # fit may return a results or a results wrapper; the refit results
@@ -603,6 +633,29 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     if wrapper is not None:
         refit = wrapper(refit)
     return refit
+
+
+def _backtrack(func, model, x, grad, step, L1_wt):
+    """
+    Move from x in the direction in which the penalized function decreases
+
+    Helper for `_opt_1d` with a `func` that is infinite outside the domain of
+    the model. The step is halved until the penalized function is smaller
+    than at `x`. Returns `x` if there is no such step.
+    """
+    if x != 0:
+        slope = grad + L1_wt * np.sign(x)
+    else:
+        slope = np.sign(grad) * max(np.abs(grad) - L1_wt, 0)
+    if slope == 0:
+        return x
+    f = func(x, model) + L1_wt * np.abs(x)
+    h = -np.sign(slope) * step
+    for _ in range(60):
+        if func(x + h, model) + L1_wt * np.abs(x + h) < f:
+            return x + h
+        h /= 2
+    return x
 
 
 def _opt_1d(func, grad, hess, model, start, L1_wt, tol,
@@ -658,8 +711,20 @@ def _opt_1d(func, grad, hess, model, start, L1_wt, tol,
     # uphill step for the actual target function L(x) + L1_wt*abs(x),
     # then we fall back to a expensive line search.  The line search
     # is never needed for OLS.
+    #
+    # A model with a restricted domain, such as a GLM with the inverse power
+    # link, has the attribute ``_restricted_domain``. Its loss is taken to be
+    # infinite outside of the domain, and the steps do not leave it.
 
     x = start
+    restricted = getattr(model, "_restricted_domain", False)
+    restricted = restricted and model._in_domain(np.r_[x])
+    if restricted:
+        loss = func
+
+        def func(z, model):
+            return loss(z, model) if model._in_domain(np.r_[z]) else np.inf
+
     f = func(x, model)
     b = grad(x, model)
     c = hess(x, model)
@@ -667,6 +732,9 @@ def _opt_1d(func, grad, hess, model, start, L1_wt, tol,
 
     # The optimum is achieved by hard thresholding to zero
     if L1_wt > np.abs(d):
+        if restricted and func(0., model) == np.inf:
+            model._step_limited = True
+            return _backtrack(func, model, x, b, np.abs(x), L1_wt)
         return 0.
 
     # x + h is the minimizer of the Q(x) + L1_wt*abs(x)
@@ -676,6 +744,10 @@ def _opt_1d(func, grad, hess, model, start, L1_wt, tol,
         h = -(L1_wt + b) / c
     else:
         return np.nan
+
+    if restricted and func(x + h, model) == np.inf:
+        model._step_limited = True
+        return _backtrack(func, model, x, b, np.abs(h), L1_wt)
 
     # If the new point is not uphill for the target function, take it
     # and return.  This check is a bit expensive and un-necessary for
@@ -687,8 +759,11 @@ def _opt_1d(func, grad, hess, model, start, L1_wt, tol,
         return x + h
 
     # Fallback for models where the loss is not quadratic
+    brack = (x-1, x+1)
+    if restricted and np.inf in [func(z, model) for z in brack]:
+        return _backtrack(func, model, x, b, np.abs(h), L1_wt)
     from scipy.optimize import brent
-    x_opt = brent(func, args=(model,), brack=(x-1, x+1), tol=tol)
+    x_opt = brent(func, args=(model,), brack=brack, tol=tol)
     return x_opt
 
 

@@ -74,6 +74,7 @@ def pairwise_tukeyhsd(endog, groups, alpha=0.05, use_var="equal"):
     the results instance.
 
     >>> import numpy as np
+    >>> from statsmodels.stats.multicomp import pairwise_tukeyhsd
     >>> endog = np.array([1, 2, 3, 4, 5, 6])
     >>> groups = np.array(["a", "a", "b", "b", "c", "c"])
     >>> res = pairwise_tukeyhsd(endog, groups)

@@ -1,0 +1,4 @@
+- The p-values of ``lilliefors``, ``kstest_normal`` and ``kstest_exponential``
+  were too large if the number of observations was between the sample sizes of
+  the table of critical values, for example about 0.07 instead of 0.05 for 150
+  observations. The critical values are now interpolated in logs. :pr:`12692`

@@ -437,9 +437,9 @@ class AutoReg(tsa_model.TimeSeriesModel):
               estimation. Supports cov_kwds.
 
               - `maxlags` integer (required) : number of lags to use.
-              - `kernel` callable or str (optional) : kernel
-                  currently available kernels are ['bartlett', 'uniform'],
-                  default is Bartlett.
+              - `kernel` callable or str (optional) :
+                  Available kernels are 'bartlett' (default), 'uniform',
+                  and 'quadratic_spectral'.
               - `use_correction` bool (optional) : If true, use small sample
                   correction.
         cov_kwds : dict, optional
@@ -470,7 +470,6 @@ class AutoReg(tsa_model.TimeSeriesModel):
         Use ``OLS`` to estimate model parameters and to estimate parameter
         covariance.
         """
-        # TODO: Determine correction for degree-of-freedom
         # Special case parameterless model
         if self._x.shape[1] == 0:
             return AutoRegResultsWrapper(
@@ -545,9 +544,20 @@ class AutoReg(tsa_model.TimeSeriesModel):
         -------
         ndarray
             The score vector evaluated at the parameters.
+
+        Notes
+        -----
+        This is the gradient of ``loglike``, where the variance of the errors is
+        concentrated out, ``x.T @ resid / sigma2`` with
+        ``sigma2 = resid @ resid / nobs``.
+
+        .. versionchanged:: 0.16.0
+
+           The score is divided by ``sigma2``. It was ``sigma2`` times too large.
         """
         resid = self._resid(params)
-        return self._x.T @ resid
+        sigma2 = resid @ resid / self.nobs
+        return self._x.T @ resid / sigma2
 
     def information(self, params: ArrayLike) -> np.ndarray:
         """
@@ -1273,9 +1283,9 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         omitted.
         """
         if self.model.k_constant:
-            return 1 - self.ssr / self.centered_tss
+            return 1 - np.divide(self.ssr, self.centered_tss)
         else:
-            return 1 - self.ssr / self.uncentered_tss
+            return 1 - np.divide(self.ssr, self.uncentered_tss)
 
     @cache_readonly
     def ssr(self):
@@ -2042,10 +2052,10 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         >>> print(res.fittedvalues)
         2001    1.463415
         2002    1.829268
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(res.forecast(1))
         2003    2.195122
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
 
         >>> new_index = pd.period_range(start='1980', periods=3, freq='Y')
         >>> new_observations = pd.Series([1.4, 0.3, 1.2], index=new_index)
@@ -2056,10 +2066,10 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         >>> print(new_res.fittedvalues)
         1981    1.707317
         1982    0.365854
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(new_res.forecast(1))
         1983    1.463415
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         """
         existing = self.model
         try:
@@ -2179,10 +2189,10 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         >>> print(res.fittedvalues)
         2001    1.482353
         2002    1.729412
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(res.forecast(1))
         2003    2.223529
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
 
         >>> new_index = pd.period_range(start='2003', periods=3, freq='Y')
         >>> new_observations = pd.Series([2.1, 2.4, 2.7], index=new_index)
@@ -2191,16 +2201,15 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         y.L1    1.235294
         dtype: float64
         >>> print(updated_res.fittedvalues)
-        dtype: float64
         2001    1.482353
         2002    1.729412
         2003    2.223529
         2004    2.594118
         2005    2.964706
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(updated_res.forecast(1))
         2006    3.335294
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         """
 
         def _check(orig, new, name, use_pandas=True):
@@ -2307,8 +2316,20 @@ def ar_select_order(
         A results holder containing the model and the complete set of
         information criteria for all models fit.
 
+    Notes
+    -----
+    The information criteria of a model are those of ``AutoReg`` with the same
+    regressors, estimated on the observations that are common to all models.
+
+    .. versionchanged:: 0.16.0
+
+       The penalty counts the constant. The AIC, BIC and HQIC of models with a
+       constant, including those with seasonal dummies, were too small by one
+       penalty. The selected lags do not change.
+
     Examples
     --------
+    >>> import statsmodels.api as sm
     >>> from statsmodels.tsa.ar_model import ar_select_order
     >>> data = sm.datasets.sunspots.load_pandas().data['SUNACTIVITY']
 
@@ -2316,19 +2337,19 @@ def ar_select_order(
 
     >>> mod = ar_select_order(data, maxlag=13)
     >>> mod.ar_lags
-    array([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
     Determine the optimal lag structure with seasonal terms
 
     >>> mod = ar_select_order(data, maxlag=13, seasonal=True, period=12)
     >>> mod.ar_lags
-    array([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
     Globally determine the optimal lag structure
 
     >>> mod = ar_select_order(data, maxlag=13, glob=True)
     >>> mod.ar_lags
-    array([1, 2, 9])
+    [1, 2, 9]
     """
     ic = string_like(ic, "ic", options=("aic", "hqic", "bic"))
     full_mod = AutoReg(
@@ -2347,9 +2368,9 @@ def ar_select_order(
     sel = np.ones(x.shape[1], dtype=bool)
     ics: list[tuple[int | tuple[int, ...], InformationCriteria]] = []
 
-    def compute_ics(res):
+    def compute_ics(res, df_model):
+        # df_model counts every regressor, the constant included, as in AutoReg
         nobs = res.nobs
-        df_model = res.df_model
         sigma2 = 1.0 / nobs * sumofsq(res.resid)
         llf = -nobs * (np.log(2 * np.pi * sigma2) + 1) / 2
         res = SimpleNamespace(nobs=nobs, df_model=df_model, sigma2=sigma2, llf=llf)
@@ -2362,12 +2383,12 @@ def ar_select_order(
 
     def ic_no_data():
         """Fake results to handle no regressor case"""
-        # compute_ics only reads nobs, df_model and resid (llf is recomputed
-        # from the residuals), and the residual is y when there are no
-        # regressors, so there is no need for a stand-in for OLS.loglike.
-        res = SimpleNamespace(resid=y, nobs=y.shape[0], df_model=0)
+        # compute_ics only reads nobs and resid (llf is recomputed from the
+        # residuals), and the residual is y when there are no regressors, so
+        # there is no need for a stand-in for OLS.loglike.
+        res = SimpleNamespace(resid=y, nobs=y.shape[0])
 
-        return compute_ics(res)
+        return compute_ics(res, 0)
 
     if not glob:
         sel[base_col : base_col + maxlag] = False
@@ -2379,7 +2400,7 @@ def ar_select_order(
             res = OLS(y, x[:, sel]).fit()
             lags = tuple(j for j in range(1, i + 1))
             lags = lags or 0
-            ics.append((lags, compute_ics(res)))
+            ics.append((lags, compute_ics(res, int(sel.sum()))))
     else:
         bits = np.arange(2**maxlag, dtype=np.int32)[:, None]
         bits = bits.view(np.uint8)
@@ -2393,9 +2414,9 @@ def ar_select_order(
                 ics.append((0, ic_no_data()))
                 continue
             res = OLS(y, x[:, sel]).fit()
-            lags = tuple(np.where(mask)[0] + 1)
+            lags = tuple((np.where(mask)[0] + 1).tolist())
             lags = lags or 0
-            ics.append((lags, compute_ics(res)))
+            ics.append((lags, compute_ics(res, int(sel.sum()))))
 
     ics = sorted(ics, key=lambda x: getattr(x[1], ic))
     selected_model = ics[0][0]

@@ -18,7 +18,6 @@ from statsmodels.compat.platform import (
     PLATFORM_WIN32,
 )
 from statsmodels.compat.pytest import pytest_warns
-from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import contextlib
 
@@ -142,17 +141,16 @@ class CheckGenericMixinBase:
         # TODO: Can we choose a test case without this issue?
         # If not, should we be getting this warning for all
         # model subclasses?
-        # TODO: Investigate how to resolve unseen warnings for Pyodide
-        # Most likely coming from NumPy.linalg + lack of fp exceptions
-        # support under WASM
         warns = pytest_warns
-        if isinstance(mod, sm.GLM) and not PYTHON_IMPL_WASM:
+        if isinstance(mod, sm.GLM):
             warn_cls = HessianInversionWarning
             # The warning comes from the fit of the full model with collinear
             # exog at the end of _fit_zeros, which is only used to create the
             # results instance. It is raised if np.linalg.inv raises a
             # LinAlgError for the singular Hessian. This depends on the
-            # LAPACK library, for example it is not raised on Windows ARM64.
+            # LAPACK library, for example it is not raised on Windows ARM64,
+            # and on the build of NumPy for Pyodide: the wheels of NumPy 2.6
+            # raise it, the older builds of Pyodide return NaN.
             warns = warns_or_none
         elif isinstance(mod, (sm.WLS, sm.GLS, sm.RLM)):
             warn_cls = SingularMatrixWarning

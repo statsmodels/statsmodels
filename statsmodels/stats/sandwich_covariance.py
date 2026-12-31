@@ -68,13 +68,8 @@ same as in sandwiches. (I did not go through any details yet.)
 
 TODO
 ----
-* small sample correction factors, Done for cluster, not yet for HAC
-* automatic lag-length selection for Newey-West HAC,
-  -> added: nlag = floor[4(T/100)^(2/9)]  Reference: xtscc paper, Newey-West
-     note this will not be optimal in the panel context, see Peterson
 * HAC should maybe return the chosen nlags
 * get consistent notation, varies by paper, S, scale, sigma?
-* replace diag(hat_matrix) calculations in cov_hc2, cov_hc3
 
 
 References
@@ -113,6 +108,7 @@ from scipy import linalg
 from statsmodels.stats.moment_helpers import se_cov
 from statsmodels.tools._validation import (
     array_like,
+    float_like,
     int_like,
     match_by_labels,
     string_like,
@@ -135,6 +131,7 @@ __all__ = [
     "cov_white_simple",
     "se_cov",
     "weights_bartlett",
+    "weights_quadratic_spectral",
     "weights_uniform",
 ]
 
@@ -415,6 +412,38 @@ def cov_hc3(results):
     return cov_hc3_
 
 
+def _hessian_inv(results):
+    """
+    Inverse Hessian of a model, without a dispersion parameter held at 0
+
+    Parameters
+    ----------
+    results : result instance
+        A results instance without wrapper. If its model defines
+        ``_alpha_index``, the positions of the parameters that must not be
+        negative, those that are exactly 0 are on the bound.
+
+    Returns
+    -------
+    ndarray (k_params, k_params)
+        The inverse of the Hessian of the parameters that are not on the
+        bound. The rows and columns of the others are nan.
+    """
+    params = np.asarray(results.params)
+    hessian = np.asarray(results.model.hessian(results.params))
+    fixed = np.zeros(len(hessian), dtype=bool)
+    if hasattr(results.model, "_alpha_index"):
+        index = results.model._alpha_index()
+        fixed[index] = params[index] == 0
+    if not fixed.any():
+        return np.linalg.inv(hessian)
+
+    free = np.ix_(~fixed, ~fixed)
+    hessian_inv = np.full_like(hessian, np.nan)
+    hessian_inv[free] = np.linalg.inv(hessian[free])
+    return hessian_inv
+
+
 def _get_sandwich_arrays(results, cov_type=""):
     """
     Helper function to get scores from results
@@ -438,7 +467,8 @@ def _get_sandwich_arrays(results, cov_type=""):
         The observation-wise score/jacobian array.
     hessian_inv : ndarray
         The inverse Hessian, or an equivalent normalized covariance, used
-        as the bread of the sandwich.
+        as the bread of the sandwich. The rows and columns of parameters
+        that are held fixed on the bound of the parameter space are nan.
     nobs : float
         The number of observations used in the small sample correction
         factor. This is the number of rows of ``xu``, or, for a model fitted
@@ -475,10 +505,10 @@ def _get_sandwich_arrays(results, cov_type=""):
         # assume we have a results instance
         if hasattr(results.model, "jac"):
             xu = results.model.jac(results.params)
-            hessian_inv = np.linalg.inv(results.model.hessian(results.params))
+            hessian_inv = _hessian_inv(results)
         elif hasattr(results.model, "score_obs"):
             xu = results.model.score_obs(results.params)
-            hessian_inv = np.linalg.inv(results.model.hessian(results.params))
+            hessian_inv = _hessian_inv(results)
         else:
             xu = results.model.wexog * results.wresid[:, None]
 
@@ -619,7 +649,9 @@ def _HCCM2(hessian_inv, scale):
     ----------
     hessian_inv : ndarray (k_vars, k_vars)
        inverse Hessian, i.e., (X'X)^(-1), usually
-       results.normalized_cov_params
+       results.normalized_cov_params. Parameters with only nan in their
+       row are held fixed. They do not affect the covariance of the others,
+       and their own is nan.
     scale : ndarray (k_vars, k_vars)
        scale matrix
 
@@ -633,6 +665,12 @@ def _HCCM2(hessian_inv, scale):
         scale = scale[:, None]
 
     xxi = hessian_inv
+    fixed = np.isnan(xxi).all(axis=1)
+    if fixed.any():
+        free = np.ix_(~fixed, ~fixed)
+        H = np.full_like(xxi, np.nan)
+        H[free] = xxi[free] @ scale[free] @ xxi[free].T
+        return H
     H = np.dot(np.dot(xxi, scale), xxi.T)
     return H
 
@@ -780,7 +818,80 @@ def weights_uniform(nlags):
     return np.ones(nlags + 1)
 
 
-kernel_dict = {"bartlett": weights_bartlett, "uniform": weights_uniform}
+def weights_quadratic_spectral(nlags, bandwidth=None):
+    """
+    Quadratic Spectral weights for HAC
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    nlags : int
+       Highest lag in the kernel window. Must be non-negative.
+    bandwidth : float, optional
+       Finite, positive kernel bandwidth. Default is ``nlags + 1``,
+       the bandwidth of `weights_bartlett`.
+
+    Returns
+    -------
+    kernel : ndarray, (nlags+1,)
+        weights for Quadratic Spectral kernel
+
+    Notes
+    -----
+    The weights do not become zero at the bandwidth, in contrast to Bartlett
+    weights. The covariance is only guaranteed to be positive semidefinite if
+    `nlags` includes all lags, ``nobs - 1``.
+
+    References
+    ----------
+    Andrews, Donald W. K. "Heteroskedasticity and autocorrelation consistent
+    covariance matrix estimation." Econometrica 59, no. 3 (1991): 817-858.
+    """
+    nlags = int_like(nlags, "nlags")
+    if nlags < 0:
+        raise ValueError("nlags must be non-negative")
+    bandwidth = float_like(bandwidth, "bandwidth", optional=True)
+    if bandwidth is None:
+        bandwidth = nlags + 1.0
+    elif not np.isfinite(bandwidth) or bandwidth <= 0:
+        raise ValueError("bandwidth must be finite and positive")
+    z = 6 * np.pi * np.arange(nlags + 1) / (5 * bandwidth)
+    # the formula loses precision near 0, use its Taylor series there
+    small = z < 0.1
+    s = np.where(small, 1.0, z)
+    return np.where(
+        small,
+        1 - z**2 / 10 + z**4 / 280 - z**6 / 15120,
+        3 / s**2 * (np.sin(s) / s - np.cos(s)),
+    )
+
+
+def _bandwidth_quadratic_spectral(x):
+    """
+    Automatic bandwidth of Andrews (1991) for the Quadratic Spectral kernel
+
+    Parameters
+    ----------
+    x : ndarray, (nobs,)
+        The series, which is approximated by an AR(1) with a constant.
+
+    Returns
+    -------
+    bandwidth : float
+        The bandwidth.
+    """
+    lagged = x[:-1] - x[:-1].mean()
+    rho = lagged @ x[1:] / (lagged @ lagged)
+    alpha = 4 * rho**2 / (1 - rho) ** 4
+    return float(1.3221 * (alpha * x.shape[0]) ** 0.2)
+
+
+kernel_dict = {
+    "bartlett": weights_bartlett,
+    "uniform": weights_uniform,
+    "quadratic_spectral": weights_quadratic_spectral,
+}
 
 
 def S_hac_simple(x, nlags=None, weights_func=weights_bartlett):
@@ -1016,8 +1127,9 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
     group : array_like
         Cluster or group label of each observation. Labels that are not
         integers, e.g. strings, are recoded to integers. A single column,
@@ -1058,7 +1170,6 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
         options=("cluster", "cluster-crv3", "cluster-jk"),
         lower=False,
     )
-    # TODO: currently used version of groupsums requires 2d resid
     (group,) = _match_rows(results, [group], ["group"], "cov_cluster")
 
     xu, hessian_inv, nobs, df_resid = _get_sandwich_arrays(results, cov_type="clu")
@@ -1128,8 +1239,9 @@ def cov_cluster_2groups(
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
     group : ndarray or DataFrame
        Group/cluster indicator for the first cluster dimension. If `group2`
        is not given, `group` must be a 2-D array or a DataFrame with two
@@ -1239,8 +1351,9 @@ def cov_white_simple(results, use_correction=True):
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
     use_correction : bool, optional
         If True (default), apply the small sample correction.
 
@@ -1294,8 +1407,9 @@ def cov_hac_simple(results, nlags=None, weights_func=weights_bartlett,
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
     nlags : int or None, optional
         highest lag to include in kernel window. If None, then
         nlags = floor[4(T/100)^(2/9)] is used.
@@ -1480,8 +1594,9 @@ def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
     nlags : int
         Highest lag to include in kernel window. Currently, no default
         because the optimal length will depend on the number of observations
@@ -1604,8 +1719,9 @@ def cov_nw_groupsum(
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
     nlags : int or None
         Highest lag to include in kernel window. Currently, no default
         because the optimal length will depend on the number of observations

@@ -1,0 +1,6 @@
+- ``fleiss_kappa`` gains ``return_results``: with ``return_results=True``
+  and ``method="fleiss"`` it returns a ``FleissKappaResults`` with the
+  large sample standard error under the null hypothesis kappa = 0, the
+  z statistic, and one-sided and two-sided p values. A table with no
+  subject or no rating now raises a ``ValueError``.
+  :issue:`9241`, :pr:`12595`

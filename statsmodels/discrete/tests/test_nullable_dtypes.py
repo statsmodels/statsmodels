@@ -7,7 +7,7 @@ NaN in the same places, issue #12267.
 """
 
 import numpy as np
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 
@@ -86,14 +86,14 @@ def test_predict_exog(nullable_dtype, model_class, params):
     assert_allclose(result, expected, rtol=1e-12)
 
 
-@pytest.mark.parametrize(
-    "model_class, params",
-    [
-        (ZeroInflatedPoisson, [0.1, -0.2, 0.2, 0.1, -0.1]),
-        (ZeroInflatedGeneralizedPoisson, [0.1, -0.2, 0.2, 0.1, -0.1, 0.1]),
-        (ZeroInflatedNegativeBinomialP, [0.1, -0.2, 0.2, 0.1, -0.1, 0.5]),
-    ],
-)
+ZERO_INFLATED_MODELS = [
+    (ZeroInflatedPoisson, [0.1, -0.2, 0.2, 0.1, -0.1]),
+    (ZeroInflatedGeneralizedPoisson, [0.1, -0.2, 0.2, 0.1, -0.1, 0.1]),
+    (ZeroInflatedNegativeBinomialP, [0.1, -0.2, 0.2, 0.1, -0.1, 0.5]),
+]
+
+
+@pytest.mark.parametrize("model_class, params", ZERO_INFLATED_MODELS)
 def test_zero_inflated_predict(nullable_dtype, model_class, params):
     endog, exog, offset = _data()
     exog_infl = exog[["const", "a"]]
@@ -112,6 +112,27 @@ def test_zero_inflated_predict(nullable_dtype, model_class, params):
         offset=new_offset.astype(nullable_dtype),
     )
     assert_allclose(result, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("model_class, params", ZERO_INFLATED_MODELS)
+def test_zero_inflated_missing_drop(nullable_dtype, model_class, params):
+    # a different row with a missing value in endog, exog and exog_infl
+    endog, exog, _ = _data()
+    exog_infl = exog[["const", "a"]].copy()
+    endog.iloc[3] = np.nan
+    exog.iloc[13, 1] = np.nan
+    exog_infl.iloc[23, 1] = np.nan
+    expected = model_class(endog, exog, exog_infl=exog_infl, missing="drop")
+    model = model_class(
+        endog, exog, exog_infl=exog_infl.astype(nullable_dtype), missing="drop"
+    )
+    assert len(model.endog) == NOBS - 3
+    assert model.exog_names == expected.exog_names
+    assert model.exog_infl.dtype == np.float64
+    assert_equal(model.exog_infl, expected.exog_infl)
+    params = np.array(params)
+    assert_allclose(model.loglikeobs(params), expected.loglikeobs(params), rtol=1e-12)
+    assert_allclose(model.score(params), expected.score(params), rtol=1e-12)
 
 
 def test_zero_inflated_offset_series():

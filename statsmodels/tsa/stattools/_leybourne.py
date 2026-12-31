@@ -3,6 +3,7 @@ import warnings
 import numpy as np
 
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -122,7 +123,7 @@ class LeybourneMcCabeStationarity:
         # LM cv table contains quantiles multiplied by 100
         pvalue = np.interp(stat, x, y) / 100.0
         cv = [1.0, 5.0, 10.0]
-        crit_value = np.interp(cv, np.flip(y), np.flip(x))
+        crit_value = np.interp(cv, np.flip(y), np.flip(x)).tolist()
         cvdict = {"1%": crit_value[0], "5%": crit_value[1], "10%": crit_value[2]}
         return pvalue, cvdict
 
@@ -198,6 +199,7 @@ class LeybourneMcCabeStationarity:
         )
         return arlags
 
+    @_returns_python_scalars
     def run(
         self,
         x,
@@ -290,10 +292,9 @@ class LeybourneMcCabeStationarity:
             first value, divided by the standard deviation of its first
             differences. The statistic should not depend on the units or the
             level of ``x``, but it does if the model is fit to ``x`` itself:
-            the optimizer can stop at another point, the approximate diffuse
-            initialization, with a variance of 1e6, has an effect if the
-            values of ``x`` are large, and the first residual, which is in
-            the variance of 'var99', is the first value of ``x``. If not
+            the optimizer can stop at another point, and the first residual,
+            which is in the variance of 'var99', is the first value of ``x``.
+            If not
             given, the model is fit to ``x`` and, with ``method="mle"``, a
             ``FutureWarning`` is issued. It has no effect with method 'ols',
             which does not depend on the units or the level.

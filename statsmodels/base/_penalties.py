@@ -459,8 +459,6 @@ class ConstraintsPenalty:
         value : ndarray
             Value(s) of penalty function.
         """
-        # TODO: `and np.size(params) > 1` is hack for llnull, need better solution
-        # Is this still needed? it seems to work without
         if self.restriction is not None:
             params = self.restriction.dot(params)
 

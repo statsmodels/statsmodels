@@ -425,3 +425,45 @@ def test_glmgaussian_screening():
         assert_allclose(parameters["oracle"], parameters["final"], atol=1e-5)
         # we need to remove 'final' again for next iteration
         del parameters["final"]
+
+
+@pytest.mark.parametrize(
+    "case, expected",
+    [
+        (
+            "poisson",
+            {0: 1.0995468, 100: 0.7259568, 300: 0.5011975, 400: 0.4992033,
+             411: 0.4016557},
+        ),
+        (
+            "gaussian",
+            {0: 0.999967998, 1: 0.700131394, 300: 0.573316519, 400: 0.501023990,
+             411: 0.441521411},
+        ),
+    ],
+)
+def test_screening_sis(case, expected):
+    # Selected variables and their coefficients in R 4.6.2, package SIS 1.5, with
+    # x and y of the two data functions written to a csv file with 17 digits
+    # set.seed(1)
+    # SIS(x[, -1], y, family = case, penalty = "SCAD", tune = "bic", iter = TRUE,
+    #     standardize = FALSE)
+    # SIS has another ranking and selects the penalty by BIC, so it is the
+    # selected set that is compared. The SCAD penalty is flat at these estimates.
+    if case == "poisson":
+        y, x, _, _ = _get_poisson_data()
+        fam, kwds = family.Poisson(), {}
+    else:
+        y, x, _, _ = _get_gaussian_data()
+        # pen_weight has no automatic choice, the default removes all variables
+        fam, kwds = family.Gaussian(), {"pen_weight": 0.75 * len(y)}
+    nobs = len(y)
+    mod_initial = GLMPenalized(y, np.ones(nobs), family=fam)
+    screener = VariableScreening(mod_initial, **kwds)
+    res = screener.screen_exog(x[:, 1:], maxiter=30)
+    assert res.converged
+    order = np.argsort(res.idx_nonzero)
+    assert_equal(res.idx_nonzero[order], list(expected))
+    # atol: convergence tolerances of the coordinate descent in SIS and of bfgs
+    params = np.asarray(res.results_final.params)[order]
+    assert_allclose(params, list(expected.values()), atol=2e-5)

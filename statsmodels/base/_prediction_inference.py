@@ -110,10 +110,7 @@ class PredictionResultsBase:
         q = self.dist.ppf(1 - alpha / 2.0, *dist_args)
         lower = center - q * se
         upper = center + q * se
-        ci = np.column_stack((lower, upper))
-        # if we want to stack at a new last axis, for lower.ndim > 1
-        # np.concatenate((lower[..., None], upper[..., None]), axis=-1)
-        return ci
+        return np.stack((np.atleast_1d(lower), np.atleast_1d(upper)), axis=-1)
 
     def conf_int(self, *, alpha=0.05, **kwds):
         """Confidence interval for the predicted value
@@ -144,6 +141,12 @@ class PredictionResultsBase:
         ci : ndarray
             Array of shape (n, 2) with the lower and the upper limit of the
             confidence interval of each of the n predictions in the columns.
+            If the predictions have shape (n, m), for example the
+            probabilities of m values, then the shape is (n, m, 2).
+
+            .. versionchanged:: 0.16.0
+
+               The shape was (n, 2 * m) for predictions of shape (n, m).
         """
 
         ci = self._conf_int_generic(
@@ -164,20 +167,40 @@ class PredictionResultsBase:
         -------
         DataFrame
             A DataFrame with columns 'predicted', 'se', 'ci_lower', 'ci_upper'.
+            If the predictions have shape (n, m), for example the
+            probabilities of m values, then it has n * m rows and a MultiIndex
+            with the row and the value, or its position if it is not known.
+
+            .. versionchanged:: 0.16.0
+
+               Predictions of shape (n, m) are supported. They raised.
         """
         ci = self.conf_int(alpha=alpha)
         to_include = {}
-        to_include["predicted"] = self.predicted
-        to_include["se"] = self.se
-        to_include["ci_lower"] = ci[:, 0]
-        to_include["ci_upper"] = ci[:, 1]
+        to_include["predicted"] = np.ravel(self.predicted)
+        to_include["se"] = np.ravel(self.se)
+        to_include["ci_lower"] = np.ravel(ci[..., 0])
+        to_include["ci_upper"] = np.ravel(ci[..., 1])
 
         self.table = to_include
-        # pandas dict does not handle 2d_array
-        # data = np.column_stack(list(to_include.values()))
-        # names = ....
-        res = pd.DataFrame(to_include, index=self.row_labels, columns=to_include.keys())
+        index = self.row_labels
+        if np.ndim(self.predicted) == 2:
+            nobs, k_values = self.predicted.shape
+            values = getattr(self, "column_labels", None)
+            index = pd.MultiIndex.from_product(
+                (
+                    range(nobs) if index is None else index,
+                    range(k_values) if values is None else values,
+                )
+            )
+        res = pd.DataFrame(to_include, index=index, columns=to_include.keys())
         return res
+
+
+def _order_limits(ci, deriv):
+    """Interchange the transformed limits where the transformation decreases"""
+    decreasing = np.asarray(deriv) < 0
+    return np.where(decreasing[:, None], ci[:, ::-1], ci)
 
 
 class PredictionResultsMonotonic(PredictionResultsBase):
@@ -276,6 +299,12 @@ class PredictionResultsMonotonic(PredictionResultsBase):
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.
 
+        .. versionchanged:: 0.16.0
+
+           The limits are in increasing order if the prediction decreases with
+           the linear predictor, as with the inverse power link. Before, the
+           lower and the upper limit were interchanged.
+
         Parameters
         ----------
         method : {"endpoint", "delta"}, optional
@@ -301,7 +330,7 @@ class PredictionResultsMonotonic(PredictionResultsBase):
         method = string_like(
             method, "method", options=("endpoint", "delta"), lower=False
         )
-        tmp = np.linspace(0, 1, 6)
+        tmp = np.linspace(0.1, 1, 6)
         # TODO: drop check?
         is_linear = (self.func(tmp) == tmp).all()
         if method == "endpoint" and not is_linear:
@@ -309,6 +338,8 @@ class PredictionResultsMonotonic(PredictionResultsBase):
                 self.linpred, self.linpred_se, alpha, dist_args=self.dist_args
             )
             ci = self.func(ci_linear)
+            if self.deriv is not None:
+                ci = _order_limits(ci, self.deriv(self.linpred))
         elif method == "delta" or is_linear:
             ci = self._conf_int_generic(
                 self.predicted, self.se, alpha, dist_args=self.dist_args
@@ -322,8 +353,9 @@ class PredictionResultsDelta(PredictionResultsBase):
 
     def __init__(self, results_delta, **kwds):
 
-        predicted = results_delta.predicted()
-        var_pred = results_delta.var()
+        predicted = np.atleast_1d(results_delta.predicted())
+        # predicted drops axes of length 1 that var can keep
+        var_pred = np.reshape(results_delta.var(), predicted.shape)
 
         super().__init__(predicted, var_pred, **kwds)
 
@@ -397,6 +429,12 @@ class PredictionResultsMean(PredictionResultsBase):
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.
 
+        .. versionchanged:: 0.16.0
+
+           The limits are in increasing order if the prediction decreases with
+           the linear predictor, as with the inverse power link. Before, the
+           lower and the upper limit were interchanged.
+
         Parameters
         ----------
         method : {"endpoint", "delta"}, optional
@@ -406,7 +444,8 @@ class PredictionResultsMean(PredictionResultsBase):
             If method is "delta", then the delta-method is used. The confidence
             interval in this case might reach outside the range of the
             prediction, for example probabilities larger than one or smaller
-            than zero.
+            than zero. "delta" is always used if a prediction depends on more
+            than one linear predictor, as the probabilities of ``NominalGEE``.
         alpha : float, optional
             The significance level for the confidence interval.
             ie., The default `alpha` = .05 returns a 95% confidence interval.
@@ -426,11 +465,18 @@ class PredictionResultsMean(PredictionResultsBase):
         if not 0 < alpha < 1:
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
-        tmp = np.linspace(0, 1, 6)
-        is_linear = (self.link.inverse(tmp) == tmp).all()
+        if self.link is None:
+            # there is no endpoint transformation
+            method, is_linear = "delta", False
+        else:
+            tmp = np.linspace(0.1, 1, 6)
+            is_linear = (self.link.inverse(tmp) == tmp).all()
         if method == "endpoint" and not is_linear:
             ci_linear = self.linpred.conf_int(alpha=alpha, obs=False)
-            ci = self.link.inverse(ci_linear)
+            ci = _order_limits(
+                self.link.inverse(ci_linear),
+                self.link.inverse_deriv(self.linpred.predicted),
+            )
         elif method == "delta" or is_linear:
             se = self.se_mean
             q = self.dist.ppf(1 - alpha / 2.0, *self.dist_args)
@@ -620,8 +666,20 @@ def get_prediction_glm(
 
     covb = self.cov_params()
 
-    link_deriv = self.model.family.link.inverse_deriv(linpred.predicted_mean)
-    var_pred_mean = link_deriv**2 * (exog * np.dot(covb, exog.T).T).sum(1)
+    if getattr(self.model, "_use_endpoint", True):
+        link_deriv = self.model.family.link.inverse_deriv(linpred.predicted_mean)
+        var_pred_mean = link_deriv**2 * (exog * np.dot(covb, exog.T).T).sum(1)
+    else:
+        # the mean of a row depends on the linear predictors of several rows, and
+        # there is no endpoint transformation
+        lin_pred = self.model.predict(
+            self.params,
+            None if use_model_exog else exog,
+            **{**pred_kwds, "which": "linear"},
+        )
+        deriv = self.model.mean_deriv(exog, lin_pred)
+        var_pred_mean = (deriv * np.dot(covb, deriv.T).T).sum(1)
+        link = None
     var_resid = self.scale  # self.mse_resid / weights
 
     # TODO: check that we have correct scale, Refactor scale #???
@@ -632,7 +690,7 @@ def get_prediction_glm(
     dist = ["norm", "t"][self.use_t]
     # same df as conf_int, e.g. n_groups - 1 with cluster robust cov_type
     df = getattr(self, "df_resid_inference", self.df_resid)
-    if linpred is None:
+    if linpred is None and link is not None:
         linpred = self.get_prediction_linear(
             exog=exog, transform=transform, row_labels=row_labels, pred_kwds=pred_kwds
         )
@@ -685,7 +743,8 @@ def get_prediction_linear(
         Is used to select rows and columns of cov_params, if the prediction
         function only depends on a subset of parameters. If None, the first
         ``exog.shape[1]`` parameters are selected when there are more
-        parameters than columns of exog, and all parameters otherwise.
+        parameters than columns of exog, and all parameters otherwise. Hurdle
+        models select the parameters of the count model.
 
         .. versionchanged:: 0.16.0
 
@@ -717,7 +776,9 @@ def get_prediction_linear(
     k1 = exog.shape[1]
     if index is None and len(self.params) > k1:
         # TODO: we allow endpoint transformation only for the first link
-        index = np.arange(k1)
+        # the linear predictor of a hurdle model is the one of the count
+        # model, whose parameters follow those of the zero model
+        index = getattr(self.model, "_k_zero", 0) + np.arange(k1)
     # get linear prediction and standard errors
     covb = self.cov_params(column=index)
     var_pred = (exog * np.dot(covb, exog.T).T).sum(1)
@@ -872,6 +933,11 @@ def get_prediction_delta(
         observation is used.
         If average is False, then the results are the predictions for all
         observations, i.e., same length as ``exog``.
+
+        .. versionchanged:: 0.16.0
+
+           The average of a statistic with one value for each
+           observation has shape (1,). It was a scalar.
     agg_weights : ndarray, optional
         Aggregation weights, only used if average is True.
         The weights are not normalized.
@@ -902,7 +968,9 @@ def get_prediction_delta(
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
     exog_given = exog
-    exog, _ = _get_exog_predict(self, exog=exog, transform=transform)
+    exog, row_labels = _get_exog_predict(
+        self, exog=exog, transform=transform, row_labels=row_labels
+    )
     pred_kwds = _match_pred_kwds(self, pred_kwds, exog_given)
     if agg_weights is None:
         agg_weights = np.array(1.0)
@@ -920,7 +988,12 @@ def get_prediction_delta(
     nlpm = self._get_wald_nonlinear(f_pred)
     # TODO: currently returns NonlinearDeltaCov
     # the average is not a prediction for each row
-    res = PredictionResultsDelta(nlpm, row_labels=None if average else row_labels)
+    y_values = pred_kwds.get("y_values")
+    res = PredictionResultsDelta(
+        nlpm,
+        row_labels=None if average else row_labels,
+        column_labels=None if y_values is None else np.ravel(y_values),
+    )
     return res
 
 
@@ -969,6 +1042,11 @@ def get_prediction(
         over observation is used.
         If average is False, then the results are the predictions for all
         observations, i.e., same length as ``exog``.
+
+        .. versionchanged:: 0.16.0
+
+           The average of a statistic with one value for each
+           observation has shape (1,). It was a scalar.
     agg_weights : ndarray, optional
         Aggregation weights, only used if average is True.
         The weights are not normalized.
@@ -999,8 +1077,17 @@ def get_prediction(
 
        The t distribution uses ``df_resid_inference`` instead of ``df_resid``
        if the results have it.
+
+    .. versionchanged:: 0.16.0
+
+       ``transform`` and ``row_labels`` are used for every ``which``. They were
+       ignored if ``which`` was not "mean" or "linear", and ``summary_frame``
+       did not have the row labels of ``exog``.
     """
     use_endpoint = getattr(self.model, "_use_endpoint", True)
+    # the mean of truncated and hurdle models is not the inverse link of one
+    # linear predictor
+    mean_by_delta = getattr(self.model, "_mean_by_delta", False)
 
     if which == "linear":
         res = get_prediction_linear(
@@ -1009,6 +1096,26 @@ def get_prediction(
             transform=transform,
             row_labels=row_labels,
             pred_kwds=pred_kwds,
+        )
+
+    elif (which == "mean") and mean_by_delta and (average is False):
+        _, row_labels = _get_exog_predict(
+            self, exog=exog, transform=transform, row_labels=row_labels
+        )
+        mean = get_prediction_delta(
+            self,
+            exog=exog,
+            which=which,
+            transform=transform,
+            row_labels=row_labels,
+            pred_kwds=pred_kwds,
+        )
+        res = PredictionResultsBase(
+            mean.predicted,
+            mean.var_pred,
+            df=getattr(self, "df_resid_inference", self.df_resid),
+            dist=["norm", "t"][self.use_t],
+            row_labels=mean.row_labels,
         )
 
     elif (which == "mean") and (use_endpoint is True) and (average is False):
@@ -1060,6 +1167,23 @@ def get_prediction(
             index=index,
         )
 
+    elif (which == "mean") and (average is False):
+        # delta method, the endpoint transformation is not valid
+        mean = get_prediction_glm(
+            self,
+            exog=exog,
+            transform=transform,
+            row_labels=row_labels,
+            pred_kwds=pred_kwds,
+        )
+        res = PredictionResultsBase(
+            mean.predicted,
+            mean.var_pred,
+            df=mean.df,
+            dist=["norm", "t"][self.use_t],
+            row_labels=mean.row_labels,
+        )
+
     else:
         # which is not mean or linear, or we need averaging
         res = get_prediction_delta(
@@ -1068,6 +1192,8 @@ def get_prediction(
             which=which,
             average=average,
             agg_weights=agg_weights,
+            transform=transform,
+            row_labels=row_labels,
             pred_kwds=pred_kwds,
         )
 

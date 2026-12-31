@@ -250,8 +250,9 @@ class PCA:
 
     >>> import numpy as np
     >>> from statsmodels.multivariate.pca import PCA
-    >>> x = np.random.randn(100)[:, None]
-    >>> x = x + np.random.randn(100, 100)
+    >>> rng = np.random.default_rng(12345)
+    >>> x = rng.standard_normal(100)[:, None]
+    >>> x = x + rng.standard_normal((100, 100))
     >>> pc = PCA(x)
 
     Note that the principal components are computed using a SVD and so the

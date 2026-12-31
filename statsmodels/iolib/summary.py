@@ -135,11 +135,12 @@ def summary(self, yname=None, xname=None, title=0, alpha=.05,
 
     Examples
     --------
-    >>> import statsmodels as sm
+    >>> import statsmodels.api as sm
     >>> data = sm.datasets.longley.load()
     >>> data.exog = sm.add_constant(data.exog)
-    >>> ols_results = sm.OLS(data.endog, data.exog).results
+    >>> ols_results = sm.OLS(data.endog, data.exog).fit()
     >>> print(ols_results.summary())
+                                OLS Regression Results
     ...
     """
     warnings.warn(

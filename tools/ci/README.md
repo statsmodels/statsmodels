@@ -51,3 +51,8 @@ measures branch coverage with `sys.monitoring`, which adds little to the run
 time. On older Python versions it uses a trace function: the Python 3.13 job
 that measured coverage needed about 45% longer for its tests than the other
 jobs that run the full test suite.
+
+Codecov reports the status when all six jobs have uploaded their coverage.
+Change `after_n_builds` in `.github/codecov.yml` when a job with
+`coverage: true` is added or removed. With a lower number, the status can fail
+until the last reports arrive. With a higher number, it is never reported.

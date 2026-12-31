@@ -13,6 +13,7 @@ import numpy as np
 from pandas import DataFrame, MultiIndex, Series, isnull
 
 from statsmodels.tools._decorators import cache_readonly, cache_writable
+from statsmodels.tools._lstsq import numerical_rank
 from statsmodels.tools._validation import match_by_labels, string_like
 from statsmodels.tools._validation.validation import _to_float
 import statsmodels.tools.data as data_util
@@ -96,6 +97,8 @@ class ModelData:
 
     _param_names = None
     _cov_names = None
+    # labels of the categories of endog in multinomial models
+    category_names = None
 
     def __init__(self, endog, exog=None, missing="none", hasconst=None, **kwargs):
         if data_util._is_recarray(endog) or data_util._is_recarray(exog):
@@ -255,12 +258,22 @@ class ModelData:
                 self.const_idx = None
             elif check_implicit and not hasconst:
                 # look for implicit constant
-                # Compute rank of augmented matrix
+                # Compute rank of augmented matrix. The columns are scaled, so
+                # that the column of ones is not lost next to large values
                 augmented_exog = np.column_stack(
                     (np.ones(self.exog.shape[0]), self.exog)
                 )
-                rank_augm = np.linalg.matrix_rank(augmented_exog)
-                rank_orig = np.linalg.matrix_rank(self.exog)
+                norm = np.linalg.norm(augmented_exog, axis=0)
+                augmented_exog /= np.where(norm > 0, norm, 1.0)
+                # R of the QR has the singular values of the augmented matrix,
+                # and without the first column those of exog
+                r = np.linalg.qr(augmented_exog, mode="r")
+                rank_augm = numerical_rank(
+                    np.linalg.svd(r, compute_uv=False), augmented_exog.shape
+                )
+                rank_orig = numerical_rank(
+                    np.linalg.svd(r[:, 1:], compute_uv=False), self.exog.shape
+                )
                 self.k_constant = int(rank_orig == rank_augm)
                 self.const_idx = None
             elif hasconst:
@@ -586,6 +599,8 @@ class ModelData:
             return self.attach_columns(obj)
         elif how == "rows":
             return self.attach_rows(obj)
+        elif how == "rows_params":
+            return self.attach_rows_params(obj)
         elif how == "cov":
             return self.attach_cov(obj)
         elif how == "dates":
@@ -602,6 +617,8 @@ class ModelData:
             return self.attach_ynames(obj)
         elif how == "multivariate_confint":
             return self.attach_mv_confint(obj)
+        elif how == "categories":
+            return self.attach_categories(obj)
         else:
             return obj
 
@@ -620,10 +637,19 @@ class ModelData:
     def attach_rows(self, result):
         return result
 
+    def attach_rows_params(self, result):
+        return result
+
+    def attach_in_sample(self, result):
+        return result
+
     def attach_dates(self, result):
         return result
 
     def attach_mv_confint(self, result):
+        return result
+
+    def attach_categories(self, result):
         return result
 
     def attach_generic_columns(self, result, *args, **kwargs):
@@ -726,10 +752,8 @@ class PandasData(ModelData):
         # cov_params(r_matrix=..., other=... or column=...) returns the
         # covariance of linear combinations or of a subset of the parameters,
         # which the parameter names do not label
-        if (
-            result is not None
-            and names is not None
-            and np.shape(result) != (len(names), len(names))
+        if result is None or (
+            names is not None and np.shape(result) != (len(names), len(names))
         ):
             return result
         return DataFrame(result, index=names, columns=names)
@@ -746,12 +770,33 @@ class PandasData(ModelData):
             squeezed = squeezed[None, :]
         # May be zero-dim, for example in the case of forecast one step in tsa
         if squeezed.ndim < 2:
-            out = Series(squeezed)
+            # a Series of a 0-d array has dtype object
+            out = Series(np.atleast_1d(squeezed))
         else:
             out = DataFrame(result)
             out.columns = self.ynames
         out.index = self.row_labels[-len(result) :]
         return out
+
+    def attach_rows_params(self, result):
+        # one row for each observation and one column for each parameter
+        index = self.row_labels[-len(result) :]
+        return DataFrame(result, index=index, columns=self.param_names)
+
+    def attach_in_sample(self, result):
+        # predictions for the data of the model, labelled as those for a
+        # pandas exog. Other results, for example the Bunch of PHReg, are
+        # returned unchanged.
+        index = self.row_labels
+        if (
+            index is None
+            or not isinstance(result, np.ndarray)
+            or result.ndim not in (1, 2)
+            or len(index) != len(result)
+        ):
+            return result
+        klass = Series if result.ndim == 1 else DataFrame
+        return klass(result, index=index)
 
     def attach_dates(self, result):
         squeezed = result.squeeze()
@@ -770,6 +815,14 @@ class PandasData(ModelData):
         return DataFrame(
             result.reshape((-1, 2)), index=self.cov_names, columns=["lower", "upper"]
         )
+
+    def attach_categories(self, result):
+        # results without a column for the reference category, the first one,
+        # have the labels of the others
+        columns = self.category_names
+        if columns is not None:
+            columns = columns[-result.shape[1] :]
+        return DataFrame(result, index=self.row_labels[-len(result) :], columns=columns)
 
     def attach_ynames(self, result):
         squeezed = result.squeeze()

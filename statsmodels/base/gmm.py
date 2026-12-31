@@ -16,7 +16,7 @@ from scipy import optimize, stats
 
 from statsmodels.base.model import LikelihoodModelResults, Model
 import statsmodels.stats.sandwich_covariance as smcov
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._validation import array_like
 from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import (
@@ -35,6 +35,49 @@ _OPTIM_GRADIENT_METHODS = ("ncg", "slsqp", "fmin_l_bfgs_b")
 def _maxabs(x):
     """just a shortcut to np.abs(x).max()"""
     return np.abs(x).max()
+
+
+def _warn_not_converged(flag, params, optim_method, optim_args, score, args):
+    """
+    Issue a ConvergenceWarning if a GMM optimization did not converge
+
+    Parameters
+    ----------
+    flag : int
+        The convergence flag of the optimizer, 0 if it converged.
+    params : ndarray
+        The estimate of the optimizer.
+    optim_method : str
+        The name of the optimizer.
+    optim_args : dict
+        The keyword arguments of the optimizer.
+    score : callable
+        The derivative of the objective, called as ``score(params, *args)``.
+    args : tuple
+        The additional arguments of `score`.
+    """
+    msg = None
+    if flag != 0:
+        msg = f"the optimizer returned the flag {flag}"
+    elif optim_method in _OPTIM_GRADIENT_METHODS:
+        # fmin_ncg stops when the Newton step is small, fmin_slsqp and
+        # fmin_l_bfgs_b also when the objective changes little; on a
+        # badly scaled objective, all can stop far from the optimum
+        gtol = optim_args.get("pgtol", 1e-5)
+        grad_max = np.max(np.abs(score(params, *args)))
+        if grad_max > gtol:
+            msg = (
+                f"the largest absolute value of the gradient of the "
+                f"objective is {grad_max:.3g}, larger than {gtol:.3g}"
+            )
+    if msg is not None:
+        warnings.warn(
+            f"GMM optimization with optim_method={optim_method!r} did not "
+            f"converge: {msg}. The parameter estimates are not reliable; "
+            "use other optim_args, start values or optim_method.",
+            ConvergenceWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
 
 _gmm_options = """\
@@ -144,6 +187,18 @@ class GMM(Model):
     weights, also after one step (``maxiter=0``); see the
     `has_optimal_weights` option of `fit` and `GMMResults.calc_cov_params`
     for alternatives.
+
+    The covariance uses the numerical derivative of the moment conditions,
+    `gradient_momcond`. A subclass can override this method, for example with
+    the analytic derivative. This is recommended if a parameter needs a step
+    much smaller than 1e-4 and is not the coefficient of a column of `exog`.
+
+    .. versionchanged:: 0.16.0
+
+       The standard errors of models with nonlinear moment conditions are
+       corrected for regressors with large values, if the parameters are the
+       coefficients of the columns of `exog`. The step size of the numerical
+       derivative was too large, see `gradient_momcond`.
 
     .. versionchanged:: 0.16.0
 
@@ -278,7 +333,9 @@ class GMM(Model):
             Number of iterations in iterated GMM. The onestep estimate can be
             obtained with maxiter=0 or 1. If maxiter is large, then the
             iteration will stop either at maxiter or on convergence of the
-            parameters (TODO: no options for convergence criteria yet.)
+            parameters, when the largest absolute change is smaller than the
+            model attribute `epsilon_iter`, by default 1e-6. This is checked
+            from the fourth iteration on.
             If `maxiter == 'cue'`, the continuously updated GMM is
             calculated which updates the weight matrix during the minimization
             of the GMM objective function. The CUE estimation uses the onestep
@@ -351,10 +408,6 @@ class GMM(Model):
         #       currently a misspelled key is not detected,
         #       because I'm still adding options
 
-        # TODO: check repeated calls to fit with different options
-        #       arguments are dictionaries, i.e., mutable
-        #       unit test if anything  is stale or spilled over.
-
         # bug: where does start come from ???
         start = start_params  # alias for renaming
         if start is None:
@@ -385,9 +438,6 @@ class GMM(Model):
                 optim_method=optim_method,
                 optim_args=optim_args,
             )
-            # TODO weights returned by fititer is inv_weights - not true anymore
-            # weights_ currently not necessary and used anymore
-            np.linalg.pinv(weights)
 
         if maxiter == "cue":
             # we have params from maxiter= 0 as starting value
@@ -486,7 +536,6 @@ class GMM(Model):
             optimizer = optimize.fmin
         elif optim_method == "bfgs":
             optimizer = optimize.fmin_bfgs
-            # TODO: add score
             optim_args["fprime"] = (
                 self.score
             )  # lambda params: self.score(params, weights)
@@ -522,28 +571,9 @@ class GMM(Model):
             params = res[0]
             flag = res[_OPTIM_FLAG_INDEX[optim_method]]
 
-        msg = None
-        if flag != 0:
-            msg = f"the optimizer returned the flag {flag}"
-        elif optim_method in _OPTIM_GRADIENT_METHODS:
-            # fmin_ncg stops when the Newton step is small, fmin_slsqp and
-            # fmin_l_bfgs_b also when the objective changes little; on a
-            # badly scaled objective, all can stop far from the optimum
-            gtol = optim_args.get("pgtol", 1e-5)
-            grad_max = np.max(np.abs(self.score(params, weights)))
-            if grad_max > gtol:
-                msg = (
-                    f"the largest absolute value of the gradient of the "
-                    f"objective is {grad_max:.3g}, larger than {gtol:.3g}"
-                )
-        if msg is not None:
-            warnings.warn(
-                f"GMM optimization with optim_method={optim_method!r} did not "
-                f"converge: {msg}. The parameter estimates are not reliable; "
-                "use other optim_args, start values or optim_method.",
-                ConvergenceWarning,
-                stacklevel=_stacklevel_outside_statsmodels(),
-            )
+        _warn_not_converged(
+            flag, params, optim_method, optim_args, self.score, (weights,)
+        )
         return params
 
     def fitgmm_cu(
@@ -578,12 +608,25 @@ class GMM(Model):
         paramest : ndarray
             estimated parameters
 
+        Warns
+        -----
+        ConvergenceWarning
+            If the optimizer reports that it did not converge. "ncg" can stop
+            before the optimum without reporting it, so for it the warning is
+            also issued when the largest absolute value of the gradient of the
+            objective at the estimate is larger than 1e-5.
+
         Notes
         -----
         .. versionchanged:: 0.16.0
 
            `weights_method` and `wargs` were added, "ncg" and "cg" work, and
            `optim_args` is not changed.
+
+        .. versionchanged:: 0.16.0
+
+           A ConvergenceWarning is issued when the optimizer did not
+           converge.
         """
         #        if not fixed is None:  # fixed not defined in this version
         #            raise NotImplementedError
@@ -605,9 +648,15 @@ class GMM(Model):
             raise ValueError("optimizer method not available")
 
         # TODO: add other optimization options and results
-        return optimizer(
-            self.gmmobjective_cu, start, args=(weights_method, wargs), **optim_args
+        kwds = dict(optim_args, full_output=True)
+        args = (weights_method, wargs)
+        res = optimizer(self.gmmobjective_cu, start, args=args, **kwds)
+        params = res[0]
+        flag = res[_OPTIM_FLAG_INDEX[optim_method]]
+        _warn_not_converged(
+            flag, params, optim_method, optim_args, self.score_cu, args
         )
+        return params
 
     def start_weights(self, inv=True):
         """Create identity matrix for starting weights"""
@@ -791,13 +840,6 @@ class GMM(Model):
            and its transpose. Before, the transpose was missing, and the
            weight matrix was not symmetric.
 
-        currently a constant cutoff window is used
-        TODO: implement long-run cov estimators, kernel-based
-
-        Newey-West
-        Andrews
-        Andrews-Moy????
-
         References
         ----------
         Greene
@@ -805,7 +847,6 @@ class GMM(Model):
 
         """
         nobs, k_moms = moms.shape
-        # TODO: wargs are tuple or dict ?
         centered = not ("centered" in wargs and not wargs["centered"])
         if not centered:
             # caller does not want centered moment conditions
@@ -857,8 +898,6 @@ class GMM(Model):
 
         elif weights_method == "iid":
             # only when we have instruments and residual mom = Z * u
-            # TODO: problem we do not have params in argument
-            #       I cannot keep everything in here w/o params as argument
             u = self.get_error(params)
 
             if centered:
@@ -894,16 +933,39 @@ class GMM(Model):
         self.nobs_moms, self.k_moms = momcond.shape
         return momcond.mean(0)
 
-    def gradient_momcond(self, params, epsilon=1e-4, centered=True):
+    def _gradient_step(self, params):
+        """Step sizes of the numerical derivative in `gradient_momcond`"""
+        step = 1e-4
+        exog = self.exog
+        params = np.abs(np.asarray(params))
+        if exog is None or exog.ndim != 2 or exog.shape[1] != params.shape[0]:
+            return step
+        # If the parameters are coefficients, a step of 1e-4 / exog_max changes
+        # the linear predictor by 1e-4 in any units of exog. The change needs
+        # to be larger if the linear predictor is large, so that it is not lost
+        # in rounding. This also applies to parameters that are not
+        # coefficients of exog. The step is never larger than 1e-4.
+        exog_max = np.abs(exog).max(axis=0)
+        linpred_max = np.max(params * exog_max)
+        return step * np.minimum(1, np.maximum(1, step * linpred_max) / exog_max)
+
+    def gradient_momcond(self, params, epsilon=None, centered=True):
         """gradient of moment conditions
 
         Parameters
         ----------
         params : ndarray
             parameter at which the moment conditions are evaluated
-        epsilon : float
-            stepsize for finite difference calculation
-        centered : bool
+        epsilon : float or ndarray, optional
+            stepsize for finite difference calculation, one for all parameters
+            or one for each parameter. The default is 1e-4. If `exog` has one
+            column for each parameter, then the default is smaller for the
+            parameters of columns with values larger than 1.
+
+            .. versionchanged:: 0.16.0
+
+               The default was 1e-4 for all parameters.
+        centered : bool, optional
             This refers to the finite difference calculation. If `centered`
             is true, then the centered finite difference calculation is
             used. Otherwise the one-sided forward differences are used.
@@ -917,6 +979,8 @@ class GMM(Model):
         """
 
         momcond = self.momcond_mean
+        if epsilon is None:
+            epsilon = self._gradient_step(params)
 
         # TODO: approx_fprime has centered keyword
         if centered:
@@ -1064,15 +1128,6 @@ class GMMResults(LikelihoodModelResults):
         return self.q * self.model.nobs_moms
 
     def _cov_params(self, **kwds):
-        # TODO add options ???)
-        # this should use by default whatever options have been specified in
-        # fit
-
-        # TODO: do not do this when we want to change options
-        #         if hasattr(self, '_cov_params'):
-        #             # replace with decorator later
-        #             return self._cov_params
-
         # set defaults based on fit arguments
         if "wargs" not in kwds:
             # Note: we do not check the keys in wargs, use either all or nothing
@@ -1163,12 +1218,9 @@ class GMMResults(LikelihoodModelResults):
             # omegahat = self.model.calc_weightmatrix(moms, method=method, wargs=wargs)
             # has_optimal_weights = True
             # add other options, Barzen, ...  longrun var estimators
-            # TODO: this might still be inv_weights after fititer
             weights = self.weights
         else:
             pass
-            # omegahat = weights   #2 different names used,
-            # TODO: this is wrong, I need an estimate for omega
 
         if use_weights:
             # the weight matrix is the inverse of the covariance of moments
@@ -1226,6 +1278,7 @@ class GMMResults(LikelihoodModelResults):
         """
         return np.sqrt(np.diag(self._cov_params(**kwds)))
 
+    @_returns_python_scalars
     def jtest(self):
         """overidentification test
 
@@ -1248,6 +1301,7 @@ class GMMResults(LikelihoodModelResults):
         df = self.model.nmoms - nparams
         return jstat, stats.chi2.sf(jstat, df), df
 
+    @_returns_python_scalars
     def compare_j(self, other):
         """overidentification test for comparing two nested gmm estimates
 
@@ -1282,7 +1336,7 @@ class GMMResults(LikelihoodModelResults):
         jdiff = jstat1 - jstat2
         df = k_moms1 - k_moms2
         if df < 0:
-            # possible nested in other way, TODO allow this or not
+            # possible nested in other way
             # flip sign instead of absolute
             df = -df
             jdiff = -jdiff

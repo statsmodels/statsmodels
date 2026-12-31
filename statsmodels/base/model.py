@@ -23,6 +23,7 @@ from statsmodels.stats.contrast import (
     t_test_pairwise,
 )
 from statsmodels.tools._decorators import (
+    _returns_python_scalars,
     cache_readonly,
     cached_data,
     cached_value,
@@ -463,7 +464,6 @@ class Model:
                         spec_cols.remove(col)
                     except ValueError:
                         pass  # OK if not present
-                # TODO: Patsy migration, need to add method to handle
                 model_spec = model_spec.subset(spec_cols)
 
         kwargs.update(
@@ -1070,7 +1070,6 @@ class LikelihoodModel(Model):
 
         # Warning: make sure we are not just changing the wrapper instead of
         # results #2400
-        # TODO: do we need to change res._results.scale in some models?
         if hasattr(res_constr.model, "scale"):
             # Note: res.model is self
             # GLM problem, see #2399,
@@ -1167,8 +1166,6 @@ class LikelihoodModel(Model):
         tol = atol + rtol * x.var(0)
         r = np.linalg.qr(x, mode="r")
         mask = np.abs(r.diagonal()) < np.sqrt(tol)
-        # TODO add to results instance
-        # idx_collinear = np.where(mask)[0]
         idx_keep = np.where(~mask)[0]
         return self._fit_zeros(keep_index=idx_keep, **kwds)
 
@@ -1238,15 +1235,15 @@ class GenericLikelihoodModel(LikelihoodModel):
     >>> import statsmodels.api as sm
     >>> data = sm.datasets.spector.load()
     >>> data.exog = sm.add_constant(data.exog)
-    >>> # in this dir
-    >>> from model import GenericLikelihoodModel
+    >>> from statsmodels.base.model import GenericLikelihoodModel
     >>> probit_mod = sm.Probit(data.endog, data.exog)
-    >>> probit_res = probit_mod.fit()
+    >>> probit_res = probit_mod.fit(disp=False)
     >>> loglike = probit_mod.loglike
     >>> score = probit_mod.score
     >>> mod = GenericLikelihoodModel(data.endog, data.exog, loglike, score)
-    >>> res = mod.fit(method="nm", maxiter=500)
-    >>> np.allclose(res.params, probit_res.params)
+    >>> res = mod.fit(method="nm", maxiter=500, disp=False)
+    >>> np.allclose(res.params, probit_res.params, rtol=1e-3)
+    True
     """
 
     def __init__(
@@ -1691,7 +1688,15 @@ class Results:
         Returns
         -------
         ndarray or pandas object
-            See self.model.predict.
+            See self.model.predict. The predictions for a pandas `exog`, or
+            for the data of the model if `exog` is None and these are pandas
+            objects, are a Series or DataFrame with the row labels of the
+            data.
+
+            .. versionchanged:: 0.16.0
+
+               The predictions for the data of the model are pandas objects
+               if the data are. They were always an ndarray.
 
         Notes
         -----
@@ -2034,6 +2039,7 @@ class LikelihoodModelResults(Results):
             else:
                 return stats.norm.sf(np.abs(self.tvalues)) * 2
 
+    @_returns_python_scalars
     def cov_params(
         self, r_matrix=None, column=None, scale=None, cov_p=None, other=None
     ):
@@ -2157,7 +2163,6 @@ class LikelihoodModelResults(Results):
         else:  # if r_matrix is None and column is None:
             return cov_p
 
-    # TODO: make sure this works as needed for GLMs
     def t_test(self, r_matrix, cov_p=None, use_t=None):
         """
         Compute a t-test for each linear hypothesis of the form Rb = q
@@ -2193,13 +2198,22 @@ class LikelihoodModelResults(Results):
         ContrastResults
             The results for the test are attributes of this results instance.
             The available results have the same elements as the parameter table
-            in `summary()`.
+            in `summary()`. ``effect``, ``sd``, ``tvalue``, ``statistic`` and
+            ``pvalue`` are 1-d arrays with one element for each restriction.
 
         See Also
         --------
         tvalues : Individual t statistics for the estimated parameters.
         f_test : Perform an F tests on model parameters.
         patsy.DesignInfo.linear_constraint : Specify a linear constraint.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With a single restriction, ``sd``, ``tvalue``, ``statistic`` and
+           ``pvalue`` have shape (1,), like ``effect``. Before, ``pvalue`` was
+           a 0-d array and the others had shape (1, 1).
 
         Examples
         --------
@@ -2225,13 +2239,13 @@ class LikelihoodModelResults(Results):
         c0         -1829.2026    455.391     -4.017      0.003   -2859.368    -799.037
         ==============================================================================
         >>> T_test.effect
-        -1829.2025687192481
+        array([-1829.2026])
         >>> T_test.sd
-        455.39079425193762
+        array([455.3908])
         >>> T_test.tvalue
-        -4.0167754636411717
+        array([-4.0168])
         >>> T_test.pvalue
-        0.0015163772380899498
+        array([0.003033])
 
         Alternatively, you can specify the hypothesis tests using a string
 
@@ -2288,22 +2302,18 @@ class LikelihoodModelResults(Results):
         _effect = np.dot(r_matrix, params)
 
         # Perform the test
-        if num_ttests > 1:
-            _sd = np.sqrt(np.diag(self.cov_params(r_matrix=r_matrix, cov_p=cov_p)))
-        else:
-            _sd = np.sqrt(self.cov_params(r_matrix=r_matrix, cov_p=cov_p))
+        _sd = np.sqrt(np.diag(self.cov_params(r_matrix=r_matrix, cov_p=cov_p)))
         _t = (_effect - q_matrix) * recipr(_sd)
 
-        df_resid = getattr(self, "df_resid_inference", self.df_resid)
-
         if use_t:
+            df_resid = getattr(self, "df_resid_inference", self.df_resid)
             return ContrastResults(effect=_effect, t=_t, sd=_sd, df_denom=df_resid)
         else:
+            # do not use df_resid, some results do not have it
             return ContrastResults(
                 effect=_effect,
                 statistic=_t,
                 sd=_sd,
-                df_denom=df_resid,
                 distribution="norm",
             )
 
@@ -2360,6 +2370,11 @@ class LikelihoodModelResults(Results):
         design matrix of the model. There can be problems in non-OLS models
         where the rank of the covariance of the noise is not full.
 
+        .. versionchanged:: 0.16.0
+
+           The p-value of the F test is that of the chi-square test if the
+           residual degrees of freedom are infinite. Before, it was nan.
+
         Examples
         --------
         >>> import numpy as np
@@ -2374,14 +2389,14 @@ class LikelihoodModelResults(Results):
         significantly different from zero.
 
         >>> print(results.f_test(A))
-        <F test: F=array([[ 330.28533923]]), p=4.984030528700946e-10, df_denom=9, df_num=6>
+        <F test: F=330.2853, p=4.984e-10, df_denom=9, df_num=6>
 
         Compare this to
 
         >>> results.fvalue
-        330.2853392346658
+        330.2853
         >>> results.f_pvalue
-        4.98403096572e-10
+        4.984e-10
 
         >>> B = np.array(([0,0,1,-1,0,0,0],[0,0,0,0,0,1,-1]))
 
@@ -2390,7 +2405,7 @@ class LikelihoodModelResults(Results):
         are equal.
 
         >>> print(results.f_test(B))
-        <F test: F=array([[ 9.74046187]]), p=0.005605288531708235, df_denom=9, df_num=2>
+        <F test: F=9.7405, p=0.005605, df_denom=9, df_num=2>
 
         Alternatively, you can specify the hypothesis tests using a string
 
@@ -2402,7 +2417,7 @@ class LikelihoodModelResults(Results):
         >>> hypotheses = '(GNPDEFL = GNP), (UNEMP = 2), (YEAR/1829 = 1)'
         >>> f_test = results.f_test(hypotheses)
         >>> print(f_test)
-        <F test: F=array([[ 144.17976065]]), p=6.322026217355609e-08, df_denom=9, df_num=3>
+        <F test: F=144.1798, p=6.322e-08, df_denom=9, df_num=3>
         """
         parts = r_matrix if isinstance(r_matrix, tuple) else (r_matrix,)
         if any(isinstance(part, (pd.Series, pd.DataFrame)) for part in parts):
@@ -2415,7 +2430,6 @@ class LikelihoodModelResults(Results):
         )
         return res
 
-    # TODO: untested for GLMs?
     def wald_test(
         self,
         r_matrix,
@@ -2461,8 +2475,9 @@ class LikelihoodModelResults(Results):
             The number of constraints. If not provided the number of
             constraints is determined from r_matrix.
         scalar : bool, optional
-            Flag indicating whether the Wald test statistic should be
-            returned as a scalar float (the default) or as an array.
+            Flag indicating whether the Wald test statistic and its p-value
+            should be returned as floats (the default) or as arrays of shape
+            (1,).
 
         Returns
         -------
@@ -2485,6 +2500,18 @@ class LikelihoodModelResults(Results):
         is assumed invertible. Here, pX is the generalized inverse of the
         design matrix of the model. There can be problems in non-OLS models
         where the rank of the covariance of the noise is not full.
+
+        .. versionchanged:: 0.16.0
+
+           The p-value of the F test is that of the chi-square test if the
+           residual degrees of freedom are infinite. Before, it was nan.
+
+        .. versionchanged:: 0.16.0
+
+           With ``scalar=False``, the statistic and the p-value have shape
+           (1,). Before, the statistic had shape (1, 1) and the p-value was a
+           0-d array. With ``scalar=True``, the p-value is a Python float
+           instead of a NumPy scalar.
         """
         use_f = bool_like(use_f, "use_f", strict=True, optional=True)
         scalar = bool_like(scalar, "scalar", strict=True)
@@ -2556,14 +2583,16 @@ class LikelihoodModelResults(Results):
         else:
             F = np.dot(np.dot(Rbq.T, invcov), Rbq)
 
-        if scalar and F.size == 1:
-            F = float(np.squeeze(F))
+        if F.size == 1:
+            F = float(np.squeeze(F)) if scalar else F.reshape(1)
         if use_f:
             # Defer since only needed in F test
             if hasattr(self, "df_resid_inference"):
                 df_resid = self.df_resid_inference
             else:
-                df_resid = self.df_resid
+                # some results do not have df_resid, their inference is
+                # asymptotic
+                df_resid = getattr(self, "df_resid", np.inf)
 
             F /= J
             return ContrastResults(F=F, df_denom=df_resid, df_num=J)  # invcov.shape[0])
@@ -2600,6 +2629,12 @@ class LikelihoodModelResults(Results):
            columns were taken as positions in the parameters, which start
            with those of the inflation or zero model.
 
+        .. versionchanged:: 0.16.0
+
+           A term of a model with several equations, ``MNLogit`` for example,
+           has the coefficients of its columns in all equations. These models
+           raised.
+
         Parameters
         ----------
         skip_single : bool, optional
@@ -2628,27 +2663,48 @@ class LikelihoodModelResults(Results):
 
         Examples
         --------
+        >>> import numpy as np
+        >>> import pandas as pd
+        >>> from statsmodels.api import Poisson
+        >>> from statsmodels.formula.api import ols
+
+        Days in hospital of kidney patients by duration of treatment (1, 2) and
+        weight gain (1, 2, 3), with 10 patients in each cell.
+
+        >>> days = [[0, 2, 1, 3, 0, 2, 0, 5, 6, 8],
+        ...         [2, 4, 7, 12, 15, 4, 3, 1, 5, 20],
+        ...         [15, 10, 8, 5, 25, 16, 7, 30, 3, 27],
+        ...         [0, 1, 1, 0, 4, 2, 7, 4, 0, 3],
+        ...         [5, 3, 2, 0, 1, 1, 3, 6, 7, 9],
+        ...         [10, 8, 12, 3, 7, 15, 4, 9, 6, 1]]
+        >>> data = pd.DataFrame({"Days": np.ravel(days),
+        ...                      "Duration": np.repeat([1, 2], 30),
+        ...                      "Weight": np.tile(np.repeat([1, 2, 3], 10), 2)})
+
+        Drop three observations, so that the design is unbalanced.
+
+        >>> data = data.iloc[3:]
         >>> res_ols = ols("np.log(Days+1) ~ C(Duration, Sum)*C(Weight, Sum)", data).fit()
         >>> res_ols.wald_test_terms()
         <class 'statsmodels.stats.contrast.WaldTestResults'>
-                                                  F                P>F  df constraint  df denom
-        Intercept                        279.754525  2.37985521351e-22              1        51
-        C(Duration, Sum)                   5.367071    0.0245738436636              1        51
-        C(Weight, Sum)                    12.432445  3.99943118767e-05              2        51
-        C(Duration, Sum):C(Weight, Sum)    0.176002      0.83912310946              2        51
+                                                 F           P>F df constraint df denom
+        Intercept                       279.754525  2.379855e-22             1     51.0
+        C(Duration, Sum)                  5.367071  2.457384e-02             1     51.0
+        C(Weight, Sum)                   12.432445  3.999431e-05             2     51.0
+        C(Duration, Sum):C(Weight, Sum)   0.176002  8.391231e-01             2     51.0
 
         >>> res_poi = Poisson.from_formula("Days ~ C(Weight) * C(Duration)",
-        ...     data).fit(cov_type='HC0')
+        ...     data).fit(cov_type='HC0', disp=False)
         >>> wt = res_poi.wald_test_terms(skip_single=False,
         ...     combine_terms=['Duration', 'Weight'])
         >>> print(wt)
-                                    chi2             P>chi2  df constraint
-        Intercept              15.695625  7.43960374424e-05              1
-        C(Weight)              16.132616  0.000313940174705              2
-        C(Duration)             1.009147     0.315107378931              1
-        C(Weight):C(Duration)   0.216694     0.897315972824              2
-        Duration               11.187849     0.010752286833              3
-        Weight                 30.263368  4.32586407145e-06              4
+                                    chi2    P>chi2  df constraint
+        Intercept              15.695625  0.000074              1
+        C(Weight)              16.132616  0.000314              2
+        C(Duration)             1.009147  0.315107              1
+        C(Weight):C(Duration)   0.216694  0.897316              2
+        Duration               11.187849  0.010752              3
+        Weight                 30.263368  0.000004              4
         """
         # lazy import
         mgr = FormulaManager()
@@ -2661,6 +2717,12 @@ class LikelihoodModelResults(Results):
         model_spec = getattr(result.model.data, "model_spec", None)
 
         identity = np.eye(len(result.params))
+        if np.ndim(result.params) == 2:
+            # the coefficients of a term in all equations, MNLogit for example.
+            # wald_test stacks the columns of params
+            k_eq = np.shape(result.params)[1]
+        else:
+            k_eq = 1
         constraints = []
         combined = defaultdict(list)
         if model_spec is not None:
@@ -2669,7 +2731,7 @@ class LikelihoodModelResults(Results):
                 cols = mgr.get_slice(model_spec, term)
                 cols = slice(cols.start + offset, cols.stop + offset)
                 name = mgr.get_term_name(term)
-                constraint_matrix = identity[cols]
+                constraint_matrix = np.kron(np.eye(k_eq), identity[cols])
 
                 # check if in combined
                 for cname in combine_terms:
@@ -2691,17 +2753,17 @@ class LikelihoodModelResults(Results):
             # parameters are not only the coefficients of exog (state space
             # models, for example) name them in param_names.
             param_names = getattr(result.model, "param_names", None)
-            if param_names is None:
+            if param_names is None or k_eq > 1:
                 param_names = result.model.exog_names
             for col, name in enumerate(param_names):
-                constraint_matrix = np.atleast_2d(identity[col])
+                constraint_matrix = np.kron(np.eye(k_eq), identity[[col]])
 
                 # check if in combined
                 for cname in combine_terms:
                     if cname in name:
                         combined[cname].append(constraint_matrix)
 
-                if skip_single:
+                if skip_single and k_eq == 1:
                     continue
 
                 constraints.append((name, constraint_matrix))
@@ -2738,8 +2800,6 @@ class LikelihoodModelResults(Results):
 
         table = DataFrame(res_wald, index=index, columns=col_names)
         res = WaldTestResults(None, distribution, None, table=table)
-        # TODO: remove temp again, added for testing
-        res.temp = constraints + combined_constraints + extra_constraints
         return res
 
     def t_test_pairwise(self, term_name, method="hs", alpha=0.05, factor_labels=None):
@@ -2798,17 +2858,34 @@ class LikelihoodModelResults(Results):
 
         Examples
         --------
+        >>> import numpy as np
+        >>> import pandas as pd
+        >>> from statsmodels.formula.api import ols
+
+        Days in hospital of kidney patients by duration of treatment (1, 2) and
+        weight gain (1, 2, 3), with 10 patients in each cell.
+
+        >>> days = [[0, 2, 1, 3, 0, 2, 0, 5, 6, 8],
+        ...         [2, 4, 7, 12, 15, 4, 3, 1, 5, 20],
+        ...         [15, 10, 8, 5, 25, 16, 7, 30, 3, 27],
+        ...         [0, 1, 1, 0, 4, 2, 7, 4, 0, 3],
+        ...         [5, 3, 2, 0, 1, 1, 3, 6, 7, 9],
+        ...         [10, 8, 12, 3, 7, 15, 4, 9, 6, 1]]
+        >>> data = pd.DataFrame({"Days": np.ravel(days),
+        ...                      "Duration": np.repeat([1, 2], 30),
+        ...                      "Weight": np.tile(np.repeat([1, 2, 3], 10), 2)})
         >>> res = ols("np.log(Days+1) ~ C(Weight) + C(Duration)", data).fit()
         >>> pw = res.t_test_pairwise("C(Weight)")
-        >>> pw.result_frame
-                 coef   std err         t         P>|t|  Conf. Int. Low
-        2-1  0.632315  0.230003  2.749157  8.028083e-03        0.171563
-        3-1  1.302555  0.230003  5.663201  5.331513e-07        0.841803
-        3-2  0.670240  0.230003  2.914044  5.119126e-03        0.209488
-             Conf. Int. Upp.  pvalue-hs reject-hs
-        2-1         1.093067   0.010212      True
-        3-1         1.763307   0.000002      True
-        3-2         1.130992   0.010212      True
+        >>> pw.result_frame.loc[:, :"P>|t|"]
+                 coef   std err         t         P>|t|
+        2-1  0.632315  0.230003  2.749157  8.028083e-03
+        3-1  1.302555  0.230003  5.663201  5.331513e-07
+        3-2  0.670240  0.230003  2.914044  5.119126e-03
+        >>> pw.result_frame.loc[:, "Conf. Int. Low":]
+             Conf. Int. Low  Conf. Int. Upp.  pvalue-hs  reject-hs
+        2-1        0.171563         1.093067   0.010212       True
+        3-1        0.841803         1.763307   0.000002       True
+        3-2        0.209488         1.130992   0.010212       True
         """
         res = t_test_pairwise(
             self, term_name, method=method, alpha=alpha, factor_labels=factor_labels
@@ -2876,17 +2953,19 @@ class LikelihoodModelResults(Results):
         >>> data.exog = sm.add_constant(data.exog)
         >>> results = sm.OLS(data.endog, data.exog).fit()
         >>> results.conf_int()
-        array([[-5496529.48322745, -1467987.78596704],
-               [    -177.02903529,      207.15277984],
-               [      -0.1115811 ,        0.03994274],
-               [      -3.12506664,       -0.91539297],
-               [      -1.5179487 ,       -0.54850503],
-               [      -0.56251721,        0.460309  ],
-               [     798.7875153 ,     2859.51541392]])
+                            0             1
+        const   -5.496529e+06 -1.467988e+06
+        GNPDEFL -1.770290e+02  2.071528e+02
+        GNP     -1.115811e-01  3.994274e-02
+        UNEMP   -3.125067e+00 -9.153930e-01
+        ARMED   -1.517949e+00 -5.485050e-01
+        POP     -5.625172e-01  4.603090e-01
+        YEAR     7.987875e+02  2.859515e+03
 
         >>> results.conf_int()[2:4]
-        array([[-0.1115811 ,  0.03994274],
-               [-3.12506664, -0.91539297]])
+                      0         1
+        GNP   -0.111581  0.039943
+        UNEMP -3.125067 -0.915393
         """
         bse = self.bse
 
@@ -3018,7 +3097,8 @@ class LikelihoodModelResults(Results):
         # Delete the cached values. Storing None would not reset them, because
         # cache_readonly caches None like any other value
         for name in data_attrs:
-            self._cache.pop(name, None)
+            # results do not have a cache before the first cached value
+            getattr(self, "_cache", {}).pop(name, None)
 
         def wipe(obj, att):
             # get to last element in attribute path
@@ -3097,6 +3177,7 @@ class LikelihoodResultsWrapper(wrap.ResultsWrapper):
         "resid": "rows",
         "fittedvalues": "rows",
         "normalized_cov_params": "cov",
+        "cov_params_default": "cov",
     }
 
     _wrap_attrs = _attrs
@@ -3138,12 +3219,26 @@ class ResultMixin:
 
     @cache_readonly
     def score_obsv(self):
-        """Cached Jacobian of log-likelihood"""
+        """
+        Cached Jacobian of log-likelihood
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
+        """
         return self.model.score_obs(self.params)
 
     @cache_readonly
     def hessv(self):
-        """Cached Hessian of log-likelihood"""
+        """
+        Cached Hessian of log-likelihood
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
+        """
         return self.model.hessian(self.params)
 
     @cache_readonly
@@ -3151,6 +3246,11 @@ class ResultMixin:
         """
         Covariance of parameters based on outer product of jacobian of
         log-likelihood
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
         """
         #  if not hasattr(self, '_results'):
         #      raise ValueError('need to call fit first')
@@ -3167,6 +3267,11 @@ class ResultMixin:
         dot product of Hessian, Jacobian, Jacobian, Hessian of likelihood
 
         name should be covhjh
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
         """
         jacv = self.score_obsv
         hessv = self.hessv
@@ -3176,12 +3281,26 @@ class ResultMixin:
 
     @cache_readonly
     def bsejhj(self):
-        """Standard deviation of parameter estimates based on covHJH"""
+        """
+        Standard deviation of parameter estimates based on covHJH
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
+        """
         return np.sqrt(np.diag(self.covjhj))
 
     @cache_readonly
     def bsejac(self):
-        """Standard deviation of parameter estimates based on covjac"""
+        """
+        Standard deviation of parameter estimates based on covjac
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data for ``OrderedModel``, ``BetaModel`` and
+           ``QuantRegSmoothed``. It was an array.
+        """
         return np.sqrt(np.diag(self.covjac))
 
     def bootstrap(self, nrep=100, method="nm", disp=0, store=1, rng=None):
@@ -3329,11 +3448,12 @@ class _LLRMixin:
 
     # methods copied from DiscreteResults, adjusted pseudo R2
 
+    @_returns_python_scalars
     def pseudo_rsquared(self, kind="mcf"):
         """McFadden's pseudo-R-squared. `1 - (llf / llnull)`"""
         kind = kind.lower()
         if kind.startswith("mcf"):
-            prsq = 1 - self.llf / self.llnull
+            prsq = 1 - np.divide(self.llf, self.llnull)
         elif kind.startswith("cox") or kind in ["cs", "lr"]:
             prsq = 1 - np.exp((self.llnull - self.llf) * (2 / self.nobs))
         else:
@@ -3408,7 +3528,6 @@ class _LLRMixin:
         kwds = model._get_init_kwds().copy()
         for key in getattr(model, "_null_drop_keys", []):
             del kwds[key]
-        # TODO: what parameters to pass to fit?
         mod_null = model.__class__(model.endog, np.ones(self.nobs), **kwds)
         # TODO: consider catching and warning on convergence failure?
         # in the meantime, try hard to converge. see
@@ -3589,6 +3708,11 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
             over observation is used.
             If average is False, then the results are the predictions for all
             observations, i.e., same length as ``exog``.
+
+            .. versionchanged:: 0.16.0
+
+               The average of a statistic with one value for each
+               observation has shape (1,). It was a scalar.
         agg_weights : ndarray, optional
             Aggregation weights, only used if average is True.
             The weights are not normalized.

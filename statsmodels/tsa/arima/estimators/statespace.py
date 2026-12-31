@@ -17,7 +17,8 @@ from statsmodels.tsa.statespace.sarimax import SARIMAX
 def statespace(endog, exog=None, order=(0, 0, 0),
                seasonal_order=(0, 0, 0, 0), include_constant=True,
                enforce_stationarity=True, enforce_invertibility=True,
-               concentrate_scale=False, start_params=None, fit_kwargs=None):
+               concentrate_scale=False, start_params=None, fit_kwargs=None,
+               fixed_params=None):
     """
     Estimate SARIMAX parameters using state space methods
 
@@ -61,6 +62,15 @@ def statespace(endog, exog=None, order=(0, 0, 0),
         .. versionchanged:: 0.16.0
 
            The dictionary is not changed. ``disp=0`` was added to it.
+    fixed_params : dict, optional
+        Dictionary with names of fixed parameters as keys (e.g., 'ar.L1',
+        'ma.L2', 'sigma2'), which correspond to
+        ``SARIMAXSpecification.param_names``. Dictionary values are the values
+        of the associated fixed parameters. If given, `start_params` must have
+        an element for each parameter, including the fixed parameters.
+        Default is None, which fixes no parameters.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -108,6 +118,9 @@ def statespace(endog, exog=None, order=(0, 0, 0),
     exog = spec.exog
     p = SARIMAXParams(spec=spec)
 
+    fixed_params = {} if fixed_params is None else fixed_params
+    spec.validate_fixed_params(fixed_params)
+
     # Check start parameters
     if start_params is not None:
         sp = SARIMAXParams(spec=spec)
@@ -131,7 +144,14 @@ def statespace(endog, exog=None, order=(0, 0, 0),
     # caller
     fit_kwargs = {} if fit_kwargs is None else dict(fit_kwargs)
     fit_kwargs.setdefault("disp", 0)
-    res_ss = mod.fit(start_params=start_params, **fit_kwargs)
+    if len(fixed_params) > 0:
+        # The fixed parameters are part of the starting parameters
+        with mod.fix_params(fixed_params):
+            res_ss = mod.fit(
+                start_params=start_params, includes_fixed=True, **fit_kwargs
+            )
+    else:
+        res_ss = mod.fit(start_params=start_params, **fit_kwargs)
 
     # Construct results
     p.params = res_ss.params

@@ -83,6 +83,13 @@ class ThetaModel:
         Whether to test the period-th autocorrelation. If this test
         rejects using a size of 10%, then decomposition is used. Set to
         False to skip the test.
+
+        .. versionchanged:: 0.16.0
+           The variance of the period-th autocorrelation uses Bartlett's
+           formula. The squared autocorrelations at the lower lags were
+           counted once instead of twice, so that the test rejected too
+           often for autocorrelated data without a seasonal pattern.
+
     method : {"auto", "additive", "multiplicative", "add", "mul"}, optional
         The model used for the seasonal decomposition. "auto" uses a
         multiplicative decomposition if y is strictly positive and all
@@ -126,9 +133,11 @@ class ThetaModel:
     4. Forecast the series
     5. Reseasonalize if the data was deseasonalized.
 
-    The seasonality test examines where the autocorrelation at the
-    seasonal period is different from zero. The seasonality is then
-    removed using a seasonal decomposition with a multiplicative trend.
+    The seasonality test examines whether the autocorrelation at the
+    seasonal period is different from zero. The variance of the
+    autocorrelation uses Bartlett's formula, and the test has a size of
+    10%. The seasonality is then removed using a seasonal decomposition
+    with a multiplicative trend.
     If the seasonality estimate is non-positive then an additive trend
     is used instead. The default deseasonalizing method can be changed
     using the options.
@@ -202,7 +211,8 @@ class ThetaModel:
             y = np.diff(y)
         rho = acf(y, nlags=self._period, fft=True)
         nobs = y.shape[0]
-        stat = nobs * rho[-1] ** 2 / np.sum(rho[:-1] ** 2)
+        # Bartlett's formula, var(rho[m]) = (1 + 2 * sum(rho[1:m] ** 2)) / nobs
+        stat = nobs * rho[-1] ** 2 / (1 + 2 * np.sum(rho[1:-1] ** 2))
         # CV is 10% from a chi2(1), 1.645**2
         self._has_seasonality = stat > 2.705543454095404
 
@@ -392,7 +402,7 @@ class ThetaModelResults:
             res = mod.fit(disp=False)
             self._sigma2 = np.asarray(res.params)[-1]
         assert self._sigma2 is not None
-        return self._sigma2
+        return float(self._sigma2)
 
     @property
     def model(self) -> ThetaModel:

@@ -19,7 +19,7 @@ import statsmodels.base.wrapper as wrap
 from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.iolib.summary import Summary, summary_params
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -366,30 +366,40 @@ class ARDL(AutoReg):
 
     A basic model where all variables have 3 lags included
 
-    >>> ARDL(data.lrm, 3, data[["lry", "ibo", "ide"]], 3)
+    >>> mod = ARDL(data.lrm, 3, data[["lry", "ibo", "ide"]], 3)
+    >>> mod.ardl_order
+    (3, 3, 3, 3)
 
     A dictionary can be used to pass custom lag orders
 
-    >>> ARDL(data.lrm, [1, 3], exog, {"lry": 1, "ibo": 3, "ide": 2})
+    >>> mod = ARDL(data.lrm, [1, 3], exog, {"lry": 1, "ibo": 3, "ide": 2})
+    >>> mod.dl_lags
+    {'lry': [0, 1], 'ibo': [0, 1, 2, 3], 'ide': [0, 1, 2]}
 
     Setting causal removes the 0-th lag from the exogenous variables
 
     >>> exog_lags = {"lry": 1, "ibo": 3, "ide": 2}
-    >>> ARDL(data.lrm, [1, 3], exog, exog_lags, causal=True)
+    >>> mod = ARDL(data.lrm, [1, 3], exog, exog_lags, causal=True)
+    >>> mod.dl_lags
+    {'lry': [1], 'ibo': [1, 2, 3], 'ide': [1, 2]}
 
     A dictionary can also be used to pass specific lags to include.
     Sequences hold the specific lags to include, while integers are expanded
-    to include [0, 1, ..., lag]. If causal is False, then the 0-th lag is
+    to include [0, 1, ..., lag]. If causal is True, then the 0-th lag is
     excluded.
 
-    >>> ARDL(lrm, [1, 3], exog, {"lry": [0, 1], "ibo": [0, 1, 3], "ide": 2})
+    >>> mod = ARDL(lrm, [1, 3], exog, {"lry": [0, 1], "ibo": [0, 1, 3], "ide": 2})
+    >>> mod.dl_lags
+    {'lry': [0, 1], 'ibo': [0, 1, 3], 'ide': [0, 1, 2]}
 
     When using NumPy arrays, the dictionary keys are the column index.
 
     >>> import numpy as np
     >>> lrma = np.asarray(lrm)
     >>> exoga = np.asarray(exog)
-    >>> ARDL(lrma, 3, exoga, {0: [0, 1], 1: [0, 1, 3], 2: 2})
+    >>> mod = ARDL(lrma, 3, exoga, {0: [0, 1], 1: [0, 1, 3], 2: 2})
+    >>> mod.dl_lags
+    {0: [0, 1], 1: [0, 1, 3], 2: [0, 1, 2]}
     """
 
     def __init__(
@@ -590,9 +600,9 @@ class ARDL(AutoReg):
               estimation. Supports cov_kwds.
 
               - `maxlags` integer (required) : number of lags to use.
-              - `kernel` callable or str (optional) : kernel
-                  currently available kernels are ['bartlett', 'uniform'],
-                  default is Bartlett.
+              - `kernel` callable or str (optional) :
+                  Available kernels are 'bartlett' (default), 'uniform',
+                  and 'quadratic_spectral'.
               - `use_correction` bool (optional) : If true, use small sample
                   correction.
         cov_kwds : dict, optional
@@ -1177,7 +1187,9 @@ class ARDLResults(AutoRegResults):
         scale: float = 1.0,
         use_t: bool = False,
     ):
-        super().__init__(model, params, normalized_cov_params, scale, use_t=use_t)
+        super().__init__(
+            model, params, cov_params, normalized_cov_params, scale, use_t=use_t
+        )
         self._cache = {}
         self._params = params
         self._nobs = model.nobs
@@ -1188,7 +1200,6 @@ class ARDLResults(AutoRegResults):
         if self._ar_lags:
             self._max_lag = max(self._ar_lags)
         self._hold_back = self.model.hold_back
-        self.cov_params_default = cov_params
 
     @Appender(remove_parameters(ARDL.predict.__doc__, "params"))
     def predict(
@@ -2870,11 +2881,21 @@ class UECMResults(ARDLResults):
 
     @cache_readonly
     def ci_pvalues(self) -> np.ndarray | pd.Series:
-        """P-values of normalized cointegrating relationship"""
+        """
+        P-values of normalized cointegrating relationship
+
+        They use the Student t distribution with ``df_resid`` degrees of
+        freedom if ``use_t`` is True, and the normal distribution otherwise.
+
+        .. versionchanged:: 0.16.0
+
+           The normal distribution was used also if ``use_t`` is True.
+        """
+        dist = stats.t(self.df_resid) if self.use_t else stats.norm()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            # 2 * (1 - stats.norm.cdf(|t|)) loses the upper tail
-            pvalues = 2 * stats.norm.sf(np.abs(self.ci_tvalues))
+            # 2 * (1 - cdf(|t|)) loses the upper tail
+            pvalues = 2 * dist.sf(np.abs(self.ci_tvalues))
         return self._ci_wrap(pvalues, "ci_pvalues")
 
     def ci_conf_int(self, alpha: float = 0.05) -> Float64Array | pd.DataFrame:
@@ -2925,9 +2946,13 @@ class UECMResults(ARDLResults):
         Summary
             A table of the parameters of the relationship with their
             standard errors, t-values, p-values and confidence intervals.
+
+            .. versionchanged:: 0.16.0
+
+               The intervals use ``alpha``. They were always 95% intervals.
         """
 
-        def _ci(alpha=alpha):
+        def _ci(alpha):
             return np.asarray(self.ci_conf_int(alpha))
 
         smry = Summary()
@@ -2946,7 +2971,7 @@ class UECMResults(ARDLResults):
             conf_int=_ci,
             model=model,
         )
-        tab = summary_params(data)
+        tab = summary_params(data, alpha=alpha, use_t=self.use_t)
         tab.title = "Cointegrating Vector"
         smry.tables.append(tab)
 
@@ -3002,9 +3027,21 @@ class UECMResults(ARDLResults):
 
     def _lag_repr(self):
         """Returns poly repr of an AR, (1  -phi1 L -phi2 L^2-...)"""
-        # TODO
+        ndet = self.model._blocks["deterministic"].shape[1]
+        nlvl = self.model._blocks["levels"].shape[1]
+        params = np.asarray(self._params)
+        # the level of endog is the first of the levels, and the coefficients
+        # of its lagged differences follow the levels
+        level = params[ndet]
+        start = ndet + nlvl
+        diff = params[start : start + max(self._max_lag - 1, 0)]
+        # (1 - L) (1 - diff[0] L - ...) y[t] - level y[t-1] in levels
+        lag_repr = np.convolve([1.0, -1.0], np.r_[1.0, -diff])
+        lag_repr[1] -= level
+        return lag_repr
 
     @deprecate_kwarg("seed", "rng")
+    @_returns_python_scalars
     def bounds_test(
         self,
         case: Literal[1, 2, 3, 4, 5],
@@ -3048,9 +3085,9 @@ class UECMResults(ARDLResults):
               estimation. Supports cov_kwds.
 
               - `maxlags` integer (required) : number of lags to use.
-              - `kernel` callable or str (optional) : kernel
-                  currently available kernels are ['bartlett', 'uniform'],
-                  default is Bartlett.
+              - `kernel` callable or str (optional) :
+                  Available kernels are 'bartlett' (default), 'uniform',
+                  and 'quadratic_spectral'.
               - `use_correction` bool (optional) : If true, use small sample
                   correction.
         cov_kwds : dict, optional

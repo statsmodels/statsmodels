@@ -233,8 +233,6 @@ def group_sums_dummy(x, group_dummy):
     return x.T @ group_dummy
 
 
-# TODO: See if this can be entirely replaced by Grouping.dummy_sparse;
-#  see GH#5687
 def dummy_sparse(groups):
     """
     Create a sparse indicator from a group array with integer labels
@@ -257,6 +255,8 @@ def dummy_sparse(groups):
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.tools.grouputils import dummy_sparse
     >>> g = np.array([0, 0, 2, 1, 1, 2, 0])
     >>> indi = dummy_sparse(g)
     >>> indi
@@ -273,6 +273,7 @@ def dummy_sparse(groups):
 
 
     current behavior with missing groups
+
     >>> g = np.array([0, 0, 2, 0, 2, 0])
     >>> indi = dummy_sparse(g)
     >>> indi.todense()
@@ -1199,6 +1200,8 @@ class Grouping:
 
         Examples
         --------
+        >>> import pandas as pd
+        >>> from statsmodels.tools.grouputils import Grouping
         >>> grouping = Grouping(pd.Index([0, 0, 2, 1, 1, 2, 0]))
         >>> grouping.dummy_sparse()
         >>> grouping._dummies

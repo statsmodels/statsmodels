@@ -12,10 +12,12 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
-from scipy import optimize, stats
+from scipy import optimize, special, stats
 
 from statsmodels.base import gmm
-from statsmodels.regression.gmm import IVGMM
+from statsmodels.genmod import families
+from statsmodels.genmod.generalized_linear_model import GLM
+from statsmodels.regression.gmm import IVGMM, NonlinearIVGMM
 from statsmodels.regression.linear_model import OLS
 from statsmodels.regression.tests.results.griliches76 import get_griliches76_data
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
@@ -285,6 +287,55 @@ def test_fit_optimizers_converge(optim_method):
     assert_allclose(res.params, _params_2sls(y, x, z), rtol=1e-3)
 
 
+@pytest.mark.parametrize(
+    "optim_method, optim_args, match",
+    [
+        ("bfgs", {"maxiter": 1}, "returned the flag 1"),
+        ("nm", {"maxiter": 1}, "returned the flag 2"),
+        ("ncg", {"maxiter": 1}, "returned the flag 1"),
+        ("cg", {"maxiter": 1}, "returned the flag 1"),
+        # fmin_ncg stops after its first short step and reports success
+        ("ncg", {"avextol": 10.0}, "gradient of the objective"),
+    ],
+)
+def test_fitgmm_cu_not_converged_warns(optim_method, optim_args, match):
+    y, x, z = _simulated_iv()
+    mod = IVGMM(y, x, z)
+    with pytest.warns(ConvergenceWarning, match=match):
+        params = mod.fitgmm_cu(
+            np.zeros(3),
+            optim_method=optim_method,
+            optim_args={"disp": 0, **optim_args},
+        )
+    assert params.shape == (3,)
+
+
+@pytest.mark.parametrize("optim_method", ["bfgs", "cg"])
+def test_fit_cue_not_converged_warns(optim_method):
+    # the first, 2SLS step starts at its optimum, only the CUE step fails
+    y, x, z = _simulated_iv()
+    w0inv = z.T @ z / z.shape[0]
+    mod = IVGMM(y, x, z)
+    with pytest.warns(ConvergenceWarning, match="returned the flag 1") as record:
+        mod.fit(
+            _params_2sls(y, x, z),
+            maxiter="cue",
+            inv_weights=w0inv,
+            optim_method=optim_method,
+            optim_args={"disp": 0, "maxiter": 1},
+        )
+    assert len(record) == 1
+
+
+@pytest.mark.parametrize("optim_method", ["bfgs", "nm", "cg"])
+def test_fit_cue_converges(optim_method):
+    y, x, z = _simulated_iv()
+    mod = IVGMM(y, x, z)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        mod.fit(maxiter="cue", optim_method=optim_method, optim_args={"disp": 0})
+
+
 @pytest.mark.parametrize("maxiter", [0, "cue"])
 @pytest.mark.parametrize("k_instr", [1, 2], ids=["exact", "overidentified"])
 def test_fit_one_regressor_iv(k_instr, maxiter):
@@ -486,6 +537,78 @@ def test_gradient_momcond(centered):
     expected = -instrument.T @ exog / instrument.shape[0]
     # atol: zero entries are computed with finite differences
     assert_allclose(grad, expected, rtol=1e-6, atol=1e-10)
+
+
+class GMMLogit(gmm.GMM):
+    # score of the logit model
+    def momcond(self, params):
+        prob = special.expit(self.exog @ params)
+        return (self.endog - prob)[:, None] * self.exog
+
+
+@pytest.mark.parametrize("unit", [1, 100, 1e5])
+@pytest.mark.parametrize("kind", ["logit", "poisson"])
+def test_bse_nonlinear_units(kind, unit):
+    # Moment conditions that are the score of a maximum likelihood model give
+    # its HC0 standard errors. The numerical derivative used the step 1e-4 for
+    # all parameters, which is too large for the coefficient of a regressor
+    # with large values.
+    rng = np.random.default_rng(20261230)
+    nobs = 400
+    x = rng.uniform(0.2, 1.2, nobs)
+    linpred = -0.5 + x
+    if kind == "logit":
+        y = (rng.uniform(size=nobs) < special.expit(linpred)).astype(float)
+    else:
+        y = rng.poisson(np.exp(linpred)).astype(float)
+    x = np.column_stack([np.ones(nobs), x * unit])
+    if kind == "logit":
+        family = families.Binomial()
+        mod = GMMLogit(y, x, x)
+    else:
+        family = families.Poisson()
+        mod = NonlinearIVGMM(y, x, x, lambda params, exog: np.exp(exog @ params))
+    res_glm = GLM(y, x, family=family).fit(tol=1e-13, cov_type="HC0")
+    # the estimates of GLM solve the moment conditions
+    res = mod.fit(
+        res_glm.params, maxiter=0, optim_method="nm", optim_args={"disp": 0}
+    )
+    assert_allclose(res.params, res_glm.params, rtol=1e-6)
+    grad = mod.gradient_momcond(res_glm.params)
+    weights = res_glm.model.hessian_factor(res_glm.params)
+    expected = -(x.T * weights) @ x / nobs
+    assert_allclose(grad, expected, rtol=1e-7)
+    assert_allclose(res.bse, res_glm.bse, rtol=1e-5)
+
+
+class GMMEuler(gmm.GMM):
+    # Consumption Euler equation, endog is the return. The parameters, the
+    # discount factor and the risk aversion, are not coefficients of the two
+    # columns of exog.
+    def momcond(self, params):
+        err = params[0] * self.endog * self.growth ** -params[1] - 1
+        return err[:, None] * self.instrument
+
+
+@pytest.mark.parametrize("columns", ["levels", "level and growth"])
+@pytest.mark.parametrize("unit", [1, 1e13])
+def test_gradient_momcond_exog_levels(unit, columns):
+    # A step that only depends on the size of the column of exog is lost in
+    # rounding, and one that only depends on the largest column is too large
+    rng = np.random.default_rng(20261230)
+    nobs = 200
+    growth = np.exp(0.02 + 0.02 * rng.standard_normal(nobs))
+    returns = 1.05 + 0.1 * rng.standard_normal(nobs)
+    level = np.exp(0.3 * rng.standard_normal(nobs)) * unit
+    instr = np.column_stack([np.ones(nobs), returns])
+    second = level * growth if columns == "levels" else growth
+    mod = GMMEuler(returns, np.column_stack([level, second]), instr, growth=growth)
+    discounted = returns * growth**-2.0
+    expected = np.column_stack(
+        [instr.T @ discounted, -0.98 * instr.T @ (discounted * np.log(growth))]
+    )
+    grad = mod.gradient_momcond(np.array([0.98, 2.0]))
+    assert_allclose(grad, expected / nobs, rtol=1e-6)
 
 
 class TestGMMResultsGriliches:

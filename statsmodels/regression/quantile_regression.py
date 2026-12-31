@@ -16,8 +16,6 @@ code written by James P. Lesage in Applied Econometrics Using MATLAB(1999).PP.
 Prinoth (christian at prinoth dot name).
 """
 
-from statsmodels.compat.numpy import np_matrix_rank
-
 import warnings
 
 import numpy as np
@@ -37,7 +35,12 @@ from statsmodels.regression.linear_model import (
     RegressionResults,
     RegressionResultsWrapper,
 )
-from statsmodels.tools._decorators import cache_readonly, cache_writable
+from statsmodels.tools._decorators import (
+    _returns_python_scalars,
+    cache_readonly,
+    cache_writable,
+)
+from statsmodels.tools._lstsq import ScaledLstsq, column_scaled_rank
 from statsmodels.tools._validation import array_like, float_like, int_like, string_like
 from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.sm_exceptions import (
@@ -185,15 +188,26 @@ class QuantReg(RegressionModel):
         max_iter : int, optional
             Maximum number of iterations.
         p_tol : float, optional
-            Convergence tolerance. For ``method="irls"`` it is the tolerance
-            for the largest absolute change of the parameter estimates. For
-            ``method="interior-point"`` it is the tolerance for the duality gap, which
-            is in the units of the objective function, the sum of the check
-            function of the residuals. The default 1e-6 is the default of
-            ``rq.fit.fnb`` in the R package quantreg. If the largest absolute
-            value of ``endog`` is below one, the tolerance is multiplied by
-            it, so that the estimates do not depend on the scale of
-            ``endog``.
+            Convergence tolerance. For ``method="irls"`` the iterations stop
+            when the change of every parameter and the root mean square change
+            of the fitted values are at most ``p_tol * unit``. With ``s`` the
+            interquartile range of the OLS residuals divided by 1.349, ``unit``
+            is 1 if ``s`` is between 10 and 1000, ``s / 10`` if it is smaller
+            and ``s / 1000`` if it is larger, so that the tolerance follows the
+            units of endog. In an exact fit, ``s`` is the largest absolute
+            value of endog. For ``method="interior-point"`` it is the
+            tolerance for the duality gap, which is in the units of the
+            objective function, the sum of the check function of the residuals.
+            The default 1e-6 is the default of ``rq.fit.fnb`` in the R package
+            quantreg. If the largest absolute value of ``endog`` is below one,
+            the tolerance is multiplied by it, so that the estimates do not
+            depend on the scale of ``endog``.
+
+            .. versionchanged:: 0.16.0
+
+               `p_tol` of ``irls`` was an absolute tolerance for the
+               parameters only, so the estimates depended on the units of
+               endog, and, without a constant, on the units of exog.
         method : {"irls", "interior-point", "ip"}, optional
             The algorithm used to estimate the parameters, case
             insensitive:
@@ -253,6 +267,17 @@ class QuantReg(RegressionModel):
 
                ``cov_type`` is "robust" or "iid". It was "nonrobust" for
                both.
+
+            .. versionchanged:: 0.16.0
+
+               The estimates do not depend on the units of the columns of
+               exog. With a regressor in large units, such as income or GNP,
+               ``params`` and ``bse`` could be wrong, without a warning.
+
+            .. versionchanged:: 0.16.0
+
+               The estimates follow the units of endog. With small values of
+               endog, ``params`` could be wrong, without a warning.
 
         Notes
         -----
@@ -326,20 +351,23 @@ class QuantReg(RegressionModel):
 
         endog = self.endog
         exog = self.exog
-        exog_rank = np_matrix_rank(self.exog)
-        self.rank = exog_rank
+        # Iterate on an orthonormal basis of the columns of exog. The cross
+        # products of exog are numerically singular if a regressor is in
+        # large units, and pinv then drops directions of the parameters.
+        basis, to_params = ScaledLstsq(exog).orthonormal_basis()
+        self.rank = basis.shape[1]
         self.df_model = float(self.rank - self.k_constant)
         self.df_resid = self.nobs - self.rank
         if method in ("interior-point", "ip"):
-            if exog_rank < exog.shape[1]:
+            if self.rank < exog.shape[1]:
                 # Solve in the basis of the row space of exog, which gives the
                 # minimum norm solution like the pseudoinverse in IRLS.
-                basis = np.linalg.svd(exog, full_matrices=False)[2][:exog_rank].T
+                row_basis = np.linalg.svd(exog, full_matrices=False)[2][:self.rank].T
                 gamma, n_iter, history, converged = _fit_frisch_newton(
-                    endog, exog @ basis, q, max_iter, p_tol
+                    endog, exog @ row_basis, q, max_iter, p_tol
                 )
-                beta = basis @ gamma
-                history["params"] = [basis @ g for g in history["params"]]
+                beta = row_basis @ gamma
+                history["params"] = [row_basis @ g for g in history["params"]]
             else:
                 beta, n_iter, history, converged = _fit_frisch_newton(
                     endog, exog, q, max_iter, p_tol
@@ -360,7 +388,7 @@ class QuantReg(RegressionModel):
                 )
         else:  # method == "irls"
             n_iter = 0
-            xstar = exog
+            xstar = basis
 
             beta = np.ones(exog.shape[1])
             # TODO: better start, initial beta is used only for convergence check
@@ -375,24 +403,44 @@ class QuantReg(RegressionModel):
             #       # start with OLS
             #       beta = np.dot(np.linalg.pinv(exog), endog)
 
-            diff = 10
+            diff = np.inf
+            tol = 0.0
             cycle = False
 
             history = dict(params=[], mse=[])
-            while n_iter < max_iter and diff > p_tol and not cycle:
+            while n_iter < max_iter and diff > tol and not cycle:
                 n_iter += 1
                 beta0 = beta
-                xtx = np.dot(xstar.T, exog)
+                xtx = np.dot(xstar.T, basis)
                 xty = np.dot(xstar.T, endog)
-                beta = np.dot(pinv(xtx), xty)
+                beta = to_params @ np.dot(pinv(xtx), xty)
                 resid = endog - np.dot(exog, beta)
+                if n_iter == 1:
+                    # These are the OLS residuals. Their scale sets the unit of
+                    # the smallest residual and of the tolerance, which is 1 for
+                    # a scale between 10 and 1000.
+                    scale = _robust_scale(resid)
+                    top = np.max(np.abs(endog), initial=0.0)
+                    if scale <= 1e-10 * top:
+                        # exact fit, the residuals are rounding errors
+                        scale = top
+                    unit = max(min(scale / 10, 1.0), scale / 1000)
+                    clip, tol = 1e-6 * unit, p_tol * unit
 
-                mask = np.abs(resid) < 0.000001
-                resid[mask] = ((resid[mask] >= 0) * 2 - 1) * 0.000001
+                mask = np.abs(resid) < clip
+                resid[mask] = ((resid[mask] >= 0) * 2 - 1) * clip
                 resid = np.where(resid < 0, q * resid, (1 - q) * resid)
                 resid = np.abs(resid)
-                xstar = exog / resid[:, np.newaxis]
-                diff = np.max(np.abs(beta - beta0), initial=0.0)
+                xstar = basis / resid[:, np.newaxis]
+                # The first iteration is OLS, there is nothing to compare it with
+                if n_iter > 1:
+                    # The parameter of a column in large units changes by little,
+                    # so the change of the fitted values is checked too
+                    step = beta - beta0
+                    diff = max(
+                        np.max(np.abs(step), initial=0.0),
+                        np.sqrt(np.mean(np.dot(exog, step) ** 2)),
+                    )
                 history["params"].append(beta)
                 history["mse"].append(np.mean(resid * resid))
 
@@ -719,21 +767,26 @@ def _kernel_cov(
 
     fhat0 = 1.0 / (nobs * h) * np.sum(kernel(resid / h))
 
+    # The covariance of the parameters of an orthonormal basis of the columns
+    # of exog is mapped to the parameters of exog, see QuantReg.fit
+    basis, to_params = ScaledLstsq(exog).orthonormal_basis()
+
     if vcov == "robust":
         # Powell kernel sandwich: the density of the errors is estimated
         # at each observation, which allows it to depend on exog
         fhat = kernel(resid / h) / h
-        xfx = np.dot(exog.T * fhat[np.newaxis, :], exog)
+        xfx = np.dot(basis.T * fhat[np.newaxis, :], basis)
         if np.all(np.isfinite(xfx)):
             xfxi = pinv(xfx)
-            cov = q * (1 - q) * xfxi @ np.dot(exog.T, exog) @ xfxi
+            cov = q * (1 - q) * xfxi @ np.dot(basis.T, basis) @ xfxi
         else:
             # bandwidth is not defined, e.g. in very small samples
             cov = np.full(xfx.shape, np.nan)
     else:  # vcov == "iid"
-        cov = (1.0 / fhat0) ** 2 * q * (1 - q) * pinv(np.dot(exog.T, exog))
+        cov = (1.0 / fhat0) ** 2 * q * (1 - q) * pinv(np.dot(basis.T, basis))
 
-    return cov, 1.0 / fhat0, h
+    cov = to_params @ cov @ to_params.T
+    return cov, float(1.0 / fhat0), float(h)
 
 
 def _parzen(u):
@@ -759,6 +812,7 @@ kernels["par"] = _parzen
 # kernels['uni'] = lambda u: 1. / 2 * np.where(np.abs(u) <= 1, 1, 0)
 
 
+@_returns_python_scalars
 def hall_sheather(n, q, alpha=0.05):
     r"""
     Hall-Sheather bandwidth for the sparsity estimate
@@ -808,6 +862,7 @@ def hall_sheather(n, q, alpha=0.05):
     return h
 
 
+@_returns_python_scalars
 def bofinger(n, q):
     r"""
     Bofinger bandwidth for the sparsity estimate
@@ -854,6 +909,7 @@ def bofinger(n, q):
     return h
 
 
+@_returns_python_scalars
 def chamberlain(n, q, alpha=0.05):
     r"""
     Chamberlain bandwidth for the sparsity estimate
@@ -1123,6 +1179,22 @@ def _smoothed_check_deriv2(u, q, gamma):
     return ((u >= (q - 1) * gamma) & (u <= q * gamma)) / gamma
 
 
+def _majorization_decrease(resid, exog, q, eps=1e-6):
+    """
+    Decrease of the mean check loss that one majorization step still gives
+
+    Half the squared norm of the score of the check loss, with residuals
+    within `eps` of zero smoothed, in the metric of the quadratic majorizer of
+    Hunter and Lange (2000). It is close to zero at the minimum, where the
+    residuals that are zero get a large weight, and not where an optimizer
+    stopped short of it.
+    """
+    weights = 0.5 / (np.abs(resid) + eps)
+    score = exog.T @ (weights * resid + q - 0.5)
+    step = pinv((exog.T * weights) @ exog) @ score
+    return 0.5 * score @ step / resid.shape[0]
+
+
 class QuantRegSmoothed(GenericLikelihoodModel):
     """
     Quantile regression with a smoothed check function
@@ -1155,9 +1227,16 @@ class QuantRegSmoothed(GenericLikelihoodModel):
     the final estimate, and not the inverse Hessian.
 
     ``fit`` is converged if the mean check loss changed by at most 1e-6,
-    relative, in the last stage. The convergence flags of the optimizer in
-    each stage are not used, because they compare the score with an absolute
-    tolerance, and the objective is very curved for small ``gamma``.
+    relative, in the last stage, and if a majorization step (Hunter and Lange,
+    2000) from the estimate cannot lower it by more than 1e-4, relative. The
+    second condition detects an optimizer that stopped without reaching the
+    minimum. The convergence flags of the optimizer in each stage are not
+    used, because they compare the score with an absolute tolerance, and the
+    objective is very curved for small ``gamma``.
+
+    ``method="newton"`` usually fails: the Hessian of the smoothed objective
+    only includes the residuals in the quadratic band, and it is singular once
+    there are fewer of them than parameters.
 
     ``gamma_start`` and ``gamma_end`` of ``fit`` are relative to a robust
     scale of the starting residuals, the interquartile range divided by 1.349,
@@ -1169,6 +1248,12 @@ class QuantRegSmoothed(GenericLikelihoodModel):
     The bandwidth of the kernel covariance is scaled by the residuals, as in
     ``QuantReg.fit(bandwidth_scale="resid")``.
 
+    The optimizer works on standardized data, the residuals of the starting
+    values divided by their scale and an orthonormal basis of the columns of
+    exog, so that the estimate does not depend on the units of endog and exog.
+    ``mle_retvals`` and ``mle_settings`` of the results refer to this
+    standardized problem.
+
     The smoothed objective is not a log-likelihood, so ``llf``, ``aic`` and
     ``bic`` of the results are NaN.
 
@@ -1176,6 +1261,9 @@ class QuantRegSmoothed(GenericLikelihoodModel):
     ----------
     * Chen, C. (2007). A finite smoothing algorithm for quantile regression.
       Journal of Computational and Graphical Statistics 16(1): 136-164.
+    * Hunter, D. R. and Lange, K. (2000). Quantile regression via an MM
+      algorithm. Journal of Computational and Graphical Statistics 9(1):
+      60-77.
     * Powell, J. L. (1991). Estimation of monotonic regression models under
       quantile restrictions. In Nonparametric and Semiparametric Methods in
       Econometrics, ed. W. Barnett, J. Powell and G. Tauchen, 357-384.
@@ -1199,7 +1287,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         super().initialize()
         # GenericLikelihoodModel assumes a constant, which makes the results
         # warn about df_model when exog has none
-        rank = np_matrix_rank(self.exog)
+        rank = column_scaled_rank(self.exog)
         self.df_model = float(rank - self.k_constant)
         self.df_resid = float(self.exog.shape[0] - rank)
 
@@ -1403,38 +1491,58 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         if not np.all(np.isfinite(params)):
             raise ValueError("start_params must be finite")
 
-        scale = _robust_scale(self._resid(params))
+        start = params
+        scale = _robust_scale(self._resid(start))
+        # The optimizer fails if the columns of exog or the parameters have
+        # very different magnitudes, so it works on standardized data
+        basis, to_params = ScaledLstsq(self.exog).orthonormal_basis()
+        basis *= np.sqrt(basis.shape[0])
+        to_params = to_params * (np.sqrt(basis.shape[0]) * scale)
+        std_model = QuantRegSmoothed(self._resid(start) / scale, basis, q=self.q)
+        coef = np.zeros(basis.shape[1])
         # The number of stages depends only on the arguments, so that rounding
         # in scale cannot add a stage on some platforms
         ratio = np.log(gamma_start / gamma_end) / np.log(shrink)
         n_stages = 1 + max(int(np.ceil(ratio - 1e-9)), 0)
-        check_loss = self._check_loss(params)
+        check_loss = std_model._check_loss(coef)
         for stage in range(n_stages):
             if stage == n_stages - 1:
-                gamma = gamma_end * scale
+                gamma = gamma_end
             else:
-                gamma = gamma_start / shrink**stage * scale
-            self.gamma = gamma
+                gamma = gamma_start / shrink**stage
+            std_model.gamma = gamma
             with warnings.catch_warnings():
                 # convergence is checked after the last stage, see below
                 warnings.simplefilter("ignore", ConvergenceWarning)
-                res = super().fit(
-                    start_params=params,
+                res = super(QuantRegSmoothed, std_model).fit(
+                    start_params=coef,
                     method=method,
                     maxiter=maxiter,
                     disp=disp,
                     skip_hessian=True,
                     **kwargs,
                 )
-            params = res.params
-            check_loss_prev, check_loss = check_loss, self._check_loss(params)
+            coef = res.params
+            check_loss_prev, check_loss = check_loss, std_model._check_loss(coef)
+        params = start + to_params @ coef
+        self.gamma = gamma * scale
 
-        # The optimizer's flags are not used, see Notes
-        converged = bool(abs(check_loss - check_loss_prev) <= 1e-6 * check_loss)
+        # The optimizer's flags are not used, see Notes. A stable loss alone
+        # also holds if the optimizer does not move. The loss of std_model is
+        # zero for an exact fit, which the last term allows for.
+        decrease = _majorization_decrease(
+            std_model._resid(coef), std_model.exog, self.q
+        )
+        converged = bool(
+            abs(check_loss - check_loss_prev) <= 1e-6 * check_loss
+            and decrease <= 1e-4 * check_loss + 1e-6
+        )
         if not converged:
             warnings.warn(
-                "The mean check loss changed by more than 1e-6 (relative) in "
-                "the last stage. Check mle_retvals.",
+                "The smoothed quantile regression did not converge: the mean "
+                "check loss changed by more than 1e-6 (relative) in the last "
+                "stage, or it can be lowered by more than 1e-4 (relative). Use "
+                "another method, or increase maxiter.",
                 ConvergenceWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
@@ -1456,7 +1564,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         mlefit.cov_kwds = {"description": _VCOV_DESCRIPTIONS[vcov]}
         results = QuantRegSmoothedResults(self, mlefit)
         results.q = self.q
-        results.gamma = gamma
+        results.gamma = float(self.gamma)
         results.n_stages = n_stages
         results.sparsity = sparsity
         results.bandwidth = h

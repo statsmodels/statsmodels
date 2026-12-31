@@ -324,7 +324,7 @@ class LeastSquares(RobustNorm):
 
                 \rho(z) = \frac{z^2}{2}
         """
-        z = np.asarray(z)
+        z = array_like(z, "z", dtype=np.floating, mindim=0)
         return z**2 * 0.5
 
     def psi(self, z):
@@ -348,7 +348,7 @@ class LeastSquares(RobustNorm):
                 \psi(z) = z
         """
 
-        return np.asarray(z)
+        return np.asarray(z)[()]
 
     def weights(self, z):
         r"""
@@ -372,7 +372,7 @@ class LeastSquares(RobustNorm):
         """
 
         z = np.asarray(z)
-        return np.ones(z.shape, np.float64)
+        return np.ones(z.shape, np.float64)[()]
 
     def psi_deriv(self, z):
         r"""
@@ -397,7 +397,7 @@ class LeastSquares(RobustNorm):
         Used to estimate the robust covariance matrix.
         """
         z = np.asarray(z)
-        return np.ones(z.shape, np.float64)
+        return np.ones(z.shape, np.float64)[()]
 
 
 class HuberT(RobustNorm):
@@ -682,7 +682,6 @@ class RamsayE(RobustNorm):
         --------
         This needs to wipe cached attributes that depend on the parameter.
         """
-        # todo : change default to inplace=False, when tools are fixed
         if inplace:
             self.a = _check_positive(c, "a")
             return self
@@ -1622,7 +1621,6 @@ class TukeyBiweight(RobustNorm):
         --------
         This needs to wipe cached attributes that depend on the parameter.
         """
-        # todo : change default to inplace=False, when tools are fixed
         if inplace:
             self.c = _check_positive(c, "c")
             return self

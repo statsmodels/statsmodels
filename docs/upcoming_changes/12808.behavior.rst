@@ -1,0 +1,5 @@
+- ``ETSModel.fit`` and the Holt-Winters ``fit`` methods optimize the initial
+  states divided by a scale of the data. Before, the estimates depended on the
+  units of the data, and fits of data with large values often stopped far from
+  the optimum while reporting convergence. Estimates change. Optimizer
+  tolerances apply to the divided values. :pr:`12808`

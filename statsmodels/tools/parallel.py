@@ -55,8 +55,10 @@ def parallel_func(func, n_jobs, verbose=5):
     >>> from math import sqrt
     >>> from statsmodels.tools.parallel import parallel_func
     >>> parallel, p_func, n_jobs = parallel_func(sqrt, n_jobs=-1, verbose=0)
-    >>> print(n_jobs)
+    >>> n_jobs >= 1  # the number of CPUs
+    True
     >>> parallel(p_func(i**2) for i in range(10))
+    [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
 
     """
     try:

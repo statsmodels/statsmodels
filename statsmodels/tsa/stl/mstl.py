@@ -117,12 +117,12 @@ class MSTL:
     >>> import matplotlib.pyplot as plt
     >>> import pandas as pd
     >>> pd.plotting.register_matplotlib_converters()
-    >>> np.random.seed(0)
+    >>> rng = np.random.default_rng(12345)
     >>> t = np.arange(1, 1000)
     >>> trend = 0.0001 * t ** 2 + 100
     >>> daily_seasonality = 5 * np.sin(2 * np.pi * t / 24)
     >>> weekly_seasonality = 10 * np.sin(2 * np.pi * t / (24 * 7))
-    >>> noise = np.random.randn(len(t))
+    >>> noise = rng.standard_normal(len(t))
     >>> y = trend + daily_seasonality + weekly_seasonality + noise
     >>> index = pd.date_range(start='2000-01-01', periods=len(t), freq='h')
     >>> data = pd.DataFrame(data=y, index=index)
@@ -132,7 +132,7 @@ class MSTL:
 
     >>> from statsmodels.tsa.seasonal import MSTL
     >>> res = MSTL(data, periods=(24, 24*7)).fit()
-    >>> res.plot()
+    >>> fig = res.plot()
     >>> plt.tight_layout()
     >>> plt.show()
 

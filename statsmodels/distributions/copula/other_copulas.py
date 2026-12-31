@@ -100,7 +100,7 @@ class IndependenceCopula(Copula):
             Copula pdf evaluated at points ``u``. Constant equal to 1.
         """
         u = np.asarray(u)
-        return np.ones(u.shape[:-1])
+        return np.ones(u.shape[:-1])[()]
 
     def cdf(self, u, args=()):
         """Cumulative distribution function of the independence copula.
@@ -157,13 +157,17 @@ def rvs_kernel(sample, size, bw=1, k_func=None, return_extras=False, rng=None):
         Number of observations to simulate.
     bw : float, optional
         Bandwidth for Beta sampling. The beta copula corresponds to a kernel
-        estimate of the distribution. bw=1 corresponds to the empirical beta
-        copula. A small bandwidth like bw=0.001 corresponds to small noise
-        added to the empirical distribution. Larger bw, e.g., bw=10 corresponds
-        to kernel estimate with more smoothing.
+        estimate of the distribution. A value x of a selected observation is
+        replaced by a draw from Beta(x / bw, (1 - x) / bw + 1). If `sample`
+        are the ranks divided by nobs, then ``bw=1 / nobs`` corresponds to the
+        empirical beta copula. A small bandwidth like bw=0.001 corresponds to
+        small noise added to the empirical distribution. A larger bandwidth
+        smooths more, but the mean of a draw is x / (1 + bw). With the
+        default, bw=1, the margins are far from uniform and much of the
+        dependence of the sample is lost.
     k_func : callable, optional
         The default kernel function is currently a beta function with 1 added
-        to the first beta parameter.
+        to the second beta parameter.
     return_extras : bool, optional
         If this is False, then only the random sample will be returned.
         If true, then extra information is returned that is mainly of interest

@@ -26,6 +26,7 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.iolib import summary2
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, match_by_labels, string_like
 from statsmodels.tools.rng_qrng import check_random_state
 
@@ -154,6 +155,7 @@ class RegressionFDR:
         df["FDR"] = self.fdr
         self.fdr_df = df
 
+    @_returns_python_scalars
     def threshold(self, tfdr):
         r"""
         Return the threshold statistic for a given target FDR

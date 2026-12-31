@@ -52,6 +52,7 @@ import numpy as np
 from scipy import stats
 
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, float_like
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
@@ -189,12 +190,12 @@ class OaxacaBlinder:
         endog_s = endog_s[:, 1]
         self.endog = endog[:, 1]
 
-        self.gap = endog_f.mean() - endog_s.mean()
+        self.gap = float(endog_f.mean() - endog_s.mean())
 
         if swap and self.gap < 0:
             endog_f, endog_s = endog_s, endog_f
             exog_f, exog_s = exog_s, exog_f
-            self.gap = endog_f.mean() - endog_s.mean()
+            self.gap = float(endog_f.mean() - endog_s.mean())
             bi[0], bi[1] = bi[1], bi[0]
 
         self.bi = bi
@@ -228,6 +229,7 @@ class OaxacaBlinder:
         self.unexplained = None
         self.explained = None
 
+    @_returns_python_scalars
     def variance(self, decomp_type, n=5000, conf=None):
         """
         A helper function to calculate the variance/std
@@ -451,10 +453,15 @@ class OaxacaBlinder:
         self.submitted_conf = conf
         self.submitted_weight = None
         std_val = None
-        self.endow_eff = (self.exog_f_mean - self.exog_s_mean) @ self._s_model.params
-        self.coef_eff = self.exog_s_mean @ (self._f_model.params - self._s_model.params)
-        self.int_eff = (self.exog_f_mean - self.exog_s_mean) @ (
-            self._f_model.params - self._s_model.params
+        self.endow_eff = float(
+            (self.exog_f_mean - self.exog_s_mean) @ self._s_model.params
+        )
+        self.coef_eff = float(
+            self.exog_s_mean @ (self._f_model.params - self._s_model.params)
+        )
+        self.int_eff = float(
+            (self.exog_f_mean - self.exog_s_mean)
+            @ (self._f_model.params - self._s_model.params)
         )
 
         if std:
@@ -617,10 +624,11 @@ class OaxacaBlinder:
             )
             self.t_params = np.delete(self._t_model.params, self.bifurcate)
 
-        self.unexplained = (
+        self.unexplained = float(
             self.exog_f_mean @ (self._f_model.params - self.t_params)
-        ) + (self.exog_s_mean @ (self.t_params - self._s_model.params))
-        self.explained = (self.exog_f_mean - self.exog_s_mean) @ self.t_params
+            + self.exog_s_mean @ (self.t_params - self._s_model.params)
+        )
+        self.explained = float((self.exog_f_mean - self.exog_s_mean) @ self.t_params)
 
         if std:
             std_val = self.variance(2)

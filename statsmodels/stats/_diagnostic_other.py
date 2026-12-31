@@ -156,7 +156,11 @@ import numpy as np
 from scipy import stats
 
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import (
+    _python_scalar,
+    _returns_python_scalars,
+    cache_readonly,
+)
 from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
@@ -172,7 +176,7 @@ class ResultsGeneric:
     """
 
     def __init__(self, **kwds):
-        self.__dict__.update(kwds)
+        self.__dict__.update({k: _python_scalar(v) for k, v in kwds.items()})
 
 
 class TestResults(ResultsGeneric):
@@ -319,11 +323,7 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
     mean_deriv = array_like(mean_deriv, "mean_deriv", ndim=2, optional=True)
 
     # test omitted
-    try:
-        lin_pred = res.predict(which="linear")
-    except TypeError:
-        # TODO: Standardized to which="linear" and remove linear kwarg
-        lin_pred = res.predict(linear=True)
+    lin_pred = res.predict(which="linear")
     dm_incl = dm(x, lin_pred)
     if x2 is not None:
         dm_excl = dm(x2, lin_pred)
@@ -369,6 +369,7 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
     return tres
 
 
+@_returns_python_scalars
 def cm_test_robust(resid, resid_deriv, instruments, weights=1):
     """
     Score/lagrange multiplier of Wooldridge
@@ -457,6 +458,7 @@ def cm_test_robust(resid, resid_deriv, instruments, weights=1):
     return stat, pval, stat2
 
 
+@_returns_python_scalars
 def lm_robust(score, constraint_matrix, score_deriv_inv, cov_score, cov_params=None):
     """
     General formula for score/LM test
@@ -519,6 +521,7 @@ def lm_robust(score, constraint_matrix, score_deriv_inv, cov_score, cov_params=N
     return lm_stat  # , lm_stat2
 
 
+@_returns_python_scalars
 def lm_robust_subset(
     score, k_constraints, score_deriv=None, cov_score=None, *, score_deriv_inv=None
 ):
@@ -635,6 +638,7 @@ def lm_robust_subset(
     return lm_stat, pval  # , lm_stat2
 
 
+@_returns_python_scalars
 def lm_robust_subset_parts(
     score,
     k_constraints,
@@ -711,6 +715,7 @@ def lm_robust_subset_parts(
     return lm_stat, pval
 
 
+@_returns_python_scalars
 def lm_robust_reparameterized(score, params_deriv, score_deriv, cov_score):
     """
     Robust generalized score test for transformed parameters
@@ -886,6 +891,7 @@ def conditional_moment_test_generic(
     return res
 
 
+@_returns_python_scalars
 def conditional_moment_test_regression(
     mom_test,
     mom_test_deriv=None,
@@ -984,7 +990,58 @@ def conditional_moment_test_regression(
     return statistic, pval
 
 
-class CMTNewey:
+class _CMTBase:
+    """
+    Tests of the moment constraints, shared by CMTNewey and CMTTauchen
+
+    Subclasses define `moments_constraint` and `cov_mom_constraints`.
+    """
+
+    @cache_readonly
+    def rank_cov_mom_constraints(self):
+        return np.linalg.matrix_rank(self.cov_mom_constraints)
+
+    def ztest(self):
+        """
+        Statistic and p-value of separate moment test
+
+        currently two sided test only
+
+        Returns
+        -------
+        stat : ndarray
+            z-statistics for each moment.
+        pval : ndarray
+            two-sided p-values based on the normal distribution.
+
+        Notes
+        -----
+        TODO: This can use generic ztest/ttest features and return
+        ContrastResults
+        """
+        diff = self.moments_constraint
+        bse = np.sqrt(np.diag(self.cov_mom_constraints))
+
+        # Newey uses a generalized inverse
+        stat = diff / bse
+        pval = stats.norm.sf(np.abs(stat)) * 2
+        return stat, pval
+
+    @cache_readonly
+    def chisquare(self):
+        """statistic, p-value and degrees of freedom of joint moment test"""
+        diff = self.moments_constraint
+        cov = self.cov_mom_constraints
+
+        # Newey uses a generalized inverse
+        stat = diff.T.dot(np.linalg.pinv(cov).dot(diff))
+        # df is the rank, which allows for redundant moment constraints
+        df = self.rank_cov_mom_constraints
+        pval = stats.chi2.sf(stat, df)  # Theorem 1
+        return stat, pval, df
+
+
+class CMTNewey(_CMTBase):
     """
     Generic moment test for GMM
 
@@ -1113,50 +1170,8 @@ class CMTNewey:
 
         return transf.dot(self.asy_cov_moments).dot(transf.T)
 
-    @cache_readonly
-    def rank_cov_mom_constraints(self):
-        return np.linalg.matrix_rank(self.cov_mom_constraints)
 
-    def ztest(self):
-        """
-        Statistic and p-value of separate moment test
-
-        currently two sided test only
-
-        Returns
-        -------
-        stat : ndarray
-            z-statistics for each moment.
-        pval : ndarray
-            two-sided p-values based on the normal distribution.
-
-        Notes
-        -----
-        TODO: This can use generic ztest/ttest features and return
-        ContrastResults
-        """
-        diff = self.moments_constraint
-        bse = np.sqrt(np.diag(self.cov_mom_constraints))
-
-        # Newey uses a generalized inverse
-        stat = diff / bse
-        pval = stats.norm.sf(np.abs(stat)) * 2
-        return stat, pval
-
-    @cache_readonly
-    def chisquare(self):
-        """statistic, p-value and degrees of freedom of joint moment test"""
-        diff = self.moments_constraint
-        cov = self.cov_mom_constraints
-
-        # Newey uses a generalized inverse
-        stat = diff.T.dot(np.linalg.pinv(cov).dot(diff))
-        df = self.rank_cov_mom_constraints
-        pval = stats.chi2.sf(stat, df)  # Theorem 1
-        return stat, pval, df
-
-
-class CMTTauchen:
+class CMTTauchen(_CMTBase):
     """
     Generic moment tests or conditional moment tests for Quasi-MLE
 
@@ -1190,6 +1205,8 @@ class CMTTauchen:
         self.score = score
         self.score_deriv = score_deriv
         self.moments = moments
+        # moments are already the moment constraints
+        self.moments_constraint = moments
         self.moments_deriv = moments_deriv
         self.cov_moments_all = cov_moments
 
@@ -1211,48 +1228,3 @@ class CMTTauchen:
     @cache_readonly
     def cov_mom_constraints(self):
         return self.cov_params_all[self.k_params :, self.k_params :]
-
-    @cache_readonly
-    def rank_cov_mom_constraints(self):
-        return np.linalg.matrix_rank(self.cov_mom_constraints)
-
-    # TODO: not DRY, just copied from CMTNewey
-    def ztest(self):
-        """
-        Statistic and p-value of separate moment test
-
-        currently two sided test only
-
-        Returns
-        -------
-        stat : ndarray
-            z-statistics for each moment.
-        pval : ndarray
-            two-sided p-values based on the normal distribution.
-
-        Notes
-        -----
-        TODO: This can use generic ztest/ttest features and return
-        ContrastResults
-        """
-        diff = self.moments
-        bse = np.sqrt(np.diag(self.cov_mom_constraints))
-
-        # Newey uses a generalized inverse
-        stat = diff / bse
-        pval = stats.norm.sf(np.abs(stat)) * 2
-        return stat, pval
-
-    @cache_readonly
-    def chisquare(self):
-        """statistic, p-value and degrees of freedom of joint moment test"""
-        diff = self.moments  # moments are already the moment constraints
-        cov = self.cov_mom_constraints
-
-        # Newey uses a generalized inverse, we use it also here
-        stat = diff.T.dot(np.linalg.pinv(cov).dot(diff))
-        # df = self.k_moments_test
-        # We allow for redundant mom_constraints:
-        df = self.rank_cov_mom_constraints
-        pval = stats.chi2.sf(stat, df)
-        return stat, pval, df

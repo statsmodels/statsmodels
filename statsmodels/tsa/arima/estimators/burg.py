@@ -63,12 +63,6 @@ def burg(endog, ar_order=0, demean=True):
     spec = SARIMAXSpecification(endog, ar_order=ar_order)
     endog = spec.endog
 
-    # Workaround for statsmodels.tsa.stattools.pacf_burg which does not work
-    # on integer input
-    # TODO: remove when possible
-    if np.issubdtype(endog.dtype, np.dtype(int)):
-        endog = endog * 1.0
-
     if not spec.is_ar_consecutive:
         raise ValueError("Burg estimation unavailable for models with"
                          " seasonal or otherwise non-consecutive AR orders.")

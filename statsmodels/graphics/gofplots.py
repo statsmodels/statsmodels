@@ -151,8 +151,9 @@ class ProbPlot:
 
     >>> # example 5
     >>> import numpy as np
-    >>> x = np.random.normal(loc=8.25, scale=2.75, size=37)
-    >>> y = np.random.normal(loc=8.75, scale=3.25, size=37)
+    >>> rng = np.random.default_rng(12345)
+    >>> x = rng.normal(loc=8.25, scale=2.75, size=37)
+    >>> y = rng.normal(loc=8.75, scale=3.25, size=37)
     >>> pp_x = sm.ProbPlot(x, fit=True)
     >>> pp_y = sm.ProbPlot(y, fit=True)
     >>> fig = pp_x.qqplot(line="45", other=pp_y)
@@ -164,8 +165,8 @@ class ProbPlot:
     size of the first by interpolation
 
     >>> # example 6
-    >>> x = np.random.normal(loc=8.25, scale=2.75, size=37)
-    >>> y = np.random.normal(loc=8.75, scale=3.25, size=57)
+    >>> x = rng.normal(loc=8.25, scale=2.75, size=37)
+    >>> y = rng.normal(loc=8.75, scale=3.25, size=57)
     >>> pp_x = sm.ProbPlot(x, fit=True)
     >>> pp_y = sm.ProbPlot(y, fit=True)
     >>> fig = pp_x.qqplot(line="45", other=pp_y)
@@ -180,14 +181,14 @@ class ProbPlot:
     sorted samples from the first.
 
     >>> # example 7
-    >>> x = np.random.normal(loc=8.25, scale=2.75, size=37)
-    >>> y = np.random.normal(loc=8.75, scale=3.25, size=57)
+    >>> x = rng.normal(loc=8.25, scale=2.75, size=37)
+    >>> y = rng.normal(loc=8.75, scale=3.25, size=57)
     >>> pp_x = sm.ProbPlot(x, fit=True)
     >>> pp_y = sm.ProbPlot(y, fit=True)
-    >>> pp_y.ppplot(line="45", other=pp_x)
-    >>> plt.title("Ex. 7A- ppplot - compare two sample sets, other=pp_x")
-    >>> pp_x.ppplot(line="45", other=pp_y)
-    >>> plt.title("Ex. 7B- ppplot - compare two sample sets, other=pp_y")
+    >>> fig = pp_y.ppplot(line="45", other=pp_x)
+    >>> h = plt.title("Ex. 7A- ppplot - compare two sample sets, other=pp_x")
+    >>> fig = pp_x.ppplot(line="45", other=pp_y)
+    >>> h = plt.title("Ex. 7B- ppplot - compare two sample sets, other=pp_y")
     >>> plt.show()
 
     The following plot displays some options, follow the link to see the
@@ -812,11 +813,12 @@ def qqplot_2samples(
     >>> import numpy as np
     >>> import matplotlib.pyplot as plt
     >>> from statsmodels.graphics.gofplots import qqplot_2samples
-    >>> x = np.random.normal(loc=8.5, scale=2.5, size=37)
-    >>> y = np.random.normal(loc=8.0, scale=3.0, size=37)
+    >>> rng = np.random.default_rng(12345)
+    >>> x = rng.normal(loc=8.5, scale=2.5, size=37)
+    >>> y = rng.normal(loc=8.0, scale=3.0, size=37)
     >>> pp_x = sm.ProbPlot(x)
     >>> pp_y = sm.ProbPlot(y)
-    >>> qqplot_2samples(pp_x, pp_y)
+    >>> fig = qqplot_2samples(pp_x, pp_y)
     >>> plt.show()
 
     .. plot:: plots/graphics_gofplots_qqplot_2samples.py
@@ -901,9 +903,9 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
     >>> x = foodexp.data["foodexp"]
     >>> y = foodexp.data["income"]
     >>> ax = plt.subplot(111)
-    >>> plt.scatter(x, y)
-    >>> ax.set_xlabel("foodexp")
-    >>> ax.set_ylabel("income")
+    >>> points = plt.scatter(x, y)
+    >>> xlabel = ax.set_xlabel("foodexp")
+    >>> ylabel = ax.set_ylabel("income")
     >>> qqline(ax, "r", x, y)
     >>> plt.show()
 
