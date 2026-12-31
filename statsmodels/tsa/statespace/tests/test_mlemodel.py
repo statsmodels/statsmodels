@@ -1465,6 +1465,41 @@ def test_diagnostics_nile_durbinkoopman():
     assert_allclose(actual, [0.61], atol=1e-2)
 
 
+# h: (statistic, p-values of the alternatives two-sided, increasing, decreasing)
+BREAKVAR_NILE_R = {
+    33: (
+        0.612958710402211,
+        [0.165005248706974, 0.917497375646513, 0.0825026243534871],
+    ),
+    20: (
+        0.684773227926143,
+        [0.404412764584459, 0.79779361770777, 0.20220638229223],
+    ),
+}
+
+
+@pytest.mark.parametrize("h", list(BREAKVAR_NILE_R))
+def test_heteroskedasticity_nile_r(h):
+    # KFAS and lmtest::gqtest, see results/test_breakvar_nile.R
+    mod = sarimax.SARIMAX(
+        nile.data.load_pandas().data["volume"],
+        order=(0, 1, 0),
+        measurement_error=True,
+        use_exact_diffuse=True,
+    )
+    res = mod.smooth([15099.0, 1469.1])
+    statistic, pvalues = BREAKVAR_NILE_R[h]
+    # The default is a third of the 99 residuals
+    kwargs = {} if h == 33 else {"subset_length": h}
+    for alternative, pvalue in zip(
+        ["two-sided", "increasing", "decreasing"], pvalues, strict=True
+    ):
+        actual = res.test_heteroskedasticity("breakvar", alternative, **kwargs)[0]
+        # statsmodels inverts the ratio if the alternative is a decrease
+        stat = 1 / statistic if alternative == "decreasing" else statistic
+        assert_allclose(actual, [stat, pvalue], rtol=1e-8)
+
+
 @pytest.mark.smoke
 def test_prediction_results():
     # Just smoke tests for the PredictionResults class, which is copied from
