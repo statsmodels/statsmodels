@@ -26,7 +26,7 @@ from pandas.testing import assert_frame_equal
 import pytest
 from scipy import stats
 
-from statsmodels.datasets import macrodata, randhie, sunspots
+from statsmodels.datasets import longley, macrodata, randhie, sunspots
 from statsmodels.discrete.count_model import ZeroInflatedPoisson
 from statsmodels.discrete.discrete_model import (
     Logit,
@@ -4075,6 +4075,62 @@ def test_recursive_residuals_whitened(kind, sort):
         assert_allclose(result[1][-1], res.params, rtol=1e-8)
     hc = smsdia.linear_harvey_collier(res, order_by=order_by)
     assert_allclose(hc, smsdia.linear_harvey_collier(ref), rtol=1e-7)
+
+
+@pytest.mark.parametrize(
+    "columns, stat, df",
+    [
+        (["GNP", "ARMED", "YEAR"], -1.3587432119975165, 11),
+        (["GNPDEFL", "GNP", "UNEMP", "ARMED", "POP", "YEAR"], -0.6429816053084888, 8),
+    ],
+)
+def test_harvey_collier_longley(columns, stat, df):
+    # The t statistic of the recursive residuals of the Longley data,
+    # computed with exact rational arithmetic. It was -0.567 for the first
+    # model
+    data = longley.load_pandas().data
+    res = OLS(data["TOTEMP"], add_constant(data[columns])).fit()
+    hc = smsdia.linear_harvey_collier(res)
+    assert_allclose(hc[0], stat, rtol=1e-9)
+    assert_allclose(hc[1], 2 * stats.t.sf(abs(stat), df), rtol=1e-9)
+
+
+@pytest.mark.parametrize("lamda", [0.0, 1.0])
+def test_recursive_olsresiduals_large_units(lamda):
+    # The recursive estimates and residuals are those of (ridge) least squares
+    # on the expanding sample, computed here with columns scaled to unit norm
+    data = macrodata.load_pandas().data
+    exog = add_constant(data[["year", "realgdp", "tbilrate"]]).to_numpy()
+    endog = data["realcons"].to_numpy()
+    res = OLS(endog, exog).fit()
+    result = smsdia.recursive_olsresiduals(res, skip=8, lamda=lamda)
+
+    scale = np.linalg.norm(exog, axis=0)
+    ridge = np.sqrt(lamda) * np.eye(4) / scale
+    params, resid = [], []
+    for t in range(8, len(endog) + 1):
+        x = np.vstack([exog[:t] / scale, ridge])
+        q, r = np.linalg.qr(x)
+        beta = np.linalg.solve(r, q.T @ np.r_[endog[:t], np.zeros(4)]) / scale
+        params.append(beta)
+        if t < len(endog):
+            v = np.linalg.solve(r.T, exog[t] / scale)
+            resid.append((endog[t] - exog[t] @ beta) / np.sqrt(1 + v @ v))
+
+    assert_allclose(result[1][7:], params, rtol=1e-7)
+    assert_allclose(result[4][8:], resid, rtol=1e-7)
+
+
+def test_recursive_olsresiduals_units():
+    # The units of the regressors only change those of the estimates
+    data = macrodata.load_pandas().data
+    exog = add_constant(data[["realgdp", "realdpi", "tbilrate"]])
+    units = np.array([1, 1e9, 1, 1e-6])
+    res = smsdia.recursive_olsresiduals(OLS(data["realcons"], exog).fit())
+    res_units = smsdia.recursive_olsresiduals(OLS(data["realcons"], exog * units).fit())
+    assert_allclose(res_units[1][3:] * units, res[1][3:], rtol=1e-8)
+    for i in [0, 2, 3, 4]:
+        assert_allclose(res_units[i][4:], res[i][4:], rtol=1e-8)
 
 
 def test_goldfeldquandt_perfect_fit_first_subsample():

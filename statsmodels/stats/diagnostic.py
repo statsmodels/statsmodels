@@ -32,6 +32,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import stats
+from scipy.linalg import solve_triangular
 
 from statsmodels.regression.linear_model import GLS, OLS, WLS, RegressionResultsWrapper
 from statsmodels.stats._adnorm import anderson_statistic, normal_ad
@@ -2277,6 +2278,12 @@ def linear_harvey_collier(res, order_by=None, skip=None):
         ``WLS``, the ``sigma`` of ``GLS`` and the autocorrelation of
         ``GLSAR`` results. The statistic and the p-value change for these
         results.
+
+    .. versionchanged:: 0.16.0
+
+        The recursive residuals are accurate for large or nearly collinear
+        regressors, see
+        :func:`~statsmodels.stats.diagnostic.recursive_olsresiduals`.
     """
     # I think this has different ddof than
     # B.H. Baltagi, Econometrics, 2011, chapter 8
@@ -2724,10 +2731,19 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     the inverse of the X'X matrix and does not require matrix inversion during
     updating. looks efficient but no timing
 
+    The inverse is updated for a triangular transformation of the parameters,
+    which makes the regressors orthonormal in the initial window.
+
     The recursion starts from the inverse of the initial window crossprod
     (plus Ridge weight ``lamda``), falling back to its pseudo-inverse when
     that matrix is rank deficient, e.g. due to duplicated rows in the
     initial window.
+
+    .. versionchanged:: 0.16.0
+
+        The inverse of X'X was updated for the regressors as they are, so that
+        the returned values were inaccurate for large or nearly collinear
+        regressors, such as a year or a level in dollars next to a constant.
 
     Confidence interval in Greene and Brown, Durbin and Evans is the same as
     in Ploberger after a little bit of algebra.
@@ -2766,10 +2782,26 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     rypred = np.nan * np.zeros(nobs)
     rvarraw = np.nan * np.zeros(nobs)
 
+    # add Ridge to start (not in jplv)
+    penalty = lamda * np.eye(nvars)
+    initial = x[:skip]
+    if lamda > 0:
+        initial = np.vstack([initial, np.sqrt(lamda) * np.eye(nvars)])
+    # Run the recursion for the parameters basis @ beta, whose regressors are
+    # orthonormal in the initial window (with the Ridge rows). Forming and
+    # updating (X'X)^{-1} for large or nearly collinear regressors lost
+    # precision. A rank deficient window is left as it is.
+    basis = None
+    norms = np.linalg.norm(initial, axis=0)
+    if np.all(norms > 0) and np.linalg.matrix_rank(initial / norms) == nvars:
+        basis = np.linalg.qr(initial, mode="r")
+        x = solve_triangular(basis, x.T, trans="T", check_finite=False).T
+        inverse = solve_triangular(basis, np.eye(nvars))
+        penalty = lamda * inverse.T @ inverse
+
     x0 = x[:skip]
     y0 = y[:skip]
-    # add Ridge to start (not in jplv)
-    xtx0 = np.dot(x0.T, x0) + lamda * np.eye(nvars)
+    xtx0 = np.dot(x0.T, x0) + penalty
     if np.linalg.matrix_rank(xtx0) < nvars:
         # Rank-deficient initial window, e.g. because with skip = nvars a
         # single duplicated row (discrete or discretized regressors)
@@ -2807,6 +2839,8 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
         rparams[i] = beta
         rvarraw[i] = np.squeeze(ft)
 
+    if basis is not None:
+        rparams = solve_triangular(basis, rparams.T, check_finite=False).T
     rresid_scaled = rresid / np.sqrt(rvarraw)  # N(0,sigma2) distributed
     nrr = nobs - skip
     # sigma2 = rresid_scaled[skip-1:].var(ddof=1)  # var or sum of squares ?
