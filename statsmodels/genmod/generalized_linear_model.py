@@ -800,6 +800,13 @@ class GLM(base.LikelihoodModel):
         hessian_factor : ndarray, 1d
             A 1d weight vector used in the calculation of the Hessian.
             The hessian is obtained by `-(exog.T * hessian_factor).dot(exog)`
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The weight of an observation with zero ``freq_weights`` or
+           ``var_weights`` is zero with ``observed=True``. It was nan.
         """
 
         # calculating eim_factor
@@ -823,8 +830,12 @@ class GLM(base.LikelihoodModel):
         tmp += self.family.variance.deriv(mu) * self.family.link.deriv(mu)
 
         tmp = score_factor * tmp
-        # correct for duplicatee iweights in oim_factor and score_factor
-        tmp /= self.iweights * self.n_trials
+        # correct for duplicatee iweights in oim_factor and score_factor,
+        # both are zero for an observation with zero weight
+        prior_weights = self.iweights * self.n_trials
+        tmp = np.divide(
+            tmp, prior_weights, out=np.zeros_like(tmp), where=prior_weights != 0
+        )
         oim_factor = eim_factor * (1 + tmp)
 
         if not scale == 1:

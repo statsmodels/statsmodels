@@ -1557,6 +1557,69 @@ def test_zero_df_resid_raises(scale):
     assert np.all(np.isfinite(res.bse))
 
 
+@pytest.mark.parametrize("weights_name", ["freq_weights", "var_weights"])
+@pytest.mark.parametrize(
+    "family",
+    [
+        sm.families.Gaussian(),
+        sm.families.Poisson(),
+        sm.families.Gamma(sm.families.links.Log()),
+    ],
+)
+def test_zero_weight_observed_hessian(family, weights_name):
+    # the observed hessian was nan with a zero in the weights
+    rng = np.random.default_rng(20261231)
+    exog = sm.add_constant(rng.normal(size=(60, 2)))
+    mean = np.exp(exog @ [0.2, 0.5, -0.3])
+    endog = rng.poisson(mean) + rng.uniform(0.5, 1.0, size=60)
+    if isinstance(family, sm.families.Poisson):
+        endog = np.floor(endog)
+    weights = rng.integers(1, 4, size=60).astype(float)
+    weights[[3, 30, 47]] = 0
+    keep = weights > 0
+
+    mod = GLM(endog, exog, family=family, **{weights_name: weights})
+    mod_drop = GLM(
+        endog[keep],
+        exog[keep],
+        family=family,
+        **{weights_name: weights[keep]},
+    )
+    params = np.array([0.3, 0.4, -0.2])
+    factor = mod.hessian_factor(params, scale=1.0, observed=True)
+    assert np.all(factor[~keep] == 0)
+    assert_allclose(
+        factor[keep],
+        mod_drop.hessian_factor(params, scale=1.0, observed=True),
+        rtol=1e-12,
+    )
+    assert_allclose(
+        mod.hessian(params, scale=1.0),
+        mod_drop.hessian(params, scale=1.0),
+        rtol=1e-12,
+    )
+
+    # the hat matrix uses the observed hessian
+    res = mod.fit()
+    res_drop = mod_drop.fit()
+    hat = res.get_hat_matrix_diag()
+    assert_allclose(hat[keep], res_drop.get_hat_matrix_diag(), rtol=1e-8)
+    assert np.all(hat[~keep] == 0)
+
+    # var_weights of zero count in nobs, so the scale differs
+    if weights_name == "freq_weights":
+        assert_allclose(
+            res.get_influence().cooks_distance[0][keep],
+            res_drop.get_influence().cooks_distance[0],
+            rtol=1e-8,
+        )
+        res = mod.fit(method="newton", disp=False)
+        res_drop = mod_drop.fit(method="newton", disp=False)
+        # the tolerance of the optimizer
+        assert_allclose(res.params, res_drop.params, rtol=1e-6)
+        assert_allclose(res.bse, res_drop.bse, rtol=1e-6)
+
+
 def test_poisson_small_freq_weights_fits():
     # The default Poisson scale is 1, so a negative df_resid is not used.
     endog, exog = _small_freq_weight_data()
