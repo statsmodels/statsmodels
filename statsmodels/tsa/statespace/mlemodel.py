@@ -6588,6 +6588,10 @@ class PredictionResults(pred.PredictionResults):
         return se_mean
 
     def conf_int(self, method="endpoint", alpha=0.05, **kwds):
+        if self._simulations is not None:
+            alpha = float_like(alpha, "alpha")
+            if not 0 < alpha < 1:
+                raise ValueError("alpha must be between 0 and 1.")
         # TODO: this performs metadata wrapping, and that should be handled
         #       by attach_* methods. However, they do not currently support
         #       this use case.
@@ -6596,9 +6600,6 @@ class PredictionResults(pred.PredictionResults):
         if self._simulations is None:
             conf_int = super().conf_int(alpha, **kwds)
         else:
-            alpha = float_like(alpha, "alpha")
-            if not 0 < alpha < 1:
-                raise ValueError("alpha must be between 0 and 1.")
             conf_int = np.hstack(
                 np.quantile(self._simulations, [alpha / 2, 1 - alpha / 2], axis=2)
             )

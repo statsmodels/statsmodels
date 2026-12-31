@@ -1283,7 +1283,7 @@ def test_simulated_intervals_diffuse():
 
 
 def test_simulated_intervals_invalid():
-    mod = sarimax.SARIMAX(np.arange(10.0))
+    mod = sarimax.SARIMAX(pd.Series(np.arange(10.0)))
     res = mod.smooth([0.5, 1.0], cov_type="none")
     with pytest.raises(ValueError, match="method"):
         res.get_forecast(2, method="bootstrap")
@@ -1298,6 +1298,7 @@ def test_simulated_intervals_invalid():
     pred = res.get_forecast(2, method="simulated", rng=0)
     with pytest.raises(ValueError, match="alpha"):
         pred.conf_int(alpha=1.5)
+    assert isinstance(pred.simulations, pd.DataFrame)
     mod = varmax.VARMAX(np.arange(20.0).reshape(10, 2) % 3, order=(1, 0))
     mod.ssm.set_conserve_memory(MEMORY_CONSERVE & ~MEMORY_NO_FORECAST_MEAN)
     res = mod.filter(mod.start_params, cov_type="none")
