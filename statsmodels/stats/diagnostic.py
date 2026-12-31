@@ -2109,7 +2109,14 @@ def linear_reset(
     * Powers of the first principal component of :math:`X`. If the
       model includes a constant, this column is dropped before computing
       the principal component. In either case, the principal component
-      is extracted from the correlation matrix of remaining columns.
+      is extracted from the correlation matrix of remaining columns. All
+      columns are used if the constant is implicit, for example if exog has a
+      dummy variable for every level of a factor.
+
+    A power that is a linear combination of exog and of the other powers, such
+    as the cube of a regressor that takes 3 values, is not tested, and the
+    number of restrictions is smaller. A ``ValueError`` is raised if no power
+    is left, as for the fitted values of a model with only dummy variables.
 
     .. versionchanged:: 0.16.0
 
@@ -2125,7 +2132,13 @@ def linear_reset(
         without gaps. Neither changes the test.
         Before, the test could be wrong for data with large values, or with
         a mean that is large relative to its variation, such as years.
-        Results do not change if some of the powers are redundant.
+
+    .. versionchanged:: 0.16.0
+
+        Redundant powers are left out. Before, the result could depend on the
+        units of a regressor with few distinct values, and was arbitrary if no
+        power could be tested. ``test_type="princomp"`` with an implicit
+        constant raised a ``TypeError``.
 
     A ``GLSAR`` result has no ``sigma``, and the AR coefficients of the model
     are not used. Its auxiliary regression is a ``GLSAR`` model of order 1 with
@@ -2179,9 +2192,11 @@ def linear_reset(
         from statsmodels.multivariate.pca import PCA
 
         aug = exog
-        if res.k_constant:
+        const_idx = res.model.data.const_idx
+        # const_idx is None if the constant is implicit
+        if res.k_constant and const_idx is not None:
             retain = np.arange(aug.shape[1]).tolist()
-            retain.pop(int(res.model.data.const_idx))
+            retain.pop(int(const_idx))
             aug = aug[:, retain]
         pca = PCA(
             aug,
@@ -2205,10 +2220,27 @@ def linear_reset(
     rank_exog = np.linalg.matrix_rank(unit_exog[:, : exog.shape[1]])
     n_added = aug_exog.shape[1] - exog.shape[1]
     if np.linalg.matrix_rank(unit_exog) - rank_exog < n_added:
-        # Some powers are redundant, for example those of a regressor that
-        # takes 3 values. The result then depends on the parametrization, and
-        # the powers of the columns as they are are used.
-        aug_exog = np.hstack([exog] + [aug**p for p in power])
+        # Some powers are redundant, for example the cube of a regressor that
+        # takes 3 values. Their coefficients are not identified, and testing
+        # them would depend on the units, so they are left out.
+        # The columns of the triangular factor have the ranks of those of
+        # unit_exog, and are much shorter
+        r = np.linalg.qr(unit_exog, mode="r")
+        tol = np.linalg.norm(r, 2) * max(unit_exog.shape) * np.finfo(r.dtype).eps
+        keep = list(range(exog.shape[1]))
+        rank = rank_exog
+        for column in range(exog.shape[1], aug_exog.shape[1]):
+            new_rank = np.linalg.matrix_rank(r[:, [*keep, column]], tol=tol)
+            if new_rank > rank:
+                keep.append(column)
+                rank = new_rank
+        if len(keep) == exog.shape[1]:
+            raise ValueError(
+                "All powers are linear combinations of the columns of exog, so "
+                "there is nothing to test. This happens, for example, if all "
+                "regressors are dummy variables."
+            )
+        aug_exog = aug_exog[:, keep]
     mod_class = res.model.__class__
     mod_kwds = {}
     if isinstance(res.model, WLS) and not isinstance(res.model, OLS):
