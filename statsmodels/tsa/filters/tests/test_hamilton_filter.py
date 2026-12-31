@@ -6,12 +6,14 @@ Hamilton, J. D. (2018). Why You Should Never Use the Hodrick-Prescott Filter.
 Review of Economics and Statistics, 100(5), 831-843.
 """
 
+from pathlib import Path
 
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 
+from statsmodels.datasets import macrodata
 from statsmodels.tsa.filters.filtertools import CycleTrendResult
 from statsmodels.tsa.filters.hamilton_filter import hamilton_filter
 from statsmodels.tsa.tests._contract import SERIES_FORMS, series_forms
@@ -331,3 +333,18 @@ def test_hamilton_filter_input_forms(form):
         else:
             assert isinstance(actual, np.ndarray)
             assert actual.ndim == np.ndim(x_form)
+
+
+@pytest.mark.parametrize("h, p", [(8, 4), (4, 2), (12, 6)])
+def test_hamilton_filter_r_reference(h, p):
+    # neverhpfilter::yth_filter, written by generate_results_stattools.R in
+    # tsa/tests/results
+    results = Path(__file__).parents[2] / "tests" / "results"
+    frame = pd.read_csv(results / "results_stattools_r.csv")
+    frame = frame[(frame["func"] == "hamilton") & (frame["case"] == f"{h}|{p}")]
+    x = 100 * np.log(macrodata.load_pandas().data["realgdp"][:80])
+    res = hamilton_filter(x, h=h, p=p)
+    for name in ("trend", "cycle"):
+        expected = frame.loc[frame["name"] == name, "value"]
+        # atol: cycle is a difference of values near 800
+        assert_allclose(getattr(res, name), expected, rtol=1e-10, atol=1e-9)
