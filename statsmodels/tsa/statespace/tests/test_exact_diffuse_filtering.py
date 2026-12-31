@@ -879,21 +879,8 @@ class TestVAR1Mixed_Approx(CheckVAR1Mixed, CheckApproximateDiffuseMixin, CheckVA
 
 
 class TestVAR1Mixed_KFAS(CheckVAR1Mixed, CheckKFASMixin, CheckVAR1):
-    # TODO: fails
+    # KFAS v1.6.0: v1.3.1 had wrong states in the diffuse periods
     results_path = Path(current_path).joinpath("results", "results_exact_initial_var1_mixed_R.csv")
-
-    # TODO: KFAS disagrees for the diffuse observations for all of these
-    # states, but it appears that they have a bug (e.g., since the approximate
-    # diffuse case agrees with us), so we should double-check against a third
-    # package (RATS?)
-    def test_predicted_state(self):
-        super().test_predicted_state(rtol_diffuse=np.inf)
-
-    def test_filtered_state(self):
-        super().test_filtered_state(rtol_diffuse=np.inf)
-
-    def test_smoothed_state(self):
-        super().test_smoothed_state(rtol_diffuse=np.inf)
 
 
 # - DFM ----------------------------------------------------------------------
@@ -927,20 +914,8 @@ class TestDFM_Approx(CheckApproximateDiffuseMixin, CheckDFM):
 
 
 class TestDFM_KFAS(CheckKFASMixin, CheckDFM):
+    # KFAS v1.6.0: v1.3.1 had wrong states in the diffuse periods
     results_path = Path(current_path).joinpath("results", "results_exact_initial_dfm_R.csv")
-
-    # TODO: KFAS disagrees for the diffuse observations for all of these
-    # states, but it appears that they have a bug (e.g., since the approximate
-    # diffuse case agrees with us), so we should double-check against a third
-    # package (RATS?)
-    def test_predicted_state(self):
-        super().test_predicted_state(rtol_diffuse=np.inf)
-
-    def test_filtered_state(self):
-        super().test_filtered_state(rtol_diffuse=np.inf)
-
-    def test_smoothed_state(self):
-        super().test_smoothed_state(rtol_diffuse=np.inf)
 
 
 # - DFM + Collapsed ----------------------------------------------------------

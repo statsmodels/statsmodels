@@ -14,6 +14,8 @@ from statsmodels.compat.platform import PLATFORM_WIN32
 
 import copy
 import io
+import json
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -39,6 +41,15 @@ from statsmodels.tsa.arima.estimators.statespace import statespace
 from statsmodels.tsa.arima.estimators.yule_walker import yule_walker
 from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.arima_process import arma_acovf, arma_generate_sample
+from statsmodels.tsa.tests.results import (
+    arima111_results,
+    arima111nc_results,
+    arima112nc_results,
+    arima211_results,
+    arima211nc_results,
+    results_arima,
+    results_arma,
+)
 
 dta = macrodata.load_pandas().data
 dta.index = pd.date_range(start="1959-01-01", end="2009-07-01", freq="QS")
@@ -1496,3 +1507,224 @@ def test_fixed_params_gls_integrated():
         with pytest.warns(UserWarning, match="differenced"):
             res = mod.fit(method="innovations_mle")
     assert_allclose(res.params[["drift", "ar.L1"]], [0.01, 0.3])
+
+
+RESULTS_PATH = Path(__file__).resolve().parents[2] / "tests" / "results"
+
+
+@pytest.mark.parametrize("constant", [False, True])
+@pytest.mark.parametrize(
+    "name, order",
+    [
+        ("arma11", (1, 0, 1)),
+        ("arma14", (1, 0, 4)),
+        ("arma41", (4, 0, 1)),
+        ("arma22", (2, 0, 2)),
+        ("arma50", (5, 0, 0)),
+        ("arma02", (0, 0, 2)),
+    ],
+)
+def test_arma_gretl(name, order, constant):
+    name += "c" if constant else ""
+    ref = getattr(results_arma, f"Y_{name}")("mle")
+    endog = pd.read_csv(RESULTS_PATH / "y_arma_data.csv")[f"y_{name}"]
+    mod = ARIMA(endog, order=order, trend="c" if constant else "n")
+
+    # At the estimates of gretl. Its standard errors use a numerical Hessian.
+    params = np.r_[ref.params, ref.sigma2]
+    res = mod.smooth(params, cov_type="approx")
+    assert_allclose(res.llf, ref.llf, rtol=1e-10)
+    assert_allclose(res.bse.iloc[:-1], ref.bse, rtol=2e-3)
+    # The first residuals of the ARMA(4, 1) with a constant, which is close to
+    # the unit circle, differ by up to 3e-4, all others by less than 1e-4
+    assert_allclose(res.resid, ref.resid, atol=3e-4)
+    if hasattr(ref, "forecast"):
+        fcast = res.get_forecast(10)
+        assert_allclose(fcast.predicted_mean, ref.forecast, rtol=1e-5)
+        assert_allclose(fcast.se_mean, ref.forecasterr, rtol=1e-5)
+
+    # The estimates differ by less than 1% of their standard errors
+    res = mod.fit()
+    assert_allclose(res.llf, ref.llf, atol=2e-5)
+    assert_allclose((res.params - params) / res.bse, 0, atol=1e-2)
+
+
+@pytest.mark.parametrize(
+    "ref, order, trend, forecast",
+    [
+        # A constant of the differenced series is a trend of the levels
+        (arima111_results.results, (1, 1, 1), "t", "fc111c"),
+        (arima111nc_results.results, (1, 1, 1), "n", "fc111nc"),
+        (arima211_results.results, (2, 1, 1), "t", "fc211c"),
+        (arima211nc_results.results, (2, 1, 1), "n", "fc211nc"),
+        (arima112nc_results.results, (1, 1, 2), "n", None),
+    ],
+)
+def test_arima_stata_gretl(ref, order, trend, forecast):
+    mod = ARIMA(dta["cpi"], order=order, trend=trend)
+    # Stata reports sigma. The standard errors of both are from the OPG.
+    params = np.r_[ref.params[:-1], ref.params[-1] ** 2]
+    res = mod.smooth(params, cov_type="opg")
+    # The approximate diffuse initialization changes the log-likelihood of the
+    # differenced data used by Stata a little
+    assert_allclose(res.llf, ref.llf, atol=3e-4)
+    k = len(params)
+    bse = np.sqrt(np.diag(np.reshape(ref.cov_params, (k, k))))
+    assert_allclose(res.bse.iloc[:-1], bse[:-1], rtol=5e-6)
+
+    res = mod.fit()
+    assert_allclose(res.llf, ref.llf, atol=3e-4)
+    assert_allclose((res.params - params) / res.bse, 0, atol=1e-2)
+
+    if forecast is not None:
+        # gretl estimated the model with the data to 2009Q3 and then forecast
+        # from 2000Q1 on, with standard errors printed with 4 decimals
+        fcasts = results_arima.forecast_results
+        pred = res.get_prediction(164, 164 + len(fcasts) - 1, dynamic=True)
+        assert_allclose(pred.predicted_mean, fcasts[f"{forecast}dyn"], rtol=5e-5)
+        assert_allclose(pred.se_mean, fcasts[f"{forecast}dynse"], rtol=5e-4)
+
+
+# R 4.6.2 stats::arima, see tsa/tests/results/generate_results_arima.R
+R_ARIMA = json.loads((RESULTS_PATH / "results_arima_r.json").read_text())
+R_DRIVERS = pd.DataFrame(
+    {key: R_ARIMA["data"][key] for key in ("drivers", "petrol", "law")}
+)
+AIRLINE = {"order": (0, 1, 1), "seasonal_order": (0, 1, 1, 12)}
+SEASONAL_AR = {"order": (1, 0, 0), "seasonal_order": (1, 0, 0, 12)}
+# name: (data, arguments of ARIMA, fixed parameters)
+R_SPECS = {
+    "c": ("infl", {"order": (1, 0, 1), "trend": "c"}, {}),
+    "t": ("infl", {"order": (1, 0, 1), "trend": "t"}, {}),
+    "ct": ("infl", {"order": (1, 0, 1), "trend": "ct"}, {}),
+    "ctt": ("infl", {"order": (1, 0, 1), "trend": "ctt"}, {}),
+    "trend_offset": (
+        "infl50",
+        {"order": (1, 0, 1), "trend": "ct", "trend_offset": 51},
+        {},
+    ),
+    "drift": ("gdp", {"order": (1, 1, 1), "trend": "t"}, {}),
+    "sparse": ("infl", {"order": ([1, 3], 0, 0)}, {}),
+    "seasonal": ("air", AIRLINE, {}),
+    "seasonal_ar": ("drivers", SEASONAL_AR, {}),
+    "seasonal_exog": (
+        "drivers180",
+        {**SEASONAL_AR, "exog": R_DRIVERS[["petrol", "law"]].iloc[:-12]},
+        {},
+    ),
+    "fixed": ("infl", {"order": (1, 0, 1)}, {"ar.L1": 0.9}),
+    "fixed_seasonal": ("air", AIRLINE, {"ma.S.L12": -0.5}),
+}
+
+
+def _r_arima(name):
+    """The model, and the parameters and standard errors of R in its order"""
+    data, kwargs, fixed = R_SPECS[name]
+    endog = {
+        "infl": np.asarray(dta["infl"]),
+        "infl50": np.asarray(dta["infl"])[50:],
+        "gdp": 100 * np.log(np.asarray(dta["realgdp"])),
+        "air": np.asarray(R_ARIMA["data"]["air"]),
+        "drivers": R_DRIVERS["drivers"],
+        "drivers180": R_DRIVERS["drivers"].iloc[:-12],
+    }[data]
+    ref = R_ARIMA["arima"][name]
+    # R has the coefficients of the regressors last, and none for sigma2
+    params = pd.Series(ref["params"], index=ref["names"])
+    bse = pd.Series(ref["bse"], index=ref["bse_names"]).reindex(params.index)
+    is_arma = params.index.str.match(r"s?(ar|ma)\d+$")
+    order = np.r_[np.flatnonzero(~is_arma), np.flatnonzero(is_arma)]
+    if name == "sparse":
+        order = np.delete(order, list(params.index[order]).index("ar2"))
+    params = np.r_[params.iloc[order], ref["sigma2"]]
+    return ARIMA(endog, **kwargs), ref, params, bse.iloc[order].to_numpy(), fixed
+
+
+@pytest.mark.parametrize("name", list(R_SPECS))
+def test_arima_r(name):
+    mod, ref, params, bse, fixed = _r_arima(name)
+    # R gives the diffuse states a variance of 1e6 times sigma2, which changes
+    # its log-likelihood by up to 0.003 if there is integration
+    atol = 5e-3 if mod.k_diff or mod.k_seasonal_diff else 0
+    res = mod.smooth(params)
+    assert_allclose(res.llf, ref["llf"], rtol=1e-10, atol=atol)
+    oos = {}
+    if name == "seasonal_exog":
+        oos["exog"] = R_DRIVERS[["petrol", "law"]].iloc[-12:]
+    fcast = res.get_forecast(12, **oos)
+    assert_allclose(fcast.predicted_mean, ref["forecast"], rtol=1e-7)
+    assert_allclose(fcast.se_mean, ref["forecast_se"], rtol=1e-8)
+
+    # The Hessian of R is numerical, with steps of 0.001
+    if fixed:
+        res = mod.fit_constrained(fixed, cov_type="approx")
+    elif name == "seasonal":
+        # L-BFGS-B stops 0.06 standard errors from the maximum
+        options = {"method": "nm", "maxiter": 1000, "xtol": 1e-8, "ftol": 1e-12}
+        res = mod.fit(cov_type="approx", method_kwargs=options)
+    else:
+        res = mod.fit(cov_type="approx")
+    free = np.flatnonzero(~np.isnan(bse))
+    res_bse = np.asarray(res.bse)[free]
+    assert_allclose(res.llf, ref["llf"], atol=atol + 5e-5)
+    assert_allclose(res_bse, bse[free], rtol=2e-3)
+    diff = np.asarray(res.params) - params
+    assert_allclose(diff[free] / res_bse, 0, atol=1e-2)
+    if fixed:
+        assert_equal(res.params[mod.param_names.index(*fixed)], *fixed.values())
+
+
+@pytest.mark.parametrize(
+    "name", ["sparse", "seasonal", "seasonal_exog", "drift", "fixed", "fixed_seasonal"]
+)
+def test_arima_innovations_mle_r(name):
+    mod, ref, params, bse, fixed = _r_arima(name)
+    with warnings.catch_warnings():
+        # exog is differenced before GLS
+        warnings.filterwarnings("ignore", "Provided `endog`")
+        res = mod.fit_constrained(fixed, method="innovations_mle", cov_type="none")
+    atol = 5e-3 if mod.k_diff or mod.k_seasonal_diff else 1e-8
+    assert_allclose(res.llf, ref["llf"], atol=atol)
+    free = np.flatnonzero(~np.isnan(bse))
+    diff = np.asarray(res.params) - params
+    assert_allclose(diff[free] / bse[free], 0, atol=1e-2)
+    assert_allclose(res.params[-1:], params[-1:], rtol=1e-4)
+
+
+def test_arima_concentrate_scale_r():
+    _, ref, params, bse, _ = _r_arima("c")
+    mod = ARIMA(dta["infl"], order=(1, 0, 1), concentrate_scale=True)
+    res = mod.smooth(params[:-1], cov_type="approx")
+    assert_allclose(res.llf, ref["llf"], rtol=1e-10)
+    assert_allclose(res.scale, ref["sigma2"], rtol=1e-8)
+    assert_allclose(res.bse, bse, rtol=2e-3)
+    assert_allclose(res.get_forecast(12).se_mean, ref["forecast_se"], rtol=1e-8)
+
+
+def test_arima_impulse_responses_r():
+    mod, _, params, _, _ = _r_arima("c")
+    irf = mod.smooth(params).impulse_responses(12)
+    assert_allclose(irf, R_ARIMA["irf"], rtol=1e-10)
+
+
+@pytest.mark.parametrize("method", ["yule_walker", "burg"])
+def test_arima_gls_ar_estimators_r(method):
+    # Feasible GLS from ar.yw or ar.burg and nlme::gls
+    mod = ARIMA(dta["infl"], exog=dta["unemp"], order=(2, 0, 0))
+    res = mod.fit(method=method, cov_type="none")
+    assert_allclose(res.params.iloc[:4], R_ARIMA["fgls"][method], rtol=1e-8)
+
+
+@pytest.mark.parametrize("name, order", [("arma11", (1, 0, 1)), ("arma12", (1, 0, 2))])
+def test_arima_hannan_rissanen_r(name, order):
+    # The regression step from itsmr::hannan and the bias correction, which is the
+    # default, from one Gauss-Newton iteration of nls
+    ref = R_ARIMA["hannan_rissanen"]
+    mod = ARIMA(ref["x"], order=order, trend="n")
+    method_kwargs = {"initial_ar_order": 20 + order[0] + order[2]}
+    fit_kwargs = {"method": "hannan_rissanen", "cov_type": "none"}
+    res = mod.fit(method_kwargs=method_kwargs, **fit_kwargs)
+    assert_allclose(res.params[:-1], ref[name]["step3"], rtol=1e-8)
+    method_kwargs["unbiased"] = False
+    res = mod.fit(method_kwargs=method_kwargs, **fit_kwargs)
+    assert_allclose(res.params[:-1], ref[name]["step2"], rtol=1e-10)

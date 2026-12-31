@@ -1,3 +1,4 @@
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -9,6 +10,7 @@ from numpy.testing import (
 import pandas as pd
 import pytest
 
+from statsmodels.datasets import macrodata, nile
 from statsmodels.tsa.seasonal import seasonal_decompose, seasonal_mean
 from statsmodels.tsa.tests._contract import SERIES_FORMS, series_forms
 
@@ -1353,3 +1355,40 @@ def test_seasonal_mean_all_nan_period():
         warnings.simplefilter("error")
         res = seasonal_mean(x, 2)
     assert_allclose(res, [3.0, np.nan], rtol=1e-12)
+
+
+@pytest.fixture(scope="module")
+def decompose_r_results():
+    # written by results/generate_results_stattools.R
+    path = Path(__file__).parent / "results" / "results_stattools_r.csv"
+    frame = pd.read_csv(path).query("func == 'decompose'")
+    groups = frame.groupby(["case", "name"], sort=False)["value"]
+    return {key: val.to_numpy() for key, val in groups}
+
+
+@pytest.mark.parametrize(
+    "case, data, kwargs",
+    [
+        ("additive|4", "realinv", {}),
+        ("multiplicative|4", "realinv", {"model": "multiplicative"}),
+        ("additive|5", "nile", {"period": 5}),
+        ("multiplicative|5", "nile", {"period": 5, "model": "multiplicative"}),
+        # not in decompose of R: computed from filter and lm
+        ("one-sided", "realinv", {"two_sided": False}),
+        ("extrapolate", "realinv", {"extrapolate_trend": "period"}),
+    ],
+)
+def test_seasonal_decompose_r_reference(decompose_r_results, case, data, kwargs):
+    if data == "nile":
+        x = nile.load().data["volume"].to_numpy()[:43]
+    else:
+        x = macrodata.load().data["realinv"].to_numpy()[:41]
+    res = seasonal_decompose(x, **{"period": 4, **kwargs})
+    for name, r_name in (
+        ("trend", "trend"),
+        ("seasonal", "seasonal"),
+        ("resid", "random"),
+    ):
+        # atol: residuals close to zero
+        expected = decompose_r_results[case, r_name]
+        assert_allclose(getattr(res, name), expected, rtol=1e-10, atol=1e-10)

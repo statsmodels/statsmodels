@@ -272,6 +272,11 @@ def _est_regularized_debiased(
     """
 
     score_kwds = {} if score_kwds is None else score_kwds
+    if isinstance(mod, OLS):
+        # By default, OLS.score is divided by the mean squared residual,
+        # but OLS.hessian_factor does not depend on the scale, so the two
+        # would not cancel in the debiasing step.
+        score_kwds = {"scale": 1, **score_kwds}
     hess_kwds = {} if hess_kwds is None else hess_kwds
 
     if fit_kwds is None:
@@ -519,6 +524,12 @@ class DistributedModel:
 
            Raises ``NotImplementedError`` before fitting for models that
            cannot use the default estimation method.
+
+        .. versionchanged:: 0.16.0
+
+           With OLS, the default estimation method no longer divides the
+           gradient by the mean squared residual, which changes the debiased
+           estimates. Before, ``score_kwds={"scale": 1}`` was needed for this.
 
         Parameters
         ----------

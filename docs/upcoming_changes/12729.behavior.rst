@@ -1,0 +1,5 @@
+- ``GLMGam.fit`` with the default PIRLS method and ``GLMGam.select_penweight``
+  use the number of trials of a Binomial model with (successes, failures)
+  columns in ``endog``. It was ignored, so that ``bse``, ``edf`` and ``scale``
+  were wrong, and also the estimates if the number of trials differs between
+  observations. :pr:`12729`

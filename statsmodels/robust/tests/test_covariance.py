@@ -15,6 +15,7 @@ import statsmodels.robust.scale as robscale
 from statsmodels.robust.tools import scale_bias_cov_biw
 
 from .results import results_cov as res_cov
+from .results.results_robust_r import results_r
 
 cur_dir = Path(__file__).parent.resolve()
 
@@ -91,29 +92,71 @@ class TestOGKTau(TestOGKMad):
 
     @classmethod
     def setup_class(cls):
-
-        def sfunc(x):
-            return robscale.scale_tau(x, normalize=False, ddof=0)[1]
-
+        # the location of rrcov is the weighted mean of the tau scale
         cls.res1 = robcov.cov_ogk(
-            dta_hbk, scale_func=sfunc, rescale=False, ddof=0, reweight=0.9
+            dta_hbk,
+            scale_func=lambda x: robscale.scale_tau(x)[1],
+            loc_func=lambda x: robscale.scale_tau(x)[0],
+            rescale=False,
+            ddof=0,
+            reweight=0.9,
         )
         cls.res2 = res_cov.results_ogk_tau
 
-    def test(self):
-        # not inherited because of weak agreement with R
-        # I did not find options to improve agreement
-        res1 = self.res1
-        res2 = self.res2
-        assert_allclose(res1.cov, res2.cov, atol=0.05, rtol=1e-10)
-        assert_allclose(res1.mean, res2.center, atol=0.03, rtol=1e-10)
-        # cov raw differs in scaling, no idea why
-        # note rrcov uses C code for this case with hardoced tau scale
-        # our results are "better", i.e., correct outliers same as dgp
-        # rrcov has one extra outlier
-        fact = 1.1356801031633883
-        assert_allclose(res1.cov_raw, res2.cov_raw * fact, rtol=1e-8)
-        assert_allclose(res1.loc_raw, res2.center_raw, rtol=0.2, atol=0.1)
+
+# R robustbase, see results/generate_results_cov_ogk_tyler.R
+_results_r = pd.read_csv(Path(cur_dir) / "results" / "results_cov_ogk_tyler.csv")
+RESULTS_OGK_TYLER_R = {
+    name: np.squeeze(group.iloc[:, 1:].to_numpy())
+    for name, group in _results_r.groupby("name")
+}
+
+
+@pytest.mark.parametrize("reweight", [0.9, 0.975])
+@pytest.mark.parametrize("scale", ["mad", "scaleTau2"])
+def test_cov_ogk_robustbase(scale, reweight):
+    key = f"ogk {scale} {reweight}"
+    loc_raw, cov_raw, mean, cov = (
+        RESULTS_OGK_TYLER_R[f"{key} {name}"]
+        for name in ["loc_raw", "cov_raw", "mean", "cov"]
+    )
+    n_inlier, factor = RESULTS_OGK_TYLER_R[f"{key} n_factor"][:2]
+    kwds = {"reweight": reweight}
+    if scale == "scaleTau2":
+        kwds["scale_func"] = lambda x: robscale.scale_tau(x)[1]
+        kwds["loc_func"] = lambda x: robscale.scale_tau(x)[0]
+
+    # covOGK divides by the number of inliers and has no consistency factors
+    res = robcov.cov_ogk(dta_hbk, rescale=False, rescale_raw=False, ddof=0, **kwds)
+    assert res.mask.sum() == n_inlier
+    assert_allclose(res.loc_raw, loc_raw, rtol=1e-10)
+    assert_allclose(res.cov_raw, cov_raw, rtol=1e-9)
+    assert_allclose(res.mean, mean, rtol=1e-10)
+    assert_allclose(res.cov, cov, rtol=1e-10)
+
+    # the default uses ddof=1 and the consistency factor at the normal
+    # distribution, .MCDcons in robustbase
+    res = robcov.cov_ogk(dta_hbk, **kwds)
+    assert_allclose(res.scale_factor, factor, rtol=1e-12)
+    assert_allclose(res.cov, cov * factor * n_inlier / (n_inlier - 1), rtol=1e-10)
+
+
+@pytest.mark.parametrize("normalize", ["normal", "weights"])
+def test_cov_tyler_size_r(normalize):
+    x = dta_hbk.to_numpy()
+    res = robcov.cov_tyler(x - np.median(x, 0), normalize=normalize)
+    assert_allclose(res.cov, RESULTS_OGK_TYLER_R[f"tyler {normalize}"], rtol=1e-10)
+
+
+def test_cov_tyler_regularized_r():
+    x = dta_hbk.to_numpy()
+    x = x - np.median(x, 0)
+    res = robcov.cov_tyler_regularized(x, shrinkage_factor=0.2)
+    assert_allclose(res.cov, RESULTS_OGK_TYLER_R["regularized 0.2"], rtol=1e-10)
+    res = robcov.cov_tyler_regularized(x)
+    shrinkage = RESULTS_OGK_TYLER_R["regularized shrinkage"][0]
+    assert_allclose(res.shrinkage_factor, shrinkage, rtol=1e-10)
+    assert_allclose(res.cov, RESULTS_OGK_TYLER_R["regularized plug-in"], rtol=1e-10)
 
 
 def test_cov_tyler_normalize_normal():
@@ -486,8 +529,9 @@ def test_covdetmcd():
     mod = robcov.CovDetMCD(dta_hbk)
     res = mod.fit(40, maxiter_step=100)  # default is reweight=True
     assert_allclose(res.mean, mean_dmcdw_r, rtol=1e-5)
-    # R uses different trimming correction
-    # compare only shape (using trace for simplicity)
+    # robustbase before 0.99-0 used a different trimming correction, compare
+    # only shape (using trace for simplicity). test_covdetmcd_covmcd compares
+    # the covariance with a newer version.
     shape = res.cov / np.trace(res.cov)
     shape_r = cov_dmcdw_r / np.trace(cov_dmcdw_r)
     assert_allclose(shape, shape_r, rtol=1e-5)
@@ -2002,3 +2046,27 @@ def test_cov_gk_closed_form():
 def test_cov_gk_ogk_rejects_non_2d(func, data):
     with pytest.raises(ValueError, match="data must have"):
         func(data)
+
+
+@pytest.mark.parametrize("alpha", [0.5, 0.6, 0.9])
+def test_covdetmcd_covmcd(alpha):
+    # robustbase covMcd without small sample correction, h is 40, 47 and 68
+    raw_r = results_r[f"mcd_{alpha}"]
+    mod = robcov.CovDetMCD(dta_hbk)
+    h = int(raw_r["h"])
+    res = mod.fit(h)
+    assert_allclose(res.results_raw.mean, raw_r["raw_center"], rtol=1e-10)
+    assert_allclose(res.results_raw.cov.ravel(), raw_r["raw_cov"], rtol=1e-10)
+    if alpha < 0.9:
+        # Both keep the same 59 and 60 observations in the reweighting step
+        assert_allclose(res.mean, raw_r["center"], rtol=1e-10)
+        assert_allclose(res.cov.ravel(), raw_r["cov"], rtol=1e-10)
+
+    # The cutoff for the squared distances d is chi2.ppf(trim_frac) in covMcd
+    # and median(d) * chi2.ppf(trim_frac) / chi2.ppf(0.5) in CovDetMCD, which
+    # was given to covMcd as wgtFUN. For h = 68 the cutoffs keep 71 and 70.
+    for trim_frac in [0.9, 0.975, 0.99]:
+        expected = results_r[f"mcd_median_{alpha}_{trim_frac}"]
+        res = mod.fit(h, trim_frac=trim_frac)
+        assert_allclose(res.mean, expected["center"], rtol=1e-10)
+        assert_allclose(res.cov.ravel(), expected["cov"], rtol=1e-10)

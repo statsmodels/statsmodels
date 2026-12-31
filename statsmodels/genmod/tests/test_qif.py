@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
@@ -12,6 +14,7 @@ from statsmodels.genmod.qif import (
     QIFAutoregressive,
     QIFExchangeable,
     QIFIndependence,
+    QIFResults,
 )
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.numdiff import approx_fprime
@@ -739,3 +742,83 @@ def test_scale_is_python_float():
     x = rng.normal(size=(40, 2))
     res = QIF(rng.normal(size=40), x, groups=np.repeat(np.arange(10), 4)).fit()
     assert type(res.scale) is float
+
+
+def _load_r_reference():
+    path = Path(__file__).parent / "results" / "qif_r_reference.csv"
+    ref = pd.read_csv(path)
+    cases = {}
+    for (case, stat), values in ref.groupby(["case", "stat"], sort=False)["value"]:
+        cases.setdefault(case, {})[stat] = values.to_numpy()
+    return cases
+
+
+_R_REF = _load_r_reference()
+
+
+def _r_model(case):
+    # the data of results/generate_results_qif.R
+    _, name, fam = case.split("/")
+    path = Path(__file__).parent / "results"
+    first = pd.read_csv(path / "gee_fg_mbn.csv").query("id <= 12")
+    second = pd.read_csv(path / "gee_small_sample.csv")
+    second = second[second.groupby("id")["id"].transform("size") > 2]
+    second = second.assign(id=second["id"] + 100)
+    data = pd.concat((first, second))
+    exog = np.column_stack((np.ones(len(data)), data["x1"], data["x2"]))
+    family = {
+        "gauss": families.Gaussian(),
+        "pois": families.Poisson(),
+        "bin": families.Binomial(),
+    }[fam]
+    cov = {
+        "independence": QIFIndependence,
+        "exchangeable": QIFExchangeable,
+        "autoregressive": QIFAutoregressive,
+    }[name]
+    return QIF(
+        data[f"y_{fam}"].to_numpy(float),
+        exog,
+        data["id"].to_numpy(),
+        family=family,
+        cov_struct=cov(),
+    )
+
+
+@pytest.mark.parametrize("case", [case for case in _R_REF if case.startswith("gmm")])
+def test_r_gmm(case):
+    # Continuously updated GMM of the R package gmm, whose objective function
+    # is the QIF.
+    ref = _R_REF[case]
+    res = _r_model(case).fit(maxiter=500, tol=1e-10, gtol=1e-8)
+    assert_allclose(res.qif, ref["statistic"][0], rtol=1e-10)
+    # the optimizer of gmm uses numerical derivatives
+    assert_allclose(res.params, ref["params"], rtol=1e-6)
+    assert_allclose(res.bse, ref["bse"], rtol=1e-6)
+
+
+@pytest.mark.parametrize("case", [case for case in _R_REF if case.startswith("qif")])
+def test_r_qif(case):
+    # The R package qif. With more than one basis matrix it leaves out the
+    # derivative of the covariance of the estimating equations, so that its
+    # estimates do not minimize the QIF. The statistic is compared at its
+    # estimates.
+    ref = _R_REF[case]
+    _, name, fam = case.split("/")
+    mod = _r_model(case)
+    qif, _, cmat, _, gn_deriv = mod.objective(ref["params"])
+    stat = ref["statistic"]
+    if name == "independence":
+        res = mod.fit(tol=1e-12, gtol=1e-10)
+        assert_allclose(res.params, ref["params"], rtol=1e-8)
+        assert_allclose(res.bse, ref["bse"], rtol=1e-8)
+        assert_allclose(qif, 0, atol=1e-12)
+        return
+    assert_allclose(qif, stat[0], rtol=1e-10)
+    assert mod.fit().qif < qif
+    res = QIFResults(mod, ref["params"], np.eye(3), 1.0)
+    assert_allclose([res.aic, res.bic], stat[3:], rtol=1e-10)
+    if fam == "gauss":
+        # otherwise qif uses the expected derivative of the equations
+        cov = np.linalg.inv(gn_deriv.T @ np.linalg.solve(cmat, gn_deriv))
+        assert_allclose(np.sqrt(np.diag(cov)), ref["bse"], rtol=1e-8)

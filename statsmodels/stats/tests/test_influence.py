@@ -5,6 +5,7 @@ Author: Josef Perktold
 """
 from statsmodels.compat.pandas import testing as pdt
 
+import json
 from pathlib import Path
 import warnings
 
@@ -13,8 +14,14 @@ from numpy.testing import assert_allclose, assert_array_equal
 import pandas as pd
 import pytest
 
+from statsmodels.datasets import cpunish, scotland
+from statsmodels.discrete.count_model import ZeroInflatedPoisson
+from statsmodels.discrete.discrete_model import NegativeBinomialP
 from statsmodels.genmod import families
+from statsmodels.genmod.cov_struct import Exchangeable, Independence
+from statsmodels.genmod.generalized_estimating_equations import GEE
 from statsmodels.genmod.generalized_linear_model import GLM
+from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.linear_model import GLS, OLS, WLS
 from statsmodels.stats.outliers_influence import (
     GLMInfluence,
@@ -25,6 +32,7 @@ from statsmodels.stats.outliers_influence import (
 )
 from statsmodels.tools.sm_exceptions import DomainWarning, SingularMatrixWarning
 from statsmodels.tools.testing import warns_or_none
+from statsmodels.tools.tools import add_constant
 
 # numpy warnings for sqrt(1 - hii) if the hat diagonal is one up to rounding
 HII_ONE_WARNING = (
@@ -1353,6 +1361,173 @@ def test_olsinfluence_wls_r_influence_measures():
     assert_allclose(infl.cov_ratio, covratio, rtol=rtol)
     assert_allclose(infl.dfbeta, dfbeta, rtol=rtol)
     assert_allclose(infl.dfbetas, dfbetas, rtol=rtol)
+
+
+# Reference values from generate_results_influence_models.R
+results_models_r = json.loads(
+    cur_dir.joinpath("results", "influence_models_R.json").read_text(encoding="utf-8")
+)
+
+
+def _glm_model(case):
+    if case == "logit":
+        # the same data as in TestInfluenceBinomialGLMMLE.test_r
+        endog = np.array([0, 2, 14, 19, 30])
+        exog = np.column_stack([np.ones(5), np.arange(1, 6)])
+        return GLM(np.column_stack([endog, 40 - endog]), exog, families.Binomial())
+    if case == "probit":
+        exog = data_bin[["const", "log_rate", "log_volumne"]]
+        family = families.Binomial(families.links.Probit())
+        return GLM(data_bin["constrict"], exog, family)
+    if case == "poisson_exposure":
+        data = cpunish.load_pandas().data
+        exog = add_constant(data[["PERPOVERTY", "SOUTH"]])
+        family = families.Poisson()
+        return GLM(data["EXECUTIONS"], exog, family, exposure=data["VC100k96"])
+    data = scotland.load_pandas().data
+    exog = add_constant(data[["COUTAX", "UNEMPF", "AGE"]])
+    weights = np.tile([1, 2, 0.5, 3], 8) if case == "gamma_weights" else None
+    family = families.Gamma(families.links.Log())
+    return GLM(data["YES"], exog, family, var_weights=weights)
+
+
+@pytest.mark.parametrize(
+    "case, influence_class",
+    [
+        ("logit", "GLMInfluence"),
+        ("probit", "GLMInfluence"),
+        ("gamma", "GLMInfluence"),
+        ("gamma_weights", "GLMInfluence"),
+        ("poisson_exposure", "GLMInfluence"),
+        # canonical links only, MLEInfluence uses the observed information
+        ("logit", "MLEInfluence"),
+        ("poisson_exposure", "MLEInfluence"),
+    ],
+)
+def test_influence_glm_r(case, influence_class):
+    # R 4.6 boot::glm.diag, dfbeta, dfbetas, dffits and cooks.distance, which use
+    # the expected information
+    expected = {k: np.array(v) for k, v in results_models_r["glm"][case].items()}
+    model = _glm_model(case)
+    res = model.fit(tol=1e-13, tol_criterion="params", maxiter=200)
+    if influence_class == "GLMInfluence":
+        infl = res.get_influence(observed=False)
+    else:
+        infl = MLEInfluence(res)
+
+    assert_allclose(res.params, expected["params"], rtol=1e-8)
+    assert_allclose(infl.hat_matrix_diag, expected["hat"], rtol=1e-8)
+    assert_allclose(infl.resid_studentized, expected["resid_studentized"], rtol=1e-8)
+    cooks, pvalues = infl.cooks_distance
+    assert_allclose(cooks, expected["cooks"], rtol=1e-8)
+    assert_allclose(pvalues, expected["cooks_pvalue"], rtol=1e-8)
+    assert_allclose(infl.d_params, expected["dfbeta"], rtol=1e-8)
+    # If the dispersion is estimated, R scales dfbetas and dffits with a
+    # leave-one-out estimate, statsmodels with that of the full sample
+    factor = np.ones(len(cooks))
+    if case.startswith("gamma"):
+        factor = expected["sigma"] / np.sqrt(expected["dispersion"])
+        assert np.abs(factor - 1).max() > 0.05
+    assert_allclose(infl.dfbetas, expected["dfbetas"] * factor[:, None], rtol=1e-8)
+    dffits = expected["dffits"] * factor
+    assert_allclose(infl.d_fittedvalues_scaled, dffits, rtol=1e-8)
+    d_linpred = (expected["dfbeta"] * model.exog).sum(1)
+    # d_params on the scale of the mean, with the derivative at the full fit
+    d_mean = d_linpred / model.family.link.deriv(res.mu)
+    assert_allclose(infl.d_fittedvalues, d_mean, rtol=1e-8)
+    if influence_class == "GLMInfluence":
+        assert_allclose(infl.d_linpred, d_linpred, rtol=1e-8)
+        assert_allclose(infl.d_linpred_scaled, dffits, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "case, family, cov_struct",
+    [
+        ("gaussian", families.Gaussian(), Exchangeable),
+        ("poisson", families.Poisson(), Exchangeable),
+        ("binomial", families.Binomial(), Independence),
+    ],
+)
+def test_influence_gee_r(case, family, cov_struct):
+    # R glmtoolbox: dfbeta, leverage and cooks.distance of glmgee, with method
+    # "Preisser-Qaqish" and varest="model"
+    expected = {k: np.array(v) for k, v in results_models_r["gee"][case].items()}
+    path = cur_dir.parents[1] / "genmod" / "tests" / "results" / "gee_small_sample.csv"
+    data = pd.read_csv(path)
+    endog = data[{"gaussian": "y_gauss", "poisson": "y_pois"}.get(case, "y_bin")]
+    exog = add_constant(data[["x1", "x2"]])
+    model = GEE(endog, exog, data["id"], family=family, cov_struct=cov_struct())
+    res = model.fit(ctol=1e-12, maxiter=500)
+    infl = res.get_influence()
+    assert_allclose(res.params, expected["params"], rtol=1e-9)
+    assert_allclose(infl.d_params, expected["d_params"], rtol=1e-9)
+    assert_allclose(infl.leverage, expected["leverage"], rtol=1e-9)
+    # glmtoolbox estimates the scale for all families, GEE fixes it at 1 for
+    # Poisson and Binomial. The scale of Gaussian is estimated in both.
+    factor = expected["phi"] / res.scale
+    if case == "gaussian":
+        assert_allclose(factor, 1, rtol=1e-10)
+    else:
+        assert res.scale == 1
+    assert_allclose(infl.cooks_distance, expected["cooks"] * factor, rtol=1e-9)
+    dfbetas = expected["d_params"] / expected["bse_naive"] * np.sqrt(factor)
+    assert_allclose(infl.dfbetas, dfbetas, rtol=1e-9)
+
+
+@pytest.mark.parametrize("case", ["beta", "nbp1", "nbp2", "zip"])
+def test_influence_mle_r(case):
+    # The Newton step of R is from the scores of the observations and the
+    # observed information: sandwich::estfun for betareg, and the analytical
+    # score and Hessian in glmtoolbox (overglm, zeroinf) for the count models.
+    # The leverage is betareg::gleverage for beta regression, and for negative
+    # binomial from the derivative of the score with respect to the response.
+    expected = dict(results_models_r[case])
+    cooks = expected.pop("cooks")
+    expected = {k: np.array(v) for k, v in expected.items()}
+    order = np.arange(len(expected["params"]))
+    if case == "beta":
+        path = cur_dir.parents[1] / "othermod" / "tests" / "results"
+        data = pd.read_csv(path / "foodexpenditure.csv")
+        exog = add_constant(data[["income", "persons"]])
+        model = BetaModel(
+            data["food"] / data["income"], exog, exog_precision=exog[["const", "persons"]]
+        )
+        res = model.fit(gtol=1e-8, disp=False)
+        # rtol: numerical derivative in R and convergence of both estimates;
+        # atol: some elements are close to zero
+        tols = {"rtol": 1e-5, "atol": 1e-6}
+    else:
+        data = pd.read_csv(cur_dir / "results" / "influence_counts.csv")
+        exog = add_constant(data[["x1", "x2"]])
+        kwds = {"method": "newton", "tol": 1e-14, "maxiter": 100, "disp": False}
+        if case == "zip":
+            # the parameters of the zero-inflation are first in statsmodels
+            order = np.array([3, 4, 0, 1, 2])
+            exog_infl = exog[["const", "x1"]]
+            model = ZeroInflatedPoisson(data["yz"], exog, exog_infl=exog_infl)
+            kwds["start_params"] = np.round(expected["params"][order], 2)
+        else:
+            model = NegativeBinomialP(data["y"], exog, p=int(case[-1]))
+        res = model.fit(**kwds)
+        tols = {"rtol": 1e-7}
+
+    assert_allclose(res.params, expected["params"][order], rtol=1e-7)
+    assert_allclose(res.bse, expected["bse"][order], rtol=1e-7)
+    infl = res.get_influence()
+    d_params = expected["step"][:, order]
+    if case == "zip":
+        with pytest.warns(UserWarning, match="hat matrix is not available"):
+            assert infl.hat_matrix_diag is None
+    else:
+        # statsmodels divides the Newton step by 1 - hat
+        assert_allclose(infl.hat_matrix_diag, expected["hat"], **tols)
+        d_params = d_params / (1 - expected["hat"])[:, None]
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "hat matrix is not available")
+        assert_allclose(infl.d_params, d_params, **tols)
+        assert_allclose(infl.dfbetas, d_params / expected["bse"][order], **tols)
+        assert_allclose(infl.cooks_distance[0], cooks["value"], **tols)
+        assert_allclose(infl.cooks_distance[1], cooks["pvalue"], **tols)
 
 
 def test_summary_table_wls():

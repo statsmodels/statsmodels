@@ -176,11 +176,26 @@ class SARIMAX(MLEModel):
     use_exact_diffuse : bool, optional
         Whether or not to use exact diffuse initialization for non-stationary
         states. Default is False (in which case approximate diffuse
-        initialization is used). With approximate diffuse initialization and
-        two or more diffuse states, the smoothed variances and covariances of
-        the first periods can be rounding error, even negative, if they are
-        small relative to the initial variance of 1e6, for example with data
-        in logs. Use exact diffuse initialization if these are needed.
+        initialization is used). The variance of the approximate diffuse
+        states is the keyword argument `initial_variance`. If it is not given,
+        it is 1e6 (1e10 if the regression coefficients are in the state
+        vector) times the mean of the squared first differences of `endog`,
+        but not less than the mean of the squared `endog` up to 1e6 (1e10).
+        For a regression coefficient in the state vector, it is divided by the
+        mean square of the column of `exog`. With `concentrate_scale`, it is
+        relative to the scale and is 1e6 (1e10).
+
+        With approximate diffuse initialization and two or more diffuse
+        states, the smoothed variances and covariances of the first periods
+        can be rounding error, even negative, if they are small relative to
+        this initial variance. Use exact diffuse initialization if these are
+        needed.
+
+        .. versionchanged:: 0.16.0
+
+           The default variance depends on the data. It was 1e6 (1e10) in all
+           units of the data, which is not diffuse for data with large values:
+           estimates and forecasts change.
     dates : array_like of datetime, optional
         If no index is given by `endog` or `exog`, an array-like object of
         datetime objects can be provided.
@@ -600,12 +615,6 @@ class SARIMAX(MLEModel):
         if self.state_regression and self.time_varying_regression:
             k_posdef += self._k_exog
 
-        # Diffuse initialization can be more sensistive to the variance value
-        # in the case of state regression, so set a higher than usual default
-        # variance
-        if self.state_regression:
-            kwargs.setdefault("initial_variance", 1e10)
-
         # Handle non-default loglikelihood burn
         self._loglikelihood_burn = kwargs.get("loglikelihood_burn")
 
@@ -715,9 +724,15 @@ class SARIMAX(MLEModel):
                             "hamilton_representation", "concentrate_scale",
                             "trend_offset"] + list(kwargs.keys())
 
-        # Initialize the state
+        # Initialize the state. Diffuse initialization can be more sensitive to
+        # the variance value in the case of state regression, so the default
+        # variance is higher there
+        if "initial_variance" not in kwargs:
+            self._set_data_prior(1e10 if self.state_regression else 1e6)
         if self.ssm.initialization is None:
             self.initialize_default()
+        elif kwargs.get("initialization") == "approximate_diffuse":
+            self.ssm.initialize_approximate_diffuse()
 
     def prepare_data(self):
         endog, exog = super().prepare_data()
@@ -836,10 +851,15 @@ class SARIMAX(MLEModel):
         approximate_diffuse_variance : float, optional
             The initial variance of the diffuse states if `use_exact_diffuse`
             is False. Default is the `initial_variance` of the state space
-            representation.
+            representation. If that is the default computed from the data,
+            the variance of each regression coefficient in the state vector is
+            divided by the mean square of its column of `exog`.
         """
+        regression_variances = []
         if approximate_diffuse_variance is None:
             approximate_diffuse_variance = self.ssm.initial_variance
+            if self.state_regression and not self.use_exact_diffuse:
+                regression_variances = self._regression_state_variances()
         if self.use_exact_diffuse:
             diffuse_type = "diffuse"
         else:
@@ -856,6 +876,8 @@ class SARIMAX(MLEModel):
             self.k_states,
             approximate_diffuse_variance=approximate_diffuse_variance)
 
+        # Regression states with their own variance are set one by one
+        end = self.k_states - len(regression_variances)
         if self.enforce_stationarity:
             # Differencing operators are at the beginning
             init.set((0, self._k_states_diff), diffuse_type)
@@ -864,15 +886,15 @@ class SARIMAX(MLEModel):
                       self._k_states_diff + self._k_order),
                      "stationary")
             # Regression components at the end
-            init.set((self._k_states_diff + self._k_order,
-                      self._k_states_diff + self._k_order + self._k_exog),
-                     diffuse_type)
+            init.set((self._k_states_diff + self._k_order, end), diffuse_type)
         # If we're not enforcing a stationarity, then we cannot initialize a
         # stationary component
         else:
-            init.set(None, diffuse_type)
+            init.set((0, end), diffuse_type)
+        for i, variance in enumerate(regression_variances, end):
+            init.set(i, diffuse_type, approximate_diffuse_variance=variance)
 
-        self.ssm.initialization = init
+        self.ssm.initialization = self._data_initialization = init
 
     @property
     def initial_design(self):

@@ -23,6 +23,7 @@ from statsmodels.tsa.statespace.exponential_smoothing import (
     ExponentialSmoothing,
 )
 from statsmodels.tsa.tests._contract import series_forms
+from statsmodels.tsa.tests.results.results_theta_stl import AUSTOURISTS, STL_ARIMA
 
 
 @pytest.fixture(scope="module")
@@ -680,3 +681,25 @@ def test_get_prediction_dynamic_without_effect_warns(
     locs = np.arange(start, end + 1)
     expected = ar_pred.predicted_mean + _seasonal_by_hand(seasonal, origin, locs)
     assert_allclose(np.asarray(pred.predicted_mean), expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("order", list(STL_ARIMA))
+def test_arima_forecast_vs_r(order):
+    # R's forecast::forecast.stl with the STL settings of statsmodels
+    expected = STL_ARIMA[order]
+    endog = np.asarray(AUSTOURISTS)
+    trend = "c" if order[1] == 0 else "n"
+    model_kwargs = {"order": order, "trend": trend}
+    res = STLForecast(endog, ARIMA, model_kwargs=model_kwargs, period=4).fit()
+    nobs = endog.shape[0]
+    assert_allclose(res.forecast(10), expected["forecast"], rtol=1e-6)
+    frame = res.get_prediction(nobs, nobs + 9).summary_frame(alpha=0.1)
+    assert_allclose(frame["mean"], expected["forecast"], rtol=1e-6)
+    # R divides the residual variance by the degrees of freedom, statsmodels
+    # by the number of observations
+    nobs_diff = nobs - order[1]
+    k_params = sum(order) - order[1] + (trend == "c")
+    half_width = np.asarray(expected["upper"]) - expected["forecast"]
+    half_width *= np.sqrt((nobs_diff - k_params) / nobs_diff)
+    # ARIMA has an approximate diffuse initialization if it differences
+    assert_allclose(frame["mean_ci_upper"] - frame["mean"], half_width, rtol=1e-4)

@@ -10,6 +10,8 @@ from statsmodels.stats.regularized_covariance import (
     _calc_nodewise_weight,
 )
 
+from .results.results_covariance_tools import data as data_cov, results_r
+
 
 def test_calc_nodewise_row():
 
@@ -151,3 +153,14 @@ def test_fit_nullable(nullable_dtype):
     regcov = RegularizedInvCovariance(exog.astype(nullable_dtype))
     regcov.fit(alpha=0.1)
     assert_allclose(regcov.approx_inv_cov(), expected.approx_inv_cov(), rtol=1e-12)
+
+
+@pytest.mark.parametrize("alpha, name", [("alpha", "inv"), ("weights", "inv_weights")])
+def test_fit_glmnet(alpha, name):
+    # R glmnet for each nodewise regression, one penalty or one for each column
+    res = results_r["nodewise"]
+    exog = data_cov[["y1", "y2", "y3", "x1", "x2"]].to_numpy()
+    regcov = RegularizedInvCovariance(exog - exog.mean(0))
+    regcov.fit(alpha=res[alpha])
+    # rtol: convergence of the coordinate descent, the largest difference is 2e-9
+    assert_allclose(regcov.approx_inv_cov(), res[name], rtol=1e-7)
