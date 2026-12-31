@@ -5888,14 +5888,17 @@ def test_nominal_offset_summary2(regularized):
     assert_allclose(np.asarray(smry.tables[1]["Coef."], dtype=float), res.params)
 
 
-def test_nominal_null_not_implemented():
-    # without an offset, null was the mean of the indicators of all categories
+def test_nominal_offset_null_not_implemented():
     endog, exog, groups = _nominal_margeff_data(n_per_group=4)
-    for offset in [None, np.linspace(-0.2, 0.2, len(endog))]:
-        res = gee.NominalGEE(endog, exog, groups, offset=offset).fit()
-        for name in ["null", "llnull", "null_deviance"]:
-            with pytest.raises(NotImplementedError, match="multinomial logit"):
-                getattr(res, name)
+    offset = np.linspace(-0.2, 0.2, len(endog))
+    res = gee.NominalGEE(endog, exog, groups, offset=offset).fit()
+    for name in ["null", "llnull", "null_deviance"]:
+        with pytest.raises(NotImplementedError, match="multinomial logit"):
+            getattr(res, name)
+
+    # without an offset, null does not need the link
+    res = gee.NominalGEE(endog, exog, groups).fit()
+    assert_allclose(res.null, res.model.endog.mean(), rtol=1e-12)
 
 
 def test_margeff_at_all(margeff_independence):
