@@ -27,6 +27,8 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.tools import add_constant
 
+from .results.results_r import load_results_r
+
 try:
     import matplotlib.pyplot as plt
 except ImportError:
@@ -992,3 +994,35 @@ def test_dispersion_cameron_trivedi():
         t_disp.statistic[3:5], [-0.2146602686046, 0.4166157166480], rtol=1e-7
     )
     assert_allclose(t_disp.pvalue[3:5], [0.8300322014860, 0.6769595116348], rtol=1e-7)
+
+
+def test_poisson_diagnostic_r():
+    # results/generate_results_count.R
+    data, results = load_results_r("count")
+    ref = results["diagnostic"]
+    exog = add_constant(data[["x1", "x2"]])
+    res = Poisson(data["y_zip"], exog).fit(method="newton", tol=1e-12, disp=0)
+    dia = res.get_diagnostic()
+    # DCluster::DeanB. Dean A is the same in a model with a constant and the
+    # log link, where the sum of the residuals is zero.
+    disp = dia.test_dispersion()
+    assert_equal(disp.method[:3], ["Dean A", "Dean B", "Dean C"])
+    assert_allclose(disp.statistic[:2], ref["dean_b"], rtol=1e-10)
+    assert_allclose(disp.pvalue[:2], ref["dean_b_pvalue"], rtol=1e-8)
+    # Dean C is the score test of the generalized Poisson model of glmmTMB
+    assert_allclose(disp.statistic[2], ref["dean_c"], rtol=1e-10)
+    # the test of He et al. with the delta method of marginaleffects
+    zeros = dia.test_poisson_zeroinflation(method="prob")
+    assert_allclose(zeros.statistic, ref["zeros"], rtol=1e-8)
+
+    # vcdExtra::zero.test, the score test of van den Broek without regressors.
+    # The other tests are the same in this case.
+    exog = np.ones((len(data), 1))
+    dia = Poisson(data["y_zip"], exog).fit(disp=0).get_diagnostic()
+    for kwds in ({"method": "prob"}, {"method": "broek"}):
+        res_zi = dia.test_poisson_zeroinflation(**kwds)
+        assert_allclose(res_zi.chi2, ref["zero_test"], rtol=1e-8)
+        assert_allclose(res_zi.pvalue, ref["zero_test_pvalue"], rtol=1e-7)
+    res_zi = dia.test_poisson_zeroinflation(method="broek", exog_infl=exog)
+    assert_allclose(res_zi.statistic, ref["zero_test"], rtol=1e-8)
+    assert_allclose(res_zi.pvalue, ref["zero_test_pvalue"], rtol=1e-7)
