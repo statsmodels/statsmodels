@@ -1,0 +1,6 @@
+- ``DynamicFactorMQ`` fit with the EM algorithm updates the factor loadings of
+  variables without measurement error, by default all variables. The loadings
+  stayed at their principal component start values and the fit reported
+  convergence below the maximum of the likelihood, so estimates, forecasts and
+  news change, and some fits need more iterations than the default
+  ``maxiter``. :pr:`12754`
