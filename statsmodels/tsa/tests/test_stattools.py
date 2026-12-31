@@ -2265,6 +2265,37 @@ def test_ccovf_adjusted_shorter_y(fft):
     assert_allclose(unadjusted, np.array([2, 2, 2, 2, 2, 1]) / 6)
 
 
+def test_acf_two_columns_raises():
+    x = np.arange(8.0).reshape(4, 2)
+    with pytest.raises(ValueError, match="x is required to have ndim 1"):
+        acf(x)
+
+
+@pytest.mark.parametrize("fft", [False, True])
+@pytest.mark.parametrize("missing", ["none", "drop", "conservative"])
+def test_acf_large_finite_values(fft, missing):
+    # GH 12678: centered lag products sum to 20, 5, -6 and -9.
+    x = np.array([-3.0, -1.0, 1.0, 3.0]) * 1e160
+    if missing != "none":
+        x = np.append(x, np.nan)
+    with np.errstate(over="raise", invalid="raise"):
+        result = acf(x, nlags=3, fft=fft, missing=missing)
+    assert_allclose(result, [1.0, 0.25, -0.3, -0.45])
+
+
+@pytest.mark.parametrize("fft", [False, True])
+@pytest.mark.parametrize("sx, sy", [(1e160, 1), (1, 1e160), (1e160, 1e160)])
+def test_ccf_large_finite_values(fft, sx, sy):
+    # GH 12678: the lagged dot products are 0, -5, 8 and -3.
+    # Both centered vectors have squared norm 20 before scaling.
+    x = np.array([-3.0, -1.0, 1.0, 3.0]) * sx
+    y = np.array([-1.0, 3.0, -3.0, 1.0]) * sy
+    with np.errstate(over="raise", invalid="raise"):
+        result = ccf(x, y, adjusted=False, fft=fft)
+    # Lag 0 is exactly zero, so only atol can allow for roundoff there.
+    assert_allclose(result, [0.0, -0.25, 0.4, -0.15], atol=1e-14)
+
+
 def test_ccf_different_lengths():
     # Regression test for GH#9565 (ccf calls ccovf)
     rs = np.random.RandomState(11111)
