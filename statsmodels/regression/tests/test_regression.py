@@ -4120,6 +4120,79 @@ def test_ols_regularized_profile_scale():
     assert_allclose(result.params, [expected], rtol=1e-10, atol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "slope, alpha, is_zero",
+    [
+        # zero is a local minimum, the minimum is near the slope
+        (10.0, 0.1, False),
+        # zero is the minimum, there is a local minimum near the slope
+        (3.0, 0.45, True),
+    ],
+)
+def test_ols_regularized_profile_scale_two_minima(slope, alpha, is_zero):
+    x = np.array([-1.0, -1.0, 1.0, 1.0])
+    y = slope * x + np.array([-1.0, 1.0, -1.0, 1.0])
+    # log(1 + (params - slope)**2) / 2 + alpha * abs(params), as above
+    local = slope - 2 * alpha / (1 + np.sqrt(1 - 4 * alpha**2))
+    expected = 0.0 if is_zero else local
+
+    result = OLS(y, x).fit_regularized(
+        alpha=alpha, L1_wt=1, profile_scale=True, cnvrg_tol=1e-12
+    )
+    assert result.converged
+    assert_allclose(result.params, [expected], rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "weighted, expected",
+    [
+        # R glmnet 5.0, iterated to lambda = alpha * (weighted) RSS / n, which
+        # are the first order conditions of the profile likelihood
+        (False, [0, -0.490425269209, 0.483447100231, 0, 0.489894585901]),
+        (True, [0, -0.498361247668, 0.483352363882, 0, 0.483840073755]),
+    ],
+)
+def test_fit_regularized_profile_scale_glmnet(weighted, expected):
+    cur_dir = Path(__file__).resolve().parent
+    data = np.loadtxt(cur_dir / "results" / "lasso_data.csv", delimiter=",")[:100]
+    exog = data[:, 1:] / 100
+    endog = data[:, 0] / 200
+    weights = 1.0 + np.arange(100) % 4 if weighted else np.ones(100)
+    endog = endog / np.sqrt(weights @ endog**2 / weights.sum())
+    model = WLS(endog, exog, weights=weights) if weighted else OLS(endog, exog)
+
+    result = model.fit_regularized(
+        alpha=0.1, profile_scale=True, maxiter=500, cnvrg_tol=1e-13
+    )
+    assert_allclose(result.params, expected, rtol=1e-9, atol=1e-10)
+
+
+@pytest.mark.parametrize("L1_wt", [0.5, 1.0])
+@pytest.mark.parametrize("model_class", [WLS, GLS])
+def test_fit_regularized_profile_scale_replicated(model_class, L1_wt):
+    rng = np.random.default_rng(92374)
+    exog = rng.standard_normal((100, 3))
+    endog = exog @ [1.0, -1.0, 0.0] + 3 * rng.standard_normal(100)
+    weights = np.repeat([1, 3], 50)
+    rows = np.repeat(np.arange(100), weights)
+    kwds = {
+        "alpha": 0.05,
+        "L1_wt": L1_wt,
+        "profile_scale": True,
+        "maxiter": 500,
+        "cnvrg_tol": 1e-13,
+    }
+    if model_class is WLS:
+        model = WLS(endog, exog, weights=weights)
+    else:
+        model = GLS(endog, exog, sigma=1 / weights)
+
+    result = model.fit_regularized(**kwds)
+    replicated = OLS(endog[rows], exog[rows]).fit_regularized(**kwds)
+    # atol for the coefficients that are zero
+    assert_allclose(result.params, replicated.params, rtol=1e-9, atol=1e-10)
+
+
 @pytest.mark.parametrize("scale", [None, 0.83, 2.0])
 @pytest.mark.parametrize("observed", [True, False])
 def test_hessian_factor_unscaled(scale, observed):
