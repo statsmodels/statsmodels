@@ -1,0 +1,4 @@
+- ``get_prediction`` of ``TLinearModel`` results raised a ``TypeError``.
+  ``TLinearModel.predict`` now takes ``which="mean"`` or ``"linear"``, and the
+  standard error of the predicted mean is computed from the covariance of the
+  regression coefficients. :pr:`12813`
