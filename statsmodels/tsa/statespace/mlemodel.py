@@ -5071,6 +5071,12 @@ class MLEResults(_MLEResultsBase):
 
             .. versionchanged:: 0.16.0
 
+               With a period that has no revision, after the first revision,
+               the detailed impacts were computed from the values of other
+               periods.
+
+            .. versionchanged:: 0.16.0
+
                A NumPy integer or a 0-d integer array is a period, as an int
                is, so that a negative value is an offset from the end of the
                previous dataset. Before, a NumPy integer was looked up in the

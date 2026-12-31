@@ -3168,3 +3168,52 @@ def test_get_impacts_groupby_dict_grouped_revisions(revisions_group):
     desired = news.total_impacts.stack(future_stack=True)
     assert_allclose(grouped.sum()[desired.index], desired,
                     rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.parametrize("revisions_details_start", [True, 10, 8, 3, -4])
+def test_revision_details_start_without_revision(revisions_details_start):
+    # The period in which the details start need not have a revision (here 3,
+    # 8 and -4, which is 8, have none). Each detailed impact must be the change
+    # of the smoothed values when only that value is revised
+    y = 100 * np.log(dta[["realgdp", "realcons"]]).diff().iloc[1:13]
+    y.iloc[1, 0] = y.iloc[4, 1] = y.iloc[6] = np.nan
+    updated = y.copy()
+    revisions = [(2, 0, 1.5), (5, 0, -0.5), (10, 1, 1.0), (11, 0, 2.0)]
+    for t, i, value in revisions:
+        updated.iloc[t, i] = value
+
+    mod = varmax.VARMAX(y, order=(1, 0), trend="c")
+    res = mod.smooth([0.5, 0.6, 0.5, -0.2, 0.3, 0.1, 0.9, 0.4, 0.6])
+    news = res.news(
+        updated,
+        comparison_type="updated",
+        start=y.index[0],
+        end=y.index[-1] + 2,
+        revisions_details_start=revisions_details_start,
+        tolerance=-1,
+    )
+
+    def smoothed(data):
+        prediction = res.apply(data).get_prediction(
+            start=0, end=13, information_set="smoothed"
+        )
+        return prediction.predicted_mean
+
+    start = {True: 0, -4: 8}.get(revisions_details_start, revisions_details_start)
+    base = smoothed(y)
+    details = news.revision_details_by_impact
+    for t, i, value in revisions:
+        key = (y.index[t], y.columns[i])
+        if t < start:
+            # Grouped as "all prior revisions"
+            assert_equal(key in details.index.droplevel([0, 1]), False)
+            continue
+        single = y.copy()
+        single.iloc[t, i] = value
+        desired = (smoothed(single) - base).stack()
+        actual = details.xs(key, level=(2, 3))
+        assert_allclose(actual["revised"], value)
+        assert_allclose(actual["observed (prev)"], y.iloc[t, i])
+        # atol: some revisions have no impact on some of the values
+        impact = actual["impact"].loc[desired.index]
+        assert_allclose(impact, desired, rtol=1e-8, atol=1e-12)

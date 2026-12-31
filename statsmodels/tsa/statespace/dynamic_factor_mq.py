@@ -4219,6 +4219,12 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             an offset from the end of the dataset. If set to True, detailed
             impacts are computed for all revisions, while if set to False, all
             revisions are grouped together. Default is False.
+
+            .. versionchanged:: 0.16.0
+
+               With a period that has no revision, after the first revision,
+               the detailed impacts were computed from the values of other
+               periods.
         state_index : array_like or "common", optional
             An optional index specifying a subset of states to use when
             constructing the impacts of revisions and news. For example, if
