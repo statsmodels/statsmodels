@@ -459,7 +459,7 @@ class TestOnewayEquivalenc:
         assert_equal(res.reject, f_stat < res.crit_f)
 
 
-@pytest.mark.parametrize("use_var", ["unequal", "equal"])
+@pytest.mark.parametrize("use_var", ["unequal", "equal", "bf"])
 def test_equivalence_effectsize_f2(use_var):
     # with margin_type="f2" the effect size is Cohen's f squared, noncentrality
     # divided by nobs_t, the same definition as in effectsize_oneway
@@ -474,6 +474,12 @@ def test_equivalence_effectsize_f2(use_var):
     res_crit = equivalence_oneway_generic(res.crit_f, 4, nobs, 0.1, res0.df)
     assert_allclose(res_crit.effectsize, res.crit_es, rtol=1e-12)
     assert_allclose(res_crit.pvalue, 0.05, rtol=1e-8)
+    # the same effect size with the other margin type
+    res_w = equivalence_oneway_generic(
+        res0.statistic, 4, nobs, f2_to_wellek(0.1, 4), res0.df, margin_type="wellek"
+    )
+    assert_allclose(res_w.effectsize, f2 * 4, rtol=1e-12)
+    assert_allclose(res_w.crit_es, res.crit_es * 4, rtol=1e-10)
 
 
 def test_equivalence_effectsize_wellek_f2():
