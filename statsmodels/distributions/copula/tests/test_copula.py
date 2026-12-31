@@ -3264,4 +3264,3 @@ def test_theta_frank_approx_accuracy():
 def test_frank_theta_from_tau_invalid(tau):
     with pytest.raises(ValueError, match="tau must be in"):
         FrankCopula().theta_from_tau(tau)
-
