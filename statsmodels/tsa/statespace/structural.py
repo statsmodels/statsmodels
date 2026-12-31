@@ -150,6 +150,12 @@ class UnobservedComponents(MLEModel):
         regression coefficient in the state vector, it is divided by the mean
         square of the column of `exog`.
 
+        With approximate diffuse initialization and two or more diffuse
+        states, the smoothed variances and covariances of the first periods
+        can be rounding error, even negative, if they are small relative to
+        this initial variance. Use exact diffuse initialization if these are
+        needed.
+
         .. versionchanged:: 0.16.0
 
            The default variance depends on the data. It was 1e6 in all units

@@ -186,6 +186,12 @@ class SARIMAX(MLEModel):
         mean square of the column of `exog`. With `concentrate_scale`, it is
         relative to the scale and is 1e6 (1e10).
 
+        With approximate diffuse initialization and two or more diffuse
+        states, the smoothed variances and covariances of the first periods
+        can be rounding error, even negative, if they are small relative to
+        this initial variance. Use exact diffuse initialization if these are
+        needed.
+
         .. versionchanged:: 0.16.0
 
            The default variance depends on the data. It was 1e6 (1e10) in all
