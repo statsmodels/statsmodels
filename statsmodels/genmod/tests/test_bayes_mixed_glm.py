@@ -1,3 +1,4 @@
+from pathlib import Path
 import re
 
 import numpy as np
@@ -1761,3 +1762,33 @@ def test_ident_rejects_non_1d(ident, match):
     y, exog_fe, exog_vc, _ = gen_simple_logit(5, 10, 2)
     with pytest.raises(ValueError, match=match):
         BinomialBayesMixedGLM(y, exog_fe, exog_vc, ident)
+
+
+@pytest.mark.parametrize(
+    "yname, model_class",
+    [("y_bin", BinomialBayesMixedGLM), ("y_pois", PoissonBayesMixedGLM)],
+)
+def test_r_rstan(yname, model_class):
+    # see results/generate_results_bayes_mixed_glm.R
+    path = Path(__file__).parent / "results"
+    data = pd.read_csv(path / "gee_small_sample.csv")
+    ref = pd.read_csv(path / "bayes_mixed_glm_rstan.csv")
+    ref = ref[ref["endog"] == yname]
+    exog = np.column_stack((np.ones(len(data)), data["x1"], data["x2"]))
+    # a random intercept and a random slope of x1 for each group
+    dummies = pd.get_dummies(data["id"]).to_numpy(float)
+    exog_vc = np.column_stack((dummies, dummies * exog[:, 1:2]))
+    ident = np.repeat([0, 1], dummies.shape[1])
+    endog = data[yname].to_numpy(float)
+    model = model_class(endog, exog, exog_vc, ident, vcp_p=0.2, fe_p=2)
+
+    # joint posterior mode and Laplace approximation: rstan::optimizing
+    res = model.fit_map(rng=1, minim_opts={"gtol": 1e-6})
+    assert_allclose(res.params, ref["map"], rtol=1e-6, atol=1e-7)
+    assert_allclose(np.sqrt(np.diag(res.cov_params())), ref["map_se"], rtol=1e-6)
+
+    # rstan::vb is stochastic. The simulation standard errors in the reference
+    # file are below 0.01 (average 0.004).
+    res = model.fit_vb(rng=1)
+    assert_allclose(res.params, ref["vb_mean"], atol=0.03)
+    assert_allclose(np.sqrt(res.cov_params()), ref["vb_sd"], rtol=0.03)
