@@ -1,0 +1,3 @@
+- ``multipletests(..., method="fdr_gbs")`` no longer emits a divide-by-zero
+  warning for the valid boundary p-value 1; corrected p-values and rejection
+  decisions are unchanged. :pr:`11383`

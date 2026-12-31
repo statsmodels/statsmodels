@@ -1,0 +1,4 @@
+- ``fit_regularized`` of ``TruncatedLFNegativeBinomialP`` and
+  ``TruncatedLFGeneralizedPoisson`` accepts a scalar ``alpha``, which
+  penalizes the coefficients of ``exog`` and not the dispersion parameter, as
+  in ``NegativeBinomialP``. It raised a ``ValueError``. :pr:`11987`

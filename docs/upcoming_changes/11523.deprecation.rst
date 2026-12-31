@@ -1,0 +1,4 @@
+- ``line="s"`` and ``line="q"`` of ``ProbPlot.ppplot`` are deprecated and warn.
+  These are lines of a Q-Q plot and are not reference lines of a P-P plot. They
+  will raise a ``ValueError`` after statsmodels 0.18 is released. Use ``"45"``
+  or ``"r"``. :pr:`11523`

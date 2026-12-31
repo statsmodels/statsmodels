@@ -1,0 +1,5 @@
+- ``statsmodels.tools.sequences`` is deprecated and will be removed
+  after statsmodels 0.18 is released; importing it raises a
+  ``FutureWarning``. Use :mod:`scipy.stats.qmc` instead:
+  ``Halton(scramble=False)`` for ``halton`` and ``van_der_corput``,
+  and ``discrepancy(method="CD")`` for ``discrepancy``. :pr:`11357`

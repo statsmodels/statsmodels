@@ -1,0 +1,7 @@
+- ``coint_johansen``, ``select_coint_rank``, ``select_order`` of
+  ``statsmodels.tsa.vector_ar.vecm`` (``exog`` and ``exog_coint``), ``VECM``
+  (``exog_coint``) and ``VECMResults.predict`` (``exog_fc`` and
+  ``exog_coint_fc``) accept pandas data with nullable dtypes (such as
+  ``Float64``, ``Int64`` and pyarrow dtypes) and treat missing values
+  (``pd.NA``) like NaN; they raised ``TypeError`` before. :issue:`12267`,
+  :pr:`12295`

@@ -1,0 +1,6 @@
+- ``chisquare`` and ``powerdiscrepancy`` raise a ``ValueError`` if the expected
+  values do not broadcast to the shape of the observed values, and
+  ``chisquare_effectsize`` if ``probs0`` and ``probs1`` have different lengths
+  in ``axis``. They returned statistics or effect sizes for series that the
+  observed values do not have, for example one statistic for each bin for a 1-d
+  ``f_obs`` and an ``f_exp`` with one column. :pr:`12427`

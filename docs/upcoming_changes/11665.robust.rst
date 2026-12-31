@@ -1,0 +1,11 @@
+- :meth:`~statsmodels.robust.covariance.CovM.fit` with ``start_shape`` and
+  without ``start_scale`` started at the scale 1 and raised a
+  ``LinAlgError`` for data in large units. The starting scale is now chosen
+  so that the median of the squared Mahalanobis distances is the median of
+  the chi-square distribution with ``k_vars`` degrees of freedom. The fit is
+  scale equivariant, and results of fits that converged before change only
+  within the convergence tolerance. :pr:`11665`
+- ``CovM.fit`` with ``maxiter=0`` returns the starting values instead of
+  raising an ``UnboundLocalError``. A negative ``maxiter``, and
+  ``update_scale=False`` without ``start_scale``, raise a ``ValueError``
+  instead of other errors. :pr:`11665`

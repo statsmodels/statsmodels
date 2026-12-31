@@ -25,6 +25,8 @@ import warnings
 cimport numpy as np
 cimport cython
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 np.import_array()
 
 from statsmodels.includes.math cimport *
@@ -629,8 +631,6 @@ cdef class {{prefix}}Statespace(object):
     cdef void transform_diagonalize(self, unsigned int t, unsigned int previous_t, unsigned int reset=False) except *:
         # Note: this assumes that initialize_object_pointers has *already* been done
         # Note: this assumes that select_missing has *already* been done
-        # TODO need unit tests, especially for the missing case
-        # TODO need to also transform observation intercept
         cdef:
             int i, j
             blas_int inc = 1
@@ -686,7 +686,11 @@ cdef class {{prefix}}Statespace(object):
 
             # Check for errors
             if info > 0:
-                warnings.warn("Positive semi-definite observation covariance matrix encountered at period %d" % t)
+                warnings.warn(
+                    "Positive semi-definite observation covariance matrix "
+                    "encountered at period %d" % t,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
             elif info < 0:
                 raise np.linalg.LinAlgError('Invalid value in LDL factorization of observation covariance matrix encountered at period %d' % t)
 
@@ -727,16 +731,18 @@ cdef class {{prefix}}Statespace(object):
             # Setup the pointer
             self._obs = &self.selected_obs[0]
 
-        # Solve for d_t^*, if necessary
-        if t == 0 or self.obs_intercept.shape[1] > 1 or reset_missing or reset:
+        # Solve for d_t^*, if necessary (also if the Cholesky factor changed)
+        if (t == 0 or self.obs_intercept.shape[1] > 1 or
+                self.obs_cov.shape[2] > 1 or reset_missing or reset):
             blas.{{prefix}}copy(&_k_endog, self._obs_intercept, &inc, &self.transform_obs_intercept[0], &inc)
             lapack.{{prefix}}trtrs("L", "N", "U", &_k_endog, &inc,
                         _transform_cholesky, &_k_endog,
                         &self.transform_obs_intercept[0], &_k_endog,
                         &info)
 
-        # Solve for Z_t^*, if necessary
-        if t == 0 or self.design.shape[2] > 1 or reset_missing or reset:
+        # Solve for Z_t^*, if necessary (also if the Cholesky factor changed)
+        if (t == 0 or self.design.shape[2] > 1 or
+                self.obs_cov.shape[2] > 1 or reset_missing or reset):
             blas.{{prefix}}copy(&_k_endogstates, self._design, &inc, &self.transform_design[0,0], &inc)
             lapack.{{prefix}}trtrs("L", "N", "U", &_k_endog, &_k_states,
                         _transform_cholesky, &_k_endog,
@@ -798,8 +804,11 @@ cdef class {{prefix}}Statespace(object):
             for i in range(k_states):
                 self.collapse_obs_cov[i,i] = 1
 
-            # Make sure we do not have an observation intercept
-            if not np.sum(self.obs_intercept) == 0 or self.obs_intercept.shape[2] > 1:
+        # Make sure we do not have an observation intercept. This is checked in
+        # every period, since the intercept can vary over time and can be
+        # changed between runs of the filter.
+        for i in range(self._k_endog):
+            if not self._obs_intercept[i] == 0:
                 raise RuntimeError('The observation collapse transformation'
                                    ' does not currently support an observation'
                                    ' intercept.')

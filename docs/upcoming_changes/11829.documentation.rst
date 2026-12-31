@@ -1,0 +1,9 @@
+- The docstrings of :class:`~statsmodels.nonparametric.kde.KDEUnivariate`,
+  ``kdensity`` and ``kdensityfft`` list the ``cos2`` and ``tricube`` kernels,
+  give the formulas of the bandwidth rules of thumb (IQR divided by 1.349,
+  falling back to the standard deviation when the IQR is zero), the default
+  grid size and the ends of the grid of the FFT estimator, and say that
+  ``clip`` keeps the observations in the open interval, that ``icdf`` returns
+  sample quantiles of the data and that ``cumhazard`` is ``-log(sf)``.
+  :class:`~statsmodels.nonparametric.kde.KDEUnivariate` has an Attributes
+  section. :pr:`11829`

@@ -1,0 +1,5 @@
+- With SciPy 1.14, the log-likelihood of the Tweedie family
+  (``Tweedie.loglike_obs``, and so ``llf`` of a ``GLM`` with it) was wrong,
+  since ``scipy.special.log_wright_bessel`` of SciPy 1.14 is wrong for some
+  arguments. With SciPy < 1.15 it is computed with ``wright_bessel``, as with
+  SciPy < 1.14, so results with SciPy 1.14 change. :pr:`11320`

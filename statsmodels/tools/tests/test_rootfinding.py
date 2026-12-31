@@ -45,7 +45,7 @@ def test_brentq_expanding():
         for a, kwds in cases:
             kw = {"increasing": inc}
             kw.update(kwds)
-            res = brentq_expanding(f, args=(a,), **kwds)
+            res = brentq_expanding(f, args=(a,), **kw)
             # print '%10d'%a, ['dec', 'inc'][f is func], res - a
             assert_allclose(res, a, rtol=1e-5)
 
@@ -98,6 +98,105 @@ def test_brentq_expanding():
     assert_allclose(info.root, a, rtol=1e-5)
 
 
+def test_brentq_expanding_both_bounds_full_output():
+    # With both bounds there is no expansion and no check of the direction
+    root, info = brentq_expanding(
+        lambda x: x - 50.0, low=10.0, upp=100.0, full_output=True
+    )
+    assert_allclose(root, 50.0, rtol=1e-12)
+    assert info.increasing is None
+    assert info.iterations_expand == 0
+
+
+@pytest.mark.parametrize("sign", [1, -1], ids=["increasing", "decreasing"])
+def test_brentq_expanding_symmetric(sign):
+    # f(-1) == f(1) gives no direction, so the lower start bound moves to
+    # 1e-8 and the positive root is found
+    def f(x):
+        return sign * (x**2 - 4)
+
+    root, info = brentq_expanding(f, xtol=1e-12, full_output=True)
+    assert_allclose(root, 2.0, rtol=1e-10)
+    assert info.increasing == (sign == 1)
+    # the start bounds are swapped for a decreasing function
+    assert info.start_bounds == (1e-8, 1.0)[::sign]
+
+
+def test_brentq_expanding_nan_at_start_low():
+    # f(-1) is NaN, the first point at a quarter of the start interval is not
+    def f(x):
+        return np.nan if x < -0.6 else x - 5.0
+
+    root, info = brentq_expanding(f, full_output=True)
+    assert_allclose(root, 5.0, rtol=1e-12)
+    assert info.increasing
+
+
+def test_brentq_expanding_nan_at_start_upp():
+    # f(1) is NaN and the function is defined on both sides of it
+    def f(x):
+        return np.nan if 0.9 < x < 1.1 else x + 5.0
+
+    root, info = brentq_expanding(f, full_output=True)
+    assert_allclose(root, -5.0, rtol=1e-12)
+    assert info.increasing
+
+
+def test_brentq_expanding_nan_above_start_interval():
+    # The function is only defined up to 0.6, inside the starting interval,
+    # so the direction comes from a point below the upper start bound 1
+    def f(x):
+        return np.nan if x > 0.6 else x + 5.0
+
+    root, info = brentq_expanding(f, full_output=True)
+    assert_allclose(root, -5.0, rtol=1e-12)
+    assert info.increasing
+
+
+def test_brentq_expanding_nan_upp_no_direction():
+    # Only the lower start bound has a value, so the direction is unknown
+    def f(x):
+        return np.nan if x > -0.9 else x + 5.0
+
+    with pytest.raises(ValueError, match="could not determine whether"):
+        brentq_expanding(f)
+
+
+@pytest.mark.parametrize(
+    "kwds",
+    [{"increasing": True}, {"low": -1.0, "upp": 1.0}],
+    ids=["increasing", "bounds"],
+)
+def test_brentq_expanding_max_it_nan(kwds):
+    # Without expansion steps the function is only checked at the bounds
+    with pytest.raises(ValueError, match="max_it reached"):
+        brentq_expanding(lambda x: np.nan, max_it=0, **kwds)
+
+
+@pytest.mark.parametrize(
+    "root, max_it, brentq_bounds",
+    [
+        (5000.0, 4, (1000.0, 10000.0)),
+        (-5000.0, 4, (-10000.0, -1000.0)),
+        (5.0, 1, (1.0, 10.0)),
+    ],
+)
+def test_brentq_expanding_max_it(root, max_it, brentq_bounds):
+    # The expansion from -1 or 1 by the factor 10 needs 4 steps to bracket
+    # -5000 or 5000 and one step to bracket 5, and max_it is the largest
+    # number of steps
+    def f(x):
+        return x - root
+
+    found, info = brentq_expanding(f, max_it=max_it, full_output=True)
+    assert_allclose(found, root, rtol=1e-12)
+    assert info.iterations_expand == max_it
+    assert info.brentq_bounds == brentq_bounds
+    # one step less does not bracket the root
+    with pytest.raises(ValueError, match="different signs"):
+        brentq_expanding(f, max_it=max_it - 1)
+
+
 @pytest.mark.parametrize("start_upp", [2, np.int64(2), 2.0])
 def test_brentq_expanding_int_start_no_root(start_upp):
     # The function is increasing and negative everywhere, so the expansion
@@ -108,3 +207,55 @@ def test_brentq_expanding_int_start_no_root(start_upp):
 
     with pytest.raises(ValueError, match="different signs"):
         brentq_expanding(func_no_root, low=1e-8, start_upp=start_upp)
+
+
+@pytest.mark.parametrize(
+    "start_upp",
+    [1, np.int64(1), np.int32(1), 1.0, True],
+    ids=["int", "int64", "int32", "float", "True"],
+)
+def test_brentq_expanding_start_upp_types(start_upp):
+    # An integer start bound becomes a float before the expansion. A bool is
+    # not an integer and is kept as given, which finds the same root.
+    root, info = brentq_expanding(
+        func, args=(5,), start_upp=start_upp, full_output=True
+    )
+    assert info.converged
+    # The same bounds give the same root as the float start bound
+    expected = brentq_expanding(func, args=(5,), start_upp=1.0)
+    assert_allclose(root, expected, rtol=1e-12)
+    # 5 is a triple root, which brentq finds to about 1e-6
+    assert_allclose(root, 5, rtol=1e-5)
+
+
+@pytest.mark.parametrize(
+    "sign, start_bounds, brentq_bounds",
+    [(1, (-2.0, 1.0), (-200.0, -20.0)), (-1, (1.0, -2.0), (-20.0, -200.0))],
+    ids=["increasing", "decreasing"],
+)
+def test_brentq_expanding_start_low(sign, start_bounds, brentq_bounds):
+    # The expansion from -2 by the factor 10 brackets the root -50 by
+    # -20 and -200. The bounds are swapped for a decreasing function.
+    root, info = brentq_expanding(
+        lambda x: sign * (x + 50.0), start_low=-2.0, full_output=True
+    )
+    assert_allclose(root, -50.0, rtol=1e-12)
+    assert info.start_bounds == start_bounds
+    assert info.brentq_bounds == brentq_bounds
+    assert info.iterations_expand == 2
+
+
+@pytest.mark.parametrize(
+    "kwds, match",
+    [
+        ({"start_upp": -1.0}, "start_upp needs to be positive"),
+        ({"start_low": 1.0}, "start_low needs to be negative"),
+        ({"start_upp": 0.0}, "start_upp needs to be positive"),
+        ({"start_low": 0.0}, "start_low needs to be negative"),
+    ],
+    ids=["start_upp", "start_low", "start_upp_zero", "start_low_zero"],
+)
+def test_brentq_expanding_start_bound_sign(kwds, match):
+    # The expansion multiplies the start bound, so it cannot move a zero
+    with pytest.raises(ValueError, match=match):
+        brentq_expanding(func, args=(5,), **kwds)

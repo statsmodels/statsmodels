@@ -1,6 +1,17 @@
-"""Input validation helpers"""
+"""
+Deprecated location of the input validation helpers
 
-from .validation import (
+.. deprecated:: 0.16.0
+
+   ``statsmodels.tools.validation`` is deprecated and will be removed after
+   statsmodels 0.18 is released. Importing it raises a ``FutureWarning``.
+   The validation helpers are internal to statsmodels; only those that it
+   held in statsmodels 0.15 can still be imported from it.
+"""
+
+import warnings
+
+from statsmodels.tools._validation.validation import (
     PandasWrapper,
     array_like,
     bool_like,
@@ -9,6 +20,15 @@ from .validation import (
     int_like,
     required_int_like,
     string_like,
+)
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
+warnings.warn(
+    "statsmodels.tools.validation is deprecated and will be removed after "
+    "statsmodels 0.18 is released. Its validation helpers are internal to "
+    "statsmodels and have no public replacement.",
+    FutureWarning,
+    stacklevel=_stacklevel_outside_statsmodels(),
 )
 
 __all__ = [

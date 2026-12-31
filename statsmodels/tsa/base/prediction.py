@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._validation import string_like
 
 
 class PredictionResults:
@@ -31,13 +31,13 @@ class PredictionResults:
     A predicted mean with a single column, such as a one-column DataFrame,
     is treated as 1-d, and so is a variance with shape (nobs, 1, 1).
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        A single column was kept as 2-d, which gave a confidence interval
        with 2 * nobs columns for an (nobs, 1) array and raised for a
        one-column DataFrame.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        ``predicted_mean`` and ``se_mean`` of a DataFrame predicted mean with
        several columns keep its column names. They had the columns 0, ...,
@@ -160,6 +160,11 @@ class PredictionResults:
             The p-value of the hypothesis test. The distribution used is
             given by the attribute of the instance specified in `__init__`.
             The default, if not specified, is the normal distribution.
+
+            .. versionchanged:: 0.16.0
+
+               The p-values have the labels of the test statistic. They were
+               always an ndarray.
         """
         alternative = string_like(
             alternative,
@@ -172,7 +177,7 @@ class PredictionResults:
                 "l": "larger",
                 "s": "smaller",
             },
-            removed_after="0.16",
+            removed_after="0.17",
         )
         # assumes symmetric distribution
         stat = (self.predicted_mean - value) / self.se_mean
@@ -183,7 +188,7 @@ class PredictionResults:
             pvalue = self.dist.sf(stat, *self.dist_args)
         else:  # smaller
             pvalue = self.dist.cdf(stat, *self.dist_args)
-        return stat, pvalue
+        return stat, self._wrap_pandas(pvalue)
 
     def conf_int(self, alpha=0.05):
         """
@@ -207,7 +212,7 @@ class PredictionResults:
             labelled "upper <name>", where <name> is the column name of the
             predicted mean, or its position if it has none.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                The interval of a predicted mean with several columns is
                labelled in a DataFrame instead of raising.
@@ -251,7 +256,7 @@ class PredictionResults:
             predicted mean, or its position if it has none. All "mean"
             columns come first, then all "mean_se" columns and so on.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A predicted mean with several columns is supported instead
                of raising.

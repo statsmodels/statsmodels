@@ -22,8 +22,10 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal
 import pandas as pd
 import pytest
+from scipy.linalg import block_diag
 
 from statsmodels import datasets
+from statsmodels.tools.numdiff import approx_fprime_cs
 from statsmodels.tools.sm_exceptions import OutputWarning
 from statsmodels.tsa.statespace.mlemodel import MLEModel
 from statsmodels.tsa.statespace.sarimax import SARIMAX
@@ -519,7 +521,7 @@ class TestMultivariateMixedMissingGeneralObsCov(
 
 class TestMultivariateVAR:
     @classmethod
-    def setup_class(cls, which="none", **kwargs):
+    def setup_class(cls, **kwargs):
         # Results
         path = Path(current_path).joinpath("results", "results_smoothing_generalobscov_R.csv")
         cls.desired = pd.read_csv(path)
@@ -529,19 +531,6 @@ class TestMultivariateVAR:
         dta.index = pd.date_range(start="1959-01-01",
                                   end="2009-7-01", freq="QS")
         obs = dta[["realgdp", "realcons", "realinv"]].diff().iloc[1:]
-
-        if which == "all":
-            obs.iloc[:50, :] = np.nan
-            obs.iloc[119:130, :] = np.nan
-        elif which == "partial":
-            obs.iloc[0:50, 0] = np.nan
-            obs.iloc[119:130, 0] = np.nan
-        elif which == "mixed":
-            obs.iloc[0:50, 0] = np.nan
-            obs.iloc[19:70, 1] = np.nan
-            obs.iloc[39:90, 2] = np.nan
-            obs.iloc[119:130, 0] = np.nan
-            obs.iloc[119:130, 2] = np.nan
 
         # Create the model
         mod = MLEModel(obs, k_states=3, k_posdef=3, **kwargs)
@@ -732,6 +721,91 @@ def test_time_varying_transition():
                     sim2.simulated_state_disturbance)
 
 
+class CommonLevel(MLEModel):
+    # Two series with a random walk level in common; the parameters are the
+    # loading of the second series, the measurement variances and the level
+    # variance. With an exact diffuse level, the second series has no
+    # diffuse forecast error variance in the first period.
+    def __init__(self, endog):
+        super().__init__(endog, k_states=1, k_posdef=1)
+        self["transition"] = [[1.0]]
+        self["selection"] = [[1.0]]
+
+    @property
+    def param_names(self):
+        return ["loading", "sigma2.1", "sigma2.2", "sigma2.level"]
+
+    @property
+    def start_params(self):
+        return np.array([1e-4, 1.0, 2.0, 0.5])
+
+    def update(self, params, **kwargs):
+        params = super().update(params, **kwargs)
+        self["design"] = np.array([[1.0], [params[0]]])
+        self["obs_cov"] = np.diag(params[1:3])
+        self["state_cov"] = params[3:4].reshape(1, 1)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "univariate",
+        "univariate-concentrated",
+        "diffuse",
+        "diffuse-concentrated",
+        "collapsed",
+        "conventional",
+    ],
+)
+def test_complex_step_score_obs(case):
+    # Complex-step derivatives do not depend on the step if every operation
+    # is analytic. The univariate filter (also in the exact diffuse periods)
+    # squared complex forecast errors with z**2, which Cython computes with
+    # the C function cpow wherever C99 complex numbers are available (not
+    # with MSVC). Its rounding error in the imaginary part does not shrink
+    # with the step, so the error of a score was about the rounding error of
+    # the loglikelihood divided by the step: large for small parameters,
+    # whose steps are small. The collapse of the observation vector used
+    # Hermitian (conjugating) LAPACK routines, so that the derivatives with
+    # respect to the loading and the measurement variances were lost. Every
+    # filter detected the steady state from the real parts only, which
+    # stopped the recursions for the derivatives of the covariance matrices
+    # before these converged, the sooner the smaller the step
+    endog = np.random.default_rng(5732).standard_normal((40, 2)).cumsum(0)
+    # A negative forecast error of the second series in the first period,
+    # where it has no diffuse forecast error variance
+    endog[0] = [1.0, -2.0]
+    mod = CommonLevel(endog)
+    if case.startswith("diffuse"):
+        mod.ssm.initialize_diffuse()
+    else:
+        mod.ssm.initialize_known(np.zeros(1), np.eye(1))
+    mod.ssm.filter_univariate = case.startswith("univariate")
+    mod.ssm.filter_concentrated = case.endswith("concentrated")
+    mod.ssm.filter_collapsed = case == "collapsed"
+    params = mod.start_params
+
+    score_obs = mod.score_obs(params)
+    # The same derivatives with steps of 1e-20 times the parameters
+    small_step = approx_fprime_cs(
+        params,
+        mod.loglikeobs,
+        epsilon=1e-20 * params,
+        kwargs={"transformed": True, "complex_step": True},
+    )
+    # atol: elements near zero carry the rounding error of the largest
+    atol = 1e-12 * np.abs(score_obs).max()
+    assert_allclose(score_obs, small_step, rtol=1e-10, atol=atol)
+    # Centered finite differences agree up to their own error. They are taken
+    # without the steady state, with which the loglikelihood jumps (by the
+    # tolerance) where the period of convergence changes with the parameters
+    mod.ssm.tolerance = 0
+    desired = mod.score_obs(params, approx_complex_step=False, approx_centered=True)
+    assert_allclose(
+        score_obs, desired, rtol=1e-6, atol=1e-8 * np.abs(desired).max()
+    )
+
+
 def nondiagonal_obs_cov_model(initialization="approximate_diffuse",
                               missing=False):
     dta = datasets.macrodata.load_pandas().data
@@ -867,7 +941,9 @@ INDEFINITE_OBS_COV = {
                          ids=list(PSD_OBS_COV))
 def test_univariate_psd_obs_cov(obs_cov, complex_step):
     mod = ldl_obs_cov_model(obs_cov)
-    desired = mod.ssm.loglike()
+    # With the same complex_step, under which the filter does not use the
+    # steady state
+    desired = mod.ssm.loglike(complex_step=complex_step)
 
     mod.ssm.filter_univariate = True
     msg = PSD_OBS_COV_MSG + " encountered at period 0"
@@ -883,7 +959,7 @@ def test_univariate_psd_obs_cov(obs_cov, complex_step):
                          ids=list(PD_OBS_COV))
 def test_univariate_pd_obs_cov(obs_cov, complex_step):
     mod = ldl_obs_cov_model(obs_cov)
-    desired = mod.ssm.loglike()
+    desired = mod.ssm.loglike(complex_step=complex_step)
 
     mod.ssm.filter_univariate = True
     with warnings.catch_warnings():
@@ -901,6 +977,70 @@ def test_univariate_indefinite_obs_cov_raises(obs_cov, complex_step):
     msg = "Invalid value in LDL factorization of observation covariance"
     with pytest.raises(np.linalg.LinAlgError, match=msg):
         mod.ssm.loglike(complex_step=complex_step)
+
+
+NAN_OBS_COV = {
+    "diagonal, first": [[np.nan, 0.0], [0.0, 1.0]],
+    "diagonal, second": [[1.0, 0.0], [0.0, np.nan]],
+    "first variance": [[np.nan, 0.5], [0.5, 1.0]],
+    "second variance": [[1.0, 0.5], [0.5, np.nan]],
+    "covariance": [[1.0, np.nan], [np.nan, 1.0]],
+}
+
+
+@pytest.mark.parametrize("complex_step", [False, True])
+@pytest.mark.parametrize("obs_cov", list(NAN_OBS_COV.values()),
+                         ids=list(NAN_OBS_COV))
+def test_univariate_nan_obs_cov(obs_cov, complex_step):
+    # NaN in obs_cov, as from NaN parameters, gives a NaN loglikelihood in
+    # every period, as in the conventional filter. The univariate filter left
+    # out an observation with a NaN forecast error variance, as one with a
+    # zero variance, so the loglikelihood was finite (0.0 when every
+    # observation was left out)
+    mod = ldl_obs_cov_model(obs_cov)
+    assert np.all(np.isnan(mod.ssm.loglikeobs(complex_step=complex_step)))
+
+    mod.ssm.filter_univariate = True
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=PSD_OBS_COV_MSG)
+        llf_obs = mod.ssm.loglikeobs(complex_step=complex_step)
+    assert np.all(np.isnan(llf_obs))
+
+
+def test_conventional_fallback_nan_obs_cov():
+    # The conventional filter falls back to the univariate filter in a period
+    # in which the Cholesky factorization of the forecast error covariance
+    # matrix fails. Here it fails at the zero variance of a first series that
+    # does not load on the state, on every platform; LAPACK libraries that
+    # reject a NaN pivot, as on macOS, fail for any NaN. The NaN variance of
+    # the second series gave a loglikelihood of 0.0.
+    endog = np.c_[np.zeros(20), np.random.default_rng(2).standard_normal(20)]
+    mod = MLEModel(endog, k_states=1, k_posdef=1)
+    mod["design"] = [[0.0], [1.0]]
+    mod["obs_cov"] = [[0.0, 0.0], [0.0, np.nan]]
+    mod["transition"] = [[1.0]]
+    mod["selection"] = [[1.0]]
+    mod["state_cov"] = [[0.5]]
+    mod.ssm.initialize_known(np.zeros(1), np.eye(1))
+    assert np.all(np.isnan(mod.ssm.loglikeobs()))
+
+
+def test_exact_diffuse_nan_obs_cov():
+    # Two series on a common random walk level with an exact diffuse
+    # initialization. The first observation takes the diffuse part of the
+    # level's variance, so the second has a zero diffuse forecast error
+    # variance in the first period, and a NaN variance from its NaN
+    # measurement variance: it was left out, so the loglikelihood of the
+    # first period was finite
+    endog = np.random.default_rng(3).standard_normal((20, 2)).cumsum(0)
+    mod = MLEModel(endog, k_states=1, k_posdef=1)
+    mod["design"] = [[1.0], [1.0]]
+    mod["obs_cov"] = [[1.0, 0.0], [0.0, np.nan]]
+    mod["transition"] = [[1.0]]
+    mod["selection"] = [[1.0]]
+    mod["state_cov"] = [[0.5]]
+    mod.ssm.initialize_diffuse()
+    assert np.all(np.isnan(mod.ssm.loglikeobs()))
 
 
 def test_univariate_ill_conditioned_pd_obs_cov():
@@ -947,3 +1087,125 @@ def test_univariate_small_last_pivot_kept():
     with pytest.warns(UserWarning, match=msg):
         llf = mod.ssm.loglike()
     assert_allclose(llf, desired, rtol=1e-6)
+
+
+def time_varying_obs_cov(nobs, rng):
+    # A different non-diagonal positive definite matrix in every period
+    A = rng.standard_normal((2, 2, nobs))
+    return np.einsum("ikt,jkt->ijt", A, A) + 0.5 * np.eye(2)[:, :, None]
+
+
+@pytest.mark.filterwarnings("ignore:The univariate filtering approach")
+@pytest.mark.parametrize("dtype", [np.float64, np.complex128])
+@pytest.mark.parametrize("missing", [False, True])
+def test_univariate_time_varying_obs_cov(missing, dtype):
+    # The univariate filter diagonalizes obs_cov with a factor that changes in
+    # every period here, so it must also transform the constant design and
+    # obs_intercept in every period
+    nobs = 12
+    rng = np.random.default_rng(1234)
+    endog = rng.standard_normal((nobs, 2))
+    if missing:
+        endog[3, 0] = np.nan
+        endog[4:6, 1] = np.nan
+        endog[8] = np.nan
+
+    mod = MLEModel(endog, k_states=2, k_posdef=2)
+    mod["design"] = np.array([[1.0, 0.3], [0.2, 1.0]], dtype=dtype)
+    mod["obs_intercept"] = np.array([1.0, -0.5])
+    mod["obs_cov"] = time_varying_obs_cov(nobs, rng)
+    mod["transition"] = np.diag([0.6, 0.4])
+    mod["selection"] = np.eye(2)
+    mod["state_cov"] = 0.5 * np.eye(2)
+    mod.ssm.initialize_known(np.zeros(2), 2 * np.eye(2))
+
+    # The conventional filter does not transform the observation equation
+    desired = mod.ssm.smooth()
+    mod.ssm.filter_univariate = True
+    res = mod.ssm.smooth()
+
+    assert res.smoothed_state.dtype == dtype
+    assert_allclose(res.llf_obs, desired.llf_obs, rtol=1e-12)
+    for name in ["filtered_state", "smoothed_state", "smoothed_state_cov"]:
+        # atol for elements that are close to zero
+        assert_allclose(
+            getattr(res, name), getattr(desired, name), rtol=1e-10, atol=1e-12
+        )
+
+
+@pytest.mark.filterwarnings("ignore:The univariate filtering approach")
+@pytest.mark.parametrize("missing", [False, True])
+@pytest.mark.parametrize("filter_univariate", [False, True])
+def test_exact_diffuse_time_varying_obs_cov(filter_univariate, missing):
+    # The exact diffuse periods use the univariate approach also with the
+    # conventional filter. Two local linear trends, so that there are at least
+    # two such periods.
+    nobs = 10
+    rng = np.random.default_rng(1234)
+    endog = rng.standard_normal((nobs, 2))
+    if missing:
+        endog[0, 1] = np.nan
+    design = np.array([[1.0, 0, 0, 0], [0, 0, 1.0, 0]])
+    obs_intercept = np.array([1.0, -0.5])
+    obs_cov = time_varying_obs_cov(nobs, rng)
+    transition = block_diag([[1.0, 1.0], [0, 1.0]], [[1.0, 1.0], [0, 1.0]])
+    state_cov = np.diag([0.5, 0.1, 0.4, 0.2])
+
+    mod = MLEModel(endog, k_states=4, k_posdef=4)
+    mod["design"] = design
+    mod["obs_intercept"] = obs_intercept
+    mod["obs_cov"] = obs_cov
+    mod["transition"] = transition
+    mod["selection"] = np.eye(4)
+    mod["state_cov"] = state_cov
+    mod.ssm.initialize_diffuse()
+    mod.ssm.filter_univariate = filter_univariate
+    res = mod.ssm.smooth()
+
+    # With a flat prior on the initial state a_1, the states given the data
+    # follow from generalized least squares: y = d + X a_1 + u
+    powers = [np.linalg.matrix_power(transition, t) for t in range(nobs)]
+    shocks = np.block(
+        [
+            [
+                powers[t - 1 - s] if s < t else np.zeros((4, 4))
+                for s in range(nobs - 1)
+            ]
+            for t in range(nobs)
+        ]
+    )
+    cov_w = shocks @ np.kron(np.eye(nobs - 1), state_cov) @ shocks.T
+    observed = ~np.isnan(endog.ravel())
+    Z = np.kron(np.eye(nobs), design)[observed]
+    X = Z @ np.vstack(powers)
+    y = (endog - obs_intercept).ravel()[observed]
+    cov_u = Z @ cov_w @ Z.T + block_diag(*obs_cov.T)[np.ix_(observed, observed)]
+    precision = np.linalg.inv(cov_u)
+    cov_a = np.linalg.inv(X.T @ precision @ X)
+    a_hat = cov_a @ X.T @ precision @ y
+    resid = y - X @ a_hat
+
+    gain = cov_w @ Z.T @ precision
+    state = np.vstack(powers) @ a_hat + gain @ resid
+    B = np.vstack(powers) - gain @ X
+    state_cov_post = cov_w - gain @ Z @ cov_w + B @ cov_a @ B.T
+    llf = -0.5 * (
+        len(y) * np.log(2 * np.pi)
+        + np.linalg.slogdet(cov_u)[1]
+        - np.linalg.slogdet(cov_a)[1]
+        + resid @ precision @ resid
+    )
+
+    assert_allclose(res.llf_obs.sum(), llf, rtol=1e-10)
+    # atol for elements that are close to zero
+    assert_allclose(
+        res.smoothed_state, state.reshape(nobs, 4).T, rtol=1e-9, atol=1e-12
+    )
+    for t in range(nobs):
+        block = slice(4 * t, 4 * t + 4)
+        assert_allclose(
+            res.smoothed_state_cov[:, :, t],
+            state_cov_post[block, block],
+            rtol=1e-9,
+            atol=1e-12,
+        )

@@ -1,0 +1,5 @@
+- ``mle_retvals`` of ``fit`` with the base optimizers has the entry
+  ``"message"``, the optimizer's reason for stopping. ``MLEModel.fit``
+  also stores ``"predicted_gain"`` and ``"found_gain"`` after a converged
+  ``"lbfgs"`` or ``"bfgs"`` fit: how much the loglikelihood can still
+  increase, predicted from the scores and found by one verified step. :pr:`12361`

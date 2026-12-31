@@ -1,0 +1,5 @@
+- ``names`` of ``savetxt`` with a number of names that is not the
+  number of columns, and a ``delimiter`` that is not a string when it
+  is not used, are deprecated. They are used as before and give a
+  ``FutureWarning``, and will raise an error after statsmodels 0.18
+  is released. :pr:`11430`

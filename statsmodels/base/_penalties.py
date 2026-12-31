@@ -21,6 +21,8 @@ penalties do not belong here).
 
 import numpy as np
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 
 class Penalty:
     """
@@ -100,7 +102,10 @@ class NonePenalty(Penalty):
         if kwds:
             import warnings
 
-            warnings.warn("keyword arguments are be ignored", stacklevel=2)
+            warnings.warn(
+                "keyword arguments are ignored",
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
     def func(self, params):
         if params.ndim == 2:
@@ -377,7 +382,7 @@ class SCADSmoothed(SCAD):
         value[mask] = 2 * self.aq2 * p[mask]
 
         if self.restriction is not None and np.size(params) > 1:
-            return weights * value.dot(self.restriction)
+            return (weights * value).dot(self.restriction)
         else:
             return weights * value
 
@@ -399,7 +404,6 @@ class SCADSmoothed(SCAD):
 
         if self.restriction is not None and np.size(params) > 1:
             # note: super returns 1d array for diag, i.e., hessian_diag
-            # TODO: weights are missing
             return (self.restriction.T * (weights * value)).dot(self.restriction)
         else:
             return weights * value
@@ -455,8 +459,6 @@ class ConstraintsPenalty:
         value : ndarray
             Value(s) of penalty function.
         """
-        # TODO: `and np.size(params) > 1` is hack for llnull, need better solution
-        # Is this still needed? it seems to work without
         if self.restriction is not None:
             params = self.restriction.dot(params)
 
@@ -483,7 +485,7 @@ class ConstraintsPenalty:
         value = self.penalty.deriv(params)
 
         if self.restriction is not None:
-            return self.weights * value.T.dot(self.restriction)
+            return (self.weights * value.T).dot(self.restriction)
         else:
             return self.weights * value.T
 
@@ -591,6 +593,11 @@ class PSD(CovariancePenalty):
         try:
             cy = np.linalg.cholesky(mat)
         except np.linalg.LinAlgError:
+            return np.inf
+        if not np.isfinite(cy).all():
+            # Pyodide has no floating point exception flags, so there the
+            # Cholesky factorization of a matrix that is not positive definite
+            # returns NaN instead of raising
             return np.inf
         return -2 * self.weight * np.sum(np.log(np.diag(cy)))
 

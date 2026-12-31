@@ -1,0 +1,12 @@
+- ``MixedLMResults.random_effects``, ``random_effects_cov``,
+  ``fittedvalues`` and ``resid`` work at a singular random effects
+  covariance (a fit on the boundary) and for models with
+  ``use_sparse=True``, and the distribution from ``get_distribution``
+  simulates sparse models. :issue:`10239`, :pr:`11446`
+- ``MixedLM.fit_regularized`` uses ``start_params``, works at a singular
+  covariance, and computes ``bse``, ``bse_re``, ``llf``, ``scale`` and the
+  summary of the L1 path in the right parameterization. :pr:`11446`
+- ``MixedLMResults.profile_re(vtype="vc")`` no longer changes the ``free``
+  pattern of the results (and the caller's ``free``), and
+  ``MixedLM.score`` no longer changes the parameters it is given.
+  :pr:`11446`

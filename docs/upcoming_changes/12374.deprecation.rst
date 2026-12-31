@@ -1,0 +1,4 @@
+- ``MSTL`` with an ``endog`` that has a leading dimension of size 1, such
+  as a ``(1, nobs)`` row, is deprecated and gives a ``FutureWarning``. It
+  will raise a ``ValueError`` after statsmodels 0.18 is released; pass a
+  1-d array or a column. :pr:`12374`

@@ -1,0 +1,4 @@
+- The trimming fraction of ``trimboth``, ``trim_mean``, ``TrimmedMean``,
+  ``scale_transform(center="trimmed")`` and ``anova_oneway(trim_frac=...)``
+  must be a real number: nan raises ValueError, a bool, str or list raises
+  TypeError, and a size-1 array is deprecated and gives a FutureWarning. :pr:`12265`

@@ -1,0 +1,3 @@
+- ``plot_accf_grid`` accepts a nested list or tuple of columns as ``x``, which
+  raised ``AttributeError``. A one-dimensional ``x`` is a single column and
+  gives its autocorrelation plot instead of raising ``IndexError``. :pr:`11526`

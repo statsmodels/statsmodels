@@ -1,0 +1,2 @@
+- Pickled results of formula models built with ``drop_cols``, such as
+  ``PHReg.from_formula``, load again and predict with new data. :pr:`11431`

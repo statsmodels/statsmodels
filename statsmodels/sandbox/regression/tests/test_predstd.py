@@ -1,19 +1,22 @@
 """
 Tests corresponding to sandbox.regression.predstd
 
-wls_prediction_std's correctness against a manually-computed prediction
-variance formula, for both OLS and WLS, is already covered by
-statsmodels.regression.tests.test_predict. This file adds coverage for
-atleast_2dcol (untested anywhere -- its own docstring says "not tested
-because not used") and predstd's error-handling branches.
+wls_prediction_std and atleast_2dcol are deprecated. The tests check the
+warnings, that wls_prediction_std agrees with its replacement
+get_prediction, atleast_2dcol, and predstd's error-handling branches.
 """
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_less
 import pytest
+from scipy import stats
 
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.sandbox.regression.predstd import atleast_2dcol, wls_prediction_std
 from statsmodels.tools.tools import add_constant
+
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:statsmodels.sandbox.regression.predstd.:FutureWarning"
+)
 
 
 class TestAtleast2dcol:
@@ -107,3 +110,75 @@ class TestWlsPredictionStd:
             self.res_wls, exog=self.exog[:5], weights=2.0
         )
         assert predstd.shape == (5,)
+
+
+@pytest.mark.parametrize(
+    "func, args",
+    [(atleast_2dcol, ([1.0, 2.0],)), (wls_prediction_std, None)],
+    ids=["atleast_2dcol", "wls_prediction_std"],
+)
+def test_deprecated(func, args):
+    if args is None:
+        rng = np.random.default_rng(0)
+        x = add_constant(rng.standard_normal(20))
+        args = (OLS(x[:, 1] + rng.standard_normal(20), x).fit(),)
+    match = rf"predstd\.{func.__name__} is deprecated"
+    with pytest.warns(FutureWarning, match=match) as record:
+        func(*args)
+    assert len(record) == 1
+    # the warning points at the caller
+    assert record[0].filename == __file__
+
+
+@pytest.fixture(scope="module")
+def ols_wls_data():
+    rng = np.random.default_rng(1234)
+    nobs = 40
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    weights = rng.uniform(0.3, 3, size=nobs)
+    endog = exog @ [1.0, 0.5, -1.0] + rng.standard_normal(nobs) / np.sqrt(weights)
+    exog_new = add_constant(rng.standard_normal((5, 2)), has_constant="add")
+    weights_new = rng.uniform(0.3, 3, size=5)
+    return endog, exog, weights, exog_new, weights_new
+
+
+@pytest.mark.parametrize("model", ["ols", "wls"])
+@pytest.mark.parametrize("new", ["none", "exog", "exog_weights", "exog_scalar_weight"])
+@pytest.mark.parametrize("alpha", [0.05, 0.1])
+def test_replacement_get_prediction(ols_wls_data, model, new, alpha):
+    # the replacement named in the deprecation message gives the same values
+    endog, exog, weights, exog_new, weights_new = ols_wls_data
+    if model == "ols":
+        res = OLS(endog, exog).fit()
+    else:
+        res = WLS(endog, exog, weights=weights).fit()
+    kwds = {
+        "none": {},
+        "exog": {"exog": exog_new},
+        "exog_weights": {"exog": exog_new, "weights": weights_new},
+        "exog_scalar_weight": {"exog": exog_new, "weights": 2.0},
+    }[new]
+    with pytest.warns(FutureWarning, match="wls_prediction_std is deprecated"):
+        predstd, lower, upper = wls_prediction_std(res, alpha=alpha, **kwds)
+    pred = res.get_prediction(kwds.get("exog"), weights=kwds.get("weights"))
+    frame = pred.summary_frame(alpha=alpha)
+    assert_allclose(pred.se_obs, predstd, rtol=1e-13)
+    # atol: a bound can be close to zero, and the t quantiles (isf against
+    # ppf) can differ in the last bit
+    assert_allclose(frame["obs_ci_lower"], lower, rtol=1e-13, atol=1e-13)
+    assert_allclose(frame["obs_ci_upper"], upper, rtol=1e-13, atol=1e-13)
+
+
+def test_t_distribution_without_use_t(ols_wls_data):
+    # unlike get_prediction, the interval uses t(df_resid) also when use_t
+    # is False, as the deprecation note says
+    endog, exog = ols_wls_data[:2]
+    res = OLS(endog, exog).fit(cov_type="HC1")
+    assert not res.use_t
+    with pytest.warns(FutureWarning, match="wls_prediction_std is deprecated"):
+        predstd, lower, upper = wls_prediction_std(res)
+    pred = res.get_prediction()
+    q = stats.t.isf(0.025, res.df_resid)
+    assert_allclose(predstd, pred.se_obs, rtol=1e-13)
+    assert_allclose(lower, res.fittedvalues - q * pred.se_obs, rtol=1e-13)
+    assert_allclose(upper, res.fittedvalues + q * pred.se_obs, rtol=1e-13)

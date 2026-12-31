@@ -9,7 +9,10 @@ from numpy.testing import (
 import pandas as pd
 import pytest
 
+import statsmodels.formula
+from statsmodels.formula._manager import HAVE_FORMULAIC, HAVE_PATSY
 from statsmodels.stats.anova import AnovaRM
+from statsmodels.tools.sm_exceptions import SingularMatrixWarning
 
 CURRENT_PATH = Path(__file__).resolve().parent
 ANOVA_RM_DATA = Path(CURRENT_PATH).joinpath("results", "anova-rm-test-data.csv")
@@ -75,6 +78,18 @@ def test_repeated_measures_invalid_factor_name():
         AnovaRM(data.iloc[:16, :], "DV", "id", within=["C"])
 
 
+@pytest.mark.parametrize("within", [None, [], ()], ids=["None", "list", "tuple"])
+def test_repeated_measures_no_within_factor(within):
+    # None raised TypeError from the check for the factor name "C", and an
+    # empty list the misleading error about more than one observation per
+    # subject and cell
+    match = "within must be a list of the within-subject factors"
+    with pytest.raises(ValueError, match=match):
+        AnovaRM(data.iloc[:16, :], "DV", "id", within=within)
+    with pytest.raises(ValueError, match=match):
+        AnovaRM(data.iloc[:16, :], "DV", "id")
+
+
 def test_repeated_measures_collinearity():
     data1 = data.iloc[:48, :].copy()
     data1["E"] = data1["A"]
@@ -85,6 +100,34 @@ def test_repeated_measures_collinearity():
 def test_repeated_measures_unbalanced_data():
     with pytest.raises(ValueError):
         AnovaRM(data.iloc[1:48, :], "DV", "id", within=["A", "B"])
+
+
+def test_repeated_measures_missing_cell():
+    # Every subject lacks the same cell, so all observed cells have the same
+    # count, but one combination of the levels of A and B has no data
+    sub = data.iloc[:48, :]
+    keep = ~((sub["A"] == sub["A"].iloc[0]) & (sub["B"] == sub["B"].iloc[0]))
+    sub = sub.loc[keep]
+    sub = sub.loc[~sub.duplicated(subset=["id", "A", "B"])]
+    with pytest.raises(ValueError, match="Data is unbalanced"):
+        AnovaRM(sub, "DV", "id", within=["A", "B"])
+
+
+def test_repeated_measures_between_subject_factor_collinear():
+    # Each subject is observed at only one level of A, so A is a between
+    # subject factor and the subject dummies span its column. The design has
+    # 5 columns (intercept, A and 3 subject columns) and rank 4.
+    df = pd.DataFrame(
+        {
+            "id": [1, 2, 3, 4],
+            "A": ["a1", "a1", "a2", "a2"],
+            "DV": [1.0, 2.0, 4.0, 3.5],
+        }
+    )
+    model = AnovaRM(df, "DV", "id", within=["A"])
+    with pytest.warns(SingularMatrixWarning):
+        with pytest.raises(ValueError, match="Independent variables are collinear"):
+            model.fit()
 
 
 def test_repeated_measures_aggregation():
@@ -179,3 +222,39 @@ def test_repeated_measures_aggregate_compare_with_ezANOVA():
     )
 
     assert_frame_equal(ez, df, check_dtype=False)
+
+
+@pytest.mark.parametrize(("subject", "factor"), [("id", "Aid"), ("S", "A")])
+def test_subject_name_is_part_of_a_term(subject, factor):
+    # The terms are strings such as "C(side, Sum)". Factors were left out of
+    # the table if the name of the subject column occurred anywhere in them.
+    expected = AnovaRM(data, "DV", "id", within=["A", "B", "D"]).fit().anova_table
+    df = data.rename(columns={"id": subject, "A": factor})
+    res = AnovaRM(df, "DV", subject, within=[factor, "B", "D"]).fit()
+    expected.index = expected.index.str.replace("A", factor)
+    assert_frame_equal(res.anova_table, expected)
+
+
+ENGINES = (["patsy"] if HAVE_PATSY else []) + (["formulaic"] if HAVE_FORMULAIC else [])
+
+
+@pytest.fixture(params=ENGINES)
+def engine(request, monkeypatch):
+    monkeypatch.setattr(statsmodels.formula.options, "formula_engine", request.param)
+    return request.param
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("within", [["D", "B", "A"], ["B", "D", "A"], ["B", "A", "D"]])
+def test_within_factors_not_in_sorted_order(engine, within):
+    # formulaic keys the terms by objects that a string finds only if the
+    # factors of the interaction are in sorted order: a KeyError otherwise.
+    expected = AnovaRM(data, "DV", "id", within=["A", "B", "D"]).fit().anova_table
+    res = AnovaRM(data, "DV", "id", within=within).fit().anova_table
+    # the rows list the factors in the order of within, as with patsy
+    pos = {name: i for i, name in enumerate(within)}
+    expected.index = [
+        ":".join(sorted(label.split(":"), key=pos.get)) for label in expected.index
+    ]
+    assert_frame_equal(res.loc[expected.index], expected)
+    assert len(res) == len(expected)

@@ -1,0 +1,5 @@
+- ``BayesMixedGLMResults.random_effects`` accepts an int ``term``, the label
+  of a variance component in ``ident``, as documented, and a name (``VC_1``,
+  ``VC_2``, ... by default) for a model created without ``vc_names``. An int
+  raised a ``ValueError``, and any ``term`` of a model without ``vc_names`` a
+  ``TypeError``. :pr:`11727`

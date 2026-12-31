@@ -1,0 +1,4 @@
+- Everything in ``statsmodels.sandbox.distributions`` but ``ACSkewT_gen`` is
+  deprecated and will be removed in statsmodels 0.18.0; the warnings name the
+  replacements, mostly in ``scipy.stats``. The multivariate cdfs raise
+  ``ImportError`` with SciPy 1.16 or newer. :pr:`11896`

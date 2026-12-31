@@ -1,0 +1,4 @@
+- ``bw_scott``, ``bw_silverman`` and ``bw_normal_reference`` accept a
+  DataFrame with ``pd.NA`` in a nullable column, which raised
+  ``TypeError: boolean value of NA is ambiguous``, and give NaN for that
+  column. :pr:`12325`

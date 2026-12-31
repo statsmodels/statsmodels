@@ -1,0 +1,2 @@
+- ``Description`` and ``describe`` no longer raise a ``TypeError`` for data whose
+  numeric columns are all float32 with pandas 3. :pr:`12241`

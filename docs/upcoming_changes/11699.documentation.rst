@@ -1,0 +1,5 @@
+- The docstring of ``GLM.hessian_factor`` gave the Hessian as
+  ``(exog.T * hessian_factor).dot(exog)``. The factor holds the weights of the
+  negative Hessian, so the Hessian is
+  ``-(exog.T * hessian_factor).dot(exog)``. The results of ``GLM.hessian``
+  were correct. :issue:`7826`, :pr:`11699`

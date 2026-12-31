@@ -1,0 +1,7 @@
+- :class:`~statsmodels.genmod.generalized_estimating_equations.NominalGEE`
+  used a wrong derivative of the mean in the estimating equations and the
+  covariance of a response with more than two categories. Its standard errors
+  change, and so do its estimates except with the ``Independence`` dependence
+  structure; with the default ``NominalIndependence`` they are now the
+  multinomial logit estimates. Models of a binary response are unchanged.
+  :pr:`11708`

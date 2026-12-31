@@ -1,0 +1,4 @@
+- ``get_prediction`` of ``NegativeBinomial``, ``NegativeBinomialP`` and
+  ``GeneralizedPoisson`` no longer warns that it uses the default log link,
+  and ``summary_frame`` of a GLM prediction with an inverse link no longer
+  warns about a division by zero. :pr:`12535`

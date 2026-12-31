@@ -1,0 +1,7 @@
+- The covariance matrices of state space results are computed for the
+  matrices scaled to a unit diagonal, so that they change for parameters
+  in very different units, and for a singular covariance matrix they are
+  a different generalized inverse, which does not depend on the units of
+  the parameters. ``apply``, ``append`` and ``extend`` without refitting
+  compute the rank of the covariance matrix they keep in the same way.
+  :pr:`11404`

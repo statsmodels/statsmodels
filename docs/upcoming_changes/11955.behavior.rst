@@ -1,0 +1,5 @@
+- ``CountDiagnostic.plot_probs``, also used by
+  ``get_diagnostic().plot_probs()`` of the count models, plots the observed
+  and predicted probabilities, as its titles and the reference line of its
+  PP-plot say. It plotted the numbers of observations and the sums of the
+  predicted probabilities. :pr:`11955`

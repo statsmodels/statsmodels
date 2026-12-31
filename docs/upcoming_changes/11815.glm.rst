@@ -1,0 +1,2 @@
+- ``QIF.fit`` issues a ``ConvergenceWarning`` when it stops at ``maxiter``
+  iterations, and ``QIFResults`` has a ``converged`` attribute. :pr:`11815`

@@ -1,0 +1,4 @@
+- ``Runs``, ``runstest_1samp`` and ``runstest_2samp`` of
+  ``statsmodels.sandbox.stats.runs`` have moved to ``statsmodels.stats.runs``.
+  The old names still work, with a ``FutureWarning``, and will be removed in
+  statsmodels 0.18.0. :pr:`11888`

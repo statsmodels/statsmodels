@@ -1,0 +1,4 @@
+- ``OrderedResults`` of ``statsmodels.discrete.discrete_model``, an empty
+  class that no model uses, is deprecated and gives a ``FutureWarning``. It
+  will be removed after statsmodels 0.18 is released. Use the ordinal model of
+  ``statsmodels.miscmodels.ordinal_model``. :pr:`11979`

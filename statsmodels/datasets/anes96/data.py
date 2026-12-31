@@ -20,7 +20,7 @@ DESCRLONG = DESCRSHORT
 NOTE = """::
 
     Number of observations - 944
-    Number of variables - 10
+    Number of variables - 11
 
     Variables name definitions::
 
@@ -34,7 +34,7 @@ NOTE = """::
                 4 - Independent-Republican
                 5 - Weak Republican
                 6 - Strong Republican
-            age : Age of respondent.
+            age - Age of respondent.
             educ - Education level of respondent
                 1 - 1-8 grades
                 2 - Some high school

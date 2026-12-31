@@ -33,7 +33,7 @@ class CFASimulationSmoother:
         with `rng`. If `rng` is already a ``Generator`` or ``RandomState``
         instance, that instance is used.
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
 
     Notes
     -----
@@ -73,12 +73,29 @@ class CFASimulationSmoother:
     factor and stochastic volatility models, which satisfy the restrictions
     described above.
 
+    An exact diffuse initialization of the whole state vector, or of some of
+    its blocks (see `Initialization`), gives the diffuse states prior
+    precision zero, so that the posterior mean and covariance matrix are those
+    of the exact diffuse Kalman smoother.
+
+    .. versionchanged:: 0.16.0
+
+       A block initialization in which only some blocks are diffuse is
+       supported. Depending on which block was set last, it raised
+       ``LinAlgError`` or treated the whole initial state as diffuse.
+
+    .. versionchanged:: 0.16.0
+
+       The posterior mean and covariance matrix are correct with a
+       time-varying state intercept, transition, selection or state covariance
+       matrix, and so are the simulated states. They used matrices of the
+       wrong periods.
+
     **Not-yet-implemented**:
 
     There are several features that are not yet available with this simulation
     smoother:
 
-    - It does not yet allow diffuse initialization of the state vector.
     - It produces simulated states only for exactly the observations in the
       model (i.e., it cannot produce simulations for a subset of the model
       observations or for observations outside the model).
@@ -120,6 +137,19 @@ class CFASimulationSmoother:
             return self._simulation_smoothers[prefix]
         return None
 
+    def _posterior_simulation_smoother(self):
+        # The posterior moments are computed by `simulate`; before it is
+        # called, compute them for the current model (without simulating)
+        sim = self._simulation_smoother
+        if sim is None:
+            prefix, _, _ = self.model._initialize_representation()
+            self.model._initialize_state(prefix=prefix)
+            cls = self.prefix_simulation_smoother_map[prefix]
+            sim = cls(self.model._statespaces[prefix])
+            self._simulation_smoothers[prefix] = sim
+            sim.update_sparse_posterior_moments()
+        return sim
+
     @property
     def posterior_mean(self):
         r"""
@@ -130,21 +160,26 @@ class CFASimulationSmoother:
             \hat \alpha_t = E[\alpha_t \mid Y^n ]
 
         This posterior mean is identical to the `smoothed_state` computed by
-        the Kalman smoother.
+        the Kalman smoother. If `simulate` has not been called, the posterior
+        moments are computed for the current model.
         """
         if self._posterior_mean is None:
             self._posterior_mean = np.array(
-                self._simulation_smoother.posterior_mean, copy=True)
+                self._posterior_simulation_smoother().posterior_mean, copy=True)
         return self._posterior_mean
 
     @property
     def posterior_cov_inv_chol_sparse(self):
         r"""
         Sparse Cholesky factor of inverse posterior covariance matrix
+
+        If `simulate` has not been called, the posterior moments are computed
+        for the current model.
         """
         if self._posterior_cov_inv_chol is None:
             self._posterior_cov_inv_chol = np.array(
-                self._simulation_smoother.posterior_cov_inv_chol, copy=True)
+                self._posterior_simulation_smoother().posterior_cov_inv_chol,
+                copy=True)
         return self._posterior_cov_inv_chol
 
     @property
@@ -183,7 +218,7 @@ class CFASimulationSmoother:
             or for testing. If not specified, random variates are drawn with
             the simulation smoother's `rng`. Must be shaped (k_states, nobs).
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                The variates are drawn with `rng`. They were drawn from a new
                generator seeded with fresh entropy on every call.

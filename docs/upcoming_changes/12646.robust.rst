@@ -1,0 +1,4 @@
+- The asymptotic variance of norms with a discontinuous ``psi_deriv``, such as
+  ``Hampel`` and ``HuberT``, is computed accurately in
+  ``tuning_s_estimator_mean``. The efficiency for ``Hampel`` had a relative
+  error of up to about 1e-3. :pr:`12646`

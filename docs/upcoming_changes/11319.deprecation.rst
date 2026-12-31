@@ -1,0 +1,4 @@
+- ``statsmodels.tools.validation.decorators`` is deprecated and
+  will be removed in statsmodels 0.18.0. Importing it raises a
+  ``FutureWarning``. Convert the argument inside the function instead,
+  for example with ``numpy.asarray``. :pr:`11319`

@@ -1,0 +1,6 @@
+- Add ``GLMResults.pred_table`` for binary Binomial GLMs, returning the 2 by 2
+  table of observed and predicted counts with the same layout as
+  ``LogitResults.pred_table``. ``threshold`` defaults to 0.5 and must be a
+  number between 0 and 1. It raises ``NotImplementedError`` for other families
+  and for Binomial data that is not binary (proportions or counts with more
+  than one trial per observation). :issue:`1653`, :pr:`12594`

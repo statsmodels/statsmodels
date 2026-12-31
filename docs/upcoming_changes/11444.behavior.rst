@@ -1,0 +1,10 @@
+- :class:`~statsmodels.regression.linear_model.OLS` ignores ``weights``, as
+  its warning says. The weights were stored on the model, so ``rsquared``,
+  ``rsquared_adj``, ``ess``, ``centered_tss``, ``mse_model``, ``mse_total``
+  and the F statistic used a weighted total sum of squares, and missing
+  weights dropped rows. :pr:`11444`
+- :class:`~statsmodels.regression.linear_model.GLS` with a non-diagonal 2-d
+  ``sigma`` and ``missing="drop"`` gives different (correct) results when
+  rows are dropped, and :class:`~statsmodels.regression.linear_model.GLSAR`
+  results with ``hasconst`` change where it disagrees with the data.
+  :pr:`11444`

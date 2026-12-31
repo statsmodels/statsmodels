@@ -1,0 +1,4 @@
+- The API documentation lists ``CountDiagnostic`` and ``PoissonDiagnostic``,
+  which ``get_diagnostic`` of the count model results returns,
+  ``ExpandedNormal`` and ``copula_bv_ev``. ``copula_bv_ev`` is exported in
+  ``statsmodels.distributions.copula.api``. :pr:`12270`

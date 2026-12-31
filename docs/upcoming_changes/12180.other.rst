@@ -1,0 +1,4 @@
+- ``Copula.tau_simulated`` and ``Copula.plot_scatter`` raised a ``TypeError``
+  for the deprecated ``random_state`` keyword, which 0.15.0 renamed to
+  ``rng`` without keeping the old name. They now warn with a
+  ``FutureWarning`` and use the value as ``rng``. :pr:`12180`

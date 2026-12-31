@@ -7,7 +7,8 @@ License: BSD-3
 
 Notes
 -----
-Contains fleiss_kappa, cohens_kappa and krippendorff_alpha.
+Contains fleiss_kappa, cohens_kappa, krippendorff_alpha and
+krippendorff_alpha_bootstrap.
 
 aggregate_raters:
     helper function to get data into fleiss_kappa format
@@ -17,7 +18,7 @@ to_table:
 TODO:
 standard errors and hypothesis tests for fleiss_kappa
 other statistics and tests,
-   in R package irr, SAS has more
+   SAS has more
 inconsistent internal naming, changed variable names as I added more
    functionality
 convenience functions to create required data format from raw data
@@ -29,13 +30,26 @@ Wikipedia: kappa's initially based on these two pages
     https://en.wikipedia.org/wiki/Fleiss%27_kappa
     https://en.wikipedia.org/wiki/Cohen's_kappa
 SAS-Manual : formulas for cohens_kappa, especially variances
-see also R package irr
 """
+
+from dataclasses import dataclass
+from typing import ClassVar
+import warnings
 
 import numpy as np
 from scipy import stats  # get rid of this? need only norm.sf
 
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.stats.base import LimitedIterationMixin
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import (
+    array_like,
+    float_like,
+    int_like,
+    match_by_labels,
+    string_like,
+)
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class ResultsBunch(dict):
@@ -52,6 +66,56 @@ class ResultsBunch(dict):
 
     def __str__(self):
         return self.template % self
+
+
+@dataclass(frozen=True, slots=True)
+class FleissKappaResults:
+    """Results for Fleiss' kappa test of kappa = 0.
+
+    .. versionadded:: 0.16.0
+
+    Attributes
+    ----------
+    statistic : float
+        Fleiss' kappa.
+    std_error_null : float
+        Large sample standard error under the null hypothesis kappa = 0.
+        This is not the general standard error and should not be used to
+        form a confidence interval for kappa.
+    var_null : float
+        Large sample variance under the null hypothesis kappa = 0.
+    zvalue : float
+        Signed z statistic, ``statistic / std_error_null``.
+    pvalue_two_sided : float
+        Two sided p value for kappa = 0, from the standard normal
+        tail of ``zvalue`` (large sample approximation of Fleiss,
+        Nee and Landis, 1979).
+    pvalue_one_sided : float
+        One sided p value for kappa > 0, the upper tail
+        ``P(Z >= zvalue)`` under the null. It is above 0.5 when
+        kappa is negative.
+    n_subjects : int
+        Number of subjects.
+    n_raters : int
+        Number of ratings per subject.
+    method : str
+        Method used, currently ``"fleiss"``.
+    """
+
+    statistic: float
+    std_error_null: float
+    var_null: float
+    zvalue: float
+    pvalue_two_sided: float
+    pvalue_one_sided: float
+    n_subjects: int
+    n_raters: int
+    method: str = "fleiss"
+
+    @property
+    def kappa(self):
+        """Fleiss' kappa, alias for ``statistic``."""
+        return self.statistic
 
 
 def _int_ifclose(x, dec=1, width=4):
@@ -113,7 +177,7 @@ def aggregate_raters(data, n_cat=None):
     categories : ndarray, (n_category_levels,)
         Contains the category levels.
     """
-    data = np.asarray(data)
+    data = array_like(data, "data", dtype=None)
     n_rows = data.shape[0]
     if n_cat is None:
         # I could add int conversion (reverse_index) to np.unique
@@ -143,7 +207,7 @@ def to_table(data, bins=None):
     data : array_like, 2-Dim
         Data containing category assignment with subjects in rows and raters
         in columns.
-    bins : None, int or tuple of array_like, optional
+    bins : None, int, array_like or sequence of array_like, optional
         If None, then the data is converted to integer categories,
         0,1,2,...,n_cat-1. Because of the relabeling only category levels
         with non-zero counts are included.
@@ -151,17 +215,24 @@ def to_table(data, bins=None):
         already assumed to be in integers, 0,1,2,...,n_cat-1. In this case,
         the returned array may contain columns with zero count, if no
         subject has been categorized with this level.
-        If bins are a tuple of two array_like, then the bins are directly
-        used by ``numpy.histogramdd``. This is useful if we want to merge
+        If bins are a 1-D array_like, then the same bin edges are used for
+        every rater. A sequence with one array_like of bin edges per rater
+        can be used to specify different edges. The bins are directly used
+        by ``numpy.histogramdd``. This is useful if we want to merge
         categories.
+
+        .. versionchanged:: 0.16.0
+           A sequence with one array_like of bin edges per rater raised an
+           error before.
 
     Returns
     -------
     arr : ndarray, (n_cat, n_cat)
         Contingency table that contains counts of category level with rater1
         in rows and rater2 in columns.
-    bins : ndarray
-        The bin edges used to construct the contingency table.
+    bins : ndarray or sequence of array_like
+        The bin edges used to construct the contingency table. For a single
+        shared set of edges, this is the object passed by the user.
 
     Notes
     -----
@@ -172,14 +243,7 @@ def to_table(data, bins=None):
     instead of 2-dimensional.
     """
 
-    data = np.asarray(data)
-    if data.ndim != 2:
-        # without the 2-d check a 1-d table crashed with a bare
-        # "not enough values to unpack" from the shape assignment
-        raise ValueError(
-            f"data must be a 2-d array of subjects by raters, got a "
-            f"{data.ndim}-d array"
-        )
+    data = array_like(data, "data", dtype=None, shape=(None, None))
     n_rows, n_cols = data.shape
     if bins is None:
         # I could add int conversion (reverse_index) to np.unique
@@ -187,23 +251,55 @@ def to_table(data, bins=None):
         n_cat = len(cat_uni)
         data_ = cat_int.reshape(data.shape)
         bins_ = np.arange(n_cat+1) - 0.5
+        bins_hist = (bins_,) * n_cols
         # alternative implementation with double loop
         # tt = np.asarray([[(x == [i,j]).all(1).sum() for j in cat_uni]
         #                 for i in cat_uni] )
         # other altervative: unique rows and bincount
     elif np.isscalar(bins):
         bins_ = np.arange(bins+1) - 0.5
+        bins_hist = (bins_,) * n_cols
         data_ = data
     else:
         bins_ = bins
         data_ = data
+        first_bin = bins.iloc[0] if hasattr(bins, "iloc") else bins[0]
+        if np.ndim(first_bin) == 0:
+            bins_hist = (bins,) * n_cols
+        else:
+            bins_hist = bins
 
-    tt = np.histogramdd(data_, (bins_,)*n_cols)
+    tt = np.histogramdd(data_, bins_hist)
 
     return tt[0], bins_
 
 
-def fleiss_kappa(table, method="fleiss"):
+def _fleiss_standard_error_null(p_cat, n_subjects, n_raters):
+    """Large sample SE of Fleiss' kappa under kappa = 0.
+
+    Fleiss, Nee and Landis (1979): with category proportions
+    ``p_j``, ``q = sum(p_j (1 - p_j))`` and ``N`` subjects each
+    rated by ``n`` raters, the null variance is
+    ``2 (q**2 - sum(p_j (1 - p_j) (1 - 2 p_j))) /
+    (q**2 N n (n - 1))``.
+    """
+    p_complement = 1 - p_cat
+    q = p_cat.dot(p_complement)
+    if q <= 0:
+        raise ValueError(
+            "null standard error is undefined when all ratings are in "
+            "one category"
+        )
+    term = q**2 - np.sum(p_cat * p_complement * (p_complement - p_cat))
+    if term <= 0:
+        raise ValueError("null standard error is undefined for this table")
+    return np.sqrt(2 * term) / (
+        q * np.sqrt(n_subjects * n_raters * (n_raters - 1))
+    )
+
+
+@_returns_python_scalars
+def fleiss_kappa(table, method="fleiss", return_results=False):
     """
     Fleiss' and Randolph's kappa multi-rater agreement measure
 
@@ -213,21 +309,69 @@ def fleiss_kappa(table, method="fleiss"):
         Assumes subjects in rows, and categories in columns. Convert raw
         data into this format by using
         :func:`statsmodels.stats.inter_rater.aggregate_raters`.
+
+        .. versionchanged:: 0.16.0
+
+           A table with no subject or no rating raises a ValueError.
     method : str, optional
         Method 'fleiss' returns Fleiss' kappa which uses the sample margin
         to define the chance outcome.
-        Method 'randolph' or 'uniform' (only first 4 letters are needed)
-        returns Randolph's (2005) multirater kappa which assumes a uniform
-        distribution of the categories to define the chance outcome.
+        Method 'randolph' or 'uniform' returns Randolph's (2005) multirater
+        kappa which assumes a uniform distribution of the categories to
+        define the chance outcome.
+        The value is case-insensitive. An unknown value raises a
+        ValueError and a value that is not a string raises a TypeError.
+
+        .. versionchanged:: 0.16.0
+
+           The value is case-insensitive, and an unknown value or a value
+           that is not a string raises a ValueError or a TypeError. Before,
+           these failed with UnboundLocalError or AttributeError.
+
+        .. deprecated:: 0.16.0
+
+           Any value that starts with 'rand' or 'unif' is currently
+           accepted as 'randolph' or 'uniform'. It still is, with a
+           ``FutureWarning``, and will raise a ValueError after statsmodels
+           0.18 is released. Use the full name 'randolph' or 'uniform'.
+
+    return_results : bool, optional
+        If False (the default), return only the kappa statistic as a
+        float, as before. If True, return a :class:`FleissKappaResults`
+        with the large sample
+        standard error, z statistic, and p values for testing kappa = 0.
+        Only supported for ``method="fleiss"``. Every subject must have
+        the same number of ratings. The standard error is under
+        the null hypothesis, not the general standard error, so it should
+        not be used to form a confidence interval. The one-sided p value
+        is for kappa > 0, the upper tail ``P(Z >= zvalue)``.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
-    kappa : float
-        Fleiss's or Randolph's kappa statistic for inter rater agreement.
+    kappa : float or FleissKappaResults
+        Fleiss's or Randolph's kappa statistic for inter rater agreement,
+        or a results object if ``return_results`` is True.
+
+    Raises
+    ------
+    ValueError
+        If the table is not 2-d, if it has no subject or no rating, if
+        the subjects do not all have the same number of ratings, or if
+        the method is not known.
+    TypeError
+        If the method is not a string.
+
+    See Also
+    --------
+    FleissKappaResults
+    cohens_kappa
 
     Notes
     -----
-    No variance or hypothesis tests yet.
+    Variance and hypothesis tests are only available for Fleiss kappa
+    with ``return_results=True``.
 
     Interrater agreement measures like Fleiss's kappa measure agreement
     relative to chance agreement. Different authors have proposed ways of
@@ -247,6 +391,11 @@ def fleiss_kappa(table, method="fleiss"):
     Raters." Psychological Bulletin 76 (5): 378-82.
     https://doi.org/10.1037/h0031619.
 
+    Fleiss, Joseph L., John C. Nee, and J. Richard Landis. 1979.
+    "Large Sample Variance of Kappa in the Case of Different Sets of
+    Raters." Psychological Bulletin 86 (5): 974-77.
+    https://doi.org/10.1037/0033-2909.86.5.974
+
     Randolph, Justus J. 2005 "Free-Marginal Multirater Kappa (multirater
     K [free]): An Alternative to Fleiss' Fixed-Marginal Multirater Kappa."
     Presented at the Joensuu Learning and Instruction Symposium, vol. 2005
@@ -257,7 +406,8 @@ def fleiss_kappa(table, method="fleiss"):
     https://doi.org/10.1007/s11634-010-0073-4.
     """
 
-    table = 1.0 * np.asarray(table)
+    method = string_like(method, "method")
+    table = array_like(table, "table", dtype=np.floating, mindim=0)
     if table.ndim != 2:
         # without the 2-d check a 1-d table crashed with a bare
         # "not enough values to unpack" from the shape assignment
@@ -266,14 +416,34 @@ def fleiss_kappa(table, method="fleiss"):
             f"{table.ndim}-d array"
         )
     n_sub, n_cat = table.shape
+    if return_results and method != "fleiss":
+        raise ValueError(
+            "return_results is only supported for method='fleiss', "
+            f"got method={method!r}"
+        )
+    if n_sub < 1:
+        raise ValueError("table must contain at least one subject")
     n_total = table.sum()
+    if n_total <= 0:
+        raise ValueError("table must contain at least one rating")
     n_rater = table.sum(1)
     n_rat = n_rater.max()
     # assume fully ranked
-    assert n_total == n_sub * n_rat
+    if np.any(n_rater != n_rat):
+        raise ValueError(
+            "every subject (row of table) must have the same number of "
+            f"ratings, got between {n_rater.min():g} and {n_rat:g}"
+        )
 
     # marginal frequency  of categories
     p_cat = table.sum(0) / n_total
+    # method is "fleiss" here when return_results is True (checked
+    # above), n_sub >= 1 (checked above), and the one category case is
+    # raised by _fleiss_standard_error_null via q <= 0.
+    if return_results and n_rat < 2:
+        raise ValueError(
+            "null standard error requires at least two ratings per subject"
+        )
 
     table2 = table * table
     p_rat = (table2.sum(1) - n_rat) / (n_rat * (n_rat - 1.))
@@ -281,11 +451,122 @@ def fleiss_kappa(table, method="fleiss"):
 
     if method == "fleiss":
         p_mean_exp = (p_cat*p_cat).sum()
-    elif method.startswith(("rand", "unif")):
+    elif method in ("randolph", "uniform"):
         p_mean_exp = 1 / n_cat
+    elif method.startswith(("rand", "unif")):
+        # matching on the first 4 letters is deprecated, only the full name
+        # will be accepted
+        full_name = "randolph" if method.startswith("rand") else "uniform"
+        warnings.warn(
+            f"method={method!r} is accepted as method={full_name!r} because "
+            "it starts with the same 4 letters. Matching on the first 4 "
+            "letters is deprecated and will raise a ValueError after "
+            f"statsmodels 0.18 is released. Use method={full_name!r}.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        p_mean_exp = 1 / n_cat
+    else:
+        # without this an unknown method failed with UnboundLocalError
+        raise ValueError(
+            f"method must be 'fleiss', 'randolph' or 'uniform', got {method!r}"
+        )
 
+    if return_results:
+        std_error_null = _fleiss_standard_error_null(
+            p_cat, n_sub, int(n_rat)
+        )
     kappa = (p_mean - p_mean_exp) / (1 - p_mean_exp)
-    return kappa
+    if not return_results:
+        return kappa
+    zvalue = kappa / std_error_null
+    return FleissKappaResults(
+        statistic=float(kappa),
+        std_error_null=float(std_error_null),
+        var_null=float(std_error_null**2),
+        zvalue=float(zvalue),
+        pvalue_two_sided=float(2 * stats.norm.sf(abs(zvalue))),
+        pvalue_one_sided=float(stats.norm.sf(zvalue)),
+        n_subjects=int(n_sub),
+        n_raters=int(n_rat),
+    )
+
+
+def _krippendorff_prepare(data, level):
+    """
+    Validate the ratings and count them by subject and value.
+
+    Returns ``(counts, n_ratings, values)`` for the subjects with at least
+    two ratings, or None if alpha is undefined because there are no such
+    subjects or their ratings take a single value.
+    """
+    data = array_like(data, "data", maxdim=2)
+    if data.ndim != 2:
+        raise ValueError(
+            f"data must be a 2-d array of subjects by raters, got a {data.ndim}-d array"
+        )
+    if np.isinf(data).any():
+        raise ValueError("data must not contain inf; code missing ratings as nan")
+    if level == "ratio" and (data < 0).any():
+        raise ValueError("ratings must be nonnegative for level='ratio'")
+
+    observed = ~np.isnan(data)
+    n_ratings = observed.sum(1)
+    # a subject with fewer than two ratings has no pair of ratings to compare
+    pairable = n_ratings >= 2
+    data = data[pairable]
+    observed = observed[pairable]
+    n_ratings = n_ratings[pairable]
+    if data.shape[0] == 0:
+        return None
+
+    values, codes = np.unique(data[observed], return_inverse=True)
+    if len(values) < 2:
+        return None
+    # counts[u, c]: number of ratings of subject u equal to values[c]
+    counts = np.zeros((data.shape[0], len(values)))
+    np.add.at(counts, (np.nonzero(observed)[0], codes), 1)
+    return counts, n_ratings, values
+
+
+def _krippendorff_from_counts(counts, n_ratings, values, level, freq=None):
+    """
+    Krippendorff's alpha from the counts of ``_krippendorff_prepare``.
+
+    ``freq`` gives the number of times each subject is used, as in a
+    bootstrap sample of the subjects. The default uses each subject once.
+    """
+    # coincidence matrix: sum over subjects of
+    # (n_uc * n_uk - [c == k] * n_uc) / (m_u - 1)
+    weights = counts / (n_ratings - 1)[:, None]
+    if freq is not None:
+        weights = weights * freq[:, None]
+    coincidence = counts.T @ weights - np.diag(weights.sum(0))
+    n_c = coincidence.sum(1)
+    n = n_c.sum()
+
+    if level == "nominal":
+        delta2 = 1.0 - np.eye(len(values))
+    elif level == "ordinal":
+        # with midpoints cumsum(n)_c - n_c / 2, the difference of two
+        # midpoints is sum_{g=c}^{k} n_g - (n_c + n_k) / 2
+        midpoint = np.cumsum(n_c) - n_c / 2
+        delta2 = np.subtract.outer(midpoint, midpoint) ** 2
+    elif level == "interval":
+        delta2 = np.subtract.outer(values, values) ** 2
+    else:
+        diff = np.subtract.outer(values, values)
+        total = np.add.outer(values, values)
+        # c + k is 0 only for c = k = 0, where the difference is 0
+        ratio = np.divide(diff, total, out=np.zeros_like(diff), where=total > 0)
+        delta2 = ratio**2
+
+    d_observed = (coincidence * delta2).sum()
+    d_expected = (np.outer(n_c, n_c) * delta2).sum()
+    if d_expected == 0:
+        # a bootstrap sample can contain a single value
+        return np.nan
+    return float(1.0 - (n - 1) * d_observed / d_expected)
 
 
 def krippendorff_alpha(data, level="nominal"):
@@ -295,7 +576,7 @@ def krippendorff_alpha(data, level="nominal"):
     Agreement among any number of raters, for nominal, ordinal, interval or
     ratio data, with any number of missing ratings.
 
-    .. versionadded:: 0.15.1
+    .. versionadded:: 0.16.0
 
     Parameters
     ----------
@@ -402,64 +683,192 @@ def krippendorff_alpha(data, level="nominal"):
     >>> round(krippendorff_alpha(ratings.T), 3)
     -0.112
     """
-    data = array_like(data, "data", maxdim=2)
-    if data.ndim != 2:
-        raise ValueError(
-            f"data must be a 2-d array of subjects by raters, got a {data.ndim}-d array"
-        )
     level = string_like(
         level, "level", options=("nominal", "ordinal", "interval", "ratio")
     )
-    if np.isinf(data).any():
-        raise ValueError("data must not contain inf; code missing ratings as nan")
-    if level == "ratio" and (data < 0).any():
-        raise ValueError("ratings must be nonnegative for level='ratio'")
-
-    observed = ~np.isnan(data)
-    n_ratings = observed.sum(1)
-    # a subject with fewer than two ratings has no pair of ratings to compare
-    pairable = n_ratings >= 2
-    data = data[pairable]
-    observed = observed[pairable]
-    n_ratings = n_ratings[pairable]
-    if data.shape[0] == 0:
+    prepared = _krippendorff_prepare(data, level)
+    if prepared is None:
         return np.nan
+    return _krippendorff_from_counts(*prepared, level=level)
 
-    values, codes = np.unique(data[observed], return_inverse=True)
-    if len(values) < 2:
-        return np.nan
-    # counts[u, c]: number of ratings of subject u equal to values[c]
-    counts = np.zeros((data.shape[0], len(values)))
-    np.add.at(counts, (np.nonzero(observed)[0], codes), 1)
 
-    # coincidence matrix: sum over subjects of
-    # (n_uc * n_uk - [c == k] * n_uc) / (m_u - 1)
-    weights = counts / (n_ratings - 1)[:, None]
-    coincidence = counts.T @ weights - np.diag(weights.sum(0))
-    n_c = coincidence.sum(1)
-    n = n_c.sum()
+@dataclass(frozen=True, slots=True)
+class KrippendorffAlphaBootstrapResult(LimitedIterationMixin[float]):
+    """
+    Result of :func:`krippendorff_alpha_bootstrap`.
 
-    if level == "nominal":
-        delta2 = 1.0 - np.eye(len(values))
-    elif level == "ordinal":
-        # with midpoints cumsum(n)_c - n_c / 2, the difference of two
-        # midpoints is sum_{g=c}^{k} n_g - (n_c + n_k) / 2
-        midpoint = np.cumsum(n_c) - n_c / 2
-        delta2 = np.subtract.outer(midpoint, midpoint) ** 2
-    elif level == "interval":
-        delta2 = np.subtract.outer(values, values) ** 2
+    Parameters
+    ----------
+    statistic : float
+        Krippendorff's alpha of the data, as returned by
+        :func:`krippendorff_alpha`.
+    ci_low : float
+        Lower limit of the percentile bootstrap confidence interval.
+    ci_upp : float
+        Upper limit of the percentile bootstrap confidence interval.
+    bootstrap : ndarray
+        Alpha of each bootstrap sample. It is ``nan`` for a sample in which
+        alpha is undefined, for example because all its ratings are equal.
+    nboot_valid : int
+        Number of bootstrap samples with a defined alpha, which are the ones
+        used for the confidence interval.
+    alpha : float
+        Significance level; the coverage of the interval is ``1 - alpha``.
+
+    Notes
+    -----
+    Unpacks as ``statistic, ci_low, ci_upp = result``. Other values are only
+    accessible using attributes.
+    """
+
+    _iter_fields: ClassVar[tuple[str, ...]] = ("statistic", "ci_low", "ci_upp")
+
+    statistic: float
+    ci_low: float
+    ci_upp: float
+    bootstrap: np.ndarray
+    nboot_valid: int
+    alpha: float
+
+
+def krippendorff_alpha_bootstrap(
+    data, level="nominal", nboot=1000, alpha=0.05, rng=None
+):
+    r"""
+    Krippendorff's alpha with a bootstrap confidence interval.
+
+    The subjects are resampled with replacement, keeping all ratings of a
+    subject together, and alpha is computed for each sample. The interval
+    is given by the ``alpha / 2`` and ``1 - alpha / 2`` quantiles of these
+    values.
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    data : array_like
+        Numeric ratings in a 2-D array with subjects in rows and raters in
+        columns, with missing ratings coded as ``nan``, as in
+        :func:`krippendorff_alpha`.
+    level : {"nominal", "ordinal", "interval", "ratio"}, optional
+        Level of measurement of the ratings, as in :func:`krippendorff_alpha`.
+        The default is "nominal".
+    nboot : int, optional
+        Number of bootstrap samples. The default is 1000.
+    alpha : float, optional
+        Significance level of the confidence interval, which has coverage
+        ``1 - alpha``. The default 0.05 gives a 95% interval. This is not
+        Krippendorff's alpha, which is the attribute ``statistic`` of the
+        result.
+    rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        Random number generator or seed for the bootstrap samples, passed to
+        :func:`statsmodels.tools.rng_qrng.check_random_state`. If None, a new
+        generator is seeded from the operating system, so the interval
+        differs between calls.
+
+    Returns
+    -------
+    KrippendorffAlphaBootstrapResult
+        Krippendorff's alpha, the limits of the confidence interval and the
+        bootstrap values. Unpacks as ``statistic, ci_low, ci_upp``.
+
+    See Also
+    --------
+    krippendorff_alpha : Krippendorff's alpha without a confidence interval.
+
+    Notes
+    -----
+    Only the subjects with at least two ratings are resampled, because the
+    others do not enter alpha. The units of the bootstrap are the subjects,
+    so the interval reflects the variation from the sample of subjects for
+    the given raters. This is the interval that Zapf et al. (2016) studied
+    and recommend for Krippendorff's alpha. In their simulations for
+    nominal data its coverage was close to the nominal level.
+
+    Bootstrap samples in which alpha is undefined are left out of the
+    interval; their number is ``nboot - nboot_valid``. If there is no valid
+    sample, or alpha of the data is undefined, the limits are ``nan``.
+
+    With few subjects the percentile interval is too narrow, and the values
+    of alpha in the bootstrap samples are discrete. The interval is
+    approximate and depends on the random samples; increase ``nboot`` for
+    stable limits.
+
+    Hayes and Krippendorff (2007) describe a different bootstrap, which
+    draws from the coincidence matrix instead of the subjects and keeps the
+    expected disagreement fixed. This function does not implement it. In
+    the simulations of Zapf et al. (2016) its coverage was far below the
+    nominal level, which is why they resampled the subjects instead.
+
+    References
+    ----------
+    Zapf, Antonia, Stefanie Castell, Lars Morawietz, and André Karch. 2016.
+    "Measuring Inter-Rater Reliability for Nominal Data -- Which Coefficients
+    and Confidence Intervals Are Appropriate?" BMC Medical Research
+    Methodology 16: 93. https://doi.org/10.1186/s12874-016-0200-9
+
+    Hayes, Andrew F., and Klaus Krippendorff. 2007. "Answering the Call for a
+    Standard Reliability Measure for Coding Data." Communication Methods and
+    Measures 1 (1): 77-89. https://doi.org/10.1080/19312450709336664
+
+    Examples
+    --------
+    The example of Krippendorff (2011), see :func:`krippendorff_alpha`.
+
+    >>> import numpy as np
+    >>> from statsmodels.stats.inter_rater import krippendorff_alpha_bootstrap
+    >>> nan = np.nan
+    >>> data = [[1, 1, nan, 1], [2, 2, 3, 2], [3, 3, 3, 3], [3, 3, 3, 3],
+    ...         [2, 2, 2, 2], [1, 2, 3, 4], [4, 4, 4, 4], [1, 1, 2, 1],
+    ...         [2, 2, 2, 2], [nan, 5, 5, 5], [nan, nan, 1, 1],
+    ...         [nan, 3, nan, nan]]
+    >>> res = krippendorff_alpha_bootstrap(data, nboot=2000, rng=0)
+    >>> round(res.statistic, 3)
+    0.743
+    >>> res.ci_low < res.statistic < res.ci_upp
+    True
+    """
+    level = string_like(
+        level, "level", options=("nominal", "ordinal", "interval", "ratio")
+    )
+    nboot = int_like(nboot, "nboot")
+    if nboot < 1:
+        raise ValueError(f"nboot must be a positive integer, got {nboot}")
+    alpha = float_like(alpha, "alpha")
+    if not 0 < alpha < 1:
+        raise ValueError(f"alpha must be between 0 and 1, got {alpha}")
+    rng = check_random_state(rng)
+
+    prepared = _krippendorff_prepare(data, level)
+    if prepared is None:
+        nan_boot = np.full(nboot, np.nan)
+        return KrippendorffAlphaBootstrapResult(
+            np.nan, np.nan, np.nan, nan_boot, 0, alpha
+        )
+    statistic = _krippendorff_from_counts(*prepared, level=level)
+
+    n_subjects = prepared[0].shape[0]
+    # check_random_state returns a RandomState unchanged, which has randint
+    # instead of integers
+    draw = rng.integers if isinstance(rng, np.random.Generator) else rng.randint
+    bootstrap = np.empty(nboot)
+    for i in range(nboot):
+        sample = draw(n_subjects, size=n_subjects)
+        # the draws are int64, which bincount rejects where intp is 32 bit
+        freq = np.bincount(sample.astype(np.intp), minlength=n_subjects)
+        bootstrap[i] = _krippendorff_from_counts(*prepared, level=level, freq=freq)
+
+    valid = bootstrap[~np.isnan(bootstrap)]
+    if valid.size == 0:
+        ci_low = ci_upp = np.nan
     else:
-        diff = np.subtract.outer(values, values)
-        total = np.add.outer(values, values)
-        # c + k is 0 only for c = k = 0, where the difference is 0
-        ratio = np.divide(diff, total, out=np.zeros_like(diff), where=total > 0)
-        delta2 = ratio**2
-
-    d_observed = (coincidence * delta2).sum()
-    d_expected = (np.outer(n_c, n_c) * delta2).sum()
-    return float(1.0 - (n - 1) * d_observed / d_expected)
+        ci_low, ci_upp = np.quantile(valid, [alpha / 2, 1 - alpha / 2])
+    return KrippendorffAlphaBootstrapResult(
+        statistic, float(ci_low), float(ci_upp), bootstrap, int(valid.size), alpha
+    )
 
 
+@_returns_python_scalars
 def cohens_kappa(table, weights=None, return_results=True, wt=None):
     '''
     Compute Cohen's kappa with variance and equal-zero test
@@ -473,10 +882,32 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
         The interpretation of weights depends on the wt argument.
         If both are None, then the simple kappa is computed.
         See wt for the case when wt is not None.
-        If weights is two dimensional, then it is directly used as a weight
-        matrix. For computing the variance of kappa, the maximum of the
-        weights is assumed to be smaller or equal to one.
-        TODO: fix conflicting definitions in the 2-Dim case for.
+        If weights is two dimensional, then it is directly used as a matrix
+        of disagreement weights, which is zero on the diagonal and larger for
+        pairs of categories that disagree more, and wt is ignored. See Notes
+        for agreement weights. Kappa and its variances do not depend on the
+        scale of the weights: weights multiplied by a nonzero number give the
+        same results.
+        One dimensional weights have one value for each category, so their
+        length is the number of rows and columns of table. Two dimensional
+        weights have the shape of table.
+
+        .. versionchanged:: 0.16.0
+
+           One dimensional weights of another length raise a ValueError.
+           Weights of length 1 were broadcast and gave nan, or a kappa of
+           zero up to rounding with ``wt="toeplitz"``. Linear and quadratic
+           weights are scaled by the range of the scores, max - min, so they
+           lie between 0 and 1. They were scaled by the last minus the first
+           score, so the weights in the results exceeded 1 for scores that
+           are not monotone and were negative for decreasing linear scores;
+           kappa and its variances are the same. Scores whose first and last
+           values are equal but that are not all equal, such as [0, 1, 0],
+           give a weighted kappa. They gave nan with a RuntimeWarning.
+           Scores that are all equal raise a ValueError. A 1 x 1 table with
+           these weights gives nan, as with other weights, without the
+           RuntimeWarning. Weights that are not finite raise a ValueError.
+           They gave a kappa of nan.
     return_results : bool, optional
         If True (default), then an instance of KappaResults is returned.
         If False, then only kappa is computed and returned.
@@ -504,13 +935,18 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
 
     Notes
     -----
-    There are two conflicting definitions of the weight matrix, Wikipedia
-    versus SAS manual. However, the computation are invariant to rescaling
-    of the weights matrix, so there is no difference in the results.
+    There are two conventions for the weight matrix. This function and the
+    ``weights`` of its results use disagreement weights, as in Wikipedia: the
+    weight is 0 if the raters agree. The SAS manual uses agreement weights,
+    where the weight is 1 if the raters agree. For a matrix ``W`` of agreement
+    weights use ``weights=1 - W``. Passing ``W`` itself gives a different,
+    wrong, kappa.
 
     Weights for 'linear' and 'quadratic' are interpreted as scores for the
     categories, the weights in the computation are based on the pairwise
-    difference between the scores.
+    difference between the scores, divided by the range of the scores, the
+    largest minus the smallest, so that the scores must not all be equal.
+    For increasing scores, the range is the last minus the first score.
     Weights for 'toeplitz' are interpreted as weighted distance. The
     distance only depends on how many levels apart two entries in the table
     are but not on the levels themselves.
@@ -534,11 +970,18 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
     table with a single row and column, then kappa and all other statistics
     are nan.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The results if a rater uses a single category are set explicitly.
        Before, they depended on rounding errors, and NumPy emitted a
        ``RuntimeWarning``.
+
+    .. versionchanged:: 0.16.0
+
+       ``kappa_max`` in the results is now the maximum of the weighted
+       kappa given the observed margins. It was computed with the
+       unweighted formula, so for weighted kappa it could be below the
+       kappa of the table itself.
 
     Kappa depends on the prevalence of the categories, not only on the
     accuracy of the raters. Chance agreement is computed from the margins of
@@ -574,10 +1017,25 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
     >>> print(f"{cohens_kappa(table_rare, return_results=False):.4f}")
     0.0658
     '''
-    table = np.asarray(table, float)  # avoid integer division
-    if table.ndim != 2 or table.shape[0] != table.shape[1]:
-        # without this a 1-d table crashed with a raw AxisError from the
-        # diag/axis-1 operations below
+    # the columns (the categories of the second rater) are paired with the
+    # rows, and the weights with both
+    m = match_by_labels(
+        table, table, names=["table", "table"], func="cohens_kappa", axis=[0, 1]
+    )
+    by_rows, by_columns = m.arrays
+    table = by_rows if by_rows is not table else by_columns
+    if weights is not None and m.labels is not None:
+        axis = (0, 1) if np.ndim(weights) == 2 else 0
+        weights = match_by_labels(
+            weights,
+            names=["weights"],
+            func="cohens_kappa",
+            reference=m.labels,
+            reference_name="the categories of table",
+            axis=axis,
+        ).arrays[0]
+    table = array_like(table, "table", shape=(None, None))  # avoid integer division
+    if table.shape[0] != table.shape[1]:
         raise ValueError(
             f"table must be a square 2-d array, got shape {table.shape}"
         )
@@ -613,6 +1071,12 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
         else:
             kappa = (agree / nobs - agree_exp) / (1 - agree_exp)
 
+        if one_category:
+            kappa_max = one_category_value
+        else:
+            kappa_max = (np.minimum(freq_row, freq_col).sum() - agree_exp) / \
+                        (1 - agree_exp)
+
         if return_results and one_category:
             var_kappa = var_kappa0 = one_category_value
         elif return_results:
@@ -636,13 +1100,34 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
         # weights follows the Wikipedia definition, not the SAS, which is 1 -
         kind = "Weighted"
         weights = np.asarray(weights, float)
+        if not np.isfinite(weights).all():
+            raise ValueError("weights must be finite")
         if weights.ndim == 1:
+            if weights.shape[0] != table.shape[0]:
+                raise ValueError(
+                    f"1-d weights must have length {table.shape[0]}, the number "
+                    f"of categories in table, but they have length "
+                    f"{weights.shape[0]}"
+                )
+            # Linear and quadratic weights divide the score differences by the
+            # range of the scores, so that the largest weight is 1. The last
+            # minus the first score gave weights above 1 for scores that are
+            # not monotone, and negative linear weights for decreasing scores
+            scale = np.ptp(weights)
+            if scale == 0 and weights.shape[0] == 1:
+                # A table with one category has no differences to scale
+                scale = 1.0
+            elif scale == 0 and wt in ["ca", "linear", "fc", "quadratic", None]:
+                raise ValueError(
+                    "1-d weights must not all be equal with linear or quadratic "
+                    "weights, since the differences between the weights are "
+                    "divided by their range, max - min, but they are all "
+                    f"{weights[0]}"
+                )
             if wt in ["ca", "linear", None]:
-                weights = np.abs(weights[:, None] - weights) /  \
-                           (weights[-1] - weights[0])
+                weights = np.abs(weights[:, None] - weights) / scale
             elif wt in ["fc", "quadratic"]:
-                weights = (weights[:, None] - weights)**2 /  \
-                           (weights[-1] - weights[0])**2
+                weights = (weights[:, None] - weights)**2 / scale**2
             elif wt == "toeplitz":
                 # assume toeplitz structure
                 from scipy.linalg import toeplitz
@@ -654,12 +1139,47 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
         else:
             rows, cols = table.shape
             if (table.shape != weights.shape):
-                raise ValueError("weights are not square")
+                raise ValueError(
+                    "weights must be 1-d with one value for each category or "
+                    f"have the shape of table, {table.shape}, but they have "
+                    f"shape {weights.shape}"
+                )
         # this is formula from Wikipedia
         if one_category:
             kappa = one_category_value
         else:
             kappa = 1 - (weights * table).sum() / nobs / (weights * prob_exp).sum()
+        if one_category:
+            kappa_max = one_category_value
+        elif return_results:
+            # Weighted kappa is 1 - D / D_exp, where D is the weighted
+            # disagreement and D_exp its expectation under independence.
+            # D_exp is fixed by the margins, so kappa is largest when D is
+            # smallest over all tables with the observed margins. That
+            # minimum is a transportation problem with the disagreement
+            # weights as costs.
+            from scipy.optimize import linprog
+
+            ncat = table.shape[0]
+            d_exp = (weights * prob_exp).sum()
+            if d_exp == 0:
+                kappa_max = np.nan
+            else:
+                a_eq = np.zeros((2 * ncat, ncat * ncat))
+                for i in range(ncat):
+                    a_eq[i, i * ncat:(i + 1) * ncat] = 1
+                    a_eq[ncat + i, i::ncat] = 1
+                res_lp = linprog(
+                    weights.ravel(),
+                    A_eq=a_eq,
+                    b_eq=np.concatenate([freq_row, freq_col]),
+                    bounds=(0, None),
+                    method="highs",
+                )
+                kappa_max = 1 - res_lp.fun / d_exp
+        else:
+            kappa_max = np.nan
+
         # TODO: add var_kappa for weighted version
         if return_results and one_category:
             var_kappa = var_kappa0 = one_category_value
@@ -682,12 +1202,6 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
             var_kappa0 = (freqse * (w - (w_col + w_row[:, None]))**2).sum()
             var_kappa0 -= agree_wexp**2
             var_kappa0 *= fac
-
-    if same_category:
-        kappa_max = np.nan
-    else:
-        kappa_max = (np.minimum(freq_row, freq_col).sum() - agree_exp) / \
-                    (1 - agree_exp)
 
     if return_results:
         res = KappaResults(
@@ -750,15 +1264,23 @@ class KappaResults(ResultsBunch):
     kappa_max : float
         Maximum value that kappa can attain given the observed marginal
         frequencies.
+
+        .. versionchanged:: 0.16.0
+
+           For weighted kappa, this is now the maximum of the weighted
+           kappa given the margins. It was computed with the unweighted
+           formula and could be below ``kappa``.
     weights : ndarray or None
-        The weight matrix used to compute the weighted kappa. ``None``
-        for the simple, unweighted kappa.
+        The matrix of disagreement weights used to compute the weighted
+        kappa. ``None`` for the simple, unweighted kappa.
     var_kappa : float
         Variance of kappa.
     std_kappa : float
         Standard deviation of kappa.
     alpha : float
-        One-sided probability for confidence interval.
+        One-sided probability for confidence interval. The default is 0.025,
+        for a 95% interval. Another value can be given when the results are
+        created.
     kappa_low : float
         Lower (1-alpha) confidence limit.
     kappa_upp : float
@@ -789,7 +1311,8 @@ class KappaResults(ResultsBunch):
     def _initialize(self):
         if "alpha" not in self:
             self["alpha"] = 0.025
-            self["alpha_ci"] = _int_ifclose(100 - 0.025 * 200)[1]
+        # the coverage in percent of the interval, printed by __str__
+        self["alpha_ci"] = _int_ifclose(100 - self["alpha"] * 200)[1]
         self["std_kappa"] = np.sqrt(self["var_kappa"])
         self["std_kappa0"] = np.sqrt(self["var_kappa0"])
 

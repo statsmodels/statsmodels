@@ -1,0 +1,4 @@
+- ``Summary.add_df`` of ``statsmodels.iolib.summary2`` converts an
+  array_like that is not a DataFrame when it is added, and raises
+  ``ValueError`` for more than two dimensions. Such input was
+  stored and failed only when the summary was printed. :pr:`11464`

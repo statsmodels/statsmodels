@@ -1,0 +1,7 @@
+- ``GLMGamResults.gcv`` is the generalized cross-validation criterion of the
+  deviance, ``n * deviance / (n - edf)**2``, for every family. For the Poisson
+  and binomial families it was ``scale / (1 - edf / n)`` with the scale fixed
+  at 1, which did not depend on the residuals, so
+  ``GLMGam.select_penweight(criterion="gcv")`` selected the largest penalty
+  weight whatever the data; for the Gamma and other families with an estimated
+  scale it used the Pearson chi-squared scale. Gaussian values are unchanged. :pr:`12407`

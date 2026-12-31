@@ -1,8 +1,15 @@
 # Diagnostics and inference
 
 Diagnostics are evidence about assumptions and influential observations, not
-automatic verdicts. Use them with subject-matter knowledge, plots, alternative
-specifications, and the model's response scale.
+automatic verdicts.
+
+Contents:
+
+- Residuals and fitted values
+- Heteroskedasticity, autocorrelation, and collinearity
+- Covariance choices
+- Confidence intervals and hypothesis tests
+- Prediction intervals and prediction inference
 
 The code blocks below are fragments and patterns for an existing fitted model
 and data, not independently executable examples. Names such as `sm`, `y`, `X`,
@@ -16,8 +23,7 @@ Start with the quantities exposed by the fitted result, commonly
 such as `results.resid_pearson` or `results.resid_deviance`. Plot residuals
 against fitted values and important predictors, and consider scale-location or
 response-specific plots. Patterns can indicate nonlinearity, omitted terms,
-unequal variance, dependence, or an unsuitable link. A residual plot that
-looks acceptable cannot validate all assumptions.
+unequal variance, dependence, or an unsuitable link.
 
 For a linear model, `results.get_influence()` returns an influence result object
 with measures such as leverage and Cook's distance. For example:
@@ -34,10 +40,8 @@ the p-values from an F reference distribution for each distance.
 influence measures. Other result classes can expose different influence APIs;
 check the fitted result class rather than assuming OLS methods transfer.
 
-Large leverage, a large Cook's distance, or a small p-value from an outlier
-procedure identifies an observation for investigation. It does not prove that
-the observation is erroneous or that it should be removed. Check data quality,
-measurement, sampling, and the effect of defensible alternative analyses.
+Large leverage or a large Cook's distance flags an observation for
+investigation, not for removal.
 
 ## Heteroskedasticity, autocorrelation, and collinearity
 
@@ -70,9 +74,7 @@ one. `durbin_watson` and `acorr_ljungbox` are only meaningful when the
 observations are in time order. If the residuals come from a model that
 includes lagged dependent variables or estimated ARMA terms, set `model_df` in
 `acorr_ljungbox` to the number of estimated parameters that use up degrees of
-freedom. These tests depend on the supplied residuals, regressors, lag choices, and
-assumptions. A significant result is a prompt to investigate, not a complete
-diagnosis; a nonsignificant result does not prove the assumption.
+freedom.
 
 Several diagnostic functions can return named result objects when requested.
 `acorr_lm`, `het_arch`, `acorr_breusch_godfrey`, and `het_goldfeldquandt` still
@@ -141,13 +143,10 @@ For GLM, `HC1` through `HC3` are not implemented and fall back to `HC0` with a
 
 The available covariance types and keywords vary by result/model class.
 Check that class's `fit` documentation before using cluster, HAC, panel, or
-other covariance types. `HC0` through `HC3` address heteroskedasticity in
-specified settings; `HAC` needs an appropriate time ordering and lag choice;
+other covariance types. `HAC` needs time-ordered data and a lag choice;
 cluster covariance needs a defensible cluster definition and enough clusters.
-Robust covariance changes standard errors, test statistics, confidence
-intervals, and often p-values. It does not repair misspecification of the
-mean, link, likelihood, omitted variables, functional form, or dependence
-structure.
+As in `SKILL.md`, robust covariance changes uncertainty estimates but does not
+fix a misspecified model.
 
 ## Confidence intervals and hypothesis tests
 
@@ -191,8 +190,3 @@ results can distinguish uncertainty for the mean response from uncertainty
 for a new observation; discrete and GLM prediction results use model-specific
 response statistics. Read the returned frame and the model's prediction
 docstring rather than assuming that every model offers an observation interval.
-
-Parameter confidence intervals quantify uncertainty about coefficients under
-the fitted model. Prediction intervals quantify uncertainty about a predicted
-response or mean at specified covariates. Neither automatically establishes
-causal effects, and neither protects against extrapolation or misspecification.

@@ -1,0 +1,9 @@
+- :class:`~statsmodels.multivariate.pca.PCA` with ``method="nipals"`` and
+  more components than the rank of the transformed data, as with the
+  default ``ncomp`` for demeaned data with no more observations than
+  variables, fitted the components beyond the rank to rounding noise. Their
+  eigenvectors were not orthogonal to the others, the projection did not
+  reproduce the data and ``rsquare`` was above 1. NIPALS now stops at the
+  rank and completes the eigenvectors to an orthonormal set with
+  eigenvalues that are zero up to rounding, as ``method="svd"`` does.
+  :pr:`11653`

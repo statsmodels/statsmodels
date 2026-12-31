@@ -1,0 +1,5 @@
+- :class:`~statsmodels.othermod.betareg.BetaModel` drops the rows with
+  missing values. ``from_formula`` raised a shape mismatch error for any
+  missing value in the variables of the formula, and with ``missing="drop"``
+  a missing value in ``endog`` failed the check that ``endog`` is in (0, 1).
+  :pr:`11611`

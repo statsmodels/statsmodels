@@ -1,0 +1,6 @@
+- ``wald_test_terms`` and ``t_test_pairwise`` on zero-inflated and hurdle
+  models fit with a formula test the coefficients of the term's columns.
+  Before, the positions of the columns in the formula were used as positions
+  in the parameters, which start with those of the inflation or zero model,
+  so other parameters were tested. Results for these models change.
+  :pr:`12291`

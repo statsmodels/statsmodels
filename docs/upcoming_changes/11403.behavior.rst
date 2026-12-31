@@ -1,0 +1,8 @@
+- The complex-step derivatives of state space models take steps relative
+  to parameters below 0.1 in absolute value. Their results, the covariance
+  matrices of every ``cov_type``, and the gradient of ``fit`` with
+  ``optim_score="approx"`` change for such parameters: by rounding
+  errors for data in natural units, and by more for data in small units,
+  such as log differences (up to 3e-4 relative for the ``"approx"``
+  variances of a dynamic factor model of the Lutkepohl data).
+  :pr:`11403`

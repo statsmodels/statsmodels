@@ -1,0 +1,3 @@
+- ``rotate_factors`` accepts ``A`` as a list or as a DataFrame with pandas
+  nullable dtypes such as ``Float64``, which raised ``AttributeError`` and
+  ``TypeError``. :pr:`12331`

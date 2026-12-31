@@ -1,0 +1,4 @@
+- ``f_pvalue`` of a linear regression with a robust ``cov_type`` is always the
+  p-value of ``f_test``. With ``cov_type="cluster"``, it used ``df_resid``
+  instead of the number of groups minus 1 if it was accessed before
+  ``fvalue``. :pr:`12575`

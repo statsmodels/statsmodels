@@ -14,6 +14,33 @@ from statsmodels.sandbox.tools.cross_val import (
     split,
 )
 
+pytestmark = pytest.mark.filterwarnings(
+    r"ignore:statsmodels\.sandbox\.tools\.cross_val\."
+    "(LeaveOneOut|LeavePOut|KFold|LeaveOneLabelOut|split|KStepAhead) is "
+    "deprecated:FutureWarning"
+)
+
+
+@pytest.mark.parametrize(
+    "name, call",
+    [
+        ("LeaveOneOut", lambda: LeaveOneOut(4)),
+        ("LeavePOut", lambda: LeavePOut(4, 2)),
+        ("KFold", lambda: KFold(4, 2)),
+        ("LeaveOneLabelOut", lambda: LeaveOneLabelOut([1, 1, 2, 2])),
+        ("split", lambda: split(np.ones(2, bool), np.zeros(2, bool), [1, 2])),
+        ("KStepAhead", lambda: KStepAhead(10, k=2, start=5)),
+    ],
+)
+def test_deprecated(name, call):
+    with pytest.warns(FutureWarning) as rec:
+        call()
+    assert len(rec) == 1
+    assert rec[0].message.args[0].startswith(
+        f"statsmodels.sandbox.tools.cross_val.{name} is deprecated"
+    )
+    assert rec[0].filename == __file__
+
 
 def test_leave_one_out():
     loo = LeaveOneOut(4)
@@ -177,15 +204,16 @@ def test_split_accepts_list_input():
 
 
 def test_kstepahead_slice_mode_default_kall():
+    # the last fold, which tests 8:10, was missing
     ks = KStepAhead(10, k=2, start=5)
     folds = list(ks)
-    assert_equal(len(folds), 3)  # range(start, n - k) == range(5, 8)
+    assert_equal(len(folds), 4)
     train_slice, test_slice = folds[0]
     assert_equal(train_slice, slice(None, 5, None))
     assert_equal(test_slice, slice(5, 7, None))  # kall=True: both steps
     train_slice, test_slice = folds[-1]
-    assert_equal(train_slice, slice(None, 7, None))
-    assert_equal(test_slice, slice(7, 9, None))
+    assert_equal(train_slice, slice(None, 8, None))
+    assert_equal(test_slice, slice(8, 10, None))
 
 
 def test_kstepahead_slice_mode_kall_false():

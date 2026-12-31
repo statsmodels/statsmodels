@@ -1,0 +1,14 @@
+- ``normal_ad`` returns a p-value of 0 for n-dimensional data with an adjusted
+  statistic above 13, as it does for 1-d data; the formula used there exceeds 1
+  for large statistics (a statistic of 1000 gave inf). 1-d data with nan values
+  give a nan p-value instead of 0. :pr:`12168`
+- An ``order_by`` array of ``linear_rainbow``, ``recursive_olsresiduals`` and
+  ``linear_harvey_collier`` must be a permutation of the positions 0, ..., nobs
+  - 1 and raises ValueError otherwise. Regressor values (non-integer values
+  were truncated), repeated positions and, in ``linear_rainbow``, a short array
+  gave statistics of the wrong observations. :pr:`12168`
+- ``omni_normtest`` of 2-d data with fewer than 8 observations returns nan
+  arrays with one element per series instead of a scalar nan. :pr:`12168`
+- ``medcouple`` with the default ``use_fast=True`` returns nan for data with an
+  infinite value, as ``use_fast=False`` does; it returned 0.0 or raised
+  IndexError. :pr:`12168`

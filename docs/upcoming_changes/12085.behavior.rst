@@ -1,0 +1,4 @@
+- ``fit(method="minimize", retall=True)`` stored the fields of the SciPy
+  ``OptimizeResult`` in ``mle_retvals["allvecs"]``. It now stores the
+  parameters at each iteration, starting at ``start_params``, as the other
+  solvers do. :pr:`12085`

@@ -1,0 +1,4 @@
+- ``GMMResults.get_bse`` passes its options to ``calc_cov_params``, as
+  documented; any option raised a ``TypeError``.
+  ``calc_cov_params(use_weights=True)`` used the weight matrix instead of its
+  inverse as the covariance of the moment conditions. :pr:`11906`

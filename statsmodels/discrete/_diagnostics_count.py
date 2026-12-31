@@ -14,7 +14,11 @@ from statsmodels.discrete.discrete_model import Poisson
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.base import LimitedIterationMixin
-from statsmodels.tools.sm_exceptions import InvalidTestWarning, SingularMatrixWarning
+from statsmodels.tools.sm_exceptions import (
+    InvalidTestWarning,
+    SingularMatrixWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 def _combine_bins(edge_index, x):
@@ -33,8 +37,7 @@ def _combine_bins(edge_index, x):
          index for a bin. The largest index in a bin is the next
          ``edge_index - 1``.
     x : array_like
-        1-d or 2-d array for which columns are combined. If x is
-        1-dimensional, then it will be treated as a 2-d row vector.
+        2-d array for which columns are combined.
 
     Returns
     -------
@@ -45,27 +48,26 @@ def _combine_bins(edge_index, x):
 
     Examples
     --------
-    >>> dia._combine_bins([0,1,5], np.arange(4))
-    (array([0, 6]), array([1, 4]))
+    >>> import numpy as np
+    >>> from statsmodels.discrete import _diagnostics_count as dia
+    >>> dia._combine_bins([0,1,5], np.arange(4)[None, :])
+    (array([[0, 6]]), array([1, 4]))
 
-    This aggregates to two bins with the sum of 1 and 4 elements.
+    This aggregates to two bins with widths 1 and 4. The array has only 4
+    columns, so that the second bin is the sum of 3 of them.
+
     >>> np.arange(4)[0].sum()
-    0
+    np.int64(0)
     >>> np.arange(4)[1:5].sum()
-    6
+    np.int64(6)
 
     If the rightmost index is smaller than len(x)+1, then the remaining
     columns will not be included.
 
-    >>> dia._combine_bins([0,1,3], np.arange(4))
-    (array([0, 3]), array([1, 2]))
+    >>> dia._combine_bins([0,1,3], np.arange(4)[None, :])
+    (array([[0, 3]]), array([1, 2]))
     """
     x = np.asarray(x)
-    if x.ndim == 1:
-        is_1d = True
-        x = x[None, :]
-    else:
-        is_1d = False
     xli = []
     kli = []
     for bin_idx in range(len(edge_index) - 1):
@@ -74,8 +76,6 @@ def _combine_bins(edge_index, x):
         kli.append(j - i)
 
     x_new = np.column_stack(xli)
-    if is_1d:
-        x_new = x_new.squeeze()
     return x_new, np.asarray(kli)
 
 
@@ -89,11 +89,16 @@ def plot_probs(freq, probs_predicted, label="predicted", upp_xlim=None, fig=None
         Two arrays of probabilities, this can be any probabilities for
         the same events, default is designed for comparing predicted
         and observed probabilities.
-    label : str or tuple, optional
+    label : str, tuple of str or list of str, optional
         If string, then it will be used as the label for probs_predicted and
         "freq" is used for the other probabilities.
-        If label is a tuple of strings, then its two elements are used as
-        labels for both probabilities.
+        If label is a tuple or a list of two strings, then its two elements
+        are used as labels for freq and probs_predicted, in this order.
+
+        .. versionchanged:: 0.16.0
+
+           A tuple is accepted as documented. Before, only a list worked and
+           a tuple raised a ``ValueError`` from matplotlib.
     upp_xlim : int, optional
         If it is not None, then the xlim of the first two plots are set to
         (0, upp_xlim), otherwise the matplotlib default is used.
@@ -108,7 +113,7 @@ def plot_probs(freq, probs_predicted, label="predicted", upp_xlim=None, fig=None
         probabilities and a PP-plot.
     """
 
-    if isinstance(label, list):
+    if isinstance(label, (list, tuple)):
         label0, label1 = label
     else:
         label0, label1 = "freq", label
@@ -204,7 +209,7 @@ def test_chisquare_prob(results, probs, bin_edges=None):
     Notes
     -----
 
-    Status : experimental, no verified unit tests, needs to be generalized
+    Status : experimental, needs to be generalized
     currently only OPG version with auxiliary regression is implemented
 
     Assumes counts are np.arange(probs.shape[1]), i.e., consecutive
@@ -251,7 +256,9 @@ def test_chisquare_prob(results, probs, bin_edges=None):
         # TODO: Warning shows up in Monte Carlo loop, skip for now
 
         warnings.warn(
-            "auxiliary model is rank deficient", SingularMatrixWarning, stacklevel=2
+            "auxiliary model is rank deficient",
+            SingularMatrixWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     statistic = chi2_stat
@@ -331,8 +338,9 @@ def test_poisson_dispersion(results, method="all"):
     results : Poisson results instance
         This can be a results instance for either a discrete Poisson or a GLM
         with family Poisson.
-    method : str, optional
-        Not used yet. Currently results for all methods are returned.
+    method : {"all"}, optional
+        Only "all" is available, and the results of all tests are returned.
+        Any other value raises a ``ValueError``.
 
     Returns
     -------
@@ -341,6 +349,24 @@ def test_poisson_dispersion(results, method="all"):
         The instance also has a `summary_frame` method that returns the
         results as a pandas DataFrame.
 
+    Notes
+    -----
+    The "CT" tests are the t-tests of the auxiliary regressions of Cameron
+    and Trivedi [1]_. ``((y - mu)**2 - y) / mu`` is regressed on ``mu`` for the
+    alternative ``mu (1 + a mu)``, "CT nb2", and on a constant for the
+    alternative ``mu (1 + a)``, "CT nb1".
+
+    .. versionchanged:: 0.16.0
+
+       "CT nb1" regresses on a constant. Before, it regressed on ``mu`` and
+       was the same as "CT nb2".
+
+    References
+    ----------
+    .. [1] Cameron, A. Colin, and Pravin K. Trivedi. 1990. “Regression-Based
+           Tests for Overdispersion in the Poisson Model.” Journal of
+           Econometrics 46 (3): 347-64.
+           https://doi.org/10.1016/0304-4076(90)90014-K.
     """
 
     if method != "all":
@@ -383,7 +409,7 @@ def test_poisson_dispersion(results, method="all"):
     results_all.append([stat_ols_nb2, pval_ols_nb2])
     description.append(["CT nb2", "mu (1 + a mu)"])
 
-    res_ols_nb1 = OLS(endog_v, fitted).fit(use_t=False)
+    res_ols_nb1 = OLS(endog_v, np.ones(len(endog_v))).fit(use_t=False)
     stat_ols_nb1 = res_ols_nb1.tvalues[0]
     pval_ols_nb1 = res_ols_nb1.pvalues[0]
     results_all.append([stat_ols_nb1, pval_ols_nb1])
@@ -492,7 +518,7 @@ def _test_poisson_dispersion_generic(
         ex_list.append(score_obs)
 
     if exog_new_control is not None:
-        ex_list.append(score_obs)
+        ex_list.append(exog_new_control)
 
     if len(ex_list) > 1:
         ex = np.column_stack(ex_list)
@@ -513,7 +539,7 @@ def _test_poisson_dispersion_generic(
     else:
         # we do not have controls and can use overall fit
         nobs = endog_v.shape[0]
-        rsquared_noncentered = 1 - res_ols.ssr / res_ols.uncentered_tss
+        rsquared_noncentered = 1 - np.divide(res_ols.ssr, res_ols.uncentered_tss)
         stat_ols = nobs * rsquared_noncentered
         pval_ols = stats.chi2.sf(stat_ols, k_constraints)
 
@@ -558,7 +584,7 @@ def test_poisson_zeroinflation_jh(results_poisson, exog_infl=None):
     """
     Score test for zero inflation or deflation in Poisson.
 
-    This implements Jansakul and Hinde 2009 score test
+    This implements Jansakul and Hinde 2002 score test
     for excess zeros against a zero modified Poisson
     alternative. They use a linear link function for the
     inflation model to allow for zero deflation.
@@ -570,8 +596,9 @@ def test_poisson_zeroinflation_jh(results_poisson, exog_infl=None):
         model.
     exog_infl : ndarray, optional
         Explanatory variables for the zero-inflated or zero-modified
-        alternative. If exog_infl is None, then the inflation
-        probability is assumed to be constant.
+        alternative, a 2-dimensional array with observations in rows. If
+        exog_infl is None, then the inflation probability is assumed to be
+        constant.
 
     Returns
     -------
@@ -590,15 +617,12 @@ def test_poisson_zeroinflation_jh(results_poisson, exog_infl=None):
     Therefore, rejection in this test does not imply that
     zero-inflated Poisson is the appropriate model.
 
-    Status: experimental, no verified unit tests,
+    Status: experimental.
 
-    TODO: If the zero modification probability is assumed
-    to be constant under the alternative, then we only have
-    a scalar test score and we can use one-sided tests to
-    distinguish zero inflation and deflation from the
-    two-sided deviations. (The general one-sided case is
-    difficult.)
-    In this case the test specializes to the test by Broek
+    If the zero modification probability is assumed to be constant under
+    the alternative, then the test specializes to the test by Broek, see
+    `test_poisson_zeroinflation_broek`, which also returns one-sided
+    p-values for zero inflation and zero deflation.
 
     References
     ----------
@@ -611,7 +635,9 @@ def test_poisson_zeroinflation_jh(results_poisson, exog_infl=None):
         import warnings
 
         warnings.warn(
-            "Test is only valid if model is Poisson", InvalidTestWarning, stacklevel=2
+            "Test is only valid if model is Poisson",
+            InvalidTestWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     nobs = results_poisson.model.endog.shape[0]
@@ -622,7 +648,7 @@ def test_poisson_zeroinflation_jh(results_poisson, exog_infl=None):
     endog = results_poisson.model.endog
     exog = results_poisson.model.exog
 
-    mu = results_poisson.predict()
+    mu = np.asarray(results_poisson.predict())
     prob_zero = np.exp(-mu)
 
     cov_poi = results_poisson.cov_params()
@@ -728,7 +754,7 @@ def test_poisson_zeroinflation_broek(results_poisson):
 
     """
 
-    mu = results_poisson.predict()
+    mu = np.asarray(results_poisson.predict())
     prob_zero = np.exp(-mu)
     endog = results_poisson.model.endog
     # nobs = len(endog)
@@ -786,7 +812,7 @@ def test_poisson_zeros(results):
 
     """
     x = results.model.exog
-    mean = results.predict()
+    mean = np.asarray(results.predict())
     prob0 = np.exp(-mean)
     counts = (results.model.endog == 0).astype(int)
     diff = counts.sum() - prob0.sum()

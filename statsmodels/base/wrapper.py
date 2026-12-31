@@ -39,6 +39,8 @@ class ResultsWrapper:
             obj = data.wrap_output(obj, how[0], *how[1:])
         elif how:
             obj = data.wrap_output(obj, how=how)
+        elif attr == "predict":
+            obj = _label_in_sample(obj, data)
 
         return obj
 
@@ -103,16 +105,42 @@ def union_dicts(*dicts):
     return result
 
 
+def _label_in_sample(predict, data):
+    """
+    Wrap predict to attach the row labels of the data to in-sample predictions
+
+    Parameters
+    ----------
+    predict : method
+        The predict method of a results instance. It labels predictions for
+        new data itself.
+    data : ModelData
+        The data of the model.
+
+    Returns
+    -------
+    callable
+        The wrapped method.
+    """
+
+    @functools.wraps(predict)
+    def wrapper(*args, **kwargs):
+        predicted = predict(*args, **kwargs)
+        given = inspect.signature(predict).bind(*args, **kwargs).arguments
+        # exog_smooth is the new data of the smooth terms of a GAM
+        if given.get("exog") is None and given.get("exog_smooth") is None:
+            predicted = data.attach_in_sample(predicted)
+        return predicted
+
+    return wrapper
+
+
 def make_wrapper(func, how):
     @functools.wraps(func)
     def wrapper(self, *args, **kwargs):
         results = object.__getattribute__(self, "_results")
         data = results.model.data
-        if how and isinstance(how, tuple):
-            obj = data.wrap_output(func(results, *args, **kwargs), how[0], how[1:])
-        elif how:
-            obj = data.wrap_output(func(results, *args, **kwargs), how)
-        return obj
+        return data.wrap_output(func(results, *args, **kwargs), how)
 
     sig = inspect.signature(func)
     formatted = str(sig)

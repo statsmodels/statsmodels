@@ -1,0 +1,15 @@
+- ``get_distribution`` of :class:`~statsmodels.regression.linear_model.WLS`
+  and :class:`~statsmodels.regression.linear_model.GLS` honours the weights
+  and ``sigma`` in sample, and takes ``weights`` for new ``exog``; the
+  in-sample ``get_prediction`` of GLS includes ``sigma`` in the observation
+  variance. :issue:`8781`, :pr:`11577`
+- ``OLS(endog, exog, weights=w)`` raises ``ValueError``; it warned since
+  0.13.0. :pr:`11577`
+- An ``offset`` passed to :class:`~statsmodels.regression.linear_model.OLS`
+  is used in ``fit``, ``predict``, ridge and the square-root lasso, as in
+  GLM. :pr:`11577`
+- ``fit_regularized(method="sqrt_lasso")`` of WLS and GLS scales ``alpha``
+  by ``sqrt(mean(weights))``, and a vector ``alpha`` builds the right cost
+  vector. :pr:`11577`
+- ``GLS(..., missing="drop")`` with ``nan`` in a 2-d ``sigma`` drops the
+  matching rows and columns instead of raising. :pr:`11577`

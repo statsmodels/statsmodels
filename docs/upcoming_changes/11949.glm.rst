@@ -1,0 +1,4 @@
+- ``predict`` and ``get_distribution`` of ``Poisson``, ``NegativeBinomial``,
+  ``GeneralizedPoisson`` and ``NegativeBinomialP`` accept a list or a 1-dim
+  array as ``exog``, a 1-dim array being one observation, as documented. They
+  raised an ``IndexError`` or an ``AttributeError``. :pr:`11949`

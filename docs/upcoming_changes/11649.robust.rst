@@ -1,0 +1,3 @@
+- ``str()`` of the results of ``_MultivariateOLS.fit()`` returns the default
+  representation of the object, as ``repr()`` does. It raised
+  ``NotImplementedError``, so printing the results failed. :pr:`11649`

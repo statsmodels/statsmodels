@@ -1,0 +1,10 @@
+- ``predict``, ``forecast`` and ``get_prediction`` of ``AutoReg``, ``ARDL`` and
+  ``UECM`` results with ``exog`` or ``exog_oos`` DataFrames,
+  ``ARDLResults.predict`` with ``fixed_oos``, ``AutoRegResults.append``,
+  ``MarkovRegression`` and ``MarkovAutoregression`` (``exog``, ``exog_tvtp``
+  and ``regime_transition_matrix``), ``breakvar_heteroskedasticity_test``,
+  ``detrend`` and ``lagmat2ds`` accept pandas data with nullable dtypes (such
+  as ``Float64``, ``Int64`` and pyarrow dtypes) and treat missing values
+  (``pd.NA``) like NaN; they raised ``TypeError`` before (the Markov models
+  instead of ``MissingDataError``), and ``detrend`` returned object or nullable
+  columns. :issue:`12267`, :pr:`12297`

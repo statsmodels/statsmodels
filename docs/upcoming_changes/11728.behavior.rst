@@ -1,0 +1,8 @@
+- ``from_formula`` of ``BinomialBayesMixedGLM`` and ``PoissonBayesMixedGLM``
+  drops a row with a missing value in any of the formulas from the fixed and
+  the random effects designs. Each formula dropped its own rows, so the fit
+  raised a broadcasting ``ValueError``, the random effects design had NaN
+  rows, or, if the same number of different rows was dropped, the random
+  effects were assigned to the wrong observations and the estimates were wrong
+  without a warning. Models of data without missing values are unchanged.
+  :pr:`11728`

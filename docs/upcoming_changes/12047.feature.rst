@@ -1,0 +1,3 @@
+- The ``elec_equip`` dataset, used in the STL example, is available as
+  ``statsmodels.datasets.elec_equip`` and is listed in the dataset
+  documentation. It could only be imported as a submodule. :pr:`12047`

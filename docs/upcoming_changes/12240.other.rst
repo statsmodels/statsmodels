@@ -1,0 +1,3 @@
+- Models with a ``DataFrame`` ``endog`` of nullable integer columns, such as
+  ``VAR``, convert it to double instead of raising a ``ValueError``.
+  :pr:`12240`

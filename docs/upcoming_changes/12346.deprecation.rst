@@ -1,0 +1,6 @@
+- ``cov_type="hac-groupsum"`` without ``groups`` issues a ``FutureWarning``
+  when two consecutive observations have the same ``time`` and ``time`` also
+  decreases, and the df correction is on. The number of units is counted as
+  before, as one plus the number of times ``time`` decreases, which is right
+  only for data stacked by unit. Pass ``groups``; without it, such data will
+  raise a ``ValueError`` after statsmodels 0.18 is released. :pr:`12346`

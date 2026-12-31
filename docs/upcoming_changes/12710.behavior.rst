@@ -1,0 +1,6 @@
+- ``DescStatUV.test_var`` starts the search over the mean from the best of a grid
+  of means for which weights exist. The search could stop at a local minimum
+  without a warning, so that the statistic was too large and the p-value too
+  small, and it failed for data with two values. The default bounds of
+  ``ci_var`` are moved outward until they bracket the limits, which can change as
+  well. :pr:`12710`

@@ -1,0 +1,3 @@
+- ``month_plot`` and ``quarter_plot`` label only the seasons that have
+  observations. A series that does not cover every month or quarter raised
+  ``ValueError``. :pr:`11527`

@@ -1,0 +1,4 @@
+- ``score``, ``score_obs``, ``hessian`` and ``predict`` of ``MNLogit`` accept
+  lists, as documented, ``predict`` accepts flattened ``params``, and ``fit``
+  accepts the 2-dim ``params`` of a results instance as ``start_params``. They
+  raised an ``AttributeError`` or a ``ValueError``. :pr:`11973`

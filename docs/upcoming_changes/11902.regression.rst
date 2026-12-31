@@ -1,0 +1,4 @@
+- ``GMM`` warns with a ``ConvergenceWarning`` when the optimizer fails, and
+  with ``"ncg"``, ``"slsqp"`` and ``"fmin_l_bfgs_b"`` also when the gradient
+  at the estimate is above 1e-5; it returned such estimates silently. Two-step
+  linear IV fits with ``"ncg"`` now often warn. :pr:`11902`

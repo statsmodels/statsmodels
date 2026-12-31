@@ -1,0 +1,3 @@
+- ``is_completly_monotonic`` of ``TransfFrank``, ``TransfClayton`` and
+  ``TransfGumbel`` is deprecated and will be removed in a future release. It
+  warns with a ``FutureWarning``; statsmodels does not use it. :pr:`12025`

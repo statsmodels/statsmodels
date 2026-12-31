@@ -1,0 +1,2 @@
+- Creating a :class:`~statsmodels.miscmodels.tmodel.TLinearModel` no longer
+  prints "running Tmodel initialize". :pr:`11602`

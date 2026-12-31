@@ -1,0 +1,4 @@
+- ``fit(use_t=True)`` of ``ConditionalLogit`` and ``ConditionalPoisson`` gives
+  a ``FutureWarning``: the results always use the normal distribution and
+  ignored ``use_t``. It will raise ``NotImplementedError`` after statsmodels
+  0.18 is released. :pr:`11971`

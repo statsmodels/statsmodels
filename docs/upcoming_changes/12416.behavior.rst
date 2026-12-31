@@ -1,0 +1,8 @@
+- ``SARIMAX`` with time-varying regression (``mle_regression=False``,
+  ``time_varying_regression=True``) and no AR or MA terms replaces the white
+  noise state by a measurement error only when there is no trend and no
+  differencing in the state vector; otherwise it keeps the state and its
+  parameter ``sigma2``, as the model without time-varying regression does.
+  Models with differencing and no trend, such as ``order=(0, 1, 0)``, were a
+  constant level plus noise with the parameter ``var.measurement_error``; they
+  are now integrated processes with ``sigma2``, and their estimates change. :pr:`12416`

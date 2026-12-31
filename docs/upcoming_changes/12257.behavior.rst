@@ -1,0 +1,10 @@
+- ``anova_lm`` gives the Type I table of an OLS model with a rank-deficient
+  design matrix, for example a factor ``B`` nested in ``A`` written as ``A +
+  A:B`` or ``A/B``, an interaction with an empty cell or a duplicated column,
+  instead of raising ValueError. Each term has the number of directions that
+  it adds to the preceding terms as its degrees of freedom; a redundant term
+  has zero degrees of freedom and sum of squares and NaN mean square,
+  statistic and p-value. Type II and III tables, and Type I tables of WLS, GLS
+  and GLSAR models, still raise ValueError for a rank-deficient design. A Type
+  I table without residual degrees of freedom has NaN statistics and p-values
+  for ``test="Chisq"`` as for ``test="F"``, without a RuntimeWarning. :issue:`8506`, :pr:`12257`

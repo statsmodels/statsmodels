@@ -1,0 +1,3 @@
+- The docstring of ``survdiff`` says that it compares two or more groups, with
+  the number of groups minus 1 degrees of freedom, and documents ``fh_p``.
+  ``SurvfuncRight.quantile_ci`` documents its inf and NaN limits. :pr:`12093`

@@ -1,0 +1,7 @@
+- :class:`~statsmodels.tsa.exponential_smoothing.ets.ETSModel`: the
+  covariance matrix of the results is a pseudo-inverse that cut off small
+  singular values relative to the largest, which dropped the directions
+  of the initial states for data in large units. For data scaled by 1e6
+  the covariance matrix was wrong and ``summary`` warned that it was
+  singular. The pseudo-inverse and its rank are now computed for the
+  matrix scaled to a unit diagonal. :pr:`11406`

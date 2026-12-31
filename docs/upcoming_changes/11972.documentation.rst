@@ -1,0 +1,4 @@
+- Correct the docstrings of ``Logit``, ``Probit`` and ``MNLogit``: the values
+  of ``which`` in ``predict`` and what they return, the shapes of the
+  ``MNLogit`` Hessian, ``loglikeobs`` and ``conf_int``, and the types of ``J``
+  and ``K``. :pr:`11972`

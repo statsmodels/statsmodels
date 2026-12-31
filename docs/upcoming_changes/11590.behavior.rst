@@ -1,0 +1,8 @@
+- The named methods of
+  :func:`~statsmodels.multivariate.factor_rotation.rotate_factors`
+  (``quartimax``, ``biquartimax``, ``varimax``, ``equamax``, ``parsimax``,
+  ``parsimony``, ``quartimin`` and ``biquartimin``) ignored ``algorithm``
+  and always used ``"gpa"``. They now use the algorithm given, so
+  ``algorithm="gpa_der_free"`` gives the derivative free rotation, which
+  agrees with the ``"gpa"`` rotation up to the tolerance of the algorithms.
+  :pr:`11590`

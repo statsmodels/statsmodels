@@ -1,0 +1,6 @@
+- ``GLM.fit_regularized`` starts inside the domain of the family by default
+  when the mean at zero is outside of it, for example with the inverse power
+  link of ``Gamma``, the log link of ``Binomial`` or the identity link of
+  ``Poisson``. The ridge, elastic net and ``l1_slsqp`` fits returned zeros
+  or nan for these links, and now converge to the penalized estimates. Fits
+  whose mean at zero is in the domain are unchanged. :pr:`12161`

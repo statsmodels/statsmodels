@@ -1,0 +1,9 @@
+- ``SARIMAX``, ``ARIMA``, ``UnobservedComponents``, ``VARMAX``,
+  ``DynamicFactor`` and other ``MLEModel`` models with an ``exog`` DataFrame,
+  the ``exog`` of their results methods ``forecast``, ``predict``,
+  ``get_prediction``, ``get_forecast`` and ``simulate``, and
+  ``Representation.extend`` accept pandas data with nullable dtypes (such as
+  ``Float64``, ``Int64`` and pyarrow dtypes) and treat missing values
+  (``pd.NA``) like NaN; they raised ``TypeError`` before, and ``smooth`` of
+  ``SARIMAX`` with ``mle_regression=False`` and such an ``exog`` returned
+  standard errors of 0. :issue:`12267`, :pr:`12298`

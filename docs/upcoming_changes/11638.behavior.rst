@@ -1,0 +1,5 @@
+- The models that ``bootstrap`` of the results of
+  :class:`~statsmodels.miscmodels.count.PoissonOffsetGMLE` and
+  :class:`~statsmodels.miscmodels.count.PoissonZiGMLE` fits to the bootstrap
+  samples have the ``offset`` of the model. They had no offset, so the
+  bootstrap estimates of a model with an offset were wrong. :pr:`11638`

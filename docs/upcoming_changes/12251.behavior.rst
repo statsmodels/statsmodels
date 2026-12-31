@@ -1,0 +1,7 @@
+- ``confint_noncentrality`` and ``confint_effectsize_oneway`` accept a 1-d
+  array of k F-statistics (or a column of them) and return the k confidence
+  intervals in the rows of (k, 2) arrays, each row equal to the interval of
+  the single F-statistic; an array of one F-statistic returns shape (1, 2)
+  and a float still shape (2,). An array of two F-statistics paired the
+  lower limit of the first with the upper limit of the second, and other
+  lengths raised. :pr:`12251`

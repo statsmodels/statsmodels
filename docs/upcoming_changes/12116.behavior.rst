@@ -1,0 +1,4 @@
+- ``GLMGam.fit`` with the default PIRLS method ignored ``freq_weights`` and
+  ``var_weights`` and returned the results of the model without weights. The
+  weights are now used, as in ``fit`` with ``method="bfgs"`` and in GLM.
+  Results without weights are unchanged. :issue:`5379`, :pr:`12116`

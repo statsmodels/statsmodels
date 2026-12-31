@@ -1,0 +1,12 @@
+- ``ForwardEffects(pursuit=True)`` normalizes the orthogonalized variables, so
+  that the residual at each step is that of the regression on the selected
+  variables, and no longer changes ``exog`` in place. Its knockoff statistics
+  change. :pr:`12176`
+- The simultaneous interval of ``confint_mvmean`` uses the sample covariance
+  with denominator nobs - 1; it was too narrow by the factor sqrt((nobs - 1) /
+  nobs). :pr:`12176`
+- ``use_t`` of ``combine_effects``, ``CombineResults.conf_int`` and
+  ``conf_int_samples``, ``simult`` of ``confint_mvmean`` and
+  ``confint_mvmean_fromstats``, ``hasconst`` of ``OaxacaBlinder`` and ``std``
+  of its ``two_fold`` and ``three_fold`` are used by their truth value; values
+  such as 0, 1 and ``numpy.False_`` took the other branch. :pr:`12176`

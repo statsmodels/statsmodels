@@ -1,0 +1,7 @@
+- Correct and add docstrings in ``statsmodels.stats.anova``, ``multitest``,
+  ``base`` and ``contrast``: the parameters and return value of
+  ``anova3_lm_single``; ``within``, ``between`` and ``aggregate_func`` of
+  ``AnovaRM``; ``ResultsStore``, ``ContrastResults``, ``WaldTestResults`` and
+  its ``summary_frame``; ``t_test_multi`` accepts anything that ``t_test``
+  accepts, including a string of constraints; and the pairwise differences of
+  ``t_test_pairwise`` do not depend on the coding of the factor. :pr:`11750`

@@ -1,0 +1,5 @@
+- ``MixedLM.fit_regularized`` starts from ``start_params``, and the
+  ``bse``, ``bse_re``, ``llf`` and summary of its L1 path change, as does
+  ``scale`` with variance components. AIC and BIC computed after
+  ``profile_re(vtype="vc")`` of a fit with ``free`` are correct.
+  :pr:`11446`

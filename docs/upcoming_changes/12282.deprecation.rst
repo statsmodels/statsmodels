@@ -1,0 +1,7 @@
+- ``power_ztost_prop`` has a keyword-only option ``nested_limits``. Without
+  it, the second return value is still the tuple of length one that contains
+  ``(k_low, k_upp, z_low, z_upp)``, and every use of it (indexing,
+  unpacking, iterating, ``len``, ``np.asarray``) gives a FutureWarning. After
+  statsmodels 0.18 is released the default becomes ``nested_limits=False``,
+  which returns the 4-tuple itself. Pass ``nested_limits=False`` to get it
+  now, or ``nested_limits=True`` to keep the current form without a warning. :pr:`12282`

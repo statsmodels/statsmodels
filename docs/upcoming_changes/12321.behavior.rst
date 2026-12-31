@@ -1,0 +1,4 @@
+- ``detrend`` with ``order=0`` returns NaN for every value of a Series, or of
+  a DataFrame column, that holds a NaN, as it does for an ndarray and for
+  ``order`` 1 or more. It subtracted the mean of the other values, so the
+  results for pandas input with missing values change. :pr:`12321`

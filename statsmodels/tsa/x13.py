@@ -22,6 +22,7 @@ from statsmodels.tools.sm_exceptions import (
     X13Error,
     X13NotFoundError,
     X13Warning,
+    _stacklevel_outside_statsmodels,
 )
 from statsmodels.tools.tools import Bunch
 
@@ -170,7 +171,48 @@ def _clean_order(order):
     return order, sorder
 
 
-def run_spec(x12path, specpath, outname=None, meta=False, datameta=False):
+def run_spec(x12path, specpath, outname=None, meta=None, datameta=None):
+    """
+    Run X-12/X-13 on a spec file
+
+    Parameters
+    ----------
+    x12path : str or Path
+        The path to the X-12/X-13 binary.
+    specpath : str
+        The path to the spec file, without its .spc extension.
+    outname : str, optional
+        The path of the output files, without an extension. If None, the
+        output files are written next to the spec file.
+    meta : bool, optional
+        Whether ``specpath`` is a metafile, passed to X-12/X-13 as
+        ``"-m " + specpath``.
+
+        .. deprecated:: 0.16.0
+           ``meta`` is deprecated and will be removed after statsmodels
+           0.18 is released. X-13ARIMA-SEATS does not accept the option and
+           the file name as a single argument.
+    datameta : bool, optional
+        Whether ``specpath`` is a data metafile, passed to X-12/X-13 as
+        ``"-d " + specpath``.
+
+        .. deprecated:: 0.16.0
+           ``datameta`` is deprecated and will be removed after statsmodels
+           0.18 is released. X-13ARIMA-SEATS does not accept the option and
+           the file name as a single argument.
+
+    Returns
+    -------
+    subprocess.Popen
+        The process, with stdout and stderr in the pipe ``stdout``.
+    """
+    if meta is not None or datameta is not None:
+        warn(
+            "The meta and datameta arguments of run_spec are deprecated and "
+            "will be removed after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     if meta and datameta:
         raise ValueError("Cannot specify both meta and datameta.")
     if meta:
@@ -248,10 +290,13 @@ def _check_errors(errors, rawspec_text):
     errors = errors[errors.find("spc:") + 4 :].strip()
     if errors and "ERROR" in errors:
         if rawspec_text is not None:
-            warn("User-provided rawspec file has errors. Please check.", stacklevel=2)
+            warn(
+                "User-provided rawspec file has errors. Please check.",
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         raise X13Error(errors)
     elif errors and "WARNING" in errors:
-        warn(errors, X13Warning, stacklevel=2)
+        warn(errors, X13Warning, stacklevel=_stacklevel_outside_statsmodels())
 
 
 def _convert_out_to_series(x, dates, name):
@@ -278,7 +323,7 @@ def _convert_out_to_series(x, dates, name):
     from pandas import read_csv
 
     out = read_csv(StringIO(x), skiprows=2, header=None, sep="\t", engine="python")
-    return out.set_index(dates).rename(columns={1: name})[name]
+    return out.set_axis(dates).rename(columns={1: name})[name]
 
 
 def _open_and_read(fname):
@@ -446,10 +491,7 @@ def pandas_to_series_spec(x):
             "this extended."
         )
 
-    if hasattr(x, "name"):
-        name = str(x.name or "Unnamed Series")
-    else:
-        name = "Unnamed Series"
+    name = str(x.name or "Unnamed Series")
     series_spec = SeriesSpec(
         data=data, name=name, period=period, title=name, start=f"{year}.{stperiod}"
     )
@@ -513,7 +555,7 @@ def x13_arima_analysis(
         None. The variables are named by the Series name or the DataFrame
         columns; names that are not str are replaced by x1, x2, ...
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The columns of a DataFrame that has a column called "name" are
            used as the names of the variables. They used to be replaced by
@@ -537,7 +579,7 @@ def x13_arima_analysis(
         Whether to create the specification file and then return it without
         performing the analysis. Can be useful for debugging.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The X12/X13 binary is not needed. It was looked up first, and
            X13NotFoundError was raised if it was not found.
@@ -563,7 +605,7 @@ def x13_arima_analysis(
         not its ``data``, ``file`` or ``format`` arguments. See
         ``statsmodels/tsa/tests/test_x13.py`` for examples.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A backslash in the name of ``endog`` is copied into the series
            spec as it is. It used to be read as a regular expression escape,
@@ -579,7 +621,7 @@ def x13_arima_analysis(
         depending on the value of prefer_x13, or on the PATH if neither
         environment variable is set.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A binary named by ``x12path`` is used. The binaries in its
            directory were tried in the order x13as, x12a, x13as_ascii,
@@ -592,7 +634,7 @@ def x13_arima_analysis(
         fallback to the X12PATH environmental variable. If x12path points
         to the path for the X12/X13 binary, it does nothing.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``prefer_x13`` is used. It was ignored, so that X13PATH was
            searched before X12PATH, and x13as before x12a, also if
@@ -740,7 +782,6 @@ def x13_arima_analysis(
     x12path = _check_x12(x12path, prefer_x13)
 
     # write it to a tempfile
-    # TODO: make this more robust - give the user some control?
     with (
         tempfile.NamedTemporaryFile(
             delete=False, suffix=".spc", dir=tempdir
@@ -798,7 +839,7 @@ def x13_arima_analysis(
                         warn(
                             f"Failed to delete resource {path}",
                             IOWarning,
-                            stacklevel=2
+                            stacklevel=_stacklevel_outside_statsmodels()
                         )
 
     seasadj = _convert_out_to_series(seasadj, endog.index, "seasadj")
@@ -884,7 +925,7 @@ def x13_arima_select_order(
         None. The variables are named by the Series name or the DataFrame
         columns; names that are not str are replaced by x1, x2, ...
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The columns of a DataFrame that has a column called "name" are
            used as the names of the variables. They used to be replaced by
@@ -917,7 +958,7 @@ def x13_arima_select_order(
         depending on the value of prefer_x13, or on the PATH if neither
         environment variable is set.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A binary named by ``x12path`` is used. The binaries in its
            directory were tried in the order x13as, x12a, x13as_ascii,
@@ -930,7 +971,7 @@ def x13_arima_select_order(
         fallback to the X12PATH environmental variable. If x12path points
         to the path for the X12/X13 binary, it does nothing.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``prefer_x13`` is used. It was ignored, so that X13PATH was
            searched before X12PATH, and x13as before x12a, also if

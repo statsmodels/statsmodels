@@ -1,0 +1,11 @@
+- ``score_test`` of GLM and discrete model results warns with a
+  ``FutureWarning`` when ``cov_kwds`` is passed. It has no effect: the
+  covariance types of the score test, ``"nonrobust"`` and ``"HC0"``, have no
+  options. ``cov_kwds`` will be removed after statsmodels 0.18 is released. :pr:`12202`
+- ``score_test`` of GLM and discrete model results has a keyword-only option
+  ``demean`` for ``cov_type="HC0"``. ``demean=True`` gives the current
+  statistic, which centers the scores of the observations at their mean;
+  ``demean=False`` gives the uncentered, regression-based robust score
+  statistic. Without ``demean``, computing the HC0 statistic gives a
+  ``FutureWarning``: the default changes to ``demean=False`` after
+  statsmodels 0.18 is released. :pr:`12202`

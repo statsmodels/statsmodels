@@ -1,0 +1,3 @@
+- ``Power.plot_power`` documents "es" and "effect size" as aliases of
+  "effect_size", and the power functions and methods document that they return
+  an array for array arguments. :pr:`12169`

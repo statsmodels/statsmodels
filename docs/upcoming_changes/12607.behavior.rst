@@ -1,0 +1,4 @@
+- ``AnovaRM`` left a within factor out of the table without a warning if its
+  name contained the name of the ``subject`` column, for example ``side`` with
+  the subject ``id``. With the subject ``S`` the table was empty. The table now
+  includes all factors. :pr:`12607`

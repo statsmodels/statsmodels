@@ -1,0 +1,4 @@
+- The printed constraints of the results of ``fit_constrained``, for example
+  ``print(res.constraints)``, lost the sign of a negative first coefficient,
+  so ``x2 - x1 = 0.5`` was printed as ``x1 + x2 = 0.5``. It is now printed as
+  ``-x1 + x2 = 0.5``. The estimates were not affected. :pr:`12067`

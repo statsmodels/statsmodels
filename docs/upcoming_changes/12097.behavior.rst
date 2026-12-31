@@ -1,0 +1,4 @@
+- ``SurvfuncRight`` and ``CumIncidenceRight`` with ``exog`` and
+  ``freq_weights`` applied each frequency weight to another observation unless
+  the data were sorted by time. The weights are now sorted with the times.
+  :pr:`12097`

@@ -6,11 +6,14 @@ Created on Mon Apr 22 14:03:21 2013
 Author: Josef Perktold
 """
 from collections.abc import Iterator
+from dataclasses import fields
 from typing import ClassVar, Generic, TypeVar
 import warnings
 
 import numpy as np
 
+from statsmodels.tools._decorators import _python_scalars
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tools.testing import Holder
 
 
@@ -25,7 +28,7 @@ class HolderTuple(Holder):
         need the same limited ``(statistic, pvalue)`` unpacking are frozen
         dataclasses that subclass
         :class:`~statsmodels.stats.base.LimitedIterationMixin`.
-        ``HolderTuple`` will be removed after statsmodels 0.16 is released.
+        ``HolderTuple`` will be removed after statsmodels 0.17 is released.
 
     Parameters
     ----------
@@ -40,10 +43,10 @@ class HolderTuple(Holder):
     def __init__(self, tuple_=None, **kwds):
         warnings.warn(
             "HolderTuple is deprecated and is no longer used internally by "
-            "statsmodels. It will be removed after statsmodels 0.16 is "
+            "statsmodels. It will be removed after statsmodels 0.17 is "
             "released. Use a documented NamedTuple result class instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         super().__init__(**kwds)
         if tuple_ is not None:
@@ -113,6 +116,12 @@ class LimitedIterationMixin(Generic[_V]):
     __slots__ = ()
     _iter_fields: ClassVar[tuple[str, ...]]
 
+    def __post_init__(self):
+        # return float, int and bool instead of NumPy scalars
+        for field in fields(self):
+            value = _python_scalars(getattr(self, field.name))
+            object.__setattr__(self, field.name, value)
+
     def __iter__(self) -> Iterator[_V]:
         for name in self._iter_fields:
             yield getattr(self, name)
@@ -138,7 +147,7 @@ class AllPairsResults:
         method that is used by default for p-value correction. This is used
         as default by the methods like if the multiple-testing method is not
         specified as argument.
-    levels : list[str] or None, optional
+    levels : list of str, optional
         optional names of the levels or groups
     n_levels : None or int, optional
         If None, then the number of levels or groups is inferred from the
@@ -154,13 +163,13 @@ class AllPairsResults:
 
     def __init__(self, pvals_raw, all_pairs, multitest_method="hs",
                  levels=None, n_levels=None):
-        self.pvals_raw = pvals_raw
-        self.all_pairs = all_pairs
+        self.pvals_raw = _python_scalars(pvals_raw)
+        self.all_pairs = all_pairs = _python_scalars(all_pairs)
         if n_levels is None:
             # for all_pairs nobs*(nobs-1)/2
-            self.n_levels = np.max(all_pairs) + 1
+            self.n_levels = int(np.max(all_pairs)) + 1
         else:
-            self.n_levels = n_levels
+            self.n_levels = _python_scalars(n_levels)
 
         self.multitest_method = multitest_method
         self.levels = levels
@@ -230,8 +239,12 @@ class AllPairsResults:
         import statsmodels.stats.multitest as smt
         maxlevel = max(len(ss) for ss in self.all_pairs_names)
 
-        text = (f"Corrected p-values using {smt.multitest_methods_names[self.multitest_method]} p-value correction\n\n")
+        # raises for a method that multipletests does not know
+        pvals = self.pval_corrected()
+        # multipletests accepts aliases in any case, e.g. "holm" or "HS"
+        method = smt.multitest_alias[self.multitest_method.lower()]
+        text = (f"Corrected p-values using {smt.multitest_methods_names[method]} p-value correction\n\n")
         text += "Pairs" + (" " * (maxlevel - 5 + 1)) + "p-values\n"
         text += "\n".join(f"{pairs}  {pv:6.4g}" for (pairs, pv) in
-                          zip(self.all_pairs_names, self.pval_corrected(), strict=True))
+                          zip(self.all_pairs_names, pvals, strict=True))
         return text

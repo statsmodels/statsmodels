@@ -1,0 +1,3 @@
+- ``fdrcorrection`` and ``fdrcorrection_twostage`` raise ValueError for
+  p-values that are not 1-d. This was an assert, which ``python -O`` skips.
+  :pr:`11778`

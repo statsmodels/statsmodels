@@ -1,0 +1,4 @@
+- ``PHReg.get_distribution`` with a ``scale`` other than 1, and ``rvs`` of the
+  distribution it returns with an ``n`` other than the number of
+  distributions, give a ``FutureWarning``: the value is ignored, and will raise
+  a ``ValueError`` after statsmodels 0.18 is released. :pr:`12201`

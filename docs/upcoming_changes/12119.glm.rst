@@ -1,0 +1,2 @@
+- ``GLMGam.select_penweight`` raised an ``AttributeError`` unless the model
+  had been fit before. :pr:`12119`

@@ -1,0 +1,6 @@
+- The docstrings of ``hdrboxplot``, ``fboxplot``, ``rainbowplot`` and
+  ``banddepth`` of ``statsmodels.graphics.functional`` are corrected: ``data``
+  is ``array_like`` and ``xdata`` is one-dimensional, ``cmap`` accepts any
+  matplotlib colormap, ``rng`` of ``hdrboxplot`` accepts an array of integers,
+  and the descriptions of ``kernel_rng``, ``labels`` and ``method`` are fixed.
+  :pr:`11506`

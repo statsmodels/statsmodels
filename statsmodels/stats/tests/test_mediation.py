@@ -1,13 +1,17 @@
 from pathlib import Path
 
 import numpy as np
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+from scipy import sparse
 
 import statsmodels.api as sm
 from statsmodels.formula._manager import FormulaManager
-from statsmodels.stats.mediation import Mediation
+from statsmodels.regression.mixed_linear_model import VCSpec
+from statsmodels.regression.process_regression import ProcessMLE
+from statsmodels.stats.mediation import Mediation, _resample_exog_vc
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 # Compare to mediation R package vignette
 df = [
@@ -174,6 +178,353 @@ def test_mediation_fit_rng_types(method, rng):
     assert np.all(np.isfinite(np.asarray(summ)))
 
 
+@pytest.mark.parametrize(
+    "method, full",
+    [("para", "parametric"), ("param", "parametric"), ("boot", "bootstrap")],
+)
+def test_mediation_fit_method_abbreviation(method, full):
+    # "para" passed the check for the parametric method and fitted the initial
+    # models, but the replications compared the name with "parametric" and
+    # ran the bootstrap.
+    med_obj = _make_mediation_example(np.random.RandomState(7120))
+    res = med_obj.fit(method=method, n_rep=10, rng=11)
+    res_full = med_obj.fit(method=full, n_rep=10, rng=11)
+    # The same computation twice; the parametric and bootstrap methods differ
+    # at O(1). Two runs can differ in the last bits (the BLAS of macOS), an
+    # absolute error of the order of eps times the size of the effects, so
+    # atol is scaled by that size.
+    for t in 0, 1:
+        for name in "indirect_effects", "direct_effects":
+            actual = getattr(res, name)[t]
+            desired = getattr(res_full, name)[t]
+            atol = 1e-12 * np.abs(desired).max()
+            assert_allclose(actual, desired, rtol=1e-10, atol=atol)
+
+
+def test_bootstrap_wls_weights():
+    # Without an interaction, the direct effect is the exposure coefficient
+    # of the weighted regression on the resampled rows.
+    treatment = np.repeat([0.0, 1.0], 5)
+    mediator = np.array([0, 1, 0.5, 2, -1, 1, 1.5, 3, 0, 2])
+    x = np.column_stack((np.ones_like(treatment), treatment, mediator))
+    y = np.array([1, 3, 1.5, 4, -1, 4, 5, 7, 3, 10])
+    weights = np.array([1, 2, 1, 2, 1, 1, 2, 1, 2, 0.1])
+    model = Mediation(
+        sm.WLS(y, x, weights=weights),
+        sm.OLS(mediator, x[:, :2]),
+        exposure=(1, 1),
+        mediator=2,
+    )
+    result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    # The bootstrap draws the outcome rows first. Solve the weighted
+    # least squares problem independently on those rows.
+    rows = np.random.default_rng(42).integers(0, len(y), len(y))
+    scale = np.sqrt(weights[rows])
+    coef = np.linalg.lstsq(x[rows] * scale[:, None], y[rows] * scale, rcond=None)[0]
+    assert_allclose(result.ADE_avg[0], coef[1], rtol=1e-12)
+
+
+@pytest.mark.parametrize("which", ["outcome_model", "mediator_model"])
+def test_bootstrap_wls_weights_each_model(which):
+    # The outcome model and the mediator model are fit by the same method.
+    # Each resamples its weights together with its rows.
+    treatment = np.repeat([0.0, 1.0], 5)
+    mediator = np.array([0, 1, 0.5, 2, -1, 1, 1.5, 3, 0, 2])
+    x = np.column_stack((np.ones_like(treatment), treatment, mediator))
+    y = np.array([1, 3, 1.5, 4, -1, 4, 5, 7, 3, 10])
+    weights = {
+        "outcome_model": np.array([1, 2, 1, 2, 1, 1, 2, 1, 2, 0.1]),
+        "mediator_model": np.array([2, 1, 0.5, 1, 3, 1, 0.2, 1, 2, 1]),
+    }
+    model = Mediation(
+        sm.WLS(y, x, weights=weights["outcome_model"]),
+        sm.WLS(mediator, x[:, :2], weights=weights["mediator_model"]),
+        exposure=(1, 1),
+        mediator=2,
+    )
+    fitted = getattr(model, which)
+    result = model._fit_model(fitted, {}, np.random.default_rng(42), boot=True)
+
+    # Solve the weighted least squares problem independently on the rows
+    # that the first draw of the generator selects.
+    rows = np.random.default_rng(42).integers(0, len(y), len(y))
+    scale = np.sqrt(weights[which][rows])
+    expected = np.linalg.lstsq(
+        fitted.exog[rows] * scale[:, None], fitted.endog[rows] * scale, rcond=None
+    )[0]
+    assert_allclose(result.params, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("name", ["offset", "freq_weights", "var_weights"])
+def test_bootstrap_glm_row_data(name):
+    # The offset and the weights are resampled together with the rows.
+    treatment = np.repeat([0.0, 1.0], 5)
+    mediator = np.array([0, 1, 0.5, 2, -1, 1, 1.5, 3, 0, 2])
+    x = np.column_stack((np.ones_like(treatment), treatment, mediator))
+    y = np.array([1, 3, 1.5, 4, -1, 4, 5, 7, 3, 10])
+    values = np.array([1, 2, 1, 2, 1, 1, 2, 1, 2, 4])
+    model = Mediation(
+        sm.GLM(y, x, **{name: values}),
+        sm.OLS(mediator, x[:, :2]),
+        exposure=(1, 1),
+        mediator=2,
+    )
+    result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    # The bootstrap draws the outcome rows first. Without an interaction, the
+    # direct effect is the exposure coefficient of the least squares problem
+    # on those rows.
+    rows = np.random.default_rng(42).integers(0, len(y), len(y))
+    x, y, values = x[rows], y[rows], values[rows]
+    if name == "offset":
+        coef = np.linalg.lstsq(x, y - values, rcond=None)[0]
+    else:
+        scale = np.sqrt(values)
+        coef = np.linalg.lstsq(x * scale[:, None], y * scale, rcond=None)[0]
+    assert_allclose(result.ADE_avg[0], coef[1], rtol=1e-8)
+
+
+def test_bootstrap_glm_n_trials():
+    # The number of trials of binomial counts is resampled with the rows.
+    rs = np.random.default_rng(8723)
+    n = 80
+    x = np.column_stack((np.ones(n), rs.normal(size=(n, 2))))
+    n_trials = rs.integers(1, 30, n)
+    successes = rs.binomial(n_trials, 1 / (1 + np.exp(-x @ [0.2, 0.5, 0.3])))
+    counts = np.column_stack((successes, n_trials - successes))
+    family = sm.families.Binomial()
+    model = Mediation(
+        sm.GLM(counts, x, family=family),
+        sm.OLS(x[:, 2], x[:, :2]),
+        exposure=(1, 1),
+        mediator=2,
+        outcome_predict_kwargs={"which": "linear"},
+    )
+    result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    # The direct effect on the linear predictor is the exposure coefficient.
+    rows = np.random.default_rng(42).integers(0, n, n)
+    expected = sm.GLM(counts[rows], x[rows], family=family).fit()
+    assert_allclose(result.ADE_avg[0], expected.params[1], rtol=1e-8)
+
+
+@pytest.mark.parametrize("name", ["offset", "weights", "dep_data"])
+def test_bootstrap_gee(name):
+    # The bootstrap raised a TypeError for a GEE model without weights. The
+    # groups, and the optional inputs, are resampled together with the rows.
+    rs = np.random.default_rng(8723)
+    n_groups = 40
+    n = 6 * n_groups
+    groups = np.repeat(np.arange(n_groups), 6)
+    nested = np.tile(np.repeat([0, 1], 3), n_groups)
+    x = np.column_stack((np.ones(n), rs.normal(size=(n, 2))))
+    y = x @ [0.0, 0.5, 1.0] + rs.normal(size=n_groups)[groups]
+    y += rs.normal(size=(n_groups, 2))[groups, nested] + rs.normal(size=n)
+    values = {
+        "offset": rs.normal(size=n),
+        "weights": rs.integers(1, 5, n),
+        "dep_data": nested[:, None],
+    }[name]
+
+    def outcome_model(rows):
+        cov_struct = sm.cov_struct.Exchangeable()
+        if name == "dep_data":
+            cov_struct = sm.cov_struct.Nested()
+        kwds = {name: values[rows]}
+        return sm.GEE(y[rows], x[rows], groups[rows], cov_struct=cov_struct, **kwds)
+
+    model = Mediation(
+        outcome_model(np.arange(n)),
+        sm.OLS(x[:, 2], x[:, :2]),
+        exposure=(1, 1),
+        mediator=2,
+    )
+    result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    rows = np.random.default_rng(42).integers(0, n, n)
+    expected = outcome_model(rows).fit()
+    assert_allclose(result.ADE_avg[0], expected.params[1], rtol=1e-8)
+
+
+@pytest.mark.parametrize("name", ["exog_scale", "exog_smooth", "exog_noise"])
+def test_bootstrap_process_mle(name):
+    # The design matrices of the covariance are resampled with the rows. With
+    # repeated time points in a group the full fit often raises a LinAlgError, so
+    # this compares a single step from the same parameters.
+    rs = np.random.default_rng(8723)
+    n_groups = 30
+    n = 4 * n_groups
+    groups = np.repeat(np.arange(n_groups), 4)
+    time = rs.uniform(0, 3, n)
+    x = np.column_stack((np.ones(n), rs.normal(size=(n, 2))))
+    y = x @ [0.0, 0.5, 1.0] + rs.normal(size=n)
+    designs = {
+        key: np.ones((n, 1)) for key in ("exog_scale", "exog_smooth", "exog_noise")
+    }
+    designs[name] = np.column_stack((np.ones(n), rs.normal(size=n)))
+
+    def outcome_model(rows):
+        kwds = {key: value[rows] for key, value in designs.items()}
+        return ProcessMLE(y[rows], x[rows], time=time[rows], groups=groups[rows], **kwds)
+
+    start_params = np.array([0.0, 0.4, 0.8, 0.1, 0.1, 0.1, 0.1])
+    fit_kwargs = {"start_params": start_params, "method": "bfgs", "maxiter": 1}
+    model = Mediation(
+        outcome_model(np.arange(n)),
+        sm.OLS(x[:, 2], x[:, :2]),
+        exposure=(1, 1),
+        mediator=2,
+        outcome_fit_kwargs=fit_kwargs,
+    )
+    with pytest.warns(ConvergenceWarning):
+        result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    rows = np.random.default_rng(42).integers(0, n, n)
+    with pytest.warns(ConvergenceWarning):
+        expected = outcome_model(rows).fit(**fit_kwargs)
+    assert_allclose(result.ADE_avg[0], expected.params[1], rtol=1e-8)
+
+
+def _mixedlm_data(n_groups, n_rows):
+    # half of the rows of each group belong to each of its two clusters
+    rs = np.random.default_rng(8723)
+    groups = np.repeat(np.arange(n_groups), n_rows)
+    cl = np.tile(np.repeat([0, 1], n_rows // 2), n_groups)
+    treat = rs.standard_normal(len(groups))
+    med = 0.7 * treat + rs.standard_normal(len(groups))
+    slope = 0.5 + rs.standard_normal(n_groups)[groups]
+    y = med + slope * treat + 2 * rs.standard_normal(n_groups)[groups]
+    y += rs.standard_normal((n_groups, 2))[groups, cl]
+    y += 0.5 * rs.standard_normal(len(groups))
+    df = pd.DataFrame({"y": y, "treat": treat, "med": med, "g": groups, "cl": cl})
+    # shuffled, the rows of a group are not next to each other
+    return df.sample(frac=1, random_state=0).reset_index(drop=True)
+
+
+@pytest.mark.parametrize("n_groups, n_rows", [(25, 8), (30, 2)])
+@pytest.mark.parametrize(
+    "kwds",
+    [
+        {},
+        {"re_formula": "~treat"},
+        {"vc_formula": {"cl": "0 + C(cl)"}},
+        {"vc_formula": {"cl": "0 + C(cl)"}, "use_sparse": True},
+    ],
+    ids=["intercept", "slope", "vc", "sparse_vc"],
+)
+@pytest.mark.filterwarnings("ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning")
+def test_bootstrap_mixedlm_groups(kwds, n_groups, n_rows):
+    # The groups, the random effects design and the variance components are
+    # resampled with the rows.
+    df = _mixedlm_data(n_groups, n_rows)
+
+    def outcome_model(data):
+        return sm.MixedLM.from_formula("y ~ treat + med", data, groups="g", **kwds)
+
+    mediator_model = sm.OLS.from_formula("med ~ treat", df)
+    model = Mediation(outcome_model(df), mediator_model, "treat", "med")
+    result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    rows = np.random.default_rng(42).integers(0, len(df), len(df))
+    # with 2 rows in each group, some groups are not drawn at all
+    assert (df["g"].iloc[rows].nunique() < n_groups) == (n_rows == 2)
+    expected = outcome_model(df.iloc[rows].reset_index(drop=True)).fit()
+    # Rounding changes where the optimizer stops, which moves the estimate by up
+    # to 2e-5 with 2 rows in each group. Inputs that are not resampled change it
+    # by 0.2 or more.
+    assert_allclose(result.ADE_avg[0], expected.params["treat"], rtol=1e-3)
+
+
+@pytest.mark.parametrize("sparse_type", [None, sparse.csr_array, sparse.bsr_array])
+def test_resample_exog_vc(sparse_type):
+    # The matrices and their column names belong to the groups that were drawn.
+    # BSR arrays are valid design matrices, but cannot be indexed by row.
+    df = _mixedlm_data(30, 2)
+    # different cluster names in each group
+    df["cl"] += 2 * df["g"]
+    vc_formula = {"cl": "0 + C(cl)"}
+    model = sm.MixedLM.from_formula("y ~ treat", df, groups="g", vc_formula=vc_formula)
+    if sparse_type is not None:
+        vc = model.exog_vc
+        mats = [[sparse_type(mat) for mat in vc.mats[0]]]
+        vc = VCSpec(vc.names, vc.colnames, mats)
+        model = sm.MixedLM(df["y"], model.exog, groups=df["g"], exog_vc=vc)
+    rows = np.random.default_rng(42).integers(0, len(df), len(df))
+    vc = _resample_exog_vc(model, rows)
+    drawn = df.iloc[rows]
+    labels = np.unique(drawn["g"])
+    assert len(labels) < 30
+    assert vc.names == ["cl"]
+    assert len(vc.mats[0]) == len(vc.colnames[0]) == len(labels)
+    for label, mat, names in zip(labels, vc.mats[0], vc.colnames[0], strict=True):
+        clusters = [2 * label, 2 * label + 1]
+        assert names == [f"C(cl)[{cl}]" for cl in clusters]
+        cl = drawn["cl"][drawn["g"] == label].to_numpy()
+        mat = mat if sparse_type is None else mat.toarray()
+        assert_equal(mat, cl[:, None] == clusters)
+
+
+@pytest.mark.parametrize("n_groups, n_rows", [(25, 8), (30, 2)])
+@pytest.mark.parametrize(
+    "kwds",
+    [
+        {},
+        {"re_formula": "~treat"},
+        {"vc_formula": {"cl": "0 + C(cl)"}},
+        {"vc_formula": {"cl": "0 + C(cl)"}, "use_sparse": True},
+    ],
+    ids=["intercept", "slope", "vc", "sparse_vc"],
+)
+def test_bootstrap_mixedlm_fixed_variances(kwds, n_groups, n_rows):
+    # Without the optimization, the fixed effects are the GLS estimates at the
+    # starting values of the variances. They depend on all resampled inputs, but not
+    # on where an optimizer stops: with 2 rows in each group, many groups only have
+    # copies of one row, and the likelihood with a random slope has no maximum.
+    df = _mixedlm_data(n_groups, n_rows)
+    fit_kwargs = {"do_cg": False}
+
+    def outcome_model(data):
+        return sm.MixedLM.from_formula("y ~ treat + med", data, groups="g", **kwds)
+
+    model = Mediation(
+        outcome_model(df),
+        sm.OLS.from_formula("med ~ treat", df),
+        "treat",
+        "med",
+        outcome_fit_kwargs=fit_kwargs,
+    )
+    result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    rows = np.random.default_rng(42).integers(0, len(df), len(df))
+    expected = outcome_model(df.iloc[rows].reset_index(drop=True)).fit(**fit_kwargs)
+    assert_allclose(result.ADE_avg[0], expected.params["treat"], rtol=1e-8)
+
+
+def test_bootstrap_phreg():
+    # The bootstrap raised a TypeError for a PHReg model without weights. The
+    # status has to be resampled together with the rows.
+    rs = np.random.default_rng(8723)
+    n = 60
+    x = rs.normal(size=(n, 2))
+    time = rs.exponential(size=n)
+    status = rs.integers(0, 2, n)
+    model = Mediation(
+        sm.PHReg(time, x, status=status),
+        sm.OLS(x[:, 1], x[:, :1]),
+        exposure=(0, 0),
+        mediator=1,
+        outcome_predict_kwargs={"pred_only": True},
+    )
+    result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    # The predictions are log hazard ratios, so the direct effect is the
+    # coefficient of the exposure.
+    rows = np.random.default_rng(42).integers(0, n, n)
+    expected = sm.PHReg(time[rows], x[rows], status=status[rows]).fit()
+    assert_allclose(result.ADE_avg[0], expected.params[0], rtol=1e-8)
+
+
 def test_mediation_boot_rng_reproducible_and_varies():
     # An int/array seed should behave like check_random_state everywhere
     # else in statsmodels: reproducible across calls, and each of the
@@ -192,6 +543,39 @@ def test_mediation_boot_rng_reproducible_and_varies():
     indirect = np.asarray(res1.indirect_effects)
     # Successive bootstrap replications must not all be identical.
     assert not np.allclose(indirect[0][:, 0], indirect[0][:, 1])
+
+
+def test_mediator_name_from_formula():
+    # mediator=None takes the name from the left side of the formula of the
+    # mediator model; the analysis is the one with the name given.
+    rs = np.random.RandomState(5823)
+    n = 80
+    exp = rs.binomial(1, 0.5, size=n)
+    med = 0.5 * exp + rs.normal(size=n)
+    out = 0.3 * med + 0.2 * exp + rs.normal(size=n)
+    df = pd.DataFrame({"exp": exp, "med": med, "out": out})
+    outcome_model = sm.OLS.from_formula("out ~ exp + med", df)
+    mediator_model = sm.OLS.from_formula("med ~ exp", df)
+
+    med_guessed = Mediation(outcome_model, mediator_model, "exp")
+    med_named = Mediation(outcome_model, mediator_model, "exp", "med")
+    assert med_guessed.mediator == "med"
+    assert med_guessed._med_pos_outcome == med_named._med_pos_outcome == 2
+    smry_guessed = med_guessed.fit(n_rep=20, rng=31).summary()
+    smry_named = med_named.fit(n_rep=20, rng=31).summary()
+    assert_allclose(smry_guessed.to_numpy(), smry_named.to_numpy(), rtol=1e-13)
+
+    # without a formula the name cannot be inferred
+    outcome_model = sm.OLS(out, sm.add_constant(np.column_stack([exp, med])))
+    mediator_model = sm.OLS(med, sm.add_constant(exp))
+    with pytest.raises(ValueError, match="cannot infer mediator name"):
+        Mediation(outcome_model, mediator_model, (1, 1))
+
+
+def test_mediation_fit_unknown_method_raises():
+    med_obj = _make_mediation_example(np.random.RandomState(2394))
+    with pytest.raises(ValueError, match="method must be either"):
+        med_obj.fit(method="delta", n_rep=5, rng=0)
 
 
 @pytest.mark.slow
@@ -254,99 +638,64 @@ def test_framing_example_moderator_formula():
     assert_allclose(diff, 0, atol=1e-6)
 
 
-def t_est_mixedlm():
-
-    # check backwards compat of np.random
-    rs = np.random.RandomState(3424)
-    mn = rs.randn(5)
-    c = 1e-4 * (rs.rand(5, 5) - 0.5)
-    cov = np.eye(5) + c + c.T
-    rvs = rs.multivariate_normal(mn, cov)
-    rvs1 = [0.3357151, 1.26183927, 1.22539916, 0.85838887, -0.0493799]
-    assert_allclose(rvs, rvs1, atol=1e-7)
-
-    rs = np.random.RandomState(3424)
-
+@pytest.mark.parametrize("method", ["parametric", "bootstrap"])
+@pytest.mark.parametrize("family", ["binomial", "poisson"])
+def test_discrete_mediator_model(method, family):
+    # Logit and Poisson mediator models raised TypeError: their
+    # get_distribution has no scale parameter. They are the GLM Binomial and
+    # Poisson models with the same estimates, so with the same draws the
+    # analysis is the one with the GLM mediator model.
+    rs = np.random.RandomState(3108)
     n = 200
+    exp = rs.binomial(1, 0.5, size=n)
+    if family == "binomial":
+        med = rs.binomial(1, 1 / (1 + np.exp(0.3 - 0.9 * exp)))
+        discrete, glm_family = sm.Logit, sm.families.Binomial()
+    else:
+        med = rs.poisson(np.exp(0.2 + 0.5 * exp))
+        discrete, glm_family = sm.Poisson, sm.families.Poisson()
+    out = 0.5 * med + 0.3 * exp + rs.normal(size=n)
+    df = pd.DataFrame({"exp": exp, "med": med, "out": out})
+    outcome_model = sm.OLS.from_formula("out ~ exp + med", df)
 
-    # The exposure (not time varying)
-    x = rs.normal(size=n)
-    xv = np.outer(x, np.ones(3))
-
-    # The mediator (with random intercept)
-    mx = np.asarray([4.0, 4, 1])
-    mx /= np.sqrt(np.sum(mx**2))
-    med = mx[0] * np.outer(x, np.ones(3))
-    med += mx[1] * np.outer(rs.normal(size=n), np.ones(3))
-    med += mx[2] * rs.normal(size=(n, 3))
-
-    # The outcome (exposure and mediator effects)
-    ey = np.outer(x, np.r_[0, 0.5, 1]) + med
-
-    # Random structure of the outcome (random intercept and slope)
-    ex = np.asarray([5.0, 2, 2])
-    ex /= np.sqrt(np.sum(ex**2))
-    e = ex[0] * np.outer(rs.normal(size=n), np.ones(3))
-    e += ex[1] * np.outer(rs.normal(size=n), np.r_[-1, 0, 1])
-    e += ex[2] * rs.normal(size=(n, 3))
-    y = ey + e
-
-    # Group membership
-    idx = np.outer(np.arange(n), np.ones(3))
-
-    # Time
-    tim = np.outer(np.ones(n), np.r_[-1, 0, 1])
-
-    df = pd.DataFrame(
-        {
-            "y": y.flatten(),
-            "x": xv.flatten(),
-            "id": idx.flatten(),
-            "time": tim.flatten(),
-            "med": med.flatten(),
-        }
+    mediator_model = discrete.from_formula("med ~ exp", df)
+    med_discrete = Mediation(
+        outcome_model, mediator_model, "exp", "med", mediator_fit_kwargs={"disp": 0}
+    )
+    res = med_discrete.fit(method=method, n_rep=30, rng=4)
+    mediator_model = sm.GLM.from_formula("med ~ exp", df, family=glm_family)
+    res_glm = Mediation(outcome_model, mediator_model, "exp", "med").fit(
+        method=method, n_rep=30, rng=4
+    )
+    # atol: some p-values are zero
+    assert_allclose(
+        res.summary().to_numpy(), res_glm.summary().to_numpy(), rtol=1e-8, atol=1e-12
     )
 
-    # check data is unchanged, regression numbers
-    dmean = [-0.13643661, -0.14266871, 99.5, 0.0, -0.15102166]
-    assert_allclose(np.asarray(df.mean()), dmean, atol=1e-7)
+
+def test_mixedlm():
+    # in linear models without interaction the mediation effect is the product
+    # of the coefficients and the direct effect is the coefficient of x
+    rs = np.random.default_rng(3424)
+    n_groups = 50
+    groups = np.repeat(np.arange(n_groups), 3)
+    x = rs.standard_normal(n_groups)[groups]
+    med = 0.7 * (x + rs.standard_normal(n_groups)[groups])
+    med += 0.2 * rs.standard_normal(len(x))
+    y = med + 0.5 * x + 0.5 * rs.standard_normal(n_groups)[groups]
+    y += 0.3 * rs.standard_normal(len(x))
+    df = pd.DataFrame({"y": y, "x": x, "med": med, "id": groups})
 
     mediator_model = sm.MixedLM.from_formula("med ~ x", groups="id", data=df)
     outcome_model = sm.MixedLM.from_formula("y ~ med + x", groups="id", data=df)
-    me = Mediation(outcome_model, mediator_model, "x", "med")
-    rs = np.random.RandomState(383628)
-    mr = me.fit(n_rep=100, rng=rs)
-    st = mr.summary()
+    med = Mediation(outcome_model, mediator_model, "x", "med")
+    res = med.fit(n_rep=50, rng=383628).summary()["Estimate"]
 
-    # check model results unchanged, regression numbers
-    params_om = me.outcome_model.fit().params.to_numpy()
-    p_om = [0.08118371, 0.96107436, 0.50801102, 1.22452252]
-    assert_allclose(params_om, p_om, atol=1e-7)
-    params_mm = me.mediator_model.fit().params.to_numpy()
-    p_mm = [-0.0547506, 0.67478745, 17.03184275]
-    assert_allclose(params_mm, p_mm, atol=1e-7)
-
-    # more regression numbers
-    res_summ = np.array(
-        [
-            [0.64539794, 0.57652012, 0.71427576, 0.0],
-            [0.64539794, 0.57652012, 0.71427576, 0.0],
-            [0.59401941, 0.56963807, 0.61840074, 0.0],
-            [0.59401941, 0.56963807, 0.61840074, 0.0],
-            [1.23941735, 1.14615820, 1.33267651, 0.0],
-            [0.51935169, 0.50285723, 0.53584615, 0.0],
-            [0.51935169, 0.50285723, 0.53584615, 0.0],
-            [0.64539794, 0.57652012, 0.71427576, 0.0],
-            [0.59401941, 0.56963807, 0.61840074, 0.0],
-            [0.51935169, 0.50285723, 0.53584615, 0.0],
-        ]
-    )
-
-    assert_allclose(st.to_numpy(), res_summ, rtol=0.15)
-    assert_allclose(st.iloc[-1, 0], 0.56, rtol=1e-2, atol=1e-2)
-
-    pm = st.loc["Prop. mediated (average)", "Estimate"]
-    assert_allclose(pm, 0.56, rtol=1e-2, atol=1e-2)
+    params_om = outcome_model.fit().params
+    acme = mediator_model.fit().params["x"] * params_om["med"]
+    assert_allclose(res["ACME (average)"], acme, atol=0.05)
+    assert_allclose(res["ADE (average)"], params_om["x"], atol=0.05)
+    assert_allclose(res["Total effect"], acme + params_om["x"], atol=0.05)
 
 
 def test_surv():

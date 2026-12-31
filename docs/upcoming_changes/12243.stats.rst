@@ -1,0 +1,8 @@
+- The copulas ``ClaytonCopula``, ``FrankCopula``, ``GumbelCopula``,
+  ``ArchimedeanCopula`` and ``StudentTCopula``, the generators in
+  ``copula.transforms``, the dependence functions ``AsymLogistic``,
+  ``AsymNegLogistic`` and ``AsymMixed``, and so ``ExtremeValueCopula`` with
+  them, and the skew t distribution ``ACSkewT_gen`` convert integer parameters
+  to double. With a NumPy integer scalar such as ``np.int8(3)`` or
+  ``np.uint8(3)`` their results could be wrong or were computed in half
+  precision. :pr:`12243`

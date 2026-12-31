@@ -1,0 +1,11 @@
+- ``runstest_2samp`` raises a ``ValueError`` for ``groups`` that do not have
+  the length of ``x``, for NaN in ``x``, ``y`` or ``groups`` (one label plus
+  NaN gave a meaningless statistic) and for an empty ``x`` or ``y``.
+  ``test_mvmean`` and ``test_mvmean_2indep`` raise a ``ValueError`` if there
+  are not more observations than variables. ``test_mvmean`` takes a 1-d
+  ``data`` as one variable, and a ``mean_null`` of the wrong shape raises
+  instead of returning a wrong result. ``multipletests`` raises for a
+  ``pvals`` that is not 1-d (2-d input gave wrong values) and for an unknown
+  ``method``. ``powerdiscrepancy`` and ``robust.scale.iqr`` raise a
+  ``TypeError`` that names ``axis`` if it is not an integer (``iqr`` still
+  accepts a tuple of integers). :pr:`11411`

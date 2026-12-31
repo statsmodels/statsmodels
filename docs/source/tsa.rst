@@ -43,7 +43,6 @@ statsmodels.tsa is
 - arma_process : properties of arma processes with given parameters, this
   includes tools to convert between ARMA, MA and AR representation as well as
   acf, pacf, spectral density, impulse response function and similar
-- sandbox.tsa.fftarma : similar to arma_process but working in frequency domain
 - tsatools : additional helper functions, to create arrays of lagged variables,
   construct regressors for trend, detrend and similar.
 - filters : helper function for filtering time series
@@ -86,6 +85,8 @@ Descriptive Statistics and Tests
    stattools.kpss
    stattools.KPSSResult
    stattools.leybourne
+   stattools.log_t_test
+   stattools.LogTResult
    stattools.range_unit_root_test
    stattools.RURResult
    stattools.zivot_andrews
@@ -262,13 +263,6 @@ process for given lag-polynomials.
    arima_process.lpol_fiar
    arima_process.lpol_fima
    arima_process.lpol_sdiff
-
-.. currentmodule:: statsmodels.sandbox.tsa.fftarma
-
-.. autosummary::
-   :toctree: generated/
-
-   ArmaFft
 
 .. currentmodule:: statsmodels.tsa
 

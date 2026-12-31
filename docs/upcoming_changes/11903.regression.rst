@@ -1,0 +1,3 @@
+- Continuously updating GMM (``maxiter="cue"``) uses ``weights_method`` and
+  ``wargs``, which it ignored, accepts ``optim_method`` "ncg" and "cg", which
+  raised, and leaves the caller's ``optim_args`` unchanged. :pr:`11903`

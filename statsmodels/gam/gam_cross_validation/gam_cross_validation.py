@@ -5,17 +5,17 @@ Author: Luca Puggini
 
 """
 
-from statsmodels.compat.python import with_metaclass
-
 from abc import ABCMeta, abstractmethod
 import itertools
+import warnings
 
 import numpy as np
 
 from statsmodels.gam.smooth_basis import GenericSmoothers, UnivariateGenericSmoother
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
-class BaseCV(with_metaclass(ABCMeta)):
+class BaseCV(metaclass=ABCMeta):
     """
     Base class for cross validation over a given model
 
@@ -125,14 +125,17 @@ def _split_train_test_smoothers(x, smoothers, train_index, test_index):
     -----
     This does not take exog_linear into account.
     """
+    def take(values, index):
+        # the cubic splines do not compute the derivatives of the basis
+        return None if values is None else values[index]
+
     train_smoothers = []
     test_smoothers = []
     for smoother in smoothers.smoothers:
         train_basis = smoother.basis[train_index]
-        train_der_basis = smoother.der_basis[train_index]
-        train_der2_basis = smoother.der2_basis[train_index]
+        train_der_basis = take(smoother.der_basis, train_index)
+        train_der2_basis = take(smoother.der2_basis, train_index)
         train_cov_der2 = smoother.cov_der2
-        # TODO: Double check this part. cov_der2 is calculated with all data
         train_x = smoother.x[train_index]
 
         train_smoothers.append(
@@ -147,9 +150,9 @@ def _split_train_test_smoothers(x, smoothers, train_index, test_index):
         )
 
         test_basis = smoother.basis[test_index]
-        test_der_basis = smoother.der_basis[test_index]
+        test_der_basis = take(smoother.der_basis, test_index)
+        test_der2_basis = take(smoother.der2_basis, test_index)
         test_cov_der2 = smoother.cov_der2
-        # TODO: Double check this part. cov_der2 is calculated with all data
         test_x = smoother.x[test_index]
 
         test_smoothers.append(
@@ -157,7 +160,7 @@ def _split_train_test_smoothers(x, smoothers, train_index, test_index):
                 test_x,
                 test_basis,
                 test_der_basis,
-                train_der2_basis,
+                test_der2_basis,
                 test_cov_der2,
                 smoother.variable_name + " test",
             )
@@ -265,11 +268,17 @@ class MultivariateGAMCV(BaseCV):
         return self.cost(endog_test, endog_est)
 
 
-class BasePenaltiesPathCV(with_metaclass(ABCMeta)):
+class BasePenaltiesPathCV(metaclass=ABCMeta):  # noqa: B024
     """
     Base class for cross validation over a grid of parameters
 
     The best parameter is saved in ``alpha_cv``.
+
+    .. deprecated:: 0.16.0
+
+       ``BasePenaltiesPathCV`` is not used in statsmodels. It will be
+       removed after statsmodels 0.18 is released. Use
+       ``MultivariateGAMCVPath`` instead.
 
     Parameters
     ----------
@@ -287,13 +296,16 @@ class BasePenaltiesPathCV(with_metaclass(ABCMeta)):
     cv_std : ndarray or None
         standard deviation of the cross-validation error for each value in
         ``alphas``
-
-    Notes
-    -----
-    This class is currently not used.
     """
 
     def __init__(self, alphas):
+        warnings.warn(
+            "BasePenaltiesPathCV is not used in statsmodels. It is deprecated "
+            "and will be removed after statsmodels 0.18 is released. Use "
+            "MultivariateGAMCVPath instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
         self.alphas = alphas
         self.alpha_cv = None
         self.cv_error = None

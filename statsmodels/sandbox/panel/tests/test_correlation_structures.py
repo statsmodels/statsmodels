@@ -1,6 +1,8 @@
 """
 Tests corresponding to sandbox.panel.correlation_structures
 """
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_almost_equal, assert_array_equal
 import pytest
@@ -15,6 +17,11 @@ from statsmodels.sandbox.panel.correlation_structures import (
     yule_walker_acov,
 )
 
+# every name in sandbox.panel is deprecated
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:statsmodels.sandbox.panel.:FutureWarning"
+)
+
 
 def test_corr_equi():
     corr = corr_equi(3, 0.5)
@@ -26,6 +33,8 @@ def test_corr_equi():
 def test_corr_ar_pads_short_ar():
     # ar shorter than k_vars is zero-padded before building the Toeplitz
     # matrix, giving the documented (k_vars, k_vars) shape
+    # The values are the known behaviour of the deprecated corr_ar: the
+    # Toeplitz matrix of the lag polynomial, not an AR correlation matrix
     corr = corr_ar(5, [1, 0.5])
     assert corr.shape == (5, 5)
     expected = np.array(
@@ -119,11 +128,15 @@ def test_yule_walker_acov_default_method_is_broken():
 def test_yule_walker_acov_with_valid_method():
     acov = np.array([1.0, 0.5, 0.3])
     rho, sigma = yule_walker_acov(acov, order=1, method="adjusted")
+    # known behaviour of the deprecated yule_walker_acov, which treats acov
+    # as data; levinson_durbin(acov, nlags=1, isacov=True) gives 0.5
     assert_allclose(rho, [0.72761194], rtol=1e-6)
     assert sigma > 0
 
 
 def test_arcovariance_corr_from_ar():
+    # the values are the known behaviour of the deprecated ARCovariance; the
+    # AR(1) correlation for ar=[1, -0.5] is 0.5
     cov = ARCovariance(ar=np.array([1, -0.5]))
     result = cov.corr()
     expected = np.array([[1.0, -0.5], [-0.5, 1.0]])
@@ -131,6 +144,7 @@ def test_arcovariance_corr_from_ar():
 
 
 def test_arcovariance_corr_from_ar_coefs():
+    # the values are the known behaviour of the deprecated ARCovariance
     cov = ARCovariance(ar_coefs=np.array([0.5]))
     result = cov.corr()
     expected = np.array([[1.0, -0.5], [-0.5, 1.0]])
@@ -209,4 +223,71 @@ def test_arcovariance_fit_default_method():
 def test_arcovariance_fit_with_explicit_method():
     acov = np.array([1.0, 0.5, 0.3])
     fitted = ARCovariance.fit(acov, order=1, method="adjusted")
+    # known behaviour of the deprecated ARCovariance, see yule_walker_acov
     assert_allclose(fitted.arcoefs, [0.72761194], rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "func, args",
+    [
+        (corr_equi, (4, 0.3)),
+        (corr_ar, (4, [1, -0.5])),
+        (corr_arma, (4, [1, -0.5], [1, 0.4])),
+        (corr2cov, (np.eye(3), np.array([1.0, 2.0, 3.0]))),
+        (whiten_ar, (np.arange(10.0), np.array([0.5]), 1)),
+        (yule_walker_acov, (np.array([1.0, 0.5, 0.3]), 1, "adjusted")),
+    ],
+    ids=[
+        "corr_equi",
+        "corr_ar",
+        "corr_arma",
+        "corr2cov",
+        "whiten_ar",
+        "yule_walker_acov",
+    ],
+)
+def test_deprecated_functions(func, args):
+    match = rf"correlation_structures\.{func.__name__} is deprecated"
+    with pytest.warns(FutureWarning, match=match) as record:
+        func(*args)
+    assert len(record) == 1
+    # the warning points at the caller
+    assert record[0].filename == __file__
+
+
+def test_deprecated_replacements():
+    # the replacements named in the messages give the same values for the
+    # functions that are correct
+    from scipy import signal
+
+    from statsmodels.stats.moment_helpers import corr2cov as mh_corr2cov
+
+    corr = np.full((3, 3), 0.4) + 0.6 * np.eye(3)
+    std = np.array([1.0, 2.0, 3.0])
+    x = np.random.default_rng(0).standard_normal((20, 2))
+    ar_coefs = np.array([0.5, -0.2])
+    with pytest.warns(FutureWarning, match="corr_equi is deprecated"):
+        assert_allclose(corr_equi(3, 0.4), (1 - 0.4) * np.eye(3) + 0.4, rtol=1e-15)
+    with pytest.warns(FutureWarning, match="corr2cov is deprecated"):
+        assert_allclose(corr2cov(corr, std), mh_corr2cov(corr, std), rtol=1e-15)
+    with pytest.warns(FutureWarning, match="whiten_ar is deprecated"):
+        whitened = whiten_ar(x, ar_coefs, 2)
+    expected = signal.lfilter(np.r_[1, -ar_coefs], 1, x, axis=0)[2:]
+    assert_allclose(whitened, expected, rtol=1e-12)
+
+
+def test_arcovariance_deprecated():
+    match = r"correlation_structures\.ARCovariance is not used by statsmodels"
+    with pytest.warns(FutureWarning, match=match) as record:
+        cov = ARCovariance(ar=np.array([1, -0.5]))
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    # the alternative constructor warns once, at the caller
+    with pytest.warns(FutureWarning, match=match) as record:
+        ARCovariance.fit(np.array([1.0, 0.5, 0.3]), order=1, method="adjusted")
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    # corr uses a private copy of corr_ar
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        cov.corr()

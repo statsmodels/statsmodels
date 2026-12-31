@@ -1,8 +1,6 @@
 """
 Tests corresponding to sandbox.distributions.mv_normal
 """
-from statsmodels.compat.scipy import SP_LT_116
-
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_almost_equal
 import pytest
@@ -15,9 +13,16 @@ from statsmodels.sandbox.distributions.mv_normal import (
     MVNormal0,
     bivariate_normal,
     expect_mc,
+    expect_mc_bounds,
 )
 
-MEAN3 = np.array([-1, 0.0, 2.0])
+pytestmark = pytest.mark.filterwarnings(
+    r"ignore:statsmodels\.sandbox\.distributions\."
+    r"(extras|multivariate|mv_normal)\.\w+ is "
+    "(deprecated|not used by statsmodels):FutureWarning"
+)
+
+MEAN3 =np.array([-1, 0.0, 2.0])
 COV3 = np.array([[1.0, 0.5, 0.75], [0.5, 1.5, 0.6], [0.75, 0.6, 2.0]])
 
 
@@ -69,20 +74,11 @@ class TestMVNormal:
         assert_allclose(rvs.mean(0), MEAN3, atol=0.02)
         assert_allclose(np.cov(rvs, rowvar=False), COV3, atol=0.05)
 
-    @pytest.mark.skipif(
-        not SP_LT_116,
-        reason=(
-            "MVNormal.cdf() delegates to sandbox.distributions.extras."
-            "mvnormcdf -> mvstdnormcdf -> mvndst, a compiled scipy.stats "
-            "Fortran routine that was removed in SciPy >= 1.16.0 (see "
-            "sandbox.distributions.tests.test_multivariate for the same "
-            "issue against mvstdtprob/mvstdnormcdf directly)."
-        ),
-    )
     def test_cdf_matches_scipy(self):
         pt = np.array([0.0, 1.0, 1.5])
         result = self.mvn.cdf(pt)
-        expected = stats.multivariate_normal.cdf(pt, mean=MEAN3, cov=COV3)
+        # the seed avoids the use of the global random state
+        expected = stats.multivariate_normal(mean=MEAN3, cov=COV3, seed=0).cdf(pt)
         assert_allclose(result, expected, atol=1e-4)
 
     def test_whiten_standardize_relationship(self):
@@ -273,3 +269,31 @@ def test_expect_mc_estimates_normal_orthant_probability():
     result = expect_mc(mvn, lambda x: (x < a).all(-1), size=200000)
     expected = stats.multivariate_normal.cdf(a, mean=[0.0, 0.0], cov=np.eye(2))
     assert_allclose(result, expected, atol=0.01)
+
+
+@pytest.mark.parametrize("size", [100, 20000])
+def test_expect_mc_bounds_unconditional(size, capsys):
+    # More draws were counted than were made if several iterations are needed,
+    # and the number of draws was printed
+    counts = []
+
+    class Dist:
+        rng = np.random.default_rng(0)
+
+        def rvs(self, size):
+            counts.append(size)
+            return self.rng.standard_normal((size, 2))
+
+    def func(x):
+        return np.ones(x.shape[0])
+
+    prob = expect_mc_bounds(Dist(), func, size=size, lower=[-10, -10], upper=[0, 0])
+    assert len(counts) > 1
+    # the number of draws in the bounds is at least size
+    assert prob >= size / sum(counts)
+    assert_allclose(prob, 0.25, atol=5 * np.sqrt(0.25 * 0.75 / sum(counts)))
+    prob = expect_mc_bounds(
+        Dist(), func, size=size, lower=[-10, -10], upper=[0, 0], conditional=True
+    )
+    assert_allclose(prob, 1, rtol=1e-14)
+    assert capsys.readouterr().out == ""

@@ -5,14 +5,17 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from statsmodels.tools.sm_exceptions import EstimationWarning
-from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     dict_like,
     int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import (
+    EstimationWarning,
+    _stacklevel_outside_statsmodels,
+)
+from statsmodels.tools.tools import Bunch
 
 ArrayLike1D = np.ndarray | pd.Series | list[float]
 
@@ -59,7 +62,7 @@ def arma_order_select_ic(
         Information criteria to report, from "aic", "aicc", "bic" and
         "hqic". Either a single name or a sequence of names.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            An unknown name raises a ValueError before any model is fitted.
            It used to raise an AttributeError from the first fitted model.
@@ -70,7 +73,7 @@ def arma_order_select_ic(
     fit_kw : dict, optional
         Keyword arguments to be passed to ``ARIMA.fit``.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A TypeError from ``model_kw`` or ``fit_kw``, such as one for a
            mistyped keyword, is raised. It used to make every fit fail.
@@ -85,7 +88,7 @@ def arma_order_select_ic(
         model with the smallest criterion. Models with a NaN criterion, such
         as those whose fit failed, are ignored.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The minimum orders ignore models with a NaN criterion. They used
            to point at the first such model whenever a fit had failed.
@@ -105,7 +108,7 @@ def arma_order_select_ic(
         If the fits of some, but not all, models fail. The warning lists their
         orders and the error raised by the first.
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
 
     Notes
     -----
@@ -131,11 +134,15 @@ def arma_order_select_ic(
     >>> arparams = np.r_[1, -arparams]
     >>> maparams = np.r_[1, maparams]
     >>> nobs = 250
-    >>> np.random.seed(2014)
-    >>> y = arma_generate_sample(arparams, maparams, nobs)
+    >>> rng = np.random.default_rng(12345)
+    >>> y = arma_generate_sample(
+    ...     arparams, maparams, nobs, distrvs=rng.standard_normal
+    ... )
     >>> res = sm.tsa.arma_order_select_ic(y, ic=["aic", "bic"], trend="n")
     >>> res.aic_min_order
+    (2, 2)
     >>> res.bic_min_order
+    (3, 0)
     """
     max_ar = int_like(max_ar, "max_ar")
     max_ma = int_like(max_ma, "max_ma")
@@ -201,7 +208,7 @@ def arma_order_select_ic(
             f"their information criteria are NaN. Orders (p, q): {orders}. "
             f"{first}",
             EstimationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     dfs = [pd.DataFrame(res, columns=ma_range, index=ar_range) for res in results]
@@ -220,7 +227,7 @@ def arma_order_select_ic(
             )
         ncols = values.shape[1]
         loc = np.nanargmin(values)
-        min_res.update({i + "_min_order": (loc // ncols, loc % ncols)})
+        min_res.update({i + "_min_order": (int(loc // ncols), int(loc % ncols))})
     res.update(min_res)
 
     return Bunch(**res)

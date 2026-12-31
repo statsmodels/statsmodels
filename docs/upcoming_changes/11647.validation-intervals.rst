@@ -1,0 +1,7 @@
+- ``ncomp`` of
+  :meth:`~statsmodels.multivariate.factor.FactorResults.plot_scree` has to
+  be an integer between 1 and the number of variables. Other integers raise
+  a ``ValueError`` and a non-integral value a ``TypeError``, before a figure
+  is drawn; ``0`` drew empty axes and values above the number of variables
+  failed in matplotlib. An integral float such as ``3.0`` is accepted.
+  :pr:`11647`

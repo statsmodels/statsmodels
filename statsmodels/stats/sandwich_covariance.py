@@ -68,13 +68,8 @@ same as in sandwiches. (I did not go through any details yet.)
 
 TODO
 ----
-* small sample correction factors, Done for cluster, not yet for HAC
-* automatic lag-length selection for Newey-West HAC,
-  -> added: nlag = floor[4(T/100)^(2/9)]  Reference: xtscc paper, Newey-West
-     note this will not be optimal in the panel context, see Peterson
 * HAC should maybe return the chosen nlags
 * get consistent notation, varies by paper, S, scale, sigma?
-* replace diag(hat_matrix) calculations in cov_hc2, cov_hc3
 
 
 References
@@ -104,11 +99,25 @@ for inference with clustered errors,” The Review of Economics and
 Statistics 90, no. 3 (2008): 414-427.
 
 """
+import warnings
+
 import numpy as np
+import pandas as pd
+from scipy import linalg
 
 from statsmodels.stats.moment_helpers import se_cov
+from statsmodels.tools._validation import (
+    array_like,
+    float_like,
+    int_like,
+    match_by_labels,
+    string_like,
+)
 from statsmodels.tools.grouputils import combine_indices, group_sums
-from statsmodels.tools.validation import int_like, string_like
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 __all__ = [
     "cov_cluster",
@@ -122,6 +131,7 @@ __all__ = [
     "cov_white_simple",
     "se_cov",
     "weights_bartlett",
+    "weights_quadratic_spectral",
     "weights_uniform",
 ]
 
@@ -183,7 +193,7 @@ def _HCCM(results, scale):
     ----------
     results : result instance
         Regression results instance; uses ``results.model.pinv_wexog``.
-    scale : ndarray
+    scale : array_like
         1-D array of scale values, treated as the diagonal of the middle
         matrix in the sandwich.
 
@@ -192,21 +202,102 @@ def _HCCM(results, scale):
     H : ndarray
         The sandwich covariance matrix.
     """
+    # the residuals of results of pandas data are a Series
+    scale = np.asarray(scale)
     H = np.dot(results.model.pinv_wexog, scale[:, None] * results.model.pinv_wexog.T)
     return H
+
+
+_LEV_ONE_TOL = np.sqrt(np.finfo(float).eps)
+
+
+def _hc_leverage(results):
+    """
+    Leverage for HC2 and HC3, with leverage-one observations set to zero
+
+    Observations with leverage one have a residual of exactly zero, so
+    ``e / (1 - h)`` is ``0 / 0``. Their leverage is set to zero so that they
+    drop out of the sandwich, and a ``ValueWarning`` is issued, see #10659.
+
+    Parameters
+    ----------
+    results : RegressionResults
+        Regression results instance; uses ``results.model.wexog``.
+
+    Returns
+    -------
+    h : ndarray
+        The diagonal of the hat matrix, with zero for leverage-one
+        observations.
+    lev_one : ndarray
+        Boolean array that is True for leverage-one observations.
+    """
+    from statsmodels.base.covtype import _stacklevel_outside_statsmodels
+
+    wexog = np.asarray(results.model.wexog)
+    # pivoted QR is accurate also for ill-conditioned designs, where
+    # x_i (X'X)^{-1} x_i' can be off from one by much more than eps
+    q, _, _ = linalg.qr(wexog, mode="economic", pivoting=True)
+    h = (q[:, : results.model.rank] ** 2).sum(1)
+    lev_one = h > 1 - _LEV_ONE_TOL
+    if lev_one.any():
+        warnings.warn(
+            f"Observations {np.flatnonzero(lev_one).tolist()} have leverage "
+            "one. The HC2/HC3 variance of parameters that depend on them is "
+            "not identified and is set to nan.",
+            ValueWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        h = np.where(lev_one, 0.0, h)
+    return h, lev_one
+
+
+def _nan_lev_one_params(results, cov, lev_one):
+    """
+    Set the covariance of parameters that use leverage-one observations to nan
+
+    Parameters
+    ----------
+    results : RegressionResults
+        Regression results instance; uses ``results.model.pinv_wexog``.
+    cov : ndarray
+        Covariance matrix of the parameters. It is changed in place.
+    lev_one : ndarray
+        Boolean array that is True for leverage-one observations.
+
+    Returns
+    -------
+    ndarray
+        ``cov`` with nan in the rows and columns of the parameters whose
+        estimate depends on a leverage-one observation. All other parameters
+        do not depend on these observations.
+    """
+    if lev_one.any():
+        pinv = np.abs(results.model.pinv_wexog)
+        affected = pinv[:, lev_one].max(1) > _LEV_ONE_TOL * pinv.max(1)
+        cov[affected, :] = np.nan
+        cov[:, affected] = np.nan
+    return cov
 
 
 def cov_hc0(results):
     """
     Heteroscedasticity robust covariance matrix, White's (1980) HC0
 
-    Defined as sqrt(diag(X.T X)^(-1)X.T diag(e_i^(2)) X(X.T X)^(-1)) where
+    Defined as (X.T X)^(-1)X.T diag(e_i^(2)) X(X.T X)^(-1) where
     e_i = resid[i]. See statsmodels.RegressionResults.
+
+    .. versionchanged:: 0.16.0
+
+       For WLS and GLS results the weighted residuals ``results.wresid`` are
+       used, so that the covariance agrees with
+       ``RegressionResults.cov_HC0``. Before, the unweighted residuals were
+       used.
 
     Parameters
     ----------
     results : result instance
-        Results instance from an OLS regression.
+        Results instance from an OLS, WLS or GLS regression.
 
     Returns
     -------
@@ -215,7 +306,7 @@ def cov_hc0(results):
         parameter estimates.
     """
 
-    het_scale = results.resid**2  # or whitened residuals? only OLS?
+    het_scale = results.wresid**2
     cov_hc0 = _HCCM(results, het_scale)
 
     return cov_hc0
@@ -225,12 +316,19 @@ def cov_hc1(results):
     """
     Heteroscedasticity robust covariance matrix, MacKinnon-White's HC1
 
-    Defined as sqrt(diag(n/(n-p)*HC_0)). See statsmodels.RegressionResults.
+    Defined as n/(n-p)*HC_0. See statsmodels.RegressionResults.
+
+    .. versionchanged:: 0.16.0
+
+       For WLS and GLS results the weighted residuals ``results.wresid`` are
+       used, so that the covariance agrees with
+       ``RegressionResults.cov_HC1``. Before, the unweighted residuals were
+       used.
 
     Parameters
     ----------
     results : result instance
-        Results instance from an OLS regression.
+        Results instance from an OLS, WLS or GLS regression.
 
     Returns
     -------
@@ -239,7 +337,7 @@ def cov_hc1(results):
         parameter estimates.
     """
 
-    het_scale = results.nobs/(results.df_resid)*(results.resid**2)
+    het_scale = results.nobs / results.df_resid * results.wresid**2
     cov_hc1 = _HCCM(results, het_scale)
     return cov_hc1
 
@@ -251,10 +349,20 @@ def cov_hc2(results):
     Defined as (X.T X)^(-1)X.T diag(e_i^(2)/(1-h_ii)) X(X.T X)^(-1) where
     h_ii = x_i(X.T X)^(-1)x_i.T. See statsmodels.RegressionResults.
 
+    .. versionchanged:: 0.16.0
+
+       Observations with leverage one are dropped from the sandwich with a
+       ``ValueWarning``, and the variance of the parameters that depend on
+       them is ``nan``. Before, it depended on floating point rounding.
+       For WLS and GLS results the weighted residuals ``results.wresid`` are
+       used, so that the covariance agrees with
+       ``RegressionResults.cov_HC2``. Before, the unweighted residuals were
+       used.
+
     Parameters
     ----------
     results : result instance
-        Results instance from an OLS regression.
+        Results instance from an OLS, WLS or GLS regression.
 
     Returns
     -------
@@ -263,16 +371,9 @@ def cov_hc2(results):
         parameter estimates.
     """
 
-    # probably could be optimized
-    h = np.diag(
-        np.dot(
-            results.model.exog,
-            np.dot(results.normalized_cov_params, results.model.exog.T),
-        )
-    )
-
-    het_scale = results.resid**2/(1-h)
-    cov_hc2_ = _HCCM(results, het_scale)
+    h, lev_one = _hc_leverage(results)
+    het_scale = results.wresid**2 / (1 - h)
+    cov_hc2_ = _nan_lev_one_params(results, _HCCM(results, het_scale), lev_one)
     return cov_hc2_
 
 
@@ -283,10 +384,20 @@ def cov_hc3(results):
     Defined as (X.T X)^(-1)X.T diag(e_i^(2)/(1-h_ii)^(2)) X(X.T X)^(-1)
     where h_ii = x_i(X.T X)^(-1)x_i.T. See statsmodels.RegressionResults.
 
+    .. versionchanged:: 0.16.0
+
+       Observations with leverage one are dropped from the sandwich with a
+       ``ValueWarning``, and the variance of the parameters that depend on
+       them is ``nan``. Before, it depended on floating point rounding.
+       For WLS and GLS results the weighted residuals ``results.wresid`` are
+       used, so that the covariance agrees with
+       ``RegressionResults.cov_HC3``. Before, the unweighted residuals were
+       used.
+
     Parameters
     ----------
     results : result instance
-        Results instance from an OLS regression.
+        Results instance from an OLS, WLS or GLS regression.
 
     Returns
     -------
@@ -295,17 +406,42 @@ def cov_hc3(results):
         parameter estimates.
     """
 
-    # above probably could be optimized to only calc the diag
-
-    h = np.diag(
-        np.dot(
-            results.model.exog,
-            np.dot(results.normalized_cov_params, results.model.exog.T),
-        )
-    )
-    het_scale = (results.resid / (1 - h)) ** 2
-    cov_hc3_ = _HCCM(results, het_scale)
+    h, lev_one = _hc_leverage(results)
+    het_scale = (results.wresid / (1 - h)) ** 2
+    cov_hc3_ = _nan_lev_one_params(results, _HCCM(results, het_scale), lev_one)
     return cov_hc3_
+
+
+def _hessian_inv(results):
+    """
+    Inverse Hessian of a model, without a dispersion parameter held at 0
+
+    Parameters
+    ----------
+    results : result instance
+        A results instance without wrapper. If its model defines
+        ``_alpha_index``, the positions of the parameters that must not be
+        negative, those that are exactly 0 are on the bound.
+
+    Returns
+    -------
+    ndarray (k_params, k_params)
+        The inverse of the Hessian of the parameters that are not on the
+        bound. The rows and columns of the others are nan.
+    """
+    params = np.asarray(results.params)
+    hessian = np.asarray(results.model.hessian(results.params))
+    fixed = np.zeros(len(hessian), dtype=bool)
+    if hasattr(results.model, "_alpha_index"):
+        index = results.model._alpha_index()
+        fixed[index] = params[index] == 0
+    if not fixed.any():
+        return np.linalg.inv(hessian)
+
+    free = np.ix_(~fixed, ~fixed)
+    hessian_inv = np.full_like(hessian, np.nan)
+    hessian_inv[free] = np.linalg.inv(hessian[free])
+    return hessian_inv
 
 
 def _get_sandwich_arrays(results, cov_type=""):
@@ -317,8 +453,13 @@ def _get_sandwich_arrays(results, cov_type=""):
     results : result instance or tuple
         A results instance, or a tuple of (jac, hessian_inv).
     cov_type : str, optional
-        If "clu", then the score array is not rescaled by frequency
-        weights when the model defines ``freq_weights``.
+        "clu" or "groupsum" for a covariance that sums the scores within
+        clusters or time periods. Then the scores of a model with
+        ``freq_weights`` are not rescaled, so that a row with weight ``w``
+        adds ``w`` times its score to the sum, as its ``w`` copies in the
+        same cluster or period do. Otherwise, the scores are divided by the
+        square root of the frequency weights, so that the sum of their outer
+        products is the one of the data with each row repeated by its weight.
 
     Returns
     -------
@@ -326,43 +467,146 @@ def _get_sandwich_arrays(results, cov_type=""):
         The observation-wise score/jacobian array.
     hessian_inv : ndarray
         The inverse Hessian, or an equivalent normalized covariance, used
-        as the bread of the sandwich.
+        as the bread of the sandwich. The rows and columns of parameters
+        that are held fixed on the bound of the parameter space are nan.
+    nobs : float
+        The number of observations used in the small sample correction
+        factor. This is the number of rows of ``xu``, or, for a model fitted
+        with frequency weights, the sum of the frequency weights, the number
+        of rows of the data with each row repeated by its weight.
+    df_resid : float
+        The residual degrees of freedom used in the small sample correction
+        factor. This is ``results.df_resid``, if the results instance defines
+        it, but at most ``nobs - k_params``, where ``k_params`` is the number
+        of moment conditions in ``xu``. Reducing ``df_resid``, e.g. to
+        account for absorbed fixed effects, therefore increases the
+        correction, GH 9253, while models with additional parameters, e.g.
+        the dispersion parameter of ``NegativeBinomial``, keep the
+        ``nobs - k_params`` based correction. The tuple form and models
+        fitted with frequency weights also use ``nobs - k_params``.
     """
 
+    nobs = df_resid = None
     if isinstance(results, tuple):
         # assume we have jac and hessian_inv
         jac, hessian_inv = results
         xu = jac = np.asarray(jac)
         hessian_inv = np.asarray(hessian_inv)
     elif hasattr(results, "model"):
+        if not getattr(results.model, "_has_freq_weights", False):
+            df_resid = getattr(results, "df_resid", None)
+        else:
+            # the number of rows of the data with each row repeated by its
+            # frequency weight
+            nobs = np.sum(results.model.freq_weights)
         if hasattr(results, "_results"):
             # remove wrapper
             results = results._results
         # assume we have a results instance
         if hasattr(results.model, "jac"):
             xu = results.model.jac(results.params)
-            hessian_inv = np.linalg.inv(results.model.hessian(results.params))
+            hessian_inv = _hessian_inv(results)
         elif hasattr(results.model, "score_obs"):
             xu = results.model.score_obs(results.params)
-            hessian_inv = np.linalg.inv(results.model.hessian(results.params))
+            hessian_inv = _hessian_inv(results)
         else:
             xu = results.model.wexog * results.wresid[:, None]
 
             hessian_inv = np.asarray(results.normalized_cov_params)
 
-        # experimental support for freq_weights
-        if hasattr(results.model, "freq_weights") and not cov_type == "clu":
-            # we do not want to square the weights in the covariance calculations
-            # assumes that freq_weights are incorporated in score_obs or equivalent
-            # assumes xu/score_obs is 2D
-            # temporary asarray
+        # The copies of a row in the same cluster or period add up in the
+        # group sums, so the weighted scores are used as they are there.
+        # Elsewhere the outer products of the scores must not square the
+        # weights. Assumes that freq_weights are incorporated in score_obs or
+        # equivalent and that xu is 2D.
+        if hasattr(results.model, "freq_weights") and cov_type not in (
+            "clu",
+            "groupsum",
+        ):
             xu /= np.sqrt(np.asarray(results.model.freq_weights)[:, None])
 
     else:
         raise ValueError("need either tuple of (jac, hessian_inv) or results "
                          "instance")
 
-    return xu, hessian_inv
+    if nobs is None:
+        nobs = xu.shape[0]
+    if df_resid is None:
+        df_resid = nobs - xu.shape[1]
+    else:
+        # results.df_resid is larger than nobs - k_params for models with
+        # additional parameters, e.g. the dispersion parameter of
+        # NegativeBinomial, or for rank deficient designs. In those cases the
+        # number of moment conditions in xu is the relevant number of
+        # parameters for the exactly identified sandwich.
+        df_resid = min(df_resid, xu.shape[0] - xu.shape[1])
+
+    return xu, hessian_inv, nobs, df_resid
+
+
+def _hac_n_series(results, groupidx, needed_for=None):
+    """
+    Number of time series of a HAC covariance, counting frequency weights
+
+    The HAC covariances take the rows of a time series, the whole data in
+    `cov_hac_simple` or each panel unit in `cov_nw_panel`, as consecutive
+    periods. A copy of a row is not a later period, so a frequency weight can
+    only stand for identical copies of the whole series, each of them a series
+    of its own, and it has to be the same in all rows of the series where the
+    lags or the number of series are used. Without lags, the White covariance
+    does not depend on the order of the rows and is defined for any weights.
+
+    Parameters
+    ----------
+    results : result instance or tuple
+        A results instance, or a tuple of (jac, hessian_inv), which has no
+        frequency weights.
+    groupidx : list of tuple
+        The start and end index of each series.
+    needed_for : str, optional
+        What needs the frequency weights to be the same within each series,
+        for the message of the error. If None, weights that differ within a
+        series do not raise, and None is returned for them.
+
+    Returns
+    -------
+    int, float or None
+        The number of series, ``len(groupidx)``. For a model fitted with
+        frequency weights that are the same in all rows of each series, the
+        sum of the weights of the series, the number of series in the data
+        with each series repeated by its weight. None if the frequency
+        weights differ within a series and `needed_for` is None.
+
+    Raises
+    ------
+    ValueError
+        If the frequency weights differ within a series and `needed_for` is
+        given.
+    """
+    model = getattr(results, "model", None)
+    if not getattr(model, "_has_freq_weights", False):
+        return len(groupidx)
+    freq_weights = np.asarray(model.freq_weights)
+    n_series = 0.0
+    for lo, up in groupidx:
+        if np.any(freq_weights[lo:up] != freq_weights[lo]):
+            if needed_for is None:
+                # the number of series is not defined
+                return None
+            raise ValueError(
+                f"freq_weights differ within the time series in rows {lo} to "
+                f"{up - 1}, so {needed_for} is not defined. The HAC "
+                "covariances take the rows of a time series, or of a panel "
+                "unit with 'hac-panel', as consecutive periods, so a "
+                "frequency weight can only stand for identical copies of the "
+                "whole series and has to be the same in all of its rows for "
+                "the lags and for the number of series. For several "
+                "observations in one period, use cov_type='hac-groupsum' with "
+                "the period of each row as time, which sums their scores "
+                "within periods."
+            )
+        n_series += freq_weights[lo]
+    return n_series
 
 
 def _HCCM1(results, scale):
@@ -405,7 +649,9 @@ def _HCCM2(hessian_inv, scale):
     ----------
     hessian_inv : ndarray (k_vars, k_vars)
        inverse Hessian, i.e., (X'X)^(-1), usually
-       results.normalized_cov_params
+       results.normalized_cov_params. Parameters with only nan in their
+       row are held fixed. They do not affect the covariance of the others,
+       and their own is nan.
     scale : ndarray (k_vars, k_vars)
        scale matrix
 
@@ -419,6 +665,12 @@ def _HCCM2(hessian_inv, scale):
         scale = scale[:, None]
 
     xxi = hessian_inv
+    fixed = np.isnan(xxi).all(axis=1)
+    if fixed.any():
+        free = np.ix_(~fixed, ~fixed)
+        H = np.full_like(xxi, np.nan)
+        H[free] = xxi[free] @ scale[free] @ xxi[free].T
+        return H
     H = np.dot(np.dot(xxi, scale), xxi.T)
     return H
 
@@ -566,7 +818,80 @@ def weights_uniform(nlags):
     return np.ones(nlags + 1)
 
 
-kernel_dict = {"bartlett": weights_bartlett, "uniform": weights_uniform}
+def weights_quadratic_spectral(nlags, bandwidth=None):
+    """
+    Quadratic Spectral weights for HAC
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    nlags : int
+       Highest lag in the kernel window. Must be non-negative.
+    bandwidth : float, optional
+       Finite, positive kernel bandwidth. Default is ``nlags + 1``,
+       the bandwidth of `weights_bartlett`.
+
+    Returns
+    -------
+    kernel : ndarray, (nlags+1,)
+        weights for Quadratic Spectral kernel
+
+    Notes
+    -----
+    The weights do not become zero at the bandwidth, in contrast to Bartlett
+    weights. The covariance is only guaranteed to be positive semidefinite if
+    `nlags` includes all lags, ``nobs - 1``.
+
+    References
+    ----------
+    Andrews, Donald W. K. "Heteroskedasticity and autocorrelation consistent
+    covariance matrix estimation." Econometrica 59, no. 3 (1991): 817-858.
+    """
+    nlags = int_like(nlags, "nlags")
+    if nlags < 0:
+        raise ValueError("nlags must be non-negative")
+    bandwidth = float_like(bandwidth, "bandwidth", optional=True)
+    if bandwidth is None:
+        bandwidth = nlags + 1.0
+    elif not np.isfinite(bandwidth) or bandwidth <= 0:
+        raise ValueError("bandwidth must be finite and positive")
+    z = 6 * np.pi * np.arange(nlags + 1) / (5 * bandwidth)
+    # the formula loses precision near 0, use its Taylor series there
+    small = z < 0.1
+    s = np.where(small, 1.0, z)
+    return np.where(
+        small,
+        1 - z**2 / 10 + z**4 / 280 - z**6 / 15120,
+        3 / s**2 * (np.sin(s) / s - np.cos(s)),
+    )
+
+
+def _bandwidth_quadratic_spectral(x):
+    """
+    Automatic bandwidth of Andrews (1991) for the Quadratic Spectral kernel
+
+    Parameters
+    ----------
+    x : ndarray, (nobs,)
+        The series, which is approximated by an AR(1) with a constant.
+
+    Returns
+    -------
+    bandwidth : float
+        The bandwidth.
+    """
+    lagged = x[:-1] - x[:-1].mean()
+    rho = lagged @ x[1:] / (lagged @ lagged)
+    alpha = 4 * rho**2 / (1 - rho) ** 4
+    return float(1.3221 * (alpha * x.shape[0]) ** 0.2)
+
+
+kernel_dict = {
+    "bartlett": weights_bartlett,
+    "uniform": weights_uniform,
+    "quadratic_spectral": weights_quadratic_spectral,
+}
 
 
 def S_hac_simple(x, nlags=None, weights_func=weights_bartlett):
@@ -598,10 +923,21 @@ def S_hac_simple(x, nlags=None, weights_func=weights_bartlett):
 
     options might change when other kernels besides Bartlett are available.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` are converted to double. The products of small integer
+       scores, such as int8, overflowed.
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+       A scalar ``x`` is used as a single observation, it raised an
+       ``IndexError`` before.
+
     """
 
-    if x.ndim == 1:
-        x = x[:, None]
+    x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
     n_periods = x.shape[0]
     nlags = int_like(nlags, "nlags", optional=True)
     if nlags is not None and nlags < 0:
@@ -638,9 +974,19 @@ def S_white_simple(x):
     -----
     this is just dot(X.T, X)
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `x` are converted to double. The products of small integer
+       scores, such as int8, overflowed.
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
+       A scalar ``x`` gives a (1, 1) array instead of a scalar.
+
     """
-    if x.ndim == 1:
-        x = x[:, None]
+    x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
     return np.dot(x.T, x)
 
 
@@ -714,7 +1060,35 @@ def S_crosssection(x, group):
 
 
 def cov_crosssection_0(results, group):
-    """this one is still wrong, use cov_cluster instead"""
+    """
+    Cluster robust covariance matrix, an early version that is not correct
+
+    .. deprecated:: 0.16.0
+
+       cov_crosssection_0 is deprecated and will be removed in statsmodels
+       0.18.0. Use :func:`cov_cluster` instead.
+
+    Parameters
+    ----------
+    results : result instance
+       Result of a regression, uses ``results.model.pinv_wexog`` and
+       ``results.resid``.
+    group : array_like of int
+        Integer-valued index of clusters or groups.
+
+    Returns
+    -------
+    ndarray
+        ``pinv_wexog @ pinv_wexog.T``, the inverse of X'X for OLS, scaled by
+        the sum over the groups of the squared group sums of the residuals.
+        This is not the cluster robust covariance matrix.
+    """
+    warnings.warn(
+        "cov_crosssection_0 is deprecated and will be removed in statsmodels "
+        "0.18.0. Use cov_cluster instead.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
 
     # TODO: currently used version of groupsums requires 2d resid
 
@@ -722,6 +1096,25 @@ def cov_crosssection_0(results, group):
     scale = np.squeeze(scale)
     cov = _HCCM1(results, scale)
     return cov
+
+
+def _match_rows(results, groups, names, func):
+    """
+    Pair group or time labels with the observations of the model of results
+
+    The reference labels are the row labels of the model, if it was built
+    from pandas data.
+    """
+    data = getattr(getattr(results, "model", None), "data", None)
+    m = match_by_labels(
+        *groups,
+        names=names,
+        func=func,
+        reference=getattr(data, "row_labels", None),
+        reference_name="the row labels of the model",
+        stacklevel=None,
+    )
+    return m.arrays
 
 
 def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
@@ -734,12 +1127,27 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
-    group : array_like of int
-        Integer-valued index of clusters or groups.
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
+    group : array_like
+        Cluster or group label of each observation. Labels that are not
+        integers, e.g. strings, are recoded to integers. A single column,
+        with shape (nobs, 1), is used as the 1-d array of labels.
+
+        .. versionchanged:: 0.16.0
+           Negative integer labels are accepted with
+           ``crv_type="cluster"``. They raised a ValueError.
     use_correction : bool, optional
-       If true (default), then the small sample correction factor is used.
+        If True (default), apply the small sample correction.
+
+        .. versionchanged:: 0.16.0
+           The CRV1 correction uses ``nobs - k_params`` unless
+           ``results.df_resid`` is smaller. With frequency weights it
+           always uses ``nobs - k_params``, and ``nobs`` is the sum of the
+           frequency weights, not the number of rows, so that the
+           correction is the one of the data with each row repeated by its
+           weight.
     crv_type : {"cluster", "cluster-crv3", "cluster-jk"}, optional
        If 'cluster' (default), compute a CRV1 robust variance covariance matrix.
        If 'cluster-crv3', compute a CRV3 robust variance covariance matrix.
@@ -762,15 +1170,17 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
         options=("cluster", "cluster-crv3", "cluster-jk"),
         lower=False,
     )
-    # TODO: currently used version of groupsums requires 2d resid
+    (group,) = _match_rows(results, [group], ["group"], "cov_cluster")
 
-    xu, hessian_inv = _get_sandwich_arrays(results, cov_type="clu")
+    xu, hessian_inv, nobs, df_resid = _get_sandwich_arrays(results, cov_type="clu")
 
+    if np.ndim(group) == 2 and np.shape(group)[1] == 1:
+        # a single column of labels; the jackknife needs a 1-d group
+        group = np.asarray(group)[:, 0]
     if not hasattr(group, "dtype") or group.dtype != np.dtype("int"):
         clusters, group = np.unique(group, return_inverse=True)
     else:
         clusters = np.unique(group)
-    nobs, k_params = xu.shape
     n_groups = len(clusters)  # replace with stored group attributes if available
     if n_groups < 2:
         raise ValueError(
@@ -779,13 +1189,17 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
         )
 
     if crv_type == "cluster":
+        if np.min(group) < 0:
+            # the group sums count labels with bincount, which needs labels
+            # that are not negative: use the codes of the sorted labels
+            group = np.unique(group, return_inverse=True)[1]
 
         scale = S_crosssection(xu, group)
         cov_c = _HCCM2(hessian_inv, scale)
 
         if use_correction:
             cov_c *= (
-                n_groups / (n_groups - 1.0) * ((nobs - 1.0) / float(nobs - k_params))
+                n_groups / (n_groups - 1.0) * ((nobs - 1.0) / float(df_resid))
             )
     else:
         if crv_type == "cluster-crv3":
@@ -801,6 +1215,21 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
     return cov_c
 
 
+def _combine_groups(*groups):
+    """
+    Integer codes of the clusters formed by the intersection of groups
+
+    combine_indices views the stacked groups as records, which fails for
+    object arrays, e.g. a Series of strings. Each group enters by its integer
+    codes, in the order of its sorted labels, which form the same clusters as
+    the labels, in the same order.
+    """
+    codes = tuple(
+        np.unique(np.asarray(g), return_inverse=True)[1].ravel() for g in groups
+    )
+    return combine_indices(codes)[0]
+
+
 def cov_cluster_2groups(
     results, group, group2=None, use_correction=True, crv_type="cluster"
 ):
@@ -810,14 +1239,25 @@ def cov_cluster_2groups(
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
-    group : ndarray
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
+    group : ndarray or DataFrame
        Group/cluster indicator for the first cluster dimension. If `group2`
-       is not given, `group` must be a 2-D array with two columns, one for
-       each cluster dimension.
+       is not given, `group` must be a 2-D array or a DataFrame with two
+       columns, one for each cluster dimension.
+
+       .. versionchanged:: 0.16.0
+
+          A DataFrame with two columns is accepted. It raised an error.
     group2 : ndarray, optional
        Group/cluster indicator for the second cluster dimension.
+
+       .. versionchanged:: 0.16.0
+
+          Labels in object arrays, e.g. a Series of strings or a DataFrame
+          with a column of strings, are accepted in `group` and `group2`.
+          They raised a TypeError.
     use_correction : bool, optional
        If true (default), then the small sample correction factor is used.
     crv_type : {"cluster"}, optional
@@ -856,17 +1296,26 @@ def cov_cluster_2groups(
             "Use one-way clustering (a single `groups` array) with "
             "crv_type='cluster-crv3' or 'cluster-jk'."
         )
+    group, group2 = _match_rows(
+        results, [group, group2], ["group", "group2"], "cov_cluster_2groups"
+    )
     if group2 is None:
         if group.ndim != 2 or group.shape[1] != 2:
             raise ValueError(
                 "if group2 is not given, then groups needs to be "
                 "an array with two columns"
             )
-        group0 = group[:, 0]
-        group1 = group[:, 1]
+        if isinstance(group, pd.DataFrame):
+            # the columns as arrays with their own dtypes, as group and group2
+            group = tuple(group.iloc[:, i].to_numpy() for i in range(2))
+            group0, group1 = group
+        else:
+            group0 = group[:, 0]
+            group1 = group[:, 1]
     else:
-        group0 = group
-        group1 = group2
+        # arrays, as they are paired, so that cov_cluster does not pair them
+        group0 = np.asarray(group) if isinstance(group, pd.Series) else group
+        group1 = np.asarray(group2) if isinstance(group2, pd.Series) else group2
         group = (group0, group1)
     cov0 = cov_cluster(
         results, group0, use_correction=use_correction, crv_type=crv_type
@@ -881,7 +1330,7 @@ def cov_cluster_2groups(
 
     cov01 = cov_cluster(
         results,
-        combine_indices(group)[0],
+        _combine_groups(group0, group1),
         use_correction=use_correction,
         crv_type=crv_type,
     )
@@ -902,10 +1351,19 @@ def cov_white_simple(results, use_correction=True):
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
     use_correction : bool, optional
-       If true (default), then a small sample correction factor is used.
+        If True (default), apply the small sample correction.
+
+        .. versionchanged:: 0.16.0
+           The correction uses ``nobs - k_params`` unless
+           ``results.df_resid`` is smaller. With frequency weights it
+           always uses ``nobs - k_params``, and ``nobs`` is the sum of the
+           frequency weights, not the number of rows, so that the
+           correction is the one of the data with each row repeated by its
+           weight.
 
     Returns
     -------
@@ -914,8 +1372,9 @@ def cov_white_simple(results, use_correction=True):
 
     Notes
     -----
-    This produces the same result as cov_hc0, and does not include any small
-    sample correction.
+    For OLS, ``use_correction=False`` gives the same result as ``cov_hc0``.
+    The default correction multiplies this covariance by ``nobs`` divided
+    by the residual degrees of freedom described above.
 
     verified (against LinearRegressionResults and Peterson)
 
@@ -925,14 +1384,13 @@ def cov_white_simple(results, use_correction=True):
         with small sample corrections
 
     """
-    xu, hessian_inv = _get_sandwich_arrays(results)
+    xu, hessian_inv, nobs, df_resid = _get_sandwich_arrays(results)
     sigma = S_white_simple(xu)
 
     cov_w = _HCCM2(hessian_inv, sigma)  # add bread to sandwich
 
     if use_correction:
-        nobs, k_params = xu.shape
-        cov_w *= nobs / float(nobs - k_params)
+        cov_w *= nobs / float(df_resid)
 
     return cov_w
 
@@ -949,8 +1407,9 @@ def cov_hac_simple(results, nlags=None, weights_func=weights_bartlett,
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
     nlags : int or None, optional
         highest lag to include in kernel window. If None, then
         nlags = floor[4(T/100)^(2/9)] is used.
@@ -958,12 +1417,26 @@ def cov_hac_simple(results, nlags=None, weights_func=weights_bartlett,
         weights_func is called with nlags as argument to get the kernel
         weights. default are Bartlett weights
     use_correction : bool, optional
-        If true (default), then a small sample correction factor is used.
+        If True (default), apply the small sample correction.
+
+        .. versionchanged:: 0.16.0
+           The correction uses ``nobs - k_params`` unless
+           ``results.df_resid`` is smaller. With frequency weights it
+           always uses ``nobs - k_params``, and ``nobs`` is the sum of the
+           frequency weights, not the number of rows, so that the
+           correction is the one of the data with each row repeated by its
+           weight.
 
     Returns
     -------
     cov : ndarray, (k_vars, k_vars)
         HAC robust covariance matrix for parameter estimates
+
+    Raises
+    ------
+    ValueError
+        If the model was fitted with frequency weights that are not all
+        equal and `nlags` is not 0.
 
     Notes
     -----
@@ -972,15 +1445,35 @@ def cov_hac_simple(results, nlags=None, weights_func=weights_bartlett,
 
     options might change when other kernels besides Bartlett are available.
 
+    The rows are the consecutive periods of one time series. A copy of a row
+    is not a later period, so with lags, frequency weights can only stand for
+    identical copies of the whole series and have to be the same in all
+    rows; the covariance is then the one of these copies as the units of a
+    panel, see `cov_nw_panel`. Different frequency weights raise a
+    ``ValueError``. With ``nlags=0`` the order of the rows does not matter,
+    and the covariance is the White covariance of the data with each row
+    repeated by its weight. For several observations in one period, use
+    `cov_nw_groupsum` with the period of each row as ``time``.
+
+    .. versionchanged:: 0.16.0
+
+       With lags, frequency weights that are not all equal raise a
+       ``ValueError``. The covariance was computed from the scores divided by
+       the square root of the weights, which does not correspond to any data
+       with repeated rows.
     """
-    xu, hessian_inv = _get_sandwich_arrays(results)
+    xu, hessian_inv, nobs, df_resid = _get_sandwich_arrays(results)
+    if nlags != 0:
+        # with lags, the order of the rows matters
+        _hac_n_series(
+            results, [(0, xu.shape[0])], "the HAC covariance with lags"
+        )
     sigma = S_hac_simple(xu, nlags=nlags, weights_func=weights_func)
 
     cov_hac = _HCCM2(hessian_inv, sigma)
 
     if use_correction:
-        nobs, k_params = xu.shape
-        cov_hac *= nobs / float(nobs - k_params)
+        cov_hac *= nobs / float(df_resid)
 
     return cov_hac
 
@@ -1053,15 +1546,40 @@ def S_nw_panel(xw, weights, groupidx):
     -------
     S : ndarray, (k_vars, k_vars)
         inner covariance matrix for sandwich
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `xw` are converted to double. The products of small integer
+       scores, such as int8, overflowed.
+
+       Complex ``xw`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
     nlags = len(weights)-1
 
+    xw = array_like(xw, "xw", dtype=np.floating, mindim=0, allow_complex=False)
     S = weights[0] * np.dot(xw.T, xw)  # weights just for completeness
     for lag in range(1, nlags+1):
         xw0, xwlag = lagged_groups(xw, lag, groupidx)
         s = np.dot(xw0.T, xwlag)
         S += weights[lag] * (s + s.T)
     return S
+
+
+def _check_panel_use_correction(use_correction):
+    # Other values than these, e.g. True, used to give no correction silently
+    if use_correction and use_correction not in ("hac", "c", "clu", "cluster"):
+        warnings.warn(
+            f"use_correction={use_correction!r} is not recognized and gives no "
+            "small sample correction. This is deprecated and will raise a "
+            "ValueError in statsmodels 0.18.0. Use False for no correction, or "
+            '"hac" or "cluster".',
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
 
 def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
@@ -1076,8 +1594,9 @@ def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
     nlags : int
         Highest lag to include in kernel window. Currently, no default
         because the optimal length will depend on the number of observations
@@ -1091,15 +1610,33 @@ def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
     use_correction : {"hac", "cluster", False}, optional
         If False, then no small sample correction is used.
         If 'cluster', then the same correction as in cov_cluster is
-        used.
+        used. "c" and "clu" are accepted for "cluster".
         If 'hac' (default), then the same correction as in single time
         series, cov_hac is used.
 
+        .. versionchanged:: 0.16.0
+           The correction uses ``nobs - k_params`` unless
+           ``results.df_resid`` is smaller. With frequency weights it
+           always uses ``nobs - k_params``, and ``nobs`` is the sum of the
+           frequency weights, not the number of rows. The number of units
+           of the 'cluster' correction is the sum of the frequency weights
+           of the units, see Notes.
+
+        .. deprecated:: 0.16.0
+
+           Other values, e.g. True, give no small sample correction. They
+           are deprecated and will raise a ValueError in statsmodels 0.18.0.
 
     Returns
     -------
     cov : ndarray, (k_vars, k_vars)
         HAC robust covariance matrix for parameter estimates
+
+    Raises
+    ------
+    ValueError
+        If the model was fitted with frequency weights that differ within a
+        unit, and `nlags` is not 0 or `use_correction` is 'cluster'.
 
     Notes
     -----
@@ -1113,24 +1650,52 @@ def cov_nw_panel(results, nlags, groupidx, weights_func=weights_bartlett,
     Options might change when other kernels besides Bartlett and uniform are
     available.
 
+    The rows of a unit are its consecutive periods. A copy of a row is not a
+    later period of the unit, so frequency weights can only stand for
+    identical copies of a whole unit, each of them a unit of its own, and
+    have to be the same in all rows of a unit. The covariance and both small
+    sample corrections are then the ones of the data with each unit repeated
+    by its weight as new units. Frequency weights that differ within a unit
+    raise a ``ValueError`` with lags and with the 'cluster' correction,
+    which counts the units. With ``nlags=0`` and without the 'cluster'
+    correction, the order of the rows and the units are not used, and the
+    covariance is the White covariance of the data with each row repeated by
+    its weight for any weights. For several observations of a unit in one
+    period, use `cov_nw_groupsum` or `cov_cluster`. With frequency weights,
+    the identity with `cov_cluster` above does not hold, since `cov_cluster`
+    keeps the copies of a row in its cluster.
+
+    .. versionchanged:: 0.16.0
+
+       With frequency weights, the corrections count the sum of the weights
+       and the units repeated by their weights, and weights that differ
+       within a unit raise a ``ValueError`` with lags or the 'cluster'
+       correction. The covariance without correction is unchanged where the
+       weights are the same within each unit or ``nlags=0``.
     """
+    _check_panel_use_correction(use_correction)
     if nlags == 0:  # so we can reproduce HC0 White
         weights = [1, 0]  # to avoid the scalar check in hac_nw
     else:
         weights = weights_func(nlags)
 
-    xu, hessian_inv = _get_sandwich_arrays(results)
+    xu, hessian_inv, nobs, df_resid = _get_sandwich_arrays(results)
+    if nlags != 0:
+        # with lags, the order of the rows of a unit matters
+        _hac_n_series(results, groupidx, "the 'hac-panel' covariance with lags")
 
     S_hac = S_nw_panel(xu, weights, groupidx)
     cov_hac = _HCCM2(hessian_inv, S_hac)
     if use_correction:
-        nobs, k_params = xu.shape
         if use_correction == "hac":
-            cov_hac *= nobs / float(nobs - k_params)
+            cov_hac *= nobs / float(df_resid)
         elif use_correction in ["c", "clu", "cluster"]:
-            n_groups = len(groupidx)
+            # the number of units, each repeated by its frequency weight
+            n_groups = _hac_n_series(
+                results, groupidx, "the number of units of the 'cluster' correction"
+            )
             cov_hac *= n_groups / (n_groups - 1.)
-            cov_hac *= ((nobs-1.) / float(nobs - k_params))
+            cov_hac *= ((nobs-1.) / float(df_resid))
 
     return cov_hac
 
@@ -1154,8 +1719,9 @@ def cov_nw_groupsum(
     Parameters
     ----------
     results : result instance
-       result of a regression, uses results.model.exog and results.resid
-       TODO: this should use wexog instead
+       result of a regression, uses results.model.score_obs (or jac)
+       and the Hessian if the model has them, otherwise
+       results.model.wexog and results.wresid
     nlags : int or None
         Highest lag to include in kernel window. Currently, no default
         because the optimal length will depend on the number of observations
@@ -1171,7 +1737,20 @@ def cov_nw_groupsum(
         If 'hac', then the same correction as in single time series, cov_hac
         is used.
         If 'cluster', then the same correction as in cov_cluster is
-        used.
+        used. "c" and "clu" are accepted for "cluster", as in
+        `cov_nw_panel`.
+
+        .. versionchanged:: 0.16.0
+           The correction uses ``nobs - k_params`` unless
+           ``results.df_resid`` is smaller. With frequency weights it
+           always uses ``nobs - k_params``, and ``nobs`` is the sum of the
+           frequency weights, not the number of rows. "clu" was not
+           recognized and gave no small sample correction.
+
+        .. deprecated:: 0.16.0
+
+           Other values, e.g. True, give no small sample correction. They
+           are deprecated and will raise a ValueError in statsmodels 0.18.0.
 
     Returns
     -------
@@ -1185,6 +1764,18 @@ def cov_nw_groupsum(
     This first averages relevant variables for each time period over all
     individuals/groups, and then applies the same kernel weighted averaging
     over time as in HAC.
+
+    With frequency weights, the covariance and the corrections are the ones
+    of the data with each row repeated by its weight, the copies in the same
+    period as the row: the sum of a period adds the score of a row times its
+    weight.
+
+    .. versionchanged:: 0.16.0
+
+       With frequency weights, the sum of a period adds the score of a row
+       times its weight. It added the score times the square root of the
+       weight, so that the standard errors differed from those of the data
+       with repeated rows, also without lags and without correction.
 
     Warning:
     In the example with a short panel (few time periods and many individuals)
@@ -1200,19 +1791,23 @@ def cov_nw_groupsum(
     Driscoll and Kraay
 
     """
+    _check_panel_use_correction(use_correction)
+    (time,) = _match_rows(results, [time], ["time"], "cov_nw_groupsum")
 
-    xu, hessian_inv = _get_sandwich_arrays(results)
+    # the copies of a row are in its period and add up in the period sums
+    xu, hessian_inv, nobs, df_resid = _get_sandwich_arrays(
+        results, cov_type="groupsum"
+    )
 
     # S_hac = S_nw_panel(xw, weights, groupidx)
     S_hac = S_hac_groupsum(xu, time, nlags=nlags, weights_func=weights_func)
     cov_hac = _HCCM2(hessian_inv, S_hac)
     if use_correction:
-        nobs, k_params = xu.shape
         if use_correction == "hac":
-            cov_hac *= nobs / float(nobs - k_params)
-        elif use_correction in ["c", "cluster"]:
+            cov_hac *= nobs / float(df_resid)
+        elif use_correction in ["c", "clu", "cluster"]:
             n_groups = len(np.unique(time))
             cov_hac *= n_groups / (n_groups - 1.)
-            cov_hac *= ((nobs-1.) / float(nobs - k_params))
+            cov_hac *= ((nobs-1.) / float(df_resid))
 
     return cov_hac

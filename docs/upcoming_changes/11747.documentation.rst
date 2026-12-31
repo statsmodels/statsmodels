@@ -1,0 +1,8 @@
+- Correct docstrings in ``statsmodels.stats.proportion`` and
+  ``contingency_tables``: ``shift_zeros`` of ``Table``, ``SquareTable`` and
+  ``Table2x2`` sets the zero cells to 0.5 and does not add 0.5 to all cells;
+  the one-sided bounds of ``proportion_confint``; the return types of
+  ``binom_tost_reject_interval``, ``power_ztost_prop``,
+  ``power_proportions_2indep`` and ``proportion_effectsize``; that
+  ``continuity`` of ``power_ztost_prop`` can be a tuple; and ``binom_test``,
+  which calls ``scipy.stats.binomtest``. :pr:`11747`

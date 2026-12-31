@@ -1,0 +1,3 @@
+- ``NormalIndPower.power`` accepts an array ``ratio``, with the one-sample test
+  for the elements that are 0, as ``TTestIndPower.power`` does; it raised.
+  :pr:`12169`

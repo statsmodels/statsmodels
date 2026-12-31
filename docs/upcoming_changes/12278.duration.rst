@@ -1,0 +1,4 @@
+- ``SurvfuncRight`` and ``CumIncidenceRight`` with ``exog`` no longer give
+  ``RuntimeWarning: invalid value encountered in divide`` when all kernel
+  weights underflow to 0, for example with covariates on very different
+  scales. The estimates are unchanged. :pr:`12278`

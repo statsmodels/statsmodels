@@ -1,0 +1,4 @@
+- ``MICEData.plot_bivariate`` and ``plot_fit_obs`` with jitter added the
+  jitter to the data of ``MICEData`` without copy-on-write, so later
+  imputations used the changed data, and raised with copy-on-write or an
+  integer variable. The plotted values are now copies. :pr:`12127`

@@ -1,0 +1,10 @@
+- The docstrings of
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariate`,
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariateConditional`,
+  :class:`~statsmodels.nonparametric.kernel_density.EstimatorSettings` and
+  ``statsmodels.nonparametric.kernels`` give the accepted forms of ``data``,
+  ``endog`` and ``exog``, say that ``loo_likelihood`` returns the negative of
+  the leave-one-out likelihood, describe the sub-samples and ``n_jobs=-1`` of
+  ``EstimatorSettings`` correctly, and give the number of levels as ``c`` of
+  the Aitchison-Aitken kernel. The examples use a seeded ``Generator`` and
+  show the current output. :pr:`11830`

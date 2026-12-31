@@ -10,7 +10,11 @@ import numpy as np
 from scipy.signal import lfilter
 
 from statsmodels.regression.linear_model import OLS, yule_walker
-from statsmodels.tools.sm_exceptions import EstimationWarning
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import (
+    EstimationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch
 from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
 from statsmodels.tsa.arima.params import SARIMAXParams
@@ -51,7 +55,7 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
         the estimated coefficients from the previous step imply a stationary
         and invertible process and False otherwise.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The bias correction step filters the second-step residuals with
            the inverse of the MA polynomial, as in [1]_, which changes the
@@ -62,6 +66,13 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
         Dictionary with names of fixed parameters as keys (e.g., 'ar.L1',
         'ma.L2'), which correspond to SARIMAXSpecification.param_names.
         Dictionary values are the values of the associated fixed parameters.
+        The variance 'sigma2' may be fixed. The estimates of the other
+        parameters do not depend on it, and the estimate of the variance is
+        replaced by the fixed value.
+
+        .. versionchanged:: 0.16.0
+
+           'sigma2' can be fixed. It was an invalid name before.
 
     Returns
     -------
@@ -129,6 +140,12 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
     non-stationary / non-invertible parameters in the second stage will throw
     an exception.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Brockwell, Peter J., and Richard A. Davis. 2016.
@@ -137,6 +154,7 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
        "Automatic Modeling Methods for Univariate Series."
        A Course in Time Series Analysis, 171-201.
     """
+    endog = _check_complex(endog, "endog")
     spec = SARIMAXSpecification(endog, ar_order=ar_order, ma_order=ma_order, seasonal_order=seasonal_order)
 
     if spec.max_seasonal_ar_order > 0 or spec.max_seasonal_ma_order > 0:
@@ -144,7 +162,12 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
             "Hannan-Rissanen does not support seasonal MA or AR"
         )
 
-    fixed_params = _validate_fixed_params(fixed_params, spec.param_names)
+    fixed_params = {} if fixed_params is None else fixed_params
+    spec.validate_fixed_params(fixed_params)
+    # A copy, so that the variance is not removed from the dictionary of the
+    # caller. The estimates of the other parameters do not depend on it.
+    fixed_params = dict(fixed_params)
+    fixed_sigma2 = fixed_params.pop("sigma2", None)
 
     endog = spec.endog
 
@@ -167,7 +190,7 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
 
     # Default initial_ar_order is as suggested by Gomez and Maravall (2001)
     if initial_ar_order is None:
-        initial_ar_order = max(np.floor(np.log(nobs)**2).astype(int),
+        initial_ar_order = max(int(np.floor(np.log(nobs)**2)),
                                2 * max(max_ar_order, max_ma_order))
     try:
         _validate_order_params(nobs, max_ar_order, max_ma_order, initial_ar_order)
@@ -363,11 +386,14 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
                     "non-stationary or non-invertible parameters. The "
                     "estimates from the second step are returned instead.",
                     EstimationWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
     # TODO: Gomez and Maravall (2001) or Gomez (1998)
     # propose one more step here to further improve MA estimates
+
+    if fixed_sigma2 is not None:
+        p.sigma2 = fixed_sigma2
 
     # Construct results
     other_results = Bunch({
@@ -376,37 +402,6 @@ def hannan_rissanen(endog, ar_order=0, ma_order=0,
         "resid": resid
     })
     return ARMAEstimationResult(p, other_results)
-
-
-def _validate_fixed_params(fixed_params, spec_param_names):
-    """
-    Check that keys in fixed_params are a subset of spec_param_names except sigma2
-
-    Parameters
-    ----------
-    fixed_params : dict
-        Dictionary of fixed parameter values keyed by parameter name, or
-        None.
-    spec_param_names : list of string
-        SARIMAXSpecification.param_names
-    """
-    if fixed_params is None:
-        fixed_params = {}
-
-    assert isinstance(fixed_params, dict)
-
-    fixed_param_names = set(fixed_params.keys())
-    valid_param_names = set(spec_param_names) - {"sigma2"}
-
-    invalid_param_names = fixed_param_names - valid_param_names
-
-    if len(invalid_param_names) > 0:
-        raise ValueError(
-            f"Invalid fixed parameter(s): {sorted(invalid_param_names)}."
-            f" Please select among {sorted(valid_param_names)}."
-        )
-
-    return fixed_params
 
 
 def _validate_order_params(nobs, max_ar_order, max_ma_order, initial_ar_order):
@@ -482,7 +477,7 @@ def _package_fixed_and_free_params_info(fixed_params, spec_ar_lags,
         lag = int(key.split(".")[-1].lstrip("L"))
         if key.startswith("ar"):
             fixed_ar_lags_and_params.append((lag, val))
-        else:  # ma, since sigma2 cannot be fixed
+        else:  # ma, since sigma2 has been removed
             fixed_ma_lags_and_params.append((lag, val))
 
     fixed_ar_lags_and_params.sort()

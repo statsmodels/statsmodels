@@ -1,0 +1,8 @@
+- ``t_test_pairwise``, the function in ``statsmodels.stats.contrast`` and the
+  results method, raises ValueError for an interaction term also with
+  ``ignore=True``. Before, ``ignore=True`` returned comparisons built from
+  part of the interaction's coefficients under the labels of its first
+  factor, which were wrong. A main effect whose factor also appears in an
+  interaction term gives a ``HypothesisTestWarning``, because its
+  comparisons depend on the coding of the other variables of the
+  interaction. :pr:`12276`

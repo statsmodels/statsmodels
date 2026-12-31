@@ -1,0 +1,7 @@
+- ``bw="normal_reference"`` of
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` and
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg`
+  applies the rule of thumb to the continuous variables only and gives the
+  discrete variables the bandwidth 0, no smoothing across the levels, so that
+  the fit at a level uses only the observations at that level. Models with
+  only continuous variables do not change. :pr:`11847`

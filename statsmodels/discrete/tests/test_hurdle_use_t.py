@@ -4,7 +4,7 @@ import pytest
 from scipy import stats
 
 from statsmodels.discrete.truncated_model import HurdleCountModel
-from statsmodels.sandbox.regression.tests.test_gmm_poisson import DATA
+from statsmodels.regression.tests.test_gmm_poisson import DATA
 
 
 @pytest.mark.parametrize("use_t", [False, True])

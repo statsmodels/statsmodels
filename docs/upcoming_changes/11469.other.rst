@@ -1,0 +1,3 @@
+- The default title of ``summary_top`` has a space between the
+  model name and "Regression Results" (it read
+  "OLSRegression Results"). :pr:`11469`

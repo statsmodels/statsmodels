@@ -1,0 +1,6 @@
+- ``MultiComparison``, ``TukeyHSDResults`` and ``tukeyhsd`` of
+  ``statsmodels.sandbox.stats.multicomp`` have moved to
+  ``statsmodels.stats.multicomp``. The old names still work, with a
+  ``FutureWarning``, and will be removed in statsmodels 0.18.0.
+  ``get_tukeyQcrit2``, ``get_tukey_pvalue`` and ``varcorrection_pairs_*``
+  there are deprecated. :pr:`11892`

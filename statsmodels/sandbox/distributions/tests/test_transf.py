@@ -17,88 +17,23 @@ array(2981.0032380193438)
 
 import warnings  # for silencing, see above...
 
-import numpy as np
 from numpy.testing import assert_almost_equal
-from scipy import special, stats
+from scipy import stats
 
+# The distribution instances are imported under their private names: the
+# module serves the public names with a FutureWarning, which the tests of
+# the deprecated names check
 from statsmodels.sandbox.distributions.extras import (
-    absnormalg,
-    negsquarenormalg,
-    squarenormalg,
-    squaretg,
+    _absnormalg as absnormalg,
+    _negsquarenormalg as negsquarenormalg,
+    _squarenormalg as squarenormalg,
+    _squaretg as squaretg,
 )
 
-# some patches to scipy.stats.distributions so tests work and pass
-# this should be necessary only for older scipy
 
-# patch frozen distributions with a name
-stats.distributions.rv_frozen.name = property(lambda self: self.dist.name)
-
-
-# patch f distribution, correct skew and maybe kurtosis
-def f_stats(self, dfn, dfd):
-    arr, where, inf, nan = np.array, np.where, np.inf, np.nan
-    v2 = arr(dfd * 1.0)
-    v1 = arr(dfn * 1.0)
-    mu = where(v2 > 2, v2 / arr(v2 - 2), inf)
-    mu2 = 2 * v2 * v2 * (v2 + v1 - 2) / (v1 * (v2 - 2) ** 2 * (v2 - 4))
-    mu2 = where(v2 > 4, mu2, inf)
-    # g1 = 2*(v2+2*v1-2)/(v2-6)*sqrt((2*v2-4)/(v1*(v2+v1-2)))
-    g1 = (
-        2
-        * (v2 + 2 * v1 - 2.0)
-        / (v2 - 6.0)
-        * np.sqrt(2 * (v2 - 4.0) / (v1 * (v2 + v1 - 2.0)))
-    )
-    g1 = where(v2 > 6, g1, nan)
-    # g2 = 3/(2*v2-16)*(8+g1*g1*(v2-6))
-    g2 = 3 / (2.0 * v2 - 16) * (8 + g1 * g1 * (v2 - 6.0))
-    g2 = where(v2 > 8, g2, nan)
-    return mu, mu2, g1, g2
-
-
-# stats.distributions.f_gen._stats = f_stats
-stats.f.__class__._stats = f_stats
-
-
-# correct kurtosis by subtracting 3 (Fisher)
-# after this it matches halfnorm for arg close to zero
-def foldnorm_stats(self, c):
-    sqrt = np.sqrt
-    exp = np.exp
-    pi = np.pi
-
-    fac = special.erf(c / sqrt(2))
-    mu = sqrt(2.0 / pi) * exp(-0.5 * c * c) + c * fac
-    mu2 = c * c + 1 - mu * mu
-    c2 = c * c
-    g1 = sqrt(2 / pi) * exp(-1.5 * c2) * (4 - pi * exp(c2) * (2 * c2 + 1.0))
-    g1 += (
-        2
-        * c
-        * fac
-        * (
-            6 * exp(-c2)
-            + 3 * sqrt(2 * pi) * c * exp(-c2 / 2.0) * fac
-            + pi * c * (fac * fac - 1)
-        )
-    )
-    g1 /= pi * mu2**1.5
-
-    g2 = c2 * c2 + 6 * c2 + 3 + 6 * (c2 + 1) * mu * mu - 3 * mu**4
-    g2 -= (
-        4
-        * exp(-c2 / 2.0)
-        * mu
-        * (sqrt(2.0 / pi) * (c2 + 2) + c * (c2 + 3) * exp(c2 / 2.0) * fac)
-    )
-    g2 /= mu2**2.0
-    g2 -= 3.0
-    return mu, mu2, g1, g2
-
-
-# stats.distributions.foldnorm_gen._stats = foldnorm_stats
-stats.foldnorm.__class__._stats = foldnorm_stats
+def _name(dist):
+    # frozen distributions have no name
+    return dist.dist.name if hasattr(dist, "dist") else dist.name
 
 
 # -----------------------------
@@ -128,33 +63,22 @@ class Test_Transf2:
 
     def test_equivalent(self):
         xx, ppfq = self.xx, self.ppfq
-        for j, (d1, d2) in enumerate(self.dist_equivalents):
-            #            print d1.name
-            assert_almost_equal(d1.cdf(xx), d2.cdf(xx), err_msg="cdf" + d1.name)
-            assert_almost_equal(
-                d1.pdf(xx), d2.pdf(xx), err_msg="pdf " + d1.name + d2.name
-            )
-            assert_almost_equal(d1.sf(xx), d2.sf(xx), err_msg="sf " + d1.name + d2.name)
-            assert_almost_equal(
-                d1.ppf(ppfq), d2.ppf(ppfq), err_msg="ppq " + d1.name + d2.name
-            )
-            assert_almost_equal(
-                d1.isf(ppfq), d2.isf(ppfq), err_msg="isf " + d1.name + d2.name
-            )
+        for d1, d2 in self.dist_equivalents:
+            name = _name(d1) + _name(d2)
+            assert_almost_equal(d1.cdf(xx), d2.cdf(xx), err_msg="cdf" + name)
+            assert_almost_equal(d1.pdf(xx), d2.pdf(xx), err_msg="pdf " + name)
+            assert_almost_equal(d1.sf(xx), d2.sf(xx), err_msg="sf " + name)
+            assert_almost_equal(d1.ppf(ppfq), d2.ppf(ppfq), err_msg="ppq " + name)
+            assert_almost_equal(d1.isf(ppfq), d2.isf(ppfq), err_msg="isf " + name)
             self.d1 = d1
             self.d2 = d2
-            #            print d1, d2
-            #            print d1.moment(3)
-            #            print d2.moment(3)
             # work around bug#1293
             if hasattr(d2, "dist"):
                 d2mom = d2.dist.moment(3, *d2.args)
             else:
                 d2mom = d2.moment(3)
-            if j == 3:
-                print("now")
             assert_almost_equal(
-                d1.moment(3), d2mom, DECIMAL, err_msg="moment " + d1.name + d2.name
+                d1.moment(3), d2mom, DECIMAL, err_msg="moment " + name
             )
             # silence warnings in scipy, works for versions
             # after print changed to warning in scipy
@@ -166,12 +90,12 @@ class Test_Transf2:
             finally:
                 warnings.filters = orig_filter
             # stats(moments='k') prints warning for lognormalg
-            assert_almost_equal(s1[:2], s2[:2], err_msg="stats " + d1.name + d2.name)
+            assert_almost_equal(s1[:2], s2[:2], err_msg="stats " + name)
             assert_almost_equal(
                 s1[2:],
                 s2[2:],
                 decimal=2,  # lognorm for kurtosis
-                err_msg="stats " + d1.name + d2.name,
+                err_msg="stats " + name,
             )
 
     def test_equivalent_negsq(self):
@@ -180,8 +104,7 @@ class Test_Transf2:
 
         xx, nxx, ppfq = self.xx, self.nxx, self.ppfq
         d1, d2 = (negsquarenormalg, stats.chi2(1))
-        # print d1.name
-        assert_almost_equal(d1.cdf(nxx), 1 - d2.cdf(xx), err_msg="cdf" + d1.name)
+        assert_almost_equal(d1.cdf(nxx), 1 - d2.cdf(xx), err_msg="cdf" + _name(d1))
         assert_almost_equal(d1.pdf(nxx), d2.pdf(xx))
         assert_almost_equal(d1.sf(nxx), 1 - d2.sf(xx))
         assert_almost_equal(d1.ppf(ppfq), -d2.ppf(ppfq)[::-1])
@@ -191,5 +114,5 @@ class Test_Transf2:
             v * (-1) ** (i + 1) for i, v in enumerate(d2.stats(moments="mvsk"))
         ]
         assert_almost_equal(
-            d1.stats(moments="mvsk"), ch2oddneg, err_msg="stats " + d1.name + d2.name
+            d1.stats(moments="mvsk"), ch2oddneg, err_msg="stats " + _name(d1) + _name(d2)
         )

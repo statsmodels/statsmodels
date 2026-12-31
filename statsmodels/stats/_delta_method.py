@@ -7,17 +7,18 @@ License: BSD-3
 import numpy as np
 from scipy import stats
 
+from statsmodels.tools._decorators import _returns_python_scalars
+
 
 class NonlinearDeltaCov:
     """
     Asymptotic covariance by Deltamethod
 
-    The function is designed for 2d array, with rows equal to
-    the number of equations or constraints and columns equal to the number
-    of parameters. 1d params work by chance?
-
-    fun: R^{m*k} -> R^{m} where m is number of equations and k is
-    the number of parameters.
+    The function maps the parameters to the values of interest,
+    fun: R^{k} -> R^{m}, where k is the number of parameters and m is the
+    number of equations or constraints. It returns a scalar or a 1-D array
+    with m elements, and its Jacobian is a 2-D array with m rows and k
+    columns.
 
     equations follow Greene
 
@@ -32,9 +33,14 @@ class NonlinearDeltaCov:
     Parameters
     ----------
     func : callable, f(params)
-        Nonlinear function of the estimation parameters. The return of
-        the function can be vector valued, i.e., a 1-D array.
-    params : ndarray
+        Nonlinear function of the estimation parameters. It returns a scalar
+        or a 1-D array. `conf_int` and `summary` raise a ValueError if the
+        return has more dimensions.
+        `func` is called with `params` as given, also in the numerical
+        derivatives, which add a step to `params`. A pandas Series stays a
+        Series: select its elements by label or with ``iloc``, because
+        ``params[1]`` selects by label, not by position, in pandas 3.
+    params : ndarray or Series
         Parameters at which function `func` is evaluated.
     cov_params : ndarray
         Covariance matrix of the parameters `params`.
@@ -113,6 +119,7 @@ class NonlinearDeltaCov:
             predicted = predicted.squeeze()
         return predicted
 
+    @_returns_python_scalars
     def wald_test(self, value):
         """
         Joint hypothesis tests that H0: f(params) = value
@@ -139,9 +146,10 @@ class NonlinearDeltaCov:
         """
         # TODO: add use_t option or not?
         m = self.predicted()
-        v = self.cov()
+        # a scalar func has a scalar variance
+        v = np.atleast_2d(self.cov())
         df_constraints = np.size(m)
-        diff = m - value
+        diff = np.atleast_1d(m - value)
         lmstat = np.dot(np.dot(diff.T, np.linalg.inv(v)), diff)
         return lmstat, stats.chi2.sf(lmstat, df_constraints)
 
@@ -195,8 +203,6 @@ class NonlinearDeltaCov:
             lower, the second column contains all upper limits.
         """
 
-        # TODO: predicted and se as arguments to avoid duplicate calculations
-        # or leave unchanged?
         if not use_t:
             dist = stats.norm
             dist_args = ()
@@ -218,7 +224,11 @@ class NonlinearDeltaCov:
         upper = predicted + q * se
         ci = np.column_stack((lower, upper))
         if ci.shape[1] != 2:
-            raise RuntimeError("something wrong: ci not 2 columns")
+            raise ValueError(
+                "conf_int requires that func returns a scalar or a 1-D array. "
+                f"predicted has shape {np.shape(predicted)} and se has shape "
+                f"{np.shape(se)}."
+            )
         return ci
 
     def summary(self, xname=None, alpha=0.05, title=None, use_t=False,
@@ -259,11 +269,14 @@ class NonlinearDeltaCov:
         from statsmodels.stats.contrast import ContrastResults
         predicted = self.predicted()
         se = self.se_vectorized()
-        # TODO check shape for scalar case, ContrastResults requires iterable
         predicted = np.atleast_1d(predicted)
-        if predicted.ndim > 1:
-            predicted = predicted.squeeze()
         se = np.atleast_1d(se)
+        if predicted.ndim > 1 or (se.ndim > 1 and se.size > 1):
+            raise ValueError(
+                "summary requires that func returns a scalar or a 1-D array. "
+                f"predicted has shape {predicted.shape} and se has shape "
+                f"{se.shape}."
+            )
 
         statistic = predicted / se
         if use_t:

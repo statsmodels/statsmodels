@@ -42,7 +42,7 @@ def load():
 
 def load_pandas():
     """
-    Load the strikes data and return a Dataset class instance.
+    Load the data and return a Dataset class instance.
 
     Returns
     -------

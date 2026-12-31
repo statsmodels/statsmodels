@@ -1,0 +1,8 @@
+- ``cdf``, ``pdf`` and ``logpdf`` of the copulas (``ClaytonCopula``,
+  ``FrankCopula``, ``GumbelCopula``, ``GaussianCopula``, ``StudentTCopula`` and
+  ``ExtremeValueCopula``) and of ``CopulaDistribution``, ``fit_corr_param`` of
+  the copulas, ``ECDF`` evaluated at a DataFrame, and ``cdf`` and ``pdf`` of
+  ``BernsteinDistribution`` and ``BernsteinDistributionBV`` accept pandas data
+  with nullable dtypes (such as ``Float64``, ``Int64`` and pyarrow dtypes) and
+  treat missing values (``pd.NA``) like NaN; they raised ``TypeError`` or
+  returned object arrays before. :issue:`12267`, :pr:`12313`

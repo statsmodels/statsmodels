@@ -1,0 +1,6 @@
+- The default start of maximum likelihood estimation in
+  :class:`~statsmodels.multivariate.factor.Factor`, the principal axis
+  solution, now uses the model's ``smc``: with ``smc=False`` its iterations
+  start from communalities of one, as ``method="pa"`` does. Before, they always
+  started from the squared multiple correlations. Results with ``smc=False``
+  can change; those with ``smc=True`` do not. :pr:`12405`

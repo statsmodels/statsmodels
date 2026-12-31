@@ -1,0 +1,4 @@
+- ``MixedLM`` and ``MixedLM.from_formula`` raise a ``ValueError`` if
+  ``groups`` does not have one entry per observation. A shorter ``groups``
+  was accepted and the observations without a group were dropped silently,
+  and a longer one raised an ``IndexError``. :issue:`6875`, :pr:`11925`

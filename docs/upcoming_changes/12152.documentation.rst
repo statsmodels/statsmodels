@@ -1,0 +1,5 @@
+- The GAM guide now shows how to use ``knot_kwds`` in ``BSplines`` to widen
+  the prediction range for one variable while keeping the default knots for
+  another. The example distinguishes prediction beyond the observed data
+  from extrapolation beyond the outermost knots. :issue:`7484`, :issue:`7808`,
+  :pr:`12152`

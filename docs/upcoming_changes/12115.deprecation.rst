@@ -1,0 +1,6 @@
+- ``compute_all_knots``, ``make_bsplines_basis`` and ``make_poly_basis`` of
+  ``statsmodels.gam.smooth_basis`` and ``BasePenaltiesPathCV`` of
+  ``statsmodels.gam.gam_cross_validation`` are not used by statsmodels and
+  warn with a ``FutureWarning``. They will be removed after statsmodels 0.18
+  is released; use ``BSplines``, ``PolynomialSmoother`` and
+  ``MultivariateGAMCVPath``. :pr:`12115`

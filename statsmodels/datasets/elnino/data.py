@@ -24,14 +24,15 @@ NOAA.
 
 NOTE = """::
 
-    Number of Observations - 61 x 12
+    Number of Observations - 61 (one row for each year, 1950 - 2010)
 
-    Number of Variables - 1
+    Number of Variables - 13
 
     Variable name definitions::
 
-        TEMPERATURE - average sea surface temperature in degrees Celsius
-                      (12 columns, one per month).
+        YEAR      - the year
+        JAN - DEC - average sea surface temperature in degrees Celsius,
+                    one column for each month.
 """
 
 

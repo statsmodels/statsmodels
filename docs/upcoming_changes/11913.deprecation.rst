@@ -1,0 +1,4 @@
+- ``NdKernel`` and the methods ``smooth``, ``smoothvar``, ``smoothconf``,
+  ``in_domain`` and ``Biweight.smoothconf_`` of the kernels in
+  ``statsmodels.sandbox.nonparametric.kernels`` are not used by statsmodels
+  and are deprecated; they will be removed in statsmodels 0.18.0. :pr:`11913`

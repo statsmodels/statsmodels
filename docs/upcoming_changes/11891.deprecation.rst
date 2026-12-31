@@ -1,0 +1,5 @@
+- All names of ``statsmodels.sandbox.stats.multicomp`` but
+  ``MultiComparison``, ``TukeyHSDResults`` and ``tukeyhsd``, and
+  ``MultiComparison.getranks`` and ``kruskal``, are deprecated and will be
+  removed in statsmodels 0.18.0; the warnings name the replacements.
+  ``Tukeythreegene2``, which always raised, is removed. :pr:`11891`

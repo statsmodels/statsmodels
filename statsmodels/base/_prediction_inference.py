@@ -10,7 +10,9 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from statsmodels.tools.validation import float_like, string_like
+from statsmodels.base.model import _exog_is_one_column, _exog_row_labels
+from statsmodels.tools._validation import array_like, float_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 # this is similar to ContrastResults after t_test, partially copied, adjusted
@@ -61,8 +63,8 @@ class PredictionResultsBase:
         ----------
         value : array_like, optional
             Value under the null hypothesis.
-        alternative : str, optional
-            'two-sided', 'larger', 'smaller'.
+        alternative : {"two-sided", "larger", "smaller"}, optional
+            The alternative hypothesis. The default is "two-sided".
 
         Returns
         -------
@@ -84,7 +86,7 @@ class PredictionResultsBase:
                 "l": "larger",
                 "s": "smaller",
             },
-            removed_after="0.16",
+            removed_after="0.17",
         )
         # assumes symmetric distribution
         stat = (self.predicted - value) / self.se
@@ -108,10 +110,7 @@ class PredictionResultsBase:
         q = self.dist.ppf(1 - alpha / 2.0, *dist_args)
         lower = center - q * se
         upper = center + q * se
-        ci = np.column_stack((lower, upper))
-        # if we want to stack at a new last axis, for lower.ndim > 1
-        # np.concatenate((lower[..., None], upper[..., None]), axis=-1)
-        return ci
+        return np.stack((np.atleast_1d(lower), np.atleast_1d(upper)), axis=-1)
 
     def conf_int(self, *, alpha=0.05, **kwds):
         """Confidence interval for the predicted value
@@ -123,7 +122,7 @@ class PredictionResultsBase:
         used if ``use_t`` is False and for results based on the delta method
         (for example with ``average=True``).
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.
@@ -139,9 +138,15 @@ class PredictionResultsBase:
 
         Returns
         -------
-        ci : ndarray, (k_constraints, 2)
-            The array has the lower and the upper limit of the confidence
-            interval in the columns.
+        ci : ndarray
+            Array of shape (n, 2) with the lower and the upper limit of the
+            confidence interval of each of the n predictions in the columns.
+            If the predictions have shape (n, m), for example the
+            probabilities of m values, then the shape is (n, m, 2).
+
+            .. versionchanged:: 0.16.0
+
+               The shape was (n, 2 * m) for predictions of shape (n, m).
         """
 
         ci = self._conf_int_generic(
@@ -162,23 +167,73 @@ class PredictionResultsBase:
         -------
         DataFrame
             A DataFrame with columns 'predicted', 'se', 'ci_lower', 'ci_upper'.
+            If the predictions have shape (n, m), for example the
+            probabilities of m values, then it has n * m rows and a MultiIndex
+            with the row and the value, or its position if it is not known.
+
+            .. versionchanged:: 0.16.0
+
+               Predictions of shape (n, m) are supported. They raised.
         """
         ci = self.conf_int(alpha=alpha)
         to_include = {}
-        to_include["predicted"] = self.predicted
-        to_include["se"] = self.se
-        to_include["ci_lower"] = ci[:, 0]
-        to_include["ci_upper"] = ci[:, 1]
+        to_include["predicted"] = np.ravel(self.predicted)
+        to_include["se"] = np.ravel(self.se)
+        to_include["ci_lower"] = np.ravel(ci[..., 0])
+        to_include["ci_upper"] = np.ravel(ci[..., 1])
 
         self.table = to_include
-        # pandas dict does not handle 2d_array
-        # data = np.column_stack(list(to_include.values()))
-        # names = ....
-        res = pd.DataFrame(to_include, index=self.row_labels, columns=to_include.keys())
+        index = self.row_labels
+        if np.ndim(self.predicted) == 2:
+            nobs, k_values = self.predicted.shape
+            values = getattr(self, "column_labels", None)
+            index = pd.MultiIndex.from_product(
+                (
+                    range(nobs) if index is None else index,
+                    range(k_values) if values is None else values,
+                )
+            )
+        res = pd.DataFrame(to_include, index=index, columns=to_include.keys())
         return res
 
 
+def _order_limits(ci, deriv):
+    """Interchange the transformed limits where the transformation decreases"""
+    decreasing = np.asarray(deriv) < 0
+    return np.where(decreasing[:, None], ci[:, ::-1], ci)
+
+
 class PredictionResultsMonotonic(PredictionResultsBase):
+    """
+    Prediction results of a monotonic transformation of a linear predictor
+
+    The confidence intervals can be computed by transforming the endpoints
+    of the confidence interval of the linear predictor, or by the delta
+    method.
+
+    Parameters
+    ----------
+    predicted : ndarray
+        The predicted values.
+    var_pred : ndarray
+        The variance of the predicted values, based on the delta method.
+    linpred : ndarray, optional
+        The linear predictor.
+    linpred_se : ndarray, optional
+        The standard error of the linear predictor.
+    func : callable, optional
+        The monotonic function that maps the linear predictor to the
+        predicted values, for example the inverse of a link function.
+    deriv : callable, optional
+        The derivative of `func`.
+    df : int, optional
+        The degrees of freedom of the t distribution.
+    dist : {"norm", "t"}, optional
+        The distribution of the test statistics and confidence intervals. The
+        default is the normal distribution.
+    row_labels : list of str, optional
+        Labels of the predictions.
+    """
 
     def __init__(
         self,
@@ -239,10 +294,16 @@ class PredictionResultsMonotonic(PredictionResultsBase):
         for example) and ``df_resid`` otherwise. The normal distribution is
         used if ``use_t`` is False.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.
+
+        .. versionchanged:: 0.16.0
+
+           The limits are in increasing order if the prediction decreases with
+           the linear predictor, as with the inverse power link. Before, the
+           lower and the upper limit were interchanged.
 
         Parameters
         ----------
@@ -262,14 +323,14 @@ class PredictionResultsMonotonic(PredictionResultsBase):
 
         Returns
         -------
-        ci : ndarray, (k_constraints, 2)
-            The array has the lower and the upper limit of the confidence
-            interval in the columns.
+        ci : ndarray
+            Array of shape (n, 2) with the lower and the upper limit of the
+            confidence interval of each of the n predictions in the columns.
         """
         method = string_like(
             method, "method", options=("endpoint", "delta"), lower=False
         )
-        tmp = np.linspace(0, 1, 6)
+        tmp = np.linspace(0.1, 1, 6)
         # TODO: drop check?
         is_linear = (self.func(tmp) == tmp).all()
         if method == "endpoint" and not is_linear:
@@ -277,6 +338,8 @@ class PredictionResultsMonotonic(PredictionResultsBase):
                 self.linpred, self.linpred_se, alpha, dist_args=self.dist_args
             )
             ci = self.func(ci_linear)
+            if self.deriv is not None:
+                ci = _order_limits(ci, self.deriv(self.linpred))
         elif method == "delta" or is_linear:
             ci = self._conf_int_generic(
                 self.predicted, self.se, alpha, dist_args=self.dist_args
@@ -290,8 +353,9 @@ class PredictionResultsDelta(PredictionResultsBase):
 
     def __init__(self, results_delta, **kwds):
 
-        predicted = results_delta.predicted()
-        var_pred = results_delta.var()
+        predicted = np.atleast_1d(results_delta.predicted())
+        # predicted drops axes of length 1 that var can keep
+        var_pred = np.reshape(results_delta.var(), predicted.shape)
 
         super().__init__(predicted, var_pred, **kwds)
 
@@ -360,10 +424,16 @@ class PredictionResultsMean(PredictionResultsBase):
         for example) and ``df_resid`` otherwise. The normal distribution is
         used if ``use_t`` is False.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.
+
+        .. versionchanged:: 0.16.0
+
+           The limits are in increasing order if the prediction decreases with
+           the linear predictor, as with the inverse power link. Before, the
+           lower and the upper limit were interchanged.
 
         Parameters
         ----------
@@ -374,7 +444,8 @@ class PredictionResultsMean(PredictionResultsBase):
             If method is "delta", then the delta-method is used. The confidence
             interval in this case might reach outside the range of the
             prediction, for example probabilities larger than one or smaller
-            than zero.
+            than zero. "delta" is always used if a prediction depends on more
+            than one linear predictor, as the probabilities of ``NominalGEE``.
         alpha : float, optional
             The significance level for the confidence interval.
             ie., The default `alpha` = .05 returns a 95% confidence interval.
@@ -383,9 +454,9 @@ class PredictionResultsMean(PredictionResultsBase):
 
         Returns
         -------
-        ci : ndarray, (k_constraints, 2)
-            The array has the lower and the upper limit of the confidence
-            interval in the columns.
+        ci : ndarray
+            Array of shape (n, 2) with the lower and the upper limit of the
+            confidence interval of each of the n predictions in the columns.
         """
         method = string_like(
             method, "method", options=("endpoint", "delta"), lower=False
@@ -394,11 +465,18 @@ class PredictionResultsMean(PredictionResultsBase):
         if not 0 < alpha < 1:
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
-        tmp = np.linspace(0, 1, 6)
-        is_linear = (self.link.inverse(tmp) == tmp).all()
+        if self.link is None:
+            # there is no endpoint transformation
+            method, is_linear = "delta", False
+        else:
+            tmp = np.linspace(0.1, 1, 6)
+            is_linear = (self.link.inverse(tmp) == tmp).all()
         if method == "endpoint" and not is_linear:
             ci_linear = self.linpred.conf_int(alpha=alpha, obs=False)
-            ci = self.link.inverse(ci_linear)
+            ci = _order_limits(
+                self.link.inverse(ci_linear),
+                self.link.inverse_deriv(self.linpred.predicted),
+            )
         elif method == "delta" or is_linear:
             se = self.se_mean
             q = self.dist.ppf(1 - alpha / 2.0, *self.dist_args)
@@ -468,6 +546,13 @@ def _get_exog_predict(self, exog=None, transform=True, row_labels=None):
     """
 
     # prepare exog and row_labels, based on base Results.predict
+    if not (transform and hasattr(self.model, "formula")):
+        # the formula matches the columns by name
+        from statsmodels.base.model import _match_predict_exog
+
+        exog = _match_predict_exog(
+            self.model, exog, f"{type(self).__name__}.get_prediction"
+        )
     if transform and hasattr(self.model, "formula") and exog is not None:
         from statsmodels.formula._manager import FormulaManager
 
@@ -478,14 +563,12 @@ def _get_exog_predict(self, exog=None, transform=True, row_labels=None):
 
     if exog is not None:
         if row_labels is None:
-            row_labels = getattr(exog, "index", None)
-            if callable(row_labels):
-                row_labels = None
+            row_labels = _exog_row_labels(
+                exog, one_row=not _exog_is_one_column(self.model)
+            )
 
-        exog = np.asarray(exog)
-        if exog.ndim == 1 and (
-            self.model.exog.ndim == 1 or self.model.exog.shape[1] == 1
-        ):
+        exog = array_like(exog, "exog", dtype=np.floating)
+        if exog.ndim == 1 and _exog_is_one_column(self.model):
             exog = exog[:, None]
         exog = np.atleast_2d(exog)  # needed in count model shape[1]
     else:
@@ -494,6 +577,20 @@ def _get_exog_predict(self, exog=None, transform=True, row_labels=None):
         if row_labels is None:
             row_labels = getattr(self.model.data, "row_labels", None)
     return exog, row_labels
+
+
+def _match_pred_kwds(self, pred_kwds, exog):
+    # offset and exposure are matched to the rows of exog as given, or of the
+    # model without exog, except for models created from a formula
+    if not pred_kwds or hasattr(self.model, "formula"):
+        return pred_kwds
+    from statsmodels.base.model import _match_predict_rows, _predict_row_labels
+
+    return _match_predict_rows(
+        pred_kwds,
+        _predict_row_labels(self.model, exog),
+        f"{type(self).__name__}.get_prediction",
+    )
 
 
 def get_prediction_glm(
@@ -517,7 +614,7 @@ def get_prediction_glm(
         the stored offset and exposure are not used unless they are
         passed explicitly.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Without exog, the stored offset and exposure are now used.
     transform : bool, optional
@@ -551,6 +648,7 @@ def get_prediction_glm(
     # prepare exog and row_labels, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
+    exog_given = exog
     exog, row_labels = _get_exog_predict(
         self,
         exog=exog,
@@ -560,6 +658,7 @@ def get_prediction_glm(
 
     if pred_kwds is None:
         pred_kwds = {}
+    pred_kwds = _match_pred_kwds(self, pred_kwds, exog_given)
 
     predicted_mean = self.model.predict(
         self.params, None if use_model_exog else exog, **pred_kwds
@@ -567,8 +666,20 @@ def get_prediction_glm(
 
     covb = self.cov_params()
 
-    link_deriv = self.model.family.link.inverse_deriv(linpred.predicted_mean)
-    var_pred_mean = link_deriv**2 * (exog * np.dot(covb, exog.T).T).sum(1)
+    if getattr(self.model, "_use_endpoint", True):
+        link_deriv = self.model.family.link.inverse_deriv(linpred.predicted_mean)
+        var_pred_mean = link_deriv**2 * (exog * np.dot(covb, exog.T).T).sum(1)
+    else:
+        # the mean of a row depends on the linear predictors of several rows, and
+        # there is no endpoint transformation
+        lin_pred = self.model.predict(
+            self.params,
+            None if use_model_exog else exog,
+            **{**pred_kwds, "which": "linear"},
+        )
+        deriv = self.model.mean_deriv(exog, lin_pred)
+        var_pred_mean = (deriv * np.dot(covb, deriv.T).T).sum(1)
+        link = None
     var_resid = self.scale  # self.mse_resid / weights
 
     # TODO: check that we have correct scale, Refactor scale #???
@@ -579,7 +690,7 @@ def get_prediction_glm(
     dist = ["norm", "t"][self.use_t]
     # same df as conf_int, e.g. n_groups - 1 with cluster robust cov_type
     df = getattr(self, "df_resid_inference", self.df_resid)
-    if linpred is None:
+    if linpred is None and link is not None:
         linpred = self.get_prediction_linear(
             exog=exog, transform=transform, row_labels=row_labels, pred_kwds=pred_kwds
         )
@@ -611,7 +722,7 @@ def get_prediction_linear(
         the stored offset and exposure are not used unless they are
         passed explicitly.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Without exog, the stored offset and exposure are now used.
     transform : bool, optional
@@ -628,9 +739,16 @@ def get_prediction_linear(
         Some models can take additional keyword arguments, such as offset or
         additional exog in multi-part models.
         See the predict method of the model for the details.
-    index : slice or array-index, optional
+    index : array_like of int, optional
         Is used to select rows and columns of cov_params, if the prediction
-        function only depends on a subset of parameters.
+        function only depends on a subset of parameters. If None, the first
+        ``exog.shape[1]`` parameters are selected when there are more
+        parameters than columns of exog, and all parameters otherwise. Hurdle
+        models select the parameters of the count model.
+
+        .. versionchanged:: 0.16.0
+
+           `index` is used. Before, it was replaced by the default.
 
     Returns
     -------
@@ -643,6 +761,7 @@ def get_prediction_linear(
     # prepare exog and row_labels, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
+    exog_given = exog
     exog, row_labels = _get_exog_predict(
         self,
         exog=exog,
@@ -652,13 +771,14 @@ def get_prediction_linear(
 
     if pred_kwds is None:
         pred_kwds = {}
+    pred_kwds = _match_pred_kwds(self, pred_kwds, exog_given)
 
     k1 = exog.shape[1]
-    if len(self.params) > k1:
+    if index is None and len(self.params) > k1:
         # TODO: we allow endpoint transformation only for the first link
-        index = np.arange(k1)
-    else:
-        index = None
+        # the linear predictor of a hurdle model is the one of the count
+        # model, whose parameters follow those of the zero model
+        index = getattr(self.model, "_k_zero", 0) + np.arange(k1)
     # get linear prediction and standard errors
     covb = self.cov_params(column=index)
     var_pred = (exog * np.dot(covb, exog.T).T).sum(1)
@@ -698,7 +818,7 @@ def get_prediction_monotonic(
         the stored offset and exposure are not used unless they are
         passed explicitly.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Without exog, the stored offset and exposure are now used.
     transform : bool, optional
@@ -733,6 +853,7 @@ def get_prediction_monotonic(
     # prepare exog and row_labels, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
+    exog_given = exog
     exog, row_labels = _get_exog_predict(
         self,
         exog=exog,
@@ -742,6 +863,7 @@ def get_prediction_monotonic(
 
     if pred_kwds is None:
         pred_kwds = {}
+    pred_kwds = _match_pred_kwds(self, pred_kwds, exog_given)
 
     if link is None:
         link = self.model.family.link
@@ -799,7 +921,7 @@ def get_prediction_delta(
         the stored offset and exposure are not used unless they are
         passed explicitly.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Without exog, the stored offset and exposure are now used.
     which : str, optional
@@ -811,6 +933,11 @@ def get_prediction_delta(
         observation is used.
         If average is False, then the results are the predictions for all
         observations, i.e., same length as ``exog``.
+
+        .. versionchanged:: 0.16.0
+
+           The average of a statistic with one value for each
+           observation has shape (1,). It was a scalar.
     agg_weights : ndarray, optional
         Aggregation weights, only used if average is True.
         The weights are not normalized.
@@ -822,8 +949,8 @@ def get_prediction_delta(
         their original form. Otherwise, you'd need to log the data
         first.
     row_labels : list of str, optional
-        If row_labels are provided, then they will replace the generated
-        labels.
+        The labels of the predictions, which are the index of
+        ``summary_frame``. They are not used if average is True.
     pred_kwds : dict, optional
         Some models can take additional keyword arguments, such as offset or
         additional exog in multi-part models.
@@ -837,15 +964,14 @@ def get_prediction_delta(
         tables for the prediction of the mean and of new observations.
     """
 
-    # prepare exog and row_labels, based on base Results.predict
+    # prepare exog, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
     use_model_exog = exog is None
+    exog_given = exog
     exog, row_labels = _get_exog_predict(
-        self,
-        exog=exog,
-        transform=transform,
-        row_labels=row_labels,
+        self, exog=exog, transform=transform, row_labels=row_labels
     )
+    pred_kwds = _match_pred_kwds(self, pred_kwds, exog_given)
     if agg_weights is None:
         agg_weights = np.array(1.0)
 
@@ -861,7 +987,13 @@ def get_prediction_delta(
 
     nlpm = self._get_wald_nonlinear(f_pred)
     # TODO: currently returns NonlinearDeltaCov
-    res = PredictionResultsDelta(nlpm)
+    # the average is not a prediction for each row
+    y_values = pred_kwds.get("y_values")
+    res = PredictionResultsDelta(
+        nlpm,
+        row_labels=None if average else row_labels,
+        column_labels=None if y_values is None else np.ravel(y_values),
+    )
     return res
 
 
@@ -876,7 +1008,7 @@ def get_prediction(
     pred_kwds=None,
 ):
     """
-    Compute prediction results when endpoint transformation is valid.
+    Compute prediction results for the statistic given by `which`.
 
     Parameters
     ----------
@@ -887,7 +1019,7 @@ def get_prediction(
         the stored offset and exposure are not used unless they are
         passed explicitly.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Without exog, the stored offset and exposure are now used.
     transform : bool, optional
@@ -910,6 +1042,11 @@ def get_prediction(
         over observation is used.
         If average is False, then the results are the predictions for all
         observations, i.e., same length as ``exog``.
+
+        .. versionchanged:: 0.16.0
+
+           The average of a statistic with one value for each
+           observation has shape (1,). It was a scalar.
     agg_weights : ndarray, optional
         Aggregation weights, only used if average is True.
         The weights are not normalized.
@@ -936,12 +1073,21 @@ def get_prediction(
     ``df_resid`` otherwise. They use the normal distribution if ``use_t`` is
     False, if ``average`` is True and if ``which`` is not "mean" or "linear".
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The t distribution uses ``df_resid_inference`` instead of ``df_resid``
        if the results have it.
+
+    .. versionchanged:: 0.16.0
+
+       ``transform`` and ``row_labels`` are used for every ``which``. They were
+       ignored if ``which`` was not "mean" or "linear", and ``summary_frame``
+       did not have the row labels of ``exog``.
     """
     use_endpoint = getattr(self.model, "_use_endpoint", True)
+    # the mean of truncated and hurdle models is not the inverse link of one
+    # linear predictor
+    mean_by_delta = getattr(self.model, "_mean_by_delta", False)
 
     if which == "linear":
         res = get_prediction_linear(
@@ -952,9 +1098,41 @@ def get_prediction(
             pred_kwds=pred_kwds,
         )
 
+    elif (which == "mean") and mean_by_delta and (average is False):
+        _, row_labels = _get_exog_predict(
+            self, exog=exog, transform=transform, row_labels=row_labels
+        )
+        mean = get_prediction_delta(
+            self,
+            exog=exog,
+            which=which,
+            transform=transform,
+            row_labels=row_labels,
+            pred_kwds=pred_kwds,
+        )
+        res = PredictionResultsBase(
+            mean.predicted,
+            mean.var_pred,
+            df=getattr(self, "df_resid_inference", self.df_resid),
+            dist=["norm", "t"][self.use_t],
+            row_labels=mean.row_labels,
+        )
+
     elif (which == "mean") and (use_endpoint is True) and (average is False):
         # endpoint transformation
-        k1 = self.model.exog.shape[1]
+        if exog is None:
+            k1 = self.model.exog.shape[1]
+        else:
+            # the columns of exog, which do not need the exog of the model
+            # that remove_data deletes
+            # offset and exposure are matched to exog before it becomes an
+            # array
+            pred_kwds = _match_pred_kwds(self, pred_kwds, exog)
+            exog, row_labels = _get_exog_predict(
+                self, exog=exog, transform=transform, row_labels=row_labels
+            )
+            transform = False
+            k1 = exog.shape[1]
         if len(self.params) > k1:
             # TODO: we allow endpoint transformation only for the first link
             index = np.arange(k1)
@@ -972,7 +1150,10 @@ def get_prediction(
             # defaulting to log link for count models
             import warnings
 
-            warnings.warn("using default log-link in get_prediction", stacklevel=2)
+            warnings.warn(
+                "using default log-link in get_prediction",
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
             from statsmodels.genmod.families import links
 
             link = links.Log()
@@ -986,6 +1167,23 @@ def get_prediction(
             index=index,
         )
 
+    elif (which == "mean") and (average is False):
+        # delta method, the endpoint transformation is not valid
+        mean = get_prediction_glm(
+            self,
+            exog=exog,
+            transform=transform,
+            row_labels=row_labels,
+            pred_kwds=pred_kwds,
+        )
+        res = PredictionResultsBase(
+            mean.predicted,
+            mean.var_pred,
+            df=mean.df,
+            dist=["norm", "t"][self.use_t],
+            row_labels=mean.row_labels,
+        )
+
     else:
         # which is not mean or linear, or we need averaging
         res = get_prediction_delta(
@@ -994,6 +1192,8 @@ def get_prediction(
             which=which,
             average=average,
             agg_weights=agg_weights,
+            transform=transform,
+            row_labels=row_labels,
             pred_kwds=pred_kwds,
         )
 
@@ -1018,25 +1218,35 @@ def params_transform_univariate(
     cov_params : ndarray
         Covariance matrix of the parameter estimates.
     link : instance of link function, optional
-        The link function used to transform the parameters. If neither
-        link nor transform are provided, the log link is used.
+        The link function whose inverse transforms the parameters, for
+        example ``links.Log()`` for ``exp(params)``. If neither `link` nor
+        `transform` is provided, the log link is used.
     transform : instance of link function, optional
         Alias for `link`. Not used if `link` is provided.
+
+        .. versionchanged:: 0.16.0
+
+           `transform` is used if `link` is None. Before, it was ignored,
+           and `transform` without `link` raised AttributeError.
     row_labels : list of str, optional
         If row_labels are provided, then they will replace the generated
-        labels.
+        labels. If None and `params` has an index, such as a pandas Series,
+        then its index is used.
 
     Returns
     -------
     PredictionResultsMean
-        The transformed prediction results instance that can be used to
-        calculate confidence intervals for the transformed parameters.
+        The transformed parameters ``link.inverse(params)``, their standard
+        errors by the delta method, and confidence intervals that transform
+        the endpoints of the confidence intervals of `params` based on the
+        normal distribution.
     """
 
     from statsmodels.genmod.families import links
 
-    if link is None and transform is None:
-        link = links.Log()
+    if link is None:
+        # transform is an alias of link
+        link = links.Log() if transform is None else transform
 
     if row_labels is None and hasattr(params, "index"):
         row_labels = params.index

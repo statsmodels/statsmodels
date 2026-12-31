@@ -88,16 +88,6 @@ class TVPVAR(mlemodel.MLEModel):
         self._state_cov_slice = np.s_[-self.k_states:]
         self._state_cov_ix = ("state_cov",) + np.diag_indices(self.k_states)
 
-    @property
-    def state_names(self):
-        state_names = []
-        for i in range(self.k_endog):
-            endog_name = self.endog_names[i]
-            state_names += [f"intercept.{endog_name}"]
-            state_names += [f"L1.{other_name}->{endog_name}"
-                            for other_name in self.endog_names]
-        return state_names
-
     def update_direct(self, obs_cov, state_cov_diag):
         self["obs_cov"] = obs_cov
         self[self._state_cov_ix] = state_cov_diag

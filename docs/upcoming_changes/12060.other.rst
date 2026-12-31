@@ -1,0 +1,3 @@
+- ``get_rdataset`` works in Pyodide in a browser, for example in JupyterLite,
+  where it raised ``URLError``. There the files are downloaded with the
+  browser's ``XMLHttpRequest``. :pr:`12060`

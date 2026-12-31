@@ -10,9 +10,11 @@ on:
 env:
   OPENBLAS_NUM_THREADS: 1
 
+# Pull requests: a new commit cancels the running jobs. main: a run that has
+# started finishes, and only the newest waiting run is kept.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
 
@@ -37,12 +39,12 @@ jobs:
         with:
           python-version: "3.13"
           cache: "pip"
+          cache-dependency-path: pyproject.toml
 
       - name: Install build and test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-          python -m pip install -r requirements-dev.txt
+          python -m pip install --group dev
 
       - name: Install statsmodels (editable)
         run: python -m pip install --no-build-isolation --editable .

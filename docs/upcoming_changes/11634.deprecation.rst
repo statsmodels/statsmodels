@@ -1,0 +1,4 @@
+- ``maxabs`` and ``maxabsrel`` of ``statsmodels.miscmodels.count`` are
+  deprecated and will be removed after statsmodels 0.18 is released. Use
+  :func:`~statsmodels.tools.eval_measures.maxabs` for ``maxabs``, and
+  ``np.max(np.abs(arr2 / arr1 - 1))`` for ``maxabsrel``. :pr:`11634`

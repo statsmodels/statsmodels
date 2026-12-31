@@ -1,0 +1,4 @@
+- ``two_fold_type="nuemark"`` of ``OaxacaBlinder.two_fold``, a misspelling
+  of "neumark", warns with a FutureWarning and will be removed after
+  statsmodels 0.18 is released. Use "neumark", which selects the same
+  decomposition. :pr:`12266`
