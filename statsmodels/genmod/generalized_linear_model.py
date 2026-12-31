@@ -2524,13 +2524,6 @@ class GLM(base.LikelihoodModel):
             # estimated. The results do not use this scale.
             self.scale = np.nan
 
-        if not result.converged:
-            warnings.warn(
-                "Regularized fitting did not converge",
-                ConvergenceWarning,
-                stacklevel=_stacklevel_outside_statsmodels(),
-            )
-
         return result
 
     def _regularized_start_params(self):

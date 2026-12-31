@@ -2010,3 +2010,21 @@ def test_results_labels_pickle():
     loaded = pickle.loads(pickle.dumps(res))
     assert_series_equal(loaded.params, res.params)
     assert_series_equal(loaded.bse, res.bse)
+
+
+@pytest.mark.parametrize("model", [PHReg, ConditionalLogit])
+def test_fit_regularized_not_converged_warns(model):
+    rng = np.random.default_rng(20261231)
+    exog = rng.standard_normal((60, 3))
+    exog[:, 1] += 3 * exog[:, 0]
+    if model is PHReg:
+        mod = PHReg(rng.exponential(np.exp(-exog[:, 0] / 4)), exog)
+    else:
+        endog = (exog[:, 0] + rng.standard_normal(60) > 0).astype(int)
+        mod = ConditionalLogit(endog, exog, groups=np.repeat(np.arange(15), 4))
+
+    with pytest.warns(ConvergenceWarning, match="did not converge") as record:
+        res = mod.fit_regularized(alpha=0.01, maxiter=1)
+
+    assert not res.converged
+    assert record[0].filename == __file__

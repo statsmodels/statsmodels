@@ -44,6 +44,7 @@ from statsmodels.regression.linear_model import (
 from statsmodels.regression.quantile_regression import QuantReg
 from statsmodels.tools.numdiff import approx_hess
 from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
     InvalidTestWarning,
     MissingDataError,
     SingularMatrixWarning,
@@ -5516,3 +5517,64 @@ def test_compare_f_test_same_model():
     assert np.isnan(f_value)
     assert np.isnan(p_value)
     assert df_diff == 0
+
+
+@pytest.mark.parametrize(
+    "dataset, endog_name, names, L1_wt, desired",
+    [
+        (
+            "macrodata",
+            "realcons",
+            ["realgdp", "realdpi", "realinv", "realgovt", "tbilrate", "unemp"],
+            0.5,
+            [
+                0.32600674337704,
+                0.34366525377224,
+                0.20893011761417,
+                0.06829556205165,
+                0.0,
+                0.0,
+            ],
+        ),
+        (
+            "longley",
+            "TOTEMP",
+            ["GNPDEFL", "GNP", "UNEMP", "ARMED", "POP", "YEAR"],
+            1.0,
+            [0.0, 0.88355161117967, 0.0, 0.0, 0.0, 0.0],
+        ),
+    ],
+    ids=["macrodata", "longley"],
+)
+def test_fit_regularized_correlated_regressors(
+    dataset, endog_name, names, L1_wt, desired
+):
+    # Coordinate descent stopped after 50 iterations, without a warning, far
+    # from the estimates. desired is from R 4.6.2, glmnet 5.2,
+    # glmnet(X, y, alpha=L1_wt, lambda=0.1, standardize=FALSE,
+    # intercept=FALSE, control=list(thresh=1e-20))
+    from statsmodels import datasets
+
+    data = getattr(datasets, dataset).load_pandas().data
+    data = data[[endog_name, *names]]
+    data = (data - data.mean()) / data.std(ddof=0)
+
+    mod = OLS(data[endog_name], data[names])
+    res = mod.fit_regularized(alpha=0.1, L1_wt=L1_wt)
+
+    assert res.converged
+    assert_allclose(res.params, desired, rtol=1e-6)
+
+
+@pytest.mark.parametrize("model", [OLS, WLS, GLS])
+def test_fit_regularized_not_converged_warns(model):
+    rng = np.random.default_rng(20261231)
+    exog = rng.standard_normal((50, 3))
+    exog[:, 1] += 3 * exog[:, 0]
+    endog = exog @ [1.0, 1.0, 1.0] + rng.standard_normal(50)
+
+    with pytest.warns(ConvergenceWarning, match="did not converge") as record:
+        model(endog, exog).fit_regularized(alpha=0.1, maxiter=2)
+
+    assert len(record) == 1
+    assert record[0].filename == __file__

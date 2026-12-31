@@ -205,7 +205,14 @@ _fit_regularized_doc = r"""
         The elastic_net method uses the following keyword arguments:
 
         maxiter : int
-            Maximum number of iterations
+            Maximum number of iterations, each of which updates every
+            coefficient once. The default is 1000. A ConvergenceWarning is
+            issued if the estimates have not converged after them.
+
+            .. versionchanged:: 0.16.0
+
+               The default was 50, after which the fit often stopped far from
+               the estimates, without a warning, if regressors are correlated.
         cnvrg_tol : float
             Convergence threshold for line searches
         zero_tol : float
@@ -2014,7 +2021,7 @@ class OLS(WLS):
         )
 
         # Set default parameters.
-        defaults = {"maxiter": 50, "cnvrg_tol": 1e-10, "zero_tol": 1e-8}
+        defaults = {"maxiter": 1000, "cnvrg_tol": 1e-10, "zero_tol": 1e-8}
         defaults.update(kwargs)
 
         if method == "sqrt_lasso" or L1_wt == 0:

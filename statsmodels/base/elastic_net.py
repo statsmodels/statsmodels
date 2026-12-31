@@ -14,7 +14,11 @@ from statsmodels.tools._validation import (
     match_by_labels,
     string_like,
 )
-from statsmodels.tools.sm_exceptions import DomainWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    DomainWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 """
 Elastic net regularization.
@@ -396,7 +400,12 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     cnvrg_tol : float, optional
         If `params` changes by less than this amount (in sup-norm)
         in one iteration cycle, the algorithm terminates with
-        convergence.
+        convergence. A ConvergenceWarning is issued if it has not
+        converged in `maxiter` iterations.
+
+        .. versionchanged:: 0.16.0
+
+           Before, there was no warning.
     zero_tol : float, optional
         Any estimated coefficient smaller than this value is
         replaced with zero.
@@ -571,6 +580,13 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
             trim_mode=trim_mode, auto_trim_tol=auto_trim_tol,
             size_trim_tol=size_trim_tol, qc_tol=qc_tol,
             qc_verbose=qc_verbose, acc=acc)
+
+    if not converged:
+        warnings.warn(
+            "Regularized fitting did not converge",
+            ConvergenceWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
     if not refit:
         results = RegularizedResults(model, params)

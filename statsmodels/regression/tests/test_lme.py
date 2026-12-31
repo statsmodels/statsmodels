@@ -3586,7 +3586,9 @@ def test_fit_regularized_invalid_method_and_no_iterations():
     # without coordinate descent iterations the fixed effects are those of the
     # unpenalized fit, whatever the penalty
     res = model.fit()
-    res_reg = model.fit_regularized(alpha=100.0, maxit=0)
+    with pytest.warns(ConvergenceWarning, match="did not converge"):
+        res_reg = model.fit_regularized(alpha=100.0, maxit=0)
+    assert not res_reg.converged
     assert_allclose(res_reg.fe_params, res.fe_params, rtol=1e-12)
     assert_allclose(res_reg.cov_re, res.cov_re, rtol=1e-12)
     # "L1" is the same method as "l1"
@@ -3594,6 +3596,25 @@ def test_fit_regularized_invalid_method_and_no_iterations():
     res_l1_lower = model.fit_regularized(method="l1", alpha=10.0)
     assert_allclose(res_l1.fe_params, res_l1_lower.fe_params, rtol=1e-12)
     assert np.any(np.abs(res_l1.fe_params - res.fe_params) > 1e-3)
+
+
+def test_fit_regularized_not_converged_warns():
+    # The results were reported as converged, without a warning, when the
+    # coordinate descent stopped after maxit iterations
+    rng = np.random.default_rng(20261231)
+    groups = np.repeat(np.arange(30), 4)
+    exog = rng.standard_normal((120, 3))
+    exog[:, 1] += 3 * exog[:, 0]
+    endog = exog @ [1.0, 1.0, 1.0] + np.repeat(rng.standard_normal(30), 4)
+    endog += rng.standard_normal(120)
+    model = MixedLM(endog, exog, groups)
+
+    with pytest.warns(ConvergenceWarning, match="did not converge") as record:
+        res = model.fit_regularized(alpha=1.0, maxit=1)
+
+    assert not res.converged
+    assert record[0].filename == __file__
+    assert model.fit_regularized(alpha=1.0).converged
 
 
 def _missing_data(pandas):
