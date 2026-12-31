@@ -32,6 +32,9 @@ def run_ucm(name, use_exact_diffuse=False):
         kwargs = model.copy()
         kwargs.update(true["kwargs"])
         kwargs["use_exact_diffuse"] = use_exact_diffuse
+        # The variance of the approximate diffuse initialization of the
+        # reference values (P1 in KFAS)
+        kwargs["initial_variance"] = 1e6
 
         # Make a copy of the data
         values = dta.copy()
@@ -1341,6 +1344,38 @@ def test_summary_model_name_unnamed_trend(kwargs, mask, desired):
     assert mod.trend_specification is None
     res = mod.smooth(mod.start_params)
     assert_equal(_summary_model_rows(res), desired)
+
+
+@pytest.mark.parametrize("units", [1e-3, 1, 1e5])
+def test_approximate_diffuse_units(units):
+    # The smoothed states of a model with the regression coefficient in the
+    # state vector, in all units of the data and of exog. The reference is the
+    # generalized least squares estimator, with a flat prior on the initial
+    # level and the coefficient
+    rng = np.random.default_rng(20261231)
+    exog = 10 + rng.standard_normal(100)
+    endog = rng.standard_normal(100).cumsum() + 4 * exog
+    endog += rng.standard_normal(100)
+
+    time = np.arange(100)
+    level_cov = np.minimum.outer(time, time)
+    x = np.column_stack([np.ones(100), exog])
+    weight = np.linalg.inv(np.eye(100) + level_cov)
+    coef = np.linalg.solve(x.T @ weight @ x, x.T @ weight @ endog)
+    level = coef[0] + level_cov @ weight @ (endog - x @ coef)
+
+    kwargs = {"level": "llevel", "exog": exog / units, "mle_regression": False}
+    params = units**2 * np.array([1.0, 1.0])
+    mod = UnobservedComponents(units * endog, **kwargs)
+    res = mod.smooth(params)
+    # The variance of the prior is finite, which leaves an error of 2e-6 in
+    # a level of about 1
+    assert_allclose(res.smoothed_state[0] / units, level, atol=1e-5)
+    assert_allclose(res.smoothed_state[1] / units**2, coef[1], rtol=1e-6)
+
+    mod = UnobservedComponents(units * endog, initial_variance=123.0, **kwargs)
+    cov = mod.smooth(params).filter_results.initial_state_cov
+    assert_equal(cov, 123 * np.eye(2))
 
 
 @pytest.mark.parametrize(

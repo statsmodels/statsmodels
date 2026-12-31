@@ -4973,7 +4973,9 @@ def test_fit_converged_at_boundary_does_not_warn():
     # variance is not 0, so that the predicted increase is large. No step
     # increases the loglikelihood, and there is no warning.
     endog = 10 * np.log(macrodata.load_pandas().data["realgdp"].to_numpy())
-    mod = structural.UnobservedComponents(endog, "lltrend")
+    # The default initial_variance until 0.16.0; with the variance computed
+    # from the data, L-BFGS-B does not stop at this point
+    mod = structural.UnobservedComponents(endog, "lltrend", initial_variance=1e6)
     with warnings.catch_warnings():
         warnings.simplefilter("error", ConvergenceWarning)
         res = mod.fit(disp=False)
@@ -5259,7 +5261,7 @@ def test_fit_polish_maxiter_given():
 def test_fit_polish_not_needed():
     # A fit that is at the maximum is not polished
     endog = 10 * np.log(macrodata.load_pandas().data["realgdp"].to_numpy())
-    mod = structural.UnobservedComponents(endog, "lltrend")
+    mod = structural.UnobservedComponents(endog, "lltrend", initial_variance=1e6)
     res = mod.fit(disp=False)
     assert res.mle_retvals["polish"] == {"ran": False}
     unpolished = mod.fit(disp=False, polish=False)
@@ -5326,6 +5328,8 @@ def _friedman_state_regression():
         mle_regression=False,
         simple_differencing=True,
         hamilton_representation=True,
+        # The default until 0.16.0, at which the estimates below were found
+        initial_variance=1e10,
     )
 
 
@@ -5407,7 +5411,9 @@ def test_fit_converged_check_gain_beyond_guard(method):
     # at most 10 times the predicted one, so that the fit warns, and the
     # polish of a fit with "lbfgs" does not converge.
     endog = np.log(macrodata.load_pandas().data["realgdp"].to_numpy()) * 0.001
-    mod = structural.UnobservedComponents(endog, "lltrend")
+    # The default until 0.16.0, far above the variance of these data, at which
+    # the estimate below was found
+    mod = structural.UnobservedComponents(endog, "lltrend", initial_variance=1e6)
     params = np.array(
         [2.985402380992568e-14, 5.688557892257083e-11, 4.715481865962562e-13]
     )

@@ -2425,6 +2425,10 @@ def check_concentrated_scale(filter_univariate=False):
         # converge at different observations, so disable convergence.
         kwargs["tolerance"] = 0
 
+        # The approximate diffuse variance, which is relative to the scale in
+        # the concentrated model, has to be the same in both models
+        kwargs["initial_variance"] = 1e10 if "mle_regression" in kwargs else 1e6
+
         mod_orig = sarimax.SARIMAX(endog, **kwargs)
         mod_conc = sarimax.SARIMAX(endog, concentrate_scale=True, **kwargs)
 
@@ -4237,6 +4241,105 @@ def test_ndarray_endog_with_dates(freq):
     fcast_pd = res_pd.forecast(3)
     assert fcast_pd.index.equals(expected_index)
     assert_allclose(fcast.to_numpy(), fcast_pd.to_numpy())
+
+
+@pytest.mark.parametrize("units", [1e-3, 1, 1e6])
+def test_approximate_diffuse_units(units):
+    # The variance of the approximate diffuse states was 1e6 in all units of
+    # the data, too small for data with large values
+    from statsmodels.datasets import macrodata
+
+    endog = units * macrodata.load_pandas().data["realgdp"].to_numpy()
+    # R 4.6.2, stats::arima(realgdp, order = c(1, 1, 1), method = "ML")
+    params = np.array([0.9345210465, -0.5904886821, 3095.444592])
+    mod = sarimax.SARIMAX(endog, order=(1, 1, 1))
+    res = mod.smooth(params * [1, 1, units**2])
+    llf = res.llf + res.nobs_effective * np.log(units)
+    assert_allclose(llf, -1098.876841, rtol=1e-7)
+    fcast = res.get_forecast(3)
+    desired = [12975.94446, 12962.49059, 12949.91767]
+    assert_allclose(fcast.predicted_mean / units, desired, rtol=1e-8)
+    desired = [55.63671982, 93.20475787, 131.4303646]
+    assert_allclose(fcast.se_mean / units, desired, rtol=1e-6)
+
+
+def test_approximate_diffuse_variance_given():
+    rng = np.random.default_rng(20261231)
+    endog = 1e4 * rng.standard_normal(30).cumsum()
+    params = [0.5, -0.2, 1e8]
+
+    def initial_variance(mod):
+        return mod.smooth(params).filter_results.initial_state_cov[0, 0]
+
+    mod = sarimax.SARIMAX(endog, order=(1, 1, 1))
+    assert_allclose(initial_variance(mod), 1e6 * np.mean(np.diff(endog) ** 2))
+
+    # A value that is given is used unchanged
+    given = sarimax.SARIMAX(endog, order=(1, 1, 1), initial_variance=123.0)
+    assert initial_variance(given) == 123
+    assert given.clone(10 * endog).initial_variance == 123
+    mod.initialize_default(456.0)
+    assert initial_variance(mod) == 456
+    mod.ssm.initial_variance = 789.0
+    mod.initialize_default()
+    assert initial_variance(mod) == 789
+    mod.ssm.initialize_approximate_diffuse(12.0)
+    assert initial_variance(mod) == 12
+
+    # With a concentrated scale, the variance is relative to the scale
+    mod = sarimax.SARIMAX(endog, order=(1, 1, 1), concentrate_scale=True)
+    assert mod.initial_variance == 1e6
+    # Constant data have no size
+    mod = sarimax.SARIMAX(np.full(9, 5.0), order=(0, 1, 1))
+    assert mod.initial_variance == 1e6
+
+    # The prior covers the level of data with little noise, up to 1e6
+    noise = 0.01 * rng.standard_normal(30)
+    mod = sarimax.SARIMAX(1e5 + noise, order=(0, 1, 1))
+    assert mod.initial_variance == 1e6
+    mod = sarimax.SARIMAX(300 + noise, order=(0, 1, 1))
+    assert_allclose(mod.initial_variance, np.mean((300 + noise) ** 2))
+
+
+def test_approximate_diffuse_variance_new_data():
+    rng = np.random.default_rng(20261231)
+    endog = 1e5 + 100 * rng.standard_normal(60).cumsum()
+    params = [0.5, 1e4]
+    mod = sarimax.SARIMAX(endog[:50], order=(1, 1, 0))
+    res = mod.smooth(params)
+
+    # Appended data give the model of all the data
+    full = sarimax.SARIMAX(endog, order=(1, 1, 0)).smooth(params)
+    appended = res.append(endog[50:])
+    assert_allclose(appended.llf_obs, full.llf_obs)
+    assert_allclose(appended.forecast(3), full.forecast(3))
+
+    # With the parameters of the fitted model, its variance is used: these data
+    # are too few, and too close to each other, to compute one
+    new = res.apply(np.array([1e5, 1e5 + 1e-3]))
+    assert new.model.initial_variance == mod.initial_variance
+    assert_allclose(new.forecast(1), 1e5, rtol=1e-5)
+
+    # New estimates, or a new model, use the variance of their own data
+    desired = 100 * mod.initial_variance
+    assert_allclose(mod.clone(10 * endog[:50]).initial_variance, desired)
+    refit = res.apply(10 * endog[:50], refit=True, fit_kwargs={"disp": False})
+    assert_allclose(refit.model.initial_variance, desired)
+
+
+@pytest.mark.parametrize("y_units, x_units", [(1e5, 1), (1, 1e-6), (1, 1e6)])
+def test_approximate_diffuse_regression_state(y_units, x_units):
+    # With the regression coefficients in the state, their variance depends on
+    # the units of endog and of exog
+    rng = np.random.default_rng(20261231)
+    exog = np.column_stack([np.ones(100), rng.standard_normal(100)])
+    endog = y_units * (exog @ [30.0, 4.0] + rng.standard_normal(100))
+    exog = exog * [1, x_units]
+    desired = np.linalg.lstsq(exog, endog, rcond=None)[0]
+
+    mod = sarimax.SARIMAX(endog, exog=exog, mle_regression=False, order=(0, 0, 0))
+    res = mod.smooth([y_units**2])
+    assert_allclose(res.filtered_state[-2:, -1], desired, rtol=1e-6)
 
 
 @pytest.mark.parametrize("rounding", [False, True])
