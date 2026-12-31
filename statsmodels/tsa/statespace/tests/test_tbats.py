@@ -2251,6 +2251,13 @@ def test_bats_model_no_harmonics():
         BATS(DATA["elec"], periods=[12], harmonics=[2])
 
 
+def test_bats_without_seasonality_clone():
+    endog = DATA["macro"]
+    res = BATS(endog[:-5]).smooth([0.3])
+    assert_equal(res.append(endog[-5:]).nobs, endog.shape[0])
+    assert res.model.clone(endog[:50]).harmonics is None
+
+
 def test_bats_select():
     r = RESULTS_BATS_R["usacc"]
     endog = pd.Series(r["y"], index=pd.period_range("1973-01", periods=72, freq="M"))

@@ -646,41 +646,49 @@ class TBATS(MLEModel):
                 lmbda = float(np.real(self._box_cox_lambda))
                 self._start_values = _seeds_to_original(self._start_seeds, lmbda)
 
+    # The periods that a seasonal component can have: one harmonic needs more
+    # than two observations
+    _period_rule = "larger than 2"
+
+    @staticmethod
+    def _valid_periods(periods):
+        return np.all((periods > 2) & np.isfinite(periods))
+
+    def _check_periods(self, periods, period_names):
+        periods = array_like(periods, "periods", ndim=1)
+        if periods.size == 0 or not self._valid_periods(periods):
+            raise ValueError(f"Each seasonal period must be {self._period_rule}.")
+        if np.unique(periods).size < periods.size:
+            raise ValueError("The seasonal periods must be distinct.")
+        if period_names is None:
+            period_names = [f"seasonal{i}" for i in range(1, periods.size + 1)]
+            if periods.size == 1:
+                period_names = ["seasonal"]
+        period_names = [str(name) for name in period_names]
+        if len(period_names) != periods.size:
+            raise ValueError("period_names must have one name for each period.")
+        return periods, period_names
+
     def _check_seasonal(self, periods, harmonics, period_names):
         # The periods, harmonics and names of the seasonal components
-        if periods is not None:
-            periods = array_like(periods, "periods", ndim=1)
-            if periods.size == 0 or not np.all((periods > 2) & np.isfinite(periods)):
-                raise ValueError("Each seasonal period must be larger than 2.")
-            if np.unique(periods).size < periods.size:
-                raise ValueError("The seasonal periods must be distinct.")
-            if harmonics is None:
-                raise ValueError("harmonics is required if periods is given.")
-            harmonics = array_like(harmonics, "harmonics", ndim=1, dtype=None)
-            if harmonics.shape != periods.shape or not all(
-                is_int_like(k) for k in harmonics
-            ):
-                raise ValueError("harmonics must have one integer for each period.")
-            harmonics = harmonics.astype(np.intp)
-            if np.any(harmonics < 1) or np.any(2 * harmonics >= periods):
-                raise ValueError(
-                    "Each number of harmonics k must be at least 1, with 2k "
-                    "smaller than its period."
-                )
-            if period_names is None:
-                if periods.size == 1:
-                    period_names = ["seasonal"]
-                else:
-                    period_names = [f"seasonal{i}" for i in range(1, periods.size + 1)]
-            period_names = [str(name) for name in period_names]
-            if len(period_names) != periods.size:
-                raise ValueError("period_names must have one name for each period.")
-        elif harmonics is not None or period_names is not None:
-            raise ValueError("harmonics and period_names require periods.")
-        else:
-            periods = np.empty(0)
-            harmonics = np.empty(0, dtype=np.intp)
-            period_names = []
+        if periods is None:
+            if harmonics is not None or period_names is not None:
+                raise ValueError("harmonics and period_names require periods.")
+            return np.empty(0), np.empty(0, dtype=np.intp), []
+        periods, period_names = self._check_periods(periods, period_names)
+        if harmonics is None:
+            raise ValueError("harmonics is required if periods is given.")
+        harmonics = array_like(harmonics, "harmonics", ndim=1, dtype=None)
+        if harmonics.shape != periods.shape or not all(
+            is_int_like(k) for k in harmonics
+        ):
+            raise ValueError("harmonics must have one integer for each period.")
+        harmonics = harmonics.astype(np.intp)
+        if np.any(harmonics < 1) or np.any(2 * harmonics >= periods):
+            raise ValueError(
+                "Each number of harmonics k must be at least 1, with 2k "
+                "smaller than its period."
+            )
         return periods, harmonics, period_names
 
     # The seasonal components, trigonometric in TBATS
@@ -1759,28 +1767,20 @@ class BATS(TBATS):
         super().__init__(endog, periods, **kwargs)
         self._init_keys.remove("harmonics")
 
+    _period_rule = "an integer larger than 1"
+
+    @staticmethod
+    def _valid_periods(periods):
+        # nan and inf fail the comparison of the remainder
+        with np.errstate(invalid="ignore"):
+            return np.all((periods >= 2) & (periods % 1 == 0))
+
     def _check_seasonal(self, periods, harmonics, period_names):
         if periods is None:
             if period_names is not None:
                 raise ValueError("period_names requires periods.")
             return np.empty(0), None, []
-        periods = array_like(periods, "periods", ndim=1)
-        # nan and inf fail the comparison of the remainder
-        with np.errstate(invalid="ignore"):
-            valid = (periods >= 2) & (periods % 1 == 0)
-        if periods.size == 0 or not np.all(valid):
-            raise ValueError("Each seasonal period must be an integer larger than 1.")
-        if np.unique(periods).size < periods.size:
-            raise ValueError("The seasonal periods must be distinct.")
-        if period_names is None:
-            period_names = (
-                ["seasonal"]
-                if periods.size == 1
-                else [f"seasonal{i}" for i in range(1, periods.size + 1)]
-            )
-        period_names = [str(name) for name in period_names]
-        if len(period_names) != periods.size:
-            raise ValueError("period_names must have one name for each period.")
+        periods, period_names = self._check_periods(periods, period_names)
         return periods, None, period_names
 
     def _period_specs(self):
@@ -3303,16 +3303,7 @@ def _constant_selection(model_class, endog, y, ic, **kwargs):
     return _selection_results(res, candidates, ic)
 
 
-def _valid_periods(periods, trigonometric):
-    # TBATS needs periods larger than 2 for one harmonic, BATS integers
-    if trigonometric:
-        return np.all((periods > 2) & np.isfinite(periods))
-    # nan and inf fail the comparison of the remainder
-    with np.errstate(invalid="ignore"):
-        return np.all((periods >= 2) & (periods % 1 == 0))
-
-
-def _index_period(data_model, trigonometric):
+def _index_period(data_model, model_class):
     # The period of the frequency of the index, as R uses frequency(y)
     if data_model._index_freq is None:
         return None
@@ -3322,20 +3313,16 @@ def _index_period(data_model, trigonometric):
         periods = np.array([freq_to_period(data_model._index_freq)], dtype=float)
     except ValueError:
         return None
-    if _valid_periods(periods, trigonometric) and periods[0] < data_model.nobs / 2:
+    if model_class._valid_periods(periods) and periods[0] < data_model.nobs / 2:
         return periods
     return None
 
 
-def _check_select_periods(periods, period_names, nobs, trigonometric):
+def _check_select_periods(periods, period_names, nobs, model_class):
     # The distinct periods that are given, or None, and their names
     periods = array_like(periods, "periods", ndim=1)
-    if not _valid_periods(periods, trigonometric):
-        raise ValueError(
-            "Each seasonal period must be larger than 2."
-            if trigonometric
-            else "Each seasonal period must be an integer of at least 2."
-        )
+    if not model_class._valid_periods(periods):
+        raise ValueError(f"Each seasonal period must be {model_class._period_rule}.")
     if np.any(periods >= nobs / 2):
         raise ValueError(
             "Each seasonal period must be smaller than half the number of "
@@ -3523,10 +3510,10 @@ def _tbats_select(
         return _constant_selection(model_class, endog, y, ic, dates=dates, freq=freq)
 
     if periods is None:
-        periods = _index_period(data_model, trigonometric)
+        periods = _index_period(data_model, model_class)
     else:
         periods, period_names = _check_select_periods(
-            periods, period_names, nobs, trigonometric
+            periods, period_names, nobs, model_class
         )
     max_k = _largest_harmonics(periods, max_harmonics, trigonometric)
     if periods is None and period_names is not None:
