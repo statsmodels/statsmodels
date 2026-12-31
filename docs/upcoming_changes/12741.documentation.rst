@@ -1,0 +1,5 @@
+- The docstrings of ``rvs_kernel``, ``CovDetMCD`` and ``Factor.fit`` are
+  corrected: the bandwidth of the empirical beta copula is ``1 / nobs``, the
+  cutoff of the reweighting step of ``CovDetMCD`` is stated, and maximum
+  likelihood estimation of ``Factor`` can stop at a saddle point for an
+  exactly symmetric correlation matrix. :pr:`12741`
