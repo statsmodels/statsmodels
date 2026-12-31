@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._validation import string_like
 
 
 class PredictionResults:
@@ -160,6 +160,11 @@ class PredictionResults:
             The p-value of the hypothesis test. The distribution used is
             given by the attribute of the instance specified in `__init__`.
             The default, if not specified, is the normal distribution.
+
+            .. versionchanged:: 0.16.0
+
+               The p-values have the labels of the test statistic. They were
+               always an ndarray.
         """
         alternative = string_like(
             alternative,
@@ -183,7 +188,7 @@ class PredictionResults:
             pvalue = self.dist.sf(stat, *self.dist_args)
         else:  # smaller
             pvalue = self.dist.cdf(stat, *self.dist_args)
-        return stat, pvalue
+        return stat, self._wrap_pandas(pvalue)
 
     def conf_int(self, alpha=0.05):
         """

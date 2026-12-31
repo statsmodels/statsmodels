@@ -1,0 +1,1 @@
+- Add :meth:`~statsmodels.genmod.generalized_estimating_equations.GEEResults.cic`, the correlation information criterion of Hin and Wang (2009) for choosing the working correlation structure of a GEE model. :issue:`4151`, :pr:`12229`

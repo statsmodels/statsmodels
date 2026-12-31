@@ -120,6 +120,9 @@ Tools
 .. autosummary::
 
    ~statsmodels.__init__.test
+   ~statsmodels.set_option
+   ~statsmodels.get_option
+   ~statsmodels.option_context
    ~statsmodels.tools.tools.add_constant
    ~statsmodels.iolib.smpickle.load_pickle
    ~statsmodels.tools.print_version.show_versions
@@ -143,6 +146,7 @@ Statistics and Tests
    ~statsmodels.tsa.stattools.coint
    ~statsmodels.tsa.stattools.kpss
    ~statsmodels.tsa.stattools.leybourne
+   ~statsmodels.tsa.stattools.log_t_test
    ~statsmodels.tsa.stattools.pacf
    ~statsmodels.tsa.stattools.pacf_ols
    ~statsmodels.tsa.stattools.pacf_yw

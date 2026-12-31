@@ -1,0 +1,12 @@
+- ``ttest_power``, ``ftest_anova_power``, ``ftest_power``, ``ftest_power_f2``,
+  ``normal_sample_size_one_tail`` and the ``power`` methods of ``TTestPower``,
+  ``TTestIndPower``, ``FTestPower``, ``FTestPowerF2`` and ``FTestAnovaPower``
+  in ``statsmodels.stats.power`` (also through ``solve_power`` and
+  ``plot_power``) aligned pandas inputs partly by label and partly by position:
+  the same labels in another order gave wrong powers, and other labels or a
+  default index next to labels raised a broadcast error
+  (``normal_sample_size_one_tail`` gave NaN). They now match labelled inputs by
+  label, see :ref:`labelled_inputs`. A Series next to a DataFrame is paired
+  with the columns, as NumPy pairs a 1-d array with the last axis, and gives a
+  DataFrame; pandas raised for some arguments, such as a Series of degrees of
+  freedom. :pr:`12429`

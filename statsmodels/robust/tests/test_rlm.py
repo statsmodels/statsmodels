@@ -9,11 +9,17 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels import option_context
 import statsmodels.api as sm
 from statsmodels.iolib.summary import Summary
 from statsmodels.robust import norms
 from statsmodels.robust.robust_linear_model import RLM
 from statsmodels.robust.scale import HuberScale, iqr, mad
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    LabelMatchingWarning,
+    SingularMatrixWarning,
+)
 
 DECIMAL_4 = 4
 DECIMAL_3 = 3
@@ -572,6 +578,25 @@ def _scale_aad(resid):
     return np.sqrt(np.pi / 2) * np.mean(np.abs(resid - np.median(resid)))
 
 
+@pytest.mark.parametrize(
+    "kwds",
+    [
+        {},
+        {"scale_est": HuberScale()},
+        {"scale_est": lambda model, resid: np.array(np.std(resid))},
+        {"start_scale": np.float64(1.0), "update_scale": False},
+    ],
+)
+def test_scale_is_python_float(kwds):
+    rng = np.random.default_rng(0)
+    x = sm.add_constant(rng.normal(size=50))
+    mod = RLM(x.sum(1) + rng.normal(size=50), x)
+    res = mod.fit(conv="dev", **kwds)
+    assert type(res.scale) is float
+    assert type(mod.deviance(res)) is float
+    assert {type(v) for v in res.fit_history["scale"]} == {float}
+
+
 def _scale_aad_model(model, resid):
     return _scale_aad(resid)
 
@@ -688,3 +713,212 @@ def test_mad_iqr_nonpositive_c_raises():
     # valid normalization constants unchanged
     assert np.isfinite(mad(x)).all()
     assert np.isfinite(iqr(x)).all()
+
+
+class TestInfoCriteria:
+    @classmethod
+    def setup_class(cls):
+        data = load_stackloss()
+        cls.endog = data.endog
+        cls.exog = sm.add_constant(data.exog)
+
+    @pytest.mark.parametrize("crit, expected", [("aicr", 29.5231), ("bicr", 36.3361)])
+    def test_sas(self, crit, expected):
+        # SAS/STAT 14.1 User's Guide, The ROBUSTREG Procedure, Figure 98.8,
+        # https://support.sas.com/documentation/onlinedoc/stat/141/rreg.pdf
+        # proc robustreg data=stack; model y = x1 x2 x3; run;
+        # The default is M estimation with the bisquare norm, c=4.685, and the
+        # median scale, which are TukeyBiweight() and "mad" here.
+        res = RLM(self.endog, self.exog, M=norms.TukeyBiweight()).fit(tol=1e-10)
+        # SAS prints 4 decimals
+        assert_allclose(getattr(res, crit), expected, rtol=2e-6)
+
+    @pytest.mark.parametrize("scale", [1.0, 3.2])
+    def test_least_squares(self, scale):
+        # With rho = z**2 / 2 and a fixed scale the criteria are the Gaussian
+        # aic and bic with known variance, without the constant of the llf
+        res = RLM(self.endog, self.exog, M=norms.LeastSquares()).fit(
+            start_scale=scale, update_scale=False
+        )
+        resid = self.endog - self.exog @ np.linalg.lstsq(self.exog, self.endog)[0]
+        ssr = np.sum(resid**2) / scale**2
+        nobs, k_params = self.exog.shape
+        # psi_deriv is 1, so alpha is 2 * ssr / nobs, which estimates 2
+        assert_allclose(
+            res.aicr, ssr + 2 * ssr / nobs * k_params, rtol=1e-10
+        )
+        assert_allclose(
+            res.bicr, ssr + np.log(nobs) * k_params, rtol=1e-10
+        )
+
+    @pytest.mark.parametrize("crit", ["aicr", "bicr"])
+    def test_rank_deficient(self, crit):
+        # a redundant column is not counted as a parameter
+        exog = np.column_stack((self.exog, self.exog[:, 1] + self.exog[:, 2]))
+        res = RLM(self.endog, self.exog).fit(tol=1e-10)
+        with pytest.warns(SingularMatrixWarning, match="rank-deficient"):
+            res_deficient = RLM(self.endog, exog).fit(tol=1e-10)
+        assert_allclose(
+            getattr(res_deficient, crit), getattr(res, crit), rtol=1e-7
+        )
+
+    @pytest.mark.parametrize("crit", ["aicr", "bicr"])
+    def test_common_scale(self, crit):
+        # Dropping a strong regressor is only penalized at a common scale
+        rng = np.random.default_rng(12345)
+        nobs = 200
+        exog = sm.add_constant(rng.standard_normal(nobs))
+        endog = exog @ [1.0, 2.0] + rng.standard_normal(nobs)
+        full = RLM(endog, exog).fit()
+        small_model = RLM(endog, exog[:, :1])
+        small = small_model.fit(start_scale=full.scale, update_scale=False)
+        assert small.scale == full.scale
+        assert getattr(small, crit) > getattr(full, crit) + 100
+        # at its own scale the loss of the small model does not show the bad fit
+        small_own = small_model.fit()
+        assert getattr(small_own, crit) < getattr(small, crit) - 100
+
+    @pytest.mark.parametrize("crit", ["aicr", "bicr"])
+    def test_zero_scale(self, crit):
+        # a perfect fit
+        with pytest.warns(ConvergenceWarning, match="Estimated scale is 0.0"):
+            res = RLM(np.zeros(10), np.ones(10)).fit()
+        assert res.scale == 0
+        assert np.isnan(getattr(res, crit))
+
+    def test_nonpositive_psi_deriv(self):
+        # all scaled residuals are -3 or 3, where psi of the norm decreases
+        endog = np.tile([-1.0, 1.0], 10)
+        res = RLM(endog, np.ones(20), M=norms.TukeyBiweight()).fit(
+            start_scale=1 / 3, update_scale=False
+        )
+        assert_allclose(np.abs(res.sresid), 3, rtol=1e-10)
+        assert np.isnan(res.aicr)
+        assert np.isfinite(res.bicr)
+
+
+class TestGetPrediction:
+    # GH 8304
+
+    @classmethod
+    def setup_class(cls):
+        data = sm.datasets.stackloss.load_pandas()
+        cls.endog = data.endog
+        cls.exog = sm.add_constant(data.exog, prepend=False)
+        cls.exog_new = cls.exog.iloc[[2, 5, 11]] + 0.5
+
+    @pytest.mark.parametrize("cov", ["H1", "H2", "H3"])
+    def test_sas_cov(self, cov):
+        # Standard errors from the covariance matrices of SAS. These are rounded
+        # to 4 or 5 decimals, which matters for large exog, so use small exog.
+        from .results.results_rlm import Huber
+
+        cov_sas = getattr(Huber(), cov.lower())
+        res = RLM(self.endog, self.exog).fit(cov=cov)
+        exog = np.vstack((np.eye(4), [[1, 1, 1, 0], [1, -1, 2, 0], [1, 1, 1, 1]]))
+        se = np.sqrt(np.diag(exog @ cov_sas @ exog.T))
+        assert_allclose(res.get_prediction(exog).se_mean, se, rtol=1e-3)
+
+    def test_least_squares(self):
+        # with the least squares norm, RLM is OLS
+        res = RLM(self.endog, self.exog, M=norms.LeastSquares()).fit()
+        res_ols = sm.OLS(self.endog, self.exog).fit(use_t=False)
+        frame = res.get_prediction(self.exog_new).summary_frame(alpha=0.1)
+        expected = res_ols.get_prediction(self.exog_new).summary_frame(alpha=0.1)
+        # no prediction interval for new observations
+        columns = ["mean", "mean_se", "mean_ci_lower", "mean_ci_upper"]
+        pd.testing.assert_frame_equal(frame, expected[columns], rtol=1e-8)
+
+    @pytest.mark.parametrize("cov", ["H1", "H2", "H3"])
+    def test_t_test(self, cov):
+        res = RLM(self.endog, self.exog, M=norms.TukeyBiweight()).fit(cov=cov)
+        pred = res.get_prediction(self.exog_new)
+        tt = res.t_test(self.exog_new.to_numpy())
+        assert_allclose(pred.predicted_mean, tt.effect, rtol=1e-10)
+        assert_allclose(pred.se_mean, np.squeeze(tt.sd), rtol=1e-10)
+        assert_allclose(pred.conf_int(alpha=0.1), tt.conf_int(alpha=0.1), rtol=1e-10)
+        assert_allclose(pred.t_test()[1], tt.pvalue, rtol=1e-8)
+
+    def test_in_sample(self):
+        res = RLM(self.endog, self.exog).fit()
+        frame = res.get_prediction().summary_frame()
+        assert_allclose(frame["mean"], res.fittedvalues, rtol=1e-12)
+        pd.testing.assert_index_equal(frame.index, self.exog.index)
+
+    def test_one_row(self):
+        res = RLM(self.endog, self.exog).fit()
+        expected = res.get_prediction(self.exog_new).summary_frame().iloc[:1]
+        row = self.exog_new.iloc[0]
+        frame = res.get_prediction(row).summary_frame()
+        pd.testing.assert_frame_equal(frame, expected)
+        frame = res.get_prediction(row.to_numpy()).summary_frame()
+        assert_allclose(frame, expected, rtol=1e-12)
+
+    def test_one_column(self):
+        res = RLM(self.endog, np.ones(len(self.endog))).fit()
+        pred = res.get_prediction([1.0, 2.0])
+        assert_allclose(pred.predicted_mean, res.params.iloc[0] * np.array([1, 2]))
+        assert_allclose(pred.se_mean, res.bse.iloc[0] * np.array([1, 2]))
+
+    def test_formula(self):
+        data = self.exog.assign(STACKLOSS=self.endog)
+        res = RLM.from_formula("STACKLOSS ~ np.log(AIRFLOW) + WATERTEMP", data).fit()
+        new = data.iloc[[2, 5, 11]]
+        exog = np.column_stack((np.ones(3), np.log(new["AIRFLOW"]), new["WATERTEMP"]))
+        frame = res.get_prediction(new).summary_frame()
+        pd.testing.assert_index_equal(frame.index, new.index)
+        assert_allclose(frame["mean"], res.predict(new), rtol=1e-12)
+        expected = res.get_prediction(exog, transform=False).summary_frame()
+        assert_allclose(frame, expected, rtol=1e-12)
+
+    def test_row_labels(self):
+        res = RLM(self.endog, self.exog).fit()
+        labels = ["a", "b", "c"]
+        pred = res.get_prediction(self.exog_new, row_labels=labels)
+        assert list(pred.summary_frame().index) == labels
+
+    def test_remove_data(self):
+        res = RLM(self.endog, self.exog).fit()
+        expected = res.get_prediction(self.exog_new).summary_frame()
+        res.remove_data()
+        frame = res.get_prediction(self.exog_new).summary_frame()
+        pd.testing.assert_frame_equal(frame, expected)
+
+    @pytest.mark.parametrize("dtype", ["int8", "uint8", "intp", "float32"])
+    def test_exog_dtypes(self, dtype):
+        # all values of exog are small integers, which each dtype holds exactly
+        res = RLM(self.endog, self.exog).fit()
+        new = self.exog.iloc[[2, 5, 11]]
+        expected = res.get_prediction(new).summary_frame()
+        frame = res.get_prediction(new.astype(dtype)).summary_frame()
+        pd.testing.assert_frame_equal(frame, expected)
+
+    def test_exog_nullable_dtype(self, nullable_dtype):
+        # a missing value is NaN in the row of the results, as for float64
+        res = RLM(self.endog, self.exog).fit()
+        new = self.exog.iloc[[2, 5, 11]].copy()
+        new.iloc[1, 0] = np.nan
+        expected = res.get_prediction(new).summary_frame()
+        assert expected.iloc[1].isna().all()
+        assert expected.iloc[[0, 2]].notna().all(axis=None)
+        frame = res.get_prediction(new.astype(nullable_dtype)).summary_frame()
+        pd.testing.assert_frame_equal(frame, expected)
+
+    def test_exog_columns_reordered(self):
+        res = RLM(self.endog, self.exog).fit()
+        expected = res.get_prediction(self.exog_new).summary_frame()
+        reordered = self.exog_new[self.exog_new.columns[::-1]]
+        # the columns are matched by name with the option, by position without
+        with option_context("future.match_labels", True):
+            frame = res.get_prediction(reordered).summary_frame()
+        pd.testing.assert_frame_equal(frame, expected)
+        with option_context("future.match_labels", False):
+            with pytest.warns(LabelMatchingWarning):
+                res.get_prediction(reordered)
+
+    def test_exog_columns_different_names(self):
+        res = RLM(self.endog, self.exog).fit()
+        other = self.exog_new.rename(columns={"AIRFLOW": "AIR"})
+        with option_context("future.match_labels", True):
+            with pytest.raises(ValueError, match="different labels"):
+                res.get_prediction(other)

@@ -6,6 +6,8 @@ License: Simplified-BSD
 """
 
 
+from statsmodels.compat.pandas import deprecate_kwarg
+
 import contextlib
 from warnings import warn
 
@@ -13,11 +15,14 @@ import numpy as np
 import pandas as pd
 
 import statsmodels.base.wrapper as wrap
+from statsmodels.tools._validation import string_like
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.sm_exceptions import EstimationWarning
+from statsmodels.tools.sm_exceptions import (
+    EstimationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import string_like
 from statsmodels.tsa.vector_ar import var_model
 
 from .initialization import Initialization
@@ -167,7 +172,7 @@ class VARMAX(MLEModel):
         if self.k_ar > 0 and self.k_ma > 0:
             warn("Estimation of VARMA(p,q) models is not generically robust,"
                  " due especially to identification issues.",
-                 EstimationWarning, stacklevel=2)
+                 EstimationWarning, stacklevel=_stacklevel_outside_statsmodels())
 
         # Trend
         self.trend = trend
@@ -407,7 +412,7 @@ class VARMAX(MLEModel):
             if not stationary:
                 warn("Non-stationary starting autoregressive parameters"
                      " found. Using zeros as starting parameters.",
-                     EstimationWarning, stacklevel=2)
+                     EstimationWarning, stacklevel=_stacklevel_outside_statsmodels())
                 ar_params *= 0
 
         # C. Run a VAR model on the residuals to get MA parameters
@@ -428,9 +433,12 @@ class VARMAX(MLEModel):
                 invertible = is_invertible([1] + list(-coefficient_matrices))
 
                 if not invertible:
-                    warn("Non-stationary starting moving-average parameters"
-                         " found. Using zeros as starting parameters.",
-                         EstimationWarning, stacklevel=2)
+                    warn(
+                        "Non-stationary starting moving-average parameters"
+                        " found. Using zeros as starting parameters.",
+                        EstimationWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
                     ma_params *= 0
 
         # Transform trend / exog params from mean form to intercept form
@@ -864,6 +872,8 @@ class VARMAX(MLEModel):
         finally:
             self._final_exog = cache_value
 
+    # renamed here too, so that the warning points at the call of this method
+    @deprecate_kwarg("random_state", "rng")
     @Appender(MLEModel.simulate.__doc__)
     def simulate(self, params, nsimulations, measurement_shocks=None,
                  state_shocks=None, initial_state=None, anchor=None,
@@ -1124,6 +1134,8 @@ class VARMAXResults(MLEResults):
                 extend_kwargs=extend_kwargs, **kwargs)
         return out
 
+    # renamed here too, so that the warning points at the call of this method
+    @deprecate_kwarg("random_state", "rng")
     @Appender(MLEResults.simulate.__doc__)
     def simulate(self, nsimulations, measurement_shocks=None,
                  state_shocks=None, initial_state=None, anchor=None,
@@ -1246,9 +1258,10 @@ class VARMAXResults(MLEResults):
                 masks = []
                 offset = 0
 
-                # 1. Intercept terms
+                # 1. Intercept terms (the trend terms of each equation are
+                # together, in the order of the equations)
                 if k_trend > 0:
-                    masks.append(np.arange(i, i + k_endog * k_trend, k_endog))
+                    masks.append(np.arange(i * k_trend, (i + 1) * k_trend))
                     offset += k_endog * k_trend
 
                 # 2. AR terms

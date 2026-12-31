@@ -18,7 +18,7 @@ to_table:
 TODO:
 standard errors and hypothesis tests for fleiss_kappa
 other statistics and tests,
-   in R package irr, SAS has more
+   SAS has more
 inconsistent internal naming, changed variable names as I added more
    functionality
 convenience functions to create required data format from raw data
@@ -30,7 +30,6 @@ Wikipedia: kappa's initially based on these two pages
     https://en.wikipedia.org/wiki/Fleiss%27_kappa
     https://en.wikipedia.org/wiki/Cohen's_kappa
 SAS-Manual : formulas for cohens_kappa, especially variances
-see also R package irr
 """
 
 from dataclasses import dataclass
@@ -41,13 +40,16 @@ import numpy as np
 from scipy import stats  # get rid of this? need only norm.sf
 
 from statsmodels.stats.base import LimitedIterationMixin
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import (
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import (
     array_like,
     float_like,
     int_like,
+    match_by_labels,
     string_like,
 )
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class ResultsBunch(dict):
@@ -64,6 +66,56 @@ class ResultsBunch(dict):
 
     def __str__(self):
         return self.template % self
+
+
+@dataclass(frozen=True, slots=True)
+class FleissKappaResults:
+    """Results for Fleiss' kappa test of kappa = 0.
+
+    .. versionadded:: 0.16.0
+
+    Attributes
+    ----------
+    statistic : float
+        Fleiss' kappa.
+    std_error_null : float
+        Large sample standard error under the null hypothesis kappa = 0.
+        This is not the general standard error and should not be used to
+        form a confidence interval for kappa.
+    var_null : float
+        Large sample variance under the null hypothesis kappa = 0.
+    zvalue : float
+        Signed z statistic, ``statistic / std_error_null``.
+    pvalue_two_sided : float
+        Two sided p value for kappa = 0, from the standard normal
+        tail of ``zvalue`` (large sample approximation of Fleiss,
+        Nee and Landis, 1979).
+    pvalue_one_sided : float
+        One sided p value for kappa > 0, the upper tail
+        ``P(Z >= zvalue)`` under the null. It is above 0.5 when
+        kappa is negative.
+    n_subjects : int
+        Number of subjects.
+    n_raters : int
+        Number of ratings per subject.
+    method : str
+        Method used, currently ``"fleiss"``.
+    """
+
+    statistic: float
+    std_error_null: float
+    var_null: float
+    zvalue: float
+    pvalue_two_sided: float
+    pvalue_one_sided: float
+    n_subjects: int
+    n_raters: int
+    method: str = "fleiss"
+
+    @property
+    def kappa(self):
+        """Fleiss' kappa, alias for ``statistic``."""
+        return self.statistic
 
 
 def _int_ifclose(x, dec=1, width=4):
@@ -222,7 +274,32 @@ def to_table(data, bins=None):
     return tt[0], bins_
 
 
-def fleiss_kappa(table, method="fleiss"):
+def _fleiss_standard_error_null(p_cat, n_subjects, n_raters):
+    """Large sample SE of Fleiss' kappa under kappa = 0.
+
+    Fleiss, Nee and Landis (1979): with category proportions
+    ``p_j``, ``q = sum(p_j (1 - p_j))`` and ``N`` subjects each
+    rated by ``n`` raters, the null variance is
+    ``2 (q**2 - sum(p_j (1 - p_j) (1 - 2 p_j))) /
+    (q**2 N n (n - 1))``.
+    """
+    p_complement = 1 - p_cat
+    q = p_cat.dot(p_complement)
+    if q <= 0:
+        raise ValueError(
+            "null standard error is undefined when all ratings are in "
+            "one category"
+        )
+    term = q**2 - np.sum(p_cat * p_complement * (p_complement - p_cat))
+    if term <= 0:
+        raise ValueError("null standard error is undefined for this table")
+    return np.sqrt(2 * term) / (
+        q * np.sqrt(n_subjects * n_raters * (n_raters - 1))
+    )
+
+
+@_returns_python_scalars
+def fleiss_kappa(table, method="fleiss", return_results=False):
     """
     Fleiss' and Randolph's kappa multi-rater agreement measure
 
@@ -232,6 +309,10 @@ def fleiss_kappa(table, method="fleiss"):
         Assumes subjects in rows, and categories in columns. Convert raw
         data into this format by using
         :func:`statsmodels.stats.inter_rater.aggregate_raters`.
+
+        .. versionchanged:: 0.16.0
+
+           A table with no subject or no rating raises a ValueError.
     method : str, optional
         Method 'fleiss' returns Fleiss' kappa which uses the sample margin
         to define the chance outcome.
@@ -254,22 +335,43 @@ def fleiss_kappa(table, method="fleiss"):
            ``FutureWarning``, and will raise a ValueError after statsmodels
            0.18 is released. Use the full name 'randolph' or 'uniform'.
 
+    return_results : bool, optional
+        If False (the default), return only the kappa statistic as a
+        float, as before. If True, return a :class:`FleissKappaResults`
+        with the large sample
+        standard error, z statistic, and p values for testing kappa = 0.
+        Only supported for ``method="fleiss"``. Every subject must have
+        the same number of ratings. The standard error is under
+        the null hypothesis, not the general standard error, so it should
+        not be used to form a confidence interval. The one-sided p value
+        is for kappa > 0, the upper tail ``P(Z >= zvalue)``.
+
+        .. versionadded:: 0.16.0
+
     Returns
     -------
-    kappa : float
-        Fleiss's or Randolph's kappa statistic for inter rater agreement.
+    kappa : float or FleissKappaResults
+        Fleiss's or Randolph's kappa statistic for inter rater agreement,
+        or a results object if ``return_results`` is True.
 
     Raises
     ------
     ValueError
-        If the table is not 2-d, if the subjects do not all have the same
-        number of ratings, or if the method is not known.
+        If the table is not 2-d, if it has no subject or no rating, if
+        the subjects do not all have the same number of ratings, or if
+        the method is not known.
     TypeError
         If the method is not a string.
 
+    See Also
+    --------
+    FleissKappaResults
+    cohens_kappa
+
     Notes
     -----
-    No variance or hypothesis tests yet.
+    Variance and hypothesis tests are only available for Fleiss kappa
+    with ``return_results=True``.
 
     Interrater agreement measures like Fleiss's kappa measure agreement
     relative to chance agreement. Different authors have proposed ways of
@@ -288,6 +390,11 @@ def fleiss_kappa(table, method="fleiss"):
     Fleiss, Joseph L. 1971. "Measuring Nominal Scale Agreement among Many
     Raters." Psychological Bulletin 76 (5): 378-82.
     https://doi.org/10.1037/h0031619.
+
+    Fleiss, Joseph L., John C. Nee, and J. Richard Landis. 1979.
+    "Large Sample Variance of Kappa in the Case of Different Sets of
+    Raters." Psychological Bulletin 86 (5): 974-77.
+    https://doi.org/10.1037/0033-2909.86.5.974
 
     Randolph, Justus J. 2005 "Free-Marginal Multirater Kappa (multirater
     K [free]): An Alternative to Fleiss' Fixed-Marginal Multirater Kappa."
@@ -309,7 +416,16 @@ def fleiss_kappa(table, method="fleiss"):
             f"{table.ndim}-d array"
         )
     n_sub, n_cat = table.shape
+    if return_results and method != "fleiss":
+        raise ValueError(
+            "return_results is only supported for method='fleiss', "
+            f"got method={method!r}"
+        )
+    if n_sub < 1:
+        raise ValueError("table must contain at least one subject")
     n_total = table.sum()
+    if n_total <= 0:
+        raise ValueError("table must contain at least one rating")
     n_rater = table.sum(1)
     n_rat = n_rater.max()
     # assume fully ranked
@@ -321,6 +437,13 @@ def fleiss_kappa(table, method="fleiss"):
 
     # marginal frequency  of categories
     p_cat = table.sum(0) / n_total
+    # method is "fleiss" here when return_results is True (checked
+    # above), n_sub >= 1 (checked above), and the one category case is
+    # raised by _fleiss_standard_error_null via q <= 0.
+    if return_results and n_rat < 2:
+        raise ValueError(
+            "null standard error requires at least two ratings per subject"
+        )
 
     table2 = table * table
     p_rat = (table2.sum(1) - n_rat) / (n_rat * (n_rat - 1.))
@@ -340,7 +463,7 @@ def fleiss_kappa(table, method="fleiss"):
             "letters is deprecated and will raise a ValueError after "
             f"statsmodels 0.18 is released. Use method={full_name!r}.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         p_mean_exp = 1 / n_cat
     else:
@@ -349,8 +472,24 @@ def fleiss_kappa(table, method="fleiss"):
             f"method must be 'fleiss', 'randolph' or 'uniform', got {method!r}"
         )
 
+    if return_results:
+        std_error_null = _fleiss_standard_error_null(
+            p_cat, n_sub, int(n_rat)
+        )
     kappa = (p_mean - p_mean_exp) / (1 - p_mean_exp)
-    return kappa
+    if not return_results:
+        return kappa
+    zvalue = kappa / std_error_null
+    return FleissKappaResults(
+        statistic=float(kappa),
+        std_error_null=float(std_error_null),
+        var_null=float(std_error_null**2),
+        zvalue=float(zvalue),
+        pvalue_two_sided=float(2 * stats.norm.sf(abs(zvalue))),
+        pvalue_one_sided=float(stats.norm.sf(zvalue)),
+        n_subjects=int(n_sub),
+        n_raters=int(n_rat),
+    )
 
 
 def _krippendorff_prepare(data, level):
@@ -729,6 +868,7 @@ def krippendorff_alpha_bootstrap(
     )
 
 
+@_returns_python_scalars
 def cohens_kappa(table, weights=None, return_results=True, wt=None):
     '''
     Compute Cohen's kappa with variance and equal-zero test
@@ -742,11 +882,12 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
         The interpretation of weights depends on the wt argument.
         If both are None, then the simple kappa is computed.
         See wt for the case when wt is not None.
-        If weights is two dimensional, then it is directly used as a weight
-        matrix. Kappa and its variances do not depend on the scale of the
-        weights: weights multiplied by a nonzero number give the same
-        results.
-        TODO: fix conflicting definitions in the 2-Dim case for.
+        If weights is two dimensional, then it is directly used as a matrix
+        of disagreement weights, which is zero on the diagonal and larger for
+        pairs of categories that disagree more, and wt is ignored. See Notes
+        for agreement weights. Kappa and its variances do not depend on the
+        scale of the weights: weights multiplied by a nonzero number give the
+        same results.
         One dimensional weights have one value for each category, so their
         length is the number of rows and columns of table. Two dimensional
         weights have the shape of table.
@@ -794,9 +935,12 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
 
     Notes
     -----
-    There are two conflicting definitions of the weight matrix, Wikipedia
-    versus SAS manual. However, the computation are invariant to rescaling
-    of the weights matrix, so there is no difference in the results.
+    There are two conventions for the weight matrix. This function and the
+    ``weights`` of its results use disagreement weights, as in Wikipedia: the
+    weight is 0 if the raters agree. The SAS manual uses agreement weights,
+    where the weight is 1 if the raters agree. For a matrix ``W`` of agreement
+    weights use ``weights=1 - W``. Passing ``W`` itself gives a different,
+    wrong, kappa.
 
     Weights for 'linear' and 'quadratic' are interpreted as scores for the
     categories, the weights in the computation are based on the pairwise
@@ -832,6 +976,13 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
        Before, they depended on rounding errors, and NumPy emitted a
        ``RuntimeWarning``.
 
+    .. versionchanged:: 0.16.0
+
+       ``kappa_max`` in the results is now the maximum of the weighted
+       kappa given the observed margins. It was computed with the
+       unweighted formula, so for weighted kappa it could be below the
+       kappa of the table itself.
+
     Kappa depends on the prevalence of the categories, not only on the
     accuracy of the raters. Chance agreement is computed from the margins of
     the table. If one category is rare, both raters mostly assign the common
@@ -866,6 +1017,23 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
     >>> print(f"{cohens_kappa(table_rare, return_results=False):.4f}")
     0.0658
     '''
+    # the columns (the categories of the second rater) are paired with the
+    # rows, and the weights with both
+    m = match_by_labels(
+        table, table, names=["table", "table"], func="cohens_kappa", axis=[0, 1]
+    )
+    by_rows, by_columns = m.arrays
+    table = by_rows if by_rows is not table else by_columns
+    if weights is not None and m.labels is not None:
+        axis = (0, 1) if np.ndim(weights) == 2 else 0
+        weights = match_by_labels(
+            weights,
+            names=["weights"],
+            func="cohens_kappa",
+            reference=m.labels,
+            reference_name="the categories of table",
+            axis=axis,
+        ).arrays[0]
     table = array_like(table, "table", shape=(None, None))  # avoid integer division
     if table.shape[0] != table.shape[1]:
         raise ValueError(
@@ -902,6 +1070,12 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
             kappa = one_category_value
         else:
             kappa = (agree / nobs - agree_exp) / (1 - agree_exp)
+
+        if one_category:
+            kappa_max = one_category_value
+        else:
+            kappa_max = (np.minimum(freq_row, freq_col).sum() - agree_exp) / \
+                        (1 - agree_exp)
 
         if return_results and one_category:
             var_kappa = var_kappa0 = one_category_value
@@ -975,6 +1149,37 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
             kappa = one_category_value
         else:
             kappa = 1 - (weights * table).sum() / nobs / (weights * prob_exp).sum()
+        if one_category:
+            kappa_max = one_category_value
+        elif return_results:
+            # Weighted kappa is 1 - D / D_exp, where D is the weighted
+            # disagreement and D_exp its expectation under independence.
+            # D_exp is fixed by the margins, so kappa is largest when D is
+            # smallest over all tables with the observed margins. That
+            # minimum is a transportation problem with the disagreement
+            # weights as costs.
+            from scipy.optimize import linprog
+
+            ncat = table.shape[0]
+            d_exp = (weights * prob_exp).sum()
+            if d_exp == 0:
+                kappa_max = np.nan
+            else:
+                a_eq = np.zeros((2 * ncat, ncat * ncat))
+                for i in range(ncat):
+                    a_eq[i, i * ncat:(i + 1) * ncat] = 1
+                    a_eq[ncat + i, i::ncat] = 1
+                res_lp = linprog(
+                    weights.ravel(),
+                    A_eq=a_eq,
+                    b_eq=np.concatenate([freq_row, freq_col]),
+                    bounds=(0, None),
+                    method="highs",
+                )
+                kappa_max = 1 - res_lp.fun / d_exp
+        else:
+            kappa_max = np.nan
+
         # TODO: add var_kappa for weighted version
         if return_results and one_category:
             var_kappa = var_kappa0 = one_category_value
@@ -997,12 +1202,6 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
             var_kappa0 = (freqse * (w - (w_col + w_row[:, None]))**2).sum()
             var_kappa0 -= agree_wexp**2
             var_kappa0 *= fac
-
-    if same_category:
-        kappa_max = np.nan
-    else:
-        kappa_max = (np.minimum(freq_row, freq_col).sum() - agree_exp) / \
-                    (1 - agree_exp)
 
     if return_results:
         res = KappaResults(
@@ -1065,9 +1264,15 @@ class KappaResults(ResultsBunch):
     kappa_max : float
         Maximum value that kappa can attain given the observed marginal
         frequencies.
+
+        .. versionchanged:: 0.16.0
+
+           For weighted kappa, this is now the maximum of the weighted
+           kappa given the margins. It was computed with the unweighted
+           formula and could be below ``kappa``.
     weights : ndarray or None
-        The weight matrix used to compute the weighted kappa. ``None``
-        for the simple, unweighted kappa.
+        The matrix of disagreement weights used to compute the weighted
+        kappa. ``None`` for the simple, unweighted kappa.
     var_kappa : float
         Variance of kappa.
     std_kappa : float

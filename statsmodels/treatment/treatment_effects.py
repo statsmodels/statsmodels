@@ -39,9 +39,11 @@ from scipy.linalg import block_diag
 from statsmodels.base.gmm import GMM
 from statsmodels.regression.linear_model import WLS
 from statsmodels.stats.contrast import ContrastResults
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.docstring import indent
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _mom_olsex(params, model):
@@ -67,6 +69,7 @@ def _mom_olsex(params, model):
     return mom
 
 
+@_returns_python_scalars
 def ate_ipw(endog, tind, prob, weighted=True, probt=None):
     """
     Average treatment effect based on basic inverse propensity weighting
@@ -191,6 +194,37 @@ class _TEGMMGeneric1(GMM):
             self.k_select = 0
         else:
             self.k_select = len(res_select.model.data.param_names)
+
+    def gradient_momcond(self, params, epsilon=None, centered=True):
+        """
+        Derivative of the mean of the moment conditions
+
+        Parameters
+        ----------
+        params : ndarray
+            Parameters at which the derivative is evaluated.
+        epsilon : float or ndarray, optional
+            Step size of the finite differences. By default, the step of a
+            parameter of the selection model is relative to the largest
+            absolute value of its regressor, so that the derivative does not
+            depend on the units of the regressors.
+        centered : bool, optional
+            If True, then centered finite differences are used.
+
+        Returns
+        -------
+        ndarray
+            The derivative, (k_moms, k_params).
+        """
+        if epsilon is None:
+            # The moments are linear in the effects and in the parameters of
+            # the outcome models. The difference is exact for any step that is
+            # not lost in the rounding of the parameter.
+            epsilon = 1e-4 * np.maximum(1, np.abs(params))
+            if self.k_select > 0:
+                exog_max = np.abs(self.results_select.model.exog).max(axis=0)
+                epsilon[-self.k_select:] = np.finfo(float).eps ** (1 / 3) / exog_max
+        return super().gradient_momcond(params, epsilon=epsilon, centered=centered)
 
 
 class _IPWGMM(_TEGMMGeneric1):
@@ -335,7 +369,6 @@ class _AIPWWLSGMM(_TEGMMGeneric1):
         exog = ra.exog_grouped
         endog = ra.endog_grouped
 
-        # todo: need weights in outcome models
         prob_sel = np.asarray(res_select.model.predict(ps))
 
         prob_sel = np.clip(prob_sel, *ra.ps_bounds)
@@ -612,6 +645,13 @@ class TreatmentEffect:
     <../examples/notebooks/generated/treatment_effect.html>`__
     for an overview.
 
+    .. versionchanged:: 0.16.0
+
+       The standard errors do not depend on the units of the regressors of the
+       selection model or of the outcome. Before, they were wrong, by a large
+       factor for regressors with values in the thousands, except for ``ra``,
+       which has no selection model.
+
     """
 
     def __init__(self, model, treatment, results_select=None, _cov_type="HC0",
@@ -619,6 +659,11 @@ class TreatmentEffect:
         # Note _cov_type is only for preliminary estimators,
         # cov in GMM always corresponds to HC0
         self.__dict__.update(kwds)  # currently not used
+        from statsmodels.base.covtype import _match_model_rows
+
+        treatment = _match_model_rows(
+            model, {"treatment": treatment}, "TreatmentEffect"
+        )["treatment"]
         self.treatment = array_like(treatment, "treatment", ndim=1)
         if not np.isin(self.treatment, [0, 1]).all():
             raise ValueError(
@@ -635,7 +680,9 @@ class TreatmentEffect:
 
         if results_select is not None:
             self.results_select = results_select
-            self.prob_select = np.clip(results_select.predict(), *ps_bounds)
+            self.prob_select = np.clip(
+                np.asarray(results_select.predict()), *ps_bounds
+            )
 
         self.model_pool = model
         endog = model.endog
@@ -849,10 +896,11 @@ class TreatmentEffect:
             "statsmodels 0.18 is released. Create the outcome model and fit "
             "the selection model, then pass both to TreatmentEffect.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         raise NotImplementedError
 
+    @_returns_python_scalars
     def ipw(self, return_results=True, effect_group="all", disp=False):
         """
         Inverse Probability Weighted treatment effect estimation
@@ -922,6 +970,7 @@ class TreatmentEffect:
         return res
 
     @Substitution(params_returns=indent(doc_params_returns, " " * 8))
+    @_returns_python_scalars
     def ra(self, return_results=True, effect_group="all", disp=False):
         """
         Regression Adjustment treatment effect estimation
@@ -979,6 +1028,7 @@ class TreatmentEffect:
         return res
 
     @Substitution(params_returns=indent(doc_params_returns, " " * 8))
+    @_returns_python_scalars
     def aipw(self, return_results=True, disp=False, *, effect_group="all"):
         """
         ATE and POM from double robust augmented inverse probability weighting
@@ -1023,6 +1073,7 @@ class TreatmentEffect:
         return res
 
     @Substitution(params_returns=indent(doc_params_returns, " " * 8))
+    @_returns_python_scalars
     def aipw_wls(self, return_results=True, disp=False, *, effect_group="all"):
         """
         ATE and POM from double robust augmented inverse probability weighting.
@@ -1088,6 +1139,7 @@ class TreatmentEffect:
         return res
 
     @Substitution(params_returns=indent(doc_params_returns, " " * 8))
+    @_returns_python_scalars
     def ipw_ra(self, return_results=True, effect_group="all", disp=False):
         """
         ATE and POM from inverse probability weighted regression adjustment

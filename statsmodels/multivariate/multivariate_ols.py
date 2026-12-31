@@ -19,7 +19,13 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import RegressionResultsWrapper
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import array_like, bool_like, int_like, string_like
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    int_like,
+    match_by_labels,
+    string_like,
+)
 
 __docformat__ = "restructuredtext en"
 
@@ -43,15 +49,30 @@ hypotheses : list of tuple, optional
         (1 by k_exog, the number of independent variables) is required.
         If a str or a sequence of str, the linear constraints written in
         terms of exog_names, for example ``"x1 = x2"``, which the formula
-        engine converts to a contrast matrix.
+        engine converts to a contrast matrix. The columns of a DataFrame are
+        matched to exog_names, see :ref:`labelled_inputs`.
 
-    transform_M : ndarray, str or sequence of str, optional
+        .. versionchanged:: 0.16.0
+
+           A DataFrame whose column labels are not strings, such as the
+           default labels 0, 1, ..., is used as the matrix L. Before, it
+           raised a ValueError.
+
+    transform_M : ndarray, DataFrame, str or sequence of str, optional
         Left hand side transform matrix.
         If `None` or left out, it is set to a k_endog by k_endog
         identity matrix (i.e., do not transform y matrix).
         If a str or a sequence of str, the linear combinations written in
         terms of endog_names, one column of M for each, for example
-        ``"y1 - y2"``.
+        ``"y1 - y2"``. The index of a DataFrame is matched to endog_names,
+        see :ref:`labelled_inputs`.
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame is used as the matrix M. Before, a DataFrame whose
+           column labels are strings was read as linear combinations and
+           used transposed, so that one that is not square raised, and
+           other DataFrames raised.
 
     constant_C : ndarray, optional
         Right-hand side constant matrix.
@@ -97,7 +118,7 @@ def _multivariate_ols_fit(endog, exog, method="svd", tolerance=1e-8):
 
     References
     ----------
-    .. [*] https://support.sas.com/documentation/cdl/en/statug/63033/HTML/default/viewer.htm#statug_introreg_sect012.htm
+    .. [1] https://support.sas.com/documentation/cdl/en/statug/63033/HTML/default/viewer.htm#statug_introreg_sect012.htm
     """
     y = endog
     x = exog
@@ -192,7 +213,7 @@ def multivariate_stats(eigenvals,
 
     References
     ----------
-    .. [*] https://support.sas.com/documentation/cdl/en/statug/63033/HTML/default/viewer.htm#statug_introreg_sect012.htm
+    .. [1] https://support.sas.com/documentation/cdl/en/statug/63033/HTML/default/viewer.htm#statug_introreg_sect012.htm
     """
     v = df_resid
     # unsigned ranks wrap around in p - q
@@ -383,7 +404,7 @@ def _multivariate_test(hypotheses, exog_names, endog_names, fn):
 
     References
     ----------
-    .. [*] https://support.sas.com/documentation/cdl/en/statug/63033/HTML
+    .. [1] https://support.sas.com/documentation/cdl/en/statug/63033/HTML
            /default/viewer.htm#statug_introreg_sect012.htm
     """
 
@@ -404,14 +425,29 @@ def _multivariate_test(hypotheses, exog_names, endog_names, fn):
             raise ValueError("hypotheses must be a tuple of length 2, 3 or 4."
                              f" len(hypotheses)={len(hypo):d}")
         mgr = FormulaManager()
-        if any(isinstance(j, str) for j in L):
-            L = mgr.get_linear_constraints(L, variable_names=exog_names).constraint_matrix
-        else:
-            if not isinstance(L, np.ndarray) or len(L.shape) != 2:
-                raise ValueError("Contrast matrix L must be a 2-d array!")
-            if L.shape[1] != k_xvar:
-                raise ValueError("Contrast matrix L should have the same "
-                                 f"number of columns as exog! {L.shape[1]:d} != {k_xvar:d}")
+        if isinstance(L, pd.DataFrame) or any(isinstance(j, str) for j in L):
+            # the columns of a DataFrame L are matched to exog_names, also
+            # if they are not strings
+            L = mgr.get_linear_constraints(
+                L, variable_names=exog_names, func="mv_test", names="contrast_L"
+            ).constraint_matrix
+        elif not isinstance(L, np.ndarray) or len(L.shape) != 2:
+            raise ValueError("Contrast matrix L must be a 2-d array!")
+        if L.shape[1] != k_xvar:
+            raise ValueError("Contrast matrix L should have the same "
+                             f"number of columns as exog! {L.shape[1]:d} != {k_xvar:d}")
+        if isinstance(M, pd.DataFrame):
+            # a DataFrame is the matrix M, not linear combinations given by
+            # its column labels; its rows belong to endog_names
+            M = match_by_labels(
+                M,
+                names=["transform_M"],
+                func="mv_test",
+                reference=pd.Index(endog_names),
+                reference_name="endog_names",
+                stacklevel=None,
+            ).arrays[0]
+            M = np.asarray(M)
         if M is None:
             M = np.eye(k_yvar)
         elif any(isinstance(j, str) for j in M):
@@ -846,7 +882,7 @@ class MultivariateLSResults(LikelihoodModelResults):
     @cache_readonly
     def fittedvalues(self):
         """The fitted values, with shape (nobs, k_endog)"""
-        return self.predict()
+        return self.model.predict(self.params)
 
     @cache_readonly
     def resid(self):
@@ -860,6 +896,10 @@ class MultivariateLSResults(LikelihoodModelResults):
 
         For each observation, resid_i' inv(cov_resid) resid_i, with shape
         (nobs,).
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
         """
         resid = self.resid
         cov = self.cov_resid
@@ -984,16 +1024,20 @@ class MultivariateLSResults(LikelihoodModelResults):
         ndarray or DataFrame
             The predictions, with shape (nobs, k_endog). A DataFrame if exog
             is a pandas object or the formula is applied to it, with the row
-            labels of exog. Its columns are the endog names if the model was
-            fit with ``use_endog_names=True``, and 0, 1, ..., k_endog - 1
-            otherwise.
+            labels of exog, or if exog is None and the model was fit with
+            pandas data, with the row labels of the data. Its columns are the
+            endog names if the model was fit with ``use_endog_names=True``,
+            and 0, 1, ..., k_endog - 1 otherwise.
 
             .. versionchanged:: 0.16.0
 
                The columns can be the endog names, see ``use_endog_names``
-               of ``MultivariateLS.fit``.
+               of ``MultivariateLS.fit``. The predictions for the data of
+               the model are a DataFrame if the data are pandas objects.
         """
         pred = super().predict(exog, transform, *args, **kwargs)
+        if exog is None:
+            pred = self.model.data.attach_in_sample(pred)
         if isinstance(pred, pd.DataFrame):
             if self._use_endog_names:
                 pred.columns = self.model.endog_names
@@ -1246,7 +1290,7 @@ _ENDOG_COLUMNS = ("params", "bse", "tvalues", "pvalues")
 
 class MultivariateLSResultsWrapper(RegressionResultsWrapper):
     # copied and adapted from Multinomial wrapper
-    _attrs = {"resid": "rows"}
+    _attrs = {"resid": "rows", "resid_distance": "rows"}
     _wrap_attrs = wrap.union_dicts(RegressionResultsWrapper._wrap_attrs,
                                    _attrs)
     _methods = {"conf_int": "multivariate_confint"}

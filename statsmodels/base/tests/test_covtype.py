@@ -22,7 +22,10 @@ from statsmodels.base.model import LikelihoodModel
 from statsmodels.discrete.discrete_model import Poisson
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
+from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tsa.regime_switching.markov_regression import MarkovRegression
+from statsmodels.tsa.statespace.sarimax import SARIMAX
 
 NOBS = 60
 N_UNITS = 6  # panel units, each with 10 consecutive periods
@@ -418,3 +421,75 @@ def test_use_t(data, use_t):
     res = _fit(data, "HC0", use_t=use_t)
     assert res.use_t is use_t
     assert res.cov_kwds["use_t"] is use_t
+
+
+@pytest.mark.parametrize("model", [OLS, Poisson, GLM])
+@pytest.mark.parametrize(
+    "misspelled, keyword",
+    [
+        ("use_corection", "use_correction"),
+        ("df_corection", "df_correction"),
+        ("USE_CORRECTION", "use_correction"),
+    ],
+)
+def test_misspelled_cov_kwds_warns(data, model, misspelled, keyword):
+    # The warning names the keyword that was probably meant. The misspelled
+    # keyword is not used, so the results are those without it.
+    endog, exog, unit = data[:3]
+    kwargs = {} if model is OLS else {"disp": 0}
+    mod = model(endog, exog)
+    expected = mod.fit(cov_type="cluster", cov_kwds={"groups": unit}, **kwargs)
+    cov_kwds = {"groups": unit, misspelled: False}
+    match = f"'{misspelled}' is not a keyword.*Did you mean '{keyword}'"
+    with pytest.warns(FutureWarning, match=match) as record:
+        res = mod.fit(cov_type="cluster", cov_kwds=cov_kwds, **kwargs)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert_allclose(res.cov_params(), expected.cov_params(), rtol=1e-10)
+
+
+def test_unknown_cov_kwds_lists_keywords(data):
+    # no keyword has a similar spelling
+    endog, exog, unit = data[:3]
+    res = OLS(endog, exog).fit()
+    match = "'xyz' is not a keyword.*available keywords are 'maxlags', 'kernel'"
+    with pytest.warns(FutureWarning, match=match):
+        res.get_robustcov_results("cluster", groups=unit, xyz=1)
+
+
+@pytest.mark.parametrize("model", [OLS, Poisson])
+def test_misspelled_required_cov_kwds(data, model):
+    # The hint is given before the exception for the missing keyword
+    endog, exog, unit = data[:3]
+    with pytest.warns(FutureWarning, match="Did you mean 'groups'"):
+        with pytest.raises(KeyError, match="groups"):
+            model(endog, exog).fit(cov_type="cluster", cov_kwds={"grups": unit})
+
+
+@pytest.mark.parametrize("model", [OLS, Poisson])
+def test_hc_cov_kwds_raise_without_warning(data, model, recwarn):
+    # HC0 to HC3 have no keywords and raise for all of them
+    endog, exog = data[:2]
+    with pytest.raises(ValueError, match="does not use keywords"):
+        model(endog, exog).fit(cov_type="HC0", cov_kwds={"use_corection": True})
+    assert not [w for w in recwarn if issubclass(w.category, FutureWarning)]
+
+
+@pytest.mark.parametrize("name", ["sarimax", "markov"])
+def test_misspelled_cov_kwds_time_series(name):
+    endog = np.random.default_rng(842).standard_normal(100)
+    if name == "sarimax":
+        mod = SARIMAX(endog, order=(1, 0, 0))
+        params = [0.1, 1.0]
+    else:
+        mod = MarkovRegression(endog, k_regimes=2)
+        params = [0.9, 0.2, -0.5, 0.5, 1.0]
+    expected = mod.smooth(params, cov_type="approx")
+    match = "'approx_centred' is not a keyword.*Did you mean 'approx_centered'"
+    with pytest.warns(FutureWarning, match=match) as record:
+        res = mod.smooth(
+            params, cov_type="approx", cov_kwds={"approx_centred": True}
+        )
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert_allclose(res.cov_params_default, expected.cov_params_default, rtol=1e-10)

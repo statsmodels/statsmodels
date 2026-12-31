@@ -9,6 +9,7 @@ import warnings
 
 import numpy as np
 
+from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
 from statsmodels.discrete.discrete_model import (
@@ -21,18 +22,21 @@ from statsmodels.discrete.discrete_model import (
     NegativeBinomialP,
     Poisson,
     Probit,
+    _AlphaBoundaryResultsMixin,
     _discrete_results_docs,
+    _DiscreteResultsWrapper,
     _log_alpha_start_params,
     _start_at_poisson_limit,
     _validate_l1_method,
 )
 from statsmodels.distributions import zigenpoisson, zinegbin, zipoisson
-import statsmodels.regression.linear_model as lm
+from statsmodels.genmod.generalized_linear_model import _one_column_as_1d
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like
+from statsmodels.tools.data import _to_pandas
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.numdiff import approx_fprime, approx_hess
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import array_like
 
 _doc_zi_params = """
     exog_infl : array_like or None, optional
@@ -65,6 +69,9 @@ class GenericZeroInflated(CountModel):
         A reference to the zero-inflated exogenous design.
     """
 
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("exog_infl", "offset", "exposure")
+
     # fit optimizes over log(alpha), the last parameter, if True, and returns
     # the zero-inflated Poisson estimate with alpha = 0 if that is better
     _fit_log_alpha = False
@@ -80,9 +87,27 @@ class GenericZeroInflated(CountModel):
         missing="none",
         **kwargs
     ):
+        from statsmodels.base.data import _match_extra_rows
+
+        exog_infl = _match_extra_rows(
+            type(self).__name__, endog, {"exog_infl": exog_infl}, kwargs
+        )["exog_infl"]
+        exog_infl = _to_pandas(exog_infl)
+        missing_idx = kwargs.get("missing_idx")
+        nobs_all = len(endog if missing_idx is None else missing_idx)
+        # An exog_infl without the dropped rows is used as it is
+        handle_missing = (
+            missing != "none" and exog_infl is not None and len(exog_infl) == nobs_all
+        )
+        if handle_missing:
+            kwargs["exog_infl"] = np.asarray(exog_infl)
         super().__init__(
             endog, exog, offset=offset, exposure=exposure, missing=missing, **kwargs
         )
+        if handle_missing and self.data.missing_row_idx:
+            # Select from the original exog_infl to keep its column names
+            keep = np.delete(np.arange(nobs_all), self.data.missing_row_idx)
+            exog_infl = getattr(exog_infl, "iloc", kwargs["exog_infl"])[keep]
 
         if exog_infl is None:
             self._no_exog_infl = True
@@ -109,14 +134,18 @@ class GenericZeroInflated(CountModel):
         self.k_extra = self.k_inflate
 
         if len(self.exog) != len(self.exog_infl):
-            raise ValueError("exog and exog_infl have different number of "
-                             "observation. `missing` handling is not supported")
+            raise ValueError(
+                "exog and exog_infl have different number of observations"
+            )
 
         infl_names = [f"inflate_{i}" for i in self.model_infl.data.param_names]
         self.exog_names[:] = infl_names + list(self.exog_names)
         self.exog_infl = np.asarray(self.exog_infl, dtype=np.float64)
 
-        self._init_keys.extend(["exog_infl", "inflation"])
+        # exog_infl is already in the list if Model.__init__ handled its missing rows
+        if "exog_infl" not in self._init_keys:
+            self._init_keys.append("exog_infl")
+        self._init_keys.append("inflation")
         self._null_drop_keys = ["exog_infl"]
 
     def _get_exogs(self):
@@ -287,16 +316,19 @@ class GenericZeroInflated(CountModel):
     ):
 
         _validate_l1_method(method)
+        alpha = _match_alpha(
+            alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+        )
 
         if np.size(alpha) == 1 and alpha != 0:
+            # do not penalize the dispersion parameter if alpha is a scalar.
+            # k_exog and k_extra include it
+            k_dispersion = self.k_extra - self.k_inflate
             k_params = self.k_exog + self.k_inflate
             alpha = alpha * np.ones(k_params)
-        extra = self.k_extra - self.k_inflate
-        alpha_p = (
-            alpha[: -(self.k_extra - extra)]
-            if (self.k_extra and np.size(alpha) > 1)
-            else alpha
-        )
+            alpha[k_params - k_dispersion :] = 0
+        # the parameters of the inflation model are first
+        alpha_p = alpha[self.k_inflate :] if np.size(alpha) > 1 else alpha
         if start_params is None:
             offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
             if np.size(offset) == 1 and offset == 0:
@@ -564,6 +596,19 @@ class GenericZeroInflated(CountModel):
         -------
         ndarray
             The predicted values, whose interpretation depends on `which`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           An ``offset`` or ``exposure`` with one column, such as a one-column
+           DataFrame, is used as 1d. It gave an array with a column for each
+           row of the offset or exposure, or raised.
+
+        .. versionchanged:: 0.16.0
+
+           "prob-zero" and "mean-nonzero" return one value for a 1d ``exog``,
+           which is one observation. They returned a value for each column.
         """
         no_exog = False
         if exog is None:
@@ -594,7 +639,7 @@ class GenericZeroInflated(CountModel):
         else:
             exposure = np.log(
                 array_like(
-                    exposure,
+                    _one_column_as_1d(exposure, "exposure"),
                     "exposure",
                     dtype=np.floating,
                     mindim=None,
@@ -609,7 +654,11 @@ class GenericZeroInflated(CountModel):
                 offset = 0
         else:
             offset = array_like(
-                offset, "offset", dtype=np.floating, mindim=None, allow_complex=False
+                _one_column_as_1d(offset, "offset"),
+                "offset",
+                dtype=np.floating,
+                mindim=None,
+                allow_complex=False,
             )
 
         params_infl = params[:self.k_inflate]
@@ -619,37 +668,10 @@ class GenericZeroInflated(CountModel):
 
         lin_pred = np.dot(exog, params_main[:self.exog.shape[1]]) + exposure + offset
 
-        # Refactor: This is pretty hacky,
-        # there should be an appropriate predict method in model_main
-        # this is just prob(y=0 | model_main)
-        tmp_exog = self.model_main.exog
-        tmp_endog = self.model_main.endog
-        tmp_offset = getattr(self.model_main, "offset", False)
-        tmp_exposure = getattr(self.model_main, "exposure", False)
-        # restore the model also if loglikeobs raises
-        try:
-            self.model_main.exog = exog
-            self.model_main.endog = np.zeros(exog.shape[0])
-            self.model_main.offset = offset
-            self.model_main.exposure = exposure
-            llf = self.model_main.loglikeobs(params_main)
-        finally:
-            self.model_main.exog = tmp_exog
-            self.model_main.endog = tmp_endog
-            # tmp_offset might be an array with elementwise equality testing
-            # if np.size(tmp_offset) == 1 and tmp_offset[0] == 'no':
-            if tmp_offset is False:
-                del self.model_main.offset
-            else:
-                self.model_main.offset = tmp_offset
-            # if np.size(tmp_exposure) == 1 and tmp_exposure[0] == 'no':
-            if tmp_exposure is False:
-                del self.model_main.exposure
-            else:
-                self.model_main.exposure = tmp_exposure
-        # end hack
-
-        prob_zero = (1 - prob_main) + prob_main * np.exp(llf)
+        if which in ("mean-nonzero", "prob-zero"):
+            prob_zero = self._predict_prob(
+                params, exog, exog_infl, exposure, offset, y_values=np.zeros((1, 1))
+            )[..., 0]
 
         if which == "mean":
             return prob_main * np.exp(lin_pred)
@@ -787,7 +809,10 @@ class ZeroInflatedPoisson(GenericZeroInflated):
             **kwargs
         )
         self.model_main = Poisson(
-            self.endog, self.exog, offset=offset, exposure=exposure
+            self.endog,
+            self.exog,
+            offset=getattr(self, "offset", None),
+            exposure=self._exposure_main(),
         )
         self.distribution = zipoisson
         self.result_class = ZeroInflatedPoissonResults
@@ -961,6 +986,14 @@ class ZeroInflatedGeneralizedPoisson(GenericZeroInflated):
         A reference to the exogenous design.
     exog_infl : ndarray
         A reference to the zero-inflated exogenous design.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       ``fit_regularized`` does not penalize the dispersion parameter if
+       ``alpha`` is a scalar, as documented and like the other count models.
+       Pass an array with one weight for each parameter to penalize it.
     """.format(
         params=base._model_params_doc,
         extra_params=_doc_zi_params
@@ -994,7 +1027,11 @@ class ZeroInflatedGeneralizedPoisson(GenericZeroInflated):
             **kwargs
         )
         self.model_main = GeneralizedPoisson(
-            self.endog, self.exog, offset=offset, exposure=exposure, p=p
+            self.endog,
+            self.exog,
+            offset=getattr(self, "offset", None),
+            exposure=self._exposure_main(),
+            p=p,
         )
         self.distribution = zigenpoisson
         self.k_exog += 1
@@ -1115,7 +1152,8 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
     alpha is not positive at its estimate with alpha = 0, ``fit`` returns
     that estimate, with every ``method``, whenever the log-likelihood at the
     estimate of the optimizer is nan or not higher. The covariance of the
-    parameters is then computed from the Hessian at alpha = 0, and
+    parameters is then that of the zero-inflated Poisson model, with alpha
+    fixed at 0 and nan as its standard error, and
     ``mle_retvals`` holds only ``converged``, True, and ``warnflag``, 0.
     With ``maxiter=0`` no optimization runs, and ``fit`` returns the results
     at ``start_params``. At alpha = 0, ``get_distribution`` and
@@ -1129,11 +1167,23 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
 
     .. versionchanged:: 0.16.0
 
+       At alpha = 0, the default and the robust covariances keep alpha fixed.
+       They counted it as free, and the default covariance was nan if the
+       Hessian was not negative definite, as with underdispersed counts.
+
+    .. versionchanged:: 0.16.0
+
        ``fit`` returns the zero-inflated Poisson estimate with alpha = 0
        when it is the maximum. The fit stopped at a small alpha, below the
        maximum of the log-likelihood, or at a negative alpha with a
        log-likelihood of nan. At alpha = 0, ``get_distribution`` and
        ``predict(which="prob")`` returned nan.
+
+    .. versionchanged:: 0.16.0
+
+       ``fit_regularized`` does not penalize the dispersion parameter if
+       ``alpha`` is a scalar, as documented and like the other count models.
+       Pass an array with one weight for each parameter to penalize it.
     """.format(
         params=base._model_params_doc,
         extra_params=_doc_zi_params
@@ -1169,9 +1219,14 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
             **kwargs
         )
         self.model_main = NegativeBinomialP(
-            self.endog, self.exog, offset=offset, exposure=exposure, p=p
+            self.endog,
+            self.exog,
+            offset=getattr(self, "offset", None),
+            exposure=self._exposure_main(),
+            p=p,
         )
         self.distribution = zinegbin
+        self._nonnegative_alpha = True
         self.k_exog += 1
         self.k_extra += 1
         self.exog_names.append("alpha")
@@ -1351,6 +1406,11 @@ class ZeroInflatedResults(CountResults):
             average over observation is used.
             If average is False, then the results are the predictions for
             all observations, i.e., same length as ``exog``.
+
+            .. versionchanged:: 0.16.0
+
+               The average of a statistic with one value for each
+               observation has shape (1,). It was a scalar.
         agg_weights : ndarray, optional
             Aggregation weights, only used if average is True.
             The weights are not normalized.
@@ -1459,14 +1519,14 @@ class L1ZeroInflatedPoissonResults(L1CountResults, ZeroInflatedPoissonResults):
     pass
 
 
-class ZeroInflatedPoissonResultsWrapper(lm.RegressionResultsWrapper):
+class ZeroInflatedPoissonResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
 wrap.populate_wrapper(ZeroInflatedPoissonResultsWrapper, ZeroInflatedPoissonResults)
 
 
-class L1ZeroInflatedPoissonResultsWrapper(lm.RegressionResultsWrapper):
+class L1ZeroInflatedPoissonResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
@@ -1504,7 +1564,7 @@ class L1ZeroInflatedGeneralizedPoissonResults(
     pass
 
 
-class ZeroInflatedGeneralizedPoissonResultsWrapper(lm.RegressionResultsWrapper):
+class ZeroInflatedGeneralizedPoissonResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
@@ -1513,7 +1573,7 @@ wrap.populate_wrapper(
 )
 
 
-class L1ZeroInflatedGeneralizedPoissonResultsWrapper(lm.RegressionResultsWrapper):
+class L1ZeroInflatedGeneralizedPoissonResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
@@ -1523,7 +1583,9 @@ wrap.populate_wrapper(
 )
 
 
-class ZeroInflatedNegativeBinomialResults(ZeroInflatedResults):
+class ZeroInflatedNegativeBinomialResults(
+    _AlphaBoundaryResultsMixin, ZeroInflatedResults
+):
     __doc__ = _discrete_results_docs % {
         "one_line_description": "A results class for Zero-Inflated Generalized Negative Binomial",
         "extra_attr": "",
@@ -1554,7 +1616,7 @@ class L1ZeroInflatedNegativeBinomialResults(
     pass
 
 
-class ZeroInflatedNegativeBinomialResultsWrapper(lm.RegressionResultsWrapper):
+class ZeroInflatedNegativeBinomialResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 
@@ -1563,7 +1625,7 @@ wrap.populate_wrapper(
 )
 
 
-class L1ZeroInflatedNegativeBinomialResultsWrapper(lm.RegressionResultsWrapper):
+class L1ZeroInflatedNegativeBinomialResultsWrapper(_DiscreteResultsWrapper):
     pass
 
 

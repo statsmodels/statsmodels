@@ -12,6 +12,7 @@ import warnings
 import numpy as np
 
 from statsmodels.gam.smooth_basis import GenericSmoothers, UnivariateGenericSmoother
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class BaseCV(metaclass=ABCMeta):
@@ -124,14 +125,17 @@ def _split_train_test_smoothers(x, smoothers, train_index, test_index):
     -----
     This does not take exog_linear into account.
     """
+    def take(values, index):
+        # the cubic splines do not compute the derivatives of the basis
+        return None if values is None else values[index]
+
     train_smoothers = []
     test_smoothers = []
     for smoother in smoothers.smoothers:
         train_basis = smoother.basis[train_index]
-        train_der_basis = smoother.der_basis[train_index]
-        train_der2_basis = smoother.der2_basis[train_index]
+        train_der_basis = take(smoother.der_basis, train_index)
+        train_der2_basis = take(smoother.der2_basis, train_index)
         train_cov_der2 = smoother.cov_der2
-        # TODO: Double check this part. cov_der2 is calculated with all data
         train_x = smoother.x[train_index]
 
         train_smoothers.append(
@@ -146,9 +150,9 @@ def _split_train_test_smoothers(x, smoothers, train_index, test_index):
         )
 
         test_basis = smoother.basis[test_index]
-        test_der_basis = smoother.der_basis[test_index]
+        test_der_basis = take(smoother.der_basis, test_index)
+        test_der2_basis = take(smoother.der2_basis, test_index)
         test_cov_der2 = smoother.cov_der2
-        # TODO: Double check this part. cov_der2 is calculated with all data
         test_x = smoother.x[test_index]
 
         test_smoothers.append(
@@ -156,7 +160,7 @@ def _split_train_test_smoothers(x, smoothers, train_index, test_index):
                 test_x,
                 test_basis,
                 test_der_basis,
-                train_der2_basis,
+                test_der2_basis,
                 test_cov_der2,
                 smoother.variable_name + " test",
             )
@@ -300,7 +304,7 @@ class BasePenaltiesPathCV(metaclass=ABCMeta):  # noqa: B024
             "and will be removed after statsmodels 0.18 is released. Use "
             "MultivariateGAMCVPath instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self.alphas = alphas
         self.alpha_cv = None

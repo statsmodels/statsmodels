@@ -1,7 +1,7 @@
 from statsmodels.compat.scipy import apply_where
 
 import numpy as np
-from scipy.special import gammaln
+from scipy.special import betainc, gammaln
 from scipy.stats import nbinom, poisson, rv_discrete
 
 from statsmodels.base.model import GenericLikelihoodModel
@@ -339,8 +339,6 @@ class truncatedpoisson_gen(rv_discrete):
     distribution, they are computed by summation.
     """
 
-    # TODO: need cdf, and rvs
-
     def _argcheck(self, mu, truncation):
         # this does not work
         # vector bound breaks some generic methods
@@ -380,7 +378,11 @@ class truncatednegbin_gen(rv_discrete):
         ``mu >= 0``.
     alpha : array_like
         Dispersion parameter of the negative binomial distribution,
-        ``alpha > 0``.
+        ``alpha >= 0``. ``alpha=0`` is the truncated Poisson distribution.
+
+        .. versionchanged:: 0.16.0
+
+           ``alpha=0`` is supported. The pmf was nan.
     p : array_like
         Power of ``mu`` in the variance of the negative binomial
         distribution. ``p=1`` is the NB1 and ``p=2`` is the NB2 model.
@@ -402,15 +404,57 @@ class truncatednegbin_gen(rv_discrete):
     """
 
     def _argcheck(self, mu, alpha, p, truncation):
-        return (mu >= 0) & (truncation >= -1)
+        return (mu >= 0) & (alpha >= 0) & (truncation >= -1)
 
     def _get_support(self, mu, alpha, p, truncation):
         return truncation + 1, self.b
 
     def _logpmf(self, x, mu, alpha, p, truncation):
-        size, prob = self.convert_params(mu, alpha, p)
+        poisson_limit = np.equal(alpha, 0)
+        size, prob = self.convert_params(mu, np.where(poisson_limit, 1, alpha), p)
         # the probability of the observable region is P(X > truncation)
-        return nbinom.logpmf(x, size, prob) - nbinom.logsf(truncation, size, prob)
+        with np.errstate(invalid="ignore"):
+            # nan if prob rounds to 1, which is replaced
+            logpmf = nbinom.logpmf(x, size, prob)
+            logpmf = logpmf - nbinom.logsf(truncation, size, prob)
+        logpmf = self._logpmf_small_alpha(logpmf, x, mu, alpha, p, truncation)
+        if np.any(poisson_limit):
+            limit = truncatedpoisson._logpmf(x, mu, truncation)
+            logpmf = np.where(poisson_limit, limit, logpmf)
+        return logpmf
+
+    def _logpmf_small_alpha(self, logpmf, x, mu, alpha, p, truncation):
+        """Replace logpmf close to the Poisson limit, where prob rounds to 1"""
+        # avoids a circular import
+        from statsmodels.discrete.discrete_model import _nbinom_poisson_expansion
+
+        logpmf, x, mu, alpha, p, truncation = np.broadcast_arrays(
+            logpmf, x, mu, alpha, p, truncation
+        )
+        # alpha=0 is handled by the caller, mu=0 does not need the expansion
+        use = (alpha > 0) & (mu > 0) & (x > truncation)
+        if not use.any():
+            return logpmf
+        x, mu, alpha, p, truncation = (
+            np.asarray(value[use], dtype=float)
+            for value in (x, mu, alpha, p, truncation)
+        )
+        mask, expansion = _nbinom_poisson_expansion(x, mu, alpha, 2 - p, deriv=0)
+        # P(X > truncation) in terms of 1 - prob, without rounding prob
+        ratio = alpha[mask] * mu[mask] ** (p[mask] - 1)
+        size = mu[mask] / ratio
+        observed = truncation[mask] >= 0
+        sf = np.ones(mask.sum())
+        sf[observed] = betainc(
+            truncation[mask][observed] + 1,
+            size[observed],
+            ratio[observed] / (1 + ratio[observed]),
+        )
+        values = logpmf[use]
+        values[mask] = expansion[0] - np.log(sf)
+        logpmf = logpmf.copy()
+        logpmf[use] = values
+        return logpmf
 
     def _pmf(self, x, mu, alpha, p, truncation):
         return np.exp(self._logpmf(x, mu, alpha, p, truncation))
@@ -700,7 +744,7 @@ class DiscretizedModel(GenericLikelihoodModel):
     >>> y = np.repeat(np.arange(5), [46, 76, 24, 9, 1])
     >>> dd = DiscretizedCount(stats.gamma)
     >>> mod = DiscretizedModel(y, distr=dd)
-    >>> res = mod.fit()
+    >>> res = mod.fit(disp=False)
     >>> probs = res.predict(which="probs", k_max=5)
 
     """

@@ -9,9 +9,11 @@ License: BSD-3
 import warnings
 
 import numpy as np
+from scipy import optimize
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 import statsmodels.base.wrapper as wrap
+from statsmodels.tools._validation import int_like
 from statsmodels.tools.sm_exceptions import EstimationWarning
 from statsmodels.tsa.regime_switching import markov_regression, markov_switching
 from statsmodels.tsa.statespace.tools import (
@@ -27,6 +29,83 @@ def _is_nonstationary(ar_params):
     return bool(
         np.all(np.isfinite(ar_params)) and not is_invertible(np.r_[1, -ar_params])
     )
+
+
+def _inverse_relative_variance(ar_params):
+    """
+    Innovation variance divided by the variance of an autoregression
+
+    This is the product of ``1 - r**2`` over the partial autocorrelations r.
+    It is 1 if all coefficients are 0, and 0 if they are not stationary.
+    """
+    inverse = 1.0
+    for k in range(len(ar_params), 0, -1):
+        partial = ar_params[k - 1]
+        factor = 1 - partial**2
+        if factor.real <= 0:
+            return 0.0
+        inverse = inverse * factor
+        ar_params = (
+            ar_params[: k - 1] + partial * ar_params[: k - 1][::-1]
+        ) / factor
+    return inverse
+
+
+def _mean_relative_variance(ar_params):
+    """Mean of the relative variances of the rows of `ar_params`, or inf"""
+    inverse = [_inverse_relative_variance(row) for row in ar_params]
+    if any(value == 0 for value in inverse):
+        return np.inf
+    return sum(1 / value for value in inverse) / len(inverse)
+
+
+def _constrain_stationary_joint(unconstrained):
+    """
+    Transform coefficients so that every row is a stationary autoregression
+
+    Parameters
+    ----------
+    unconstrained : ndarray
+        Unconstrained coefficients, shaped (k_regimes, order).
+
+    Returns
+    -------
+    constrained : ndarray
+        ``unconstrained[i, j] * scale ** (j + 1)``, the coefficients of
+        stationary autoregressions. Coefficients that are equal in several
+        rows stay equal.
+
+    Notes
+    -----
+    The scale solves ``scale**2 * v == 1``, where v is the mean over the rows
+    of the variance of the autoregression relative to its innovation
+    variance. v increases with the scale, and it is infinite at the limit of
+    stationarity, so there is one solution between 0 and 1. For one lag and
+    one row, this is the transformation of `constrain_stationary_univariate`.
+    """
+    lags = np.arange(1, unconstrained.shape[1] + 1)
+    if not np.all(np.isfinite(unconstrained)):
+        return np.full_like(unconstrained, np.nan)
+
+    def func(scale, coefficients):
+        return scale**2 - 1 / _mean_relative_variance(coefficients * scale**lags)
+
+    scale = optimize.brentq(func, 0, 1, args=(unconstrained.real,), xtol=1e-15)
+    if np.iscomplexobj(unconstrained):
+        # One Newton step carries the imaginary part, for derivatives by
+        # complex steps
+        step = 1e-20
+        slope = func(scale + 1j * step, unconstrained.real).imag / step
+        scale = scale - 1j * func(scale, unconstrained).imag / slope
+    return unconstrained * scale**lags
+
+
+def _unconstrain_stationary_joint(constrained):
+    """Inverse of `_constrain_stationary_joint`"""
+    lags = np.arange(1, constrained.shape[1] + 1)
+    if not np.all(np.isfinite(constrained)):
+        return np.full_like(constrained, np.nan)
+    return constrained * _mean_relative_variance(constrained) ** (lags / 2)
 
 
 class MarkovAutoregression(markov_regression.MarkovRegression):
@@ -56,6 +135,18 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
     exog : array_like, optional
         Array of exogenous regressors, shaped (nobs, k), or (nobs,) for a
         single regressor.
+
+        .. deprecated:: 0.16.0
+
+           With a trend, a Series or DataFrame is paired with the
+           observations of `endog` by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, its index is matched
+           to the index of `endog`, as it is now with the option
+           ``future.match_labels`` (see :ref:`labelled_inputs`). Without a
+           trend, it is matched to the index of `endog` as for other
+           models: the same labels in another order are reordered, and
+           other labels raise a ``ValueError``.
     exog_tvtp : array_like, optional
         Array of exogenous or lagged variables to use in calculating
         time-varying transition probabilities (TVTP). TVTP is only used if this
@@ -66,6 +157,15 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
 
            Raises ``MissingDataError`` if ``exog_tvtp`` contains NaN or inf.
            The ``missing`` option does not apply to ``exog_tvtp``.
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame is paired with the observations of `endog`
+           by position, with a ``LabelMatchingWarning`` where matching by
+           label would change the result. After statsmodels 0.18 is
+           released, its index is matched to the index of `endog`, as it is
+           now with the option ``future.match_labels`` (see
+           :ref:`labelled_inputs`).
     switching_ar : bool or sequence of bool, optional
         If a boolean, sets whether or not all autoregressive coefficients are
         switching across regimes. If a sequence, should be of length equal
@@ -157,6 +257,15 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
        Before, `fit` started the optimizer from NaN and returned NaN
        autoregressive coefficients and a NaN log-likelihood.
 
+    .. versionchanged:: 0.16.0
+
+       If some autoregressive coefficients switch and a coefficient before
+       the last lag does not, the transformation of the parameters that
+       `fit` uses gives stationary coefficients in every regime. Before,
+       only the last regime was certain to be stationary, so that `fit`
+       could return coefficients that are not, and with an `order` of 3 or
+       more, `untransform_params` was not the inverse of `transform_params`.
+
     References
     ----------
     Kim, Chang-Jin, and Charles R. Nelson. 1999.
@@ -170,6 +279,7 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
                  switching_exog=False, switching_variance=False,
                  dates=None, freq=None, missing="none"):
 
+        order = int_like(order, "order")
         if order < 1:
             raise ValueError("The order of the autoregression must be at least 1.")
 
@@ -480,14 +590,32 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
             unconstrained)
 
         # Autoregressive
-        # TODO may provide unexpected results when some coefficients are not
-        # switching
-        for i in range(self.k_regimes):
-            s = self.parameters[i, "autoregressive"]
-            constrained[s] = constrain_stationary_univariate(
-                unconstrained[s])
+        slices = [
+            self.parameters[i, "autoregressive"] for i in range(self.k_regimes)
+        ]
+        if self._joint_ar_transform:
+            ar_params = _constrain_stationary_joint(
+                np.array([unconstrained[s] for s in slices]))
+            for s, regime_params in zip(slices, ar_params, strict=True):
+                constrained[s] = regime_params
+        else:
+            for s in slices:
+                constrained[s] = constrain_stationary_univariate(
+                    unconstrained[s])
 
         return constrained
+
+    @property
+    def _joint_ar_transform(self):
+        """
+        Whether the regimes need a joint transform to stationarity
+
+        The last coefficient is the last partial autocorrelation, so regimes
+        that only share this one can be transformed one by one. Any other
+        shared coefficient depends on the coefficients that switch.
+        """
+        switching = np.asarray(self.switching_ar, dtype=bool)
+        return bool(switching.any() and not switching[:-1].all())
 
     def untransform_params(self, constrained):
         """
@@ -521,17 +649,24 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
             constrained)
 
         # Autoregressive
-        # TODO may provide unexpected results when some coefficients are not
-        # switching
-        for i in range(self.k_regimes):
-            s = self.parameters[i, "autoregressive"]
+        slices = [
+            self.parameters[i, "autoregressive"] for i in range(self.k_regimes)
+        ]
+        for i, s in enumerate(slices):
             if _is_nonstationary(constrained[s]):
                 raise ValueError(
                     "Could not untransform parameters: the autoregressive "
                     f"coefficients of regime {i} are not stationary."
                 )
-            unconstrained[s] = unconstrain_stationary_univariate(
-                constrained[s])
+        if self._joint_ar_transform:
+            ar_params = _unconstrain_stationary_joint(
+                np.array([constrained[s] for s in slices]))
+            for s, regime_params in zip(slices, ar_params, strict=True):
+                unconstrained[s] = regime_params
+        else:
+            for s in slices:
+                unconstrained[s] = unconstrain_stationary_univariate(
+                    constrained[s])
 
         return unconstrained
 

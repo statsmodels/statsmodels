@@ -894,10 +894,15 @@ class TestMICE:
         # Smoke test for results
         result.summary()
 
-    def test_MICE_PHReg(self):
-        # MICE.combine must pool results from models that do not wrap their
-        # results, such as PHRegResults.
+    @pytest.mark.parametrize("wrapped", [True, False])
+    def test_MICE_PHReg(self, wrapped):
+        # MICE.combine must pool wrapped results and results of models that do
+        # not wrap them.
         from statsmodels.duration.hazard_regression import PHReg
+
+        class UnwrappedPHReg(PHReg):
+            def fit(self, *args, **kwargs):
+                return super().fit(*args, **kwargs)._results
 
         rng = np.random.default_rng(4431)
         n = 80
@@ -912,7 +917,7 @@ class TestMICE:
         imp_data = mice.MICEData(df, rng=rng)
         mi = mice.MICE(
             "t ~ x + z",
-            PHReg,
+            PHReg if wrapped else UnwrappedPHReg,
             imp_data,
             n_skip=1,
             init_kwds={"status": "d", "ties": "efron"},
@@ -922,8 +927,7 @@ class TestMICE:
 
         assert issubclass(result.__class__, mice.MICEResults)
         assert len(mi.results_list) == m
-        # PHReg results are not wrapped, so there is no _results attribute
-        assert not hasattr(mi.results_list[0], "_results")
+        assert hasattr(mi.results_list[0], "_results") == wrapped
 
         # Compare with Rubin's rules computed directly from the results
         params = np.array([r.params for r in mi.results_list])
@@ -1090,8 +1094,8 @@ class TestMICE:
         t = r.t_test(hypothesis)
         assert t.distribution == "t"
         assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
-        assert_allclose(t.sd, [[expected["sd"]]], rtol=1e-10)
-        assert_allclose(t.tvalue, [[expected["tvalue"]]], rtol=1e-10)
+        assert_allclose(t.sd, [expected["sd"]], rtol=1e-10)
+        assert_allclose(t.tvalue, [expected["tvalue"]], rtol=1e-10)
         assert_allclose(t.df_denom, [expected[f"df_{dfcom}"]], rtol=1e-10)
         assert_allclose(t.pvalue, expected[f"pvalue_{dfcom}"], rtol=1e-9)
         assert_allclose(t.conf_int(), [expected[f"conf_int_{dfcom}"]], rtol=1e-10)
@@ -1182,8 +1186,8 @@ class TestMICE:
         ):
             assert t.distribution == "norm"
             assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
-            assert_allclose(t.sd, [[expected["sd"]]], rtol=1e-10)
-            assert_allclose(t.tvalue, [[z]], rtol=1e-10)
+            assert_allclose(t.sd, [expected["sd"]], rtol=1e-10)
+            assert_allclose(t.tvalue, [z], rtol=1e-10)
             assert_allclose(t.pvalue, 2 * stats.norm.sf(abs(z)), rtol=1e-9)
 
         # The Wald statistic of x1 = 0, x2 = 0 with the pooled covariance
@@ -1218,11 +1222,11 @@ class TestMICE:
         assert isinstance(r.wald_test(r_matrix).statistic, float)
         assert isinstance(r.wald_test(r_matrix, use_f=True).fvalue, float)
         w = r.wald_test(r_matrix, scalar=False)
-        assert w.statistic.shape == (1, 1)
-        assert_allclose(w.statistic, [[stat]], rtol=1e-10)
+        assert w.statistic.shape == w.pvalue.shape == (1,)
+        assert_allclose(w.statistic, [stat], rtol=1e-10)
         w = r.wald_test(r_matrix, use_f=True, scalar=False)
-        assert w.fvalue.shape == (1, 1)
-        assert_allclose(w.fvalue, [[res.d1["x1 = 0, x2 = 0"]["F"]]], rtol=1e-10)
+        assert w.fvalue.shape == w.pvalue.shape == (1,)
+        assert_allclose(w.fvalue, [res.d1["x1 = 0, x2 = 0"]["F"]], rtol=1e-10)
         t = r.t_test(r_matrix, cov_p=2 * cov)
         assert_allclose(t.sd, np.sqrt(2) * np.asarray(res.bse)[1:], rtol=1e-10)
 
@@ -1353,29 +1357,6 @@ class TestMICE:
             x = mi.next_sample()
             assert isinstance(x, GLMResultsWrapper)
             assert isinstance(x.family, sm.families.Binomial)
-
-    @pytest.mark.slow
-    def t_est_combine(self):
-
-        gen = np.random.RandomState(3897)
-        x1 = gen.normal(size=300)
-        x2 = gen.normal(size=300)
-        y = x1 + x2 + gen.normal(size=300)
-        x1[0:100] = np.nan
-        x2[250:] = np.nan
-        df = pd.DataFrame({"x1": x1, "x2": x2, "y": y})
-        idata = mice.MICEData(df, rng=gen)
-        mi = mice.MICE("y ~ x1 + x2", sm.OLS, idata, n_skip=20)
-        result = mi.fit(10, 20)
-
-        fmi = np.asarray([0.1778143, 0.11057262, 0.29626521])
-        assert_allclose(result.frac_miss_info, fmi, atol=1e-5)
-
-        params = np.asarray([-0.03486102, 0.96236808, 0.9970371])
-        assert_allclose(result.params, params, atol=1e-5)
-
-        tvalues = np.asarray([-0.54674776, 15.28091069, 13.61359403])
-        assert_allclose(result.tvalues, tvalues, atol=1e-5)
 
 
 def test_micedata_miss1():
@@ -1578,3 +1559,18 @@ def test_mice_keeps_index():
     assert result.params.shape[0] == 3
     assert_equal(mid.data.index.values, df.index.values)
     assert mid.data.index.has_duplicates
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+def test_k_pmm_numpy_int_scalar(int_type):
+    # A NumPy integer k_pmm kept its dtype in the donor arithmetic. uint8
+    # wrapped around in -k_pmm, so that other donors were drawn
+    rng = np.random.default_rng(8)
+    x1 = rng.standard_normal(200)
+    df = pd.DataFrame({"x1": x1, "x2": x1 + rng.standard_normal(200)})
+    df.loc[rng.uniform(size=200) < 0.2, "x2"] = np.nan
+    expected = mice.MICEData(df, k_pmm=5, rng=np.random.default_rng(11))
+    expected.update_all(2)
+    imp = mice.MICEData(df, k_pmm=int_type(5), rng=np.random.default_rng(11))
+    imp.update_all(2)
+    assert_allclose(imp.data, expected.data, rtol=1e-12)

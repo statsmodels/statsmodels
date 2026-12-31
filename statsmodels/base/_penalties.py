@@ -21,6 +21,8 @@ penalties do not belong here).
 
 import numpy as np
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 
 class Penalty:
     """
@@ -100,7 +102,10 @@ class NonePenalty(Penalty):
         if kwds:
             import warnings
 
-            warnings.warn("keyword arguments are ignored", stacklevel=2)
+            warnings.warn(
+                "keyword arguments are ignored",
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
     def func(self, params):
         if params.ndim == 2:
@@ -454,8 +459,6 @@ class ConstraintsPenalty:
         value : ndarray
             Value(s) of penalty function.
         """
-        # TODO: `and np.size(params) > 1` is hack for llnull, need better solution
-        # Is this still needed? it seems to work without
         if self.restriction is not None:
             params = self.restriction.dot(params)
 

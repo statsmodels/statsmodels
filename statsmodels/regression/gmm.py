@@ -13,8 +13,8 @@ import numpy as np
 
 from statsmodels.base.gmm import GMM, GMMResults, _results_class_dict
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.numdiff import approx_fprime
-from statsmodels.tools.validation.validation import _to_float
 
 __all__ = ["IVGMM", "IVGMMResults", "NonlinearIVGMM"]
 

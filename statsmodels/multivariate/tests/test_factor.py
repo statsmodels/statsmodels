@@ -162,7 +162,7 @@ def test_nobs_ignored_with_endog():
 def test_unknown_fa_method_error():
     # Test raise error if an unkonwn FA method is specified in fa.method
     mod = Factor(X.iloc[:, 1:-1], 2, method="ab")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="method must be one of"):
         mod.fit()
 
 
@@ -588,7 +588,7 @@ def test_rotate_unknown_method_keeps_state(first):
         res.rotate(first)
     loadings = res.loadings.copy()
     text = res.summary().as_text()
-    with pytest.raises(ValueError, match="Unknown rotation method"):
+    with pytest.raises(ValueError, match="method must be one of"):
         res.rotate("foo")
     assert res.rotation_method == first
     assert_equal(res.loadings, loadings)
@@ -1017,12 +1017,31 @@ def test_factor_scoring():
     f_reg_z = _zscore(f_reg)
     f_ols_z = _zscore(f_ols)
     f_gls_z = _zscore(f_gls)
-    assert_array_less(0.97, (f_ols_z * f_reg_z).mean(0))
+    # neither ols nor bartlett shrinks the scores, so ols is closer to bartlett
+    assert_array_less(0.998, (f_ols_z * _zscore(f_bart)).mean(0))
     assert_array_less(0.999, (f_gls_z * f_reg_z).mean(0))
 
     # check provided endog
     f_ols2 = res.factor_scoring(method="ols", endog=res.model.endog)
     assert_allclose(f_ols2, f_ols, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "rotation", ["varimax", "oblimin", "biquartimin", "promax"]
+)
+def test_factor_scoring_ols(rotation):
+    # The ols scores are the coefficients of the regression of each
+    # standardized observation on the loadings. After an oblique rotation,
+    # they were multiplied by the correlation matrix of the factors.
+    y = pd.read_csv(Path(__file__).resolve().parent / "results" / "factor_data.csv")
+    z = (y - y.mean()) / y.std(ddof=1)
+    res = Factor(y, 2).fit()
+    res.rotate(rotation)
+    expected = np.linalg.lstsq(res.loadings, z.to_numpy().T, rcond=None)[0].T
+    # The scores are O(1); atol for the scores near 0
+    assert_allclose(
+        res.factor_scoring(method="ols"), expected, rtol=1e-10, atol=1e-12
+    )
 
 
 @pytest.mark.parametrize("method", ["bartlett", "reg"])
@@ -1049,8 +1068,24 @@ def test_factor_scoring_transform(method):
 
 def test_rotate_unknown_method_raises():
     res = Factor(X.iloc[:, 1:-1], 2).fit()
-    with pytest.raises(ValueError, match="Unknown rotation method"):
+    with pytest.raises(ValueError, match="method must be one of"):
         res.rotate("unknown")
+
+
+@pytest.mark.parametrize("method", [None, 1, b"varimax"])
+def test_rotate_method_not_a_string_raises(method):
+    res = Factor(X.iloc[:, 1:-1], 2).fit()
+    loadings = res.loadings.copy()
+    with pytest.raises(TypeError, match="method must be a string"):
+        res.rotate(method)
+    assert_equal(res.loadings, loadings)
+
+
+@pytest.mark.parametrize("method", [None, 1, b"pa"])
+def test_fa_method_not_a_string_raises(method):
+    mod = Factor(X.iloc[:, 1:-1], 2, method=method)
+    with pytest.raises(TypeError, match="method must be a string"):
+        mod.fit()
 
 
 def test_str_is_summary():

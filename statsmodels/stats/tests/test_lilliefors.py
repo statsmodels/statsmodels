@@ -12,6 +12,13 @@ from statsmodels.stats._lilliefors import (
     pval_lf,
 )
 
+# P-values of the statistics of the two samples of 500 observations below, from
+# 320,000 simulated samples of the null distribution. Their standard error is
+# below 0.001, and the p-values are interpolated between critical values that
+# are far apart in this range, so they are compared with atol=0.003.
+PVALUE_NORM = 0.5861
+PVALUE_EXP = 0.6787
+
 
 class TestLilliefors:
 
@@ -36,7 +43,7 @@ class TestLilliefors:
         )
         # assert normal
         assert_almost_equal(d_ks_norm, 0.025957, decimal=3)
-        assert_almost_equal(p_norm, 0.64175, decimal=3)
+        assert_allclose(p_norm, PVALUE_NORM, atol=0.003)
         # assert exp
         assert_almost_equal(d_ks_exp, 0.3436007, decimal=3)
         assert_almost_equal(p_exp, 0.001, decimal=3)
@@ -48,7 +55,7 @@ class TestLilliefors:
         d_ks_norm, p_norm = lilliefors(x_n, dist="norm", pvalmethod="table")
         # assert normal
         assert_almost_equal(d_ks_norm, 0.025957, decimal=3)
-        assert_almost_equal(p_norm, 0.64175, decimal=3)
+        assert_allclose(p_norm, PVALUE_NORM, atol=0.003)
 
     def test_expon(self):
         rs = np.random.RandomState(3975)
@@ -66,7 +73,7 @@ class TestLilliefors:
         assert_almost_equal(p_norm, 2.2e-16, decimal=3)
         # assert exp
         assert_almost_equal(d_ks_exp, 0.02763748, decimal=3)
-        assert_almost_equal(p_exp, 0.72540, decimal=3)
+        assert_allclose(p_exp, PVALUE_EXP, atol=0.003)
 
     def test_pval_bounds(self):
         x = stats.norm.ppf((np.arange(10.0) + 0.5) / 10)
@@ -99,13 +106,13 @@ class TestLilliefors:
         data = x_n
         d_ks_norm, p_norm = lilliefors(data, dist="norm", pvalmethod="approx")
         assert_almost_equal(d_ks_norm, 0.025957, decimal=3)
-        assert_almost_equal(p_norm, 0.64175, decimal=3)
+        assert_allclose(p_norm, PVALUE_NORM, atol=0.003)
 
         # 2d array with size 1 second dimension
         data = x_n.reshape(-1, 1)
         d_ks_norm, p_norm = lilliefors(data, dist="norm", pvalmethod="approx")
         assert_almost_equal(d_ks_norm, 0.025957, decimal=3)
-        assert_almost_equal(p_norm, 0.64175, decimal=3)
+        assert_allclose(p_norm, PVALUE_NORM, atol=0.003)
 
         # 2d array with larger second dimension
         data = np.array([x_n, x_n]).T
@@ -116,7 +123,7 @@ class TestLilliefors:
         data = pd.DataFrame(data=x_n)
         d_ks_norm, p_norm = lilliefors(data, dist="norm", pvalmethod="approx")
         assert_almost_equal(d_ks_norm, 0.025957, decimal=3)
-        assert_almost_equal(p_norm, 0.64175, decimal=3)
+        assert_allclose(p_norm, PVALUE_NORM, atol=0.003)
 
         # two-column DataFrame
         data = pd.DataFrame(data=[x_n, x_n])

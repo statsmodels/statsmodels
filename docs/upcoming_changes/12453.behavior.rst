@@ -1,0 +1,8 @@
+- ``MLEModel.fit`` of the state space models (``SARIMAX``, ``ARIMA``,
+  ``UnobservedComponents``, ``VARMAX``, ``DynamicFactor`` and others) stops
+  the default method ``"lbfgs"`` with ``pgtol=1e-6`` and ``factr=1e5``
+  instead of SciPy's defaults ``pgtol=1e-5`` and ``factr=1e7``, with which
+  fits often stopped short of the maximum of the loglikelihood while
+  reporting convergence, mostly for data in large units. Estimates of such
+  fits change. Tolerances that are given are used; ``pgtol=1e-5,
+  factr=1e7`` gives the previous ones. :pr:`12453`

@@ -1,0 +1,7 @@
+- ``DynamicFactorMQ`` results of data that are not pandas objects have factor
+  estimates: ``factors`` returns ndarrays, and
+  ``get_coefficients_of_determination``, ``coefficients_of_determination`` and
+  ``plot_coefficients_of_determination`` work, with the default variable
+  names. They raised an ``AttributeError``. With a single variable in a
+  pandas Series, ``get_coefficients_of_determination`` no longer raises a
+  ``TypeError``. :pr:`12401`

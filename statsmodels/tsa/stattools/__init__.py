@@ -1,5 +1,6 @@
 from ._arma_order_selection import arma_order_select_ic
 from ._leybourne import leybourne
+from ._log_t import LogTResult, log_t_test
 from ._stattools import (
     AcfResult,
     ADFullerResult,
@@ -58,6 +59,7 @@ __all__ = [
     "KPSSResult",
     "LevinsonDurbinPacfResult",
     "LevinsonDurbinResult",
+    "LogTResult",
     "PacfBurgResult",
     "PacfResult",
     "PccfResult",
@@ -84,6 +86,7 @@ __all__ = [
     "levinson_durbin",
     "levinson_durbin_pacf",
     "leybourne",
+    "log_t_test",
     "pacf",
     "pacf_burg",
     "pacf_ols",

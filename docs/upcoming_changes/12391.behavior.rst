@@ -1,0 +1,7 @@
+- ``get_margeff`` of ``OrdinalGEE`` results for a response with more than two
+  categories returns the effects on the probability of each category. It
+  returned effects with rows for the threshold indicators, where the effect
+  of a covariate was the derivative of ``P(y > c)`` averaged over the
+  thresholds ``c``. The deprecation of those effects in :pr:`11794` is
+  withdrawn. The marginal effects of a binary response are unchanged.
+  :issue:`12390`, :pr:`11794`, :pr:`12391`

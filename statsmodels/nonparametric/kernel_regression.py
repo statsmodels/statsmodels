@@ -37,7 +37,10 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools._decorators import _python_scalar, _returns_python_scalars
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools._validation.labels import _match_to_first
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from ._kernel_base import (
     EstimatorSettings,
@@ -138,8 +141,7 @@ def _check_kernels(**kertypes):
                 "will raise a ValueError after statsmodels 0.18 is released. "
                 f"Use {valid[0]!r} or {valid[1]!r}.",
                 FutureWarning,
-                # the __init__ methods are wrapped by deprecate_kwarg
-                stacklevel=4,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
 
@@ -278,6 +280,14 @@ class KernelReg(GenericKDE):
        Complex data with a nonzero imaginary part are deprecated and give a
        ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame `exog` is paired with `endog` by position,
+       with a ``LabelMatchingWarning`` where matching it by label would
+       change the result. After statsmodels 0.18 is released, its index is
+       matched to the index of `endog`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
     """
 
     # The leave-one-out criterion at a bandwidth for which an estimate has no
@@ -311,6 +321,9 @@ class KernelReg(GenericKDE):
         _check_kernels(ckertype=ckertype, okertype=okertype, ukertype=ukertype)
 
         self.k_vars = len(self.var_type)
+        (exog,) = _match_to_first(
+            endog, exog, names=["endog", "exog"], func=type(self).__name__
+        ).arrays
         self.endog = _adjust_data(endog, 1, "endog")[:, 0]
         self.exog = _adjust_data(exog, self.k_vars, "exog")
         self.data = np.column_stack((self.endog, self.exog))
@@ -344,11 +357,9 @@ class KernelReg(GenericKDE):
             return bw
         else:
             # The user specified a bandwidth selection method e.g., 'cv_ls'
-            if bw not in ("cv_ls", "aic", "normal_reference"):
-                raise ValueError(
-                    f"bw must be one of 'cv_ls', 'aic' or 'normal_reference', "
-                    f"got {bw!r}"
-                )
+            bw = string_like(
+                bw, "bw", options=("cv_ls", "aic", "normal_reference"), lower=False
+            )
             self._bw_method = bw
             X = np.std(self.exog, axis=0)
             h0 = 1.06 * X * self.nobs ** (-1.0 / (4 + self.k_vars))
@@ -587,8 +598,11 @@ class KernelReg(GenericKDE):
                     return np.linalg.solve(scaled, V / scale) / scale
         future = self._local_linear_ridge(M, V, nobs)
         if not np.allclose(future, coef, rtol=1e-8, atol=1e-8 * np.abs(coef).max()):
-            # called by the estimators, which fit and cv_loo call
-            warnings.warn(self._singular_ll_msg, FutureWarning, stacklevel=4)
+            warnings.warn(
+                self._singular_ll_msg,
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         return coef
 
     @staticmethod
@@ -673,11 +687,10 @@ class KernelReg(GenericKDE):
             else:
                 self.aic_hurvich(self.bw)
         if any(str(w.message) == self._singular_ll_msg for w in record):
-            # called by __init__, which is wrapped by deprecate_kwarg
             warnings.warn(
                 self._singular_bw_msg.format(self._bw_method),
                 FutureWarning,
-                stacklevel=4,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
     def aic_hurvich(self, bw, func=None):
@@ -698,8 +711,12 @@ class KernelReg(GenericKDE):
 
         Returns
         -------
-        aic : ndarray
+        aic : float
             The value of the AIC Hurvich criterion.
+
+            .. versionchanged:: 0.16.0
+
+               The value is a float.  It was an array with one element.
 
         Notes
         -----
@@ -729,7 +746,7 @@ class KernelReg(GenericKDE):
                 "func is not used and will be removed after statsmodels 0.18 "
                 "is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         # the estimators of KernelReg, KernelCensoredReg does not take the
         # censoring into account in the criterion
@@ -762,10 +779,9 @@ class KernelReg(GenericKDE):
                 unit[i] = 1.0
                 trace += est(self, bw, unit, self.exog, point)[0].item()
                 unit[i] = 0.0
-        sigma = np.mean((self.endog - fitted) ** 2, keepdims=True)
+        sigma = np.mean((self.endog - fitted) ** 2)
         frac = (1 + trace / self.nobs) / (1 - (trace + 2) / self.nobs)
-        aic = np.log(sigma) + frac
-        return aic
+        return float(np.log(sigma) + frac)
 
     def cv_loo(self, bw, func):
         r"""
@@ -783,6 +799,10 @@ class KernelReg(GenericKDE):
         -------
         L : float
             The value of the CV function.
+
+            .. versionchanged:: 0.16.0
+
+               The value is a float.  It was an array with one element.
 
         Notes
         -----
@@ -819,7 +839,7 @@ class KernelReg(GenericKDE):
         for ii, X_not_i in enumerate(LOO_X):
             Y = next(LOO_Y)
             G = func(bw, endog=Y, exog=-X_not_i, data_predict=-self.exog[ii, :])[0]
-            L += (self.endog[ii] - G) ** 2
+            L += ((self.endog[ii] - G) ** 2).item()
 
         # Note: There might be a way to vectorize this. See p.72 in [1]
         return L / self.nobs
@@ -935,6 +955,7 @@ class KernelReg(GenericKDE):
         L = np.mean((G - Y) ** 2)
         return L
 
+    @_returns_python_scalars
     def r_squared(self):
         r"""
         Returns the R-Squared for the nonparametric regression
@@ -1093,10 +1114,10 @@ class KernelReg(GenericKDE):
         sig : str
             The level of significance:
 
-                - "*" : at 90% confidence level
-                - "**" : at 95% confidence level
-                - "***" : at 99% confidence level
-                - "Not Significant" : if not significant
+                - ``"*"`` : at 90% confidence level
+                - ``"**"`` : at 95% confidence level
+                - ``"***"`` : at 99% confidence level
+                - ``"Not Significant"`` : if not significant
 
         Notes
         -----
@@ -1113,7 +1134,7 @@ class KernelReg(GenericKDE):
         if rng is None:
             # the bootstrap of the test uses the generator: warn here, so
             # that the warning points at the caller of sig_test
-            rng = initialize_generator(None, stacklevel=3)
+            rng = initialize_generator(None)
         ix_cont, ix_ord, ix_unord = _get_type_pos(self.var_type)
         if not np.any(ix_cont[var_pos]) and var_pos.size > 1:
             # TestRegCoefD sets all tested variables to the same level, which
@@ -1123,7 +1144,7 @@ class KernelReg(GenericKDE):
                 "and will raise a ValueError after statsmodels 0.18 is "
                 "released.  Test one discrete variable at a time.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if np.any(ix_cont[var_pos]):
             if np.any(ix_ord[var_pos]) or np.any(ix_unord[var_pos]):
@@ -1178,7 +1199,7 @@ class KernelReg(GenericKDE):
 
         References
         ----------
-        See the user guide for the np package in R.
+        See the user guide for the np package.
         In the notes on bwscaling option in npreg, npudens, npcdens there is
         a discussion on the measure of dispersion
         """
@@ -1238,12 +1259,10 @@ class KernelReg(GenericKDE):
         start *= self.nobs ** (-1.0 / (4 + self.k_vars))
         future = self._normal_reference()
         if not np.allclose(start[ix_cont], future[ix_cont], rtol=1e-10, atol=0):
-            # called by _compute_reg_bw and _compute_efficient, which __init__
-            # calls, wrapped by deprecate_kwarg
             warnings.warn(
                 self._search_start_msg.format(self._bw_method),
                 FutureWarning,
-                stacklevel=5,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
     def _compute_efficient(self, bw):
@@ -1384,6 +1403,14 @@ class KernelCensoredReg(KernelReg):
        Complex data with a nonzero imaginary part are deprecated and give a
        ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+    .. deprecated:: 0.16.0
+
+       A Series or DataFrame `exog` is paired with `endog` by position,
+       with a ``LabelMatchingWarning`` where matching it by label would
+       change the result. After statsmodels 0.18 is released, its index is
+       matched to the index of `endog`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
     """
 
     @deprecate_kwarg("seed", "rng")
@@ -1408,13 +1435,12 @@ class KernelCensoredReg(KernelReg):
             reg_type, "reg_type", options=("ll", "lc"), lower=False
         )
         if self.reg_type == "lc":
-            # __init__ is wrapped by deprecate_kwarg
             warnings.warn(
                 'reg_type="lc" is deprecated and will raise a ValueError after '
                 "statsmodels 0.18 is released.  Only the local linear "
                 'estimator, reg_type="ll", is implemented.',
                 FutureWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         self.ckertype = ckertype
         self.okertype = okertype
@@ -1422,6 +1448,9 @@ class KernelCensoredReg(KernelReg):
         _check_kernels(ckertype=ckertype, okertype=okertype, ukertype=ukertype)
 
         self.k_vars = len(self.var_type)
+        (exog,) = _match_to_first(
+            endog, exog, names=["endog", "exog"], func=type(self).__name__
+        ).arrays
         self.endog = _adjust_data(endog, 1, "endog")[:, 0]
         self.exog = _adjust_data(exog, self.k_vars, "exog")
         self.data = np.column_stack((self.endog, self.exog))
@@ -1585,6 +1614,10 @@ class KernelCensoredReg(KernelReg):
         L : float
             The value of the CV function
 
+            .. versionchanged:: 0.16.0
+
+               The value is a float.  It was an array with one element.
+
         Notes
         -----
         Calculates the cross-validation least-squares
@@ -1617,7 +1650,7 @@ class KernelCensoredReg(KernelReg):
             Y = next(LOO_Y)
             w = next(LOO_W)
             G = func(bw, endog=Y, exog=-X_not_i, data_predict=-self.exog[ii, :], W=w)[0]
-            L += (self.endog[ii] - G) ** 2
+            L += ((self.endog[ii] - G) ** 2).item()
 
         # Note: There might be a way to vectorize this. See p.72 in [1]
         return L / self.nobs
@@ -1813,7 +1846,7 @@ class TestRegCoefC:
         self.run()
 
     def run(self):
-        self.test_stat = self._compute_test_stat(self.endog, self.exog)
+        self.test_stat = _python_scalar(self._compute_test_stat(self.endog, self.exog))
         self.sig = self._compute_sig()
 
     def _refit(self, Y, X, weights):
@@ -2069,8 +2102,7 @@ class TestRegCoefD(TestRegCoefC):
             m1 = np.reshape(m1, (n, 1))
             zvec += (m1 - m0) ** 2
 
-        avg = zvec.sum(axis=0) / float(n)
-        return avg
+        return float(zvec.sum() / n)
 
     def _compute_sig(self):
         """Calculates the significance level of the variable tested"""

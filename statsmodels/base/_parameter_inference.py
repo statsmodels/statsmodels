@@ -12,7 +12,9 @@ import numpy as np
 from scipy import linalg, stats
 
 from statsmodels.stats.base import LimitedIterationMixin
-from statsmodels.tools.validation import array_like, bool_like, string_like
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like, bool_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +93,7 @@ def _lm_robust(score, constraint_matrix, score_deriv_inv, cov_score):
     # shorthand alias
     R, Ainv, B = constraint_matrix, score_deriv_inv, cov_score
 
-    k_constraints = np.linalg.matrix_rank(R)
+    k_constraints = int(np.linalg.matrix_rank(R))
     tmp = R.dot(Ainv)
     wscore = tmp.dot(score)  # C Ainv score
 
@@ -101,8 +103,8 @@ def _lm_robust(score, constraint_matrix, score_deriv_inv, cov_score):
     # lm_stat2 = wscore.dot(np.linalg.pinv(inner).dot(wscore))
     # Let's assume inner is invertible,
     # TODO: check if usecase for pinv exists
-    lm_stat = wscore.dot(np.linalg.solve(inner, wscore))
-    pval = stats.chi2.sf(lm_stat, k_constraints)
+    lm_stat = float(wscore.dot(np.linalg.solve(inner, wscore)))
+    pval = float(stats.chi2.sf(lm_stat, k_constraints))
     return ScoreTestResult(
         statistic=lm_stat,
         pvalue=pval,
@@ -163,7 +165,9 @@ def _full_rank_exog_extra(exog, exog_extra, tol=1e-7):
         columns of `exog_extra` are in the span of `exog`.
     """
     # a 1-d exog_extra is a single column
-    exog_extra = array_like(exog_extra, "exog_extra", dtype=None, maxdim=2, ndim=2)
+    exog_extra = array_like(
+        exog_extra, "exog_extra", dtype=np.floating, maxdim=2, ndim=2
+    )
     if exog_extra.shape[0] != exog.shape[0]:
         raise ValueError(
             "exog_extra must have the same number of rows as exog, "
@@ -191,6 +195,7 @@ def _full_rank_exog_extra(exog, exog_extra, tol=1e-7):
     return u[:, :k_rank], k_rank
 
 
+@_returns_python_scalars
 def score_test(
     self,
     exog_extra=None,
@@ -427,9 +432,12 @@ def score_test(
         are redundant, if `exog_extra` has nan or infinite values or if it
         does not have as many rows as `exog`.
 
+        With ``hypothesis="joint"``, `statistic` and `pvalue` are floats.
+        Before, they were arrays of shape (1,), except with `cov_type` "HC0".
+
     References
     ----------
-    .. [*] Wooldridge, J. M. (1991). On the application of robust,
+    .. [1] Wooldridge, J. M. (1991). On the application of robust,
        regression-based diagnostics to models of conditional means and
        conditional variances. Journal of Econometrics, 47(1), 5-46.
     """
@@ -444,7 +452,7 @@ def score_test(
             "ScoreTestResult. Stop passing return_object to silence this "
             "warning.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if cov_kwds is not None:
         warnings.warn(
@@ -453,7 +461,7 @@ def score_test(
             "HC0, have no options. Stop passing cov_kwds to silence this "
             "warning.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     # TODO: we are computing unnecessary things for cov_type nonrobust
     if hasattr(self, "_results"):
@@ -517,9 +525,9 @@ def score_test(
                 # redundant columns are replaced by a basis, GH#5364
                 exog_extra, k_extra = _full_rank_exog_extra(model.exog, exog_extra)
             else:
-                exog_extra = array_like(exog_extra, "exog_extra", dtype=np.floating)
-                if exog_extra.ndim == 1:
-                    exog_extra = exog_extra[:, None]
+                exog_extra = array_like(
+                    exog_extra, "exog_extra", dtype=np.floating, mindim=2
+                )
                 k_extra = exog_extra.shape[1]
             ex = np.column_stack((model.exog, exog_extra))
 
@@ -594,7 +602,7 @@ def score_test(
                 "to use it now, or demean=True to keep the current statistic, "
                 "to silence this warning.",
                 FutureWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             demean = True
         hinv = -np.linalg.inv(hessian)
@@ -614,8 +622,8 @@ def score_test(
         raise NotImplementedError(msg)
 
     if hypothesis == "joint":
-        chi2stat = score.dot(np.linalg.solve(cov_score_test, score[:, None]))
-        pval = stats.chi2.sf(chi2stat, k_constraints)
+        chi2stat = float(score.dot(np.linalg.solve(cov_score_test, score)))
+        pval = float(stats.chi2.sf(chi2stat, k_constraints))
         # return a stats results instance instead?  Contrast?
         return ScoreTestResult(
             statistic=chi2stat,
@@ -634,7 +642,7 @@ def score_test(
                 "raise an exception after statsmodels 0.18 is released. Use "
                 "the results of fit_constrained instead.",
                 FutureWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         else:
             # covariance of the score at the constrained estimates,
@@ -750,13 +758,22 @@ def im_ratio(results):
     return im_ratio
 
 
+def _get_im_ratio(results):
+    # the attribute of the results raises if im_ratio is not available
+    if hasattr(results, "im_ratio"):
+        return results.im_ratio
+    return im_ratio(results)
+
+
+@_returns_python_scalars
 def tic(results):
     """Takeuchi information criterion for misspecified models"""
-    imr = getattr(results, "im_ratio", im_ratio(results))
+    imr = _get_im_ratio(results)
     tic = -2 * results.llf + 2 * np.trace(imr)
     return tic
 
 
+@_returns_python_scalars
 def gbic(results, gbicp=False):
     """generalized BIC for misspecified models
 
@@ -770,7 +787,7 @@ def gbic(results, gbicp=False):
     self = getattr(results, "_results", results)
     k_params = self.df_model + 1
     nobs = k_params + self.df_resid
-    imr = getattr(results, "im_ratio", im_ratio(results))
+    imr = _get_im_ratio(results)
     imr_logdet = np.linalg.slogdet(imr)[1]
     gbic_val = -2 * self.llf + k_params * np.log(nobs) - imr_logdet  # LL equ. (20)
     gbicp_val = gbic_val + np.trace(imr)  # LL equ. (23)

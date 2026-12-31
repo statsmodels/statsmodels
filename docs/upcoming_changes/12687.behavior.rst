@@ -1,0 +1,3 @@
+- ``aicc`` of ``ExponentialSmoothing``, ``Holt`` and ``SimpleExpSmoothing`` in
+  ``statsmodels.tsa.holtwinters`` counted one parameter too many in the small
+  sample correction. It is now smaller. :pr:`12687`

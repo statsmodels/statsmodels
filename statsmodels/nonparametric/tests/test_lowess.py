@@ -23,7 +23,9 @@ from numpy.testing import (
 import pandas as pd
 import pytest
 
+from statsmodels import option_context
 from statsmodels.nonparametric.smoothers_lowess import lowess
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 
 # Number of decimals to test equality with.
 # The default is 7.
@@ -1174,3 +1176,86 @@ def test_lowess_xvals_array_like(convert):
     assert_allclose(res, ref, rtol=1e-14)
     # a local linear regression reproduces a line
     assert_allclose(res, 2 + 3 * np.array(xvals, dtype=float), rtol=1e-10)
+
+
+# Labelled inputs. exog is paired with endog by position, with a
+# LabelMatchingWarning where matching its index to the index of endog changes
+# the result, and matched with the option future.match_labels on.
+LABEL_INDEX = pd.Index([f"r{i}" for i in range(40)])
+LABEL_PERM = np.random.default_rng(1221).permutation(40)
+LABEL_CALLS = {
+    "sorted": lambda endog, exog: lowess(endog, exog, frac=0.6),
+    "unsorted": lambda endog, exog: lowess(
+        endog, exog, frac=0.6, return_sorted=False
+    ),
+}
+
+
+def _lowess_label_data():
+    rng = np.random.default_rng(20261221)
+    exog = rng.uniform(-3, 3, 40)
+    endog = np.sin(exog) + 0.3 * rng.standard_normal(40)
+    return endog, exog
+
+
+@pytest.mark.parametrize("default", [False, True], ids=["labels", "default index"])
+@pytest.mark.parametrize("call", list(LABEL_CALLS))
+def test_labels_reordered(call, default):
+    endog, exog = _lowess_label_data()
+    index = None if default else LABEL_INDEX
+    s_endog = pd.Series(endog, index=index)
+    s_exog = pd.Series(exog, index=index).iloc[LABEL_PERM]
+    positional = LABEL_CALLS[call](endog, exog[LABEL_PERM])
+    with pytest.warns(LabelMatchingWarning, match="lowess pairs") as rec:
+        actual = LABEL_CALLS[call](s_endog, s_exog)
+    found = [w for w in rec if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+    assert_allclose(actual, positional, rtol=1e-12)
+    expected = LABEL_CALLS[call](endog, exog)
+    with option_context("future.match_labels", True):
+        actual = LABEL_CALLS[call](s_endog, s_exog)
+    assert_allclose(actual, expected, rtol=1e-12)
+    assert not np.allclose(positional, expected)
+
+
+def test_labels_different():
+    endog, exog = _lowess_label_data()
+    s_endog = pd.Series(endog, index=LABEL_INDEX)
+    s_exog = pd.Series(exog, index=[f"s{i}" for i in range(40)])
+    with pytest.warns(LabelMatchingWarning, match="different labels"):
+        actual = lowess(s_endog, s_exog, frac=0.6)
+    assert_allclose(actual, lowess(endog, exog, frac=0.6), rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            lowess(s_endog, s_exog, frac=0.6)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("case", ["identical", "default index", "array"])
+def test_labels_unchanged(case, option):
+    endog, exog = _lowess_label_data()
+    s_endog = pd.Series(endog, index=LABEL_INDEX)
+    s_exog = {
+        "identical": pd.Series(exog, index=LABEL_INDEX),
+        "default index": pd.Series(exog),
+        "array": exog,
+    }[case]
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = lowess(s_endog, s_exog, frac=0.6, return_sorted=False)
+    expected = lowess(endog, exog, frac=0.6, return_sorted=False)
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+def test_labels_missing_drop():
+    # The inputs are matched before the rows with missing values are dropped
+    endog, exog = _lowess_label_data()
+    endog[[3, 17]] = np.nan
+    s_endog = pd.Series(endog, index=LABEL_INDEX)
+    s_exog = pd.Series(exog, index=LABEL_INDEX).iloc[LABEL_PERM]
+    expected = lowess(endog, exog, frac=0.6, missing="drop", return_sorted=False)
+    with option_context("future.match_labels", True):
+        actual = lowess(
+            s_endog, s_exog, frac=0.6, missing="drop", return_sorted=False
+        )
+    assert_allclose(actual, expected, rtol=1e-12)

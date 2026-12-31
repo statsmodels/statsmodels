@@ -131,13 +131,7 @@ def test_arma_acov_compare_theoretical_arma_acov():
         while ir[-1] > 5 * 1e-5:
             nobs_ir *= 10
             ir = arma_impulse_response(ar, ma, leads=nobs_ir)
-        if nobs_ir > 50000 and nobs < 1001:
-            end = len(ir)
-            acovf = np.array(
-                [np.dot(ir[: end - nobs - t], ir[t : end - nobs]) for t in range(nobs)]
-            )
-        else:
-            acovf = np.correlate(ir, ir, "full")[len(ir) - 1 :]
+        acovf = np.correlate(ir, ir, "full")[len(ir) - 1 :]
         return acovf[:nobs]
 
     assert_allclose(

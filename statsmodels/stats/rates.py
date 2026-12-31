@@ -15,9 +15,12 @@ from scipy import optimize, stats
 
 from statsmodels.stats._inference_tools import _mover_confint
 from statsmodels.stats.base import LimitedIterationMixin
+from statsmodels.stats.power import normal_power_het
 from statsmodels.stats.weightstats import _zstat_generic2
-from statsmodels.tools.validation import PandasWrapper, array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import PandasWrapper, array_like, string_like
+from statsmodels.tools._validation.labels import _inputs_paired, _match_elementwise
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 
 # shorthand
 norm = stats.norm
@@ -75,6 +78,18 @@ def _pandas_result_wrapper(*args):
         return wrapper.wrap(result, columns=columns)
 
     return wrap
+
+
+def _result_wrapper(match):
+    """
+    The function that labels the array results of a rates function
+
+    With the inputs matched by label (the option future.match_labels), the
+    ``wrap`` of the match, which labels them with the reference labels.
+    Otherwise as in earlier releases: with the index of the pandas arguments
+    if they all have the same index, see _pandas_result_wrapper.
+    """
+    return match.wrap if match.matched else _pandas_result_wrapper(*match.arrays)
 
 
 method_names_poisson_1samp = {
@@ -154,6 +169,9 @@ def test_poisson(
 
     .. versionchanged:: 0.16.0
 
+       The nan ``statistic`` of the methods 'exact-c' and 'midp-c' has the shape of
+       ``pvalue``. It was a scalar.
+
        NumPy integer and boolean ``count`` and ``nobs`` are converted to double. The
        square roots of int8 and uint8 counts were half precision, which changed the
        results of the ``"sqrt"`` method.
@@ -219,7 +237,6 @@ def test_poisson(
       the confidence interval.
     - "exact-c" central confidence interval based on gamma distribution
     - "midp-c" : based on midp correction of central exact confidence interval.
-      this uses numerical inversion of the test function. not vectorized.
     - "sqrt" : based on square root transformed counts
     - "sqrt-a" based on Anscombe square root transformation of counts + 3/8.
     - "sqrt-v" based on Vandenbroucke square root transformation of counts.
@@ -228,9 +245,17 @@ def test_poisson(
     --------
     confint_poisson
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(count, nobs, value)
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        count,
+        nobs,
+        value,
+        names=["count", "nobs", "value"],
+        func="test_poisson",
+    )
+    count, nobs, value = match.arrays
+    wrap = _result_wrapper(match)
     # Lists, tuples and pandas objects are converted to arrays. Scalars and
     # arrays are used as they are, so that the results have their types. The
     # square roots of NumPy integer counts are half or single precision, and
@@ -302,7 +327,7 @@ def test_poisson(
             msg = 'alternative should be "two-sided", "larger" or "smaller"'
             raise ValueError(msg)
 
-        statistic = np.nan
+        statistic = np.full_like(pvalue, np.nan)
         dist = "Poisson"
 
     elif method == "sqrt":
@@ -343,17 +368,21 @@ def test_poisson(
     return res
 
 
+@_returns_python_scalars
 def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-sided"):
     """
     Confidence interval for a Poisson mean or rate
 
-    The function is vectorized for all methods except "midp-c", which uses
-    an iterative method to invert the hypothesis test function.
+    The function is vectorized for all methods. "midp-c" inverts the
+    hypothesis test function numerically for each element.
 
     All current methods are central, that is the probability of each tail is
     smaller or equal to alpha / 2.
 
     .. versionchanged:: 0.16.0
+
+       The limit 0 or infinity of a one-sided interval is a float with the shape of the
+       other limit. It was a scalar, and 0 was an integer.
 
        Integer and boolean ``count`` and ``exposure`` are converted to double. The
        square roots of int8 and uint8 counts were half precision, which changed the
@@ -402,7 +431,8 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
       computation. This does not use continuity correction for the center of
       the confidence interval.
     - "midp-c" : based on midp correction of central exact confidence interval.
-      this uses numerical inversion of the test function. not vectorized.
+      this uses numerical inversion of the test function, for each element
+      of the broadcast arguments.
     - "jeffreys" : based on Jeffreys' prior. computed using gamma distribution
     - "sqrt" : based on square root transformed counts
     - "sqrt-a" based on Anscombe square root transformation of counts + 3/8.
@@ -436,6 +466,18 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        count with a small ``alpha`` raised a ``ValueError`` and the limits
        were accurate to about 1e-5 only.
 
+    .. versionchanged:: 0.16.0
+       The "midp-c" limits are vectorized: ``count``, ``exposure`` and
+       ``alpha`` broadcast, and the limits of each element are those of the
+       scalar arguments. Arguments with more than one element raised an
+       error, and an array with a single element gave scalar limits.
+
+    .. versionchanged:: 0.16.0
+       The lower limit of the "jeffreys" interval is 0 for ``count = 0``, as
+       for "gamma" and "exact-c". It was positive, so that the interval
+       excluded the estimate, for example 4.9e-5 for ``count = 0`` and
+       ``exposure = 10``.
+
     Todo:
 
     - missing dispersion,
@@ -462,9 +504,17 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        https://doi.org/10.1080/03610920802255856.
 
     """
-    # pandas arguments are used by position, as arrays, and the limits get
-    # their index
-    wrap = _pandas_result_wrapper(count, exposure, alpha)
+    # pandas arguments are paired by position, as arrays, and the limits
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        count,
+        exposure,
+        alpha,
+        names=["count", "exposure", "alpha"],
+        func="confint_poisson",
+    )
+    count, exposure, alpha = match.arrays
+    wrap = _result_wrapper(match)
     count = array_like(count, "count", dtype=np.floating, mindim=0, allow_complex=False)
     exposure = array_like(
         exposure, "exposure", dtype=np.floating, mindim=0, allow_complex=False
@@ -587,23 +637,26 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     elif method.startswith("jeff"):
         # jeffreys, gamma
         countc = count + 0.5
-        ci = (
-            stats.gamma.ppf(alpha, countc) / exposure,
-            stats.gamma.isf(alpha, countc) / exposure,
-        )
+        low = stats.gamma.ppf(alpha, countc) / exposure
+        upp = stats.gamma.isf(alpha, countc) / exposure
+        # the lower limit is 0 for count 0, so that the interval contains the
+        # estimate
+        low = np.where(count == 0, 0.0, low)
+        ci = (low, upp)
 
     else:
         raise ValueError(f"unknown method {method}")
 
     if alternative == "larger":
-        ci = (0, ci[1])
+        ci = (np.zeros_like(ci[1]), ci[1])
     elif alternative == "smaller":
-        ci = (ci[0], np.inf)
+        ci = (ci[0], np.full_like(ci[0], np.inf))
 
     ci = (np.maximum(ci[0], 0), ci[1])
     return wrap(ci)
 
 
+@_returns_python_scalars
 def tolerance_int_poisson(
     count,
     exposure,
@@ -651,9 +704,10 @@ def tolerance_int_poisson(
 
     Notes
     -----
-    Verified against R package tolerance `poistol.int`.
-
     .. versionchanged:: 0.16.0
+
+       The limit 0 or infinity of a one-sided interval is a float with the shape of the
+       other limit. It was a scalar, and 0 was an integer.
 
        Complex ``count``, ``exposure``, ``prob``, ``exposure_new`` and ``alpha`` with a
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
@@ -677,9 +731,18 @@ def tolerance_int_poisson(
        Poisson and Binomial Variables.” Journal of Quality Technology 13 (2):
        100-110. https://doi.org/10.1080/00224065.1981.11980998.
     """
-    # pandas arguments are used by position, as arrays, and the limits get
-    # their index
-    wrap = _pandas_result_wrapper(count, exposure, prob, alpha)
+    # pandas arguments are paired by position, as arrays, and the limits
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        count,
+        exposure,
+        prob,
+        alpha,
+        names=["count", "exposure", "prob", "alpha"],
+        func="tolerance_int_poisson",
+    )
+    count, exposure, prob, alpha = match.arrays
+    wrap = _result_wrapper(match)
     exposure_new = _check_complex(exposure_new, "exposure_new")
     count, exposure, prob, alpha = (
         array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
@@ -718,17 +781,18 @@ def tolerance_int_poisson(
         low_pred = stats.poisson.ppf(prob_tail / 2, low)
         upp_pred = stats.poisson.ppf(1 - prob_tail / 2, upp)
     elif alternative == "larger":
-        low_pred = 0
         upp_pred = stats.poisson.ppf(1 - prob_tail, upp)
+        low_pred = np.zeros_like(upp_pred)
     else:  # alternative == "smaller"
         low_pred = stats.poisson.ppf(prob_tail, low)
-        upp_pred = np.inf
+        upp_pred = np.full_like(low_pred, np.inf)
 
     # clip -1 of ppf(0)
     low_pred = np.maximum(low_pred, 0)
     return wrap((low_pred, upp_pred))
 
 
+@_returns_python_scalars
 def confint_quantile_poisson(
     count,
     exposure,
@@ -782,6 +846,9 @@ def confint_quantile_poisson(
     -----
     .. versionchanged:: 0.16.0
 
+       The limit 0 or infinity of a one-sided interval is a float with the shape of the
+       other limit. It was a scalar, and 0 was an integer.
+
        Complex ``count``, ``exposure``, ``prob``, ``exposure_new`` and ``alpha`` with a
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
@@ -795,9 +862,18 @@ def confint_quantile_poisson(
     Hahn, Gerald J, and William Q Meeker. 2010. Statistical Intervals: A Guide
     for Practitioners.
     """
-    # pandas arguments are used by position, as arrays, and the limits get
-    # their index
-    wrap = _pandas_result_wrapper(count, exposure, prob, alpha)
+    # pandas arguments are paired by position, as arrays, and the limits
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        count,
+        exposure,
+        prob,
+        alpha,
+        names=["count", "exposure", "prob", "alpha"],
+        func="confint_quantile_poisson",
+    )
+    count, exposure, prob, alpha = match.arrays
+    wrap = _result_wrapper(match)
     exposure_new = _check_complex(exposure_new, "exposure_new")
     count, exposure, prob, alpha = (
         array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
@@ -834,15 +910,42 @@ def confint_quantile_poisson(
         low_pred = stats.poisson.ppf(prob, low)
         upp_pred = stats.poisson.ppf(prob, upp)
     elif alternative == "larger":
-        low_pred = 0
         upp_pred = stats.poisson.ppf(prob, upp)
+        low_pred = np.zeros_like(upp_pred)
     else:  # alternative == "smaller"
         low_pred = stats.poisson.ppf(prob, low)
-        upp_pred = np.inf
+        upp_pred = np.full_like(low_pred, np.inf)
 
     # clip -1 of ppf(0)
     low_pred = np.maximum(low_pred, 0)
     return wrap((low_pred, upp_pred))
+
+
+def _limits_elementwise(func, *args, **kwds):
+    """
+    Confidence limits of a scalar inversion for each element of the arguments
+
+    Parameters
+    ----------
+    func : callable
+        ``func(*args, **kwds)`` returns the lower and the upper limit for
+        scalar ``args``.
+    *args : array_like
+        Arguments of `func` that broadcast to a common shape.
+    **kwds
+        Keyword arguments of `func`.
+
+    Returns
+    -------
+    tuple
+        Lower and upper confidence limits, arrays with the broadcast shape of
+        `args`.
+    """
+    arrays = np.broadcast_arrays(*(np.asarray(x, dtype=np.double) for x in args))
+    low, upp = np.empty(arrays[0].shape), np.empty(arrays[0].shape)
+    for idx in np.ndindex(arrays[0].shape):
+        low[idx], upp[idx] = func(*(x[idx].item() for x in arrays), **kwds)
+    return low, upp
 
 
 def _invert_test_confint(
@@ -857,7 +960,7 @@ def _invert_test_confint(
         Observed count, number of events.
     nobs : array_like
         Total exposure time of the count variable.
-    alpha : float in (0, 1), optional
+    alpha : array_like in (0, 1), optional
         Significance level, nominal coverage of the confidence interval is
         1 - alpha.
     method : str, optional
@@ -869,17 +972,21 @@ def _invert_test_confint(
     Returns
     -------
     tuple
-        Lower and upper confidence limits.
+        Lower and upper confidence limits, scalars for scalar arguments and
+        arrays with the broadcast shape of the arguments otherwise.
     """
-
+    if np.broadcast_shapes(np.shape(count), np.shape(nobs), np.shape(alpha)):
+        # the test is inverted for each element
+        return _limits_elementwise(
+            _invert_test_confint,
+            count,
+            nobs,
+            alpha,
+            method=method,
+            method_start=method_start,
+        )
     count = array_like(count, "count", dtype=np.double)
     nobs = array_like(nobs, "nobs", dtype=np.double)
-    if count.size != 1 or nobs.size != 1:
-        raise ValueError(
-            "the numerical inversion is not vectorized, count and nobs must "
-            f"each have a single element, got sizes {count.size} and "
-            f"{nobs.size}"
-        )
     count = count.item()
     nobs = nobs.item()
 
@@ -929,15 +1036,16 @@ def _invert_test_confint_2indep(
     Parameters
     ----------
     count1 : float or array_like
-        Number of events in first sample, treatment group. An array must
-        have a single element, as for the other counts and exposures.
+        Number of events in first sample, treatment group. Arrays of counts,
+        exposures and alpha broadcast, and the test is inverted for each
+        element.
     exposure1 : float or array_like
         Total exposure (time * subjects) in first sample.
     count2 : float or array_like
         Number of events in second sample, control group.
     exposure2 : float or array_like
         Total exposure (time * subjects) in second sample.
-    alpha : float in (0, 1), optional
+    alpha : array_like in (0, 1), optional
         Significance level, nominal coverage of the confidence interval is
         1 - alpha.
     method : str, optional
@@ -949,7 +1057,8 @@ def _invert_test_confint_2indep(
     Returns
     -------
     tuple
-        Lower and upper confidence limits.
+        Lower and upper confidence limits, scalars for scalar arguments and
+        arrays with the broadcast shape of the arguments otherwise.
 
     Notes
     -----
@@ -971,14 +1080,16 @@ def _invert_test_confint_2indep(
         "count2": count2,
         "exposure2": exposure2,
     }
-    values = {name: array_like(x, name, dtype=np.double) for name, x in args.items()}
-    if any(x.size != 1 for x in values.values()):
-        sizes = ", ".join(f"{name}: {x.size}" for name, x in values.items())
-        raise ValueError(
-            "the numerical inversion is not vectorized, count1, exposure1, "
-            f"count2 and exposure2 must each have a single element, got sizes "
-            f"{sizes}"
+    if np.broadcast_shapes(*(np.shape(x) for x in [*args.values(), alpha])):
+        # the test is inverted for each element
+        return _limits_elementwise(
+            _invert_test_confint_2indep,
+            *args.values(),
+            alpha,
+            method=method,
+            compare=compare,
         )
+    values = {name: array_like(x, name, dtype=np.double) for name, x in args.items()}
     y1, n1, y2, n2 = (x.item() for x in values.values())
 
     if compare == "ratio":
@@ -1224,6 +1335,9 @@ def test_poisson_2indep(
 
     .. versionchanged:: 0.16.0
 
+       The nan ``statistic`` of the methods 'exact-cond' and 'cond-midp' has the shape
+       of ``pvalue``. It was a scalar.
+
        NumPy integer and boolean counts and exposures are converted to double. The
        products of int8 counts overflowed and gave wrong score tests.
 
@@ -1370,9 +1484,19 @@ def test_poisson_2indep(
        https://doi.org/10.1016/j.csda.2006.02.004.
 
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(count1, exposure1, count2, exposure2, value)
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        count1,
+        exposure1,
+        count2,
+        exposure2,
+        value,
+        names=["count1", "exposure1", "count2", "exposure2", "value"],
+        func="test_poisson_2indep",
+    )
+    count1, exposure1, count2, exposure2, value = match.arrays
+    wrap = _result_wrapper(match)
     # NumPy integer counts and exposures, such as the sum of a uint8 column,
     # overflow or wrap around in the products and differences below
     y1, n1, y2, n2 = (
@@ -1436,7 +1560,6 @@ def test_poisson_2indep(
 
             bp = r_d / (1 + r_d)
             y_total = y1 + y2
-            stat = np.nan
             pvalue = proportion.binom_test(
                 y1, y_total, prop=bp, alternative=alternative
             )
@@ -1444,6 +1567,7 @@ def test_poisson_2indep(
                 # not inplace in case we still want binom pvalue
                 pvalue = pvalue - 0.5 * stats.binom.pmf(y1, y_total, bp)
 
+            stat = np.full_like(pvalue, np.nan)
             dist = "binomial"
         elif method.startswith("etest"):
             if method.endswith("wald"):
@@ -1591,6 +1715,7 @@ def _score_diff(y1, n1, y2, n2, value=0, return_cmle=False):
         return stat
 
 
+@_returns_python_scalars
 def etest_poisson_2indep(
     count1,
     exposure1,
@@ -1964,9 +2089,20 @@ def tost_poisson_2indep(
     test_poisson_2indep
     confint_poisson_2indep
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(count1, exposure1, count2, exposure2, low, upp)
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        count1,
+        exposure1,
+        count2,
+        exposure2,
+        low,
+        upp,
+        names=["count1", "exposure1", "count2", "exposure2", "low", "upp"],
+        func="tost_poisson_2indep",
+    )
+    count1, exposure1, count2, exposure2, low, upp = match.arrays
+    wrap = _result_wrapper(match)
     margins = tuple(
         array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
         for x, name in ((low, "low"), (upp, "upp"))
@@ -1983,26 +2119,29 @@ def tost_poisson_2indep(
         _pandas_result_wrapper(x)(margin)
         for x, margin in zip((low, upp), margins, strict=True)
     )
-    tt1 = test_poisson_2indep(
-        count1,
-        exposure1,
-        count2,
-        exposure2,
-        value=value_low,
-        method=method,
-        compare=compare,
-        alternative="larger",
-    )
-    tt2 = test_poisson_2indep(
-        count1,
-        exposure1,
-        count2,
-        exposure2,
-        value=value_upp,
-        method=method,
-        compare=compare,
-        alternative="smaller",
-    )
+    # With the option future.match_labels off, the inputs are paired by
+    # position, and test_poisson_2indep does not warn again
+    with _inputs_paired(not match.matched):
+        tt1 = test_poisson_2indep(
+            count1,
+            exposure1,
+            count2,
+            exposure2,
+            value=value_low,
+            method=method,
+            compare=compare,
+            alternative="larger",
+        )
+        tt2 = test_poisson_2indep(
+            count1,
+            exposure1,
+            count2,
+            exposure2,
+            value=value_upp,
+            method=method,
+            compare=compare,
+            alternative="smaller",
+        )
 
     # by position, also for pandas results with different indexes
     stat1, stat2, pv1, pv2 = (
@@ -2106,6 +2245,10 @@ def nonequivalence_poisson_2indep(
        with a nonzero imaginary part are deprecated and give a ``FutureWarning``. They
        will raise a ``TypeError`` after statsmodels 0.18 is released.
 
+       ``statistic`` is the statistic of the one-sided test with the smaller p-value,
+       the test that gives ``pvalue``. It was the statistic of the other one-sided
+       test.
+
     Parameters
     ----------
     count1 : int
@@ -2158,9 +2301,20 @@ def nonequivalence_poisson_2indep(
        Econometrics 7 (2): 21. https://doi.org/10.3390/econometrics7020021.
 
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(count1, exposure1, count2, exposure2, low, upp)
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        count1,
+        exposure1,
+        count2,
+        exposure2,
+        low,
+        upp,
+        names=["count1", "exposure1", "count2", "exposure2", "low", "upp"],
+        func="nonequivalence_poisson_2indep",
+    )
+    count1, exposure1, count2, exposure2, low, upp = match.arrays
+    wrap = _result_wrapper(match)
     margins = tuple(
         array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
         for x, name in ((low, "low"), (upp, "upp"))
@@ -2176,33 +2330,37 @@ def nonequivalence_poisson_2indep(
         _pandas_result_wrapper(x)(margin)
         for x, margin in zip((low, upp), margins, strict=True)
     )
-    tt1 = test_poisson_2indep(
-        count1,
-        exposure1,
-        count2,
-        exposure2,
-        value=value_low,
-        method=method,
-        compare=compare,
-        alternative="smaller",
-    )
-    tt2 = test_poisson_2indep(
-        count1,
-        exposure1,
-        count2,
-        exposure2,
-        value=value_upp,
-        method=method,
-        compare=compare,
-        alternative="larger",
-    )
+    # With the option future.match_labels off, the inputs are paired by
+    # position, and test_poisson_2indep does not warn again
+    with _inputs_paired(not match.matched):
+        tt1 = test_poisson_2indep(
+            count1,
+            exposure1,
+            count2,
+            exposure2,
+            value=value_low,
+            method=method,
+            compare=compare,
+            alternative="smaller",
+        )
+        tt2 = test_poisson_2indep(
+            count1,
+            exposure1,
+            count2,
+            exposure2,
+            value=value_upp,
+            method=method,
+            compare=compare,
+            alternative="larger",
+        )
 
     # by position, also for pandas results with different indexes
     stat1, stat2, pv1, pv2 = (
         np.asarray(x) for x in (tt1.statistic, tt2.statistic, tt1.pvalue, tt2.pvalue)
     )
-    # idx_min = 0 if tt1.pvalue < tt2.pvalue else 1
-    idx_min = np.asarray(pv1 < pv2, int)
+    # idx_min = 1 if tt2.pvalue < tt1.pvalue else 0: the statistic of the
+    # one-sided test with the smaller p-value
+    idx_min = np.asarray(pv2 < pv1, int)
     pvalue = 2 * np.minimum(pv1, pv2)
     statistic = np.choose(idx_min, [stat1, stat2])
     res = NonequivalencePoissonResult(
@@ -2217,6 +2375,7 @@ def nonequivalence_poisson_2indep(
     return res
 
 
+@_returns_python_scalars
 def confint_poisson_2indep(
     count1,
     exposure1,
@@ -2251,15 +2410,20 @@ def confint_poisson_2indep(
     Parameters
     ----------
     count1 : int or array_like
-        Number of events in first sample. All methods except 'score' and
-        'score-log' accept an array of counts and compute the limits
-        elementwise; 'score' and 'score-log' invert a test numerically and
-        need scalar counts.
-    exposure1 : float
+        Number of events in first sample. Arrays of counts, exposures and
+        ``alpha`` broadcast, and the limits are computed elementwise. 'score'
+        and 'score-log' invert a test numerically for each element.
+
+        .. versionchanged:: 0.16.0
+
+           'score' and 'score-log' accept arrays. Arrays with more than one
+           element raised an error, and an array with a single element gave
+           scalar limits.
+    exposure1 : float or array_like
         Total exposure (time * subjects) in first sample.
     count2 : int or array_like
         Number of events in second sample. Arrays as for ``count1``.
-    exposure2 : float
+    exposure2 : float or array_like
         Total exposure (time * subjects) in second sample.
     method : str, optional
         Method for the test statistic and the p-value. Defaults to `'score'`.
@@ -2374,9 +2538,19 @@ def confint_poisson_2indep(
        Ratio of Two Poisson Rates." Computational Statistics & Data Analysis
        34 (3): 345-356. https://doi.org/10.1016/S0167-9473(99)00100-0.
     """
-    # pandas arguments are used by position, as arrays, and the limits get
-    # their index
-    wrap = _pandas_result_wrapper(count1, exposure1, count2, exposure2, alpha)
+    # pandas arguments are paired by position, as arrays, and the limits
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        count1,
+        exposure1,
+        count2,
+        exposure2,
+        alpha,
+        names=["count1", "exposure1", "count2", "exposure2", "alpha"],
+        func="confint_poisson_2indep",
+    )
+    count1, exposure1, count2, exposure2, alpha = match.arrays
+    wrap = _result_wrapper(match)
     # NumPy integer counts and exposures, such as the sum of a uint8 column,
     # overflow or wrap around in the products and differences below
     y1, n1, y2, n2, alpha = (
@@ -2424,12 +2598,12 @@ def confint_poisson_2indep(
             # log(y1 / y2) is not finite for a zero count, the score-log test
             # rejects every ratio and there is no interval to invert
             _check_positive_counts_log(y1, y2, count1, count2, method, "'score'")
-            # squeeze and convert here so that a length-1 array or Series,
-            # which is valid input, does not hit the scalar conversion
-            # inside _confint_score_log_ratio
-            y1s, n1s = float(np.squeeze(y1)), float(np.squeeze(n1))
-            y2s, n2s = float(np.squeeze(y2)), float(np.squeeze(n2))
-            ci = _confint_score_log_ratio(y1s, n1s, y2s, n2s, alpha)
+            args = (y1, n1, y2, n2, alpha)
+            if np.broadcast_shapes(*(np.shape(x) for x in args)):
+                # the test is inverted for each element
+                ci = _limits_elementwise(_confint_score_log_ratio, *args)
+            else:
+                ci = _confint_score_log_ratio(*args)
 
         elif method == "waldcc":
             crit = stats.norm.isf(alpha)
@@ -2625,6 +2799,7 @@ def _check_rates(rate1, rate2):
         )
 
 
+@_returns_python_scalars
 def power_poisson_ratio_2indep(
     rate1,
     rate2,
@@ -2745,11 +2920,32 @@ def power_poisson_ratio_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(
-        rate1, rate2, nobs1, nobs_ratio, exposure, value, alpha, dispersion
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        rate1,
+        rate2,
+        nobs1,
+        nobs_ratio,
+        exposure,
+        value,
+        alpha,
+        dispersion,
+        names=[
+            "rate1",
+            "rate2",
+            "nobs1",
+            "nobs_ratio",
+            "exposure",
+            "value",
+            "alpha",
+            "dispersion",
+        ],
+        func="power_poisson_ratio_2indep",
     )
+    paired = match.arrays
+    wrap = _result_wrapper(match)
+    rate1, rate2, nobs1, nobs_ratio, exposure, value, alpha, dispersion = paired
     rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
     rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
     nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
@@ -2775,9 +2971,6 @@ def power_poisson_ratio_2indep(
         raise ValueError(f"value must be positive and finite, got {value}")
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
     _check_rates(rate1, rate2)
-    # TODO: avoid possible circular import, check if needed
-    from statsmodels.stats.power import normal_power_het
-
     nobs2 = nobs_ratio * nobs1
     v1 = dispersion / exposure * (1 / rate1 + 1 / (nobs_ratio * rate2))
     method_var = string_like(
@@ -2973,6 +3166,7 @@ def _var_null_open_margins(v0_low, v0_upp, low, upp):
     return v0_low, v0_upp
 
 
+@_returns_python_scalars
 def power_equivalence_poisson_2indep(
     rate1,
     rate2,
@@ -3107,11 +3301,34 @@ def power_equivalence_poisson_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(
-        rate1, rate2, nobs1, low, upp, nobs_ratio, exposure, alpha, dispersion
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        rate1,
+        rate2,
+        nobs1,
+        low,
+        upp,
+        nobs_ratio,
+        exposure,
+        alpha,
+        dispersion,
+        names=[
+            "rate1",
+            "rate2",
+            "nobs1",
+            "low",
+            "upp",
+            "nobs_ratio",
+            "exposure",
+            "alpha",
+            "dispersion",
+        ],
+        func="power_equivalence_poisson_2indep",
     )
+    paired = match.arrays
+    wrap = _result_wrapper(match)
+    rate1, rate2, nobs1, low, upp, nobs_ratio, exposure, alpha, dispersion = paired
     rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
     rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
     # np.sqrt of int8 and uint8 sample sizes is half precision
@@ -3323,6 +3540,7 @@ class PowerDiffResult(PowerResult):
     std_null: float
 
 
+@_returns_python_scalars
 def power_poisson_diff_2indep(
     rate1,
     rate2,
@@ -3430,9 +3648,20 @@ def power_poisson_diff_2indep(
     .. [2] PASS manual chapter 436
 
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(rate1, rate2, nobs1, nobs_ratio, alpha, value)
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        rate1,
+        rate2,
+        nobs1,
+        nobs_ratio,
+        alpha,
+        value,
+        names=["rate1", "rate2", "nobs1", "nobs_ratio", "alpha", "value"],
+        func="power_poisson_diff_2indep",
+    )
+    rate1, rate2, nobs1, nobs_ratio, alpha, value = match.arrays
+    wrap = _result_wrapper(match)
     rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
     rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
     nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
@@ -3446,9 +3675,6 @@ def power_poisson_diff_2indep(
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
     _check_rates(rate1, rate2)
-    # TODO: avoid possible circular import, check if needed
-    from statsmodels.stats.power import normal_power_het
-
     # _std_2poisson_power treats any value other than "alt" as "score"
     method_var = string_like(
         method_var, "method_var", options=("score", "alt"), lower=False
@@ -3590,6 +3816,7 @@ class PowerNegbinRatioResult(PowerResult):
     std_null: float
 
 
+@_returns_python_scalars
 def power_negbin_ratio_2indep(
     rate1,
     rate2,
@@ -3711,11 +3938,32 @@ def power_negbin_ratio_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(
-        rate1, rate2, nobs1, nobs_ratio, exposure, value, alpha, dispersion
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        rate1,
+        rate2,
+        nobs1,
+        nobs_ratio,
+        exposure,
+        value,
+        alpha,
+        dispersion,
+        names=[
+            "rate1",
+            "rate2",
+            "nobs1",
+            "nobs_ratio",
+            "exposure",
+            "value",
+            "alpha",
+            "dispersion",
+        ],
+        func="power_negbin_ratio_2indep",
     )
+    paired = match.arrays
+    wrap = _result_wrapper(match)
+    rate1, rate2, nobs1, nobs_ratio, exposure, value, alpha, dispersion = paired
     rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
     rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
     nobs1 = array_like(nobs1, "nobs1", dtype=np.floating, mindim=0, allow_complex=False)
@@ -3741,9 +3989,6 @@ def power_negbin_ratio_2indep(
         raise ValueError(f"value must be positive and finite, got {value}")
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
     _check_rates(rate1, rate2)
-    # TODO: avoid possible circular import, check if needed
-    from statsmodels.stats.power import normal_power_het
-
     nobs2 = nobs_ratio * nobs1
     v1 = (1 / rate1 + 1 / (nobs_ratio * rate2)) / exposure + (
         1 + nobs_ratio
@@ -3796,6 +4041,7 @@ def power_negbin_ratio_2indep(
     return wrap(pow_)
 
 
+@_returns_python_scalars
 def power_equivalence_neginb_2indep(
     rate1,
     rate2,
@@ -3938,11 +4184,34 @@ def power_equivalence_neginb_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
-    # pandas arguments are used by position, as arrays, and the results get
-    # their index
-    wrap = _pandas_result_wrapper(
-        rate1, rate2, nobs1, low, upp, nobs_ratio, exposure, alpha, dispersion
+    # pandas arguments are paired by position, as arrays, and the results
+    # get their index, or by label with the option future.match_labels
+    match = _match_elementwise(
+        rate1,
+        rate2,
+        nobs1,
+        low,
+        upp,
+        nobs_ratio,
+        exposure,
+        alpha,
+        dispersion,
+        names=[
+            "rate1",
+            "rate2",
+            "nobs1",
+            "low",
+            "upp",
+            "nobs_ratio",
+            "exposure",
+            "alpha",
+            "dispersion",
+        ],
+        func="power_equivalence_neginb_2indep",
     )
+    paired = match.arrays
+    wrap = _result_wrapper(match)
+    rate1, rate2, nobs1, low, upp, nobs_ratio, exposure, alpha, dispersion = paired
     rate1 = array_like(rate1, "rate1", dtype=np.floating, mindim=0, allow_complex=False)
     rate2 = array_like(rate2, "rate2", dtype=np.floating, mindim=0, allow_complex=False)
     # np.sqrt of int8 and uint8 sample sizes is half precision

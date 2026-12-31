@@ -1,0 +1,5 @@
+- The standard errors of the cointegrating vectors and of their deterministic
+  terms in ``VECMResults`` were assigned to the wrong elements if the
+  cointegration rank is 2 or more and two or more of their rows are estimated.
+  The t-values, p-values and confidence intervals in the results and the
+  summary change. :pr:`12683`

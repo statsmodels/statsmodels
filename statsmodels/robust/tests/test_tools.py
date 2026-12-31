@@ -5,9 +5,12 @@ Author: Josef Perktold
 License: BSD-3
 """
 
+import itertools
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
+from scipy import integrate, stats
 from scipy.integrate import IntegrationWarning
 
 from statsmodels.robust.norms import (
@@ -94,6 +97,31 @@ def test_eff(case):
         eff = 1 / var_func(norm)
         tune = _get_tuning_param(norm, eff, use_jump=use_jump)
         assert_allclose(tune, c, rtol=1e-6, atol=5e-4)
+
+
+def test_var_normal_huber_closed_form():
+    # psi_deriv has jumps at -c and c
+    for c in (0.5, 1.345, 2.5):
+        prob = 2 * stats.norm.cdf(c) - 1
+        num = prob - 2 * c * stats.norm.pdf(c) + 2 * c**2 * stats.norm.sf(c)
+        assert_allclose(_var_normal(HuberT(c)), num / prob**2, rtol=1e-8)
+
+
+def test_tuning_s_estimator_mean_hampel_eff():
+    # The efficiency was 0.29223 instead of 0.29242
+    res = tuning_s_estimator_mean(Hampel(), breakdown=0.5)
+    norm = Hampel()._set_tuning_param(res.param, inplace=False)
+    points = [0, norm.a, norm.b, norm.c]
+
+    def expect(func):
+        # split at the jumps of psi_deriv, all functions are even
+        return 2 * sum(
+            integrate.quad(lambda x: func(x) * stats.norm.pdf(x), low, upp)[0]
+            for low, upp in itertools.pairwise(points)
+        )
+
+    eff = expect(norm.psi_deriv) ** 2 / expect(lambda x: norm.psi(x) ** 2)
+    assert_allclose(res.eff, eff, rtol=1e-6)
 
 
 def test_hampel_eff():

@@ -1,0 +1,1 @@
+- :class:`~statsmodels.tsa.statespace.sarimax.SARIMAX` ignored the ``dates`` and ``freq`` arguments when ``endog`` is not a pandas object, so predictions and forecasts had no date index. They are now used as the index of the model, as for the other state space models, so forecasts of such models are pandas objects labelled with dates. :pr:`12413`

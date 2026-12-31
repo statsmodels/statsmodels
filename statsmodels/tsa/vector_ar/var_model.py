@@ -12,6 +12,7 @@ from statsmodels.compat.pandas import deprecate_kwarg
 from statsmodels.compat.python import lrange
 
 from collections import defaultdict
+from copy import copy
 from io import StringIO
 import warnings
 
@@ -22,17 +23,25 @@ from scipy import stats
 import statsmodels.base.wrapper as wrap
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.iolib.table import SimpleTable
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import (
+    _python_scalars,
+    _returns_python_scalars,
+    cache_readonly,
+)
 from statsmodels.tools._lstsq import default_rcond
-from statsmodels.tools.linalg import logdet_symm
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import OutputWarning, SingularMatrixWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     float_like,
     int_like,
     is_int_like,
     string_like,
+)
+from statsmodels.tools.linalg import logdet_symm
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import (
+    OutputWarning,
+    SingularMatrixWarning,
+    _stacklevel_outside_statsmodels,
 )
 from statsmodels.tsa._lagselect import nested_lag_ols
 from statsmodels.tsa.base.tsa_model import (
@@ -127,7 +136,7 @@ def is_stable(coefs, verbose=False):
         for val in np.abs(eigs):
             print(val)
 
-    return (np.abs(eigs) < 1).all()
+    return bool((np.abs(eigs) < 1).all())
 
 
 def var_acf(coefs, sig_u, nlags=None):
@@ -369,6 +378,7 @@ def forecast_interval(y, coefs, trend_coefs, sig_u, steps=5, alpha=0.05, exog=1)
     return ForecastInterval(point_forecast, forc_lower, forc_upper)
 
 
+@_returns_python_scalars
 def var_loglike(resid, omega, nobs):
     r"""
     Returns the value of the VAR(p) log-likelihood
@@ -409,7 +419,7 @@ def var_loglike(resid, omega, nobs):
             "resid has no effect and will be removed after statsmodels 0.18 "
             "is released. Pass resid=None to silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     logdet = logdet_symm(np.asarray(omega))
     neqs = len(omega)
@@ -662,7 +672,8 @@ class LagOrderResults:
     def __init__(self, ics, selected_orders, vecm=False):
         self.title = ("VECM" if vecm else "VAR") + " Order Selection"
         self.title += " (* highlights the minimums)"
-        self.ics = ics
+        self.ics = {key: _python_scalars(list(val)) for key, val in ics.items()}
+        selected_orders = {key: int(val) for key, val in selected_orders.items()}
         self.selected_orders = selected_orders
         self.vecm = vecm
         self.aic = selected_orders["aic"]
@@ -875,6 +886,12 @@ class VAR(TimeSeriesModel):
             selection, which defaults to round(12 * (nobs / 100) ** (1 / 4)),
             reduced to the largest lag order that can be estimated. See
             select_order.
+
+            .. versionchanged:: 0.16.0
+
+               A value that is not an integer, for example True or 2.5, raises a
+               TypeError. A float with an integral value, for example 2.0, is
+               used as an integer.
         method : {'ols'}, optional
             Estimation method to use
 
@@ -923,7 +940,18 @@ class VAR(TimeSeriesModel):
            first fit. Each fit added the regressor names again, which made
            the model's ``exog_names`` wrong and pandas results raise an
            error.
+
+        .. versionchanged:: 0.16.0
+
+           The ``model`` of the results is a copy, which shares the data
+           arrays with this model. It was this model, whose regressor names
+           each fit replaces, so that a later fit with another lag order or
+           trend gave the pandas ``params``, ``bse`` and other results of an
+           earlier fit wrong labels or made them raise an error.
         """
+        # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
+        # and overflows there
+        maxlags = int_like(maxlags, "maxlags", optional=True)
         lags = maxlags
         trend = string_like(
             trend, "trend", options=("c", "ct", "ctt", "n"), lower=False
@@ -936,7 +964,7 @@ class VAR(TimeSeriesModel):
                 'OLS. Values other than "ols" are deprecated and will raise a '
                 "ValueError after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if maxlags is not None:
             if maxlags < 0:
@@ -986,6 +1014,15 @@ class VAR(TimeSeriesModel):
             (self.data.xnames, self.data.ynames)
         )
         return self._estimate_var(lags, trend=trend)
+
+    def _copy_for_results(self):
+        # fit changes nobs, k_trend and the names in the data of the model.
+        # The results need those of their own fit, so they get a copy that
+        # shares the arrays. The names are in the cache of the data.
+        model = copy(self)
+        model.data = copy(self.data)
+        model.data._cache = self.data._cache.copy()
+        return model
 
     def _estimate_var(self, lags, offset=0, trend="c", warn_singular=True):
         """
@@ -1051,7 +1088,7 @@ class VAR(TimeSeriesModel):
                 "The design matrix is rank-deficient. "
                 "The VAR parameters are not uniquely determined.",
                 SingularMatrixWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         resid = y_sample - np.dot(z, params)
 
@@ -1083,7 +1120,7 @@ class VAR(TimeSeriesModel):
             names=self.endog_names,
             trend=trend,
             dates=self.data.dates,
-            model=self,
+            model=self._copy_for_results(),
             exog=self.exog,
         )
         varfit._rank_deficient = rank_deficient
@@ -1103,7 +1140,8 @@ class VAR(TimeSeriesModel):
             .. versionchanged:: 0.16.0
 
                maxlags=0 with trend "n" and no exog raises a ValueError. It
-               raised a KeyError.
+               raised a KeyError. A value that is not an integer, for
+               example True or 2.5, raises a TypeError.
         trend : {"n", "c", "ct", "ctt"}, optional
             * "n" - no deterministic terms
             * "c" - constant term
@@ -1121,6 +1159,9 @@ class VAR(TimeSeriesModel):
             lag orders considered, at most one warning is raised for the
             whole call, rather than one per affected lag order.
         """
+        # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
+        # and overflows there
+        maxlags = int_like(maxlags, "maxlags", optional=True)
         ntrend = len(trend) if trend.startswith("c") else 0
         max_estimable = (self.n_totobs - self.neqs - ntrend) // (1 + self.neqs)
         if maxlags is None:
@@ -1174,7 +1215,7 @@ class VAR(TimeSeriesModel):
                     "parameters are not uniquely determined for those "
                     "models.",
                     SingularMatrixWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
         selected_orders = {k: np.array(v).argmin() + p_min for k, v in ics.items()}
@@ -1228,7 +1269,6 @@ class VARProcess:
         else:
             k_c = 0
         self.k_trend = _params_info.get("k_trend", k_c)
-        # TODO: we need to distinguish exog including trend and exog_user
         self.k_exog = self.k_trend + self.k_exog_user
 
         if self.k_trend > 0:
@@ -1531,6 +1571,17 @@ class VARProcess:
             and constant terms, needed to produce forecasts of `steps`
             periods ahead.
 
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
+
         Returns
         -------
         forecasts : ndarray (steps x neqs)
@@ -1569,6 +1620,11 @@ class VARProcess:
                 "Please provide an exog_future argument to the forecast method."
             )
 
+        if exog_future is not None and steps > 0:
+            # The rows of exog_future are the periods after the sample
+            exog_future = self.model._match_new_exog(
+                exog_future, steps, "exog_future", self.k_exog_user
+            )
         exog_future = array_like(exog_future, "exog_future", optional=True, ndim=2)
         if exog_future is not None:
             if exog_future.shape[0] != steps:
@@ -1596,7 +1652,6 @@ steps ({steps}) observations.
             exog_future = np.column_stack(exogs)
         return forecast(y, self.coefs, trend_coefs, steps, exog_future)
 
-    # TODO: use `mse` module-level function?
     def mse(self, steps):
         r"""
         Compute theoretical forecast error variance matrices
@@ -1614,19 +1669,7 @@ steps ({steps}) observations.
         -----
         .. math:: \mathrm{MSE}(h) = \sum_{i=0}^{h-1} \Phi_i \Sigma_u \Phi_i^T
         """
-        ma_coefs = self.ma_rep(steps)
-
-        k = len(self.sigma_u)
-        forc_covs = np.zeros((steps, k, k))
-
-        prior = np.zeros((k, k))
-        for h in range(steps):
-            # Sigma(h) = Sigma(h-1) + Phi Sig_u Phi'
-            phi = ma_coefs[h]
-            var = phi @ self.sigma_u @ phi.T
-            forc_covs[h] = prior = prior + var
-
-        return forc_covs
+        return forecast_cov(self.ma_rep(steps), self.sigma_u, steps)
 
     forecast_cov = mse
 
@@ -1661,6 +1704,17 @@ steps ({steps}) observations.
             Forecast values of the exogenous variables. Should include
             constant, trend, etc. as needed, including extrapolating out
             of sample.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
 
         Returns
         -------
@@ -1753,6 +1807,8 @@ class VARResults(VARProcess):
         Order of VAR process
     k_trend : int
     model : VAR
+        A copy of the model that was fit, with the regressor names of this
+        fit.
     names : list of str
         variable names
     neqs : int
@@ -1954,6 +2010,10 @@ class VARResults(VARProcess):
     def resid_corr(self):
         """
         Centered residual correlation matrix
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
         """
         return self.resid_acorr(0)[0]
 
@@ -2040,13 +2100,25 @@ class VARResults(VARProcess):
 
     @cache_readonly
     def stderr_endog_lagged(self):
-        """Stderr_endog_lagged"""
+        """
+        Standard errors of the lagged endogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         start = self.k_exog
         return self.stderr[start:]
 
     @cache_readonly
     def stderr_dt(self):
-        """Stderr_dt"""
+        """
+        Standard errors of the deterministic terms and exogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         end = self.k_exog
         return self.stderr[:end]
 
@@ -2060,13 +2132,25 @@ class VARResults(VARProcess):
 
     @cache_readonly
     def tvalues_endog_lagged(self):
-        """tvalues_endog_lagged"""
+        """
+        t-statistics of the lagged endogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         start = self.k_exog
         return self.tvalues[start:]
 
     @cache_readonly
     def tvalues_dt(self):
-        """tvalues_dt"""
+        """
+        t-statistics of the deterministic terms and exogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         end = self.k_exog
         return self.tvalues[:end]
 
@@ -2080,13 +2164,25 @@ class VARResults(VARProcess):
 
     @cache_readonly
     def pvalues_endog_lagged(self):
-        """pvalues_endog_lagged"""
+        """
+        p-values of the lagged endogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         start = self.k_exog
         return self.pvalues[start:]
 
     @cache_readonly
     def pvalues_dt(self):
-        """pvalues_dt"""
+        """
+        p-values of the deterministic terms and exogenous variables
+
+        .. versionchanged:: 0.16.0
+
+           This is a DataFrame for pandas data. It was always an ndarray.
+        """
         end = self.k_exog
         return self.pvalues[:end]
 
@@ -2181,7 +2277,7 @@ class VARResults(VARProcess):
                 warnings.warn(
                     "forecast cov takes parameter uncertainty into account",
                     OutputWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             elif self.k_trend == 0 and self.k_exog_user == 1:
                 raise ValueError(
@@ -2195,7 +2291,7 @@ class VARResults(VARProcess):
                     "deprecated and will raise a ValueError after statsmodels "
                     '0.18 is released. Use method="mse" instead.',
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         else:
             raise ValueError("method has to be either 'mse' or 'auto'")
@@ -2929,7 +3025,12 @@ class VARResults(VARProcess):
         else:
             fpe = np.inf
 
-        return {"aic": aic, "bic": bic, "hqic": hqic, "fpe": fpe}
+        return {
+            "aic": float(aic),
+            "bic": float(bic),
+            "hqic": float(hqic),
+            "fpe": float(fpe),
+        }
 
     @property
     def aic(self):
@@ -2981,6 +3082,7 @@ class VARResultsWrapper(wrap.ResultsWrapper):
         "params": "columns_eq",
         "pvalues": "columns_eq",
         "tvalues": "columns_eq",
+        "resid_corr": "cov_eq",
         "sigma_u": "cov_eq",
         "sigma_u_mle": "cov_eq",
         "stderr": "columns_eq",
@@ -2988,6 +3090,16 @@ class VARResultsWrapper(wrap.ResultsWrapper):
     _wrap_attrs = wrap.union_dicts(TimeSeriesResultsWrapper._wrap_attrs, _attrs)
     _methods = {"conf_int": "multivariate_confint"}
     _wrap_methods = wrap.union_dicts(TimeSeriesResultsWrapper._wrap_methods, _methods)
+
+    def __getattribute__(self, attr):
+        # The parts of a labelled result have the labels of their rows
+        name, _, part = attr.partition("_")
+        if name in ("stderr", "tvalues", "pvalues") and part in ("dt", "endog_lagged"):
+            value = super().__getattribute__(name)
+            if isinstance(value, pd.DataFrame):
+                k_exog = self.k_exog
+                return value.iloc[:k_exog] if part == "dt" else value.iloc[k_exog:]
+        return super().__getattribute__(attr)
 
 
 wrap.populate_wrapper(VARResultsWrapper, VARResults)

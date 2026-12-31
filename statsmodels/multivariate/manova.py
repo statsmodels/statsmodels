@@ -69,7 +69,7 @@ class MANOVA(Model):
 
     References
     ----------
-    .. [*] ftp://public.dhe.ibm.com/software/analytics/spss/documentation/
+    .. [1] ftp://public.dhe.ibm.com/software/analytics/spss/documentation/
        statistics/20.0/en/client/Manuals/IBM_SPSS_Statistics_Algorithms.pdf
     """
     _formula_max_endog = None
@@ -150,8 +150,6 @@ class MANOVA(Model):
                 and self.data is not None
                 and hasattr(self.data, "model_spec")
             ):
-                # TODO: patsy migration
-
                 mgr = FormulaManager()
                 terms = mgr.get_term_name_slices(self.data.model_spec)
                 hypotheses = []

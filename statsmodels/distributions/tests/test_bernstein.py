@@ -612,14 +612,7 @@ class TestBernsteinBeta2d:
     @pytest.mark.high_memory
     def test_basic(self):
         bpd = self.bpd
-        grid = self.grid
-        cdfv = self.cdfv
         distr = self.distr
-
-        if grid.x_flat.shape[0] < 51**2:
-            cdf_bp = bpd.cdf(grid.x_flat)
-            assert_allclose(cdf_bp, cdfv, atol=0.05)
-            assert_array_less(np.median(np.abs(cdf_bp - cdfv)), 0.01)
 
         grid_eps = dt._Grid([51, 51], eps=1e-2)
         cdfv = distr.cdf(grid_eps.x_flat)

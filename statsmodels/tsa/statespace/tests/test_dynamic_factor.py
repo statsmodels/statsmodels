@@ -17,7 +17,7 @@ import pytest
 from statsmodels.iolib.summary import Summary, forg
 from statsmodels.multivariate.pca import PCA
 from statsmodels.tools.sm_exceptions import HessianInversionWarning
-from statsmodels.tsa.statespace import dynamic_factor
+from statsmodels.tsa.statespace import dynamic_factor, varmax
 
 from .results import results_dynamic_factor, results_varmax
 
@@ -36,7 +36,6 @@ class CheckDynamicFactor:
         factor_order,
         cov_type="approx",
         included_vars=("dln_inv", "dln_inc", "dln_consump"),
-        demean=False,
         filter=True,
         **kwargs,
     ):
@@ -54,9 +53,6 @@ class CheckDynamicFactor:
         dta["dln_consump"] = np.log(dta["consump"]).diff()
 
         endog = dta.loc["1960-04-01":"1978-10-01", list(included_vars)]
-
-        if demean:
-            endog -= dta.iloc[1:][included_vars].mean()
 
         model = dynamic_factor.DynamicFactor(
             endog, k_factors=k_factors, factor_order=factor_order, **kwargs
@@ -123,18 +119,15 @@ class CheckDynamicFactor:
         results.plot_coefficients_of_determination()
 
     def test_no_enforce(self):
-        return
         # Test that nothing goes wrong when we do not enforce stationarity
-        # model, results = self.construct_model()
-        # params = model.untransform_params(self.true["params"])
-        # params[model._params_transition] = self.true["params"][model._params_transition]
-        # model.enforce_stationarity = False
-        # results = model.filter(params, transformed=False)
-        # model.enforce_stationarity = True
-        # assert_allclose(results.llf, self.results.llf, rtol=1e-5)
+        model, results = self.construct_model()
+        model.enforce_stationarity = False
+        params = model.untransform_params(self.true["params"])
+        actual = model.filter(params, transformed=False)
+        assert_allclose(actual.llf, results.llf, rtol=1e-5)
 
     def test_mle(self, init_powell=True):
-        model, results = self.construct_model()
+        model, desired = self.construct_model()
         with warnings.catch_warnings(record=True):
             warnings.simplefilter("always")
             start_params = model.start_params
@@ -143,8 +136,8 @@ class CheckDynamicFactor:
                 start_params = results.params
             results = model.fit(start_params, maxiter=1000, disp=False)
             results = model.fit(results.params, method="nm", maxiter=1000, disp=False)
-            if not results.llf > results.llf:
-                assert_allclose(results.llf, results.llf, rtol=1e-5)
+            if not results.llf > desired.llf:
+                assert_allclose(results.llf, desired.llf, rtol=1e-5)
 
     def test_loglike(self):
         model, results = self.construct_model()
@@ -482,29 +475,14 @@ class TestDynamicFactor_general_errors(CheckDynamicFactor):
         assert_allclose(bse[:3], self.true["var_oim"][:3], atol=1e-5)
         assert_allclose(bse[-10:], self.true["var_oim"][-10:], atol=3e-4)
 
-    @pytest.mark.skip(
-        "Known failure, no sequence of optimizers has been "
-        "found which can achieve the maximum."
-    )
     def test_mle(self):
-        # The following gets us to llf=546.53, which is still not good enough
-        # llf = 300.842477412
-        # res = mod.fit(method='lbfgs', maxiter=10000)
-        # llf = 460.26576722
-        # res = mod.fit(res.params, method='nm', maxiter=10000, maxfev=10000)
-        # llf = 542.245718508
-        # res = mod.fit(res.params, method='lbfgs', maxiter=10000)
-        # llf = 544.035160955
-        # res = mod.fit(res.params, method='nm', maxiter=10000, maxfev=10000)
-        # llf = 557.442240083
-        # res = mod.fit(res.params, method='lbfgs', maxiter=10000)
-        # llf = 558.199513262
-        # res = mod.fit(res.params, method='nm', maxiter=10000, maxfev=10000)
-        # llf = 559.049076604
-        # res = mod.fit(res.params, method='nm', maxiter=10000, maxfev=10000)
-        # llf = 559.049076604
-        # ...
-        pass
+        # From the default start_params, no sequence of optimizers was found
+        # that reaches the maximum, so start near the estimates of Stata
+        model, desired = self.construct_model()
+        start_params = 0.95 * np.asarray(self.true["params"])
+        assert model.loglike(start_params) < desired.llf - 5
+        results = model.fit(start_params, method="bfgs", maxiter=1000, disp=False)
+        assert_allclose(results.llf, desired.llf, rtol=1e-6)
 
     def test_summary(self):
         model, results = self.construct_model()
@@ -1477,3 +1455,102 @@ def test_start_params_error_ar_cov_type(k_factors, error_order, error_cov_type):
         assert_allclose(
             mod.loglike(start_params), diagonal.loglike(desired), rtol=1e-12
         )
+
+
+def _error_var_unconstrained(error_cov_type):
+    # Unconstrained parameters of a model with one AR(1) factor and VAR(1)
+    # errors (loadings, error covariance, factor transition, error
+    # transition), with error variances that differ
+    rng = np.random.default_rng(20261221)
+    error_cov = {
+        "scalar": [1.1],
+        "diagonal": [0.8, 1.3, 0.6],
+        "unstructured": [0.8, 0.3, 1.3, -0.2, 0.4, 0.6],
+    }[error_cov_type]
+    return np.r_[[0.5, 0.3, -0.2], error_cov, 0.4, 0.5 * rng.standard_normal(9)]
+
+
+@pytest.mark.parametrize("error_cov_type", ["scalar", "diagonal", "unstructured"])
+def test_transform_params_error_var(error_cov_type):
+    # With VAR errors, the transformation of the error transition uses the
+    # error covariance given by the parameters being transformed, as the
+    # transformation of the VAR coefficients of VARMAX does. It used the
+    # error covariance of the last update, so it depended on earlier calls,
+    # and a model that had not been updated used a zero covariance
+    endog = error_var_data()
+    kwargs = dict(
+        k_factors=1,
+        factor_order=1,
+        error_order=1,
+        error_var=True,
+        error_cov_type=error_cov_type,
+    )
+    mod = dynamic_factor.DynamicFactor(endog, **kwargs)
+    unconstrained = _error_var_unconstrained(error_cov_type)
+    constrained = mod.transform_params(unconstrained)
+
+    # A VAR(1) with the same coefficients and error covariance (a scalar
+    # covariance is a diagonal one with equal variances)
+    params_error_cov = unconstrained[mod._params_error_cov]
+    if error_cov_type == "scalar":
+        params_error_cov = np.repeat(params_error_cov, 3)
+    var_cov_type = "unstructured" if error_cov_type == "unstructured" else "diagonal"
+    mod_var = varmax.VARMAX(endog, order=(1, 0), trend="n", error_cov_type=var_cov_type)
+    unconstrained_var = np.r_[
+        unconstrained[mod._params_error_transition], params_error_cov
+    ]
+    constrained_var = mod_var.transform_params(unconstrained_var)
+    assert_allclose(
+        constrained[mod._params_error_transition],
+        constrained_var[mod_var._params_ar],
+        rtol=1e-10,
+    )
+    # The error transition is stationary
+    coefficients = constrained[mod._params_error_transition].reshape(3, 3)
+    assert np.max(np.abs(np.linalg.eigvals(coefficients))) < 1
+
+    # The round trip gives the unconstrained parameters back (a scalar or
+    # diagonal variance is the square of its unconstrained parameter, which
+    # is positive here)
+    assert_allclose(mod.untransform_params(constrained), unconstrained, rtol=1e-10)
+
+    # An update with other error variances does not change either transform
+    other = constrained.copy()
+    other[mod._params_error_cov] = {
+        "scalar": [2.5],
+        "diagonal": [2.0, 0.3, 1.0],
+        "unstructured": [1.5, -0.7, 0.4, 0.9, 0.2, 2.0],
+    }[error_cov_type]
+    mod.update(other)
+    assert_allclose(mod.transform_params(unconstrained), constrained, rtol=1e-12)
+    assert_allclose(mod.untransform_params(constrained), unconstrained, rtol=1e-10)
+
+
+def test_fit_error_var():
+    # A model with VAR errors could not be fit unless it had been updated
+    # before (the start parameters were untransformed with a zero error
+    # covariance, which raised), and the fit then depended on that update
+    endog = error_var_data()
+    kwargs = dict(
+        k_factors=1,
+        factor_order=1,
+        error_order=1,
+        error_var=True,
+        error_cov_type="scalar",
+    )
+    mod = dynamic_factor.DynamicFactor(endog, **kwargs)
+    res = mod.fit(disp=False)
+    assert res.llf > mod.loglike(mod.start_params)
+    mod_updated = dynamic_factor.DynamicFactor(endog, **kwargs)
+    params = mod_updated.start_params
+    params[mod_updated._params_error_cov] *= 3
+    mod_updated.update(params)
+    res_updated = mod_updated.fit(disp=False)
+    # The two fits start from the same parameters, so they are identical on
+    # x86-64 Linux. The optimizer stops when the gradient is small, which
+    # leaves the parameters flat to about 1e-5 in relative terms: moving the
+    # data by one unit in the last place changes the fitted parameters by up
+    # to 2e-5 and the loglikelihood by 3e-11, and the two fits differed by
+    # 8e-6 on macOS.
+    assert_allclose(res_updated.params, res.params, rtol=1e-3)
+    assert_allclose(res_updated.llf, res.llf, rtol=1e-8)

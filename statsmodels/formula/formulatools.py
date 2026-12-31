@@ -3,8 +3,9 @@ import warnings
 import numpy as np
 
 from statsmodels.formula._manager import FormulaManager
+from statsmodels.tools._validation import is_int_like
 from statsmodels.tools.data import _to_pandas
-from statsmodels.tools.validation import is_int_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 __all__ = ["advance_eval_env", "formula_handler", "handle_formula_data"]
 
@@ -81,7 +82,11 @@ def handle_formula_data(Y, X, formula, depth=0, missing="drop"):
     """
     handler = _get_formula_handler(formula)
     if handler is not None:
-        warnings.warn(FORMULA_HANDLER_WARNING, FutureWarning, stacklevel=2)
+        warnings.warn(
+            FORMULA_HANDLER_WARNING,
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
         return handler(Y, X, formula, depth=depth, missing=missing)
 
     if X is not None:

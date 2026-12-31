@@ -19,6 +19,7 @@ fig, res = sm.graphics.hdrboxplot(
     data.raw_data.iloc[:, 1:],
     labels=data.raw_data.iloc[:, 0].astype(int),
     ax=ax,
+    bw="cv_ml",
     kernel_rng=20260709,
 )
 

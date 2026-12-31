@@ -688,6 +688,108 @@ def _kim_smoother(make):
     return cy_kim_smoother_log(transition, predicted, filtered)
 
 
+def _binom_test(make):
+    # count - 1 of a uint8 count of 0 wrapped around to 255
+    count, nobs = _scalars(make, 0, 50)
+    counts = _fixed(make, [0, 3, 10])
+    return (
+        proportion.binom_test(count, nobs, prop=0.1, alternative="larger"),
+        proportion.binom_test(counts, nobs, prop=0.1, alternative="larger"),
+        *proportion.binom_tost(count, nobs, 0.1, 0.3),
+    )
+
+
+def _ordinal_association(make):
+    # the squares of int8 scores of 12 or more, and of uint8 scores of 16 or
+    # more, wrapped around
+    table = np.array([[20, 15, 10], [12, 18, 14], [8, 12, 25], [5, 9, 30]])
+    row_scores = _fixed(make, [0, 10, 20, 40])
+    col_scores = _fixed(make, [15, 25, 35])
+    results = (
+        sm.stats.Table(table).test_ordinal_association(row_scores, col_scores),
+        sm.stats.SquareTable(table[:3]).test_ordinal_association(
+            col_scores, col_scores
+        ),
+    )
+    return tuple(
+        value
+        for res in results
+        for value in (res.statistic, res.null_mean, res.null_sd, res.pvalue)
+    )
+
+
+def _gee_autoregressive(make):
+    # the distances of uint8 times wrapped around when the rows of a group
+    # were not in the order of the times
+    rng = np.random.default_rng(1221)
+    n_groups, days = 40, np.array([0, 7, 14, 28, 56])
+    groups = np.repeat(np.arange(n_groups), days.size)
+    time = np.concatenate([rng.permutation(days) for _ in range(n_groups)])
+    exog = sm.add_constant(rng.standard_normal((groups.size, 2)))
+    endog = exog @ [1.0, 0.5, -0.3] + np.repeat(rng.standard_normal(n_groups), 5)
+    endog += rng.standard_normal(groups.size)
+    cov_struct = sm.cov_struct.Autoregressive(grid=False)
+    mod = sm.GEE(endog, exog, groups, time=_fixed(make, time), cov_struct=cov_struct)
+    res = mod.fit()
+    return res.params, res.bse, res.cov_struct.dep_params
+
+
+def _score_test(make):
+    # the squares of int8 and int16 exog_extra wrapped around in the rank
+    # check; with these int8 values it raised
+    _, exog, rng = _float_data(300)
+    endog = rng.poisson(np.exp(0.2 + 0.3 * exog[:, 1]))
+    exog_extra = make((300, 2))
+    results = (
+        sm.GLM(endog, exog, family=sm.families.Poisson()).fit(),
+        sm.Poisson(endog, exog).fit(disp=0),
+    )
+    out = []
+    for res in results:
+        score_test = res.score_test(exog_extra=exog_extra)
+        out += [score_test.statistic, score_test.pvalue]
+    return tuple(out)
+
+
+def _tukeyhsd(make):
+    # the total degrees of freedom, the number of groups times df, of a small
+    # integer number of observations or df wrapped around
+    means = np.array([10.2, 11.0, 12.1, 10.5])
+    nobs, df = _scalars(make, 70, 69)
+    # all results but the indices of the pairs
+    return (
+        *sm.stats.tukeyhsd(means, nobs, 1.3)[1:],
+        *sm.stats.tukeyhsd(means, 70, 1.3, df=df)[1:],
+    )
+
+
+def _anova_power(make):
+    # the start values k_groups * 10 of the sample size wrapped around
+    return tuple(
+        sm.stats.FTestAnovaPower().solve_power(0.25, None, 0.05, 0.8, k_groups=k)
+        for k in _scalars(make, 13, 26)
+    )
+
+
+def _effectsize_2proportions(make):
+    # nobs1 + nobs2 of int8 sample sizes wrapped around in the treatment arm
+    # continuity correction
+    counts = _fixed(make, [[0, 3, 5], [1, 2, 0]])
+    nobs = _fixed(make, [[100, 40, 30], [120, 40, 25]])
+    return tuple(
+        value
+        for statistic in ("diff", "risk-ratio", "odds-ratio", "arcsin")
+        for value in sm.stats.effectsize_2proportions(
+            counts[0],
+            nobs[0],
+            counts[1],
+            nobs[1],
+            statistic=statistic,
+            zero_correction="tac",
+        )
+    )
+
+
 CASES = {
     "ARIMA": _arima,
     "GLM exposure": _glm_exposure,
@@ -748,6 +850,13 @@ CASES = {
         exog=make((150, 2)),
         order=(1, 1, 0),
     ).start_params,
+    "binom_test and binom_tost": _binom_test,
+    "test_ordinal_association": _ordinal_association,
+    "GEE time with Autoregressive": _gee_autoregressive,
+    "score_test exog_extra": _score_test,
+    "tukeyhsd": _tukeyhsd,
+    "FTestAnovaPower.solve_power": _anova_power,
+    "effectsize_2proportions": _effectsize_2proportions,
 }
 
 

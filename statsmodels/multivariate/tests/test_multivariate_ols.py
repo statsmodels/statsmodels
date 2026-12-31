@@ -626,14 +626,24 @@ class CheckMVConsistent:
 
             idx0 = k * k_exog
             idx1 = (k + 1) * k_exog
+            # rtol: the covariance of MultivariateLS differs from the exact
+            # value by up to 1e-12 relative on these data
             assert_allclose(
                 res1.cov_params()[idx0:idx1, idx0:idx1],
                 res_ols.cov_params(),
-                rtol=1e-12,
+                rtol=5e-12,
             )
 
             assert_allclose(res1.resid[:, k], res_ols.resid, rtol=1e-10)
-            assert_allclose(res1.fittedvalues[:, k], res_ols.fittedvalues, rtol=1e-10)
+            # atol: a fitted value near zero is a difference of much larger
+            # terms, so only its absolute rounding error is small
+            fitted = res_ols.fittedvalues
+            assert_allclose(
+                res1.fittedvalues[:, k],
+                fitted,
+                rtol=1e-10,
+                atol=1e-12 * np.abs(fitted).max(),
+            )
 
     def test_predict(self):
         # predictions for new data are those of OLS for each endog
@@ -901,3 +911,17 @@ def test_mv_test_summary_integer_df_rounding(exog, den_df):
     res = _MultivariateOLS.from_formula(formula, data_mvreg).fit().mv_test()
     shown_df = dict.fromkeys(MV_TEST_STATS, ("3", den_df))
     check_mv_test_summary(res, {"Intercept": shown_df})
+
+
+def test_resid_distance_labels():
+    # a Series with pandas data
+    rng = np.random.default_rng(0)
+    index = pd.Index([f"r{i}" for i in range(40)])
+    exog = pd.DataFrame({"const": 1.0, "x": rng.normal(size=40)}, index=index)
+    endog = pd.DataFrame(rng.normal(size=(40, 3)), index=index, columns=list("abc"))
+    res = MultivariateLS(endog, exog).fit()
+    assert isinstance(res.resid_distance, pd.Series)
+    pd.testing.assert_index_equal(res.resid_distance.index, index)
+    res_np = MultivariateLS(endog.to_numpy(), exog.to_numpy()).fit()
+    assert type(res_np.resid_distance) is np.ndarray
+    assert_allclose(res.resid_distance, res_np.resid_distance, rtol=1e-10)

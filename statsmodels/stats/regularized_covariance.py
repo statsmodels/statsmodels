@@ -1,7 +1,7 @@
 import numpy as np
 
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
 
 
 def _calc_nodewise_row(exog, idx, alpha):

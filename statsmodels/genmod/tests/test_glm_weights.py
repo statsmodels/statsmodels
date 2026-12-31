@@ -148,6 +148,7 @@ class CheckWeight:
         if isinstance(
             self,
             (
+                TestGlmPoissonPwNr,
                 TestGlmPoissonFwHC,
                 TestGlmPoissonAwHC,
                 TestGlmPoissonFwClu,
@@ -230,31 +231,34 @@ class TestGlmPoissonAwNr(CheckWeight):
         cls.res2.resids[:, 3:5] *= np.sqrt(aweights[:, np.newaxis])
 
 
-# prob_weights fail with HC, not properly implemented yet
+# The pweights of Stata are var_weights with a robust covariance
 class TestGlmPoissonPwNr(CheckWeight):
     @classmethod
     def setup_class(cls):
         fweights = [1, 1, 1, 2, 2, 2, 3, 3, 3, 1, 1, 1, 2, 2, 2, 3, 3]
-        # faking aweights by using normalized freq_weights
         fweights = np.array(fweights)
+        nobs = len(fweights)
+        # Stata uses the small sample correction nobs / (nobs - 1)
+        cls.corr_fact = np.sqrt((nobs - 1.0) / nobs)
 
         cls.res1 = GLM(
             cpunish_data.endog,
             cpunish_data.exog,
             family=sm.families.Poisson(),
-            freq_weights=fweights,
+            var_weights=fweights,
         ).fit(cov_type="HC0")
 
         cls.res2 = res_stata.results_poisson_pweight_nonrobust
 
-    # TODO: find more informative reasons why these fail
-    @pytest.mark.xfail(reason="Known to fail", strict=True)
-    def test_basic(self):
-        super().test_basic()
-
-    @pytest.mark.xfail(reason="Known to fail", strict=True)
-    def test_compare_optimizers(self):
-        super().test_compare_optimizers()
+    def test_residuals(self):
+        # The residuals of Stata do not include the pweights
+        res1, res2 = self.res1, self.res2
+        expected = dict(zip(res2.resids_colnames, res2.resids.T, strict=True))
+        w = np.sqrt(res1.model.var_weights)
+        weights = {"response": 1, "working": 1, "pearson": w, "deviance": w}
+        for name, weight in weights.items():
+            resid = getattr(res1, f"resid_{name}") / weight
+            assert_allclose(resid, expected[f"resid_{name}"], atol=1e-6, rtol=2e-6)
 
 
 class TestGlmPoissonFwHC(CheckWeight):
@@ -541,7 +545,6 @@ def test_wtd_gradient_irls(family_and_link, binom_version):
     exog = rs.normal(size=(n, p))
     exog[:, 0] = 1
 
-    skip_one = False
     family_class, link = family_and_link
 
     method = "bfgs"
@@ -557,8 +560,6 @@ def test_wtd_gradient_irls(family_and_link, binom_version):
         return
     elif (family_class, link) == (fam.Poisson, lnk.Identity):
         lin_pred = 20 + exog.sum(1)
-    elif (family_class, link) == (fam.Binomial, lnk.Log):
-        lin_pred = -1 + exog.sum(1) / 8
     elif (family_class, link) == (fam.Poisson, lnk.Sqrt):
         lin_pred = -2 + exog.sum(1)
     elif (family_class, link) == (fam.Gamma, lnk.Log):
@@ -597,10 +598,6 @@ def test_wtd_gradient_irls(family_and_link, binom_version):
         # Cannot get gradient to converage with var_weights here
         return
 
-    elif (family_class, link) == (fam.Gaussian, lnk.InversePower):
-        # adding skip because of convergence failure
-        skip_one = True
-
     endog = gen_endog(lin_pred, family_class, link, binom_version)
     if binom_version == 0:
         wts = np.ones_like(endog)
@@ -621,9 +618,6 @@ def test_wtd_gradient_irls(family_and_link, binom_version):
 
     # Try with and without starting values.
     for max_start_irls, start_params in ((0, rslt_irls.params), (3, None)):
-        # TODO: skip convergence failures for now
-        if max_start_irls > 0 and skip_one:
-            continue
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             mod_gradient = sm.GLM(
@@ -1489,3 +1483,88 @@ def test_cov_white_simple_freq_weights_correction():
     nobs = fweights.sum()
     expected = sw.cov_white_simple(res, use_correction=False)
     assert_allclose(cov, expected * nobs / (nobs - exog.shape[1]), rtol=1e-12)
+
+
+def _small_freq_weight_data():
+    x = np.array(
+        [18.0, 19.0, 20.0, 21.0, 22.0, 23.0, 24.0, 25.0, 26.0, 27.0, 28.0, 29.0]
+    )
+    endog = np.array(
+        [76.1, 77.0, 78.1, 78.2, 78.8, 79.7, 79.9, 81.1, 81.2, 81.8, 82.8, 83.5]
+    )
+    return endog, add_constant(x)
+
+
+def test_freq_weights_sum_below_nparams_raises():
+    # GH 8891: variance-style weights used as freq_weights can sum to less
+    # than the number of parameters. The Pearson scale was negative and
+    # nonrobust bse were NaN. The scale is estimated only for X2 and dev.
+    endog, exog = _small_freq_weight_data()
+    freq_weights = np.array(
+        [0.21, 0.15, 0.11, 0.0, 0.0, 0.11, 0.12, 0.15, 0.1, 0.2, 0.15, 0.4]
+    )
+    model = GLM(
+        endog, exog, family=sm.families.Gaussian(), freq_weights=freq_weights
+    )
+    with pytest.raises(ValueError, match="df_resid"):
+        model.fit()
+    with pytest.raises(ValueError, match="df_resid"):
+        model.fit(scale="dev")
+
+    res_fixed = model.fit(scale=1.0)
+    assert res_fixed.scale == 1.0
+    assert np.all(np.isfinite(res_fixed.bse))
+
+    # The same numbers as variance weights remain valid: df_resid counts rows.
+    res_var = GLM(
+        endog, exog, family=sm.families.Gaussian(), var_weights=freq_weights
+    ).fit()
+    assert res_var.scale > 0
+    assert np.all(np.isfinite(res_var.bse))
+
+    # Frequency weights whose sum exceeds the number of parameters still fit.
+    res_ok = GLM(
+        endog, exog, family=sm.families.Gaussian(), freq_weights=np.full(12, 0.3)
+    ).fit()
+    assert res_ok.df_resid > 0
+    assert res_ok.scale > 0
+    assert np.all(np.isfinite(res_ok.bse))
+
+
+@pytest.mark.parametrize("scale", [None, "x2", "dev"])
+def test_zero_df_resid_raises(scale):
+    # df_resid is zero when the frequency weights sum to the number of
+    # parameters, or with as many observations as parameters. The scale and
+    # the standard errors were infinite, with only a RuntimeWarning.
+    endog, exog = _small_freq_weight_data()
+    freq_weights = np.zeros(12)
+    freq_weights[:8] = 0.25  # sums to 2.0, exactly
+    model = GLM(
+        endog, exog, family=sm.families.Gaussian(), freq_weights=freq_weights
+    )
+    assert model.df_resid == 0
+    with pytest.raises(ValueError, match="df_resid"):
+        model.fit(scale=scale)
+
+    saturated = GLM(endog[:2], exog[:2], family=sm.families.Gaussian())
+    assert saturated.df_resid == 0
+    with pytest.raises(ValueError, match="df_resid"):
+        saturated.fit(scale=scale)
+
+    # A numeric scale is not estimated, so the fit stays valid.
+    res = model.fit(scale=1.0)
+    assert res.scale == 1.0
+    assert np.all(np.isfinite(res.bse))
+
+
+def test_poisson_small_freq_weights_fits():
+    # The default Poisson scale is 1, so a negative df_resid is not used.
+    endog, exog = _small_freq_weight_data()
+    res = GLM(
+        endog,
+        exog,
+        family=sm.families.Poisson(),
+        freq_weights=np.full(12, 0.04),
+    ).fit()
+    assert res.scale == 1.0
+    assert np.all(np.isfinite(res.bse))

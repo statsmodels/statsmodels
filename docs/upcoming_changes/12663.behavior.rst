@@ -1,0 +1,6 @@
+- The seasonality test of :class:`~statsmodels.tsa.forecasting.theta.ThetaModel`
+  counted the squared autocorrelations below the seasonal lag once instead of
+  twice, as Bartlett's formula requires. It rejected too often for
+  autocorrelated data without a seasonal pattern. Fewer series are now
+  deseasonalized, so some forecasts change.
+  :pr:`12663`

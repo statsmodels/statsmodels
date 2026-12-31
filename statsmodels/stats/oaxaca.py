@@ -52,9 +52,11 @@ import numpy as np
 from scipy import stats
 
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like, float_like
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import array_like, float_like
 
 
 class OaxacaBlinder:
@@ -89,7 +91,7 @@ class OaxacaBlinder:
 
         .. versionchanged:: 0.16.0
 
-            Other false values than False, such as 0 or numpy.False_, add a
+            Other false values than False, such as 0 or ``numpy.False_``, add a
             constant. They were treated like True. None is still treated
             like True.
     swap : bool, optional
@@ -188,12 +190,12 @@ class OaxacaBlinder:
         endog_s = endog_s[:, 1]
         self.endog = endog[:, 1]
 
-        self.gap = endog_f.mean() - endog_s.mean()
+        self.gap = float(endog_f.mean() - endog_s.mean())
 
         if swap and self.gap < 0:
             endog_f, endog_s = endog_s, endog_f
             exog_f, exog_s = exog_s, exog_f
-            self.gap = endog_f.mean() - endog_s.mean()
+            self.gap = float(endog_f.mean() - endog_s.mean())
             bi[0], bi[1] = bi[1], bi[0]
 
         self.bi = bi
@@ -227,6 +229,7 @@ class OaxacaBlinder:
         self.unexplained = None
         self.explained = None
 
+    @_returns_python_scalars
     def variance(self, decomp_type, n=5000, conf=None):
         """
         A helper function to calculate the variance/std
@@ -423,7 +426,7 @@ class OaxacaBlinder:
 
             .. versionchanged:: 0.16.0
 
-                Other true values than True, such as 1 or numpy.True_, are
+                Other true values than True, such as 1 or ``numpy.True_``, are
                 no longer ignored.
         n : int, optional
             The number of iterations to use to calculate the bootstrapped
@@ -450,10 +453,15 @@ class OaxacaBlinder:
         self.submitted_conf = conf
         self.submitted_weight = None
         std_val = None
-        self.endow_eff = (self.exog_f_mean - self.exog_s_mean) @ self._s_model.params
-        self.coef_eff = self.exog_s_mean @ (self._f_model.params - self._s_model.params)
-        self.int_eff = (self.exog_f_mean - self.exog_s_mean) @ (
-            self._f_model.params - self._s_model.params
+        self.endow_eff = float(
+            (self.exog_f_mean - self.exog_s_mean) @ self._s_model.params
+        )
+        self.coef_eff = float(
+            self.exog_s_mean @ (self._f_model.params - self._s_model.params)
+        )
+        self.int_eff = float(
+            (self.exog_f_mean - self.exog_s_mean)
+            @ (self._f_model.params - self._s_model.params)
         )
 
         if std:
@@ -492,7 +500,7 @@ class OaxacaBlinder:
 
             .. versionchanged:: 0.16.0
 
-                Other true values than True, such as 1 or numpy.True_, are
+                Other true values than True, such as 1 or ``numpy.True_``, are
                 no longer ignored.
         two_fold_type : str, optional
             This method allows for the specific calculation of the
@@ -567,7 +575,7 @@ class OaxacaBlinder:
                 'statsmodels 0.18 is released. Use "neumark", which selects the '
                 "same decomposition of Neumark (1988).",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             two_fold_type = "neumark"
         known_types = ("pooled", "neumark", "cotton", "reimers", "self_submitted")
@@ -578,7 +586,9 @@ class OaxacaBlinder:
                 "decomposition. It will raise a ValueError in statsmodels "
                 '0.18.0. Pass "pooled" for the pooled decomposition.'
             )
-            warnings.warn(msg, FutureWarning, stacklevel=2)
+            warnings.warn(
+                msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
         self.submitted_n = n
         self.submitted_conf = conf
         std_val = None
@@ -614,10 +624,11 @@ class OaxacaBlinder:
             )
             self.t_params = np.delete(self._t_model.params, self.bifurcate)
 
-        self.unexplained = (
+        self.unexplained = float(
             self.exog_f_mean @ (self._f_model.params - self.t_params)
-        ) + (self.exog_s_mean @ (self.t_params - self._s_model.params))
-        self.explained = (self.exog_f_mean - self.exog_s_mean) @ self.t_params
+            + self.exog_s_mean @ (self.t_params - self._s_model.params)
+        )
+        self.explained = float((self.exog_f_mean - self.exog_s_mean) @ self.t_params)
 
         if std:
             std_val = self.variance(2)

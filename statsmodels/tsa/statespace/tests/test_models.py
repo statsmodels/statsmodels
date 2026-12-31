@@ -7,12 +7,12 @@ License: Simplified-BSD
 from pathlib import Path
 
 import numpy as np
-from numpy.testing import assert_allclose, assert_equal
+from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 
 from statsmodels import datasets
-from statsmodels.tsa.statespace import mlemodel, sarimax
+from statsmodels.tsa.statespace import mlemodel
 
 current_path = Path(__file__).resolve().parent
 
@@ -38,10 +38,6 @@ class Intercepts(mlemodel.MLEModel):
     def param_names(self):
         return ["d.1", "d.2", "d.3", "c.1", "c.2", "c.3"]
 
-    @property
-    def start_params(self):
-        return np.arange(6)
-
     def update(self, params, **kwargs):
         params = super().update(params, **kwargs)
 
@@ -51,7 +47,7 @@ class Intercepts(mlemodel.MLEModel):
 
 class TestIntercepts:
     @classmethod
-    def setup_class(cls, which="mixed", **kwargs):
+    def setup_class(cls, **kwargs):
         # Results
         path = Path(current_path) / "results" / "results_intercepts_R.csv"
         cls.desired = pd.read_csv(path)
@@ -62,18 +58,11 @@ class TestIntercepts:
         obs = dta[["realgdp", "realcons", "realinv"]].copy()
         obs = obs / obs.std()
 
-        if which == "all":
-            obs.iloc[:50, :] = np.nan
-            obs.iloc[119:130, :] = np.nan
-        elif which == "partial":
-            obs.iloc[0:50, 0] = np.nan
-            obs.iloc[119:130, 0] = np.nan
-        elif which == "mixed":
-            obs.iloc[0:50, 0] = np.nan
-            obs.iloc[19:70, 1] = np.nan
-            obs.iloc[39:90, 2] = np.nan
-            obs.iloc[119:130, 0] = np.nan
-            obs.iloc[119:130, 2] = np.nan
+        obs.iloc[0:50, 0] = np.nan
+        obs.iloc[19:70, 1] = np.nan
+        obs.iloc[39:90, 2] = np.nan
+        obs.iloc[119:130, 0] = np.nan
+        obs.iloc[119:130, 2] = np.nan
 
         mod = Intercepts(obs, **kwargs)
 
@@ -179,142 +168,7 @@ class TestIntercepts:
         )
 
 
-class LargeStateCovAR1(mlemodel.MLEModel):
-    """
-    Test class for k_posdef > k_states (which usually do not get tested in
-    other models).
-
-    This is just an AR(1) model with an extra unused state innovation
-    """
-
-    def __init__(self, endog, **kwargs):
-        k_states = 1
-        k_posdef = 2
-        super().__init__(endog, k_states=k_states, k_posdef=k_posdef, **kwargs)
-        self["design", 0, 0] = 1
-        self["selection", 0, 0] = 1
-        self["state_cov", 1, 1] = 1
-        self.initialize_stationary()
-
-    @property
-    def param_names(self):
-        return ["phi", "sigma2"]
-
-    @property
-    def start_params(self):
-        return [0.5, 1]
-
-    def update(self, params, **kwargs):
-        params = super().update(params, **kwargs)
-
-        self["transition", 0, 0] = params[0]
-        self["state_cov", 0, 0] = params[1]
-
-
 def test_large_kposdef():
+    # models with k_posdef > k_states are not allowed
     with pytest.raises(ValueError):
-        LargeStateCovAR1(np.arange(10))
-
-
-class TestLargeStateCovAR1:
-    @classmethod
-    def setup_class(cls):
-        pytest.skip(
-            "TODO: This test is skipped since an exception is currently "
-            "raised if k_posdef > k_states. However, this test could be "
-            "used if models of those types were allowed"
-        )
-
-        # Data: just some sample data
-        endog = [0.2, -1.5, -0.3, -0.1, 1.5, 0.2, -0.3, 0.2, 0.5, 0.8]
-
-        # Params
-        params = [0.5, 1]
-
-        # Desired model: AR(1)
-        mod_desired = sarimax.SARIMAX(endog)
-        cls.res_desired = mod_desired.smooth(params)
-
-        # Test class
-        mod = LargeStateCovAR1(endog)
-        cls.res = mod.smooth(params)
-
-    def test_dimensions(self):
-        assert_equal(self.res.filter_results.k_states, 1)
-        assert_equal(self.res.filter_results.k_posdef, 2)
-        assert_equal(self.res.smoothed_state_disturbance.shape, (2, 10))
-
-        assert_equal(self.res_desired.filter_results.k_states, 1)
-        assert_equal(self.res_desired.filter_results.k_posdef, 1)
-        assert_equal(self.res_desired.smoothed_state_disturbance.shape, (1, 10))
-
-    def test_loglike(self):
-        assert_allclose(self.res.llf_obs, self.res_desired.llf_obs)
-
-    def test_scaled_smoothed_estimator(self):
-        assert_allclose(
-            self.res.scaled_smoothed_estimator[0],
-            self.res_desired.scaled_smoothed_estimator[0],
-        )
-
-    def test_scaled_smoothed_estimator_cov(self):
-        assert_allclose(
-            self.res.scaled_smoothed_estimator_cov[0],
-            self.res_desired.scaled_smoothed_estimator_cov[0],
-        )
-
-    def test_forecasts(self):
-        assert_allclose(self.res.forecasts, self.res_desired.forecasts)
-
-    def test_forecasts_error(self):
-        assert_allclose(self.res.forecasts_error, self.res_desired.forecasts_error)
-
-    def test_forecasts_error_cov(self):
-        assert_allclose(
-            self.res.forecasts_error_cov, self.res_desired.forecasts_error_cov
-        )
-
-    def test_predicted_states(self):
-        assert_allclose(
-            self.res.predicted_state[0], self.res_desired.predicted_state[0]
-        )
-
-    def test_predicted_states_cov(self):
-        assert_allclose(
-            self.res.predicted_state_cov[0, 0],
-            self.res_desired.predicted_state_cov[0, 0],
-        )
-
-    def test_smoothed_states(self):
-        assert_allclose(self.res.smoothed_state[0], self.res_desired.smoothed_state[0])
-
-    def test_smoothed_states_cov(self):
-        assert_allclose(
-            self.res.smoothed_state_cov[0, 0], self.res_desired.smoothed_state_cov[0, 0]
-        )
-
-    def test_smoothed_state_disturbance(self):
-        assert_allclose(
-            self.res.smoothed_state_disturbance[0],
-            self.res_desired.smoothed_state_disturbance[0],
-        )
-        assert_allclose(self.res.smoothed_state_disturbance[1], 0)
-
-    def test_smoothed_state_disturbance_cov(self):
-        assert_allclose(
-            self.res.smoothed_state_disturbance_cov[0, 0],
-            self.res_desired.smoothed_state_disturbance_cov[0, 0],
-        )
-        assert_allclose(self.res.smoothed_state_disturbance[1, 1], 0)
-
-    def test_smoothed_measurement_disturbance(self):
-        assert_allclose(
-            self.res.smoothed_measurement_disturbance,
-            self.res_desired.smoothed_measurement_disturbance,
-        )
-
-    def test_smoothed_measurement_disturbance_cov(self):
-        assert_allclose(
-            self.res.smoothed_measurement_disturbance_cov,
-            self.res_desired.smoothed_measurement_disturbance_cov,
-        )
+        mlemodel.MLEModel(np.arange(10), k_states=1, k_posdef=2)

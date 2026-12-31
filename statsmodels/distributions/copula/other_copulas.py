@@ -12,8 +12,8 @@ import numpy as np
 from scipy import stats
 
 from statsmodels.distributions.copula.copulas import Copula
+from statsmodels.tools._validation import array_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like
 
 
 class IndependenceCopula(Copula):
@@ -100,7 +100,7 @@ class IndependenceCopula(Copula):
             Copula pdf evaluated at points ``u``. Constant equal to 1.
         """
         u = np.asarray(u)
-        return np.ones(u.shape[:-1])
+        return np.ones(u.shape[:-1])[()]
 
     def cdf(self, u, args=()):
         """Cumulative distribution function of the independence copula.

@@ -165,8 +165,14 @@ def test_rules_of_thumb_missing(rule, nullable_dtype):
 
 
 def test_select_bandwidth_unknown():
-    with pytest.raises(ValueError, match="Bandwidth bogus not understood"):
+    with pytest.raises(ValueError, match="bw must be one of"):
         select_bandwidth(Xi, "bogus", kernels.Gaussian())
+
+
+@pytest.mark.parametrize("bw", [None, 1.5, b"scott"])
+def test_select_bandwidth_not_a_string(bw):
+    with pytest.raises(TypeError, match="bw must be a string"):
+        select_bandwidth(Xi, bw, kernels.Gaussian())
 
 
 def test_weighted_quantiles_hand_computed():

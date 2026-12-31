@@ -235,16 +235,18 @@ def test_nested_moment_estimator(ndim):
 
 
 @pytest.mark.parametrize(
-    "make_cs",
+    "make_cs, rtol",
     [
-        lambda labels: cov_struct.Nested(),
-        lambda labels: cov_struct.Autoregressive(grid=False),
-        lambda labels: cov_struct.Autoregressive(grid=True),
-        lambda labels: cov_struct.Equivalence(labels=labels),
+        (lambda labels: cov_struct.Nested(), 1e-10),
+        # The dependence estimate is only as accurate as Brent's method, whose
+        # relative tolerance is 1.48e-8
+        (lambda labels: cov_struct.Autoregressive(grid=False), 1e-6),
+        (lambda labels: cov_struct.Autoregressive(grid=True), 1e-10),
+        (lambda labels: cov_struct.Equivalence(labels=labels), 1e-10),
     ],
     ids=["nested", "ar_nogrid", "ar_grid", "equivalence"],
 )
-def test_weights_not_implemented(make_cs):
+def test_weights_not_implemented(make_cs, rtol):
     # These structures ignore the weights in the dependence estimate.  Unit
     # weights must give the unweighted fit.
     endog, exog, groups = _cluster_data(777, [4] * 10)
@@ -257,7 +259,7 @@ def test_weights_not_implemented(make_cs):
         result2 = gee.GEE(
             endog, exog, groups, weights=weights, cov_struct=make_cs(labels), **kwds
         ).fit()
-    assert_allclose(result2.params, result1.params, rtol=1e-10)
+    assert_allclose(result2.params, result1.params, rtol=rtol)
     dp1 = result1.cov_struct.dep_params
     dp2 = result2.cov_struct.dep_params
     if isinstance(dp1, dict):
@@ -265,7 +267,7 @@ def test_weights_not_implemented(make_cs):
         assert sorted(dp2) == keys
         dp1 = [dp1[k] for k in keys]
         dp2 = [dp2[k] for k in keys]
-    assert_allclose(dp2, dp1, rtol=1e-10)
+    assert_allclose(dp2, dp1, rtol=rtol)
 
 
 WEIGHTED_STRUCTURES = {

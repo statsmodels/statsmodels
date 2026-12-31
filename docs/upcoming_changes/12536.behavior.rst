@@ -1,0 +1,3 @@
+- State space models with a time-varying non-diagonal observation covariance
+  matrix gave wrong results with univariate filtering, including the exact
+  diffuse periods. :pr:`12536`

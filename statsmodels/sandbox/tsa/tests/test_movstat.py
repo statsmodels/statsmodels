@@ -368,21 +368,9 @@ def test_movmoment_invalid_lag_raises():
         movmoment(x, 1, windowsize=_WS, lag="bogus")
 
 
-def test_movmoment_prints_debug_output(capsys):
-    # BUG (minor): movmoment() has a couple of unconditional, un-gated
-    # `print()` calls left over from development (`print(sl)` always, plus
-    # `print(xext.shape)` / `print(avgkern[:, None].shape)` for 2d input).
-    # These are not behind any debug flag and fire on every call. This test
-    # documents the current behavior rather than silently tolerating it;
-    # if the prints are removed, this test should be updated/removed too.
-    x = np.arange(10)
-    capsys.readouterr()  # clear anything already buffered
-    movmoment(x, 1, windowsize=_WS, lag="lagged")
-    captured = capsys.readouterr()
-    assert captured.out.strip() != ""
-
-    x2d = np.c_[x, 2 * x]
-    movmoment(x2d, 1, windowsize=_WS, lag="lagged")
-    captured = capsys.readouterr()
-    # the 2d branch prints two additional shape lines
-    assert len(captured.out.strip().splitlines()) >= 3
+@pytest.mark.parametrize("lag", ["lagged", "centered", "leading"])
+def test_no_output(lag, capsys):
+    # the slice and the shapes were printed
+    movmean(_X, 5, lag=lag)
+    movmean(np.column_stack([_X, _X]), 5, lag=lag)
+    assert capsys.readouterr().out == ""

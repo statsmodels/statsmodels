@@ -2,6 +2,7 @@
 import warnings
 
 from statsmodels.datasets import utils as du
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 __docformat__ = "restructuredtext"
 
@@ -55,12 +56,20 @@ class _EngelDataset(du.Dataset):
 
     def __getattribute__(self, name):
         if name in _SWAPPED:
-            warnings.warn(_SWAP_MESSAGE, FutureWarning, stacklevel=2)
+            warnings.warn(
+                _SWAP_MESSAGE,
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         return super().__getattribute__(name)
 
     def __getitem__(self, key):
         if key in _SWAPPED:
-            warnings.warn(_SWAP_MESSAGE, FutureWarning, stacklevel=2)
+            warnings.warn(
+                _SWAP_MESSAGE,
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         return super().__getitem__(key)
 
 

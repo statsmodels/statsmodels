@@ -9,10 +9,15 @@ These functions have not been formally tested.
 import numpy as np
 from scipy import stats
 
-from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import array_like, float_like, int_like
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like, float_like, int_like
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
+@_returns_python_scalars
 def durbin_watson(resids, axis=0):
     r"""
     Calculates the Durbin-Watson statistic
@@ -93,8 +98,6 @@ def omni_normtest(resids, axis=0):
        arrays with the shape of the result are returned. A float nan
        statistic and p-value used to be returned.
     """
-    # TODO: change to exception in summary branch and catch in summary()
-    #   behavior changed between scipy 0.9 and 0.10
     resids = array_like(resids, "resids", dtype=np.floating, mindim=0)
     axis = int_like(axis, "axis", optional=False)
     if axis >= resids.ndim or axis < -resids.ndim:
@@ -106,8 +109,12 @@ def omni_normtest(resids, axis=0):
     n = resids.shape[axis]
     if n < 8:
         from warnings import warn
-        warn(f"omni_normtest is not valid with less than 8 observations; {int(n):d} "
-             "samples were given.", ValueWarning, stacklevel=2)
+        warn(
+            f"omni_normtest is not valid with less than 8 observations; {int(n):d} "
+            "samples were given.",
+            ValueWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
         # one nan for each series along axis, as normaltest returns, and a
         # scalar for 1-d data
         shape = tuple(np.delete(resids.shape, axis))
@@ -116,6 +123,7 @@ def omni_normtest(resids, axis=0):
     return stats.normaltest(resids, axis=axis)
 
 
+@_returns_python_scalars
 def jarque_bera(resids, axis=0):
     r"""
     The Jarque-Bera test of normality
@@ -177,6 +185,7 @@ def jarque_bera(resids, axis=0):
     return jb, jb_pv, skew, kurtosis
 
 
+@_returns_python_scalars
 def robust_skewness(y, axis=0):
     """
     Calculates the four skewness measures in Kim & White
@@ -228,7 +237,7 @@ def robust_skewness(y, axis=0):
 
     References
     ----------
-    .. [*] Tae-Hwan Kim and Halbert White, "On more robust estimation of
+    .. [1] Tae-Hwan Kim and Halbert White, "On more robust estimation of
        skewness and kurtosis," Finance Research Letters, vol. 1, pp. 56-73,
        March 2004.
     """
@@ -276,7 +285,7 @@ def _kr3(y, alpha=5.0, beta=50.0):
 
     References
     ----------
-    .. [*] Tae-Hwan Kim and Halbert White, "On more robust estimation of
+    .. [1] Tae-Hwan Kim and Halbert White, "On more robust estimation of
        skewness and kurtosis," Finance Research Letters, vol. 1, pp. 56-73,
        March 2004.
     """
@@ -336,6 +345,7 @@ def expected_robust_kurtosis(ab=(5.0, 50.0), dg=(2.5, 25.0)):
     return expected_value
 
 
+@_returns_python_scalars
 def robust_kurtosis(y, axis=0, ab=(5.0, 50.0), dg=(2.5, 25.0), excess=True):
     """
     Calculates the four kurtosis measures in Kim & White
@@ -406,7 +416,7 @@ def robust_kurtosis(y, axis=0, ab=(5.0, 50.0), dg=(2.5, 25.0), excess=True):
 
     References
     ----------
-    .. [*] Tae-Hwan Kim and Halbert White, "On more robust estimation of
+    .. [1] Tae-Hwan Kim and Halbert White, "On more robust estimation of
        skewness and kurtosis," Finance Research Letters, vol. 1, pp. 56-73,
        March 2004.
     """
@@ -471,7 +481,7 @@ def _medcouple_1d_legacy(y):
 
     References
     ----------
-    .. [*] M. Hubert and E. Vandervieren, "An adjusted boxplot for skewed
+    .. [1] M. Hubert and E. Vandervieren, "An adjusted boxplot for skewed
        distributions" Computational Statistics & Data Analysis, vol. 52, pp.
        5186-5201, August 2008.
     """
@@ -699,7 +709,7 @@ def _medcouple_nlogn(X, eps1=2**-52, eps2=2**-1022):
     NaNs and infinite values are not automatically removed. If present in the
     input, the result will be NaN.
 
-    .. [*] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
+    .. [1] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
        of Skewness; JCGS 13 (4), 996-1017.
     """
 
@@ -716,7 +726,7 @@ def _medcouple_nlogn(X, eps1=2**-52, eps2=2**-1022):
             "medcouple is undefined for input with less than 3 elements. "
             "Returning NaN."
         )
-        warn(msg, ValueWarning, stacklevel=2)
+        warn(msg, ValueWarning, stacklevel=_stacklevel_outside_statsmodels())
         return np.nan
 
     if n < 10:
@@ -726,7 +736,7 @@ def _medcouple_nlogn(X, eps1=2**-52, eps2=2**-1022):
             "for small datasets (N < 10). Results may be unstable. Consider "
             "using use_fast=False for accuracy."
         )
-        warn(msg, UserWarning, stacklevel=2)
+        warn(msg, UserWarning, stacklevel=_stacklevel_outside_statsmodels())
 
     Z = np.sort(X)[::-1]
     n2 = (n - 1) // 2
@@ -891,6 +901,7 @@ def _medcouple_1d(y, use_fast=True):
         return _medcouple_1d_legacy(y)
 
 
+@_returns_python_scalars
 def medcouple(y, axis=0, use_fast=True):
     """
     Calculate the medcouple robust measure of skew
@@ -942,9 +953,6 @@ def medcouple(y, axis=0, use_fast=True):
 
     Small numerical differences are possible based on the choice of algorithm.
 
-    .. [*] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
-       of Skewness; JCGS 13 (4), 996-1017.
-
     .. versionchanged:: 0.16.0
 
        Complex ``y`` with a nonzero imaginary part is deprecated and gives a
@@ -953,7 +961,9 @@ def medcouple(y, axis=0, use_fast=True):
 
     References
     ----------
-    .. [*] M. Hubert and E. Vandervieren, "An adjusted boxplot for skewed
+    .. [1] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
+       of Skewness; JCGS 13 (4), 996-1017.
+    .. [2] M. Hubert and E. Vandervieren, "An adjusted boxplot for skewed
        distributions" Computational Statistics & Data Analysis, vol. 52, pp.
        5186-5201, August 2008.
     """

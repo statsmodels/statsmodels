@@ -1,0 +1,6 @@
+- ``anova_oneway``, ``equivalence_oneway``, ``test_scale_oneway`` and
+  ``equivalence_scale_oneway`` match a Series ``groups`` with the index of the
+  data in long format. pandas raised ``IndexingError`` for other labels and for
+  a default index next to labelled data. ``groups`` of another length than the
+  data raise a ``ValueError`` that names both lengths instead of an
+  ``IndexError``. :pr:`12438`

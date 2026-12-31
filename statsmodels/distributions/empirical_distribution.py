@@ -4,8 +4,8 @@ Empirical CDF Functions
 import numpy as np
 from scipy.interpolate import interp1d
 
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools._validation.validation import _to_float
 
 
 class StepFunction:
@@ -46,11 +46,14 @@ class StepFunction:
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released. ``y`` can still be complex.
 
+       The case of `side` is ignored, ``"Left"`` was accepted and then raised a
+       ``ValueError`` when the function was evaluated. A `side` that is not a
+       string raises a ``TypeError``.
+
     Examples
     --------
     >>> import numpy as np
-    >>> from statsmodels.distributions.empirical_distribution import (
-    >>>     StepFunction)
+    >>> from statsmodels.distributions.empirical_distribution import StepFunction
     >>>
     >>> x = np.arange(20)
     >>> y = np.arange(20)
@@ -59,8 +62,8 @@ class StepFunction:
     >>> print(f(3.2))
     3.0
     >>> print(f([[3.2,4.5],[24,-3.1]]))
-    [[  3.   4.]
-     [ 19.   0.]]
+    [[ 3.  4.]
+     [19.  0.]]
     >>> f2 = StepFunction(x, y, side='right')
     >>>
     >>> print(f(3.0))
@@ -71,10 +74,7 @@ class StepFunction:
 
     def __init__(self, x, y, ival=0., sorted=False, side="left"):
 
-        if side.lower() not in ["right", "left"]:
-            msg = "side can take the values 'right' or 'left'"
-            raise ValueError(msg)
-        self.side = side
+        self.side = string_like(side, "side", options=("right", "left"))
 
         _x = array_like(
             x, "x", dtype=None, mindim=0, shape=(None,), allow_complex=False
@@ -133,7 +133,7 @@ class ECDF(StepFunction):
     >>> ecdf = ECDF([3, 3, 1, 4])
     >>>
     >>> ecdf([3, 55, 0.5, 1.5])
-    array([ 0.75,  1.  ,  0.  ,  0.25])
+    array([0.75, 1.  , 0.  , 0.25])
     """
     def __init__(self, x, side="right"):
         x = np.sort(np.asarray(x))
@@ -185,8 +185,7 @@ class ECDFDiscrete(StepFunction):
     Examples
     --------
     >>> import numpy as np
-    >>> from statsmodels.distributions.empirical_distribution import (
-    >>>     ECDFDiscrete)
+    >>> from statsmodels.distributions.empirical_distribution import ECDFDiscrete
     >>>
     >>> ewcdf = ECDFDiscrete([3, 3, 1, 4])
     >>> ewcdf([3, 55, 0.5, 1.5])
@@ -195,7 +194,7 @@ class ECDFDiscrete(StepFunction):
     >>> ewcdf = ECDFDiscrete([3, 1, 4], [1.25, 2.5, 5])
     >>>
     >>> ewcdf([3, 55, 0.5, 1.5])
-    array([0.42857143, 1., 0. , 0.28571429])
+    array([0.42857143, 1.        , 0.        , 0.28571429])
     >>> print('e1 and e2 are equivalent ways of defining the same ECDF')
     e1 and e2 are equivalent ways of defining the same ECDF
     >>> e1 = ECDFDiscrete([3.5, 3.5, 1.5, 1, 4])

@@ -1,9 +1,17 @@
+from statsmodels.compat.numpy import np_matrix_rank
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 
-from statsmodels.tools._lstsq import QRSVD, default_rcond, numerical_rank
+from statsmodels.tools._lstsq import (
+    QRSVD,
+    ScaledLstsq,
+    column_scaled_rank,
+    default_rcond,
+    numerical_rank,
+)
 
 EPS = np.finfo(float).eps
 
@@ -171,3 +179,122 @@ def test_qrsvd_array_like(full_rank, convert):
     assert fact.shape == x.shape
     expected = np.linalg.svd(x, compute_uv=False)
     assert_allclose(fact.singular_values, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("method", ["svd", "qr"])
+@pytest.mark.parametrize(
+    "shape, deficient",
+    [
+        ((200, 5), False),
+        ((1000, 5), True),
+        ((3, 6), False),
+        ((5, 0), False),
+        ((0, 3), False),
+    ],
+)
+def test_scaled_lstsq_matches_pinv(method, shape, deficient):
+    # With columns of similar norm the results are those of numpy
+    rng = np.random.default_rng(20261222)
+    x = rng.standard_normal(shape)
+    if deficient:
+        x[:, -1] = x[:, 0] + x[:, 1]
+    y = rng.standard_normal(shape[0])
+    fact = ScaledLstsq(x, method=method)
+    assert fact.shape == shape
+    assert fact.rank() == np_matrix_rank(x)
+    # atol: the singular value of the deficient design that is zero in exact
+    # arithmetic is a rounding error of the order of eps
+    assert_allclose(
+        fact.singular_values,
+        np.linalg.svd(x, compute_uv=False),
+        rtol=1e-10,
+        atol=1e-12,
+    )
+    pinv = np.linalg.pinv(x)
+    # atol: entries of pinv that are zero in exact arithmetic
+    assert_allclose(fact.pinv(), pinv, rtol=1e-10, atol=1e-12)
+    assert_allclose(fact.solve(y), pinv @ y, rtol=1e-10, atol=1e-12)
+    assert_allclose(fact.cov_unscaled(), pinv @ pinv.T, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["svd", "qr"])
+def test_scaled_lstsq_rank_does_not_depend_on_units(method):
+    # The singular values of x span about 16 orders of magnitude only because
+    # of the units of its columns. QRSVD decides the rank on x itself.
+    rng = np.random.default_rng(20261223)
+    nobs = 1000
+    z = np.column_stack([np.ones(nobs), rng.standard_normal((nobs, 3))])
+    units = np.array([1.0, 1e13, 1e-3, 1.0])
+    x = z * units
+    y = z @ np.arange(1.0, 5.0) + rng.standard_normal(nobs)
+    assert QRSVD(x).rank() < 4
+    fact = ScaledLstsq(x, method=method)
+    assert fact.rank() == 4
+    assert_allclose(fact.scale, np.linalg.norm(x, axis=0))
+    params = np.linalg.lstsq(z, y, rcond=None)[0]
+    assert_allclose(fact.solve(y), params / units, rtol=1e-10)
+    cov = np.linalg.inv(z.T @ z)
+    assert_allclose(fact.cov_unscaled(), cov / np.outer(units, units), rtol=1e-10)
+    # atol: entries of pinv(z) are of the order of 1 / nobs
+    assert_allclose(
+        fact.pinv() * units[:, None], np.linalg.pinv(z), rtol=1e-8, atol=1e-12
+    )
+
+
+def test_scaled_lstsq_effects():
+    # The Q of the QR factorization, and so the effects, do not change when
+    # the columns are scaled
+    rng = np.random.default_rng(20261224)
+    z = np.column_stack([np.ones(500), rng.standard_normal((500, 3))])
+    y = z @ np.arange(1.0, 5.0) + rng.standard_normal(500)
+    fact = ScaledLstsq(z * [1.0, 1e13, 1e-3, 1.0], method="qr")
+    # atol: effects of the order of 1 next to effects of the order of 100
+    assert_allclose(fact.effects(y), QRSVD(z).effects(y), rtol=1e-10, atol=1e-10)
+
+
+@pytest.mark.parametrize("method", ["svd", "qr"])
+def test_scaled_lstsq_rank_deficient_min_norm(method):
+    # The constant is the sum of the two dummies. The minimum-norm solution of
+    # x is known: the group means and the slope are identified and the
+    # constant is a third of the sum of the two group means.
+    rng = np.random.default_rng(20261225)
+    nobs = 1000
+    group = rng.integers(0, 2, nobs).astype(float)
+    big = 1e13 * rng.uniform(0.1, 2.0, nobs)
+    x = np.column_stack([np.ones(nobs), group, 1 - group, big])
+    y = 1.0 + 0.5 * group + 3e-13 * big + rng.standard_normal(nobs)
+    fact = ScaledLstsq(x, method=method)
+    assert fact.rank() == 3
+    identified = x[:, 1:]
+    scale = np.linalg.norm(identified, axis=0)
+    mean1, mean2, slope = np.linalg.lstsq(identified / scale, y, rcond=None)[0] / scale
+    const = (mean1 + mean2) / 3
+    expected = np.array([const, mean1 - const, mean2 - const, slope])
+    assert_allclose(fact.solve(y), expected, rtol=1e-10)
+    pinv = fact.pinv()
+    assert_allclose(pinv @ y, expected, rtol=1e-10)
+    # the covariance is pinv @ pinv.T, compared in the units of scaled x
+    pinv_scaled = pinv * fact.scale[:, None]
+    assert_allclose(
+        fact.cov_unscaled() * np.outer(fact.scale, fact.scale),
+        pinv_scaled @ pinv_scaled.T,
+        rtol=1e-8,
+        atol=1e-12,
+    )
+
+
+def test_column_scaled_rank():
+    rng = np.random.default_rng(20261226)
+    x = rng.standard_normal((1000, 4)) * [1.0, 1e13, 1e-3, 1.0]
+    assert np.linalg.matrix_rank(x) < 4
+    assert column_scaled_rank(x) == 4
+    # rcond applies to the singular values of the scaled matrix, here about
+    # 1 and 7e-4 for two nearly collinear columns in very different units
+    z = rng.standard_normal((1000, 2))
+    nearly_collinear = np.column_stack([z[:, 0], 1e13 * (z[:, 0] + 1e-3 * z[:, 1])])
+    assert column_scaled_rank(nearly_collinear) == 2
+    assert column_scaled_rank(nearly_collinear, rcond=1e-2) == 1
+    x[:, 3] = x[:, 0] + 2 * x[:, 2]
+    assert column_scaled_rank(x) == 3
+    assert column_scaled_rank(np.zeros((5, 2))) == 0
+    assert column_scaled_rank(np.empty((5, 0))) == 0

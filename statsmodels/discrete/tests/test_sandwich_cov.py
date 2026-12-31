@@ -657,8 +657,13 @@ class CheckDiscreteGLM:
         assert_allclose(np.hstack(res_lm1), np.hstack(res_lm2), rtol=5e-7)
 
     def test_margeff(self):
-        if isinstance(self.res2.model, OLS) or hasattr(self.res1.model, "offset"):
-            pytest.skip("not available yet")
+        if isinstance(self.res2.model, OLS):
+            pytest.skip("OLS does not have get_margeff")
+        if getattr(self.res1.model, "offset", None) is not None:
+            for res in (self.res1, self.res2):
+                with pytest.raises(NotImplementedError, match="offset"):
+                    res.get_margeff()
+            return
 
         marg1 = self.res1.get_margeff()
         marg2 = self.res2.get_margeff()

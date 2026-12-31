@@ -35,9 +35,8 @@ def check_ttest_tvalues(results):
     tt = res.t_test(mat)
 
     assert_allclose(tt.effect, res.params, rtol=1e-12)
-    # TODO: tt.sd and tt.tvalue are 2d also for single regressor, squeeze
-    assert_allclose(np.squeeze(tt.sd), res.bse, rtol=1e-10)
-    assert_allclose(np.squeeze(tt.tvalue), res.tvalues, rtol=1e-12)
+    assert_allclose(tt.sd, res.bse, rtol=1e-10)
+    assert_allclose(tt.tvalue, res.tvalues, rtol=1e-12)
     assert_allclose(tt.pvalue, res.pvalues, rtol=5e-10)
     assert_allclose(tt.conf_int(), res.conf_int(), rtol=1e-10)
 
@@ -55,6 +54,9 @@ def check_ttest_tvalues(results):
     tt.summary()  # smoke test for #1323
     pvalues = np.asarray(res.pvalues)
     assert_allclose(tt.pvalue, pvalues[0], rtol=5e-10)
+    # one restriction gives 1-d arrays, as several do
+    for value in (tt.effect, tt.sd, tt.statistic, tt.tvalue, tt.pvalue):
+        assert np.shape(value) == (1,)
     # TODO: Adapt more of test_generic_methods.test_ttest_values here?
 
 

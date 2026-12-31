@@ -6,16 +6,17 @@ License: Simplified-BSD
 """
 
 import numpy as np
+import pandas as pd
 
 import statsmodels.base.wrapper as wrap
 from statsmodels.multivariate.pca import PCA
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import default_rcond
+from statsmodels.tools._validation import string_like
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.tools import Bunch, pinv_extended
-from statsmodels.tools.validation import string_like
 from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.tsatools import lagmat
 from statsmodels.tsa.vector_ar.var_model import VAR
@@ -163,7 +164,7 @@ class DynamicFactor(MLEModel):
 
     References
     ----------
-    .. [*] Lütkepohl, Helmut. 2007.
+    .. [1] Lütkepohl, Helmut. 2007.
        New Introduction to Multiple Time Series Analysis.
        Berlin: Springer.
     """
@@ -725,6 +726,19 @@ class DynamicFactor(MLEModel):
 
         return names
 
+    def _error_cov_from_params(self, params_error_cov):
+        # The error covariance matrix given by the (constrained) error
+        # covariance parameters, as set in update
+        if self.error_cov_type == "scalar":
+            return params_error_cov[0] * np.eye(
+                self.k_endog, dtype=params_error_cov.dtype)
+        elif self.error_cov_type == "diagonal":
+            return np.diag(params_error_cov)
+        error_cov_lower = np.zeros((self.k_endog, self.k_endog),
+                                   dtype=params_error_cov.dtype)
+        error_cov_lower[self._idx_lower_error_cov] = params_error_cov
+        return np.dot(error_cov_lower, error_cov_lower.T)
+
     def transform_params(self, unconstrained):
         """
         Transform unconstrained parameters used by the optimizer to constrained
@@ -747,6 +761,15 @@ class DynamicFactor(MLEModel):
         Constrains the factor transition and the error transition to be
         stationary if `enforce_stationarity` is True, and the variances (with
         scalar or diagonal error covariance) to be positive.
+
+        .. versionchanged:: 0.16.0
+
+           With `error_var` True, the transformation of the error transition
+           uses the error covariance matrix given by the error covariance
+           parameters in `unconstrained`. Before, it used the error
+           covariance of the last update of the model, so the result
+           depended on earlier calls, and `fit` raised for a model that had
+           not been updated.
         """
         unconstrained = np.array(unconstrained, ndmin=1)
         dtype = unconstrained.dtype
@@ -800,9 +823,9 @@ class DynamicFactor(MLEModel):
                 unconstrained_matrices = (
                     unconstrained[self._params_error_transition].reshape(
                         self.k_endog, self._error_order))
-                start = self.k_factors
-                end = self.k_factors + self.k_endog
-                cov = self.ssm["state_cov", start:end, start:end].real
+                # The error covariance given by these parameters
+                cov = self._error_cov_from_params(
+                    constrained[self._params_error_cov])
                 coefficient_matrices, variance = (
                     constrain_stationary_multivariate(
                         unconstrained_matrices, cov))
@@ -840,6 +863,17 @@ class DynamicFactor(MLEModel):
         -------
         unconstrained : ndarray
             Array of unconstrained parameters used by the optimizer.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With `error_var` True, the transformation of the error transition
+           uses the error covariance matrix given by the error covariance
+           parameters in `constrained`. Before, it used the error covariance
+           of the last update of the model, so the result depended on
+           earlier calls, and it raised for a model that had not been
+           updated.
         """
         constrained = np.array(constrained, ndmin=1)
         dtype = constrained.dtype
@@ -891,9 +925,9 @@ class DynamicFactor(MLEModel):
                 constrained_matrices = (
                     constrained[self._params_error_transition].reshape(
                         self.k_endog, self._error_order))
-                start = self.k_factors
-                end = self.k_factors + self.k_endog
-                cov = self.ssm["state_cov", start:end, start:end].real
+                # The error covariance given by these parameters
+                cov = self._error_cov_from_params(
+                    constrained[self._params_error_cov])
                 coefficient_matrices, variance = (
                     unconstrain_stationary_multivariate(
                         constrained_matrices, cov))
@@ -1186,12 +1220,17 @@ class DynamicFactorResults(MLEResults):
 
         Returns
         -------
-        coefficients_of_determination : ndarray
-            A `k_endog` x `k_factors` array, where
-            `coefficients_of_determination[i, j]` represents the :math:`R^2`
-            value from a regression of endogenous variable `i` on factor `j`
-            and a constant. The smoothed factors are used if available,
-            otherwise the filtered factors.
+        coefficients_of_determination : ndarray or DataFrame
+            A `k_endog` x `k_factors` array, where the entry in row `i` and
+            column `j` is the :math:`R^2` value from a regression of
+            endogenous variable `i` on factor `j` and a constant. The
+            smoothed factors are used if available, otherwise the filtered
+            factors. For pandas data, a DataFrame with the endogenous
+            variables as the index and the factors as the columns.
+
+            .. versionchanged:: 0.16.0
+
+               This is a DataFrame for pandas data. It was always an ndarray.
 
         See Also
         --------
@@ -1208,6 +1247,12 @@ class DynamicFactorResults(MLEResults):
                 endog = self.filter_results.endog[j]
                 coefficients[j, i] = OLS(endog, exog).fit().rsquared
 
+        if _is_using_pandas(self.model.data.orig_endog, None):
+            return pd.DataFrame(
+                coefficients,
+                index=self.model.endog_names,
+                columns=self.model.state_names[:spec.k_factors],
+            )
         return coefficients
 
     def plot_coefficients_of_determination(self, endog_labels=None,
@@ -1256,7 +1301,8 @@ class DynamicFactorResults(MLEResults):
             endog_labels = spec.k_endog <= 5
 
         # Plot the coefficients of determination
-        coefficients_of_determination = self.coefficients_of_determination
+        coefficients_of_determination = np.asarray(
+            self.coefficients_of_determination)
         plot_idx = 1
         locations = np.arange(spec.k_endog)
         for coeffs in coefficients_of_determination.T:

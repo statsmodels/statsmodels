@@ -18,7 +18,8 @@ from typing import NamedTuple
 import numpy as np
 from scipy.special import comb
 
-from statsmodels.tools.validation import array_like, bool_like
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like, bool_like
 
 
 def _convert_from_multidim(x, totype=list):
@@ -27,6 +28,7 @@ def _convert_from_multidim(x, totype=list):
     return x.T
 
 
+@_returns_python_scalars
 def mc2mnc(mc):
     """
     Convert central to non-central moments, uses recursive formula
@@ -62,6 +64,7 @@ def mc2mnc(mc):
     return _convert_from_multidim(res)
 
 
+@_returns_python_scalars
 def mnc2mc(mnc, wmean=True):
     """
     Convert non-central to central moments, uses recursive formula
@@ -101,6 +104,7 @@ def mnc2mc(mnc, wmean=True):
     return _convert_from_multidim(res)
 
 
+@_returns_python_scalars
 def cum2mc(kappa):
     """
     Convert cumulants to central moments
@@ -140,6 +144,7 @@ def cum2mc(kappa):
     return _convert_from_multidim(res)
 
 
+@_returns_python_scalars
 def mnc2cum(mnc):
     """
     Convert non-central moments to cumulants
@@ -178,6 +183,7 @@ def mnc2cum(mnc):
     return _convert_from_multidim(res)
 
 
+@_returns_python_scalars
 def mc2cum(mc):
     """
     Convert central moments to cumulants
@@ -201,6 +207,7 @@ def mc2cum(mc):
     # return np.apply_along_axis(lambda x: mnc2cum(mc2mnc(x)), 0, mc)
 
 
+@_returns_python_scalars
 def mvsk2mc(args):
     """
     Convert mean, variance, skew, kurtosis to central moments
@@ -232,6 +239,7 @@ def mvsk2mc(args):
     return _convert_from_multidim(res, tuple)
 
 
+@_returns_python_scalars
 def mvsk2mnc(args):
     """
     Convert mean, variance, skew, kurtosis to non-central moments
@@ -264,6 +272,7 @@ def mvsk2mnc(args):
     return _convert_from_multidim(res, tuple)
 
 
+@_returns_python_scalars
 def mc2mvsk(args):
     """
     Convert central moments to mean, variance, skew, kurtosis
@@ -292,6 +301,7 @@ def mc2mvsk(args):
     return _convert_from_multidim(res, tuple)
 
 
+@_returns_python_scalars
 def mnc2mvsk(args):
     """
     Convert non-central moments to mean, variance, skew, kurtosis
@@ -320,19 +330,6 @@ def mnc2mvsk(args):
     res = np.apply_along_axis(_local_counts, 0, X)
     # for backward compatibility convert 1-dim output to list/tuple
     return _convert_from_multidim(res, tuple)
-
-
-# def mnc2mc(args):
-#    """convert four non-central moments to central moments
-#    """
-#    mnc, mnc2, mnc3, mnc4 = args
-#    mc = mnc
-#    mc2 = mnc2 - mnc*mnc
-#    mc3 = mnc3 - (3*mc*mc2+mc**3) # 3rd central moment
-#    mc4 = mnc4 - (4*mc*mc3+6*mc*mc*mc2+mc**4)
-#    return mc, mc2, mc
-
-# TODO: no return, did it get lost in cut-paste?
 
 
 class Cov2CorrResult(NamedTuple):

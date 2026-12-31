@@ -120,17 +120,35 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.base.model import LikelihoodModelResults
-from statsmodels.formula._manager import FormulaManager
+from statsmodels.formula._manager import FormulaManager, _match_constraint_labels
 from statsmodels.graphics import utils as gutils
 from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.contrast import ContrastResults
+from statsmodels.tools._validation import (
+    bool_like,
+    dict_like,
+    int_like,
+    is_int_like,
+    string_like,
+)
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import maybe_unwrap_results
-from statsmodels.tools.validation import bool_like, dict_like, int_like, string_like
 
 _mice_data_example_1 = """
-    >>> imp = mice.MICEData(data)
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from statsmodels.imputation import mice
+    >>> rng = np.random.default_rng(12345)
+    >>> data = pd.DataFrame(rng.standard_normal((1000, 4)),
+    ...                     columns=['x1', 'x2', 'x3', 'x4'])
+    >>> data['y'] = data['x1'] - data['x3'] + rng.standard_normal(1000)
+    >>> data.loc[::20, "x1"] = np.nan  # some values are missing
+    >>> data.loc[3::25, "x2"] = np.nan
+    >>> imp = mice.MICEData(data, rng=rng)
     >>> imp.set_imputer('x1', formula='x2 + np.square(x2) + x3')
     >>> for j in range(20):
     ...     imp.update_all()
@@ -278,6 +296,10 @@ class MICEData:
 
         self.rng = check_random_state(rng)
         self.regularized = {}
+        # A NumPy integer such as uint8 keeps its dtype in the donor
+        # arithmetic and wraps around there
+        if is_int_like(k_pmm, strict=True):
+            k_pmm = int(k_pmm)
         # The default number of PMM donors, and the numbers set for single
         # variables with set_imputer
         self.k_pmm = k_pmm
@@ -298,7 +320,7 @@ class MICEData:
                 f"variables and {'is' if one else 'are'} dropped. "
                 f"{'It is' if one else 'They are'} not in MICEData.data.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         self.history_callback = history_callback
@@ -1342,23 +1364,35 @@ class MICEData:
 
 
 _mice_example_1 = """
-    >>> imp = mice.MICEData(data)
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> import statsmodels.api as sm
+    >>> from statsmodels.imputation import mice
+    >>> rng = np.random.default_rng(12345)
+    >>> data = pd.DataFrame(rng.standard_normal((1000, 4)),
+    ...                     columns=['x1', 'x2', 'x3', 'x4'])
+    >>> data['y'] = data['x1'] - data['x3'] + rng.standard_normal(1000)
+    >>> data.loc[::20, "x1"] = np.nan  # some values are missing
+    >>> data.loc[3::25, "x2"] = np.nan
+    >>> imp = mice.MICEData(data, rng=rng)
     >>> fml = 'y ~ x1 + x2 + x3 + x4'
-    >>> mice = mice.MICE(fml, sm.OLS, imp)
-    >>> results = mice.fit(10, 10)
-    >>> print(results.summary())
+    >>> mice_model = mice.MICE(fml, sm.OLS, imp)
+    >>> results = mice_model.fit(10, 10, use_t=False)
+    >>> summary = results.summary()
+
+    ``print(summary)`` shows a table like this one:
 
     .. literalinclude:: ../plots/mice_example_1.txt
     """
 
 _mice_example_2 = """
-    >>> imp = mice.MICEData(data)
+    >>> imp = mice.MICEData(data, rng=rng)
     >>> fml = 'y ~ x1 + x2 + x3 + x4'
-    >>> mice = mice.MICE(fml, sm.OLS, imp)
+    >>> mice_model = mice.MICE(fml, sm.OLS, imp)
     >>> results = []
     >>> for k in range(10):
-    >>>     x = mice.next_sample()
-    >>>     results.append(x)
+    ...     x = mice_model.next_sample()
+    ...     results.append(x)
     """
 
 
@@ -1375,7 +1409,7 @@ def _check_use_t(use_t, method):
             "now, or use_t=False to keep the normal distribution and silence "
             "this warning.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         use_t = False
     return use_t
@@ -1424,7 +1458,7 @@ def _restriction_inverse(cov, k):
             "covariance of constraints does not have full rank. The number "
             f"of constraints is {k:d}, but rank is {rank:d}",
             ValueWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         k = rank
     return np.linalg.pinv(cov), k
@@ -1437,8 +1471,10 @@ class _MIInferenceMixin:
     # (m, k_params, k_params), the degrees of freedom of the analysis model
     # with complete data, _df_com, and the parameter names, _mi_names().
 
-    def _mi_constraints(self, r_matrix):
-        lc = FormulaManager().get_linear_constraints(r_matrix, self._mi_names())
+    def _mi_constraints(self, r_matrix, method):
+        lc = FormulaManager().get_linear_constraints(
+            r_matrix, self._mi_names(), func=f"{type(self).__name__}.{method}"
+        )
         return lc.constraint_matrix, lc.constraint_values.ravel()
 
     def _mi_rubin(self, r_matrix):
@@ -1545,7 +1581,7 @@ class _MIInferenceMixin:
         use_t = bool_like(use_t, "use_t", strict=True, optional=True)
         if use_t is None:
             use_t = self.use_t
-        r_matrix, q_matrix = self._mi_constraints(r_matrix)
+        r_matrix, q_matrix = self._mi_constraints(r_matrix, "t_test")
         effect = r_matrix @ np.asarray(self.params)
         if use_t:
             if cov_p is not None:
@@ -1557,9 +1593,6 @@ class _MIInferenceMixin:
         else:
             var = np.diag(self.cov_params(r_matrix=r_matrix, cov_p=cov_p))
         sd = np.sqrt(var)
-        if r_matrix.shape[0] == 1:
-            # (1, 1) arrays for a single restriction, as in the other models
-            sd = sd[:, None]
         tvalue = (effect - q_matrix) / sd
         if use_t:
             return ContrastResults(effect=effect, t=tvalue, sd=sd, df_denom=df)
@@ -1615,6 +1648,10 @@ class _MIInferenceMixin:
            f_test pools the fits to the imputed data sets.  Before, it
            raised an exception.
         """
+        # matched here, so that the messages name f_test
+        r_matrix = _match_constraint_labels(
+            r_matrix, self._mi_names(), f"{type(self).__name__}.f_test"
+        )
         return self.wald_test(
             r_matrix, cov_p=cov_p, invcov=invcov, use_f=True, scalar=True
         )
@@ -1660,8 +1697,9 @@ class _MIInferenceMixin:
             constraints is determined from r_matrix.  Only used with the
             chi-square distribution.
         scalar : bool, optional
-            Flag indicating whether the Wald test statistic should be
-            returned as a scalar float (the default) or as an array.
+            Flag indicating whether the Wald test statistic and its p-value
+            should be returned as floats (the default) or as arrays of shape
+            (1,).
 
         Returns
         -------
@@ -1709,12 +1747,12 @@ class _MIInferenceMixin:
 
         References
         ----------
-        .. [*] Li, K. H., Raghunathan, T. E. and Rubin, D. B. (1991).
+        .. [1] Li, K. H., Raghunathan, T. E. and Rubin, D. B. (1991).
            Large-sample significance levels from multiply imputed data
            using moment-based statistics and an F reference distribution.
            Journal of the American Statistical Association, 86(416),
            1065-1073.
-        .. [*] Reiter, J. P. (2007). Small-sample degrees of freedom for
+        .. [2] Reiter, J. P. (2007). Small-sample degrees of freedom for
            multi-component significance tests with multiple imputation for
            missing data. Biometrika, 94(2), 502-508.
         """
@@ -1722,7 +1760,7 @@ class _MIInferenceMixin:
         scalar = bool_like(scalar, "scalar", strict=True)
         if use_f is None:
             use_f = self.use_t
-        r_matrix, q_matrix = self._mi_constraints(r_matrix)
+        r_matrix, q_matrix = self._mi_constraints(r_matrix, "wald_test")
         rbq = r_matrix @ np.asarray(self.params) - q_matrix
         k = r_matrix.shape[0]
         if use_f:
@@ -1743,11 +1781,9 @@ class _MIInferenceMixin:
             if df_constraints is not None:
                 k = df_constraints
             stat = rbq @ invcov @ rbq
-        stat = np.reshape(stat, (1, 1))
-        if scalar:
-            stat = float(stat.squeeze())
+        stat = float(np.squeeze(stat)) if scalar else np.reshape(stat, 1)
         if use_f:
-            return ContrastResults(F=stat, df_denom=df, df_num=k)
+            return ContrastResults(F=stat, df_denom=float(df), df_num=k)
         return ContrastResults(
             chi2=stat, df_denom=k, statistic=stat, distribution="chi2", dist_args=(k,)
         )
@@ -1796,7 +1832,7 @@ class MICE:
     {_mice_example_1}
 
     Obtain a sequence of fitted analysis models without combining
-    to obtain summary::
+    to obtain summary:
     {_mice_example_2}
     """
 
@@ -1978,7 +2014,7 @@ class MICE:
         fmi = f * np.diag(cov_between) / np.diag(cov_params)
 
         # Set up a results instance
-        scale = np.mean(scale_list)
+        scale = float(np.mean(scale_list))
         results = MICEResults(self, params, cov_params / scale)
         results.scale = scale
         results.frac_miss_info = fmi
@@ -2108,9 +2144,9 @@ class MICEResults(_MIInferenceMixin, LikelihoodModelResults):
 
     References
     ----------
-    .. [*] Barnard, J. and Rubin, D. B. (1999). Small-sample degrees of
+    .. [1] Barnard, J. and Rubin, D. B. (1999). Small-sample degrees of
        freedom with multiple imputation. Biometrika, 86(4), 948-955.
-    .. [*] Rubin, D. B. (1987). Multiple Imputation for Nonresponse in
+    .. [2] Rubin, D. B. (1987). Multiple Imputation for Nonresponse in
        Surveys. New York: Wiley.
     """
 

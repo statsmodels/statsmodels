@@ -9,13 +9,14 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     dict_like,
     float_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from .table import SimpleTable
 from .tableformatting import fmt_latex, fmt_txt
@@ -360,6 +361,31 @@ _model_types = {"OLS": "Ordinary least squares",
                 }
 
 
+def _offset_exposure_items(model):
+    """
+    Labels and names of the offset and exposure of a model
+
+    Parameters
+    ----------
+    model : Model
+        The model. Only GLM, the discrete models and their subclasses keep the
+        names.
+
+    Returns
+    -------
+    list of tuple
+        A tuple (label, name) for each of offset and exposure that was given
+        to the model, empty if there was none.
+    """
+    items = []
+    for key in ["offset", "exposure"]:
+        if getattr(model, f"_has_{key}", False):
+            name = getattr(model, f"{key}_name")
+            # None for example in models pickled by statsmodels 0.14
+            items.append((f"{key.capitalize()}:", key if name is None else str(name)))
+    return items
+
+
 def summary_model(results):
     """
     Create a dict with information about the model
@@ -398,6 +424,8 @@ def summary_model(results):
     info["Model Family:"] = lambda x: x.family.__class__.__name__
     info["Link Function:"] = lambda x: x.family.link.__class__.__name__
     info["Dependent Variable:"] = lambda x: x.model.endog_names
+    for label, name in _offset_exposure_items(results.model):
+        info[label] = lambda x, name=name: name
     info["Date:"] = time_now
     info["No. Observations:"] = lambda x: f"{int(x.nobs):#6d}"
     info["Df Model:"] = lambda x: d_or_f(x.df_model)
@@ -510,7 +538,7 @@ def summary_params(results, yname=_UNUSED, xname=None, alpha=.05, use_t=True,
                 "deprecated and will be removed after statsmodels 0.18 is "
                 "released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
     alpha = float_like(alpha, "alpha")
     use_t = bool_like(use_t, "use_t")
@@ -519,7 +547,7 @@ def summary_params(results, yname=_UNUSED, xname=None, alpha=.05, use_t=True,
             f"alpha must be in the interval (0, 1), got {alpha}. This will "
             "raise a ValueError after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     xname = array_like(xname, "xname", dtype=None, ndim=1, optional=True)
 
@@ -552,6 +580,32 @@ def summary_params(results, yname=_UNUSED, xname=None, alpha=.05, use_t=True,
         data.index = xname
 
     return data
+
+
+def _equation_params(result):
+    """
+    Parameter table of each equation of a multinomial model
+
+    Parameters
+    ----------
+    result : MultinomialResults
+        The result instance to summarize.
+
+    Returns
+    -------
+    dict
+        The DataFrame of ``summary_params`` for each equation. The keys are
+        the names of the equations, as in ``summary2`` of the results.
+    """
+    result = getattr(result, "_results", result)
+    conf_int = result.conf_int()
+    _, names = result._get_endog_name(None, None)
+    return {
+        name: summary_params((result, result.params[:, i], result.bse[:, i],
+                              result.tvalues[:, i], result.pvalues[:, i],
+                              conf_int[i]))
+        for i, name in enumerate(names)
+    }
 
 
 def _resolve_parentheses(parentheses):
@@ -626,7 +680,7 @@ def _parse_float_format(float_format):
 
 # Vertical summary instance for multiple models
 def _col_params(result, float_format="%.4f", stars=True, include_r2=False,
-                include_adj_r2=None, parentheses="se"):
+                include_adj_r2=None, parentheses="se", table=None):
     """
     Stack coefficients and standard errors (or other statistics) in single column
 
@@ -644,18 +698,27 @@ def _col_params(result, float_format="%.4f", stars=True, include_r2=False,
         If True, include adjusted R-squared. If None, follows include_r2.
     parentheses : {'se', 't', 'z', 'stat', 'p', None, False}, optional
         Statistic to display in parentheses beneath coefficients.
+    table : DataFrame, optional
+        The parameter table, default is that of ``summary_params``.
 
     Returns
     -------
     DataFrame
-        Single-column DataFrame with coefficients and statistics stacked into
-        a single index.
+        DataFrame with coefficients and statistics stacked into a single
+        index. It has one column, or one for each equation of a multinomial
+        model.
     """
     fmts = _parse_float_format(float_format)
     stat_idx, _ = _resolve_parentheses(parentheses)
 
+    if table is None and hasattr(result.model, "_ynames_map"):
+        cols = {name: _col_params(result, float_format, stars,
+                                  parentheses=parentheses, table=eq).iloc[:, 0]
+                for name, eq in _equation_params(result).items()}
+        return pd.concat(cols, axis=1)
+
     # Extract parameters
-    res = summary_params(result)
+    res = summary_params(result) if table is None else table
 
     star_idx_10 = res.iloc[:, 3] < .1
     star_idx_05 = res.iloc[:, 3] < .05
@@ -777,7 +840,7 @@ def _name_list(names, name):
             f"no names for now and this will raise a TypeError after "
             f"statsmodels 0.18 is released. Use None or an empty list.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return []
     # a str is one name: array_like makes it a 1-element array
@@ -801,6 +864,12 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
 
            A tuple, an array or any other sequence of results is accepted,
            as well as a list.
+
+        .. versionchanged:: 0.16.0
+
+           Results of MNLogit and ConditionalMNLogit are supported. They have
+           one column for each category of endog except the reference
+           category, for example "y=1" and "y=2".
     float_format : str or dict, optional
         Float format for coefficients, statistics, and model metrics.
         If a string, it is used for all float values (default: '%.4f').
@@ -810,7 +879,8 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
         'parentheses': '%.2f', 'N': '%d'}).
     model_names : sequence of str, optional
         Must have same length as the number of results. If the names are not
-        unique, a roman number will be appended to all model names
+        unique, a roman number will be appended to all model names. The
+        category is appended to the name of a multinomial model.
     stars : bool, optional
         print significance stars
     info_dict : dict, optional
@@ -880,7 +950,7 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
                 "None for now and this will raise a TypeError after "
                 "statsmodels 0.18 is released. Use None or an empty dict.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             info_dict = None
     info_dict = dict_like(info_dict, "info_dict", optional=True)
@@ -901,7 +971,7 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
             "names are ignored for now and this will raise a ValueError "
             "after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     stat_idx, paren_label = _resolve_parentheses(parentheses)
@@ -910,13 +980,22 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
                         include_r2=include_r2, include_adj_r2=include_adj_r2,
                         parentheses=parentheses) for x in results]
 
+    # multinomial models have one column for each equation
+    n_cols = [x.shape[1] for x in cols]
+
     # Unique column names (pandas has problems merging otherwise)
     if model_names:
-        colnames = _make_unique(model_names)
+        colnames = []
+        for name, x in zip(model_names, cols, strict=False):
+            colnames += ([name] if x.shape[1] == 1
+                         else [f"{name} {eq}" for eq in x.columns])
+        # extra names count when the names are made unique
+        colnames = _make_unique(colnames + model_names[len(cols):])
     else:
-        colnames = _make_unique([x.columns[0] for x in cols])
-    for i in range(len(cols)):
-        cols[i].columns = [colnames[i]]
+        colnames = _make_unique([name for x in cols for name in x.columns])
+    names = iter(colnames)
+    for x in cols:
+        x.columns = [next(names) for _ in x.columns]
 
     def merg(x, y):
         return x.merge(y, how="outer", right_index=True, left_index=True)
@@ -1021,7 +1100,9 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
     for df, name in zip(cols, _make_unique([df.columns[0] for df in cols]), strict=True):
         df.columns = [name]
 
-    info = reduce(merg, cols)
+    # the model info is the same for all equations of a model
+    repeats = np.repeat(np.arange(len(results)), n_cols)
+    info = reduce(merg, cols).iloc[:, repeats]
 
     if fe_dict:
         fe_cols = [_col_info(x, fe_dict) for x in results]
@@ -1029,7 +1110,7 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
                             _make_unique([df.columns[0] for df in fe_cols]),
                             strict=True):
             df.columns = [name]
-        fe_info = reduce(merg, fe_cols)
+        fe_info = reduce(merg, fe_cols).iloc[:, repeats]
 
         # the R-squared rows end the params block; place them after the
         # fixed-effects indicators and before the other model info rows

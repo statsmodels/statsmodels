@@ -20,15 +20,16 @@ import warnings
 
 import numpy as np
 
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 
 def _deprecated(name, replacement):
-    # stacklevel 3: the caller of the deprecated function or class
     warnings.warn(
         f"statsmodels.sandbox.tools.cross_val.{name} is deprecated and will be "
         f"removed in statsmodels 0.18.0. Use {replacement} "
         "instead.",
         FutureWarning,
-        stacklevel=3,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 
@@ -56,14 +57,16 @@ class LeaveOneOut:
 
         Examples
         --------
-        >>> from scikits.learn import cross_val
-        >>> X = [[1, 2], [3, 4]]
-        >>> y = [1, 2]
+        >>> import numpy as np
+        >>> from statsmodels.sandbox.tools import cross_val
+        >>> X = np.array([[1, 2], [3, 4]])
+        >>> y = np.array([1, 2])
         >>> loo = cross_val.LeaveOneOut(2)
         >>> for train_index, test_index in loo:
-        ...    print "TRAIN:", train_index, "TEST:", test_index
-        ...    X_train, X_test, y_train, y_test = cross_val.split(train_index, test_index, X, y)
-        ...    print X_train, X_test, y_train, y_test
+        ...    print("TRAIN:", train_index, "TEST:", test_index)
+        ...    X_train, X_test = X[train_index], X[test_index]
+        ...    y_train, y_test = y[train_index], y[test_index]
+        ...    print(X_train, X_test, y_train, y_test)
         TRAIN: [False  True] TEST: [ True False]
         [[3 4]] [[1 2]] [2] [1]
         TRAIN: [ True False] TEST: [False  True]
@@ -109,13 +112,15 @@ class LeavePOut:
 
         Examples
         --------
-        >>> from scikits.learn import cross_val
-        >>> X = [[1, 2], [3, 4], [5, 6], [7, 8]]
-        >>> y = [1, 2, 3, 4]
+        >>> import numpy as np
+        >>> from statsmodels.sandbox.tools import cross_val
+        >>> X = np.array([[1, 2], [3, 4], [5, 6], [7, 8]])
+        >>> y = np.array([1, 2, 3, 4])
         >>> lpo = cross_val.LeavePOut(4, 2)
         >>> for train_index, test_index in lpo:
-        ...    print "TRAIN:", train_index, "TEST:", test_index
-        ...    X_train, X_test, y_train, y_test = cross_val.split(train_index, test_index, X, y)
+        ...    print("TRAIN:", train_index, "TEST:", test_index)
+        ...    X_train, X_test = X[train_index], X[test_index]
+        ...    y_train, y_test = y[train_index], y[test_index]
         TRAIN: [False False  True  True] TEST: [ True  True False False]
         TRAIN: [False  True False  True] TEST: [ True False  True False]
         TRAIN: [False  True  True False] TEST: [ True False False  True]
@@ -169,13 +174,15 @@ class KFold:
 
         Examples
         --------
-        >>> from scikits.learn import cross_val
-        >>> X = [[1, 2], [3, 4], [1, 2], [3, 4]]
-        >>> y = [1, 2, 3, 4]
+        >>> import numpy as np
+        >>> from statsmodels.sandbox.tools import cross_val
+        >>> X = np.array([[1, 2], [3, 4], [1, 2], [3, 4]])
+        >>> y = np.array([1, 2, 3, 4])
         >>> kf = cross_val.KFold(4, k=2)
         >>> for train_index, test_index in kf:
-        ...    print "TRAIN:", train_index, "TEST:", test_index
-        ...    X_train, X_test, y_train, y_test = cross_val.split(train_index, test_index, X, y)
+        ...    print("TRAIN:", train_index, "TEST:", test_index)
+        ...    X_train, X_test = X[train_index], X[test_index]
+        ...    y_train, y_test = y[train_index], y[test_index]
         TRAIN: [False False  True  True] TEST: [ True  True False False]
         TRAIN: [ True  True False False] TEST: [False False  True  True]
 
@@ -231,24 +238,25 @@ class LeaveOneLabelOut:
 
         Examples
         --------
-        >>> from scikits.learn import cross_val
-        >>> X = [[1, 2], [3, 4], [5, 6], [7, 8]]
-        >>> y = [1, 2, 1, 2]
+        >>> import numpy as np
+        >>> from statsmodels.sandbox.tools import cross_val
+        >>> X = np.array([[1, 2], [3, 4], [5, 6], [7, 8]])
+        >>> y = np.array([1, 2, 1, 2])
         >>> labels = [1, 1, 2, 2]
         >>> lol = cross_val.LeaveOneLabelOut(labels)
         >>> for train_index, test_index in lol:
-        ...    print "TRAIN:", train_index, "TEST:", test_index
-        ...    X_train, X_test, y_train, y_test = cross_val.split(train_index, \
-            test_index, X, y)
-        ...    print X_train, X_test, y_train, y_test
+        ...    print("TRAIN:", train_index, "TEST:", test_index)
+        ...    X_train, X_test = X[train_index], X[test_index]
+        ...    y_train, y_test = y[train_index], y[test_index]
+        ...    print(X_train, X_test, y_train, y_test)
         TRAIN: [False False  True  True] TEST: [ True  True False False]
         [[5 6]
-        [7 8]] [[1 2]
-        [3 4]] [1 2] [1 2]
+         [7 8]] [[1 2]
+         [3 4]] [1 2] [1 2]
         TRAIN: [ True  True False False] TEST: [False False  True  True]
         [[1 2]
-        [3 4]] [[5 6]
-        [7 8]] [1 2] [1 2]
+         [3 4]] [[5 6]
+         [7 8]] [1 2] [1 2]
         """
         _deprecated(type(self).__name__, "sklearn.model_selection.LeaveOneGroupOut")
         self.labels = labels
@@ -301,8 +309,11 @@ class KStepAhead:
 
        ``KStepAhead`` is deprecated and will be removed in statsmodels
        0.18.0. Use ``sklearn.model_selection.TimeSeriesSplit``
-       instead. It is known to stop one split early, so that the last
-       observation is never in a test set.
+       instead.
+
+    .. versionchanged:: 0.16.0
+
+       The last split, with the last observation in the test set, is included.
     """
 
     def __init__(self, n, k=1, start=None, kall=True, return_slice=True):
@@ -336,14 +347,16 @@ class KStepAhead:
 
         Examples
         --------
-        >>> from scikits.learn import cross_val
-        >>> X = [[1, 2], [3, 4]]
-        >>> y = [1, 2]
+        >>> import numpy as np
+        >>> from statsmodels.sandbox.tools import cross_val
+        >>> X = np.array([[1, 2], [3, 4]])
+        >>> y = np.array([1, 2])
         >>> loo = cross_val.LeaveOneOut(2)
         >>> for train_index, test_index in loo:
-        ...    print "TRAIN:", train_index, "TEST:", test_index
-        ...    X_train, X_test, y_train, y_test = cross_val.split(train_index, test_index, X, y)
-        ...    print X_train, X_test, y_train, y_test
+        ...    print("TRAIN:", train_index, "TEST:", test_index)
+        ...    X_train, X_test = X[train_index], X[test_index]
+        ...    y_train, y_test = y[train_index], y[test_index]
+        ...    print(X_train, X_test, y_train, y_test)
         TRAIN: [False  True] TEST: [ True False]
         [[3 4]] [[1 2]] [2] [1]
         TRAIN: [ True False] TEST: [False  True]
@@ -363,7 +376,7 @@ class KStepAhead:
         k = self.k
         start = self.start
         if self.return_slice:
-            for i in range(start, n - k):
+            for i in range(start, n - k + 1):
                 train_slice = slice(None, i, None)
                 if self.kall:
                     test_slice = slice(i, i + k)
@@ -372,7 +385,7 @@ class KStepAhead:
                 yield train_slice, test_slice
 
         else:  # for compatibility with other iterators
-            for i in range(start, n - k):
+            for i in range(start, n - k + 1):
                 train_index = np.zeros(n, dtype=bool)
                 train_index[:i] = True
                 test_index = np.zeros(n, dtype=bool)

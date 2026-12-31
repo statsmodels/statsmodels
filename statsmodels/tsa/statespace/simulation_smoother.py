@@ -8,8 +8,8 @@ from statsmodels.compat.pandas import deprecate_kwarg
 
 import numpy as np
 
+from statsmodels.tools._validation import bool_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import string_like
 
 from . import tools
 from .cfa_simulation_smoother import CFASimulationSmoother
@@ -452,7 +452,7 @@ class SimulationSmoothResults:
 
     @simulate_state.setter
     def simulate_state(self, value):
-        if bool(value):
+        if bool_like(value, "simulate_state"):
             self.simulation_output = self.simulation_output | SIMULATION_STATE
         else:
             self.simulation_output = self.simulation_output & ~SIMULATION_STATE
@@ -463,7 +463,7 @@ class SimulationSmoothResults:
 
     @simulate_disturbance.setter
     def simulate_disturbance(self, value):
-        if bool(value):
+        if bool_like(value, "simulate_disturbance"):
             self.simulation_output = self.simulation_output | SIMULATION_DISTURBANCE
         else:
             self.simulation_output = self.simulation_output & ~SIMULATION_DISTURBANCE
@@ -474,7 +474,7 @@ class SimulationSmoothResults:
 
     @simulate_all.setter
     def simulate_all(self, value):
-        if bool(value):
+        if bool_like(value, "simulate_all"):
             self.simulation_output = self.simulation_output | SIMULATION_ALL
         else:
             self.simulation_output = self.simulation_output & ~SIMULATION_ALL
@@ -766,6 +766,12 @@ class SimulationSmoothResults:
             and self.simulation_output == 0
         ):
             self._check_explosive_stationary(prefix)
+
+        # The initialization may have changed since the smoother was created
+        kfilter = self._simulation_smoother.simulated_kfilter
+        kfilter.set_filter_method(
+            self.model._valid_filter_method(kfilter.filter_method), False
+        )
 
         # Perform simulation smoothing
         self._simulation_smoother.simulate(simulation_output)

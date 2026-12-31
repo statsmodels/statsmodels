@@ -23,8 +23,9 @@ from statsmodels.stats.weightstats import (
     _zconfint_generic,
     _zstat_generic,
 )
-from statsmodels.tools.validation import array_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like, match_by_labels, string_like
+from statsmodels.tools._validation.validation import _check_complex
 
 
 def rankdata_2samp(x1, x2):
@@ -230,6 +231,7 @@ class RankCompareResult(LimitedIterationMixin[float]):
     df: float | None
     use_t: bool
 
+    @_returns_python_scalars
     def conf_int(self, value=None, alpha=0.05, alternative="two-sided"):
         """
         Confidence interval for probability that sample 1 has larger values
@@ -261,6 +263,13 @@ class RankCompareResult(LimitedIterationMixin[float]):
         upper : float or ndarray
             Upper confidence limit. This is inf for the one-sided alternative
             "larger".
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The infinite limit of a one-sided interval has the shape of the other
+           limit. It was a scalar.
 
         """
 
@@ -390,6 +399,7 @@ class RankCompareResult(LimitedIterationMixin[float]):
         )
         return res
 
+    @_returns_python_scalars
     def confint_lintransf(self, const=-1, slope=2, alpha=0.05,
                           alternative="two-sided"):
         """
@@ -424,6 +434,13 @@ class RankCompareResult(LimitedIterationMixin[float]):
             Upper confidence limit. This is inf for the one-sided alternative
             "larger".
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The infinite limit of a one-sided interval has the shape of the other
+           limit. It was a scalar.
+
         """
 
         low_p, upp_p = self.conf_int(alpha=alpha, alternative=alternative)
@@ -433,6 +450,7 @@ class RankCompareResult(LimitedIterationMixin[float]):
             low, upp = upp, low
         return low, upp
 
+    @_returns_python_scalars
     def effectsize_normal(self, prob=None):
         """
         Cohen's d, standardized mean difference under normality assumption
@@ -726,9 +744,18 @@ def rank_compare_2ordinal(count1, count2, ddof=1, use_t=True):
     function `rank_compare_2indep`.
 
     """
+    m = match_by_labels(
+        count1, count2, names=["count1", "count2"], func="rank_compare_2ordinal"
+    )
+    count1, count2 = m.arrays
     # a column of counts is squeezed, the dtype is kept for nobs
     count1 = array_like(count1, "count1", dtype=None, ndim=1, allow_complex=False)
     count2 = array_like(count2, "count2", dtype=None, ndim=1, allow_complex=False)
+    if count1.shape[0] != count2.shape[0]:
+        raise ValueError(
+            "count1 and count2 must have the same number of categories, got "
+            f"{count1.shape[0]} and {count2.shape[0]}"
+        )
     nobs1, nobs2 = count1.sum(), count2.sum()
     freq1 = count1 / nobs1
     freq2 = count2 / nobs2
@@ -811,6 +838,7 @@ class JonckheereTerpstraResult(NamedTuple):
     tau: float
 
 
+@_returns_python_scalars
 def jonckheere_terpstra(samples, alternative="larger"):
     """
     Jonckheere-Terpstra test for ordered k-sample alternatives.
@@ -998,6 +1026,7 @@ def jonckheere_terpstra(samples, alternative="larger"):
     )
 
 
+@_returns_python_scalars
 def prob_larger_continuous(distr1, distr2):
     """
     Probability indicating that distr1 is stochastically larger than distr2
@@ -1027,22 +1056,26 @@ def prob_larger_continuous(distr1, distr2):
     Examples
     --------
     >>> from scipy import stats
+    >>> from statsmodels.stats.nonparametric import prob_larger_continuous
     >>> prob_larger_continuous(stats.norm, stats.t(5))
-    0.4999999999999999
+    0.5
 
-    # which is the same as
+    which is the same as
+
     >>> stats.norm.expect(stats.t(5).cdf)
-    0.4999999999999999
+    np.float64(0.5)
 
-    # distribution 1 with smaller mean (loc) than distribution 2
+    distribution 1 with smaller mean (loc) than distribution 2
+
     >>> prob_larger_continuous(stats.norm, stats.norm(loc=1))
-    0.23975006109347669
+    0.23975
 
     """
 
     return distr1.expect(distr2.cdf)
 
 
+@_returns_python_scalars
 def cohensd2problarger(d):
     """
     Convert Cohen's d effect size to stochastically-larger-probability
@@ -1313,6 +1346,7 @@ def samplesize_rank_compare_onetail(
     >>> print(f"Total sample size: {result.nobs_total}, "
     ...       f"Treatment group: {result.nobs_treat}, "
     ...       f"Reference group: {result.nobs_ref}")
+    Total sample size: 46.5770, Treatment group: 23.2885, Reference group: 23.2885
 
     References
     ----------

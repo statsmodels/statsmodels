@@ -446,21 +446,6 @@ y = y[positive]
 xg = np.linspace(x.min(), x.max(), 40)  # grid points default in Stata
 
 
-# FIXME: do not leave this commented-out; use or move/remove
-# kern_name = 'gau'
-# kern = kernels.Gaussian()
-# kern_name = 'epan2'
-# kern = kernels.Epanechnikov()
-# kern_name = 'rec'
-# kern = kernels.Uniform()  # ours looks awful
-# kern_name = 'tri'
-# kern = kernels.Triangular()
-# kern_name = 'cos'
-# kern = kernels.Cosine()  # does not match up, nan in Stata results ?
-# kern_name = 'bi'
-# kern = kernels.Biweight()
-
-
 class CheckKernelMixin:
 
     se_rtol = 0.7
@@ -562,13 +547,16 @@ class TestTriangular(CheckKernelMixin):
 
 
 class TestCosine(CheckKernelMixin):
-    # Stata results for Cosine look strange, has nans
     kern_name = "cos"
     kernel = "Cosine2"
 
-    @pytest.mark.xfail(reason="NaN mismatch", raises=AssertionError, strict=True)
     def test_smoothconf(self):
-        super().test_smoothconf()
+        # Stata has nan where only one observation is in the window, and
+        # standard errors that are nan or almost zero at many points
+        fitted = np.array([self.kern.smoothconf(x, y, xi)[1] for xi in xg])
+        res_fitted = results["s_cos"]
+        valid = np.isfinite(res_fitted)
+        assert_allclose(fitted[valid], res_fitted[valid], rtol=5e-7, atol=1e-20)
 
 
 class TestBiweight(CheckKernelMixin):

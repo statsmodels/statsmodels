@@ -47,8 +47,9 @@ import warnings
 import numpy as np
 from scipy import special, stats
 
-from statsmodels.tools.validation import float_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation import float_like
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 doc_params = """\
 Parameters
@@ -409,7 +410,7 @@ def _check_bw(bw):
             f"bw={float(bw)}. After statsmodels 0.18 is released, a bool will "
             "raise a TypeError. Pass a positive float instead.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         bw = float(bw)
     bw = float_like(bw, "bw")
@@ -456,7 +457,7 @@ def _warn_deprecated_kernel(name, replacement):
         f"{name} is not used. It is deprecated and will be removed after "
         f"statsmodels 0.18 is released. Use {replacement} instead.",
         FutureWarning,
-        stacklevel=3,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 
@@ -562,7 +563,7 @@ def _check_weights_sum(weights):
             "their sum, which changes the estimate. Divide the weights by "
             "their sum to get that estimate now and to avoid this warning.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
 

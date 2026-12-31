@@ -23,6 +23,7 @@ import numpy as np
 from numpy import divide, exp, multiply, square, subtract
 
 from statsmodels.nonparametric import kde_kernels
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _warn_deprecated(name):
@@ -31,7 +32,7 @@ def _warn_deprecated(name):
         f"{__name__}.{name} is not used by statsmodels and is deprecated. It "
         "will be removed in statsmodels 0.18.0.",
         FutureWarning,
-        stacklevel=3,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 
@@ -416,5 +417,5 @@ def __getattr__(name):
         )
     else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    warnings.warn(msg, FutureWarning, stacklevel=2)
+    warnings.warn(msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
     return obj

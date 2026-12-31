@@ -806,14 +806,8 @@ class Test_Factor:
         mat_dense = dense_rslt.corr.to_matrix()
         mat_sparse = sparse_rslt.corr.to_matrix()
 
-        try:
-            assert dense_rslt.Converged is sparse_rslt.Converged
-            assert dense_rslt.Converged is True
-        except AssertionError:
-            pytest.xfail(
-                reason="Convergence failed for one of dense/sparse. Frequent failure."
-            )
-
+        assert dense_rslt.Converged is True
+        assert sparse_rslt.Converged is True
         assert_allclose(mat_dense, mat_sparse, rtol=0.25, atol=1e-3)
 
     # Test on a quadratic function.

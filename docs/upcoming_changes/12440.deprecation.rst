@@ -1,0 +1,7 @@
+- ``proportion_confint``, ``binom_test_reject_interval``,
+  ``proportions_ztest``, ``proportions_ztost``, ``proportions_chisquare``,
+  ``proportions_chisquare_allpairs``, ``proportions_chisquare_pairscontrol``,
+  ``test_proportions_2indep`` and ``tost_proportions_2indep`` in
+  ``statsmodels.stats.proportion`` pair labelled inputs by position and give a
+  ``LabelMatchingWarning`` where matching them by label, which they will do
+  after statsmodels 0.18 is released, would change the result. :pr:`12440`

@@ -15,8 +15,8 @@ import numpy as np
 from scipy import optimize
 
 from statsmodels.nonparametric._kernel_base import initialize_generator
+from statsmodels.tools._validation import bool_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import bool_like, string_like
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -339,33 +339,6 @@ class Optimizer:
         optim_settings.update(kwargs)
         # set as attributes or return?
         return xopt, retvals, optim_settings
-
-    def _fit_constrained(self, params):
-        """
-        TODO: how to add constraints?
-
-        Something like
-        sm.add_constraint(Model, func)
-
-        or
-
-        model_instance.add_constraint(func)
-        model_instance.add_constraint("x1 + x2 = 2")
-        result = model_instance.fit()
-
-        Parameters
-        ----------
-        params : array_like
-            The model parameters.
-        """
-        raise NotImplementedError
-
-    def _fit_regularized(self, params):
-        # TODO: code will not necessarily be general here. 3 options.
-        # 1) setup for scipy.optimize.fmin_sqlsqp
-        # 2) setup for cvxopt
-        # 3) setup for openopt
-        raise NotImplementedError
 
 
 #

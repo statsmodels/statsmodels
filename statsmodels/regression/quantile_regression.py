@@ -36,10 +36,18 @@ from statsmodels.regression.linear_model import (
     RegressionResults,
     RegressionResultsWrapper,
 )
-from statsmodels.tools._decorators import cache_readonly, cache_writable
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, IterationLimitWarning
-from statsmodels.tools.validation import array_like, float_like, int_like, string_like
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._decorators import (
+    _returns_python_scalars,
+    cache_readonly,
+    cache_writable,
+)
+from statsmodels.tools._validation import array_like, float_like, int_like, string_like
+from statsmodels.tools._validation.validation import _to_float
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    IterationLimitWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 class QuantReg(RegressionModel):
@@ -139,8 +147,7 @@ class QuantReg(RegressionModel):
 
             - robust : heteroskedasticity robust standard errors based on a
               kernel estimate of the density of the errors at each
-              observation (Powell 1991). This is the ``se="ker"`` method of
-              R's quantreg.
+              observation (Powell 1991).
             - iid : iid errors (as in Stata 12)
 
             .. versionchanged:: 0.16.0
@@ -184,8 +191,8 @@ class QuantReg(RegressionModel):
             Scale that converts the bandwidth from the probability scale to
             the scale of the residuals:
 
-            - resid : ``min(std(resid), iqr(resid) / 1.34)``, as in R's
-              quantreg and Koenker (2005).
+            - resid : ``min(std(resid), iqr(resid) / 1.34)``, as in
+              Koenker (2005).
             - endog : ``min(std(endog), iqr(resid) / 1.34)``, the bandwidth
               used before statsmodels 0.16.0.
             - None : ``resid``, with a FutureWarning that the bandwidth
@@ -210,8 +217,8 @@ class QuantReg(RegressionModel):
             .. deprecated:: 0.16.0
 
                Keyword arguments other than the parameters above are
-               deprecated and will raise a TypeError in statsmodels 0.17.0.
-               They were silently ignored.
+               deprecated and will raise a TypeError after statsmodels 0.18
+               is released. They were silently ignored.
 
         Returns
         -------
@@ -231,9 +238,9 @@ class QuantReg(RegressionModel):
             warnings.warn(
                 f"QuantReg.fit does not use the keyword arguments {names}, "
                 "which are ignored. Unknown keyword arguments are deprecated "
-                "and will raise a TypeError in statsmodels 0.17.0.",
+                "and will raise a TypeError after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         q = float_like(q, "q")
         if not 0 < q < 1:
@@ -247,23 +254,23 @@ class QuantReg(RegressionModel):
             warnings.warn(
                 "The kernel bandwidth of QuantReg is scaled by the standard "
                 "deviation of the residuals since statsmodels 0.16.0, as in "
-                "R's quantreg. It used the standard deviation of endog, so "
+                "Koenker (2005). It used the standard deviation of endog, so "
                 "the standard errors, bandwidth and sparsity can differ from "
                 "earlier versions. Pass bandwidth_scale=\"resid\" to silence "
                 "this warning, or bandwidth_scale=\"endog\" for the earlier "
                 "bandwidth, which is deprecated and will be removed in "
                 "statsmodels 0.18.0.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             bandwidth_scale = "resid"
         elif bandwidth_scale == "endog":
             warnings.warn(
                 "bandwidth_scale=\"endog\" is deprecated and will be removed "
                 "in statsmodels 0.18.0. The residuals give the scale used by "
-                "R's quantreg and Koenker (2005).",
+                "Koenker (2005).",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         vcov, kernel, bandwidth = _check_kernel_cov_options(vcov, kernel, bandwidth)
@@ -319,7 +326,7 @@ class QuantReg(RegressionModel):
                         warnings.warn(
                             "Convergence cycle detected",
                             ConvergenceWarning,
-                            stacklevel=2,
+                            stacklevel=_stacklevel_outside_statsmodels(),
                         )
                         break
 
@@ -327,7 +334,7 @@ class QuantReg(RegressionModel):
             warnings.warn(
                 "Maximum number of iterations (" + str(max_iter) + ") reached.",
                 IterationLimitWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         e = endog - np.dot(exog, beta)
@@ -452,7 +459,7 @@ def _kernel_cov(
     else:  # vcov == "iid"
         cov = (1.0 / fhat0) ** 2 * q * (1 - q) * pinv(np.dot(exog.T, exog))
 
-    return cov, 1.0 / fhat0, h
+    return cov, float(1.0 / fhat0), float(h)
 
 
 def _parzen(u):
@@ -478,6 +485,7 @@ kernels["par"] = _parzen
 # kernels['uni'] = lambda u: 1. / 2 * np.where(np.abs(u) <= 1, 1, 0)
 
 
+@_returns_python_scalars
 def hall_sheather(n, q, alpha=0.05):
     r"""
     Hall-Sheather bandwidth for the sparsity estimate
@@ -508,8 +516,7 @@ def hall_sheather(n, q, alpha=0.05):
            \left(\frac{1.5 \phi(z_q)^2}{2 z_q^2 + 1}\right)^{1/3}
 
     where :math:`z_p` is the :math:`p` quantile and :math:`\phi` the density
-    of the standard normal distribution. It is the same as
-    ``bandwidth.rq(q, n, hs=TRUE, alpha=alpha)`` in the R package quantreg.
+    of the standard normal distribution.
 
     References
     ----------
@@ -528,6 +535,7 @@ def hall_sheather(n, q, alpha=0.05):
     return h
 
 
+@_returns_python_scalars
 def bofinger(n, q):
     r"""
     Bofinger bandwidth for the sparsity estimate
@@ -555,8 +563,7 @@ def bofinger(n, q):
            \left(\frac{4.5 \phi(z_q)^4}{(2 z_q^2 + 1)^2}\right)^{1/5}
 
     where :math:`z_q` is the :math:`q` quantile and :math:`\phi` the density
-    of the standard normal distribution. It is the same as
-    ``bandwidth.rq(q, n, hs=FALSE)`` in the R package quantreg.
+    of the standard normal distribution.
 
     .. versionchanged:: 0.16.0
 
@@ -575,6 +582,7 @@ def bofinger(n, q):
     return h
 
 
+@_returns_python_scalars
 def chamberlain(n, q, alpha=0.05):
     r"""
     Chamberlain bandwidth for the sparsity estimate
@@ -894,7 +902,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
     standard deviation, and 1 if the starting residuals are constant.
 
     The bandwidth of the kernel covariance is scaled by the residuals, as in
-    R's quantreg and ``QuantReg.fit(bandwidth_scale="resid")``.
+    ``QuantReg.fit(bandwidth_scale="resid")``.
 
     The smoothed objective is not a log-likelihood, so ``llf``, ``aic`` and
     ``bic`` of the results are NaN.
@@ -1163,7 +1171,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
                 "The mean check loss changed by more than 1e-6 (relative) in "
                 "the last stage. Check mle_retvals.",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         cov, sparsity, h = _kernel_cov(
@@ -1183,7 +1191,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         mlefit.cov_kwds = {"description": _VCOV_DESCRIPTIONS[vcov]}
         results = QuantRegSmoothedResults(self, mlefit)
         results.q = self.q
-        results.gamma = gamma
+        results.gamma = float(gamma)
         results.n_stages = n_stages
         results.sparsity = sparsity
         results.bandwidth = h
