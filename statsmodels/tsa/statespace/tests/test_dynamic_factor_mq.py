@@ -7,6 +7,7 @@ expected exceptions are raised, etc.
 
 from statsmodels.compat.pandas import assert_frame_equal, assert_series_equal
 
+from pathlib import Path
 import re
 import warnings
 
@@ -3028,6 +3029,33 @@ def _trend_data(nobs=20):
     return pd.DataFrame({"y1": trend + noise, "y2": 0.5 * trend - noise}, index=index)
 
 
+def _frbny_small_model():
+    path = (
+        Path(__file__).parent
+        / "results"
+        / "frbny_nowcast"
+        / "Nowcasting"
+        / "data"
+        / "US"
+        / "2016-06-29.csv"
+    )
+    raw = pd.read_csv(path).iloc[:-1]
+    raw.index = pd.period_range(start="1985-01", periods=len(raw), freq="M")
+    monthly = pd.DataFrame(
+        {
+            "cpi": 100 * np.log(raw["CPIAUCSL"]).diff(),
+            "unrate": raw["UNRATE"].diff(),
+            "payems": 100 * np.log(raw["PAYEMS"]).diff(),
+        }
+    ).loc["2008-01":]
+    monthly.iloc[9, 0] = monthly.iloc[19, 1] = np.nan
+    gdp = 100 * np.log(raw["GDPC1"].dropna()).diff()
+    gdp.index = gdp.index.asfreq("Q")
+    return dynamic_factor_mq.DynamicFactorMQ(
+        monthly, endog_quarterly=gdp.loc["2008Q1":]
+    )
+
+
 def _quarterly_series(values, name="q"):
     index = pd.period_range(start="2000Q1", periods=len(values), freq="Q")
     return pd.Series(values, index=index, name=name)
@@ -3444,13 +3472,36 @@ def test_fit_em_one_iteration_closed_form(idiosyncratic_ar1, mstep_method):
     phi1 = Eaa1[0, 0].sum() / Eaa[0, 0, :-1].sum()
     var1 = (Eaa[0, 0, 1:].sum() - phi1 * Eaa1[0, 0].sum()) / (nobs - 1)
     if idiosyncratic_ar1:
-        # The idiosyncratic terms are states 1, ..., k_endog
+        # The idiosyncratic terms are states 1, ..., k_endog. There is no
+        # measurement error, so the loadings are updated by the regression,
+        # given the current AR coefficients, of e_t - idio_ar1 * e_{t-1} on
+        # f_t - idio_ar1 * f_{t-1}
         e = np.arange(1, k_endog + 1)
-        loadings1 = (endog.T @ a[0] - Eaa[e, 0].sum(axis=1)) / sum_ff
-        idio_ar1_1 = Eaa1[e, e].sum(axis=1) / Eaa[e, e, :-1].sum(axis=1)
-        idio_var1 = (
-            Eaa[e, e, 1:].sum(axis=1) - idio_ar1_1 * Eaa1[e, e].sum(axis=1)
-        ) / (nobs - 1)
+
+        def moment(i, j):
+            return (
+                Eaa[i, j, 1:].sum(axis=-1)
+                - idio_ar1 * (Eaa1[i, j].sum(axis=-1) + Eaa1[j, i].sum(axis=-1))
+                + idio_ar1**2 * Eaa[i, j, :-1].sum(axis=-1)
+            )
+
+        change = moment(e, 0) / moment(0, 0)
+        loadings1 = loadings + change
+        # The idiosyncratic terms for the new loadings are e_t - change * f_t
+        Eee = (
+            Eaa[e, e]
+            - 2 * change[:, None] * Eaa[e, 0]
+            + change[:, None] ** 2 * Eaa[0, 0]
+        )
+        Eee1 = (
+            Eaa1[e, e]
+            - change[:, None] * (Eaa1[0, e] + Eaa1[e, 0])
+            + change[:, None] ** 2 * Eaa1[0, 0]
+        )
+        idio_ar1_1 = Eee1.sum(axis=1) / Eee[:, :-1].sum(axis=1)
+        idio_var1 = (Eee[:, 1:].sum(axis=1) - idio_ar1_1 * Eee1.sum(axis=1)) / (
+            nobs - 1
+        )
         desired = np.r_[loadings1, phi1, var1**0.5, idio_ar1_1, idio_var1]
     else:
         loadings1 = endog.T @ a[0] / sum_ff
@@ -3467,6 +3518,81 @@ def test_fit_em_one_iteration_closed_form(idiosyncratic_ar1, mstep_method):
             params, maxiter=1, mstep_method=mstep_method, return_params=True
         )
     assert_allclose(actual, desired, rtol=1e-8)
+
+
+@pytest.mark.parametrize("idiosyncratic_ar1", [False, True])
+def test_fit_em_one_iteration_quarterly(idiosyncratic_ar1):
+    # The quarterly variable has no measurement error (nor do the monthly ones
+    # with AR(1) idiosyncratic terms), so its loading is updated given the AR
+    # coefficient, and the idiosyncratic states of the first period of the
+    # next iteration are changed with the loading
+    monthly = _ar1_factor_data(nobs=30, k_endog=3)
+    values = _ar1_factor_data(nobs=30, k_endog=4, use_pandas=False)[2::3, 3]
+    quarterly = _quarterly_series(values)
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        monthly,
+        endog_quarterly=quarterly,
+        idiosyncratic_ar1=idiosyncratic_ar1,
+        standardize=False,
+    )
+    loadings = np.array([0.9, 0.3, -0.5, 0.2])
+    idio_ar1 = np.array([0.3, -0.2, 0.1, 0.4]) * idiosyncratic_ar1
+    idio_var = np.array([0.4, 0.3, 0.5, 0.2])
+    params = np.r_[loadings, 0.5, 1.0, idio_ar1 if idiosyncratic_ar1 else [], idio_var]
+    res0 = mod.smooth(params)
+    design = mod["design"].copy()
+
+    a = res0.smoothed_state
+    Eaa = res0.smoothed_state_cov + a[:, None, :] * a[None, :, :]
+    Eaa1 = res0.smoothed_state_autocov[..., :-1] + a[:, None, 1:] * a[None, :, :-1]
+    # The factor is state 0 and the current idiosyncratic term of the
+    # quarterly variable follows the factor lags and the monthly terms
+    e = 5 + 3 * idiosyncratic_ar1
+    alpha = idio_ar1[3]
+
+    def moment(i, j):
+        return (
+            Eaa[i, j, 1:].sum()
+            - alpha * (Eaa1[i, j].sum() + Eaa1[j, i].sum())
+            + alpha**2 * Eaa[i, j, :-1].sum()
+        )
+
+    loading_q = loadings[3] + moment(e, 0) / moment(0, 0)
+
+    with pytest.warns(ConvergenceWarning, match="maximum number of iterations"):
+        res = mod.fit_em(params, maxiter=1)
+    assert_allclose(res.params.iloc[3], loading_q, rtol=1e-8)
+
+    # The variables without measurement error are the same in the states of
+    # the first period before and after the change of the loadings
+    exact = [0, 1, 2, 3] if idiosyncratic_ar1 else [3]
+    init = res.mle_retvals.inits[1]
+    mod.update(res.mle_retvals.params[1])
+    Z0, Z1 = design[exact], mod["design"][exact]
+    # atol: these variances are zero up to rounding in the first period
+    assert_allclose(Z1 @ init.constant, Z0 @ a[:, 0], rtol=1e-8, atol=1e-10)
+    assert_allclose(
+        Z1 @ init.stationary_cov @ Z1.T,
+        Z0 @ res0.smoothed_state_cov[..., 0] @ Z0.T,
+        rtol=1e-8,
+        atol=1e-10,
+    )
+
+
+def test_fit_em_loadings_maximum_likelihood():
+    # Three monthly series and quarterly GDP, January 2008 to May 2016, with
+    # the default options. The EM algorithm did not change the loadings from
+    # their principal component estimates and stopped at a loglikelihood of
+    # -348.52. The maximum of the loglikelihood, -340.0915, was computed with
+    # KFAS 1.6.0 and optim in R 4.6.2; the loadings there, relative to the one
+    # of employment, are below. EM initialization estimates the first state as
+    # well, so its estimates are close to the maximum, but not equal to it
+    mod = _frbny_small_model()
+    res = mod.fit_em()
+    assert res.mle_retvals.converged
+    assert mod.smooth(res.params).llf > -340.0915 - 0.5
+    loadings = res.params.iloc[:3]
+    assert_allclose(loadings / loadings.iloc[2], [0.2649, -0.7023, 1], rtol=0.05)
 
 
 @pytest.mark.parametrize(

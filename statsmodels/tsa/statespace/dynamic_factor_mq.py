@@ -1314,16 +1314,16 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     by default.
 
     >>> mod = sm.tsa.DynamicFactorMQ(endog)
-    >>> res = mod.fit()
+    >>> res = mod.fit(maxiter=2000)
     >>> print(res.summary())
                               Dynamic Factor Results
     =====================================...=====================================
     Dep. Variable:      ['infl', 'tbilrate']   No. Observations:         300
-    Model:              Dynamic Factor Model   Log Likelihood       -127.909
-                     + 1 factors in 1 blocks   AIC                   271.817
-                       + AR(1) idiosyncratic   BIC                   301.447
-    Date:                                ...   HQIC                  283.675
-    Time:                                ...   EM Iterations              83
+    Model:              Dynamic Factor Model   Log Likelihood       -126.301
+                     + 1 factors in 1 blocks   AIC                   268.602
+                       + AR(1) idiosyncratic   BIC                   298.232
+    Date:                                ...   HQIC                  280.460
+    Time:                                ...   EM Iterations             ...
     Sample:                       10-31-1984
                                 - 09-30-2009
     Covariance Type:            Not computed
@@ -1331,13 +1331,13 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     ==============================================================
     Factor loadings:          0    idiosyncratic: AR(1)       var.
     --------------------------------------------------------------
-                infl      -0.67                    0.39       0.73
-            tbilrate      -0.63                    0.99       0.01
+                infl      -0.37                    0.42       0.73
+            tbilrate      -1.11                    0.00       0.00
            Transition: Factor block 0
     =======================================
                      L1.0    error variance
     ---------------------------------------
-             0       0.98              0.01
+             0       0.99              0.01
     =======================================
     Warnings:
     [1] Covariance matrix not calculated.
@@ -1347,18 +1347,21 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     To display information about the EM iterations, use the `disp` argument.
 
     >>> mod = sm.tsa.DynamicFactorMQ(endog)
-    >>> res = mod.fit(disp=10)
+    >>> res = mod.fit(maxiter=2000, disp=100)
     EM start iterations, llf=-291.21
-    EM iteration 10, llf=-157.17, convergence criterion=0.053801
-    EM iteration 20, llf=-128.99, convergence criterion=0.0035545
-    EM iteration 30, llf=-127.97, convergence criterion=0.00010224
-    EM iteration 40, llf=-127.93, convergence criterion=1.3281e-05
-    EM iteration 50, llf=-127.92, convergence criterion=5.4725e-06
-    EM iteration 60, llf=-127.91, convergence criterion=2.8665e-06
-    EM iteration 70, llf=-127.91, convergence criterion=1.6999e-06
-    EM iteration 80, llf=-127.91, convergence criterion=1.1085e-06
-    EM converged at iteration 83, llf=-127.91,
-       convergence criterion=9.9004e-07 < tolerance=1e-06
+    EM iteration 100, llf=-128.05, convergence criterion=0.00017769
+    EM iteration 200, llf=-127.02, convergence criterion=3.7472e-05
+    EM iteration 300, llf=-126.71, convergence criterion=1.5604e-05
+    EM iteration 400, llf=-126.57, convergence criterion=8.4747e-06
+    EM iteration 500, llf=-126.48, convergence criterion=5.3051e-06
+    EM iteration 600, llf=-126.43, convergence criterion=3.628e-06
+    EM iteration 700, llf=-126.39, convergence criterion=2.6355e-06
+    EM iteration 800, llf=-126.36, convergence criterion=2.0003e-06
+    EM iteration 900, llf=-126.34, convergence criterion=1.5696e-06
+    EM iteration 1000, llf=-126.32, convergence criterion=1.2642e-06
+    EM iteration 1100, llf=-126.3, convergence criterion=1.0399e-06
+    EM converged at iteration ..., llf=-126.3,
+       convergence criterion=... < tolerance=1e-06
 
     **Results: forecasting, impulse responses, and more**
 
@@ -1368,27 +1371,27 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     *Forecasting*
 
     >>> mod = sm.tsa.DynamicFactorMQ(endog)
-    >>> res = mod.fit()
+    >>> res = mod.fit(maxiter=2000)
     >>> print(res.forecast(steps=5))
                  infl  tbilrate
-    2009-10  1.784169  0.260401
-    2009-11  1.735848  0.305981
-    2009-12  1.730674  0.350968
-    2010-01  1.742110  0.395369
-    2010-02  1.759786  0.439194
+    2009-10  1.556666  0.215235
+    2009-11  1.473697  0.246364
+    2009-12  1.445251  0.277263
+    2010-01  1.439606  0.307934
+    2010-02  1.443469  0.338379
 
     *Impulse responses*
 
     >>> mod = sm.tsa.DynamicFactorMQ(endog)
-    >>> res = mod.fit()
+    >>> res = mod.fit(maxiter=2000)
     >>> print(res.impulse_responses(steps=5))
            infl  tbilrate
-    0 -1.511956 -1.341498
-    1 -1.483172 -1.315960
-    2 -1.454937 -1.290908
-    3 -1.427240 -1.266333
-    4 -1.400069 -1.242226
-    5 -1.373416 -1.218578
+    0 -0.840528 -2.374143
+    1 -0.834326 -2.356625
+    2 -0.828170 -2.339235
+    3 -0.822059 -2.321974
+    4 -0.815993 -2.304840
+    5 -0.809971 -2.287833
 
     For other available methods (including in-sample prediction, simulation of
     time series, extending the results to incorporate new data, and the news),
@@ -2849,6 +2852,25 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         terms and no measurement error (the defaults) when every variable is
         observed in the first period.
 
+        A variable has no measurement error if `obs_cov_diag` is False and it
+        is quarterly or has an idiosyncratic AR(1) term (by default, every
+        variable). The idiosyncratic states of such a variable are determined
+        by its data and its loadings, so the loadings are not updated by the
+        regression of the variable net of these states on the factors, which
+        returns the current loadings. Instead they are updated by a
+        conditional maximization given the current AR coefficient (the
+        regression of the quasi-differenced variable on the quasi-differenced
+        factors), and the other parameters of the idiosyncratic terms are then
+        updated given the new loadings.
+
+        .. versionchanged:: 0.16.0
+
+           The loadings of variables without measurement error are updated.
+           The EM algorithm kept them at their values in `start_params` (by
+           default, principal component estimates) and reported convergence
+           at parameters that did not maximize the likelihood, so that
+           estimates, forecasts and news of the default model change.
+
         .. versionchanged:: 0.16.0
 
            The univariate Kalman filter is used. With the conventional
@@ -3015,10 +3037,15 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                 llf.append(new_llf)
                 params.append(out[1])
                 if em_initialization:
+                    rotation = self._em_state_rotation(
+                        params[-2][self._p["loadings"]],
+                        params[-1][self._p["loadings"]])
                     init = initialization.Initialization(
                         self.k_states, "known",
-                        constant=out[0].smoothed_state[..., 0],
-                        stationary_cov=out[0].smoothed_state_cov[..., 0])
+                        constant=rotation @ out[0].smoothed_state[..., 0],
+                        stationary_cov=(
+                            rotation @ out[0].smoothed_state_cov[..., 0]
+                            @ rotation.T))
                     inits.append(init)
                 if i > 0:
                     delta = (2 * np.abs(llf[-1] - llf[-2]) /
@@ -3164,6 +3191,34 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         # TODO: compute H is pretty slow
         Lambda, H = func(res, Eaa, a, compute_H=(not self.idiosyncratic_ar1))
 
+        # Without a measurement error, the loadings from `func` are the ones
+        # that the smoothed states were computed with, so they are replaced
+        # by a step that conditions on the idiosyncratic AR coefficients
+        # Sums over t = 1, ..., T of E[a_{t-1} a_{t-1}'], E[a_t a_{t-1}'] and
+        # E[a_t a_t']
+        S00 = Eaa[:-1].sum(axis=0)
+        S10 = Eaa1.sum(axis=0)
+        S11 = Eaa[1:].sum(axis=0)
+        loadings0 = params0[self._p["loadings"]]
+        loadings = []
+        for i in range(self.k_endog):
+            iloc = s.endog_factor_iloc[i]
+            factor_ix = s["factors_L1"][iloc]
+            if self._is_measured_exactly(i):
+                alpha = (params0[self._p["idiosyncratic_ar1"]][i]
+                         if self.idiosyncratic_ar1 else 0)
+                e_ix = (s["idio_ar_M"].start + i if i < self.k_endog_M
+                        else s["idio_ar_Q_ix"][i - self.k_endog_M, 0])
+                ix = np.r_[factor_ix, e_ix]
+                ix = np.ix_(ix, ix)
+                # Second moments of a_t - alpha a_{t-1}, t = 1, ..., T
+                M = S11[ix] - alpha * (S10[ix] + S10[ix].T) + alpha**2 * S00[ix]
+                start = len(loadings)
+                Lambda[i, factor_ix] = (
+                    loadings0[start:start + len(iloc)]
+                    + np.linalg.solve(M[:-1, :-1], M[:-1, -1]))
+            loadings += Lambda[i, factor_ix].tolist()
+
         # Factor VAR and covariance
         factor_ar = []
         factor_cov = []
@@ -3191,30 +3246,26 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             factor_cov += (
                 np.linalg.cholesky(f_Q)[np.tril_indices_from(f_Q)].tolist())
 
-        # Idiosyncratic AR(1) and variances
+        # Idiosyncratic AR(1) and variances, from the moments of the states
+        # that correspond to the new loadings
+        rotation = self._em_state_rotation(loadings0, loadings)
+        S00, S10, S11, first = (rotation @ moment @ rotation.T
+                                for moment in (S00, S10, S11, Eaa[0]))
+        ix = s["idio_ar_L1"]
         if self.idiosyncratic_ar1:
-            ix = s["idio_ar_L1"]
-
-            Ad = Eaa[:-1, ix, ix].sum(axis=0).diagonal()
-            Bd = Eaa1[:, ix, ix].sum(axis=0).diagonal()
-            Cd = Eaa[1:, ix, ix].sum(axis=0).diagonal()
+            Ad = S00[ix, ix].diagonal()
+            Bd = S10[ix, ix].diagonal()
+            Cd = S11[ix, ix].diagonal()
             nobs = Eaa.shape[0] - 1
 
             alpha = Bd / Ad
             sigma2 = (Cd - alpha * Bd) / nobs
         else:
-            ix = s["idio_ar_L1"]
-            C = Eaa[:, ix, ix].sum(axis=0)
             sigma2 = np.r_[H.diagonal()[self._o["M"]],
-                           C.diagonal() / Eaa.shape[0]]
+                           (first + S11)[ix, ix].diagonal() / Eaa.shape[0]]
 
         # Save parameters
         params1 = np.zeros_like(params0)
-        loadings = []
-        for i in range(self.k_endog):
-            iloc = self._s.endog_factor_iloc[i]
-            factor_ix = s["factors_L1"][iloc]
-            loadings += Lambda[i, factor_ix].tolist()
         params1[self._p["loadings"]] = loadings
         params1[self._p["factor_ar"]] = factor_ar
         params1[self._p["factor_cov"]] = factor_cov
@@ -3223,6 +3274,41 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         params1[self._p["idiosyncratic_var"]] = sigma2
 
         return params1
+
+    def _is_measured_exactly(self, i):
+        """Whether observed variable i has no measurement error"""
+        # Monthly variables without an idiosyncratic AR(1) term have a
+        # measurement error, whose variance is a parameter
+        return not self.obs_cov_diag and (
+            self.idiosyncratic_ar1 or i >= self.k_endog_M)
+
+    def _em_state_rotation(self, loadings0, loadings1):
+        """
+        Matrix that maps the states for one set of loadings to another one
+
+        An idiosyncratic state of a variable without measurement error is the
+        part of the variable that the factors do not explain, so it changes
+        with the loadings (and so does its distribution in the first period).
+        """
+        s = self._s
+        change = np.asarray(loadings1) - loadings0
+        rotation = np.eye(self.k_states)
+        offset = 0
+        for i in range(self.k_endog):
+            iloc = s.endog_factor_iloc[i]
+            d = change[offset:offset + len(iloc)]
+            offset += len(iloc)
+            if not self._is_measured_exactly(i):
+                continue
+            if i < self.k_endog_M:
+                e_ix = np.r_[s["idio_ar_M"].start + i]
+                factor_ix = s["factors_L1"][iloc][None, :]
+            else:
+                # The current value and four lags
+                e_ix = s["idio_ar_Q_ix"][i - self.k_endog_M]
+                factor_ix = s["factors_L1_5_ix"][:, iloc]
+            rotation[e_ix[:, None], factor_ix] = -d
+        return rotation
 
     def _em_maximization_obs_nonmissing(self, res, Eaa, a, compute_H=False):
         """EM maximization step, observation equation without missing data"""
