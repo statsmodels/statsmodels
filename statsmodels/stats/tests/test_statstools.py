@@ -214,6 +214,36 @@ def test_anderson_statistic_distributions():
     assert_allclose(a2, [1.1830721312227972] * 2, rtol=1e-12)
 
 
+@pytest.mark.parametrize("sign", [1, -1])
+def test_anderson_statistic_far_observation(sign):
+    # one observation 9.9 standard deviations from the mean, on either side.
+    # A2 computed in R with log.p of pnorm, the formula of nortest::ad.test
+    data = stats.norm.ppf((np.arange(1, 5001) - 0.5) / 5000)
+    data[2499] = 10.0
+    ad2, pval = normal_ad(sign * data)
+    assert_allclose(ad2, 0.1315307277300235, rtol=1e-10)
+    assert_allclose(pval, 0.9817, atol=5e-5)  # 4 digits in the reference
+
+
+def test_anderson_statistic_far_observation_callable():
+    # the exponential cdf rounds to 1 at 45. R with log.p of pexp
+    data = np.r_[stats.expon.ppf((np.arange(1, 100) - 0.5) / 99), 45]
+    a2 = anderson_statistic(data, dist=stats.expon, fit=False, params=(0, 1))
+    assert_allclose(a2, 0.4445553279357455, rtol=1e-10)
+
+    # a distribution that only has cdf
+    class CdfOnly:
+        def __call__(self):
+            return self
+
+        def cdf(self, x):
+            return stats.expon.cdf(x)
+
+    a2_cdf = anderson_statistic(data[:-1], dist=CdfOnly(), fit=False)
+    a2 = anderson_statistic(data[:-1], dist=stats.expon, fit=False)
+    assert_allclose(a2_cdf, a2, rtol=1e-12)
+
+
 def test_anderson_statistic_invalid_dist():
     with pytest.raises(ValueError, match="dist must be 'norm' or a Callable"):
         anderson_statistic(x, dist="t")

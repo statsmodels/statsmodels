@@ -37,6 +37,19 @@ def anderson_statistic(x, dist="norm", fit=True, params=(), axis=0):
     -------
     float or ndarray
         The Anderson-Darling statistic.
+
+    Notes
+    -----
+    The logarithms of the cdf and of the survival function are computed with
+    the ``logcdf`` and ``logsf`` methods of the distribution, if it has them.
+    Otherwise they are computed from ``cdf``, and the statistic is infinite if
+    ``cdf`` rounds to 0 or 1 at one of the observations.
+
+    .. versionchanged:: 0.16.0
+
+       The statistic is finite for observations far in the upper tail, for
+       example more than 8.3 standard deviations above the mean with
+       ``dist="norm"``. It was infinite and the p-value of `normal_ad` was 0.
     """
     x = array_like(x, "x", mindim=None)
     fit = bool_like(fit, "fit")
@@ -47,16 +60,13 @@ def anderson_statistic(x, dist="norm", fit=True, params=(), axis=0):
         if dist == "norm":
             xbar = np.expand_dims(np.mean(x, axis=axis), axis)
             s = np.expand_dims(np.std(x, ddof=1, axis=axis), axis)
-            w = (y - xbar) / s
-            z = stats.norm.cdf(w)
+            y = (y - xbar) / s
+            dist, params = stats.norm, ()
         elif callable(dist):
             params = dist.fit(x)
-            z = dist.cdf(y, *params)
         else:
             raise ValueError("dist must be 'norm' or a Callable")
-    elif callable(dist):
-        z = dist.cdf(y, *params)
-    else:
+    elif not callable(dist):
         raise ValueError("if fit is false, then dist must be callable")
 
     i = np.arange(1, nobs + 1)
@@ -67,10 +77,15 @@ def anderson_statistic(x, dist="norm", fit=True, params=(), axis=0):
     sl2[axis] = slice(None, None, -1)
     sl2 = tuple(sl2)
     with warnings.catch_warnings():
-        warnings.filterwarnings(
-            "ignore", message="divide by zero encountered in log1p"
-        )
-        ad_values = (2 * i[sl1] - 1.0) / nobs * (np.log(z) + np.log1p(-z[sl2]))
+        warnings.filterwarnings("ignore", message="divide by zero encountered in log")
+        # log(1 - cdf) is -inf where the cdf rounds to 1, logsf is not
+        if hasattr(dist, "logcdf") and hasattr(dist, "logsf"):
+            logcdf = dist.logcdf(y, *params)
+            logsf = dist.logsf(y, *params)
+        else:
+            z = dist.cdf(y, *params)
+            logcdf, logsf = np.log(z), np.log1p(-z)
+        ad_values = (2 * i[sl1] - 1.0) / nobs * (logcdf + logsf[sl2])
         s = np.sum(ad_values, axis=axis)
     a2 = -nobs - s
     return a2
