@@ -208,9 +208,8 @@ def _plot_index(index):
 
 
 def _seeds_to_original(seeds, lmbda):
-    # The inverse Box-Cox transformation of forecast::InvBoxCox, which keeps
-    # the sign of lmbda * x + 1, for the seed states of
-    # initialization_method="start"
+    # The inverse Box-Cox transformation that keeps the sign of
+    # lmbda * x + 1, for the seed states of initialization_method="start"
     if lmbda == 0:
         return np.exp(seeds)
     base = lmbda * seeds + 1
@@ -218,8 +217,8 @@ def _seeds_to_original(seeds, lmbda):
 
 
 def _seeds_from_original(values, lmbda):
-    # The Box-Cox transformation of forecast::BoxCox, which keeps the sign of
-    # x, as a function of lmbda that complex-step differentiation can use
+    # The Box-Cox transformation that keeps the sign of x, as a function of
+    # lmbda that complex-step differentiation can use
     with np.errstate(divide="ignore", invalid="ignore"):
         if lmbda == 0:
             return np.log(values)
@@ -730,7 +729,7 @@ class TBATS(MLEModel):
         return [f"gamma1.{name}", f"gamma2.{name}"]
 
     def _season_names(self):
-        # The seasonal part of the name of R
+        # The seasonal part of _model_name
         return [f"<{np.round(m, 2):g},{k}>" for m, k in self._period_specs()]
 
     def _fixed_seeds(self):
@@ -741,8 +740,8 @@ class TBATS(MLEModel):
         if self._constant_endog:
             return self._constant_seeds()
         if self._start_values is not None:
-            # As in forecast::tbats, the seed states are fixed on the scale of
-            # endog, and transformed with the current Box-Cox parameter
+            # The seed states are fixed on the scale of endog, and transformed
+            # with the current Box-Cox parameter
             return _seeds_from_original(self._start_values, self._box_cox_lambda)
         return self._start_seeds
 
@@ -1806,9 +1805,9 @@ class BATS(TBATS):
 
         s^{(i)}_t = s^{(i)}_{t-m_i} + \gamma_i d_t
 
-    and :math:`s^{(i)}_{t-m_i}` in the measurement equation, as in
-    ``forecast::bats``. Its parameters are those of `TBATS` with one
-    ``gamma.<period name>`` for each period.
+    and :math:`s^{(i)}_{t-m_i}` in the measurement equation. Its
+    parameters are those of `TBATS` with one ``gamma.<period name>`` for each
+    period.
 
     Examples
     --------
@@ -1878,8 +1877,8 @@ class BATS(TBATS):
 
     def _compute_seed_states(self):
         # A constant can move between the level and the seasonal states of a
-        # period without changing the fit. As in forecast::bats, the seed
-        # states of each period sum to zero.
+        # period without changing the fit, so the seed states of each period
+        # sum to zero.
         seeds = np.array(super()._compute_seed_states())
         offset = self._seasonal_state_offset
         for _, k in self._period_specs():
@@ -2580,7 +2579,7 @@ class TBATSResults(MLEResults):
         return super().extend(endog, exog=exog, fit_kwargs=fit_kwargs, **kwargs)
 
     def _model_name(self):
-        # The name of R's forecast::tbats: Box-Cox parameter, ARMA order,
+        # The name in the summary: Box-Cox parameter, ARMA order,
         # damping parameter (1 for a trend without damping, - for no trend)
         # and the period and harmonics of each seasonal component
         model = self.model
@@ -3023,10 +3022,10 @@ def tbats_select(
         smaller than half the number of observations, and repeated periods
         are dropped with a warning. The default, None, uses the period of the
         frequency of the date index of `endog` (12 for monthly data, 4 for
-        quarterly data, 7 for daily data), as the R package forecast does,
-        if it is larger than 2 and smaller than half the number of
-        observations, and otherwise selects a model without seasonality. An
-        empty sequence selects a model without seasonality.
+        quarterly data, 7 for daily data) if it is larger than 2 and smaller
+        than half the number of observations, and otherwise selects a model
+        without seasonality. An empty sequence selects a model without
+        seasonality.
     box_cox : bool, optional
         Whether to use the Box-Cox transformation. The default, None, tries
         models with and without it if `endog` is positive.
@@ -3064,10 +3063,9 @@ def tbats_select(
     n_jobs : int, optional
         The number of processes that select the harmonics of the forms of the
         model (the combinations of seasonality, `box_cox`, `trend` and
-        `damped_trend`) in
-        parallel with joblib, as ``use.parallel`` does in the R package
-        forecast. -1 uses all CPUs. Default is 1, no parallel processes.
-        Processes take time to start, so this pays off for long series.
+        `damped_trend`) in parallel with joblib. -1 uses all CPUs. Default is
+        1, no parallel processes. Processes take time to start, so this pays
+        off for long series.
     period_names : sequence of str, optional
         The names of the seasonal periods, see `TBATS`.
     fit_kwargs : dict, optional
@@ -3119,13 +3117,12 @@ def tbats_select(
     candidates are fit quickly and only the selected model is fit with
     `fit_kwargs`. The information criteria in `candidates` are then those of
     the quick fits, and the one of `results` is that of the final fit. The
-    candidates' seed states can also be fixed at their start parameters,
-    as in the R package forecast, with ``candidate_initialization="start"``,
-    which is faster but can rank the candidates differently from the final
-    fit. Candidates with at least as many estimated parameters (counting
-    the seed states and the scale) as observations are skipped. Restricting
-    `box_cox`, `trend`, `damped_trend` and `max_harmonics` reduces the number
-    of candidates.
+    candidates' seed states can also be fixed at their start parameters with
+    ``candidate_initialization="start"``, which is faster but can rank the
+    candidates differently from the final fit. Candidates with at least as
+    many estimated parameters (counting the seed states and the scale) as
+    observations are skipped. Restricting `box_cox`, `trend`, `damped_trend`
+    and `max_harmonics` reduces the number of candidates.
 
     References
     ----------
@@ -3365,7 +3362,7 @@ def _screen_options(candidate_initialization, initialization_method, fast_fit, k
 
 
 def _index_period(data_model, model_class):
-    # The period of the frequency of the index, as R uses frequency(y)
+    # The period of the frequency of the index
     if data_model._index_freq is None:
         return None
     from statsmodels.tsa.tsatools import freq_to_period
@@ -3633,7 +3630,7 @@ def _tbats_select(
     if n_jobs == 1:
         searched = [search_form(form) for form in forms]
     else:
-        # The forms are independent, as with use.parallel in R
+        # The forms are independent
         parallel, func, _ = parallel_func(search_form, n_jobs, verbose=0)
         searched = parallel(func(form) for form in forms)
     candidates[:] = [row for *_, rows in searched for row in rows]
