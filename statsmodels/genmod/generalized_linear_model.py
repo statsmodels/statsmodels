@@ -1459,22 +1459,39 @@ class GLM(base.LikelihoodModel):
         -------
         power : float
             The estimated shape or power.
+
+        Notes
+        -----
+        The power :math:`p` solves the Pearson estimating equation
+
+        .. math::
+
+           \\sum_i f_i \\left(\\frac{w_i (y_i - \\mu_i)^2}{\\phi \\mu_i^p} - 1
+           \\right) \\log \\mu_i = 0, \\quad
+           \\phi = \\frac{\\sum_i f_i w_i (y_i - \\mu_i)^2 / \\mu_i^p}{\\sum_i f_i}
+
+        where :math:`f_i` are the ``freq_weights`` and :math:`w_i` the
+        ``var_weights``. The estimate does not depend on the units of
+        ``endog``.
+
+        .. versionchanged:: 0.16.0
+
+           The scale in the equation divides by the number of observations,
+           not by ``df_resid``. Before, the estimate changed with the units of
+           ``endog``, and the equation could have no root. With
+           ``var_weights``, they only weight the squared residuals.
         """
         if method == "brentq":
             from scipy.optimize import brentq
 
             def psi_p(power, mu):
-                scale = (
-                    self.iweights * (self.endog - mu) ** 2 / (mu**power)
-                ).sum() / self.df_resid
-                return (
-                    np.sum(
-                        self.iweights
-                        * ((self.endog - mu) ** 2 / (scale * (mu**power)) - 1)
-                        * np.log(mu)
-                    )
-                    / self.freq_weights.sum()
-                )
+                nobs = self.freq_weights.sum()
+                resid2 = self.iweights * (self.endog - mu) ** 2 / (mu**power)
+                # The terms in parentheses sum to zero with this scale, so
+                # that rescaling endog and mu does not move the root
+                scale = resid2.sum() / nobs
+                score = (resid2 / scale - self.freq_weights) * np.log(mu)
+                return score.sum() / nobs
 
             power = brentq(psi_p, low, high, args=(mu))
         else:

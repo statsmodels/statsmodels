@@ -19,6 +19,7 @@ import pandas as pd
 from pandas.testing import assert_index_equal, assert_series_equal
 import pytest
 from scipy import special, stats
+from scipy.optimize import minimize_scalar
 
 import statsmodels.api as sm
 from statsmodels.datasets import cpunish, longley
@@ -2991,6 +2992,44 @@ def testTweediePowerEstimate():
     # assert_allclose(res1.scale, np.exp(res2.params[0]), rtol=0.25)
     p = model1.estimate_tweedie_power(res1.mu)
     assert_allclose(p, np.asarray(res2.params)[1], rtol=0.25)
+
+
+@pytest.mark.parametrize("units", [0.01, 1.0, 100.0])
+@pytest.mark.parametrize("weights", [None, "var_weights", "freq_weights"])
+def test_tweedie_power_estimate_units(units, weights):
+    # The power does not depend on the units of endog. It was 1.62, 1.27 or
+    # not found on one sample. The Pearson equations of the scale and the power
+    # are the first order conditions of the Gaussian pseudo log-likelihood,
+    # which is maximized here directly.
+    rng = np.random.default_rng(1)
+    nobs, power, scale = 200, 1.5, 1.2
+    exog = np.column_stack([np.ones(nobs), rng.uniform(-1, 1, (nobs, 2))])
+    mu = np.exp(exog @ [1, 0.8, -0.5])
+    count = rng.poisson(mu ** (2 - power) / (scale * (2 - power)))
+    gamma = rng.gamma(np.maximum(count, 1) * (2 - power) / (power - 1))
+    endog = np.where(count > 0, gamma, 0) * scale * (power - 1) * mu ** (power - 1)
+    kwds = {}
+    freq = var = np.ones(nobs)
+    if weights == "var_weights":
+        kwds[weights] = var = rng.uniform(0.5, 3, nobs)
+    elif weights == "freq_weights":
+        kwds[weights] = freq = rng.integers(1, 4, nobs).astype(float)
+
+    mu = units * mu
+    endog = units * endog
+
+    def objective(p):
+        resid2 = var * (endog - mu) ** 2 / mu**p
+        phi = np.average(resid2, weights=freq)
+        return np.sum(freq * (np.log(phi * mu**p) + resid2 / phi))
+
+    expected = minimize_scalar(
+        objective, bounds=(1.01, 5), method="bounded", options={"xatol": 1e-10}
+    ).x
+    family = sm.families.Tweedie(sm.families.links.Log(), var_power=1.5)
+    model = GLM(endog, exog, family=family, **kwds)
+    # rtol: the optimizer finds a flat minimum
+    assert_allclose(model.estimate_tweedie_power(mu), expected, rtol=1e-6)
 
 
 def test_glm_lasso_6431():
