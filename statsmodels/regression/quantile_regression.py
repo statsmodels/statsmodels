@@ -185,7 +185,20 @@ class QuantReg(RegressionModel):
         max_iter : int, optional
             Maximum number of iterations.
         p_tol : float, optional
-            Convergence tolerance for the iterative parameter estimates.
+            Convergence tolerance. The iterations stop when the change of
+            every parameter and the root mean square change of the fitted
+            values are at most ``p_tol * unit``. With ``s`` the interquartile
+            range of the OLS residuals divided by 1.349, ``unit`` is 1 if
+            ``s`` is between 10 and 1000, ``s / 10`` if it is smaller and
+            ``s / 1000`` if it is larger, so that the tolerance follows the
+            units of endog. In an exact fit, ``s`` is the largest absolute
+            value of endog.
+
+            .. versionchanged:: 0.16.0
+
+               `p_tol` was an absolute tolerance for the parameters only, so
+               the estimates depended on the units of endog, and, without a
+               constant, on the units of exog.
         bandwidth_scale : {None, 'resid', 'endog'}, optional
             Scale that converts the bandwidth from the probability scale to
             the scale of the residuals:
@@ -237,6 +250,11 @@ class QuantReg(RegressionModel):
                The estimates do not depend on the units of the columns of
                exog. With a regressor in large units, such as income or GNP,
                ``params`` and ``bse`` could be wrong, without a warning.
+
+            .. versionchanged:: 0.16.0
+
+               The estimates follow the units of endog. With small values of
+               endog, ``params`` could be wrong, without a warning.
         """
         if kwargs:
             names = ", ".join(sorted(kwargs))
@@ -305,24 +323,44 @@ class QuantReg(RegressionModel):
         #       # start with OLS
         #       beta = np.dot(np.linalg.pinv(exog), endog)
 
-        diff = 10
+        diff = np.inf
+        tol = 0.0
         cycle = False
 
         history = dict(params=[], mse=[])
-        while n_iter < max_iter and diff > p_tol and not cycle:
+        while n_iter < max_iter and diff > tol and not cycle:
             n_iter += 1
             beta0 = beta
             xtx = np.dot(xstar.T, basis)
             xty = np.dot(xstar.T, endog)
             beta = to_params @ np.dot(pinv(xtx), xty)
             resid = endog - np.dot(exog, beta)
+            if n_iter == 1:
+                # These are the OLS residuals. Their scale sets the unit of
+                # the smallest residual and of the tolerance, which is 1 for
+                # a scale between 10 and 1000.
+                scale = _robust_scale(resid)
+                top = np.max(np.abs(endog), initial=0.0)
+                if scale <= 1e-10 * top:
+                    # exact fit, the residuals are rounding errors
+                    scale = top
+                unit = max(min(scale / 10, 1.0), scale / 1000)
+                clip, tol = 1e-6 * unit, p_tol * unit
 
-            mask = np.abs(resid) < 0.000001
-            resid[mask] = ((resid[mask] >= 0) * 2 - 1) * 0.000001
+            mask = np.abs(resid) < clip
+            resid[mask] = ((resid[mask] >= 0) * 2 - 1) * clip
             resid = np.where(resid < 0, q * resid, (1 - q) * resid)
             resid = np.abs(resid)
             xstar = basis / resid[:, np.newaxis]
-            diff = np.max(np.abs(beta - beta0), initial=0.0)
+            # The first iteration is OLS, there is nothing to compare it with
+            if n_iter > 1:
+                # The parameter of a column in large units changes by little,
+                # so the change of the fitted values is checked too
+                step = beta - beta0
+                diff = max(
+                    np.max(np.abs(step), initial=0.0),
+                    np.sqrt(np.mean(np.dot(exog, step) ** 2)),
+                )
             history["params"].append(beta)
             history["mse"].append(np.mean(resid * resid))
 

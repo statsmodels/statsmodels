@@ -445,12 +445,14 @@ def test_zero_resid():
 
     assert_allclose(res.params, np.array([0.0, 0.96774163]), rtol=1e-4, atol=1e-20)
     assert_allclose(res.bse, np.array([0.03733108, 0.01094006]), rtol=1e-4, atol=1e-20)
+    # The last residual is zero, up to the smallest residual of IRLS
     assert_allclose(
-        res.resid,
-        np.array([0.0, 3.22583680e-02, -3.22574272e-02, 9.40732912e-07]),
+        res.resid[:3],
+        np.array([0.0, 3.22583680e-02, -3.22574272e-02]),
         rtol=1e-4,
         atol=1e-20,
     )
+    assert abs(res.resid[3]) < 1e-6
 
     X = np.array([[1, 0], [0.1, 1], [0, 2.1], [0, 3.1]], dtype=np.float64)
     y = np.array([0, 1, 2, 3], dtype=np.float64)
@@ -458,16 +460,18 @@ def test_zero_resid():
     res = QuantReg(y, X).fit(0.5, bandwidth="chamberlain")
     res.summary()
 
-    assert_allclose(
-        res.params, np.array([9.99982796e-08, 9.67741630e-01]), rtol=1e-4, atol=1e-20
-    )
+    # The intercept and the first residual are zero, as above
+    assert abs(res.params[0]) < 1e-6
+    assert_allclose(res.params[1], 9.67741630e-01, rtol=1e-4)
     assert_allclose(res.bse, np.array([0.03726937, 0.01094055]), rtol=1e-4, atol=1e-20)
+    assert abs(res.resid[0]) < 1e-6
     assert_allclose(
-        res.resid,
-        np.array([-9.99982796e-08, 3.22583598e-02, -3.22574234e-02, 9.46361860e-07]),
+        res.resid[1:3],
+        np.array([3.22583598e-02, -3.22574234e-02]),
         rtol=1e-4,
         atol=1e-20,
     )
+    assert abs(res.resid[3]) < 1e-6
 
 
 def test_use_t_summary():
@@ -1403,6 +1407,199 @@ def test_units_of_exog(model, vcov, factor):
     assert res_units.df_resid == res.df_resid == exog.shape[0] - 3
     if model is QuantReg:
         assert_allclose(res_units.prsquared, res.prsquared, rtol=1e-7)
+
+
+# R 4.6.2, quantreg 6.1, rq and summary(se="ker"). engel is foodexp on income,
+# longley is TOTEMP on all of the other variables
+R_ENDOG_UNITS = {
+    ("engel", 0.25): (
+        [95.4835396346, 0.474103208193],
+        [24.1639194919, 0.0295488223199],
+    ),
+    ("engel", 0.5): (
+        [81.4822474169, 0.560180551209],
+        [30.2153158528, 0.0373170354527],
+    ),
+    ("engel", 0.75): (
+        [62.396585529, 0.644014139369],
+        [29.1187560219, 0.0362160653556],
+    ),
+    ("longley", 0.25): (
+        [
+            -3875412.19487,
+            98.4056909218,
+            -0.0606472126632,
+            -2.34714383978,
+            -1.17852639634,
+            0.0834077719986,
+            2023.44509538,
+        ],
+        [
+            1931468.18293,
+            118.452590904,
+            0.0587363949977,
+            0.860478023791,
+            0.328496424864,
+            0.340749801864,
+            991.835661505,
+        ],
+    ),
+    ("longley", 0.5): (
+        [
+            -4356709.39553,
+            -7.39706120745,
+            -0.0523760173997,
+            -2.24220095175,
+            -1.1676320642,
+            -0.0684938991123,
+            2282.56034645,
+        ],
+        [
+            1749992.49155,
+            91.6938578121,
+            0.0532023088059,
+            0.795007901817,
+            0.300566349708,
+            0.279348025091,
+            897.128599632,
+        ],
+    ),
+    ("longley", 0.75): (
+        [
+            -2203537.80505,
+            -13.0342042267,
+            -0.00858736528624,
+            -1.69760249926,
+            -0.891471256322,
+            0.0291205795284,
+            1165.504855,
+        ],
+        [
+            1043938.81287,
+            107.040326067,
+            0.0378249741371,
+            0.573898723517,
+            0.270136309794,
+            0.352406167798,
+            540.453354358,
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("factor", [1e-6, 1, 1e6])
+@pytest.mark.parametrize("name, q", list(R_ENDOG_UNITS))
+def test_units_of_endog_matches_r(name, q, factor):
+    # The smallest residual and p_tol were absolute, so the estimates were
+    # wrong for small values of endog and did not converge for large ones
+    data = getattr(sm.datasets, name).load_pandas().data
+    if name == "engel":
+        endog, exog = data["foodexp"], sm.add_constant(data[["income"]])
+    else:
+        endog, exog = data["TOTEMP"], sm.add_constant(data.drop(columns="TOTEMP"))
+    res = QuantReg(factor * endog, exog).fit(q, kernel="gau", bandwidth_scale="resid")
+    params, bse = R_ENDOG_UNITS[name, q]
+    # IRLS stops at p_tol, R solves the linear program exactly
+    assert_allclose(res.params / factor, params, rtol=1e-3)
+    assert_allclose(res.bse / factor, bse, rtol=1e-3)
+    assert res.iterations < 1000
+
+
+# R 4.6.2, quantreg 6.1, rq and summary(se="ker") of foodexp ~ income - 1 and
+# foodexp ~ income on engel
+R_ENGEL_EXOG_UNITS = {
+    (False, 0.25): ([0.554482518106], [0.0125263932354]),
+    (False, 0.5): ([0.646430233983], [0.0118813808733]),
+    (False, 0.9): ([0.751563181102], [0.010011741291]),
+    (True, 0.25): (
+        [95.4835396346, 0.474103208193],
+        [24.1639194919, 0.0295488223199],
+    ),
+    (True, 0.5): (
+        [81.4822474169, 0.560180551209],
+        [30.2153158528, 0.0373170354527],
+    ),
+    (True, 0.9): (
+        [67.3508720801, 0.686299480372],
+        [22.5691951036, 0.0279602328287],
+    ),
+}
+
+
+@pytest.mark.parametrize("factor", [1e-6, 1, 1e3, 1e6, 1e9])
+@pytest.mark.parametrize("constant, q", list(R_ENGEL_EXOG_UNITS))
+def test_units_of_exog_matches_r(constant, q, factor):
+    # Without a constant the parameter of a regressor in large units changes by
+    # less than p_tol while the fit is far from the optimum
+    data = sm.datasets.engel.load_pandas().data
+    exog = factor * data[["income"]]
+    if constant:
+        exog = sm.add_constant(exog)
+    res = QuantReg(data["foodexp"], exog).fit(q, kernel="gau", bandwidth_scale="resid")
+    params, bse = R_ENGEL_EXOG_UNITS[constant, q]
+    units = np.ones(len(params))
+    units[-1] = factor
+    # IRLS stops at p_tol, R solves the linear program exactly
+    assert_allclose(res.params * units, params, rtol=2e-5)
+    assert_allclose(res.bse * units, bse, rtol=2e-5)
+
+
+@pytest.mark.parametrize("p_tol", [1e-1, 1e-3])
+def test_p_tol_meaning(p_tol):
+    # Longley is ill-conditioned, the parameters still change a lot when the
+    # fitted values hardly do. s is 160, so that the unit of p_tol is 1
+    data = sm.datasets.longley.load_pandas().data
+    exog = np.asarray(sm.add_constant(data.drop(columns="TOTEMP")))
+    res = QuantReg(data["TOTEMP"], exog).fit(p_tol=p_tol, bandwidth_scale="resid")
+    step = res.history["params"][-1] - res.history["params"][-2]
+    assert np.max(np.abs(step)) <= p_tol
+    assert np.sqrt(np.mean((exog @ step) ** 2)) <= p_tol
+
+
+@pytest.mark.parametrize("base, factor", [(0.1, 1e-6), (100, 1e6)])
+@pytest.mark.parametrize("p_tol", [1e-2, 1e-6])
+def test_p_tol_units_of_endog(p_tol, base, factor):
+    # The tolerance follows the units of endog below and above the scales
+    # where it is p_tol
+    data = sm.datasets.engel.load_pandas().data
+    exog = sm.add_constant(data[["income"]])
+
+    def fit(units):
+        mod = QuantReg(units * data["foodexp"], exog)
+        return mod.fit(p_tol=p_tol, bandwidth_scale="resid")
+
+    res = fit(base)
+    res_units = fit(factor)
+    assert_allclose(res_units.params / factor, res.params / base, rtol=1e-7)
+    assert_allclose(res_units.bse / factor, res.bse / base, rtol=1e-7)
+    assert res_units.iterations == res.iterations
+
+
+@pytest.mark.parametrize("factor", [1e-6, 1, 1e6])
+def test_p_tol_large(factor):
+    # The first iteration is OLS. It was compared with a vector of ones, and
+    # was not run at all if p_tol was 10 or larger
+    data = sm.datasets.engel.load_pandas().data
+    exog = sm.add_constant(data[["income"]])
+    res = QuantReg(factor * data["foodexp"], exog).fit(
+        p_tol=1e6, bandwidth_scale="resid"
+    )
+    assert res.iterations == 2
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("factor", [1e-6, 1, 1e6])
+@pytest.mark.parametrize("q", [0.1, 0.5])
+@pytest.mark.parametrize("slope", [0, 2])
+def test_exact_fit_units_of_endog(slope, q, factor):
+    # All residuals are zero up to rounding, slope=0 is a constant endog
+    x = np.random.default_rng(2).standard_normal(200)
+    params = factor * np.array([5.0, slope])
+    exog = sm.add_constant(x)
+    res = QuantReg(exog @ params, exog).fit(q, bandwidth_scale="resid")
+    # atol, the slope of a constant endog is zero up to rounding
+    assert_allclose(res.params, params, rtol=1e-10, atol=factor * 1e-10)
+    assert res.iterations <= 5
 
 
 @pytest.mark.parametrize("factor", [1, 1e9])
