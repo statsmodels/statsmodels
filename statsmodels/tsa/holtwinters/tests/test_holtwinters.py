@@ -7,6 +7,7 @@ from statsmodels.compat.pytest import pytest_warns
 from statsmodels.compat.scipy import BASINHOPPING_RNG
 
 import contextlib
+import json
 import os
 from pathlib import Path
 import re
@@ -18,6 +19,7 @@ import pandas as pd
 import pytest
 import scipy.stats
 
+from statsmodels.datasets import nile
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     EstimationWarning,
@@ -47,6 +49,7 @@ from statsmodels.tsa.holtwinters._transform import (
 )
 import statsmodels.tsa.holtwinters.model as hw_model
 from statsmodels.tsa.tests._contract import SERIES_FORMS, series_forms
+from statsmodels.tsa.tests.results import results_ets_mle
 
 base, _ = os.path.split(Path(__file__).resolve())
 housing_data = pd.read_csv(
@@ -3977,3 +3980,150 @@ def test_scalar_results_are_python_floats():
     names += ["damping_trend", "initial_level", "initial_trend"]
     for name in names:
         assert type(res.params[name]) is float
+
+
+# References from R's forecast package for all combinations of error, trend and
+# seasonality, estimated by the scripts tsa/tests/results/fit_ets.R and
+# tsa/tests/results/generate_results_ets_mle.R
+R_INNOVATIONS = np.array([[1.76405235, 0.40015721, 0.97873798, 2.2408932]]).T
+LONG_NAMES = {"A": "add", "M": "mul", "N": None}
+
+
+def _load_r_ets(kind):
+    path = Path(__file__).parents[2] / "tests" / "results"
+    text = (path / f"fit_ets_results_{kind}.json").read_text(encoding="utf-8")
+    return {
+        (name[:2] + ("d" if damped == "TRUE" else "") + name[2]): values
+        for damped, models in json.loads(text).items()
+        for name, values in models.items()
+        if values
+    }
+
+
+R_ETS = {kind: _load_r_ets(kind) for kind in ("nonseasonal", "seasonal")}
+
+
+def _r_endog(kind):
+    # The observations are the fitted values plus the errors
+    res = R_ETS[kind]["AAN" if kind == "nonseasonal" else "AAA"]
+    return np.asarray(res["fitted"]) + res["residuals"]
+
+
+def _fit_at_r_params(endog, name, params, use_boxcox=False):
+    # params are those of R, alpha, beta, gamma, phi, level, trend and seasonals
+    params = [float(value) for value in params if value != "NaN"]
+    trend, seasonal = LONG_NAMES[name[1]], LONG_NAMES[name[-1]]
+    damped = "d" in name
+    smoothing = {"smoothing_level": params.pop(0)}
+    if trend:
+        # beta is the coefficient of the innovation in R
+        smoothing["smoothing_trend"] = params.pop(0) / smoothing["smoothing_level"]
+    if seasonal:
+        smoothing["smoothing_seasonal"] = params.pop(0)
+    if damped:
+        smoothing["damping_trend"] = params.pop(0)
+    initial = {"initial_level": params.pop(0)}
+    if trend:
+        initial["initial_trend"] = params.pop(0)
+    if seasonal:
+        # The seasonals of R start with the most recent one
+        initial["initial_seasonal"] = params[::-1]
+    mod = ExponentialSmoothing(
+        endog,
+        trend=trend,
+        damped_trend=damped,
+        seasonal=seasonal,
+        seasonal_periods=4 if seasonal else None,
+        initialization_method="known",
+        use_boxcox=use_boxcox,
+        **initial,
+    )
+    return mod.fit(optimized=False, **smoothing)
+
+
+@pytest.mark.parametrize(
+    ("kind", "name"), [(kind, name) for kind in R_ETS for name in R_ETS[kind]]
+)
+def test_all_models_match_r(kind, name):
+    expected = R_ETS[kind][name]
+    endog = _r_endog(kind)
+    params = [expected[key][0] for key in ("alpha", "beta", "gamma", "phi")]
+    res = _fit_at_r_params(endog, name, params + expected["initstate"])
+    # The JSON files have 8 decimals
+    assert_allclose(res.fittedvalues, expected["fitted"], rtol=2e-7)
+    assert_allclose(res.forecast(4), expected["forecast"], rtol=2e-7)
+    error = LONG_NAMES[name[0]]
+    sim = res.simulate(4, error=error, random_errors=R_INNOVATIONS)
+    assert_allclose(sim, expected["simulation"], rtol=2e-7)
+
+    # The default scale of the errors divides by the residual degrees of
+    # freedom as in R, but counts all initial seasonals, of which R only
+    # estimates all but one
+    n = endog.shape[0]
+    seasonal = kind == "seasonal"
+    z = np.random.default_rng(0).standard_normal()
+    sim = res.simulate(1, error=error, rng=np.random.default_rng(0))
+    fcast = res.forecast(1)
+    sigma = (sim - fcast) / (z * (fcast if error == "mul" else 1))
+    df = n - res.k - seasonal
+    sigma2 = np.asarray(sigma) ** 2 * df / (n - res.k)
+    assert_allclose(sigma2, expected["sigma2"], rtol=1e-4)
+
+    if error == "add":
+        # R uses n log(sse) in place of n log(sse / n) and also counts the
+        # variance as a parameter
+        const = n * np.log(n)
+        aic, bic = expected["aic"][0], expected["bic"][0]
+        assert_allclose(res.aic, aic - const - 2, rtol=1e-7)
+        assert_allclose(res.bic, bic - const - np.log(n), rtol=1e-7)
+
+
+@pytest.mark.parametrize(("name", "lamda"), list(results_ets_mle.BOXCOX))
+def test_boxcox_matches_r(name, lamda):
+    expected = results_ets_mle.BOXCOX[(name, lamda)]
+    use_boxcox = "log" if lamda == 0 else lamda
+    name = name[:2] + "d" + name[2]
+    endog = _r_endog("seasonal")
+    res = _fit_at_r_params(endog, name, expected["params"], use_boxcox)
+    assert_allclose(res.fittedvalues, expected["fitted"], rtol=1e-8)
+    assert_allclose(res.forecast(8), expected["forecast"], rtol=1e-8)
+    sim = res.simulate(4, random_errors=R_INNOVATIONS / 10)
+    assert_allclose(sim, expected["simulation"], rtol=1e-8)
+
+
+@pytest.mark.parametrize("name", ["ANN", "AAN", "AMN", "ANA", "AAA", "AAM"])
+def test_optimized_matches_r(name):
+    # The maximum likelihood estimates of a model with additive errors
+    # minimize the sum of squared errors. These optima are not on a bound and
+    # have smoothing_trend < smoothing_level, which fit imposes.
+    expected = results_ets_mle.MLE[name]
+    if name == "ANN":
+        endog = nile.load_pandas().data["volume"].to_numpy(dtype=float)
+        mod = SimpleExpSmoothing(endog)
+    elif name in ("AAN", "AMN"):
+        endog = results_ets_mle.WMURDERS if name == "AAN" else results_ets_mle.USPOP
+        mod = Holt(endog, exponential=name == "AMN")
+    else:
+        endog = np.asarray(
+            _r_endog("seasonal") if name == "ANA" else results_ets_mle.AUSBEER,
+            dtype=float,
+        )
+        mod = ExponentialSmoothing(
+            endog,
+            trend=LONG_NAMES[name[1]],
+            seasonal=LONG_NAMES[name[2]],
+            seasonal_periods=4,
+        )
+    res = mod.fit()
+    # The optimizer limits the precision
+    n = len(endog)
+    sse = np.exp(-2 * expected["llf"] / n - 1) * n / (2 * np.pi)
+    assert_allclose(res.sse, sse, rtol=1e-5)
+    assert_allclose(res.forecast(8), expected["forecast"], rtol=1e-4)
+    alpha = res.params["smoothing_level"]
+    actual = [alpha]
+    if name[1] != "N":
+        actual.append(alpha * res.params["smoothing_trend"])
+    if name[2] != "N":
+        actual.append(res.params["smoothing_seasonal"])
+    assert_allclose(actual, expected["params"][: len(actual)], rtol=2e-3)
