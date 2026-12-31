@@ -184,11 +184,18 @@ class SVAR(tsbase.TimeSeriesModel):
         A_guess : array_like, optional
             A vector of starting values for all parameters to be estimated
             in A, in the row-major order of the "E" entries of A. Defaults
-            to 0.1 for every parameter.
+            to 0.1 for every parameter. See B_guess.
         B_guess : array_like, optional
             A vector of starting values for all parameters to be estimated
             in B, in the row-major order of the "E" entries of B. Defaults
-            to 0.1 for every parameter.
+            to 0.1 for every parameter. If A or B is singular, or the
+            Jacobian of the rank condition loses rank, at these values, the
+            default of the diagonal entries of A and B is 1.
+
+            .. versionchanged:: 0.16.0
+
+               The default of the diagonal entries is 1 in the models where
+               0.1 for every parameter cannot be used as start values.
         maxlags : int, optional
             The number of lags of the VAR, 1 if not given. If `ic` is given,
             the maximum number of lags to check for order selection.
@@ -262,11 +269,13 @@ class SVAR(tsbase.TimeSeriesModel):
             .. versionchanged:: 0.16.0
 
                The rank condition uses the derivatives of the covariance of
-               the model, A^-1 B B' A^-1', at the starting values. The
-               derivatives with respect to B and the covariance were wrong,
-               so some identified models raised and some models that are
-               not identified, with free entries at the same position in A
-               and B, were estimated.
+               the model, A^-1 B B' A^-1', at fixed arbitrary values of the
+               unknown parameters. The derivatives with respect to B and the
+               covariance were wrong, so some identified models raised and
+               some models that are not identified, with free entries at the
+               same position in A and B, were estimated. They were also
+               evaluated at the starting values, where identified models can
+               lose rank, for example if two rows of B are equal.
         maxiter : int, optional
             Number of iterations to perform in solution method
         maxfun : int, optional
@@ -384,9 +393,15 @@ class SVAR(tsbase.TimeSeriesModel):
         )
 
     def _get_init_params(self, A_guess, B_guess):
-        """Returns either the given starting values or .1 if none are given"""
+        """
+        Returns either the given starting values or the default ones
+
+        The default is 0.1 for every parameter. If that is a special point of
+        the model, the default of the diagonal entries is 1.
+        """
 
         var_type = self.svar_type.lower()
+        default_a, default_b = A_guess is None, B_guess is None
 
         n_masked_a = self.A_mask.sum()
         if var_type in ["ab", "a"]:
@@ -408,7 +423,50 @@ class SVAR(tsbase.TimeSeriesModel):
         else:
             B_guess = []
 
+        if self._is_special_point(np.r_[A_guess, B_guess]):
+            if default_a and var_type in ["ab", "a"]:
+                rows, cols = np.nonzero(self.A_mask)
+                A_guess = np.where(rows == cols, 1.0, 0.1)
+            if default_b and var_type in ["ab", "b"]:
+                rows, cols = np.nonzero(self.B_mask)
+                B_guess = np.where(rows == cols, 1.0, 0.1)
+
         return np.r_[A_guess, B_guess]
+
+    def _fill_masks(self, params):
+        """A and B with the unknown entries set to params"""
+        A = self.A.copy()
+        B = self.B.copy()
+        A_len = int(self.A_mask.sum())
+        A[self.A_mask] = params[:A_len]
+        B[self.B_mask] = params[A_len:]
+        return A, B
+
+    def _generic_point(self):
+        """
+        A and B at fixed arbitrary values of the unknown parameters
+
+        The rank of the Jacobian at these values is its rank at almost every
+        point. The diagonal dominates so that A and B are well conditioned.
+        """
+        rng = np.random.default_rng(20261231)
+        params = []
+        for mask in (self.A_mask, self.B_mask):
+            rows, cols = np.nonzero(mask)
+            values = rng.uniform(-1.0, 1.0, rows.shape[0]) / self.neqs
+            values[rows == cols] = rng.uniform(1.0, 2.0, np.sum(rows == cols))
+            params.append(values)
+        return self._fill_masks(np.concatenate(params))
+
+    def _is_special_point(self, params):
+        """Is A, B or the Jacobian of lower rank at params than elsewhere?"""
+        point = self._fill_masks(params)
+        generic = self._generic_point()
+        for matrix, other in zip(point, generic, strict=True):
+            if np.linalg.matrix_rank(matrix) < np.linalg.matrix_rank(other):
+                return True
+        rank = np.linalg.matrix_rank(self._compute_J(*point))
+        return rank < np.linalg.matrix_rank(self._compute_J(*generic))
 
     def _estimate_svar(
         self,
@@ -677,15 +735,12 @@ class SVAR(tsbase.TimeSeriesModel):
         # TODO: this could stand a refactor
         A_mask = self.A_mask
         B_mask = self.B_mask
-        A = self.A.copy()
-        B = self.B.copy()
+        A, B = self._fill_masks(start_params)
         A_len = len(A[A_mask])
 
-        A[A_mask] = start_params[:A_len]
-        B[B_mask] = start_params[A_len:]
-
         if not override:
-            J = self._compute_J(A, B)
+            # Not at the start values, which can be a special point
+            J = self._compute_J(*self._generic_point())
             self.check_order(J)
             self.check_rank(J)
         else:  # TODO: change to a warning?
@@ -1179,8 +1234,8 @@ class SVARResults(SVARProcess, VARResults):
         the expected information at the estimates.
 
         It assumes Gaussian errors and a model that is identified at the
-        estimates (the order and rank conditions that `SVAR.fit` checks at
-        the starting values unless ``override`` is True). If the model is not
+        estimates (the order and rank conditions that `SVAR.fit` checks
+        unless ``override`` is True). If the model is not
         identified at the estimates, that is if :math:`D` has a rank (as
         :func:`numpy.linalg.matrix_rank` decides it, the rule of
         `SVAR.check_rank`) below the number of free entries, the information
