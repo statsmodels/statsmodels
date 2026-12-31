@@ -5,7 +5,7 @@ Author: Leoyzen Liu
 License: Simplified-BSD
 """
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import copy
 import warnings
 
@@ -404,6 +404,13 @@ class TBATS(MLEModel):
     between the level and the seasonal states of `BATS`, so that it counts
     one more than the free values for each period there.
 
+    If `endog` is constant, any parameters fit it without errors. `fit` then
+    warns and returns the constant as the level of the model, with an error
+    variance of zero: its forecasts are the constant, with prediction intervals
+    of zero width. `start_params` and the options of the optimizers are not
+    used, the standard errors are NaN, and ``llf`` is infinite, so the
+    information criteria are -inf.
+
     The R function ``forecast::tbats`` [2]_ estimates the same model. With
     the same parameters and seed states, the errors, likelihood and
     forecasts agree. R does not re-estimate the seed states at the final
@@ -544,6 +551,8 @@ class TBATS(MLEModel):
             raise ValueError("endog must not have infinite values.")
         missing_endog = np.isnan(endog)
         self._has_missing = bool(np.any(missing_endog))
+        observed = endog[~missing_endog]
+        self._constant_endog = bool(observed.size and np.ptp(observed) == 0)
         if self.box_cox and not np.all(endog[~missing_endog] > 0):
             raise ValueError("box_cox requires positive endog.")
         if self.initialization_method != "known" and np.any(missing_endog):
@@ -622,7 +631,7 @@ class TBATS(MLEModel):
             "dates",
             "freq",
         ]
-        if self.initialization_method == "start":
+        if self.initialization_method == "start" and not self._constant_endog:
             # The least squares seed states at the start parameters
             self._update_matrices(self.start_params)
             self._start_seeds = np.real(self._compute_seed_states())
@@ -715,11 +724,54 @@ class TBATS(MLEModel):
         # or None
         if self.initialization_method == "known":
             return self.initial_state
+        if self._constant_endog:
+            return self._constant_seeds()
         if self._start_values is not None:
             # As in forecast::tbats, the seed states are fixed on the scale of
             # endog, and transformed with the current Box-Cox parameter
             return _seeds_from_original(self._start_values, self._box_cox_lambda)
         return self._start_seeds
+
+    def _constant_seeds(self):
+        # The seed states without errors for a constant endog, at any
+        # parameters: its value (on the scale of the model) as the level
+        values = self.ssm.endog[0]
+        seeds = np.zeros(self.k_seed_states, dtype=values.dtype)
+        seeds[self._level_state_offset] = values[~np.isnan(values)][0]
+        return seeds
+
+    def _fits_constant(self):
+        # Whether endog is constant and the model fits it without errors, at
+        # any parameters
+        if not self._constant_endog:
+            return False
+        if self.initialization_method != "known":
+            return True
+        if self.box_cox and self._box_cox_lambda is None:
+            self._update_matrices(self._constant_params())
+        seeds = np.zeros(self.initial_state.shape[0], dtype=self.ssm.endog.dtype)
+        seeds[: self.k_seed_states] = self._constant_seeds()
+        return np.allclose(self.initial_state, seeds, rtol=1e-12, atol=0)
+
+    def _zero_variance(self, params):
+        # Whether the errors at params are zero and have a variance of zero
+        return self._fits_constant() and (self.concentrate_scale or params[-1] == 0)
+
+    def _constant_params(self):
+        # The estimates for a constant endog, for which any parameters fit
+        # equally well: no Box-Cox transformation, a level that is the last
+        # observation, no other changes of the states and no errors
+        params = np.zeros(len(self.param_names))
+        if self.box_cox:
+            params[0] = np.clip(1.0, *self.box_cox_bounds)
+        params[self.param_names.index("alpha")] = 1.0
+        if self.damped_trend:
+            params[self.param_names.index("phi")] = _PHI_BOUNDS[1]
+        fixed = ()
+        if self._has_fixed_params:
+            fixed = self._fixed_params
+            params[self._fixed_params_index] = list(fixed.values())
+        return self._shrink_to_admissible(params, fixed=fixed)
 
     def _get_init_kwds(self):
         kwds = super()._get_init_kwds()
@@ -924,6 +976,8 @@ class TBATS(MLEModel):
     @property
     def start_params(self):
         """(array) Starting parameters for maximum likelihood estimation."""
+        if self._fits_constant():
+            return self._constant_params()
         params = []
         endog = self.endog[:, 0]
         if self.box_cox:
@@ -1196,7 +1250,9 @@ class TBATS(MLEModel):
         # the seed states can then fit the first observations, and has no
         # maximum. The marginal likelihood does not have this property.
         saved = self._marginal
-        self._marginal = self.initialization_method == "concentrated"
+        self._marginal = (
+            self.initialization_method == "concentrated" and not self._constant_endog
+        )
         try:
             yield
         finally:
@@ -1314,6 +1370,8 @@ class TBATS(MLEModel):
         self._update_matrices(params)
         if self.check_admissible and not self._check_admissible():
             return -np.inf
+        if self._zero_variance(params):
+            return np.inf
         if self._has_missing or kwargs:
             llf = super().loglike(
                 params,
@@ -1348,16 +1406,35 @@ class TBATS(MLEModel):
         params = self.handle_params(
             params, transformed=transformed, includes_fixed=includes_fixed
         )
-        llf_obs = super().loglikeobs(
-            params,
-            transformed=True,
-            includes_fixed=True,
-            complex_step=complex_step,
-            **kwargs,
-        )
+        with self._ignore_zero_variance():
+            llf_obs = super().loglikeobs(
+                params,
+                transformed=True,
+                includes_fixed=True,
+                complex_step=complex_step,
+                **kwargs,
+            )
+        if self._zero_variance(params):
+            return np.full(self.nobs, np.inf)
         if self.box_cox:
             llf_obs = llf_obs + self._box_cox_jacobian(params)
         return llf_obs
+
+    @Appender(MLEModel.filter.__doc__)
+    def filter(self, params, *args, **kwargs):
+        with self._ignore_zero_variance():
+            return super().filter(params, *args, **kwargs)
+
+    @Appender(MLEModel.smooth.__doc__)
+    def smooth(self, params, *args, **kwargs):
+        with self._ignore_zero_variance():
+            return super().smooth(params, *args, **kwargs)
+
+    def _ignore_zero_variance(self):
+        # The filter output of a constant endog divides by a variance of zero
+        if self._constant_endog:
+            return np.errstate(divide="ignore", invalid="ignore")
+        return nullcontext()
 
     @Appender(MLEModel.simulate.__doc__)
     def simulate(self, params, nsimulations, *args, **kwargs):
@@ -1513,9 +1590,9 @@ class TBATS(MLEModel):
         ------
         ValueError
             If the loglikelihood is not finite at `start_params`, for example
-            because they are not admissible, if `endog` is constant, or if it
-            has no more observations than the model has estimated parameters,
-            counting the seed states and the scale.
+            because they are not admissible, or if `endog` has no more
+            observations than the model has estimated parameters, counting the
+            seed states and the scale.
         NotImplementedError
             If `cov_type` is "oim" or "robust" for a model with the Box-Cox
             transformation. Use "approx" or "robust_approx".
@@ -1526,6 +1603,8 @@ class TBATS(MLEModel):
             If the estimates with `initialization_method` "start" or "known"
             are on the limit of the admissible parameters, see
             `check_admissible` of `TBATS`.
+        SpecificationWarning
+            If `endog` is constant, see the Notes of `TBATS`.
 
         See Also
         --------
@@ -1563,6 +1642,8 @@ class TBATS(MLEModel):
             raise ValueError("restarts must be non-negative.")
         if kwargs.get("return_params", False):
             raise ValueError("return_params=True is not supported.")
+        if self._fits_constant():
+            return self._fit_constant(conserve_memory)
         kwargs.setdefault("optim_complex_step", False)
         self._check_estimable()
         # Transformed and with any fixed parameters, like the estimates of
@@ -1608,6 +1689,32 @@ class TBATS(MLEModel):
             self._warn_on_limit(np.asarray(res.params))
         return res
 
+    def _fit_constant(self, conserve_memory):
+        # The results for a constant endog, which has no maximum likelihood
+        # estimates
+        warnings.warn(
+            "endog is constant. The fitted model is this constant, without "
+            "errors. Its parameters cannot be estimated and do not affect the "
+            "forecasts.",
+            SpecificationWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        results = self.filter if conserve_memory else self.smooth
+        res = results(
+            self._constant_params(),
+            transformed=True,
+            includes_fixed=True,
+            cov_type="none",
+        )
+        retvals = {"converged": True, "iterations": 0}
+        settings = {"optimizer": None}
+        res._results.mlefit = Bunch(
+            params=np.asarray(res.params), mle_retvals=retvals, mle_settings=settings
+        )
+        res._results.mle_retvals = retvals
+        res._results.mle_settings = settings
+        return res
+
     def _fit_objective(self, params):
         with self._marginal_likelihood():
             return self.loglike(params, transformed=True, includes_fixed=True)
@@ -1647,11 +1754,6 @@ class TBATS(MLEModel):
     def _check_estimable(self):
         # Data for which the likelihood has no maximum
         observed = self.endog[~np.isnan(self.endog)]
-        if observed.size and np.ptp(observed) == 0:
-            raise ValueError(
-                "endog is constant, so the variance of the errors is zero and the "
-                "parameters cannot be estimated."
-            )
         n_estimated = self._n_estimated()
         if n_estimated >= observed.size:
             raise ValueError(
@@ -1858,6 +1960,10 @@ class TBATSResults(MLEResults):
 
     def __init__(self, model, params, filter_results, cov_type=None, **kwargs):
         no_predicted_cov = filter_results.memory_no_predicted_cov
+        self._zero_variance = model._zero_variance(np.asarray(params))
+        if self._zero_variance:
+            # The likelihood of a constant endog is not finite
+            cov_type = "none"
         super().__init__(model, params, filter_results, cov_type, **kwargs)
         if no_predicted_cov:
             # After MLEResults, which copies the covariances of pandas data
@@ -1956,6 +2062,8 @@ class TBATSResults(MLEResults):
         """
         (ndarray) The value of the log-likelihood function of each period.
         """
+        if self._zero_variance:
+            return np.full(self.nobs, np.inf)
         llf_obs = super().llf_obs
         if self.model.box_cox:
             llf_obs = llf_obs + self.model._box_cox_jacobian(self.params)
@@ -1966,6 +2074,8 @@ class TBATSResults(MLEResults):
         """
         (float) The value of the log-likelihood function evaluated at `params`.
         """
+        if self._zero_variance:
+            return np.inf
         # The term of the Jacobian does not need the data, which remove_data
         # removes
         return super().llf + self._llf_jacobian
@@ -2239,6 +2349,9 @@ class TBATSResults(MLEResults):
                 "fit with conserve_memory=False or from smooth."
             )
         bias_adjust = bool_like(bias_adjust, "bias_adjust")
+        if self._zero_variance and kwargs.get("bootstrap", False):
+            # All of the errors are zero, and have no standardized values
+            kwargs["bootstrap"] = False
         prediction = (
             super()
             .get_prediction(
@@ -2306,7 +2419,10 @@ class TBATSResults(MLEResults):
             # The seed states of these results count as parameters of the new
             # ones if they do here, so that the information criteria agree
             mod._seeds_estimated = self._seeds_estimated
-        if refit:
+        if refit and self._zero_variance:
+            # These parameters are not estimates, and can have a zero variance
+            fit_kwargs.setdefault("start_params", mod.start_params)
+        elif refit:
             # The estimates can be on the limit of the admissible parameters,
             # which is tighter for a longer sample
             start_params = mod._shrink_to_admissible(
@@ -2505,7 +2621,11 @@ class TBATSResults(MLEResults):
     @Appender(MLEResults.summary.__doc__)
     def summary(self, alpha=0.05, start=None):
         summary = super().summary(
-            alpha=alpha, start=start, model_name=self._model_name()
+            alpha=alpha,
+            start=start,
+            model_name=self._model_name(),
+            # The tests of the residuals need a positive variance
+            display_diagnostics=not self._zero_variance,
         )
         model = self.model
         names = model.state_names[: np.size(self.initial_state)]
@@ -2915,8 +3035,8 @@ def tbats_select(
     ----------
     endog : array_like
         The observed time-series process :math:`y`, without missing values.
-        If it is constant, the selected model is a constant level, as in the
-        R package forecast, which is not estimated.
+        If it is constant, the selected model is a constant level, see
+        `TBATS`.
     periods : array_like, optional
         The lengths of the seasonal periods, see `TBATS`. Each must be
         smaller than half the number of observations, and repeated periods
@@ -3263,18 +3383,6 @@ def _screen_options(candidate_initialization, initialization_method, fast_fit, k
     return initialization, screen_kwargs, refit
 
 
-def _constant_selection(model_class, endog, y, ic, **kwargs):
-    # A constant level that is not estimated, for a constant endog
-    mod = model_class(
-        endog, initialization_method="known", initial_state=y[:1], **kwargs
-    )
-    # The variance of the errors is zero
-    with np.errstate(divide="ignore", invalid="ignore"):
-        res = mod.smooth([1.0], cov_type="none")
-    candidates = pd.DataFrame(columns=[*_model_spec(mod), ic])
-    return _selection_results(res, candidates, ic)
-
-
 def _index_period(data_model, model_class):
     # The period of the frequency of the index, as R uses frequency(y)
     if data_model._index_freq is None:
@@ -3470,16 +3578,13 @@ def _tbats_select(
             "The selection does not allow missing values in endog. TBATS and "
             'BATS do, with initialization_method="known".'
         )
-    if nobs and np.ptp(y) == 0:
-        # As in the R package forecast, a constant level that is not
-        # estimated: its error variance is zero
-        warnings.warn(
-            "endog is constant. The selected model is a constant level, which "
-            "is not estimated.",
-            SpecificationWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
+    if data_model._constant_endog:
+        # A constant level, which needs no search
+        model = model_class(
+            endog, initialization_method=initialization_method, dates=dates, freq=freq
         )
-        return _constant_selection(model_class, endog, y, ic, dates=dates, freq=freq)
+        candidates = pd.DataFrame([{**_model_spec(model), ic: -np.inf}])
+        return _selection_results(model.fit(**fit_kwargs), candidates, ic)
 
     if periods is None:
         periods = _index_period(data_model, model_class)

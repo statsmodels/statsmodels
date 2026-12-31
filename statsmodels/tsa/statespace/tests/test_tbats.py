@@ -1991,16 +1991,112 @@ def test_tbats_select_repeated_periods():
 
 
 def test_tbats_select_constant():
-    # As in forecast::tbats, a constant level that is not estimated
+    # A constant level that is not estimated, also with seasonal periods
     with pytest.warns(SpecificationWarning, match="constant"):
-        sel = tbats_select(np.full(50, 5.0))
+        sel = tbats_select(np.full(50, 5.0), periods=[12])
     res = sel.results
     assert res._model_name() == "TBATS(1, {0,0}, -)"
-    assert sel.candidates.empty
+    assert_equal(sel.candidates["aic"].to_numpy(), [-np.inf])
+    assert_equal(res.aic, -np.inf)
     assert_allclose(res.params, [1.0])
     assert_allclose(res.forecast(3), 5.0)
     assert_allclose(res.get_forecast(3).conf_int(), 5.0)
     assert_allclose(res.resid, 0.0)
+
+
+@pytest.mark.parametrize("conserve_memory", [True, False])
+@pytest.mark.parametrize("value", [5.0, 0.1, 0.0, -1e6])
+@pytest.mark.parametrize(
+    "model, kwargs",
+    [
+        (TBATS, {}),
+        (TBATS, {"trend": True, "damped_trend": True, "order": (1, 1)}),
+        (TBATS, {"periods": [7, 30.4], "harmonics": [2, 3], "box_cox": True}),
+        (TBATS, {"concentrate_scale": False, "trend": True}),
+        (TBATS, {"initialization_method": "start", "box_cox": True}),
+        (TBATS, {"initialization_method": "known", "order": (0, 1)}),
+        (BATS, {"periods": [4, 12], "trend": True}),
+    ],
+)
+@pytest.mark.filterwarnings("error")
+def test_fit_constant(model, kwargs, value, conserve_memory):
+    kwargs = dict(kwargs)
+    if value <= 0:
+        kwargs.pop("box_cox", None)
+    index = pd.period_range("2020-01", periods=40, freq="M")
+    endog = pd.Series(np.full(40, value), index=index, name="y")
+    if kwargs.get("initialization_method") == "known":
+        kwargs["initial_state"] = [value]
+        endog.iloc[3] = np.nan
+    mod = model(endog, **kwargs)
+    with pytest.warns(SpecificationWarning, match="endog is constant") as record:
+        res = mod.fit(conserve_memory=conserve_memory)
+    assert len(record) == 1
+    assert res.model is mod
+    assert res.mle_retvals["converged"]
+    assert_equal([res.llf, res.aic, res.bic], [np.inf, -np.inf, -np.inf])
+    assert_equal(mod.loglike(res.params), np.inf)
+    assert_equal(np.sum(mod.loglikeobs(res.params)), np.inf)
+    assert np.all(np.isnan(res.bse))
+    assert model.__name__ in str(res.summary())
+
+    # Forecasts, intervals and simulations are the constant
+    new = pd.Series(
+        np.full(5, value), index=pd.period_range("2023-05", periods=5, freq="M")
+    )
+    pred = res.get_forecast(30)
+    assert_equal(np.asarray(pred.se_mean), 0.0)
+    for actual in (
+        res.forecast(30),
+        res.forecast(3, bias_adjust=True),
+        pred.conf_int(),
+        res.get_forecast(3, method="simulated", bootstrap=True, rng=0).conf_int(),
+        res.predict(20, 45, dynamic=True),
+        res.fittedvalues,
+        res.simulate(5, anchor="end", rng=0),
+        res.append(new).forecast(3),
+        res.extend(new).forecast(3),
+        res.apply(new, copy_initialization=True).forecast(3),
+    ):
+        assert_allclose(actual, value, rtol=1e-12)
+    assert_equal(res.resid.dropna().to_numpy(), 0.0)
+    assert_equal(res.forecast(3).index[0], pd.Period("2023-05", "M"))
+
+
+@pytest.mark.parametrize("concentrate_scale", [True, False])
+def test_fit_constant_new_data(concentrate_scale):
+    # The estimates for new data that vary do not depend on the constant fit
+    endog = DATA["elec"]
+    with pytest.warns(SpecificationWarning, match="constant"):
+        res = TBATS(np.full(3, endog[0]), concentrate_scale=concentrate_scale).fit()
+    actual = res.append(endog[1:], refit=True, fit_kwargs={"disp": False})
+    expected = TBATS(actual.model.endog, concentrate_scale=concentrate_scale)
+    expected = expected.fit(disp=False)
+    assert_allclose(actual.params, expected.params)
+    if concentrate_scale:
+        # Without refit, the level is the last observation
+        assert_allclose(res.append(endog[1:]).forecast(2), endog[-1])
+
+
+def test_fit_constant_other_parameters():
+    # One observation is enough
+    with pytest.warns(SpecificationWarning, match="constant"):
+        res = TBATS([4.0], trend=True).fit()
+    assert_allclose(res.forecast(3), 4.0)
+    # Fixed parameters are kept
+    mod = TBATS(np.full(30, 4.0), trend=True)
+    with pytest.warns(SpecificationWarning, match="constant"):
+        res = mod.fit_constrained({"alpha": 0.3})
+    assert_allclose(res.params[0], 0.3)
+    assert_allclose(res.forecast(3), 4.0)
+    # A known variance that is not zero has a finite likelihood
+    mod = TBATS(np.full(30, 4.0), concentrate_scale=False)
+    assert_allclose(mod.loglike([0.3, 2.0]), -15 * np.log(4 * np.pi))
+    # Known seed states other than the constant leave errors to estimate from
+    mod = TBATS(np.full(30, 4.0), initialization_method="known", initial_state=[3.0])
+    res = mod.fit(disp=False)
+    assert np.isfinite(res.llf)
+    assert_allclose(res.forecast(2), 4.0, rtol=1e-3)
 
 
 def test_tbats_select_few_observations():
@@ -2333,8 +2429,6 @@ def test_fit_too_few_observations(model):
 @pytest.mark.parametrize("model", [TBATS, BATS])
 def test_invalid_endog_values(model):
     endog = DATA["elec"].copy()
-    with pytest.raises(ValueError, match="constant"):
-        model(np.full(60, 3.0)).fit(disp=False)
     with pytest.raises(ValueError, match="infinite"):
         model(np.r_[endog, np.inf])
     with pytest.raises(ValueError, match="real"):
