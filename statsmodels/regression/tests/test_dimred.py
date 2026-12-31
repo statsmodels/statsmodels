@@ -1,5 +1,6 @@
 """Tests for dimension reduction regression models."""
 
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -283,6 +284,55 @@ def test_covreduce_start_params(form):
     # The covariances differ only in the first coordinate
     lead = np.asarray(res.params)[:, 0]
     assert np.abs(lead[0]) / np.linalg.norm(lead) > 0.99
+
+
+# results/generate_results_core.R: maximized log-likelihood and projection matrix
+# for the iris data. The likelihood in R package ldr has the additional term
+# -746.984715944, which does not depend on the subspace.
+RESULTS_CORE_R = {
+    1: (
+        32.5770978401,
+        [
+            [0.127073394558, -0.0925722617197, 0.297888348402, -0.116698993998],
+            [-0.0925722617197, 0.0674383781884, -0.217010006283, 0.085014568568],
+            [0.297888348402, -0.217010006283, 0.698316657252, -0.273568442105],
+            [-0.116698993998, 0.085014568568, -0.273568442105, 0.107171570001],
+        ],
+    ),
+    2: (
+        60.5043728896,
+        [
+            [0.0869967145434, -0.0676382152544, 0.268635537937, 0.0518488745928],
+            [-0.0676382152544, 0.0545283696631, -0.200046992026, -0.0834344016795],
+            [0.268635537937, -0.200046992026, 0.869518621507, -0.035667030966],
+            [0.0518488745928, -0.0834344016795, -0.035667030966, 0.988956294286],
+        ],
+    ),
+    3: (
+        67.2040596781,
+        [
+            [0.270968946543, 0.316531618792, 0.30244247602, 0.0766880665849],
+            [0.316531618792, 0.862567904042, -0.131314854247, -0.0332965211057],
+            [0.30244247602, -0.131314854247, 0.874530102843, -0.0318144592458],
+            [0.0766880665849, -0.0332965211057, -0.0318144592458, 0.991933046571],
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("dim", [1, 2, 3])
+def test_covreduce_r(dim):
+    path = Path(__file__).parents[2] / "genmod" / "tests" / "results" / "iris.csv"
+    data = np.loadtxt(path, delimiter=",", skiprows=1)
+    llf, proj = RESULTS_CORE_R[dim]
+    # The likelihood has several local maxima. The default start_params, the first
+    # columns of the identity matrix, lead to one with llf=39.13 for dim=2.
+    start_params = np.eye(4)[:, {1: [0], 2: [0, 2], 3: [0, 1, 2]}[dim]]
+    res = CORE(data[:, 4], data[:, :4], dim).fit(start_params=start_params)
+    assert_allclose(res.llf, llf, rtol=1e-9)
+    # atol: the gradient at convergence is up to 1e-4
+    params = np.asarray(res.params)
+    assert_allclose(params @ params.T, proj, atol=2e-5)
 
 
 def test_sir_regularized_1d():

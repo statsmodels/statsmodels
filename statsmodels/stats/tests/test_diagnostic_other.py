@@ -7,14 +7,18 @@ License: BSD-3
 
 """
 
+from pathlib import Path
+
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 from scipy import stats
 
 from statsmodels.discrete.discrete_model import Logit, Poisson
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
+import statsmodels.genmod.tests.results as genmod_results
 from statsmodels.regression.linear_model import OLS, WLS
 import statsmodels.stats._diagnostic_other as diao
 from statsmodels.stats._diagnostic_other import CMTNewey, CMTTauchen
@@ -761,3 +765,132 @@ def test_conditional_moment_test_generic_invalid_cov_type_raises():
         diao.conditional_moment_test_generic(
             mom_test, mom_test_deriv, None, None, cov_type="not-a-cov-type"
         )
+
+
+# Reference values from results/generate_results_score_moment_tests.R (R 4.6.2)
+# for adding ptl, ht and ui to age, lwt and smoke in the birth weight data.
+# "rao" and "rao_dispersion" are anova(test="Rao"), "robust" and "robust_single"
+# (each variable alone) are mmmgee::mmmgee.test with one observation per cluster.
+RESULTS_LBW_SCORE = {
+    "poisson": {
+        "rao": (2.80705839903555, 0.422339296601772),
+        "rao_dispersion": (2.11593743684491, 0.54869524647044),
+        "robust": (2.33117644362523, 0.506574652519414),
+        "robust_single": [0.427062203830637, 1.53467400076847, 0.229286206022825],
+    },
+    "probit": {
+        "rao": (15.3910692454542, 0.00151119136912003),
+        "rao_dispersion": (15.6151476441517, 0.00135974491562763),
+        "robust": (10.9486423943901, 0.012006851921916),
+        "robust_single": [4.28241234469411, 4.43704898729238, 2.52677459440446],
+    },
+}
+
+
+@pytest.fixture(scope="module", params=["poisson", "probit"])
+def lbw_moments(request):
+    """Restricted GLM with the moments of included and omitted variables"""
+    path = Path(genmod_results.__file__).parent / "stata_lbw_glm.csv"
+    data = pd.read_csv(path)
+    if request.param == "poisson":
+        endog, family = data["ftv"], families.Poisson()
+    else:
+        endog, family = data["low"], families.Binomial(families.links.Probit())
+    exog = np.column_stack((np.ones(len(data)), data[["age", "lwt", "smoke"]]))
+    extra = data[["ptl", "ht", "ui"]].to_numpy(dtype=float)
+    res = GLM(endog.to_numpy(dtype=float), exog, family=family).fit(tol=1e-14)
+    dmu = family.link.inverse_deriv(res.predict(which="linear"))[:, None]
+    weights = 1 / family.variance(res.fittedvalues)
+    return RESULTS_LBW_SCORE[request.param], res, extra, dmu, weights
+
+
+def test_lm_test_glm_r(lbw_moments):
+    expected, res, extra, _, _ = lbw_moments
+    tres = diao.lm_test_glm(res, extra)
+    # rtol: glm in R uses the weights of the iteration before the last
+    assert_allclose((tres.c1, tres.pval1), expected["rao"], rtol=5e-7)
+    assert_allclose((tres.c2, tres.pval2), expected["rao_dispersion"], rtol=5e-7)
+    assert_allclose((tres.c3, tres.pval3), expected["robust"], rtol=1e-9)
+
+
+def test_cm_test_robust_r(lbw_moments):
+    expected, res, extra, dmu, weights = lbw_moments
+    resid = res.resid_response
+    exog = res.model.exog
+    stat, pval, stat2 = diao.cm_test_robust(
+        resid, dmu * exog, dmu * extra, weights=weights
+    )
+    assert_allclose((stat, pval), expected["robust"], rtol=1e-9)
+    assert_allclose(stat2, expected["robust"][0], rtol=1e-9)
+    for j, stat_j in enumerate(expected["robust_single"]):
+        res_j = diao.cm_test_robust(
+            resid, dmu * exog, dmu * extra[:, [j]], weights=weights
+        )
+        assert_allclose(res_j[0], stat_j, rtol=1e-9)
+
+
+def _moment_tests(mom_incl, mom_test, incl_deriv, test_deriv):
+    """Joint chisquare tests and z-tests of the three implementations"""
+    k_incl, k_test = mom_incl.shape[1], mom_test.shape[1]
+    moms_obs = np.column_stack((mom_incl, mom_test))
+    moms = moms_obs.sum(0)
+    cov_moms = moms_obs.T @ moms_obs
+    generic = diao.conditional_moment_test_generic(
+        mom_test, test_deriv, mom_incl, incl_deriv
+    )
+    # exactly identified GMM, the moments under test have weight zero
+    weights = np.zeros((k_incl + k_test, k_incl + k_test))
+    weights[:k_incl, :k_incl] = np.linalg.inv(incl_deriv)
+    newey = CMTNewey(
+        moms,
+        cov_moms,
+        np.vstack((incl_deriv, test_deriv)),
+        weights,
+        np.eye(k_incl + k_test)[k_incl:],
+    )
+    tauchen = CMTTauchen(
+        moms[:k_incl], incl_deriv, moms[k_incl:], test_deriv, cov_moms
+    )
+    return {
+        "generic": (
+            (generic.stat_cmt, generic.pval_cmt),
+            (generic.tvalues, generic.pvalues),
+        ),
+        "newey": (newey.chisquare[:2], newey.ztest()),
+        "tauchen": (tauchen.chisquare[:2], tauchen.ztest()),
+    }
+
+
+@pytest.mark.parametrize("method", ["generic", "newey", "tauchen"])
+def test_moment_test_omitted_variables_r(lbw_moments, method):
+    # the score of the omitted variables is the tested moment, the derivatives
+    # are the expected information and the covariance is the outer product
+    expected, res, extra, dmu, weights = lbw_moments
+    mom_incl = (res.resid_response * weights)[:, None] * dmu * res.model.exog
+    mom_test = (res.resid_response * weights)[:, None] * dmu * extra
+    dmu_exog = dmu * weights[:, None] * dmu * res.model.exog
+    chi2, ztest = _moment_tests(
+        mom_incl, mom_test, res.model.exog.T @ dmu_exog, extra.T @ dmu_exog
+    )[method]
+    assert_allclose(chi2, expected["robust"], rtol=1e-8)
+    chi2_single = np.array(expected["robust_single"])
+    assert_allclose(ztest[0] ** 2, chi2_single, rtol=1e-8)
+    assert_allclose(ztest[1], stats.chi2.sf(chi2_single, 1), rtol=1e-8)
+
+
+@pytest.mark.parametrize("lbw_moments", ["probit"], indirect=True)
+@pytest.mark.parametrize("method", ["generic", "newey", "tauchen"])
+def test_moment_test_probit_normality_gretl(lbw_moments, method):
+    # Normality test after probit in gretl, modtest --normality, see
+    # results/generate_results_probit_normality.inp. The tested moments are
+    # the generalized residual times the square and the cube of the linear
+    # predictor. In the OPG version, all derivatives are outer products.
+    _, res, _, dmu, weights = lbw_moments
+    linpred = res.predict(which="linear")
+    gen_resid = (res.resid_response * weights)[:, None] * dmu
+    mom_incl = gen_resid * res.model.exog
+    mom_test = gen_resid * np.column_stack((linpred**2, linpred**3))
+    chi2, _ = _moment_tests(
+        mom_incl, mom_test, mom_incl.T @ mom_incl, mom_test.T @ mom_incl
+    )[method]
+    assert_allclose(chi2, (2.45679428086796, 0.292761457308785), rtol=1e-7)

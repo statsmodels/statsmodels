@@ -72,6 +72,58 @@ def test_itsmr():
     assert_allclose(np.inner(tmp, tmp) / len(u), 0.4773580109, atol=1e-4)
 
 
+@pytest.mark.parametrize(
+    "ar_order, ma_order, expected",
+    [
+        (1, 1, [0.69607715, 0.3787969217]),
+        (0, 2, [1.050565378, 0.724331571]),
+        (1, 2, [0.7087790152, 0.3774314128, -0.04072851382]),
+        (2, 2, [1.194400101, -0.3849082834, -0.1314865935, -0.2086349006]),
+        (1, 3, [0.7188785202, 0.3765978024, -0.06012600685, -0.01120041319]),
+    ],
+)
+def test_itsmr_orders(ar_order, ma_order, expected):
+    # itsmr::hannan, see results/results_hr_orders.R. itsmr always uses an initial
+    # autoregression of order 20 + p + q and has no third step.
+    params = hannan_rissanen(
+        lake.copy(),
+        ar_order=ar_order,
+        ma_order=ma_order,
+        initial_ar_order=20 + ar_order + ma_order,
+        unbiased=False,
+    ).parameters
+    assert_allclose(np.r_[params.ar_params, params.ma_params], expected, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "ar_order, ma_order, kwds, expected",
+    [
+        ([1, 0, 1], 1, {"unbiased": False},
+         [0.7185499515, -0.03101267503, 0.3533929844, 0.5145117149]),
+        (2, 1, {"fixed_params": {"ar.L1": 0.5}},
+         [0.5, 0.1417005465, 0.5823905971, 0.5216833251]),
+        (1, 1, {}, [0.7401808395, 0.2891947653, 0.4978267179]),
+        (2, 1, {}, [0.7721138571, -0.04987525996, 0.308996906, 0.4925142023]),
+        (1, 2, {}, [0.7153464907, 0.3680081563, -0.004369765102, 0.504969673]),
+        ([1, 0, 1], 1, {},
+         [0.7183195442, 0.0004990946877, 0.3696645962, 0.4953955279]),
+    ],
+)
+def test_steps_r(ar_order, ma_order, kwds, expected):
+    # The steps of Brockwell and Davis (2016), section 5.1.4, with lm and filter in
+    # R, see results/results_hr_orders.R. The last value is sigma2. No package is
+    # known to have the third step, the default here.
+    initial_ar_order = 23 if ma_order == 2 else 22
+    params = hannan_rissanen(
+        lake.copy(),
+        ar_order=ar_order,
+        ma_order=ma_order,
+        initial_ar_order=initial_ar_order,
+        **kwds,
+    ).parameters.params
+    assert_allclose(params, expected, rtol=1e-8)
+
+
 def test_initial_order():
     endog = np.arange(20) * 1.0
     with pytest.raises(ValueError, match="initial_ar_order"):
