@@ -612,12 +612,36 @@ class TestHamiltonAR2Switch(MarkovAutoregression):
         actual = self.result.predict(probabilities=None)
         assert_allclose(actual, self.true["predict_smoothed"], atol=1e-6)
 
+    def test_predict_stata_definition(self):
+        # The other predictions of Stata are not conditional means. The
+        # prediction for regime i, yhat_i, is not divided by the probability
+        # of the regime and its weights are those of the next period,
+        #   sum_jk P(S_t+1=i, S_t=j, S_t-1=k | Y_t-1)
+        #          * E(y_t | S_t=i, S_t-1=j, S_t-2=k, Y_t-1)
+        # in place of P(S_t=i, S_t-1=j, S_t-2=k | Y_t-1), as in predict. Then
+        # they are averaged with the predicted or the filtered probabilities.
+        params = self.true["params"]
+        conditional = self.model.predict_conditional(params)
+        transition = self.result.regime_transition[..., 0]
+        filtered = np.asarray(self.result.filtered_marginal_probabilities).T
+        initial = self.model.initial_probabilities(params)
+        lagged = np.column_stack([initial, filtered[:, :-1]])
+        yhat = np.einsum(
+            "ij,jk,kt,ijkt->it", transition, transition, lagged, conditional)
+        assert_allclose(yhat[0], self.true["predict0"], atol=2e-6)
+        assert_allclose(yhat[1], self.true["predict1"], atol=2e-6)
+        predicted = transition @ lagged
+        assert_allclose(np.sum(predicted * yhat, 0),
+                        self.true["predict_predicted"], atol=2e-6)
+        assert_allclose(np.sum(filtered * yhat, 0),
+                        self.true["predict_filtered"], atol=2e-6)
+
     def test_bse(self):
         # Cannot compare middle element of bse because we estimate sigma^2
         # rather than sigma
         bse = self.result.cov_params_approx.diagonal()**0.5
         assert_allclose(bse[:4], self.true["bse_oim"][:4], atol=1e-7)
-        assert_allclose(bse[6:], self.true["bse_oim"][6:], atol=1e-7)
+        assert_allclose(bse[5:], self.true["bse_oim"][5:], atol=1e-7)
 
 
 hamilton_ar1_switch_filtered = [
@@ -891,6 +915,11 @@ class TestFilardo(MarkovAutoregression):
         assert_allclose(self.result.expected_durations,
                         self.mar_filardo[["duration0", "duration1"]].iloc[5:],
                         rtol=1e-5, atol=1e-7)
+
+    def test_regime_transition(self):
+        assert_allclose(self.result.regime_transition[0].T,
+                        self.mar_filardo[["transition_00", "transition_10"]].iloc[5:],
+                        atol=1e-6)
 
 
 class TestFilardoPandas(MarkovAutoregression):
