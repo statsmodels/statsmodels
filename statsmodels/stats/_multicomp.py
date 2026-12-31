@@ -66,11 +66,14 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import stats
-from scipy.stats import studentized_range
 
 from statsmodels.graphics import utils
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats._dunnett_t3 import _dunnett_t3
+from statsmodels.stats._studentized_range import (
+    _studentized_range_isf,
+    _studentized_range_sf,
+)
 from statsmodels.stats.oneway import _match_groups
 from statsmodels.tools._decorators import _python_scalar, _returns_python_scalars
 from statsmodels.tools._validation import array_like, float_like, string_like
@@ -343,7 +346,7 @@ class TukeyHSDResults:
             if use_attr and self._qcrit_hsd is not None:
                 q_crit = self._qcrit_hsd
             else:  # compute it
-                q_crit = studentized_range.ppf(1 - alpha, n_means, self.df_total_hsd)
+                q_crit = _studentized_range_isf(alpha, n_means, self.df_total_hsd)
             if use_attr:
                 self._qcrit_hsd = q_crit
         else:
@@ -1253,9 +1256,9 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
     st_range = np.abs(meandiffs) / std_pairs  # studentized range statistic
 
     if q_crit is None:
-        q_crit = studentized_range.ppf(1 - alpha, n_means, df_total)
+        q_crit = _studentized_range_isf(alpha, n_means, df_total)
 
-    pvalues = studentized_range.sf(st_range, n_means, df_total)
+    pvalues = _studentized_range_sf(st_range, n_means, df_total)
     # we need pvalues to be atleast_1d for iteration. see #6132
     pvalues = np.atleast_1d(pvalues)
 
