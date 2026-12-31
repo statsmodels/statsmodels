@@ -12,6 +12,10 @@ from statsmodels.stats.covariance import (
     transform_corr_normal,
 )
 
+from .results.results_covariance_tools import data as data_cov, results_r
+
+VARIABLES = ["y1", "y2", "y3", "x1", "x2"]
+
 
 @pytest.mark.parametrize("method", ["kendall", "quadrant", "spearman"])
 def test_transform_corr_normal_list(method):
@@ -257,3 +261,65 @@ def test_transform_corr_normal_spearman_var_matrix():
         for r in [0.5, 0.2]
     ]
     assert_allclose(res.var, expected, rtol=1e-5)
+
+
+@pytest.mark.parametrize("method", ["kendall", "spearman", "quadrant"])
+def test_transform_corr_normal_r(method):
+    # R ccaPP: corKendall, corSpearman and corQuadrant with consistent=FALSE and
+    # TRUE for data with ties
+    corr = np.array(results_r[f"{method}_raw"])
+    expected = results_r[f"{method}_consistent"]
+    assert_allclose(transform_corr_normal(corr, method), expected, rtol=1e-12)
+    if method != "quadrant":
+        # R copula: iTau and iRho of the normal copula
+        res = results_r["transform"]
+        assert_allclose(
+            transform_corr_normal(res["corr"], method), res[method], rtol=1e-12
+        )
+
+
+@pytest.mark.parametrize(
+    "method, rtol",
+    [
+        ("kendall", 1e-12),
+        # rtol: the variance is integrated with the default tolerance of odeint
+        ("spearman", 1e-4),
+    ],
+)
+def test_transform_corr_normal_var_influence_function(method, rtol):
+    # R: numerical integral of the squared influence function at the bivariate
+    # normal distribution, with the normal probabilities of pbivnorm
+    res = results_r["transform"]
+    rho = np.array(res["corr"])
+    if method == "spearman":
+        corr = 6 / np.pi * np.arcsin(rho / 2)
+    else:
+        corr = 2 / np.pi * np.arcsin(rho)
+    var = transform_corr_normal(corr, method, return_var=True).var
+    assert_allclose(var, res[f"var_{method}"], rtol=rtol)
+
+
+def test_corr_normal_scores_r():
+    # R rococo::gauss.cor for each pair of variables, the data have ties
+    corr = corr_normal_scores(data_cov[VARIABLES])
+    assert_allclose(corr, results_r["gauss_rank"], rtol=1e-12)
+
+
+@pytest.mark.parametrize("nobs, name", [(60, "quadrant"), (59, "quadrant_odd")])
+def test_corr_quadrant_r(nobs, name):
+    # R ccaPP::corQuadrant for each pair of variables. It divides the sum of the
+    # signs by the number of observations with neither variable at its median,
+    # corr_quadrant divides by nobs.
+    x = data_cov[VARIABLES].to_numpy()[:nobs]
+    off_median = (x != np.median(x, 0)).astype(float)
+    nobs_pairs = off_median.T @ off_median
+    assert nobs_pairs.min() < nobs
+    corr = corr_quadrant(x) * nobs / nobs_pairs
+    assert_allclose(corr, results_r[name], rtol=1e-12, atol=1e-15)  # atol for zeros
+
+
+@pytest.mark.parametrize("normalize, name", [(False, "tanh_cov"), (True, "tanh_corr")])
+def test_corr_quadrant_transform_r(normalize, name):
+    # R cov.wt(center=FALSE, method="ML") of tanh(x - median)
+    corr = corr_quadrant(data_cov[VARIABLES], transform=np.tanh, normalize=normalize)
+    assert_allclose(corr, results_r[name], rtol=1e-12)
