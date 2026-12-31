@@ -104,7 +104,11 @@ def _curve_constrained(x, idx, sign, band, pca, ks_gaussian):
         Curve value at `idx`.
     """
     x = x.reshape(1, -1)
-    pdf = ks_gaussian.pdf(x)
+    # The product of Gaussian kernels of ks_gaussian.pdf, which is too slow for
+    # the number of evaluations of the search
+    bw = ks_gaussian.bw
+    u = (ks_gaussian.data - x) / bw
+    pdf = np.exp(-0.5 * np.sum(u**2, axis=1)).mean() / np.prod(np.sqrt(2 * np.pi) * bw)
     if band[0] < pdf < band[1]:
         value = sign * _inverse_transform(pca, x)[0][idx]
     else:
@@ -210,20 +214,31 @@ def _min_max_band(args):
     """
     idx, (band, pca, bounds, ks_gaussian, use_brute, rng) = args
     if not use_brute:
-        max_ = differential_evolution(
-            _curve_constrained,
-            bounds=bounds,
-            args=(idx, -1, band, pca, ks_gaussian),
-            maxiter=7,
-            **{SEED_RNG: rng},
-        ).x
-        min_ = differential_evolution(
-            _curve_constrained,
-            bounds=bounds,
-            args=(idx, 1, band, pca, ks_gaussian),
-            maxiter=7,
-            **{SEED_RNG: rng},
-        ).x
+        values = pca.project()[:, idx]
+        pdf = ks_gaussian.pdf(pca.factors)
+        inside = (band[0] < pdf) & (pdf < band[1])
+
+        def search(sign):
+            # Starting with the most extreme curve of the data in the region
+            # ensures that the population is not entirely outside of it, where
+            # the search would stop at once.
+            best = np.argmin(np.where(inside, sign * values, np.inf))
+            return differential_evolution(
+                _curve_constrained,
+                bounds=bounds,
+                args=(idx, sign, band, pca, ks_gaussian),
+                # best2bin is less likely than the default to stop at a local
+                # extremum of a region that is not convex
+                strategy="best2bin",
+                maxiter=100,
+                tol=0,
+                atol=1e-4 * np.ptp(values),
+                x0=pca.factors[best],
+                **{SEED_RNG: rng},
+            ).x
+
+        max_ = search(-1)
+        min_ = search(1)
     else:
         max_ = brute(
             _curve_constrained,
@@ -417,7 +432,15 @@ def hdrboxplot(
     its contours.
 
     Finally, using these contours, the different quantiles can be extracted
-    along with the median curve and the outliers.
+    along with the median curve and the outliers. The limits of a quantile band
+    are the extrema of the curves over the region bounded by the contour, which
+    are found by a numerical search.
+
+    .. versionchanged:: 0.16.0
+
+       The quantile bands are wider and depend much less on `rng`. The search
+       by differential evolution stopped early, inside the region, and was
+       restricted to the range of the component scores.
 
     Steps to produce the HDR boxplot include:
 
@@ -533,6 +556,12 @@ def hdrboxplot(
         for i in range(n_quantiles)
     ]
 
+    # The region with a density above a level can extend beyond the scores, by
+    # at most the distance at which a single Gaussian kernel is below the level
+    kernel_max = np.prod(1 / (np.sqrt(2 * np.pi) * ks_gaussian.bw))
+    radius = ks_gaussian.bw * np.sqrt(2 * np.log(kernel_max / min(pvalues)))
+    band_bounds = bounds if use_brute else bounds + np.outer(radius, [-1, 1])
+
     # Find mean, outliers curves
     if not use_brute:
         median = differential_evolution(
@@ -589,7 +618,7 @@ def hdrboxplot(
             max_pdf = 1e6
         band = [min_pdf, max_pdf]
 
-        shared = (band, pca, bounds, ks_gaussian, use_brute, rng)
+        shared = (band, pca, band_bounds, ks_gaussian, use_brute, rng)
         if n_jobs == 1:
             # Each task gets its own copy of the shared arguments, as each
             # task in a pool does, so the results do not depend on n_jobs.
