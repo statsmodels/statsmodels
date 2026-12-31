@@ -4064,29 +4064,64 @@ def test_em_update_no_switching_coefficients():
     assert_allclose(actual[5], resid @ resid / nobs, rtol=1e-10)
 
 
-def test_em_update_mixed_switching():
-    # Switching constant and non-switching exog. The EM update first fits
-    # the non-switching coefficients by OLS on their own regressors, then the
-    # switching ones by weighted least squares on what is left. (This is the
-    # exact M-step only if the two sets of regressors are orthogonal.)
+@pytest.mark.parametrize("switching_variance", [False, True])
+@pytest.mark.parametrize(
+    "switching_trend, switching_exog",
+    [(True, False), (False, True), (False, False), (True, [True, False])],
+    ids=["trend", "exog", "none", "one-exog"],
+)
+def test_em_update_mixed_switching(
+    switching_trend, switching_exog, switching_variance
+):
+    # The M-step for the coefficients is weighted least squares of all regimes
+    # together: a row for each observation and regime, weighted with the
+    # smoothed probability (and divided by the variance of the regime), a
+    # column for each coefficient that does not switch and one for each regime
+    # for those that do. The coefficients that do not switch used to be
+    # estimated by least squares of endog on their columns alone, which is the
+    # M-step only if the two sets of columns are orthogonal.
     endog, exog = two_regime_data()
     nobs = endog.shape[0]
     mod = markov_regression.MarkovRegression(
-        endog, k_regimes=2, exog=exog, switching_exog=False
+        endog,
+        k_regimes=2,
+        exog=exog,
+        switching_trend=switching_trend,
+        switching_exog=switching_exog,
+        switching_variance=switching_variance,
     )
-    params = np.r_[0.9, 0.2, 0.5, 2.0, 0.3, -0.2, 1.2]
+    switching = np.array(mod.switching_coeffs)
+    coefficients = np.array([[0.5, 0.4, -0.3], [2.0, 0.4, -0.3]])
+    variance = np.array([1.0, 2.0] if switching_variance else [1.5])
+    params = mod.start_params
+    params[mod.parameters["regime_transition"]] = [0.9, 0.2]
+    for i in range(2):
+        coefficients[i, ~switching] = coefficients[0, ~switching]
+        params[mod.parameters[i, "exog"]] = coefficients[i]
+    params[mod.parameters["variance"]] = variance
 
     actual = em_update(mod, params)
-    weights = mod.smooth(params).smoothed_marginal_probabilities.T
-    beta = np.linalg.lstsq(exog, endog, rcond=None)[0]
-    remainder = endog - exog @ beta
-    const = np.array([np.sum(w * remainder) / np.sum(w) for w in weights])
-    sigma2 = sum(
-        np.sum(w * (remainder - c) ** 2) for w, c in zip(weights, const, strict=True)
+
+    probs = mod.smooth(params).smoothed_marginal_probabilities.T
+    design = np.column_stack([np.ones(nobs), exog])
+    fixed = design[:, ~switching]
+    columns = np.vstack(
+        [np.hstack([fixed, np.kron(row, design[:, switching])]) for row in np.eye(2)]
     )
-    assert_allclose(actual[2:4], const, rtol=1e-10)
-    assert_allclose(actual[4:6], beta, rtol=1e-10)
-    assert_allclose(actual[6], sigma2 / nobs, rtol=1e-10)
+    weights = probs / variance[:, None] if switching_variance else probs
+    beta = wls(np.tile(endog, 2), columns, weights.ravel())
+    n_fixed = fixed.shape[1]
+    desired = np.zeros((2, 3))
+    desired[:, ~switching] = beta[:n_fixed]
+    desired[:, switching] = beta[n_fixed:].reshape(2, switching.sum())
+    resid = endog - desired @ design.T
+    if switching_variance:
+        sigma2 = (probs * resid**2).sum(1) / probs.sum(1)
+    else:
+        sigma2 = [(probs * resid**2).sum() / nobs]
+    for i in range(2):
+        assert_allclose(actual[mod.parameters[i, "exog"]], desired[i], rtol=1e-10)
+    assert_allclose(actual[mod.parameters["variance"]], sigma2, rtol=1e-10)
 
 
 def test_em_update_switching_variance():
@@ -4753,3 +4788,25 @@ def test_t_test():
     wald = res.wald_test("const[0] = const[1]", scalar=True)
     assert_allclose(test.statistic**2, wald.statistic)
     assert_allclose(test.pvalue, wald.pvalue)
+
+
+def test_fit_nonswitching_exog_maximum():
+    # With switching_exog=False the EM steps of fit used to move the slope
+    # from near its estimate to that of a regression without the constant, so
+    # that the optimizer stopped at a log-likelihood about 70 points too low
+    rng = np.random.default_rng(20261231)
+    nobs = 200
+    regime = (np.arange(nobs) // 40) % 2
+    exog = 3 + 2 * rng.standard_normal(nobs)
+    endog = np.where(regime == 0, 5.0, 8.0) + 1.5 * exog + rng.standard_normal(nobs)
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=2, exog=exog, switching_exog=False
+    )
+    # p[0->0], p[1->0], the two constants, the slope and the variance used to
+    # simulate the data
+    truth = np.r_[0.975, 0.025, 5.0, 8.0, 1.5, 1.0]
+
+    res = mod.fit(start_params=truth, disp=False)
+
+    assert res.llf >= mod.loglike(truth)
+    assert_allclose(res.params[2:5], truth[2:5], rtol=0.15)

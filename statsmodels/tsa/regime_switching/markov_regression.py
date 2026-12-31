@@ -289,8 +289,15 @@ class MarkovRegression(markov_switching.MarkovSwitching):
         # Regression coefficients
         coeffs = None
         if self._k_exog > 0:
-            coeffs = self._em_exog(result, self.endog, self.exog,
-                                   self.parameters.switching["exog"], tmp)
+            switching = self.parameters.switching["exog"]
+            weights = tmp
+            if self.switching_variance and not np.all(switching):
+                # The regimes are pooled to estimate the coefficients that do
+                # not switch, so each one is weighted by its variance
+                weights = tmp / np.sqrt(
+                    params0[self.parameters["variance"]])[:, None]
+            coeffs = self._em_exog(
+                result, self.endog, self.exog, switching, weights)
             for i in range(self.k_regimes):
                 params1[self.parameters[i, "exog"]] = coeffs[i]
 
@@ -328,25 +335,30 @@ class MarkovRegression(markov_switching.MarkovSwitching):
         """EM step for regression coefficients"""
         k_exog = exog.shape[1]
         coeffs = np.zeros((self.k_regimes, k_exog))
+        if tmp is None:
+            tmp = np.sqrt(result.smoothed_marginal_probabilities)
 
-        # First, estimate non-switching coefficients
-        if not np.all(switching):
-            nonswitching_exog = exog[:, ~switching]
-            nonswitching_coeffs = (
-                np.dot(np.linalg.pinv(nonswitching_exog), endog))
-            coeffs[:, ~switching] = nonswitching_coeffs
-            endog = endog - np.dot(nonswitching_exog, nonswitching_coeffs)
-
-        # Next, get switching coefficients
-        if np.any(switching):
+        if np.all(switching):
             switching_exog = exog[:, switching]
-            if tmp is None:
-                tmp = np.sqrt(result.smoothed_marginal_probabilities)
             for i in range(self.k_regimes):
                 tmp_endog = tmp[i] * endog
                 tmp_exog = tmp[i][:, np.newaxis] * switching_exog
-                coeffs[i, switching] = (
-                    np.dot(np.linalg.pinv(tmp_exog), tmp_endog))
+                coeffs[i] = np.dot(np.linalg.pinv(tmp_exog), tmp_endog)
+        else:
+            # The coefficients that do not switch are estimated together with
+            # those that do, by weighted least squares with a block of rows
+            # for each regime
+            n_fixed = np.sum(~switching)
+            indicators = np.eye(self.k_regimes)
+            design = np.vstack([
+                tmp[i][:, np.newaxis] * np.hstack(
+                    [exog[:, ~switching],
+                     np.kron(indicators[i], exog[:, switching])])
+                for i in range(self.k_regimes)])
+            beta = np.dot(np.linalg.pinv(design), np.ravel(tmp * endog))
+            coeffs[:, ~switching] = beta[:n_fixed]
+            coeffs[:, switching] = beta[n_fixed:].reshape(
+                self.k_regimes, np.sum(switching))
 
         return coeffs
 

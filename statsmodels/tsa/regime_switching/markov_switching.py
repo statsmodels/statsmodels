@@ -1452,6 +1452,15 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
                the current regime, so the parameters after the EM steps (also
                those of ``search_iter``), and the estimates that the optimizer
                reaches from them, can change.
+
+            .. versionchanged:: 0.16.0
+
+               The EM step of `MarkovRegression` and `MarkovAutoregression`
+               estimates the regression coefficients that do not switch
+               together with those that do. It estimated them without the
+               others, so that in models with, for example,
+               ``switching_exog=False`` the optimizer could stop far from the
+               maximum.
         search_reps : int, optional
             Number of randomly drawn search parameters that are drawn around
             `start_params` to try and improve starting parameters. Default is
