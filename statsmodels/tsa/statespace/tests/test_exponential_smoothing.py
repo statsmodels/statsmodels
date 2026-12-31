@@ -1035,6 +1035,42 @@ def known_initial_state_results(endog):
     return mod.filter([0.5, 0.1])
 
 
+def _elec_equip():
+    from statsmodels.datasets import elec_equip
+
+    return elec_equip.load_pandas().data.iloc[:120, 0].to_numpy()
+
+
+@pytest.mark.parametrize("return_params", [False, True])
+@pytest.mark.parametrize("trend, sse_ets", [(False, 1071.5), (True, 941.7)])
+def test_fit_seasonal_second_start(trend, sse_ets, return_params):
+    # From the default start alone, the seasonal smoothing parameter ends at
+    # its lower bound, with a sum of squared errors of about 1200. sse_ets is
+    # that of forecast::ets 9.1.0 (R 4.6.2), ANA and AAA, for the same data
+    y = _elec_equip()
+    mod = ExponentialSmoothing(y, trend=trend, seasonal=12)
+    res = mod.fit(disp=False, return_params=return_params)
+    params = res if return_params else res.params
+    assert mod.filter(params).sse < sse_ets
+
+    # A start that is given is the only one
+    res = mod.fit(mod.start_params, disp=False)
+    assert res.sse > sse_ets
+
+
+def test_fit_seasonal_second_start_fixed_params():
+    y = _elec_equip()
+    mod = ExponentialSmoothing(y, seasonal=12)
+    with mod.fix_params({"smoothing_level": 0.5}):
+        res = mod.fit(disp=False)
+        start = mod.start_params
+        res_default = mod.fit(start, includes_fixed=True, disp=False)
+        start[1] = 0.3
+        res_second = mod.fit(start, includes_fixed=True, disp=False)
+    assert res.params[0] == 0.5
+    assert_allclose(res.llf, max(res_default.llf, res_second.llf), rtol=1e-12)
+
+
 @pytest.mark.parametrize("method", ["append", "extend", "apply"])
 @pytest.mark.parametrize("seasonals", [[2, -1, 3], [2, -1, 3, -4]])
 def test_known_initialization_new_data(method, seasonals):
