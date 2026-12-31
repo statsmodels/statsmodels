@@ -15,6 +15,7 @@ import statsmodels.robust.scale as robscale
 from statsmodels.robust.tools import scale_bias_cov_biw
 
 from .results import results_cov as res_cov
+from .results.results_robust_r import results_r
 
 cur_dir = Path(__file__).parent.resolve()
 
@@ -528,8 +529,9 @@ def test_covdetmcd():
     mod = robcov.CovDetMCD(dta_hbk)
     res = mod.fit(40, maxiter_step=100)  # default is reweight=True
     assert_allclose(res.mean, mean_dmcdw_r, rtol=1e-5)
-    # R uses different trimming correction
-    # compare only shape (using trace for simplicity)
+    # robustbase before 0.99-0 used a different trimming correction, compare
+    # only shape (using trace for simplicity). test_covdetmcd_covmcd compares
+    # the covariance with a newer version.
     shape = res.cov / np.trace(res.cov)
     shape_r = cov_dmcdw_r / np.trace(cov_dmcdw_r)
     assert_allclose(shape, shape_r, rtol=1e-5)
@@ -2044,3 +2046,27 @@ def test_cov_gk_closed_form():
 def test_cov_gk_ogk_rejects_non_2d(func, data):
     with pytest.raises(ValueError, match="data must have"):
         func(data)
+
+
+@pytest.mark.parametrize("alpha", [0.5, 0.6, 0.9])
+def test_covdetmcd_covmcd(alpha):
+    # robustbase covMcd without small sample correction, h is 40, 47 and 68
+    raw_r = results_r[f"mcd_{alpha}"]
+    mod = robcov.CovDetMCD(dta_hbk)
+    h = int(raw_r["h"])
+    res = mod.fit(h)
+    assert_allclose(res.results_raw.mean, raw_r["raw_center"], rtol=1e-10)
+    assert_allclose(res.results_raw.cov.ravel(), raw_r["raw_cov"], rtol=1e-10)
+    if alpha < 0.9:
+        # Both keep the same 59 and 60 observations in the reweighting step
+        assert_allclose(res.mean, raw_r["center"], rtol=1e-10)
+        assert_allclose(res.cov.ravel(), raw_r["cov"], rtol=1e-10)
+
+    # The cutoff for the squared distances d is chi2.ppf(trim_frac) in covMcd
+    # and median(d) * chi2.ppf(trim_frac) / chi2.ppf(0.5) in CovDetMCD, which
+    # was given to covMcd as wgtFUN. For h = 68 the cutoffs keep 71 and 70.
+    for trim_frac in [0.9, 0.975, 0.99]:
+        expected = results_r[f"mcd_median_{alpha}_{trim_frac}"]
+        res = mod.fit(h, trim_frac=trim_frac)
+        assert_allclose(res.mean, expected["center"], rtol=1e-10)
+        assert_allclose(res.cov.ravel(), expected["cov"], rtol=1e-10)
