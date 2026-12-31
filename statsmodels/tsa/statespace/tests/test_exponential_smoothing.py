@@ -84,6 +84,7 @@ import pandas as pd
 import pytest
 
 from statsmodels.iolib.summary import Summary
+from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tsa.statespace.exponential_smoothing import ExponentialSmoothing
 
 current_path = Path(__file__).resolve().parent
@@ -1106,6 +1107,32 @@ def test_initial_state_pandas_without_dates():
     res = known_initial_state_results(pd.Series(np.arange(1.0, 21.0)))
     expected = pd.DataFrame([[1.5, 0.25]], columns=["level", "trend"])
     pd.testing.assert_frame_equal(res.initial_state, expected)
+
+
+@pytest.mark.parametrize("index", ["no_freq", "strings", "dates"])
+def test_initial_state_inferred_date_index(index):
+    # The initial state is labelled by the date before the sample also if the
+    # frequency of the date index of the data is inferred, or the dates are
+    # given separately. The former raised NullFrequencyError
+    dates = pd.date_range("2000-01-01", periods=20, freq="MS")
+    endog = pd.Series(np.arange(1.0, 21.0))
+    kwargs = {}
+    if index == "no_freq":
+        endog.index = pd.DatetimeIndex(dates.to_numpy())
+    elif index == "strings":
+        endog.index = dates.strftime("%Y-%m-%d")
+    else:
+        kwargs["dates"] = dates
+
+    with warnings.catch_warnings():
+        # The frequency is inferred, with a warning
+        warnings.filterwarnings(
+            "ignore", "No frequency information", ValueWarning
+        )
+        res = ExponentialSmoothing(endog, trend=True, **kwargs).fit(disp=False)
+
+    assert list(res.initial_state.index) == [pd.Timestamp("1999-12-01")]
+    assert res.forecast(1).index[0] == pd.Timestamp("2001-09-01")
 
 
 def test_summary_initial_state_numpy():
