@@ -782,6 +782,13 @@ class ProcessMLE(base.LikelihoodModel):
         The mean, scaling, and smoothing parameters are packed into
         a vector.  Use `unpack` to access the component vectors.
 
+        .. versionchanged:: 0.16.0
+
+           The log-likelihood includes the constant
+           ``-nobs / 2 * log(2 * pi)`` of the normal density, which was left
+           out before. ``llf``, ``aic`` and ``bic`` of the results change
+           accordingly.
+
         """
         mnpar, scpar, smpar, nopar = self.unpack(params)
 
@@ -799,7 +806,7 @@ class ProcessMLE(base.LikelihoodModel):
             no = np.exp(np.dot(self.exog_noise, nopar))
 
         # Get the log-likelihood
-        ll = 0.0
+        ll = -0.5 * len(resid) * np.log(2 * np.pi)
         for _, ix in self._groups_ix.items():
 
             # Get the covariance matrix for this person.
