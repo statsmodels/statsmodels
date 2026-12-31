@@ -13,6 +13,7 @@ import numpy as np
 from pandas import DataFrame, MultiIndex, Series, isnull
 
 from statsmodels.tools._decorators import cache_readonly, cache_writable
+from statsmodels.tools._lstsq import numerical_rank
 from statsmodels.tools._validation import match_by_labels, string_like
 from statsmodels.tools._validation.validation import _to_float
 import statsmodels.tools.data as data_util
@@ -257,12 +258,22 @@ class ModelData:
                 self.const_idx = None
             elif check_implicit and not hasconst:
                 # look for implicit constant
-                # Compute rank of augmented matrix
+                # Compute rank of augmented matrix. The columns are scaled, so
+                # that the column of ones is not lost next to large values
                 augmented_exog = np.column_stack(
                     (np.ones(self.exog.shape[0]), self.exog)
                 )
-                rank_augm = np.linalg.matrix_rank(augmented_exog)
-                rank_orig = np.linalg.matrix_rank(self.exog)
+                norm = np.linalg.norm(augmented_exog, axis=0)
+                augmented_exog /= np.where(norm > 0, norm, 1.0)
+                # R of the QR has the singular values of the augmented matrix,
+                # and without the first column those of exog
+                r = np.linalg.qr(augmented_exog, mode="r")
+                rank_augm = numerical_rank(
+                    np.linalg.svd(r, compute_uv=False), augmented_exog.shape
+                )
+                rank_orig = numerical_rank(
+                    np.linalg.svd(r[:, 1:], compute_uv=False), self.exog.shape
+                )
                 self.k_constant = int(rank_orig == rank_augm)
                 self.const_idx = None
             elif hasconst:
