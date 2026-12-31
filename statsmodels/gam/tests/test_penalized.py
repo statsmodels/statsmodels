@@ -6,6 +6,7 @@ Author: Josef Perktold
 """
 from statsmodels.compat.scipy import BASINHOPPING_RNG
 
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,10 +20,12 @@ from statsmodels.base._penalized import PenalizedMixin
 import statsmodels.base._penalties as smpen
 from statsmodels.discrete.discrete_model import Logit, Poisson, Probit
 from statsmodels.formula._manager import FormulaManager
+from statsmodels.gam.gam_cross_validation.cross_validators import KFold
 from statsmodels.gam.generalized_additive_model import (
     GLMGam,
     GLMGamResults,
     GLMGamResultsWrapper,
+    LogitGam,
 )
 from statsmodels.gam.smooth_basis import BSplines, CyclicCubicSplines
 from statsmodels.genmod.families import family
@@ -131,16 +134,6 @@ class TestGLMPenalizedPLS5(CheckGAMMixin):
         # edf is currently not available with PenalizedMixin
         # need correction for difference in scale denominator
         cls.covp_corrfact = 1.0025464444310588
-
-    def _test_cov_robust(self):
-        # TODO: HC0 differs from Theil sandwich, difference is large
-        res1 = self.res1
-        res2 = self.res2
-        pw = res1.model.pen_weight
-        res1 = res1.model.fit(pen_weight=pw, cov_type="HC0")
-        assert_allclose(
-            np.asarray(res1.cov_params()), res2.Ve * self.covp_corrfact, rtol=1e-4
-        )
 
 
 class TestGAM5Pirls(CheckGAMMixin):
@@ -582,10 +575,6 @@ class TestGAMMPGBS(CheckGAMMixin):
             alpha=(self.alpha0).tolist(),
         ).fit(use_t=True)
 
-    @classmethod
-    def _init(cls):
-        pass
-
     def test_edf(self):
         res1 = self.res1
         res2 = self.res2
@@ -690,6 +679,269 @@ class TestGAMMPGBS(CheckGAMMixin):
         assert_allclose(self.res1.scale, 4.7064821354391118, rtol=1e-13)
 
 
+# Comparison with mgcv at given penalty weights, with the reference values from
+# results/generate_results_gam_mgcv.R
+GAM_LINEAR = np.column_stack(
+    [
+        np.ones(len(df_autos)),
+        df_autos["fuel"] == "gas",
+        df_autos["drive"] == "fwd",
+        df_autos["drive"] == "rwd",
+    ]
+).astype(float)
+GAM_WEIGHTS = np.resize([1.0, 2.0, 3.0], len(df_autos))
+GAM_ALPHA = np.array([1e6, 1e4])
+GAM_CASES = {
+    "gaussian": (family.Gaussian(), [1e5, 1e4], {}),
+    "poisson": (family.Poisson(), GAM_ALPHA * 100, {}),
+    "binomial": (family.Binomial(), GAM_ALPHA, {}),
+    "binomial_counts": (family.Binomial(), GAM_ALPHA * 100, {}),
+    "gamma_log": (family.Gamma(family.L.Log()), GAM_ALPHA * 1000, {}),
+    "gamma_inverse": (family.Gamma(family.L.InversePower()), GAM_ALPHA * 1e5, {}),
+    "inverse_gaussian_log": (
+        family.InverseGaussian(family.L.Log()), GAM_ALPHA * 100, {}
+    ),
+    "negbin": (family.NegativeBinomial(alpha=0.1), GAM_ALPHA * 100, {}),
+    "tweedie": (
+        family.Tweedie(var_power=1.5, link=family.L.Log()), GAM_ALPHA * 100, {}
+    ),
+    "gaussian_var_weights": (
+        family.Gaussian(), [1e5, 1e4], {"var_weights": GAM_WEIGHTS}
+    ),
+    "poisson_offset": (
+        family.Poisson(),
+        GAM_ALPHA * 100,
+        {"offset": np.log(df_autos_.loc[df_autos.index, "wb"].to_numpy() / 100)},
+    ),
+    "gaussian_freq_weights": (
+        family.Gaussian(), [1e5, 1e4], {"freq_weights": GAM_WEIGHTS}
+    ),
+    "poisson_freq_weights": (
+        family.Poisson(), GAM_ALPHA * 100, {"freq_weights": GAM_WEIGHTS}
+    ),
+}
+
+
+@pytest.fixture(scope="module")
+def res_mgcv():
+    table = pd.read_csv(cur_dir / "results" / "results_gam_mgcv.csv")
+    return table.groupby(["case", "stat"])["value"].apply(np.asarray)
+
+
+def _autos_smoother():
+    return BSplines(
+        df_autos[["weight", "hp"]].to_numpy(dtype=float),
+        df=[12, 10],
+        degree=[3, 3],
+        constraints="center",
+        include_intercept=True,
+    )
+
+
+def _gam_case(case):
+    fam, alpha, kwds = GAM_CASES[case]
+    endog = df_autos["city_mpg"].to_numpy(dtype=float)
+    exog = GAM_LINEAR
+    if case == "binomial":
+        endog = (df_autos_.loc[df_autos.index, "hw_mpg"] > 30).to_numpy(dtype=float)
+        exog = GAM_LINEAR[:, :1]
+    elif case == "binomial_counts":
+        endog = np.column_stack([endog, 60 - endog])
+    return GLMGam(
+        endog, exog, smoother=_autos_smoother(), alpha=list(alpha), family=fam, **kwds
+    )
+
+
+def _information_criteria_mgcv(res, estimated_scale):
+    # mgcv counts an estimated scale as a parameter, GLM does not by default
+    dk_params = 1 if estimated_scale else 0
+    return [res.info_criteria(c, dk_params=dk_params) for c in ("aic", "bic")]
+
+
+@pytest.mark.filterwarnings("ignore:The InversePower link:")
+@pytest.mark.parametrize(
+    "case",
+    ["gaussian", "poisson", "binomial", "binomial_counts", "gamma_inverse",
+     "gaussian_var_weights", "poisson_offset"],
+)
+def test_mgcv_canonical(res_mgcv, case):
+    res2 = res_mgcv[case]
+    mod = _gam_case(case)
+    # PIRLS does not use the number of trials, newton does
+    method = "newton" if case == "binomial_counts" else "pirls"
+    res = mod.fit(method=method, tol=1e-12)
+    for name in ["params", "bse", "edf", "scale", "deviance", "gcv", "cv"]:
+        assert_allclose(getattr(res, name), res2[name], rtol=1e-8, err_msg=name)
+    assert_allclose(res.hat_matrix_diag[:5], res2["hat"], rtol=1e-8)
+    criteria = _information_criteria_mgcv(res, res2["scale_estimated"][0])
+    assert_allclose(criteria, [res2["aic"][0], res2["bic"][0]], rtol=1e-10)
+    for i in range(2):
+        # The Wald statistic of all coefficients of the smooth. The test in
+        # summary.gam has a statistic and reference distribution of lower rank.
+        wald = res.test_significance(i)
+        assert_allclose(wald.statistic, res2[f"wald{i}"], rtol=1e-8)
+        assert_allclose(wald.df_denom, res2[f"s_table{i}"][0], rtol=1e-8)
+        if f"term{i}" not in res2:
+            continue
+        # predict.gam with type="terms", and with the intercept added
+        values, se = res.partial_values(i, include_constant=False)
+        assert_allclose(values[:5], res2[f"term{i}"], rtol=1e-8)
+        assert_allclose(se[:5], res2[f"term_se{i}"], rtol=1e-8)
+        values, se = res.partial_values(i, include_constant=True)
+        assert_allclose(values[:5], res2[f"term_const{i}"], rtol=1e-8)
+        assert_allclose(se[:5], res2[f"term_const_se{i}"], rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "case", ["gamma_log", "inverse_gaussian_log", "negbin", "tweedie"]
+)
+def test_mgcv_noncanonical(res_mgcv, case):
+    res2 = res_mgcv[case]
+    res = _gam_case(case).fit(tol=1e-12)
+    assert_allclose(res.params, res2["params"], rtol=1e-8)
+    assert_allclose(res.deviance, res2["deviance"], rtol=1e-10)
+    # mgcv uses the expected information in the hat matrix
+    hat = res.get_hat_matrix_diag(observed=False)
+    assert_allclose(hat[:5], res2["hat"], rtol=1e-8)
+    edf = hat.sum()
+    assert_allclose(edf, res2["edf"].sum(), rtol=1e-8)
+    # The estimated scale depends on edf. Use the scale for this edf.
+    nobs = len(hat)
+    scale = 1.0
+    if res2["scale_estimated"][0]:
+        scale = np.sum(res.resid_pearson**2) / (nobs - edf)
+    assert_allclose(scale, res2["scale"], rtol=1e-8)
+    assert_allclose(res.bse * np.sqrt(scale / res.scale), res2["bse"], rtol=1e-8)
+
+
+@pytest.mark.parametrize("case", ["gaussian_freq_weights", "poisson_freq_weights"])
+def test_mgcv_freq_weights(res_mgcv, case):
+    # mgcv with replicated rows. The centering of the bases differs, and so do
+    # the parameters, but not the fit.
+    res2 = res_mgcv[case]
+    res = _gam_case(case).fit(tol=1e-12)
+    pred = res.get_prediction(which="linear")
+    assert_allclose(pred.predicted[:5], res2["linpred"], rtol=1e-8)
+    assert_allclose(pred.se[:5], res2["linpred_se"], rtol=1e-8)
+    assert_allclose(res.edf.sum(), res2["edf"].sum(), rtol=1e-8)
+    for name in ["scale", "deviance", "gcv"]:
+        assert_allclose(getattr(res, name), res2[name], rtol=1e-8, err_msg=name)
+    criteria = _information_criteria_mgcv(res, res2["scale_estimated"][0])
+    assert_allclose(criteria, [res2["aic"][0], res2["bic"][0]], rtol=1e-10)
+
+
+@pytest.mark.filterwarnings("ignore:The InversePower link:")
+def test_mgcv_scale_deviance(res_mgcv):
+    res2 = res_mgcv["gamma_inverse"]
+    res = _gam_case("gamma_inverse").fit(scale="dev", tol=1e-12)
+    assert_allclose(res.scale, res2["scale_dev"], rtol=1e-8)
+    assert_allclose(res.bse, res2["bse_dev"], rtol=1e-8)
+
+
+@pytest.mark.filterwarnings("ignore:The InversePower link:")
+@pytest.mark.parametrize("case", ["gaussian", "poisson", "binomial", "gamma_inverse"])
+def test_mgcv_hc0(res_mgcv, case):
+    mod = _gam_case(case)
+    res = mod.fit(cov_type="HC0", tol=1e-12)
+    # score_obs subtracts grad / nobs, with the gradient of the penalty, from
+    # the score of each observation. At the estimate this centers the scores.
+    # mgcv uses the scores without the penalty, which adds grad grad' / nobs
+    # to the inner matrix of the sandwich.
+    grad = mod.pen_weight * mod.penal.deriv(np.asarray(res.params))
+    diff = res.normalized_cov_params @ grad
+    bse = np.sqrt(res.bse**2 + diff**2 / len(mod.endog))
+    assert_allclose(bse, res_mgcv[case]["bse_hc0"], rtol=1e-7)
+
+
+def test_logitgam_mgcv(res_mgcv):
+    res2 = res_mgcv["logitgam"]
+    x = df_autos["hp"].to_numpy(dtype=float)
+    smoother = BSplines(x, df=[10], degree=[3], include_intercept=True)
+    endog = (df_autos_.loc[df_autos.index, "hw_mpg"] > 30).to_numpy(dtype=float)
+    res = LogitGam(endog, smoother, alpha=1e3).fit(method="newton", disp=0)
+    assert_allclose(res.params, res2["params"], rtol=1e-7)
+    assert_allclose(res.bse, res2["bse"], rtol=1e-7)
+    assert_allclose(res.predict()[:5], res2["fitted"], rtol=1e-7)
+    # llf is the penalized log-likelihood
+    penalty = 1e3 * res.params @ smoother.smoothers[0].cov_der2 @ res.params
+    assert_allclose(res.llf + penalty, res2["llf"], rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "fam, criterion",
+    [("gaussian", crit) for crit in ("aic", "gcv", "cv")]
+    + [("poisson", crit) for crit in ("aic", "bic", "gcv", "cv")],
+)
+def test_select_penweight_mgcv(res_mgcv, fam, criterion):
+    # reference: minimum over alpha of the criterion computed from mgcv fits
+    # (for gcv equal to the smoothing parameter that mgcv selects)
+    data = df_autos_.loc[df_autos.index].dropna(subset=["price"])
+    endog = np.round(data["price"].to_numpy() / 1000)
+    knots = _autos_smoother().smoothers[1].knots
+    smoother = BSplines(
+        data["hp"].to_numpy(dtype=float),
+        df=[10],
+        degree=[3],
+        constraints="center",
+        include_intercept=True,
+        knot_kwds=[{"all_knots": knots}],
+    )
+    fam_class = {"gaussian": family.Gaussian, "poisson": family.Poisson}[fam]
+    mod = GLMGam(
+        endog, np.ones((len(endog), 1)), smoother=smoother, family=fam_class()
+    )
+    alpha2, value2 = res_mgcv[f"select_{fam}"][criterion]
+    # bic has a second, local minimum with a larger bic at alpha=1.3e5, start
+    # on the side of the global minimum
+    start_params = np.array([1e7]) if criterion == "bic" else None
+    alpha, _, history = mod.select_penweight(
+        criterion, method="nm", start_params=start_params, disp=0
+    )
+    value = min(history["criterion"])
+    if fam == "gaussian" and criterion == "aic":
+        value += 2  # mgcv counts the scale
+    assert_allclose(value, value2, rtol=1e-10)
+    # the criterion is flat at the minimum
+    assert_allclose(alpha, alpha2, rtol=5e-4)
+
+
+@pytest.mark.parametrize("fam", ["gaussian", "poisson"])
+def test_kfold_mgcv(res_mgcv, fam):
+    from statsmodels.gam.gam_cross_validation.gam_cross_validation import (
+        MultivariateGAMCVPath,
+    )
+
+    # reference: mgcv fits without each fold, with the same knots
+    res2 = res_mgcv[f"kfold_{fam}"]
+    fam_class = {"gaussian": family.Gaussian, "poisson": family.Poisson}[fam]
+    scale = {"gaussian": 1, "poisson": 1000}[fam]
+    alphas = [np.array([1e5, 1e7]) * scale, np.array([1e2, 1e4, 1e6]) * scale]
+
+    def cost(endog, predicted):
+        return np.linalg.norm(endog - predicted) / len(endog)
+
+    path = MultivariateGAMCVPath(
+        _autos_smoother(),
+        alphas,
+        partial(GLMGam, family=fam_class()),
+        cost,
+        df_autos["city_mpg"].to_numpy(dtype=float),
+        GAM_LINEAR,
+        KFold(4),
+    ).fit(tol=1e-12)
+    assert_allclose(path.cv_error, res2["cv_error"], rtol=1e-8)
+    assert_allclose(path.cv_std, res2["cv_std"], rtol=1e-8)
+    assert path.alpha_cv == path.alphas_grid[np.argmin(res2["cv_error"])]
+    if fam == "gaussian":
+        # select_penweight_kfold does not pass the family to the fits
+        mod = GLMGam(
+            df_autos["city_mpg"], GAM_LINEAR, smoother=_autos_smoother()
+        )
+        alpha, res = mod.select_penweight_kfold(alphas=alphas, cv_iterator=KFold(4))
+        assert_allclose(res.cv_error, res2["cv_error"], rtol=1e-8)
+        assert alpha == path.alpha_cv
+
+
 class TestGAMMPGBSPoisson(CheckGAMMixin):
     # This has matching results from mgcv
 
@@ -734,10 +986,6 @@ class TestGAMMPGBSPoisson(CheckGAMMixin):
         cls.rtol_fitted = 1e-8
         cls.covp_corrfact = 1  # not needed
 
-    @classmethod
-    def _init(cls):
-        pass
-
     def test_edf(self):
         res1 = self.res1
         res2 = self.res2
@@ -747,6 +995,15 @@ class TestGAMMPGBSPoisson(CheckGAMMixin):
         assert_allclose(res1.aic, res2.aic, rtol=1e-8)
         assert_allclose(res1.deviance, res2.deviance, rtol=1e-8)
         assert_allclose(res1.df_resid, res2.residual_df, rtol=1e-8)
+
+    def test_gcv(self):
+        # GCV score of the deviance, n * deviance / (n - edf)**2, from mgcv
+        # 1.9.4 with the same knots and smoothing parameters sp,
+        # gam(city.mpg ~ fuel + drive + s(weight, bs="bs", k=12)
+        #     + s(hp, bs="bs", k=10), family=quasipoisson, sp=sp),
+        # and the same with family=poisson, scale=-1, method="GCV.Cp".
+        # Before, gcv was 1 / (1 - edf / n) = 1.0423, without the residuals.
+        assert_allclose(self.res1.gcv, 0.201072354646362, rtol=1e-7)
 
     def test_smooth(self):
         res1 = self.res1

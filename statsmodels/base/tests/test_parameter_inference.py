@@ -4,6 +4,7 @@ criteria for misspecified models in statsmodels.base._parameter_inference,
 through the results methods of GLM and of the discrete models.
 """
 
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -21,6 +22,7 @@ from statsmodels.discrete.discrete_model import (
 )
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
+import statsmodels.genmod.tests.results as genmod_results
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.tools.numdiff import approx_fprime, approx_hess3
 from statsmodels.tools.tools import add_constant
@@ -147,6 +149,57 @@ def test_score_test_probit_observed(route, observed):
     assert_equal(st.k_constraint, 2)
 
 
+# Score tests in R 4.6.2 for adding ptl, ht and ui to age, lwt and smoke in the
+# birth weight data, from stats/tests/results/generate_results_score_moment_tests.R
+# "separate" is statmod::glm.scoretest, "centered" survey::svyscoretest,
+# "uncentered" mmmgee::mmmgee.test with one observation per cluster, and "observed"
+# uses the numerical Hessian of the log-likelihood.
+RESULTS_LBW_SCORE = {
+    "poisson": {
+        "separate": [-0.646810000774622, -1.48566594275162, -0.476080198986076],
+        "centered": (2.34780057564988, 0.503425483420878),
+        "uncentered": (2.33117644362523, 0.506574652519414),
+    },
+    "probit": {
+        "separate": [2.14668099856216, 2.8654365872824, 1.8415867913519],
+        "centered": (11.5603991899499, 0.00905127660509935),
+        "uncentered": (10.9486423943901, 0.012006851921916),
+        "observed": 14.0899924683913,
+    },
+}
+
+
+@pytest.mark.parametrize("case", ["poisson", "probit"])
+def test_score_test_options_r(case):
+    path = Path(genmod_results.__file__).parent / "stata_lbw_glm.csv"
+    data = pd.read_csv(path)
+    exog = add_constant(data[["age", "lwt", "smoke"]])
+    extra = data[["ptl", "ht", "ui"]]
+    if case == "poisson":
+        mod = GLM(data["ftv"], exog, family=families.Poisson())
+    else:
+        family = families.Binomial(link=families.links.Probit())
+        mod = GLM(data["low"], exog, family=family)
+    res = mod.fit(tol=1e-14)
+    expected = RESULTS_LBW_SCORE[case]
+
+    # the functions in R use the expected information
+    st = res.score_test(exog_extra=extra, hypothesis="separate", observed=False)
+    # rtol: glm in R uses the weights of the iteration before the last
+    assert_allclose(st.statistic[-3:], expected["separate"], rtol=5e-7)
+    assert_allclose(
+        st.pvalue[-3:], 2 * stats.norm.sf(np.abs(expected["separate"])), rtol=5e-6
+    )
+    for demean, key in [(True, "centered"), (False, "uncentered")]:
+        st = res.score_test(
+            exog_extra=extra, cov_type="HC0", demean=demean, observed=False
+        )
+        assert_allclose((st.statistic, st.pvalue), expected[key], rtol=1e-9)
+    if case == "probit":
+        st = res.score_test(exog_extra=extra, observed=True)
+        assert_allclose(st.statistic, expected["observed"], rtol=1e-8)
+
+
 def test_score_test_gaussian_closed_form():
     # For the Gaussian family with the scale estimated in the restricted
     # model, the score statistic for omitted variables is
@@ -240,9 +293,9 @@ def test_score_test_separate_constrained(poisson_data):
     res_c1 = mod_full.fit_constrained("x1 - x2 = 0")
     st1 = res_c1.score_test(hypothesis="separate")
     st_joint = res_c1.score_test()
-    assert_allclose(st1.statistic[1:3] ** 2, st_joint.statistic[0], rtol=1e-10)
+    assert_allclose(st1.statistic[1:3] ** 2, st_joint.statistic, rtol=1e-10)
     assert_allclose(st1.statistic[1], -st1.statistic[2], rtol=1e-10)
-    assert_allclose(st1.pvalue[1:3], st_joint.pvalue[0], rtol=1e-9)
+    assert_allclose(st1.pvalue[1:3], st_joint.pvalue, rtol=1e-9)
 
 
 def test_score_test_separate_in_span(poisson_data):
@@ -548,6 +601,28 @@ def test_score_test_generalized_poisson_array(poisson_data, hypothesis):
         score = mod_full.score(params)
         expected = -score @ np.linalg.solve(mod_full.hessian(params), score)
         assert_allclose(st.statistic, expected, rtol=1e-8)
+
+
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
+@pytest.mark.parametrize("k_extra", [1, 2])
+def test_score_test_joint_float(poisson_data, k_extra, cov_type):
+    # the joint test has one statistic, a float for each cov_type
+    endog, exog, extra = poisson_data
+    demean = None if cov_type == "nonrobust" else False
+    results = [
+        Poisson(endog, exog).fit(disp=0),
+        GLM(endog, exog, family=families.Poisson()).fit(),
+    ]
+    for res in results:
+        st = res.score_test(exog_extra=extra[:, :k_extra], cov_type=cov_type, demean=demean)
+        assert type(st.statistic) is float
+        assert type(st.pvalue) is float
+        assert type(st.k_constraint) is int
+    stat, pvalue, _ = results[1].model.score_test(
+        results[1].params, exog_extra=extra[:, :k_extra]
+    )
+    assert type(stat) is float
+    assert type(pvalue) is float
 
 
 def test_score_test_errors(poisson_data):

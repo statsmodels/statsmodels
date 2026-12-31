@@ -8,20 +8,25 @@ Lütkepohl (2005) New Introduction to Multiple Time Series Analysis
 
 from statsmodels.compat.pandas import deprecate_kwarg
 
+from copy import copy
 import warnings
 
 import numpy as np
 import numpy.linalg as npl
 from numpy.linalg import slogdet
+from pandas import MultiIndex
 
+from statsmodels.base.data import PandasData
+import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import dict_like, int_like, string_like
 from statsmodels.tools.numdiff import approx_hess
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     HessianInversionWarning,
+    _stacklevel_outside_statsmodels,
 )
-from statsmodels.tools.validation import dict_like, string_like
 import statsmodels.tsa.base.tsa_model as tsbase
 import statsmodels.tsa.tsatools as tsa
 from statsmodels.tsa.vector_ar import util
@@ -32,6 +37,7 @@ from statsmodels.tsa.vector_ar.var_model import (
     VAR,
     VARProcess,
     VARResults,
+    VARResultsWrapper,
     forecast,
 )
 
@@ -186,6 +192,12 @@ class SVAR(tsbase.TimeSeriesModel):
         maxlags : int, optional
             The number of lags of the VAR, 1 if not given. If `ic` is given,
             the maximum number of lags to check for order selection.
+
+            .. versionchanged:: 0.16.0
+
+               A value that is not an integer, for example True or 2.5, raises a
+               TypeError. A float with an integral value, for example 2.0, is
+               used as an integer.
         method : {'ols'}, optional
             Estimation method to use
 
@@ -234,10 +246,15 @@ class SVAR(tsbase.TimeSeriesModel):
             The optimizer that maximizes the log-likelihood of the structural
             parameters, see the method argument of
             statsmodels.base.model.LikelihoodModel.fit. The default is
-            'bfgs'. The tolerances of 'nm' are absolute (``xtol`` and
-            ``ftol`` are 1e-4 by default), so with small entries in A or B
-            it can stop short of the maximum while reporting convergence.
-            `solver_kwargs` passes such options to the optimizer.
+            'bfgs'. The estimates of any other solver are the start values
+            of a final 'bfgs' fit, which moves them to the maximum if the
+            solver stopped short of it.
+
+            .. versionchanged:: 0.16.0
+
+               The final 'bfgs' fit was added. 'nm', 'ncg' and 'powell' could
+               report convergence far from the maximum, since their
+               tolerances are not relative to the entries of A and B.
         override : bool, optional
             If True, returns estimates of A and B without checking
             order or rank condition
@@ -302,7 +319,7 @@ class SVAR(tsbase.TimeSeriesModel):
                 'Values other than "ols" are deprecated and will raise a '
                 "ValueError after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if s_method is not None and not (
             isinstance(s_method, str) and s_method.lower() == "mle"
@@ -313,14 +330,14 @@ class SVAR(tsbase.TimeSeriesModel):
                 'than "mle" are deprecated and will raise a ValueError after '
                 "statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if maxfun is not None:
             warnings.warn(
                 "maxfun is ignored and deprecated, and will be removed after "
                 "statsmodels 0.18 is released. Use maxiter.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         solver_kwargs = dict_like(solver_kwargs, "solver_kwargs", optional=True) or {}
         reserved = sorted(
@@ -332,6 +349,9 @@ class SVAR(tsbase.TimeSeriesModel):
                 "fit sets start_params (from A_guess and B_guess), method "
                 "(solver), maxiter and disp."
             )
+        # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
+        # and overflows there
+        maxlags = int_like(maxlags, "maxlags", optional=True)
         lags = maxlags
         if ic is not None:
             selections = VAR(self.endog).select_order(maxlags=maxlags, trend=trend)
@@ -464,7 +484,20 @@ class SVAR(tsbase.TimeSeriesModel):
         A_mask = self.A_mask
         B_mask = self.B_mask
 
-        return SVARResults(
+        model = self
+        labelled = isinstance(self.data, PandasData)
+        if labelled:
+            # The names of the parameters depend on the lags and the trend of
+            # this fit, so the results get a copy of the model, as in VAR
+            model = copy(self)
+            model.data = copy(self.data)
+            model.data._cache = self.data._cache.copy()
+            model.data.xnames = util.make_lag_names(self.endog_names, lags, k_trend)
+            model.data.cov_names = MultiIndex.from_product(
+                (model.data.xnames, model.data.ynames)
+            )
+
+        results = SVARResults(
             y,
             z,
             var_params,
@@ -473,12 +506,13 @@ class SVAR(tsbase.TimeSeriesModel):
             names=self.endog_names,
             trend=trend,
             dates=self.data.dates,
-            model=self,
+            model=model,
             A=A,
             B=B,
             A_mask=A_mask,
             B_mask=B_mask,
         )
+        return SVARResultsWrapper(results) if labelled else results
 
     def loglike(self, params):
         """
@@ -511,7 +545,6 @@ class SVAR(tsbase.TimeSeriesModel):
            such models were wrong.
         """
 
-        # TODO: this does not look robust if A or B is None
         A = self.A.copy()
         B = self.B.copy()
         A_mask = self.A_mask
@@ -658,9 +691,23 @@ class SVAR(tsbase.TimeSeriesModel):
         else:  # TODO: change to a warning?
             print("Order/rank conditions have not been checked")
 
+        if solver != "bfgs":
+            # Other solvers can stop short of the maximum and report
+            # convergence. Their estimates are the start values of bfgs, which
+            # uses the analytical score and issues the warnings.
+            first = {"skip_hessian": True, "warn_convergence": False}
+            mlefit = super().fit(
+                start_params=start_params,
+                method=solver,
+                maxiter=maxiter,
+                disp=False,
+                **{**solver_kwargs, **first},
+            )
+            start_params = mlefit.params
+            solver_kwargs = {k: v for k, v in solver_kwargs.items() if k in first}
         mlefit = super().fit(
             start_params=start_params,
-            method=solver,
+            method="bfgs",
             maxiter=maxiter,
             disp=False,
             **solver_kwargs,
@@ -1000,6 +1047,21 @@ class SVARResults(SVARProcess, VARResults):
     stderr : ndarray
     trendorder : int or None
     tvalues : ndarray
+
+    Notes
+    -----
+    With pandas data, the results of `SVAR.fit` are labelled as those of
+    ``VAR``: `params` and its statistics are DataFrames with the names of the
+    regressors and of the equations, `resid` and `fittedvalues` have the row
+    labels of the data, and `sigma_u`, `A`, `B`, `A_solve` and `B_solve` are
+    DataFrames with the names of the variables on both axes. The arrays
+    `A_mask` and `B_mask` are not labelled.
+
+    .. versionchanged:: 0.16.0
+
+       With pandas data, these results are Series or DataFrames. They were
+       arrays. Use ``iloc`` to select by position, and ``np.asarray(A)[A_mask]``
+       for the estimated entries of `A`.
     """
 
     _model_type = "SVAR"
@@ -1091,8 +1153,8 @@ class SVARResults(SVARProcess, VARResults):
 
         A square ndarray with a row and a column for each entry of A and B
         marked "E", in the order of the parameters of `SVAR.loglike`: those
-        of A and then those of B, each in row-major order (``A[A_mask]``
-        and ``B[B_mask]``).
+        of A and then those of B, each in row-major order
+        (``np.asarray(A)[A_mask]`` and ``np.asarray(B)[B_mask]``).
 
         .. versionadded:: 0.16.0
 
@@ -1151,7 +1213,7 @@ class SVARResults(SVARProcess, VARResults):
                 "estimates of A and B is singular and their covariance cov_ab "
                 "does not exist. It is NaN.",
                 HessianInversionWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             return np.full((n_free, n_free), np.nan)
         inv_sigma = npl.inv(p @ p.T)
@@ -1271,7 +1333,7 @@ class SVARResults(SVARProcess, VARResults):
                 f"{n_not_converged} of {repl} Monte Carlo replications. The "
                 "error bands include these replications.",
                 ConvergenceWarning,
-                stacklevel=4,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         return ma_coll
 
@@ -1366,7 +1428,7 @@ class SVARResults(SVARProcess, VARResults):
                 "structural responses. It is deprecated and will raise a "
                 "ValueError after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         neqs = self.neqs
         k_ar = self.k_ar
@@ -1438,7 +1500,7 @@ class SVARResults(SVARProcess, VARResults):
                 f"{n_not_converged} of {repl} Monte Carlo replications. The "
                 "error bands include these replications.",
                 ConvergenceWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         ma_sort = np.sort(ma_coll, axis=0)  # sort to get quantiles
@@ -1451,6 +1513,23 @@ class SVARResults(SVARProcess, VARResults):
         lower = ma_sort[index[0], :, :, :]
         upper = ma_sort[index[1], :, :, :]
         return ErrorBand(lower, upper)
+
+
+class SVARResultsWrapper(VARResultsWrapper):
+    """
+    Wrapper of SVARResults that attaches the labels of pandas data
+
+    Parameters
+    ----------
+    results : SVARResults
+        The results instance to wrap.
+    """
+
+    _attrs = {"A": "cov_eq", "B": "cov_eq", "A_solve": "cov_eq", "B_solve": "cov_eq"}
+    _wrap_attrs = wrap.union_dicts(VARResultsWrapper._wrap_attrs, _attrs)
+
+
+wrap.populate_wrapper(SVARResultsWrapper, SVARResults)
 
 
 class _SVARFEVD(FEVD):

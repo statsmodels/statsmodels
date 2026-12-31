@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
-from scipy import optimize
+from scipy import optimize, stats
 
 import statsmodels.api as sm
 from statsmodels.robust import norms
@@ -27,6 +27,9 @@ from statsmodels.robust.resistant_linear_model import (
     RLMDetS,
     RLMDetSMM,
 )
+from statsmodels.robust.robust_linear_model import RLM
+
+from .results.results_robust_r import results_r
 
 cur_dir = Path(__file__).parent.resolve()
 
@@ -300,6 +303,35 @@ class TestRLMDetSMM:
         assert_allclose(res.params, ols.params, atol=0.25)
         _normal_equations(mod, res, mod.norm_mean)
 
+    @pytest.mark.parametrize("kwds", [{"maxiter": 1}, {"tol": 1e-2}])
+    @pytest.mark.parametrize("scale_binding", [True, False])
+    def test_second_stage_options(self, scale_binding, kwds):
+        endog, exog = _stackloss()
+        mod = RLMDetSMM(endog, exog)
+        # A start scale much larger than the M-scale of the residuals, so that
+        # scale_binding=False returns the fit with the reestimated scale
+        start_params = sm.OLS(endog, exog).fit().params
+        start = (start_params, 30.0)
+        res = mod.fit(start=start, scale_binding=scale_binding, **kwds)
+
+        mod_m = RLM(endog, exog, M=mod.norm_mean)
+        if scale_binding:
+            res_m = mod_m.fit(
+                start_params=start_params,
+                start_scale=30.0,
+                update_scale=False,
+                **kwds,
+            )
+        else:
+            res_m = mod_m.fit(
+                start_params=start_params, scale_est=mod._scale_est, **kwds
+            )
+        assert_allclose(res.params, res_m.params, rtol=1e-12)
+        assert_allclose(res.scale, res_m.scale, rtol=1e-12)
+        assert res.fit_history["iteration"] == res_m.fit_history["iteration"]
+        default = mod.fit(start=start, scale_binding=scale_binding)
+        assert res.fit_history["iteration"] < default.fit_history["iteration"]
+
     def test_scale_binding(self):
         endog, exog = _stackloss()
         mod = RLMDetSMM(endog, exog)
@@ -372,3 +404,60 @@ class TestRLMDetSMM:
         assert np.isfinite(res.scale)
         assert res.scale > 0
         _normal_equations(mod, res, mod.norm_mean)
+
+
+def _data(name):
+    if name == "stackloss":
+        return _stackloss()
+    data = sm.datasets.statecrime.load_pandas().data
+    exog = data[["urban", "poverty", "hs_grad", "single"]]
+    return data["murder"].to_numpy(), sm.add_constant(exog).to_numpy()
+
+
+# In both tests rtol is limited by the relative tolerance 1e-6 of the M-scale
+
+
+@pytest.mark.parametrize("kwds", [{}, {"include_endog": True}, {"col_indices": [1, 2]}])
+@pytest.mark.parametrize("breakdown_point", [0.5, 0.25, 0.1])
+@pytest.mark.parametrize("name", ["crime", "stackloss"])
+def test_dets_lmrob(name, breakdown_point, kwds):
+    # The options change the starting sets, not the S-estimate. The standard
+    # errors are those of .vcov.w with the options for H1.
+    endog, exog = _data(name)
+    mod = RLMDetS(endog, exog, breakdown_point=breakdown_point, **kwds)
+    res = mod.fit(h=len(endog) // 2 + 1, maxiter=1000)
+    expected = results_r[f"lmrob_s_{name}_{breakdown_point}"]
+    assert_allclose(res.params, expected["params"], rtol=1e-5)
+    assert_allclose(res.scale, expected["scale"], rtol=5e-6)
+    assert_allclose(res.bse, expected["bse"], rtol=1e-5)
+    _check_inference(res, expected)
+
+
+@pytest.mark.parametrize(
+    "breakdown_point, efficiency", [(0.5, 0.95), (0.5, 0.85), (0.5, 0.99), (0.25, 0.95)]
+)
+@pytest.mark.parametrize("name", ["crime", "stackloss"])
+def test_detsmm_lmrob(name, breakdown_point, efficiency):
+    endog, exog = _data(name)
+    mod = RLMDetSMM(
+        endog, exog, breakdown_point=breakdown_point, efficiency=efficiency
+    )
+    res = mod.fit(maxiter=1000, tol=1e-12)
+    expected = results_r[f"lmrob_mm_{name}_{breakdown_point}_{efficiency}"]
+    assert_allclose(res.params, expected["params"], rtol=1e-5)
+    assert_allclose(res.scale, expected["scale"], rtol=5e-6)
+    assert_allclose(res.bse, expected["bse"], rtol=1e-5)
+    _check_inference(res, expected)
+
+
+def _check_inference(res, expected):
+    # inference uses the normal distribution
+    tvalues = expected["params"] / expected["bse"]
+    assert_allclose(res.tvalues, tvalues, rtol=1e-5)
+    # the smallest p-value is 5e-34, its relative error is about 140 times larger
+    assert_allclose(res.pvalues, 2 * stats.norm.sf(np.abs(tvalues)), rtol=2e-3)
+    half_width = stats.norm.ppf(0.975) * expected["bse"]
+    ci = np.column_stack(
+        (expected["params"] - half_width, expected["params"] + half_width)
+    )
+    assert_allclose(res.conf_int(), ci, rtol=1e-4)

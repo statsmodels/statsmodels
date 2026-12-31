@@ -574,3 +574,63 @@ def test_filter_option_arguments_loglike(method, name, value, model_kwargs):
     # concentrated scale adjustment
     llf_obs = model.filter().llf_obs
     assert_allclose(desired, llf_obs.sum() if method == "loglike" else llf_obs, rtol=1e-12)
+
+
+SMOOTHER_FLAGS = [
+    "filter_univariate",
+    "invert_univariate",
+    "stability_force_symmetry",
+    "memory_no_gain",
+    "memory_no_forecast",
+    "memory_no_predicted",
+    "memory_no_filtered",
+    "smoother_state",
+    "smooth_classical",
+]
+SIMULATION_FLAGS = ["simulate_state", "simulate_disturbance", "simulate_all"]
+
+
+@pytest.mark.parametrize("name", SMOOTHER_FLAGS + SIMULATION_FLAGS)
+def test_flag_not_bool_warns(name):
+    model = SimulationSmoother(k_endog=1, k_states=1)
+    obj = model
+    if name in SIMULATION_FLAGS:
+        model.bind(np.arange(10.0))
+        obj = model.simulation_smoother()
+    with pytest.warns(FutureWarning, match=f"Passing {name} of type str") as record:
+        setattr(obj, name, "no")
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    # converted as before
+    assert getattr(obj, name) is True
+    # no warning for a bool, a FutureWarning is an error in the tests
+    for value in [False, 0, np.False_]:
+        setattr(obj, name, value)
+        assert getattr(obj, name) is False
+
+
+@pytest.mark.parametrize(
+    "method, name",
+    [
+        ("set_filter_method", "filter_univariate"),
+        ("set_inversion_method", "invert_univariate"),
+        ("set_stability_method", "stability_force_symmetry"),
+        ("set_conserve_memory", "memory_no_forecast"),
+        ("set_smoother_output", "smoother_state"),
+        ("set_smooth_method", "smooth_classical"),
+    ],
+)
+def test_set_method_flag_not_bool_warns(method, name):
+    model = SimulationSmoother(k_endog=1, k_states=1)
+    with pytest.warns(FutureWarning, match=f"Passing {name} of type str") as record:
+        getattr(model, method)(**{name: "no"})
+    assert record[0].filename == __file__
+    assert getattr(model, name) is True
+
+
+def test_constructor_flag_not_bool_warns():
+    match = "Passing filter_univariate of type str"
+    with pytest.warns(FutureWarning, match=match) as record:
+        model = KalmanSmoother(k_endog=1, k_states=1, filter_univariate="no")
+    assert record[0].filename == __file__
+    assert model.filter_univariate is True

@@ -1,4 +1,7 @@
+from contextlib import nullcontext
 import itertools
+import json
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -119,6 +122,207 @@ def test_score_small_uniqueness(uniq0):
     expected = approx_fprime_cs(par, loglike)
     assert_allclose(mod.score(par), expected, rtol=1e-10)
     assert_allclose(mod.score((load, uniq)), expected, rtol=1e-10)
+
+
+def _ic3_structure(heywood):
+    # Loadings that satisfy IC3 by construction, with the uniquenesses of the
+    # first variables given by heywood (a Heywood case as they go to zero):
+    # L = diag(U)^(1/2) W diag(lam)^(1/2) with orthonormal columns W, so that
+    # L' diag(U)^-1 L = diag(lam).  The first columns of W are close to the
+    # unit vectors of the first variables, and lam and the other uniquenesses
+    # make the variances one.  The structure changes by O(heywood).
+    heywood = np.atleast_1d(heywood)
+    p, k, m = 7, 3, heywood.shape[0]
+    a = np.array([[0.9, 0.4, -0.5, 1.2, 0.7, 0.6], [0.3, 1.1, 0.8, -0.6, 0.5, 0.9]])
+    v = np.array(
+        [[0.5, 0.4, 0.3, -0.4, 0.6, 0.2, 0.1], [0.1, -0.4, 0.5, 0.3, 0.2, -0.6, 0.3]]
+    )
+    cols = np.zeros((p, k))
+    cols[:m, :m] = np.eye(m)
+    cols[m:, :m] = np.sqrt(heywood) * a[:m, : p - m].T
+    cols[m:, m:] = v[: k - m, m:].T
+    w = np.linalg.qr(cols)[0]
+    lam = np.r_[np.zeros(m), [2.0, 0.8][: k - m]]
+    # The variances of the first m variables are one
+    rhs = (1 - heywood) / heywood - w[:m, m:] ** 2 @ lam[m:]
+    lam[:m] = np.linalg.solve(w[:m, :m] ** 2, rhs)
+    uniq = np.r_[heywood, 1 / (1 + w[m:] ** 2 @ lam)]
+    load = np.sqrt(uniq)[:, None] * w * np.sqrt(lam)
+    corr = load @ load.T + np.diag(uniq)
+    return load, uniq, corr
+
+
+def _sort_sign(load):
+    # Columns ordered and signed as in the results of ML estimation
+    load = load[:, np.argsort(-(load**2).sum(0))]
+    return load * np.where(load.sum(0) < 0, -1.0, 1.0)
+
+
+def _fit_at(load, uniq, corr, nobs=None):
+    # A fit without iterations returns the start, with the loadings rotated
+    mod = Factor(corr=corr, n_factor=load.shape[1], method="ml", nobs=nobs)
+    near_zero = nullcontext()
+    if uniq.min() < 1e-10:
+        near_zero = pytest.warns(EstimationWarning, match="Some uniquenesses")
+    with near_zero, pytest.warns(ConvergenceWarning, match="Fitting did not"):
+        res = mod.fit(start=(load, uniq), opt={"maxiter": 0}, max_restarts=0)
+    return mod, res
+
+
+HEYWOOD = [*SMALL_UNIQUENESSES, (1e-12, 1e-14)]
+
+
+@pytest.mark.parametrize("heywood", HEYWOOD)
+def test_ml_rotation_small_uniqueness(heywood):
+    # The IC3 rotation used the eigenvectors of L' diag(U)^-1 L, whose
+    # elements differ by many orders of magnitude when a uniqueness is near
+    # zero, and which were not orthogonal.  At a uniqueness of 1e-14, the
+    # rotated loadings were off by 1e-2 and L L' by 1e-3.
+    load, uniq, corr = _ic3_structure(heywood)
+    rot = np.linalg.qr(np.random.default_rng(0).standard_normal((3, 3)))[0]
+    start = load @ rot
+    mod, res = _fit_at(start, uniq, corr)
+    assert_allclose(res.uniqueness, uniq, rtol=1e-15)
+    # The rotation returns the loadings that satisfy IC3 by construction.
+    # atol: the loadings of a Heywood variable on the other factors are of
+    # the size of its uniqueness, and are zero up to rounding in its loading
+    # near one
+    assert_allclose(res.loadings, _sort_sign(load), rtol=1e-10, atol=1e-15)
+    # L L' is kept, and so is the log-likelihood.  atol: the correlation of
+    # two Heywood variables is 6e-14.
+    assert_allclose(res.fitted_cov, corr, rtol=1e-14, atol=1e-15)
+    llf = mod.loglike((start, uniq))
+    assert_allclose(mod.loglike((res.loadings, uniq)), llf, rtol=1e-14)
+    if np.min(heywood) >= 1e-5:
+        # The dense formula: the loadings diag(U)^(1/2) V diag(lam)^(1/2) from
+        # the eigenvalues lam and eigenvectors V of
+        # diag(U)^(-1/2) L L' diag(U)^(-1/2).  It loses precision for smaller
+        # uniquenesses.
+        scale = np.sqrt(uniq)[:, None]
+        lam, vecs = np.linalg.eigh((start / scale) @ (start / scale).T)
+        ic3 = scale * vecs[:, -3:] * np.sqrt(lam[-3:])
+        assert_allclose(res.loadings, _sort_sign(ic3), rtol=1e-10)
+
+
+def _dense_em_step(load, uniq, corr):
+    # The EM algorithm for the factor model with the inverse of
+    # S = L L' + diag(U): beta = L' S^-1, E[f f'] = I - beta L + beta C beta',
+    # E[x f'] = C beta', L = E[x f'] E[f f']^-1 and U = diag(C - L beta C)
+    beta = load.T @ np.linalg.inv(load @ load.T + np.diag(uniq))
+    eff = np.eye(load.shape[1]) - beta @ load + beta @ corr @ beta.T
+    load = corr @ beta.T @ np.linalg.inv(eff)
+    return load, np.diag(corr - load @ beta @ corr)
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+def test_ml_em_iterations(seed):
+    # The EM iterations after the random start, which no longer use the
+    # Woodbury identity, against the dense formula
+    load, uniq, corr = _exact_two_factor()
+    mod = Factor(corr=corr, n_factor=2, method="ml")
+    with pytest.warns(ConvergenceWarning, match="Fitting did not converge"):
+        res = mod.fit(rng=seed, em_iter=20, opt={"maxiter": 0}, max_restarts=0)
+    load = 0.1 * np.random.default_rng(seed).standard_normal((6, 2))
+    uniq = np.full(6, 0.5)
+    for _ in range(20):
+        load, uniq = _dense_em_step(load, uniq, corr)
+    assert_allclose(res.uniqueness, uniq, rtol=1e-10)
+    # The loadings are rotated, which keeps L L'
+    assert_allclose(res.fitted_cov, load @ load.T + np.diag(uniq), rtol=1e-10)
+
+
+@pytest.mark.parametrize("uniq0", SMALL_UNIQUENESSES)
+def test_em_step_small_uniqueness(uniq0):
+    # The EM step used the Woodbury identity, which divides by the
+    # uniquenesses: from the maximum of the likelihood, it moved a uniqueness
+    # of 1e-11 to -1e-5, and one of 1e-14 to 1e-2.  No public path starts
+    # the EM iterations at given values, so the step is called directly.
+    load, uniq, corr = _ic3_structure(uniq0)
+    mod = Factor(corr=corr, n_factor=3, method="ml")
+    # The maximum of the likelihood of an exact structure is a fixed point.
+    # atol: the small uniqueness is 1 minus a communality near one, and some
+    # loadings are of the size of the uniqueness.
+    new_load, new_uniq = mod._em_step(load, uniq)
+    assert_allclose(new_uniq, uniq, rtol=1e-10, atol=1e-15)
+    assert_allclose(new_load, load, rtol=1e-10, atol=1e-15)
+    if uniq0 >= 1e-5:
+        # Away from the maximum, the dense formula
+        start = (load * 0.9, uniq + 0.1 * (1 - uniq))
+        new_load, new_uniq = mod._em_step(*start)
+        exp_load, exp_uniq = _dense_em_step(*start, corr)
+        assert_allclose(new_load, exp_load, rtol=1e-10)
+        assert_allclose(new_uniq, exp_uniq, rtol=1e-10)
+
+
+def _dense_stderr(load, uniq, nobs, kurt):
+    # The standard errors from the information matrix of S = L L' + diag(U),
+    # I_ab = tr(S^-1 dS_a S^-1 dS_b) / 2, bordered with the derivatives of the
+    # IC3 constraints, the off-diagonal elements of L' diag(U)^-1 L.  The
+    # fourth cumulants of the unique errors add kurt * U**2 to the variances
+    # of the diagonal of the sample covariance, and the derivatives of the
+    # score with respect to those are the columns of the information of U.
+    # The estimates are mapped to the correlation scale, L_i / s_i and
+    # U_i / s_i**2 with s_i**2 = L_i L_i' + U_i, by the delta method.
+    p, k = load.shape
+    nl, npar = p * k, p * (k + 1)
+    w = np.linalg.inv(load @ load.T + np.diag(uniq))
+    dsig = []
+    for j, r in itertools.product(range(k), range(p)):
+        d = np.zeros((p, p))
+        d[r] += load[:, j]
+        d[:, r] += load[:, j]
+        dsig.append(d)
+    dsig += [np.diag(np.eye(p)[r]) for r in range(p)]
+    info = np.array([[np.trace(w @ a @ w @ b) / 2 for b in dsig] for a in dsig])
+    cons = []
+    for i, j in zip(*np.triu_indices(k, 1), strict=True):
+        dl = np.zeros((p, k))
+        dl[:, i] = load[:, j] / uniq
+        dl[:, j] = load[:, i] / uniq
+        cons.append(np.r_[dl.T.ravel(), -load[:, i] * load[:, j] / uniq**2])
+    cons = np.array(cons)
+    bordered = np.block([[info, cons.T], [cons, np.zeros((len(cons), len(cons)))]])
+    cov = np.linalg.inv(bordered)[:npar, :npar]
+    score_u = cov @ info[:, nl:]
+    cov += score_u @ np.diag(kurt * uniq**2) @ score_u.T
+
+    def to_corr(par):
+        lo = par[:nl].reshape(k, p).T
+        s2 = (lo**2).sum(1) + par[nl:]
+        return np.r_[(lo / np.sqrt(s2)[:, None]).T.ravel(), par[nl:] / s2]
+
+    jac = approx_fprime_cs(np.r_[load.T.ravel(), uniq], to_corr)
+    se = np.sqrt(np.diag(jac @ cov @ jac.T) / nobs)
+    return se[:nl].reshape(k, p).T, se[nl:]
+
+
+@pytest.mark.parametrize(
+    "heywood", [1e-2, 1e-3, 1e-8, 1e-11, 1e-14, 1e-17, 1e-30, (1e-12, 1e-14)]
+)
+def test_ml_stderr_small_uniqueness(heywood):
+    # The standard errors imposed IC3 with the derivatives of the
+    # off-diagonal elements of L' diag(U)^-1 L, which divide by the squares
+    # of the uniquenesses, and lost precision: by 1e-4 at a uniqueness of
+    # 1e-11 and by 0.3 at 1e-14.
+    nobs = 200
+    kurt = np.linspace(-1, 2, 7)
+    _, res = _fit_at(*_ic3_structure(heywood), nobs=nobs)
+    load, uniq = res.loadings, res.uniqueness
+    rtol = 1e-10
+    if np.min(heywood) < 1e-3:
+        # The dense formula loses precision for smaller uniquenesses (1e-9 at
+        # 1e-5).  The standard errors change by O(heywood) with the
+        # structure: compare with the dense formula at the structure whose
+        # smallest uniqueness is 1e-8 (the ratio of two small uniquenesses
+        # changes the limit), which is within 5e-6 of the limit.
+        heywood = np.asarray(heywood) * (1e-8 / np.min(heywood))
+        load, uniq, _ = _ic3_structure(heywood)
+        load = _sort_sign(load)
+        rtol = 1e-5
+    # The loadings' standard errors are those of normal unique errors
+    assert_allclose(res.load_stderr, _dense_stderr(load, uniq, nobs, 0)[0], rtol=rtol)
+    expected = _dense_stderr(load, uniq, nobs, kurt)[1]
+    assert_allclose(res.uniq_stderr(kurt), expected, rtol=rtol)
 
 
 def test_exact():
@@ -350,7 +554,7 @@ def _dense_llf(res):
 def test_ml_default_start_longley():
     # The default start was random also with rng=None: 30 fits of these
     # data gave 30 different log-likelihoods between 0.4 and 0.95.  The start
-    # is now the principal axis solution, so that two fits are identical.
+    # is now the principal axis solution, so that two fits agree.
     data = longley.load_pandas().data
     mod = Factor(data, n_factor=2, method="ml")
     # The maximum is on the boundary, where two uniquenesses are zero, and
@@ -358,9 +562,13 @@ def test_ml_default_start_longley():
     with warns_or_none((ConvergenceWarning, EstimationWarning)):
         res = mod.fit()
         res2 = mod.fit()
-    # Deterministic: the same computation gives the same numbers
-    assert_equal(res.loadings, res2.loadings)
-    assert_equal(res.uniqueness, res2.uniqueness)
+    # Not random: the two fits agree up to rounding.  Near the boundary,
+    # rounding moves where the optimizer stops: the loadings change by up to
+    # 1e-5 relative (between two fits in one process on macOS, or with the
+    # data changed in the last digit), while fits from random starts differ
+    # by more than 0.8.
+    assert_allclose(res.loadings, res2.loadings, rtol=1e-4)
+    assert_allclose(res.uniqueness, res2.uniqueness, rtol=1e-4)
     # The supremum of the log-likelihood was found by maximizing the
     # likelihood concentrated on the uniquenesses (the ML loadings given U
     # from the eigenvectors of U^(-1/2) R U^(-1/2)) over log U with L-BFGS-B
@@ -398,19 +606,43 @@ def test_ml_columns_sorted(rng):
     assert_allclose(res.loadings, ic3, rtol=1e-7)
 
 
-def test_ml_start_principal_axis():
-    # The default start is the principal axis solution, with the
-    # uniquenesses clipped to [0.005, 1]
-    mod = Factor(_anes96(), n_factor=3, method="ml")
+@pytest.mark.parametrize("smc", [True, False])
+def test_ml_start_principal_axis(smc):
+    # The default start is the principal axis solution with the same smc,
+    # with the uniquenesses clipped to [0.005, 1]
+    mod = Factor(_anes96(), n_factor=3, method="ml", smc=smc)
     res = mod.fit()
-    pa = Factor(_anes96(), n_factor=3).fit()
+    pa = Factor(_anes96(), n_factor=3, smc=smc).fit()
     start = (pa.loadings, np.clip(pa.uniqueness, 0.005, 1))
     res_pa = mod.fit(start=start)
-    # The starts differ by rounding (the squared multiple correlations are
-    # computed differently), which the optimizer does not amplify here
+    # With smc=True the starts differ by rounding (the squared multiple
+    # correlations are computed differently), which the optimizer does not
+    # amplify here
     assert_equal(res.mle_retvals.nit, res_pa.mle_retvals.nit)
     assert_allclose(res.loadings, res_pa.loadings, rtol=1e-8)
     assert_allclose(res.uniqueness, res_pa.uniqueness, rtol=1e-8)
+
+
+@pytest.mark.parametrize("smc", [True, False])
+def test_ml_start_smc(smc):
+    # The start of ML estimation used the squared multiple correlations also
+    # with smc=False.  It uses the initial communalities of method 'pa' with
+    # the same smc, ones for smc=False.  Without iterations, the fit returns
+    # the start (with the loadings rotated, which keeps L L').
+    mod = Factor(_anes96(), n_factor=3, method="ml", smc=smc)
+    with pytest.warns(ConvergenceWarning, match="Fitting did not converge"):
+        res = mod.fit(opt={"maxiter": 0})
+    assert_equal(res.mle_retvals.nit, 0)
+    pa = Factor(_anes96(), n_factor=3, smc=smc).fit()
+    # rtol: with smc=True, the squared multiple correlations are computed
+    # differently (from the eigenvalues, not the inverse)
+    assert_allclose(res.uniqueness, np.clip(pa.uniqueness, 0.005, 1), rtol=1e-10)
+    lsig = res.fitted_cov - np.diag(res.uniqueness)
+    assert_allclose(lsig, pa.loadings @ pa.loadings.T, rtol=1e-10)
+    # The starts of smc=True and smc=False differ, by up to 2.3e-4 here
+    # (the principal axis method stops after 50 iterations)
+    other = Factor(_anes96(), n_factor=3, smc=not smc).fit()
+    assert np.abs(res.uniqueness - np.clip(other.uniqueness, 0.005, 1)).max() > 1e-4
 
 
 def test_ml_start_singular_corr():
@@ -450,9 +682,10 @@ def test_ml_rng_random_start(seed):
     assert_allclose(res.fitted_cov, corr, rtol=1e-5)
 
 
-def test_ml_restarts(monkeypatch):
+@pytest.mark.parametrize("max_restarts", [None, 0, 1, 5])
+def test_ml_restarts(monkeypatch, max_restarts):
     # If the optimizer stops without convergence, it is restarted from where
-    # it stopped, at most three times
+    # it stopped, at most max_restarts times (3 by default)
     calls = []
     minimize = factor_module.minimize
 
@@ -464,10 +697,12 @@ def test_ml_restarts(monkeypatch):
     monkeypatch.setattr(factor_module, "minimize", counting_minimize)
     load, uniq, corr = _exact_two_factor()
     mod = Factor(corr=corr, n_factor=2, method="ml")
-    # One iteration per run never converges
+    kwargs = {} if max_restarts is None else {"max_restarts": max_restarts}
+    # One iteration per run never converges, so that maxiter applies to
+    # each run
     with pytest.warns(ConvergenceWarning, match="Fitting did not converge"):
-        res = mod.fit(opt={"maxiter": 1, "gtol": 1e-10})
-    assert len(calls) == 4
+        res = mod.fit(opt={"maxiter": 1, "gtol": 1e-10}, **kwargs)
+    assert len(calls) == (3 if max_restarts is None else max_restarts) + 1
     assert not res.mle_retvals.success
     assert_equal(res.mle_retvals.nit, 1)
     # Each run starts with the value at which the previous one stopped
@@ -482,9 +717,24 @@ def test_ml_restarts(monkeypatch):
         assert_allclose(lul[0, 1], 0, atol=1e-12 * np.abs(lul).max())
     # A fit that converges runs once
     calls.clear()
-    res = mod.fit()
+    res = mod.fit(**kwargs)
     assert res.mle_retvals.success
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "max_restarts, error, match",
+    [
+        (-1, ValueError, "max_restarts must be nonnegative"),
+        (1.5, TypeError, "max_restarts must be integer_like"),
+        ("3", TypeError, "max_restarts must be integer_like"),
+    ],
+)
+def test_ml_max_restarts_invalid(max_restarts, error, match):
+    load, uniq, corr = _exact_two_factor()
+    mod = Factor(corr=corr, n_factor=2, method="ml")
+    with pytest.raises(error, match=match):
+        mod.fit(max_restarts=max_restarts)
 
 
 def test_signs_do_not_depend_on_start():
@@ -543,42 +793,81 @@ def test_near_zero_uniqueness_warns():
     assert_allclose(-res.mle_retvals.fun, llf, rtol=1e-12)
 
 
+def _results_r():
+    # tests/results/generate_results_factor.R
+    path = Path(__file__).resolve().parent / "results" / "results_factor_r.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", ["ability", "harman", "ar1_2factor"])
+def test_ml_against_factanal(case):
+    # R factanal(covmat=corr, factors=k, rotation="none"): the ability.cov and
+    # Harman74.cor data (6 and 24 variables), and the matrix of test_2factor
+    ref = _results_r()["ml"][case]
+    corr = np.array(ref["corr"])
+    res = Factor(corr=corr, n_factor=ref["n_factor"], method="ml").fit(
+        opt={"gtol": 1e-8}
+    )
+    loadings = np.array(ref["loadings"])
+    # factanal has the same order of the factors and the same sign rule, which
+    # leaves the sign of a column open if its sum is 0 (ar1_2factor)
+    signs = np.sign((res.loadings * loadings).sum(0))
+    # The optimizer leaves the estimates within about 5e-7 of the maximum
+    assert_allclose(res.uniqueness, ref["uniqueness"], rtol=2e-6)
+    assert_allclose(res.loadings * signs, loadings, atol=2e-6)
+    # factanal's objective is log|S| + tr(S^-1 C) - log|C| - p
+    p = corr.shape[0]
+    discrepancy = -2 * p * res.model.loglike((res.loadings, res.uniqueness))
+    discrepancy -= np.linalg.slogdet(corr)[1] + p
+    assert_allclose(discrepancy, ref["discrepancy"], rtol=1e-10)
+
+
+def test_stderr_against_lavaan():
+    # R lavaan, standardized solution of the model with diagonal L' diag(U)^-1 L,
+    # and robust standard errors for the unique errors with excess kurtosis
+    results = _results_r()
+    ref = results["stderr"]
+    corr = np.array(results["ml"]["ability"]["corr"])
+    mod = Factor(corr=corr, n_factor=2, method="ml", nobs=ref["nobs"])
+    res = mod.fit(opt={"gtol": 1e-8})
+    # The estimates of both packages are within about 1e-7 of the maximum
+    assert_allclose(res.fitted_cov, ref["implied"], rtol=1e-6)
+    assert_allclose(res.load_stderr, ref["load"], rtol=1e-6)
+    assert_allclose(res.uniq_stderr(), ref["uniq"], rtol=1e-6)
+    assert_allclose(res.uniq_stderr(kurt=ref["kurt"]), ref["uniq_kurt"], rtol=1e-6)
+
+
 def test_1factor():
-    """
-    # R code:
-    r = 0.4
-    p = 4
-    ii = seq(0, p-1)
-    ii = outer(ii, ii, "-")
-    ii = abs(ii)
-    cm = r^ii
-    fa = factanal(covmat=cm, factors=1)
-    print(fa, digits=10)
-    """
-    r = 0.4
-    p = 4
-    ii = np.arange(p)
-    cm = r ** np.abs(np.subtract.outer(ii, ii))
+    # The correlation matrix 0.4^|i - j| does not change if the order of the
+    # variables is reversed.  The likelihood has two maxima, each the reverse of
+    # the other, and between them a saddle point at a symmetric solution.  From
+    # symmetric starting values, the default of R factanal and of fit, the
+    # optimizer stops at the saddle point.
+    results = _results_r()["ml"]
+    ref, saddle = results["ar1_1factor"], results["ar1_1factor_default"]
+    fa = Factor(corr=np.array(ref["corr"]), n_factor=1, method="ml")
+    rslt = fa.fit(rng=np.random.RandomState(3427), opt={"gtol": 1e-8})
 
-    fa = Factor(corr=cm, n_factor=1, method="ml")
-    rs = np.random.RandomState(3427)
-    rslt = fa.fit(rng=rs)
+    def solution(ref):
+        return np.array(ref["loadings"])[:, None], np.array(ref["uniqueness"])
 
-    # R solution, but our likelihood is higher
-    # uniq = np.r_[0.8392472054, 0.5820958187, 0.5820958187, 0.8392472054]
-    # load = np.asarray([[0.4009399224, 0.6464550935, 0.6464550935,
-    #                     0.4009399224]]).T
-    # l1 = fa.loglike(fa._pack(load, uniq))
-    # l2 = fa.loglike(fa._pack(rslt.loadings, rslt.uniqueness))
-
-    # So use a smoke test
-    uniq = np.r_[0.85290232, 0.60916033, 0.55382266, 0.82610666]
-    load = np.asarray([[0.38353316], [0.62517171], [0.66796508], [0.4170052]])
-
-    assert_allclose(load, rslt.loadings, rtol=1e-3, atol=1e-3)
-    assert_allclose(uniq, rslt.uniqueness, rtol=1e-3, atol=1e-3)
-
+    load, uniq = solution(ref)
+    if rslt.uniqueness[0] < rslt.uniqueness[-1]:
+        load, uniq = load[::-1], uniq[::-1]
+    # The likelihood is flat between the two maxima
+    assert_allclose(rslt.loadings, load, rtol=1e-5)
+    assert_allclose(rslt.uniqueness, uniq, rtol=1e-5)
     assert_equal(rslt.df, 2)
+
+    max_eigenvals = {}
+    for name, sol in (("maximum", solution(ref)), ("saddle", solution(saddle))):
+        # both are stationary points: atol from the convergence of factanal
+        assert_allclose(fa.score(sol), 0, atol=1e-7)
+        hess = approx_fprime_num(fa._pack(*sol), fa.score, centered=True)
+        max_eigenvals[name] = np.linalg.eigvalsh((hess + hess.T) / 2)[-1]
+    assert max_eigenvals["maximum"] < -1e-4
+    assert max_eigenvals["saddle"] > 1e-4
+    assert fa.loglike(solution(ref)) > fa.loglike(solution(saddle)) + 1e-7
 
 
 @pytest.mark.parametrize("stderr", ["uniq_stderr", "load_stderr"])
@@ -607,7 +896,7 @@ def test_2factor():
     ii = outer(ii, ii, "-")
     ii = abs(ii)
     cm = r^ii
-    factanal(covmat=cm, factors=2)
+    factanal(covmat=cm, factors=2, rotation="none")
     """
     rs = np.random.RandomState(328921)
     r = 0.4

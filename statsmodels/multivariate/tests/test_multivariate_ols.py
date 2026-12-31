@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import warnings
 
@@ -626,14 +627,24 @@ class CheckMVConsistent:
 
             idx0 = k * k_exog
             idx1 = (k + 1) * k_exog
+            # rtol: the covariance of MultivariateLS differs from the exact
+            # value by up to 1e-12 relative on these data
             assert_allclose(
                 res1.cov_params()[idx0:idx1, idx0:idx1],
                 res_ols.cov_params(),
-                rtol=1e-12,
+                rtol=5e-12,
             )
 
             assert_allclose(res1.resid[:, k], res_ols.resid, rtol=1e-10)
-            assert_allclose(res1.fittedvalues[:, k], res_ols.fittedvalues, rtol=1e-10)
+            # atol: a fitted value near zero is a difference of much larger
+            # terms, so only its absolute rounding error is small
+            fitted = res_ols.fittedvalues
+            assert_allclose(
+                res1.fittedvalues[:, k],
+                fitted,
+                rtol=1e-10,
+                atol=1e-12 * np.abs(fitted).max(),
+            )
 
     def test_predict(self):
         # predictions for new data are those of OLS for each endog
@@ -901,3 +912,53 @@ def test_mv_test_summary_integer_df_rounding(exog, den_df):
     res = _MultivariateOLS.from_formula(formula, data_mvreg).fit().mv_test()
     shown_df = dict.fromkeys(MV_TEST_STATS, ("3", den_df))
     check_mv_test_summary(res, {"Intercept": shown_df})
+
+
+def test_resid_distance_labels():
+    # a Series with pandas data
+    rng = np.random.default_rng(0)
+    index = pd.Index([f"r{i}" for i in range(40)])
+    exog = pd.DataFrame({"const": 1.0, "x": rng.normal(size=40)}, index=index)
+    endog = pd.DataFrame(rng.normal(size=(40, 3)), index=index, columns=list("abc"))
+    res = MultivariateLS(endog, exog).fit()
+    assert isinstance(res.resid_distance, pd.Series)
+    pd.testing.assert_index_equal(res.resid_distance.index, index)
+    res_np = MultivariateLS(endog.to_numpy(), exog.to_numpy()).fit()
+    assert type(res_np.resid_distance) is np.ndarray
+    assert_allclose(res.resid_distance, res_np.resid_distance, rtol=1e-10)
+
+
+def test_across_equations_against_r():
+    # R 4.6.2: lm with a matrix response, vcov, mahalanobis of the residuals, and
+    # tests of coefficients of several equations with multcomp::glht (t tests)
+    # and car::linearHypothesis (F test)
+    # tests/results/generate_results_multivariate.R
+    path = Path(__file__).resolve().parent / "results"
+    text = (path / "results_multivariate_r.json").read_text(encoding="utf-8")
+    ref = json.loads(text)["mv"]
+    prog = data_mvreg["prog"]
+    exog = data_mvreg[["read", "write", "science"]].assign(
+        general=(prog == "general").astype(float),
+        vocational=(prog == "vocational").astype(float),
+    )
+    exog.insert(0, "const", 1.0)
+    res = MultivariateLS(data_mvreg[ENDOG_MVREG].to_numpy(), exog.to_numpy()).fit()
+    assert res.df_resid == ref["df_resid"]
+    assert_allclose(res.params, ref["params"], rtol=1e-9)
+    # the parameters are stacked by equation in both packages
+    assert_allclose(res.cov_params(), ref["cov_params"], rtol=1e-9)
+    assert_allclose(res.cov_resid, ref["cov_resid"], rtol=1e-10)
+    assert_allclose(res.resid_distance[:10], ref["resid_distance"], rtol=1e-10)
+
+    # b_read equal in the three equations, and b_write of the first equation
+    # equal to twice b_science of the third
+    contrasts = np.array(ref["K"])
+    tt = res.t_test(contrasts)
+    assert_allclose(np.squeeze(tt.effect), ref["effect"], rtol=1e-9)
+    assert_allclose(np.squeeze(tt.sd), ref["sd"], rtol=1e-9)
+    assert_allclose(np.squeeze(tt.tvalue), ref["tvalue"], rtol=1e-9)
+    assert_allclose(np.squeeze(tt.pvalue), ref["pvalue"], rtol=1e-9)
+    wt = res.wald_test(contrasts, scalar=True)
+    assert_allclose(wt.statistic, ref["F"], rtol=1e-9)
+    assert_allclose(wt.pvalue, ref["F_pvalue"], rtol=1e-9)
+    assert (wt.df_num, wt.df_denom) == (ref["F_df"], ref["F_df_resid"])

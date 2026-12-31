@@ -1,0 +1,4 @@
+- ``binom_test`` with the two-sided alternative returns the correct p-value
+  for a ``count`` array of type float32 or float16 with SciPy 1.18 and later.
+  The p-value was computed in single precision and could be wrong.
+  :pr:`12618`

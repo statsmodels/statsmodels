@@ -1,0 +1,6 @@
+- ``get_prediction`` and ``predict`` of ``GLM``, ``GEE`` and the discrete
+  models label the prediction for a Series ``exog`` that is one row by the name
+  of the Series, or by position. ``get_prediction`` labelled it with the index
+  of the Series, so that ``summary_frame`` had one row per explanatory variable
+  (the zero-inflated models already labelled it by position), and ``predict``
+  with the name of the index, usually None. :pr:`12432`

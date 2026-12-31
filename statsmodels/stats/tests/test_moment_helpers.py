@@ -20,6 +20,7 @@ from statsmodels.stats.moment_helpers import (
     mnc2mc,
     mnc2mvsk,
     mvsk2mc,
+    mvsk2mnc,
 )
 
 
@@ -81,8 +82,7 @@ def test_moment_conversion(mom):
         assert_equal(mvsk2mc(mc2mvsk(mom[0])), mom[0])
 
         # round trip: mc -> mvsk -> mnc ==  mc -> mnc
-        # TODO: mvsk2mnc not defined
-        # assert_equal(mvsk2mnc(mc2mvsk(mom[0])), mc2mnc(mom[0]))
+        assert_allclose(mvsk2mnc(mc2mvsk(mom[0])), mc2mnc(mom[0]), rtol=1e-13)
 
 
 rs = np.random.RandomState(12345)

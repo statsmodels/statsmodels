@@ -1,5 +1,7 @@
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
+import json
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -7,7 +9,7 @@ from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 from scipy import stats
-from scipy.special import poch, stirling2
+from scipy.special import gammaln, poch, stirling2
 from scipy.stats import nbinom, poisson
 
 from statsmodels.distributions.discrete import (
@@ -21,6 +23,11 @@ from statsmodels.distributions.discrete import (
     zipoisson,
 )
 from statsmodels.tools.tools import Bunch
+
+# see results/generate_results_distributions.R
+RESULTS_R = json.loads(
+    (Path(__file__).parent / "results" / "results_distributions_r.json").read_text()
+)
 
 
 @pytest.mark.parametrize(
@@ -1164,6 +1171,36 @@ class TestDiscretizedGammaEx:
         assert_allclose(res.bse, res_boots[1], rtol=0.05)
 
 
+def test_discretized_gamma_r():
+    # maximum likelihood with the pmf of R extraDistr::ddgamma, strike outbreaks
+    res1 = RESULTS_R["discrete_gamma"]
+    y = np.repeat(np.arange(5), [46, 76, 24, 9, 1])
+    mod = DiscretizedModel(y, distr=DiscretizedCount(stats.gamma))
+    assert_allclose(mod.loglike(res1["params"]), res1["llf"], rtol=1e-12)
+    res = mod.fit(start_params=[1, 1], method="bfgs", gtol=1e-8, disp=False)
+    assert_allclose(res.params, res1["params"], rtol=1e-6)
+    assert_allclose([res.llf, res.aic], [res1["llf"], res1["aic"]], rtol=1e-10)
+    # numerical Hessian in both
+    assert_allclose(res.cov_params(), res1["cov"], rtol=1e-5)
+    assert_allclose(res.bse, np.sqrt(np.diag(res1["cov"])), rtol=1e-5)
+
+
+def test_discretized_weibull_r():
+    # maximum likelihood with the pmf of R extraDistr::ddweibull. The survival
+    # function is q**(y**c) there and exp(-(y / s)**c) here: q = exp(-s**(-c))
+    res1 = RESULTS_R["discrete_weibull"]
+    y = np.repeat(np.arange(5), [46, 76, 24, 9, 1])
+    mod = DiscretizedModel(y, distr=DiscretizedCount(stats.weibull_min))
+    res = mod.fit(start_params=[1.5, 1.5], method="bfgs", gtol=1e-8, disp=False)
+    c, s = res.params
+    q = np.exp(-(s**-c))
+    assert_allclose([q, c], res1["params"], rtol=1e-6)
+    assert_allclose([res.llf, res.aic], [res1["llf"], res1["aic"]], rtol=1e-10)
+    # delta method for (q, c)
+    jac = np.array([[q * s**-c * np.log(s), q * c * s ** (-c - 1)], [1, 0]])
+    assert_allclose(jac @ res.cov_params() @ jac.T, res1["cov"], rtol=1e-5)
+
+
 class TestDiscretizedModel:
     # Discretized exponential: with q = exp(-1 / scale) the pmf is the
     # geometric pmf (1 - q) * q**y on 0, 1, ...
@@ -1557,6 +1594,19 @@ class TestTruncationArgument:
         assert_allclose(truncatednegbin.cdf(k, mu, alpha, p, -1), nbinom.cdf(k, n, prob), rtol=1e-12)
         assert_equal(truncatednegbin.ppf([0.1, 0.5, 0.9], mu, alpha, p, -1), nbinom.ppf([0.1, 0.5, 0.9], n, prob))
 
+    @pytest.mark.parametrize("trunc", [-1, 0, 2])
+    def test_negbin_poisson_limit(self, trunc):
+        # alpha = 0 is the truncated Poisson distribution, the pmf was nan
+        k = np.arange(12)
+        args = (3.5, 0, 2.0, trunc)
+        expected = truncatedpoisson.pmf(k, 3.5, trunc)
+        assert_allclose(truncatednegbin.pmf(k, *args), expected, rtol=1e-12)
+        assert_allclose(truncatednegbin.cdf(k, *args), np.cumsum(expected), rtol=1e-12)
+        # alpha can be an array, only the first value was returned
+        pmf = truncatednegbin.pmf(5, 3.5, np.array([0, 0.4]), 2.0, trunc)
+        desired = [expected[5], truncatednegbin.pmf(5, 3.5, 0.4, 2.0, trunc)]
+        assert_allclose(pmf, desired, rtol=1e-12)
+
     def test_array_poisson(self):
         # each element is normalised with its own truncation point
         mu = np.array([3.0, 3.0, 4.5, 2.0])
@@ -1659,3 +1709,37 @@ class TestTruncatedNBP:
 
         tnb_logpmf = truncatednegbin.logpmf(5, 5, 0.1, 2, 5)
         assert np.isneginf(tnb_logpmf)
+
+
+@pytest.mark.parametrize("p", [1, 1.5, 2])
+@pytest.mark.parametrize("truncation", [-1, 0, 2])
+def test_truncatednegbin_small_alpha(p, truncation):
+    # prob = size / (size + mu) rounds to 1 for small alpha. The pmf had errors
+    # of 1e-3 at alpha=1e-12 and was nan at alpha=1e-16
+    x = np.arange(truncation + 1, truncation + 12)
+    mu = np.array([1e-3, 0.5, 3.0, 20.0])[:, None]
+    limit = truncatedpoisson.pmf(x, mu, truncation)
+    for alpha in [1e-9, 1e-12, 1e-16, 1e-25]:
+        pmf = truncatednegbin.pmf(x, mu, alpha, p, truncation)
+        # the difference from the Poisson distribution is of order
+        # alpha * x**2 / mu
+        assert_allclose(pmf, limit, rtol=max(2e5 * alpha, 1e-11))
+    total = truncatednegbin.pmf(np.arange(100), mu, 1e-13, p, truncation).sum(1)
+    assert_allclose(total, 1, rtol=1e-11)
+
+
+@pytest.mark.parametrize("p", [1, 2])
+@pytest.mark.parametrize("truncation", [0, 1])
+def test_truncatednegbin_small_alpha_product(p, truncation):
+    # pmf from its definition with a product instead of the gamma function
+    mu = 2.5
+    for alpha in [1e-1, 1e-2, 1e-3, 1e-5, 1e-7]:
+        size = mu ** (2 - p) / alpha
+        x = np.arange(15)
+        log_ratio = [np.log1p(np.arange(k) / size).sum() for k in x]
+        logpmf = log_ratio + x * np.log(mu) - gammaln(x + 1)
+        logpmf -= (size + x) * np.log1p(mu / size)
+        pmf = np.exp(logpmf)
+        expected = pmf[truncation + 1 :] / (1 - pmf[: truncation + 1].sum())
+        result = truncatednegbin.pmf(x[truncation + 1 :], mu, alpha, p, truncation)
+        assert_allclose(result, expected, rtol=1e-9)

@@ -35,8 +35,9 @@ import numpy as np
 import pandas as pd
 from pandas import Index, MultiIndex
 
+from statsmodels.tools._validation import array_like
 import statsmodels.tools.data as data_util
-from statsmodels.tools.validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def combine_indices(groups, prefix="", sep=".", return_labels=False):
@@ -165,11 +166,9 @@ def group_sums(x, group, use_bincount=True):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
-    x = array_like(x, "x", dtype=np.floating, allow_complex=False)
+    x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
     group = np.asarray(group).squeeze()
-    if x.ndim == 1:
-        x = x[:, None]
-    elif x.ndim > 2 and use_bincount:
+    if x.ndim > 2 and use_bincount:
         raise ValueError("not implemented yet")
 
     if use_bincount:
@@ -227,15 +226,13 @@ def group_sums_dummy(x, group_dummy):
         "0.18 is released. Use the matrix product np.asarray(x).T @ "
         "group_dummy instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     x = np.asarray(x)
     # A matrix product: * is element-wise for ndarrays and scipy sparse arrays
     return x.T @ group_dummy
 
 
-# TODO: See if this can be entirely replaced by Grouping.dummy_sparse;
-#  see GH#5687
 def dummy_sparse(groups):
     """
     Create a sparse indicator from a group array with integer labels
@@ -258,6 +255,8 @@ def dummy_sparse(groups):
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.tools.grouputils import dummy_sparse
     >>> g = np.array([0, 0, 2, 1, 1, 2, 0])
     >>> indi = dummy_sparse(g)
     >>> indi
@@ -274,6 +273,7 @@ def dummy_sparse(groups):
 
 
     current behavior with missing groups
+
     >>> g = np.array([0, 0, 2, 0, 2, 0])
     >>> indi = dummy_sparse(g)
     >>> indi.todense()
@@ -462,7 +462,7 @@ class Group:
             "statsmodels 0.18 is released. Create the Group from a tuple of "
             "the group labels instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         if isinstance(other, Group):
             other = other.group
@@ -617,7 +617,7 @@ class GroupSorted(Group):
             "statsmodels 0.18 is released. Compute the positions from "
             "groupidx instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         low, upp = np.asarray(self.groupidx).T
         lag_idx = upp - lag
@@ -859,7 +859,7 @@ class Grouping:
             "Grouping.reindex is deprecated and will be removed after "
             "statsmodels 0.18 is released. Create a new Grouping instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         # NOTE: this is not of much use if the rest of the data does not change
         if index is None:
@@ -1200,6 +1200,8 @@ class Grouping:
 
         Examples
         --------
+        >>> import pandas as pd
+        >>> from statsmodels.tools.grouputils import Grouping
         >>> grouping = Grouping(pd.Index([0, 0, 2, 1, 1, 2, 0]))
         >>> grouping.dummy_sparse()
         >>> grouping._dummies

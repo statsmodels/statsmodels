@@ -17,6 +17,8 @@ from statsmodels.robust import scale
 import statsmodels.robust.norms as rnorms
 from statsmodels.robust.scale import mad, scale_tau
 
+from .results.results_robust_r import results_r
+
 cur_dir = Path(__file__).parent.resolve()
 
 file_name = "hbk.csv"
@@ -237,7 +239,7 @@ class TestIqrAxes:
     )
     def test_hand_calculated_axes(self, values, axis, expected):
         result = scale.iqr(values, c=1, axis=axis)
-        assert_equal(result.shape, np.shape(expected))
+        assert_equal(np.shape(result), np.shape(expected))
         assert_allclose(result, expected, rtol=1e-14)
 
     @pytest.mark.parametrize(
@@ -293,8 +295,7 @@ class TestIqrAxes:
     def test_scalar_shape_contract(self, axis):
         # [0, 1, 2, 3, 4, 5] has Q1 = 1.25 and Q3 = 3.75.
         result = scale.iqr(np.arange(6.0), c=1, axis=axis)
-        assert_equal(result.shape, ())
-        assert_equal(np.ndim(result), 0)
+        assert type(result) is float
         assert_allclose(result, 2.5, rtol=1e-14)
 
     @pytest.mark.parametrize("axis, shape", [(None, ()), (0, (3,)), (-1, (0,))])
@@ -958,3 +959,41 @@ def test_scale_trimmed_distarge():
     assert_allclose(res_distr.scale, res.scale)
     res_distargs = scale.scale_trimmed(x, alpha, distargs=())
     assert_allclose(res_distargs.scale, res.scale)
+
+
+@pytest.mark.parametrize("c", [1.5, 2, 2.5])
+def test_huber_mass_hubers(c):
+    chem = results_r["chem"]["data"]
+    huber = scale.Huber(c=c, tol=1e-13)
+    # the divisor of the scale is nobs if mu is given and nobs - 1 if not
+    expected = results_r[f"hubers_mu_{c}"]
+    # hubers stops after 30 iterations, for c=2.5 at a relative error of 1.6e-9
+    assert_allclose(huber(chem, mu=3.0), (3.0, expected["scale"]), rtol=1e-8)
+    expected = results_r[f"hubers_{c}"]
+    assert_allclose(huber(chem), (expected["mu"], expected["scale"]), rtol=1e-9)
+
+
+def test_huber_hampel_mass_rlm():
+    # rlm on a constant with psi.hampel and scale.est = "proposal 2", k2 = 1.5
+    chem = results_r["chem"]["data"]
+    expected = results_r["hubers_hampel"]
+    res = scale.Huber(norm=rnorms.Hampel(), tol=1e-13)(chem)
+    assert_allclose(res, (expected["mu"], expected["scale"]), rtol=1e-9)
+
+
+@pytest.mark.parametrize("center", ["median", "mean", "tmean"])
+@pytest.mark.parametrize("alpha", [0.05, 0.2])
+def test_scale_trimmed_r(alpha, center):
+    # The factor for the normal distribution is from .MCDcons of robustbase and
+    # the one for the t distribution from numerical integration
+    chem = results_r["chem"]["data"]
+    corr = results_r[f"trimmed_{alpha}"]
+    expected = results_r[f"trimmed_{center}_{alpha}"]
+    res = scale.scale_trimmed(chem, alpha, center=center)
+    assert_allclose(res.scale_correction, corr["corr_norm"], rtol=1e-10)
+    assert_allclose(res.scale, expected["norm"], rtol=1e-10)
+    res = scale.scale_trimmed(
+        chem, alpha, center=center, distr=stats.t, distargs=(4,)
+    )
+    assert_allclose(res.scale_correction, corr["corr_t4"], rtol=1e-10)
+    assert_allclose(res.scale, expected["t4"], rtol=1e-10)

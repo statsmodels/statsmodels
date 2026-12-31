@@ -1,0 +1,3 @@
+- The lower and upper confidence limits of the mean in ``get_prediction`` are
+  no longer interchanged for links that decrease, such as the default links of
+  the ``Gamma`` and ``InverseGaussian`` families. :pr:`12576`

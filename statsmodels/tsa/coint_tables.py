@@ -41,7 +41,8 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools.validation import int_like
+from statsmodels.tools._validation import int_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 ss_ejcp0 = """\
          2.9762  4.1296  6.9406
@@ -100,7 +101,7 @@ def _check_p(p):
             "p must be an integer. Passing a bool is deprecated and will raise "
             "a ValueError after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return int(p)
     try:

@@ -1,0 +1,3 @@
+- Fixed float64 overflow in ``Logit.inverse_deriv`` for large positive
+  inputs while preserving analytic complex-step derivatives
+  (:issue:`12677`, :pr:`12679`).

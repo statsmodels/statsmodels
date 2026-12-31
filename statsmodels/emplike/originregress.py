@@ -29,11 +29,14 @@ from statsmodels.emplike.descriptive import (
     _int_positions,
     _legacy_arg,
 )
+from statsmodels.emplike.elregress import _param_units
 from statsmodels.regression.linear_model import OLS, RegressionResults
+from statsmodels.tools._decorators import _python_scalar, _returns_python_scalars
+from statsmodels.tools._validation import array_like, bool_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # When descriptive merged, this will be changed
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import array_like, bool_like
 
 
 def _legacy_slope_position(param_nums):
@@ -93,6 +96,14 @@ class ELOriginRegress:
         -------
         OriginResults
             Empirical likelihood regression results class.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The search for the parameters is run in units of their least
+           squares standard errors.  It had absolute tolerances, so that the
+           parameters depended on the units of the data.
         """
         exog_with = add_constant(self.exog, prepend=True)
         restricted_model = OLS(self.endog, exog_with)
@@ -220,13 +231,13 @@ class OriginResults(RegressionResults):
     >>> model = sm.emplike.ELOriginRegress(data.endog, data.exog)
     >>> fitted = model.fit()
     >>> fitted.params #  0 is the intercept term.
-    array([0.        , 0.00351813])
+    array([0.        , 0.0035185...])
 
-    >>> fitted.el_test(np.array([.0034]), np.array([1]), result_object=True)
-    EmpLikeTestResult(llr=np.float64(3.66965032979...),
-                      pvalue=np.float64(0.05541180812...), weights=None)
+    >>> res = fitted.el_test(np.array([.0034]), np.array([1]), result_object=True)
+    >>> res.llr, res.pvalue
+    (3.66966..., 0.0554112...)
     >>> fitted.conf_int_el(1)
-    (0.00339718711176..., 0.00363731501748...)
+    (0.0033971873..., 0.0036373147...)
 
     # No covariance matrix so normal inference is not valid
     >>> fitted.conf_int()
@@ -237,8 +248,8 @@ class OriginResults(RegressionResults):
     def __init__(self, model, params, est_llr, llf_el):
         self.model = model
         self.params = np.squeeze(params)
-        self.llr = est_llr
-        self.llf_el = llf_el
+        self.llr = _python_scalar(est_llr)
+        self.llf_el = _python_scalar(llf_el)
         self._llr_nonstochastic = None
 
     def _restricted_llr(self, stochastic_exog):
@@ -260,6 +271,7 @@ class OriginResults(RegressionResults):
             ).statistic
         return self._llr_nonstochastic
 
+    @_returns_python_scalars
     def el_test(
         self,
         b0_vals,
@@ -425,7 +437,7 @@ class OriginResults(RegressionResults):
                 "switch now, or result_object=False to keep the current "
                 "behavior and silence this warning.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if result_object or return_weights:
             return EmpLikeTestResult(llr_res, pval, weights)
@@ -474,9 +486,19 @@ class OriginResults(RegressionResults):
             The lower confidence limit.
         upperl : float
             The upper confidence limit.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The tolerance of the search for the limits is relative to the
+           standard error of the parameter.  It was absolute, so that the
+           limits were imprecise for data in small units.
         """
         r0 = chi2.ppf(1 - sig, 1)
         param_num = np.array([param_num])
+        # the default tolerance of brentq in units of the standard error
+        xtol = 2e-12 * _param_units(self.model.endog, self.model.exog)[param_num[0]]
         if upper_bound is None:
             ci = np.asarray(self.model.fit().conf_int(.0001))
             upper_bound = (np.squeeze(ci[param_num])[1])
@@ -496,6 +518,6 @@ class OriginResults(RegressionResults):
             return val.llr - r0
 
         _param = np.squeeze(self.params[param_num])
-        lowerl = optimize.brentq(f, np.squeeze(lower_bound), _param)
-        upperl = optimize.brentq(f, _param, np.squeeze(upper_bound))
+        lowerl = optimize.brentq(f, np.squeeze(lower_bound), _param, xtol=xtol)
+        upperl = optimize.brentq(f, _param, np.squeeze(upper_bound), xtol=xtol)
         return (lowerl, upperl)

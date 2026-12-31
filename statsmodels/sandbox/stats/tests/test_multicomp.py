@@ -5,7 +5,7 @@ MultiComparison, TukeyHSDResults and tukeyhsd moved to
 statsmodels.stats.multicomp, their tests are in
 statsmodels/stats/tests/test_multicomp.py.
 """
-from statsmodels.compat.scipy import SP_LT_2, SP_LT_116
+from statsmodels.compat.scipy import SP_LT_2
 
 import importlib
 import re
@@ -26,7 +26,6 @@ from statsmodels.stats import _multicomp, multicomp
 from statsmodels.stats.multitest import fdrcorrection
 
 
-@pytest.mark.skipif(not SP_LT_116, reason="mvndst removed in SciPy 1.16")
 def test_tukey_pvalues():
     # TODO: testcase with 3 is not good because all pairs
     #  has also 3*(3-1)/2=3 elements

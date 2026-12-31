@@ -1,0 +1,6 @@
+- Functions outside of ``statsmodels.stats`` also return Python floats, ints
+  and bools instead of NumPy scalars, for example ``compare_f_test``,
+  ``info_criteria``, ``kpss``, ``zivot_andrews``, ``survdiff``, the robust
+  scale estimators and ``statsmodels.tools.eval_measures``. Arrays and pandas
+  results are not changed. Dividing a number by a result that is 0 raises
+  ``ZeroDivisionError``, use ``np.divide`` to get inf or nan. :pr:`12599`

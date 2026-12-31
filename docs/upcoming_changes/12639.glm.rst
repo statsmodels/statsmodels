@@ -1,0 +1,5 @@
+- ``fit`` of ``TruncatedLFNegativeBinomialP`` with a robust ``cov_type`` keeps
+  ``alpha`` fixed if its estimate is 0, as the default covariance does. It
+  counted ``alpha`` as free, and the standard errors of the other parameters
+  could be several times too large. The standard error of ``alpha`` is now nan.
+  :pr:`12639`

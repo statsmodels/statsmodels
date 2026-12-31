@@ -30,9 +30,12 @@ from statsmodels.formula.formulatools import advance_eval_env
 # for results wrapper:
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import PandasWrapper, array_like, string_like
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.sm_exceptions import (
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 class OrderedModel(GenericLikelihoodModel):
@@ -86,6 +89,15 @@ class OrderedModel(GenericLikelihoodModel):
     offset : array_like, optional
         Offset is added to the linear prediction with coefficient equal to 1.
         1-d with one value for each observation.
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame is paired
+           with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
     distr : {"probit", "logit"} or distribution instance, optional
         The default is currently 'probit' which uses the normal distribution
         and corresponds to an ordered Probit model. The distribution is
@@ -131,6 +143,11 @@ class OrderedModel(GenericLikelihoodModel):
 
     The model will raise a ValueError if a remaining constant is detected.
 
+    .. versionchanged:: 0.16.0
+
+       A numerically rank-deficient design matrix triggers a
+       ``SpecificationWarning``.
+
     ``bootstrap`` of the results raises a ValueError if a bootstrap sample does
     not contain all levels of endog, because the thresholds of the levels that
     are not in the sample are not identified.
@@ -143,8 +160,15 @@ class OrderedModel(GenericLikelihoodModel):
     """
 
     _formula_max_endog = np.inf
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("offset",)
 
     def __init__(self, endog, exog, offset=None, distr="probit", **kwds):
+        from statsmodels.base.data import _match_extra_rows
+
+        offset = _match_extra_rows(
+            type(self).__name__, endog, {"offset": offset}, kwds
+        )["offset"]
 
         if distr == "probit":
             self.distr = stats.norm
@@ -198,6 +222,15 @@ class OrderedModel(GenericLikelihoodModel):
 
         self._initialize_labels(labels, k_levels=k_levels)
 
+        # GenericLikelihoodModel initializes df_model to rank(exog) - 1.
+        if self.k_vars and self.df_model + 1 < self.k_vars:
+            warnings.warn(
+                "The design matrix is numerically rank deficient. Individual "
+                "coefficients and standard errors may be unreliable.",
+                SpecificationWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+
         # adjust df
         self.k_extra = self.k_levels - 1
         self.df_model = self.k_vars
@@ -247,7 +280,9 @@ class OrderedModel(GenericLikelihoodModel):
         if not isinstance(distr, stats.rv_continuous):
             name = getattr(distr, "name", type(distr).__name__)
             msg = f"{name} is not a scipy.stats distribution."
-            warnings.warn(msg, RuntimeWarning, stacklevel=2)
+            warnings.warn(
+                msg, RuntimeWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         labels = None
         is_pandas = False
@@ -259,7 +294,7 @@ class OrderedModel(GenericLikelihoodModel):
                         "risk of capturing a wrong order for the "
                         "categories. ordered == True preferred.",
                         SpecificationWarning,
-                        stacklevel=2,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
 
                 endog_name = endog.name
@@ -280,7 +315,7 @@ class OrderedModel(GenericLikelihoodModel):
                         "Missing values need to be removed."
                     )
                 labels, codes = np.unique(endog.to_numpy(), return_inverse=True)
-                endog = pd.Series(codes, index=endog.index, name=endog.name)
+                endog = PandasWrapper(endog).wrap(codes)
                 is_pandas = True
 
         return endog, labels, is_pandas
@@ -1076,7 +1111,7 @@ class OrderedResults(GenericLikelihoodModelResults):
         """
         McFadden's pseudo-R-squared. `1 - (llf / llnull)`
         """
-        return 1 - self.llf / self.llnull
+        return 1 - np.divide(self.llf, self.llnull)
 
     @cache_readonly
     def llr(self):
@@ -1124,7 +1159,10 @@ class OrderedResults(GenericLikelihoodModelResults):
 
 
 class OrderedResultsWrapper(lm.RegressionResultsWrapper):
-    pass
+    _attrs = {
+        "resid_prob": "rows",
+    }
+    _wrap_attrs = wrap.union_dicts(lm.RegressionResultsWrapper._wrap_attrs, _attrs)
 
 
 wrap.populate_wrapper(OrderedResultsWrapper, OrderedResults)

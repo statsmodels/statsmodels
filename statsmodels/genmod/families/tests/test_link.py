@@ -803,3 +803,95 @@ def test_cloglog_derivatives_finite_difference(p):
     # deliberately looser than the high-precision and complex-step controls.
     assert_allclose(cloglog.deriv(p), d1_numeric, rtol=2e-8, atol=0)
     assert_allclose(cloglog.deriv2(p), d2_numeric, rtol=5e-6, atol=0)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.int8])
+def test_negative_binomial_and_logc_inverse_small_z_stability(dtype):
+    # Independent 120-digit mpmath reference values verifying cancellation-free
+    # evaluation near z = 0 across float32, float64, and negative int8 inputs.
+    nb = links.NegativeBinomial(alpha=1.0)
+    logc = links.LogC()
+
+    if dtype is np.int8:
+        z = np.array([-1, -2, -5], dtype=dtype)
+        exp_nb_inv = np.array(
+            [0.58197670686932645, 0.15651764274966565, 0.0067836549063042314]
+        )
+        exp_nb_deriv = np.array(
+            [0.92067359420779227, 0.18101541524157760, 0.0068296728801920565]
+        )
+        exp_logc_inv = np.array(
+            [0.63212055882855767, 0.86466471676338730, 0.99326205300091452]
+        )
+        rtol = 1e-14
+    elif dtype is np.float32:
+        z = np.array([-1e-6, -1e-4, -1.0], dtype=dtype)
+        exp_nb_inv = np.array(
+            [9.999995025248406e5, 9.999500260954588e3, 0.58197670686932645]
+        )
+        exp_nb_deriv = np.array(
+            [1.0000000050494313e12, 1.0000000496909183e8, 0.92067359420779227]
+        )
+        exp_logc_inv = np.array(
+            [9.999994974754120e-7, 9.999499764070263e-5, 0.63212055882855767]
+        )
+        rtol = 1e-6
+    else:
+        z = np.array([-1e-15, -1e-12, -1e-6, -1.0], dtype=dtype)
+        exp_nb_inv = np.array(
+            [
+                9.9999999999999938e14,
+                9.9999999999950000e11,
+                9.9999950000008335e5,
+                0.58197670686932645,
+            ]
+        )
+        exp_nb_deriv = np.array(
+            [
+                9.9999999999999988e29,
+                9.9999999999999998e23,
+                9.9999999999991675e11,
+                0.92067359420779227,
+            ]
+        )
+        exp_logc_inv = np.array(
+            [
+                9.9999999999999949e-16,
+                9.9999999999949996e-13,
+                9.9999950000016670e-7,
+                0.63212055882855767,
+            ]
+        )
+        rtol = 1e-14
+
+    got_nb_inv = nb.inverse(z)
+    got_nb_deriv = nb.inverse_deriv(z)
+    got_logc_inv = logc.inverse(z)
+
+    if dtype is np.int8:
+        assert got_nb_inv.dtype == np.float64
+        assert got_nb_deriv.dtype == np.float64
+        assert got_logc_inv.dtype == np.float64
+
+    assert_allclose(got_nb_inv, exp_nb_inv, rtol=rtol, atol=0)
+    assert_allclose(got_nb_deriv, exp_nb_deriv, rtol=rtol, atol=0)
+    assert_allclose(got_logc_inv, exp_logc_inv, rtol=rtol, atol=0)
+
+
+def test_logit_inverse_deriv_large_z():
+    link = links.Logit()
+    z = np.array([-1000.0, -710.0, 0.0, 710.0, 1000.0])
+    out = link.inverse_deriv(z)
+    assert np.all(np.isfinite(out))
+    assert_allclose(out[1], out[3], rtol=1e-14)
+    assert_allclose(out[2], 0.25, rtol=1e-14)
+    assert out[0] == 0.0
+    assert out[4] == 0.0
+
+    # Preserve holomorphicity for complex-step differentiation (e.g. margeff)
+    h = 1e-20
+    x = np.array([-2.5, -0.3, 0.0, 0.3, 2.5])
+    d_cs = np.imag(link.inverse_deriv(x + 1j * h)) / h
+    t = np.exp(x)
+    d_exact = t * (1.0 - t) / (1.0 + t) ** 3
+    assert_allclose(d_cs, d_exact, rtol=1e-14, atol=1e-15)

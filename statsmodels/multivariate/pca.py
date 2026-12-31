@@ -7,13 +7,17 @@ Modified by Kevin Sheppard
 import numpy as np
 import pandas as pd
 
-from statsmodels.tools.sm_exceptions import EstimationWarning, ValueWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
     string_like,
+)
+from statsmodels.tools.sm_exceptions import (
+    EstimationWarning,
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 # A residual sum of squares at most this multiple of the total sum of squares
@@ -237,7 +241,7 @@ class PCA:
 
     References
     ----------
-    .. [*] J. Bai and S. Ng, "Determining the number of factors in approximate
+    .. [1] J. Bai and S. Ng, "Determining the number of factors in approximate
        factor models," Econometrica, vol. 70, number 1, pp. 191-221, 2002
 
     Examples
@@ -246,8 +250,9 @@ class PCA:
 
     >>> import numpy as np
     >>> from statsmodels.multivariate.pca import PCA
-    >>> x = np.random.randn(100)[:, None]
-    >>> x = x + np.random.randn(100, 100)
+    >>> rng = np.random.default_rng(12345)
+    >>> x = rng.standard_normal(100)[:, None]
+    >>> x = x + rng.standard_normal((100, 100))
     >>> pc = PCA(x)
 
     Note that the principal components are computed using a SVD and so the
@@ -328,7 +333,9 @@ class PCA:
                 "computed from data. The maximum number of components is "
                 "the minimum of the number of observations or variables"
             )
-            warnings.warn(warn, ValueWarning, stacklevel=2)
+            warnings.warn(
+                warn, ValueWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
             self._ncomp = min_dim
 
         # Workaround to avoid instance methods in __dict__
@@ -463,7 +470,9 @@ use one of the methods for adjusting data for missing-values."""
             warn = f"""\
 Many series are being down weighted by GLS. Of the {nvar} series, the GLS
 estimates are based on only {eff_series} (effective) series."""
-            warnings.warn(warn, EstimationWarning, stacklevel=2)
+            warnings.warn(
+                warn, EstimationWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         self.weights = weights
 
@@ -680,7 +689,7 @@ estimates are based on only {eff_series} (effective) series."""
                     "This is the maximum number of components "
                     "that can be extracted.",
                     EstimationWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
                 self._ncomp = num_good

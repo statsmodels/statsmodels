@@ -27,9 +27,10 @@ import numpy as np
 
 from statsmodels.regression.linear_model import GLS, OLS
 from statsmodels.tools.grouputils import GroupSorted
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
-def _warn_deprecated(name, replacement=None, stacklevel=3):
+def _warn_deprecated(name, replacement=None):
     prefix = f"statsmodels.sandbox.panel.panel_short.{name}"
     if replacement is None:
         msg = (
@@ -41,7 +42,7 @@ def _warn_deprecated(name, replacement=None, stacklevel=3):
             f"{prefix} is deprecated and will be removed in statsmodels "
             f"0.18.0. Use {replacement} instead."
         )
-    warnings.warn(msg, FutureWarning, stacklevel=stacklevel)
+    warnings.warn(msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
 
 
 _REPLACEMENT_SHORT_PANEL_GLS = (

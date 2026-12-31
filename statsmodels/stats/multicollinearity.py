@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.stats.moment_helpers import cov2corr
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools._validation import array_like, string_like
 
 _EPS = np.finfo(float).eps
 

@@ -5,7 +5,8 @@ from scipy import fft, optimize
 from scipy.stats import norm, scoreatpercentile
 
 from statsmodels.nonparametric import kde_kernels as kernels
-from statsmodels.tools.validation import array_like, float_like
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like, float_like, string_like
 
 
 def _select_sigma(x, percentile=25):
@@ -122,6 +123,7 @@ def _weighted_select_sigma(x, weights, percentile=25):
 
 
 # Univariate Rule of Thumb Bandwidths
+@_returns_python_scalars
 def bw_scott(x, kernel=None):
     """
     Scott's Rule of Thumb
@@ -172,6 +174,7 @@ def bw_scott(x, kernel=None):
     return 1.059 * A * n ** (-0.2)
 
 
+@_returns_python_scalars
 def bw_silverman(x, kernel=None):
     """
     Silverman's Rule of Thumb
@@ -221,6 +224,7 @@ def bw_silverman(x, kernel=None):
     return 0.9 * A * n ** (-0.2)
 
 
+@_returns_python_scalars
 def bw_normal_reference(x, kernel=None):
     """
     Plug-in bandwidth with kernel specific constant based on normal reference
@@ -467,6 +471,7 @@ bandwidth_funcs = {
 
 
 @Substitution(", ".join(sorted(bandwidth_funcs.keys())))
+@_returns_python_scalars
 def select_bandwidth(x, bw, kernel, *, weights=None):
     """
     Selects bandwidth for a selection rule bw
@@ -531,9 +536,7 @@ def select_bandwidth(x, bw, kernel, *, weights=None):
     Akinshin, A. (2023) "Weighted quantile estimators." arXiv:2304.07265.
     Kish, L. (1965) Survey Sampling. New York: Wiley.
     """
-    bw = bw.lower()
-    if bw not in bandwidth_funcs:
-        raise ValueError(f"Bandwidth {bw} not understood")
+    bw = string_like(bw, "bw", options=tuple(bandwidth_funcs))
     if weights is None:
         bandwidth = bandwidth_funcs[bw](x, kernel)
     else:
@@ -554,7 +557,7 @@ def _weighted_bandwidth(x, bw, kernel, weights):
     """
     The rule of thumb bw with the weighted spread and effective nobs
     """
-    from statsmodels.tools.validation import array_like
+    from statsmodels.tools._validation import array_like
 
     x = array_like(x, "x", ndim=1)
     weights = array_like(weights, "weights", ndim=1, shape=x.shape)

@@ -13,8 +13,8 @@ from statsmodels.base.wrapper import (
     populate_wrapper,
     union_dicts,
 )
+from statsmodels.tools._validation import int_like, is_int_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import int_like, is_int_like, string_like
 
 
 class HoltWintersResults(Results):

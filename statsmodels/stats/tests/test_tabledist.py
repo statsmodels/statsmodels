@@ -429,10 +429,34 @@ def test_lilliefors_table_dallal_wilkinson():
         assert_allclose(lf.crit([0.1, 0.05, 0.01], n), crit, atol=1e-3)
 
 
+@pytest.mark.parametrize(
+    "dist, nobs, crit",
+    [
+        ("norm", 35, [0.135573, 0.147561, 0.171949]),
+        ("norm", 150, [0.067060, 0.073047, 0.085073]),
+        ("norm", 300, [0.047676, 0.051926, 0.060360]),
+        ("norm", 600, [0.033824, 0.036808, 0.042912]),
+        ("exp", 35, [0.163013, 0.179324, 0.212184]),
+        ("exp", 150, [0.080071, 0.088139, 0.104470]),
+        ("exp", 300, [0.056909, 0.062603, 0.074213]),
+        ("exp", 600, [0.040305, 0.044339, 0.052513]),
+    ],
+)
+def test_lilliefors_table_between_sizes(dist, nobs, crit):
+    # Critical values for alpha = 0.1, 0.05 and 0.01 at sizes that are not in
+    # the table, from 300,000 (nobs=600) to 1,500,000 (nobs=35) simulated
+    # samples. Linear interpolation in nobs was up to 4% too large, which gave
+    # a p-value of about 0.07 at the 5% critical value.
+    alpha = [0.1, 0.05, 0.01]
+    lf = get_lilliefors_table(dist)
+    assert_allclose(lf.crit(alpha, nobs), crit, rtol=4e-3)
+    assert_allclose(lf.prob(crit, nobs), alpha, rtol=0.03)
+
+
 @pytest.mark.parametrize("dist", ["norm", "exp"])
 def test_lilliefors_table_monotone(dist):
     # Both tables decrease in alpha (upper tail probabilities) and, from n = 5
-    # on, in n. Linear interpolation keeps this between the table points, and
+    # on, in n. The interpolation keeps this between the table points, and
     # prob inverts crit.
     lf = get_lilliefors_table(dist)
     alpha = np.linspace(lf.alpha[0], lf.alpha[-1], 101)

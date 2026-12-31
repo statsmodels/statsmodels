@@ -9,8 +9,6 @@ Notes:
    one-step, step-up and step-down procedures
  - FDR does not look really better then Bonferoni in the MC examples that I tried
 update:
- - now tested against R, stats and multtest,
-   I have all of their methods for p-value correction
  - getting Hommel was impossible until I found reference for pvalue correction
  - now, since I have p-values correction, some of the original tests (rej/norej)
    implementation is not really needed anymore. I think I keep it for reference.
@@ -73,8 +71,13 @@ from scipy.stats import studentized_range
 from statsmodels.graphics import utils
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats._dunnett_t3 import _dunnett_t3
-from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import array_like, float_like, string_like
+from statsmodels.stats.oneway import _match_groups
+from statsmodels.tools._decorators import _python_scalar, _returns_python_scalars
+from statsmodels.tools._validation import array_like, float_like, string_like
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 class _GroupsStats:
@@ -257,14 +260,14 @@ class TukeyHSDResults:
     ):
         self._multicomp = mc_object
         self._results_table = results_table
-        self.q_crit = q_crit
+        self.q_crit = q_crit = _python_scalar(q_crit)
         self.reject = reject
         self.meandiffs = meandiffs
         self.std_pairs = std_pairs
         self.confint = confint
-        self.df_total = df_total
+        self.df_total = _python_scalar(df_total)
         self.reject2 = reject2
-        self.variance = variance
+        self.variance = _python_scalar(variance)
         self.pvalues = pvalues
         self.alpha = alpha
         self.group_t = group_t
@@ -281,7 +284,7 @@ class TukeyHSDResults:
             self._qcrit_hsd = q_crit
 
         nobs_group = self._multicomp.groupstats.groupnobs
-        self.df_total_hsd = np.sum(nobs_group - 1)
+        self.df_total_hsd = _python_scalar(np.sum(nobs_group - 1))
 
     def __str__(self):
         return str(self._results_table)
@@ -437,7 +440,7 @@ class TukeyHSDResults:
 
         References
         ----------
-        .. [*] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
+        .. [1] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
                Hoboken, NJ: John Wiley & Sons, 1987.
 
         Examples
@@ -574,10 +577,7 @@ class MultiComparison:
     """
 
     def __init__(self, data, groups, group_order=None):
-        if len(data) != len(groups):
-            raise ValueError(
-                f"data has {len(data):d} elements and groups has {len(groups):d}"
-            )
+        groups = _match_groups(data, groups, "MultiComparison")
         self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
         self.groups = groups = np.asarray(groups)
 
@@ -605,7 +605,7 @@ class MultiComparison:
                 warnings.warn(
                     "group_order does not contain all groups: dropping observations",
                     ValueWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
                 mask_keep = self.groupintlab != -999
@@ -641,7 +641,7 @@ class MultiComparison:
             "and will be removed in statsmodels 0.18.0. Use scipy.stats.rankdata "
             "instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self._getranks()
 
@@ -654,6 +654,7 @@ class MultiComparison:
         )
         self.rankdata = self.ranks.groupmeanfilter
 
+    @_returns_python_scalars
     def kruskal(self, pairs=None, multimethod="T"):
         """
         pairwise comparison for kruskal-wallis test
@@ -675,7 +676,7 @@ class MultiComparison:
             "and will be removed in statsmodels 0.18.0. Use "
             "MultiComparison.allpairtest with scipy.stats.mannwhitneyu instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self._getranks()
         tot = self.nobs
@@ -694,7 +695,7 @@ class MultiComparison:
             pdiff = np.abs(meanranks[i] - meanranks[j])
             se = np.sqrt(
                 f * np.sum(1.0 / groupnobs[[i, j]])
-            )  # np.array([8,8]))) # Fixme groupnobs[[i,j]] ))
+            )
             Q = pdiff / se
 
             # TODO : print(statments, fix
@@ -702,6 +703,7 @@ class MultiComparison:
             print(stats.norm.sf(Q) * 2)
             return stats.norm.sf(Q) * 2
 
+    @_returns_python_scalars
     def allpairtest(self, testfunc, alpha=0.05, method="bonf", pvalidx=1):
         """run a pairwise test on all pairs with multiple test correction
 
@@ -1120,6 +1122,7 @@ def _varcorrection_pairs_unequal(var_all, nobs_all, df_all):
     return varjoint, dfjoint
 
 
+@_returns_python_scalars
 def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
     """
     Simultaneous Tukey HSD or Games-Howell comparisons from summary statistics
@@ -1203,13 +1206,16 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
     >>> res[8].round(4)
     array([0.6247, 0.0418, 0.9677, 0.3642, 0.8715, 0.1033])
     """
-    mean_all = np.asarray(mean_all)
+    # differences of small integer means wrap around
+    mean_all = array_like(mean_all, "mean_all", dtype=np.floating)
     # check if or when other ones need to be arrays
 
     n_means = len(mean_all)
 
     if df is None:
         df = nobs_all - 1
+    # n_means * df of a small integer df wraps around
+    df = array_like(df, "df", dtype=np.floating, mindim=0)
 
     if np.size(df) == 1:  # assumes balanced samples with df = n - 1, n_i = n
         df_total = n_means * df
@@ -1245,8 +1251,6 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
         df_total = df_pairs_[idx1, idx2]
 
     st_range = np.abs(meandiffs) / std_pairs  # studentized range statistic
-
-    # df_total_ = np.maximum(df_total, 5)  # TODO: smallest df in table
 
     if q_crit is None:
         q_crit = studentized_range.ppf(1 - alpha, n_means, df_total)
@@ -1308,7 +1312,7 @@ def _simultaneous_ci(q_crit, var, groupnobs, pairindices=None):
 
     References
     ----------
-    .. [*] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
+    .. [1] Hochberg, Y., and A. C. Tamhane. Multiple Comparison Procedures.
            Hoboken, NJ: John Wiley & Sons, 1987.)
     """
     # Set initial variables

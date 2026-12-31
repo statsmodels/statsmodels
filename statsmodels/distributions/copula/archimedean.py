@@ -13,9 +13,10 @@ import sys
 import numpy as np
 from scipy import integrate, optimize, stats
 
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from . import transforms
 from .copulas import Copula
@@ -159,7 +160,7 @@ class ArchimedeanCopula(Copula):
                 "u has different dimension than k_dim. "
                 "This will raise exception in future versions",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
         return u
@@ -318,7 +319,13 @@ class ClaytonCopula(ArchimedeanCopula):
 
     Notes
     -----
-    The method ``rvs`` requires ``theta > 0``.
+    The method ``rvs`` with ``theta < 0`` is only available in the
+    bivariate case.
+
+    .. versionchanged:: 0.16.0
+
+       The bivariate ``rvs`` supports ``theta < 0``. It raised a
+       ``ValueError``.
 
     .. versionchanged:: 0.16.0
 
@@ -369,6 +376,11 @@ class ClaytonCopula(ArchimedeanCopula):
         rng = check_random_state(rng)
         (th,) = self._handle_args(args)
         x = rng.random((nobs, self.k_dim))
+        if self.k_dim == 2 and -1 < th < 0:
+            # there is no gamma frailty, invert the conditional cdf
+            u, p = x[:, 0], x[:, 1]
+            v = (u**-th * (p ** (-th / (th + 1)) - 1) + 1) ** (-1.0 / th)
+            return np.column_stack((u, v))
         v = stats.gamma(1.0 / th).rvs(size=(nobs, 1), random_state=rng)
         if self.k_dim != 2:
             rv = (1 - np.log(x) / v) ** (-1.0 / th)
@@ -549,12 +561,23 @@ class FrankCopula(ArchimedeanCopula):
 
     Notes
     -----
-    The method ``rvs`` requires ``theta > 0``.
+    The method ``rvs`` with ``theta < 0`` is only available in the
+    bivariate case.
+
+    .. versionchanged:: 0.16.0
+
+       The bivariate ``rvs`` supports ``theta < 0``. It raised a
+       ``ValueError``.
 
     .. versionchanged:: 0.16.0
 
        An integer `theta`, and integer parameters in `args`, are converted to
        double. With an int8, uint8 or int16 `theta` the results could be wrong.
+
+       The bivariate ``pdf``, ``logpdf``, ``cdfcond_2g1`` and ``ppfcond_2g1``
+       and the ``cdf`` are accurate for large `theta`, where they lost
+       precision and could be 0, infinite or NaN. ``logpdf`` is no longer NaN
+       for negative `theta`.
     """
 
     def __init__(self, theta=None, k_dim=2):
@@ -600,12 +623,29 @@ class FrankCopula(ArchimedeanCopula):
         rng = check_random_state(rng)
         (th,) = self._handle_args(args)
         x = rng.random((nobs, self.k_dim))
+        if self.k_dim == 2 and th < 0:
+            # there is no logarithmic series frailty, invert the conditional cdf
+            u, p = x[:, :1], x[:, 1:]
+            return np.column_stack((u, self.ppfcond_2g1(p, u, args=(th,))))
         v = stats.logser.rvs(1.0 - np.exp(-th), size=(nobs, 1), random_state=rng)
 
         return -1.0 / th * np.log(1.0 + np.exp(-(-np.log(x) / v)) * (np.exp(-th) - 1.0))
 
-    # explicit BV formulas copied from Joe 1997 p. 141
-    # todo: check expm1 and log1p for improved numerical precision
+    # explicit BV formulas, Joe 1997 p. 141
+
+    @staticmethod
+    def _bv_denom(u1, u2, th):
+        # (1 - exp(-th)) - (1 - exp(-th * u1)) * (1 - exp(-th * u2)), written as
+        # a sum of two terms with the sign of theta, so that nothing cancels
+        return -np.exp(-th * u1) * np.expm1(-th * u2) - np.exp(-th * u2) * np.expm1(
+            -th * (1 - u2)
+        )
+
+    @staticmethod
+    def _log_ratio(x, ratio):
+        # log(ratio) for ratio = 1 + x. log1p(x) is accurate for x close to 0 and
+        # log(ratio) for x close to -1
+        return np.where(ratio < 0.5, np.log(ratio), np.log1p(np.maximum(x, -0.5)))[()]
 
     def pdf(self, u, args=()):
         """Evaluate pdf of the Frank copula.
@@ -632,13 +672,7 @@ class FrankCopula(ArchimedeanCopula):
         if u.shape[-1] != 2:
             return super().pdf(u, th)
 
-        g_ = np.exp(-th * np.sum(u, axis=-1)) - 1
-        g1 = np.exp(-th) - 1
-
-        num = -th * g1 * (1 + g_)
-        aux = np.prod(np.exp(-th * u) - 1, axis=-1) + g1
-        den = aux**2
-        return num / den
+        return np.exp(self.logpdf(u, args))
 
     def cdf(self, u, args=()):
         """Evaluate cdf of the Frank copula.
@@ -660,12 +694,15 @@ class FrankCopula(ArchimedeanCopula):
         """
         u = self._handle_u(u)
         (th,) = self._handle_args(args)
-        dim = u.shape[-1]
 
-        num = np.prod(1 - np.exp(-th * u), axis=-1)
-        den = (1 - np.exp(-th)) ** (dim - 1)
-
-        return -1.0 / th * np.log(1 - num / den)
+        # Archimedean copulas are associative, C(u1, u2, u3) = C(C(u1, u2), u3)
+        cdf = u[..., 0]
+        for i in range(1, u.shape[-1]):
+            g1 = np.expm1(-th)
+            x = np.expm1(-th * cdf) * np.expm1(-th * u[..., i]) / g1
+            ratio = self._bv_denom(cdf, u[..., i], th) / -g1
+            cdf = -self._log_ratio(x, ratio) / th
+        return cdf
 
     def logpdf(self, u, args=()):
         """Evaluate log-pdf of the Frank copula.
@@ -692,10 +729,10 @@ class FrankCopula(ArchimedeanCopula):
         if u.shape[-1] == 2:
             # bivariate case
             u1, u2 = u[..., 0], u[..., 1]
-            b = 1 - np.exp(-th)
-            pdf = np.log(th * b) - th * (u1 + u2)
-            pdf -= 2 * np.log(b - (1 - np.exp(-th * u1)) * (1 - np.exp(-th * u2)))
-            return pdf
+            denom = self._bv_denom(u1, u2, th)
+            return (
+                np.log(-th * np.expm1(-th)) - th * (u1 + u2) - 2 * np.log(np.abs(denom))
+            )
         else:
             # for now use generic from base Copula class, log(self.pdf(...))
             # we skip Archimedean logpdf, that uses numdiff
@@ -725,9 +762,8 @@ class FrankCopula(ArchimedeanCopula):
         if u.shape[-1] == 2:
             # bivariate case
             u1, u2 = u[..., 0], u[..., 1]
-            cdfc = np.exp(-th * u1)
-            cdfc /= np.expm1(-th) / np.expm1(-th * u2) + np.expm1(-th * u1)
-            return cdfc
+            num = -np.exp(-th * u1) * np.expm1(-th * u2)
+            return num / self._bv_denom(u1, u2, th)
         else:
             raise NotImplementedError("u needs to be bivariate (2 columns)")
 
@@ -759,11 +795,10 @@ class FrankCopula(ArchimedeanCopula):
         (th,) = self._handle_args(args)
         if u1.shape[-1] == 1:
             # bivariate case, conditional on value of first variable
-            ppfc = (
-                -np.log(1 + np.expm1(-th) / ((1 / q - 1) * np.exp(-th * u1) + 1)) / th
-            )
-
-            return ppfc
+            aux = (1 - q) * np.exp(-th * u1)
+            x = q * np.expm1(-th) / (aux + q)
+            ratio = (aux + q * np.exp(-th)) / (aux + q)
+            return -self._log_ratio(x, ratio) / th
         else:
             raise NotImplementedError("u needs to be bivariate (2 columns)")
 

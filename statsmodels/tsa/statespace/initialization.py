@@ -9,8 +9,11 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import array_like, is_int_like
+from statsmodels.tools._validation import array_like, is_int_like
+from statsmodels.tools.sm_exceptions import (
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 from . import tools
 
@@ -183,14 +186,16 @@ class Initialization:
 
     Basic examples have one specification for all of the states:
 
-    >>> Initialization(2, 'known', constant=[0, 1])
-    >>> Initialization(2, 'known', stationary_cov=np.eye(2))
-    >>> Initialization(2, 'known', constant=[0, 1],
-    ...                stationary_cov=np.eye(2))
-    >>> Initialization(2, 'diffuse')
-    >>> Initialization(2, 'approximate_diffuse',
-    ...                approximate_diffuse_variance=1e6)
-    >>> Initialization(2, 'stationary')
+    >>> import numpy as np
+    >>> from statsmodels.tsa.statespace.initialization import Initialization
+    >>> init = Initialization(2, 'known', constant=[0, 1])
+    >>> init = Initialization(2, 'known', stationary_cov=np.eye(2))
+    >>> init = Initialization(2, 'known', constant=[0, 1],
+    ...                       stationary_cov=np.eye(2))
+    >>> init = Initialization(2, 'diffuse')
+    >>> init = Initialization(2, 'approximate_diffuse',
+    ...                       approximate_diffuse_variance=1e6)
+    >>> init = Initialization(2, 'stationary')
 
     More complex examples initialize different blocks of states separately;
     here the block of the first two states
@@ -648,7 +653,7 @@ class Initialization:
                         "Constant values provided, but they are"
                         " ignored in exact diffuse initialization.",
                         SpecificationWarning,
-                        stacklevel=2,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
             elif initialization_type == "approximate_diffuse":
                 if approximate_diffuse_variance is None:
@@ -790,6 +795,16 @@ class Initialization:
         if self.initialization_type == "stationary":
             return True
         return any(block._uses_stationary() for block in self.blocks.values())
+
+    def _uses_diffuse(self):
+        """
+        Whether any of the states are initialized as diffuse
+
+        Both exact and approximate diffuse initialization count.
+        """
+        if self.initialization_type in ("diffuse", "approximate_diffuse"):
+            return True
+        return any(block._uses_diffuse() for block in self.blocks.values())
 
     def _stationary_blocks(self):
         """

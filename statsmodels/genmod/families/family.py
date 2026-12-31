@@ -15,8 +15,11 @@ import warnings
 import numpy as np
 from scipy import special, stats
 
-from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 from . import links as L, varfuncs as V
 
@@ -42,7 +45,7 @@ class _DeprecatedClassAttribute:
             f"{objtype.__name__}.{self._name} is not used. It is deprecated "
             "and will be removed after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return self._value
 
@@ -107,12 +110,6 @@ class Family:
         appropriate links for each family but note that not all of these are
         currently available.
         """
-        # TODO: change the links class attribute in the families to hold
-        # meaningful information instead of a list of links instances such as
-        # [<statsmodels.family.links.Log object at 0x9a4240c>,
-        #  <statsmodels.family.links.Power object at 0x9a423ec>,
-        #  <statsmodels.family.links.Power object at 0x9a4236c>]
-        # for Poisson...
         self._link = link
         if self._check_link:
             if not isinstance(link, L.Link):
@@ -318,7 +315,7 @@ class Family:
             function.
         """
         lin_pred = array_like(lin_pred, "lin_pred", dtype=None, mindim=0)
-        fits = self.link.inverse(lin_pred)
+        fits = self.link.inverse(lin_pred[()])
         return fits
 
     def predict(self, mu):
@@ -342,7 +339,7 @@ class Family:
             of the link function at the given mu.
         """
         mu = array_like(mu, "mu", dtype=None, mindim=0)
-        return self.link(mu)
+        return self.link(mu[()])
 
     def loglike_obs(self, endog, mu, var_weights=1.0, scale=1.0):
         r"""
@@ -1647,8 +1644,6 @@ class NegativeBinomial(Family):
     """
 
     links = [L.Log, L.CLogLog, L.Identity, L.NegativeBinomial, L.Power]
-    # TODO: add the ability to use the power links with an if test
-    # similar to below
     variance = V.nbinom
     safe_links = [
         L.Log,
@@ -1661,7 +1656,7 @@ class NegativeBinomial(Family):
                 "Negative binomial dispersion parameter alpha not "
                 f"set. Using default value alpha={alpha}.",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         self.alpha = 1.0 * alpha  # make it at least float
         if link is None:
@@ -2066,7 +2061,7 @@ class Tweedie(Family):
             var_weights, "var_weights", dtype=np.floating, mindim=0
         )
         p = self.var_power
-        endog = array_like(endog, "endog", dtype=np.floating, mindim=1)
+        endog = array_like(endog, "endog", dtype=np.floating, mindim=0)
         if p == 1:
             return Poisson().loglike_obs(
                 endog=endog, mu=mu, var_weights=var_weights, scale=scale
@@ -2100,6 +2095,8 @@ class Tweedie(Family):
             alpha = (2 - p) / (1 - p)
 
             ll_obs = (endog * theta - kappa) / scale
+            shape = np.shape(ll_obs)
+            endog, ll_obs = np.atleast_1d(endog, ll_obs)
             idx = endog > 0
             if np.any(idx):
                 endog = endog[idx]
@@ -2115,7 +2112,7 @@ class Tweedie(Family):
                     ll_obs[idx] += np.log(1 / endog * wb)
                 else:
                     ll_obs[idx] += np.log(1 / endog) + special.log_wright_bessel(-alpha, 0, x)
-            return ll_obs
+            return ll_obs.reshape(shape)[()]
         else:
             # Equations 4 of Kaas
             # The normalizing term is a density term; a zero is a point mass

@@ -1,0 +1,6 @@
+- The error measures in ``statsmodels.tools.eval_measures``, ``BayesGaussMI``,
+  ``SurvfuncRight``, ``CumIncidenceRight``, ``survdiff``, ``lowess``,
+  ``KernelReg``, ``KernelCensoredReg``, ``KDEUnivariate.fit`` and
+  ``mean_diff_plot`` pair a Series or DataFrame by position and give a
+  ``LabelMatchingWarning`` where matching by label, which they will do after
+  statsmodels 0.18 is released, would change the result. :pr:`12428`

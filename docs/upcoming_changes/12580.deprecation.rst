@@ -1,0 +1,5 @@
+- A key of ``cov_kwds``, or a keyword of ``get_robustcov_results``, that no
+  ``cov_type`` uses, such as a misspelled one, gives a ``FutureWarning`` that
+  names the keyword with the most similar spelling. It was ignored without a
+  message, and will raise a ``TypeError`` after statsmodels 0.18 is released.
+  :pr:`12580`

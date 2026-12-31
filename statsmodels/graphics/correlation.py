@@ -11,7 +11,8 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from . import utils
 
@@ -66,11 +67,12 @@ def plot_corr(dcorr, xnames=None, ynames=None, title=None, normcolor=False,
     --------
     >>> import numpy as np
     >>> import matplotlib.pyplot as plt
+    >>> import statsmodels.api as sm
     >>> import statsmodels.graphics.api as smg
 
     >>> hie_data = sm.datasets.randhie.load_pandas()
     >>> corr_matrix = np.corrcoef(hie_data.data.T)
-    >>> smg.plot_corr(corr_matrix, xnames=hie_data.names)
+    >>> fig = smg.plot_corr(corr_matrix, xnames=hie_data.names)
     >>> plt.show()
 
     .. plot:: plots/graphics_correlation_plot_corr.py
@@ -196,13 +198,13 @@ def plot_corr_grid(dcorrs, titles=None, ncols=None, normcolor=False, xnames=None
     >>> import statsmodels.api as sm
 
     In this example we just reuse the same correlation matrix several times.
-    Of course in reality one would show a different correlation (measuring a
+    Of course in reality one would show a different correlation (measuring
     another type of correlation, for example Pearson (linear) and Spearman,
     Kendall (nonlinear) correlations) for the same variables.
 
     >>> hie_data = sm.datasets.randhie.load_pandas()
     >>> corr_matrix = np.corrcoef(hie_data.data.T)
-    >>> sm.graphics.plot_corr_grid([corr_matrix] * 8, xnames=hie_data.names)
+    >>> fig = sm.graphics.plot_corr_grid([corr_matrix] * 8, xnames=hie_data.names)
     >>> plt.show()
 
     .. plot:: plots/graphics_correlation_plot_corr_grid.py
@@ -220,7 +222,7 @@ def plot_corr_grid(dcorrs, titles=None, ncols=None, normcolor=False, xnames=None
                 "the range of all matrices, from the smallest to the largest "
                 f"value. To get this now, use normcolor=({vmin}, {vmax}).",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
     if ynames is None:
         ynames = xnames

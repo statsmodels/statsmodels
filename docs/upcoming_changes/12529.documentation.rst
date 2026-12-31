@@ -1,0 +1,3 @@
+- The example of :func:`~statsmodels.tsa.tsatools.lagmat` with a list ``maxlag``
+  raised ``ValueError``, since the largest lag was not smaller than the number of
+  observations, and showed the wrong output. :pr:`12529`

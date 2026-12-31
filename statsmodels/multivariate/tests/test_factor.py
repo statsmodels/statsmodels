@@ -1,4 +1,5 @@
 from itertools import pairwise
+import json
 from pathlib import Path
 import warnings
 
@@ -162,7 +163,7 @@ def test_nobs_ignored_with_endog():
 def test_unknown_fa_method_error():
     # Test raise error if an unkonwn FA method is specified in fa.method
     mod = Factor(X.iloc[:, 1:-1], 2, method="ab")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="method must be one of"):
         mod.fit()
 
 
@@ -588,7 +589,7 @@ def test_rotate_unknown_method_keeps_state(first):
         res.rotate(first)
     loadings = res.loadings.copy()
     text = res.summary().as_text()
-    with pytest.raises(ValueError, match="Unknown rotation method"):
+    with pytest.raises(ValueError, match="method must be one of"):
         res.rotate("foo")
     assert res.rotation_method == first
     assert_equal(res.loadings, loadings)
@@ -1017,12 +1018,31 @@ def test_factor_scoring():
     f_reg_z = _zscore(f_reg)
     f_ols_z = _zscore(f_ols)
     f_gls_z = _zscore(f_gls)
-    assert_array_less(0.97, (f_ols_z * f_reg_z).mean(0))
+    # neither ols nor bartlett shrinks the scores, so ols is closer to bartlett
+    assert_array_less(0.998, (f_ols_z * _zscore(f_bart)).mean(0))
     assert_array_less(0.999, (f_gls_z * f_reg_z).mean(0))
 
     # check provided endog
     f_ols2 = res.factor_scoring(method="ols", endog=res.model.endog)
     assert_allclose(f_ols2, f_ols, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "rotation", ["varimax", "oblimin", "biquartimin", "promax"]
+)
+def test_factor_scoring_ols(rotation):
+    # The ols scores are the coefficients of the regression of each
+    # standardized observation on the loadings. After an oblique rotation,
+    # they were multiplied by the correlation matrix of the factors.
+    y = pd.read_csv(Path(__file__).resolve().parent / "results" / "factor_data.csv")
+    z = (y - y.mean()) / y.std(ddof=1)
+    res = Factor(y, 2).fit()
+    res.rotate(rotation)
+    expected = np.linalg.lstsq(res.loadings, z.to_numpy().T, rcond=None)[0].T
+    # The scores are O(1); atol for the scores near 0
+    assert_allclose(
+        res.factor_scoring(method="ols"), expected, rtol=1e-10, atol=1e-12
+    )
 
 
 @pytest.mark.parametrize("method", ["bartlett", "reg"])
@@ -1049,8 +1069,24 @@ def test_factor_scoring_transform(method):
 
 def test_rotate_unknown_method_raises():
     res = Factor(X.iloc[:, 1:-1], 2).fit()
-    with pytest.raises(ValueError, match="Unknown rotation method"):
+    with pytest.raises(ValueError, match="method must be one of"):
         res.rotate("unknown")
+
+
+@pytest.mark.parametrize("method", [None, 1, b"varimax"])
+def test_rotate_method_not_a_string_raises(method):
+    res = Factor(X.iloc[:, 1:-1], 2).fit()
+    loadings = res.loadings.copy()
+    with pytest.raises(TypeError, match="method must be a string"):
+        res.rotate(method)
+    assert_equal(res.loadings, loadings)
+
+
+@pytest.mark.parametrize("method", [None, 1, b"pa"])
+def test_fa_method_not_a_string_raises(method):
+    mod = Factor(X.iloc[:, 1:-1], 2, method=method)
+    with pytest.raises(TypeError, match="method must be a string"):
+        mod.fit()
 
 
 def test_str_is_summary():
@@ -1067,3 +1103,59 @@ def test_ml_loadings_are_real():
     x = factors @ load.T + rng.standard_normal((500, 6))
     res = Factor(x, 2, method="ml").fit()
     assert not np.iscomplexobj(res.loadings)
+
+
+def _results_r():
+    # tests/results/generate_results_factor.R
+    path = Path(__file__).resolve().parent / "results" / "results_factor_r.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def mvreg_factor():
+    path = Path(__file__).resolve().parent / "results" / "mvreg.csv"
+    return Factor(pd.read_csv(path).iloc[:, :6], 2)
+
+
+def test_pa_against_psych(mvreg_factor):
+    # R psych::fa(y, 2, fm="pa", rotate="none", SMC=TRUE), run to convergence
+    ref = _results_r()["pa"]
+    res = mvreg_factor.fit(maxiter=10000, tol=1e-13)
+    assert_allclose(res.loadings, ref["loadings"], rtol=1e-9)
+    assert_allclose(res.communality, ref["communality"], rtol=1e-9)
+    # atol for the eigenvalues near 0
+    assert_allclose(res.eigenvals, ref["eigenvals"], rtol=1e-9, atol=1e-11)
+
+
+@pytest.mark.parametrize("rotation", ["none", "oblimin"])
+@pytest.mark.parametrize("method", ["ols", "gls"])
+def test_factor_scoring_ols_gls_r(mvreg_factor, method, rotation):
+    # ols: R lm.fit of each standardized observation on the loadings
+    # gls: R lavaan lavPredict(method="regression"), the regression scores with
+    # the covariance matrix implied by the model instead of the sample one
+    ref = _results_r()["scores"]
+    res = mvreg_factor.fit(maxiter=10000, tol=1e-13)
+    key = method
+    if rotation == "oblimin":
+        key += "_oblimin"
+        res.rotate("oblimin")
+        # rotate stops up to about 2e-5 from the converged rotation, see
+        # _assert_rotation_r: compare the scores at the converged one
+        assert_allclose(res.loadings, ref["loadings_oblimin"], atol=5e-5)
+        assert_allclose(res.rotation_matrix, ref["rotation_oblimin"], atol=5e-5)
+        res.loadings = np.array(ref["loadings_oblimin"])
+        res.rotation_matrix = np.array(ref["rotation_oblimin"])
+    # The scores are O(1); atol for the scores near 0
+    scores = res.factor_scoring(method=method)[:10]
+    assert_allclose(scores, ref[key], rtol=1e-9, atol=1e-10)
+
+
+@pytest.mark.parametrize("method", ["parsimax", "parsimony", "biquartimax"])
+def test_rotate_orthogonal_against_r(method):
+    # R GPArotation parsimax and cfT, without row normalization
+    ref = _results_r()["factor_rotate"][method]
+    res = Factor(corr=_exact_corr(LOAD3), n_factor=3).fit(maxiter=5000, tol=1e-12)
+    res.rotate(method)
+    # tolerance of the rotation algorithm in rotate, see _assert_rotation_r
+    assert_allclose(res.loadings, ref["L"], atol=5e-5)
+    assert_allclose(res.rotation_matrix, ref["T"], atol=5e-5)

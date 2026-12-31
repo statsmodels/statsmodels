@@ -1,0 +1,7 @@
+- Fixed ``SARIMAX`` with time-varying regression: without AR or MA terms a
+  trend was a drift of the first regression coefficient instead of an intercept
+  of ``endog``, and its start values had one value more than ``param_names``,
+  so ``summary`` and pandas input raised. With differencing in the state vector
+  and AR or MA terms, the state error entered the first differencing state
+  instead of the first ARMA state. With ``hamilton_representation=True``, state
+  regression with more than one MA coefficient no longer raises. :pr:`12416`

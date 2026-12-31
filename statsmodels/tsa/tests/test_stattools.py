@@ -19,22 +19,25 @@ import pytest
 from scipy import stats
 from scipy.interpolate import interp1d
 
+from statsmodels import option_context
 from statsmodels.datasets import macrodata, modechoice, nile, randhie, sunspots
 from statsmodels.regression.linear_model import OLS, yule_walker
+
+# Remove imports when range unit root test gets an R implementation
+from statsmodels.tools._validation import array_like
 from statsmodels.tools.sm_exceptions import (
     CollinearityWarning,
     ConvergenceWarning,
     EstimationWarning,
     InfeasibleTestError,
     InterpolationWarning,
+    LabelMatchingWarning,
     MissingDataError,
     SingularMatrixWarning,
 )
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tools.tools import add_constant
-
-# Remove imports when range unit root test gets an R implementation
-from statsmodels.tools.validation import array_like, bool_like
+from statsmodels.tsa.adfvalues import mackinnonp
 from statsmodels.tsa.arima_process import arma_acovf
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 from statsmodels.tsa.stattools import (
@@ -167,14 +170,6 @@ class TestADFConstantTrend(CheckADF):
         cls.critvalues = [-4.007, -3.437, -3.137]
 
 
-# FIXME: do not leave commented-out
-# class TestADFConstantTrendSquared(CheckADF):
-#    """
-#    """
-#    pass
-# TODO: get test values from R?
-
-
 class TestADFNoConstant(CheckADF):
     """"""
 
@@ -285,11 +280,6 @@ class TestACF(CheckCorrGram):
         assert_almost_equal(self.res1.qstat[:40], self.qstat, DECIMAL_3)
         # 3 decimal places because of stata rounding
 
-    # FIXME: enable/xfail/skip or delete
-    # def pvalue(self):
-    #    pass
-    # NOTE: should not need testing if Q stat is correct
-
     def test_result_object_true(self):
         with warnings.catch_warnings():
             warnings.simplefilter("error")
@@ -309,13 +299,12 @@ class TestACF(CheckCorrGram):
         assert_almost_equal(res.acf[1:41], self.acf, DECIMAL_8)
         assert_almost_equal(res.qstat[:40], self.qstat, DECIMAL_3)
 
-    @pytest.mark.parametrize("qstat", [True, False])
-    @pytest.mark.parametrize("alpha", [None, 0.05])
+    @pytest.mark.parametrize(
+        "qstat, alpha", [(True, None), (True, 0.05), (False, 0.05)]
+    )
     def test_result_object_true_always_four_fields(self, qstat, alpha):
         # AcfResult always has 4 fields regardless of which of qstat/alpha
         # were requested; unrequested fields are None rather than omitted.
-        if not (qstat or alpha):
-            pytest.skip("not a variable-arity case; acf always returns bare array")
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             res = acf(
@@ -1468,14 +1457,6 @@ def test_coint():
     y += const
     y = np.round(y, 4)
 
-    # FIXME: enable/xfail/skip or delete
-    for trend in []:  # ['c', 'ct', 'ctt', 'n']:
-        print("\n", trend)
-        print(coint(y[:, 0], y[:, 1], trend=trend, maxlag=4, autolag=None))
-        print(coint(y[:, 0], y[:, 1:3], trend=trend, maxlag=4, autolag=None))
-        print(coint(y[:, 0], y[:, 2:], trend=trend, maxlag=4, autolag=None))
-        print(coint(y[:, 0], y[:, 1:], trend=trend, maxlag=4, autolag=None))
-
     # results from Stata egranger
     res_egranger = {}
     # trend = 'ct'
@@ -1502,15 +1483,12 @@ def test_coint():
 
     # trend = 'c'
     res = res_egranger["c"] = {}
-    # first critical value res[0][1] has a discrepancy starting at 4th decimal
     res[0] = [
         -5.760696844656,
         -3.952043522638,
         -3.367006313729,
         -3.065831247948,
     ]
-    # manually adjusted to have higher precision as in other cases
-    res[0][1] = -3.952321293401682
     res[1] = [
         -5.781087068772,
         -4.367111915942,
@@ -1570,11 +1548,11 @@ def test_coint():
             assert_allclose(res1[i].coint_t, res[i][0], rtol=1e-11)
             r2 = res[i][1:]
             r1 = res1[i].critical_values
-            assert_allclose(r1, r2, rtol=0, atol=6e-7)
+            assert_allclose(r1, r2, rtol=1e-11)
 
     # use default autolag #4490
     res1_0 = coint(y[:, 0], y[:, 1], trend="ct", maxlag=4)
-    assert_allclose(res1_0.critical_values, res_egranger["ct"][0][1:], rtol=0, atol=6e-7)
+    assert_allclose(res1_0.critical_values, res_egranger["ct"][0][1:], rtol=1e-11)
     # the following is just a regression test
     assert_allclose(
         [res1_0.coint_t, res1_0.pvalue],
@@ -1995,9 +1973,8 @@ class TestRUR:
         self.x = self.data.data["realgdp"].values
 
     # To be removed when range unit test gets an R implementation
-    def simple_rur(self, x, store=False):
+    def simple_rur(self, x):
         x = array_like(x, "x")
-        store = bool_like(store, "store")
 
         nobs = x.shape[0]
 
@@ -2081,18 +2058,7 @@ class TestRUR:
             "1%": inter_crit[0, 0],
         }
 
-        if store:
-            from statsmodels.stats.diagnostic import ResultsStore
-
-            rstore = ResultsStore()
-            rstore.nobs = nobs
-
-            rstore.H0 = "The series is not stationary"
-            rstore.HA = "The series is stationary"
-
-            return rur_stat, p_value, crit_dict, rstore
-        else:
-            return rur_stat, p_value, crit_dict
+        return rur_stat, p_value, crit_dict
 
     def test_fail_nonvector_input(self):
         with pytest.warns(InterpolationWarning):
@@ -2298,6 +2264,37 @@ def test_ccovf_adjusted_shorter_y(fft):
     # overlap counts min(2, 6 - k) show through unscaled.
     unadjusted = ccovf(x, y, adjusted=False, demean=False, fft=fft)
     assert_allclose(unadjusted, np.array([2, 2, 2, 2, 2, 1]) / 6)
+
+
+def test_acf_two_columns_raises():
+    x = np.arange(8.0).reshape(4, 2)
+    with pytest.raises(ValueError, match="x is required to have ndim 1"):
+        acf(x)
+
+
+@pytest.mark.parametrize("fft", [False, True])
+@pytest.mark.parametrize("missing", ["none", "drop", "conservative"])
+def test_acf_large_finite_values(fft, missing):
+    # GH 12678: centered lag products sum to 20, 5, -6 and -9.
+    x = np.array([-3.0, -1.0, 1.0, 3.0]) * 1e160
+    if missing != "none":
+        x = np.append(x, np.nan)
+    with np.errstate(over="raise", invalid="raise"):
+        result = acf(x, nlags=3, fft=fft, missing=missing)
+    assert_allclose(result, [1.0, 0.25, -0.3, -0.45])
+
+
+@pytest.mark.parametrize("fft", [False, True])
+@pytest.mark.parametrize("sx, sy", [(1e160, 1), (1, 1e160), (1e160, 1e160)])
+def test_ccf_large_finite_values(fft, sx, sy):
+    # GH 12678: the lagged dot products are 0, -5, 8 and -3.
+    # Both centered vectors have squared norm 20 before scaling.
+    x = np.array([-3.0, -1.0, 1.0, 3.0]) * sx
+    y = np.array([-1.0, 3.0, -3.0, 1.0]) * sy
+    with np.errstate(over="raise", invalid="raise"):
+        result = ccf(x, y, adjusted=False, fft=fft)
+    # Lag 0 is exactly zero, so only atol can allow for roundoff there.
+    assert_allclose(result, [0.0, -0.25, 0.4, -0.15], atol=1e-14)
 
 
 def test_ccf_different_lengths():
@@ -3388,6 +3385,35 @@ def test_arma_order_select_ic_error_without_message(monkeypatch):
     expected = [fit(ARIMA(y, order=(p, 0, 0), trend="n")).aic for p in range(2)]
     assert_allclose(res.aic[0], expected, rtol=1e-12)
     assert np.isnan(res.aic[1]).all()
+
+
+def test_arma_order_select_ic_method_kwargs():
+    # ARIMA.fit added arguments of the model to the method_kwargs in fit_kw,
+    # so that the fits of all models after the first raised "Cannot override
+    # model level value" and their criteria were NaN
+    from statsmodels.tsa.arima.model import ARIMA
+
+    y = np.random.default_rng(20261119).standard_normal(100)
+    method_kwargs = {"maxiter": 100}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", EstimationWarning)
+        res = arma_order_select_ic(
+            y,
+            max_ar=1,
+            max_ma=1,
+            ic="aic",
+            trend="n",
+            fit_kw={"method_kwargs": method_kwargs},
+        )
+    assert method_kwargs == {"maxiter": 100}
+    expected = [
+        [
+            ARIMA(y, order=(p, 0, q), trend="n").fit(method_kwargs={"maxiter": 100}).aic
+            for q in range(2)
+        ]
+        for p in range(2)
+    ]
+    assert_allclose(res.aic, expected, rtol=1e-12)
 
 
 def test_acf_fft_dataframe():
@@ -5215,7 +5241,9 @@ class TestLeybourneMcCabe:
         assert record[0].filename == __file__
         with warnings.catch_warnings():
             warnings.simplefilter("error", FutureWarning)
-            expected = leybourne.run(mdl, **({"arlags": 1, "method": "mle"} | given))
+            expected = leybourne.run(
+                mdl, **({"arlags": 1, "method": "mle", "rescale": False} | given)
+            )
         assert res[2] == expected[2]
         assert_allclose(res[0:2], expected[0:2], rtol=1e-10)
 
@@ -5233,36 +5261,129 @@ class TestLeybourneMcCabe:
         assert "method='mle'," in signature
 
     # the following tests use data sets from Schwert (1987)
-    # and were verified against Matlab 9.13
+    # and were verified against Matlab 9.13. The values of method="mle" are
+    # at the maximum of the likelihood of the ARIMA model, which BFGS and
+    # Nelder-Mead fits from several starts reach. The earlier references
+    # matched fits that stopped short of it: for BAA with "ct" at a saddle
+    # point (loglikelihood 203.0723 instead of 206.1903, statistic 5.4438),
+    # for DBAA with "ct" before convergence (188.8305 instead of 199.6216,
+    # statistic 0.047924) and for SP500 just short of it (1.8761).
     def test_baa_results(self):
         mdl_file = Path(self.run_dir).joinpath("BAA.csv")
         mdl = np.asarray(pd.read_csv(mdl_file))
-        res = leybourne(mdl, regression="ct", method="mle")
-        assert_allclose(res[0:3], [5.4438, 0.0000, 3], rtol=1e-4, atol=1e-4)
+        res = leybourne(mdl, regression="ct", method="mle", rescale=False)
+        assert_allclose(res[0:3], [1.67762, 0.0000, 3], rtol=1e-4, atol=1e-4)
         res = leybourne(mdl, regression="ct")
         assert_allclose(res[0:3], [5.4757, 0.0000, 3], rtol=1e-4, atol=1e-4)
 
     def test_dbaa_results(self):
         mdl_file = Path(self.run_dir).joinpath("DBAA.csv")
         mdl = np.asarray(pd.read_csv(mdl_file))
-        # The default ML fit may stop short of convergence on some platforms,
-        # and it may stop short of the maximum while reporting convergence,
-        # which MLEModel.fit checks (with regression="ct", by about 4.5)
-        match = "Maximum Likelihood|The optimizer reported convergence"
-        with warns_or_none(ConvergenceWarning, match=match):
-            res = leybourne(mdl, method="mle")
-        assert_allclose(res[0:3], [0.096534, 0.602535, 2], rtol=1e-4, atol=1e-4)
-        with warns_or_none(ConvergenceWarning, match=match):
-            res = leybourne(mdl, regression="ct", method="mle")
-        assert_allclose(res[0:3], [0.047924, 0.601817, 2], rtol=1e-4, atol=1e-4)
+        res = leybourne(mdl, method="mle", rescale=False)
+        assert_allclose(res[0:3], [0.096537, 0.602520, 2], rtol=1e-4, atol=1e-4)
+        res = leybourne(mdl, regression="ct", method="mle", rescale=False)
+        assert_allclose(res[0:3], [0.097723, 0.170909, 2], rtol=1e-4, atol=1e-4)
 
     def test_dsp500_results(self):
         mdl_file = Path(self.run_dir).joinpath("DSP500.csv")
         mdl = np.asarray(pd.read_csv(mdl_file))
-        res = leybourne(mdl, method="mle")
+        res = leybourne(mdl, method="mle", rescale=False)
         assert_allclose(res[0:3], [0.3118, 0.1256, 0], rtol=1e-4, atol=1e-4)
-        res = leybourne(mdl, varest="var99", method="mle")
-        assert_allclose(res[0:3], [0.306886, 0.129934, 0], rtol=1e-4, atol=1e-4)
+        # The likelihood has the same maximum at the MA coefficient
+        # theta = -0.98779 and at 1 / theta, with the variance scaled by
+        # theta ** 2. var99 uses |theta|, and the fit ends at the invertible
+        # root. The earlier reference, 0.306886, was at the other one.
+        res = leybourne(mdl, varest="var99", method="mle", rescale=False)
+        assert_allclose(res[0:3], [0.314522, 0.123480, 0], rtol=1e-4, atol=1e-4)
+
+    @pytest.mark.parametrize(
+        "name, arlags, regression, llf",
+        [
+            ("BAA", None, "ct", 206.190344),
+            ("DBAA", None, "c", 199.621308),
+            ("DBAA", None, "ct", 199.621603),
+            ("DSP500", None, "c", -1241.073177),
+            ("SP500", 4, "ct", -1235.434922),
+        ],
+    )
+    def test_mle_reaches_maximum(self, monkeypatch, name, arlags, regression, llf):
+        # The ARIMA fit of method="mle" reaches the maximum of the likelihood,
+        # which BFGS and Nelder-Mead fits from several starts reach. The
+        # L-BFGS-B fit used before stopped short for BAA and DBAA with "ct"
+        # (see above).
+        from statsmodels.tsa.arima.model import ARIMA
+
+        fits = []
+        fit = ARIMA.fit
+
+        def recording_fit(self, *args, **kwargs):
+            res = fit(self, *args, **kwargs)
+            fits.append(res)
+            return res
+
+        monkeypatch.setattr(ARIMA, "fit", recording_fit)
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath(f"{name}.csv")))
+        leybourne(mdl, arlags=arlags, regression=regression, method="mle", rescale=False)
+        assert_allclose(fits[-1].llf, llf, rtol=1e-8)
+
+    @pytest.mark.parametrize(
+        "name, arlags, regression",
+        [("SP500", None, "c"), ("BAA", None, "ct"), ("DSP500", 4, "c")],
+    )
+    def test_mle_var99_other_root(self, monkeypatch, name, arlags, regression):
+        # The ARIMA fit of method="mle" does not enforce invertibility, and
+        # the likelihood has the same maximum at the MA coefficient theta and
+        # at 1 / theta (with the variance scaled by theta ** 2), with the
+        # same residuals. var99 uses the invertible root, so a fit that ends
+        # at the other one gives the same statistic. var99 used |theta|, and
+        # the statistic changed by a factor theta ** 2 (from 59836 to 669 for
+        # SP500). The fits of SP500 and BAA end at the invertible root, that
+        # of DSP500 with four lags at the other one.
+        from statsmodels.tsa.arima.model import ARIMA
+
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath(f"{name}.csv")))
+        kwargs = {
+            "arlags": arlags,
+            "regression": regression,
+            "method": "mle",
+            "rescale": False,
+        }
+        fits = []
+        fit = ARIMA.fit
+
+        def other_root_fit(self, *args, method_kwargs=None, **kwargs):
+            # fit adds keys to method_kwargs, so each fit gets a copy
+            res = fit(self, *args, method_kwargs=dict(method_kwargs), **kwargs)
+            start_params = np.array(res.params, copy=True)
+            loc = self.param_names.index("ma.L1")
+            theta = start_params[loc]
+            start_params[loc] = 1 / theta
+            start_params[-1] *= theta**2
+            res_other = fit(
+                self,
+                *args,
+                start_params=start_params,
+                method_kwargs=dict(method_kwargs),
+                **kwargs,
+            )
+            fits.append((res, res_other))
+            return res_other
+
+        expected = leybourne(mdl, varest="var99", **kwargs)
+        monkeypatch.setattr(ARIMA, "fit", other_root_fit)
+        res = leybourne(mdl, varest="var99", **kwargs)
+        res_fit, res_other = fits[-1]
+        # The fit from the other root ends there, at the same maximum
+        theta, theta_other = res_fit.maparams[0], res_other.maparams[0]
+        assert_allclose(theta * theta_other, 1.0, rtol=1e-4)
+        assert_allclose(res_other.llf, res_fit.llf, rtol=1e-10)
+        # Both fits stop at the optimizer's tolerance, and where they stop
+        # depends on the rounding of the BLAS kernel: with FMA kernels the
+        # statistic of BAA differs by 1e-5 between the two fits. A fit that
+        # ended at the wrong root changes it by theta ** 2 (0.011 for SP500,
+        # 0.65 for BAA and 1.02 for DSP500), which 1e-4 still catches.
+        assert_allclose(res[0], expected[0], rtol=1e-4)
+        assert res[2] == expected[2]
 
     def test_dun_results(self):
         mdl_file = Path(self.run_dir).joinpath("DUN.csv")
@@ -5270,20 +5391,147 @@ class TestLeybourneMcCabe:
         res = leybourne(mdl, regression="ct", method="ols")
         assert_allclose(res[0:3], [0.0938, 0.1890, 3], rtol=1e-4, atol=1e-4)
 
-    @pytest.mark.xfail(reason="Fails due to numerical issues", strict=False)
-    def test_dun_results_arima(self):
-        mdl_file = Path(self.run_dir).joinpath("DUN.csv")
-        mdl = np.asarray(pd.read_csv(mdl_file))
-        res = leybourne(mdl, regression="ct")
-        assert_allclose(res[0], 0.024083, rtol=1e-4, atol=1e-4)
-        assert_allclose(res[1], 0.943151, rtol=1e-4, atol=1e-4)
+    @staticmethod
+    def _record_arima_fits(monkeypatch):
+        # Record the ARIMA fits of method="mle"
+        from statsmodels.tsa.arima.model import ARIMA
+
+        fits = []
+        fit = ARIMA.fit
+
+        def recording_fit(self, *args, **kwargs):
+            res = fit(self, *args, **kwargs)
+            fits.append(res)
+            return res
+
+        monkeypatch.setattr(ARIMA, "fit", recording_fit)
+        return fits
+
+    def test_dun_results_arima(self, monkeypatch):
+        # The statistic at the maximum of the likelihood of the ARIMA(3, 1, 1)
+        # model, loglikelihood 21.9926614, which BFGS and Nelder-Mead fits
+        # from many starts reach. The MA coefficient is -1 there, where BFGS
+        # can end with a loss of precision, which leybourne does not warn
+        # about. The earlier reference, 0.024083 (p-value 0.943151), is not
+        # at this maximum. Since the default of leybourne(x) became
+        # method="ols", the test ran two-stage least squares against it and
+        # always failed (it was marked xfail).
+        fits = self._record_arima_fits(monkeypatch)
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("DUN.csv")))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ConvergenceWarning)
+            res = leybourne(mdl, regression="ct", method="mle", rescale=False)
+        assert_allclose(fits[-1].llf, 21.9926614, rtol=1e-8)
+        assert_allclose(res[0:2], [0.025114, 0.932499], rtol=1e-4)
         assert res[2] == 3
+
+    def test_mle_loss_of_precision_not_warned(self):
+        # As for DUN, BFGS ends with a loss of precision at the maximum, with
+        # an MA coefficient of -1, and leybourne warned that the fit did not
+        # converge. The reference is the statistic with the AR coefficient of
+        # a Nelder-Mead fit of the ARIMA(1, 1, 1) model
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("DBAA.csv")))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ConvergenceWarning)
+            # of the starting values of the ARIMA model
+            warnings.filterwarnings("ignore", "Non-stationary", EstimationWarning)
+            res = leybourne(mdl, arlags=1, regression="ct", method="mle", rescale=False)
+        assert_allclose(res[0], 0.0720975, rtol=1e-5)
+
+    @pytest.mark.parametrize("failure", ["scale", "maxiter"])
+    def test_mle_not_converged_warns(self, monkeypatch, failure):
+        # A fit that did not reach the maximum is warned about, once
+        from statsmodels.tsa.arima.model import ARIMA
+
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("DUN.csv")))
+        if failure == "scale":
+            # BFGS loses precision far from the maximum in these units
+            mdl = mdl * 1e-6
+        else:
+            fit = ARIMA.fit
+
+            def one_iteration(self, *args, method_kwargs, **kwargs):
+                method_kwargs = dict(method_kwargs, maxiter=1)
+                return fit(self, *args, method_kwargs=method_kwargs, **kwargs)
+
+            monkeypatch.setattr(ARIMA, "fit", one_iteration)
+        with pytest.warns(ConvergenceWarning, match="failed to converge") as record:
+            leybourne(mdl, regression="ct", method="mle", rescale=False)
+        assert len(record) == 1
+        assert record[0].filename == __file__
+
+    @pytest.mark.parametrize("varest", ["var94", "var99"])
+    @pytest.mark.parametrize(
+        "name, regression, desired",
+        [
+            ("BAA", "ct", 1.67759),
+            ("DUN", "ct", 0.0251142),
+            ("DSP500", "c", 0.311764),
+            ("nile", "c", 1.292113),
+        ],
+    )
+    def test_mle_rescale(self, name, regression, desired, varest):
+        # The statistic does not depend on the units and the level of the data.
+        # The fit to the data themselves gave 0.119 for DUN / 1000, 5.44 for
+        # BAA / 1000 and 0.485 for nile * 1000, and the variance of var99
+        # included the first value of the data.
+        if name == "nile":
+            mdl = nile.load().data["volume"].to_numpy(dtype=float)
+        else:
+            mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath(f"{name}.csv")))
+        kwargs = {
+            "regression": regression,
+            "method": "mle",
+            "varest": varest,
+            "rescale": True,
+        }
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            expected = leybourne(mdl, **kwargs)
+            for data in (mdl * 1e-3, mdl * 1e3, mdl + 1e4):
+                res = leybourne(data, **kwargs)
+                assert_allclose(res[:2], expected[:2], rtol=1e-3)
+                assert res[2] == expected[2]
+        if varest == "var94":
+            # the maximum of the likelihood, see the tests above for the
+            # Schwert data
+            assert_allclose(expected[0], desired, rtol=1e-4)
+
+    def test_mle_rescale_var99(self):
+        # The innovations and the MA coefficient of an ARMA model of the
+        # differences, which has the same likelihood and no initial level
+        from statsmodels.tsa.arima.model import ARIMA
+
+        mdl = nile.load().data["volume"].to_numpy(dtype=float)
+        res = leybourne(mdl, arlags=0, method="mle", varest="var99", rescale=True)
+        diff = np.diff(mdl)
+        diff_res = ARIMA(diff / diff.std(), order=(0, 0, 1), trend="n").fit()
+        var99 = abs(diff_res.maparams[0]) * np.sum(diff_res.resid**2) / len(mdl)
+        partial_sums = np.cumsum(mdl - mdl.mean()) / diff.std()
+        assert_allclose(res[0], np.mean(partial_sums**2) / len(mdl) / var99, rtol=1e-3)
+
+    def test_mle_rescale_default_deprecated(self):
+        mdl = nile.load().data["volume"]
+        with pytest.warns(FutureWarning, match="default of rescale will") as record:
+            res = leybourne(mdl, method="mle")
+        assert len(record) == 1
+        assert record[0].filename == __file__
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            expected = leybourne(mdl, method="mle", rescale=False)
+            # no effect with method="ols"
+            res_ols = leybourne(mdl)
+            res_ols_rescale = leybourne(mdl, rescale=True)
+        assert_allclose(res[:2], expected[:2], rtol=1e-12)
+        assert_allclose(res_ols[:2], res_ols_rescale[:2], rtol=1e-12)
+        with pytest.raises(TypeError, match="rescale must be a bool"):
+            leybourne(mdl, rescale="yes")
 
     def test_sp500_results(self):
         mdl_file = Path(self.run_dir).joinpath("SP500.csv")
         mdl = np.asarray(pd.read_csv(mdl_file))
-        res = leybourne(mdl, arlags=4, regression="ct", method="mle")
-        assert_allclose(res[0:2], [1.8761, 0.0000], rtol=1e-4, atol=1e-4)
+        res = leybourne(mdl, arlags=4, regression="ct", method="mle", rescale=False)
+        assert_allclose(res[0:2], [1.87628, 0.0000], rtol=1e-4, atol=1e-4)
         res = leybourne(mdl, arlags=4, regression="ct")
         assert_allclose(res[0:2], [1.9053, 0.0000], rtol=1e-4, atol=1e-4)
 
@@ -5293,13 +5541,26 @@ class TestLeybourneMcCabe:
         res = leybourne(mdl, method="ols", varest="var99")
         assert_allclose(res[0:3], [556.0444, 0.0000, 4], rtol=1e-4, atol=1e-4)
 
-    @pytest.mark.xfail(reason="Fails due to numerical issues", strict=False)
-    def test_un_results_arima(self):
-        mdl_file = Path(self.run_dir).joinpath("UN.csv")
-        mdl = np.asarray(pd.read_csv(mdl_file))
-        res = leybourne(mdl, varest="var99")
-        assert_allclose(res[0], 285.5181, rtol=1e-4, atol=1e-4)
-        assert_allclose(res[1], 0.0000, rtol=1e-4, atol=1e-4)
+    def test_un_results_arima(self, monkeypatch):
+        # The fit of the ARIMA(4, 1, 1) model from the default start ends at
+        # a local maximum of the likelihood, loglikelihood 26.3459807, as did
+        # the fit of the earlier reference 285.5181. The maximum, 28.294956
+        # (MA coefficient 1, statistic 816.58), is reached by BFGS from other
+        # starts. Near the local maximum the likelihood is flat in a
+        # direction along which the statistic changes: Nelder-Mead from the
+        # fit ends at 285.8215 with a loglikelihood higher by 1.3e-7, and the
+        # fit stops at 285.605, so the statistic is compared at rtol=2e-3.
+        # Since the default of leybourne(x) became method="ols", the test ran
+        # two-stage least squares against the reference and always failed
+        # (it was marked xfail).
+        fits = self._record_arima_fits(monkeypatch)
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("UN.csv")))
+        res = leybourne(mdl, method="mle", rescale=False, varest="var99")
+        assert_allclose(fits[-1].llf, 26.3459807, rtol=1e-7)
+        assert_allclose(res[0], 285.8215, rtol=2e-3)
+        # atol: the statistic is beyond the table of critical values, and
+        # the p-value is its smallest value, 1e-6
+        assert_allclose(res[1], 0.0, atol=1e-4)
         assert res[2] == 4
 
     def test_lm_whitenoise(self):
@@ -5722,3 +5983,516 @@ def test_leybourne_bool_arlags(arlags):
     x = np.random.default_rng(20261126).standard_normal(200).cumsum()
     with pytest.raises(ValueError, match="arlags must be an integer"):
         leybourne(x, arlags=arlags)
+
+
+# Labelled inputs. The series are paired by position, with a
+# LabelMatchingWarning where matching the others to the index of the first
+# changes the result, and matched with the option future.match_labels on. The
+# expected values are those of the series put in order by hand.
+def _label_series():
+    rng = np.random.default_rng(20261221)
+    nobs = 60
+    x = rng.standard_normal(nobs)
+    y = 0.6 * np.r_[0.0, x[:-1]] + rng.standard_normal(nobs)
+    walk = rng.standard_normal(nobs).cumsum()
+    cointegrated = 0.8 * walk + rng.standard_normal(nobs)
+    forecast_a = y + 0.8 * rng.standard_normal(nobs)
+    forecast_b = y + 1.2 * rng.standard_normal(nobs)
+    return {
+        "ccovf": [x, y],
+        "ccf": [x, y],
+        "pccf": [x, y],
+        "coint": [walk, cointegrated],
+        "diebold_mariano_test": [y, forecast_a, forecast_b],
+        "clark_west_test": [y, forecast_a, forecast_b],
+    }
+
+
+def _label_statistic(res):
+    return np.array([res.statistic, res.pvalue])
+
+
+LABEL_SITES = {
+    "ccovf": lambda *s: ccovf(*s)[:6],
+    "ccf": lambda *s: ccf(*s, nlags=6),
+    "pccf": lambda *s: pccf(*s, nlags=4),
+    "coint": lambda *s: np.array(coint(*s)[:2]),
+    "diebold_mariano_test": lambda *s: _label_statistic(diebold_mariano_test(*s)),
+    "clark_west_test": lambda *s: _label_statistic(clark_west_test(*s)),
+}
+LABEL_INDEX = pd.Index([f"t{i}" for i in range(60)])
+LABEL_PERM = np.random.default_rng(1221).permutation(60)
+
+
+def _label_call(site, series):
+    return LABEL_SITES[site](*series)
+
+
+def _labelled(values, index=LABEL_INDEX):
+    return [pd.Series(v, index=index) for v in values]
+
+
+def _reorder_last(series):
+    return series[:-1] + [series[-1].iloc[LABEL_PERM]]
+
+
+def _check_label_warnings(record):
+    found = [w for w in record if issubclass(w.category, LabelMatchingWarning)]
+    assert len(found) == 1
+    assert found[0].filename == __file__
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize(
+    "case", ["arrays", "identical", "default index", "default first", "list"]
+)
+@pytest.mark.parametrize("site", list(LABEL_SITES))
+def test_labelled_series_unchanged(site, case, option):
+    values = _label_series()[site]
+    expected = _label_call(site, values)
+    if case == "identical":
+        series = _labelled(values)
+    elif case == "default index":
+        series = _labelled(values[:1]) + _labelled(values[1:], None)
+    elif case == "default first":
+        series = _labelled(values[:1], None) + _labelled(values[1:])
+    elif case == "list":
+        series = _labelled(values[:1]) + [list(v) for v in values[1:]]
+    else:
+        series = values
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = _label_call(site, series)
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("default", [False, True], ids=["labels", "default index"])
+@pytest.mark.parametrize("site", list(LABEL_SITES))
+def test_labelled_series_reordered(site, default):
+    values = _label_series()[site]
+    index = None if default else LABEL_INDEX
+    reordered = _reorder_last(_labelled(values, index))
+    positional = _label_call(site, [np.asarray(s) for s in reordered])
+    with pytest.warns(LabelMatchingWarning, match=f"{site} pairs") as record:
+        actual = _label_call(site, reordered)
+    _check_label_warnings(record)
+    assert_allclose(actual, positional, rtol=1e-12)
+    with option_context("future.match_labels", True):
+        actual = _label_call(site, reordered)
+    assert_allclose(actual, _label_call(site, values), rtol=1e-12)
+    assert not np.allclose(positional, _label_call(site, values))
+
+
+@pytest.mark.parametrize("site", list(LABEL_SITES))
+def test_labelled_series_different(site):
+    values = _label_series()[site]
+    other = pd.Index([f"s{i}" for i in range(60)])
+    series = _labelled(values[:-1]) + _labelled(values[-1:], other)
+    with pytest.warns(LabelMatchingWarning, match="different labels") as record:
+        actual = _label_call(site, series)
+    _check_label_warnings(record)
+    assert_allclose(actual, _label_call(site, values), rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            _label_call(site, series)
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_coint_labelled_dataframe(option):
+    walk, cointegrated = _label_series()["coint"]
+    other = np.random.default_rng(5).standard_normal(60).cumsum()
+    y1 = pd.DataFrame({"a": cointegrated, "b": other}, index=LABEL_INDEX)
+    y0 = pd.Series(walk, index=LABEL_INDEX)
+    reordered = y1.iloc[LABEL_PERM]
+    expected = coint(walk, y1.to_numpy())[:2]
+    positional = coint(walk, reordered.to_numpy())[:2]
+    with option_context("future.match_labels", option):
+        if option:
+            actual = coint(y0, reordered)[:2]
+        else:
+            with pytest.warns(LabelMatchingWarning, match="coint pairs"):
+                actual = coint(y0, reordered)[:2]
+    assert_allclose(actual, expected if option else positional, rtol=1e-12)
+
+
+# The reference values below are from R and gretl. The scripts are
+# generate_results_stattools.R, generate_results_stattools.inp and
+# generate_results_unit_root_tables.R in tests/results, which name the packages
+# and their versions.
+@pytest.fixture(scope="module")
+def r_results():
+    frame = pd.read_csv(CURR_DIR / "results" / "results_stattools_r.csv")
+    groups = frame.groupby(["func", "case", "name"], sort=False)["value"]
+    return {key: val.to_numpy() for key, val in groups}
+
+
+@pytest.fixture(scope="module")
+def gretl_results():
+    return pd.read_csv(CURR_DIR / "results" / "results_stattools_gretl.csv")
+
+
+@pytest.fixture(scope="module")
+def unit_root_tables():
+    return pd.read_csv(CURR_DIR / "results" / "results_unit_root_tables.csv")
+
+
+@pytest.fixture(scope="module")
+def macro():
+    return macrodata.load_pandas().data
+
+
+@pytest.mark.parametrize("autolag", ["AIC", "BIC", "t-stat"])
+@pytest.mark.parametrize("regression", ["n", "c", "ct"])
+@pytest.mark.parametrize("name", ["infl", "unemp", "tbilrate"])
+def test_adfuller_autolag_r_reference(r_results, macro, name, regression, autolag):
+    # The default maxlag is 15
+    res = adfuller(
+        macro[name], regression=regression, autolag=autolag, result_object=True
+    )
+    key = ("adfuller", f"{name}|{regression}|{autolag}", "res")
+    stat, lags, icbest = r_results[key]
+    assert res.lags == lags
+    assert_allclose(res.statistic, stat, rtol=1e-8)
+    if autolag != "t-stat":
+        # R counts the error variance as a parameter, OLS.aic does not
+        icbest -= 2 if autolag == "AIC" else np.log(187)
+    assert_allclose(res.icbest, icbest, rtol=1e-8)
+
+
+@pytest.mark.parametrize("name", ["infl", "unemp", "tbilrate"])
+def test_adfuller_ctt_reference(r_results, gretl_results, macro, name):
+    rows = gretl_results.query("func == @name")
+    assert rows.shape[0] == 2
+    for row in rows.itertuples():
+        res = adfuller(
+            macro[name], regression="ctt", autolag=row.crit, result_object=True
+        )
+        assert_allclose(res.statistic, row.stat, rtol=1e-8)
+        # p-values: see test_mackinnonp_gretl_reference
+        assert_allclose(res.pvalue, row.pvalue, rtol=0, atol=1.2e-3)
+    res = adfuller(
+        macro[name], regression="ctt", autolag="t-stat", result_object=True
+    )
+    stat, lags, tstat = r_results["adfuller", f"{name}|ctt|t-stat", "res"]
+    assert res.lags == lags
+    assert_allclose([res.statistic, res.icbest], [stat, tstat], rtol=1e-8)
+
+
+@pytest.mark.parametrize("regression", ["n", "c", "ct", "ctt"])
+def test_adfuller_critical_values_r_reference(r_results, macro, regression):
+    # urca::qunitroot has the finite sample quantiles of MacKinnon (1996), and
+    # statsmodels has the response surfaces of MacKinnon (2010) from new
+    # simulations, so they agree to about 3 digits
+    res = adfuller(
+        macro["infl"], regression=regression, maxlag=4, autolag=None, result_object=True
+    )
+    assert res.nobs == 198
+    crit = r_results["adfuller_crit", regression, "crit"]
+    assert_allclose(list(res.critical_values.values()), crit, rtol=0, atol=1e-3)
+
+
+@pytest.mark.parametrize("k_vars", range(1, 7))
+@pytest.mark.parametrize("trend", ["n", "c", "ct", "ctt"])
+def test_mackinnonp_gretl_reference(gretl_results, trend, k_vars):
+    # The p-values of adfuller (k_vars=1) and coint. gretl interpolates the
+    # tables of MacKinnon (1996), and statsmodels has the approximation of
+    # MacKinnon (1994), which is less accurate in the right tail
+    rows = gretl_results.query("func == 'mackinnonp' and trend == @trend")
+    rows = rows[rows["k"] == k_vars]
+    assert rows.shape[0] == 15
+    pvalue = [mackinnonp(stat, regression=trend, N=k_vars) for stat in rows["stat"]]
+    left = rows["pvalue"].to_numpy() < 0.2
+    assert_allclose(np.array(pvalue)[left], rows["pvalue"][left], rtol=0, atol=6e-4)
+    assert_allclose(pvalue, rows["pvalue"], rtol=0, atol=8e-3)
+
+
+@pytest.mark.parametrize("autolag", ["AIC", "BIC", "t-stat"])
+@pytest.mark.parametrize("k_vars", [1, 2, 3])
+@pytest.mark.parametrize("trend", ["n", "c", "ct", "ctt"])
+def test_coint_autolag_reference(
+    r_results, gretl_results, macro, trend, k_vars, autolag
+):
+    y0 = np.log(macro["realcons"])
+    y1 = np.log(macro[["realdpi", "realinv", "realgovt"]]).iloc[:, :k_vars]
+    res = coint(y0, y1, trend=trend, maxlag=12, autolag=autolag)
+    stat = r_results["coint", f"{trend}|{k_vars}|{autolag}", "stat"]
+    # t and t**2 are not centered in the regressions, which costs digits
+    assert_allclose(res.coint_t, stat[0], rtol=1e-7)
+    if autolag != "t-stat":
+        row = gretl_results.query(
+            "func == 'coint' and trend == @trend and k == @k_vars and crit == @autolag"
+        )
+        assert_allclose(res.coint_t, row["stat"].item(), rtol=1e-7)
+        assert_allclose(res.pvalue, row["pvalue"].item(), rtol=0, atol=3e-3)
+
+
+@pytest.mark.parametrize(
+    "method", ["ywadjusted", "ldadjusted", "ols-inefficient", "ols-adjusted"]
+)
+def test_pacf_r_reference(r_results, macro, method):
+    expected = r_results["pacf", method.replace("ld", "yw"), "pacf"]
+    actual = pacf(macro["infl"], nlags=20, method=method)
+    assert_allclose(actual[1:], expected, rtol=1e-8)
+    if method == "ywadjusted":
+        assert_allclose(pacf(macro["infl"], nlags=20), actual, rtol=1e-12)
+        assert_allclose(pacf_yw(macro["infl"], nlags=20)[1:], expected, rtol=1e-8)
+
+
+def _with_gaps(x):
+    x = np.array(x, dtype=float)
+    x[np.array([1, 5, 6, 40, 41, 77, 120, 180, 181, 182, 203]) - 1] = np.nan
+    return x
+
+
+@pytest.mark.parametrize("fft", [True, False])
+@pytest.mark.parametrize("missing", ["none", "conservative", "drop"])
+@pytest.mark.parametrize("adjusted", [True, False])
+def test_acovf_acf_r_reference(r_results, macro, adjusted, missing, fft):
+    x = macro["infl"].to_numpy()
+    if missing == "none":
+        case = "adjusted" if adjusted else "none"
+        expected = r_results["acf", case, "acf"]
+    else:
+        x = _with_gaps(x)
+        case = missing + "|adjusted" * adjusted
+        expected = r_results["acovf", case, "acovf"]
+    if case != "none":
+        actual = acovf(x, adjusted=adjusted, missing=missing, fft=fft, nlag=20)
+        acov = expected if missing != "none" else r_results["acovf", case, "acovf"]
+        assert_allclose(actual, acov, rtol=1e-9, atol=1e-13)
+    actual = acf(x, adjusted=adjusted, missing=missing, fft=fft, nlags=20)
+    assert_allclose(actual, expected / expected[0], rtol=1e-9, atol=1e-13)
+
+
+def test_acovf_demean_false_r_reference(r_results, macro):
+    actual = acovf(macro["infl"], demean=False, nlag=20)
+    assert_allclose(actual, r_results["acovf", "nodemean", "acovf"], rtol=1e-10)
+
+
+@pytest.mark.parametrize("missing", ["none", "drop"])
+def test_acf_pvalues_r_reference(r_results, missing):
+    volume = nile.load().data["volume"].to_numpy(dtype=float)
+    x = volume[2:] - volume[:-2]
+    if missing == "drop":
+        x[[0, 4, 5, 39, 40, 76]] = np.nan
+    res = acf(x, nlags=20, qstat=True, missing=missing, result_object=True)
+    # atol: Box.test computes 1 - pchisq
+    expected = r_results["acf", missing, "pvalues"]
+    assert_allclose(res.pvalues, expected, rtol=1e-9, atol=1e-14)
+
+
+def test_acf_white_noise_confint_r_reference(r_results, macro):
+    res = acf(
+        macro["infl"], nlags=5, alpha=0.05, bartlett_confint=False, result_object=True
+    )
+    half = r_results["acf", "none", "clim"]
+    expected = np.column_stack([res.acf - half, res.acf + half])
+    assert_allclose(res.confint, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("fft", [True, False])
+def test_ccf_r_reference(r_results, macro, fft):
+    x, y = macro["infl"].to_numpy(), macro["unemp"].to_numpy()
+    actual = ccf(x, y, nlags=21, fft=fft)
+    assert_allclose(actual, r_results["ccf", "adjusted", "ccf"], rtol=1e-9)
+    actual = ccf(x, y, nlags=21, fft=fft, adjusted=False)
+    assert_allclose(actual, r_results["ccf", "none", "ccf"], rtol=1e-9)
+    actual = ccf(x, y[:150], nlags=21, fft=fft)
+    assert_allclose(actual, r_results["ccf", "short", "ccf"], rtol=1e-9)
+
+
+@pytest.mark.parametrize("method", ["ywm", "yw"])
+def test_pccf_yw_r_reference(r_results, macro, method):
+    # R inverts the covariance matrix of both series at all the lags
+    actual = pccf(macro["infl"], macro["unemp"], nlags=12, method=method)
+    assert_allclose(actual, r_results["pccf", method, "pccf"], rtol=1e-8)
+    if method == "ywm":
+        default = pccf(macro["infl"], macro["unemp"], nlags=12)
+        assert_allclose(default, actual, rtol=1e-12)
+
+
+def test_granger_chi2_lr_r_reference(r_results, gc_data):
+    res = grangercausalitytests(gc_data, 4)
+    for lag in range(1, 5):
+        tests = res[lag][0]
+        # The Wald statistic of lmtest::waldtest times nobs / df_resid: the
+        # variance of ssr_chi2test has the divisor nobs
+        expected = r_results["granger", f"{lag}", "chi2"]
+        assert_allclose(tests["ssr_chi2test"][:2], expected, rtol=1e-8)
+        expected = r_results["granger", f"{lag}", "lr"]
+        assert_allclose(tests["lrtest"][:2], expected, rtol=1e-8)
+        assert tests["ssr_chi2test"][2] == tests["lrtest"][2] == lag
+
+
+@pytest.mark.filterwarnings("ignore:The test statistic is outside")
+@pytest.mark.parametrize("regression", ["c", "ct"])
+@pytest.mark.parametrize("name", ["infl", "unemp", "tbilrate", "realint"])
+def test_kpss_r_reference(r_results, macro, name, regression):
+    case = f"{name}|{regression}"
+    for rule in ("short", "long"):
+        stat, pvalue, lags = r_results["kpss", case, rule]
+        res = kpss(macro[name], regression, nlags=int(lags), result_object=True)
+        assert_allclose([res.statistic, res.pvalue], [stat, pvalue], rtol=1e-9)
+    crit = r_results["kpss_crit", regression, "crit"]
+    assert_allclose(list(res.critical_values.values()), crit, rtol=1e-12)
+    # the statistic at the lag lengths that statsmodels selects. The legacy
+    # rule rounds up, and those of R round down
+    auto = kpss(macro[name], regression, nlags="auto", result_object=True)
+    expected = r_results["kpss_lag", case, f"{auto.lags}"]
+    assert_allclose(auto.statistic, expected[0], rtol=1e-9)
+    legacy = kpss(macro[name], regression, nlags="legacy", result_object=True)
+    assert legacy.lags == 15
+    assert_allclose(legacy.statistic, r_results["kpss_lag", case, "15"][0], rtol=1e-9)
+
+
+@pytest.mark.parametrize("trim", [0.15, 0.3])
+@pytest.mark.parametrize("autolag", ["AIC", "BIC"])
+@pytest.mark.parametrize("regression", ["c", "t", "ct"])
+@pytest.mark.parametrize("name", ["infl", "unemp", "tbilrate"])
+def test_zivot_andrews_autolag_r_reference(
+    r_results, macro, name, regression, autolag, trim
+):
+    # The lag length is that of urca::ur.df with a trend, and ur.za gives the
+    # statistic of every break. It counts observations from 1
+    res = zivot_andrews(macro[name], trim=trim, regression=regression, autolag=autolag)
+    stat, lags, bp = r_results["za", f"{name}|{regression}|{autolag}|{trim}", "res"]
+    assert res[3] == lags
+    assert_allclose(res[0], stat, rtol=1e-8)
+    assert res[4] == bp - 1
+
+
+@pytest.mark.parametrize("name", ["infl", "unemp", "tbilrate"])
+def test_zivot_andrews_tstat_lags(r_results, macro, name):
+    _, lags, _ = r_results["adfuller", f"{name}|ct|t-stat", "res"]
+    assert zivot_andrews(macro[name], autolag="t-stat")[3] == lags
+
+
+@pytest.mark.parametrize("regression", ["c", "t", "ct"])
+def test_zivot_andrews_critical_values(r_results, unit_root_tables, macro, regression):
+    crit = list(zivot_andrews(macro["infl"], regression=regression)[2].values())
+    # Values of Zivot and Andrews (1992), as in urca::ur.za. These and the table
+    # of statsmodels are simulated, and differ by up to 0.07
+    paper = r_results["za_crit", regression, "crit"]
+    # A second simulation, with 40000 draws. Like the paper, it uses nearly all
+    # breaks, not those of the default trim, which matters more for larger
+    # probabilities, so p-values are not compared
+    sim = unit_root_tables.query("test == 'za' and model == @regression")
+    # The 1% value for "t" is not compared: it is 0.1 below both references
+    first = 1 if regression == "t" else 0
+    assert_allclose(crit[first:], paper[first:], rtol=0, atol=0.07)
+    expected = sim.set_index("prob")["stat"].loc[[0.01, 0.05, 0.1]].to_numpy()
+    assert_allclose(crit[first:], expected[first:], rtol=0, atol=0.07)
+
+
+@pytest.mark.filterwarnings("ignore:The test statistic is outside")
+@pytest.mark.parametrize("name", ["infl", "unemp", "realgdp"])
+def test_range_unit_root_statistic_r_reference(r_results, macro, name):
+    res = range_unit_root_test(macro[name], result_object=True)
+    assert_allclose(res.statistic, r_results["rur", name, "stat"][0], rtol=1e-12)
+
+
+@pytest.mark.filterwarnings("ignore:The test statistic is outside")
+@pytest.mark.parametrize("nobs", [25, 100, 250, 500])
+def test_range_unit_root_critical_values(unit_root_tables, nobs):
+    # The statistic is an integer over sqrt(nobs). A critical value that is
+    # above the integer below the simulated quantile and not above the quantile
+    # gives the exact decision: P(J < crit) <= level < P(J <= next value)
+    res = range_unit_root_test(np.zeros(nobs), result_object=True)
+    sim = unit_root_tables.query("test == 'rur' and n == @nobs and prob < 0.5")
+    assert sim.shape[0] > 0
+    for row in sim.itertuples():
+        crit = res.critical_values[f"{100 * row.prob:g}%"] * np.sqrt(nobs)
+        assert row.stat - 1 < crit <= row.stat
+
+
+@pytest.mark.parametrize("model", ["c", "ct"])
+def test_leybourne_pvalue_table(unit_root_tables, model):
+    # The asymptotic distribution is that of the KPSS statistic, computed
+    # without simulation. The table is from 1,000,000 draws, where the standard
+    # error of a p-value is up to 0.0005
+    exact = unit_root_tables.query("test == 'kpss' and model == @model")
+    crit = leybourne._LeybourneMcCabeStationarity__leybourne_crit
+    pvalue = [crit(stat, model)[0] for stat in exact["stat"]]
+    assert_allclose(pvalue, exact["prob"], rtol=0, atol=2e-3)
+
+
+@pytest.mark.parametrize(
+    "name, regression",
+    [
+        ("BAA", "c"),
+        ("BAA", "ct"),
+        ("DBAA", "c"),
+        ("DBAA", "ct"),
+        ("DSP500", "c"),
+        ("DSP500", "ct"),
+        ("DUN", "c"),
+        ("DUN", "ct"),
+    ],
+)
+def test_leybourne_mle_r_reference(r_results, name, regression):
+    # arima of R, method="ML", from several starting values. UN and SP500 are
+    # left out: their likelihoods have two maxima, and a fit from the default
+    # starting values ends at the lower one, in R as well.
+    x = pd.read_csv(CURR_DIR / "results" / f"{name}.csv")
+    var94, var99, lags, _ = r_results["leybourne", f"{name}|{regression}", "res"]
+    res = leybourne(x, regression=regression, method="mle", rescale=True)
+    assert res[2] == lags
+    # statsmodels has an approximate diffuse prior for the level, and both stop
+    # at an optimizer tolerance
+    assert_allclose(res[0], var94, rtol=2e-4)
+    # statsmodels has the mean of the squared residuals, and R the maximum
+    # likelihood estimate, in which each square is divided by its relative
+    # prediction variance. That is above 1 at the start of the sample
+    res = leybourne(
+        x, regression=regression, method="mle", varest="var99", rescale=True
+    )
+    assert_allclose(res[0], var99, rtol=0.02)
+
+
+@pytest.mark.parametrize("n_blocks", [203, 10, 7])
+@pytest.mark.parametrize("name", ["var", "acf1"])
+def test_block_jackknife_r_reference(r_results, macro, name, n_blocks):
+    # bootstrap::jackknife over the block numbers. 10 and 7 do not give blocks
+    # of equal size for n=203 and n=203 / 7 = 29 does.
+    def acf1(v):
+        d = v - v.mean()
+        return d[1:] @ d[:-1] / (d @ d)
+
+    func = {"var": np.var, "acf1": acf1}[name]
+    res = block_jackknife(macro["infl"], func, n_blocks=n_blocks)
+    assert_allclose(res, r_results["jackknife", f"{n_blocks}|{name}", "res"], rtol=1e-9)
+    vector = block_jackknife(
+        macro["infl"], lambda v: np.array([func(v), v.mean()]), n_blocks=n_blocks
+    )
+    assert_allclose([vector.theta_jack[0], vector.se[0]], res, rtol=1e-12)
+
+
+@pytest.mark.filterwarnings("ignore:Non-stationary starting autoregressive")
+@pytest.mark.parametrize("trend", ["c", "n"])
+def test_arma_order_select_ic_r_reference(r_results, macro, trend):
+    # The best fit of arima, method="ML", from several starting values
+    x = 100 * np.diff(np.log(macro["realgdp"]))
+    ic = ["aic", "bic", "aicc", "hqic"]
+    res = arma_order_select_ic(x, max_ar=2, max_ma=2, ic=ic, trend=trend)
+    nobs = x.shape[0]
+    grids = {name: np.empty((3, 3)) for name in ic}
+    for p in range(3):
+        for q in range(3):
+            llf, aic, bic = r_results["arma", f"{trend}|{p}|{q}", "ic"]
+            k = p + q + 1 + (trend == "c")
+            grids["aic"][p, q] = aic
+            grids["bic"][p, q] = bic
+            grids["aicc"][p, q] = aic + 2 * k * (k + 1) / (nobs - k - 1)
+            grids["hqic"][p, q] = -2 * llf + 2 * k * np.log(np.log(nobs))
+    compare = np.ones((3, 3), dtype=bool)
+    if trend == "n":
+        # The likelihood has two maxima, and a fit from the default starting
+        # values ends at the lower one, in R as well
+        compare[2, 2] = False
+    for name, expected in grids.items():
+        # optimizer tolerance
+        actual = res[name].to_numpy()
+        assert_allclose(actual[compare], expected[compare], rtol=1e-6)
+        if trend == "c":
+            order = np.unravel_index(expected.argmin(), expected.shape)
+            assert res[f"{name}_min_order"] == order

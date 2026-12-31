@@ -10,7 +10,6 @@ from statsmodels.tsa.arima.datasets.brockwell_davis_2002 import lake
 from statsmodels.tsa.arima.estimators.hannan_rissanen import (
     _package_fixed_and_free_params_info,
     _stitch_fixed_and_free_params,
-    _validate_fixed_params,
     hannan_rissanen,
 )
 from statsmodels.tsa.arima.model import ARIMA
@@ -71,6 +70,58 @@ def test_itsmr():
     u, v = arma_innovations(endog - endog.mean(), hr.ar_params, hr.ma_params, sigma2=1)
     tmp = u / v**0.5
     assert_allclose(np.inner(tmp, tmp) / len(u), 0.4773580109, atol=1e-4)
+
+
+@pytest.mark.parametrize(
+    "ar_order, ma_order, expected",
+    [
+        (1, 1, [0.69607715, 0.3787969217]),
+        (0, 2, [1.050565378, 0.724331571]),
+        (1, 2, [0.7087790152, 0.3774314128, -0.04072851382]),
+        (2, 2, [1.194400101, -0.3849082834, -0.1314865935, -0.2086349006]),
+        (1, 3, [0.7188785202, 0.3765978024, -0.06012600685, -0.01120041319]),
+    ],
+)
+def test_itsmr_orders(ar_order, ma_order, expected):
+    # itsmr::hannan, see results/results_hr_orders.R. itsmr always uses an initial
+    # autoregression of order 20 + p + q and has no third step.
+    params = hannan_rissanen(
+        lake.copy(),
+        ar_order=ar_order,
+        ma_order=ma_order,
+        initial_ar_order=20 + ar_order + ma_order,
+        unbiased=False,
+    ).parameters
+    assert_allclose(np.r_[params.ar_params, params.ma_params], expected, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "ar_order, ma_order, kwds, expected",
+    [
+        ([1, 0, 1], 1, {"unbiased": False},
+         [0.7185499515, -0.03101267503, 0.3533929844, 0.5145117149]),
+        (2, 1, {"fixed_params": {"ar.L1": 0.5}},
+         [0.5, 0.1417005465, 0.5823905971, 0.5216833251]),
+        (1, 1, {}, [0.7401808395, 0.2891947653, 0.4978267179]),
+        (2, 1, {}, [0.7721138571, -0.04987525996, 0.308996906, 0.4925142023]),
+        (1, 2, {}, [0.7153464907, 0.3680081563, -0.004369765102, 0.504969673]),
+        ([1, 0, 1], 1, {},
+         [0.7183195442, 0.0004990946877, 0.3696645962, 0.4953955279]),
+    ],
+)
+def test_steps_r(ar_order, ma_order, kwds, expected):
+    # The steps of Brockwell and Davis (2016), section 5.1.4, with lm and filter in
+    # R, see results/results_hr_orders.R. The last value is sigma2. No package is
+    # known to have the third step, the default here.
+    initial_ar_order = 23 if ma_order == 2 else 22
+    params = hannan_rissanen(
+        lake.copy(),
+        ar_order=ar_order,
+        ma_order=ma_order,
+        initial_ar_order=initial_ar_order,
+        **kwds,
+    ).parameters.params
+    assert_allclose(params, expected, rtol=1e-8)
 
 
 def test_initial_order():
@@ -312,11 +363,12 @@ def test_unbiased_brockwell_davis_reference(
         ([0, 1], 0, {}, None),
         # invalid fixed params
         (1, 3, {"ar.L2": 1, "ma.L2": 0}, ["ar.L2"]),
-        ([0, 1], [0, 0, 1], {"ma.L1": 0, "sigma2": 1}, ["ma.L2", "sigma2"]),
+        ([0, 1], [0, 0, 1], {"ma.L1": 0, "ma.L3": 1}, ["ma.L1"]),
         (0, 0, {"ma.L1": 0, "ar.L1": 0}, ["ar.L1", "ma.L1"]),
         (5, [1, 0], {"random_param": 0, "ar.L1": 0}, ["random_param"]),
         # valid fixed params
         (0, 2, {"ma.L1": -1, "ma.L2": 1}, None),
+        (1, 1, {"sigma2": 2}, None),
         (1, 0, {"ar.L1": 0}, None),
         ([1, 0, 1], 3, {"ma.L2": 1, "ar.L3": -1}, None),
         # all fixed
@@ -324,15 +376,15 @@ def test_unbiased_brockwell_davis_reference(
     ],
 )
 def test_validate_fixed_params(ar_order, ma_order, fixed_params, invalid_fixed_params):
-    # test validation with both _validate_fixed_params and directly with
-    # hannan_rissanen
+    # test validation with both SARIMAXSpecification.validate_fixed_params and
+    # directly with hannan_rissanen
 
     rs = np.random.RandomState(2381235)
     endog = rs.normal(size=100)
     spec = SARIMAXSpecification(endog, ar_order=ar_order, ma_order=ma_order)
 
     if invalid_fixed_params is None:
-        _validate_fixed_params(fixed_params, spec.param_names)
+        spec.validate_fixed_params({} if fixed_params is None else fixed_params)
         hannan_rissanen(
             endog,
             ar_order=ar_order,
@@ -341,16 +393,15 @@ def test_validate_fixed_params(ar_order, ma_order, fixed_params, invalid_fixed_p
             unbiased=False,
         )
     else:
-        valid_params = sorted(set(spec.param_names) - {"sigma2"})
         msg = (
             f"Invalid fixed parameter(s): {invalid_fixed_params}. "
-            f"Please select among {valid_params}."
+            f"Please select among {sorted(spec.param_names)}."
         )
-        # using direct `assert` to test error message instead of `match` since
-        # the error message contains regex characters
+        # Compare the message directly instead of using `match`, since it
+        # contains regex characters
         with pytest.raises(ValueError) as e:
-            _validate_fixed_params(fixed_params, spec.param_names)
-            assert e.msg == msg
+            spec.validate_fixed_params(fixed_params)
+        assert str(e.value) == msg
         with pytest.raises(ValueError) as e:
             hannan_rissanen(
                 endog,
@@ -359,7 +410,36 @@ def test_validate_fixed_params(ar_order, ma_order, fixed_params, invalid_fixed_p
                 fixed_params=fixed_params,
                 unbiased=False,
             )
-            assert e.msg == msg
+        assert str(e.value) == msg
+
+
+@pytest.mark.parametrize(
+    "ar_order, ma_order, unbiased", [(2, 0, None), (1, 1, False), (1, 1, True)]
+)
+def test_fixed_sigma2(ar_order, ma_order, unbiased):
+    # The other estimates do not depend on the fixed variance, which replaces
+    # the estimate
+    endog = lake.copy()
+    kwargs = {"ar_order": ar_order, "ma_order": ma_order, "unbiased": unbiased}
+    free = hannan_rissanen(endog, **kwargs).parameters
+    fixed_params = {"sigma2": 2.5}
+    fixed = hannan_rissanen(endog, fixed_params=fixed_params, **kwargs).parameters
+    assert fixed.sigma2 == 2.5
+    assert_allclose(fixed.params[:-1], free.params[:-1], rtol=1e-12)
+    # The dictionary of the caller is not changed
+    assert fixed_params == {"sigma2": 2.5}
+
+
+def test_fixed_sigma2_with_fixed_ar():
+    endog = lake.copy()
+    kwargs = {"ar_order": 2, "ma_order": 1, "unbiased": False}
+    free = hannan_rissanen(endog, fixed_params={"ar.L1": 0.5}, **kwargs)
+    fixed = hannan_rissanen(
+        endog, fixed_params={"ar.L1": 0.5, "sigma2": 2.5}, **kwargs
+    )
+    assert fixed.parameters.sigma2 == 2.5
+    assert_allclose(fixed.parameters.params[:-1], free.parameters.params[:-1])
+    assert_allclose(fixed.parameters.ar_params[0], 0.5)
 
 
 @pytest.mark.parametrize(

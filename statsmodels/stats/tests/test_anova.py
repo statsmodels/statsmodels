@@ -941,16 +941,27 @@ def test_type1_large_mean_small_effect():
     np.testing.assert_allclose(table["sum_sq"], reference["sum_sq"], rtol=1e-10)
 
 
-def test_type1_inconsistent_rank():
-    # The fit truncates an independent column far below its cutoff in the
-    # original units. Normalization recovers that direction: these are
-    # different numerical models and must not be combined in one table.
+def test_type1_covariate_in_tiny_units():
+    # The fit truncated an independent column in tiny units, and the table
+    # raised because the decomposition, which scales the columns, found one
+    # more direction than the fit. The fit now also decides the rank on the
+    # scaled columns. The zero column adds no direction.
     data = nested_data(label_within=False)
-    data["tiny"] = 1e-100 * np.linspace(-1, 1, len(data))
+    covariate = np.linspace(-1, 1, len(data))
+    data["tiny"] = 1e-100 * covariate
     data["zero"] = 0.0
     res = fit_rank_deficient(ols, "y ~ tiny + zero", data)
-    with pytest.raises(ValueError, match="inconsistent with the fitted"):
-        anova_lm(res)
+    table = anova_lm(res)
+    nobs = len(data)
+    centered = covariate - covariate.mean()
+    y = data["y"].to_numpy() - data["y"].mean()
+    ss_tiny = (centered @ y) ** 2 / (centered @ centered)
+    ssr = y @ y - ss_tiny
+    np.testing.assert_allclose(table["df"], [1, 0, nobs - 2])
+    np.testing.assert_allclose(table["sum_sq"], [ss_tiny, 0, ssr], rtol=1e-10, atol=0)
+    np.testing.assert_allclose(
+        table.loc["tiny", "F"], ss_tiny / (ssr / (nobs - 2)), rtol=1e-10
+    )
 
 
 @pytest.mark.parametrize("scale", [1e-200, 1e-20, 1.0, 1e10])
@@ -1040,6 +1051,96 @@ def test_type1_wls():
     np.testing.assert_allclose(table["sum_sq"].values, sum_sq, rtol=1e-8)
     np.testing.assert_allclose(table["F"].values, f_value, rtol=1e-8)
     np.testing.assert_allclose(table["PR(>F)"].values, pvalue, rtol=1e-8)
+
+
+# R car::Anova(lm(weights=)), nlme::anova.gls and car::Anova(gls), see
+# results/generate_results_anova_weighted.R. The rows are the terms, for typ=3
+# after the intercept.
+WEIGHTED_FORMULA = "np.log(Days+1) ~ C(Duration, Sum) * C(Weight, Sum)"
+
+
+@pytest.mark.parametrize(
+    "typ, sum_sq, f_value, pvalue",
+    [
+        (
+            2,
+            [19.1342439713849, 52.97251292209407, 3.25509262423665],
+            [5.422166843690308, 7.505543559395096, 0.461205975200848],
+            [0.02388426123873576, 0.00138934121951956, 0.63312665500977183],
+        ),
+        (
+            3,
+            [950.43363314475289, 18.78766673370393, 53.58247643583562]
+            + [3.25509262423665],
+            [269.329153569635309, 5.323955510911739, 7.591967772057271]
+            + [0.461205975200848],
+            [5.40099477534969e-22, 2.51283534956976e-02, 1.29971606555292e-03]
+            + [6.33126655009772e-01],
+        ),
+    ],
+)
+def test_type23_wls(typ, sum_sq, f_value, pvalue):
+    data = kidney_table.drop([0, 1, 2])
+    res = wls(WEIGHTED_FORMULA, data, weights=data["ID"]).fit()
+    table = anova_lm(res, typ=typ)
+    np.testing.assert_allclose(table["sum_sq"], [*sum_sq, 179.973518083514], rtol=1e-10)
+    np.testing.assert_allclose(table["F"].iloc[:-1], f_value, rtol=1e-10)
+    np.testing.assert_allclose(table["PR(>F)"].iloc[:-1], pvalue, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "typ, test, statistic, pvalue",
+    [
+        (
+            1,
+            "F",
+            [4.943016804642145, 3.284886111991897, 0.160240946918504],
+            [3.06539478786255e-02, 4.55071309568390e-02, 8.52365739553974e-01],
+        ),
+        (
+            2,
+            "Chisq",
+            [3.307045993674000, 6.569772223983796, 0.320481893837008],
+            [0.0689833910942071, 0.0374448493698862, 0.8519384922799329],
+        ),
+        (
+            3,
+            "F",
+            [61.846780480810445, 3.210615158459503, 3.125767170453462]
+            + [0.160240946918504],
+            [2.36949528663991e-10, 7.90956382685713e-02, 5.24164578077081e-02]
+            + [8.52365739553974e-01],
+        ),
+        (
+            3,
+            "Chisq",
+            [61.846780480810402, 3.210615158459504, 6.251534340906928]
+            + [0.320481893837008],
+            [3.71248888789728e-15, 7.31619718859355e-02, 4.39032394323622e-02]
+            + [8.51938492279933e-01],
+        ),
+    ],
+)
+def test_gls_known_correlation(typ, test, statistic, pvalue):
+    # correlation 0.5^|i - j|
+    data = kidney_table.drop([0, 1, 2])
+    obs = np.arange(len(data))
+    sigma = 0.5 ** np.abs(obs[:, None] - obs)
+    table = anova_lm(gls(WEIGHTED_FORMULA, data, sigma=sigma).fit(), typ=typ, test=test)
+    np.testing.assert_allclose(table[test].iloc[:-1], statistic, rtol=1e-10)
+    np.testing.assert_allclose(table[f"PR(>{test})"].iloc[:-1], pvalue, rtol=1e-10)
+
+
+def test_type1_glsar():
+    # R 4.6.2 anova(lm) of the quasi-differenced data
+    data = kidney_table.drop([0, 1, 2])
+    table = anova_lm(glsar(WEIGHTED_FORMULA, data, rho=0.5).fit(), typ=1)
+    sum_sq = [3.523086086630463, 3.764104252610509, 0.231506345122512]
+    f_value = [5.427495449480797, 2.899398169681700, 0.178323720139366]
+    pvalue = [2.39008252051735e-02, 6.43619719031610e-02, 8.37201295177212e-01]
+    np.testing.assert_allclose(table["sum_sq"], [*sum_sq, 32.4559100917117], rtol=1e-10)
+    np.testing.assert_allclose(table["F"].iloc[:-1], f_value, rtol=1e-10)
+    np.testing.assert_allclose(table["PR(>F)"].iloc[:-1], pvalue, rtol=1e-10)
 
 
 @pytest.mark.parametrize("model", ["wls", "gls", "glsar", "ols_offset"])
@@ -1254,3 +1355,14 @@ def test_anova_lm_typ23_test(typ, robust, test):
         pvalue = stats.chi2.sf(chisq, table_f["df"].values)
         np.testing.assert_allclose(table["PR(>Chisq)"].values, pvalue, rtol=1e-12)
         assert np.isnan(table["Chisq"].iloc[-1])
+
+
+@pytest.mark.parametrize("typ", [2, 3])
+def test_saturated_model(typ):
+    # without residual degrees of freedom the scale is not finite
+    data = pd.DataFrame({"y": [1.0, 2.0, 4.0], "x": [0.0, 1.0, 3.0], "z": [1.0, 0.0, 1.0]})
+    res = ols("y ~ x + z", data).fit()
+    assert res.df_resid == 0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        with pytest.raises(ValueError, match="nan covariance"):
+            anova_lm(res, typ=typ)

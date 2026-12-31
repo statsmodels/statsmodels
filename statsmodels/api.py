@@ -58,6 +58,7 @@ __all__ = [
     "formula",
     "gam",
     "genmod",
+    "get_option",
     "graphics",
     "impute_ros",
     "iolib",
@@ -65,11 +66,13 @@ __all__ = [
     "load_pickle",
     "multivariate",
     "nonparametric",
+    "option_context",
     "qqline",
     "qqplot",
     "qqplot_2samples",
     "regression",
     "robust",
+    "set_option",
     "show_versions",
     "stats",
     "test",
@@ -86,6 +89,7 @@ from statsmodels._version import (
 
 from . import datasets, distributions, iolib, regression, robust, tools
 from .__init__ import test
+from ._options import get_option, option_context, set_option
 from .discrete.conditional_models import (
     ConditionalLogit,
     ConditionalMNLogit,

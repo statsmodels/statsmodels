@@ -1,0 +1,6 @@
+- ``confint_poisson`` with ``method="midp-c"`` and ``confint_poisson_2indep``
+  with ``method="score"``, the default, and ``"score-log"`` accept arrays of
+  counts, exposures and ``alpha``. The test is inverted for each element, and
+  the limits have the broadcast shape or the index of pandas arguments. Arrays
+  with more than one element raised an error, and arrays with one element gave
+  scalar limits. :pr:`12422`

@@ -90,7 +90,7 @@ class TestTEffects:
         # TODO: check ra and ipw difference 5e-6, others pass at 1e-12
         assert_allclose(res0.start_params, res1.params, rtol=1e-5)
         assert_allclose(res1.params[:2], res2.table[:2, 0], rtol=1e-5)
-        assert_allclose(res1.bse[:2], res2.table[:2, 1], rtol=1e-3)
+        assert_allclose(res1.bse[:2], res2.table[:2, 1], rtol=1e-7)
         assert_allclose(res1.tvalues[:2], res2.table[:2, 2], rtol=1e-3)
         assert_allclose(res1.pvalues[:2], res2.table[:2, 3],
                         rtol=1e-4, atol=1e-15)
@@ -115,7 +115,7 @@ class TestTEffects:
 
         # TODO: check if improved optimization brings values closer
         assert_allclose(res1.params, res2.table[idx, 0], rtol=1e-4)
-        assert_allclose(res1.bse, res2.table[idx, 1], rtol=0.05)
+        assert_allclose(res1.bse, res2.table[idx, 1], rtol=5e-6)
 
         # test effects on the treated, no Stata reference values for aipw
         if not meth.startswith("aipw"):
@@ -131,7 +131,7 @@ class TestTEffects:
             # TODO: check ra difference 4e-5, others pass at 1e-12
             assert_allclose(res0.start_params, res1.params, rtol=5e-5)
             assert_allclose(res1.params[:2], table[:2, 0], rtol=5e-5)
-            assert_allclose(res1.bse[:2], table[:2, 1], rtol=1e-3)
+            assert_allclose(res1.bse[:2], table[:2, 1], rtol=1e-7)
             assert_allclose(res1.tvalues[:2], table[:2, 2], rtol=1e-3)
             assert_allclose(res1.pvalues[:2], table[:2, 3],
                             rtol=1e-4, atol=1e-15)
@@ -395,16 +395,6 @@ def test_ra_saturated_cell_means(effect_group):
     assert_allclose(res, [pom[1] - pom[0], pom[0], pom[1]], rtol=1e-12)
 
 
-@pytest.fixture(scope="module")
-def res_probit_scaled():
-    # A selection model without mage2. The GMM moment conditions are
-    # differentiated numerically with the absolute step 1e-4, which is large
-    # for the coefficient of mage2 (values up to about 2000): the standard
-    # errors of ipw_ra then differ from the analytic ones by about 1e-4.
-    formula_sel = "mbsmoke_ ~ mmarried_ + mage + fbaby_"
-    return Probit.from_formula(formula_sel, dta_cat).fit(disp=0)
-
-
 def _exog_covariates(covariates):
     nobs = dta_cat.shape[0]
     columns = [dta_cat[name].to_numpy(dtype=float) for name in covariates]
@@ -462,7 +452,7 @@ def _ra_sandwich(endog, exog, tind, res_select=None):
 @pytest.mark.parametrize("covariates", [[], ["mage"], ["mmarried_"]],
                          ids=["constant", "mage", "mmarried"])
 @pytest.mark.parametrize("meth", ["ra", "ipw_ra"])
-def test_ra_few_covariates_bse(res_probit_scaled, meth, covariates):
+def test_ra_few_covariates_bse(meth, covariates):
     # With at most one covariate besides the constant in the outcome model,
     # the moment conditions of ATE and POM0 are constant or both linear in
     # the covariate, so the covariance of the moment conditions is singular.
@@ -473,9 +463,9 @@ def test_ra_few_covariates_bse(res_probit_scaled, meth, covariates):
     tind = dta_cat["mbsmoke_"].to_numpy(dtype=float)
     exog = _exog_covariates(covariates)
     teff = TreatmentEffect(OLS(endog, exog), tind,
-                           results_select=res_probit_scaled)
+                           results_select=res_probit)
     res = getattr(teff, meth)()
-    res_select = res_probit_scaled if meth == "ipw_ra" else None
+    res_select = res_probit if meth == "ipw_ra" else None
     effect, sd = _ra_sandwich(endog, exog, tind, res_select=res_select)
     assert_allclose(res.effect, effect, rtol=1e-10)
     # numerical derivatives of the moment conditions, error about 1e-8
@@ -483,7 +473,7 @@ def test_ra_few_covariates_bse(res_probit_scaled, meth, covariates):
 
 
 @pytest.mark.parametrize("meth", ["ra", "ipw_ra"])
-def test_ra_constant_only_bse(res_probit_scaled, meth):
+def test_ra_constant_only_bse(meth):
     # With only a constant in the outcome model, ra is the difference in
     # group means, with the standard errors sqrt(var / nobs) (ddof=0) of the
     # group means, and ipw_ra is the difference in inverse probability
@@ -491,7 +481,7 @@ def test_ra_constant_only_bse(res_probit_scaled, meth):
     endog = dta_cat["bweight"].to_numpy(dtype=float)
     tind = dta_cat["mbsmoke_"].to_numpy(dtype=float)
     teff = TreatmentEffect(OLS(endog, _exog_covariates([])), tind,
-                           results_select=res_probit_scaled)
+                           results_select=res_probit)
     res = getattr(teff, meth)()
     if meth == "ra":
         y0, y1 = endog[tind == 0], endog[tind == 1]
@@ -504,6 +494,41 @@ def test_ra_constant_only_bse(res_probit_scaled, meth):
     assert_allclose(res.effect, effect, rtol=1e-10)
     # numerical derivatives of the moment conditions, error about 1e-8
     assert_allclose(res.sd, sd, rtol=1e-7)
+
+
+@pytest.mark.parametrize("effect_group", ["all", 1, 0])
+@pytest.mark.parametrize("meth", ["ipw", "ra", "aipw", "aipw_wls", "ipw_ra"])
+def test_bse_units(meth, effect_group):
+    # The units of the regressors do not matter, and the units of the outcome
+    # only scale the effects and standard errors. The derivative of the moment
+    # conditions used the step 1e-4 for all parameters. That is larger than the
+    # coefficient of an income in dollars, and is lost in the rounding of the
+    # coefficients if the outcome is large.
+    rng = np.random.default_rng(20261230)
+    nobs = 500
+    age, income = rng.uniform(20, 60, nobs), rng.uniform(20, 120, nobs)
+    linpred = 0.02 * (age - 40) + 0.01 * (income - 70)
+    tind = (linpred + rng.logistic(size=nobs) > 0).astype(float)
+    endog = 1 + tind + 0.05 * age + 0.02 * income + rng.normal(size=nobs)
+
+    def effects(age, income, endog):
+        exog = np.column_stack([np.ones(nobs), age, income])
+        res_select = Logit(tind, exog).fit(method="newton", tol=1e-12, disp=0)
+        # the bounds change some of the propensity scores
+        teff = TreatmentEffect(
+            OLS(endog, exog), tind, results_select=res_select, ps_bounds=(0.4, 0.6)
+        )
+        assert 0.1 < np.mean(np.isin(teff.prob_select, [0.4, 0.6])) < 0.9
+        return getattr(teff, meth)(effect_group=effect_group)
+
+    res = effects((age - 40) / 20, (income - 70) / 50, endog)
+    for unit in [1, 1e4]:
+        res_unit = effects(age, income * unit, endog)
+        assert_allclose(res_unit.effect, res.effect, rtol=1e-8)
+        assert_allclose(res_unit.sd, res.sd, rtol=1e-7)
+    res_unit = effects(age, income, endog * 1e8)
+    assert_allclose(res_unit.effect, res.effect * 1e8, rtol=1e-8)
+    assert_allclose(res_unit.sd, res.sd * 1e8, rtol=1e-7)
 
 
 @pytest.mark.parametrize("meth", ["ipw_ra", "aipw_wls"])
@@ -611,3 +636,46 @@ def test_ps_bounds_shape(bounds):
     tind = np.asarray(dta_cat["mbsmoke_"])
     with pytest.raises(ValueError, match="ps_bounds"):
         TreatmentEffect(mod, tind, results_select=res_probit, ps_bounds=bounds)
+
+
+@pytest.fixture(scope="module")
+def teff_geex():
+    # The selection model of the other tests with mage2 / 1000. The standard
+    # errors need derivatives with the absolute step 1e-4 of the GMM, which is
+    # too large for the coefficient of mage2, see res_probit_scaled.
+    data = dta_cat.assign(mage2=dta_cat["mage2"] / 1000)
+    res_select = Probit.from_formula(formula, data).fit(disp=0, tol=1e-12)
+    mod = OLS.from_formula("bweight ~ prenatal1_ + mmarried_ + mage + fbaby_", data)
+    tind = np.asarray(dta_cat["mbsmoke_"])
+    table = pd.read_csv(cur_dir / "results" / "teffects_geex.csv")
+    table = table.set_index(["meth", "group", "lower"])
+    return mod, tind, res_select, table
+
+
+@pytest.mark.parametrize("effect_group", ["all", 1, 0])
+@pytest.mark.parametrize(
+    "meth, bounds",
+    [(meth, None) for meth in ("ipw", "ra", "aipw", "aipw_wls", "ipw_ra")]
+    # more than 40% of the propensity scores are at these bounds
+    + [(meth, (0.1, 0.3)) for meth in ("ipw", "aipw", "aipw_wls", "ipw_ra")],
+)
+def test_geex(teff_geex, meth, bounds, effect_group):
+    # estimates and standard errors of the stacked estimating equations from
+    # R geex, see results/generate_results_teffects_geex.R
+    mod, tind, res_select, table = teff_geex
+    kwds = {} if bounds is None else {"ps_bounds": bounds}
+    res2 = table.loc[(meth, str(effect_group), 0 if bounds is None else bounds[0])]
+    teff = TreatmentEffect(mod, tind, results_select=res_select, **kwds)
+    res = getattr(teff, meth)(effect_group=effect_group)
+    assert_allclose(res.effect, res2[["ate", "pom0", "pom1"]], rtol=1e-9)
+    # With binding bounds, the step of the derivative moves some propensity
+    # scores across a bound, which gives an error of up to 1e-3. Otherwise the
+    # error of the numerical derivative is at most 6e-7.
+    rtol = 1e-6 if bounds is None else 2e-3
+    sd2 = res2[["se_ate", "se_pom0", "se_pom1"]]
+    assert_allclose(res.sd, sd2, rtol=rtol)
+    # normal distribution
+    ci = res.conf_int()
+    q = 1.959963984540054
+    assert_allclose(ci[:, 0], res.effect - q * res.sd, rtol=1e-10)
+    assert_allclose(ci[:, 1], res.effect + q * res.sd, rtol=1e-10)

@@ -186,6 +186,48 @@ dedicated cleanup:
   and don't silently "fix" the docstring to match buggy behavior without
   flagging the underlying bug.
 
+### Docstring examples
+
+CI runs the examples in the docstrings. The last step of the documentation
+workflow is `python tools/check_docstring_examples.py -n auto`. Every docstring
+with `>>>` runs on its own, in a temporary directory and with an empty
+namespace, so an example passes only if it stands on its own. Run the check
+after you change an example. Arguments that start with `statsmodels` select
+modules (for example `statsmodels.tsa`), all other arguments go to pytest.
+
+- **Make the example self-contained.** Import everything it uses at the top,
+  from the public path where there is one (`import statsmodels.api as sm`,
+  `from statsmodels.tsa.api import X`), and define all the data: a small
+  literal, `sm.datasets.<name>.load_pandas()`, or simulated data. Do not use
+  names that are defined elsewhere in the module or files of the working
+  directory.
+- **Make the output reproducible.** Numbers are compared to the number of
+  decimals that the docstring shows, whitespace is normalized, and `...` matches
+  any text. Show optimizer and simulation results with few decimals
+  (`res.params.round(3)`). Show a summary with `print(res.summary().tables[1])`,
+  since the header has the date and time. No memory addresses, dates, times or
+  values that are zero only up to rounding.
+- **Draw random data from a seeded generator,** for example
+  `rng = np.random.default_rng(12345)`, not `np.random.seed` or the legacy
+  `np.random` functions. If the function draws random numbers itself, pass
+  `rng=`.
+- **Select by name, not by position:** `res.params["x1"]`, `df.loc[:, "JAN":]`.
+  Use `iloc` only for rows that have no name.
+- **Assign what you do not want to print.** A statement that returns an object
+  prints its repr, so assign figures and axes (`fig = ...`).
+- **Use `# doctest: +SKIP` only for a line that cannot run in CI,** for example
+  one that opens a web browser or needs a file of the user. If an example
+  fails for a reason that is not fixed yet, add the docstring to
+  `KNOWN_FAILURES` in `tools/check_docstring_examples.py` with the reason, and
+  remove the entry in the pull request that fixes it.
+- **A documented number that differs from today's output is a question, not a
+  typo.** Find out why before you change it (`git log -S'<number>' -- <file>`,
+  a closed form, or another package). If the code is wrong, fix it in its own
+  `BUG:` commit, not by editing the docstring.
+- **Name R only where it differs.** Do not write "same as R" or "verified
+  against R" in a docstring. Where results or defaults differ from R, say so and
+  name the function and the package, because a user who compares needs to know.
+
 ### Release notes and version directives
 
 A missing or incomplete release note is among the most frequent points raised
@@ -230,7 +272,7 @@ in review. Check before submitting:
   its allowed values. A check missing from code you are not otherwise
   changing is not, on its own, a reason for a pull request (see "What is
   worth a pull request"). Always
-  prefer the helpers in `statsmodels.tools.validation` to hand-written checks
+  prefer the helpers in `statsmodels.tools._validation` to hand-written checks
   (`isinstance`, `np.asarray`, `int(x)`, `if x not in (...)`), and use them
   consistently wherever an argument needs checking, so that the same kind of
   argument accepts the same values and raises the same error throughout the
@@ -238,9 +280,16 @@ in review. Check before submitting:
   - `array_like` for arrays, with the `ndim`, `shape` and `dtype` the code
     needs. Public array arguments accept `array_like` (lists, pandas
     objects); do not test a value that may be an array with `if x == 0`.
-  - `int_like` (or `required_int_like`), `float_like`, `bool_like`,
+  - `int_like`, `float_like`, `bool_like`,
     `string_like` (with `options` for a fixed set of strings) and `dict_like`
-    for other arguments.
+    for other arguments. Unless `optional=True`, the first four are typed to
+    return `int`, `float`, `bool` or `str`, not `... | None`, so no assert is
+    needed. Do not use `required_int_like`, which is deprecated.
+  - The helpers are internal: import them from `statsmodels.tools._validation`
+    (or its `validation` and `labels` modules), never from
+    `statsmodels.tools.validation`. That module is deprecated, warns on
+    import and only keeps the helpers it held in statsmodels 0.15 for
+    other packages. Do not add a helper to it.
   - `is_int_like`, `is_float_like` and `is_bool_like` to test a value without
     converting it, for example to tell an int from a sequence of ints. Do not
     use `isinstance(x, int)`, which accepts `True` and rejects NumPy integers.
@@ -271,7 +320,7 @@ in review. Check before submitting:
     input gives a deprecation `FutureWarning`. Keep complex input only
     where it is valid, such as parameters during complex step
     differentiation.
-  - `_to_float(x)` from `statsmodels.tools.validation.validation`
+  - `_to_float(x)` from `statsmodels.tools._validation.validation`
     where the type of the input must be kept: a pandas object whose index
     is used later, or a value that may be an array or a scalar and is
     returned the same way. It converts integer and boolean dtypes and the
@@ -285,10 +334,46 @@ in review. Check before submitting:
     a value that `array_like` does not convert. Do not pass the result of
     `_to_float` or `_check_complex` to `np.asarray` or `array_like`: that
     is one `array_like` call, with `allow_complex=False`.
+- Labelled inputs (required): code that pairs two or more inputs that can
+  carry pandas labels (rows of Series and DataFrames, DataFrame columns,
+  parameter names, the rows and columns of a covariance matrix) pairs them
+  through `match_by_labels` in `statsmodels.tools._validation`. Never call
+  `np.asarray` on each and pair them by position, and never rely on pandas
+  arithmetic to align them. The rule is in
+  `docs/source/labelled_inputs.rst`: the same labels in another order are
+  matched, different labels raise `ValueError`, a default index and arrays
+  are paired by position.
+  - Until statsmodels 0.18 is released, the rule applies only with
+    `statsmodels.set_option("future.match_labels", True)`. With the option
+    off the helper keeps the old pairing and issues a `LabelMatchingWarning`
+    where the result would change. After 0.18 the default becomes True.
+  - Pass `always=True` only where today's result is wrong (partial pandas
+    alignment, NaN from alignment, a raw pandas error), so there is nothing
+    to keep. Label array results with `wrap` only when `matched` is True.
+  - Functions that compute elementwise with their inputs (NumPy
+    broadcasting or pandas arithmetic) use the private `_match_elementwise`
+    and `_wrap_results` in `statsmodels/tools/_validation/labels.py` instead
+    of their own copy of these steps: they pair labels on the axes that
+    broadcasting pairs, use a single value as a scalar, prepare the inputs
+    so that pandas arithmetic pairs them by position, and point the warning
+    at the first caller outside statsmodels. Inputs with one row for each
+    row of a first input (exog next to endog, weights next to observations)
+    use `_match_to_first` there. `func=None` names the statsmodels function
+    that the user called, as `Class.method`, in the messages.
+  - Tests cover the same labels reordered, different labels and a default
+    index, with the option off (the warning and the old result) and on (the
+    matched result, or the `ValueError`), set with
+    `statsmodels.option_context`.
 - For the degenerate input that a change touches (empty, constant, NaN,
   rank-deficient design), raise a clear error or return NaN by a documented
   rule, and test it. Do not return a plausible number silently. Silence a
   warning only around the statement that causes it, not a whole function.
+- Every `warnings.warn` passes
+  `stacklevel=_stacklevel_outside_statsmodels()`, from
+  `statsmodels.tools.sm_exceptions`, so that the warning points at the code of
+  the user however deep the call is. Do not pass a number, or a level from one
+  function to another: `tools/tests/test_warning_stacklevel.py` fails on any
+  other value that is not listed in it with its reason.
 
 ## Testing conventions
 
@@ -483,9 +568,9 @@ used".** Never tick "No AI tools were used" for work you did.
   (for example with `gh pr edit --body`) has the same failure mode as writing
   it: re-read the current body and preserve the `AI Disclosure` section.
 - **Confirm the check passes.** After opening or editing a PR, look at the
-  `AI Policy Disclosure Check` result (`gh pr checks`). If it fails, a bot
-  comment on the PR says what is wrong and includes the section to use. Fix the
-  description; the check re-runs when it is edited. Do not leave it failing.
+  `AI Policy Disclosure Check` result (`gh pr checks`). If it fails, the log and
+  the summary of the run say what is wrong and include the section to use. Fix
+  the description; the check re-runs when it is edited. Do not leave it failing.
 
 ## Working in this repo as an agent
 

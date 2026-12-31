@@ -4,8 +4,8 @@ Decorators for validating function arguments
 .. deprecated:: 0.16.0
 
    This module is not used by statsmodels and will be removed in
-   statsmodels 0.18.0. Call :func:`statsmodels.tools.validation.array_like`
-   in the function instead.
+   statsmodels 0.18.0. Convert the argument in the function instead, for
+   example with :func:`numpy.asarray`.
 """
 
 from functools import wraps
@@ -13,14 +13,15 @@ import warnings
 
 import numpy as np
 
-import statsmodels.tools.validation.validation as v
+import statsmodels.tools._validation.validation as v
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 warnings.warn(
     "statsmodels.tools.validation.decorators is deprecated and will be "
-    "removed in statsmodels 0.18.0. Call "
-    "statsmodels.tools.validation.array_like in the function instead.",
+    "removed in statsmodels 0.18.0. Convert the argument in the function "
+    "instead, for example with numpy.asarray.",
     FutureWarning,
-    stacklevel=2,
+    stacklevel=_stacklevel_outside_statsmodels(),
 )
 
 

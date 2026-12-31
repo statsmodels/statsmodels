@@ -1,3 +1,4 @@
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -13,7 +14,7 @@ from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.tools import add_constant
 
 from .results.el_results import OriginResults
-from .test_regression import el_llr
+from .test_regression import el_llr, el_profile
 
 
 class GenRes:
@@ -474,3 +475,60 @@ def test_el_test_outside_hull(stochastic_exog):
     assert out.pvalue == 0
     assert out.weights.shape == (60,)
     assert np.all(np.isnan(out.weights))
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1e-3, 1e3])
+def test_fit_scale(scale):
+    # Multiplying the response by a scale multiplies the slope and the limits
+    # of its interval by it. The search over the slope with the intercept
+    # restricted to 0 had absolute tolerances: the slope divided by the scale
+    # was 0.0035188273 at a scale of 1 and 0.0035185653 at 1e3, and the
+    # limits at 1e-6 were 3e-5 off.
+    data = cancer.load()
+    endog = np.asarray(data.endog)
+    exog = np.asarray(data.exog)
+    ref_llr, ref_params = el_profile(endog, add_constant(exog), [0], [0.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = ELOriginRegress(scale * endog, exog).fit()
+        ci = res.conf_int_el(1)
+    # the slope maximizes the empirical likelihood with the intercept 0,
+    # within the tolerance of the search, 1e-4 standard errors
+    bse = OLS(endog, add_constant(exog)).fit().bse
+    assert res.params[0] == 0
+    assert_allclose((res.params[1] / scale - ref_params[1]) / bse[1], 0, atol=1e-3)
+    assert_allclose(res.llr, ref_llr, rtol=1e-8)
+    # MATLAB, see OriginResults in results/el_results.py
+    assert_allclose(res.params / scale, OriginResults().test_params, rtol=1e-4)
+    ref_ci = ELOriginRegress(endog, exog).fit().conf_int_el(1)
+    assert_allclose(np.array(ci) / scale, ref_ci, rtol=1e-8)
+    for limit in ci:
+        out = res.el_test([limit], [1], result_object=True)
+        assert_allclose(out.llr, stats.chi2.ppf(0.95, 1), rtol=1e-6)
+
+
+@pytest.mark.parametrize("stochastic_exog", [True, False])
+def test_origin_two_regressors_r(stochastic_exog):
+    # R emplik::el.test with the slopes profiled out by optim, and
+    # gmm::gel(type="EL") for the fit, see results/generate_results_emplike.R.
+    # The tolerances are those of the search over the slopes: the statistics
+    # are flat around their minimum, the slopes are not.
+    res = pd.read_csv(Path(__file__).parent / "results" / "emplike_r.csv")
+    res = {name: g["value"].to_numpy() for name, g in res.groupby("name")}
+    i = np.arange(1, 61)
+    x1 = 1 + (i * 7) % 11 / 5
+    x2 = 1 + (i * 5) % 13 / 6
+    endog = x1 + 2 * x2 + ((i * 17) % 23 - 11) / 10
+    fit = ELOriginRegress(endog, np.column_stack([x1, x2])).fit()
+    assert_allclose(fit.params[1:], res["origin_fit"][:2], rtol=1e-5)
+    assert_allclose(fit.params[1:], res["origin_gel"][:2], rtol=1e-5)
+    assert_allclose([fit.llr, fit.llf_el], res["origin_fit"][2:], rtol=1e-6)
+
+    name = "stochastic" if stochastic_exog else "nonstochastic"
+    kwds = {"stochastic_exog": stochastic_exog, "result_object": True}
+    test = fit.el_test([1.05], [1], **kwds)
+    assert_allclose(test[:2], res[f"origin_test_{name}"], rtol=1e-6)
+    test = fit.el_test([1.05, 1.9], [1, 2], **kwds)
+    assert_allclose(test[:2], res[f"origin_joint_{name}"], rtol=1e-6)
+    ci = fit.conf_int_el(1, stochastic_exog=stochastic_exog)
+    assert_allclose(ci, res[f"origin_ci_{name}"], rtol=1e-7)

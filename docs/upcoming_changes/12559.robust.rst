@@ -1,0 +1,2 @@
+- ``CovM`` with ``norm_mean`` and without ``scale_bias`` computes it instead
+  of raising ``TypeError`` in ``fit``. :pr:`12559`

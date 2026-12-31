@@ -1,0 +1,3 @@
+- The results of ``NonlinearLS`` no longer raise for ``bse``, ``tvalues``,
+  ``pvalues``, ``resid``, ``scale`` and ``summary``, and take ``sigma`` into
+  account. :pr:`12647`

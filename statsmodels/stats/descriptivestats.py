@@ -12,16 +12,17 @@ from scipy import stats
 
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats.stattools import jarque_bera
-from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.docstring import Docstring, Parameter
-from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.validation import (
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
 )
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.docstring import Docstring, Parameter
+from statsmodels.tools.docstring_helpers import Appender
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -64,7 +65,7 @@ def _deprecated(name, alternative):
         f"{name} is deprecated and will be removed in statsmodels 0.18.0. "
         f"Use {alternative} instead.",
         FutureWarning,
-        stacklevel=3,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 
@@ -164,6 +165,7 @@ _MISSING = {
 }
 
 
+@_returns_python_scalars
 def sign_test(samp, mu0=0):
     """
     Signs test
@@ -803,7 +805,7 @@ def __getattr__(name):
         warnings.warn(
             f"{name} is deprecated and will be removed in statsmodels 0.18.0.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _DEPRECATED_CONSTANTS[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

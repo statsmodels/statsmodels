@@ -1,0 +1,4 @@
+- Models no longer find an implicit constant in an ``exog`` without one if a
+  column is in large units, such as GDP in dollars. ``OLS`` reported a wrong,
+  even negative, R squared and F statistic for such data, and ``OrderedModel``
+  raised an error. :pr:`12805`

@@ -7,8 +7,8 @@ from statsmodels.imputation.mice import (
     _check_use_t,
     _MIInferenceMixin,
 )
+from statsmodels.tools._validation import array_like, is_int_like, match_by_labels
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like
 
 
 class BayesGaussMI:
@@ -43,6 +43,16 @@ class BayesGaussMI:
         The center matrix for the inverse Wishart prior distribution
         for the covariance matrix.  If not provided, the identity
         matrix is used.
+
+        .. deprecated:: 0.16.0
+
+           DataFrames `mean_prior` and `cov_prior` are paired with the
+           columns of `data` by position, with a ``LabelMatchingWarning``
+           where matching them by label would change the result. After
+           statsmodels 0.18 is released, their index and columns are
+           matched to the columns of a DataFrame `data` (or to each
+           other), as they are now with the option ``future.match_labels``
+           (see :ref:`labelled_inputs`).
     cov_prior_df : float, optional
         The degrees of freedom of the inverse Wishart prior
         distribution for the covariance matrix, a positive number.
@@ -72,8 +82,9 @@ class BayesGaussMI:
     random.
 
     >>> import numpy as np
-    >>> x = np.random.standard_normal((1000, 2))
-    >>> x.flat[np.random.sample(2000) < 0.1] = np.nan
+    >>> rng = np.random.default_rng(12345)
+    >>> x = rng.standard_normal((1000, 2))
+    >>> x.flat[rng.random(2000) < 0.1] = np.nan
 
     The imputer is used with ``MI``.
 
@@ -81,11 +92,22 @@ class BayesGaussMI:
     >>> def model_args_fn(x):
     ...     # Return endog, exog from x
     ...    return x[:, 0], x[:, 1:]
-    >>> imp = sm.BayesGaussMI(x)
+    >>> imp = sm.BayesGaussMI(x, rng=rng)
     >>> mi = sm.MI(imp, sm.OLS, model_args_fn)
     """
 
     def __init__(self, data, mean_prior=None, cov_prior=None, cov_prior_df=1, rng=None):
+
+        # The rows and columns of the priors are the variables of data
+        mean_prior, cov_prior = match_by_labels(
+            mean_prior,
+            cov_prior,
+            names=["mean_prior", "cov_prior"],
+            func="BayesGaussMI",
+            reference=data.columns if isinstance(data, pd.DataFrame) else None,
+            reference_name="data.columns",
+            axis=(0, 1),
+        ).arrays
 
         self.exog_names = None
         if type(data) is pd.DataFrame:
@@ -133,6 +155,10 @@ class BayesGaussMI:
             cov_prior = np.eye(p)
         self.cov_prior = cov_prior
 
+        # A NumPy integer such as int8 keeps its dtype when the number of
+        # observations is added and overflows there
+        if is_int_like(cov_prior_df, strict=True):
+            cov_prior_df = int(cov_prior_df)
         # Degrees of freedom for the (inverse Wishart) covariance prior
         self.cov_prior_df = cov_prior_df
 
@@ -532,9 +558,9 @@ class MIResults(_MIInferenceMixin, LikelihoodModelResults):
 
     References
     ----------
-    .. [*] Barnard, J. and Rubin, D. B. (1999). Small-sample degrees of
+    .. [1] Barnard, J. and Rubin, D. B. (1999). Small-sample degrees of
        freedom with multiple imputation. Biometrika, 86(4), 948-955.
-    .. [*] Rubin, D. B. (1987). Multiple Imputation for Nonresponse in
+    .. [2] Rubin, D. B. (1987). Multiple Imputation for Nonresponse in
        Surveys. New York: Wiley.
     """
 

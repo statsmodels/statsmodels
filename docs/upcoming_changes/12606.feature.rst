@@ -1,0 +1,3 @@
+- Added the attributes ``aicr`` and ``bicr``, robust versions of the AIC and
+  the BIC, to ``RLMResults``. The values are only comparable between models
+  with the same scale. :issue:`7441`, :pr:`12606`

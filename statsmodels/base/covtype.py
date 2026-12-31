@@ -8,13 +8,19 @@ License: BSD-3
 
 from statsmodels.compat.python import lzip
 
-import sys
+import difflib
 import warnings
 
 import numpy as np
+import pandas as pd
 
-from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
+
+# _stacklevel_outside_statsmodels is also imported from here by other modules
+from statsmodels.tools.sm_exceptions import (
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 descriptions = {
     "HC0": "Standard Errors are heteroscedasticity robust (HC0)",
@@ -73,27 +79,156 @@ def normalize_cov_type(cov_type):
     return cov_type
 
 
-def _stacklevel_outside_statsmodels():
-    """
-    Stack level of the first caller that is not statsmodels library code
+# The keywords of get_robustcov_results that all robust cov_types share
+_ROBUST_COV_KWDS = (
+    "maxlags",
+    "kernel",
+    "weights_func",
+    "groups",
+    "time",
+    "use_correction",
+    "df_correction",
+)
 
-    The result is meant for the ``stacklevel`` argument of ``warnings.warn`` in
-    the function that calls this helper, so that the warning is attributed to
-    user code and not to one of the many statsmodels frames between the user
-    and the warning. Modules in a ``tests`` package are treated as user code.
+
+def _warn_unknown_cov_kwds(kwds, valid):
     """
-    level = 1
-    frame = sys._getframe(1)  # the function that issues the warning
-    while frame.f_back is not None:
-        name = frame.f_globals.get("__name__", "")
-        in_library = (
-            name == "statsmodels" or name.startswith("statsmodels.")
-        ) and ".tests." not in name
-        if not in_library:
-            break
-        frame = frame.f_back
-        level += 1
-    return level
+    Warn about keywords that no covariance estimator of the model uses
+
+    Parameters
+    ----------
+    kwds : iterable of str
+        The keywords that were passed, the keys of ``cov_kwds``.
+    valid : sequence of str
+        The keywords that the covariance estimators of the model use.
+
+    Warns
+    -----
+    FutureWarning
+        For each keyword that is not in `valid`. The message names the valid
+        keyword with the most similar spelling, or all of them if none is
+        similar.
+    """
+    for key in kwds:
+        if key in valid:
+            continue
+        similar = difflib.get_close_matches(str(key).lower(), valid, n=1)
+        if similar:
+            hint = f"Did you mean {similar[0]!r}?"
+        else:
+            hint = f"The available keywords are {', '.join(map(repr, valid))}."
+        warnings.warn(
+            f"{key!r} is not a keyword of the covariance estimators and has no "
+            f"effect. {hint} Unknown keywords in cov_kwds are deprecated and "
+            "will raise a TypeError after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+
+
+def _model_row_labels(model, nrows):
+    """
+    The labels of the rows of the data of a model that an input refers to
+
+    Parameters
+    ----------
+    model : Model
+        The model.
+    nrows : int
+        The number of rows of the input.
+
+    Returns
+    -------
+    Index or None
+        The row labels of the observations used by the model if there are
+        `nrows` of them, else those of the rows before the rows with missing
+        values were dropped if there are `nrows` of them, else None. None
+        also if the data of the model have no labels.
+    """
+    data = getattr(model, "data", None)
+    candidates = (
+        getattr(data, "row_labels", None),
+        # the data of a formula, before rows with missing values are dropped
+        getattr(getattr(data, "frame", None), "index", None),
+        # endog before rows with missing values are dropped
+        getattr(data, "_row_labels_all", None),
+    )
+    for labels in candidates:
+        if isinstance(labels, pd.Index) and len(labels) == nrows:
+            return labels
+    return None
+
+
+def _match_model_rows(model, values, func):
+    """
+    Match pandas inputs with one row for each observation to a model
+
+    Parameters
+    ----------
+    model : Model
+        The model whose rows are the reference, see ``_model_row_labels``.
+    values : dict
+        The inputs by name. Inputs that are not pandas objects, that have one
+        row or whose number of rows has no labels in the model are not
+        changed.
+    func : str
+        The name of the function, for the messages.
+
+    Returns
+    -------
+    dict
+        A copy of `values` with the inputs matched by ``match_by_labels``.
+    """
+    from statsmodels.base.data import _match_extra_rows
+
+    # the inputs with the same number of rows are matched together
+    by_nrows = {}
+    for name, value in values.items():
+        if isinstance(value, (pd.Series, pd.DataFrame)):
+            by_nrows.setdefault(len(value), []).append(name)
+    out = dict(values)
+    for nrows, names in by_nrows.items():
+        reference = _model_row_labels(model, nrows)
+        if reference is None:
+            continue
+        out.update(
+            _match_extra_rows(
+                func,
+                reference,
+                {name: values[name] for name in names},
+                reference_name="the row labels of the model",
+            )
+        )
+    return out
+
+
+def _match_cov_kwds_rows(model, kwds):
+    """
+    Match pandas ``groups`` and ``time`` in the keywords of a covariance type
+
+    They are matched to the row labels of the observations used by the
+    model, or, if they have one row for each row before the rows with
+    missing values were dropped, to the labels of those rows. `groups` can
+    be a list with one array of group labels for each way.
+    """
+    names = [key for key in ("groups", "time") if key in kwds]
+    if not names:
+        return kwds
+    kwds = dict(kwds)
+    func = f"{type(model).__name__}.fit"
+    values = {key: kwds[key] for key in names}
+    groups = values.get("groups")
+    ways = isinstance(groups, (list, tuple)) and any(
+        isinstance(way, (pd.Series, pd.DataFrame)) for way in groups
+    )
+    if ways:
+        del values["groups"]
+        values.update({f"groups[{i}]": way for i, way in enumerate(groups)})
+    values = _match_model_rows(model, values, func)
+    if ways:
+        values["groups"] = [values.pop(f"groups[{i}]") for i in range(len(groups))]
+    kwds.update(values)
+    return kwds
 
 
 def _drop_missing_rows_cov_kwds(model, kwds):
@@ -313,8 +448,8 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         number of lags to use
 
       ``kernel`` : callable or str, optional
-        currently available kernels are ['bartlett', 'uniform'],
-        default is Bartlett
+        Available kernels are 'bartlett' (default), 'uniform',
+        and 'quadratic_spectral'.
 
       ``use_correction``: bool, optional
         If true, use small sample correction
@@ -340,6 +475,9 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         clustering. Two columns, or a list of two 1-d arrays, for two-way
         clustering, in which case the degrees of freedom are based on the
         smaller number of clusters.
+
+        .. versionchanged:: 0.16.0
+           Negative integer labels are accepted. They raised a ValueError.
 
       ``use_correction``: bool, optional
         If True the sandwich covariance is calculated with a small
@@ -429,7 +567,6 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
     - 'hac-groupsum': Driscoll and Kraay, heteroscedasticity and
       autocorrelation robust covariance for panel data
-      # TODO: more options needed here
 
       ``time`` : array_like, required
         index of time periods
@@ -443,8 +580,8 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       ``maxlags`` : int, required
         number of lags to use
       ``kernel`` : callable or str, optional
-        The available kernels are ['bartlett', 'uniform']. The default is
-        Bartlett.
+        Available kernels are 'bartlett' (default), 'uniform',
+        and 'quadratic_spectral'.
       ``use_correction`` : {False, 'hac', 'cluster'}, optional
         If False the sandwich covariance is calculated without small
         sample correction. If `use_correction = 'cluster'` (default),
@@ -500,8 +637,8 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       ``maxlags`` : int, required
         number of lags to use
       ``kernel`` : callable or str, optional
-        Available kernels are ['bartlett', 'uniform'], default
-        is Bartlett
+        Available kernels are 'bartlett' (default), 'uniform',
+        and 'quadratic_spectral'.
       ``use_correction`` : {False, 'hac', 'cluster'}, optional
         If False the sandwich covariance is calculated without
         small sample correction.
@@ -542,8 +679,11 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
     **Reminder**: ``use_correction`` in "hac-groupsum" and "hac-panel" is
     not bool, needs to be in {False, 'hac', 'cluster'}.
 
-    .. todo:: Currently there is no check for extra or misspelled keywords,
-         except in the case of cov_type `HCx`
+    .. deprecated:: 0.16.0
+
+       A keyword that no ``cov_type`` uses, such as a misspelled one, gives
+       a ``FutureWarning`` and has no effect. It will raise a ``TypeError``
+       after statsmodels 0.18 is released.
 
     .. versionchanged:: 0.16.0
 
@@ -561,6 +701,10 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
     cov_type = normalize_cov_type(cov_type)
 
+    use_self = kwds.pop("use_self", False)
+    if cov_type.upper() not in ("HC0", "HC1", "HC2", "HC3"):
+        # HCx raises if any kwds
+        _warn_unknown_cov_kwds(kwds, (*_ROBUST_COV_KWDS, "scaling_factor"))
     if "kernel" in kwds:
         kwds["weights_func"] = kwds.pop("kernel")
     if "weights_func" in kwds and not callable(kwds["weights_func"]):
@@ -568,11 +712,11 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
     # pop because HCx raises if any kwds
 
     sc_factor = kwds.pop("scaling_factor", None)
+    kwds = _match_cov_kwds_rows(self.model, kwds)
     kwds = _drop_missing_rows_cov_kwds(self.model, kwds)
 
     # TODO: make separate function that returns a robust cov plus info
 
-    use_self = kwds.pop("use_self", False)
     if use_self:
         res = self
     else:
@@ -673,8 +817,12 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
                 # duplicate work
 
                 self.n_groups = n_groups = len(np.unique(groups))
+            # groups has been matched to the rows already
             res.cov_params_default = sw.cov_cluster(
-                self, groups, use_correction=use_correction, crv_type=crv_type
+                self,
+                np.asarray(groups),
+                use_correction=use_correction,
+                crv_type=crv_type,
             )
         elif groups.ndim == 2:
             if hasattr(groups, "values"):
@@ -700,11 +848,6 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
         res.cov_kwds["time"] = time = kwds.get("time", None)
         res.cov_kwds["groups"] = groups = kwds.get("groups", None)
-        # TODO: nlags is currently required
-        # nlags = kwds.get('nlags', True)
-        # res.cov_kwds['nlags'] = nlags
-        # TODO: `nlags` or `maxlags`
-
         res.cov_kwds["maxlags"] = maxlags = kwds["maxlags"]
         use_correction = kwds.get("use_correction", "hac")
         res.cov_kwds["use_correction"] = use_correction
@@ -759,11 +902,6 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         # Driscoll-Kraay standard errors
 
         res.cov_kwds["time"] = time = np.asarray(kwds["time"])
-        # TODO: nlags is currently required
-        # nlags = kwds.get('nlags', True)
-        # res.cov_kwds['nlags'] = nlags
-        # TODO: `nlags` or `maxlags`
-
         res.cov_kwds["maxlags"] = maxlags = kwds["maxlags"]
         use_correction = kwds.get("use_correction", "cluster")
         res.cov_kwds["use_correction"] = use_correction

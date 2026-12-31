@@ -1,0 +1,4 @@
+- ``transform_params`` of the state space ``ExponentialSmoothing`` no longer
+  emits an overflow ``RuntimeWarning`` for large negative values, and
+  ``ETSModel.get_prediction`` can no longer emit an "invalid value"
+  ``RuntimeWarning``. Results are unchanged. :pr:`12403`

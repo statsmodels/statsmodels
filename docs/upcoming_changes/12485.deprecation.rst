@@ -1,0 +1,6 @@
+- ``statsmodels.tools.validation`` is deprecated and will be removed after
+  statsmodels 0.18 is released. Importing it raises a ``FutureWarning``. Its
+  input validation helpers are internal to statsmodels and have no public
+  replacement. Until then it keeps the helpers it held in statsmodels 0.15:
+  ``array_like``, ``bool_like``, ``dict_like``, ``float_like``, ``int_like``,
+  ``required_int_like``, ``string_like`` and ``PandasWrapper``. :pr:`12485`

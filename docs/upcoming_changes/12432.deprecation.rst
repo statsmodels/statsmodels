@@ -1,0 +1,7 @@
+- ``fit`` of the likelihood models, ``GLM`` and ``GEE`` (``start_params``),
+  ``predict`` and ``get_prediction`` of models not created from a formula (the
+  columns of a DataFrame ``exog`` and the index of ``offset`` and ``exposure``)
+  and ``GLMResults.score_test`` (``exog_extra``) warn with
+  ``LabelMatchingWarning`` when labelled inputs are in another order than the
+  parameter names, the columns of the model's ``exog`` or the rows of ``exog``;
+  after statsmodels 0.18 is released they will be matched by label. :pr:`12432`

@@ -2,8 +2,6 @@
 Tests of the deprecations in statsmodels.sandbox.distributions
 """
 
-from statsmodels.compat.scipy import SP_LT_116
-
 import importlib
 import warnings
 
@@ -27,8 +25,7 @@ def _mvn(seed=0):
 
 
 # module, name, call, a string of the message: the replacement, or None for
-# the names that are not used, and whether the call needs scipy.stats._mvn,
-# which was removed in SciPy 1.16
+# the names that are not used
 DEPRECATED_CALLS = [
     (extras, "pdf_moments_st", lambda: extras.pdf_moments_st([0.0, 1.0]), "Expanded"),
     (extras, "pdf_mvsk", lambda: extras.pdf_mvsk([0.0, 1.0, 0.2, 0.1]), "Expanded"),
@@ -186,7 +183,6 @@ DEPRECATED_CALLS = [
     (mv_normal, "MVT", lambda: mv_normal.MVT(MEAN, COV, 4), "multivariate_t"),
 ]
 
-NEEDS_MVN = {"mvstdnormcdf", "mvnormcdf", "funbgh", "funbgh2", "mvstdtprob"}
 
 # The module-level objects that extras serves with a warning, and a string of
 # the replacement in the message (None for the names that are not used)
@@ -228,16 +224,8 @@ def _check_message(record, module, name, replacement):
     ids=[item[1] for item in DEPRECATED_CALLS],
 )
 def test_deprecated_call(module, name, call, replacement):
-    if name in NEEDS_MVN and not SP_LT_116:
-        # The call fails after the warning
-        with (
-            pytest.warns(FutureWarning, match=rf"\.{name} is ") as record,
-            pytest.raises(ImportError, match="mvndst"),
-        ):
-            call()
-    else:
-        with pytest.warns(FutureWarning, match=rf"\.{name} is ") as record:
-            call()
+    with pytest.warns(FutureWarning, match=rf"\.{name} is ") as record:
+        call()
     _check_message(record, module, name, replacement)
 
 
@@ -340,6 +328,5 @@ def test_methods_do_not_warn_again():
             stats.multivariate_normal.pdf([0.0, 0.0], MEAN, COV),
             rtol=1e-12,
         )
-        if SP_LT_116:
-            mvn.cdf(np.zeros(3))
-            mvt.cdf(np.zeros(3))
+        mvn.cdf(np.zeros(3))
+        mvt.cdf(np.zeros(3))

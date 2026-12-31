@@ -1,5 +1,6 @@
 # we cannot import test_poisson_2indep directly, pytest treats that as test
 import dataclasses
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -9,6 +10,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels import option_context
 import statsmodels.stats.rates as smr
 from statsmodels.stats.rates import (  # test_poisson, # cannot import functions that start with test
     confint_poisson,
@@ -25,6 +27,7 @@ from statsmodels.stats.rates import (  # test_poisson, # cannot import functions
     power_poisson_ratio_2indep,
     tolerance_int_poisson,
 )
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 
 methods = [
     "wald",
@@ -244,7 +247,8 @@ def test_confint_poisson_midp_mpmath():
 
 @pytest.mark.parametrize("count", [0, 2])
 def test_confint_poisson_midp_array_like(count):
-    # inputs with a single element are accepted, also if not scalars
+    # inputs with a single element are accepted, also if not scalars, and
+    # the limits have their shape, as for the other methods
     ci = confint_poisson(count, 2.5, method="midp-c")
     if count == 0:
         assert_equal(ci[0], 0)
@@ -257,9 +261,12 @@ def test_confint_poisson_midp_array_like(count):
         (np.array(count), np.array(2.5)),
         (np.array([[count]]), 2.5),
     ]:
-        assert_allclose(
-            confint_poisson(count_, nobs_, method="midp-c"), ci, rtol=1e-12
-        )
+        shape = np.broadcast_shapes(np.shape(count_), np.shape(nobs_))
+        for bound, expected in zip(
+            confint_poisson(count_, nobs_, method="midp-c"), ci, strict=True
+        ):
+            assert np.shape(bound) == shape
+            assert_allclose(bound, np.full(shape, expected), rtol=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -273,16 +280,33 @@ def test_confint_poisson_midp_array_like(count):
         ((0, 1), (1.0, 2.0)),
         ([0, 1], 1.0),
         (0, [1.0, 2.0]),
+        ([2], 1.5),
+        (np.array([[0], [3]]), [1.0, 2.0, 4.0]),
     ],
 )
-def test_confint_poisson_midp_not_vectorized(count, nobs):
-    with pytest.raises(ValueError, match="not vectorized"):
-        confint_poisson(count, nobs, method="midp-c")
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+def test_confint_poisson_midp_vectorized(count, nobs, alternative):
+    # The numerical inversion raised a ValueError for more than one element
+    # and gave scalar limits for one element. The limits have the broadcast
+    # shape of the arguments and are those of the scalar arguments.
+    ndim = len(np.broadcast_shapes(np.shape(count), np.shape(nobs)))
+    alphas = np.array([0.1, 0.01]).reshape((2,) + (1,) * ndim)
+    for alpha in [0.05, alphas]:
+        ci = confint_poisson(
+            count, nobs, method="midp-c", alpha=alpha, alternative=alternative
+        )
+        args = np.broadcast_arrays(count, nobs, alpha)
+        expected = [
+            confint_poisson(c, n, method="midp-c", alpha=a, alternative=alternative)
+            for c, n, a in zip(*(x.ravel() for x in args), strict=True)
+        ]
+        for i, bound in enumerate(ci):
+            assert np.shape(bound) == args[0].shape
+            assert_equal(np.ravel(bound), [limits[i] for limits in expected])
 
 
-vectorized_methods = [
-    method for method in method_names_poisson_1samp["confint"] if method != "midp-c"
-]
+# "midp-c" inverts the test for each element
+vectorized_methods = method_names_poisson_1samp["confint"]
 
 
 @pytest.mark.parametrize("method", vectorized_methods)
@@ -342,10 +366,12 @@ def test_confint_poisson_array_like_containers(container):
 
 def test_confint_poisson_pandas_positional():
     # Series with different indexes are used by position, and no index labels
-    # the limits
+    # the limits. The labels in another order will be matched after
+    # statsmodels 0.18 is released, which gives a warning.
     count = pd.Series([0, 2], index=["a", "b"])
     exposure = pd.Series([2, 1], index=["b", "a"])
-    ci = confint_poisson(count, exposure, method="exact-c")
+    with pytest.warns(LabelMatchingWarning, match="will be reordered"):
+        ci = confint_poisson(count, exposure, method="exact-c")
     expected = np.column_stack(
         [
             confint_poisson(c, e, method="exact-c")
@@ -868,25 +894,25 @@ def test_twosample_poisson():
             count1, n1, count2, n2, method="exact-cond", value=1, alternative="larger"
         )
     pv2r = 0.000428  # typo in Gu et al, switched pvalues between C and M
-    assert_allclose(pv2, pv2r, rtol=0, atol=5e-4)
+    assert_allclose(pv2, pv2r, rtol=0, atol=5e-7)
 
     s2, pv2 = smr.test_poisson_2indep(
             count1, n1, count2, n2, method="cond-midp", value=1, alternative="larger"
         )
     pv2r = 0.000310
-    assert_allclose(pv2, pv2r, rtol=0, atol=5e-4)
+    assert_allclose(pv2, pv2r, rtol=0, atol=5e-7)
 
     _, pve1 = etest_poisson_2indep(
         count1, n1, count2, n2, method="score", alternative="larger"
     )
     pve1r = 0.000298
-    assert_allclose(pve1, pve1r, rtol=0, atol=5e-4)
+    assert_allclose(pve1, pve1r, rtol=0, atol=5e-7)
 
     _, pve1 = etest_poisson_2indep(
         count1, n1, count2, n2, method="wald", alternative="larger"
     )
     pve1r = 0.000298
-    assert_allclose(pve1, pve1r, rtol=0, atol=5e-4)
+    assert_allclose(pve1, pve1r, rtol=0, atol=5e-7)
 
     # example2 onesided
     # I don't know why it's only 2.5 decimal agreement, rounding?
@@ -1103,7 +1129,8 @@ def test_confint_poisson_2indep_score_log_small_counts(
 
 def test_confint_poisson_2indep_score_log_length1():
     # a length-1 array or Series is valid input; the scalar conversion in
-    # the score-log branch used to raise a TypeError on it
+    # the score-log branch used to raise a TypeError on it. The limits have
+    # the shape of the input
     ci_scalar = confint_poisson_2indep(3, 1.0, 4, 1.0, method="score-log")
     assert 0 <= ci_scalar[0] < 0.75 < ci_scalar[1]
     for count1, count2 in [
@@ -1111,7 +1138,8 @@ def test_confint_poisson_2indep_score_log_length1():
         (pd.Series([3.0]), pd.Series([4.0])),
     ]:
         ci = confint_poisson_2indep(count1, 1.0, count2, 1.0, method="score-log")
-        assert_allclose(ci, ci_scalar, rtol=1e-12)
+        assert np.shape(ci) == (2, 1)
+        assert_allclose(np.squeeze(ci), ci_scalar, rtol=1e-12)
 
 
 def test_confint_poisson_2indep_score_log_values():
@@ -1949,7 +1977,7 @@ def test_power_negbin():
         method_var="score",
         return_results=False,
     )
-    assert_allclose(pow_, pow1, atol=5e-2)
+    assert_allclose(pow_, pow1, atol=5e-5)
 
     # flip nobs ratio
     pow1 = 0.5825763
@@ -1967,7 +1995,7 @@ def test_power_negbin():
         method_var="score",
         return_results=False,
     )
-    assert_allclose(pow_, pow1, atol=5e-2)
+    assert_allclose(pow_, pow1, atol=5e-5)
 
     # corner case poisson
     # > power_NegativeBinomial(n1 = 50, n2=100, mu1 = 0.5, mu2 = 0.3,
@@ -1987,7 +2015,7 @@ def test_power_negbin():
         return_results=False,
     )
 
-    assert_allclose(pow_, pow1, atol=5e-2)
+    assert_allclose(pow_, pow1, atol=5e-5)
 
     pow_p = power_poisson_ratio_2indep(
         rate2,
@@ -2003,7 +2031,7 @@ def test_power_negbin():
         return_results=True,
     )
 
-    assert_allclose(pow_p, pow1, atol=5e-2)
+    assert_allclose(pow_p, pow1, atol=5e-5)
     assert_allclose(pow_p, pow_, rtol=1e-13)
 
     # test one-sided
@@ -2036,7 +2064,7 @@ def test_power_negbin():
         return_results=True,
     )
 
-    assert_allclose(pow_p, pow1, atol=5e-2)
+    assert_allclose(pow_p, pow1, atol=5e-5)
     assert_allclose(pow_p, pow_, rtol=1e-13)
 
     # reverse 2 samples
@@ -2068,7 +2096,7 @@ def test_power_negbin():
         return_results=True,
     )
 
-    assert_allclose(pow_p, pow1, atol=5e-2)
+    assert_allclose(pow_p, pow1, atol=5e-5)
     assert_allclose(pow_p, pow_, rtol=1e-13)
 
 
@@ -2404,12 +2432,41 @@ def test_confint_poisson_2indep_diff_score_zero_counts(exposures, alpha):
     assert_allclose(ci, (-(crit**2) / exposure2, crit**2 / exposure1), rtol=1e-10)
 
 
-@pytest.mark.parametrize("compare", ["ratio", "diff"])
-def test_confint_poisson_2indep_score_not_vectorized(compare):
-    # the numerical inversion needs scalar counts and exposures
-    count1, count2 = np.array([3, 4]), np.array([7, 8])
-    with pytest.raises(ValueError, match=r"not vectorized.*count1: 2"):
-        confint_poisson_2indep(count1, 20, count2, 30, method="score", compare=compare)
+@pytest.mark.parametrize(
+    "method, compare", [("score", "ratio"), ("score", "diff"), ("score-log", "ratio")]
+)
+def test_confint_poisson_2indep_inversion_vectorized(method, compare):
+    # The numerical inversion raised an error for more than one element. The
+    # limits have the broadcast shape of the arguments and are those of the
+    # scalar arguments, also for zero counts with 'score'.
+    zero = 0 if method == "score" else 1
+    args = (np.array([[3], [zero], [12]]), 20.0, [zero, 8], np.array([30.0, 25.0]))
+    alpha = np.array([0.05, 0.1])
+    kwds = {"method": method, "compare": compare}
+    # test_poisson_2indep warns about the observed ratio 0 / 0
+    with np.errstate(invalid="ignore", divide="ignore"):
+        ci = confint_poisson_2indep(*args, alpha=alpha, **kwds)
+        arrays = np.broadcast_arrays(*args, alpha)
+        expected = [
+            confint_poisson_2indep(*values[:4], alpha=values[4], **kwds)
+            for values in zip(*(x.ravel() for x in arrays), strict=True)
+        ]
+    assert np.shape(ci) == (2, 3, 2)
+    assert_equal(np.reshape(ci, (2, -1)).T, expected)
+    # Series give Series limits with their index
+    index = pd.Index(["a", "b"], name="group")
+    ci = confint_poisson_2indep(
+        pd.Series([3, 12], index=index), 20.0, pd.Series([7, 8], index=index), 30.0,
+        **kwds,
+    )
+    for bound, i in zip(ci, (0, 1), strict=True):
+        assert isinstance(bound, pd.Series)
+        assert bound.index.equals(index)
+        assert_equal(
+            bound.to_numpy(),
+            [confint_poisson_2indep(c1, 20.0, c2, 30.0, **kwds)[i]
+             for c1, c2 in [(3, 7), (12, 8)]],
+        )
 
 
 def test_power_2indep_invalid_method_var_raises():
@@ -2663,6 +2720,58 @@ def test_confint_poisson_exact_zero_count_array():
     assert_equal(low[0], 0)
     assert_allclose(low[1], 0.0618672122895602, rtol=1e-12)
     assert_allclose(upp, [0.368887945411394, 0.876727306974232], rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "count, exposure, alpha, low, upp",
+    [
+        # R 4.6.2, ratesci 1.1.1: jeffreysci(count, exposure, distrib = "poi",
+        # level = 1 - alpha)$estimates. The lower limit is 0 for count 0.
+        (0, 1, 0.05, 0.0, 2.51194309365744),
+        (0, 2.5, 0.05, 0.0, 1.00477723746298),
+        (0, 10, 0.05, 0.0, 0.251194309365744),
+        (0, 400, 0.05, 0.0, 0.00627985773414361),
+        (0, 10, 0.1, 0.0, 0.192072941034706),
+        (1, 1, 0.05, 0.107897641311949, 4.67420180224807),
+        (1, 10, 0.05, 0.0107897641311949, 0.467420180224807),
+        (3, 10, 0.05, 0.0844934590338678, 0.800638213731466),
+    ],
+)
+def test_confint_poisson_jeffreys_r(count, exposure, alpha, low, upp):
+    # atol=0 so that the lower limit of 0 must be exactly 0
+    ci = confint_poisson(count, exposure, method="jeffreys", alpha=alpha)
+    assert_allclose(ci, (low, upp), rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("alternative", ["larger", "smaller"])
+def test_confint_poisson_jeffreys_zero_count_one_sided(alternative):
+    # R 4.6.2, ratesci 1.1.1: jeffreysci(0, 10, distrib = "poi",
+    # level = 0.9)$estimates, the two-sided limits at alpha = 0.1, is the one
+    # sided limit at alpha = 0.05
+    ci = confint_poisson(
+        0, 10, method="jeffreys", alpha=0.05, alternative=alternative
+    )
+    expected = {"larger": (0.0, 0.192072941034706), "smaller": (0.0, np.inf)}
+    assert_allclose(ci, expected[alternative], rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [bool, np.int8, np.uint8, np.intp, np.float32, np.float64],
+    ids=lambda dt: np.dtype(dt).name,
+)
+@pytest.mark.parametrize("container", [np.asarray, list, pd.Series])
+def test_confint_poisson_jeffreys_zero_count_array(container, dtype):
+    # the lower limit of the zero count is 0 and the others are unchanged, in
+    # arrays of counts of every dtype; float32 counts keep single precision
+    count = container(np.array([0, 1], dtype=dtype))
+    low, upp = confint_poisson(count, 10, method="jeffreys")
+    rtol = 1e-6 if dtype is np.float32 else 1e-12
+    assert_allclose(low, [0.0, 0.0107897641311949], rtol=rtol, atol=0)
+    assert_allclose(upp, [0.251194309365744, 0.467420180224807], rtol=rtol, atol=0)
+    if container is pd.Series:
+        assert isinstance(low, pd.Series)
+        assert low.index.equals(count.index)
 
 
 def test_tolerance_int_poisson_invalid_inputs_raises():
@@ -2965,6 +3074,54 @@ def test_nonequivalence_poisson_title_and_hypotheses():
         10, 100, 5, 100, low=0.5, upp=2.0
     )
     assert "Non-equivalence" in res.title
+
+
+_NONEQUIV_COUNTS = {
+    "rate1-larger": (60, 51, 30, 54),
+    "rate1-smaller": (30, 54, 60, 51),
+}
+_NONEQUIV_MARGINS = [("ratio", 0.8, 1.25), ("diff", -0.2, 0.2)]
+
+
+@pytest.mark.parametrize("compare, low, upp", _NONEQUIV_MARGINS)
+@pytest.mark.parametrize("order", ["rate1-larger", "rate1-smaller"])
+def test_nonequivalence_poisson_statistic_of_smaller_pvalue(order, compare, low, upp):
+    # the statistic was the one of the one-sided test with the larger p-value,
+    # while the p-value is twice the smaller one-sided p-value
+    counts = _NONEQUIV_COUNTS[order]
+    res = nonequivalence_poisson_2indep(*counts, low, upp, compare=compare)
+    kwds = {"method": "score", "compare": compare}
+    at_low = smr.test_poisson_2indep(*counts, value=low, alternative="smaller", **kwds)
+    at_upp = smr.test_poisson_2indep(*counts, value=upp, alternative="larger", **kwds)
+    # a larger rate1 rejects at the upper margin, a smaller one at the lower
+    expected, other = (at_upp, at_low) if order == "rate1-larger" else (at_low, at_upp)
+    assert expected.pvalue < 0.01
+    assert other.pvalue > 0.99
+    assert_allclose(res.statistic, expected.statistic, rtol=1e-13)
+    assert_allclose(res.pvalue, 2 * expected.pvalue, rtol=1e-13)
+
+
+@pytest.mark.parametrize("compare, low, upp", _NONEQUIV_MARGINS)
+def test_nonequivalence_poisson_statistic_of_smaller_pvalue_vectorized(
+    compare, low, upp
+):
+    # one element rejects at each margin: each gets the statistic of its own
+    # one-sided test with the smaller p-value
+    cases = [_NONEQUIV_COUNTS["rate1-larger"], _NONEQUIV_COUNTS["rate1-smaller"]]
+    # count1, exposure1, count2 and exposure2 as arrays
+    arrays = [np.array(x) for x in zip(*cases, strict=True)]
+    res = nonequivalence_poisson_2indep(*arrays, low, upp, compare=compare)
+    kwds = {"method": "score", "compare": compare}
+    at_upp = smr.test_poisson_2indep(*cases[0], value=upp, alternative="larger", **kwds)
+    at_low = smr.test_poisson_2indep(
+        *cases[1], value=low, alternative="smaller", **kwds
+    )
+    assert_allclose(res.statistic, [at_upp.statistic, at_low.statistic], rtol=1e-13)
+    assert_allclose(res.pvalue, [2 * at_upp.pvalue, 2 * at_low.pvalue], rtol=1e-13)
+    # the same as the scalar tests, element by element
+    for i, counts in enumerate(cases):
+        scalar = nonequivalence_poisson_2indep(*counts, low, upp, compare=compare)
+        assert_allclose(res.statistic[i], scalar.statistic, rtol=1e-13)
 
 
 @pytest.mark.parametrize(
@@ -3862,7 +4019,6 @@ _PANDAS_CASES = {
         )
         for compare in ("ratio", "diff")
         for method in method_names_poisson_2indep["confint"][compare]
-        if method not in ("score", "score-log")
     },
     **{
         f"power_poisson_ratio_2indep {method_var} {return_results}": (
@@ -4030,14 +4186,16 @@ def test_rates_pandas_different_indexes(case):
     # Series with different indexes are used by position, and no index labels
     # the results, which are ndarrays as for ndarray arguments. Some methods
     # aligned some Series by label, so that a result mixed values of different
-    # rows.
+    # rows. The labels in another order will be matched after statsmodels 0.18
+    # is released, which gives a warning.
     func, arrays, kwds = _PANDAS_CASES[case]
     args = {name: np.asarray(values) for name, values in arrays.items()}
     expected = func(**args, **kwds)
     first, second = list(args)[:2]
     args[first] = pd.Series(args[first], index=_PANDAS_INDEX)
     args[second] = pd.Series(args[second], index=_PANDAS_INDEX[::-1])
-    res = func(**args, **kwds)
+    with pytest.warns(LabelMatchingWarning, match="will be reordered"):
+        res = func(**args, **kwds)
     items, expected_items = dict(_result_items(res)), dict(_result_items(expected))
     assert items.keys() == expected_items.keys()
     for path, value in expected_items.items():
@@ -4090,3 +4248,527 @@ def test_rates_pandas_echoed_arguments():
         pd.testing.assert_series_equal(
             res.power, pd.Series(expected.power, index=_PANDAS_INDEX[:2])
         )
+
+
+# Labelled inputs are paired by position, with a LabelMatchingWarning where
+# matching them by label changes the result, and matched by label with the
+# option future.match_labels. The expected values are those of the inputs put
+# in order by hand.
+OPTION = "future.match_labels"
+LAB = ["d", "b", "a", "c"]
+PERM = [2, 0, 3, 1]
+_TWO_SAMPLES = {
+    "count1": [3.0, 8.0, 5.0, 12.0],
+    "exposure1": [10.0, 20.0, 15.0, 30.0],
+    "count2": [7.0, 2.0, 9.0, 4.0],
+    "exposure2": [12.0, 15.0, 25.0, 18.0],
+}
+_ONE_SAMPLE = {
+    "count": [3.0, 8.0, 5.0, 12.0],
+    "exposure": [10.0, 20.0, 15.0, 30.0],
+    "prob": [0.9, 0.95, 0.8, 0.99],
+    "alpha": [0.05, 0.1, 0.01, 0.2],
+}
+_RATES = {
+    "rate1": [0.5, 1.0, 1.5, 2.0],
+    "rate2": [0.6, 1.4, 1.2, 2.5],
+    "nobs1": [50.0, 80.0, 100.0, 60.0],
+}
+
+
+def _with_kwds(func, **kwds):
+    def call(**args):
+        return func(**args, **kwds)
+
+    return call
+
+
+LABEL_SITES = {
+    "test_poisson": (
+        _with_kwds(smr.test_poisson, method="score"),
+        {
+            "count": _ONE_SAMPLE["count"],
+            "nobs": _ONE_SAMPLE["exposure"],
+            "value": [0.3, 0.5, 0.25, 0.4],
+        },
+    ),
+    "confint_poisson": (
+        _with_kwds(confint_poisson, method="exact-c"),
+        {k: _ONE_SAMPLE[k] for k in ("count", "exposure", "alpha")},
+    ),
+    "tolerance_int_poisson": (
+        _with_kwds(tolerance_int_poisson, method="score"),
+        _ONE_SAMPLE,
+    ),
+    "confint_quantile_poisson": (
+        _with_kwds(confint_quantile_poisson, method="score"),
+        _ONE_SAMPLE,
+    ),
+    "test_poisson_2indep": (smr.test_poisson_2indep, _TWO_SAMPLES),
+    "tost_poisson_2indep": (
+        _with_kwds(smr.tost_poisson_2indep, low=0.5, upp=2.0),
+        _TWO_SAMPLES,
+    ),
+    "nonequivalence_poisson_2indep": (
+        _with_kwds(nonequivalence_poisson_2indep, low=0.5, upp=2.0),
+        _TWO_SAMPLES,
+    ),
+    "confint_poisson_2indep": (
+        _with_kwds(confint_poisson_2indep, method="wald-log"),
+        _TWO_SAMPLES,
+    ),
+    "power_poisson_ratio_2indep": (
+        power_poisson_ratio_2indep,
+        {**_RATES, "nobs_ratio": [1.0, 2.0, 0.5, 1.5], "alpha": [0.05, 0.1, 0.01, 0.2]},
+    ),
+    "power_equivalence_poisson_2indep": (
+        _with_kwds(power_equivalence_poisson_2indep, return_results=True),
+        {**_RATES, "low": [0.5, 0.4, 0.6, 0.3], "upp": [2.0, 2.5, 1.8, 3.0]},
+    ),
+    "power_poisson_diff_2indep": (
+        power_poisson_diff_2indep,
+        {**_RATES, "nobs_ratio": [1.0, 2.0, 0.5, 1.5], "alpha": [0.05, 0.1, 0.01, 0.2]},
+    ),
+    "power_negbin_ratio_2indep": (
+        power_negbin_ratio_2indep,
+        {**_RATES, "dispersion": [0.01, 0.1, 0.05, 0.2]},
+    ),
+    "power_equivalence_neginb_2indep": (
+        _with_kwds(power_equivalence_neginb_2indep, return_results=True),
+        {
+            **_RATES,
+            "low": [0.5, 0.4, 0.6, 0.3],
+            "upp": [2.0, 2.5, 1.8, 3.0],
+            "dispersion": [0.01, 0.1, 0.05, 0.2],
+        },
+    ),
+}
+
+
+def _labelled(values, index=LAB):
+    return {name: pd.Series(v, index=index) for name, v in values.items()}
+
+
+def _arrays(values):
+    return {name: np.asarray(v) for name, v in values.items()}
+
+
+def _assert_same(res, expected):
+    # the same types, labels and values
+    items, expected_items = dict(_result_items(res)), dict(_result_items(expected))
+    assert items.keys() == expected_items.keys()
+    for path, value in expected_items.items():
+        assert type(items[path]) is type(value), path
+        if isinstance(value, pd.Series):
+            pd.testing.assert_series_equal(items[path], value, rtol=1e-13, obj=path)
+        else:
+            assert_allclose(items[path], value, rtol=1e-13, atol=0, err_msg=path)
+
+
+def _assert_values(res, expected):
+    # the same values, whatever the types and labels
+    items, expected_items = dict(_result_items(res)), dict(_result_items(expected))
+    assert items.keys() == expected_items.keys()
+    for path, value in expected_items.items():
+        assert_allclose(
+            np.asarray(items[path]), np.asarray(value), rtol=1e-13, err_msg=path
+        )
+
+
+def _check_warning(record, site, text):
+    # one warning, also where the function calls another one
+    assert len(record) == 1
+    message = str(record[0].message)
+    assert message.startswith(f"{site} pairs labelled inputs by position")
+    assert text in message
+    # the warning points at the call in this file
+    assert record[0].filename == __file__
+
+
+@pytest.mark.parametrize("site", list(LABEL_SITES))
+def test_rates_labels_reordered(site):
+    func, values = LABEL_SITES[site]
+    name = list(values)[1]
+    reordered = _labelled(values)
+    reordered[name] = reordered[name].iloc[::-1]
+    by_position = _arrays(values)
+    by_position[name] = by_position[name][::-1]
+    with pytest.warns(LabelMatchingWarning) as record:
+        res = func(**reordered)
+    _check_warning(record, site, f"{name}.index has the labels of")
+    # the result of before: by position, and not labelled
+    _assert_same(res, func(**by_position))
+    with option_context(OPTION, True), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        res = func(**reordered)
+        expected = func(**_labelled(values))
+    _assert_same(res, expected)
+    _assert_values(res, func(**_arrays(values)))
+
+
+@pytest.mark.parametrize("site", list(LABEL_SITES))
+def test_rates_labels_different(site):
+    func, values = LABEL_SITES[site]
+    first, name = list(values)[:2]
+    inputs = _labelled(values)
+    inputs[name] = pd.Series(values[name], index=["w", "x", "y", "z"])
+    with pytest.warns(LabelMatchingWarning) as record:
+        res = func(**inputs)
+    _check_warning(record, site, "which will raise a ValueError")
+    _assert_same(res, func(**_arrays(values)))
+    msg = f"{site}: {name}.index and {first}.index have different labels"
+    with option_context(OPTION, True), pytest.raises(ValueError, match=msg):
+        func(**inputs)
+
+
+@pytest.mark.parametrize("case", ["arrays", "labels", "default index"])
+@pytest.mark.parametrize("site", list(LABEL_SITES))
+def test_rates_labels_unchanged(site, case):
+    # The same result with either rule: no warning
+    func, values = LABEL_SITES[site]
+    if case == "arrays":
+        inputs = _arrays(values)
+    else:
+        inputs = _labelled(values)
+        if case == "default index":
+            name = list(values)[1]
+            inputs[name] = pd.Series(values[name])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        res = func(**inputs)
+        with option_context(OPTION, True):
+            res_on = func(**inputs)
+    _assert_values(res, func(**_arrays(values)))
+    if case == "default index":
+        # labelled with the option on
+        _assert_values(res_on, res)
+    else:
+        _assert_same(res_on, res)
+
+
+@pytest.mark.parametrize("site", list(LABEL_SITES))
+def test_rates_labels_shuffled_default_index(site):
+    func, values = LABEL_SITES[site]
+    name = list(values)[1]
+    inputs = _labelled(values, pd.RangeIndex(4))
+    inputs[name] = inputs[name].iloc[PERM]
+    by_position = _arrays(values)
+    by_position[name] = by_position[name][PERM]
+    with pytest.warns(LabelMatchingWarning, match="labels of"):
+        res = func(**inputs)
+    _assert_same(res, func(**by_position))
+    with option_context(OPTION, True):
+        res = func(**inputs)
+    # all inputs in the order of the shuffled labels
+    _assert_values(res, func(**{k: v[PERM] for k, v in _arrays(values).items()}))
+
+
+def _to_numpy(inputs):
+    return {
+        name: x.to_numpy() if isinstance(x, (pd.Series, pd.DataFrame)) else x
+        for name, x in inputs.items()
+    }
+
+
+@pytest.mark.parametrize("site", list(LABEL_SITES))
+def test_rates_labels_series_columns(site):
+    # A Series next to a DataFrame is paired with the columns, as NumPy pairs
+    # a 1-d array with the last axis: by position as before, with a warning
+    # for labels in another order, and by label with the option on
+    func, values = LABEL_SITES[site]
+    first, second = list(values)[:2]
+    inputs = {name: v[0] for name, v in values.items()}
+    frame = np.c_[values[first], values[first][::-1]]
+    inputs[first] = pd.DataFrame(frame, index=LAB, columns=["u", "v"])
+    inputs[second] = pd.Series(values[second][:2], index=["u", "v"])
+    reordered = dict(inputs, **{second: inputs[second].iloc[::-1]})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        res = func(**inputs)
+        with option_context(OPTION, True):
+            res_on = func(**inputs)
+            res_reordered_on = func(**reordered)
+    _assert_same(res, func(**_to_numpy(inputs)))
+    _assert_values(res_on, res)
+    _assert_values(res_reordered_on, res)
+    for result in (res_on, res_reordered_on):
+        for path, value in _result_items(result):
+            if np.shape(value) == (4, 2):
+                assert isinstance(value, pd.DataFrame), path
+                assert list(value.index) == LAB
+                assert list(value.columns) == ["u", "v"]
+    with pytest.warns(LabelMatchingWarning) as record:
+        res = func(**reordered)
+    _check_warning(record, site, f"{second}.index has the labels of")
+    _assert_same(res, func(**_to_numpy(reordered)))
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_rates_labels_single_value(option):
+    # A single labelled value broadcasts like a scalar, whatever its label
+    count = pd.Series([3.0, 8.0, 5.0], index=["a", "b", "c"])
+    exposure = pd.Series([10.0], index=["x"])
+    with option_context(OPTION, option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        low, upp = confint_poisson(count, exposure, method="exact-c")
+    expected = confint_poisson(count.to_numpy(), 10.0, method="exact-c")
+    assert_allclose(low, expected[0], rtol=1e-13)
+    assert_allclose(upp, expected[1], rtol=1e-13)
+
+
+def test_rates_labels_output():
+    # With the option on, the results have the reference labels
+    count = pd.Series([3.0, 8.0], index=["a", "b"])
+    exposure = pd.Series([20.0, 10.0], index=["b", "a"])
+    expected = smr.test_poisson_2indep(
+        np.array([3.0, 8.0]), np.array([10.0, 20.0]), 5.0, 12.0
+    )
+    with option_context(OPTION, True):
+        res = smr.test_poisson_2indep(count, exposure, 5.0, 12.0)
+    for name in ("statistic", "pvalue", "ratio"):
+        pd.testing.assert_series_equal(
+            getattr(res, name),
+            pd.Series(getattr(expected, name), index=["a", "b"]),
+            rtol=1e-13,
+        )
+    # by position, with the warning, the results are not labelled
+    with pytest.warns(LabelMatchingWarning, match="will be reordered"):
+        res = smr.test_poisson_2indep(count, exposure, 5.0, 12.0)
+    expected = smr.test_poisson_2indep(
+        np.array([3.0, 8.0]), np.array([20.0, 10.0]), 5.0, 12.0
+    )
+    assert_allclose(res.statistic, expected.statistic, rtol=1e-13)
+    assert isinstance(res.statistic, np.ndarray)
+
+
+# Reference values for tests, intervals and power, see
+# results/generate_results_rates.R for the packages
+_results_dir = Path(__file__).resolve().parent / "results"
+_r_tests = pd.read_csv(
+    _results_dir / "rates_tests_r_results.csv", keep_default_na=False,
+    na_values={"statistic": "", "count2": "", "exposure2": "", "upp": ""},
+)
+_r_power = pd.read_csv(_results_dir / "rates_power_r_results.csv")
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["wald", "waldccv", "score", "exact-c", "midp-c", "sqrt", "sqrt-a"],
+)
+def test_poisson_r(method):
+    # R glm with identity link (wald, waldccv, score), also with dispersion, and
+    # with square root link (sqrt, sqrt-a), and exactci poisson.exact
+    df = _r_tests.query("func == 'test_poisson' and method == @method")
+    assert len(df) == (12 if method in ["wald", "waldccv", "score"] else 6)
+    for row in df.itertuples():
+        res = smr.test_poisson(
+            row.count1, row.exposure1, value=row.value, method=method,
+            alternative=row.alternative, dispersion=row.dispersion,
+        )
+        # the statistic is nan for exact-c and midp-c
+        assert_allclose(res, (row.statistic, row.pvalue), rtol=1e-10, err_msg=str(row))
+
+
+@pytest.mark.parametrize(
+    "compare, method",
+    [
+        ("diff", "score"),
+        ("diff", "wald"),
+        ("diff", "waldccv"),
+        ("diff", "etest-score"),
+        ("diff", "etest-wald"),
+        ("ratio", "score"),
+        ("ratio", "wald-log"),
+        ("ratio", "exact-cond"),
+        ("ratio", "cond-midp"),
+        ("ratio", "etest-score"),
+        ("ratio", "etest-wald"),
+    ],
+)
+def test_poisson_2indep_r(compare, method):
+    # R ratesci scoreci (score), glm (wald, waldccv, wald-log), exactci
+    # poisson.exact (exact-cond, cond-midp) and sums over all outcomes with null
+    # rates from glm (e-tests), with and without a null of equality
+    df = _r_tests.query("compare == @compare and method == @method")
+    df_test = df.query("func == 'test_poisson_2indep'")
+    assert len(df_test) == (12 if method in ["exact-cond", "cond-midp"] else 18)
+    # the null rates of the difference are limited by the glm iterations
+    rtol = 1e-7 if method.startswith("etest") else 1e-10
+    for row in df_test.itertuples():
+        args = (row.count1, row.exposure1, row.count2, row.exposure2)
+        kwds = {"value": row.value, "alternative": row.alternative, "compare": compare}
+        expected = (row.statistic, row.pvalue)
+        res = smr.test_poisson_2indep(*args, method=method, **kwds)
+        assert_allclose(res, expected, rtol=rtol, err_msg=str(row))
+        if method.startswith("etest"):
+            res = etest_poisson_2indep(*args, method=method[6:], **kwds)
+            assert_allclose(res, expected, rtol=rtol, err_msg=str(row))
+    # equivalence, the larger p-value of the one-sided tests in R
+    df_tost = df.query("func == 'tost_poisson_2indep'")
+    assert len(df_tost) == 2
+    for row in df_tost.itertuples():
+        res = smr.tost_poisson_2indep(
+            row.count1, row.exposure1, row.count2, row.exposure2, row.value, row.upp,
+            method=method, compare=compare,
+        )
+        assert_allclose(res, (row.statistic, row.pvalue), rtol=rtol, err_msg=str(row))
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+@pytest.mark.parametrize(
+    "args", [(41, 28010, 15, 19017), (60, 51477.5, 30, 54308.7), (12, 20, 9, 11)]
+)
+def test_etest_poisson_2indep_scipy(args, alternative):
+    # The E-test of Krishnamoorthy and Thomson (2004) in scipy. It has the same
+    # null rates for value=0 only, otherwise it uses a moment estimator instead of
+    # the constrained maximum likelihood estimator. scipy leaves out the outcome
+    # with two zero counts, which has probability 7e-10 in the last sample.
+    kwds = {"two-sided": "two-sided", "larger": "greater", "smaller": "less"}
+    expected = stats.poisson_means_test(*args, alternative=kwds[alternative])
+    res = etest_poisson_2indep(
+        *args, method="wald", compare="diff", alternative=alternative
+    )
+    # scipy truncates the lower tail at 1e-10
+    assert_allclose(res, (expected.statistic, expected.pvalue), rtol=2e-7)
+
+
+@pytest.mark.parametrize(
+    "func",
+    [
+        power_poisson_ratio_2indep,
+        power_negbin_ratio_2indep,
+        power_equivalence_poisson_2indep,
+        power_equivalence_neginb_2indep,
+        power_poisson_diff_2indep,
+    ],
+)
+def test_power_r(func):
+    # Power for unequal sample sizes. R MKpower power.nb.test for a null ratio of
+    # 1 and rpact getPowerCounts for method_var="alt" and other null ratios. For
+    # the other options the variance under the null is computed from the
+    # constrained estimates of a glm.
+    df = _r_power.query("func == @func.__name__")
+    assert len(df) >= 4
+    for row in df.itertuples():
+        kwds = {
+            "nobs_ratio": row.nobs_ratio,
+            "alpha": row.alpha,
+            "method_var": row.method_var,
+            "return_results": False,
+        }
+        if func is not power_poisson_diff_2indep:
+            kwds.update(exposure=row.exposure, dispersion=row.dispersion)
+        args = (row.rate1, row.rate2, row.nobs1)
+        if "equivalence" in func.__name__:
+            power = func(*args, low=row.value, upp=row.upp, **kwds)
+        else:
+            kwds["value"] = row.value
+            power = func(*args, alternative=row.alternative, **kwds)
+        if row.source == "MKpower" and row.alternative == "two-sided":
+            # MKpower has only the rejections in the direction of the effect
+            kwds["alpha"] /= 2
+            power -= func(*args, alternative="larger", **kwds)
+        # limited by the glm iterations
+        assert_allclose(power, row.power, rtol=1e-8, err_msg=str(row))
+
+
+@pytest.mark.parametrize("method_var, nobs, power", [
+    ("alt", 2705, 0.80012), ("score", 2709, 0.80001)
+])
+def test_power_equivalence_poisson_pass(method_var, nobs, power):
+    # PASS documentation, Equivalence Tests for the Ratio of Two Poisson Rates,
+    # examples 2a and 2b, which validate against Zhu (2017)
+    res = power_equivalence_poisson_2indep(
+        1, 1, nobs, low=0.9, upp=1 / 0.9, exposure=0.7, alpha=0.025,
+        method_var=method_var,
+    )
+    assert_allclose(res, power, rtol=0, atol=6e-6)
+
+
+@pytest.mark.parametrize(
+    "count, exposure, alpha, sqrt, sqrt_a, waldccv, cipoisson",
+    [
+        (
+            15, 400, 0.05,
+            (0.02092364208470894, 0.05887818144115872),
+            (0.02068789056503067, 0.05911393296083698),
+            (0.01820903519119007, 0.05679096480880994),
+            (0.02069037946492971, 0.06161134039482061),
+        ),
+        (
+            7, 20, 0.1,
+            (0.1662256111753824, 0.6014129751770028),
+            (0.160473244554588, 0.6071653417977971),
+            (0.1247691411811228, 0.5752308588188771),
+            (0.1619271634397589, 0.6583622453053759),
+        ),
+    ],
+)
+def test_confint_poisson_r(count, exposure, alpha, sqrt, sqrt_a, waldccv, cipoisson):
+    # R glm with square root link (sqrt, sqrt-a) and identity link (waldccv), and
+    # survival cipoisson with method="anscombe" (sqrt-centcc)
+    expected = {"sqrt": sqrt, "sqrt-a": sqrt_a, "sqrt-cent": sqrt_a, "waldccv": waldccv}
+    for method, ci_r in expected.items():
+        ci = confint_poisson(count, exposure, method=method, alpha=alpha)
+        assert_allclose(ci, ci_r, rtol=1e-11, err_msg=method)
+    # cipoisson does not subtract the 3/8, that were added to the count, from the
+    # limits for the mean count
+    ci = confint_poisson(count, exposure, method="sqrt-centcc", alpha=alpha)
+    assert_allclose(np.add(ci, 3 / 8 / exposure), cipoisson, rtol=1e-11)
+
+
+@pytest.mark.parametrize(
+    "alpha, ci_r",
+    [
+        (0.01, (42.30570995408448, 82.45205936089506)),
+        (0.05, (46.19373373481922, 76.70226300454827)),
+        (0.2, (50.75030358043555, 70.67868799502938)),
+    ],
+)
+def test_confint_poisson_sqrt_v_midp(alpha, ci_r):
+    # The term (z**2 + 2) / 12 is the shift for which the square root interval
+    # approximates the mid-p interval, here from R exactci poisson.exact. The error
+    # is 2.5e-4, and about 5e-3 or more without the shift.
+    ci = confint_poisson(60, 1, method="sqrt-v", alpha=alpha)
+    assert_allclose(ci, ci_r, rtol=3e-4)
+
+
+@pytest.mark.parametrize(
+    "compare, method, ci_05, ci_10",
+    [
+        # R epitools rateratio.wald
+        (
+            "ratio", "wald-log",
+            (1.361280126302506, 3.270516969129075),
+            (1.460657014415905, 3.048004910715364),
+        ),
+        # inversion in R of the tests based on glm with log and square root link
+        (
+            "ratio", "score-log",
+            (1.390341123384501, 3.434824947378186),
+            (1.484175209670494, 3.147274034700612),
+        ),
+        (
+            "ratio", "sqrtcc",
+            (1.369628709428948, 3.301438038260234),
+            (1.464664687112383, 3.057668917903078),
+        ),
+        # R glm with identity link
+        (
+            "diff", "wald",
+            (0.0002581223514639487, 0.0009681978201711484),
+            (0.0003152030265743421, 0.000911117145060755),
+        ),
+        (
+            "diff", "waldccv",
+            (0.0002561897310911798, 0.0009701304405439174),
+            (0.0003135811204297681, 0.0009127390512053291),
+        ),
+    ],
+)
+def test_confint_poisson_2indep_r(compare, method, ci_05, ci_10):
+    for alpha, ci_r in [(0.05, ci_05), (0.1, ci_10)]:
+        ci = confint_poisson_2indep(
+            60, 51477.5, 30, 54308.7, method=method, compare=compare, alpha=alpha
+        )
+        assert_allclose(ci, ci_r, rtol=1e-9)

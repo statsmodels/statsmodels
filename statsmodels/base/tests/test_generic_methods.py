@@ -18,7 +18,6 @@ from statsmodels.compat.platform import (
     PLATFORM_WIN32,
 )
 from statsmodels.compat.pytest import pytest_warns
-from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import contextlib
 
@@ -114,23 +113,13 @@ class CheckGenericMixinBase:
 
     @pytest.mark.thread_unsafe(reason="Model is mutable including using del")
     def test_zero_collinear(self):
-        # not completely generic yet
         if isinstance(self.results.model, (sm.GEE)):
-            pytest.skip("Not completely generic yet")
+            pytest.skip("GEE does not subclass LikelihoodModel")
 
         use_start_params = not isinstance(
             self.results.model, (sm.RLM, sm.OLS, sm.WLS, sm.GLM)
         )
         self.use_start_params = use_start_params  # attach for _get_constrained
-        keep_index = list(range(self.results.model.exog.shape[1]))
-        # index for params might include extra params
-        keep_index_p = list(range(self.results.params.shape[0]))
-        drop_index = []
-        for i in drop_index:
-            del keep_index[i]
-            del keep_index_p[i]
-
-        keep_index_p = list(range(self.results.params.shape[0]))
 
         # create collinear model
         mod2 = self.results.model
@@ -146,21 +135,22 @@ class CheckGenericMixinBase:
         if hasattr(mod, "k_extra") and mod.k_extra > 0:
             keep_index_p += list(range(k_vars, k_vars + mod.k_extra))
             k_extra = mod.k_extra
+        # the second copy of the columns
+        drop_index = list(range(k_vars // 2, k_vars))
 
         # TODO: Can we choose a test case without this issue?
         # If not, should we be getting this warning for all
         # model subclasses?
-        # TODO: Investigate how to resolve unseen warnings for Pyodide
-        # Most likely coming from NumPy.linalg + lack of fp exceptions
-        # support under WASM
         warns = pytest_warns
-        if isinstance(mod, sm.GLM) and not PYTHON_IMPL_WASM:
+        if isinstance(mod, sm.GLM):
             warn_cls = HessianInversionWarning
             # The warning comes from the fit of the full model with collinear
             # exog at the end of _fit_zeros, which is only used to create the
             # results instance. It is raised if np.linalg.inv raises a
             # LinAlgError for the singular Hessian. This depends on the
-            # LAPACK library, for example it is not raised on Windows ARM64.
+            # LAPACK library, for example it is not raised on Windows ARM64,
+            # and on the build of NumPy for Pyodide: the wheels of NumPy 2.6
+            # raise it, the older builds of Pyodide return NaN.
             warns = warns_or_none
         elif isinstance(mod, (sm.WLS, sm.GLS, sm.RLM)):
             warn_cls = SingularMatrixWarning

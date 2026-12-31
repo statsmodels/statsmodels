@@ -6,7 +6,10 @@ from __future__ import annotations
 
 import datetime as dt
 from itertools import product
+import json
+from pathlib import Path
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal
@@ -16,12 +19,15 @@ from pandas.testing import assert_series_equal
 import pytest
 from scipy import stats
 
-from statsmodels.datasets import macrodata, sunspots
+from statsmodels import option_context
+from statsmodels.datasets import danish_data, macrodata, sunspots
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.diagnostic import acorr_ljungbox
+from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import (
     EstimationWarning,
+    LabelMatchingWarning,
     SpecificationWarning,
     ValueWarning,
 )
@@ -33,7 +39,7 @@ from statsmodels.tsa.ar_model import (
     InformationCriteria,
     ar_select_order,
 )
-from statsmodels.tsa.ardl import ARDL
+from statsmodels.tsa.ardl import ARDL, UECM
 from statsmodels.tsa.arima_process import arma_generate_sample
 from statsmodels.tsa.deterministic import (
     DeterministicProcess,
@@ -48,6 +54,22 @@ DECIMAL_5 = 5
 DECIMAL_4 = 4
 
 SUNSPOTS_DATA = sunspots.load()
+
+DANE_DATA = danish_data.load_pandas().data
+RESULTS_PATH = Path(__file__).resolve().parent / "results"
+# R 4.6.2, see results/generate_results_autoreg.R
+R_AUTOREG = json.loads((RESULTS_PATH / "results_autoreg_r.json").read_text())
+R_SPECS = {
+    "n": {"lags": 3, "trend": "n"},
+    "t": {"lags": 2, "trend": "t"},
+    "ctt": {"lags": 2, "trend": "ctt"},
+    "full": {
+        "lags": [1, 2, 4],
+        "trend": "ct",
+        "seasonal": True,
+        "exog": DANE_DATA[["lry", "ide"]],
+    },
+}
 
 
 def gen_ar_data(nobs):
@@ -233,44 +255,6 @@ def test_summary_after_remove_data(pandas, nexog):
     assert isinstance(res.summary(), Summary)
     res.remove_data()
     assert isinstance(res.summary(), Summary)
-
-
-# TODO: test likelihood for ARX model?
-
-
-class CheckARMixin:
-    def test_params(self):
-        assert_almost_equal(self.res1.params, self.res2.params, DECIMAL_6)
-
-    def test_bse(self):
-        bse = np.sqrt(np.diag(self.res1.cov_params()))
-        # no dof correction for compatability with Stata
-        assert_almost_equal(bse, self.res2.bse_stata, DECIMAL_6)
-        assert_almost_equal(self.res1.bse, self.res2.bse_gretl, DECIMAL_5)
-
-    def test_llf(self):
-        assert_almost_equal(self.res1.llf, self.res2.llf, DECIMAL_6)
-
-    def test_fpe(self):
-        assert_almost_equal(self.res1.fpe, self.res2.fpe, DECIMAL_6)
-
-    def test_pickle(self):
-        from io import BytesIO
-
-        fh = BytesIO()
-        # test wrapped results load save pickle
-        self.res1.save(fh)
-        fh.seek(0, 0)
-        res_unpickled = self.res1.__class__.load(fh)
-        assert type(res_unpickled) is type(self.res1)
-
-    @pytest.mark.smoke
-    def test_summary(self):
-        assert isinstance(self.res1.summary().as_text(), str)
-
-    @pytest.mark.smoke
-    def test_pvalues(self):
-        assert isinstance(self.res1.pvalues, (np.ndarray, pd.Series))
 
 
 params = product(
@@ -570,6 +554,47 @@ def test_ar_select_order_ics_are_information_criteria():
         assert ic[2] == ic.hqic
 
 
+@pytest.mark.parametrize("glob", [False, True])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"trend": "n"},
+        {"trend": "c"},
+        {"trend": "t"},
+        {"trend": "ct"},
+        {"trend": "n", "seasonal": True, "period": 11},
+        {"trend": "c", "seasonal": True, "period": 11},
+    ],
+    ids=["n", "c", "t", "ct", "n-seasonal", "c-seasonal"],
+)
+def test_ar_select_order_ics_match_autoreg(kwargs, glob):
+    # The penalty of the constant was left out of the criteria
+    data = sunspots.load().data["SUNACTIVITY"]
+    res = ar_select_order(data, 3, glob=glob, **kwargs)
+    for ic in ("aic", "bic", "hqic"):
+        for lags, value in getattr(res, ic).items():
+            lags = list(lags) if lags else 0
+            fit = AutoReg(data, lags, hold_back=3, **kwargs).fit()
+            assert_allclose(value, getattr(fit, ic), rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "trend, lags, expected",
+    [
+        # R 4.6.2: AIC(m), BIC(m) and AIC(m, k = 2 * log(log(n))) of the lm fit
+        # of the selected model on the observations after the first 4
+        ("n", (1, 2, 3, 4), [2642.03793414, 2660.63949303, 2649.47816725]),
+        ("c", (1, 2), [2588.56216149, 2603.44340860, 2594.51434797]),
+        ("ct", (1, 2), [2583.36836668, 2601.96992556, 2590.80859978]),
+    ],
+)
+def test_ar_select_order_ics_r(trend, lags, expected):
+    data = sunspots.load().data["SUNACTIVITY"]
+    res = ar_select_order(data, 4, trend=trend)
+    actual = [res.aic[lags], res.bic[lags], res.hqic[lags]]
+    assert_allclose(actual, expected, rtol=1e-10)
+
+
 def test_predict_ar_constant():
     """
     Test AutoReg fit by OLS with a constant.
@@ -703,12 +728,12 @@ def test_autoreg_info_criterion(lag):
     bic = r.bic
 
     res1 = np.array([aic, hqic, bic, r.fpe])
-    # aic correction to match R
     res2 = results_ar.ARLagResults("const").ic.T
     comp = res2[lag - 1, :].copy()
-    k = 2 + lag
+    # R reports log(sigma2) + pen * (lag + 1) / nobs: add the constant of the
+    # likelihood and the penalty for sigma2
     pen = np.array([2, 2 * np.log(np.log(r.nobs)), np.log(r.nobs)])
-    comp[:3] = -2 * r.llf + pen * k
+    comp[:3] = r.nobs * (comp[:3] + np.log(2 * np.pi) + 1) + pen
     assert_almost_equal(res1, comp, DECIMAL_6)
 
     r2 = AutoReg(endog, lags=lag, hold_back=16).fit()
@@ -810,6 +835,30 @@ def test_autoreg_score():
     assert score.shape == (4,)
     assert ar.information(res.params).shape == (4, 4)
     assert_allclose(-ar.hessian(res.params), ar.information(res.params))
+
+
+@pytest.mark.parametrize("model", ["AutoReg", "ARDL", "UECM"])
+def test_autoreg_score_is_gradient(model):
+    data = danish_data.load_pandas().data
+    if model == "AutoReg":
+        mod = AutoReg(data.lrm, 2, trend="ct")
+    elif model == "ARDL":
+        mod = ARDL(data.lrm, 2, data[["lry", "ibo"]], 1)
+    else:
+        mod = UECM(data.lrm, 2, data[["lry", "ibo"]], 1)
+    # Away from the estimates, where the score is not zero
+    params = 1.05 * np.asarray(mod.fit().params) + 0.001
+    expected = approx_fprime(params, mod.loglike, centered=True)
+    assert_allclose(mod.score(params), expected, rtol=1e-5)
+
+
+def test_autoreg_score_r():
+    # R 4.6.2: numDeriv::grad of the concentrated log-likelihood
+    data = sunspots.load_pandas()
+    mod = AutoReg(np.asarray(data.endog), 2)
+    score = mod.score([15.0, 1.3, -0.6])
+    expected = [-0.017664707663, 30.307131029518, -27.208748531698]
+    assert_allclose(score, expected, rtol=1e-7)
 
 
 def test_autoreg_roots():
@@ -2070,3 +2119,234 @@ def test_predict_dynamic_numpy_bool(ar2, dynamic, expected):
     assert_allclose(pred, res.predict(start=10, dynamic=expected), rtol=1e-12)
     other = res.predict(start=10, dynamic=not expected)
     assert np.max(np.abs(pred - other)) > 1e-3
+
+
+# Labelled exog_oos. Its rows are the periods after the sample and its columns
+# the exog of the model. They are paired by position, with a
+# LabelMatchingWarning where matching them to the index of these periods and
+# to the exog names of the model changes the forecasts, and matched with the
+# option future.match_labels on.
+AR_LABEL_CALLS = {
+    "forecast": lambda res, exog: res.forecast(3, exog=exog),
+    "predict": lambda res, exog: res.predict(start=60, end=62, exog_oos=exog),
+    "get_prediction": lambda res, exog: res.get_prediction(
+        start=58, end=62, exog_oos=exog
+    ).predicted_mean,
+}
+
+
+def _ar_label_data():
+    rng = np.random.default_rng(20261221)
+    index = date_range("2000-01-01", periods=60, freq="MS")
+    exog = pd.DataFrame(
+        rng.standard_normal((60, 2)), index=index, columns=["a", "b"]
+    )
+    endog = exog["a"] - 0.5 * exog["b"] + rng.standard_normal(60)
+    future = date_range(index[-1], periods=6, freq="MS")[1:]
+    new = pd.DataFrame(
+        rng.standard_normal((5, 2)), index=future, columns=["a", "b"]
+    )
+    return endog, exog, new
+
+
+def _check_label_warnings(record):
+    found = [w for w in record if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+
+
+@pytest.mark.parametrize("rows", [3, 5])
+@pytest.mark.parametrize("how", ["rows", "columns"])
+@pytest.mark.parametrize("call", list(AR_LABEL_CALLS))
+def test_exog_oos_labels_reordered(call, how, rows):
+    endog, exog, new = _ar_label_data()
+    res = AutoReg(endog, 2, exog=exog).fit()
+    new = new.iloc[:rows]
+    reordered = new.iloc[::-1] if how == "rows" else new[["b", "a"]]
+    positional = AR_LABEL_CALLS[call](res, reordered.to_numpy())
+    pattern = rf"AutoRegResults\.{call} pairs"
+    with pytest.warns(LabelMatchingWarning, match=pattern) as record:
+        actual = AR_LABEL_CALLS[call](res, reordered)
+    _check_label_warnings(record)
+    assert_allclose(actual, positional, rtol=1e-12)
+    expected = AR_LABEL_CALLS[call](res, new)
+    with option_context("future.match_labels", True):
+        actual = AR_LABEL_CALLS[call](res, reordered)
+    assert_allclose(actual, expected, rtol=1e-12)
+    assert not np.allclose(positional, expected)
+
+
+@pytest.mark.parametrize("how", ["rows", "columns"])
+def test_exog_oos_labels_different(how):
+    endog, exog, new = _ar_label_data()
+    res = AutoReg(endog, 2, exog=exog).fit()
+    new = new.iloc[:3]
+    if how == "rows":
+        other = new.set_axis(date_range("1990-01-01", periods=3, freq="MS"))
+    else:
+        other = new.set_axis(["c", "d"], axis=1)
+    with pytest.warns(LabelMatchingWarning, match="different labels") as record:
+        actual = res.forecast(3, exog=other)
+    _check_label_warnings(record)
+    assert_allclose(actual, res.forecast(3, exog=new), rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            res.forecast(3, exog=other)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("case", ["identical", "default index", "array", "in sample"])
+def test_exog_oos_labels_unchanged(case, option):
+    endog, exog, new = _ar_label_data()
+    res = AutoReg(endog, 2, exog=exog).fit()
+    new = new.iloc[:3]
+    expected = res.forecast(3, exog=new.to_numpy())
+    exog_oos = {
+        "identical": new,
+        "default index": new.reset_index(drop=True),
+        "array": new.to_numpy(),
+        "in sample": new.iloc[::-1],
+    }[case]
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        if case == "in sample":
+            # exog_oos is not used without out-of-sample forecasts
+            actual = res.predict(start=50, end=59, exog_oos=exog_oos)
+            expected = res.predict(start=50, end=59)
+        else:
+            actual = res.forecast(3, exog=exog_oos)
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_exog_oos_labels_series(option):
+    endog, exog, new = _ar_label_data()
+    res = AutoReg(endog, 1, exog=exog["a"]).fit()
+    reordered = new["a"].iloc[:3].iloc[::-1]
+    with option_context("future.match_labels", option):
+        if option:
+            actual = res.forecast(3, exog=reordered)
+            expected = res.forecast(3, exog=new["a"].iloc[:3])
+        else:
+            with pytest.warns(LabelMatchingWarning, match="forecast pairs"):
+                actual = res.forecast(3, exog=reordered)
+            expected = res.forecast(3, exog=reordered.to_numpy())
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("trend", ["n", "c"])
+def test_rsquared_zero_total_sum_of_squares(trend):
+    exog = np.random.default_rng(0).normal(size=(20, 1))
+    res = AutoReg(np.zeros(20), 0, trend=trend, exog=exog).fit()
+    with np.errstate(divide="ignore", invalid="ignore"):
+        assert np.isnan(res.rsquared)
+
+
+@pytest.mark.parametrize("constant", [True, False])
+def test_autoreg_estimates_stata_gretl(constant):
+    ref = results_ar.ARResultsOLS(constant=constant)
+    mod = AutoReg(np.asarray(SUNSPOTS_DATA.endog), lags=9, trend="c" if constant else "n")
+    res = mod.fit()
+    assert_allclose(res.params, ref.params, rtol=1e-8)
+    # Stata var divides the sum of squared residuals by nobs, gretl by nobs - k
+    assert_allclose(res.bse, ref.bse_stata, rtol=1e-8)
+    assert_allclose(mod.fit(use_t=True).bse, ref.bse_gretl, rtol=5e-6)
+    assert_allclose(res.llf, ref.llf, rtol=1e-10)
+    assert_allclose(res.fpe, ref.fpe, rtol=1e-10)
+
+
+@pytest.mark.parametrize("name", list(R_SPECS))
+def test_autoreg_estimates_r(name):
+    # lm, sandwich and MuMIn
+    expected = R_AUTOREG["fit"][name]
+    mod = AutoReg(DANE_DATA.lrm, **R_SPECS[name])
+    res = mod.fit()
+    assert list(res.params.index) == expected["names"]
+    assert_allclose(res.params, expected["params"], rtol=1e-8)
+    # The default divides the sum of squared residuals by nobs, not df_resid
+    assert_allclose(res.bse, expected["bse_mle"], rtol=1e-8)
+    assert_allclose(mod.fit(use_t=True).bse, expected["bse_ols"], rtol=1e-8)
+    for cov_type in ("HC0", "HC1", "HC2", "HC3", "HAC"):
+        cov_kwds = {"maxlags": 4} if cov_type == "HAC" else None
+        bse = mod.fit(cov_type=cov_type, cov_kwds=cov_kwds).bse
+        assert_allclose(bse, expected[cov_type], rtol=1e-7)
+    for stat in ("llf", "aic", "bic", "hqic", "aicc"):
+        assert_allclose(getattr(res, stat), expected[stat], rtol=1e-10)
+
+
+@pytest.mark.parametrize("model_df", ["ar", "regressors"])
+def test_autoreg_serial_correlation_r(model_df):
+    # Box.test with fitdf the 3 lags or all 10 regressors
+    res = AutoReg(DANE_DATA.lrm, **R_SPECS["full"]).fit()
+    lb = res.test_serial_correlation(15, model_df=model_df)
+    expected = np.array(R_AUTOREG["ljung_box"][model_df])
+    # R has no result for lags <= fitdf, where the p-value is missing
+    lags = expected[:, 0].astype(int)
+    assert_allclose(lb.loc[lags, ["Ljung-Box", "LB P-value"]], expected[:, 1:])
+    assert lb["LB P-value"].notna().sum() == lags.shape[0]
+
+
+def test_autoreg_roots_r():
+    # polyroot
+    res = AutoReg(np.asarray(SUNSPOTS_DATA.endog), lags=9).fit()
+    order = np.lexsort((res.arfreq, np.round(np.abs(res.roots), 8)))
+    expected = R_AUTOREG["roots"]
+    assert_allclose(np.abs(res.roots)[order], expected["abs"], rtol=1e-8)
+    assert_allclose(res.arfreq[order], expected["freq"], atol=1e-10)
+
+
+@pytest.mark.parametrize("name", ["sunspots", "autoreg_full"])
+def test_autoreg_get_prediction_gretl(name):
+    # See results/generate_results_ar_forecasts.inp
+    ref = pd.read_csv(RESULTS_PATH / "results_ar_forecasts_gretl.csv")
+    ref = ref[ref.model == name]
+    kwargs = {}
+    if name == "sunspots":
+        mod = AutoReg(np.asarray(SUNSPOTS_DATA.endog)[:299], lags=9)
+    else:
+        exog = DANE_DATA[["lry", "ide"]]
+        spec = {**R_SPECS["full"], "exog": exog.iloc[:45]}
+        mod = AutoReg(DANE_DATA.lrm.iloc[:45], **spec)
+        kwargs["exog_oos"] = exog.iloc[45:]
+    start = mod.endog.shape[0]
+    pred = mod.fit().get_prediction(start, start + 9, **kwargs)
+    assert_allclose(pred.predicted_mean, ref["mean"], rtol=1e-9)
+    # gretl divides the sum of squared residuals by nobs - k, statsmodels by nobs
+    se = ref["se"] * np.sqrt((ref["nobs"] - ref["k"]) / ref["nobs"])
+    assert_allclose(pred.se_mean, se, rtol=1e-8)
+    q = stats.norm.ppf(0.975)
+    conf_int = np.column_stack([ref["mean"] - q * se, ref["mean"] + q * se])
+    assert_allclose(pred.conf_int(), conf_int, rtol=1e-8)
+
+
+@pytest.mark.parametrize("ic", ["aic", "hqic", "bic"])
+def test_ar_select_order_r(ic):
+    # vars::VARselect with a trend, seasonal dummies and exog. Its criteria leave
+    # out the constant of the likelihood, and those of ar_select_order the penalty
+    # of the constant term, so the differences between the models are compared
+    index = ["aic", "hqic", "bic"].index(ic)
+    spec = {k: v for k, v in R_SPECS["full"].items() if k != "lags"}
+    res = ar_select_order(DANE_DATA.lrm, 6, ic=ic, **spec)
+    assert len(res.ar_lags) == R_AUTOREG["varselect"]["selection"][index]
+    values = getattr(res, ic)
+    actual = np.array([values[tuple(range(1, i + 1))] for i in range(1, 7)])
+    nobs = DANE_DATA.shape[0] - 6
+    expected = nobs * np.array(R_AUTOREG["varselect"]["criteria"][index])
+    assert_allclose(actual - actual[0], expected - expected[0], atol=1e-8)
+
+
+@pytest.mark.parametrize("ic", ["aic", "hqic", "bic"])
+def test_ar_select_order_glob_r(ic):
+    # The best model of each size according to leaps::regsubsets. As above, the
+    # criteria are compared up to a constant.
+    res = ar_select_order(np.asarray(SUNSPOTS_DATA.endog), 10, ic=ic, glob=True)
+    expected = R_AUTOREG["subsets"][ic]
+    assert res.ar_lags == expected["lags"]
+    values = getattr(res, ic)
+    best = np.array(
+        [
+            min(value for lags, value in values.items() if lags and len(lags) == size)
+            for size in range(1, 11)
+        ]
+    )
+    by_size = np.array(expected["by_size"])
+    assert_allclose(best - best.min(), by_size - by_size.min(), atol=1e-8)

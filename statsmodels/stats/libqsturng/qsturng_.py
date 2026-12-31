@@ -31,6 +31,8 @@ import numpy as np
 from scipy.optimize import fminbound
 import scipy.stats
 
+from statsmodels.tools._decorators import _returns_python_scalars
+
 inf = np.inf
 
 __version__ = "0.2.3"
@@ -2337,6 +2339,7 @@ _vqsturng = np.vectorize(_qsturng)
 _vqsturng.__doc__ = """Vector version of qsturng"""
 
 
+@_returns_python_scalars
 def qsturng(p, r, v):
     """
     Approximates the quantile p for a studentized range
@@ -2421,14 +2424,14 @@ def _psturng(q, r, v):
             # Setting p = 0.001 = 1-0.999 for all q larger than when p
             return 0.001
         soln = 1.0 - fminbound(opt_func, 0.9, 0.999, args=(r, v))
-        return np.atleast_1d(soln)
+        return soln
     else:
         if q < _qsturng(0.1, r, v):
             return 0.9
         elif q > _qsturng(0.999, r, v):
             return 0.001
         soln = 1.0 - fminbound(opt_func, 0.1, 0.999, args=(r, v))
-        return np.atleast_1d(soln)
+        return soln
 
 
 def _psturng_scalar(q, r, v):
@@ -2439,6 +2442,7 @@ _vpsturng = np.vectorize(_psturng_scalar)
 _vpsturng.__doc__ = """Vector version of psturng"""
 
 
+@_returns_python_scalars
 def psturng(q, r, v):
     """
     Evaluates the probability from 0 to q for a studentized
@@ -2467,6 +2471,10 @@ def psturng(q, r, v):
         distribution. When v == 1, p is bound between .001
         and .1, when v > 1, p is bound between .001 and .9.
         Values between .5 and .9 are 1st order approximations.
+
+        .. versionchanged:: 0.16.0
+
+           Scalar arguments give a float. They gave an array with one element.
     """
     if all(map(_isfloat, [q, r, v])):
         return _psturng(q, r, v)

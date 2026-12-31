@@ -1,0 +1,6 @@
+- The standard errors of ``GMM`` and ``NonlinearIVGMM`` models with nonlinear
+  moment conditions are corrected for regressors with large values, such as an
+  income in dollars, if the parameters are the coefficients of the columns of
+  ``exog``. They could be wrong by a large factor. The estimates do not change.
+  The default of ``epsilon`` in ``GMM.gradient_momcond`` is now ``None``
+  instead of ``1e-4``. :pr:`12704`

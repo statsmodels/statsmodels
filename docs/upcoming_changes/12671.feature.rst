@@ -1,0 +1,3 @@
+- Added the method ``get_prediction`` to ``RLMResults``. It provides the
+  predicted mean with standard errors and confidence intervals.
+  :issue:`8304`, :pr:`12671`

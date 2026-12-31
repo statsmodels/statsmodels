@@ -1,0 +1,5 @@
+- ``OLS.fit_regularized`` with ``L1_wt`` greater than 0 accepts ``alpha`` as a
+  Series labelled by the parameter names, in any order, or with one value; it
+  raised ``KeyError``. ``fit_regularized`` of ``OLS``, ``WLS`` and ``GLS`` with
+  ``L1_wt`` greater than 0 uses an array ``alpha`` with one value as the weight
+  of every parameter; it raised ``IndexError``. :pr:`12433`

@@ -24,12 +24,16 @@ import pytest
 from scipy import stats
 from scipy.linalg import solve_discrete_lyapunov
 
+from statsmodels import option_context
 from statsmodels.datasets import macrodata, nile
 from statsmodels.iolib.summary import Summary
+from statsmodels.regression.recursive_ls import RecursiveLS
 from statsmodels.tools.numdiff import approx_fprime, approx_hess3
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
+    EstimationWarning,
     HessianInversionWarning,
+    LabelMatchingWarning,
     PrecisionWarning,
     ValueWarning,
 )
@@ -56,6 +60,7 @@ from statsmodels.tsa.statespace.tests.results import (
     results_sarimax,
     results_var_misc,
 )
+from statsmodels.tsa.stattools import acf
 
 current_path = Path(__file__).resolve().parent
 
@@ -1335,6 +1340,36 @@ def test_diagnostics():
     res.test_serial_correlation(method="boxpierce")
 
 
+@pytest.mark.parametrize(
+    "kwargs, h",
+    [
+        ({}, 20),
+        ({"subset_length": 1 / 3}, 20),
+        # The fraction is of the 59 residuals after the burn, not of all 60
+        ({"subset_length": 0.41}, 24),
+        ({"subset_length": 12}, 12),
+        ({"subset_length": 12.0}, 12),
+    ],
+)
+def test_heteroskedasticity_subset_length(kwargs, h):
+    endog = np.random.default_rng(1234).standard_normal(60).cumsum()
+    res = sarimax.SARIMAX(endog, order=(1, 1, 0)).smooth([0.2, 1.0])
+    assert res.loglikelihood_burn == 1
+
+    resid = res.filter_results.standardized_forecasts_error[0, 1:]
+    stat = np.sum(resid[-h:] ** 2) / np.sum(resid[:h] ** 2)
+    pvalue = 2 * min(stats.f.cdf(stat, h, h), stats.f.sf(stat, h, h))
+    actual = res.test_heteroskedasticity(method="breakvar", **kwargs)
+    assert_allclose(actual, [[stat, pvalue]])
+
+
+@pytest.mark.parametrize("subset_length", [0, -1, 2.5])
+def test_heteroskedasticity_subset_length_invalid(subset_length):
+    _, res = get_dummy_mod()
+    with pytest.raises(ValueError, match="subset_length"):
+        res.test_heteroskedasticity(method="breakvar", subset_length=subset_length)
+
+
 def test_small_sample_serial_correlation_test():
     # Test the Ljung Box serial correlation test for small samples with df
     # adjustment using the Nile dataset. Ljung-Box statistic and p-value
@@ -1429,6 +1464,41 @@ def test_diagnostics_nile_durbinkoopman():
     # Note: only 2 digits provided in the book
     actual = res.test_heteroskedasticity(method="breakvar")[0, 0]
     assert_allclose(actual, [0.61], atol=1e-2)
+
+
+# h: (statistic, p-values of the alternatives two-sided, increasing, decreasing)
+BREAKVAR_NILE_R = {
+    33: (
+        0.612958710402211,
+        [0.165005248706974, 0.917497375646513, 0.0825026243534871],
+    ),
+    20: (
+        0.684773227926143,
+        [0.404412764584459, 0.79779361770777, 0.20220638229223],
+    ),
+}
+
+
+@pytest.mark.parametrize("h", list(BREAKVAR_NILE_R))
+def test_heteroskedasticity_nile_r(h):
+    # KFAS and lmtest::gqtest, see results/test_breakvar_nile.R
+    mod = sarimax.SARIMAX(
+        nile.data.load_pandas().data["volume"],
+        order=(0, 1, 0),
+        measurement_error=True,
+        use_exact_diffuse=True,
+    )
+    res = mod.smooth([15099.0, 1469.1])
+    statistic, pvalues = BREAKVAR_NILE_R[h]
+    # The default is a third of the 99 residuals
+    kwargs = {} if h == 33 else {"subset_length": h}
+    for alternative, pvalue in zip(
+        ["two-sided", "increasing", "decreasing"], pvalues, strict=True
+    ):
+        actual = res.test_heteroskedasticity("breakvar", alternative, **kwargs)[0]
+        # statsmodels inverts the ratio if the alternative is a decrease
+        stat = 1 / statistic if alternative == "decreasing" else statistic
+        assert_allclose(actual, [stat, pvalue], rtol=1e-8)
 
 
 @pytest.mark.smoke
@@ -2115,9 +2185,7 @@ def test_dynamic_factor_fit_explosive_region():
     )
     res = mod.fit(method="nm", maxiter=20000, disp=False)
     mod_stationary = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
-    # L-BFGS-B takes 49 or 50 iterations, depending on the SciPy version;
-    # with the default maxiter=50 it did not converge with SciPy 1.14
-    res_stationary = mod_stationary.fit(maxiter=200, disp=False)
+    res_stationary = mod_stationary.fit(disp=False)
     assert res_stationary.mle_retvals["converged"]
     assert res.mle_retvals["converged"]
     assert abs(res.params[-1]) < 1
@@ -3457,6 +3525,34 @@ def test_cov_params_approx_finite_difference(approx_centered, approx_type):
     assert_allclose(res.cov_params_default, desired, rtol=0.1)
 
 
+@pytest.mark.parametrize("approx_centered", [False, True])
+def test_cov_params_robust_approx_finite_difference(approx_centered):
+    # The Hessian of "robust_approx" ignored approx_centered and used forward
+    # differences
+    infl = macrodata.load_pandas().data["infl"].to_numpy()
+    mod = sarimax.SARIMAX(infl, order=(1, 0, 1))
+    params = [0.98, -0.61, 5.3]
+    cov_kwds = {"approx_complex_step": False, "approx_centered": approx_centered}
+    with pytest.warns(PrecisionWarning, match="finite differences"):
+        res = mod.smooth(params, cov_type="robust_approx", cov_kwds=cov_kwds)
+    cov_opg = mod.smooth(params, cov_type="opg", cov_kwds=cov_kwds).cov_params_default
+    with pytest.warns(PrecisionWarning, match="finite differences"):
+        hessian = res.nobs_effective * mod.hessian(
+            params,
+            method="approx",
+            approx_complex_step=False,
+            approx_centered=approx_centered,
+        )
+    desired = np.linalg.pinv(hessian @ cov_opg @ hessian)
+    assert_allclose(res.cov_params_default, desired, rtol=1e-8)
+
+    if approx_centered:
+        # Close to the complex-step result, the errors of the standard errors
+        # are about 0.1% with centered and 1.5% with forward differences
+        desired = mod.smooth(params, cov_type="robust_approx").bse
+        assert_allclose(res.bse, desired, rtol=5e-3)
+
+
 @pytest.mark.parametrize("method", ["fit", "smooth", "filter"])
 def test_cov_kwds_not_changed(method):
     # The dict of the caller is not changed, so that a second call with it
@@ -4307,6 +4403,23 @@ def test_news_time_varying_dataset_beyond_end_raises(tvp_vintages):
 
 
 @pytest.mark.matplotlib
+def test_plot_diagnostics_missing(close_figures):
+    # The correlogram leaves out the residuals of missing observations, unless
+    # the user chooses another treatment
+    rng = np.random.default_rng(20261229)
+    endog = rng.standard_normal(100)
+    endog[4::5] = np.nan
+    res = sarimax.SARIMAX(endog, order=(1, 0, 0)).smooth([0.5, 1.0])
+    resid = res.filter_results.standardized_forecasts_error[0]
+    for acf_kwargs, missing in ((None, "conservative"), ({"missing": "drop"}, "drop")):
+        fig = res.plot_diagnostics(lags=5, acf_kwargs=acf_kwargs)
+        markers = [line for line in fig.axes[3].lines if line.get_marker() == "o"]
+        expected = acf(resid, nlags=5, missing=missing)
+        assert np.all(np.isfinite(expected))
+        assert_allclose(markers[0].get_ydata(), expected, rtol=1e-12)
+
+
+@pytest.mark.matplotlib
 @pytest.mark.parametrize("use_dates", [False, True])
 def test_plot_diagnostics_variable_name(close_figures, use_dates):
     # A variable given by name, a truncated name in the title, the dates or
@@ -4845,18 +4958,27 @@ def _nile_arma():
     return sarimax.SARIMAX(endog, order=(1, 0, 1), trend="c")
 
 
+# The tolerances of L-BFGS-B before 0.16.0, those of SciPy. With them, the
+# fit of _nile_arma stops about 1 short of the maximum and reports
+# convergence. With the default tolerances it reaches the maximum.
+_SCIPY_LBFGS = {"pgtol": 1e-5, "factr": 1e7}
+
+
 @pytest.mark.parametrize("fixed", [False, True])
 def test_fit_converged_short_of_maximum_warns(fixed):
-    # L-BFGS-B stops with its relative reduction test (factr) about 1 short of
-    # the maximum of the loglikelihood of this model in the units of the data,
-    # and reports convergence
+    # With SciPy's tolerances, L-BFGS-B stops with its relative reduction test
+    # (factr) about 1 short of the maximum of the loglikelihood of this model
+    # in the units of the data, and reports convergence. The fit is not
+    # polished.
     mod = _nile_arma()
     if fixed:
         with pytest.warns(ConvergenceWarning, match="reported convergence"):
-            res = mod.fit_constrained({"ma.L1": -0.2}, disp=False)
+            res = mod.fit_constrained(
+                {"ma.L1": -0.2}, disp=False, polish=False, **_SCIPY_LBFGS
+            )
     else:
         with pytest.warns(ConvergenceWarning, match="reported convergence"):
-            res = mod.fit(disp=False)
+            res = mod.fit(disp=False, polish=False, **_SCIPY_LBFGS)
     retvals = res.mle_retvals
     assert retvals["converged"]
     assert "FACTR" in retvals["message"]
@@ -4869,7 +4991,7 @@ def test_fit_converged_short_of_maximum_warns(fixed):
     assert_allclose(retvals["predicted_gain"], 0.5 * score @ cov @ score, rtol=1e-6)
     # The increase found is no more than the distance to the maximum, which
     # BFGS finds from the estimate
-    kwargs = {"method": "bfgs", "gtol": 1e-8, "maxiter": 1000, "disp": False}
+    kwargs = {"method": "bfgs", "gtol": 1e-7, "maxiter": 1000, "disp": False}
     if fixed:
         desired = mod.fit_constrained(
             {"ma.L1": -0.2}, start_params=res.params[free], **kwargs
@@ -4887,12 +5009,16 @@ def test_fit_converged_at_boundary_does_not_warn():
     # variance is not 0, so that the predicted increase is large. No step
     # increases the loglikelihood, and there is no warning.
     endog = 10 * np.log(macrodata.load_pandas().data["realgdp"].to_numpy())
-    mod = structural.UnobservedComponents(endog, "lltrend")
+    # The default initial_variance until 0.16.0; with the variance computed
+    # from the data, L-BFGS-B does not stop at this point
+    mod = structural.UnobservedComponents(endog, "lltrend", initial_variance=1e6)
     with warnings.catch_warnings():
         warnings.simplefilter("error", ConvergenceWarning)
         res = mod.fit(disp=False)
     assert res.mle_retvals["converged"]
-    assert res.params[0] < 1e-8 * res.params[1]
+    # Where the variance stops near 0 depends on rounding: up to 5e-8 times
+    # the trend variance when the data change in the last digit
+    assert res.params[0] < 1e-6 * res.params[1]
     assert res.mle_retvals["predicted_gain"] > 1
     assert np.isnan(res.mle_retvals["found_gain"])
     # The estimate is the maximum: BFGS from it gains very little. It stops
@@ -4910,9 +5036,13 @@ def test_fit_converged_at_boundary_does_not_warn():
 
 @pytest.mark.parametrize("method", ["lbfgs", "nm"])
 def test_fit_converged_check_skipped(method):
-    # Neither warn_convergence=False nor another method are checked
+    # Neither warn_convergence=False without the polish nor another method
+    # are checked
     mod = _nile_arma()
-    kwargs = {"warn_convergence": False} if method == "lbfgs" else {"maxiter": 1000}
+    if method == "lbfgs":
+        kwargs = {"warn_convergence": False, "polish": False}
+    else:
+        kwargs = {"maxiter": 1000}
     with warnings.catch_warnings():
         warnings.simplefilter("error", ConvergenceWarning)
         res = mod.fit(method=method, disp=False, **kwargs)
@@ -4926,7 +5056,7 @@ def test_fit_converged_check_skips_failed_points(error, monkeypatch):
     # A trial point of the check where the loglikelihood raises is skipped:
     # the first trial point fails, and a shorter step is tried
     mod = _nile_arma()
-    res = mod.fit(disp=False, warn_convergence=False)
+    res = mod.fit(disp=False, warn_convergence=False, polish=False, **_SCIPY_LBFGS)
     loglike = mod.loglike
     calls = []
 
@@ -4953,7 +5083,7 @@ def test_fit_converged_check_not_finite(where, monkeypatch):
     # transformation that is not finite no step, without an error or a
     # warning
     mod = _nile_arma()
-    res = mod.fit(disp=False, warn_convergence=False)
+    res = mod.fit(disp=False, warn_convergence=False, polish=False, **_SCIPY_LBFGS)
     if where == "score":
         score_obs = mod.score_obs
 
@@ -4983,3 +5113,766 @@ def test_fit_converged_check_not_finite(where, monkeypatch):
     assert np.isnan(found)
     # The model is left at the estimate
     assert_allclose(mod.ssm["state_cov"], [[res.params[-1]]], rtol=1e-12)
+
+
+def test_fit_lbfgs_default_maxiter():
+    # L-BFGS-B takes about 70 iterations for this dynamic factor model. With
+    # maxiter=50, the default before 0.16.0, it stopped about 7 short of the
+    # maximum, and with the default of 500 it reaches it.
+    dta = macrodata.load_pandas().data[["realgdp", "realcons", "realinv"]]
+    endog = np.diff(np.log(dta.to_numpy()), axis=0)
+    mod = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
+    res = mod.fit(disp=False)
+    assert res.mle_settings["maxiter"] == 500
+    # It stops well before the limit. Whether it stops because of the relative
+    # reduction of the loglikelihood, which counts as convergence, or because
+    # the line search fails at the maximum depends on rounding.
+    assert res.mle_retvals["iterations"] < 500
+    # The maximum, which BFGS with the complex-step score finds from the
+    # estimate. Whether BFGS reports convergence at gtol=1e-9 depends on
+    # rounding, so only its loglikelihood is used. The tolerance is that of the
+    # convergence check, well above the difference of about 7e-4 that is left.
+    desired = mod.fit(
+        start_params=res.params,
+        method="bfgs",
+        optim_score="approx",
+        gtol=1e-9,
+        maxiter=1000,
+        disp=False,
+        warn_convergence=False,
+    )
+    assert_allclose(res.llf, desired.llf, rtol=0, atol=0.01)
+    # A maxiter that is given is used
+    with pytest.warns(ConvergenceWarning, match="failed to converge"):
+        short = mod.fit(disp=False, maxiter=50)
+    assert short.mle_settings["maxiter"] == 50
+    assert not short.mle_retvals["converged"]
+    assert desired.llf - short.llf > 1
+
+
+def test_fit_lbfgs_default_tolerances():
+    # With pgtol=1e-6 and factr=1e5, L-BFGS-B reaches the maximum of the
+    # loglikelihood of this model in the units of the data, so that the fit is
+    # not polished. With SciPy's tolerances, the defaults before 0.16.0, it
+    # stopped about 1 short and reported convergence.
+    mod = _nile_arma()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit(disp=False)
+    assert res.mle_settings["pgtol"] == 1e-6
+    assert res.mle_settings["factr"] == 1e5
+    assert res.mle_retvals["converged"]
+    assert res.mle_retvals["polish"] == {"ran": False}
+    # The maximum, which BFGS finds from the estimate
+    desired = mod.fit(
+        start_params=res.params,
+        method="bfgs",
+        gtol=1e-9,
+        maxiter=1000,
+        disp=False,
+        warn_convergence=False,
+    )
+    assert_allclose(res.llf, desired.llf, rtol=0, atol=1e-3)
+    # Tolerances that are given are used
+    previous = mod.fit(
+        disp=False, polish=False, warn_convergence=False, **_SCIPY_LBFGS
+    )
+    assert previous.mle_settings["pgtol"] == 1e-5
+    assert previous.mle_settings["factr"] == 1e7
+    assert desired.llf - previous.llf > 1
+
+
+@pytest.mark.parametrize("method", ["bfgs", "nm"])
+def test_fit_default_maxiter_other_methods(method):
+    # The default maxiter of the other methods is still 50,
+    res = _nile_arma().fit(method=method, disp=False, warn_convergence=False)
+    assert res.mle_settings["maxiter"] == 50
+    # and they have no tolerances of L-BFGS-B
+    assert "pgtol" not in res.mle_settings
+    assert "factr" not in res.mle_settings
+
+
+def _lgdp_arima():
+    # L-BFGS-B stops with a failed line search about 0.018 short of the
+    # maximum of the loglikelihood of this model: the growth rates as
+    # fractions are in small units
+    endog = np.log(macrodata.load_pandas().data["realgdp"].to_numpy())
+    return sarimax.SARIMAX(endog, order=(1, 1, 0))
+
+
+@pytest.mark.parametrize("converged", [True, False])
+def test_fit_polish(converged):
+    # A fit that converged short of the maximum (Nile) and one that did not
+    # converge (log GDP) are polished to the maximum, without a warning
+    mod = _nile_arma() if converged else _lgdp_arima()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit(disp=False, **_SCIPY_LBFGS)
+    # The results and settings of L-BFGS-B are kept
+    retvals = res.mle_retvals
+    assert retvals["converged"] is converged
+    assert ("FACTR" if converged else "ABNORMAL") in retvals["message"]
+    assert res.mle_settings["optimizer"] == "lbfgs"
+    # The maximum, which BFGS finds from the estimate. The tolerance is well
+    # above the difference of at most 6e-5 that is left, and well below the
+    # differences of 1.08 and 0.018 without the polish.
+    desired = mod.fit(
+        start_params=res.params,
+        method="bfgs",
+        gtol=1e-9,
+        maxiter=1000,
+        disp=False,
+        warn_convergence=False,
+    )
+    assert_allclose(res.llf, desired.llf, rtol=0, atol=1e-3)
+    # The check at the estimate finds nothing
+    assert retvals["predicted_gain"] < 0.01
+    assert np.isnan(retvals["found_gain"])
+    # The estimate is the point of the optimizer
+    params = mod.handle_params(res.mlefit.params, transformed=False)
+    assert_allclose(params, res.params, rtol=1e-13)
+    polish = retvals["polish"]
+    assert polish["ran"]
+    assert polish["converged"]
+    assert polish["steps"] > 0
+    assert polish["iterations"] > 0
+    assert isinstance(polish["message"], str)
+    assert_allclose(polish["llf_after"], res.llf, rtol=1e-13)
+    # Without the polish, the fit stops short and warns
+    match = "reported convergence" if converged else "failed to converge"
+    with pytest.warns(ConvergenceWarning, match=match):
+        unpolished = mod.fit(disp=False, polish=False, **_SCIPY_LBFGS)
+    assert "polish" not in unpolished.mle_retvals
+    assert_allclose(polish["llf_before"], unpolished.llf, rtol=1e-13)
+    assert desired.llf - unpolished.llf > 0.01
+
+
+def test_fit_polish_fixed_params():
+    # The polish of a fit with a fixed parameter keeps it fixed and reaches
+    # the maximum of the other parameters
+    mod = _nile_arma()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit_constrained({"ma.L1": -0.2}, disp=False, **_SCIPY_LBFGS)
+    assert res.mle_retvals["polish"]["ran"]
+    assert res.params[2] == -0.2
+    free = res._free_params_index
+    desired = mod.fit_constrained(
+        {"ma.L1": -0.2},
+        start_params=res.params[free],
+        method="bfgs",
+        gtol=1e-9,
+        maxiter=1000,
+        disp=False,
+        warn_convergence=False,
+    )
+    assert_allclose(res.llf, desired.llf, rtol=0, atol=1e-3)
+    assert desired.llf - res.mle_retvals["polish"]["llf_before"] > 0.01
+
+
+def test_fit_polish_maxiter_given():
+    # A fit that did not converge with a maxiter that is given is not
+    # polished, and it warns as without the polish
+    mod = _lgdp_arima()
+    with pytest.warns(ConvergenceWarning, match="Maximum Likelihood"):
+        res = mod.fit(disp=False, maxiter=500)
+    assert res.mle_retvals["polish"] == {"ran": False}
+    assert "predicted_gain" not in res.mle_retvals
+    unpolished = mod.fit(disp=False, warn_convergence=False, polish=False)
+    assert_allclose(res.llf, unpolished.llf, rtol=1e-13)
+    # A converged fit is polished, also with warn_convergence=False
+    unpolished = _nile_arma().fit(
+        disp=False, warn_convergence=False, polish=False, **_SCIPY_LBFGS
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = _nile_arma().fit(
+            disp=False, maxiter=500, warn_convergence=False, **_SCIPY_LBFGS
+        )
+    assert res.mle_retvals["polish"]["ran"]
+    assert res.mle_retvals["polish"]["converged"]
+    assert res.llf - unpolished.llf > 1
+
+
+def test_fit_polish_not_needed():
+    # A fit that is at the maximum is not polished
+    endog = 10 * np.log(macrodata.load_pandas().data["realgdp"].to_numpy())
+    mod = structural.UnobservedComponents(endog, "lltrend", initial_variance=1e6)
+    res = mod.fit(disp=False)
+    assert res.mle_retvals["polish"] == {"ran": False}
+    unpolished = mod.fit(disp=False, polish=False)
+    assert_allclose(res.params, unpolished.params, rtol=1e-13)
+
+
+def test_fit_polish_still_short_warns(monkeypatch):
+    # If the polish does not reach the maximum, the fit warns as without it.
+    # Here BFGS cannot evaluate the score and only one step is taken.
+    mod = _nile_arma()
+
+    def failing_score(*args, **kwargs):
+        raise ValueError("cannot evaluate")
+
+    monkeypatch.setattr(mod, "score", failing_score)
+    monkeypatch.setattr("statsmodels.tsa.statespace.mlemodel._POLISH_STEPS", 1)
+    with pytest.warns(ConvergenceWarning, match="reported convergence"):
+        res = mod.fit(disp=False, **_SCIPY_LBFGS)
+    polish = res.mle_retvals["polish"]
+    assert polish["steps"] == 1
+    assert polish["iterations"] == 0
+    assert polish["message"] == "ValueError: cannot evaluate"
+    assert not polish["converged"]
+    assert polish["llf_after"] > polish["llf_before"]
+    assert_allclose(res.llf, polish["llf_after"], rtol=1e-13)
+    assert res.mle_retvals["found_gain"] > 0.01
+
+
+def test_fit_polish_steps_end_at_failed_point(monkeypatch):
+    # The steps of the polish end at a point where the scores cannot be
+    # evaluated, and BFGS starts from the last point reached
+    mod = _nile_arma()
+    opg_step = mod._opg_step
+    calls = []
+
+    def failing_step(*args, **kwargs):
+        calls.append(1)
+        # The first call is the check of the estimate of L-BFGS-B
+        if len(calls) == 2:
+            raise np.linalg.LinAlgError("cannot evaluate")
+        return opg_step(*args, **kwargs)
+
+    monkeypatch.setattr(mod, "_opg_step", failing_step)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit(disp=False, **_SCIPY_LBFGS)
+    polish = res.mle_retvals["polish"]
+    assert polish["steps"] == 0
+    assert polish["iterations"] > 0
+    assert polish["converged"]
+    assert polish["llf_after"] - polish["llf_before"] > 1
+
+
+def _friedman_state_regression():
+    # The model of TestFriedmanStateRegression in test_sarimax, with the
+    # regression coefficients in the state. Its maximum is near the bound of 1
+    # of the autoregressive coefficient.
+    data = results_sarimax.friedman2_mle["data"]
+    exog = np.column_stack([np.ones(len(data["m2"])), data["m2"]]) / 10.0
+    return sarimax.SARIMAX(
+        np.asarray(data["consump"]),
+        exog=exog,
+        order=(1, 0, 1),
+        mle_regression=False,
+        simple_differencing=True,
+        hamilton_representation=True,
+        # The default until 0.16.0, at which the estimates below were found
+        initial_variance=1e10,
+    )
+
+
+def test_fit_polish_step_follows_transformation():
+    # Near the bound of the autoregressive coefficient, the step of the
+    # untransformed parameters, mapped from the step of the transformed ones,
+    # moves it from 1 to -1. There the loglikelihood of this model, with the
+    # regression coefficients in the state, is evaluated inaccurately and is
+    # far higher than at the maximum. The polish does not take such a step.
+    mod = _friedman_state_regression()
+    params = np.array([0.999999, 0.253246, 100.793527])
+    unconstrained = mod.untransform_params(params)
+    llf = mod.loglike(params)
+    _, point, value = mod._opg_step(params, unconstrained, llf, 1e-4)
+    # Whether the inaccurate loglikelihood there is higher than at the estimate
+    # depends on rounding: it is on Linux, and on macOS no point is found
+    if point is not None:
+        assert mod.transform_params(point)[0] < -0.99
+        assert value - llf > 100
+    _, point, value = mod._opg_step(params, unconstrained, llf, 1e-4, linear=True)
+    assert point is None or mod.transform_params(point)[0] > 0.99
+    # The polished fit stays close to the maximum near 1
+    with warns_or_none(ConvergenceWarning, match="The optimizer reported"):
+        res = mod.fit(disp=False)
+    assert res.params[0] > 0.9
+    assert res.llf < -336
+
+
+@pytest.mark.parametrize("method", ["lbfgs", "bfgs"])
+def test_fit_converged_check_follows_transformation(method):
+    # At this estimate the autoregressive coefficient is near its bound of 1,
+    # and the loglikelihood is less than 0.001 below the maximum, found by
+    # Nelder-Mead from near it. The predicted increase is large, and the step
+    # of the check, mapped to the untransformed parameters, moves the
+    # coefficient to -1, where the loglikelihood is evaluated inaccurately and,
+    # on some platforms, far higher than at the maximum (as 0). The check
+    # reported this as an increase found, with a ConvergenceWarning, and a fit
+    # with "lbfgs" was polished. A point that the transformation moves far from
+    # the step is now only used if the increase there is at most 10 times the
+    # predicted one, which this one far exceeds.
+    mod = _friedman_state_regression()
+    params = np.array([0.999999, 0.295949, 96.223665])
+    llf = mod.loglike(params)
+    maximum = mod.loglike(np.array([0.9999904, 0.29595767, 96.26137251]))
+    assert 0 < maximum - llf < 1e-3
+    # Near -1, the loglikelihood is far lower
+    assert mod.loglike(np.r_[-0.999999, params[1:]]) < llf - 100
+    unconstrained = mod.untransform_params(params)
+    _, point, value = mod._opg_step(params, unconstrained, llf, 0.01)
+    # Whether the step without the guard finds a point depends on rounding
+    if point is not None:
+        assert mod.transform_params(point)[0] < -0.99
+        assert value - llf > 100
+    predicted, found = mod._remaining_gain(params, unconstrained, llf)
+    assert 1 < predicted < 10
+    assert np.isnan(found)
+    # The fits stop at the estimate, and the check finds no increase
+    tolerance = {"lbfgs": {"pgtol": 1e10}, "bfgs": {"gtol": 1e10}}[method]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit(start_params=params, method=method, disp=False, **tolerance)
+    retvals = res.mle_retvals
+    assert retvals["converged"]
+    assert_allclose(res.params, params, rtol=1e-12)
+    assert retvals["predicted_gain"] > 1
+    assert np.isnan(retvals["found_gain"])
+    if method == "lbfgs":
+        assert retvals["polish"] == {"ran": False}
+
+
+@pytest.mark.parametrize("method", ["lbfgs", "bfgs"])
+def test_fit_converged_check_gain_beyond_guard(method):
+    # At this estimate, where the default fit of these data ends on Linux, the
+    # variances are near 0, and the loglikelihood is far below the maximum.
+    # The step of the check moves the variance of the level much further than
+    # the step intends, so that the guard of the polish does not accept the
+    # point, but the loglikelihood there is higher by about 0.7, a tenth of
+    # the predicted increase. The check uses such a point if the increase is
+    # at most 10 times the predicted one, so that the fit warns, and the
+    # polish of a fit with "lbfgs" does not converge.
+    endog = np.log(macrodata.load_pandas().data["realgdp"].to_numpy()) * 0.001
+    # The default until 0.16.0, far above the variance of these data, at which
+    # the estimate below was found
+    mod = structural.UnobservedComponents(endog, "lltrend", initial_variance=1e6)
+    params = np.array(
+        [2.985402380992568e-14, 5.688557892257083e-11, 4.715481865962562e-13]
+    )
+    llf = mod.loglike(params)
+    # Near the maximum, found by Nelder-Mead in the logarithms of the
+    # variances, the loglikelihood is far higher
+    higher = np.array([1.09854151e-23, 5.64677479e-11, 9.17595581e-12])
+    assert mod.loglike(higher) - llf > 10
+    unconstrained = mod.untransform_params(params)
+    _, point, _ = mod._opg_step(params, unconstrained, llf, 0.01, linear=True)
+    assert point is None
+    predicted, found = mod._remaining_gain(params, unconstrained, llf)
+    assert 0.1 < found < predicted
+    # The fits stop at the estimate
+    tolerance = {"lbfgs": {"pgtol": 1e10}, "bfgs": {"gtol": 1e10}}[method]
+    match = "The optimizer reported convergence, but the estimate is short"
+    with pytest.warns(ConvergenceWarning, match=match):
+        res = mod.fit(start_params=params, method=method, disp=False, **tolerance)
+    retvals = res.mle_retvals
+    assert retvals["converged"]
+    assert retvals["found_gain"] > 0.1
+    if method == "lbfgs":
+        assert retvals["polish"]["ran"]
+        assert not retvals["polish"]["converged"]
+    else:
+        assert_allclose(res.params, params, rtol=1e-12)
+
+
+# Labelled out-of-sample exog. The rows of a Series or DataFrame exog are the
+# periods after the sample and its columns the exog of the model. They are
+# paired by position, with a LabelMatchingWarning where matching them to the
+# index of these periods and to the exog names of the model changes the
+# result, and matched with the option future.match_labels on. The expected
+# values are those of the exog put in order by hand.
+LABEL_NOBS = 40
+LABEL_STEPS = 3
+LABEL_MODELS = [
+    "SARIMAX",
+    "UnobservedComponents",
+    "VARMAX",
+    "DynamicFactor",
+    "RecursiveLS",
+]
+LABEL_CALLS = {
+    "forecast": lambda res, exog: res.forecast(LABEL_STEPS, exog=exog),
+    "get_forecast": lambda res, exog: res.get_forecast(
+        LABEL_STEPS, exog=exog
+    ).predicted_mean,
+    "predict": lambda res, exog: res.predict(
+        start=LABEL_NOBS, end=LABEL_NOBS + LABEL_STEPS - 1, exog=exog
+    ),
+    "get_prediction": lambda res, exog: res.get_prediction(
+        start=LABEL_NOBS - 2, end=LABEL_NOBS + LABEL_STEPS - 1, exog=exog
+    ).predicted_mean,
+    "simulate": lambda res, exog: res.simulate(
+        LABEL_STEPS, anchor="end", exog=exog, rng=np.random.default_rng(0)
+    ),
+}
+
+
+def _label_data(default_index=False):
+    rng = np.random.default_rng(20261221)
+    index = pd.date_range("2000-01-01", periods=LABEL_NOBS, freq="MS")
+    future = pd.date_range(index[-1], periods=LABEL_STEPS + 1, freq="MS")[1:]
+    if default_index:
+        index = pd.RangeIndex(LABEL_NOBS)
+        future = pd.RangeIndex(LABEL_NOBS, LABEL_NOBS + LABEL_STEPS)
+    exog = pd.DataFrame(
+        rng.standard_normal((LABEL_NOBS, 2)), index=index, columns=["a", "b"]
+    )
+    endog = 0.5 + exog["a"] - 0.5 * exog["b"] + rng.standard_normal(LABEL_NOBS)
+    endog2 = pd.DataFrame(
+        {"y1": endog, "y2": 0.3 * endog + rng.standard_normal(LABEL_NOBS)}
+    )
+    exog_new = pd.DataFrame(
+        [[1.0, 0.5], [2.0, -1.0], [3.0, 0.2]], index=future, columns=["a", "b"]
+    )
+    return endog.rename("y"), endog2, exog, exog_new
+
+
+def _label_results(name, default_index=False):
+    endog, endog2, exog, _ = _label_data(default_index)
+    if name == "SARIMAX":
+        mod = sarimax.SARIMAX(endog, exog=exog, order=(1, 0, 0))
+    elif name == "UnobservedComponents":
+        mod = structural.UnobservedComponents(endog, "llevel", exog=exog)
+    elif name == "VARMAX":
+        mod = varmax.VARMAX(endog2, exog=exog, order=(1, 0))
+    elif name == "DynamicFactor":
+        mod = dynamic_factor.DynamicFactor(
+            endog2, exog=exog, k_factors=1, factor_order=1
+        )
+    else:
+        return RecursiveLS(endog, exog).fit()
+    return mod.smooth(mod.start_params)
+
+
+@pytest.fixture(scope="module")
+def label_results():
+    return {name: _label_results(name) for name in LABEL_MODELS}
+
+
+def _check_label_warnings(record):
+    found = [w for w in record if issubclass(w.category, LabelMatchingWarning)]
+    assert len(found) == 1
+    assert found[0].filename == __file__
+
+
+@pytest.mark.parametrize("how", ["rows", "columns"])
+@pytest.mark.parametrize(
+    "model, call",
+    [
+        (model, call)
+        for model in LABEL_MODELS
+        for call in LABEL_CALLS
+        # RecursiveLS cannot simulate out of sample with new exog
+        if (model, call) != ("RecursiveLS", "simulate")
+    ],
+)
+def test_oos_exog_reordered(label_results, model, call, how):
+    res = label_results[model]
+    exog = _label_data()[3]
+    reordered = exog.iloc[::-1] if how == "rows" else exog[["b", "a"]]
+    positional = LABEL_CALLS[call](res, reordered.to_numpy())
+    pattern = rf"{type(res._results).__name__}\.{call} pairs"
+    with pytest.warns(LabelMatchingWarning, match=pattern) as record:
+        actual = LABEL_CALLS[call](res, reordered)
+    _check_label_warnings(record)
+    assert_allclose(actual, positional, rtol=1e-12)
+    expected = LABEL_CALLS[call](res, exog)
+    with option_context("future.match_labels", True):
+        actual = LABEL_CALLS[call](res, reordered)
+    assert_allclose(actual, expected, rtol=1e-12)
+    assert not np.allclose(positional, expected)
+
+
+@pytest.mark.parametrize("how", ["rows", "columns"])
+def test_oos_exog_different_labels(label_results, how):
+    res = label_results["SARIMAX"]
+    exog = _label_data()[3]
+    if how == "rows":
+        other = exog.set_axis(pd.date_range("1990-01-01", periods=3, freq="MS"))
+    else:
+        other = exog.set_axis(["c", "d"], axis=1)
+    with pytest.warns(LabelMatchingWarning, match="different labels") as record:
+        actual = res.forecast(LABEL_STEPS, exog=other)
+    _check_label_warnings(record)
+    assert_allclose(actual, res.forecast(LABEL_STEPS, exog=exog), rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            res.forecast(LABEL_STEPS, exog=other)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize(
+    "case", ["identical", "default index", "array", "list", "longer", "fewer columns"]
+)
+def test_oos_exog_unchanged(label_results, case, option):
+    res = label_results["SARIMAX"]
+    exog = _label_data()[3]
+    expected = res.forecast(LABEL_STEPS, exog=exog.to_numpy())
+    if case == "identical":
+        new = exog
+    elif case == "default index":
+        new = exog.reset_index(drop=True)
+    elif case == "array":
+        new = exog.to_numpy()
+    elif case == "list":
+        new = exog.to_numpy().tolist()
+    elif case == "longer":
+        # The shape error is raised before any label is looked at
+        new = pd.concat([exog, exog.iloc[::-1]])
+    else:
+        new = exog.iloc[::-1, :1]
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        if case in ("longer", "fewer columns"):
+            with pytest.raises(ValueError, match="Provided exogenous values"):
+                res.forecast(LABEL_STEPS, exog=new)
+            return
+        actual = res.forecast(LABEL_STEPS, exog=new)
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+def test_oos_exog_series():
+    # A Series exog: its rows are matched, it has no columns
+    endog, _, exog, exog_new = _label_data()
+    mod = sarimax.SARIMAX(endog, exog=exog["a"], order=(1, 0, 0))
+    res = mod.smooth(mod.start_params)
+    reordered = exog_new["a"].iloc[::-1]
+    with pytest.warns(LabelMatchingWarning, match="forecast pairs") as record:
+        actual = res.forecast(LABEL_STEPS, exog=reordered)
+    _check_label_warnings(record)
+    assert_allclose(actual, res.forecast(LABEL_STEPS, exog=reordered.to_numpy()))
+    with option_context("future.match_labels", True):
+        actual = res.forecast(LABEL_STEPS, exog=reordered)
+    assert_allclose(actual, res.forecast(LABEL_STEPS, exog=exog_new["a"]))
+
+
+def test_oos_exog_default_index_model():
+    # The forecast index of a model with a default index is used only for an
+    # exog whose index has the same labels
+    mod = sarimax.SARIMAX(*_label_data(True)[::2], order=(1, 0, 0))
+    res = mod.smooth(mod.start_params)
+    exog = _label_data(True)[3]
+    reordered = exog.iloc[::-1]
+    with pytest.warns(LabelMatchingWarning, match="forecast pairs") as record:
+        actual = res.forecast(LABEL_STEPS, exog=reordered)
+    _check_label_warnings(record)
+    positional = res.forecast(LABEL_STEPS, exog=reordered.to_numpy())
+    assert_allclose(actual, positional, rtol=1e-12)
+    expected = res.forecast(LABEL_STEPS, exog=exog)
+    dates = exog.set_axis(pd.date_range("2000-01-01", periods=3, freq="MS"))
+    with option_context("future.match_labels", True):
+        assert_allclose(res.forecast(LABEL_STEPS, exog=reordered), expected)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            actual = res.forecast(LABEL_STEPS, exog=dates.iloc[::-1])
+    assert_allclose(actual, positional, rtol=1e-12)
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_oos_exog_generated_index(option):
+    # Without an index, the rows are paired by position
+    endog, _, exog, exog_new = _label_data()
+    mod = sarimax.SARIMAX(endog.to_numpy(), exog=exog.to_numpy(), order=(1, 0, 0))
+    res = mod.smooth(mod.start_params)
+    reordered = exog_new.iloc[::-1]
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = res.forecast(LABEL_STEPS, exog=reordered)
+    assert_allclose(actual, res.forecast(LABEL_STEPS, exog=reordered.to_numpy()))
+
+
+# Multivariate models against KFAS, from results/generate_results_multivariate.R
+_MULTIVARIATE_PARAMS = {
+    "varma": [
+        *(0.5, 0.6, 0.5, -0.2, 0.3, 0.1, -0.3, 0.4, 0.1, 0.2),
+        *(0.9, 0.4, 0.6, 0.1, 0.2),
+    ],
+    "vma_exog": [0.9, 0.9, -0.2, 0.6, 0.1, 0.2, 0.2, -0.1, 1, 0.5, 0.6],
+    "varma_exog": [
+        *(0.5, -0.2, 0.3, 0.1, -0.3, 0.4, 0.1, 0.2, 0.2, -0.1),
+        *(0.9, 0.4, 0.6),
+    ],
+    "dfm": [0.8, 0.5, 3, 0.2, 0.2, 0.7, 0.3, 0.3, 9, 0.3, 0.2, 0.5, -0.1, 0.1],
+    "dfm2": [
+        *(0.5, 0.2, 0.4, -0.1, 2, 1, 0.8, 0.3, 0.6, 1, 0.5, 3),
+        *(0.5, 0.1, -0.2, 0.3),
+        *(0.2, 0.1, 0, 0.1, 0, 0.02, 0, 0.3, 0.01, 0.05, 0.1, 0),
+        *(0.3, 0, 0.2, 0, 0.1, -0.1),
+    ],
+}
+
+
+@pytest.fixture(scope="module")
+def kfas_multivariate():
+    path = current_path / "results" / "results_multivariate_R.csv"
+    return pd.read_csv(path).groupby(["case", "name"])["value"].apply(np.asarray)
+
+
+def _multivariate_model(case, missing):
+    # The model and the regressor in the forecast periods
+    macro = macrodata.load_pandas().data
+    nobs = 100
+    columns = ["realgdp", "realcons", "realinv"]
+    endog = 100 * np.diff(np.log(macro[columns].to_numpy()), axis=0)[:nobs]
+    if missing:
+        endog[4, 0] = endog[[19, 20], 1] = endog[39] = endog[99, 0] = np.nan
+    exog = np.diff(macro["tbilrate"].to_numpy())[: nobs + 8, None]
+    exog, future = exog[:nobs], {"exog": exog[nobs:]}
+    with warnings.catch_warnings():
+        # VARMA models are not generically identified
+        warnings.simplefilter("ignore", EstimationWarning)
+        if case == "varma":
+            mod = varmax.VARMAX(
+                endog[:, :2], order=(1, 1), trend="c", measurement_error=True
+            )
+            future = {}
+        elif case == "vma_exog":
+            mod = varmax.VARMAX(endog[:, :2], order=(0, 1), trend="c", exog=exog)
+        elif case == "varma_exog":
+            mod = varmax.VARMAX(endog[:, :2], order=(1, 1), trend="n", exog=exog)
+        elif case == "dfm":
+            mod = dynamic_factor.DynamicFactor(
+                endog, k_factors=1, factor_order=2, error_order=1, exog=exog
+            )
+        else:
+            mod = dynamic_factor.DynamicFactor(
+                endog,
+                k_factors=2,
+                factor_order=1,
+                error_order=2,
+                error_var=True,
+                error_cov_type="unstructured",
+            )
+            future = {}
+    return mod, future
+
+
+@pytest.mark.parametrize("case", list(_MULTIVARIATE_PARAMS))
+def test_multivariate_kfas(case, kfas_multivariate):
+    # Loglikelihood, forecasts with their covariance matrices, filtered and
+    # smoothed signals, dynamic predictions, standardized forecast errors and factors, with missing data
+    mod, future = _multivariate_model(case, missing=True)
+    res = mod.smooth(_MULTIVARIATE_PARAMS[case])
+    desired = kfas_multivariate[case]
+    k_endog, nobs = mod.k_endog, mod.nobs
+    assert_allclose(res.llf, desired["llf"][0], rtol=1e-10)
+
+    def by_period(name, *shape):
+        # R stores arrays by column with time as the last dimension
+        return np.moveaxis(desired[name].reshape(*shape, -1, order="F"), -1, 0)
+
+    forecast = res.get_forecast(8, **future)
+    mean = desired["forecast"].reshape(8, k_endog, order="F")
+    cov = by_period("forecast_cov", k_endog, k_endog)
+    se = np.sqrt(np.diagonal(cov, axis1=1, axis2=2))
+    assert_allclose(forecast.predicted_mean, mean, rtol=1e-9)
+    assert_allclose(forecast.var_pred_mean, cov, atol=1e-10)
+    assert_allclose(forecast.se_mean, se, rtol=1e-10)
+    half_width = stats.norm.ppf(0.95) * se
+    assert_allclose(
+        forecast.conf_int(alpha=0.1),
+        np.c_[mean - half_width, mean + half_width],
+        atol=1e-10,
+    )
+
+    for information_set in ["filtered", "smoothed"]:
+        signal = res.get_prediction(information_set=information_set, signal_only=True)
+        name = f"{information_set}_signal"
+        mean = desired[name].reshape(nobs, k_endog, order="F")
+        assert_allclose(signal.predicted_mean, mean, atol=1e-10)
+        cov = by_period(f"{name}_cov", k_endog, k_endog)
+        assert_allclose(signal.var_pred_mean[[0, 4, 19, 39, 99]], cov, atol=1e-10)
+
+    dynamic = res.get_prediction(start=80, dynamic=0)
+    mean = desired["dynamic"].reshape(nobs - 80, k_endog, order="F")
+    assert_allclose(dynamic.predicted_mean, mean, atol=1e-10)
+    cov = by_period("dynamic_cov", k_endog, k_endog)
+    assert_allclose(dynamic.var_pred_mean, cov, atol=1e-10)
+
+    # The errors of missing observations are not compared: they are not NaN
+    # in every model, as they are in KFAS
+    resid = desired["rstandard"].reshape(nobs, k_endog, order="F")
+    observed = ~np.isnan(mod.endog)
+    assert_equal(observed, ~np.isnan(resid))
+    assert_allclose(
+        res.standardized_forecasts_error.T[observed], resid[observed], atol=1e-10
+    )
+
+    if case.startswith("dfm"):
+        k = mod.k_factors
+        for name in ["filtered", "smoothed"]:
+            factors = by_period(name, k).T
+            assert_allclose(res.factors[name], factors, atol=1e-10)
+            cov = by_period(f"{name}_cov", k, k)
+            actual = np.moveaxis(res.factors[f"{name}_cov"], -1, 0)
+            assert_allclose(actual, cov, atol=1e-10)
+
+
+def test_dynamic_factor_rsquared_r(kfas_multivariate):
+    # R^2 of lm on the smoothed factors of KFAS
+    mod, _ = _multivariate_model("dfm2", missing=False)
+    res = mod.smooth(_MULTIVARIATE_PARAMS["dfm2"])
+    desired = kfas_multivariate["dfm2"]["rsquared"].reshape(3, 2, order="F")
+    assert_allclose(res.coefficients_of_determination, desired, rtol=1e-9)
+
+
+@pytest.mark.parametrize("case", ["varma", "vma_exog", "dfm", "sarimax"])
+def test_information_matrices_kfas(case, kfas_multivariate):
+    # Numerical derivatives in R of the KFAS loglikelihood ("hessian", "opg")
+    # and of its forecast errors, for the formula of Harvey (1989) ("oim")
+    if case == "sarimax":
+        macro = macrodata.load_pandas().data
+        endog = 100 * np.diff(np.log(macro["realgdp"].to_numpy()))[:100]
+        mod = sarimax.SARIMAX(
+            endog - endog.mean(),
+            exog=np.diff(macro["tbilrate"].to_numpy())[:100],
+            order=(1, 0, 1),
+            seasonal_order=(1, 0, 0, 4),
+        )
+        params = np.array([0.21, 0.61, -0.42, 0.03, 1.02])
+    else:
+        mod, _ = _multivariate_model(case, missing=False)
+        params = np.array(_MULTIVARIATE_PARAMS[case])
+    desired = kfas_multivariate[case]
+    k = len(params)
+    for actual, name in [
+        (mod.observed_information_matrix(params), "oim"),
+        (mod.opg_information_matrix(params), "opg"),
+        (mod.hessian(params, method="approx"), "hessian"),
+    ]:
+        # Only one of the two derivatives of the Hessian is a complex step
+        atol = 3e-5 if name == "hessian" else 1e-6
+        assert_allclose(actual, desired[name].reshape(k, k, order="F"), atol=atol)
+
+    if case in ("vma_exog", "sarimax"):
+        # The covariance matrices of the parameters that these imply
+        oim, opg, hessian = (
+            desired[name].reshape(k, k, order="F") * mod.nobs
+            for name in ["oim", "opg", "hessian"]
+        )
+        bread, bread_approx = np.linalg.inv(oim), np.linalg.inv(-hessian)
+        for cov_type, cov in {
+            "oim": bread,
+            "opg": np.linalg.inv(opg),
+            "approx": bread_approx,
+            "robust": bread @ opg @ bread,
+            "robust_approx": bread_approx @ opg @ bread_approx,
+        }.items():
+            res = mod.filter(params, cov_type=cov_type)
+            assert_allclose(res.cov_params(), cov, atol=3e-6, err_msg=cov_type)
+
+
+def test_vma_exog_estimates_kfas(kfas_multivariate):
+    # Maximum likelihood estimates of a VMA(1) with unrestricted coefficients,
+    # correlated errors and a regressor. The standard errors include those of
+    # the elements of the Cholesky factor of the error covariance.
+    mod, _ = _multivariate_model("vma_exog", missing=False)
+    desired = kfas_multivariate["vma_exog"]
+    res = mod.fit(disp=False, maxiter=1000)
+    assert_allclose(res.llf, desired["mle_llf"][0], rtol=1e-8)
+    assert_allclose(res.params, desired["mle"], atol=5e-4)
+    res = mod.smooth(desired["mle"], cov_type="approx")
+    assert_allclose(res.bse, desired["mle_bse"], rtol=1e-6)

@@ -6,11 +6,12 @@ import numpy.testing as npt
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
-from scipy import stats
+from scipy import optimize, stats
 
 import statsmodels.api as sm
 from statsmodels.nonparametric._kernel_base import gpke
 from statsmodels.nonparametric.kernel_density import KDEMultivariate
+from statsmodels.nonparametric.tests.results.r_results import NP
 
 nparam = sm.nonparametric
 
@@ -578,6 +579,7 @@ class TestKDEMultivariate(KDETestBase):
     @pytest.mark.parametrize(
         "nobs, randomize", [(1001, False), (1010, False), (30, False), (30, True)]
     )
+    @pytest.mark.joblib
     def test_efficient_sub_samples_not_of_size_n_sub(self, nobs, randomize):
         # If n_sub does not divide nobs, a last block had nobs % n_sub
         # observations, possibly fewer than the variables, and the scale
@@ -629,6 +631,7 @@ class TestKDEMultivariate(KDETestBase):
 
     @pytest.mark.parametrize("bw", ["normal_reference", "cv_ml"])
     @pytest.mark.parametrize("var_type", ["cc", "co"])
+    @pytest.mark.joblib
     def test_efficient_rescales_block_bandwidth(self, var_type, bw):
         # The efficient bandwidth is the one of the sub-samples, rescaled from
         # n_sub to nobs with the rate n ** (-1 / (4 + q)) of a continuous and
@@ -658,6 +661,7 @@ class TestKDEMultivariate(KDETestBase):
         assert_allclose(dens.bw, bw_block * (data.shape[0] / n_sub) ** rate, rtol=1e-12)
 
     @pytest.mark.parametrize("return_median", [True, False])
+    @pytest.mark.joblib
     def test_efficient_aggregates_block_scale_factors(self, return_median):
         # The scale factor of a block is its bandwidth divided by
         # std * n_sub ** (-1 / 5), the efficient bandwidth is the median or
@@ -691,6 +695,7 @@ class TestKDEMultivariate(KDETestBase):
         expected = agg(scales) * np.std(x) * 90 ** (-1 / 5)
         assert_allclose(dens.bw, expected, rtol=1e-12)
 
+    @pytest.mark.joblib
     def test_efficient_randomize_return_only_bw(self):
         # With return_only_bw the bandwidth is the median of the bandwidths
         # of the sub-samples.  With randomize the n_res sub-samples are the
@@ -721,6 +726,7 @@ class TestKDEMultivariate(KDETestBase):
         # the shuffles give different sub-samples
         assert np.ptp(bw_sub) > 0.01
 
+    @pytest.mark.joblib
     def test_efficient_return_only_bw_of_blocks(self):
         # Without randomize the sub-samples are consecutive blocks of n_sub
         # rows
@@ -801,14 +807,49 @@ class TestKDEMultivariateConditional(KDETestBase):
 
     @pytest.mark.slow
     def test_unordered_CV_LS(self):
-        nparam.KDEMultivariateConditional(
+        dens = nparam.KDEMultivariateConditional(
             endog=[self.oecd],
             exog=[self.growth],
             dep_type="u",
             indep_type="c",
             bw="cv_ls",
         )
-        # TODO: assert missing
+
+        # Brute force least squares CV criterion (Li and Racine 2007): the
+        # integral of the squared leave one out density over y is a sum over
+        # the categories. Aitchison-Aitken kernel for y, gaussian for x.
+        y = np.asarray(self.oecd)
+        x = np.asarray(self.growth)
+        nobs = len(y)
+        levels, y_index = np.unique(y, return_inverse=True)
+
+        def cv_objective(bw):
+            lam, h = bw
+            k_x = stats.norm.pdf((x[:, None] - x) / h) / h
+            np.fill_diagonal(k_x, 0)
+            k_y = np.where(
+                levels[:, None] == y, 1 - lam, lam / (len(levels) - 1)
+            )
+            # density of y conditional on x_i, rows are the categories
+            dens_i = (k_y @ k_x) / k_x.sum(0)
+            return (
+                (dens_i**2).sum(0) - 2 * dens_i[y_index, np.arange(nobs)]
+            ).mean()
+
+        # np::npcdensbw of R stops at another bandwidth, which has a higher
+        # value of this criterion
+        best = optimize.minimize(
+            cv_objective,
+            [0.01, 0.01],
+            method="Nelder-Mead",
+            bounds=[(0, 0.5), (1e-4, 1)],
+            options={"xatol": 1e-8, "fatol": 1e-12},
+        )
+        assert_allclose(dens.imse(dens.bw), cv_objective(dens.bw), rtol=1e-12)
+        # the criterion is flat, so the optimizers do not stop at the same point
+        assert_allclose(dens.bw, best.x, rtol=0.2)
+        # atol: excess of the criterion over its minimum
+        assert_allclose(cv_objective(dens.bw), best.fun, rtol=0, atol=1e-5)
 
     def test_pdf_continuous(self):
         # Hardcode here the bw that will be calculated is we had used
@@ -856,9 +897,14 @@ class TestKDEMultivariateConditional(KDETestBase):
             bw="normal_reference",
         )
         sm_result = dens_nm.bw
+        # rule of thumb 1.06 * std * nobs**(-1 / (4 + number of variables))
+        data = np.column_stack((self.Italy_gdp, self.growth))
+        npt.assert_allclose(
+            sm_result, 1.06 * data.std(0) * len(data) ** (-1 / 6), rtol=1e-12
+        )
+        # R np uses another constant and another estimate of the spread
         R_result = [1.283532, 0.01535401]
-        # TODO: here we need a smaller tolerance.check!
-        npt.assert_allclose(sm_result, R_result, atol=1e-1)
+        npt.assert_allclose(sm_result, R_result, rtol=2e-2)
 
         # test default bandwidth method, should be normal_reference
         dens_nm2 = nparam.KDEMultivariateConditional(
@@ -1001,6 +1047,7 @@ class TestKDEMultivariateConditional(KDETestBase):
         npt.assert_allclose(dens_efficient.bw, bw_expected, atol=0, rtol=1e-3)
 
     @pytest.mark.parametrize("bw", ["normal_reference", "cv_ml"])
+    @pytest.mark.joblib
     def test_efficient_rescales_block_bandwidth(self, bw):
         # As for KDEMultivariate: all blocks of the tiled data are the same
         # sample, so the efficient bandwidth is the bandwidth of a block
@@ -1052,7 +1099,9 @@ class TestKDEMultivariateConditional(KDETestBase):
     @pytest.mark.filterwarnings(
         "ignore:The normal reference bandwidths of this model will change:FutureWarning"
     )
-    @pytest.mark.parametrize("efficient", [False, True])
+    @pytest.mark.parametrize(
+        "efficient", [False, pytest.param(True, marks=pytest.mark.joblib)]
+    )
     def test_bw_default_is_normal_reference(self, efficient):
         # GH 3933: bw was documented as optional with the default
         # normal_reference, but was a required argument
@@ -1244,7 +1293,9 @@ def _efficient_kde_of_grids():
             ),
             id="conditional",
         ),
-        pytest.param(_efficient_kde_of_mixed_data, id="efficient"),
+        pytest.param(
+            _efficient_kde_of_mixed_data, id="efficient", marks=pytest.mark.joblib
+        ),
         pytest.param(
             lambda: KDEMultivariate(np.column_stack((HEAVY, GRID)), "cc", rng=0),
             id="continuous-kde",
@@ -1255,7 +1306,11 @@ def _efficient_kde_of_grids():
             ),
             id="continuous-conditional",
         ),
-        pytest.param(_efficient_kde_of_heavy_data, id="continuous-efficient"),
+        pytest.param(
+            _efficient_kde_of_heavy_data,
+            id="continuous-efficient",
+            marks=pytest.mark.joblib,
+        ),
     ],
 )
 def test_normal_reference_bw_warns(construct):
@@ -1287,7 +1342,7 @@ def test_normal_reference_bw_warns(construct):
             ),
             id="conditional",
         ),
-        pytest.param(_efficient_kde_of_grids, id="efficient"),
+        pytest.param(_efficient_kde_of_grids, id="efficient", marks=pytest.mark.joblib),
     ],
 )
 def test_normal_reference_warning_only_if_bandwidths_change(construct):
@@ -1472,6 +1527,7 @@ def test_cv_ml_bw_is_constrained_optimum():
 
 
 @pytest.mark.parametrize("var_type, upper", [("u", 0.75), ("o", 1.0)])
+@pytest.mark.joblib
 def test_efficient_normal_reference_bw_of_discrete_variable_in_range(var_type, upper):
     # The codes are on a large scale, so the bandwidths of the sub samples,
     # which the efficient estimation scales up to the full sample, are far
@@ -1492,6 +1548,7 @@ def test_efficient_normal_reference_bw_of_discrete_variable_in_range(var_type, u
 
 
 @pytest.mark.parametrize("bw", ["cv_ml", "cv_ls"])
+@pytest.mark.joblib
 def test_efficient_cv_bw_of_unordered_variable_scales_bound(bw):
     # The balanced sub samples of 60 observations have the bandwidth 3 / 4,
     # the bound of 4 levels, and the full sample of 300 observations has the
@@ -2341,7 +2398,7 @@ def test_kdemultivariate_invalid_bw_raises():
     data = np.tile(np.linspace(-2.0, 2.0, 50)[:, None], (1, 2))
     with pytest.raises(ValueError, match="bw must be positive"):
         KDEMultivariate(data, var_type="cc", bw=[-0.5, 0.5])
-    with pytest.raises(ValueError, match="bw must be one of"):
+    with pytest.raises(ValueError, match="bw must be one of: 'normal_reference'"):
         KDEMultivariate(data, var_type="cc", bw="bogus")
     dens = KDEMultivariate(data, var_type="cc", bw=[0.5, 0.5]).pdf([0, 0])
     assert dens > 0
@@ -2378,6 +2435,7 @@ def _randomized():
         pytest.param(
             lambda: KDEMultivariate(np.arange(20.0), "c", defaults=_randomized()),
             id="kde",
+            marks=pytest.mark.joblib,
         ),
         pytest.param(
             lambda: nparam.KDEMultivariateConditional(
@@ -2389,6 +2447,7 @@ def _randomized():
                 defaults=_randomized(),
             ),
             id="conditional",
+            marks=pytest.mark.joblib,
         ),
         pytest.param(
             lambda: nparam.KernelReg(
@@ -2399,6 +2458,7 @@ def _randomized():
                 defaults=_randomized(),
             ),
             id="kernelreg",
+            marks=pytest.mark.joblib,
         ),
         pytest.param(
             lambda: nparam.KernelCensoredReg(
@@ -2410,6 +2470,7 @@ def _randomized():
                 defaults=_randomized(),
             ),
             id="censored",
+            marks=pytest.mark.joblib,
         ),
         pytest.param(_test_reg_coef_c, id="testregcoefc"),
         pytest.param(lambda: _kernel_reg().sig_test([0], nboot=2), id="sig_test"),
@@ -2458,6 +2519,7 @@ def test_rng_warning_points_at_caller(construct):
                 defaults=nparam.EstimatorSettings(efficient=True, n_sub=10, n_jobs=1),
             ),
             id="kde-blocks",
+            marks=pytest.mark.joblib,
         ),
         pytest.param(
             lambda: nparam.KDEMultivariateConditional(
@@ -2485,3 +2547,147 @@ def test_rng_warning_only_if_generator_is_used(construct, recwarn):
     # change the results
     construct()
     assert not [w for w in recwarn if "After 0.18 or January 2028" in str(w.message)]
+
+
+# Comparisons with np 0.70.5 at fixed bandwidths, see
+# results/generate_results_np.R.  The keys of NP name the variables, the
+# dependent variable first for the conditional estimators.
+_NP_BW = {"x1": 0.6, "x2": 0.5, "o": 0.3, "u": 0.4}
+
+
+def _np_reference_data():
+    # the data of generate_results_np.R, two continuous variables, an ordered
+    # and an unordered variable
+    i = np.arange(1, 31)
+    data = {
+        "x1": 2 * np.sin(1.3 * i),
+        "x2": np.cos(0.7 * i),
+        "o": i % 3,
+        "u": (7 * i) % 4,
+    }
+    return pd.DataFrame(data).astype(float)
+
+
+def _np_types(names):
+    return "".join({"x1": "c", "x2": "c"}.get(name, name) for name in names)
+
+
+def _np_kde(names):
+    data = _np_reference_data()[names].to_numpy()
+    bw = np.array([_NP_BW[name] for name in names])
+    return KDEMultivariate(data, _np_types(names), bw=bw, rng=0)
+
+
+def _np_kde_conditional(names):
+    data = _np_reference_data()[names].to_numpy()
+    bw = np.array([_NP_BW[name] for name in names])
+    return nparam.KDEMultivariateConditional(
+        data[:, :1],
+        data[:, 1:],
+        _np_types(names[:1]),
+        _np_types(names[1:]),
+        bw=bw,
+        rng=0,
+    )
+
+
+_NP_UNCONDITIONAL = {
+    "cc": ["x1", "x2"],
+    "u": ["u"],
+    "o": ["o"],
+    "co": ["x1", "o"],
+    "cu": ["x1", "u"],
+    "ccou": ["x1", "x2", "o", "u"],
+}
+_NP_CONDITIONAL = {
+    "c_u": ["x1", "u"],
+    "c_o": ["x1", "o"],
+    "c_c": ["x1", "x2"],
+    "u_c": ["u", "x1"],
+    "o_c": ["o", "x1"],
+    "u_co": ["u", "x1", "o"],
+    "o_uc": ["o", "u", "x1"],
+}
+
+
+@pytest.mark.parametrize("key", list(_NP_UNCONDITIONAL))
+def test_cv_ml_criterion_np(key):
+    # npudensbw returns the log likelihood, loo_likelihood is its negative
+    # without the constant nobs * log(nobs - 1)
+    model = _np_kde(_NP_UNCONDITIONAL[key])
+    loglike = -model.loo_likelihood(model.bw, np.log)
+    loglike -= model.nobs * np.log(model.nobs - 1)
+    assert_allclose(loglike, NP[f"udens cv.ml {key}"][0], rtol=1e-12)
+
+
+@pytest.mark.parametrize("key", ["cc", "u", "cu"])
+def test_cv_ls_criterion_np(key):
+    # npudensbw maximizes the negative of the criterion.  np's normal density
+    # convolution agrees with the closed form to about 1e-10.
+    model = _np_kde(_NP_UNCONDITIONAL[key])
+    expected = -NP[f"udens cv.ls {key}"][0]
+    assert_allclose(model.imse(model.bw), expected, rtol=2e-9)
+
+
+@pytest.mark.parametrize("key", ["o", "co"])
+def test_cv_ls_criterion_ordered_np(key):
+    # The Wang-Ryzin kernel has mass at all integers.  npudensbw sums the
+    # squared density over all integers, statsmodels over the observed levels,
+    # which is the first term of the least squares criterion for a variable
+    # with this support.  The reference is this sum of np's densities.
+    model = _np_kde(_NP_UNCONDITIONAL[key])
+    loo = -model.loo_likelihood(model.bw, lambda x: x)
+    loo /= model.nobs * (model.nobs - 1)
+    expected = NP[f"udens squared {key}"][0] - 2 * loo
+    assert_allclose(model.imse(model.bw), expected, rtol=1e-10)
+    # np adds the squares at the integers that are not levels
+    assert model.imse(model.bw) < -NP[f"udens cv.ls {key}"][0]
+
+
+@pytest.mark.parametrize("key", ["co", "cu"])
+def test_cdf_discrete_np(key):
+    # The cdf of a discrete variable is the sum of the kernel estimates over
+    # the observed levels up to the evaluation point, computed here with
+    # npksum.  npudist also counts the mass of the Wang-Ryzin kernel below the
+    # lowest level (and np 0.70.5 has a wrong kernel cdf above its center, 0.7
+    # at one level above it and 0.85 at the center for bw = 0.3), and it does
+    # not support unordered variables.
+    model = _np_kde(_NP_UNCONDITIONAL[key])
+    # rtol: np's normal cdf agrees with the exact one to about 1e-10
+    assert_allclose(model.cdf(), NP[f"udist {key}"], rtol=1e-9)
+
+
+@pytest.mark.parametrize("key", list(_NP_CONDITIONAL))
+def test_conditional_pdf_np(key):
+    model = _np_kde_conditional(_NP_CONDITIONAL[key])
+    assert_allclose(model.pdf(), NP[f"cdens {key}"], rtol=1e-11)
+
+
+@pytest.mark.parametrize("key", ["c_u", "u_c", "o_c", "u_co", "o_uc"])
+def test_conditional_cdf_np(key):
+    # npcdist for the continuous dependent variable, the sum of npcdens over
+    # the observed levels for the discrete ones, see test_cdf_discrete_np
+    model = _np_kde_conditional(_NP_CONDITIONAL[key])
+    assert_allclose(model.cdf(), NP[f"cdist {key}"], rtol=1e-9)
+
+
+@pytest.mark.parametrize("key", list(_NP_CONDITIONAL))
+def test_conditional_criteria_np(key):
+    # The criteria computed from the leave-one-out densities of npcdens.  The
+    # value of cv.ls in npcdensbw differs, since it does not leave out the
+    # observation in the integrated squared density.
+    model = _np_kde_conditional(_NP_CONDITIONAL[key])
+    loglike = -model.loo_likelihood(model.bw, np.log)
+    assert_allclose(loglike, NP[f"cdens cv.ml {key}"][0], rtol=1e-11)
+    assert_allclose(model.imse(model.bw), NP[f"cdens cv.ls {key}"][0], rtol=1e-11)
+
+
+def test_normal_reference_np():
+    # npudensbw uses the constant 1.059224, (4 / 3)**0.2 rounded, in place of
+    # 1.06 and the standard deviation with ddof=1.  Its spread is the smaller of the
+    # standard deviation and robust measures, the standard deviation here.
+    data = _np_reference_data()[["x1", "x2"]].to_numpy()
+    model = KDEMultivariate(data, "cc", bw="normal_reference", rng=0)
+    nobs = data.shape[0]
+    factor = 1.059224 / 1.06 * np.sqrt(nobs / (nobs - 1))
+    assert_allclose(factor * model.bw, NP["normal-reference"], rtol=1e-10)

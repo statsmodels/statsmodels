@@ -1,0 +1,17 @@
+- ``OLSResults.el_test`` and ``AFTResults.test_beta`` find a starting intercept
+  at which weights meet a hypothesis on the slopes, or return ``inf`` when none
+  exists; ``test_joint_skew_kurt`` solves data with three distinct values
+  exactly; ``test_corr`` searches from several starts and returns ``inf`` for a
+  constant column; the AFT test warns when its Newton iteration does not
+  converge. :pr:`12442`
+- ``DescStatMV.test_corr`` keeps its precision for points near a line, where
+  it could return a statistic of about 0 for a correlation other than the
+  sample correlation, and returns ``inf`` for a correlation of 1 or -1 when the
+  data are not on a line. ``DescStatMV.ci_corr`` raises a ``ValueError`` for a
+  constant column, returns ``(1.0, 1.0)`` or ``(-1.0, -1.0)`` for points on a
+  line, and starts its default bounds at the 99% limits of Fisher's z
+  transformation, moved outward until they bracket the limits, so that it
+  finds limits beyond 0.999 or -0.999. :pr:`12442`
+- ``ANOVA.compute_ANOVA`` starts its search for the common mean at the mean of
+  the data by default (``mu_start=None``) and searches in units of its
+  standard error, so that it no longer fails for data far from 0. :pr:`12442`

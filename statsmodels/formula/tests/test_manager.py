@@ -2,6 +2,7 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -178,7 +179,7 @@ def test_get_matrices_model_spec_any_ordering(data, ordering, monkeypatch):
 
 
 def test_engine_options_err():
-    with pytest.raises(ValueError, match="Invalid formula engine option"):
+    with pytest.raises(ValueError, match="formula_engine must be one of"):
         statsmodels.formula.options.formula_engine = "unknown"
 
 
@@ -724,6 +725,102 @@ def test_get_linear_constraints_unary_minus_names(engine):
     np.testing.assert_allclose(lc.constraint_values, [[0], [-0.5]])
 
 
+SIGNS_AND_NUMBERS = [
+    # A sign after any operator
+    ("x1 + -x2 = 0", [[0, 1, -1]], [0]),
+    ("x1 = 2 * -x2", [[0, 1, 2]], [0]),
+    ("x1 = +0.7", [[0, 1, 0]], [0.7]),
+    ("x1 - -x2 = 0", [[0, 1, 1]], [0]),
+    ("x1 - - x2 = 0", [[0, 1, 1]], [0]),
+    ("x1 = +-x2", [[0, 1, 1]], [0]),
+    ("x1 = --x2", [[0, 1, -1]], [0]),
+    ("--x1 = 1", [[0, 1, 0]], [1]),
+    ("x1 = 0.7, +x2 = -0.1", [[0, 1, 0], [0, 0, 1]], [0.7, -0.1]),
+    ("x1 = -(x2 + 1)", [[0, 1, 1]], [-1]),
+    ("x1 = x2 / -2", [[0, 1, 0.5]], [0]),
+    # A sign applies to the products and quotients that follow it
+    ("x2 / -2 * 4 = x1", [[0, -1, -0.125]], [0]),
+    ("x2 / +2 * 4 = x1", [[0, -1, 0.125]], [0]),
+    ("x2 / - -2 * 4 = x1", [[0, -1, 0.125]], [0]),
+    ("x1 = 2 * -x2 * -3 + 1", [[0, 1, -6]], [1]),
+    ("x1 + -x2 * 2 = 1", [[0, 1, -2]], [1]),
+    # Numbers in scientific notation
+    ("x1 = 1e-3", [[0, 1, 0]], [0.001]),
+    ("x1 = 1e3", [[0, 1, 0]], [1000]),
+    ("x1 = 1.5E+2", [[0, 1, 0]], [150]),
+    ("x1 = .5e-3 * x2", [[0, 1, -0.0005]], [0]),
+    ("2e-1 * x1 = -1e-30", [[0, 0.2, 0]], [-1e-30]),
+    ("x1 = 2 * -1e-3 * x2", [[0, 1, 0.002]], [0]),
+    ("x1 = 0.30000000000000004e1", [[0, 1, 0]], [3.0000000000000004]),
+]
+
+
+@pytest.mark.parametrize("constraint, matrix, values", SIGNS_AND_NUMBERS)
+def test_get_linear_constraints_signs_and_numbers(engine, constraint, matrix, values):
+    # formulaic raised FormulaSyntaxError for a sign after an operator other
+    # than "=" and "," (unknown operators "+-", "*-", "=+"), and KeyError for
+    # a number in scientific notation ("1e" read as a name)
+    names = ["Intercept", "x1", "x2"]
+    lc = FormulaManager(engine=engine).get_linear_constraints(constraint, names)
+    np.testing.assert_allclose(lc.constraint_matrix, matrix, rtol=1e-15)
+    np.testing.assert_allclose(
+        lc.constraint_values, np.asarray(values, dtype=float)[:, None], rtol=1e-15
+    )
+
+
+@require_patsy
+@require_formulaic
+@pytest.mark.parametrize(
+    "constraint",
+    [case[0] for case in SIGNS_AND_NUMBERS]
+    + ["x1 = -0.7", "x1 = 0.7, -x2 = 0.1", "x1 = -2 * x2 + 1", "-x1 = 1e2"],
+)
+def test_get_linear_constraints_signs_and_numbers_engines(constraint):
+    # Both engines give the same floats
+    names = ["Intercept", "x1", "x2"]
+    lc_p = FormulaManager(engine="patsy").get_linear_constraints(constraint, names)
+    lc_f = FormulaManager(engine="formulaic").get_linear_constraints(constraint, names)
+    np.testing.assert_array_equal(lc_f.constraint_matrix, lc_p.constraint_matrix)
+    np.testing.assert_array_equal(lc_f.constraint_values, lc_p.constraint_values)
+
+
+def test_get_linear_constraints_signs_and_numbers_names(engine):
+    # Signs and numbers inside a name are part of the name
+    names = ["Intercept", "np.clip(x, -1e-3, 1)", "x.1"]
+    lc = FormulaManager(engine=engine).get_linear_constraints(
+        "np.clip(x, -1e-3, 1) = 2 * -x.1, x.1 = +1e-3", names
+    )
+    np.testing.assert_allclose(lc.constraint_matrix, [[0, 1, 2], [0, 0, 1]])
+    np.testing.assert_allclose(lc.constraint_values, [[0], [0.001]], rtol=1e-15)
+
+
+@require_formulaic
+def test_get_linear_constraints_signs_quoted_names():
+    # formulaic's quoted names keep their backticks, also a name such as 1e3
+    names = ["Intercept", "a b", "1e3", "x"]
+    lc = FormulaManager(engine="formulaic").get_linear_constraints(
+        "x = -`a b` * 2 + `1e3`, `1e3` = 1e3 * -x", names
+    )
+    np.testing.assert_allclose(lc.constraint_matrix, [[0, 2, -1, 1], [0, 0, 1, 1000]])
+    np.testing.assert_allclose(lc.constraint_values, [[0], [0]])
+
+
+@require_formulaic
+@pytest.mark.parametrize(
+    "constraint, operator",
+    [("x1 = -", "=-"), ("x1 = 2 * -", "*-"), ("x1 == x2", "=="), ("x1 = *-x2", "=*-")],
+)
+def test_get_linear_constraints_signs_invalid(constraint, operator):
+    # Invalid operators are not rewritten, and formulaic reports them
+    from formulaic.errors import FormulaSyntaxError
+
+    message = re.escape(f"Unknown operator '{operator}'")
+    with pytest.raises(FormulaSyntaxError, match=message):
+        FormulaManager(engine="formulaic").get_linear_constraints(
+            constraint, ["Intercept", "x1", "x2"]
+        )
+
+
 @pytest.mark.thread_unsafe(reason="changes the global formula engine")
 def test_t_test_wald_test_unary_minus(engine, monkeypatch):
     # String t_test and wald_test raised FormulaSyntaxError with formulaic
@@ -885,8 +982,7 @@ def test_get_term_name_slices_alt(engine, data):
     fomula = "y ~ 1 + x + z + c"
     _, rhs = mgr.get_matrices(fomula, data)
     tns = mgr.get_term_name_slices(rhs)
-    keys = ("c", "x", "z")
-    keys += ("Intercept",) if engine == "patsy" else ("1",)
+    keys = ("Intercept", "c", "x", "z")
     for key in keys:
         assert key in tns
         assert isinstance(tns[key], slice)
@@ -902,8 +998,7 @@ def test_get_term_name_alt(engine, data):
     _, rhs = mgr.get_matrices(fomula, data)
     model_spec = mgr.get_model_spec(rhs)
     terms = model_spec.terms[:]  # copy
-    names = ("Intercept",) if engine == "patsy" else ("1",)
-    names += ("c", "x", "z")
+    names = ("Intercept", "c", "x", "z")
     for term, name in zip(terms, names, strict=True):
         term_name = mgr.get_term_name(term)
         assert term_name == name, (terms, names)
@@ -921,15 +1016,24 @@ def test_is_categorical(engine, lhs, expected):
 
 
 def test_engine_options_err_message():
-    allowed = " or ".join(ENGINES)
-    with pytest.raises(ValueError, match=f"Must be {allowed}\\.$"):
+    allowed = ", ".join(f"'{engine}'" for engine in ENGINES)
+    with pytest.raises(ValueError, match=f"must be one of: {allowed}$"):
         statsmodels.formula.options.formula_engine = "unknown"
 
 
 def test_engine_options_order_err_message():
-    match = "Must be 'degree', 'sort', 'none', or 'legacy'\\.$"
+    match = "ordering must be one of: 'degree', 'sort', 'none', 'legacy'$"
     with pytest.raises(ValueError, match=match):
         statsmodels.formula.options.ordering = "unknown"
+
+
+@pytest.mark.parametrize("option", ["formula_engine", "ordering"])
+@pytest.mark.parametrize("value", [None, 1, b"sort"])
+def test_engine_options_not_a_string(option, value):
+    before = getattr(statsmodels.formula.options, option)
+    with pytest.raises(TypeError, match=f"{option} must be a string"):
+        setattr(statsmodels.formula.options, option, value)
+    assert getattr(statsmodels.formula.options, option) == before
 
 
 def test_engine_error_types(engine, data):
@@ -1134,7 +1238,7 @@ def test_engine_selection_on_import():
     assert "patsy is not installed" in results["no-patsy-env-patsy"][1]
     assert results["no-patsy-option"] == [
         "ValueError",
-        "Invalid formula engine option. Must be formulaic.",
+        "formula_engine must be one of: 'formulaic'",
     ]
     assert results["no-patsy-manager"] == [
         "ImportError",

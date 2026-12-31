@@ -5,7 +5,10 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 from contextlib import contextmanager, nullcontext
 from math import erfc, sqrt
+import os
 from pathlib import Path
+import subprocess
+import sys
 import warnings
 
 import numpy as np
@@ -108,6 +111,72 @@ def test_SquareTable_nonsquare_ndarray():
     # only a DataFrame is made square, the categories of an ndarray are unknown
     with pytest.raises(ValueError, match="table must be square"):
         ctab.SquareTable(np.ones((2, 3)))
+
+
+def test_SquareTable_nonsquare_sorted_labels():
+    # labels that can be sorted are sorted
+    df = pd.DataFrame([[1, 2], [3, 4]], index=["c", "a"], columns=["b", "a"])
+    tab = ctab.SquareTable(df, shift_zeros=False)
+    assert list(tab.table_orig.index) == ["a", "b", "c"]
+    assert list(tab.table_orig.columns) == ["a", "b", "c"]
+    assert_equal(tab.table, [[4, 3, 0], [0, 0, 0], [2, 1, 0]])
+
+
+def test_SquareTable_unsortable_labels():
+    # the union of string and integer labels could not be sorted and raised
+    # a TypeError, with a message that depended on the hash seed
+    tab = ctab.SquareTable(pd.DataFrame(np.eye(3), index=list("abc")), False)
+    labels = ["a", "b", "c", 0, 1, 2]
+    assert list(tab.table_orig.index) == labels
+    assert list(tab.table_orig.columns) == labels
+    expected = np.zeros((6, 6))
+    expected[[0, 1, 2], [3, 4, 5]] = 1
+    assert_equal(tab.table, expected)
+    # the row labels, then the column labels that are not row labels
+    df = pd.DataFrame(np.ones((2, 3)), index=["b", 1], columns=[2, "b", "a"])
+    tab = ctab.SquareTable(df, shift_zeros=False)
+    assert list(tab.table_orig.index) == ["b", 1, 2, "a"]
+    assert list(tab.table_orig.columns) == ["b", 1, 2, "a"]
+
+
+def test_Table2x2_mcnemar_unsortable_labels():
+    # the columns are put in the order of the row labels
+    df = pd.DataFrame([[5, 3], [2, 7]], index=["a", 1], columns=[1, "a"])
+    table = np.array([[3, 5], [7, 2]])
+    assert_allclose(
+        ctab.Table2x2(df).oddsratio, ctab.Table2x2(table).oddsratio, rtol=1e-14
+    )
+    res, expected = ctab.mcnemar(df), ctab.mcnemar(table)
+    assert_allclose(
+        [res.statistic, res.pvalue], [expected.statistic, expected.pvalue], rtol=1e-14
+    )
+
+
+UNSORTABLE_LABELS = """
+import numpy as np
+import pandas as pd
+import statsmodels.stats.contingency_tables as ctab
+
+df = pd.DataFrame(np.eye(3), index=list("abc"), columns=[0, "b", 2])
+print(list(ctab.SquareTable(df).table_orig.index))
+"""
+
+
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="no subprocesses in Pyodide")
+def test_SquareTable_unsortable_labels_hash_seed():
+    # the order of the labels does not depend on the hashes of strings
+    printed = []
+    for seed in ["0", "1"]:
+        proc = subprocess.run(
+            [sys.executable, "-c", UNSORTABLE_LABELS],
+            env={**os.environ, "PYTHONHASHSEED": seed},
+            capture_output=True,
+            timeout=300,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr.decode()
+        printed.append(proc.stdout.decode().strip().splitlines()[-1])
+    assert printed == ["['a', 'b', 'c', 0, 2]"] * 2
 
 
 def test_cumulative_odds():
@@ -1210,8 +1279,8 @@ def test_equal_odds_small_cells(adjust, transform):
     result = ctab.StratifiedTable(tables).test_equal_odds(adjust=adjust)
     assert_allclose(result.statistic, expected, rtol=2e-13, atol=0)
     assert_allclose(result.pvalue, erfc(sqrt(expected / 2)), rtol=2e-13)
-    assert isinstance(result.statistic, np.float64)
-    assert isinstance(result.pvalue, np.float64)
+    assert type(result.statistic) is float
+    assert type(result.pvalue) is float
     assert set(vars(result)) == {"statistic", "pvalue"}
 
 
@@ -1848,3 +1917,72 @@ def test_ordinal_association_scores_array_like(convert):
 def test_mcnemar_rejects_non_2d(table):
     with pytest.raises(ValueError, match="table must have"):
         ctab.mcnemar(table)
+
+
+def test_riskratio_pvalue_zero_se():
+    # nobody is in the second column, so the standard error is 0
+    table = ctab.Table2x2(np.array([[10, 0], [12, 0]]), shift_zeros=False)
+    assert table.log_riskratio_se == 0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        assert np.isnan(table.log_riskratio_pvalue())
+
+
+def test_scalar_statistics_are_float():
+    table = ctab.Table2x2(np.array([[10, 4], [12, 7]]))
+    for name in ("oddsratio", "log_oddsratio", "log_oddsratio_se", "riskratio"):
+        assert type(getattr(table, name)) is float, name
+
+
+# R values from results/generate_results_proportion_tests.R
+@pytest.mark.parametrize(
+    "ratio, null, pvalue_r",
+    [
+        ("oddsratio", 1, 0.009089947696295486),
+        ("oddsratio", 1.5, 0.1259520345789816),
+        ("riskratio", 1, 0.008372923517568723),
+        ("riskratio", 1.5, 0.280365182084034),
+    ],
+)
+def test_2x2_pvalue_r(ratio, null, pvalue_r):
+    # Wald tests of R glm with a binomial logit and log link, the null is an
+    # offset
+    table = ctab.Table2x2([[56, 14], [48, 32]])
+    pvalue = getattr(table, f"{ratio}_pvalue")(null)
+    assert_allclose(pvalue, pvalue_r, rtol=1e-11)
+    pvalue = getattr(table, f"log_{ratio}_pvalue")(np.log(null))
+    assert_allclose(pvalue, pvalue_r, rtol=1e-11)
+
+
+def test_2x2_estimates_r():
+    # R epitools oddsratio.wald and riskratio.wald with rev="both", standard
+    # errors from glm as in test_2x2_pvalue_r
+    table = ctab.Table2x2([[56, 14], [48, 32]])
+    assert_allclose(table.oddsratio, 2.666666666666667, rtol=1e-12)
+    assert_allclose(table.log_oddsratio_se, 0.375990754698899, rtol=1e-12)
+    ci_r = (1.276217870536434, 5.572019696074378)
+    assert_allclose(table.oddsratio_confint(), ci_r, rtol=1e-12)
+    assert_allclose(table.log_oddsratio_confint(), np.log(ci_r), rtol=1e-12)
+    assert_allclose(table.riskratio, 1.333333333333333, rtol=1e-12)
+    assert_allclose(table.log_riskratio_se, 0.1091089451179962, rtol=1e-12)
+    ci_r = (1.076626422763193, 1.651248511266387)
+    assert_allclose(table.riskratio_confint(), ci_r, rtol=1e-12)
+    ci_r = (1.114285985838695, 1.595441206630351)
+    assert_allclose(table.riskratio_confint(alpha=0.1), ci_r, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "k, bhapkar, pvalue_bhapkar, pvalue_stuart",
+    [
+        (0, 0.4731182795698924, 0.4915561011416406, 0.4927166772270877),
+        (1, 636.0276563121997, 1.558506237436136e-137, 1.184636633066431e-58),
+        (2, 15.42327497425335, 0.0004475879572153735, 0.001025727726558075),
+    ],
+)
+def test_homogeneity_r(k, bhapkar, pvalue_bhapkar, pvalue_stuart):
+    # R irr bhapkar and contingencytables Bhapkar_test_paired_cxc and
+    # Stuart_test_paired_cxc, from results/generate_results_proportion_tests.R
+    table = ctab.SquareTable(tables[k], shift_zeros=False)
+    res = table.homogeneity(method="bhapkar")
+    assert_allclose(res.statistic, bhapkar, rtol=1e-11)
+    assert_allclose(res.pvalue, pvalue_bhapkar, rtol=1e-9)
+    assert_allclose(table.homogeneity().pvalue, pvalue_stuart, rtol=1e-9)

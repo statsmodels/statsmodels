@@ -10,7 +10,7 @@ import pandas as pd
 from statsmodels.iolib.summary import Summary
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.iolib.tableformatting import fmt_params
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._validation import string_like
 
 
 class NewsResults:
@@ -863,12 +863,15 @@ class NewsResults:
         """
         return self._get_impacts()
 
-    def _get_impacts(self, key=None):
+    def _get_impacts(self, key=None, tolerance=None):
         # The impacts table. The rows of `key` (a tuple of impact dates and
         # impacted variables, as for MultiIndex.get_locs) are selected before
         # the rows within the tolerance are left out, so that a date or
         # variable whose impacts are all within the tolerance selects no rows
-        # rather than raising a KeyError
+        # rather than raising a KeyError. The default `tolerance` is that of
+        # the results, and a negative one keeps all rows.
+        if tolerance is None:
+            tolerance = self.tolerance
 
         # Summary of impacts
         impacts = pd.concat([
@@ -897,7 +900,7 @@ class NewsResults:
             impacts = impacts.iloc[impacts.index.get_locs(key)]
 
         tmp = np.abs(impacts[["impact of revisions", "impact of news"]])
-        mask = (tmp > self.tolerance).any(axis=1)
+        mask = (tmp > tolerance).any(axis=1)
 
         return impacts[mask]
 
@@ -963,11 +966,17 @@ class NewsResults:
             s[1] = np.s_[impacted_variable]
         s = tuple(s)
         impacts = self._get_impacts(key=s)
+        # The labels of a table without rows are those of the selected impacts
+        # that are within the tolerance
+        labels = impacts.index
+        if len(labels) == 0:
+            labels = self._get_impacts(key=s, tolerance=-1).index
 
         # Make the first index level the groupby level
         groupby = groupby.lower().replace("_", " ")
         if groupby == "impacted variable":
             impacts.index = impacts.index.swaplevel(1, 0)
+            labels = labels.swaplevel(1, 0)
         elif groupby != "impact date":
             raise ValueError('Invalid groupby for impacts table. Valid options'
                              ' are "impact date" or "impacted variable".'
@@ -975,14 +984,11 @@ class NewsResults:
         impacts = impacts.sort_index()
 
         # Drop the non-groupby level if there's only one value
-        tmp_index = impacts.index.remove_unused_levels()
-        k_vars = len(tmp_index.levels[1])
+        values = labels.unique(level=1)
         removed_level = None
-        if sparsify and k_vars == 1:
-            name = tmp_index.names[1]
-            value = tmp_index.levels[1][0]
-            removed_level = f"{name} = {value}"
-            impacts.index = tmp_index.droplevel(1)
+        if sparsify and len(values) == 1:
+            removed_level = f"{labels.names[1]} = {values[0]}"
+            impacts.index = impacts.index.droplevel(1)
             impacts = impacts.map(
                 lambda num: "" if pd.isna(num) else float_format % num)
             impacts = impacts.reset_index()

@@ -19,21 +19,24 @@ from scipy.signal import correlate
 from statsmodels.regression.linear_model import OLS, yule_walker
 from statsmodels.stats._results_store import ResultsStore
 from statsmodels.stats.base import LimitedIterationMixin
-from statsmodels.tools.sm_exceptions import (
-    CollinearityWarning,
-    InfeasibleTestError,
-    InterpolationWarning,
-    MissingDataError,
-    ValueWarning,
-)
-from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import (
+from statsmodels.tools._decorators import _python_scalars, _returns_python_scalars
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
     int_like,
     string_like,
 )
+from statsmodels.tools._validation.labels import _match_to_first
+from statsmodels.tools.sm_exceptions import (
+    CollinearityWarning,
+    InfeasibleTestError,
+    InterpolationWarning,
+    MissingDataError,
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
+from statsmodels.tools.tools import add_constant
 from statsmodels.tsa._bds import bds
 from statsmodels.tsa._innovations import innovations_algo, innovations_filter
 from statsmodels.tsa._lagselect import nested_lag_ols
@@ -366,7 +369,6 @@ Critical Values: {self.critical_values}
 # tests with good size and power, Econometrica, Vol 69 (6) pp 1519-1554
 # TODO: include drift keyword, only valid with regression == "c"
 # just changes the distribution of the test statistic to a t distribution
-# TODO: autolag is untested
 def adfuller(
     x,
     maxlag: int | None = None,
@@ -559,6 +561,7 @@ def adfuller(
                 )
                 resstore.autolag_results = alres
 
+            icbest = float(icbest)
             bestlag -= startlag  # convert to lag not column index
         usedlag = bestlag
     else:
@@ -584,7 +587,7 @@ def adfuller(
 
     # Get approx p-value and critical values
     pvalue = mackinnonp(adfstat, regression=regression, N=1)
-    critvalues = mackinnoncrit(N=1, regression=regression, nobs=nobs)
+    critvalues = mackinnoncrit(N=1, regression=regression, nobs=nobs).tolist()
     critvalues = {
         "1%": critvalues[0],
         "5%": critvalues[1],
@@ -613,7 +616,7 @@ def adfuller(
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object:
         return ADFullerResult(
@@ -855,7 +858,9 @@ def block_jackknife(x, statistic, n_blocks=-1):
     Examples
     --------
     >>> import numpy as np
-    >>> x = np.random.normal(size=100)
+    >>> from statsmodels.tsa.stattools import block_jackknife
+    >>> rng = np.random.default_rng(12345)
+    >>> x = rng.standard_normal(100)
     >>> theta_jack, se = block_jackknife(x, np.mean, n_blocks=10)
     """
     x = array_like(x, "x", ndim=1)
@@ -1007,6 +1012,18 @@ class AcfResult(NamedTuple):
     pvalues: np.ndarray | None
 
 
+def _rescale_for_correlation(x):
+    """Avoid overflow in lag products without changing correlation units."""
+    # A centered FFT coefficient can be as large as 2 * n * max(abs(x)).
+    # Ignore NaNs here so acovf can still apply its missing-data policy.
+    peak = np.fmax.reduce(np.abs(x), axis=None, initial=0.0)
+    limit = np.sqrt(np.finfo(float).max) / (2 * max(x.size, 1))
+    if np.isfinite(peak) and peak > limit:
+        # A power of two preserves small differences between large values.
+        return np.ldexp(x, -np.frexp(peak)[1])
+    return x
+
+
 def acf(
     x,
     adjusted=False,
@@ -1149,6 +1166,8 @@ def acf(
 
        Returns 1.0 for lag 0 and NaN for lags 1 and higher when `x` is
        constant.
+       Large finite values are rescaled before computing autocorrelations
+       to avoid overflow.
 
     References
     ----------
@@ -1194,6 +1213,7 @@ def acf(
             f"({nobs}), got {nlags}"
         )
 
+    x = _rescale_for_correlation(x)
     avf = acovf(x, adjusted=adjusted, demean=True, fft=fft, missing=missing)
     with np.errstate(invalid="ignore", divide="ignore"):
         acf = avf[: nlags + 1] / avf[0]
@@ -1239,7 +1259,7 @@ def acf(
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or same_arity_as_legacy:
         return AcfResult(acf, confint, qstat_vals, pvalue)
@@ -1885,7 +1905,18 @@ def ccovf(x, y, adjusted=True, demean=True, fft=True):
         is the covariance between {x[k], x[k+1], ..., x[n]} and
         {y[0], y[1], ..., y[m-k]}, where n and m are the lengths of x and y,
         respectively.
+
+    Notes
+    -----
+    .. deprecated:: 0.16.0
+
+       Series `x` and `y` are paired by position, with a
+       ``LabelMatchingWarning`` where matching them by label would change
+       the result. After statsmodels 0.18 is released, the index of `y` is
+       matched to the index of `x`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
     """
+    (y,) = _match_to_first(x, y, names=["x", "y"], func="ccovf").arrays
     x = array_like(x, "x", ndim=1)
     y = array_like(y, "y", ndim=1)
     adjusted = bool_like(adjusted, "adjusted")
@@ -2017,12 +2048,23 @@ def ccf(
     .. versionchanged:: 0.16.0
 
        Returns NaN when either series is constant.
+       Large finite values in either series are rescaled before computing
+       cross-correlations to avoid overflow.
+
+    .. deprecated:: 0.16.0
+
+       Series `x` and `y` are paired by position, with a
+       ``LabelMatchingWarning`` where matching them by label would change
+       the result. After statsmodels 0.18 is released, the index of `y` is
+       matched to the index of `x`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
 
     References
     ----------
     .. [1] Brockwell and Davis, 2016. Introduction to Time Series and
        Forecasting, 3rd edition, p. 242.
     """
+    (y,) = _match_to_first(x, y, names=["x", "y"], func="ccf").arrays
     x = array_like(x, "x", ndim=1)
     y = array_like(y, "y", ndim=1)
     adjusted = bool_like(adjusted, "adjusted")
@@ -2042,6 +2084,8 @@ def ccf(
     if alpha is not None and not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
+    x = _rescale_for_correlation(x)
+    y = _rescale_for_correlation(y)
     x_valid = x[~np.isnan(x)]
     y_valid = y[~np.isnan(y)]
     is_constant = (x_valid.size > 0 and np.ptp(x_valid) == 0) or (
@@ -2365,6 +2409,14 @@ def pccf(
     The confidence intervals use the asymptotic standard deviation
     1/sqrt(n), following Wei (2006, Section 11.2) [1]_.
 
+    .. deprecated:: 0.16.0
+
+       Series `x` and `y` are paired by position, with a
+       ``LabelMatchingWarning`` where matching them by label would change
+       the result. After statsmodels 0.18 is released, the index of `y` is
+       matched to the index of `x`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
+
     References
     ----------
     .. [1] Wei, W. W. S. (2006). Time Series Analysis:
@@ -2392,6 +2444,7 @@ def pccf(
     >>> result_with_ci.confint.shape
     (5, 2)
     """
+    (y,) = _match_to_first(x, y, names=["x", "y"], func="pccf").arrays
     x = array_like(x, "x", ndim=1)
     y = array_like(y, "y", ndim=1)
     nlags = int_like(nlags, "nlags", optional=True)
@@ -2450,7 +2503,6 @@ def pccf(
 
 
 # moved from sandbox.tsa.examples.try_ld_nitime, via nitime
-# TODO: check what to return, for testing and trying out returns everything
 class LevinsonDurbinResult(NamedTuple):
     """
     Result of :func:`levinson_durbin`.
@@ -2479,6 +2531,7 @@ class LevinsonDurbinResult(NamedTuple):
     phi: np.ndarray
 
 
+@_returns_python_scalars
 def levinson_durbin(s, nlags=10, isacov=False):
     """
     Levinson-Durbin recursion for autoregressive processes
@@ -2665,6 +2718,7 @@ class BreakvarHeteroskedasticityResult(NamedTuple):
     pvalue: float | np.ndarray
 
 
+@_returns_python_scalars
 def breakvar_heteroskedasticity_test(
     resid, subset_length=1 / 3, alternative="two-sided", use_f=True
 ):
@@ -2765,9 +2819,7 @@ def breakvar_heteroskedasticity_test(
         },
         removed_after="0.17",
     )
-    squared_resid = array_like(resid, "resid") ** 2
-    if squared_resid.ndim == 1:
-        squared_resid = squared_resid.reshape(-1, 1)
+    squared_resid = array_like(resid, "resid", mindim=2) ** 2
     nobs = len(resid)
 
     length = float_like(subset_length, "subset_length")
@@ -2790,7 +2842,7 @@ def breakvar_heteroskedasticity_test(
                 f"Later subset of data for variable {i:d}"
                 " has too few non-missing observations to"
                 " calculate test statistic.",
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             numer_squared_sum[i] = np.nan
 
@@ -2803,7 +2855,7 @@ def breakvar_heteroskedasticity_test(
                 f"Early subset of data for variable {i:d}"
                 " has too few non-missing observations to"
                 " calculate test statistic.",
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             denom_squared_sum[i] = np.nan
 
@@ -2958,7 +3010,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
             raise ValueError(
                 "maxlag must be a non-empty list containing only positive integers"
             )
-        maxlag = lags.max()
+        maxlag = int(lags.max())
 
     nobs = x.shape[0]
     if nobs <= 3 * maxlag + int(addconst):
@@ -2972,7 +3024,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
 
     resli = {}
 
-    for mlg in lags:
+    for mlg in lags.tolist():
         result = {}
         mxlg = mlg
 
@@ -3054,6 +3106,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
             ftres.df_num,
         )
 
+        result = {key: _python_scalars(val) for key, val in result.items()}
         resli[mxlg] = (result, [res2down, res2djoint, rconstr])
 
     return resli
@@ -3182,6 +3235,14 @@ def coint(
     Auxiliary regressions. Not implemented yet, currently assumes no nans
     and no gaps in time series.
 
+    .. deprecated:: 0.16.0
+
+       A Series `y0` and a Series or DataFrame `y1` are paired by position,
+       with a ``LabelMatchingWarning`` where matching them by label would
+       change the result. After statsmodels 0.18 is released, the index of
+       `y1` is matched to the index of `y0`, as it is now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
+
     References
     ----------
     .. [1] MacKinnon, J.G. 1994  "Approximate Asymptotic Distribution Functions
@@ -3191,6 +3252,7 @@ def coint(
        Queen's University, Dept of Economics Working Papers 1227.
        http://ideas.repec.org/p/qed/wpaper/1227.html
     """
+    (y1,) = _match_to_first(y0, y1, names=["y0", "y1"], func="coint").arrays
     y0 = array_like(y0, "y0")
     y1 = array_like(y1, "y1", ndim=2)
     trend = string_like(trend, "trend", options=("c", "n", "ct", "ctt"))
@@ -3207,7 +3269,7 @@ def coint(
             "CointResult. Remove the return_results argument to silence "
             "this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     nobs, k_vars = y1.shape
@@ -3233,7 +3295,7 @@ def coint(
             "y0 and y1 are (almost) perfectly colinear."
             "Cointegration test is not reliable in this case.",
             CollinearityWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         # Edge case where series are too similar
         res_adf = (-np.inf,)
@@ -3580,6 +3642,15 @@ def diebold_mariano_test(
        long-run variance is not positive, which only happens with
        ``kernel="uniform"``.
 
+    .. deprecated:: 0.16.0
+
+       Series `y`, `forecast_a` and `forecast_b` are paired by position,
+       with a ``LabelMatchingWarning`` where matching them by label would
+       change the result. After statsmodels 0.18 is released, the indexes
+       of the forecasts are matched to the index of `y`, as they are now
+       with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     References
     ----------
 
@@ -3610,9 +3681,17 @@ def diebold_mariano_test(
     ...     return ratio - np.log(ratio) - 1
 
     >>> res = diebold_mariano_test(y, forecast_a, forecast_b, criterion=qlike)
-    >>> res.statistic, res.pvalue  # doctest: +SKIP
+    >>> print(f"{res.statistic:.3f}, {res.pvalue:.2e}")
+    4.073, 4.64e-05
     """
 
+    forecast_a, forecast_b = _match_to_first(
+        y,
+        forecast_a,
+        forecast_b,
+        names=["y", "forecast_a", "forecast_b"],
+        func="diebold_mariano_test",
+    ).arrays
     y = array_like(y, "y", ndim=1, dtype=float)
     forecast_a = array_like(forecast_a, "forecast_a", ndim=1, dtype=float)
     forecast_b = array_like(forecast_b, "forecast_b", ndim=1, dtype=float)
@@ -3868,6 +3947,15 @@ def clark_west_test(
     :math:`\\sqrt{T / (T - 1)}`, since the HAC estimator divides by
     :math:`T`.
 
+    .. deprecated:: 0.16.0
+
+       Series `y`, `forecast_restricted` and `forecast_unrestricted` are
+       paired by position, with a ``LabelMatchingWarning`` where matching
+       them by label would change the result. After statsmodels 0.18 is
+       released, the indexes of the forecasts are matched to the index of
+       `y`, as they are now with the option ``future.match_labels`` (see
+       :ref:`labelled_inputs`).
+
     References
     ----------
     .. [1] Clark, Todd E., and Kenneth D. West. "Approximately normal tests
@@ -3904,6 +3992,13 @@ def clark_west_test(
     >>> print(f"{dm.statistic:.3f}, {dm.pvalue:.4f}")
     1.251, 0.1056
     """
+    forecast_restricted, forecast_unrestricted = _match_to_first(
+        y,
+        forecast_restricted,
+        forecast_unrestricted,
+        names=["y", "forecast_restricted", "forecast_unrestricted"],
+        func="clark_west_test",
+    ).arrays
     y = array_like(y, "y", ndim=1, dtype=float)
     forecast_restricted = array_like(
         forecast_restricted, "forecast_restricted", ndim=1, dtype=float
@@ -4023,6 +4118,7 @@ Critical Values: {self.critical_values}
 """
 
 
+@_returns_python_scalars
 def kpss(
     x,
     regression: Literal["c", "ct"] = "c",
@@ -4213,13 +4309,13 @@ def kpss(
         warnings.warn(
             warn_msg.format(direction="smaller"),
             InterpolationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     elif p_value == pvals[0]:
         warnings.warn(
             warn_msg.format(direction="greater"),
             InterpolationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     crit_dict = {"10%": crit[0], "5%": crit[1], "2.5%": crit[2], "1%": crit[3]}
@@ -4245,7 +4341,7 @@ def kpss(
             "result_object=True to switch now, or result_object=False "
             "to keep the current behavior and silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object:
         return KPSSResult(kpss_stat, p_value, nlags, crit_dict, rstore)
@@ -4361,6 +4457,7 @@ Critical Values: {self.critical_values}
 """
 
 
+@_returns_python_scalars
 def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
     """
     Range unit-root test for stationarity
@@ -4517,14 +4614,14 @@ look-up table. The actual p-value is {direction} than the p-value returned.
         warnings.warn(
             warn_msg.format(direction=direction),
             InterpolationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     crit_dict = {
-        "10%": inter_crit[0, 3],
-        "5%": inter_crit[0, 2],
-        "2.5%": inter_crit[0, 1],
-        "1%": inter_crit[0, 0],
+        "10%": float(inter_crit[0, 3]),
+        "5%": float(inter_crit[0, 2]),
+        "2.5%": float(inter_crit[0, 1]),
+        "1%": float(inter_crit[0, 0]),
     }
 
     if store:
@@ -4546,7 +4643,7 @@ look-up table. The actual p-value is {direction} than the p-value returned.
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object:
         return RURResult(rur_stat, p_value, crit_dict, rstore)
@@ -4756,7 +4853,7 @@ class ZivotAndrewsUnitRoot:
         # ZA cv table contains quantiles multiplied by 100
         pvalue = np.interp(stat, stats, pcnts) / 100.0
         cv = [1.0, 5.0, 10.0]
-        crit_value = np.interp(cv, pcnts, stats)
+        crit_value = np.interp(cv, pcnts, stats).tolist()
         cvdict = {
             "1%": crit_value[0],
             "5%": crit_value[1],
@@ -5022,6 +5119,7 @@ class ZivotAndrewsUnitRoot:
         df_resid = nreg - (k_fixed + ndummy + 1)
         return r_level_endog / np.sqrt(ssr / df_resid)
 
+    @_returns_python_scalars
     def run(self, x, trim=0.15, maxlag=None, regression="c", autolag="AIC"):
         """
         Zivot-Andrews structural-break unit-root test

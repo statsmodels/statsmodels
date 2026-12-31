@@ -22,7 +22,9 @@ import warnings
 import numpy as np
 from scipy import stats
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def distance_indicators(x, epsilon=None, distance=1.5):
@@ -76,7 +78,7 @@ def distance_indicators(x, epsilon=None, distance=1.5):
             f"x must be 1-D. Passing an array with {x.ndim} dimensions is "
             f"deprecated. {future}",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     if epsilon is not None and epsilon <= 0:
@@ -197,6 +199,7 @@ def _var(indicators, max_dim):
     return variances, k
 
 
+@_returns_python_scalars
 def bds(x, max_dim=2, epsilon=None, distance=1.5):
     """
     BDS Test Statistic for Independence of a Time Series
@@ -217,10 +220,14 @@ def bds(x, max_dim=2, epsilon=None, distance=1.5):
 
     Returns
     -------
-    bds_stat : ndarray
+    bds_stat : float or ndarray
         The BDS statistic for each embedding dimension 2, ..., max_dim, of
-        shape (max_dim - 1,). It is 0-dimensional if max_dim is 2.
-    pvalue : ndarray
+        shape (max_dim - 1,). It is a float if max_dim is 2.
+
+        .. versionchanged:: 0.16.0
+
+           A float if max_dim is 2. It was a 0-dimensional array.
+    pvalue : float or ndarray
         The p-values associated with the BDS statistic, of the same shape
         as ``bds_stat``.
 

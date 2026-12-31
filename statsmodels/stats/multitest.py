@@ -12,7 +12,7 @@ from typing import NamedTuple
 import numpy as np
 
 from statsmodels.stats._knockoff import RegressionFDR
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation.validation import _to_float
 
 __all__ = [
     "LocalFDRCorrectionResult",
@@ -25,7 +25,8 @@ __all__ = [
     "multipletests",
 ]
 
-from statsmodels.tools.validation import (
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
@@ -91,6 +92,7 @@ for _alias_sub_list in _alias_list:
         multitest_alias[_alias] = _formal_name
 
 
+@_returns_python_scalars
 def multipletests(
     pvals, alpha=0.05, method="hs", maxiter=1, is_sorted=False, returnsorted=False
 ):
@@ -584,7 +586,7 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     P-values of exactly 0 are an atom of the empirical distribution
     function. Their tail and local false discovery rates are 0, and the
     LCM starts at the proportion of p-values that are 0 and is fitted to
-    the positive p-values, as ``grenander`` in the R package fdrtool does.
+    the positive p-values.
 
     This method assumes that the p-values are independent, are uniformly
     distributed under the null, and have non-increasing densities under
@@ -592,20 +594,20 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
 
     References
     ----------
-    .. [*] U Grenander (1956). On the theory of mortality measurement: part
+    .. [1] U Grenander (1956). On the theory of mortality measurement: part
        II. Scandinavian Actuarial Journal, 39, 125-153.
 
-    .. [*] B Efron, R Tibshirani, J D Storey, and V Tusher (2001). Empirical
+    .. [2] B Efron, R Tibshirani, J D Storey, and V Tusher (2001). Empirical
        Bayes analysis of a microarray experiment. Journal of the American
        Statistical Association, 96:456, 1151-1160.
 
-    .. [*] B Efron (2007). Size, Power and False Discovery Rates. The
+    .. [3] B Efron (2007). Size, Power and False Discovery Rates. The
        Annals of Statistics, 35:4, 1351-1377.
 
-    .. [*] K Strimmer (2008). A unified approach to false discovery rate
+    .. [4] K Strimmer (2008). A unified approach to false discovery rate
        estimation. BMC Bioinformatics, 9, 303.
 
-    .. [*] J A Soloff, D Xiang, and W Fithian (2024). The edge of
+    .. [5] J A Soloff, D Xiang, and W Fithian (2024). The edge of
        discovery: Controlling the local false discovery rate at the
        margin. The Annals of Statistics, 52:2, 580-601.
 
@@ -613,7 +615,8 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     --------
     >>> from statsmodels.stats.multitest import local_fdr_correction
     >>> import numpy as np
-    >>> pvals = np.random.rand(30)
+    >>> rng = np.random.default_rng(12345)
+    >>> pvals = rng.random(30)
     >>> lfdr = local_fdr_correction(pvals).lfdr
     """
     from scipy.optimize import isotonic_regression
@@ -679,6 +682,7 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     return LocalFDRCorrectionResult(fdr=fdr, lfdr=lfdr)
 
 
+@_returns_python_scalars
 def fdrcorrection_twostage(
     pvals, alpha=0.05, method="bky", maxiter=1, iter=None, is_sorted=False
 ):
@@ -885,7 +889,7 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
 
     References
     ----------
-    .. [*] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
+    .. [1] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
        Model.  Statistical Science 23:1, 1-22.
 
     Examples
@@ -894,7 +898,8 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
 
     >>> from statsmodels.stats.multitest import local_fdr
     >>> import numpy as np
-    >>> zscores = np.random.randn(30)
+    >>> rng = np.random.default_rng(12345)
+    >>> zscores = rng.standard_normal(30)
     >>> fdr = local_fdr(zscores)
 
     Use a Gaussian null distribution estimated from the data:
@@ -1009,7 +1014,7 @@ class NullDistribution:
 
     References
     ----------
-    .. [*] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
+    .. [1] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
        Model.  Statistical Science 23:1, 1-22.
 
     Notes
@@ -1111,11 +1116,12 @@ class NullDistribution:
         mz = minimize(fun, np.r_[0.0, 0, 3], method="Nelder-Mead")
         mean, sd, prob = xform(mz["x"])
 
-        self.mean = mean
-        self.sd = sd
-        self.null_proportion = prob
+        self.mean = float(mean)
+        self.sd = float(sd)
+        self.null_proportion = float(prob)
 
     # The fitted null density function
+    @_returns_python_scalars
     def pdf(self, zscores):
         """
         Evaluates the fitted empirical null Z-score density
@@ -1133,5 +1139,5 @@ class NullDistribution:
             points.
         """
 
-        zval = (zscores - self.mean) / self.sd
+        zval = np.subtract(zscores, self.mean) / self.sd
         return np.exp(-0.5 * zval**2 - np.log(self.sd) - 0.5 * np.log(2 * np.pi))

@@ -1,0 +1,7 @@
+- ``linear_reset`` tested powers that are linear combinations of ``exog`` and
+  of other powers, such as the cube of a regressor with 3 values, so that the
+  result could depend on the units of the data. These powers are now left out,
+  which changes the statistic, the p-value and the degrees of freedom. A model
+  with only dummy variables, where there is nothing to test, now raises a
+  ``ValueError``. ``test_type="princomp"`` no longer raises a ``TypeError``
+  for a model with an implicit constant. :pr:`12818`

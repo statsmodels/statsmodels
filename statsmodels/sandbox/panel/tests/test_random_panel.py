@@ -230,7 +230,11 @@ def test_fit_iterative_repeated_call():
     assert not np.allclose(res_a.params, res_b.params, rtol=1e-10, atol=0)
     npt.assert_allclose(res_b.params, expected.params, rtol=1e-10)
     npt.assert_allclose(res_b.bse, expected.bse, rtol=1e-10)
-    npt.assert_allclose(mod.pinv_wexog, np.linalg.pinv(mod.wexog))
+    expected_pinv = np.linalg.pinv(mod.wexog)
+    # atol: entries that are zero in exact arithmetic are rounding errors
+    npt.assert_allclose(
+        mod.pinv_wexog, expected_pinv, atol=1e-13 * np.abs(expected_pinv).max()
+    )
 
 
 @pytest.fixture(scope="module")

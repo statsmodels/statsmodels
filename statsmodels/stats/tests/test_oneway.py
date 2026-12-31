@@ -5,7 +5,10 @@ Author: Josef Perktold
 License: BSD-3
 
 """
+from statsmodels.compat.python import PYTHON_IMPL_WASM
+from statsmodels.compat.scipy import SP_LT_115
 
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -37,6 +40,15 @@ from statsmodels.stats.oneway import (
 )
 import statsmodels.stats.power as smpwr
 from statsmodels.stats.robust_compare import scale_transform
+
+# Reference values from R, see results/generate_results_oneway.R
+R_ONEWAY = {
+    case: dict(zip(table["name"], table["value"], strict=True))
+    for case, table in pd.read_csv(
+        Path(__file__).parent / "results" / "results_oneway.csv",
+        float_precision="round_trip",
+    ).groupby("case")
+}
 
 
 def test_oneway_effectsize():
@@ -92,15 +104,14 @@ def test_effectsize_power():
 
     # example unequal sample sizes
     nobs = np.array([15, 9, 9])
-    kwds["nobs"] = nobs
     es = effectsize_oneway(means, vars_, nobs, use_var="equal", ddof_between=0)
     es = np.sqrt(es)
-    kwds["effect_size"] = es
+    kwds_.update(effect_size=es, nobs=nobs.sum())
     p = FTestAnovaPower().power(**kwds_)
 
     res_pow = 0.8297
     res_es = 0.590
-    assert_allclose(p, res_pow, atol=0.005)  # lower than print precision
+    assert_allclose(p, res_pow, atol=0.0001)
     assert_allclose(es, res_es, atol=0.0006)
 
 
@@ -347,14 +358,14 @@ class TestOnewayEquivalenc:
         res = equivalence_oneway_generic(
             f, n_groups, nobs.sum(), eps, res0.df, alpha=0.05, margin_type="wellek"
         )
-        assert_allclose(res.pvalue, 0.0083, atol=0.001)
+        assert_allclose(res.pvalue, 0.0083, atol=5e-5)
         assert_equal(res.df, [3, 46])
 
         # the agreement for f-stat looks too low
         assert_allclose(f, 0.0926, atol=0.0006)
 
         res = equivalence_oneway(self.data, eps, use_var="equal", margin_type="wellek")
-        assert_allclose(res.pvalue, 0.0083, atol=0.001)
+        assert_allclose(res.pvalue, 0.0083, atol=5e-5)
         assert_equal(res.df, [3, 46])
 
     def test_equivalence_welch(self):
@@ -382,13 +393,13 @@ class TestOnewayEquivalenc:
         res = equivalence_oneway(
             self.data, eps, use_var="unequal", margin_type="wellek"
         )
-        assert_allclose(res.pvalue, 0.0110, atol=1e-4)
+        assert_allclose(res.pvalue, 0.0110, atol=5e-5)
         assert_allclose(res.df, [3.0, 22.6536], atol=0.0006)
         assert_allclose(res.f_stat, 0.1102, atol=1e-4)  # 0.007)
 
         # check post-hoc power, JS p. 6
         pow_ = _power_equivalence_oneway_emp(f_stat, n_groups, nobs, eps, res0.df)
-        assert_allclose(pow_, 0.1552, atol=0.007)
+        assert_allclose(pow_, 0.1552, atol=5e-5)
 
         pow_ = power_equivalence_oneway(
             eps,
@@ -418,6 +429,12 @@ class TestOnewayEquivalenc:
         )
         assert_allclose(pow_, 0.1552, atol=0.007)
         assert_allclose(es_w0, es_w, atol=0.007)
+        # the paper uses the Welch df and the statistic without the Welch
+        # correction, the default df is nobs_t - n_groups
+        pow_ = power_equivalence_oneway(
+            es_w, eps, nobs_t, n_groups=n_groups, df=res0.df, margin_type="wellek"
+        )
+        assert_allclose(pow_, 0.1552, atol=5e-5)
 
         margin = wellek_to_f2(eps, n_groups)
         pow_ = power_equivalence_oneway(
@@ -786,6 +803,136 @@ class TestOnewayScale:
         res2 = smo.equivalence_scale_oneway(samples, 0.5, method="unequal")
         assert_allclose(res.pvalue, res2.pvalue, rtol=1e-13)
         assert_allclose(res.statistic, res2.statistic, rtol=1e-13)
+
+
+# ncfdtr of SciPy 1.14 is less accurate
+NCF_RTOL = 5e-5 if PYTHON_IMPL_WASM or SP_LT_115 else 2e-7
+
+
+def _assert_anova_r(res, case):
+    expected = [R_ONEWAY[case][k] for k in ("statistic", "df1", "df2", "pvalue")]
+    assert_allclose([res.statistic, *res.df, res.pvalue], expected, rtol=1e-12)
+
+
+def _assert_equivalence_r(res, case):
+    expected = R_ONEWAY[case]
+    assert_allclose(res.statistic, expected["statistic"], rtol=1e-12)
+    assert_allclose(res.df, [expected["df1"], expected["df2"]], rtol=1e-12)
+    # noncentral pf and qf of R have an absolute error of about 1e-9, which
+    # are up to 5e-8 relative. effectsize is not compared.
+    expected = [expected[k] for k in ("eq_pvalue", "eq_crit_f", "eq_power_zero")]
+    assert_allclose([res.pvalue, res.crit_f, res.power_zero], expected, rtol=NCF_RTOL)
+
+
+@pytest.mark.parametrize(
+    "method, use_var, welch_correction",
+    [
+        ("unequal", "unequal", True),
+        ("uncorrected", "unequal", False),
+        ("equal", "equal", True),
+        ("bf", "bf", True),
+    ],
+)
+@pytest.mark.parametrize(
+    "case, trim_frac", [("means", 0), ("means_trim", 0.2), ("scale3", 0)]
+)
+def test_anova_equivalence_r(case, trim_frac, method, use_var, welch_correction):
+    cls = TestOnewayScale if case == "scale3" else TestOnewayEquivalenc
+    cls.setup_class()
+    kwds = {
+        "use_var": use_var,
+        "welch_correction": welch_correction,
+        "trim_frac": trim_frac,
+    }
+    case = f"{case}_{method}"
+    res = anova_oneway(cls.data, **kwds)
+    _assert_anova_r(res, case)
+    # margin_type="f2" is the default
+    _assert_equivalence_r(equivalence_oneway(cls.data, 0.1, **kwds), case)
+    if trim_frac == 0:
+        kwds.pop("trim_frac")
+        res = anova_generic(cls.means, cls.stds**2, cls.nobs, **kwds)
+        _assert_anova_r(res, case)
+        res = equivalence_oneway_generic(
+            res.statistic, cls.n_groups, cls.nobs, 0.1, res.df
+        )
+        _assert_equivalence_r(res, case)
+
+
+def test_anova_trimmed_t1way():
+    TestOnewayEquivalenc.setup_class()
+    res = anova_oneway(TestOnewayEquivalenc.data, use_var="unequal", trim_frac=0.2)
+    _assert_anova_r(res, "means_t1way")
+
+
+@pytest.mark.parametrize("method", ["unequal", "equal", "bf"])
+@pytest.mark.parametrize("transform", ["abs", "square"])
+@pytest.mark.parametrize("center", ["median", "mean", "trimmed"])
+def test_scale_oneway_r(center, transform, method):
+    TestOnewayScale.setup_class()
+    kwds = {
+        "method": method,
+        "center": center,
+        "transform": transform,
+        "trim_frac_mean": 0.2,
+    }
+    case = f"{center}_{transform}_{method}"
+    _assert_anova_r(smo.test_scale_oneway(TestOnewayScale.data, **kwds), case)
+    res = smo.equivalence_scale_oneway(TestOnewayScale.data, 0.1, **kwds)
+    _assert_equivalence_r(res, case)
+
+
+@pytest.mark.parametrize("method", ["unequal", "equal", "bf"])
+def test_scale_oneway_trim_anova_r(method):
+    TestOnewayScale.setup_class()
+    data = TestOnewayScale.data
+    case = f"median_abs_trim_{method}"
+    res = smo.test_scale_oneway(data, method=method, trim_frac_anova=0.1)
+    _assert_anova_r(res, case)
+    if method == "unequal":
+        _assert_anova_r(res, "median_abs_t1way")
+    res = smo.equivalence_scale_oneway(data, 0.1, method=method, trim_frac_anova=0.1)
+    _assert_equivalence_r(res, case)
+
+
+@pytest.mark.parametrize("use_var", ["unequal", "equal", "bf"])
+def test_effectsize_oneway_r(use_var):
+    means = np.array([-0.5, 0, 0, 0.5])
+    vars_ = np.arange(1, 5)
+    nobs = np.array([10, 12, 13, 15])
+    expected = R_ONEWAY["effectsize"]
+    f2 = effectsize_oneway(means, vars_, nobs, use_var=use_var)
+    assert_allclose(f2, expected[use_var], rtol=1e-12)
+    if use_var == "equal":
+        # with ddof_between = k_groups, f2 is ssr_between / ssr_within
+        f2 = effectsize_oneway(means, vars_, nobs, use_var=use_var, ddof_between=4)
+        assert_allclose(f2, expected["equal_ddof"], rtol=1e-12)
+    else:
+        # The power is an approximation, here with a relative error of 3% for
+        # Welch and 2% for "bf". The standard error of the 20,000 simulated
+        # tests is 0.7% and 0.9%.
+        power = smpwr.FTestAnovaPower().power(np.sqrt(f2), 100, 0.05, k_groups=4)
+        assert_allclose(power, R_ONEWAY["power_sim"][use_var], rtol=0.05)
+
+
+@pytest.mark.parametrize("nobs", [None, 80, 100])
+def test_confint_effectsize_nobs_r(nobs):
+    # The interval for the population omega squared, nc / (nc + nobs), of
+    # Steiger (2004) and MBESS::ci.omega2 is the attribute eta2.
+    # The default nobs is df1 + df2 + 1 = 80.
+    res = confint_effectsize_oneway(5, (3, 76), nobs=nobs)
+    expected = R_ONEWAY[f"ci_omega2_{nobs or 80}"]
+    # scipy.special.ncfdtrinc is only accurate to about 5e-5
+    assert_allclose(res.eta2, [expected["lower"], expected["upper"]], rtol=1e-4)
+
+
+@pytest.mark.parametrize("df2", [57, 30.5])
+def test_power_equivalence_oneway_r(df2):
+    expected = R_ONEWAY[f"power_equivalence_{df2:g}"]
+    # rtol, see _assert_equivalence_r
+    for f2_alt, name in [(0.02, "power"), (0, "power_zero")]:
+        power = power_equivalence_oneway(f2_alt, 0.1, 60, df=(2, df2))
+        assert_allclose(power, expected[name], rtol=NCF_RTOL)
 
 
 class TestOnewayOLS:

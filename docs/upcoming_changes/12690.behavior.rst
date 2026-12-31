@@ -1,0 +1,5 @@
+- The two-sample ``proportions_ztest`` with a nonzero ``value`` uses the
+  variances of the two samples. It used that of the pooled samples, which is
+  only valid if the proportions are equal under the null hypothesis. The
+  two-sample ``proportions_ztost`` changes in the same way, and raises a
+  ``ValueError`` if ``prop_var`` is "limits" or "null". :pr:`12690`

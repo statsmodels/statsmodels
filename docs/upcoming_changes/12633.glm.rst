@@ -1,0 +1,6 @@
+- ``fit`` of ``HurdleCountModel`` with ``"negbin"`` and of
+  ``TruncatedLFNegativeBinomialP`` no longer returns a negative ``alpha`` with
+  a log-likelihood of nan. It optimizes over log(alpha), unless ``method`` is
+  "newton" or "ncg", and returns the Poisson estimate with ``alpha = 0`` if
+  that is the maximum. The standard error of ``alpha`` is then nan.
+  :pr:`12633`

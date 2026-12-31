@@ -20,15 +20,17 @@ from typing import NamedTuple
 import warnings
 
 import numpy as np
+import pandas as pd
 from scipy import integrate, optimize, special
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
+    match_by_labels,
     string_like,
 )
 
@@ -254,13 +256,16 @@ class KDEUnivariate:
 
     >>> nobs = 300
     >>> rng = np.random.default_rng(1234)
-    >>> dens = sm.nonparametric.KDEUnivariate(rng.normal(size=nobs))
-    >>> dens.fit()
-    >>> plt.plot(dens.cdf)
+    >>> dens = sm.nonparametric.KDEUnivariate(rng.normal(size=nobs)).fit()
+    >>> lines = plt.plot(dens.cdf)
     >>> plt.show()
     """
 
     def __init__(self, endog):
+        # The index of endog, to which the weights of fit are matched
+        self._endog_index = None
+        if isinstance(endog, (pd.Series, pd.DataFrame)):
+            self._endog_index = endog.index
         self.endog = array_like(endog, "endog", ndim=1, contiguous=True)
 
     def fit(
@@ -340,6 +345,15 @@ class KDEUnivariate:
                Weights in a single column are flattened; they gave a 2-d
                density and wrong values from `evaluate`. Weights with more
                than one column raise ``ValueError``.
+
+            .. deprecated:: 0.16.0
+
+               A Series `weights` is paired with the observations of
+               `endog` by position, with a ``LabelMatchingWarning`` where
+               matching it by label would change the result. After
+               statsmodels 0.18 is released, its index is matched to the
+               index of `endog`, as it is now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
         gridsize : int, optional
             The number of grid points. If None, max(nobs, 512) is used with
             FFT and max(nobs, 50) without. With FFT, the number is rounded up
@@ -374,6 +388,17 @@ class KDEUnivariate:
                 bw = float_like(bw, "bw")
                 if not bw > 0:
                     raise ValueError(f"bw must be positive, got {bw}")
+        # The weights are those of the observations of endog
+        index = getattr(self, "_endog_index", None)
+        if index is not None and len(index) != len(self.endog):
+            index = None
+        weights = match_by_labels(
+            weights,
+            names=["weights"],
+            func="KDEUnivariate.fit",
+            reference=index,
+            reference_name="endog.index",
+        ).arrays[0]
         weights = array_like(weights, "weights", ndim=1, optional=True)
         clip = array_like(clip, "clip", shape=(2,))
 
@@ -572,7 +597,7 @@ class KDEUnivariate:
         if probabilities is not None:
             return probabilities
         kern = self.kernel
-        if kern.domain is None:  # TODO: test for grid point at domain bound
+        if kern.domain is None:
             a = -np.inf
         else:
             # lowest point with a positive density, in the units of the data
@@ -640,10 +665,14 @@ class KDEUnivariate:
             # the observations, in the units of the data
             a = endog.min() + kern.domain[0] * kern.h
             b = endog.max() + kern.domain[1] * kern.h
+            pieces = [(a, b)]
         else:
-            a, b = -np.inf, np.inf
+            # quad over (-inf, inf) samples near 0 and misses a density far
+            # from it, so integrate the range of the data and the two tails
+            lo, hi = endog.min(), endog.max()
+            pieces = [(-np.inf, lo), (lo, hi), (hi, np.inf)]
         # TODO: below could run into integr problems, cf. stats.dist._entropy
-        return -integrate.quad(entr, a, b, args=(endog,))[0]
+        return -sum(integrate.quad(entr, a, b, args=(endog,))[0] for a, b in pieces)
 
     @cache_readonly
     def icdf(self):
@@ -1156,7 +1185,7 @@ def kdensity(
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or retgrid:
         # `grid` is always computed, so it is returned even when
@@ -1333,7 +1362,7 @@ def kdensityfft(
             "will raise NotImplementedError after statsmodels 0.18 is "
             'released. Use kernel="gau", or KDEUnivariate with fft=False.',
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if weights is not None:
         warnings.warn(
@@ -1342,7 +1371,7 @@ def kdensityfft(
             "statsmodels 0.18 is released. Use KDEUnivariate with "
             "fft=False for a weighted estimate.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     if callable(bw):
@@ -1404,7 +1433,7 @@ def kdensityfft(
             "result_object=False to keep the current behavior and "
             "silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if result_object or retgrid:
         # `grid` is always computed, so it is returned even when

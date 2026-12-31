@@ -7,6 +7,8 @@ License: BSD-3
 """
 
 import io
+from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -14,6 +16,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels import option_context
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import WLS
 from statsmodels.stats.meta_analysis import (
@@ -24,6 +27,7 @@ from statsmodels.stats.meta_analysis import (
     effectsize_2proportions,
     effectsize_smd,
 )
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 
 from .results import results_meta
 
@@ -251,6 +255,55 @@ def test_effectsize_2proportions_pandas_input(zero_correction):
     assert_allclose(var_eff.to_numpy(), var_array)
 
 
+@pytest.mark.parametrize("statistic", ["diff", "arcsin"])
+@pytest.mark.parametrize("zero_correction", [None, "tac"])
+def test_effectsize_2proportions_nullable(nullable_dtype, statistic, zero_correction):
+    # nullable data give float64 Series, with the same values as float data,
+    # also for a study with a missing count
+    args = [
+        pd.Series(a, dtype=np.float64)
+        for a in (
+            [1.0, 3.0, np.nan],
+            [20.0, 40.0, 30.0],
+            [1.0, 2.0, 4.0],
+            [60.0, 40.0, 25.0],
+        )
+    ]
+    kwds = {"statistic": statistic, "zero_correction": zero_correction}
+    expected = effectsize_2proportions(*args, **kwds)
+    result = effectsize_2proportions(*(a.astype(nullable_dtype) for a in args), **kwds)
+    for res, exp in zip(result, expected, strict=True):
+        assert res.dtype == np.float64
+        assert_allclose(res, exp, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "statistic, correction",
+    [
+        ("diff", 0.5),
+        ("risk-ratio", 0.5),
+        ("odds-ratio", 0.5),
+        ("arcsin", 0.5),
+        ("risk-ratio", "tac"),
+        ("odds-ratio", "tac"),
+    ],
+)
+def test_effectsize_2proportions_zero_correction_r(statistic, correction):
+    # R metafor escalc for 0.5 and R meta metabin for "tac", see
+    # results/generate_results_meta.R
+    path = Path(__file__).parent / "results" / "effectsize_zero_correction_r.csv"
+    df = pd.read_csv(path, dtype={"correction": str})
+    df = df[(df["statistic"] == statistic) & (df["correction"] == str(correction))]
+    assert len(df) == 6
+    args = df[["count1", "nobs1", "count2", "nobs2"]].to_numpy().T
+    eff, var_eff = effectsize_2proportions(
+        *args, statistic=statistic, zero_correction=correction
+    )
+    # atol: no events in both samples of a study gives a log ratio of zero
+    assert_allclose(eff, df["eff"], rtol=1e-12, atol=1e-14)
+    assert_allclose(var_eff, df["var_eff"], rtol=1e-12)
+
+
 class TestEffSmdMeta:
 
     @classmethod
@@ -452,15 +505,53 @@ class TestMetaK1:
         assert_allclose(ci[1], res.ci_ub, atol=1e-10)
 
         assert_allclose(res3.q, res.QE, atol=1e-10)
-        # the following does not pass yet
-        # assert_allclose(res3.i2, res.I2 / 100, atol=1e-10)  # percent in R
-        # assert_allclose(res3.h2, res.H2, atol=1e-10)
         th = res3.test_homogeneity()
         q, pv = th.statistic, th.pvalue
         df = th.df
         assert_allclose(pv, res.QEp, atol=1e-10)
         assert_allclose(q, res.QE, atol=1e-10)
         assert_allclose(df, 9 - 1, atol=1e-10)
+
+    def test_pm_i2_h2_weights(self):
+        # see results/generate_results_meta.R
+        res = combine_effects(self.eff, self.var_eff, method_re="pm", atol=1e-10)
+        # R meta has the same definition, from Cochran's Q; its H is sqrt(h2)
+        assert_allclose(res.i2, 0.6774440374159827, rtol=1e-12)
+        assert_allclose(res.h2, 1.7607490501824905**2, rtol=1e-12)
+
+        # metafor computes I2 and H2 from tau2 and the typical within variance
+        # of Higgins and Thompson. The two definitions agree for the
+        # DerSimonian-Laird tau2, but not for other estimates of tau2.
+        w = 1 / self.var_eff
+        s2 = (len(w) - 1) / (w.sum() - (w**2).sum() / w.sum())
+        assert_allclose(res.tau2 / (res.tau2 + s2), 0.837218626489514293, rtol=1e-9)
+        assert_allclose(1 + res.tau2 / s2, 6.1432090074825680, rtol=1e-9)
+
+        # weights in percent, metafor
+        weights_fe = [
+            5.7435536762524233,
+            0.9612145615215832,
+            12.9229957715679529,
+            5.7435536762524233,
+            3.0256753887646091,
+            2.0676793234508724,
+            17.2051718852236064,
+            51.6919830862718115,
+            0.6381726306947137,
+        ]
+        weights_re = [
+            12.585667883764243,
+            5.965592992768936,
+            14.365773474672638,
+            12.585667883764243,
+            10.484967900299585,
+            9.012154830115367,
+            14.782067496117207,
+            15.697956409853960,
+            4.520151128643828,
+        ]
+        assert_allclose(100 * res.weights_rel_fe, weights_fe, rtol=1e-12)
+        assert_allclose(100 * res.weights_rel_re, weights_re, rtol=1e-9)
 
     def test_pm_maxiter(self):
         # With maxiter=1 the Paule-Mandel iteration stops after its first
@@ -948,6 +1039,43 @@ def test_combine_effects_series_input():
     assert_allclose(res.sd_eff_w_re, res_arr.sd_eff_w_re, rtol=1e-14)
 
 
+@pytest.mark.parametrize("method_re", ["iterated", "pm", "chi2", "dl"])
+@pytest.mark.parametrize("container", ["Series", "DataFrame"])
+def test_combine_effects_pandas_no_deprecation(method_re, container):
+    # The Paule-Mandel iteration summed pandas weights with a positional
+    # axis, which pandas deprecates, and warned in every iteration.
+    eff = np.array([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
+    var = np.array([0.02, 0.05, 0.03, 0.04, 0.06, 0.02])
+    if container == "Series":
+        effect, variance = pd.Series(eff), pd.Series(var)
+    else:
+        effect, variance = pd.DataFrame({"eff": eff}), pd.DataFrame({"var": var})
+    res_arr = combine_effects(eff, var, method_re=method_re)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = combine_effects(effect, variance, method_re=method_re)
+    assert res.tau2 > 0
+    assert_allclose(res.tau2, res_arr.tau2, rtol=1e-14)
+    assert_allclose(res.mean_effect_re, res_arr.mean_effect_re, rtol=1e-14)
+
+
+def test_fit_tau_pandas_no_deprecation():
+    eff = pd.Series([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
+    var = pd.Series([0.02, 0.05, 0.03, 0.04, 0.06, 0.02])
+    eff_hom, var_hom = pd.Series([1.0, 1.0, 1.0]), pd.Series([10.0, 10.0, 10.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tau2_mm = _fit_tau_mm(eff, var, 1 / var)
+        tau2_iter_mm, _ = _fit_tau_iter_mm(eff, var)
+        # a positive start within atol of a negative estimating equation
+        # checks the estimate at tau2 = 0
+        tau2_hom, _ = _fit_tau_iterative(eff_hom, var_hom, tau2_start=5.0, atol=2.0)
+    e, v = eff.to_numpy(), var.to_numpy()
+    assert_allclose(tau2_mm, _fit_tau_mm(e, v, 1 / v), rtol=1e-14)
+    assert_allclose(tau2_iter_mm, _fit_tau_iter_mm(e, v)[0], rtol=1e-14)
+    assert tau2_hom == 0.0
+
+
 @pytest.mark.parametrize("use_t", [0, np.False_])
 def test_combine_effects_use_t_false_values(use_t):
     # Only use_t=False gave normal intervals, 0 or numpy.False_ gave t
@@ -1179,3 +1307,184 @@ def test_fit_tau_iterative_loose_atol_positive_start():
     )
     assert converged_het is True
     assert_allclose(tau2_het, 0.9 + 1e-4, rtol=1e-12, atol=0)
+
+
+# Labelled inputs, see docs/source/labelled_inputs.rst: the inputs of
+# combine_effects, effectsize_smd and effectsize_2proportions are matched by
+# label whatever the option future.match_labels. pandas aligned them before.
+
+STUDIES = ["s3", "s1", "s5", "s2", "s4"]
+OTHER = ["u", "v", "w", "x", "y"]
+# positions and, in the case "shuffled default", labels: int64 as pandas
+# creates integer labels, also where the default integer of NumPy is int32
+PERM = np.array([2, 0, 4, 1, 3], dtype=np.int64)
+EFF = np.array([0.5, 0.8, 0.3, 1.1, 0.6])
+VAR = np.array([0.1, 0.2, 0.05, 0.3, 0.15])
+
+
+def _label_cases(first, second):
+    # first, second, then the values of first and second matched by hand and
+    # their labels, the reference labels (None: raises)
+    x1 = pd.Series(first, index=STUDIES)
+    x2 = pd.Series(second, index=STUDIES)
+    labels = pd.Index(STUDIES)
+    return {
+        "identical": (x1, x2, first, second, labels),
+        "reordered": (x1, x2.iloc[PERM], first, second, labels),
+        "different": (x1, x2.set_axis(OTHER), None, None, None),
+        "default index": (x1, x2.reset_index(drop=True), first, second, labels),
+        "default first": (x1.reset_index(drop=True), x2, first, second, labels),
+        "shuffled default": (
+            pd.Series(first),
+            pd.Series(second[PERM], index=PERM),
+            first[PERM],
+            second[PERM],
+            pd.Index(PERM),
+        ),
+        "ndarray": (x1, second, first, second, labels),
+        "arrays": (first, second, first, second, None),
+    }
+
+
+EFFECT_CASES = _label_cases(EFF, VAR)
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize("method_re", ["iterated", "dl"])
+@pytest.mark.parametrize("case", list(EFFECT_CASES))
+# pandas 3 warns that the positional axis of Series.sum in
+# _fit_tau_iterative becomes keyword-only (not part of this test)
+@pytest.mark.filterwarnings(
+    "ignore:Starting with pandas version 4.0:DeprecationWarning"
+)
+def test_combine_effects_labels(case, method_re, match_labels):
+    effect, variance, eff, var, labels = EFFECT_CASES[case]
+    if case == "shuffled default":
+        # the labels of effect are the reference, so that variance is
+        # reordered
+        eff, var, labels = EFF, VAR, pd.RangeIndex(5)
+    with option_context("future.match_labels", match_labels):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            if eff is None:
+                with pytest.raises(ValueError, match="different labels"):
+                    combine_effects(effect, variance, method_re=method_re)
+                return
+            res = combine_effects(effect, variance, method_re=method_re)
+    expected = combine_effects(eff, var, method_re=method_re)
+    for attr in ("mean_effect_fe", "mean_effect_re", "tau2", "q"):
+        assert_allclose(getattr(res, attr), getattr(expected, attr), rtol=1e-13)
+    # the rows of the samples are in the order of effect, also for the
+    # variances, weights and confidence intervals
+    assert_allclose(
+        res.summary_frame().to_numpy(),
+        expected.summary_frame().to_numpy(),
+        rtol=1e-13,
+    )
+    assert_allclose(np.asarray(res.sd_eff), np.sqrt(var), rtol=1e-13)
+    if labels is not None:
+        # a RangeIndex of the labels equals the integer index of the results
+        pd.testing.assert_index_equal(res.eff_w_fe.index, labels, exact="equiv")
+
+
+def test_combine_effects_labels_regression():
+    # pandas aligned the inputs with a union: other labels and a default
+    # index gave a mean effect of 0 with method_re="dl" and raised a
+    # ValueError otherwise, and labels in another order mixed the rows of
+    # summary_frame
+    effect = pd.Series(EFF, index=STUDIES)
+    variance = pd.Series(VAR, index=STUDIES)
+    expected = combine_effects(EFF, VAR, method_re="dl")
+    res = combine_effects(effect, variance.reset_index(drop=True), method_re="dl")
+    assert_allclose(res.mean_effect_fe, expected.mean_effect_fe, rtol=1e-13)
+    with pytest.raises(ValueError, match=r"combine_effects: variance\.index"):
+        combine_effects(effect, variance.set_axis(OTHER), method_re="dl")
+    res = combine_effects(effect, variance.iloc[PERM], method_re="dl")
+    assert_allclose(
+        res.summary_frame()["sd_eff"].to_numpy(),
+        expected.summary_frame()["sd_eff"].to_numpy(),
+        rtol=1e-13,
+    )
+
+
+SMD_CASES = _label_cases(np.array([1.0, 2.0, 0.5, 1.5, 3.0]), EFF + 1)
+SMD_SD = np.array([1.0, 1.5, 0.8, 1.2, 2.0])
+SMD_NOBS = np.array([20.0, 30.0, 25.0, 40.0, 35.0])
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize("case", list(SMD_CASES))
+def test_effectsize_smd_labels(case, match_labels):
+    # mean1 and mean2 vary, the other inputs are arrays paired by position
+    # with the reference order
+    mean1, mean2, m1, m2, labels = SMD_CASES[case]
+    args = (SMD_SD, SMD_NOBS, mean2, SMD_SD[::-1], SMD_NOBS[::-1])
+    with option_context("future.match_labels", match_labels):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            if m1 is None:
+                with pytest.raises(ValueError, match="different labels"):
+                    effectsize_smd(mean1, *args)
+                return
+            res = effectsize_smd(mean1, *args)
+    expected = effectsize_smd(m1, SMD_SD, SMD_NOBS, m2, SMD_SD[::-1], SMD_NOBS[::-1])
+    for actual, desired in zip(res, expected, strict=True):
+        assert_allclose(np.asarray(actual), desired, rtol=1e-13)
+        if labels is None:
+            assert isinstance(actual, np.ndarray)
+        else:
+            pd.testing.assert_index_equal(actual.index, labels)
+
+
+def test_effectsize_smd_labels_regression():
+    # pandas aligned the inputs: the results were in sorted label order for
+    # labels in another order and nan for a default index next to labels
+    mean1 = pd.Series(SMD_CASES["arrays"][0], index=STUDIES)
+    mean2 = SMD_CASES["arrays"][1]
+    expected = effectsize_smd(mean1.to_numpy(), SMD_SD, SMD_NOBS, mean2, 1.0, 30.0)
+    res = effectsize_smd(mean1, SMD_SD, SMD_NOBS, pd.Series(mean2), 1.0, 30.0)
+    assert_allclose(res[0].to_numpy(), expected[0], rtol=1e-13)
+    sd1 = pd.Series(SMD_SD, index=STUDIES).iloc[PERM]
+    res = effectsize_smd(mean1, sd1, SMD_NOBS, mean2, 1.0, 30.0)
+    pd.testing.assert_index_equal(res[0].index, pd.Index(STUDIES))
+    assert_allclose(res[0].to_numpy(), expected[0], rtol=1e-13)
+
+
+COUNT1 = np.array([3.0, 8.0, 5.0, 0.0, 12.0])
+COUNT2 = np.array([4.0, 5.0, 9.0, 2.0, 10.0])
+NOBS = np.array([20.0, 30.0, 25.0, 15.0, 40.0])
+PROP_CASES = _label_cases(COUNT1, COUNT2)
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize("statistic", ["diff", "odds-ratio"])
+@pytest.mark.parametrize("case", list(PROP_CASES))
+def test_effectsize_2proportions_labels(case, statistic, match_labels):
+    count1, count2, c1, c2, labels = PROP_CASES[case]
+    kwds = {"statistic": statistic, "zero_correction": 0.5}
+    with option_context("future.match_labels", match_labels):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            if c1 is None:
+                with pytest.raises(ValueError, match="different labels"):
+                    effectsize_2proportions(count1, NOBS, count2, NOBS + 5, **kwds)
+                return
+            res = effectsize_2proportions(count1, NOBS, count2, NOBS + 5, **kwds)
+    expected = effectsize_2proportions(c1, NOBS, c2, NOBS + 5, **kwds)
+    for actual, desired in zip(res, expected, strict=True):
+        assert_allclose(np.asarray(actual), desired, rtol=1e-13)
+        if labels is None:
+            assert isinstance(actual, np.ndarray)
+        else:
+            pd.testing.assert_index_equal(actual.index, labels)
+
+
+def test_effectsize_2proportions_labels_regression():
+    # pandas raised "Can only compare identically-labeled Series objects"
+    count1 = pd.Series(COUNT1, index=STUDIES)
+    nobs = pd.Series(NOBS, index=STUDIES)
+    expected = effectsize_2proportions(COUNT1, NOBS, COUNT2, NOBS)
+    res = effectsize_2proportions(count1, nobs, pd.Series(COUNT2), nobs)
+    assert_allclose(res[0].to_numpy(), expected[0], rtol=1e-13)
+    res = effectsize_2proportions(count1, nobs.iloc[PERM], COUNT2, NOBS)
+    assert_allclose(res[0].to_numpy(), expected[0], rtol=1e-13)

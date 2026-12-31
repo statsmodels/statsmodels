@@ -1,0 +1,5 @@
+- ``fit`` of a penalized GLM with ``trim`` returns the scale of the fit of the
+  variables that are kept. With a gradient optimizer, a fixed ``scale`` was
+  ignored and an estimated scale used the residual degrees of freedom of the
+  full model, so the scale, the standard errors and, for some families, the
+  log-likelihood change. :pr:`12498`

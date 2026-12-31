@@ -17,10 +17,8 @@ from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools import eval_measures
 from statsmodels.tools._decorators import cache_readonly, cache_writable
-from statsmodels.tools.docstring import Docstring, remove_parameters
-from statsmodels.tools.docstring_helpers import Appender, Substitution
-from statsmodels.tools.sm_exceptions import EstimationWarning, SpecificationWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
+    PandasWrapper,
     array_like,
     bool_like,
     int_like,
@@ -28,7 +26,14 @@ from statsmodels.tools.validation import (
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.docstring import Docstring, remove_parameters
+from statsmodels.tools.docstring_helpers import Appender, Substitution
+from statsmodels.tools.sm_exceptions import (
+    EstimationWarning,
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tsa.arima_process import arma2ma
 from statsmodels.tsa.base import tsa_model
 from statsmodels.tsa.base.prediction import PredictionResults
@@ -257,7 +262,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
                 'When using deterministic, trend must be "n" and '
                 "seasonal must be False.",
                 SpecificationWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         self._lags, self._hold_back = self._check_lags(
             lags, int_like(hold_back, "hold_back", optional=True)
@@ -432,9 +437,9 @@ class AutoReg(tsa_model.TimeSeriesModel):
               estimation. Supports cov_kwds.
 
               - `maxlags` integer (required) : number of lags to use.
-              - `kernel` callable or str (optional) : kernel
-                  currently available kernels are ['bartlett', 'uniform'],
-                  default is Bartlett.
+              - `kernel` callable or str (optional) :
+                  Available kernels are 'bartlett' (default), 'uniform',
+                  and 'quadratic_spectral'.
               - `use_correction` bool (optional) : If true, use small sample
                   correction.
         cov_kwds : dict, optional
@@ -465,7 +470,6 @@ class AutoReg(tsa_model.TimeSeriesModel):
         Use ``OLS`` to estimate model parameters and to estimate parameter
         covariance.
         """
-        # TODO: Determine correction for degree-of-freedom
         # Special case parameterless model
         if self._x.shape[1] == 0:
             return AutoRegResultsWrapper(
@@ -489,7 +493,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
                     f"number of parameters in the model. Covariance matrix "
                     f"has not been adjusted for the sample size.",
                     EstimationWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         res = AutoRegResults(
             self,
@@ -540,9 +544,20 @@ class AutoReg(tsa_model.TimeSeriesModel):
         -------
         ndarray
             The score vector evaluated at the parameters.
+
+        Notes
+        -----
+        This is the gradient of ``loglike``, where the variance of the errors is
+        concentrated out, ``x.T @ resid / sigma2`` with
+        ``sigma2 = resid @ resid / nobs``.
+
+        .. versionchanged:: 0.16.0
+
+           The score is divided by ``sigma2``. It was ``sigma2`` times too large.
         """
         resid = self._resid(params)
-        return self._x.T @ resid
+        sigma2 = resid @ resid / self.nobs
+        return self._x.T @ resid / sigma2
 
     def information(self, params: ArrayLike) -> np.ndarray:
         """
@@ -802,14 +817,33 @@ class AutoReg(tsa_model.TimeSeriesModel):
             _exog = _to_float(exog)
         else:
             _exog = array_like(exog, "exog", ndim=2, optional=True)
-        if isinstance(exog_oos, pd.DataFrame):
-            _exog_oos = _to_float(exog_oos)
-        else:
-            _exog_oos = array_like(exog_oos, "exog_oos", ndim=2, optional=True)
+        _exog_oos = self._oos_array(exog_oos)
         start = 0 if start is None else start
         end = self.endog.shape[0] - 1 if end is None else end
         start, end, num_oos, _ = self._get_prediction_index(start, end)
         return params, _exog, _exog_oos, start, end, num_oos
+
+    @staticmethod
+    def _oos_array(exog_oos):
+        if isinstance(exog_oos, pd.DataFrame):
+            return _to_float(exog_oos)
+        return array_like(exog_oos, "exog_oos", ndim=2, optional=True)
+
+    def _match_exog_oos(self, exog_oos, converted, num_oos, k_exog=None):
+        """
+        Match the labels of exog_oos, as passed, to the forecasts
+
+        Called once the checks of exog_oos have passed. Returns `converted`,
+        exog_oos as the checks left it, or exog_oos converted again after
+        its rows (and columns, if `k_exog` is given) were reordered.
+        """
+        if num_oos == 0 or not isinstance(exog_oos, (pd.Series, pd.DataFrame)):
+            return converted
+        # The rows of exog_oos are the periods after the sample
+        matched = self._match_new_exog(exog_oos, len(exog_oos), "exog_oos", k_exog)
+        if matched is exog_oos:
+            return converted
+        return self._oos_array(matched)
 
     def _parse_dynamic(self, dynamic, start):
         if isinstance(dynamic, (str, bytes, pd.Timestamp, dt.datetime, pd.Period)):
@@ -895,6 +929,17 @@ class AutoReg(tsa_model.TimeSeriesModel):
             model was created, and at least as many rows as the number of
             out-of-sample forecasts.
 
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
+
         Returns
         -------
         predictions : ndarray or Series
@@ -902,6 +947,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
             forecasts.
         """
 
+        exog_oos_in = exog_oos
         params, exog, exog_oos, start, end, num_oos = self._prepare_prediction(
             params, exog, exog_oos, start, end
         )
@@ -936,6 +982,9 @@ class AutoReg(tsa_model.TimeSeriesModel):
                     "but must have at least {0}."
                 )
                 raise ValueError(msg.format(num_oos, exog_oos.shape[0]))
+            exog_oos = self._match_exog_oos(
+                exog_oos_in, exog_oos, num_oos, self.exog.shape[1]
+            )
 
         if is_bool_like(dynamic, strict=True):
             dynamic = bool(dynamic)
@@ -1234,9 +1283,9 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         omitted.
         """
         if self.model.k_constant:
-            return 1 - self.ssr / self.centered_tss
+            return 1 - np.divide(self.ssr, self.centered_tss)
         else:
-            return 1 - self.ssr / self.uncentered_tss
+            return 1 - np.divide(self.ssr, self.uncentered_tss)
 
     @cache_readonly
     def ssr(self):
@@ -1339,7 +1388,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
                 'model_df="regressors" to keep the current one and silence '
                 "this warning.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             model_df = "regressors"
         if isinstance(model_df, str):
@@ -1568,6 +1617,17 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
             model was created, and at least as many rows as the number of
             out-of-sample forecasts.
 
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
+
         Returns
         -------
         PredictionResults
@@ -1598,8 +1658,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
             # The requested window can start after the first recursive prediction.
             mean_var[-steps:] = variances[-len(mean_var) :]
         mean_var[np.isnan(mean)] = np.nan
-        if isinstance(mean, pd.Series):
-            mean_var = pd.Series(mean_var, index=mean.index)
+        mean_var = PandasWrapper(mean).wrap(mean_var)
         return PredictionResults(mean, mean_var)
 
     def forecast(self, steps=1, exog=None):
@@ -1624,6 +1683,17 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         exog : array_like, optional
             Exogenous values to use out-of-sample. Must have same number of
             columns as original exog data and at least `steps` rows
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired with the periods after the
+               sample and with the exog of the model by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the forecasts. After statsmodels 0.18 is released, its index
+               is matched to the index of these periods (if the model has a
+               date or range index) and the columns of a DataFrame to the
+               exog names of the model, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
 
         Returns
         -------
@@ -1982,10 +2052,10 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         >>> print(res.fittedvalues)
         2001    1.463415
         2002    1.829268
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(res.forecast(1))
         2003    2.195122
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
 
         >>> new_index = pd.period_range(start='1980', periods=3, freq='Y')
         >>> new_observations = pd.Series([1.4, 0.3, 1.2], index=new_index)
@@ -1996,10 +2066,10 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         >>> print(new_res.fittedvalues)
         1981    1.707317
         1982    0.365854
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(new_res.forecast(1))
         1983    1.463415
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         """
         existing = self.model
         try:
@@ -2119,10 +2189,10 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         >>> print(res.fittedvalues)
         2001    1.482353
         2002    1.729412
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(res.forecast(1))
         2003    2.223529
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
 
         >>> new_index = pd.period_range(start='2003', periods=3, freq='Y')
         >>> new_observations = pd.Series([2.1, 2.4, 2.7], index=new_index)
@@ -2131,16 +2201,15 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         y.L1    1.235294
         dtype: float64
         >>> print(updated_res.fittedvalues)
-        dtype: float64
         2001    1.482353
         2002    1.729412
         2003    2.223529
         2004    2.594118
         2005    2.964706
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         >>> print(updated_res.forecast(1))
         2006    3.335294
-        Freq: A-DEC, dtype: float64
+        Freq: Y-DEC, dtype: float64
         """
 
         def _check(orig, new, name, use_pandas=True):
@@ -2247,8 +2316,20 @@ def ar_select_order(
         A results holder containing the model and the complete set of
         information criteria for all models fit.
 
+    Notes
+    -----
+    The information criteria of a model are those of ``AutoReg`` with the same
+    regressors, estimated on the observations that are common to all models.
+
+    .. versionchanged:: 0.16.0
+
+       The penalty counts the constant. The AIC, BIC and HQIC of models with a
+       constant, including those with seasonal dummies, were too small by one
+       penalty. The selected lags do not change.
+
     Examples
     --------
+    >>> import statsmodels.api as sm
     >>> from statsmodels.tsa.ar_model import ar_select_order
     >>> data = sm.datasets.sunspots.load_pandas().data['SUNACTIVITY']
 
@@ -2256,19 +2337,19 @@ def ar_select_order(
 
     >>> mod = ar_select_order(data, maxlag=13)
     >>> mod.ar_lags
-    array([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
     Determine the optimal lag structure with seasonal terms
 
     >>> mod = ar_select_order(data, maxlag=13, seasonal=True, period=12)
     >>> mod.ar_lags
-    array([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
     Globally determine the optimal lag structure
 
     >>> mod = ar_select_order(data, maxlag=13, glob=True)
     >>> mod.ar_lags
-    array([1, 2, 9])
+    [1, 2, 9]
     """
     ic = string_like(ic, "ic", options=("aic", "hqic", "bic"))
     full_mod = AutoReg(
@@ -2287,9 +2368,9 @@ def ar_select_order(
     sel = np.ones(x.shape[1], dtype=bool)
     ics: list[tuple[int | tuple[int, ...], InformationCriteria]] = []
 
-    def compute_ics(res):
+    def compute_ics(res, df_model):
+        # df_model counts every regressor, the constant included, as in AutoReg
         nobs = res.nobs
-        df_model = res.df_model
         sigma2 = 1.0 / nobs * sumofsq(res.resid)
         llf = -nobs * (np.log(2 * np.pi * sigma2) + 1) / 2
         res = SimpleNamespace(nobs=nobs, df_model=df_model, sigma2=sigma2, llf=llf)
@@ -2302,12 +2383,12 @@ def ar_select_order(
 
     def ic_no_data():
         """Fake results to handle no regressor case"""
-        # compute_ics only reads nobs, df_model and resid (llf is recomputed
-        # from the residuals), and the residual is y when there are no
-        # regressors, so there is no need for a stand-in for OLS.loglike.
-        res = SimpleNamespace(resid=y, nobs=y.shape[0], df_model=0)
+        # compute_ics only reads nobs and resid (llf is recomputed from the
+        # residuals), and the residual is y when there are no regressors, so
+        # there is no need for a stand-in for OLS.loglike.
+        res = SimpleNamespace(resid=y, nobs=y.shape[0])
 
-        return compute_ics(res)
+        return compute_ics(res, 0)
 
     if not glob:
         sel[base_col : base_col + maxlag] = False
@@ -2319,7 +2400,7 @@ def ar_select_order(
             res = OLS(y, x[:, sel]).fit()
             lags = tuple(j for j in range(1, i + 1))
             lags = lags or 0
-            ics.append((lags, compute_ics(res)))
+            ics.append((lags, compute_ics(res, int(sel.sum()))))
     else:
         bits = np.arange(2**maxlag, dtype=np.int32)[:, None]
         bits = bits.view(np.uint8)
@@ -2333,9 +2414,9 @@ def ar_select_order(
                 ics.append((0, ic_no_data()))
                 continue
             res = OLS(y, x[:, sel]).fit()
-            lags = tuple(np.where(mask)[0] + 1)
+            lags = tuple((np.where(mask)[0] + 1).tolist())
             lags = lags or 0
-            ics.append((lags, compute_ics(res)))
+            ics.append((lags, compute_ics(res, int(sel.sum()))))
 
     ics = sorted(ics, key=lambda x: getattr(x[1], ic))
     selected_model = ics[0][0]
