@@ -38,6 +38,7 @@ from statsmodels.regression.linear_model import GLS, GLSAR, OLS, WLS
 import statsmodels.stats.diagnostic as smsdia
 import statsmodels.stats.outliers_influence as oi
 import statsmodels.stats.sandwich_covariance as sw
+from statsmodels.stats.tests.results.results_diagnostics import r_values
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning, ValueWarning
 from statsmodels.tools.tools import Bunch, add_constant
 from statsmodels.tsa.ar_model import AutoReg
@@ -4085,3 +4086,126 @@ def test_goldfeldquandt_perfect_fit_first_subsample():
         fval, pval, _ = smsdia.het_goldfeldquandt(y, x)
     assert fval == np.inf
     assert pval == 0
+
+
+@pytest.fixture(scope="module")
+def macro_growth():
+    # ginv, ggdp and lint in results/generate_results_diagnostics.R
+    d = macrodata.load_pandas().data
+    ginv = 400 * np.diff(np.log(d["realinv"].to_numpy()))
+    ggdp = 400 * np.diff(np.log(d["realgdp"].to_numpy()))
+    return ginv, ggdp, d["realint"].to_numpy()[:-1]
+
+
+COV_KWDS = {"HAC": {"maxlags": 4, "use_correction": False}}
+COV_TYPES = ["nonrobust", "HC0", "HC1", "HC2", "HC3", "HAC"]
+
+
+@pytest.mark.parametrize("use_f", [False, True])
+@pytest.mark.parametrize("cov_type", COV_TYPES)
+@pytest.mark.parametrize("test_type", ["fitted", "exog", "princomp"])
+def test_reset_r(macro_growth, test_type, cov_type, use_f):
+    # R lmtest::resettest with a sandwich covariance, power 2 and 3
+    ginv, ggdp, lint = macro_growth
+    res = OLS(ginv, add_constant(np.column_stack([ggdp, lint]))).fit()
+    cov_kwds = COV_KWDS.get(cov_type)
+    actual = smsdia.linear_reset(
+        res, test_type=test_type, use_f=use_f, cov_type=cov_type, cov_kwds=cov_kwds
+    )
+    expected = r_values("linear_reset")[
+        f"{test_type} {cov_type} {'F' if use_f else 'Chisq'}"
+    ]
+    # R does not standardize the regressors before the principal component is
+    # computed. It has standardized data here, which span the same regression.
+    # The NIPALS algorithm of statsmodels stops at a tolerance, so that the
+    # component and the statistic have only about 6 digits
+    rtol = 1e-5 if test_type == "princomp" else 1e-10
+    assert_allclose((actual.statistic, actual.pvalue), expected, rtol=rtol)
+
+
+@pytest.mark.parametrize("cov_type", COV_TYPES)
+def test_acorr_lm_r(macro_growth, cov_type):
+    # R: regression on embed(residuals, 5), lmtest::waldtest of the four lags,
+    # n R^2 for the nonrobust LM statistic
+    ginv, ggdp, lint = macro_growth
+    resid = OLS(ginv, add_constant(np.column_stack([ggdp, lint]))).fit().resid
+    kwargs = {"cov_type": cov_type, "cov_kwds": COV_KWDS.get(cov_type)}
+    actual = smsdia.acorr_lm(resid, nlags=4, result_object=True, **kwargs)
+    expected = r_values("acorr_lm")
+    assert_allclose(actual[:2], expected[f"{cov_type} Chisq"], rtol=1e-10)
+    assert_allclose(actual[2:4], expected[f"{cov_type} F"], rtol=1e-10)
+    # period=2 sets the default number of lags to 2 * period
+    period = smsdia.acorr_lm(resid, period=2, result_object=True, **kwargs)
+    assert_allclose(period[:4], actual[:4], rtol=1e-12)
+
+
+def test_ljungbox_period_r(macro_growth):
+    # R stats::Box.test for the default lags 1, ..., 2 * period
+    actual = smsdia.acorr_ljungbox(macro_growth[0], period=4, boxpierce=True)
+    assert_array_equal(actual.index, np.arange(1, 9))
+    ref = r_values("acorr_ljungbox")
+    for name, prefix in (("Ljung-Box", "lb"), ("Box-Pierce", "bp")):
+        expected = [ref[f"{name} {lag}"] for lag in actual.index]
+        cols = [f"{prefix}_stat", f"{prefix}_pvalue"]
+        assert_allclose(actual[cols], expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("frac", [0.5, 0.4])
+def test_rainbow_closest_subset_r(macro_growth, frac):
+    # R lmtest::raintest(order.by="mahalanobis") uses the observations closest
+    # to the mean of the regressors. order_by gives the same test if these are
+    # put in the middle of the order. use_distance=True does not: it uses the
+    # middle of the distances
+    ginv, ggdp, lint = macro_growth
+    exog = add_constant(np.column_stack([ggdp, lint]))
+    nobs = len(ginv)
+    dev = exog[:, 1:] - exog[:, 1:].mean(0)
+    dist = np.einsum("ij,jk,ik->i", dev, np.linalg.inv(dev.T @ dev), dev)
+    order = np.argsort(dist)
+    n_sub = int(frac * nobs)
+    low = int(np.ceil(0.5 * (1 - frac) * nobs))
+    closest, others = order[:n_sub], order[n_sub:]
+    order_by = np.concatenate([others[:low], closest, others[low:]])
+    actual = smsdia.linear_rainbow(OLS(ginv, exog).fit(), frac, order_by=order_by)
+    expected = r_values("linear_rainbow")[f"closest {frac}"]
+    assert_allclose(actual, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("case", ["small", "macro"])
+def test_pesaran_timmermann_r(macro_growth, case):
+    if case == "small":
+        actual = np.array([1.2, -0.4, 0.0, 0.9, -1.1, 0.5, -0.2, 0.3])
+        predicted = np.array([0.6, -0.2, -0.1, 1.0, 0.7, 0.2, -0.4, -0.6])
+    else:
+        ginv, ggdp, _ = macro_growth
+        actual, predicted = ginv[1:], (ggdp - ggdp.mean())[:-1]
+    ref = r_values("pesaran_timmermann")
+    res = smsdia.pesaran_timmermann(actual, predicted, alternative="larger")
+    # The variance of P* in R rugarch::DACTest and tstests::dac_test has the
+    # additional term 4 py (1 - py) pz (1 - pz) / n^2. The variance of the
+    # statistic is then 4 py (1 - py) pz (1 - pz) (1 / n - 1 / n^2), that is
+    # (n - 1) / n times the one used here
+    nobs = len(actual)
+    stat_r = res.statistic * np.sqrt(nobs / (nobs - 1))
+    for package in ("rugarch", "tstests"):
+        expected = ref[f"{case} {package}"]
+        assert_allclose((stat_r, stats.norm.sf(stat_r)), expected, rtol=1e-10)
+    # Without the term the square is Pearson's chi-square statistic of
+    # independence of the signs, R chisq.test(correct=FALSE)
+    res2 = smsdia.pesaran_timmermann(actual, predicted)
+    chi2 = (res2.statistic**2, res2.pvalue)
+    assert_allclose(chi2, ref[f"{case} chisq.test"], rtol=1e-10)
+
+
+def test_breaks_hansen_critical_values(macro_growth):
+    # The critical values are those in Table 1 of Hansen (1992) for m + 1
+    # degrees of freedom, m coefficients and the variance. The first field of
+    # the array is m, although its name is nobs.
+    ginv, ggdp, lint = macro_growth
+    res = OLS(ginv, add_constant(np.column_stack([ggdp, lint]))).fit()
+    crit = smsdia.breaks_hansen(res)[1]
+    ref = r_values("breaks_hansen")
+    expected = [ref[f"crit {m}"][0] for m in crit["nobs"]]
+    # rtol: Hansen simulated the table and gives 2 decimals, the values from R
+    # are the quantiles of the limiting distribution
+    assert_allclose(crit["crit"], expected, rtol=0.011)
