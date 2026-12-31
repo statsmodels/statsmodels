@@ -3149,6 +3149,7 @@ def tbats_select(
         candidate_initialization=candidate_initialization,
         fast_fit=fast_fit,
         n_jobs=n_jobs,
+        model_class=TBATS,
     )
 
 
@@ -3319,33 +3320,47 @@ def _n_estimated(model):
     return n
 
 
-def _selected_spec(model):
-    # The options of a candidate model that the selection chooses
-    spec = {
+def _model_spec(model):
+    # The options that the selection chooses, a row of the candidates
+    harmonics = None
+    if model.seasonal and model.harmonics is not None:
+        harmonics = tuple(int(k) for k in model.harmonics)
+    return {
         "seasonal": model.seasonal,
         "box_cox": model.box_cox,
         "trend": model.trend,
         "damped_trend": model.damped_trend,
+        "harmonics": harmonics,
         "order": model.order,
     }
-    if model.harmonics is not None and model.seasonal:
-        spec["harmonics"] = list(model.harmonics)
-    return spec
 
 
-def _screen_fit_kwargs(fit_kwargs, fast_fit):
-    # The arguments of fit for the candidates: with fast_fit, one loose
-    # Nelder-Mead optimizer, unless the user chooses an optimizer
-    screen_kwargs = dict(fit_kwargs)
-    if fast_fit and "method" not in fit_kwargs:
+def _screen_options(candidate_initialization, initialization_method, fast_fit, kwargs):
+    # The initialization and the arguments of fit for the candidates, and
+    # whether the selected model is fitted again with those of the user, kwargs
+    initialization = string_like(
+        candidate_initialization,
+        "candidate_initialization",
+        optional=True,
+        options=("concentrated", "start"),
+    )
+    if initialization is None:
+        initialization = initialization_method
+    screen_kwargs = dict(kwargs)
+    if bool_like(fast_fit, "fast_fit") and "method" not in kwargs:
+        # One loose Nelder-Mead optimizer, unless the user chooses an optimizer
         method_kwargs = dict_like(
-            fit_kwargs.get("method_kwargs"), "method_kwargs", optional=True
+            kwargs.get("method_kwargs"), "method_kwargs", optional=True
         )
         nm_kwargs = {} if method_kwargs is None else method_kwargs.get("nm", {})
         screen_kwargs["method"] = "nm"
         screen_kwargs["method_kwargs"] = {"nm": {"xtol": _SCREEN_XTOL, **nm_kwargs}}
         screen_kwargs.setdefault("restarts", 3)
-    return screen_kwargs
+    refit = screen_kwargs != kwargs or initialization != initialization_method
+    if refit:
+        # The covariance of the candidates is not used
+        screen_kwargs["cov_type"] = "none"
+    return initialization, screen_kwargs, refit
 
 
 def _constant_selection(model_class, endog, y, ic, **kwargs):
@@ -3356,9 +3371,8 @@ def _constant_selection(model_class, endog, y, ic, **kwargs):
     # The variance of the errors is zero
     with np.errstate(divide="ignore", invalid="ignore"):
         res = mod.smooth([1.0], cov_type="none")
-    columns = ["seasonal", "box_cox", "trend", "damped_trend"]
-    columns += ["harmonics", "order", ic]
-    return _selection_results(res, pd.DataFrame(columns=columns), ic)
+    candidates = pd.DataFrame(columns=[*_model_spec(mod), ic])
+    return _selection_results(res, candidates, ic)
 
 
 def _valid_periods(periods, trigonometric):
@@ -3519,16 +3533,14 @@ def _tbats_select(
     candidate_initialization,
     fast_fit,
     n_jobs,
-    model_class=None,
+    model_class,
 ):
     # The selection of tbats_select and bats_select. candidate_initialization
     # sets the seed states of the candidates, and fast_fit fits them by one
     # loose Nelder-Mead optimizer; either refits the selected model.
-    if model_class is None:
-        model_class = TBATS
+
     # Trigonometric seasonal components, with harmonics to select
     trigonometric = model_class is TBATS
-    fast_fit = bool_like(fast_fit, "fast_fit")
     n_jobs = int_like(n_jobs, "n_jobs")
     if n_jobs == 0 or n_jobs < -1:
         raise ValueError("n_jobs must be positive or -1.")
@@ -3552,21 +3564,9 @@ def _tbats_select(
     fit_kwargs.setdefault("disp", False)
     if damped_trend and trend is False:
         raise ValueError("damped_trend requires trend.")
-    screen_initialization = string_like(
-        candidate_initialization,
-        "candidate_initialization",
-        optional=True,
-        options=("concentrated", "start"),
+    screen_initialization, screen_kwargs, refit = _screen_options(
+        candidate_initialization, initialization_method, fast_fit, fit_kwargs
     )
-    if screen_initialization is None:
-        screen_initialization = initialization_method
-    screen_kwargs = _screen_fit_kwargs(fit_kwargs, fast_fit)
-    refit = (
-        screen_kwargs != fit_kwargs or screen_initialization != initialization_method
-    )
-    if refit:
-        # The covariance of the candidates is not used
-        screen_kwargs["cov_type"] = "none"
 
     # The model checks endog, and gives it as an array with its index
     data_model = TBATS(
@@ -3601,24 +3601,15 @@ def _tbats_select(
             periods, period_names, nobs, trigonometric
         )
     max_k = _largest_harmonics(periods, max_harmonics, trigonometric)
-
-    # The model checks the periods and their names
-    seasonal = {}
-    if trigonometric and periods is not None:
-        seasonal["harmonics"] = [1] * len(max_k)
-    base = model_class(
-        endog,
-        periods=periods,
-        **seasonal,
-        period_names=period_names,
-        dates=dates,
-        freq=freq,
-    )
+    if periods is None and period_names is not None:
+        raise ValueError("period_names requires periods.")
     candidates = []
 
-    def build(initialization_method, *, seasonal, **spec):
+    def build(initialization_method, *, seasonal, harmonics=None, **spec):
         if seasonal:
             spec.update(periods=periods, period_names=period_names)
+        if harmonics is not None:
+            spec["harmonics"] = harmonics
         return model_class(
             endog,
             initialization_method=initialization_method,
@@ -3642,20 +3633,7 @@ def _tbats_select(
             warnings.simplefilter("ignore", EstimationWarning)
             res = mod.fit(start_params=start_params, **screen_kwargs)
         value = getattr(res, ic)
-        harmonics = None
-        if trigonometric and mod.seasonal:
-            harmonics = tuple(int(k) for k in mod.harmonics)
-        candidates.append(
-            {
-                "seasonal": mod.seasonal,
-                "box_cox": mod.box_cox,
-                "trend": mod.trend,
-                "damped_trend": mod.damped_trend,
-                "harmonics": harmonics,
-                "order": mod.order,
-                ic: value,
-            }
-        )
+        candidates.append({**_model_spec(mod), ic: value})
         return res, value
 
     def search_form(spec):
@@ -3675,7 +3653,7 @@ def _tbats_select(
 
     forms = _candidate_forms(
         periods is not None,
-        box_cox if box_cox is not None or np.all(base.endog > 0) else False,
+        box_cox if box_cox is not None or np.all(y > 0) else False,
         trend,
         damped_trend,
     )
@@ -3697,7 +3675,7 @@ def _tbats_select(
     if arma_errors:
         order, arma_params = _residual_arma(best, max_order, ic)
         if order != (0, 0):
-            spec = {**_selected_spec(best.model), "order": order}
+            spec = {**_model_spec(best.model), "order": order}
             start_params = _arma_start_params(
                 build(screen_initialization, **spec), best.params, arma_params
             )
@@ -3707,7 +3685,7 @@ def _tbats_select(
             )
 
     if refit:
-        final = build(initialization_method, **_selected_spec(best.model))
+        final = build(initialization_method, **_model_spec(best.model))
         best = final.fit(start_params=best.params, **fit_kwargs)
     else:
         best.model._warn_on_limit(np.asarray(best.params))
