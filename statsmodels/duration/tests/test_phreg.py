@@ -506,6 +506,70 @@ def test_r(fname, ties, entry_f, strata_f):
     TestPHReg.do1(fname, ties, entry_f, strata_f)
 
 
+# Keyword arguments of PHReg, alpha and L1_wt for each fit in
+# results/generate_results_phreg_regularized.R
+_reg_weights = np.tile([1, 2, 0.5, 1.5], 25)
+_reg_strata = np.tile([1, 2], 50)
+_reg_offset = np.tile([-0.2, 0.1, 0.3, 0, 0.4], 20)
+regularized_cases = {
+    "none": ((), 0, 1),
+    "none_coxph": ((), 0, 1),
+    "lasso": ((), 0.1, 1),
+    "enet": ((), 0.05, 0.5),
+    "ridge": ((), 0.05, 0),
+    "ridge_coxph": ((), 0.05, 0),
+    "entry": (("entry",), 0.05, 0.5),
+    "strata": (("strata",), 0.05, 0.5),
+    "entry_strata": (("entry", "strata"), 0.05, 0.5),
+    "offset": (("offset",), 0.05, 0.5),
+    # glmnet divides the log-likelihood by the sum of the weights, not by the
+    # number of observations; the R script rescales its penalty accordingly
+    "weights": (("weights",), 0.05, 0.5),
+    "vector": ((), np.array([0.02, 0.1, 0.05, 0, 0.2]), 0.5),
+}
+
+
+@pytest.fixture(scope="module")
+def regularized_r():
+    res = pd.read_csv(rdir / "phreg_regularized.csv")
+    res = {name: g["coef"].to_numpy() for name, g in res.groupby("name")}
+    data = np.loadtxt(rdir / "survival_data_100_5.csv")
+    return data, res
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+@pytest.mark.parametrize("case", list(regularized_cases))
+def test_fit_regularized_r(regularized_r, case, ties):
+    # R glmnet, and survival::coxph for the cases with the suffix coxph
+    data, res = regularized_r
+    names, alpha, L1_wt = regularized_cases[case]
+    kwds = {
+        "entry": data[:, 2],
+        "strata": _reg_strata,
+        "offset": _reg_offset,
+        "weights": _reg_weights,
+    }
+    kwds = {name: kwds[name] for name in names}
+    model = PHReg(data[:, 0], data[:, 3:], status=data[:, 1], ties=ties, **kwds)
+    result = model.fit_regularized(alpha=alpha, L1_wt=L1_wt, maxiter=500)
+    assert result.converged
+    expected = res[f"{ties}_{case}"]
+    # The convergence criterion of glmnet limits its precision to about 1e-8
+    atol = 1e-10 if case.endswith("coxph") else 1e-7
+    assert_allclose(result.params, expected, rtol=0, atol=atol)
+    assert_equal(np.asarray(result.params) == 0, expected == 0)
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+def test_fit_regularized_refit_r(regularized_r, ties):
+    # The variables that glmnet selects, fit by survival::coxph
+    data, res = regularized_r
+    model = PHReg(data[:, 0], data[:, 3:], status=data[:, 1], ties=ties)
+    result = model.fit_regularized(alpha=0.1, L1_wt=1, refit=True, maxiter=500)
+    assert_allclose(result.params, res[f"{ties}_refit"], rtol=1e-8)
+    assert_allclose(result.bse, res[f"{ties}_refit_bse"], rtol=1e-8)
+
+
 @pytest.mark.parametrize("stratified", [False, True])
 def test_schoenfeld_residuals_efron_ties(stratified):
     # GH 10288.  Reference values from R 4.6.1, survival 3.8.6:
@@ -1866,7 +1930,7 @@ def test_exact_not_implemented():
 
 
 def test_exact_fit_regularized_not_implemented():
-    # fit_regularized maximizes the Breslow likelihood, not the exact one
+    # fit_regularized is not available for the exact likelihood
     d = exact_results.data
     exog = np.column_stack([d["x"], d["z"]])
     mod = PHReg(d["time"], exog, d["status"], ties="exact")
