@@ -17,6 +17,7 @@ from statsmodels.tools.tools import Bunch
 from statsmodels.tsa.statespace import sarimax, structural, varmax
 from statsmodels.tsa.statespace.kalman_filter import (
     MEMORY_CONSERVE,
+    MEMORY_NO_FORECAST,
     MEMORY_NO_FORECAST_COV,
     MEMORY_NO_LIKELIHOOD,
 )
@@ -589,6 +590,39 @@ def test_concentrated_exact_diffuse_mlemodel(missing, burn, params):
     score_fd = mod.score(params, approx_complex_step=False,
                          approx_centered=True)
     assert_allclose(score_cs, score_fd, rtol=1e-6)
+
+
+@pytest.mark.parametrize("use_exact_diffuse", [False, True])
+@pytest.mark.parametrize(
+    "memory", [MEMORY_NO_FORECAST_COV, MEMORY_NO_FORECAST, MEMORY_CONSERVE]
+)
+def test_concentrated_filter_conserve_memory(use_exact_diffuse, memory):
+    # With exact diffuse initialization, filtering with these options raised a
+    # ValueError. With the burn-in of the approximate diffuse initialization,
+    # the llf counted the burned period if only its sum was stored
+    rng = np.random.default_rng(20261231)
+    endog = np.cumsum(rng.standard_normal(40)) + rng.standard_normal(40)
+    endog[7] = np.nan
+    mod = sarimax.SARIMAX(
+        endog,
+        order=(1, 1, 0),
+        concentrate_scale=True,
+        use_exact_diffuse=use_exact_diffuse,
+    )
+    full = mod.filter([0.5])
+    res = mod.ssm.filter(conserve_memory=memory)
+
+    assert_allclose(res.scale, full.scale)
+    assert_allclose(res.llf, full.llf)
+    assert_allclose(res.llf, mod.loglike([0.5]))
+    if memory != MEMORY_CONSERVE:
+        # The loglikelihood of each period is stored
+        assert_allclose(res.llf_obs, full.llf_obs)
+        assert_allclose(mod.ssm.smooth(conserve_memory=memory).llf, full.llf)
+        assert_allclose(
+            mod.ssm.loglikeobs(conserve_memory=memory), mod.ssm.loglikeobs()
+        )
+    assert_allclose(mod.filter([0.5], low_memory=True).llf, full.llf)
 
 
 @pytest.mark.filterwarnings("ignore:Care should be used:"

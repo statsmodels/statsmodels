@@ -21,6 +21,10 @@ from statsmodels.stats.diagnostic import recursive_olsresiduals
 from statsmodels.tools import add_constant
 from statsmodels.tools.eval_measures import aic, bic
 from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tsa.statespace.kalman_filter import (
+    MEMORY_CONSERVE,
+    MEMORY_NO_FORECAST_COV,
+)
 
 current_path = Path(__file__).resolve().parent
 
@@ -1302,6 +1306,26 @@ def test_late_identification(data, constrained):
     assert_equal(res.df_resid, ols.df_resid)
     # The concentrated loglikelihood equals that with the scale fixed
     assert_allclose(mod.loglike([]), res.llf)
+
+
+@pytest.mark.parametrize(
+    "memory", [MEMORY_NO_FORECAST_COV, MEMORY_CONSERVE]
+)
+def test_filter_conserve_memory(memory):
+    # Filtering with these options raised a ValueError
+    rng = np.random.default_rng(20261231)
+    exog = np.column_stack([np.ones(30), rng.standard_normal(30)])
+    endog = exog @ [1.0, 2.0] + rng.standard_normal(30)
+    ols = OLS(endog, exog).fit()
+    mod = RecursiveLS(endog, exog)
+    llf = mod.filter().llf
+
+    mod.ssm.set_conserve_memory(memory)
+    res = mod.filter()
+
+    assert_allclose(res.scale, ols.scale)
+    assert_allclose(res.ssr, ols.ssr)
+    assert_allclose(res.llf, llf)
 
 
 def test_constraint_residual_in_diffuse_period():

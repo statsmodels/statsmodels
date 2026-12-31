@@ -1069,6 +1069,26 @@ class KalmanFilter(Representation):
 
         return kfilter
 
+    def _filter_for_results(self, **kwargs):
+        # Filter for a results object or the loglikelihood of each period. With
+        # a concentrated scale, an observation in an exact diffuse period that
+        # identifies a diffuse state has no scale term, and finding these needs
+        # the forecast error covariances of all periods, so store them if the
+        # loglikelihood of each period is stored
+        kfilter = self._filter(**kwargs)
+        if (
+            kfilter.nobs_diffuse > 0
+            and kfilter.filter_method & FILTER_CONCENTRATED
+            and self._scale is None
+            and kfilter.conserve_memory & MEMORY_NO_FORECAST_COV
+            and not kfilter.conserve_memory & MEMORY_NO_LIKELIHOOD
+        ):
+            kwargs["conserve_memory"] = (
+                kfilter.conserve_memory & ~MEMORY_NO_FORECAST_COV
+            )
+            kfilter = self._filter(**kwargs)
+        return kfilter
+
     def filter(self, filter_method=None, inversion_method=None,
                stability_method=None, conserve_memory=None, filter_timing=None,
                tolerance=None, loglikelihood_burn=None, complex_step=False):
@@ -1143,10 +1163,16 @@ class KalmanFilter(Representation):
 
         try:
             # Run the filter
-            kfilter = self._filter(
-                filter_method, inversion_method, stability_method,
-                conserve_memory, filter_timing, tolerance, loglikelihood_burn,
-                complex_step)
+            kfilter = self._filter_for_results(
+                filter_method=filter_method,
+                inversion_method=inversion_method,
+                stability_method=stability_method,
+                conserve_memory=conserve_memory,
+                filter_timing=filter_timing,
+                tolerance=tolerance,
+                loglikelihood_burn=loglikelihood_burn,
+                complex_step=complex_step,
+            )
 
             # Create the results object
             results = self.results_class(self)
@@ -1262,7 +1288,7 @@ class KalmanFilter(Representation):
             kwargs.setdefault(
                 "conserve_memory",
                 MEMORY_CONSERVE ^ (MEMORY_NO_FORECAST | MEMORY_NO_LIKELIHOOD))
-        kfilter = self._filter(**kwargs)
+        kfilter = self._filter_for_results(**kwargs)
         llf_obs = np.array(kfilter.loglikelihood, copy=True)
         loglikelihood_burn = kwargs.get("loglikelihood_burn",
                                         self.loglikelihood_burn)
@@ -2086,30 +2112,28 @@ class FilterResults(FrozenRepresentation):
                 scale = scale_obs[0] / nobs_k_endog
             self.scale = _python_scalar(scale)
 
-            # Need to modify this for diffuse initialization, since for
-            # diffuse periods we only need to add in the scale value if the
-            # diffuse forecast error covariance matrix element was singular
-            nsingular = 0
-            if kalman_filter.nobs_diffuse > 0:
-                Finf = kalman_filter.forecast_error_diffuse_cov
-                singular = (np.diagonal(Finf).real <=
-                            kalman_filter.tolerance_diffuse)
-                nsingular = np.sum(~singular, axis=1)
-
             # Adjust the loglikelihood obs (see `KalmanFilter.loglikeobs` for
             # defaults on the adjustment)
             if not self.memory_no_likelihood:
+                # Need to modify this for diffuse initialization, since for
+                # diffuse periods we only need to add in the scale value if the
+                # diffuse forecast error covariance matrix element was singular
+                nsingular = 0
+                if kalman_filter.nobs_diffuse > 0:
+                    Finf = kalman_filter.forecast_error_diffuse_cov
+                    singular = (np.diagonal(Finf).real <=
+                                kalman_filter.tolerance_diffuse)
+                    nsingular = np.sum(~singular, axis=1)
+
                 self.llf_obs += -0.5 * (
                     (self.k_endog - nmissing - nsingular) * np.log(self.scale)
                     + scale_obs / self.scale)
             else:
-                self.llf_obs[0] += -0.5 * np.squeeze(
-                    np.sum(
-                        (self.k_endog - nmissing - nsingular)
-                        * np.log(self.scale)
-                    )
-                    + scale_obs / self.scale
-                )
+                # Only the sums over the periods are stored, and the sum of the
+                # scale terms divided by the scale is the number of
+                # observations from which the scale is computed
+                self.llf_obs[0] += -0.5 * nobs_k_endog * (
+                    np.log(self.scale) + 1)
 
             # Scale the filter output
             self.obs_cov = self.obs_cov * self.scale
