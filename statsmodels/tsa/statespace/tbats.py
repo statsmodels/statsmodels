@@ -50,7 +50,6 @@ from statsmodels.tsa.statespace.tools import (
 )
 
 from ._tbats import _innovations_errors as _compiled_innovations_errors
-from .innovations import _UNIT_CIRCLE_GROWTH, InnovationsMLEModel
 from .kalman_filter import (
     MEMORY_NO_FILTERED_COV,
     MEMORY_NO_PREDICTED_COV,
@@ -66,6 +65,11 @@ from .mlemodel import (
     _simulated_var,
 )
 
+# The largest growth of an eigenvalue of the discount matrix over the sample
+_MAX_GROWTH = 10.0
+# The limit for a likelihood that does not increase outside of the unit circle,
+# the circle up to rounding errors: those of repeated eigenvalues are 1e-8
+_UNIT_CIRCLE_GROWTH = 1.01
 # Bounds of the damping parameter
 _PHI_BOUNDS = (0.8, 1.0)
 # The transformation of the ARMA parameters, x / sqrt(1 + x**2), is flat for
@@ -273,7 +277,7 @@ def _inv_box_cox_derivative(x, lmbda):
         return base ** (1 / lmbda - 1)
 
 
-class TBATS(InnovationsMLEModel):
+class TBATS(MLEModel):
     r"""
     Trigonometric seasonal, Box-Cox, ARMA errors, trend and seasonal model
 
@@ -404,8 +408,12 @@ class TBATS(InnovationsMLEModel):
     parameter of zero, which is a seasonal pattern that does not change. Their
     standard errors assume a maximum inside of it and are not reliable.
 
-    The model is written in the innovations form and filtered with the
-    Kalman filter. The likelihood includes the Jacobian
+    The innovations form is :math:`y_t = w' x_{t-1} + \varepsilon_t`,
+    :math:`x_t = F x_{t-1} + g \varepsilon_t`. It is filtered with the Kalman
+    filter as an `MLEModel` with the state vector
+    :math:`\alpha_t = (x_{t-1}', \varepsilon_t)'` and no measurement error,
+    which recovers :math:`\varepsilon_t` as the one-step-ahead forecast error if
+    :math:`x_0` is known. The likelihood includes the Jacobian
     of the Box-Cox transformation, so it is the likelihood of the
     untransformed `endog`. With the concentrated initialization, `loglike`
     and the ``llf`` of the results are the likelihood at the least squares
@@ -538,9 +546,12 @@ class TBATS(InnovationsMLEModel):
         # The states with a seed value; the ARMA states start at zero
         self.k_seed_states = self._ar_state_offset
 
+        # The state vector is that of the innovations form and the innovation of
+        # the period, (x_{t-1}, e_t)
         super().__init__(
             endog,
-            k_states,
+            k_states + 1,
+            k_posdef=1,
             initialization="known",
             constant=np.zeros(k_states + 1),
             stationary_cov=np.zeros((k_states + 1, k_states + 1)),
@@ -762,13 +773,16 @@ class TBATS(InnovationsMLEModel):
 
     def _setup_matrices(self):
         # The parts of w, F and g that do not depend on the parameters
+        self.ssm["design", 0, -1] = 1
+        self.ssm["selection", -1, 0] = 1
+        w, F, g = self._matrices()
         level = self._level_state_offset
-        self["w", 0, level] = 1.0
-        self["F", level, level] = 1.0
+        w[level] = 1.0
+        F[level, level] = 1.0
         if self.trend:
             i = self._trend_state_offset
-            self["w", 0, i] = 1.0
-            self["F", i - 1 : i + 1, i] = 1.0
+            w[i] = 1.0
+            F[i - 1 : i + 1, i] = 1.0
         if self.seasonal:
             # The index of the gamma of each seasonal state, in the gamma
             # parameters, with -1 for a state without one
@@ -776,18 +790,67 @@ class TBATS(InnovationsMLEModel):
                 [index for _, _, index in self._seasonal_blocks]
             )
             s = slice(self._seasonal_state_offset, self._ar_state_offset)
-            self["w", 0, s] = np.concatenate(
-                [design for design, _, _ in self._seasonal_blocks]
-            )
-            self["F", s, s] = block_diag(
+            w[s] = np.concatenate([design for design, _, _ in self._seasonal_blocks])
+            F[s, s] = block_diag(
                 *[transition for _, transition, _ in self._seasonal_blocks]
             )
         p, q = self.order
         for offset, n in ((self._ar_state_offset, p), (self._ma_state_offset, q)):
             if n:
-                self["g", offset, 0] = 1.0
+                g[offset] = 1.0
             for i in range(1, n):
-                self["F", offset + i, offset + i - 1] = 1.0
+                F[offset + i, offset + i - 1] = 1.0
+
+    def _matrices(self, dtype=None):
+        # Views of w, F and g of the innovations form in the system matrices,
+        # which are converted to dtype first if it changes (complex-step
+        # differentiation), as Representation.__setitem__ does
+        for name in ("design", "transition"):
+            matrix = getattr(self.ssm, "_" + name)
+            if dtype is not None and matrix.dtype != dtype:
+                setattr(self.ssm, name, matrix.real.astype(dtype))
+        transition = self.ssm["transition"]
+        w = self.ssm["design"][0, :-1]
+        return w, transition[:-1, :-1], transition[:-1, -1]
+
+    @property
+    def D(self):
+        r"""
+        The discount matrix :math:`D = F - g w'`
+
+        The state of period :math:`t` depends on the initial state
+        through :math:`D^t`.
+        """
+        w, F, g = self._matrices()
+        return F - np.outer(g, w)
+
+    def _largest_modulus(self):
+        # The largest modulus of the eigenvalues of D
+        D = self.D
+        if not np.all(np.isfinite(D)):
+            return np.inf
+        return float(np.max(np.abs(np.linalg.eigvals(D))))
+
+    @property
+    def _max_growth(self):
+        return _UNIT_CIRCLE_GROWTH if self._marginal else _MAX_GROWTH
+
+    def _check_admissible(self, max_growth=None):
+        # The model is forecastable when the eigenvalues of D are inside the
+        # unit circle. For the likelihood given the seed states, the optimizers
+        # do not reach the estimates of seasonal models, whose eigenvalues sit
+        # very near the circle, when it is the limit, so the limit is on the
+        # growth of an eigenvalue over the sample, |eig|^nobs, which approaches
+        # the circle as nobs increases.
+        max_growth = self._max_growth if max_growth is None else max_growth
+        modulus = self._largest_modulus()
+        return bool(self.nobs * np.log(max(modulus, 1.0)) <= np.log(max_growth))
+
+    def _on_admissible_limit(self):
+        # Whether the largest modulus is within 1% of the limit of
+        # _check_admissible, in its distance from the unit circle
+        limit = np.expm1(np.log(self._max_growth) / self.nobs)
+        return self._largest_modulus() - 1 > 0.99 * limit
 
     @property
     def state_names(self):
@@ -1079,12 +1142,7 @@ class TBATS(InnovationsMLEModel):
         arma = params[i : i + p + q]
         i += p + q
 
-        # Write into views of the system matrices, in place of model["g", ...]
-        # etc., which translate the index on every call
-        design, transition = self._system_matrices(np.result_type(params, float))
-        w = design[0, :-1]
-        F = transition[:-1, :-1]
-        g = transition[:-1, -1]
+        w, F, g = self._matrices(np.result_type(params, float))
 
         # Smoothing and damping parameters
         g[self._level_state_offset] = alpha
@@ -1163,16 +1221,12 @@ class TBATS(InnovationsMLEModel):
         finally:
             self.check_admissible = saved
 
-    @property
-    def _max_growth(self):
-        return _UNIT_CIRCLE_GROWTH if self._marginal else super()._max_growth
-
     def _zero_seed_errors(self):
         # The errors of the recursion from zero seed states, y_tilde, and the
         # rows w' D^(t - 1): the errors from the seed states x_0 are
         # y_tilde_t - w' D^(t - 1) x_0
         y = np.ascontiguousarray(self.ssm.endog[0])
-        w, F, g = (np.ascontiguousarray(a) for a in self._innovations_matrices())
+        w, F, g = (np.ascontiguousarray(a) for a in self._matrices())
         is_complex = np.iscomplexobj(y) or np.iscomplexobj(F)
         errors = _innovations_errors if is_complex else _compiled_innovations_errors
         y_tilde = errors(y, w, F, g, np.zeros(w.shape[0]))
@@ -2002,11 +2056,8 @@ class TBATSResults(MLEResults):
         if model.seasonal:
             # x_{t-1} of period t is the predicted state of period t
             states = np.real(self.filter_results.predicted_state[:-1, :-1])
-            design = model[
-                "w", 0, model._seasonal_state_offset : model._ar_state_offset
-            ]
-            seasonal = states[model._seasonal_state_offset : model._ar_state_offset]
-            endog = endog - np.real(design) @ seasonal
+            s = slice(model._seasonal_state_offset, model._ar_state_offset)
+            endog = endog - np.real(model._matrices()[0][s]) @ states[s]
         out = self._untransform(endog)
         if isinstance(self.data, PandasData):
             return pd.Series(out, index=self.data.row_labels, name=self.data.ynames)

@@ -229,7 +229,7 @@ def test_r_forecast_intervals(name):
 @pytest.mark.parametrize("name", CASES)
 def test_forecast_variance(name):
     mod, res = _known_results(name)
-    F, g, w = mod["F"], mod["g"][:, 0], mod["w"][0]
+    w, F, g = mod._matrices()
     c = [1.0]
     power = np.eye(F.shape[0])
     for _ in range(23):
@@ -347,7 +347,7 @@ def test_concentrated_seed_states(name):
     # The seed states are the least squares solution, so the errors are
     # orthogonal to the regressors w' D^(t - 1) of the seed states
     D = mod.D
-    w = [mod["w"][0]]
+    w = [mod._matrices()[0]]
     for _ in range(mod.nobs - 1):
         w.append(w[-1] @ D)
     w = np.array(w)[:, : mod.k_seed_states]
@@ -430,7 +430,7 @@ def test_innovations_loglike(name, initialization, concentrate_scale):
     assert_allclose(mod.loglike(params), expected + jacobian, rtol=1e-12)
     # The errors, from the seed states of the Kalman filter
     res = mod.filter(params)
-    w, F, g = mod["w"][0], mod["F"], mod["g"][:, 0]
+    w, F, g = (np.ascontiguousarray(matrix) for matrix in mod._matrices())
     x0 = res.predicted_state[:-1, 0]
     for errors in (_innovations_errors, _compiled_innovations_errors):
         assert_allclose(
@@ -748,7 +748,7 @@ def test_fit_on_limit():
     assert not record
     assert res.params[0] > -1e-3
     # The model is left at the estimates
-    assert_allclose(mod["g", 0, 0], res.params[0])
+    assert_allclose(mod._matrices()[2][0], res.params[0])
     # Estimates with fixed seed states can be on the limit
     mod = TBATS(endog, initialization_method="start")
     limit = np.expm1(np.log(10) / 100)
@@ -768,7 +768,7 @@ def _marginal_reference(mod, params):
     # e = L^{-1} (y - X0 x0) of the recursion, X = L^{-1} X0 and a basis N of
     # the space orthogonal to X, that of N'e, times |X'X|^{-1/2}
     mod.loglike(params)
-    w, F, g = (np.array(a) for a in mod._innovations_matrices())
+    w, F, g = (np.array(a) for a in mod._matrices())
     y = mod.ssm.endog[0]
     n, k = y.shape[0], mod.k_seed_states
     e = _innovations_errors(y, w, F, g, np.zeros(w.shape[0]))
@@ -2031,13 +2031,6 @@ def test_helpers_log_transformation():
     assert _plot_index(dates) is dates
 
 
-def test_innovations_other_matrices():
-    mod = TBATS(DATA["elec"])
-    # Matrices other than w, F and g are those of the state space model
-    mod["obs_cov"] = np.array([[2.0]])
-    assert_allclose(mod["obs_cov"], 2.0)
-
-
 def test_univariate_and_finite_seeds():
     with pytest.raises(ValueError, match="univariate"):
         TBATS(np.ones((20, 2)))
@@ -2232,7 +2225,7 @@ def test_components_arma(order, concentrate_scale, model, close_figures):
     # d_t is what is left of y_t after phi, the level, trend and seasonal
     # components of t - 1
     before = np.real(res.filter_results.predicted_state[:, :-1])
-    w = np.real(mod["w"][0])
+    w = np.real(mod._matrices()[0])
     k = mod.k_seed_states
     expected = endog - w[:k] @ before[:k]
     assert_allclose(components[:, -1], expected, rtol=1e-8, atol=1e-8)
