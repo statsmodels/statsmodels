@@ -802,9 +802,8 @@ class GLMGam(PenalizedMixin, GLM):
     Status: experimental. This has full unit test coverage for the core
     results with Gaussian and Poisson (without offset and exposure). Other
     options and additional results might not be correctly supported yet.
-    (Binomial with counts, i.e., with n_trials, is most likely wrong in pirls.
-    User specified var or freq weights are most likely also not correct for
-    all results.)
+    (User specified var or freq weights are most likely not correct for all
+    results.)
     """
 
     _results_class = GLMGamResults
@@ -1101,6 +1100,15 @@ class GLMGam(PenalizedMixin, GLM):
         -----
         .. versionchanged:: 0.16.0
 
+           PIRLS, and with it ``select_penweight``, weights the observations
+           of a Binomial model with counts, ``endog`` with the columns
+           successes and failures, by the number of trials. Before, the
+           penalization was too strong relative to the data, ``bse``, ``edf``
+           and ``scale`` were wrong, and so were the estimates if the number
+           of trials differed between the observations.
+
+        .. versionchanged:: 0.16.0
+
            PIRLS now checks the latest change in deviance rather than the
            previous change. This can affect the number of iterations, the
            convergence flag and the fitted estimates.
@@ -1239,8 +1247,9 @@ class GLMGam(PenalizedMixin, GLM):
 
         nobs, n_columns = wlsexog.shape
 
-        # prior weights of GLM, freq_weights * var_weights
-        self.data_weights = self.iweights
+        # prior weights of GLM, freq_weights * var_weights, and the number of
+        # trials of a binomial model
+        self.data_weights = self.iweights * self.n_trials
 
         self.scaletype = scale
         # TODO: check default scale types
@@ -1461,7 +1470,7 @@ class GLMGam(PenalizedMixin, GLM):
         # mean diagonal as X'WX, on its columns with a nonzero penalty, at the
         # starting mu of pirls
         mu = self.family.starting_mu(self.endog)
-        weights = self.iweights * self.family.weights(mu)
+        weights = self.iweights * self.n_trials * self.family.weights(mu)
         xwx_diag = np.einsum("ij,i,ij->j", self.exog, weights, self.exog)
         log_alpha_scale = np.zeros(self.k_smooths)
         for i, smoother in enumerate(self.smoother.smoothers):
