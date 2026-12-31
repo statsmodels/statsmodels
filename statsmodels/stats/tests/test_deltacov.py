@@ -328,6 +328,24 @@ def test_nonlinear_delta_cov_one_element_2d_function():
     assert_equal(str(nl.summary()), str(nl_scalar.summary()))
 
 
+@pytest.mark.parametrize("asarray", [np.array, pd.Series])
+def test_nonlinear_delta_cov_nan_complex_step(asarray):
+    # norm.cdf is nan for complex values at infinity, so that the average has
+    # a nan derivative. The second parameter is fixed at 0.
+    upper = np.array([0.0, np.inf])
+
+    def fun(params):
+        params = np.asarray(params)
+        return np.atleast_1d(stats.norm.cdf(upper - params[0] + params[1]).mean())
+
+    params = asarray([0.5, 0.0])
+    cov = np.diag([0.04, 0.0])
+    nl = NonlinearDeltaCov(fun, params, cov)
+    deriv = stats.norm.pdf(-0.5) / 2
+    assert_allclose(nl.grad(), [[-deriv, deriv]], rtol=1e-6)
+    assert_allclose(nl.se_vectorized(), [0.2 * deriv], rtol=1e-6)
+
+
 def test_nonlinear_delta_cov_series_params():
     # func is called with params as given, a Series stays a Series also in
     # the numerical derivatives, so that func can select by label

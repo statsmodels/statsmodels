@@ -15,6 +15,7 @@ from statsmodels.base.model import LikelihoodModelResults
 from statsmodels.discrete.discrete_model import Logit
 from statsmodels.iolib.summary import Summary
 from statsmodels.miscmodels.ordinal_model import OrderedModel, OrderedResults
+from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import (
     HessianInversionWarning,
     SpecificationWarning,
@@ -1403,6 +1404,70 @@ def test_rank_deficient_predictors(distr):
         warnings.simplefilter("error", SpecificationWarning)
         OrderedModel(y, np.column_stack((x, x**2)), distr=distr)
         OrderedModel(y, None, offset=x, distr=distr)
+
+
+def _simulated_ordered():
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(300, 2))
+    y = np.digitize(x @ [0.8, -0.5] + rng.normal(size=300), [-1, 0.5])
+    return y, x
+
+
+# R 4.6.2, marginaleffects 1.0.0, avg_predictions(type="prob") of
+# ordinal 2026.7.26, clm(y ~ x1 + x2) with link="probit" and "loglog"
+CLM_AVERAGE_PROB = {
+    "probit": (
+        [0.2656823712, 0.4163565230, 0.3179611058],
+        [0.02030711846, 0.02680777721, 0.02182775550],
+    ),
+    "loglog": (
+        [0.2689751642, 0.4056569553, 0.3253678804],
+        [0.02008988945, 0.02656918234, 0.02300516574],
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "distr, link",
+    [("probit", "probit"), (stats.norm(0, 1), "probit"), (stats.gumbel_r, "loglog")],
+    ids=["probit", "frozen normal", "gumbel"],
+)
+def test_average_prediction_complex_cdf(distr, link):
+    # the standard errors of the lowest and the largest level were nan
+    y, x = _simulated_ordered()
+    res = OrderedModel(y, x, distr=distr).fit(method="bfgs", disp=False)
+    pred = res.get_prediction(which="prob", average=True)
+    frame = pred.summary_frame()
+    prob, se = CLM_AVERAGE_PROB[link]
+    assert_allclose(frame["predicted"], prob, rtol=1e-5)
+    assert_allclose(frame["se"], se, rtol=1e-4)
+    # the cumulative probability of the largest level is 1
+    cum = res.get_prediction(which="cumprob", average=True)
+    assert_allclose(cum.se[[0, 1]], [se[0], se[2]], rtol=1e-4)
+    assert_allclose(cum.se[2], 0, atol=1e-12)  # derivative of a constant
+
+
+# fit with maxiter=0 gives the results at start_params
+@pytest.mark.filterwarnings("ignore:Maximum Likelihood optimization failed")
+@pytest.mark.parametrize("distr", ["probit", "logit"])
+def test_average_prediction_large_exog(distr):
+    # logit has no complex cdf, and probit gives nan with the complex step, the
+    # default step of the finite differences is too large for this exog
+    y, x = _simulated_ordered()
+    unit = 1e7
+    model = OrderedModel(y, x * [unit, 1], distr=distr)
+    res = OrderedModel(y, x, distr=distr).fit(method="bfgs", disp=False)
+    params = np.asarray(res.params) / [unit, 1, 1, 1]
+    res_large = model.fit(start_params=params, method="bfgs", maxiter=0, disp=False)
+    se = res_large.get_prediction(which="prob", average=True).se
+
+    def predict(p):
+        return model.predict(p).mean(0)
+
+    step = 1e-6 / np.array([unit, 1, 1, 1])
+    grad = approx_fprime(params, predict, epsilon=step, centered=True)
+    cov = res_large.cov_params()
+    assert_allclose(se, np.sqrt(np.diag(grad @ cov @ grad.T)), rtol=1e-5)
 
 
 def test_rank_deficient_formula_warning_location():
