@@ -25,6 +25,7 @@ from statsmodels.distributions.copula.archimedean import (
     FrankCopula,
     GumbelCopula,
     _debyem1_expansion,
+    _theta_frank_approx,
 )
 from statsmodels.distributions.copula.copulas import Copula, CopulaDistribution
 import statsmodels.distributions.copula.depfunc_ev as trev
@@ -3216,3 +3217,51 @@ def test_rvs_negative_theta(cop, args):
     points = np.array([[0.3, 0.3], [0.6, 0.6], [0.3, 0.8], [0.8, 0.3]])
     freq = [(u <= point).all(1).mean() for point in points]
     assert_allclose(freq, cop.cdf(points, args=args), rtol=0, atol=0.015)
+
+
+@pytest.mark.parametrize(
+    "tau, theta",
+    [
+        (0.0, 0.0),
+        (0.1, 0.907367545785612),
+        (0.5, 5.73628270702002),
+        (0.9, 38.2812099524641),
+        (0.99, 398.348245198337),
+        # Regression: previous least_squares bounds capped |theta|
+        # near log(float max) ~= 709, returning 709.78 here.
+        (0.999, 3998.35438892416),
+        (0.9999, 39998.3549982753),
+        (-0.5, -5.73628270702002),
+        (-0.9999, -39998.3549982753),
+    ],
+)
+def test_frank_theta_from_tau(tau, theta):
+    copula = FrankCopula()
+    result = copula.theta_from_tau(tau)
+    assert_allclose(result, theta, rtol=1e-10, atol=1e-12)
+    if tau != 0:
+        assert_allclose(copula.tau(theta=result), tau, rtol=0, atol=1e-12)
+
+
+def test_frank_theta_from_tau_roundtrip():
+    copula = FrankCopula()
+    for theta in [1e-6, 0.01, 0.5, 1.0, 2.0, 10.0, 100.0, 1e4, -3.0]:
+        tau = copula.tau(theta=theta)
+        assert_allclose(copula.theta_from_tau(tau), theta, rtol=1e-10)
+
+
+def test_theta_frank_approx_accuracy():
+    copula = FrankCopula()
+    for tau in np.linspace(-0.999, 0.999, 199):
+        if tau == 0:
+            continue
+        exact = copula.theta_from_tau(float(tau))
+        approx = _theta_frank_approx(float(tau))
+        assert abs(approx / exact - 1) < 2e-7
+
+
+@pytest.mark.parametrize("tau", [-1.0, 1.0, 1.5, -2.0])
+def test_frank_theta_from_tau_invalid(tau):
+    with pytest.raises(ValueError, match="tau must be in"):
+        FrankCopula().theta_from_tau(tau)
+
