@@ -2331,7 +2331,7 @@ def test_fit_too_few_observations(model):
         **kwargs,
     )
     with mod.fix_params({mod.param_names[-1]: 0.0}):
-        assert_equal(tbats._n_estimated(mod), len(mod.param_names))
+        assert_equal(mod._n_estimated(), len(mod.param_names))
 
 
 @pytest.mark.parametrize("model", [TBATS, BATS])
@@ -2479,7 +2479,7 @@ def test_select_skips_saturated_candidates():
     endog = 10 + np.random.default_rng(0).standard_normal(14)
     kwargs = {"box_cox": False, "trend": True, "arma_errors": False}
     mod = BATS(endog, periods=[6], trend=True, damped_trend=True)
-    assert_equal(tbats._n_estimated(mod), 13)
+    assert_equal(mod._n_estimated(), 13)
     for nobs, expected in ((13, 3), (14, 4)):
         sel = bats_select(endog[:nobs], [6], **kwargs)
         assert len(sel.candidates) == expected

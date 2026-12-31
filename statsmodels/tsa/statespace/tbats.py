@@ -610,14 +610,20 @@ class TBATS(MLEModel):
             self.ssm.filter_concentrated = True
             self.ssm["state_cov", 0, 0] = 1.0
 
+        # State that methods change after __init__:
+        # _marginal: loglike is the marginal likelihood, the objective of fit
+        #   (set by the context manager _marginal_likelihood)
+        # _box_cox_lambda: the parameter that transformed endog
+        #   (_update_matrices)
+        # _seed_states: the seed states at the current parameters (update)
+        # _seeds_estimated: True for known seed states that are the estimates of
+        #   other results (TBATSResults._apply)
         self._setup_matrices()
         # The seed states of initialization_method="start", computed once all
         # of the model is set up, and with Box-Cox, their values on the scale
         # of endog
         self._start_seeds = None
         self._start_values = None
-        # Whether an optimizer of fit is running
-        self._in_fit = False
 
         self._init_keys += [
             "periods",
@@ -1643,14 +1649,21 @@ class TBATS(MLEModel):
         saved = self.ssm.conserve_memory
         if conserve_memory:
             self.ssm.set_conserve_memory(self._conserve_memory_options())
-        # Only the final estimates are checked, at the end
-        self._in_fit = True
         try:
             with np.errstate(invalid=invalid), self._marginal_likelihood():
                 return super().fit(start_params=params, method=method, **options)
         finally:
-            self._in_fit = False
             self.ssm.set_conserve_memory(saved)
+
+    def _n_estimated(self):
+        # The free parameters, estimated seed states and concentrated scale, as
+        # in df_model
+        n = len(self.param_names) + int(self.ssm.filter_concentrated)
+        if self._has_fixed_params:
+            n -= len(self._fixed_params)
+        if self._seeds_estimated:
+            n += self.k_seed_states
+        return n
 
     def _check_estimable(self):
         # Data for which the likelihood has no maximum
@@ -1660,7 +1673,7 @@ class TBATS(MLEModel):
                 "endog is constant, so the variance of the errors is zero and the "
                 "parameters cannot be estimated."
             )
-        n_estimated = _n_estimated(self)
+        n_estimated = self._n_estimated()
         if n_estimated >= observed.size:
             raise ValueError(
                 f"The model has {n_estimated} estimated parameters, including the "
@@ -1906,7 +1919,8 @@ class TBATSResults(MLEResults):
             initialization_method=model.initialization_method,
             concentrate_scale=model.concentrate_scale,
         )
-        if not model._in_fit:
+        if not model._marginal:
+            # fit checks only the final estimates, at its end
             model._warn_not_admissible()
 
     def _cov_params_approx(self, *args, **kwargs):
@@ -3237,17 +3251,6 @@ def _distinct_harmonics(periods, max_k):
     return np.array(out, dtype=np.intp)
 
 
-def _n_estimated(model):
-    # The free parameters, estimated seed states and concentrated scale, as in
-    # df_model
-    n = len(model.param_names) + int(model.ssm.filter_concentrated)
-    if model._has_fixed_params:
-        n -= len(model._fixed_params)
-    if model._seeds_estimated:
-        n += model.k_seed_states
-    return n
-
-
 def _model_spec(model):
     # The options that the selection chooses, a row of the candidates
     harmonics = None
@@ -3395,7 +3398,7 @@ def _residual_arma(res, max_order, ic):
     from statsmodels.tsa.stattools import arma_order_select_ic
 
     # The ARMA orders are limited by the observations left
-    free = res.model.nobs - 1 - _n_estimated(res.model)
+    free = res.model.nobs - 1 - res.model._n_estimated()
     max_ar, max_ma = (max(0, min(order, free)) for order in max_order)
     if max(max_ar, max_ma) == 0:
         return (0, 0), None
@@ -3536,7 +3539,7 @@ def _tbats_select(
     def fit(start_params=None, **spec):
         mod = build(screen_initialization, **spec)
         # The estimated parameters must be fewer than the observations
-        if _n_estimated(mod) >= nobs:
+        if mod._n_estimated() >= nobs:
             return None, np.inf
         # The parameters of a model with fewer harmonics are not always
         # admissible with more
