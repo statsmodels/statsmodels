@@ -1728,6 +1728,102 @@ def test_glmgam_influence_penalized():
         assert_allclose(d_params / res.bse, deriv / res.bse, rtol=1e-6, atol=1e-6)
 
 
+def test_glmgam_binomial_counts_mgcv():
+    # 60 trials for each observation and fixed penalty weights. PIRLS ignored
+    # the number of trials, edf.sum() was 453 instead of 13.3.
+    # R 4.6.2, mgcv 1.9.4:
+    #   sm <- 's(weight, bs = "bs", k = 12) + s(hp, bs = "bs", k = 10)'
+    #   gam(as.formula(paste("cbind(city_mpg, 60 - city_mpg) ~ fuel + drive +",
+    #                        sm)),
+    #       family = binomial(), data = d, knots = kn, sp = 2 * c(1e8, 1e6),
+    #       control = gam.control(scalePenalty = FALSE, epsilon = 1e-13))
+    # with d the complete rows of autos.csv and kn the knots of BSplines.
+    path = Path(__file__).parent / "results" / "autos.csv"
+    data = pd.read_csv(path)[["city_mpg", "fuel", "drive", "weight", "hp"]].dropna()
+    city_mpg = data["city_mpg"].to_numpy(dtype=float)
+    exog = np.column_stack(
+        [
+            np.ones(len(data)),
+            data["fuel"] == "gas",
+            data["drive"] == "fwd",
+            data["drive"] == "rwd",
+        ]
+    ).astype(float)
+    smoother = BSplines(
+        data[["weight", "hp"]].to_numpy(dtype=float),
+        df=[12, 10],
+        degree=[3, 3],
+        constraints="center",
+        include_intercept=True,
+    )
+    endog = np.column_stack([city_mpg, 60 - city_mpg])
+    model = GLMGam(endog, exog, smoother=smoother, alpha=[1e8, 1e6], family=Binomial())
+    res = model.fit(tol=1e-13)
+
+    edf = [res.edf.sum(), res.edf[4:15].sum(), res.edf[15:].sum()]
+    assert_allclose(
+        edf, [13.267662077186339, 6.315992041671452, 2.9516700355148866], rtol=1e-8
+    )
+    assert_allclose(res.deviance, 65.8220675187215, rtol=1e-10)
+    pred = res.get_prediction(which="linear")
+    linpred = [
+        -0.559885252995881,
+        -0.559885252995881,
+        -0.779482704457988,
+        -0.399323098463988,
+        -0.68664926333702,
+    ]
+    linpred_se = [
+        0.0588239728205499,
+        0.0588239728205499,
+        0.0600864761517501,
+        0.0455501312976605,
+        0.103163804872124,
+    ]
+    assert_allclose(pred.predicted[:5], linpred, rtol=1e-8)
+    assert_allclose(pred.se[:5], linpred_se, rtol=1e-8)
+
+
+def test_glmgam_binomial_counts_unequal_trials():
+    # Counts are the same model as the proportions with the number of trials
+    # as var_weights
+    rng = np.random.default_rng(20261231)
+    nobs = 80
+    x = np.sort(rng.uniform(-2, 2, nobs))
+    trials = rng.integers(1, 80, nobs)
+    successes = rng.binomial(trials, 1 / (1 + np.exp(-np.sin(2 * x))))
+    smoother = BSplines(x, df=[8], degree=[3], constraints="center")
+    exog = np.ones((nobs, 1))
+    counts = GLMGam(
+        np.column_stack([successes, trials - successes]),
+        exog,
+        smoother=smoother,
+        alpha=1.0,
+        family=Binomial(),
+    )
+    weighted = GLMGam(
+        successes / trials,
+        exog,
+        smoother=smoother,
+        alpha=1.0,
+        family=Binomial(),
+        var_weights=trials,
+    )
+    res = counts.fit(tol=1e-13)
+    res_weighted = weighted.fit(tol=1e-13)
+    for name in ["params", "bse", "edf", "deviance", "pearson_chi2"]:
+        expected = getattr(res_weighted, name)
+        assert_allclose(getattr(res, name), expected, rtol=1e-10, err_msg=name)
+
+    kwds = {"criterion": "gcv", "method": "nm", "disp": 0}
+    alpha, _, history = counts.select_penweight(**kwds)
+    alpha_weighted, _, history_weighted = weighted.select_penweight(**kwds)
+    # the search starts from a value computed from the weights of the data
+    assert_allclose(history["alpha"][:5], history_weighted["alpha"][:5], rtol=1e-10)
+    # the criterion is flat at the minimum
+    assert_allclose(alpha, alpha_weighted, rtol=1e-4)
+
+
 def test_pirls_convergence_at_iteration_limit():
     # GH-12136: only the last update meets the deviance tolerance.
     from statsmodels.genmod.families import Poisson
