@@ -1,0 +1,9 @@
+- ``QuantReg.fit`` could return ``params`` that were wrong by several percent
+  or more, without a warning, when endog had small values, for example amounts
+  measured in billions, or when there was no constant and a regressor had
+  large values, such as income. With very large values of endog the iteration
+  limit was reached. ``p_tol`` and the smallest residual of the iterations now
+  follow the scale of the OLS residuals when it is below 10 or above 1000, and
+  the change of the fitted values must be at most the tolerance too, so
+  results can change slightly. A ``p_tol`` of 10 or more no longer returns the
+  unfitted starting values. :pr:`12820`
