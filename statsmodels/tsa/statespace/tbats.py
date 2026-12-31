@@ -1517,6 +1517,81 @@ class TBATS(InnovationsMLEModel):
         if kwargs.get("return_params", False):
             raise ValueError("return_params=True is not supported.")
         kwargs.setdefault("optim_complex_step", False)
+        self._check_estimable()
+        # Transformed and with any fixed parameters, like the estimates of
+        # each optimizer
+        start_params = self._fit_start_params(
+            start_params,
+            transformed=kwargs.get("transformed", True),
+            includes_fixed=kwargs.get("includes_fixed", False),
+        )
+        kwargs.update(transformed=True, includes_fixed=True)
+
+        def run(name, params, last):
+            options = {**kwargs, **method_kwargs.get(name, {})}
+            return self._run_optimizer(
+                name, params, last, conserve_memory, maxiter=maxiters[name], **options
+            )
+
+        # Each optimizer starts from the best parameters so far: L-BFGS can
+        # stop at parameters that are not admissible, after a step of its
+        # line search to them
+        stages = []
+        best, best_llf = start_params, self._fit_objective(start_params)
+        for name in methods[:-1]:
+            new = run(name, best, False)
+            stages.append({"method": name, **(new.mle_retvals or {})})
+            new_llf = self._fit_objective(new.params)
+            if new_llf > best_llf:
+                best, best_llf = new.params, new_llf
+        res = run(methods[-1], best, True)
+        res_llf = self._fit_objective(res.params)
+        for _ in range(restarts):
+            new = run(methods[-1], res.params, True)
+            new_llf = self._fit_objective(new.params)
+            # Stop when the restart does not improve the fit
+            improved = new_llf > res_llf + 1e-6 * abs(res_llf)
+            if new_llf > res_llf:
+                res, res_llf = new, new_llf
+            if not improved:
+                break
+        if stages and isinstance(res.mle_retvals, dict):
+            res.mle_retvals["stages"] = stages
+        with self._marginal_likelihood():
+            self._warn_on_limit(np.asarray(res.params))
+        return res
+
+    def _fit_objective(self, params):
+        with self._marginal_likelihood():
+            return self.loglike(params, transformed=True, includes_fixed=True)
+
+    def _run_optimizer(self, method, params, last, conserve_memory, **options):
+        # MLEModel.fit with one optimizer
+        if not last:
+            # The covariance of the estimates is only needed at the end, and
+            # whether an optimizer before the last converged does not matter,
+            # since the next one starts from its solution
+            options["cov_type"] = "none"
+            options["warn_convergence"] = False
+        # The loglikelihood is -inf at parameters that are not admissible, where
+        # the finite differences of the gradient of SciPy's optimizers are
+        # inf - inf; their line searches reject these points
+        invalid = "warn" if method in ("nm", "powell") else "ignore"
+        # Without smoothing, MLEModel.fit returns the filter results
+        saved = self.ssm.conserve_memory
+        if conserve_memory:
+            self.ssm.set_conserve_memory(self._conserve_memory_options())
+        # Only the final estimates are checked, at the end
+        self._in_fit = True
+        try:
+            with np.errstate(invalid=invalid), self._marginal_likelihood():
+                return super().fit(start_params=params, method=method, **options)
+        finally:
+            self._in_fit = False
+            self.ssm.set_conserve_memory(saved)
+
+    def _check_estimable(self):
+        # Data for which the likelihood has no maximum
         observed = self.endog[~np.isnan(self.endog)]
         if observed.size and np.ptp(observed) == 0:
             raise ValueError(
@@ -1530,105 +1605,36 @@ class TBATS(InnovationsMLEModel):
                 f"seed states and the scale, but endog has only {observed.size} "
                 "observations."
             )
+
+    def _fit_start_params(self, start_params, transformed, includes_fixed):
+        # The start parameters of the optimizer, transformed and with any fixed
+        # parameters, at which the objective of fit is finite
         default = self.start_params
         if start_params is None:
-            # As in MLEModel.fit, the default includes any fixed parameters
-            start_params = default
-            kwargs.update(transformed=True, includes_fixed=True)
-        # The start parameters, transformed and with any fixed parameters,
-        # like the estimates of each optimizer
+            start_params, transformed, includes_fixed = default, True, True
         start_params = self.handle_params(
-            start_params,
-            transformed=kwargs.get("transformed", True),
-            includes_fixed=kwargs.get("includes_fixed", False),
+            start_params, transformed=transformed, includes_fixed=includes_fixed
         )
-        kwargs.update(transformed=True, includes_fixed=True)
 
         def objective(params):
-            with self._marginal_likelihood():
-                return self.loglike(params, transformed=True, includes_fixed=True)
+            return self.loglike(params, includes_fixed=True)
 
-        llf = objective(start_params)
-        if not np.isfinite(llf) and np.isfinite(
-            self.loglike(start_params, transformed=True, includes_fixed=True)
-        ):
-            # Parameters that the loglikelihood allows and the objective does
-            # not, with eigenvalues of D outside of the unit circle
-            with self._marginal_likelihood():
-                start_params = self._shrink_to_admissible(
-                    start_params, fixed=self._fixed_params or ()
-                )
-            # With smoothing parameters of different signs, only zeros can be
-            # admissible, from which the optimizers do not always move away
-            start_params, llf = max(
-                ((params, objective(params)) for params in (start_params, default)),
-                key=lambda pair: pair[1],
-            )
-        if not np.isfinite(llf):
-            raise ValueError(
-                "The loglikelihood is not finite at start_params, which are "
-                "not admissible (see check_admissible)."
-            )
-
-        def run(name, params, last, **extra):
-            options = {**kwargs, **method_kwargs.get(name, {}), **extra}
-            if not last:
-                # The covariance of the estimates is only needed at the end,
-                # and whether an optimizer before the last converged does not
-                # matter, since the next one starts from its solution
-                options["cov_type"] = "none"
-                options["warn_convergence"] = False
-            # The loglikelihood is -inf at parameters that are not admissible,
-            # where the finite differences of the gradient of SciPy's
-            # optimizers are inf - inf; their line searches reject these
-            # points
-            invalid = "warn" if name in ("nm", "powell") else "ignore"
-            # Without smoothing, MLEModel.fit returns the filter results
-            saved = self.ssm.conserve_memory
-            if conserve_memory:
-                self.ssm.set_conserve_memory(self._conserve_memory_options())
-            # Only the final estimates are checked, at the end
-            self._in_fit = True
-            try:
-                with np.errstate(invalid=invalid), self._marginal_likelihood():
-                    return MLEModel.fit(
-                        self,
-                        start_params=params,
-                        method=name,
-                        maxiter=maxiters[name],
-                        **options,
-                    )
-            finally:
-                self._in_fit = False
-                self.ssm.set_conserve_memory(saved)
-
-        # Each optimizer starts from the best parameters so far: L-BFGS can
-        # stop at parameters that are not admissible, after a step of its
-        # line search to them
-        stages = []
-        best, best_llf = start_params, llf
-        for name in methods[:-1]:
-            new = run(name, best, False)
-            stages.append({"method": name, **(new.mle_retvals or {})})
-            new_llf = objective(new.params)
-            if new_llf > best_llf:
-                best, best_llf = new.params, new_llf
-        res = run(methods[-1], best, True)
-        res_llf = objective(res.params)
-        for _ in range(restarts):
-            new = run(methods[-1], res.params, True)
-            new_llf = objective(new.params)
-            # Stop when the restart does not improve the fit
-            improved = new_llf > res_llf + 1e-6 * abs(res_llf)
-            if new_llf > res_llf:
-                res, res_llf = new, new_llf
-            if not improved:
-                break
-        if stages and isinstance(res.mle_retvals, dict):
-            res.mle_retvals["stages"] = stages
+        allowed = np.isfinite(objective(start_params))
         with self._marginal_likelihood():
-            self._warn_on_limit(np.asarray(res.params))
-        return res
+            if allowed and not np.isfinite(objective(start_params)):
+                # Eigenvalues of D outside of the unit circle, which the
+                # loglikelihood allows and the objective of fit does not. With
+                # smoothing parameters of different signs, only zeros can be
+                # admissible, from which the optimizers do not always move away
+                fixed = self._fixed_params or ()
+                shrunk = self._shrink_to_admissible(start_params, fixed=fixed)
+                start_params = max([shrunk, default], key=objective)
+            if not np.isfinite(objective(start_params)):
+                raise ValueError(
+                    "The loglikelihood is not finite at start_params, which are "
+                    "not admissible (see check_admissible)."
+                )
+        return start_params
 
 
 class BATS(TBATS):

@@ -5,10 +5,10 @@ One-step errors of the innovations state space form of TBATS
 
 The compiled version of ``statsmodels.tsa.statespace.tbats.
 _innovations_errors``, for float64 only. Complex values, of
-complex-step differentiation, use the Kalman filter.
+complex-step differentiation, use that function.
 
-Private: the only caller is ``TBATS.loglike``, which passes arrays of
-the required type and layout.
+Private: the only caller is ``TBATS._zero_seed_errors``, which passes
+arrays of the required type and layout.
 """
 import numpy as np
 
