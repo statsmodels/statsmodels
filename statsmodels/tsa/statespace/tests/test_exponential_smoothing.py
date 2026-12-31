@@ -83,6 +83,7 @@ from numpy.testing import assert_, assert_allclose, assert_equal
 import pandas as pd
 import pytest
 
+from statsmodels.datasets import macrodata
 from statsmodels.iolib.summary import Summary
 from statsmodels.tsa.statespace.exponential_smoothing import ExponentialSmoothing
 
@@ -1160,3 +1161,55 @@ def test_transform_params_logistic(value, concentrate_scale):
     desired = [alpha, beta, gamma, phi] + [4.0] * (not concentrate_scale)
     # At +-800, these are the bounds
     assert_allclose(actual, desired, rtol=1e-14)
+
+
+def _damped_trend_data():
+    return 100 * np.log(macrodata.load_pandas().data["realgdp"].to_numpy()[:80])
+
+
+def test_concentrated_initialization_damped_trend_ets():
+    # The initial states with the smallest sum of squared errors at the
+    # estimates of forecast::ets (AAdN), computed from the recursions of ets,
+    # from results/generate_results_exponential_smoothing_ets.R
+    path = results_path / "results_exponential_smoothing_ets_R.csv"
+    data = pd.read_csv(path)
+    data = data[data["case"] == "AAdN"]
+    desired = {name: group.to_numpy() for name, group in data.groupby("name")["value"]}
+    mod = ExponentialSmoothing(
+        _damped_trend_data(),
+        trend=True,
+        damped_trend=True,
+        initialization_method="concentrated",
+    )
+    res = mod.filter(desired["par"][:3])
+    assert_allclose(res.sse, desired["concentrated_sse"][0], rtol=1e-9)
+    assert_allclose(np.ravel(res.initial_state)[:2], desired["concentrated"], rtol=1e-6)
+
+
+@pytest.mark.parametrize("phi", [0.8, 0.9])
+def test_concentrated_initialization_damped_trend_least_squares(phi):
+    # The errors are linear in the initial level and trend, so the states that
+    # minimize their sum of squares follow from a linear regression
+    y = _damped_trend_data()
+    alpha, beta = 0.5, 0.1
+
+    def errors(level, trend):
+        out = np.empty_like(y)
+        for t in range(y.shape[0]):
+            forecast = level + phi * trend
+            out[t] = y[t] - forecast
+            level = forecast + alpha * out[t]
+            trend = phi * trend + beta * out[t]
+        return out
+
+    base = errors(0.0, 0.0)
+    exog = np.c_[base - errors(1.0, 0.0), base - errors(0.0, 1.0)]
+    states = np.linalg.lstsq(exog, base, rcond=None)[0]
+
+    mod = ExponentialSmoothing(
+        y, trend=True, damped_trend=True, initialization_method="concentrated"
+    )
+    res = mod.filter([alpha, beta, phi])
+    assert_allclose(res.sse, np.sum(errors(*states) ** 2), rtol=1e-9)
+    assert_allclose(np.ravel(res.initial_state)[:2], states, rtol=1e-6)
+    assert_allclose(mod.loglike([alpha, beta, phi]), res.llf, rtol=1e-12)
