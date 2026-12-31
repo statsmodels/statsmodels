@@ -1,0 +1,11 @@
+- ``fit`` of :class:`~statsmodels.tsa.regime_switching.markov_regression.MarkovRegression`
+  and
+  :class:`~statsmodels.tsa.regime_switching.markov_autoregression.MarkovAutoregression`
+  without ``start_params`` also tries a second starting point, whose regimes are
+  groups of observations with similar residuals, and returns that solution if
+  its log-likelihood is higher by more than 1. Before, the regimes only started
+  between zero and the mean of the data, so that ``fit`` often returned regimes
+  that are not distinct, without a warning, or raised a ``ValueError``, if the
+  mean was zero (for example, after subtracting it) or large compared to the
+  standard deviation. Such results change, and their regimes can be in another
+  order. :pr:`12828`
