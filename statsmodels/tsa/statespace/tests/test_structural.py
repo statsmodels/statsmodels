@@ -1435,7 +1435,11 @@ def _smooth_kfas_case(case, use_exact_diffuse):
         exog = dta["infl"].to_numpy()[:nobs]
         future = dta["infl"].to_numpy()[nobs : nobs + nforecast]
     mod = UnobservedComponents(
-        endog, exog=exog, use_exact_diffuse=use_exact_diffuse, **kwargs
+        endog,
+        exog=exog,
+        use_exact_diffuse=use_exact_diffuse,
+        initial_variance=1e6,
+        **kwargs,
     )
     res = mod.smooth(params)
     components = {}
@@ -1481,7 +1485,7 @@ def test_components_kfas(case, kfas_components):
 
 @pytest.mark.parametrize("case", list(KFAS_COMPONENTS))
 def test_components_kfas_approximate_diffuse(case, kfas_components):
-    # The default prior variance of 1e6 is not infinite, so the values agree
+    # The prior variance of 1e6 is not infinite, so the values agree
     # with the exact diffuse ones of KFAS to fewer digits. The smoothed
     # variances of the first periods have large rounding errors with this
     # initialization and are not compared.
