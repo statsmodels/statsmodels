@@ -5,6 +5,7 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 
+from functools import wraps
 from warnings import warn
 
 import numpy as np
@@ -410,6 +411,14 @@ class SARIMAX(MLEModel):
        that with more than one difference, for example a seasonal
        difference, predictions and forecasts had labels that were too small.
 
+    .. versionchanged:: 0.16.0
+
+       With a `trend`, the starting parameters are computed from the data
+       without the trend, and `fit` measures the trend parameters that the
+       optimizer works with from the trend of the data. Before, fits of data
+       with a mean far from zero could stop short of the maximum of the
+       likelihood. Estimates change.
+
     Detailed information about state space models can be found in [1]_. Some
     specific references are:
 
@@ -433,6 +442,9 @@ class SARIMAX(MLEModel):
        Time Series Analysis by State Space Methods: Second Edition.
        Oxford University Press.
     """
+
+    # Set by `fit` while it runs, see `transform_params`
+    _trend_shift = None
 
     def __init__(self, endog, exog=None, order=(1, 0, 0),
                  seasonal_order=(0, 0, 0, 0), trend=None,
@@ -1141,10 +1153,23 @@ class SARIMAX(MLEModel):
         return (params_trend, params_ar, params_ma,
                 params_variance)
 
-    @property
-    def start_params(self):
-        """Starting parameters for maximum likelihood estimation"""
+    def _start_regression(self):
+        """
+        Least squares estimate of the regression and trend effects
 
+        Returns
+        -------
+        resid : ndarray
+            The (differenced) data, without missing values and without the
+            trend and regression effects.
+        trend_data : ndarray
+            The trend regressors for the observations in `resid`.
+        trend_coefs : ndarray
+            Coefficients of the trend regressors. They describe the mean of
+            the data, not the intercept of the difference equation.
+        exog_coefs : ndarray
+            Coefficients of `exog`.
+        """
         # Perform differencing if necessary (i.e., if simple differencing is
         # false so that the state-space model will use the entire dataset)
         trend_data = self._trend_data
@@ -1174,19 +1199,32 @@ class SARIMAX(MLEModel):
                 exog = exog[mask]
             trend_data = trend_data[mask]
 
-        # Regression effects via OLS
-        params_exog = []
-        if self._k_exog > 0:
-            params_exog = np.linalg.pinv(exog).dot(endog)
-            endog = endog - np.dot(exog, params_exog)
+        # Regression and trend effects via OLS
+        trend = trend_data[:, : self._k_trend]
+        regressors = trend if exog is None else np.c_[trend, exog]
+        coefs = np.linalg.pinv(regressors).dot(endog)
+        if (self._k_trend and self._k_exog
+                and np.linalg.matrix_rank(regressors) < regressors.shape[1]):
+            # For example a constant in exog: exog first, then the trend
+            exog_coefs = np.linalg.pinv(exog).dot(endog)
+            trend_coefs = np.linalg.pinv(trend).dot(endog - exog.dot(exog_coefs))
+            coefs = np.r_[trend_coefs, exog_coefs]
+        return (endog - regressors.dot(coefs), trend,
+                coefs[: self._k_trend], coefs[self._k_trend:])
+
+    @property
+    def start_params(self):
+        """Starting parameters for maximum likelihood estimation"""
+        endog, trend, trend_coefs, params_exog = self._start_regression()
         if self.state_regression:
             params_exog = []
 
-        # Non-seasonal ARMA component and trend
+        # Non-seasonal ARMA component and trend. The data have no trend any
+        # more, so that `params_trend` is what the trend of the data misses
         (params_trend, params_ar, params_ma,
          params_variance) = self._conditional_sum_squares(
             endog, self.k_ar, self.polynomial_ar, self.k_ma,
-            self.polynomial_ma, self._k_trend, trend_data,
+            self.polynomial_ma, self._k_trend, trend,
             warning_description="ARMA and trend")
 
         # If we have estimated non-stationary start parameters but enforce
@@ -1201,6 +1239,10 @@ class SARIMAX(MLEModel):
                  " found. Using zeros as starting parameters.",
                  EstimationWarning, stacklevel=_stacklevel_outside_statsmodels())
             params_ar *= 0
+            # The MA estimates belong to the rejected AR estimates, and with
+            # them alone the start values can be far from the data
+            if self._k_trend:
+                params_ma = np.asarray(params_ma) * 0
 
         # If we have estimated non-invertible start parameters but enforce
         # invertibility is on, raise an error
@@ -1248,6 +1290,30 @@ class SARIMAX(MLEModel):
                  EstimationWarning, stacklevel=_stacklevel_outside_statsmodels())
             params_seasonal_ma *= 0
 
+        # The trend parameters are the intercept of the difference equation:
+        # add the AR polynomial applied to the trend of the data
+        if self._k_trend > 0:
+            polynomial = np.ones(1)
+            for lags, estimates in (
+                (self.polynomial_ar, params_ar),
+                (self.polynomial_seasonal_ar, params_seasonal_ar),
+            ):
+                factor = np.zeros(len(lags))
+                factor[np.nonzero(lags)[0]] = np.r_[1, -np.asarray(estimates)]
+                polynomial = np.convolve(polynomial, factor)
+            intercept = trend_coefs * polynomial.sum()
+            k = len(polynomial) - 1
+            if len(trend) > k:
+                mean = trend.dot(trend_coefs)
+                filtered = sum(
+                    value * mean[k - i : len(mean) - i]
+                    for i, value in enumerate(polynomial)
+                )
+                intercept = np.linalg.pinv(trend[k:]).dot(filtered)
+            params_trend = intercept + params_trend * np.sum(
+                np.r_[1, -np.asarray(params_seasonal_ar)]
+            )
+
         # Variances
         params_exog_variance = []
         if self.state_regression and self.time_varying_regression:
@@ -1287,6 +1353,61 @@ class SARIMAX(MLEModel):
             params_measurement_variance,
             params_variance
         ]
+
+    def _ar_sum(self, params):
+        """phi(1) * Phi(1), from all of the transformed parameters"""
+        start = self._k_trend + self._k_exog * self.mle_regression
+        end = start + self.k_ar_params
+        ar_sum = 1 - np.sum(params[start:end])
+        start = end + self.k_ma_params
+        end = start + self.k_seasonal_ar_params
+        return ar_sum * (1 - np.sum(params[start:end]))
+
+    @wraps(MLEModel.fit)
+    def fit(
+        self,
+        start_params=None,
+        transformed=True,
+        includes_fixed=False,
+        cov_type=None,
+        cov_kwds=None,
+        method="lbfgs",
+        *args,
+        **kwargs,
+    ):
+        # The intercept is about the mean times phi(1) * Phi(1), so that it is
+        # strongly tied to the autoregressive parameters if the mean is large,
+        # and the optimizers that use derivatives stop short of the maximum.
+        # For them, the untransformed trend parameters are therefore measured
+        # from that value at the least squares trend of the data while
+        # fitting, see `transform_params`. The derivative-free methods would
+        # take steps that are too small for a parameter that starts near 0.
+        if (
+            method in ("lbfgs", "bfgs", "cg", "ncg", "newton")
+            and transformed
+            and self._k_trend > 0
+            and not self._has_fixed_params
+        ):
+            self._trend_shift = self._start_regression()[2]
+        try:
+            res = super().fit(
+                start_params,
+                transformed,
+                includes_fixed,
+                cov_type,
+                cov_kwds,
+                method,
+                *args,
+                **kwargs,
+            )
+            if self._trend_shift is not None and not isinstance(res, np.ndarray):
+                # The unconstrained parameters in the usual form
+                res.mlefit.params[: self._k_trend] += (
+                    self._trend_shift * self._ar_sum(res.params)
+                )
+        finally:
+            self._trend_shift = None
+        return res
 
     @property
     def endog_names(self):
@@ -1621,6 +1742,12 @@ class SARIMAX(MLEModel):
             # start += 1
             # end += 1
 
+        # Only while fitting, see `fit`
+        if self._trend_shift is not None:
+            constrained[: self._k_trend] += self._trend_shift * self._ar_sum(
+                constrained
+            )
+
         return constrained
 
     def untransform_params(self, constrained):
@@ -1724,6 +1851,11 @@ class SARIMAX(MLEModel):
             unconstrained[start] = constrained[start]**0.5
             # start += 1
             # end += 1
+
+        if self._trend_shift is not None:
+            unconstrained[: self._k_trend] -= self._trend_shift * self._ar_sum(
+                constrained
+            )
 
         return unconstrained
 
