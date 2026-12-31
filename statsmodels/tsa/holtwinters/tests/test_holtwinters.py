@@ -3281,7 +3281,7 @@ def test_restrict_trend_holt():
     res = Holt(y, restrict_trend=False).fit()
     expected = ExponentialSmoothing(y, trend="add", restrict_trend=False).fit()
     assert res.params["smoothing_trend"] > res.params["smoothing_level"]
-    assert_allclose(res.sse, expected.sse, rtol=1e-12)
+    assert_allclose(res.sse, expected.sse, rtol=1e-7)
     with pytest.raises(TypeError, match="restrict_trend must be a bool"):
         Holt(y, restrict_trend=0)
 

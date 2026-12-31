@@ -535,6 +535,47 @@ def test_ar_select_order_ics_are_information_criteria():
         assert ic[2] == ic.hqic
 
 
+@pytest.mark.parametrize("glob", [False, True])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"trend": "n"},
+        {"trend": "c"},
+        {"trend": "t"},
+        {"trend": "ct"},
+        {"trend": "n", "seasonal": True, "period": 11},
+        {"trend": "c", "seasonal": True, "period": 11},
+    ],
+    ids=["n", "c", "t", "ct", "n-seasonal", "c-seasonal"],
+)
+def test_ar_select_order_ics_match_autoreg(kwargs, glob):
+    # The penalty of the constant was left out of the criteria
+    data = sunspots.load().data["SUNACTIVITY"]
+    res = ar_select_order(data, 3, glob=glob, **kwargs)
+    for ic in ("aic", "bic", "hqic"):
+        for lags, value in getattr(res, ic).items():
+            lags = list(lags) if lags else 0
+            fit = AutoReg(data, lags, hold_back=3, **kwargs).fit()
+            assert_allclose(value, getattr(fit, ic), rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "trend, lags, expected",
+    [
+        # R 4.6.2: AIC(m), BIC(m) and AIC(m, k = 2 * log(log(n))) of the lm fit
+        # of the selected model on the observations after the first 4
+        ("n", (1, 2, 3, 4), [2642.03793414, 2660.63949303, 2649.47816725]),
+        ("c", (1, 2), [2588.56216149, 2603.44340860, 2594.51434797]),
+        ("ct", (1, 2), [2583.36836668, 2601.96992556, 2590.80859978]),
+    ],
+)
+def test_ar_select_order_ics_r(trend, lags, expected):
+    data = sunspots.load().data["SUNACTIVITY"]
+    res = ar_select_order(data, 4, trend=trend)
+    actual = [res.aic[lags], res.bic[lags], res.hqic[lags]]
+    assert_allclose(actual, expected, rtol=1e-10)
+
+
 def test_predict_ar_constant():
     """
     Test AutoReg fit by OLS with a constant.

@@ -26,6 +26,8 @@ from statsmodels.tools._decorators import _returns_python_scalars, cache_readonl
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
+    float_like,
+    int_like,
     is_int_like,
     string_like,
 )
@@ -4139,6 +4141,11 @@ class MLEResults(_MLEResultsBase):
         exog=None,
         extend_model=None,
         extend_kwargs=None,
+        *,
+        method="exact",
+        simulate_repetitions=1000,
+        bootstrap=False,
+        rng=None,
         **kwargs,
     ):
         r"""
@@ -4215,6 +4222,29 @@ class MLEResults(_MLEResultsBase):
                The dictionary is not changed. Defaults of the extended
                model, such as its trend offset, were added to it, so
                reusing it with another model gave wrong forecasts.
+        method : {"exact", "simulated"}, optional
+            How the prediction intervals are computed. "exact" (the default)
+            uses the normal distribution of the predictions. "simulated" uses
+            the quantiles of simulated values of `endog`, see the Notes.
+
+            .. versionadded:: 0.16.0
+        simulate_repetitions : int, optional
+            The number of simulated values of each period with `method`
+            "simulated", at least 2. Default is 1000.
+
+            .. versionadded:: 0.16.0
+        bootstrap : bool, optional
+            Whether the simulations resample the standardized forecast errors
+            of the sample instead of drawing from the normal distribution.
+            Requires `method` "simulated". Default is False.
+
+            .. versionadded:: 0.16.0
+        rng : int, array_like of int, Generator, or RandomState, optional
+            The random number generator of the simulations. If None, a new
+            ``Generator`` is created with fresh entropy from the operating
+            system; an int or array of ints seeds a new ``Generator``.
+
+            .. versionadded:: 0.16.0
         **kwargs
             Additional arguments may required for forecasting beyond the end
             of the sample. See `FilterResults.predict` for more details.
@@ -4253,7 +4283,43 @@ class MLEResults(_MLEResultsBase):
 
            Before, these variances were finite and too small, and so were the
            confidence intervals.
+
+        With `method` "simulated", a one-step prediction adds a forecast error
+        to its mean. Dynamic predictions and forecasts simulate paths: each
+        simulated value enters the predicted state of the next period, as an
+        observation does in the Kalman filter. The model is normal, so without
+        `bootstrap` the simulated intervals approximate the exact ones. With
+        `bootstrap`, the forecast errors have the distribution of the
+        standardized forecast errors of the sample, which does not have to be
+        normal [1]_. The errors of several `endog` variables in the same
+        period are resampled together. The variance of the predictions is that
+        of the simulated values, and the predicted mean does not change. The
+        parameters are taken as known.
+
+        References
+        ----------
+        .. [1] Stoffer, David S., and Kent D. Wall. 1991. "Bootstrapping
+           State-Space Models: Gaussian Maximum Likelihood Estimation and the
+           Kalman Filter." Journal of the American Statistical Association 86
+           (416): 1024-33.
         """
+        method = string_like(method, "method", options=("exact", "simulated"))
+        bootstrap = bool_like(bootstrap, "bootstrap")
+        simulated = method == "simulated"
+        if simulated:
+            simulate_repetitions = int_like(
+                simulate_repetitions, "simulate_repetitions"
+            )
+            if simulate_repetitions < 2:
+                raise ValueError("simulate_repetitions must be at least 2.")
+            if information_set != "predicted" or signal_only:
+                raise NotImplementedError(
+                    'method="simulated" requires information_set="predicted" and '
+                    "signal_only=False."
+                )
+        elif bootstrap or rng is not None:
+            raise ValueError('bootstrap and rng require method="simulated".')
+
         if start is None:
             start = 0
 
@@ -4299,6 +4365,12 @@ class MLEResults(_MLEResultsBase):
             start, end + out_of_sample + 1, dynamic, **kwargs
         )
 
+        simulations = None
+        if simulated:
+            simulations = self._simulate_predictions(
+                prediction_results, simulate_repetitions, bootstrap, rng
+            )
+
         # Return a new mlemodel.PredictionResults object
         return PredictionResultsWrapper(
             PredictionResults(
@@ -4307,8 +4379,79 @@ class MLEResults(_MLEResultsBase):
                 information_set=information_set,
                 signal_only=signal_only,
                 row_labels=prediction_index,
+                simulations=simulations,
             )
         )
+
+    def _simulate_predictions(self, prediction, repetitions, bootstrap, rng):
+        # Simulated endog of each prediction, shaped (npredictions, k_endog,
+        # repetitions), from the innovations form of the model: endog is the
+        # one-step forecast plus L z, where L L' is the covariance matrix of
+        # the forecast error and z a standardized forecast error
+        k_endog = self.model.k_endog
+        rng = check_random_state(rng)
+        if bootstrap:
+            errors = self.filter_results.standardized_forecasts_error
+            if errors is None:
+                raise ValueError(
+                    "bootstrap requires the forecast errors, which these results "
+                    "did not store to conserve memory."
+                )
+            errors = np.real(errors[:, self.loglikelihood_burn :])
+            errors = errors[:, np.all(np.isfinite(errors), axis=0)]
+            if errors.shape[1] == 0:
+                raise ValueError(
+                    "bootstrap requires a period without missing values in endog."
+                )
+
+            def draw():
+                return errors[:, rng.integers(errors.shape[1], size=repetitions)]
+
+        else:
+
+            def draw():
+                return rng.standard_normal((k_endog, repetitions))
+
+        out = np.empty((prediction.npredictions, k_endog, repetitions))
+        nstatic = prediction.nstatic
+        if nstatic and self.filter_results.memory_no_forecast_cov:
+            raise ValueError(
+                'method="simulated" requires the covariances of the forecast '
+                "errors for in-sample predictions, which these results did not "
+                "store to conserve memory."
+            )
+        for t in range(nstatic):
+            root = _covariance_root(prediction.forecasts_error_cov[..., t])
+            out[t] = np.real(prediction.forecasts[:, t, None]) + root @ draw()
+        res = prediction.oos_results
+        if res is None:
+            return out
+
+        # The Kalman filter with the simulated values as observations. Dynamic
+        # prediction can begin before the first prediction
+        first = prediction.npredictions - nstatic - res.nobs
+        state = np.repeat(np.real(res.predicted_state[:, :1]), repetitions, axis=1)
+        state_cov = np.real(res.predicted_state_cov[..., 0])
+
+        def matrix(name, t):
+            value = np.real(getattr(res, name))
+            return value[..., t if value.shape[-1] > 1 else 0]
+
+        for t in range(res.nobs):
+            Z, T, R = (matrix(m, t) for m in ("design", "transition", "selection"))
+            forecast_cov = Z @ state_cov @ Z.T + matrix("obs_cov", t)
+            error = _covariance_root(forecast_cov) @ draw()
+            simulated = matrix("obs_intercept", t)[:, None] + Z @ state + error
+            if first + t >= 0:
+                out[nstatic + first + t] = simulated
+            gain = T @ state_cov @ Z.T @ np.linalg.pinv(forecast_cov, hermitian=True)
+            state = matrix("state_intercept", t)[:, None] + T @ state + gain @ error
+            state_cov = (
+                T @ state_cov @ T.T
+                + R @ matrix("state_cov", t) @ R.T
+                - gain @ forecast_cov @ gain.T
+            )
+        return out
 
     def get_forecast(self, steps=1, signal_only=False, **kwargs):
         r"""
@@ -6243,6 +6386,27 @@ class MLEResultsWrapper(wrap.ResultsWrapper):
 wrap.populate_wrapper(MLEResultsWrapper, MLEResults)
 
 
+def _covariance_root(cov):
+    # L with L L' = cov, lower triangular if cov is positive definite, and NaN
+    # for the infinite variances of unidentified diffuse states
+    cov = np.real(cov)
+    if not np.all(np.isfinite(cov)):
+        return np.full(cov.shape, np.nan)
+    try:
+        return np.linalg.cholesky(cov)
+    except np.linalg.LinAlgError:
+        values, vectors = np.linalg.eigh(cov)
+        return vectors * np.sqrt(np.maximum(values, 0))
+
+
+def _simulated_var(simulations):
+    # The covariance matrix of the simulated values of each prediction, or the
+    # variance for one variable
+    dev = simulations - simulations.mean(axis=2, keepdims=True)
+    cov = dev @ dev.transpose(0, 2, 1) / (simulations.shape[2] - 1)
+    return cov[:, 0, 0] if cov.shape[1] == 1 else cov
+
+
 class PredictionResults(pred.PredictionResults):
     """
     Prediction result from MLE models
@@ -6260,6 +6424,12 @@ class PredictionResults(pred.PredictionResults):
         Name of information set
     signal_only : bool, optional
         Whether the prediction is for the signal only
+    simulations : ndarray, optional
+        Simulated values of `endog`, shaped (npredictions, k_endog,
+        repetitions). If given, the prediction intervals and the variance of
+        the predictions are those of the simulated values.
+
+        .. versionadded:: 0.16.0
 
     Attributes
     ----------
@@ -6281,6 +6451,7 @@ class PredictionResults(pred.PredictionResults):
         row_labels=None,
         information_set="predicted",
         signal_only=False,
+        simulations=None,
     ):
         if model.model.k_endog == 1:
             endog = pd.Series(prediction_results.endog[0], name=model.model.endog_names)
@@ -6363,6 +6534,39 @@ class PredictionResults(pred.PredictionResults):
         super().__init__(
             predicted_mean, var_pred_mean, dist="norm", row_labels=row_labels
         )
+        self._simulations = simulations
+        if simulations is not None:
+            self._var_pred_mean = _simulated_var(simulations)
+
+    @property
+    def simulations(self):
+        """
+        (ndarray, DataFrame or None) The simulated values of `endog`
+
+        None if the prediction intervals are not simulated. Otherwise, one row
+        for each prediction and one column for each repetition, and shaped
+        (npredictions, k_endog, repetitions) for several `endog` variables. A
+        DataFrame then has a MultiIndex of the variables and the repetitions as
+        its columns, as in `MLEResults.simulate`.
+
+        .. versionadded:: 0.16.0
+        """
+        values = self._simulations
+        if values is None:
+            return None
+        nobs, k_endog, repetitions = values.shape
+        if k_endog == 1:
+            values = values[:, 0]
+        if not self._use_pandas:
+            return values
+        columns = None
+        if k_endog > 1:
+            columns = pd.MultiIndex.from_product(
+                [self.model.data.ynames, range(repetitions)]
+            )
+        return pd.DataFrame(
+            values.reshape(nobs, -1), index=self._row_labels, columns=columns
+        )
 
     @property
     def se_mean(self):
@@ -6389,7 +6593,15 @@ class PredictionResults(pred.PredictionResults):
         #       this use case.
         _use_pandas = self._use_pandas
         self._use_pandas = False
-        conf_int = super().conf_int(alpha, **kwds)
+        if self._simulations is None:
+            conf_int = super().conf_int(alpha, **kwds)
+        else:
+            alpha = float_like(alpha, "alpha")
+            if not 0 < alpha < 1:
+                raise ValueError("alpha must be between 0 and 1.")
+            conf_int = np.hstack(
+                np.quantile(self._simulations, [alpha / 2, 1 - alpha / 2], axis=2)
+            )
         self._use_pandas = _use_pandas
 
         # Create a dataframe

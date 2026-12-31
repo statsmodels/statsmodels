@@ -467,6 +467,13 @@ _get_prediction_doc.replace_block(
 # The out-of-sample design comes from exog or the design keyword; the model
 # is not extended
 _get_prediction_doc.remove_parameters(["extend_model", "extend_kwargs"])
+# This get_prediction has no simulated prediction intervals, which the notes and
+# the reference describe
+_get_prediction_doc.remove_parameters(
+    ["method", "simulate_repetitions", "bootstrap", "rng"]
+)
+_get_prediction_doc.replace_block("Notes", [])
+_get_prediction_doc.replace_block("References", [])
 
 
 class RecursiveLSResults(MLEResults):
