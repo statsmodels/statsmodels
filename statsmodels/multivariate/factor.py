@@ -426,6 +426,13 @@ class Factor(Model):
         ``maxiter`` given in `opt` is a stop without convergence, so that the
         optimizer is restarted after it too, unless `max_restarts` is 0.
 
+        For a correlation matrix that is unchanged when some variables are
+        exchanged, for example a constructed autoregressive or block matrix,
+        the default start has the same symmetry, and ML estimation can stop at
+        a saddle point of the likelihood although the optimizer reports
+        convergence.  For such a matrix, compare with a fit from a random
+        start, see `rng`.
+
         .. versionchanged:: 0.16.0
 
            The columns of the loadings are signed so that their sums are

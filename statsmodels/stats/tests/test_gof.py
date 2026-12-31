@@ -26,6 +26,7 @@ from statsmodels.stats.gof import (
     gof_chisquare_discrete,
     powerdiscrepancy,
 )
+from statsmodels.stats.tests.results.results_diagnostics import r_values
 from statsmodels.tools.testing import Holder
 
 
@@ -985,3 +986,20 @@ def test_chisquare_effectsize_broadcast_series():
     probs1 = np.column_stack([PROBS[::-1], PROBS])
     res = chisquare_effectsize(PROBS[:, None], probs1, axis=0)
     assert_allclose(res, [chisquare_effectsize(PROBS, PROBS[::-1]), 0], atol=1e-15)
+
+
+@pytest.mark.parametrize(
+    "case, probs0, counts",
+    [
+        ("correction", [1020, 690, 510, 420, 360], [1050, 660, 510, 470, 410]),
+        ("correction small", [0.5, 0.3, 0.2], [1, 2, 7]),
+    ],
+)
+def test_chisquare_effectsize_correction_unbiased(case, probs0, counts):
+    # With correction, the squared effect size is the unbiased estimator of
+    # sum(p^2 / p0) - 1 if nobs is the number of observations in probs1. The
+    # script for R checks that it is unbiased with all multinomial samples
+    correction = (np.sum(counts), len(counts) - 1)
+    actual = chisquare_effectsize(probs0, counts, correction=correction, cohen=False)
+    expected = r_values("chisquare_effectsize")[case][0]
+    assert_allclose(actual, expected, rtol=1e-10)

@@ -20,6 +20,7 @@ from statsmodels.tsa.regime_switching import (
     markov_regression,
     markov_switching,
 )
+from statsmodels.tsa.regime_switching.tests.results import results_markov_switching
 from statsmodels.tsa.regime_switching.tests.test_markov_regression import fedfunds
 
 RESULTS_PATH = Path(__file__).resolve().parent / "results"
@@ -1747,6 +1748,72 @@ def test_predict_conditional_date_keys():
         params, start="2000-11-01", end="2001-06-01", conditional=True
     )
     assert_allclose(predict, np.repeat(mu[:, None], 8, axis=1), rtol=1e-13)
+
+
+def _mle_vs_r_model(name):
+    data = pd.read_csv(RESULTS_PATH / "markov_switching_data.csv")
+    x, z = data["x"].to_numpy(), data["z"].to_numpy()
+    exog_tvtp = np.column_stack([np.ones_like(x), x])
+    if name == "regression_tvtp":
+        mod = markov_regression.MarkovRegression(
+            data["y1"].to_numpy(), k_regimes=3, exog_tvtp=exog_tvtp
+        )
+    elif name == "regression_trend":
+        mod = markov_regression.MarkovRegression(
+            data["y2"].to_numpy(),
+            k_regimes=3,
+            trend="ct",
+            exog=z,
+            switching_trend=[True, False],
+            switching_exog=False,
+            switching_variance=True,
+        )
+    elif name == "autoregression_variance":
+        mod = markov_autoregression.MarkovAutoregression(
+            data["y3"].to_numpy(), k_regimes=3, order=1, switching_variance=True
+        )
+    elif name == "autoregression_trend":
+        mod = markov_autoregression.MarkovAutoregression(
+            data["y4"].to_numpy(),
+            k_regimes=2,
+            order=2,
+            trend="ct",
+            exog=z,
+            switching_ar=[True, False],
+            switching_trend=[True, False],
+            switching_variance=True,
+        )
+    else:  # "autoregression_tvtp"
+        mod = markov_autoregression.MarkovAutoregression(
+            data["y5"].to_numpy(), k_regimes=2, order=1, exog_tvtp=exog_tvtp
+        )
+    return mod
+
+
+@pytest.mark.parametrize("name", list(results_markov_switching.MLE))
+def test_mle_vs_r(name):
+    # The likelihood and the probabilities of R are those of the
+    # forward-backward algorithm of depmixS4
+    expected = results_markov_switching.MLE[name]
+    prob = pd.read_csv(RESULTS_PATH / "markov_switching_probabilities.csv")
+    mod = _mle_vs_r_model(name)
+    params = np.asarray(expected["params"])
+    k_regimes = mod.k_regimes
+    for cov_type in ("approx", "opg", "robust"):
+        res = mod.smooth(params, cov_type=cov_type)
+        assert_allclose(res.bse, expected[cov_type], rtol=2e-5)
+    assert_allclose(res.llf, expected["llf"], rtol=1e-10)
+    for kind in ("filtered", "smoothed"):
+        columns = [f"{name}.{kind}.{i + 1}" for i in range(k_regimes)]
+        actual = getattr(res, f"{kind}_marginal_probabilities")
+        assert_allclose(actual, prob[columns].dropna(), atol=1e-8)
+
+    # The optimizer finds the same maximum from nearby start values
+    fit = mod.fit(start_params=params * 1.05, em_iter=0, disp=False)
+    assert_allclose(fit.llf, expected["llf"], rtol=1e-8)
+    # an error of 0.005 standard errors is far below the statistical precision
+    error = (fit.params - params) / expected["approx"]
+    assert_allclose(error, np.zeros_like(params), atol=5e-3)
 
 
 @pytest.mark.parametrize("start, end", [(0, 38), (0, 9), (1, 38), (10, 20), (7, 7)])

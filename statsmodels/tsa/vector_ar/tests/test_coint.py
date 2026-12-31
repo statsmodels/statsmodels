@@ -640,6 +640,45 @@ def test_johansen_urca_danish(k_ar_diff):
     assert_allclose(res.lr2, max_eig, rtol=1e-8)
 
 
+# urca 1.3.4, R 4.6.2: ca.jo(resid(lm(y ~ poly(trend, det_order))),
+# ecdet="none", K=k_ar_diff + 1), see results/results_johansen_urca.R
+URCA_DETRENDED = {
+    (1, 1): (
+        [56.999041379105066, 26.231352255974997, 10.565480043609893, 1.963738912051641],
+        [30.767689123130072, 15.665872212365105, 8.601741131558251, 1.963738912051641],
+    ),
+    (1, 2): (
+        [56.107609496651598, 27.596111040083592, 13.922532196663113, 2.950511126175613],
+        [28.511498456567999, 13.673578843420483, 10.972021070487498, 2.950511126175613],
+    ),
+    (2, 1): (
+        [74.382194313355996, 33.696063088019251, 15.283628703288903, 5.055117003241191],
+        [40.686131225336752, 18.412434384730350, 10.228511700047710, 5.055117003241191],
+    ),
+    (2, 2): (
+        [72.327598296224579, 37.071994118426161, 19.468849565476145, 6.460968027918784],
+        [35.255604177798411, 17.603144552950017, 13.007881537557362, 6.460968027918784],
+    ),
+}
+
+
+@pytest.mark.parametrize("det_order, k_ar_diff", list(URCA_DETRENDED))
+def test_johansen_urca_detrended(det_order, k_ar_diff):
+    # det_order of 1 or more detrends the levels by OLS before the test with an
+    # unrestricted constant. This is not the likelihood ratio test of a VECM
+    # with a restricted (59.51 for rank 0 and 1 lagged difference) or an
+    # unrestricted (58.51) trend, gretl's coint2 --crt and --ct.
+    trace, max_eig = URCA_DETRENDED[det_order, k_ar_diff]
+    y = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]]
+    if det_order > 1:
+        with pytest.warns(HypothesisTestWarning, match="Critical values are only"):
+            res = coint_johansen(y, det_order, k_ar_diff)
+    else:
+        res = coint_johansen(y, det_order, k_ar_diff)
+    assert_allclose(res.lr1, trace, rtol=1e-8)
+    assert_allclose(res.lr2, max_eig, rtol=1e-8)
+
+
 def _near_cointegrated(noise):
     rng = np.random.default_rng(20261028)
     y1 = np.cumsum(rng.standard_normal(200))
@@ -806,6 +845,61 @@ COINT_TABLES_N3 = {
 }
 
 
+# Rows p - r = 9, ..., 12 of Tables 1, 3 and 5 (10%, 5% and 1%) of MacKinnon, Haug
+# and Michelis (1996), "Numerical distribution functions of likelihood ratio
+# tests for cointegration", the working paper of their 1999 article in the
+# Journal of Applied Econometrics 14. det_order=1 is their case 2, the
+# unrestricted trend, and not case 2* with a restricted trend.
+MHM_LARGE = {
+    (c_sja, -1): [
+        [51.85, 54.97, 61.35],
+        [57.80, 61.03, 67.65],
+        [63.73, 67.08, 73.89],
+        [69.65, 73.09, 80.12],
+    ],
+    (c_sjt, -1): [
+        [173.23, 179.52, 191.83],
+        [212.47, 219.41, 232.84],
+        [255.68, 263.26, 278.00],
+        [302.90, 311.13, 326.96],
+    ],
+    (c_sja, 0): [
+        [55.24, 58.43, 64.99],
+        [61.20, 64.51, 71.26],
+        [67.13, 70.53, 77.49],
+        [73.06, 76.58, 83.70],
+    ],
+    (c_sjt, 0): [
+        [190.88, 197.37, 210.06],
+        [232.11, 239.25, 253.24],
+        [277.38, 285.14, 300.29],
+        [326.53, 334.98, 351.25],
+    ],
+    (c_sja, 1): [
+        [58.53, 61.81, 68.50],
+        [64.53, 67.90, 74.74],
+        [70.46, 73.94, 81.07],
+        [76.41, 79.97, 87.23],
+    ],
+    (c_sjt, 1): [
+        [208.36, 215.12, 228.23],
+        [251.63, 259.02, 273.37],
+        [298.89, 306.90, 322.41],
+        [350.12, 358.72, 375.30],
+    ],
+}
+
+
+@pytest.mark.parametrize("func", [c_sja, c_sjt])
+@pytest.mark.parametrize("p", [-1, 0, 1])
+def test_coint_tables_large_systems(func, p):
+    # Both are response surface estimates from simulations, the paper's with 2
+    # decimals and the tables from a run of the authors' program, so they
+    # differ by up to 0.04
+    obtained = np.array([func(n, p) for n in range(9, 13)])
+    assert_allclose(obtained, MHM_LARGE[func, p], rtol=0, atol=0.04)
+
+
 @pytest.mark.parametrize("func", [c_sja, c_sjt])
 @pytest.mark.parametrize("p", [-1, 0, 1])
 def test_coint_tables_integral_p(func, p):
@@ -821,6 +915,22 @@ def test_coint_tables_bool_p_deprecated(func, p):
     with pytest.warns(FutureWarning, match="^p must be an integer. Passing a bool"):
         res = func(3, p)
     assert_allclose(res, COINT_TABLES_N3[func, int(p)], rtol=1e-15)
+
+
+@pytest.mark.parametrize("func, name", [(c_sja, "eigen"), (c_sjt, "trace")])
+@pytest.mark.parametrize("p", [-1, 0, 1])
+def test_coint_tables_doornik(func, name, p):
+    # Gamma approximation of Doornik (1998) in R package tsDyn, for 1 to 12
+    # variables, see results/generate_results_johansen_crit.R. It is independent of
+    # the simulations of MacKinnon, Haug and Michelis.
+    results = pd.read_csv(current_path / "results" / "results_johansen_crit.csv")
+    results = results[(results["type"] == name) & (results["p"] == p)]
+    expected = results[["crit90", "crit95", "crit99"]].to_numpy()
+    crit = np.array([func(n, p) for n in results["n"]])
+    assert crit.shape == (12, 3)
+    # rtol: the approximation has two parameters and is less precise in the tail.
+    for j, rtol in enumerate([0.01, 0.015, 0.025]):
+        assert_allclose(crit[:, j], expected[:, j], rtol=rtol)
 
 
 def test_coint_johansen_bool_det_order_deprecated():

@@ -1,3 +1,4 @@
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -504,3 +505,30 @@ def test_fit_scale(scale):
     for limit in ci:
         out = res.el_test([limit], [1], result_object=True)
         assert_allclose(out.llr, stats.chi2.ppf(0.95, 1), rtol=1e-6)
+
+
+@pytest.mark.parametrize("stochastic_exog", [True, False])
+def test_origin_two_regressors_r(stochastic_exog):
+    # R emplik::el.test with the slopes profiled out by optim, and
+    # gmm::gel(type="EL") for the fit, see results/generate_results_emplike.R.
+    # The tolerances are those of the search over the slopes: the statistics
+    # are flat around their minimum, the slopes are not.
+    res = pd.read_csv(Path(__file__).parent / "results" / "emplike_r.csv")
+    res = {name: g["value"].to_numpy() for name, g in res.groupby("name")}
+    i = np.arange(1, 61)
+    x1 = 1 + (i * 7) % 11 / 5
+    x2 = 1 + (i * 5) % 13 / 6
+    endog = x1 + 2 * x2 + ((i * 17) % 23 - 11) / 10
+    fit = ELOriginRegress(endog, np.column_stack([x1, x2])).fit()
+    assert_allclose(fit.params[1:], res["origin_fit"][:2], rtol=1e-5)
+    assert_allclose(fit.params[1:], res["origin_gel"][:2], rtol=1e-5)
+    assert_allclose([fit.llr, fit.llf_el], res["origin_fit"][2:], rtol=1e-6)
+
+    name = "stochastic" if stochastic_exog else "nonstochastic"
+    kwds = {"stochastic_exog": stochastic_exog, "result_object": True}
+    test = fit.el_test([1.05], [1], **kwds)
+    assert_allclose(test[:2], res[f"origin_test_{name}"], rtol=1e-6)
+    test = fit.el_test([1.05, 1.9], [1, 2], **kwds)
+    assert_allclose(test[:2], res[f"origin_joint_{name}"], rtol=1e-6)
+    ci = fit.conf_int_el(1, stochastic_exog=stochastic_exog)
+    assert_allclose(ci, res[f"origin_ci_{name}"], rtol=1e-7)

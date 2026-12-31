@@ -1,0 +1,8 @@
+- The default variance of the approximate diffuse initialization of
+  ``SARIMAX``, ``ARIMA`` and ``UnobservedComponents`` now depends on the data:
+  it is 1e6 times the mean square of the first differences of ``endog``. It
+  was 1e6 in all units, which is not diffuse for data with large values, so
+  that estimates, standard errors and forecasts could be wrong. They change
+  for such data, and very little for data of moderate size. Pass
+  ``initial_variance=1e6`` for the old value (``1e10`` for ``SARIMAX`` with
+  the regression coefficients in the state vector). :pr:`12822`

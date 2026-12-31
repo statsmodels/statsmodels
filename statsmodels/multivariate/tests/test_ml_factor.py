@@ -1,5 +1,7 @@
 from contextlib import nullcontext
 import itertools
+import json
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -791,42 +793,81 @@ def test_near_zero_uniqueness_warns():
     assert_allclose(-res.mle_retvals.fun, llf, rtol=1e-12)
 
 
+def _results_r():
+    # tests/results/generate_results_factor.R
+    path = Path(__file__).resolve().parent / "results" / "results_factor_r.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", ["ability", "harman", "ar1_2factor"])
+def test_ml_against_factanal(case):
+    # R factanal(covmat=corr, factors=k, rotation="none"): the ability.cov and
+    # Harman74.cor data (6 and 24 variables), and the matrix of test_2factor
+    ref = _results_r()["ml"][case]
+    corr = np.array(ref["corr"])
+    res = Factor(corr=corr, n_factor=ref["n_factor"], method="ml").fit(
+        opt={"gtol": 1e-8}
+    )
+    loadings = np.array(ref["loadings"])
+    # factanal has the same order of the factors and the same sign rule, which
+    # leaves the sign of a column open if its sum is 0 (ar1_2factor)
+    signs = np.sign((res.loadings * loadings).sum(0))
+    # The optimizer leaves the estimates within about 5e-7 of the maximum
+    assert_allclose(res.uniqueness, ref["uniqueness"], rtol=2e-6)
+    assert_allclose(res.loadings * signs, loadings, atol=2e-6)
+    # factanal's objective is log|S| + tr(S^-1 C) - log|C| - p
+    p = corr.shape[0]
+    discrepancy = -2 * p * res.model.loglike((res.loadings, res.uniqueness))
+    discrepancy -= np.linalg.slogdet(corr)[1] + p
+    assert_allclose(discrepancy, ref["discrepancy"], rtol=1e-10)
+
+
+def test_stderr_against_lavaan():
+    # R lavaan, standardized solution of the model with diagonal L' diag(U)^-1 L,
+    # and robust standard errors for the unique errors with excess kurtosis
+    results = _results_r()
+    ref = results["stderr"]
+    corr = np.array(results["ml"]["ability"]["corr"])
+    mod = Factor(corr=corr, n_factor=2, method="ml", nobs=ref["nobs"])
+    res = mod.fit(opt={"gtol": 1e-8})
+    # The estimates of both packages are within about 1e-7 of the maximum
+    assert_allclose(res.fitted_cov, ref["implied"], rtol=1e-6)
+    assert_allclose(res.load_stderr, ref["load"], rtol=1e-6)
+    assert_allclose(res.uniq_stderr(), ref["uniq"], rtol=1e-6)
+    assert_allclose(res.uniq_stderr(kurt=ref["kurt"]), ref["uniq_kurt"], rtol=1e-6)
+
+
 def test_1factor():
-    """
-    # R code:
-    r = 0.4
-    p = 4
-    ii = seq(0, p-1)
-    ii = outer(ii, ii, "-")
-    ii = abs(ii)
-    cm = r^ii
-    fa = factanal(covmat=cm, factors=1)
-    print(fa, digits=10)
-    """
-    r = 0.4
-    p = 4
-    ii = np.arange(p)
-    cm = r ** np.abs(np.subtract.outer(ii, ii))
+    # The correlation matrix 0.4^|i - j| does not change if the order of the
+    # variables is reversed.  The likelihood has two maxima, each the reverse of
+    # the other, and between them a saddle point at a symmetric solution.  From
+    # symmetric starting values, the default of R factanal and of fit, the
+    # optimizer stops at the saddle point.
+    results = _results_r()["ml"]
+    ref, saddle = results["ar1_1factor"], results["ar1_1factor_default"]
+    fa = Factor(corr=np.array(ref["corr"]), n_factor=1, method="ml")
+    rslt = fa.fit(rng=np.random.RandomState(3427), opt={"gtol": 1e-8})
 
-    fa = Factor(corr=cm, n_factor=1, method="ml")
-    rs = np.random.RandomState(3427)
-    rslt = fa.fit(rng=rs)
+    def solution(ref):
+        return np.array(ref["loadings"])[:, None], np.array(ref["uniqueness"])
 
-    # R solution, but our likelihood is higher
-    # uniq = np.r_[0.8392472054, 0.5820958187, 0.5820958187, 0.8392472054]
-    # load = np.asarray([[0.4009399224, 0.6464550935, 0.6464550935,
-    #                     0.4009399224]]).T
-    # l1 = fa.loglike(fa._pack(load, uniq))
-    # l2 = fa.loglike(fa._pack(rslt.loadings, rslt.uniqueness))
-
-    # So use a smoke test
-    uniq = np.r_[0.85290232, 0.60916033, 0.55382266, 0.82610666]
-    load = np.asarray([[0.38353316], [0.62517171], [0.66796508], [0.4170052]])
-
-    assert_allclose(load, rslt.loadings, rtol=1e-3, atol=1e-3)
-    assert_allclose(uniq, rslt.uniqueness, rtol=1e-3, atol=1e-3)
-
+    load, uniq = solution(ref)
+    if rslt.uniqueness[0] < rslt.uniqueness[-1]:
+        load, uniq = load[::-1], uniq[::-1]
+    # The likelihood is flat between the two maxima
+    assert_allclose(rslt.loadings, load, rtol=1e-5)
+    assert_allclose(rslt.uniqueness, uniq, rtol=1e-5)
     assert_equal(rslt.df, 2)
+
+    max_eigenvals = {}
+    for name, sol in (("maximum", solution(ref)), ("saddle", solution(saddle))):
+        # both are stationary points: atol from the convergence of factanal
+        assert_allclose(fa.score(sol), 0, atol=1e-7)
+        hess = approx_fprime_num(fa._pack(*sol), fa.score, centered=True)
+        max_eigenvals[name] = np.linalg.eigvalsh((hess + hess.T) / 2)[-1]
+    assert max_eigenvals["maximum"] < -1e-4
+    assert max_eigenvals["saddle"] > 1e-4
+    assert fa.loglike(solution(ref)) > fa.loglike(solution(saddle)) + 1e-7
 
 
 @pytest.mark.parametrize("stderr", ["uniq_stderr", "load_stderr"])
@@ -855,7 +896,7 @@ def test_2factor():
     ii = outer(ii, ii, "-")
     ii = abs(ii)
     cm = r^ii
-    factanal(covmat=cm, factors=2)
+    factanal(covmat=cm, factors=2, rotation="none")
     """
     rs = np.random.RandomState(328921)
     r = 0.4

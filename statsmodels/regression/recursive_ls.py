@@ -736,10 +736,23 @@ class RecursiveLSResults(MLEResults):
 
            The periods in which the dependent variable is missing are not
            counted. They were, so that ``ssr`` was too large.
+
+        .. versionchanged:: 0.16.0
+
+           The recursive residuals before the last coefficient is identified,
+           for example those before a dummy variable is first nonzero, are
+           counted. ``ssr`` and the statistics computed from it, the scale and
+           the standard errors did not include them.
         """
-        d = max(self.nobs_diffuse, self.loglikelihood_burn)
-        n_observed = np.sum(self._observed[d:])
-        return n_observed * self.filter_results.obs_cov[0, 0, 0]
+        # The residuals that the scale is computed from: those of the diffuse
+        # periods that do not identify a coefficient, which with constraints
+        # can be a residual of a constraint, and all the later ones
+        start = max(self.loglikelihood_burn, self.nobs_diffuse)
+        n_resid = (
+            self.filter_results._nobs_diffuse_finite
+            + np.sum(self._observed[start:])
+        )
+        return n_resid * self.filter_results.obs_cov[0, 0, 0]
 
     @cache_readonly
     def centered_tss(self):

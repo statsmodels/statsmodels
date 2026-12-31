@@ -4,6 +4,7 @@ import ast
 from concurrent.futures.process import BrokenProcessPool
 from itertools import combinations
 import os
+from pathlib import Path
 import pickle
 import re
 import sys
@@ -34,6 +35,9 @@ try:
 except ImportError:
     pass
 
+
+# Reference values from R, see generate_results_functional.R in this directory
+RESULTS_DIR = Path(__file__).parent / "results"
 
 data = elnino.load()
 data.raw_data = np.asarray(data.raw_data)
@@ -804,6 +808,82 @@ def test_banddepth_MBD(close_figures):
         (2 * 3.0 / 8 + 3) / 6,
     ]
     assert_almost_equal(depth, expected_depth, decimal=4)
+
+
+def _r_curves():
+    # 24 curves without ties and their depths from R
+    res = pd.read_csv(RESULTS_DIR / "functional_curves.csv")
+    return res.filter(regex="^t").to_numpy(), res
+
+
+@pytest.mark.parametrize("method", ["MBD", "BD2"])
+@pytest.mark.parametrize("ties", [False, True])
+def test_banddepth_r(ties, method):
+    # MBD from fda::fbplot without ties and from roahd::MBD(manage_ties=TRUE)
+    # with ties, the El Nino data. BD2 from ddalpha::depthf.BD.
+    if ties:
+        curves, res = data, pd.read_csv(RESULTS_DIR / "functional_elnino.csv")
+    else:
+        curves, res = _r_curves()
+    assert_allclose(banddepth(curves, method=method), res[method.lower()], rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_fboxplot_central_region_r(close_figures):
+    # Median curve and central region for the depths of fda::fbplot, which uses
+    # the ceil(n / 2) deepest curves, the same as n // 2 for the even n here.
+    # The fences are not compared: R uses the envelope of the central region
+    # -/+ factor * (its width), a different rule from the one of fboxplot.
+    curves, res = _r_curves()
+    fig, ax = plt.subplots()
+    _, depth, ix_depth, _ = fboxplot(curves, ax=ax)
+    order = np.argsort(-res["mbd"].to_numpy())
+    assert_allclose(depth, res["mbd"], rtol=1e-12)
+    assert_equal(ix_depth, order)
+    assert_equal(ax.lines[0].get_ydata(), curves[order[0]])
+    _, low, high = _fill_between_data(ax.collections[1], curves.shape[1])
+    assert_equal(high, curves[order[:12]].max(0))
+    assert_equal(low, curves[order[:12]].min(0))
+
+
+@pytest.mark.slow
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "threshold, use_brute, outliers",
+    [
+        (0.93, False, [1968, 1982, 1983, 1997, 1998]),
+        (0.9, True, [1968, 1972, 1982, 1983, 1997, 1998]),
+    ],
+)
+def test_hdrboxplot_r(close_figures, threshold, use_brute, outliers):
+    # prcomp and ks::kde with the same bandwidths. The 90% band is not
+    # compared: 1 - 0.9 is rounded, which moves its density level.
+    _, hdr = hdrboxplot(
+        data,
+        alpha=[0.75],
+        threshold=threshold,
+        bw=[0.05, 0.06],
+        use_brute=use_brute,
+        rng=12345,
+        kernel_rng=12345,
+        n_jobs=1,
+    )
+    res = pd.read_csv(RESULTS_DIR / "functional_hdr.csv")
+    assert_equal(labels[hdr.outliers_idx], outliers)
+    # fmin, the last step of brute, stops at a tolerance of 1e-4 for the scores
+    assert_allclose(hdr.median, res["median"], rtol=1e-4 if use_brute else 1e-7)
+    for band, name in ((hdr.hdr_50, "hdr_50"), (hdr.extra_quantiles, "hdr_75")):
+        upper, lower = band
+        # The optimizers stop inside the region, so that the bands are too
+        # narrow, by up to 0.02 with brute and much more without it. The widths
+        # of the bands are 1.3 to 3.3.
+        assert np.all(upper <= res[f"{name}.sup"] + 1e-6)
+        assert np.all(lower >= res[f"{name}.inf"] - 1e-6)
+        if use_brute:
+            assert_allclose(upper, res[f"{name}.sup"], rtol=0, atol=0.02)
+            assert_allclose(lower, res[f"{name}.inf"], rtol=0, atol=0.02)
 
 
 def test_banddepth_invalid_method_raises():

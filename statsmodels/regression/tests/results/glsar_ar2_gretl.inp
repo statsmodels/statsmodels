@@ -1,0 +1,11 @@
+# gretl 2023c. Run from the directory of this file:
+#   gretlcli -b glsar_ar2_gretl.inp
+# Reference values of test_glsar_ar2_gretl in test_glsar_gretl.py: AR(2) errors
+# by the iterated generalized Cochrane-Orcutt estimator
+open ../../../datasets/macrodata/macrodata.csv --quiet
+setobs 4 1959:1 --time-series
+ar 1 2 ; infl 0 unemp tbilrate
+printf "rho %.15g %.15g\n", $rho(1), $rho(2)
+printf "params %.15g\n", $coeff
+printf "bse %.15g\n", $stderr
+printf "ssr %.15g scale^0.5 %.15g nobs %d\n", $ess, $sigma, $T

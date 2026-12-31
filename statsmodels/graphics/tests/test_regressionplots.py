@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 import warnings
 
@@ -8,7 +9,7 @@ from numpy.testing import (
     assert_array_less,
     assert_equal,
 )
-from pandas import DataFrame, Series
+from pandas import DataFrame, Series, read_csv
 import pytest
 from scipy import stats
 
@@ -40,6 +41,8 @@ try:
     import matplotlib.pyplot as plt
 except ImportError:
     pass
+
+RESULTS_DIR = Path(__file__).parent / "results"
 
 
 class TestPlot:
@@ -1038,6 +1041,55 @@ def _wls_resid(y, exog, weights):
     return y - exog @ beta
 
 
+def _r_model(case):
+    # Models and data of results/generate_results_regressionplots.R
+    dta = read_csv(RESULTS_DIR / "regressionplots_data.csv")
+    exog = sm.add_constant(dta[["x1", "x2", "x3"]].to_numpy())
+    fam, links = sm.families, sm.families.links
+    weights = dta["weights"].to_numpy()
+    if case == "gaussian":
+        return sm.OLS(dta["gaussian"].to_numpy(), exog)
+    if case == "gamma":
+        endog = dta["gamma"].to_numpy()
+        return sm.GLM(endog, exog, fam.Gamma(links.Log()), var_weights=weights)
+    if case == "binomial":
+        endog = np.column_stack([dta["success"], dta["trials"] - dta["success"]])
+        return sm.GLM(endog, exog, fam.Binomial(links.Probit()))
+    endog = dta["poisson"].to_numpy()
+    if case == "gee":
+        cov_struct = sm.cov_struct.Exchangeable()
+        return sm.GEE(endog, exog, dta["group"], family=fam.Poisson(), cov_struct=cov_struct)
+    kwds = {} if case == "poisson" else {case.split("_", 1)[1]: weights}
+    return sm.GLM(endog, exog, fam.Poisson(), **kwds)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["poisson", "poisson_freq_weights", "poisson_var_weights", "gamma", "binomial"],
+)
+def test_added_variable_resids_r(case):
+    # residuals.glm and lsfit with the IRLS weights of glm, the same as
+    # car::avPlot (types Wang and Weisberg) for the model without weights
+    r_case = "poisson_freq" if case.endswith("weights") else case
+    expected = read_csv(RESULTS_DIR / "added_variable_r.csv").filter(like=f"{r_case}.")
+    expected.columns = [name.split(".")[1] for name in expected]
+    tight = {"tol": 1e-14, "maxiter": 200}
+    model = _r_model(case)
+    res = model.fit(**tight)
+    # The residuals of R include the square root of the prior weights, those of
+    # GLM do so for var_weights and trials, but not for freq_weights
+    scale = np.sqrt(model.freq_weights)
+    for resid_type, name in (("resid_pearson", "pearson"), (None, "deviance")):
+        resid, focus = added_variable_resids(
+            res, "x1", resid_type=resid_type, fit_kwargs=tight
+        )
+        # atol for the residuals of the binomial model that are close to 0
+        assert_allclose(resid * scale, expected[name], rtol=1e-6, atol=1e-8)
+        assert_allclose(focus, expected["focus_weighted"], rtol=1e-6)
+    _, focus = added_variable_resids(res, "x1", use_glm_weights=False)
+    assert_allclose(focus, expected["focus"], rtol=1e-10)
+
+
 @pytest.mark.parametrize("use_glm_weights", [True, False])
 @pytest.mark.parametrize("focus", [1, "x2"])
 def test_added_variable_resids_poisson(focus, use_glm_weights):
@@ -1352,6 +1404,40 @@ def test_ceres_resids_values(model, cond, focus):
     assert_allclose(
         resid, expected_func(endog, exog, 2, cond_means), rtol=1e-6, atol=1e-8
     )
+
+
+@pytest.mark.parametrize("case", ["gaussian", "poisson", "gamma", "binomial", "gee"])
+def test_ceres_resids_given_r(case):
+    # lm, glm and gee::gee with the conditional means as additional regressors
+    expected = read_csv(RESULTS_DIR / "ceres_r.csv")[f"{case}_given"]
+    res = _r_model(case).fit()
+    x1 = res.model.exog[:, 1]
+    resid = ceres_resids(res, "x1", cond_means=np.column_stack([x1, x1**2]))
+    # ceres_resids refits the model with the default convergence tolerance
+    assert_allclose(resid, expected, rtol=2e-5)
+
+
+@pytest.mark.parametrize("case", ["gaussian", "poisson", "gamma", "binomial"])
+@pytest.mark.parametrize("frac, name", [(0.66, "066"), (0.4, "040")])
+def test_ceres_resids_lowess_r(case, frac, name):
+    # The conditional means are from svd and lowess of R
+    expected = read_csv(RESULTS_DIR / "ceres_r.csv")[f"{case}_{name}"]
+    resid = ceres_resids(_r_model(case).fit(), "x1", frac=frac)
+    assert_allclose(resid, expected, rtol=2e-5)
+
+
+@pytest.mark.parametrize("case", ["gaussian", "poisson"])
+def test_ceres_resids_car(case):
+    # car::ceresPlot smooths the other variables with loess, keeps the focus
+    # variable in the model and centers its partial residuals. This is the case
+    # with the focus variable and the smooths as conditional means, up to a
+    # constant.
+    dta = read_csv(RESULTS_DIR / "ceres_r.csv")
+    res = _r_model(case).fit()
+    cond_means = np.column_stack([res.model.exog[:, 1], dta["loess_x2"], dta["loess_x3"]])
+    resid = ceres_resids(res, "x1", cond_means=cond_means)
+    expected = dta[f"car_{case}"]
+    assert_allclose(resid - resid.mean(), expected - expected.mean(), rtol=1e-8)
 
 
 @pytest.mark.parametrize("model", ["ols", "glm"])

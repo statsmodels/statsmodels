@@ -6,6 +6,8 @@ Created on Mon Oct 28 15:25:14 2013
 Author: Josef Perktold
 """
 
+from functools import partial
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -19,10 +21,11 @@ from scipy import stats
 from scipy.stats import t
 
 from statsmodels.datasets import grunfeld, macrodata
-from statsmodels.regression.linear_model import OLS, WLS
+from statsmodels.regression.linear_model import GLS, GLSAR, OLS, WLS
 import statsmodels.stats.sandwich_covariance as sw
 from statsmodels.tools.sm_exceptions import InvalidTestWarning, ValueWarning
 from statsmodels.tools.tools import add_constant
+from statsmodels.tsa.tsatools import lagmat
 
 from .results import (
     results_grunfeld_ols_robust_cluster as res2,
@@ -1737,3 +1740,171 @@ def test_het_scale_labels(cov_type):
     res_np = OLS(endog.to_numpy(), exog.to_numpy()).fit(cov_type=cov_type)
     assert type(res_np.het_scale) is np.ndarray
     assert_allclose(res.het_scale, res_np.het_scale, rtol=1e-12)
+
+
+# Written by results/generate_results_robustcov_sandwich.R: lm, sandwich and
+# lmtest in R. The lower triangle of the covariance by columns
+SANDWICH_R = pd.read_csv(
+    Path(__file__).parent / "results" / "robustcov_sandwich_r.csv",
+    index_col=["model", "cov"],
+)
+# The coefficients of lm, printed by the script
+PARAMS_R = {
+    "ols": [-42.714369436559359, 0.115562156360552, 0.230678488731970],
+    "wls": [-41.546575132137932, 0.116955018855612, 0.221341909214190],
+    "gls": [-46.454421858911978, 0.109192105185250, 0.272555480261622],
+    "glsar": [-65.562329503876683, 0.129502878987300, 0.251417700438134],
+}
+
+
+@pytest.fixture(scope="module")
+def grunfeld_models():
+    data = grunfeld.load_pandas().data
+    data = data[data["firm"] != "American Steel"].sort_values(["firm", "year"])
+    firm = np.unique(data["firm"], return_inverse=True)[1]
+    year = data["year"].to_numpy(dtype=int)
+    endog = data["invest"].to_numpy()
+    exog = add_constant(data[["value", "capital"]]).to_numpy()
+    weights = 1 + np.arange(len(endog)) % 3
+    # AR(1) within a firm
+    sigma = 0.6 ** np.abs(year[:, None] - year) * (firm[:, None] == firm)
+    models = {
+        "ols": OLS(endog, exog),
+        "wls": WLS(endog, exog, weights=weights),
+        "gls": GLS(endog, exog, sigma=sigma),
+        "glsar": GLSAR(endog, exog, rho=[0.5, 0.2]),
+    }
+    return models, firm, year
+
+
+def _check_cov_r(model, name, res):
+    expected = np.zeros((3, 3))
+    expected[np.triu_indices(3)] = SANDWICH_R.loc[(model, name)]
+    expected = expected + expected.T - np.diag(np.diag(expected))
+    # relative to the standard errors, the scales of the columns differ
+    bse = np.sqrt(np.diag(expected))
+    assert_allclose(res.cov_params() / np.outer(bse, bse),
+                    expected / np.outer(bse, bse), rtol=0, atol=1e-10)
+    assert_allclose(res.bse, bse, rtol=1e-10)
+
+
+@pytest.mark.parametrize("model", ["ols", "wls", "gls", "glsar"])
+@pytest.mark.parametrize("method", ["pinv", "qr", "chol"])
+def test_fit_method_matches_r(grunfeld_models, model, method):
+    res = grunfeld_models[0][model].fit(method=method)
+    assert_allclose(res.params, PARAMS_R[model], rtol=1e-10)
+    _check_cov_r(model, "nonrobust", res)
+
+
+@pytest.mark.parametrize("model", ["ols", "wls", "gls", "glsar"])
+@pytest.mark.parametrize(
+    "cov", ["HC0", "HC1", "HC2", "HC3", "cluster", "cluster2"]
+)
+def test_hc_cluster_matches_r_sandwich(grunfeld_models, model, cov):
+    models, firm, year = grunfeld_models
+    if model == "glsar":
+        # the first two observations are dropped
+        firm, year = firm[2:], year[2:]
+    cov_kwds = {
+        "cluster": {"groups": firm},
+        "cluster2": {"groups": np.column_stack([firm, year])},
+    }.get(cov, {})
+    res = models[model].fit(cov_type=cov.removesuffix("2") if cov_kwds else cov,
+                            cov_kwds=cov_kwds)
+    _check_cov_r(model, cov, res)
+
+
+@pytest.mark.parametrize("kernel", ["bartlett", "uniform", "qs"])
+@pytest.mark.parametrize(
+    "model, cov_type",
+    [
+        (model, cov_type)
+        for model in ("ols", "wls", "gls")
+        for cov_type in ("HAC", "hac-panel", "hac-groupsum")
+    ]
+    + [("glsar", "HAC")],
+)
+def test_hac_kernels_match_r_sandwich(grunfeld_models, model, kernel, cov_type):
+    models, firm, year = grunfeld_models
+    maxlags = 2
+    kernel_func = kernel
+    if kernel == "qs":
+        # The quadratic spectral kernel gives weight to all lags, and R uses
+        # them. statsmodels stops at maxlags, so give it all lags and set the
+        # bandwidth that kernel="quadratic_spectral" has with maxlags=2
+        maxlags = models[model].wendog.shape[0] - 1 if cov_type == "HAC" else 19
+        kernel_func = partial(sw.weights_quadratic_spectral, bandwidth=3)
+    cov_kwds = {"maxlags": maxlags, "kernel": kernel_func}
+    cov_kwds["use_correction"] = True if cov_type == "HAC" else "hac"
+    if cov_type != "HAC":
+        cov_kwds["groups"] = firm
+    if cov_type == "hac-groupsum":
+        cov_kwds["time"] = year
+    res = models[model].fit(cov_type=cov_type, cov_kwds=cov_kwds)
+    _check_cov_r(model, f"{cov_type}-{kernel}", res)
+
+
+def test_hac_panel_cluster_correction_matches_r(grunfeld_models):
+    models, firm, year = grunfeld_models
+    # All autocovariances of a firm with weight 1 are clustering by firm
+    cov_kwds = {"groups": firm, "maxlags": 19, "kernel": "uniform"}
+    res = models["ols"].fit(
+        cov_type="hac-panel", cov_kwds={**cov_kwds, "use_correction": "cluster"}
+    )
+    _check_cov_r("ols", "cluster", res)
+    # Driscoll and Kraay without lags is clustering by year
+    cov_kwds = {"time": year, "maxlags": 0, "use_correction": "cluster"}
+    res = models["ols"].fit(cov_type="hac-groupsum", cov_kwds=cov_kwds)
+    _check_cov_r("ols", "cluster-year", res)
+
+
+# n s' S^-1 s with S from meatCL and meatHAC of sandwich, printed by the script
+LM_R = {
+    ("demean", "HC0"): 131.785621757346,
+    ("demean", "HAC"): 62.3117820791453,
+    ("demean", "cluster"): 17.4834661478162,
+    ("demean", "cluster2"): 14.5768688492806,
+    ("nodemean", "HC0"): 79.4402247206045,
+    ("nodemean", "HAC"): 32.2709696928599,
+    ("nodemean", "cluster"): 6.36144875387399,
+    ("nodemean", "cluster2"): 4.68160764845649,
+    ("use_lr", "HC0"): 715.731838325515,
+    ("use_lr", "HAC"): 363.509143580758,
+    ("use_lr", "cluster"): 454.364733180478,
+    ("use_lr", "cluster2"): 411.875673642122,
+}
+
+
+@pytest.mark.parametrize("version, cov", list(LM_R))
+def test_compare_lm_test_matches_r(grunfeld_models, version, cov):
+    models, firm, year = grunfeld_models
+    cov_type, cov_kwds = {
+        "HC0": ("HC0", {}),
+        "HAC": ("HAC", {"maxlags": 2}),
+        "cluster": ("cluster", {"groups": firm}),
+        "cluster2": ("cluster", {"groups": np.column_stack([firm, year])}),
+    }[cov]
+    full = models["ols"].fit(cov_type=cov_type, cov_kwds=cov_kwds)
+    restricted = OLS(full.model.endog, full.model.exog[:, :1]).fit()
+    kwds = {
+        "demean": {"demean": True},
+        "nodemean": {"demean": False},
+        "use_lr": {"use_lr": True},
+    }[version]
+    lm, pvalue, df_diff = full.compare_lm_test(restricted, **kwds)
+    assert_allclose(lm, LM_R[version, cov], rtol=1e-10)
+    assert df_diff == 2
+    assert_allclose(pvalue, stats.chi2.sf(lm, 2), rtol=1e-10)
+
+
+def test_compare_lm_test_nonrobust_matches_r_bgtest(grunfeld_models):
+    # The Breusch-Godfrey test for two lags is the LM test of the regression
+    # that adds two lagged residuals. lmtest: bgtest(y ~ x - 1, order=2, fill=0)
+    model = grunfeld_models[0]["ols"]
+    restricted = model.fit()
+    lags = lagmat(restricted.resid, 2)
+    full = OLS(model.endog, np.column_stack([model.exog, lags])).fit()
+    lm, pvalue, df_diff = full.compare_lm_test(restricted)
+    assert_allclose(lm, 133.880819119556, rtol=1e-10)
+    assert_allclose(pvalue, 8.47519134034253e-30, rtol=1e-8)
+    assert df_diff == 2

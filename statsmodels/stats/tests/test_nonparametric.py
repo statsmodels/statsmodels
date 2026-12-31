@@ -20,6 +20,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels.datasets import macrodata
 from statsmodels.stats.contingency_tables import (
     SquareTable,
     cochrans_q,
@@ -36,6 +37,7 @@ from statsmodels.stats.nonparametric import (
     rankdata_2samp,
     samplesize_rank_compare_onetail,
 )
+from statsmodels.stats.tests.results.results_diagnostics import r_values
 from statsmodels.tools.testing import Holder
 
 
@@ -1044,3 +1046,42 @@ def test_samplesize_rank_compare_onetail_invalid(
             nobs_ratio=nobs_ratio,
             alternative=alternative,
         )
+
+
+def test_tost_prob_superior_r():
+    # R TOSTER::brunner_munzel for each of the one-sided tests, data as in
+    # test_rank_compare_2indep1. The larger p-value is that of the
+    # equivalence test
+    levels = [-2, -1, 0, 1, 2]
+    x1 = np.repeat(levels, [24, 37, 21, 19, 6])
+    x2 = np.repeat(levels, [11, 51, 22, 21, 7])
+    res = rank_compare_2indep(x1, x2, use_t=True).tost_prob_superior(0.4, 0.6)
+    ref = r_values("tost_prob_superior")
+    for side in ("larger", "smaller"):
+        one_sided = getattr(res, f"results_{side}")
+        actual = (one_sided.statistic, one_sided.pvalue)
+        # rtol: R computes one of the p-values as 1 - pt
+        assert_allclose(actual, ref[side], rtol=1e-9)
+    assert_allclose((res.statistic, res.pvalue), ref["larger"], rtol=1e-9)
+
+
+@pytest.mark.parametrize("name", ["ginv", "unemp"])
+@pytest.mark.parametrize(
+    "alternative, alt_r",
+    [("two-sided", "two.sided"), ("larger", "greater"), ("smaller", "less")],
+)
+def test_jonckheere_terpstra_r(name, alternative, alt_r):
+    # R PMCMRplus::jonckheereTest by decade. ginv has no ties, unemp has many
+    d = macrodata.load_pandas().data
+    decade = d["year"].to_numpy() // 10
+    y = d["unemp"].to_numpy()
+    if name == "ginv":
+        y = 400 * np.diff(np.log(d["realinv"].to_numpy()))
+        decade = decade[1:]
+    samples = [y[decade == value] for value in np.unique(decade)]
+    res = jonckheere_terpstra(samples, alternative=alternative)
+    ref = r_values("jonckheere_terpstra")
+    assert_allclose((res.zstat, res.pvalue), ref[f"{name} {alt_r}"], rtol=1e-10)
+    assert_allclose(res.statistic, ref[f"{name} J"][0], rtol=1e-14)
+    zstat = (res.statistic - res.mean_null) / np.sqrt(res.var_null)
+    assert_allclose(zstat, ref[f"{name} {alt_r}"][0], rtol=1e-10)

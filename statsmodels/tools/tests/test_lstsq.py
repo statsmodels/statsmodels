@@ -298,3 +298,23 @@ def test_column_scaled_rank():
     assert column_scaled_rank(x) == 3
     assert column_scaled_rank(np.zeros((5, 2))) == 0
     assert column_scaled_rank(np.empty((5, 0))) == 0
+
+
+@pytest.mark.parametrize("method", ["svd", "qr"])
+@pytest.mark.parametrize("deficient", [False, True])
+def test_scaled_lstsq_orthonormal_basis(method, deficient):
+    rng = np.random.default_rng(20261231)
+    x = rng.standard_normal((30, 3))
+    if deficient:
+        x = np.column_stack([x, x @ [1.0, -2.0, 0.5]])
+    x[:, 1] *= 1e6
+    lstsq = ScaledLstsq(x, method=method)
+    basis, to_coef = lstsq.orthonormal_basis()
+
+    assert basis.shape == (30, 3)
+    assert to_coef.shape == (x.shape[1], 3)
+    # atol, the off diagonal elements are zero up to rounding
+    assert_allclose(basis.T @ basis, np.eye(3), atol=1e-12)
+    assert_allclose(to_coef @ basis.T, lstsq.pinv(), rtol=1e-12)
+    # atol, elements of the basis can be close to zero
+    assert_allclose(x @ to_coef, basis, rtol=1e-7, atol=1e-9)

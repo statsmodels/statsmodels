@@ -1,0 +1,48 @@
+# Reference values for adfuller, coint and mackinnonp, written to
+# results_stattools_gretl.csv by gretl 2023c.
+# Run from the directory of this file: gretlcli -b generate_results_stattools.inp
+#
+# The p-values of gretl are those of MacKinnon (1996), computed from tables of
+# quantiles. statsmodels has the approximations of MacKinnon (1994).
+set verbose off
+open ../../../datasets/macrodata/macrodata.csv --quiet
+string here = getenv("PWD")
+outfile "@here/results_stattools_gretl.csv" --quiet
+printf "func,trend,k,crit,stat,pvalue\n"
+# ctt is not in ur.df of R
+loop foreach s infl unemp tbilrate --quiet
+  series y = $s
+  loop foreach c AIC BIC --quiet
+    adf 15 y --ctt --test-down=$c --quiet
+    printf "%s,ctt,1,%s,%.15g,%.15g\n", "$s", "$c", $test, $pvalue
+  endloop
+endloop
+series c = log(realcons)
+series x1 = log(realdpi)
+series x2 = log(realinv)
+series x3 = log(realgovt)
+list X1 = x1
+list X2 = x1 x2
+list X3 = x1 x2 x3
+loop k = 1..3 --quiet
+  loop foreach m AIC BIC --quiet
+    coint 12 c X$k --nc --test-down=$m --silent
+    printf "coint,n,%d,%s,%.15g,%.15g\n", k, "$m", $test, $pvalue
+    coint 12 c X$k --test-down=$m --silent
+    printf "coint,c,%d,%s,%.15g,%.15g\n", k, "$m", $test, $pvalue
+    coint 12 c X$k --ct --test-down=$m --silent
+    printf "coint,ct,%d,%s,%.15g,%.15g\n", k, "$m", $test, $pvalue
+    coint 12 c X$k --ctt --test-down=$m --silent
+    printf "coint,ctt,%d,%s,%.15g,%.15g\n", k, "$m", $test, $pvalue
+  endloop
+endloop
+strings trends = defarray("n", "c", "ct", "ctt")
+loop k = 1..6 --quiet
+  loop t = 1..4 --quiet
+    loop j = 0..14 --quiet
+      scalar tau = -6.5 + j / 2
+      printf "mackinnonp,%s,%d,,%.15g,%.15g\n", trends[t], k, tau, urcpval(tau, 0, k, t)
+    endloop
+  endloop
+endloop
+end outfile

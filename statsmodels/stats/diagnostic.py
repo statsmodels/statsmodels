@@ -32,6 +32,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import stats
+from scipy.linalg import solve_triangular
 
 from statsmodels.regression.linear_model import GLS, OLS, WLS, RegressionResultsWrapper
 from statsmodels.stats._adnorm import anderson_statistic, normal_ad
@@ -2108,7 +2109,14 @@ def linear_reset(
     * Powers of the first principal component of :math:`X`. If the
       model includes a constant, this column is dropped before computing
       the principal component. In either case, the principal component
-      is extracted from the correlation matrix of remaining columns.
+      is extracted from the correlation matrix of remaining columns. All
+      columns are used if the constant is implicit, for example if exog has a
+      dummy variable for every level of a factor.
+
+    A power that is a linear combination of exog and of the other powers, such
+    as the cube of a regressor that takes 3 values, is not tested, and the
+    number of restrictions is smaller. A ``ValueError`` is raised if no power
+    is left, as for the fitted values of a model with only dummy variables.
 
     .. versionchanged:: 0.16.0
 
@@ -2116,6 +2124,21 @@ def linear_reset(
         the model and that of a ``GLS`` result uses its ``sigma``. It was an
         unweighted regression before, so the statistic and the p-value change
         for results of ``WLS`` and ``GLS`` but not for those of ``OLS``.
+
+    .. versionchanged:: 0.16.0
+
+        The added regressors are scaled before their powers are taken, and
+        also centred if the model has a constant and the powers are 2, 3, ...,
+        without gaps. Neither changes the test.
+        Before, the test could be wrong for data with large values, or with
+        a mean that is large relative to its variation, such as years.
+
+    .. versionchanged:: 0.16.0
+
+        Redundant powers are left out. Before, the result could depend on the
+        units of a regressor with few distinct values, and was arbitrary if no
+        power could be tested. ``test_type="princomp"`` with an implicit
+        constant raised a ``TypeError``.
 
     A ``GLSAR`` result has no ``sigma``, and the AR coefficients of the model
     are not used. Its auxiliary regression is a ``GLSAR`` model of order 1 with
@@ -2169,9 +2192,11 @@ def linear_reset(
         from statsmodels.multivariate.pca import PCA
 
         aug = exog
-        if res.k_constant:
+        const_idx = res.model.data.const_idx
+        # const_idx is None if the constant is implicit
+        if res.k_constant and const_idx is not None:
             retain = np.arange(aug.shape[1]).tolist()
-            retain.pop(int(res.model.data.const_idx))
+            retain.pop(int(const_idx))
             aug = aug[:, retain]
         pca = PCA(
             aug,
@@ -2181,7 +2206,41 @@ def linear_reset(
             method="nipals",
         )
         aug = pca.factors[:, :1]
-    aug_exog = np.hstack([exog] + [aug**p for p in power])
+    # The powers of columns with large values, or with a mean that is large
+    # relative to their variation, such as years, are numerically collinear.
+    # Scaling does not change the test. Centring does not change it either if
+    # the constant and all lower powers are in the augmented design.
+    centre = res.model.k_constant and max(power, default=1) == len(power) + 1
+    centred = aug - aug.mean(axis=0) if centre else aug
+    scale = np.abs(centred).max(axis=0)
+    centred = centred / np.where(scale > 0, scale, 1.0)
+    aug_exog = np.hstack([exog] + [centred**p for p in power])
+    norm = np.linalg.norm(aug_exog, axis=0)
+    unit_exog = aug_exog / np.where(norm > 0, norm, 1.0)
+    rank_exog = np.linalg.matrix_rank(unit_exog[:, : exog.shape[1]])
+    n_added = aug_exog.shape[1] - exog.shape[1]
+    if np.linalg.matrix_rank(unit_exog) - rank_exog < n_added:
+        # Some powers are redundant, for example the cube of a regressor that
+        # takes 3 values. Their coefficients are not identified, and testing
+        # them would depend on the units, so they are left out.
+        # The columns of the triangular factor have the ranks of those of
+        # unit_exog, and are much shorter
+        r = np.linalg.qr(unit_exog, mode="r")
+        tol = np.linalg.norm(r, 2) * max(unit_exog.shape) * np.finfo(r.dtype).eps
+        keep = list(range(exog.shape[1]))
+        rank = rank_exog
+        for column in range(exog.shape[1], aug_exog.shape[1]):
+            new_rank = np.linalg.matrix_rank(r[:, [*keep, column]], tol=tol)
+            if new_rank > rank:
+                keep.append(column)
+                rank = new_rank
+        if len(keep) == exog.shape[1]:
+            raise ValueError(
+                "All powers are linear combinations of the columns of exog, so "
+                "there is nothing to test. This happens, for example, if all "
+                "regressors are dummy variables."
+            )
+        aug_exog = aug_exog[:, keep]
     mod_class = res.model.__class__
     mod_kwds = {}
     if isinstance(res.model, WLS) and not isinstance(res.model, OLS):
@@ -2277,6 +2336,12 @@ def linear_harvey_collier(res, order_by=None, skip=None):
         ``WLS``, the ``sigma`` of ``GLS`` and the autocorrelation of
         ``GLSAR`` results. The statistic and the p-value change for these
         results.
+
+    .. versionchanged:: 0.16.0
+
+        The recursive residuals are accurate for large or nearly collinear
+        regressors, see
+        :func:`~statsmodels.stats.diagnostic.recursive_olsresiduals`.
     """
     # I think this has different ddof than
     # B.H. Baltagi, Econometrics, 2011, chapter 8
@@ -2724,10 +2789,19 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     the inverse of the X'X matrix and does not require matrix inversion during
     updating. looks efficient but no timing
 
+    The inverse is updated for a triangular transformation of the parameters,
+    which makes the regressors orthonormal in the initial window.
+
     The recursion starts from the inverse of the initial window crossprod
     (plus Ridge weight ``lamda``), falling back to its pseudo-inverse when
     that matrix is rank deficient, e.g. due to duplicated rows in the
     initial window.
+
+    .. versionchanged:: 0.16.0
+
+        The inverse of X'X was updated for the regressors as they are, so that
+        the returned values were inaccurate for large or nearly collinear
+        regressors, such as a year or a level in dollars next to a constant.
 
     Confidence interval in Greene and Brown, Durbin and Evans is the same as
     in Ploberger after a little bit of algebra.
@@ -2766,10 +2840,26 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     rypred = np.nan * np.zeros(nobs)
     rvarraw = np.nan * np.zeros(nobs)
 
+    # add Ridge to start (not in jplv)
+    penalty = lamda * np.eye(nvars)
+    initial = x[:skip]
+    if lamda > 0:
+        initial = np.vstack([initial, np.sqrt(lamda) * np.eye(nvars)])
+    # Run the recursion for the parameters basis @ beta, whose regressors are
+    # orthonormal in the initial window (with the Ridge rows). Forming and
+    # updating (X'X)^{-1} for large or nearly collinear regressors lost
+    # precision. A rank deficient window is left as it is.
+    basis = None
+    norms = np.linalg.norm(initial, axis=0)
+    if np.all(norms > 0) and np.linalg.matrix_rank(initial / norms) == nvars:
+        basis = np.linalg.qr(initial, mode="r")
+        x = solve_triangular(basis, x.T, trans="T", check_finite=False).T
+        inverse = solve_triangular(basis, np.eye(nvars))
+        penalty = lamda * inverse.T @ inverse
+
     x0 = x[:skip]
     y0 = y[:skip]
-    # add Ridge to start (not in jplv)
-    xtx0 = np.dot(x0.T, x0) + lamda * np.eye(nvars)
+    xtx0 = np.dot(x0.T, x0) + penalty
     if np.linalg.matrix_rank(xtx0) < nvars:
         # Rank-deficient initial window, e.g. because with skip = nvars a
         # single duplicated row (discrete or discretized regressors)
@@ -2807,6 +2897,8 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
         rparams[i] = beta
         rvarraw[i] = np.squeeze(ft)
 
+    if basis is not None:
+        rparams = solve_triangular(basis, rparams.T, check_finite=False).T
     rresid_scaled = rresid / np.sqrt(rvarraw)  # N(0,sigma2) distributed
     nrr = nobs - skip
     # sigma2 = rresid_scaled[skip-1:].var(ddof=1)  # var or sum of squares ?
