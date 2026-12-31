@@ -1,0 +1,4 @@
+- ``linear_reset`` could drop some of the powers that it tests for data with
+  large values, or with a mean that is large relative to their variation, such
+  as years. The statistic, the p-value and the degrees of freedom change for
+  such data. :pr:`12802`

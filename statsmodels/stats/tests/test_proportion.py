@@ -7,6 +7,7 @@ Author: Josef Perktold
 
 import copy
 import dataclasses
+from pathlib import Path
 import pickle
 import warnings
 
@@ -4780,3 +4781,127 @@ def test_labels_ztest_more_than_two_samples(site, kind, labels, option):
         warnings.simplefilter("error", LabelMatchingWarning)
         with pytest.raises(NotImplementedError, match="more than two samples"):
             _ZTESTS[site](count=count, nobs=nobs)
+
+
+# Reference values for the tests of proportions, see
+# results/generate_results_proportion_tests.R for the packages
+_cur_dir = Path(__file__).resolve().parent
+_r_2indep = pd.read_csv(_cur_dir / "results" / "proportion_tests_r_results.csv")
+_SAMPLES = ["count1", "nobs1", "count2", "nobs2"]
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+@pytest.mark.parametrize("compare", ["diff", "ratio", "odds-ratio"])
+def test_proportions_2indep_r(compare, alternative):
+    # R gsDesign testBinomial (score), TOSTER twoprop_test (wald, log), glm
+    # (logit) and the estimates and standard errors behind the intervals of
+    # contingencytables (adjusted methods), with and without a null of equality
+    df = _r_2indep.query("compare == @compare and alternative == @alternative")
+    assert len(df) == (45 if compare == "odds-ratio" else 36)
+    for row in df.itertuples():
+        method, nocorrection, _ = row.method.partition("-nocorrection")
+        res = smprop.test_proportions_2indep(
+            row.count1, row.nobs1, row.count2, row.nobs2, value=row.low,
+            method=method, compare=compare, alternative=alternative,
+            correction=not nocorrection,
+        )
+        assert_allclose(res, (row.statistic, row.pvalue), rtol=1e-10, err_msg=str(row))
+        if method == "score":
+            res = score_test_proportions_2indep(
+                row.count1, row.nobs1, row.count2, row.nobs2, value=row.low,
+                compare=compare, alternative=alternative,
+                correction=not nocorrection,
+            )
+            assert_allclose(res, (row.statistic, row.pvalue), rtol=1e-10)
+
+
+@pytest.mark.parametrize("compare", ["diff", "ratio", "odds-ratio"])
+def test_tost_proportions_2indep_r(compare):
+    # equivalence test of R TOSTER twoprop_test (wald, log), otherwise the
+    # larger p-value of the one-sided tests in test_proportions_2indep_r
+    df = _r_2indep.query("compare == @compare and alternative == 'equivalence'")
+    assert len(df) == (15 if compare == "odds-ratio" else 12)
+    for row in df.itertuples():
+        method, nocorrection, _ = row.method.partition("-nocorrection")
+        res = smprop.tost_proportions_2indep(
+            row.count1, row.nobs1, row.count2, row.nobs2, row.low, row.upp,
+            method=method, compare=compare, correction=not nocorrection,
+        )
+        assert_allclose(res, (row.statistic, row.pvalue), rtol=1e-10, err_msg=str(row))
+
+
+@pytest.mark.parametrize(
+    "alternative, one_sample, two_samples",
+    [
+        (
+            "two-sided",
+            (1.290994448735806, 0.1967056024589469),
+            (-2.124340018175178, 0.03364172171182351),
+        ),
+        (
+            "larger",
+            (1.290994448735806, 0.09835280122947343),
+            (-2.124340018175178, 0.9831791391440883),
+        ),
+        (
+            "smaller",
+            (1.290994448735806, 0.9016471987705266),
+            (-2.124340018175178, 0.01682086085591177),
+        ),
+    ],
+)
+def test_proportions_ztest_r(alternative, one_sample, two_samples):
+    # R prop.test with correct=FALSE, signed square root of the statistic. It
+    # uses the variance under the null, so prop_var=value in one sample.
+    res = smprop.proportions_ztest(
+        25, 80, value=0.25, alternative=alternative, prop_var=0.25
+    )
+    assert_allclose(res, one_sample, rtol=1e-10)
+    res = smprop.proportions_ztest([15, 30], [50, 60], alternative=alternative)
+    assert_allclose(res, two_samples, rtol=1e-10)
+
+
+def test_proportions_ztest_sample_variance_r():
+    # default variance in one sample, R contingencytables Wald_test_1x2
+    res = smprop.proportions_ztest(25, 80, value=0.25)
+    assert_allclose(res, (1.206045378311055, 0.227799993988229), rtol=1e-10)
+
+
+def test_proportions_ztost_one_sample_reference():
+    # sample variance, SAS PROC FREQ, see test_ztost
+    pvalue, low, upp = smprop.proportions_ztost(228, 762, 0.18, 0.38)
+    assert_allclose((low[0], upp[0]), (7.1865, -4.8701), atol=5e-5)
+    assert pvalue < 0.0001
+    # variance at the limits, R prop.test with correct=FALSE for each limit
+    pvalue, low, upp = smprop.proportions_ztost(
+        228, 762, 0.25, 0.33, prop_var="limits"
+    )
+    assert_allclose(low, (3.137279025690793, 0.0008526187999131848), rtol=1e-10)
+    assert_allclose(upp, (-1.807407794349161, 0.03534935977969992), rtol=1e-10)
+    assert_allclose(pvalue, 0.03534935977969992, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "low, upp, nobs, p_alt, variance_prop, power",
+    [
+        # Example 1, limits 0.5 -/+ 0.1 and 0.5 -/+ 0.05
+        (0.4, 0.6, [100, 200, 300], 0.5, None, [0.30226, 0.77632, 0.93604]),
+        (0.45, 0.55, [300, 500, 800], 0.5, None, [0.07604, 0.45113, 0.76667]),
+        # Examples 2 and 6, limits that are not symmetric in the latter
+        (0.45, 0.55, 1077, 0.5, None, 0.90006),
+        (0.5, 0.72, 224, 0.6, None, 0.90019),
+        # Example 4
+        (0.4, 0.6, [80, 120, 160], 0.5, None, [0.14068, 0.43759, 0.64149]),
+        # Example 7, variance of the statistics at the sample proportion
+        (0.4, 0.8, 52, 0.6, 0.6, 0.80608),
+    ],
+)
+def test_power_ztost_prop_norm_pass(low, upp, nobs, p_alt, variance_prop, power):
+    # Examples in PASS chapter 110, Equivalence Tests for One Proportion, with
+    # the normal approximation. PASS does not round the critical values to
+    # integers, so discrete=False is required.
+    res = smprop.power_ztost_prop(
+        low, upp, np.asarray(nobs), p_alt, variance_prop=variance_prop,
+        discrete=False, nested_limits=False,
+    )
+    assert_allclose(res[0], power, rtol=0, atol=6e-6)

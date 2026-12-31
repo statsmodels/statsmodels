@@ -1,5 +1,7 @@
 from statsmodels.compat.platform import PLATFORM_WIN32
 
+import json
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -1355,3 +1357,65 @@ def test_gls_pca_with_initial_weights():
     assert_allclose(actual.weights, expected_weights, rtol=1e-12)
     assert_allclose(actual.rsquare, expected.rsquare, rtol=1e-12)
     assert_allclose(actual.ic, expected.ic, rtol=1e-12)
+
+
+def _results_r():
+    # tests/results/generate_results_multivariate.R
+    path = Path(__file__).resolve().parent / "results"
+    text = (path / "results_multivariate_r.json").read_text(encoding="utf-8")
+    x = pd.read_csv(path / "ridge_cca" / "classical" / "x.csv", header=None)
+    return json.loads(text)["pca"], x.to_numpy(), path
+
+
+@pytest.mark.parametrize("case", ["wide", "factor_data"])
+def test_ic_against_dfms(case):
+    # R 4.6.2: dfms::ICr, Bai and Ng (2002) IC_p1, IC_p2 and IC_p3
+    results, _, path = _results_r()
+    ref = results["ic"][case]
+    if case == "wide":
+        x = pd.read_csv(path / "ridge_cca" / "ridge_wide" / "x.csv", header=None)
+    else:
+        x = pd.read_csv(path / "factor_data.csv")
+    nobs, nvar = x.shape
+    expected = np.array(ref["ic"])
+    ic = PCA(x.to_numpy(), ncomp=expected.shape[0]).ic
+    # ICr has no row for 0 factors. It uses the log of the mean, not of the sum,
+    # of the squared residuals, of data standardized with the 1 / (n - 1)
+    # instead of the 1 / n standard deviation
+    shift = np.log(nobs * nvar) + np.log(nobs / (nobs - 1))
+    assert_allclose(ic[1:], expected + shift, rtol=1e-10)
+    # the criteria select the same number of factors among 1, 2, ...
+    assert_equal(ic[1:].argmin(0) + 1, ref["ncomp"])
+
+
+def test_fill_em_against_softimpute():
+    # R 4.6.2: softImpute with lambda=0 and rank.max=2 on the standardized data
+    results, x, _ = _results_r()
+    ref = results["em"]
+    missing = np.array(ref["missing"])
+    x.flat[missing] = np.nan
+    pc = PCA(x, ncomp=2, missing="fill-em", tol_em=1e-13, max_em_iter=5000)
+    # a linearly convergent algorithm, stopped at a relative change of 1e-13
+    assert_allclose(pc._adjusted_data.flat[missing], ref["filled"], rtol=1e-9)
+
+
+@pytest.mark.parametrize(
+    "case, kwargs",
+    [
+        ("unweighted", {}),
+        ("weights", {"weights": [1, 2, 0.5, 3, 1, 0.25]}),
+        ("gls", {"gls": True}),
+    ],
+)
+def test_weights_and_rsquare_against_factominer(case, kwargs):
+    # R 4.6.2: FactoMineR::PCA with the weights as col.w. For gls they are the
+    # inverse residual variances of a first PCA without weights
+    results, x, _ = _results_r()
+    ref = results[case]
+    factors = np.array(ref["factors"])
+    pc = PCA(x, ncomp=factors.shape[1], normalize=False, **kwargs)
+    assert_allclose(pc.weights, ref["weights"], rtol=1e-10)
+    assert_allclose(pc.eigenvals, ref["eigenvals"], rtol=1e-10)
+    assert_allclose(pc.rsquare[1:], ref["rsquare"], rtol=1e-10)
+    signs = _column_signs(pc.factors[:5], factors)
+    assert_allclose(pc.factors[:5] * signs, factors, rtol=1e-9)

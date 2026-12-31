@@ -28,6 +28,8 @@ from statsmodels.stats.multivariate_tools import (
     partial_project,
 )
 
+from .results.results_covariance_tools import data as data_cov, results_r
+
 
 @pytest.fixture
 def data():
@@ -218,6 +220,37 @@ def test_cc_ranktest_accepts_array_like(data):
         assert_allclose(a, b, rtol=1e-10)
 
 
+@pytest.mark.parametrize("demean", [True, False])
+def test_cc_ranktest_r(demean):
+    # R: the sums over the smallest canonical correlations and their degrees of
+    # freedom are from CCP::p.asym, tstat "Pillai" for the LM and "Hotelling" for
+    # the Wald test, times nobs. The order in R is from rank 0 to full rank.
+    x1 = data_cov[["x1", "x2"]].to_numpy()
+    x2 = data_cov[["y1", "y2", "y3"]].to_numpy()
+    expected = results_r["cc_demean" if demean else "cc_raw"]
+    names = ["rank_lm", "rank_lm_pvalue", "rank_df", "rank_wald", "rank_wald_pvalue"]
+    attrs = ["statistic", "pvalue", "df", "wald_statistic", "wald_pvalue"]
+
+    res = cc_ranktest(x1, x2, demean=demean, return_object=True)
+    res_full = cc_ranktest(x1, x2, demean=demean, fullrank=True, return_object=True)
+    assert_allclose(res.ccorr, expected["ccorr"], rtol=1e-10)
+    for attr, name in zip(attrs, names, strict=True):
+        assert_allclose(getattr(res, attr)[::-1], expected[name], rtol=1e-9)
+        assert_allclose(getattr(res_full, attr), expected[name][-1], rtol=1e-9)
+
+
+def test_cc_ranktest_cragg_donald():
+    # R cragg::cragg_donald, the first stage F statistic of x1 on x2, uses the
+    # residual degrees of freedom instead of nobs and divides by the number of
+    # instruments
+    x1 = data_cov[["x1", "x2"]].to_numpy()
+    x2 = data_cov[["y1", "y2", "y3"]].to_numpy()
+    expected = results_r["cragg_donald"]
+    res = cc_ranktest(x1, x2, fullrank=True, return_object=True)
+    fstat = res.wald_statistic * expected["df_resid"] / len(x1) / expected["k_instr"]
+    assert_allclose(fstat, expected["statistic"], rtol=1e-10)
+
+
 # ---------------------------------------------------------------------
 # cc_stats
 # ---------------------------------------------------------------------
@@ -278,6 +311,24 @@ def test_cc_stats_against_r(data_r):
     assert_allclose(res["Wilk's Lambda"], 0.623431470196253, rtol=1e-7)
     assert_allclose(res["Hotelling's Trace"], 0.543129049437308, rtol=1e-7)
     assert_allclose(res["Roy's Largest Root"], 0.395447053063982, rtol=1e-7)
+
+
+@pytest.mark.parametrize("demean", [True, False])
+def test_cc_stats_r(demean):
+    # R summary.manova for the statistics and eigenvalues, without an intercept
+    # for demean=False, and anova(test="Spherical") for the degrees of freedom
+    x1 = data_cov[["y1", "y2", "y3"]].to_numpy()
+    x2 = data_cov[["x1", "x2"]].to_numpy()
+    expected = results_r["cc_demean" if demean else "cc_raw"]
+    res = dict(cc_stats(x1, x2, demean=demean).items())
+    assert_allclose(res["eigenvalues"], expected["eigenvalues"], rtol=1e-10)
+    assert_allclose(res["Pillai's Trace"], expected["pillai"], rtol=1e-10)
+    assert_allclose(res["Wilk's Lambda"], expected["wilks"], rtol=1e-10)
+    assert_allclose(res["Hotelling's Trace"], expected["hotelling"], rtol=1e-10)
+    assert_allclose(res["Roy's Largest Root"], expected["roy"], rtol=1e-10)
+    assert res["df_resid"] == expected["df_resid"]
+    # df_m is (df_hyp - k1) / 2 until statsmodels 0.18.0
+    assert 2 * res["df_m"] + x1.shape[1] == expected["df_hyp"]
 
 
 def test_cc_stats_demean_false():

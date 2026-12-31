@@ -1,0 +1,71 @@
+# Reference values for statsmodels.tsa.vector_ar.vecm.VECM: estimates and
+# standard errors for every deterministic string, cointegration rank 1 and 2
+#
+# gretl's vecm on the Danish data that ships with statsmodels, 2 lags in
+# levels (k_ar_diff=1). --nc, --rc, --uc, --crt and --ct are the five standard
+# cases ("n", "ci", "co", "coli", "colo"). The other strings use the lists
+# after the endogenous variables: the first list enters outside and the second
+# one inside of the cointegration relation. VECM uses the terms of period t - 1
+# inside the relation, so the trend of the second list is lagged.
+#
+# coef and stderr have one row per regressor (constant, lagged differences,
+# trend, error correction terms) and one column per equation. stderr and
+# stderr_beta use the covariance with a degrees of freedom correction.
+#
+# Python test is: statsmodels/tsa/vector_ar/tests/test_vecm.py::test_vecm_gretl
+#
+# Run with gretl 2023c from this directory; the csv file is written to the
+# working directory of gretl (~/gretl), from where it was copied here:
+#   gretlcli -b results_vecm_gretl.inp
+set verbose off
+set echo off
+open ../../../../datasets/danish_data/data.csv --quiet
+genr time
+series lagged = time - 1
+list Y = lrm lry ibo ide
+strings names = defarray("n", "co", "ci", "coli", "colo", "lo", "li", "cili", "cilo")
+
+function void out(string name, scalar r, string what, matrix m)
+  loop i=1..rows(m) --quiet
+    loop j=1..cols(m) --quiet
+      printf "%s,%d,%s,%d,%d,%.15g\n", name, r, what, i - 1, j - 1, m[i,j]
+    endloop
+  endloop
+end function
+
+outfile "results_vecm_gretl.csv" --quiet
+  printf "deterministic,rank,name,row,col,value\n"
+  loop r=1..2 --quiet
+    loop k=1..9 --quiet
+      string s = names[k]
+      if s == "n"
+        vecm 2 r Y --nc --silent
+      elif s == "co"
+        vecm 2 r Y --uc --silent
+      elif s == "ci"
+        vecm 2 r Y --rc --silent
+      elif s == "coli"
+        vecm 2 r Y --crt --silent
+      elif s == "colo"
+        vecm 2 r Y --ct --silent
+      elif s == "lo"
+        vecm 2 r Y ; time --nc --silent
+      elif s == "li"
+        vecm 2 r Y ; ; lagged --nc --silent
+      elif s == "cili"
+        vecm 2 r Y ; ; lagged --rc --silent
+      else
+        vecm 2 r Y ; time --rc --silent
+      endif
+      out(s, r, "beta", $jbeta)
+      # the covariance is that of the free elements of vec(beta)
+      out(s, r, "stderr_beta", mshape(sqrt(diag($jvbeta)), rows($jbeta) - r, r))
+      out(s, r, "llf", {$lnl})
+      if r == 2
+        out(s, r, "coef", $coeff)
+        out(s, r, "stderr", $stderr)
+        out(s, r, "sigma", $sigma)
+      endif
+    endloop
+  endloop
+end outfile

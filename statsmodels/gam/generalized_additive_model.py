@@ -199,11 +199,33 @@ class GLMGamResults(GLMResults):
            statistic instead of the deviance.
     cv : float
         cross-validation criterion computed as
-        ``cv = ((resid_pearson / (1 - hat_matrix_diag))**2).sum() / nobs``
+        ``cv = ((resid_pearson / (1 - hat_matrix_diag))**2).sum() / nobs``.
+        With frequency weights ``f``, it is that of the data with each
+        observation repeated ``f`` times,
+        ``(f * (resid_pearson / (1 - hat_matrix_diag / f))**2).sum() / f.sum()``.
+
+        .. versionchanged:: 0.16.0
+
+           Before, with ``freq_weights``, each observation was counted once,
+           with the leverage of all its copies, and the sum was divided by
+           the sum of the frequency weights.
 
     Notes
     -----
     status: experimental
+
+    The covariance of the parameters of a fit with ``method="pirls"`` is based
+    on the expected hessian. ``edf``, ``hat_matrix_diag``,
+    ``get_hat_matrix_diag`` and ``get_influence`` use the expected hessian
+    too, also with ``observed=True``. The two hessians differ only for
+    non-canonical link functions.
+
+    .. versionchanged:: 0.16.0
+
+       After PIRLS, the hat matrix combined the observed hessian with the
+       covariance from the expected hessian, so that ``edf``, ``df_model``,
+       ``scale``, ``bse`` and the criteria for the choice of the penalization
+       were wrong for non-canonical link functions.
 
     Warning: some inherited methods might not correctly take account of the
     penalization.
@@ -217,6 +239,9 @@ class GLMGamResults(GLMResults):
         self.params = params
         self.normalized_cov_params = normalized_cov_params
         self.scale = scale
+        # whether normalized_cov_params comes from the observed hessian, the
+        # weights of the hat matrix have to come from the same hessian
+        self._observed_cov = kwds.pop("observed_cov", True)
         edf = float(self.edf.sum())
         self.df_model = edf - 1  # assume constant
         # frequency weights count observations
@@ -593,6 +618,10 @@ class GLMGamResults(GLMResults):
 
         return self.wald_test(constraints, df_constraints=df_constraints)
 
+    def _hat_weights(self, observed, scale=None, warn=True):
+        observed = observed and self._observed_cov
+        return super()._hat_weights(observed, scale=scale, warn=warn)
+
     def _inverse_information(self, wexog):
         # the information matrix includes the penalty, as in the hat matrix
         return self.normalized_cov_params * self.scale
@@ -609,7 +638,8 @@ class GLMGamResults(GLMResults):
             In the case of a canonical link function both are the same.
             This is only relevant for models that implement both observed
             and expected Hessian, which is currently only GLM. Other
-            models only use the observed Hessian.
+            models only use the observed Hessian. After a fit with
+            ``method="pirls"`` the expected hessian is used in both cases.
 
             .. versionchanged:: 0.16.0
 
@@ -673,8 +703,12 @@ class GLMGamResults(GLMResults):
 
     @cache_readonly
     def cv(self):
-        cv_ = ((self.resid_pearson / (1.0 - self.hat_matrix_diag)) ** 2).sum()
-        cv_ /= self.nobs
+        # hat_matrix_diag is the leverage of all freq_weights copies of an
+        # observation, leaving one out uses the leverage of one copy
+        freq = self.model.freq_weights
+        leverage = self.hat_matrix_diag / freq
+        cv_ = (freq * (self.resid_pearson / (1.0 - leverage)) ** 2).sum()
+        cv_ /= self.model.wnobs
         return cv_
 
 
@@ -768,9 +802,8 @@ class GLMGam(PenalizedMixin, GLM):
     Status: experimental. This has full unit test coverage for the core
     results with Gaussian and Poisson (without offset and exposure). Other
     options and additional results might not be correctly supported yet.
-    (Binomial with counts, i.e., with n_trials, is most likely wrong in pirls.
-    User specified var or freq weights are most likely also not correct for
-    all results.)
+    (User specified var or freq weights are most likely not correct for all
+    results.)
     """
 
     _results_class = GLMGamResults
@@ -1067,14 +1100,27 @@ class GLMGam(PenalizedMixin, GLM):
         -----
         .. versionchanged:: 0.16.0
 
+           PIRLS, and with it ``select_penweight``, weights the observations
+           of a Binomial model with counts, ``endog`` with the columns
+           successes and failures, by the number of trials. Before, the
+           penalization was too strong relative to the data, ``bse``, ``edf``
+           and ``scale`` were wrong, and so were the estimates if the number
+           of trials differed between the observations.
+
+        .. versionchanged:: 0.16.0
+
            PIRLS now checks the latest change in deviance rather than the
            previous change. This can affect the number of iterations, the
            convergence flag and the fitted estimates.
 
-           If some weights of the observed hessian are negative, then the
-           hat matrix and ``edf`` of the results use the expected hessian
+           The hat matrix and ``edf`` of a fit with PIRLS use the expected
+           hessian, on which the covariance of the parameters is based.
+           Before, they combined it with the observed hessian, which gave
+           wrong values for non-canonical link functions, see
+           ``GLMGamResults``. With the other methods, if some weights of the
+           observed hessian are negative, then the expected hessian is used
            and a ``SpecificationWarning`` is issued. Before, ``edf``,
-           ``df_model`` and ``scale`` were nan.
+           ``df_model`` and ``scale`` were nan with any method.
 
            Perfect separation or prediction, where the fitted mean equals
            ``endog``, gives a ``PerfectSeparationWarning`` and the results,
@@ -1201,8 +1247,9 @@ class GLMGam(PenalizedMixin, GLM):
 
         nobs, n_columns = wlsexog.shape
 
-        # prior weights of GLM, freq_weights * var_weights
-        self.data_weights = self.iweights
+        # prior weights of GLM, freq_weights * var_weights, and the number of
+        # trials of a binomial model
+        self.data_weights = self.iweights * self.n_trials
 
         self.scaletype = scale
         # TODO: check default scale types
@@ -1280,6 +1327,7 @@ class GLMGam(PenalizedMixin, GLM):
             cov_type=cov_type,
             cov_kwds=cov_kwds,
             use_t=use_t,
+            observed_cov=False,
         )
 
         glm_results.method = "PIRLS"
@@ -1422,7 +1470,7 @@ class GLMGam(PenalizedMixin, GLM):
         # mean diagonal as X'WX, on its columns with a nonzero penalty, at the
         # starting mu of pirls
         mu = self.family.starting_mu(self.endog)
-        weights = self.iweights * self.family.weights(mu)
+        weights = self.iweights * self.n_trials * self.family.weights(mu)
         xwx_diag = np.einsum("ij,i,ij->j", self.exog, weights, self.exog)
         log_alpha_scale = np.zeros(self.k_smooths)
         for i, smoother in enumerate(self.smoother.smoothers):

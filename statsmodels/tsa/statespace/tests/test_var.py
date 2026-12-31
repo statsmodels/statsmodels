@@ -16,6 +16,8 @@ from pathlib import Path
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
+import pytest
+from scipy.stats import norm
 
 from statsmodels.tsa.statespace import varmax
 
@@ -264,3 +266,47 @@ def test_var_c_2exog():
     check_irf(test, mod, results)
 
     # FEVD: TODO
+
+
+@pytest.mark.parametrize(
+    "test, trend, exog, exog_fcast",
+    [
+        ("basic", "n", None, None),
+        ("c", "c", None, None),
+        ("ct", "ct", None, None),
+        ("ct_as_exog0", "n", exog0[:, :2], exog0_fcast[:, :2]),
+        ("ctt_as_exog1", "n", exog1, exog1_fcast),
+        ("ct_exog", "ct", ["inc"], ["inc"]),
+        ("c_2exog", "c", ["inc", "inv"], ["inc", "inv"]),
+    ],
+)
+def test_forecast_interval(test, trend, exog, exog_fcast):
+    # 95% half-widths of vars::predict, which treats the parameters as known.
+    # As in check_irf, vars uses the degrees of freedom of the residuals in the
+    # estimator of Sigma_u, so state_cov is rescaled.
+    if isinstance(exog, list):
+        exog = dta[exog].loc["1960Q2":"1978"]
+        exog_fcast = dta[exog_fcast].loc["1979Q1":"1981Q2"]
+    mod = varmax.VARMAX(
+        endog, order=(2, 0), exog=exog, trend=trend, loglikelihood_burn=2
+    )
+    params = np.copy(getattr(results_var_R, f"res_{test}")["params"])
+    mod.update(params)
+    nobs_effective = mod.nobs - mod.k_ar
+    df_resid = nobs_effective - (
+        mod.k_ar * mod.k_endog + mod.k_trend + mod.k_exog)
+    L = np.linalg.cholesky(mod["state_cov"] * nobs_effective / df_resid)
+    params[-6:] = L[np.tril_indices_from(L)]
+    kwargs = {} if exog is None else {"exog": exog_fcast}
+    forecast = mod.smooth(params).get_forecast(10, **kwargs)
+
+    fcst = results_var_R_output[
+        [f"{test}.fcast.{name}.fcst" for name in endog.columns]].iloc[:10]
+    half_width = results_var_R_output[
+        [f"{test}.fcast.{name}.CI" for name in endog.columns]].iloc[:10]
+    actual = forecast.conf_int(alpha=0.05).to_numpy()
+    assert_allclose(actual[:, :3], fcst.to_numpy() - half_width.to_numpy(),
+                    rtol=1e-10)
+    assert_allclose(actual[:, 3:], fcst.to_numpy() + half_width.to_numpy(),
+                    rtol=1e-10)
+    assert_allclose(forecast.se_mean, half_width / norm.ppf(0.975), rtol=1e-10)

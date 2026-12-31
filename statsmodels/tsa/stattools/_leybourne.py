@@ -315,10 +315,9 @@ class LeybourneMcCabeStationarity:
             first value, divided by the standard deviation of its first
             differences. The statistic should not depend on the units or the
             level of ``x``, but it does if the model is fit to ``x`` itself:
-            the optimizer can stop at another point, the approximate diffuse
-            initialization, with a variance of 1e6, has an effect if the
-            values of ``x`` are large, and the first residual, which is in
-            the variance of 'var99', is the first value of ``x``. If not
+            the optimizer can stop at another point, and the first residual,
+            which is in the variance of 'var99', is the first value of ``x``.
+            If not
             given, the model is fit to ``x`` and, with ``method="mle"``, a
             ``FutureWarning`` is issued. It has no effect with method 'ols',
             which does not depend on the units or the level.

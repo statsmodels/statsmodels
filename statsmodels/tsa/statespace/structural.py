@@ -143,7 +143,18 @@ class UnobservedComponents(MLEModel):
     use_exact_diffuse : bool, optional
         Whether or not to use exact diffuse initialization for non-stationary
         states. Default is False (in which case approximate diffuse
-        initialization is used).
+        initialization is used). The variance of the approximate diffuse
+        states is the keyword argument `initial_variance`. If it is not given,
+        it is 1e6 times the mean of the squared first differences of `endog`,
+        but not less than the mean of the squared `endog` up to 1e6. For a
+        regression coefficient in the state vector, it is divided by the mean
+        square of the column of `exog`.
+
+        .. versionchanged:: 0.16.0
+
+           The default variance depends on the data. It was 1e6 in all units
+           of the data, which is not diffuse for data with large values:
+           estimates and forecasts change.
     **kwargs
         Keyword arguments may be used to provide default values for state space
         matrices or for Kalman filtering options. See `Representation`, and
@@ -390,6 +401,19 @@ class UnobservedComponents(MLEModel):
     If the regression_coefficients are included in the state vector, the
     recursive estimates are available in the results class in the
     `regression_coefficients` attribute.
+
+    **Estimation**
+
+    The loglikelihood can have several local maxima, in particular with a
+    cycle, and `fit` can report convergence at one of them, for example at a
+    solution in which the variance of the cycle is essentially zero. Compare
+    the loglikelihood of fits from several `start_params`. In models with a
+    stochastic level and without a stochastic trend, the default start of the
+    level variance is the variance of an estimate of the level itself, which
+    is far too large for a trending series, so that a smaller value is a
+    natural alternative. The states of a damped cycle are by default
+    initialized as diffuse, and this loglikelihood can have its maximum at a
+    solution without a cycle also when the data have one.
 
     References
     ----------
@@ -703,6 +727,8 @@ class UnobservedComponents(MLEModel):
         ] + list(kwargs.keys())
 
         # Initialize the state
+        if "initial_variance" not in kwargs:
+            self._set_data_prior(1e6)
         self.initialize_default()
 
     def _get_init_kwds(self):
@@ -882,10 +908,19 @@ class UnobservedComponents(MLEModel):
         approximate_diffuse_variance : float, optional
             The initial variance of the diffuse states if `use_exact_diffuse`
             is False. Default is the `initial_variance` of the state space
-            representation.
+            representation. If that is the default computed from the data,
+            the variance of each regression coefficient in the state vector is
+            divided by the mean square of its column of `exog`.
         """
+        regression_variances = []
         if approximate_diffuse_variance is None:
             approximate_diffuse_variance = self.ssm.initial_variance
+            if (
+                self.regression
+                and not self.mle_regression
+                and not self.use_exact_diffuse
+            ):
+                regression_variances = self._regression_state_variances()
         if self.use_exact_diffuse:
             diffuse_type = "diffuse"
         else:
@@ -902,6 +937,8 @@ class UnobservedComponents(MLEModel):
             self.k_states, approximate_diffuse_variance=approximate_diffuse_variance
         )
 
+        # Regression states with their own variance are set one by one
+        end = self.k_states - len(regression_variances)
         if self._unused_state:
             # If this flag is set, it means we have a model with just an
             # irregular component and nothing else. The state is then
@@ -919,13 +956,15 @@ class UnobservedComponents(MLEModel):
             length = self.ar_order
             init.set((0, offset), diffuse_type)
             init.set((offset, offset + length), "stationary")
-            init.set((offset + length, self.k_states), diffuse_type)
+            init.set((offset + length, end), diffuse_type)
         # If we do not have an autoregressive component, then everything has
         # a diffuse initialization
         else:
-            init.set(None, diffuse_type)
+            init.set((0, end), diffuse_type)
+        for i, variance in enumerate(regression_variances, end):
+            init.set(i, diffuse_type, approximate_diffuse_variance=variance)
 
-        self.ssm.initialization = init
+        self.ssm.initialization = self._data_initialization = init
 
     def clone(self, endog, exog=None, **kwargs):
         """

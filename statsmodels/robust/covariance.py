@@ -2283,10 +2283,14 @@ class CovDetMCD:
     across statsmodels versions when the methods for starting sets or
     tuning parameters for the optimization change.
 
-    The correction to the scale to take account of trimming in the reweighting
-    estimator is based on the chisquare tail probability.
-    This differs from CovMcd in R which uses the observed fraction of
-    observations above the metric trimming threshold.
+    The reweighting step keeps the observations whose squared Mahalanobis
+    distance ``d`` from the raw estimate is at most
+    ``median(d) * chi2.ppf(trim_frac, k_vars) / chi2.ppf(0.5, k_vars)``. The
+    correction to the scale to take account of this trimming is based on the
+    chisquare tail probability ``1 - trim_frac``. ``covMcd`` of the R package
+    robustbase and ``MinCovDet`` of scikit-learn use the cutoff
+    ``chi2.ppf(0.975, k_vars)``, without the medians, so that they can keep
+    other observations than the default ``trim_frac`` does.
 
     .. versionchanged:: 0.16.0
 

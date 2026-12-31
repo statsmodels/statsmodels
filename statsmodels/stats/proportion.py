@@ -1726,10 +1726,19 @@ def power_ztost_prop(
 
     works vectorized
 
+    With ``dist='norm'`` and the default ``discrete=True`` and
+    ``continuity=0``, the limits of the rejection region are counts, and the
+    normal distribution is used between them without a continuity correction.
+    This omits about one count, so that the power is below the exact power of
+    ``dist='binom'``, for example by up to 0.09 for equivalence limits 0.4 and
+    0.6, ``p_alt=0.5`` and 80 to 400 observations. With ``discrete=False`` the
+    power is the usual normal approximation with critical values that are not
+    rounded, and ``discrete=True`` with ``continuity=1`` is close to
+    ``dist='binom'``.
+
     **verification:**
 
-    The ``dist='binom'`` results match PASS,
-    The ``dist='norm'`` results look reasonable, but no benchmark is available.
+    The ``dist='binom'`` results match PASS.
 
     .. versionchanged:: 0.16.0
 

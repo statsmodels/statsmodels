@@ -1012,6 +1012,18 @@ class AcfResult(NamedTuple):
     pvalues: np.ndarray | None
 
 
+def _rescale_for_correlation(x):
+    """Avoid overflow in lag products without changing correlation units."""
+    # A centered FFT coefficient can be as large as 2 * n * max(abs(x)).
+    # Ignore NaNs here so acovf can still apply its missing-data policy.
+    peak = np.fmax.reduce(np.abs(x), axis=None, initial=0.0)
+    limit = np.sqrt(np.finfo(float).max) / (2 * max(x.size, 1))
+    if np.isfinite(peak) and peak > limit:
+        # A power of two preserves small differences between large values.
+        return np.ldexp(x, -np.frexp(peak)[1])
+    return x
+
+
 def acf(
     x,
     adjusted=False,
@@ -1154,6 +1166,8 @@ def acf(
 
        Returns 1.0 for lag 0 and NaN for lags 1 and higher when `x` is
        constant.
+       Large finite values are rescaled before computing autocorrelations
+       to avoid overflow.
 
     References
     ----------
@@ -1199,6 +1213,7 @@ def acf(
             f"({nobs}), got {nlags}"
         )
 
+    x = _rescale_for_correlation(x)
     avf = acovf(x, adjusted=adjusted, demean=True, fft=fft, missing=missing)
     with np.errstate(invalid="ignore", divide="ignore"):
         acf = avf[: nlags + 1] / avf[0]
@@ -2033,6 +2048,8 @@ def ccf(
     .. versionchanged:: 0.16.0
 
        Returns NaN when either series is constant.
+       Large finite values in either series are rescaled before computing
+       cross-correlations to avoid overflow.
 
     .. deprecated:: 0.16.0
 
@@ -2067,6 +2084,8 @@ def ccf(
     if alpha is not None and not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
+    x = _rescale_for_correlation(x)
+    y = _rescale_for_correlation(y)
     x_valid = x[~np.isnan(x)]
     y_valid = y[~np.isnan(y)]
     is_constant = (x_valid.size > 0 and np.ptp(x_valid) == 0) or (
