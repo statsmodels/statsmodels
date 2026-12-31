@@ -176,7 +176,11 @@ class SARIMAX(MLEModel):
     use_exact_diffuse : bool, optional
         Whether or not to use exact diffuse initialization for non-stationary
         states. Default is False (in which case approximate diffuse
-        initialization is used).
+        initialization is used). With approximate diffuse initialization and
+        two or more diffuse states, the smoothed variances and covariances of
+        the first periods can be rounding error, even negative, if they are
+        small relative to the initial variance of 1e6, for example with data
+        in logs. Use exact diffuse initialization if these are needed.
     dates : array_like of datetime, optional
         If no index is given by `endog` or `exog`, an array-like object of
         datetime objects can be provided.

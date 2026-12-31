@@ -143,7 +143,11 @@ class UnobservedComponents(MLEModel):
     use_exact_diffuse : bool, optional
         Whether or not to use exact diffuse initialization for non-stationary
         states. Default is False (in which case approximate diffuse
-        initialization is used).
+        initialization is used). With approximate diffuse initialization and
+        two or more diffuse states, the smoothed variances and covariances of
+        the first periods can be rounding error, even negative, if they are
+        small relative to the initial variance of 1e6, for example with data
+        in logs. Use exact diffuse initialization if these are needed.
     **kwargs
         Keyword arguments may be used to provide default values for state space
         matrices or for Kalman filtering options. See `Representation`, and
