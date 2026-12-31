@@ -1,0 +1,4 @@
+- ``GLM.estimate_tweedie_power`` gave an estimate that depended on the units
+  of the response, and often raised because no root was found. The scale in
+  its estimating equation is now divided by the number of observations instead
+  of ``df_resid``, so results change. :pr:`12744`
