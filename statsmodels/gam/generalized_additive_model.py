@@ -205,6 +205,19 @@ class GLMGamResults(GLMResults):
     -----
     status: experimental
 
+    The covariance of the parameters of a fit with ``method="pirls"`` is based
+    on the expected hessian. ``edf``, ``hat_matrix_diag``,
+    ``get_hat_matrix_diag`` and ``get_influence`` use the expected hessian
+    too, also with ``observed=True``. The two hessians differ only for
+    non-canonical link functions.
+
+    .. versionchanged:: 0.16.0
+
+       After PIRLS, the hat matrix combined the observed hessian with the
+       covariance from the expected hessian, so that ``edf``, ``df_model``,
+       ``scale``, ``bse`` and the criteria for the choice of the penalization
+       were wrong for non-canonical link functions.
+
     Warning: some inherited methods might not correctly take account of the
     penalization.
     """
@@ -217,6 +230,9 @@ class GLMGamResults(GLMResults):
         self.params = params
         self.normalized_cov_params = normalized_cov_params
         self.scale = scale
+        # whether normalized_cov_params comes from the observed hessian, the
+        # weights of the hat matrix have to come from the same hessian
+        self._observed_cov = kwds.pop("observed_cov", True)
         edf = float(self.edf.sum())
         self.df_model = edf - 1  # assume constant
         # frequency weights count observations
@@ -593,6 +609,10 @@ class GLMGamResults(GLMResults):
 
         return self.wald_test(constraints, df_constraints=df_constraints)
 
+    def _hat_weights(self, observed, scale=None, warn=True):
+        observed = observed and self._observed_cov
+        return super()._hat_weights(observed, scale=scale, warn=warn)
+
     def _inverse_information(self, wexog):
         # the information matrix includes the penalty, as in the hat matrix
         return self.normalized_cov_params * self.scale
@@ -609,7 +629,8 @@ class GLMGamResults(GLMResults):
             In the case of a canonical link function both are the same.
             This is only relevant for models that implement both observed
             and expected Hessian, which is currently only GLM. Other
-            models only use the observed Hessian.
+            models only use the observed Hessian. After a fit with
+            ``method="pirls"`` the expected hessian is used in both cases.
 
             .. versionchanged:: 0.16.0
 
@@ -1071,10 +1092,14 @@ class GLMGam(PenalizedMixin, GLM):
            previous change. This can affect the number of iterations, the
            convergence flag and the fitted estimates.
 
-           If some weights of the observed hessian are negative, then the
-           hat matrix and ``edf`` of the results use the expected hessian
+           The hat matrix and ``edf`` of a fit with PIRLS use the expected
+           hessian, on which the covariance of the parameters is based.
+           Before, they combined it with the observed hessian, which gave
+           wrong values for non-canonical link functions, see
+           ``GLMGamResults``. With the other methods, if some weights of the
+           observed hessian are negative, then the expected hessian is used
            and a ``SpecificationWarning`` is issued. Before, ``edf``,
-           ``df_model`` and ``scale`` were nan.
+           ``df_model`` and ``scale`` were nan with any method.
 
            Perfect separation or prediction, where the fitted mean equals
            ``endog``, gives a ``PerfectSeparationWarning`` and the results,
@@ -1280,6 +1305,7 @@ class GLMGam(PenalizedMixin, GLM):
             cov_type=cov_type,
             cov_kwds=cov_kwds,
             use_t=use_t,
+            observed_cov=False,
         )
 
         glm_results.method = "PIRLS"
