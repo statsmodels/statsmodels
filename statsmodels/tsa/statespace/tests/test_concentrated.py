@@ -625,6 +625,45 @@ def test_concentrated_filter_conserve_memory(use_exact_diffuse, memory):
     assert_allclose(mod.filter([0.5], low_memory=True).llf, full.llf)
 
 
+@pytest.mark.parametrize(
+    "memory", [0, MEMORY_NO_FORECAST_COV, MEMORY_NO_LIKELIHOOD, MEMORY_CONSERVE]
+)
+@pytest.mark.parametrize("initialization", ["diffuse", "known"])
+def test_concentrated_noiseless_row(initialization, memory):
+    # A row that the states predict exactly, such as a constraint, does not
+    # change the loglikelihood. It had a log(scale) term in the llf of filter
+    # and in loglikeobs
+    rng = np.random.default_rng(20261231)
+    y = np.cumsum(rng.standard_normal(30)) + rng.standard_normal(30)
+    y[[4, 11]] = np.nan
+
+    def make_model(endog):
+        mod = MLEModel(endog, k_states=1)
+        mod["design", 0, 0] = 1
+        mod["obs_cov", 0, 0] = 1
+        mod["transition", 0, 0] = 1
+        mod["selection", 0, 0] = 1
+        mod["state_cov", 0, 0] = 0.5
+        if initialization == "diffuse":
+            mod.ssm.initialize_diffuse()
+        else:
+            mod.ssm.initialize_known([0], [[1]])
+        mod.ssm.filter_univariate = True
+        mod.ssm.filter_concentrated = True
+        return mod
+
+    expected = make_model(y).ssm.filter()
+    # The second series is zero, and so is its design
+    mod = make_model(np.column_stack([y, np.zeros(30)]))
+    res = mod.ssm.filter(conserve_memory=memory)
+
+    assert_allclose(res.scale, expected.scale)
+    assert_allclose(res.llf, expected.llf)
+    if not memory & MEMORY_NO_LIKELIHOOD:
+        assert_allclose(res.llf_obs, expected.llf_obs)
+        assert_allclose(mod.ssm.loglikeobs(), expected.llf_obs)
+
+
 @pytest.mark.filterwarnings("ignore:Care should be used:"
                             "statsmodels.tools.sm_exceptions.ModelWarning")
 @pytest.mark.parametrize("burn", [None, 0, 2])

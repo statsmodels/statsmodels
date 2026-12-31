@@ -116,6 +116,30 @@ def _nonpositive_variance_periods(kfilter, initialization):
     return np.any(nonpositive, axis=1)
 
 
+def _nobs_without_scale_term(kfilter):
+    # The number of observations in each period that have no term in a
+    # concentrated scale: those that identify a diffuse state, and those with a
+    # forecast error variance of zero (for example the constraints of
+    # RecursiveLS), which the univariate filter, used in all exact diffuse
+    # periods, skips
+    nobs_diffuse = kfilter.nobs_diffuse
+    if nobs_diffuse == 0 and not kfilter.nobs_kendog_univariate_singular:
+        return 0
+    tolerance = kfilter.tolerance_diffuse
+    model = kfilter.model
+    univariate = np.array(kfilter.univariate_filter, dtype=bool)
+    univariate[:nobs_diffuse] = True
+    # The observed elements of each period come first
+    nobserved = model.k_endog - np.array(model.nmissing)
+    observed = np.arange(model.k_endog)[:, None] < nobserved
+    F = np.diagonal(np.array(kfilter.forecast_error_cov)).real.T
+    skipped = univariate & (F <= tolerance)
+    if nobs_diffuse > 0:
+        Finf = np.diagonal(np.array(kfilter.forecast_error_diffuse_cov)).real.T
+        skipped[:, :nobs_diffuse] |= Finf[:, :nobs_diffuse] > tolerance
+    return np.sum(skipped & observed, axis=0)
+
+
 def _diffuse_scale_obs(kfilter, loglikelihood_burn):
     # Observations in the exact diffuse periods that do not reduce the diffuse
     # covariance matrix, such as those before a regressor is first nonzero,
@@ -1071,13 +1095,13 @@ class KalmanFilter(Representation):
 
     def _filter_for_results(self, **kwargs):
         # Filter for a results object or the loglikelihood of each period. With
-        # a concentrated scale, an observation in an exact diffuse period that
-        # identifies a diffuse state has no scale term, and finding these needs
-        # the forecast error covariances of all periods, so store them if the
-        # loglikelihood of each period is stored
+        # a concentrated scale, some observations may have no scale term (see
+        # _nobs_without_scale_term), and finding these needs the forecast error
+        # covariances of all periods, so store them if the loglikelihood of
+        # each period is stored
         kfilter = self._filter(**kwargs)
         if (
-            kfilter.nobs_diffuse > 0
+            (kfilter.nobs_diffuse > 0 or kfilter.nobs_kendog_univariate_singular)
             and kfilter.filter_method & FILTER_CONCENTRATED
             and self._scale is None
             and kfilter.conserve_memory & MEMORY_NO_FORECAST_COV
@@ -1317,15 +1341,9 @@ class KalmanFilter(Representation):
 
             scale = np.sum(kfilter.scale[start:]) / nobs_k_endog
 
-            # Need to modify this for diffuse initialization, since for
-            # diffuse periods we only need to add in the scale value if the
-            # diffuse forecast error covariance matrix element was singular
-            nsingular = 0
-            if kfilter.nobs_diffuse > 0:
-                d = kfilter.nobs_diffuse
-                Finf = kfilter.forecast_error_diffuse_cov
-                singular = np.diagonal(Finf).real <= kfilter.tolerance_diffuse
-                nsingular = np.sum(~singular, axis=1)
+            # Observations without a term in the scale, such as those that
+            # identify a diffuse state, have no log(scale) term
+            nsingular = _nobs_without_scale_term(kfilter)
 
             scale_obs = np.array(kfilter.scale, copy=True)
             llf_obs += -0.5 * (
@@ -2115,15 +2133,9 @@ class FilterResults(FrozenRepresentation):
             # Adjust the loglikelihood obs (see `KalmanFilter.loglikeobs` for
             # defaults on the adjustment)
             if not self.memory_no_likelihood:
-                # Need to modify this for diffuse initialization, since for
-                # diffuse periods we only need to add in the scale value if the
-                # diffuse forecast error covariance matrix element was singular
-                nsingular = 0
-                if kalman_filter.nobs_diffuse > 0:
-                    Finf = kalman_filter.forecast_error_diffuse_cov
-                    singular = (np.diagonal(Finf).real <=
-                                kalman_filter.tolerance_diffuse)
-                    nsingular = np.sum(~singular, axis=1)
+                # Observations without a term in the scale, such as those that
+                # identify a diffuse state, have no log(scale) term
+                nsingular = _nobs_without_scale_term(kalman_filter)
 
                 self.llf_obs += -0.5 * (
                     (self.k_endog - nmissing - nsingular) * np.log(self.scale)

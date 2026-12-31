@@ -1308,6 +1308,26 @@ def test_late_identification(data, constrained):
     assert_allclose(mod.loglike([]), res.llf)
 
 
+def test_constraint_filter_llf():
+    # The noiseless rows of the constraints had a log(scale) term in the llf
+    # of filter and in loglikeobs
+    from statsmodels.datasets import stackloss
+
+    dta = stackloss.load_pandas()
+    mod = RecursiveLS(
+        dta.endog,
+        add_constant(dta.exog),
+        constraints="AIRFLOW = WATERTEMP",
+    )
+    llf = mod.loglike([])
+
+    assert_allclose(mod.fit().llf, llf)
+    assert_allclose(mod.filter().llf, llf)
+    assert_allclose(mod.loglikeobs([]).sum(), llf)
+    mod.ssm.set_conserve_memory(MEMORY_NO_FORECAST_COV)
+    assert_allclose(mod.filter().llf, llf)
+
+
 @pytest.mark.parametrize(
     "memory", [MEMORY_NO_FORECAST_COV, MEMORY_CONSERVE]
 )
