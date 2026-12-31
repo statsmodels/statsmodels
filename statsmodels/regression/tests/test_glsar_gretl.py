@@ -407,3 +407,37 @@ def test_GLSARlag():
     assert_array_less(np.abs((res4.fittedvalues / res1.fittedvalues - 1).mean()),
                       0.015)
     assert_equal(len(mod4.rho), 4)
+
+
+def test_glsar_ar2_gretl():
+    # gretl: ar 1 2 ; infl 0 unemp tbilrate, see results/glsar_ar2_gretl.inp.
+    # gretl estimates rho by OLS on lagged residuals and iterative_fit by the
+    # Yule-Walker equations, so the estimates are compared at the rho of gretl
+    data = macrodata.load_pandas().data
+    exog = add_constant(data[["unemp", "tbilrate"]])
+    rho = [0.354124160676063, 0.265261371450863]
+    res = GLSAR(data["infl"], exog, rho=rho).fit()
+    params = [1.00326223201939, -0.175839274685569, 0.764106400856462]
+    bse = [1.53927556494807, 0.225497380943819, 0.114666001345162]
+    assert res.wresid.shape[0] == 201
+    assert_allclose(res.params, params, rtol=1e-9)
+    assert_allclose(res.bse, bse, rtol=1e-9)
+    assert_allclose(res.ssr, 936.187675294051, rtol=1e-11)
+    assert_allclose(np.sqrt(res.scale), 2.17444719004468, rtol=1e-11)
+
+
+def test_glsar_ar2_iterative_fit_r():
+    # lm on the transformed data and Yule-Walker from acf, iterated to the
+    # fixed point, see results/generate_results_gls_glsar.R
+    data = macrodata.load_pandas().data
+    exog = add_constant(data[["unemp", "tbilrate"]])
+    model = GLSAR(data["infl"], exog, 2)
+    res = model.iterative_fit(50, rtol=1e-13)
+    assert res.converged
+    params = [1.005972717800471, -0.175352103171665, 0.762575425057240]
+    bse = [1.507101672908630, 0.221803711719300, 0.112937654475765]
+    assert_allclose(model.rho, [0.349146203170279, 0.259585505756064], rtol=1e-10)
+    assert_allclose(res.params, params, rtol=1e-10)
+    assert_allclose(res.bse, bse, rtol=1e-10)
+    # the likelihood of the 201 transformed observations, as with lm
+    assert_allclose(res.llf, -439.83833391761, rtol=1e-11)

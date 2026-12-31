@@ -685,10 +685,9 @@ def test_cusum():
     mod = RecursiveLS(endog, exog)
     res = mod.fit()
 
-    # Test the cusum statistics against those from R (strucchange)
-    # These values are not even close to ours, to Statas, or to the alternate
-    # statsmodels values
-    # assert_allclose(res.cusum, results_R['cusum'])
+    # Test the cusum statistics against those from R (strucchange), which
+    # divides the statistic of Brown et al. by sqrt(nobs - k_exog)
+    assert_allclose(res.cusum / np.sqrt(201), results_R["cusum"], rtol=1e-6)
 
     # Test the cusum statistics against Stata (cusum6)
     # Note: cusum6 excludes the first 3 elements due to OLS initialization
@@ -798,11 +797,13 @@ def test_constraints_stata():
     desired = [-0.7001083844336, -0.0018477514060, 1.0018477514060]
     assert_allclose(res.params, desired)
 
-    # See tests/results/test_rls.do
-    desired = [0.4699552366, 0.0005369357, 0.0005369357]
-    bse = np.asarray(res.bse)
-    assert_allclose(bse[0], desired[0], atol=1e-1)
-    assert_allclose(bse[1:], desired[1:], atol=1e-4)
+    # gretl 2023c, and R: ols infl 0 m1 unemp; restrict --full; b[2] + b[3] = 1.
+    # The standard errors in tests/results/test_rls.do are the HC1 ones
+    desired = [0.419641136587, 0.000522658787993, 0.000522658787993]
+    assert_allclose(res.bse, desired, rtol=1e-6)
+    hc1 = [0.4699552366, 0.0005369357, 0.0005369357]
+    slope = OLS(endog - exog["unemp"], add_constant(exog["m1"] - exog["unemp"]))
+    assert_allclose(slope.fit(cov_type="HC1").bse, hc1[:2], rtol=1e-6)
 
     # See tests/results/test_rls.do
     desired = -534.4292052931121
@@ -862,11 +863,10 @@ def test_multiple_constraints():
     desired = [-0.7001083844336, -0.0018477514060, 1.0018477514060, 0]
     assert_allclose(res.params, desired, atol=1e-10)
 
-    # See tests/results/test_rls.do
-    desired = [0.4699552366, 0.0005369357, 0.0005369357, 0]
-    bse = np.asarray(res.bse)
-    assert_allclose(bse[0], desired[0], atol=1e-1)
-    assert_allclose(bse[1:-1], desired[1:-1], atol=1e-4)
+    # gretl 2023c and R, see test_constraints_stata
+    desired = [0.419641136587, 0.000522658787993, 0.000522658787993]
+    # without cpi, whose variance is zero up to rounding
+    assert_allclose(np.asarray(res.bse)[:-1], desired, rtol=1e-6)
 
     # See tests/results/test_rls.do
     desired = -534.4292052931121
@@ -1444,3 +1444,32 @@ def test_resid_recursive_labels(periods):
 
     res = RecursiveLS(new_endog.to_numpy(), new_exog.to_numpy()).fit()
     assert type(res.resid_recursive) is np.ndarray
+
+
+@pytest.mark.parametrize(
+    "m, critical_values, rtol",
+    [
+        # The approximation of Edgerton and Wells is for medium and large
+        # samples, its error is 2% with 22 recursive residuals
+        (22, [0.2588368185, 0.3022069837, 0.3402153657, 0.3848050425, 0.4151722905],
+         0.02),
+        (42, [0.2008936067, 0.2329794115, 0.2613660483, 0.2948416126, 0.3178376588],
+         5e-3),
+        (102, [0.1367787924, 0.1576858790, 0.1762444292, 0.1982164751, 0.2133730710],
+         6e-4),
+        (202, [0.1000226731, 0.1149572347, 0.1282284299, 0.1439609277, 0.1548279278],
+         6e-5),
+        (402, [0.0723148636, 0.0829294791, 0.0923669190, 0.1035618090, 0.1112996205],
+         3e-5),
+    ],
+)
+def test_cusum_squares_critical_values(m, critical_values, rtol):
+    # Exact critical values for m recursive residuals, computed in
+    # results/generate_results_cusumsq_critical_values.R
+    y = np.random.default_rng(0).standard_normal(m + 1)
+    res = RecursiveLS(y, np.ones(m + 1)).fit()
+    for alpha, expected in zip([0.2, 0.1, 0.05, 0.02, 0.01], critical_values,
+                               strict=True):
+        lower, upper = res._cusum_squares_significance_bounds(alpha)
+        assert_allclose(upper, [expected, 1 + expected], atol=rtol * expected)
+        assert_allclose(lower, [-expected, 1 - expected], atol=rtol * expected)

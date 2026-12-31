@@ -1,5 +1,6 @@
 """Tests for dimension reduction regression models."""
 
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -7,6 +8,7 @@ from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 
+from statsmodels.datasets.star98 import load as load_star98
 from statsmodels.regression.dimred import CORE, PHD, SAVE, SlicedInverseReg
 from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, MissingDataError
@@ -325,6 +327,80 @@ def test_sir_regularized_1d():
 
     # Regularized SIR should have a smaller penalty value than traditional SIR
     assert_equal(np.sum(np.dot(fmat, pa1) ** 2) > np.sum(np.dot(fmat, pa2) ** 2), True)
+
+
+# Written by results/generate_results_dimred.R: R package dr, and the formulas
+# of Li and Zhu (2007) for SAVE
+DIMRED_R = pd.read_csv(
+    Path(__file__).parent / "results" / "dimred_r.csv", index_col="method"
+)
+
+
+def _star98_shares():
+    data = load_star98().data
+    x = data[["LOWINC", "PERASIAN", "PERBLACK", "PERHISP"]].to_numpy()
+    y = (data["NABOVE"] / (data["NABOVE"] + data["NBELOW"])).to_numpy()
+    # The slices are not defined with ties, keep the first of tied values
+    keep = np.sort(np.unique(y, return_index=True)[1])
+    return y[keep], x[keep]
+
+
+def _unit_columns(params):
+    # The length and the sign of a direction are not identified
+    params = params / np.linalg.norm(params, axis=0)
+    largest = np.abs(params).argmax(0)
+    return params * np.sign(params[largest, np.arange(params.shape[1])])
+
+
+@pytest.mark.parametrize(
+    "method, model, fit_kwds",
+    [
+        ("sir", SlicedInverseReg, {"slice_n": 45}),
+        ("save", SAVE, {"slice_n": 45}),
+        ("csave", SAVE, {"slice_n": 50}),
+        ("phdy", PHD, {"resid": False}),
+        ("phdres", PHD, {"resid": True}),
+    ],
+)
+def test_dimred_matches_r(method, model, fit_kwds):
+    y, x = _star98_shares()
+    init_kwds = {}
+    if method == "csave":
+        # 5 slices of 50, the formulas of the paper have slices of equal size
+        keep = np.sort(np.argsort(y)[:250])
+        y, x = y[keep], x[keep]
+        init_kwds["bc"] = True
+    res = model(y, x, **init_kwds).fit(**fit_kwds)
+    expected = DIMRED_R.loc[method].to_numpy()
+    assert_allclose(_unit_columns(res.params), expected[:, 1:].T, atol=1e-9)
+    if method == "save":
+        # The eigenvalues of fit are not divided by nobs, and not compared
+        return
+    eigs = res.eigs
+    if model is PHD:
+        # dr uses the divisor n for the covariance of exog, PHD uses n - 1
+        eigs = eigs * len(y) / (len(y) - 1)
+    assert_allclose(eigs, expected[:, 0], rtol=1e-9)
+
+
+@pytest.mark.parametrize("penalty", [0, 1])
+def test_sir_regularized_matches_r_optim(penalty):
+    # Global minimum over unit vectors found by optim in R
+    y, x = _star98_shares()
+    x = (x - x.mean(0)) / x.std(0, ddof=1)
+    pen_mat = penalty * 0.5 * np.array([[1, -2, 1, 0], [0, 1, -2, 1]])
+    mod = SlicedInverseReg(y, x)
+    # The objective has a local minimum near the default start with penalty=1
+    start = np.array([[0.0], [0], [0], [1]])
+    res = mod.fit_regularized(
+        1, pen_mat, slice_n=45, maxiter=2000, gtol=1e-7, start_params=start
+    )
+    expected = DIMRED_R.loc[f"sir_penalty{penalty}"].to_numpy()
+    # The objective is flat at the minimum, optim limits the precision
+    assert_allclose(_unit_columns(res.params)[:, 0], expected[1:], atol=1e-6)
+    assert_allclose(
+        mod._regularized_objective(res.params.ravel()), expected[0], rtol=1e-10
+    )
 
 
 @pytest.mark.parametrize("model", ["SIR", "SAVE"])
