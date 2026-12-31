@@ -1,5 +1,8 @@
+from pathlib import Path
+
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_equal
+import pandas as pd
 import pytest
 
 from statsmodels.base.distributed_estimation import (
@@ -202,8 +205,10 @@ def test_join_debiased():
         res = _est_regularized_debiased(mod, i, 2, fit_kwds={"alpha": 0.1})
         res_l.append(res)
     joined = _join_debiased(res_l)
+    # OLS values from R 4.6.2 and glmnet 5.2, with the steps of
+    # results/generate_results_distributed.R; atol since they have 6 decimals
     assert_allclose(
-        joined, np.array([-0.167548, -0.016567, -0.34414]), atol=1e-6, rtol=0
+        joined, np.array([-0.090519, -0.007873, -0.163550]), atol=1e-6, rtol=0
     )
 
     mod = GLM(y, X, family=Binomial())
@@ -256,26 +261,28 @@ def test_fit_sequential():
     X = rs.normal(size=(50, 3))
     y = rs.randint(0, 2, size=50)
 
+    # OLS values from R 4.6.2 and glmnet 5.2, with the steps of
+    # results/generate_results_distributed.R; atol since they have 6 decimals
     mod = DistributedModel(1, model_class=OLS)
     fit = mod.fit(
         _data_gen(y, X, 1), parallel_method="sequential", fit_kwds={"alpha": 0.5}
     )
     assert_allclose(
-        fit.params, np.array([-0.191606, -0.012565, -0.351398]), atol=1e-6, rtol=0
+        fit.params, np.array([-0.091971, -0.006031, -0.168671]), atol=1e-6, rtol=0
     )
     mod = DistributedModel(2, model_class=OLS)
     fit = mod.fit(
         _data_gen(y, X, 2), parallel_method="sequential", fit_kwds={"alpha": 0.5}
     )
     assert_allclose(
-        fit.params, np.array([-0.157416, -0.029643, -0.471653]), atol=1e-6, rtol=0
+        fit.params, np.array([-0.079671, -0.005264, -0.222544]), atol=1e-6, rtol=0
     )
     mod = DistributedModel(3, model_class=OLS)
     fit = mod.fit(
         _data_gen(y, X, 3), parallel_method="sequential", fit_kwds={"alpha": 0.5}
     )
     assert_allclose(
-        fit.params, np.array([-0.124891, -0.050934, -0.403354]), atol=1e-6, rtol=0
+        fit.params, np.array([-0.062317, -0.011127, -0.194185]), atol=1e-6, rtol=0
     )
 
     mod = DistributedModel(1, model_class=GLM, init_kwds={"family": Binomial()})
@@ -381,7 +388,7 @@ def test_fit_estimation_and_results_kwds(ols_data):
             self.label = label
 
     endog, exog, _ = ols_data
-    kwds = {"score_kwds": {"scale": 1.0}, "hess_kwds": {"scale": 1.0}}
+    kwds = {"score_kwds": {"scale": 2.0}, "hess_kwds": {"scale": 1.0}}
     fit_kwds = {"alpha": 0.1}
     mod = DistributedModel(
         2,
@@ -493,17 +500,17 @@ def test_fit_joblib():
     mod = DistributedModel(1, model_class=OLS)
     fit = mod.fit(_data_gen(y, X, 1), parallel_method="joblib", fit_kwds={"alpha": 0.5})
     assert_allclose(
-        fit.params, np.array([-0.191606, -0.012565, -0.351398]), atol=1e-6, rtol=0
+        fit.params, np.array([-0.091971, -0.006031, -0.168671]), atol=1e-6, rtol=0
     )
     mod = DistributedModel(2, model_class=OLS)
     fit = mod.fit(_data_gen(y, X, 2), parallel_method="joblib", fit_kwds={"alpha": 0.5})
     assert_allclose(
-        fit.params, np.array([-0.157416, -0.029643, -0.471653]), atol=1e-6, rtol=0
+        fit.params, np.array([-0.079671, -0.005264, -0.222544]), atol=1e-6, rtol=0
     )
     mod = DistributedModel(3, model_class=OLS)
     fit = mod.fit(_data_gen(y, X, 3), parallel_method="joblib", fit_kwds={"alpha": 0.5})
     assert_allclose(
-        fit.params, np.array([-0.124891, -0.050934, -0.403354]), atol=1e-6, rtol=0
+        fit.params, np.array([-0.062317, -0.011127, -0.194185]), atol=1e-6, rtol=0
     )
 
     mod = DistributedModel(1, model_class=GLM, init_kwds={"family": Binomial()})
@@ -801,7 +808,7 @@ def test_fit_regularized_with_keywords_only():
     ]
     assert_allclose(fits[1].params, fits[0].params, rtol=1e-12)
     assert_allclose(
-        fits[1].params, np.array([-0.157416, -0.029643, -0.471653]), atol=1e-6, rtol=0
+        fits[1].params, np.array([-0.079671, -0.005264, -0.222544]), atol=1e-6, rtol=0
     )
 
 
@@ -812,3 +819,26 @@ def test_dummy_model_groups(init_groups, expected):
     init_kwds = {} if init_groups is None else {"groups": init_groups}
     mod = DistributedModel(2, model_class=GEE, init_kwds=init_kwds)
     assert_equal(mod._dummy_model().groups, expected)
+
+
+@pytest.mark.parametrize("threshold", [0, 0.1])
+@pytest.mark.parametrize("alpha", [0.05, 0.2])
+@pytest.mark.parametrize("partitions", [1, 2, 3])
+def test_debiased_ols_r(partitions, alpha, threshold):
+    # The debiased lasso of Lee et al. (2017) with the lasso fits of glmnet,
+    # see results/generate_results_distributed.R
+    path = Path(__file__).parent / "results"
+    data = pd.read_csv(path / "distributed_data.csv")
+    res = pd.read_csv(path / "results_distributed.csv")
+    row = (res["case"] == "ols_debiased") & (res["partitions"] == partitions)
+    row &= res["alpha"] == alpha
+    expected = res.loc[row, "x1":].to_numpy().ravel()
+    # join_kwds sets small averages to zero
+    expected[np.abs(expected) < threshold] = 0
+
+    endog = data["y"].to_numpy()
+    exog = data.loc[:, "x1":].to_numpy()
+    mod = DistributedModel(partitions, join_kwds={"threshold": threshold})
+    fit = mod.fit(_data_gen(endog, exog, partitions), fit_kwds={"alpha": alpha})
+    # atol: glmnet sets coefficients to exactly zero
+    assert_allclose(fit.params, expected, rtol=1e-6, atol=1e-9)
