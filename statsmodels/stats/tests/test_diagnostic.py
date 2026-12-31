@@ -2604,24 +2604,79 @@ def test_reset_collinear_exog_large_units():
     assert_allclose(actual.statistic, expected.statistic, rtol=1e-8)
 
 
-@pytest.mark.filterwarnings(
-    "ignore::statsmodels.tools.sm_exceptions.SingularMatrixWarning"
-)
-def test_reset_redundant_powers_not_centred():
-    # the cube of a regressor with 3 values is redundant, and then the powers
-    # of the regressors as they are are used, as before
+def _three_value_data():
     rng = np.random.default_rng(12345)
     x = rng.standard_normal(200)
     count = rng.integers(0, 3, 200).astype(float)
     exog = np.column_stack([np.ones(200), x, count])
-    endog = exog @ [1.0, 1.0, 1.0] + 0.3 * x**2 + rng.standard_normal(200)
-    actual = smsdia.linear_reset(OLS(endog, exog).fit(), test_type="exog", use_f=True)
+    endog = 1 + x + count + 0.3 * x**2 + rng.standard_normal(200)
+    return endog, exog
 
-    aug = exog[:, 1:]
-    aug_exog = np.column_stack([exog, aug**2, aug**3])
-    r_matrix = np.eye(4, 7, k=3)
-    expected = OLS(endog, aug_exog).fit().wald_test(r_matrix, use_f=True)
+
+@pytest.mark.filterwarnings(
+    "ignore::statsmodels.tools.sm_exceptions.SingularMatrixWarning"
+)
+@pytest.mark.parametrize("units", [1, 1000, 0.001])
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC1", "HC3"])
+def test_reset_redundant_powers(units, cov_type):
+    # the cube of a regressor with 3 values is redundant and is not tested
+    endog, exog = _three_value_data()
+    res = OLS(endog, exog * [1, 1, units]).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        actual = smsdia.linear_reset(
+            res, test_type="exog", use_f=True, cov_type=cov_type
+        )
+
+    x, count = exog[:, 1], exog[:, 2]
+    aug_exog = np.column_stack([exog, x**2, x**3, count**2])
+    r_matrix = np.eye(3, 6, k=3)
+    aug_res = OLS(endog, aug_exog).fit(cov_type=cov_type)
+    expected = aug_res.wald_test(r_matrix, use_f=True, scalar=True)
+    assert actual.df_num == 3
+    assert actual.df_denom == 194
     assert_allclose(actual.statistic, expected.statistic, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "test_type, implicit",
+    [("fitted", False), ("fitted", True), ("princomp", False)],
+)
+def test_reset_nothing_to_test(test_type, implicit):
+    # the powers of the fitted values of a model of group means, and of the
+    # principal component of the dummies, are in the span of exog
+    endog, exog = _three_value_data()
+    dummies = np.column_stack([exog[:, 2] == level for level in range(3)])
+    dummies = dummies.astype(float)
+    if not implicit:
+        dummies[:, 0] = 1.0
+    res = OLS(endog, dummies).fit()
+    assert res.k_constant == 1
+    with pytest.raises(ValueError, match="nothing to test"):
+        smsdia.linear_reset(res, test_type=test_type)
+
+
+def test_reset_princomp_implicit_constant():
+    # a dummy for every level of a factor, so there is no constant column
+    endog, exog = _three_value_data()
+    x, count = exog[:, 1], exog[:, 2]
+    design = np.column_stack([count < 1.5, count > 1.5, x]).astype(float)
+    res = OLS(endog, design).fit()
+    assert res.k_constant == 1
+    assert res.model.data.const_idx is None
+    actual = smsdia.linear_reset(res, test_type="princomp", use_f=True)
+
+    # the first principal component of the correlation matrix of all columns
+    _, vectors = np.linalg.eigh(np.corrcoef(design, rowvar=False))
+    standardized = (design - design.mean(axis=0)) / design.std(axis=0)
+    pc = standardized @ vectors[:, -1]
+    aug_exog = np.column_stack([design, pc**2, pc**3])
+    r_matrix = np.eye(2, 5, k=3)
+    aug_res = OLS(endog, aug_exog).fit()
+    expected = aug_res.wald_test(r_matrix, use_f=True, scalar=True)
+    assert actual.df_num == 2
+    # rtol: the component comes from the iterative NIPALS algorithm
+    assert_allclose(actual.statistic, expected.statistic, rtol=1e-6)
 
 
 def test_reset_princomp_no_constant():
