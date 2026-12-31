@@ -85,12 +85,9 @@ class Longley:
         # TODO: taken from Stata; not available in sm yet
         self.chi2 = 1981.711859508729
 
-        # prsquared values were recomputed after the fix for GH 9025:
-        # llnull now uses the scale of the null model instead of the
-        # scale of the full model, so the previous values, which were
-        # based on the full model scale, no longer apply
-        self.prsquared = 0.28273
-        self.prsquared_cox_snell = 0.99549
+        # 1 - llf / llnull and the R-squared of the linear regression
+        self.prsquared = 0.2826535712
+        self.prsquared_cox_snell = 0.9954790046
 
         # self.pearson_chi2 = 836424.1293162981   # from Stata (?)
         self.fittedvalues = np.array([
@@ -804,8 +801,7 @@ class Scotvote:
         # self.llf = -82.47352  # Very close to ours as is
         self.scale = 0.003584283
         self.pearson_chi2 = .0860228056
-        # prsquared values were recomputed after the fix for GH 9025,
-        # see the note in the Longley results
+        # from statsmodels, llnull with the scale of the null model, GH 9025
         self.prsquared = 0.25568
         self.prsquared_cox_snell = 0.83175
         self.resids = glm_test_resids.scotvote_resids

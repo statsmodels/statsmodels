@@ -2712,6 +2712,7 @@ class GLM(base.LikelihoodModel):
         else:
             res._results.normalized_cov_params = None
         res._results.scale = res_constr.scale
+        res._results._scaletype = res_constr._scaletype
         # without redundant constraints
         k_constr = int(np.linalg.matrix_rank(R))
         # not those of the unconstrained model adjusted by k_constr, whose exog
@@ -2862,6 +2863,8 @@ class GLMResults(base.LikelihoodModelResults):
             self._n_trials = 1
         self.df_resid = model.df_resid
         self.df_model = model.df_model
+        # another fit of the model changes the scaletype of the model
+        self._scaletype = getattr(model, "scaletype", None)
         self._cache = {}
         # are these intermediate results needed or can we just
         # call the model's attributes?
@@ -3090,20 +3093,25 @@ class GLMResults(base.LikelihoodModelResults):
         """
         Log-likelihood of the model fit with a constant as the only regressor
 
-        The scale is estimated from the null model in the same way as
-        the scale of the full model is estimated from the full model,
-        using the fitted values and the residual degrees of freedom of
-        the null model.
-        """
-        exog, kwargs = self._get_null_model_kwds()
+        This is ``llf`` of the null model. Its scale is estimated in the same
+        way as the scale of the full model, using the fitted values and the
+        residual degrees of freedom of the null model. The concentrated
+        log-likelihood is used if the family is Gaussian and the link is
+        linear, as in ``llf``.
 
-        # estimate the scale of the null model, using the same
-        # scaletype as in the estimation of the full model
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DomainWarning)
-            null_model = GLM(self._endog, exog, family=self.family, **kwargs)
-        null_model.scaletype = self.model.scaletype
-        scale = null_model.estimate_scale(self.null)
+        .. versionchanged:: 0.16.0
+
+           The scale of the null model is used. Before, it was the scale of
+           the full model.
+        """
+        scale = self._concentrated_scale(self.null)
+        if scale is None:
+            exog, kwargs = self._get_null_model_kwds()
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DomainWarning)
+                null_model = GLM(self._endog, exog, family=self.family, **kwargs)
+            null_model.scaletype = self._scaletype
+            scale = null_model.estimate_scale(self.null)
 
         return self.family.loglike(
             self._endog,
@@ -3112,6 +3120,24 @@ class GLMResults(base.LikelihoodModelResults):
             freq_weights=self._freq_weights,
             scale=scale,
         )
+
+    def _concentrated_scale(self, mu):
+        """
+        Scale of the concentrated Gaussian log-likelihood at the mean `mu`
+
+        None if the family is not Gaussian or the link is not linear.
+        """
+        link = self.family.link
+        if (
+            isinstance(self.family, families.Gaussian)
+            and isinstance(link, families.links.Power)
+            and link.power == 1.0
+        ):
+            # the scale parameter is profiled out
+            return (np.power(self._endog - mu, 2) * self._iweights).sum() / (
+                self.model.wnobs
+            )
+        return None
 
     @_returns_python_scalars
     def llf_scaled(self, scale=None):
@@ -3134,17 +3160,8 @@ class GLMResults(base.LikelihoodModelResults):
 
         _modelfamily = self.family
         if scale is None:
-            if (
-                isinstance(self.family, families.Gaussian)
-                and isinstance(self.family.link, families.links.Power)
-                and (self.family.link.power == 1.0)
-            ):
-                # Scale for the concentrated Gaussian log likelihood
-                # (profile log likelihood with the scale parameter
-                # profiled out).
-                scale = (np.power(self._endog - self.mu, 2) * self._iweights).sum()
-                scale /= self.model.wnobs
-            else:
+            scale = self._concentrated_scale(self.mu)
+            if scale is None:
                 scale = self.scale
         val = _modelfamily.loglike(
             self._endog,

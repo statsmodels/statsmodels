@@ -2912,7 +2912,12 @@ def test_tweedie_EQL_zeros_pseudo_rsquared(p):
     for kind in ("cs", "mcf"):
         value = res.pseudo_rsquared(kind=kind)
         assert np.isfinite(value)
-        assert 0 < value < 1
+        # It can be negative. The scales are estimated from the Pearson
+        # residuals and do not maximize the likelihood.
+        assert value < 1
+    exog_null = np.ones(len(y))
+    null = GLM(y, exog_null, family=sm.families.Tweedie(var_power=p, eql=True)).fit()
+    assert_allclose(res.llnull, null.llf, rtol=1e-8)
 
 
 def test_tweedie_EQL_positive_unchanged():
@@ -4393,45 +4398,47 @@ def test_glm_llnull_own_scale():
     x = rng.uniform(0, 2, size=nobs)
     exog = add_constant(x)
     exog_null = np.ones((nobs, 1))
+    endog = 1 + 2 * x + rng.normal(size=nobs)
+    endog_pos = rng.gamma(2.0, scale=(1 + x) / 2)
 
     cases = [
-        (sm.families.Gaussian(), 1 + 2 * x + rng.normal(size=nobs)),
-        (
-            sm.families.Gamma(link=sm.families.links.Log()),
-            rng.gamma(2.0, scale=(1 + x) / 2),
-        ),
+        (sm.families.Gaussian(), endog),
+        (sm.families.Gaussian(link=sm.families.links.Log()), endog_pos),
+        (sm.families.Gamma(link=sm.families.links.Log()), endog_pos),
     ]
-    for family, endog in cases:
-        res = GLM(endog, exog, family=family).fit()
-        res_null = GLM(endog, exog_null, family=family).fit()
-        # log-likelihood of the null model at its own estimated scale
-        llnull = family.loglike(
-            endog, res_null.fittedvalues, scale=res_null.scale
-        )
-        assert_allclose(res.llnull, llnull, rtol=1e-8)
-        # the fitted values of the null model are the same in both cases
-        assert_allclose(res.null, res_null.fittedvalues, rtol=1e-8)
+    for family, y in cases:
+        for scale in (None, "dev", 2.0):
+            res = GLM(y, exog, family=family).fit(scale=scale)
+            res_null = GLM(y, exog_null, family=family).fit(scale=scale)
+            assert_allclose(res.llnull, res_null.llf, rtol=1e-8)
+            # the fitted values of the null model are the same in both cases
+            assert_allclose(res.null, res_null.fittedvalues, rtol=1e-8)
 
-    # Gaussian case against the closed form: the scale of the null
-    # model is the unbiased sample variance of endog
-    endog = 1 + 2 * x + rng.normal(size=nobs)
+    # Gaussian case against the closed form, as logLik of glm in R
     res = GLM(endog, exog, family=sm.families.Gaussian()).fit()
-    scale_null = np.sum((endog - endog.mean()) ** 2) / (nobs - 1)
-    llnull = np.sum(
-        stats.norm.logpdf(endog, loc=endog.mean(), scale=np.sqrt(scale_null))
-    )
+    llnull = np.sum(stats.norm.logpdf(endog, loc=endog.mean(), scale=endog.std()))
     assert_allclose(res.llnull, llnull, rtol=1e-10)
+    # the Cox-Snell pseudo R-squared is then the R-squared of OLS
+    rsquared = sm.OLS(endog, exog).fit().rsquared
+    assert_allclose(res.pseudo_rsquared(kind="cs"), rsquared, rtol=1e-10)
 
-    # a fixed scale and a deviance based scale are also taken from the
-    # null model and not from the full model
-    res = GLM(endog, exog, family=sm.families.Gaussian()).fit(scale=2.0)
-    llnull = sm.families.Gaussian().loglike(endog, res.null, scale=2.0)
-    assert_allclose(res.llnull, llnull, rtol=1e-10)
 
-    res = GLM(endog, exog, family=sm.families.Gaussian()).fit(scale="dev")
-    scale_null = res.null_deviance / (nobs - 1)
-    llnull = sm.families.Gaussian().loglike(endog, res.null, scale=scale_null)
-    assert_allclose(res.llnull, llnull, rtol=1e-10)
+def test_glm_llnull_other_fits():
+    # the scale argument of another fit of the same model does not matter
+    data = sm.datasets.scotland.load_pandas()
+    exog = add_constant(data.exog)
+    family = sm.families.Gamma(link=sm.families.links.Log())
+    model = GLM(data.endog, exog, family=family)
+    res = model.fit()
+    model.fit(scale=2.0)
+    expected = GLM(data.endog, exog, family=family).fit().llnull
+    assert_allclose(res.llnull, expected, rtol=1e-10)
+
+    # fit_constrained uses the scale argument of the constrained fit
+    names = exog.columns[-1]
+    res = model.fit_constrained(f"{names} = 0", scale=0.01)
+    null = GLM(data.endog, np.ones(len(exog)), family=family).fit(scale=0.01)
+    assert_allclose(res.llnull, null.llf, rtol=1e-8)
 
 
 @pytest.mark.parametrize("kind", ["offset", "exposure", "scalar_exposure"])
