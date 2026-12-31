@@ -1,10 +1,11 @@
+import json
 from pathlib import Path
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
-from scipy import sparse
+from scipy import sparse, stats
 
 import statsmodels.api as sm
 from statsmodels.formula._manager import FormulaManager
@@ -13,53 +14,55 @@ from statsmodels.regression.process_regression import ProcessMLE
 from statsmodels.stats.mediation import Mediation, _resample_exog_vc
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
-# Compare to mediation R package vignette
-df = [
-    ["index", "Estimate", "Lower CI bound", "Upper CI bound", "P-value"],
-    ["ACME (control)", 0.085106, 0.029938, 0.141525, 0.00],
-    ["ACME (treated)", 0.085674, 0.031089, 0.147762, 0.00],
-    ["ADE (control)", 0.016938, -0.129157, 0.121945, 0.66],
-    ["ADE (treated)", 0.017506, -0.139649, 0.130030, 0.66],
-    ["Total effect", 0.102612, -0.036749, 0.227213, 0.20],
-    ["Prop. mediated (control)", 0.698070, -6.901715, 2.725978, 0.20],
-    ["Prop. mediated (treated)", 0.718648, -6.145419, 2.510750, 0.20],
-    ["ACME (average)", 0.085390, 0.030272, 0.144768, 0.00],
-    ["ADE (average)", 0.017222, -0.134465, 0.125987, 0.66],
-    ["Prop. mediated (average)", 0.710900, -6.523567, 2.618364, 0.20],
+# Estimates with 5000 replications of R mediation, for the framing data of its
+# vignette, see results/generate_results_mediation.R
+framing_effects = [
+    "ACME (control)",
+    "ACME (treated)",
+    "ADE (control)",
+    "ADE (treated)",
+    "Total effect",
 ]
-framing_boot_4231 = pd.DataFrame(df[1:], columns=df[0]).set_index("index")
-
-# Compare to mediation R package vignette
-df = [
-    ["index", "Estimate", "Lower CI bound", "Upper CI bound", "P-value"],
-    ["ACME (control)", 0.075529, 0.024995, 0.132408, 0.00],
-    ["ACME (treated)", 0.076348, 0.027475, 0.130138, 0.00],
-    ["ADE (control)", 0.021389, -0.094323, 0.139148, 0.68],
-    ["ADE (treated)", 0.022207, -0.101239, 0.145740, 0.68],
-    ["Total effect", 0.097736, -0.025384, 0.225386, 0.16],
-    ["Prop. mediated (control)", 0.656820, -3.664956, 4.845269, 0.16],
-    ["Prop. mediated (treated)", 0.687690, -3.449415, 4.469289, 0.16],
-    ["ACME (average)", 0.075938, 0.026109, 0.129450, 0.00],
-    ["ADE (average)", 0.021798, -0.097781, 0.142444, 0.68],
-    ["Prop. mediated (average)", 0.669659, -3.557185, 4.657279, 0.16],
+framing_para = [
+    0.0826956813784892,
+    0.0831323427008358,
+    0.01236288857905,
+    0.0127995499013966,
+    0.0954952312798858,
 ]
-framing_para_4231 = pd.DataFrame(df[1:], columns=df[0]).set_index("index")
-
-
-df = [
-    ["index", "Estimate", "Lower CI bound", "Upper CI bound", "P-value"],
-    ["ACME (control)", 0.065989, 0.003366, 0.152261, 0.04],
-    ["ACME (treated)", 0.081424, 0.008888, 0.199853, 0.04],
-    ["ADE (control)", 0.240392, -0.026286, 0.470918, 0.08],
-    ["ADE (treated)", 0.255827, -0.030681, 0.491535, 0.08],
-    ["Total effect", 0.321816, 0.037238, 0.549530, 0.00],
-    ["Prop. mediated (control)", 0.196935, 0.015232, 1.864804, 0.04],
-    ["Prop. mediated (treated)", 0.248896, 0.032229, 1.738846, 0.04],
-    ["ACME (average)", 0.073707, 0.006883, 0.169923, 0.04],
-    ["ADE (average)", 0.248109, -0.028483, 0.478978, 0.08],
-    ["Prop. mediated (average)", 0.226799, 0.028865, 1.801825, 0.04],
+framing_boot = [
+    0.0846725979939701,
+    0.084957945567234,
+    0.0110445378435655,
+    0.0113298854168294,
+    0.0960024834107995,
 ]
-framing_moderated_4231 = pd.DataFrame(df[1:], columns=df[0]).set_index("index")
+framing_moderated = [
+    0.0725626142850559,
+    0.0882502945528866,
+    0.229070396970621,
+    0.244758077238452,
+    0.317320691523508,
+]
+
+
+def _assert_framing_estimates(result, expected):
+    # The replications of statsmodels and R differ, so that the estimates agree
+    # up to 4 standard errors of the mean of the replications of statsmodels.
+    # Those of R are smaller, because it has more replications.
+    # Intervals and p-values are compared in test_replications_r.
+    draws = np.array(
+        [
+            result.ACME_ctrl,
+            result.ACME_tx,
+            result.ADE_ctrl,
+            result.ADE_tx,
+            result.total_effect,
+        ]
+    )
+    actual = result.summary().loc[framing_effects, "Estimate"]
+    atol = 4 * draws.std(1) / np.sqrt(draws.shape[1])
+    assert np.all(np.abs(actual - expected) < atol)
 
 
 @pytest.mark.slow
@@ -97,13 +100,11 @@ def test_framing_example():
 
     rs = np.random.RandomState(4231)
     para_rslt = med.fit(method="parametric", n_rep=100, rng=rs)
-    diff = np.asarray(para_rslt.summary() - framing_para_4231)
-    assert_allclose(diff, 0, atol=1e-6)
+    _assert_framing_estimates(para_rslt, framing_para)
 
     rs = np.random.RandomState(4231)
     boot_rslt = med.fit(method="boot", n_rep=100, rng=rs)
-    diff = np.asarray(boot_rslt.summary() - framing_boot_4231)
-    assert_allclose(diff, 0, atol=1e-6)
+    _assert_framing_estimates(boot_rslt, framing_boot)
 
 
 def test_framing_example_moderator():
@@ -603,13 +604,11 @@ def test_framing_example_formula():
 
     rs = np.random.RandomState(4231)
     med_rslt = med.fit(method="boot", n_rep=100, rng=rs)
-    diff = np.asarray(med_rslt.summary() - framing_boot_4231)
-    assert_allclose(diff, 0, atol=1e-6)
+    _assert_framing_estimates(med_rslt, framing_boot)
 
     rs = np.random.RandomState(4231)
     med_rslt = med.fit(method="parametric", n_rep=100, rng=rs)
-    diff = np.asarray(med_rslt.summary() - framing_para_4231)
-    assert_allclose(diff, 0, atol=1e-6)
+    _assert_framing_estimates(med_rslt, framing_para)
 
 
 @pytest.mark.slow
@@ -634,8 +633,7 @@ def test_framing_example_moderator_formula():
 
     rs = np.random.RandomState(4231)
     med_rslt = med.fit(method="parametric", n_rep=100, rng=rs)
-    diff = np.asarray(med_rslt.summary() - framing_moderated_4231)
-    assert_allclose(diff, 0, atol=1e-6)
+    _assert_framing_estimates(med_rslt, framing_moderated)
 
 
 @pytest.mark.parametrize("method", ["parametric", "bootstrap"])
@@ -764,3 +762,194 @@ def test_surv():
             assert_allclose(pm, 1, atol=0.1, rtol=0.1)
         else:
             assert_allclose(pm, 0.5, atol=0.1, rtol=0.1)
+
+
+# R mediation 4.5.1 and regmedint 1.0.2, see results/generate_results_mediation.R
+# (interactions last, as in the coefficients of R)
+_R_MODELS = {
+    "linear": ("y ~ treat + m + x + treat:m", "m ~ treat + x"),
+    "probit": ("ybin ~ treat + m + x", "m ~ treat + x"),
+    "moderated": ("y ~ treat + x + m + treat:x + x:m", "m ~ treat*x"),
+}
+
+
+class _ReplayR(np.random.RandomState):
+    # returns the random numbers that R used, in the order of Mediation.fit
+    def __init__(self, params=(), rows=(), normal=()):
+        super().__init__(0)
+        self._params, self._rows = iter(params), iter(rows)
+        self._normal = iter(normal)
+
+    def multivariate_normal(self, *args, **kwargs):
+        return next(self._params)
+
+    def randint(self, *args, **kwargs):
+        return next(self._rows)
+
+    def uniform(self, *args, **kwargs):
+        # Mediation.fit draws the mediator from its quantile function
+        return stats.norm.cdf(next(self._normal))
+
+
+def _r_mediation(name):
+    path = Path(__file__).parent / "results" / "mediation_r.json"
+    with path.open(encoding="utf-8") as fd:
+        res = json.load(fd)
+    data = pd.DataFrame(res["data"])
+    outcome_formula, mediator_formula = _R_MODELS[name.split("_")[0]]
+    if outcome_formula.startswith("ybin"):
+        family = sm.families.Binomial(sm.families.links.Probit())
+        outcome_model = sm.GLM.from_formula(outcome_formula, data, family=family)
+        fit_kwargs = {"tol": 1e-14, "tol_criterion": "params"}
+    else:
+        outcome_model = sm.OLS.from_formula(outcome_formula, data)
+        fit_kwargs = {}
+    med = Mediation(
+        outcome_model,
+        sm.OLS.from_formula(mediator_formula, data),
+        "treat",
+        "m",
+        moderators={"x": 1} if name == "moderated" else None,
+        outcome_fit_kwargs=fit_kwargs,
+    )
+    return med, res
+
+
+@pytest.mark.parametrize(
+    "name", ["linear", "linear_boot", "probit", "probit_boot", "moderated"]
+)
+def test_replications_r(name):
+    # The random numbers of R give the effects of R for each replication, and so
+    # the same summary. The rtol is for a direct effect that is close to zero.
+    med, res = _r_mediation(name)
+    res = res[name]
+    boot = name.endswith("boot")
+    draws = {}
+    if boot:
+        # R refits both models to the same rows; Mediation.fit draws the rows of
+        # the outcome model and those of the mediator model
+        draws["rows"] = np.repeat(np.array(res["rows"]), 2, axis=0)
+    else:
+        params = zip(res["params_y"], res["params_m"], strict=True)
+        draws["params"] = [np.array(p) for pair in params for p in pair]
+    draws["normal"] = np.array(res["error"])
+    n_rep = len(res["d0"])
+    result = med.fit(
+        method="bootstrap" if boot else "parametric", n_rep=n_rep, rng=_ReplayR(**draws)
+    )
+    assert_allclose(result.ACME_ctrl, res["d0"], rtol=1e-7)
+    assert_allclose(result.ACME_tx, res["d1"], rtol=1e-7)
+    assert_allclose(result.ADE_ctrl, res["z0"], rtol=1e-7)
+    assert_allclose(result.ADE_tx, res["z1"], rtol=1e-7)
+
+    # The rows of the summary are in the order of the R results
+    for alpha, ci in [(0.05, "ci95"), (0.1, "ci90")]:
+        smry = result.summary(alpha=alpha)
+        assert_allclose(smry.iloc[:, 1:3], res[ci], rtol=1e-7)
+    assert_allclose(smry["P-value"], res["pvalue"], rtol=1e-12)
+    if not boot:
+        # For the bootstrap, R has the estimates of the original sample. The
+        # last row, the average proportion, is the mean of two medians in R and
+        # the median of the mean in statsmodels.
+        assert_allclose(smry["Estimate"].iloc[:-1], res["point"][:-1], rtol=1e-7)
+
+
+def test_linear_closed_form():
+    # With the estimated parameters and without simulation error, the effects of
+    # linear models with an interaction are the natural effects of R regmedint
+    # at the mean of the covariate.
+    med, res = _r_mediation("linear")
+    outcome = med.outcome_model.fit().params
+    mediator = med.mediator_model.fit().params
+    zeros = np.zeros(len(res["data"]["y"]))
+    rng = _ReplayR(params=[outcome.to_numpy(), mediator.to_numpy()], normal=[zeros])
+    result = med.fit(n_rep=1, rng=rng)
+    closed = {key: value[0] for key, value in res["closed"].items()}
+    assert_allclose(result.ACME_ctrl[0], closed["pnie"], rtol=1e-10)
+    assert_allclose(result.ACME_tx[0], closed["tnie"], rtol=1e-10)
+    assert_allclose(result.ADE_ctrl[0], closed["pnde"], rtol=1e-10)
+    assert_allclose(result.ADE_tx[0], closed["tnde"], rtol=1e-10)
+    assert_allclose(result.total_effect[0], closed["te"], rtol=1e-10)
+    # the products of the coefficients
+    assert_allclose(closed["pnie"], mediator["treat"] * outcome["m"], rtol=1e-10)
+
+
+@pytest.mark.parametrize("method", ["parametric", "bootstrap"])
+def test_mediated_effect_std_continuous_exposure(method):
+    # The effect of one unit of an exposure with a large spread. With independent
+    # draws of the mediator for the two values of the exposure, the standard
+    # deviation of the replications was 10 times that of the delta method.
+    rs = np.random.default_rng(0)
+    n = 500
+    age = rs.normal(40, 12, n)
+    m = 0.05 * age + rs.normal(size=n)
+    y = 0.5 * m + 0.01 * age + rs.normal(size=n)
+    x = np.column_stack([np.ones(n), age, m])
+    outcome_model, mediator_model = sm.OLS(y, x), sm.OLS(m, x[:, :2])
+    med = Mediation(outcome_model, mediator_model, (1, 1), 2)
+    res = med.fit(method=method, n_rep=500, rng=1)
+
+    # The effect is the product of two independent coefficients
+    outcome, mediator = outcome_model.fit(), mediator_model.fit()
+    a, b = mediator.params[1], outcome.params[2]
+    std = np.sqrt((a * outcome.bse[2]) ** 2 + (b * mediator.bse[1]) ** 2)
+    # 500 replications have a relative standard error of 3%
+    assert_allclose(res.ACME_avg.std(), std, rtol=0.12)
+    total_std = sm.OLS(y, x[:, :2]).fit().bse[1]
+    assert_allclose(res.total_effect.std(), total_std, rtol=0.12)
+
+
+@pytest.mark.parametrize("method", ["parametric", "bootstrap"])
+@pytest.mark.parametrize("kind", ["ols", "mixedlm", "binomial", "poisson", "phreg"])
+def test_mediator_draws_shared(kind, method):
+    # The mediator has the same random numbers with and without the exposure, so
+    # that in each replication the exposure moves the mediator of all observations
+    # in the same direction, and that of a linear model by the same amount.
+    rs = np.random.default_rng(6217)
+    n = 120
+    x = np.column_stack([np.ones(n), rs.integers(0, 2, n)])
+    groups = np.repeat(np.arange(n // 4), 4)
+    lin_pred = 0.8 * x[:, 1] - 0.4
+    if kind == "ols":
+        m = lin_pred + rs.normal(size=n)
+        mediator_model = sm.OLS(m, x)
+    elif kind == "mixedlm":
+        m = lin_pred + rs.normal(size=n // 4)[groups] + rs.normal(size=n)
+        mediator_model = sm.MixedLM(m, x, groups=groups)
+    elif kind == "binomial":
+        m = rs.binomial(1, 1 / (1 + np.exp(-lin_pred)))
+        mediator_model = sm.GLM(m, x, family=sm.families.Binomial())
+    elif kind == "poisson":
+        m = rs.poisson(np.exp(lin_pred))
+        mediator_model = sm.GLM(m, x, family=sm.families.Poisson())
+    else:
+        m = rs.exponential(np.exp(-lin_pred))
+        mediator_model = sm.PHReg(m, x[:, 1:])
+    y = m + 0.5 * x[:, 1] + rs.normal(size=n)
+    exposure = (1, 0) if kind == "phreg" else (1, 1)
+    outcome_model = sm.OLS(y, np.column_stack([x, m]))
+    med = Mediation(outcome_model, mediator_model, exposure, 2)
+    res = med.fit(method=method, n_rep=10, rng=3)
+    for effects in res.indirect_effects:
+        assert np.ptp(effects.mean(0)) > 0
+        if kind in ("ols", "mixedlm"):
+            assert_allclose(effects, np.tile(effects[0], (n, 1)), rtol=1e-8)
+        else:
+            assert np.all((effects.min(0) >= 0) | (effects.max(0) <= 0))
+
+
+def test_formula_missing_exposure():
+    # The models are fit without the rows that have no exposure. The effects are
+    # evaluated for all rows, because the exposure is set to 0 and 1.
+    rs = np.random.default_rng(5823)
+    n = 80
+    df = pd.DataFrame({"exp": rs.integers(0, 2, n).astype(float)})
+    df["med"] = 0.5 * df["exp"] + rs.normal(size=n)
+    df["out"] = 0.3 * df["med"] + 0.2 * df["exp"] + rs.normal(size=n)
+    df.loc[[3, 40], "exp"] = np.nan
+    outcome_model = sm.OLS.from_formula("out ~ exp + med", df)
+    mediator_model = sm.OLS.from_formula("med ~ exp", df)
+    assert mediator_model.exog.shape[0] == n - 2
+    res = Mediation(outcome_model, mediator_model, "exp", "med").fit(n_rep=5, rng=0)
+    assert res.indirect_effects[0].shape == (n, 5)
+    assert np.all(np.isfinite(res.summary().to_numpy()))
