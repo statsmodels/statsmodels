@@ -417,6 +417,31 @@ class MarkovRegression(markov_switching.MarkovSwitching):
 
         return params
 
+    def _alternative_start_params(self):
+        """
+        Starting parameters with one regime for each group of similar residuals
+
+        Sorts the observations by the residual of the regression without
+        regimes and splits them into `k_regimes` groups of the same size. The
+        switching coefficients of a regime are those of the regression plus the
+        fit of its group to the residuals. Unlike in `start_params`, adding a
+        constant to `endog` shifts every regime by that constant.
+        """
+        if not np.any(self.switching_coeffs):
+            return None
+        params = self.start_params
+
+        beta = np.dot(np.linalg.pinv(self.exog), self.endog)
+        resid = self.endog - np.dot(self.exog, beta)
+        switching = self.parameters.switching["exog"]
+        order = np.argsort(resid, kind="stable")
+        for i, group in enumerate(np.array_split(order, self.k_regimes)):
+            coeffs = beta.copy()
+            exog = self.exog[group][:, switching]
+            coeffs[switching] += np.dot(np.linalg.pinv(exog), resid[group])
+            params[self.parameters[i, "exog"]] = coeffs
+        return params
+
     @property
     def param_names(self):
         """

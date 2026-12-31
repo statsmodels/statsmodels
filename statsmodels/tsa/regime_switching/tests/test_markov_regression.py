@@ -16,6 +16,7 @@ import pytest
 from scipy.special import logsumexp
 
 from statsmodels import option_context
+from statsmodels.datasets import nile
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, LabelMatchingWarning
 from statsmodels.tsa.regime_switching import (
     markov_autoregression,
@@ -4176,8 +4177,145 @@ def test_fit_em_zero_variance():
     mod = markov_regression.MarkovRegression(
         endog, k_regimes=2, switching_variance=True
     )
+    # Without start_params, fit also tries a starting point that does not fail
     with pytest.raises(ValueError, match=r"estimated sigma2\[0\] = 0\.0\. A"):
-        mod.fit(disp=False)
+        mod.fit(start_params=mod.start_params, disp=False)
+
+
+@pytest.mark.parametrize("switching_variance", [False, True])
+@pytest.mark.parametrize("loc, scale", [(0, 1), (919.35, 1), (919.35, 169), (2000, 1)])
+def test_fit_nile(loc, scale, switching_variance):
+    # The flow of the Nile fell in 1899, after 28 observations. From regimes that
+    # start between zero and half of the mean, fit returned the likelihood of a
+    # model without regimes, or raised a ValueError with a switching variance
+    volume = nile.load_pandas().data["volume"].to_numpy(dtype=float)
+    mod = markov_regression.MarkovRegression(
+        (volume - loc) / scale, k_regimes=2, switching_variance=switching_variance
+    )
+    res = mod.fit(disp=False)
+
+    means = res.params[2:4] * scale + loc
+    high = np.argmax(means)
+    desired = [volume[:28].mean(), volume[28:].mean()]
+    assert_allclose([means[high], means[1 - high]], desired, rtol=0.01)
+    in_high = res.smoothed_marginal_probabilities[:, high] > 0.5
+    assert_allclose(in_high, np.arange(100) < 28)
+
+
+@pytest.mark.parametrize("loc", [-10.0, 0.0, 10.0])
+@pytest.mark.parametrize("case", ["three regimes", "exog", "tvtp", "autoregression"])
+def test_fit_not_below_true_params(case, loc):
+    # The loglikelihood at the maximum is not lower than at the parameters that
+    # generated the data
+    rng = np.random.default_rng(20261231)
+    k_regimes = 3 if case == "three regimes" else 2
+    # Regimes of 15 observations each, with the mean of the data at loc
+    regime = (np.arange(180) // 15) % k_regimes
+    stay = 14 / 15
+    means = 3.0 * np.arange(k_regimes)
+    means += loc - means[regime].mean()
+    noise = 0.7 * rng.standard_normal(180)
+    if case == "three regimes":
+        mod = markov_regression.MarkovRegression(means[regime] + noise, 3)
+        # The regimes follow each other in the order 0, 1, 2
+        params = np.r_[stay, 1e-6, 1 - stay, 1 - stay, stay, 1e-6, means, 0.49]
+    elif case == "exog":
+        exog = rng.standard_normal(180)
+        endog = means[regime] + 1.5 * exog + noise
+        mod = markov_regression.MarkovRegression(endog, 2, exog=exog)
+        params = np.r_[stay, 1 - stay, means, 1.5, 1.5, 0.49]
+    elif case == "tvtp":
+        exog_tvtp = np.c_[np.ones(180), rng.standard_normal(180)]
+        mod = markov_regression.MarkovRegression(
+            means[regime] + noise, 2, exog_tvtp=exog_tvtp
+        )
+        const = np.log(stay / (1 - stay))
+        params = np.r_[const, -const, 0, 0, means, 0.49]
+    else:
+        for t in range(1, 180):
+            noise[t] += 0.5 * noise[t - 1]
+        mod = markov_autoregression.MarkovAutoregression(
+            means[regime] + noise, 2, order=1, switching_ar=False
+        )
+        params = np.r_[stay, 1 - stay, means, 0.49, 0.5]
+    assert mod.fit(maxiter=500, disp=False).llf > mod.loglike(params)
+
+
+def test_fit_keeps_solution_of_start_params():
+    # The second starting point leads to the same maximum
+    mod = markov_regression.MarkovRegression(fedfunds, k_regimes=2)
+    res = mod.fit(disp=False)
+    desired = mod.fit(start_params=mod.start_params, disp=False)
+    assert_allclose(res.params, desired.params, rtol=1e-12)
+
+    # It leads to another local maximum that is higher by 0.5, less than the
+    # difference of 1 for which fit changes the solution
+    rng = np.random.default_rng(13)
+    endog = np.repeat([5.5, 7.0, 5.5, 7.0, 5.5], 12) + rng.standard_normal(60)
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+    res = mod.fit(disp=False)
+    desired = mod.fit(start_params=mod.start_params, disp=False)
+    assert_allclose(res.params, desired.params, rtol=1e-12)
+    start = mod._alternative_start_params()
+    assert mod._em_params_above(start, desired.llf + 0.3) is not None
+    assert mod._em_params_above(start, desired.llf + 1) is None
+
+
+def test_alternative_start_params():
+    # A regime for each third of the observations, sorted by endog
+    endog = np.array([5.0, 1.0, 9.0, 2.0, 6.0, 10.0])
+    mod = markov_regression.MarkovRegression(endog, k_regimes=3)
+    params = mod._alternative_start_params()
+    is_exog = np.zeros(mod.k_params, dtype=bool)
+    is_exog[mod.parameters["exog"]] = True
+    assert_allclose(params[is_exog], [1.5, 5.5, 9.5], rtol=1e-12)
+    assert_allclose(params[~is_exog], mod.start_params[~is_exog], rtol=1e-12)
+
+
+def test_alternative_start_params_common_exog():
+    # The coefficient that does not switch is that of the regression on the
+    # constant and exog, for any level of endog
+    endog, exog = two_regime_data()
+    desired = np.linalg.lstsq(np.c_[np.ones(60), exog], endog, rcond=None)[0]
+    for loc in [0.0, 10.0]:
+        mod = markov_regression.MarkovRegression(
+            endog + loc, k_regimes=2, exog=exog, switching_exog=False
+        )
+        params = mod._alternative_start_params()
+        assert_allclose(params[4:6], desired[1:], rtol=1e-10)
+        # The groups have the same size, so that the constants are on both
+        # sides of that of the regression
+        assert_allclose(params[2:4].mean(), desired[0] + loc, rtol=1e-10)
+
+
+def test_alternative_start_params_none():
+    endog, _ = two_regime_data()
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=2, switching_trend=False, switching_variance=True
+    )
+    assert mod._alternative_start_params() is None
+    assert mod._em_params_above(None, -np.inf) is None
+
+
+def test_em_params_above():
+    endog, _ = two_regime_data()
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+    start = mod._alternative_start_params()
+    params = mod._em_params_above(start, -np.inf)
+    llf = mod.loglike(params)
+    assert llf > mod.loglike(start)
+    assert mod._em_params_above(start, llf) is None
+
+
+def test_fit_both_starting_points_fail():
+    # Each regime fits the observations that it is assigned to exactly
+    endog = np.repeat([0.0, 1.0], 10)
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=2, switching_variance=True
+    )
+    assert mod._em_params_above(mod._alternative_start_params(), -np.inf) is None
+    with pytest.raises(ValueError, match="The EM step estimated sigma2"):
+        mod.fit(em_iter=50, disp=False)
 
 
 @pytest.mark.parametrize("switching_variance", [False, True])

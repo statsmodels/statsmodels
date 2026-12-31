@@ -1553,6 +1553,14 @@ def test_fit_nonstationary_em_start(transformed):
     assert 0.999 < res.params[6] < 1
 
 
+def test_em_params_above_nonstationary():
+    # The optimizer cannot start from the parameters after the EM iterations
+    mod = markov_autoregression.MarkovAutoregression(mumpspc, k_regimes=2, order=1)
+    params = mod._fit_em(mod.start_params, maxiter=5, tolerance=0)
+    assert params[mod.parameters[1, "autoregressive"]] > 1
+    assert mod._em_params_above(mod.start_params, -np.inf, em_iter=5) is None
+
+
 def test_fit_search_nonstationary_em_candidates():
     # The EM iterations of some search candidates end with non-stationary AR
     # coefficients, which are skipped. Before, such a candidate could be kept
