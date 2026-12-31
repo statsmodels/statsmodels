@@ -15,6 +15,7 @@ import pytest
 from scipy import integrate, special, stats
 
 import statsmodels.nonparametric.kernels_asymmetric as kern
+from statsmodels.nonparametric.tests.results.r_results import NONPARAMETRIC
 
 kernels_rplus = [
     ("gamma", 0.1),
@@ -1350,3 +1351,26 @@ def test_beta_kernel_pdf_near_one_no_warning(kernel):
     expected = np.exp(log_pdf).mean(1)
     assert_allclose(pdf, expected, rtol=1e-10)
     assert_allclose(pdf_scalar, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize("kernel", sorted(_REF_KERNELS))
+def test_kernel_distributions_r(kernel, weighted):
+    # The density and the upper tail probability of the kernel distributions
+    # at the sample points, averaged over the sample.  From stats, extraDistr
+    # (bs, invgamma) and statmod (invgauss, recipinvgauss), see
+    # results/generate_results_nonparametric.R.
+    if kernel.startswith("beta"):
+        sample, bw = _R_SAMPLE_UNIT, 0.05
+        x = np.array([0.02, 0.1, 0.35, 0.6, 0.97])
+    else:
+        sample, bw = _R_SAMPLE_RPLUS, 0.1
+        x = np.array([0.15, 0.5, 1.0, 2.5, 6.0])
+    weights = np.arange(1, 11) / 55 if weighted else None
+    prefix = "asym weights" if weighted else "asym"
+    pdf = kern.pdf_kernel_asym(x, sample, bw, kernel, weights=weights)
+    assert_allclose(pdf, NONPARAMETRIC[f"{prefix} d {kernel}"], rtol=1e-9)
+    cdf = kern.cdf_kernel_asym(x, sample, bw, kernel, weights=weights)
+    expected = NONPARAMETRIC[f"{prefix} p {kernel}"]
+    # atol: pfatigue has an absolute error of about 1e-16 in the upper tail
+    assert_allclose(cdf, expected, rtol=1e-9, atol=1e-15)

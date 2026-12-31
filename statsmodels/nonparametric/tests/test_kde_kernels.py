@@ -22,6 +22,7 @@ from statsmodels.nonparametric.kde_kernels import (
     Triweight,
     Uniform,
 )
+from statsmodels.nonparametric.tests.results.r_results import NONPARAMETRIC, NP
 
 
 def test_customkernel_requires_callable_shape():
@@ -292,3 +293,51 @@ def test_tricube():
     # is 70 / 81 * (1 - 5e-14)
     assert_allclose(kx, res_kx, rtol=1e-14)
     assert Tricube()(0.0) == 70 / 81
+
+
+@pytest.mark.parametrize(
+    "key, kernel",
+    [
+        ("gau", Gaussian),
+        ("uni", Uniform),
+        ("tri", Triangular),
+        ("epa", Epanechnikov),
+        ("biw", Biweight),
+        ("triw", Triweight),
+        ("cos", Cosine),
+        ("cos2", Cosine2),
+        ("tric", Tricube),
+    ],
+)
+def test_kernel_constants_r(key, kernel):
+    # roughness, variance and the values at 0 and 0.3 of the kernels of the R
+    # package evmix, see results/generate_results_nonparametric.R
+    kern = kernel()
+    values = kern.norm_const * kern(np.array([0.0, 0.3]))
+    result = [kern.L2Norm, kern.kernel_var, *values]
+    assert_allclose(result, NONPARAMETRIC[f"kernel {key}"], rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "kernel, name, scale",
+    [
+        (Gaussian, "gaussian", 1.0),
+        # np scales this kernel to unit variance, support +-sqrt(5) bandwidths
+        (Epanechnikov, "epanechnikov", np.sqrt(5)),
+        (Uniform, "uniform", 1.0),
+    ],
+)
+def test_density_var_confint_np(kernel, name, scale):
+    # the density and its asymptotic standard error from npudens, see
+    # results/generate_results_np.R
+    sample = 2 * np.sin(1.3 * np.arange(1, 31))
+    points = np.array([-1.5, -0.2, 0.9])
+    kern = kernel(h=0.4 * scale)
+    density = np.array([kern.density(sample, x).item() for x in points])
+    dens, derr = NP[f"se dens {name}"], NP[f"se derr {name}"]
+    assert_allclose(density, dens, rtol=1e-9)
+    assert_allclose(np.sqrt(kern.density_var(density, 30)), derr, rtol=1e-9)
+    crit = scipy.stats.norm.ppf(0.95)
+    expected = np.column_stack([dens - crit * derr, dens + crit * derr])
+    result = kern.density_confint(density, 30, alpha=0.1)
+    assert_allclose(result, expected, rtol=1e-8)
