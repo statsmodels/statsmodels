@@ -1081,6 +1081,62 @@ def test_hessian_factor_reassembles_hessian():
                         rtol=1e-12)
 
 
+@pytest.fixture(scope="module")
+def income_r():
+    # results and values of R, results/generate_results_betareg_inference.R
+    endog, exog, exog_prec = _income_arrays()
+    mod = BetaModel(endog, exog, exog_precision=exog_prec)
+    res = mod.fit(disp=0, method="newton", tol=1e-12)
+    ref = pd.read_csv(res_dir / "results_betareg_inference.csv")
+    return res, {case: d["value"].to_numpy() for case, d in ref.groupby("case")}
+
+
+def test_opg_sandwich_r(income_r):
+    # sandwich::vcovOPG and the sandwich with the observed information, both
+    # without a small-sample factor
+    res, ref = income_r
+    assert_allclose(res.params, ref["params"], rtol=1e-7)
+    assert_allclose(res.bse, ref["bse"], rtol=1e-6)
+    assert_allclose(res.bsejac, ref["opg"], rtol=1e-6)
+    assert_allclose(res.bsejhj, ref["sandwich"], rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "which, kind",
+    [
+        (which, kind)
+        for which in ("mean", "linear", "precision", "var")
+        for kind in ("new", "average", "weighted")
+        # which="linear" does not use average
+        if which != "linear" or kind == "new"
+    ],
+)
+def test_get_prediction_r(income_r, which, kind):
+    # delta method predictions of marginaleffects with the same covariance
+    res, ref = income_r
+    expected = ref[f"{which}_{kind}"].reshape(4, -1).copy()
+    kwds = {}
+    if kind == "new":
+        ix = [0, 9, 29]
+        kwds["exog"] = res.model.exog[ix]
+        kwds["exog_precision"] = res.model.exog_precision[ix]
+    else:
+        kwds["average"] = True
+    if kind == "weighted":
+        # agg_weights are not normalized, those of marginaleffects are
+        weights = res.model.exog[:, 2]
+        kwds["agg_weights"] = weights / weights.mean()
+    if which == "mean" and kind == "new":
+        # the interval of the linear predictor is transformed to the mean
+        expected[2:] = ref["mean_new_endpoint"].reshape(2, -1)
+    pred = res.get_prediction(which=which, **kwds)
+    assert_allclose(np.ravel(pred.predicted), expected[0], rtol=1e-7)
+    # rtol: numerical derivatives of marginaleffects
+    assert_allclose(np.ravel(pred.se), expected[1], rtol=1e-5)
+    ci = pred.conf_int().reshape(-1, 2)
+    assert_allclose(ci.T, expected[2:], rtol=1e-5)
+
+
 @pytest.mark.parametrize("precision_link", list(PRECISION_LINKS))
 @pytest.mark.parametrize("mean_link", list(MEAN_LINKS))
 def test_loglike_derivatives_links(mean_link, precision_link):

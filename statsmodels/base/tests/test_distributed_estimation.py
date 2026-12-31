@@ -704,6 +704,45 @@ def test_debiased_v_average():
     assert_(glmdb < glmn)
 
 
+@pytest.mark.parametrize("threshold", [0, 0.1])
+@pytest.mark.parametrize("alpha", [0.05, 0.2])
+@pytest.mark.parametrize("partitions", [1, 2, 3])
+@pytest.mark.parametrize(
+    "case", ["ols_naive", "ols_debiased", "logit_naive", "logit_debiased"]
+)
+def test_lasso_r(case, partitions, alpha, threshold):
+    # The averaged and debiased lasso of Lee et al. (2017) with the lasso fits
+    # of glmnet, see results/generate_results_distributed.R
+    path = Path(__file__).parent / "results"
+    data = pd.read_csv(path / "distributed_data.csv")
+    res = pd.read_csv(path / "results_distributed.csv")
+    row = (res["case"] == case) & (res["partitions"] == partitions)
+    row &= res["alpha"] == alpha
+    expected = res.loc[row, "x1":].to_numpy().ravel()
+    # join_kwds sets small averages to zero
+    expected[np.abs(expected) < threshold] = 0
+
+    kwds = {"join_kwds": {"threshold": threshold}}
+    if case == "ols_debiased":
+        # The gradient of the paper is X'(y - X b) / n. By default, the score
+        # of OLS is divided by the mean squared residual, but its Hessian is
+        # not, so scale=1 is needed here
+        kwds["estimation_kwds"] = {"score_kwds": {"scale": 1}}
+    if case.endswith("naive"):
+        kwds["estimation_method"] = _est_regularized_naive
+        kwds["join_method"] = _join_naive
+    if case.startswith("logit"):
+        endog = data["b"].to_numpy()
+        kwds.update(model_class=GLM, init_kwds={"family": Binomial()})
+    else:
+        endog = data["y"].to_numpy()
+    exog = data.loc[:, "x1":].to_numpy()
+    mod = DistributedModel(partitions, **kwds)
+    fit = mod.fit(_data_gen(endog, exog, partitions), fit_kwds={"alpha": alpha})
+    # atol: glmnet sets coefficients to exactly zero
+    assert_allclose(fit.params, expected, rtol=1e-6, atol=1e-9)
+
+
 def _gee_data(n_groups=100, m=4, partitions=2):
     rs = np.random.RandomState(8734)
     groups = np.repeat(np.arange(n_groups), m)
