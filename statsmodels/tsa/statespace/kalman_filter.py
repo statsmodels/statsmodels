@@ -149,9 +149,13 @@ def _diffuse_scale_obs(kfilter, loglikelihood_burn):
     # periods
     nobs_diffuse = kfilter.nobs_diffuse
     # If the diffuse periods last until the end of the sample, the states may
-    # not be identified, and the scale is left undefined
+    # not be identified, and the scale is left undefined. They are identified
+    # if the last observation identified the last diffuse state, which is
+    # tested as the filter tests whether a period is diffuse
     if nobs_diffuse >= kfilter.model.nobs:
-        return max(loglikelihood_burn, nobs_diffuse), 0
+        diffuse_cov = np.asarray(kfilter.predicted_diffuse_state_cov)[..., -1]
+        if np.sum(diffuse_cov.real**2) > kfilter.tolerance_diffuse:
+            return max(loglikelihood_burn, nobs_diffuse), 0
     if loglikelihood_burn == 0:
         return 0, kfilter.nobs_kendog_diffuse_nonsingular
     Finf = np.diagonal(np.array(kfilter.forecast_error_diffuse_cov)).real
@@ -1776,6 +1780,11 @@ class FilterResults(FrozenRepresentation):
        covariance matrix, such as those before a regressor is first nonzero.
        They were left out of the estimate, although their terms were in the
        loglikelihood.
+
+    .. versionchanged:: 0.16.0
+
+       A concentrated scale is computed if the last observation identifies the
+       last diffuse state. It was NaN.
     """
     _filter_attributes = [
         "filter_method", "inversion_method", "stability_method",

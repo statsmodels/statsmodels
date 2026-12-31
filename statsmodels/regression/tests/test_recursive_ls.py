@@ -1260,6 +1260,32 @@ def _clone_data(use_pandas):
     return endog, exog
 
 
+def test_identified_by_last_observation():
+    # Only the last observation identifies the coefficient of a dummy for it.
+    # The scale, and with it every result, was NaN
+    rng = np.random.default_rng(20261231)
+    nobs = 20
+    dummy = (np.arange(nobs) == nobs - 1).astype(float)
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs), dummy])
+    endog = exog @ [1.0, 0.5, 2.0] + rng.standard_normal(nobs)
+    ols = OLS(endog, exog).fit()
+    mod = RecursiveLS(endog, exog)
+    res = mod.fit()
+
+    assert_equal(res.nobs_diffuse, nobs)
+    assert_allclose(res.params, ols.params)
+    assert_allclose(res.bse, ols.bse)
+    assert_allclose(res.scale, ols.scale)
+    assert_allclose(res.ssr, ols.ssr)
+    assert_equal(res.df_resid, ols.df_resid)
+    with mod.ssm.fixed_scale(ols.scale):
+        assert_allclose(mod.filter().llf, res.llf)
+
+    # A coefficient that no observation identifies still gives NaN
+    collinear = np.column_stack([exog, 2 * exog[:, 1]])
+    assert np.isnan(RecursiveLS(endog, collinear).fit().scale)
+
+
 @pytest.mark.parametrize("constrained", [False, True])
 @pytest.mark.parametrize("data", ["spector", "break"])
 def test_late_identification(data, constrained):
