@@ -1019,6 +1019,54 @@ def test_smoothed_not_converged():
     assert not res.mle_retvals["converged"]
 
 
+@pytest.mark.parametrize(
+    "method",
+    [
+        "bfgs",
+        "lbfgs",
+        "cg",
+        "ncg",
+        "newton",
+        "nm",
+        "powell",
+        "minimize",
+        "basinhopping",
+    ],
+)
+@pytest.mark.parametrize("q", [0.25, 0.5])
+def test_smoothed_converged_only_at_optimum(method, q):
+    # The Hessian of the smoothed objective is singular for small gamma, so
+    # that newton stops far from the optimum
+    data = sm.datasets.stackloss.load_pandas()
+    endog, exog = data.endog, sm.add_constant(data.exog)
+
+    def loss(params):
+        u = endog - exog @ params
+        return np.mean(u * (q - (u < 0)))
+
+    optimum = loss(QuantReg(endog, exog).fit(q, bandwidth_scale="resid").params)
+    kwargs = {}
+    if method == "basinhopping":
+        kwargs = {"niter": 2, "rng": np.random.default_rng(1)}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = QuantRegSmoothed(endog, exog, q=q).fit(method=method, **kwargs)
+    assert not res.mle_retvals["converged"] or loss(res.params) <= 1.01 * optimum
+    # The optimizers that reach the optimum here are still converged. powell
+    # ends too close to the tolerance of the flag to be sure of it everywhere.
+    if method not in ("ncg", "newton", "powell"):
+        assert res.mle_retvals["converged"]
+        assert loss(res.params) <= 1.001 * optimum
+
+
+def test_smoothed_newton_warns():
+    data = sm.datasets.stackloss.load_pandas()
+    endog, exog = data.endog, sm.add_constant(data.exog)
+    with pytest.warns(ConvergenceWarning, match="did not converge"):
+        res = QuantRegSmoothed(endog, exog, q=0.25).fit(method="newton")
+    assert not res.mle_retvals["converged"]
+
+
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 def test_smoothed_exact_fit():
     # the starting residuals are all zero, so their scale is zero
@@ -1164,7 +1212,8 @@ def test_smoothed_warm_start(monkeypatch):
 
     def recording_fit(self, *args, **kwargs):
         res = fit(self, *args, **kwargs)
-        calls.append((np.array(kwargs["start_params"]), res.params, self.gamma))
+        start = np.array(kwargs["start_params"])
+        calls.append((start, res.params, self.gamma, self.exog, self.endog))
         return res
 
     monkeypatch.setattr(GenericLikelihoodModel, "fit", recording_fit)
@@ -1172,11 +1221,21 @@ def test_smoothed_warm_start(monkeypatch):
     ols = np.linalg.lstsq(exog, endog, rcond=None)[0]
     res = QuantRegSmoothed(endog, exog).fit(gamma_start=1, gamma_end=1e-3, shrink=10)
     assert len(calls) == res.n_stages == 4
-    assert_allclose(calls[0][0], ols, rtol=1e-12)
-    for (_, prev_params, prev_gamma), (start, _, gamma) in itertools.pairwise(calls):
+    # The optimizer works on standardized residuals, in which OLS is zero
+    assert_equal(calls[0][0], 0)
+    for previous, current in itertools.pairwise(calls):
+        _, prev_params, prev_gamma = previous[:3]
+        start, _, gamma = current[:3]
         assert_allclose(start, prev_params, rtol=1e-12)
         assert_allclose(gamma, prev_gamma / 10, rtol=1e-12)
-    assert_allclose(res.params, calls[-1][1], rtol=1e-12)
+    std_exog, std_endog = calls[-1][3], calls[-1][4]
+    ols_resid = endog - exog @ ols
+    scale = scipy.stats.iqr(ols_resid) / 1.349
+    # atol, one of the standardized residuals can be close to zero
+    assert_allclose(std_endog, ols_resid / scale, rtol=1e-10, atol=1e-10)
+    assert_allclose(
+        exog @ res.params, exog @ ols + scale * std_exog @ calls[-1][1], rtol=1e-12
+    )
 
 
 @pytest.mark.parametrize("q", list(R_UNIFORM_KER))
@@ -1250,3 +1309,119 @@ def test_scalar_results_are_python_floats(model):
     assert type(res.sparsity) is float
     if model is QuantRegSmoothed:
         assert type(res.gamma) is float
+
+
+# R 4.6.2, quantreg 6.1: rq(TOTEMP ~ GNP + ARMED + YEAR, q, data = longley)
+# with the Longley data of statsmodels, and the standard errors of
+# summary(fit, se = "ker"), which are those of kernel="gau"
+R_LONGLEY = {
+    0.1: (
+        [694654.913653, 0.0493604003253, 0.0373956436546, -332.109796695],
+        [519851.928765, 0.0129665946614, 0.238867334985, 268.388996637],
+    ),
+    0.25: (
+        [939190.066739, 0.0562008336806, -0.0127697637878, -458.440882881],
+        [635129.298573, 0.0160465022446, 0.28675983735, 327.942587949],
+    ),
+    0.5: (
+        [1667255.19317, 0.0752564095294, -0.0830265971169, -834.463950587],
+        [1261217.6109, 0.032189346634, 0.476041997824, 651.42021551],
+    ),
+    0.75: (
+        [2240038.62304, 0.0885085743446, 0.202951193237, -1130.34150016],
+        [1067306.23483, 0.0256360916591, 0.534281008282, 551.330967809],
+    ),
+    0.9: (
+        [2499005.31506, 0.10040744871, -0.367374595615, -1264.31563955],
+        [904441.987036, 0.024222193575, 0.415606803946, 467.234116156],
+    ),
+}
+
+
+def _longley():
+    data = sm.datasets.longley.load_pandas().data
+    exog = sm.add_constant(data[["GNP", "ARMED", "YEAR"]])
+    return data["TOTEMP"], exog
+
+
+@pytest.mark.parametrize("q", list(R_LONGLEY))
+def test_longley_large_units_matches_r(q):
+    # The cross products of this design are numerically
+    # singular, and pinv dropped directions of the parameters
+    endog, exog = _longley()
+    res = QuantReg(endog, exog).fit(q, kernel="gau", bandwidth_scale="resid")
+    params, bse = R_LONGLEY[q]
+    assert_allclose(res.params, params, rtol=1e-6)
+    assert_allclose(res.bse, bse, rtol=1e-6)
+    assert res.df_resid == 12
+
+
+@pytest.mark.parametrize("q", [0.25, 0.5])
+@pytest.mark.parametrize("units", [1, 1000])
+def test_smoothed_longley_large_units(q, units):
+    # TOTEMP is in thousands, units=1000 is the number of people
+    endog, exog = _longley()
+    res = QuantRegSmoothed(units * endog, exog, q=q).fit(kernel="gau")
+    params, bse = R_LONGLEY[q]
+    # The smoothed estimate only approaches the quantile regression estimate
+    assert_allclose(res.params, units * np.array(params), rtol=1e-4)
+    assert_allclose(res.bse, units * np.array(bse), rtol=1e-4)
+
+
+def _income_data(nobs=500):
+    rng = np.random.default_rng(12345)
+    exog = np.column_stack(
+        [
+            np.ones(nobs),
+            rng.integers(20, 66, size=nobs),
+            np.round(rng.lognormal(11.5, 1.0, size=nobs)),
+        ]
+    )
+    endog = exog @ [5000, 300, 0.02] + 8000 * rng.standard_t(5, size=nobs)
+    return np.round(endog), exog
+
+
+@pytest.mark.parametrize("factor", [1e-6, 1e6, 1e9])
+@pytest.mark.parametrize("vcov", ["robust", "iid"])
+@pytest.mark.parametrize("model", [QuantReg, QuantRegSmoothed])
+def test_units_of_exog(model, vcov, factor):
+    endog, exog = _income_data()
+    units = np.array([1, 1, factor])
+
+    def fit(x):
+        mod = model(endog, x)
+        if model is QuantReg:
+            return mod.fit(0.25, vcov=vcov, bandwidth_scale="resid")
+        mod.q = 0.25
+        return mod.fit(vcov=vcov)
+
+    res = fit(exog)
+    res_units = fit(exog * units)
+    assert_allclose(res_units.params * units, res.params, rtol=1e-7)
+    assert_allclose(res_units.bse * units, res.bse, rtol=1e-7)
+    assert_allclose(res_units.sparsity, res.sparsity, rtol=1e-7)
+    assert res_units.df_resid == res.df_resid == exog.shape[0] - 3
+    if model is QuantReg:
+        assert_allclose(res_units.prsquared, res.prsquared, rtol=1e-7)
+
+
+@pytest.mark.parametrize("factor", [1, 1e9])
+@pytest.mark.parametrize("model", [QuantReg, QuantRegSmoothed])
+def test_collinear_large_units(model, factor):
+    # A constant next to both dummies of a binary variable, the estimate is the
+    # minimum norm one
+    endog, exog = _income_data()
+    exog = exog * [1, 1, factor]
+    dummy = np.arange(exog.shape[0]) % 2
+    exog = np.column_stack([exog, dummy])
+    collinear = np.column_stack([exog, 1 - dummy])
+    res_full = model(endog, exog).fit()
+    res = model(endog, collinear).fit()
+
+    assert res.df_resid == res_full.df_resid
+    assert res.df_model == res_full.df_model
+    assert_allclose(collinear @ res.params, exog @ res_full.params, rtol=1e-6)
+    null = np.array([1, 0, 0, -1, -1]) / np.sqrt(3)
+    # atol, the component in the null space is zero up to rounding
+    atol = 1e-10 * np.linalg.norm(res.params)
+    assert_allclose(null @ res.params, 0, atol=atol)
