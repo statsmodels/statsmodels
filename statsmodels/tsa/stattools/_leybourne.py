@@ -44,16 +44,33 @@ def _fit_arima(arima):
     """
     Fit the ARIMA(p, 1, 1) model of method="mle" by BFGS
 
+    The likelihood of a persistent series often has a second local maximum, so
+    the model is fit from the default start values and from two others, and
+    the fit with the highest loglikelihood is used.
+
     BFGS can report a loss of precision at the maximum of the likelihood: the
     increase that its gradient predicts is smaller than the rounding error of
     the likelihood, but the gradient is above the tolerance, as for the trend
     when the MA coefficient is -1. Such a fit is not warned about.
     """
     message = "Maximum Likelihood optimization failed to converge"
+    kwargs = {"method_kwargs": {"method": "bfgs", "maxiter": 500}}
+    p = arima.order[0]
+    diff = np.diff(arima.endog[:, 0])
     with warnings.catch_warnings():
         # warned about below
         warnings.filterwarnings("ignore", message, ConvergenceWarning)
-        res = arima.fit(method_kwargs={"method": "bfgs", "maxiter": 500})
+        res = arima.fit(**kwargs)
+        # start values of the first AR coefficient and the MA coefficient: a
+        # persistent AR part with a MA coefficient near -1, and the reverse signs
+        for ar, ma in ((0.95, -0.95), (-0.5, 0.5)):
+            trend = [np.mean(diff)] * (len(arima.param_names) - p - 2)
+            start_params = trend + ([ar] + [0] * (p - 1) if p else [])
+            start_params += [ma, np.var(diff)]
+            other = arima.fit(start_params=start_params, **kwargs)
+            # keep the default start unless the other one is at a higher point
+            if other.llf > res.llf + 1e-6:
+                res = other
     retvals = res.mle_retvals
     if not retvals["converged"]:
         # the increase of the loglikelihood that a Newton step with the
@@ -266,6 +283,12 @@ class LeybourneMcCabeStationarity:
                given if BFGS reports a loss of precision where the
                loglikelihood cannot be increased by more than about 1e-6.
 
+            .. versionchanged:: 0.16.0
+
+               The model is also fit from two more sets of starting values.
+               The statistic changes for data, often persistent series, whose
+               fit from the default start ends below the highest maximum.
+
             .. deprecated:: 0.16.0
 
                The default 'mle' of ``leybourne.run`` is deprecated and will
@@ -331,9 +354,10 @@ class LeybourneMcCabeStationarity:
         are obtained by estimating an ARIMA(p, 1, 1) model. Two methods are
         provided for ARIMA estimation: MLE and two-stage least squares. The
         MLE is computed by BFGS from the default starting values of
-        :class:`~statsmodels.tsa.arima.model.ARIMA`. The likelihood can have
-        more than one local maximum, and the fit can end at one that is not
-        the highest.
+        :class:`~statsmodels.tsa.arima.model.ARIMA` and from two other sets of
+        starting values, and the fit with the highest likelihood is used. The
+        likelihood can have more than one local maximum, and the fit can still
+        end at one that is not the highest.
 
         Two methods are provided for residual variance estimation used in the
         calculation of the test statistic. The first method ('var94') is the
