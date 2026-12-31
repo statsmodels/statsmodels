@@ -572,6 +572,13 @@ class ETSModel(base.StateSpaceMLEModel):
     :math:`l_{-1}, b_{-1}, s_{-1}, \ldots, s_{-m}` are selected as
     maximizers of log likelihood.
 
+    .. versionchanged:: 0.16.0
+
+       With multiplicative seasonality, the seasonal is updated with the
+       predicted level, :math:`l_{t-1} \circ_b (b_{t-1} \circ_d \phi)`, as
+       in the equations above. It was updated with :math:`l_t`, which changes
+       the states, fitted values, estimates and forecasts of these models.
+
     References
     ----------
     .. [1] Hyndman, R.J., & Athanasopoulos, G. (2019) *Forecasting:

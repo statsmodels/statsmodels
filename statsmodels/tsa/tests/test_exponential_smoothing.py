@@ -608,6 +608,36 @@ def test_initialization_heuristic(oildata):
     assert_allclose(yhat_estimated[10:], yhat_heuristic[10:], rtol=0.5)
 
 
+@pytest.mark.parametrize("damped", [False, True])
+@pytest.mark.parametrize("trend", ["add", "mul", None])
+@pytest.mark.parametrize("error", ["add", "mul"])
+def test_smooth_recovers_simulated_errors(austourists, error, trend, damped):
+    # simulate updates the multiplicative seasonal with the predicted level.
+    # smooth used the new level
+    if damped and trend is None:
+        pytest.skip("no trend to damp")
+    kwargs = dict(
+        error=error,
+        trend=trend,
+        damped_trend=damped,
+        seasonal="mul",
+        seasonal_periods=4,
+    )
+    params = [0.3] + [0.05] * (trend is not None) + [0.4]
+    params += [0.9] * damped + [40.0]
+    params += {"add": [0.5], "mul": [1.01], None: []}[trend]
+    params += [1.2, 0.9, 0.85, 1.05]
+    nobs = austourists.shape[0]
+    rng = np.random.default_rng(0)
+    errors = 0.05 * rng.standard_normal((nobs, 1))
+    if error == "add":
+        errors *= 40
+    res = ETSModel(austourists, **kwargs).smooth(params)
+    sim = res.simulate(nobs, anchor="start", random_errors=errors)
+    resid = ETSModel(sim, **kwargs).smooth(params).resid
+    assert_allclose(resid, errors[:, 0], rtol=1e-8)
+
+
 def test_bounded_fit(oildata):
     beta = [0.99, 0.99]
     model1 = ETSModel(

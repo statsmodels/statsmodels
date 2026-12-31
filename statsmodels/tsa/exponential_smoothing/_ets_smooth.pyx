@@ -106,29 +106,33 @@ def _ets_smooth_add_mul(numeric [:] params,
                         bool use_beta_star=False,
                         bool use_gamma_star=False):
     """Smoothing with additive trend and multiplicative season"""
-    cdef numeric alpha, beta_star, gamma_star, phi
+    cdef numeric alpha, beta_star, gamma_star, gamma, phi, pred_level
     cdef Py_ssize_t i, n, m, prev
 
     # get params
     alpha, beta_star, gamma_star, phi, m, n = _initialize_ets_smooth(
         params, xhat, is_fixed, fixed_values, use_beta_star, use_gamma_star
     )
+    # The seasonal is updated with gamma itself. gamma/(1-alpha) applies to the
+    # update with the new level, which is equivalent for additive season only.
+    gamma = gamma_star * (1 - alpha)
 
     # smooth
     for i in range(n):
         prev = (n+i-1) % n
 
         # s[t-m] = xhat[prev, 2+m-1]
-        yhat[i] = (xhat[prev, 0] + phi * xhat[prev, 1]) * xhat[prev, 2+m-1]
+        pred_level = xhat[prev, 0] + phi * xhat[prev, 1]
+        yhat[i] = pred_level * xhat[prev, 2+m-1]
         # l_t = a * (y_t / s_t-m) + (1-a) * (l_t-1 + phi*b_t-1)
         xhat[i, 0] = (alpha * (y[i] / xhat[prev, 2+m-1])
-                      + (1 - alpha) * (xhat[prev, 0] + phi * xhat[prev, 1]))
+                      + (1 - alpha) * pred_level)
         # b_t = (b*) * (l_t - l_t-1) + (1 - (b*)) * phi * b_t-1
         xhat[i, 1] = (beta_star * (xhat[i, 0] - xhat[prev, 0])
                       + (1 - beta_star) * phi * xhat[prev, 1])
-        # s_t = g * (y_t / (l_t-1 - phi*b_t-1)) + (1 - g) * s_t-m
-        xhat[i, 2] = (gamma_star * (y[i] / xhat[i, 0])
-                      + (1 - gamma_star) * xhat[prev, 2+m-1])
+        # s_t = g * (y_t / (l_t-1 + phi*b_t-1)) + (1 - g) * s_t-m
+        xhat[i, 2] = (gamma * (y[i] / pred_level)
+                      + (1 - gamma) * xhat[prev, 2+m-1])
         xhat[i, 3:] = xhat[prev, 2:2+m-1]
 
 
@@ -176,27 +180,30 @@ def _ets_smooth_mul_mul(numeric [:] params,
                         bool use_beta_star=False,
                         bool use_gamma_star=False):
     """Smoothing with multiplicative trend and multiplicative season"""
-    cdef numeric alpha, beta_star, gamma_star, phi
+    cdef numeric alpha, beta_star, gamma_star, gamma, phi, pred_level
     cdef Py_ssize_t i, n, m, prev
 
     # get params
     alpha, beta_star, gamma_star, phi, m, n = _initialize_ets_smooth(
         params, xhat, is_fixed, fixed_values, use_beta_star, use_gamma_star
     )
+    # The seasonal is updated with gamma itself, see _ets_smooth_add_mul
+    gamma = gamma_star * (1 - alpha)
 
     # smooth
     for i in range(n):
         prev = (n+i-1) % n
 
         # s[t-m] = xhat[prev, 2+m-1]
-        yhat[i] = (xhat[prev, 0] * xhat[prev, 1]**phi) * xhat[prev, 2+m-1]
+        pred_level = xhat[prev, 0] * xhat[prev, 1]**phi
+        yhat[i] = pred_level * xhat[prev, 2+m-1]
         # l_t = a * (y_t / s_t-m) + (1-a) * (l_t-1 * b_t-1**phi)
         xhat[i, 0] = (alpha * (y[i] / xhat[prev, 2+m-1])
-                      + (1 - alpha) * (xhat[prev, 0] * xhat[prev, 1]**phi))
+                      + (1 - alpha) * pred_level)
         # b_t = (b*) * (l_t / l_t-1) + (1 - (b*)) * b_t-1**phi
         xhat[i, 1] = (beta_star * (xhat[i, 0] / xhat[prev, 0])
                       + (1 - beta_star) * xhat[prev, 1]**phi)
         # s_t = g * (y_t / (l_t-1 * b_t-1**phi)) + (1 - g) * s_t-m
-        xhat[i, 2] = (gamma_star * y[i] / xhat[i, 0]
-                      + (1 - gamma_star) * xhat[prev, 2+m-1])
+        xhat[i, 2] = (gamma * (y[i] / pred_level)
+                      + (1 - gamma) * xhat[prev, 2+m-1])
         xhat[i, 3:] = xhat[prev, 2:2+m-1]
