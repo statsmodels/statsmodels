@@ -1585,6 +1585,43 @@ def test_glmgam_results_hat_matrix_cv_gcv_test_significance():
         assert_allclose(wt.df_denom, res.edf[idx:idx + k_constraints].sum())
 
 
+def test_glmgam_cv_freq_weights_mgcv():
+    # cv of frequency weights is that of the repeated observations, it was
+    # 7.800 instead of 6.052.
+    # R 4.6.2, mgcv 1.9.4:
+    #   sm <- 's(weight, bs = "bs", k = 12) + s(hp, bs = "bs", k = 10)'
+    #   m <- gam(as.formula(paste("city_mpg ~ fuel + drive +", sm)),
+    #            data = d[rep(seq_len(nrow(d)), rep_len(1:3, nrow(d))), ],
+    #            knots = kn, sp = 2 * c(1e5, 1e4),
+    #            control = gam.control(scalePenalty = FALSE, epsilon = 1e-13))
+    #   mean((residuals(m, "pearson") / (1 - m$hat))^2)
+    # with d the complete rows of autos.csv and kn the knots of BSplines.
+    path = Path(__file__).parent / "results" / "autos.csv"
+    data = pd.read_csv(path)[["city_mpg", "fuel", "drive", "weight", "hp"]].dropna()
+    exog = np.column_stack(
+        [
+            np.ones(len(data)),
+            data["fuel"] == "gas",
+            data["drive"] == "fwd",
+            data["drive"] == "rwd",
+        ]
+    ).astype(float)
+    smoother = BSplines(
+        data[["weight", "hp"]].to_numpy(dtype=float),
+        df=[12, 10],
+        degree=[3, 3],
+        constraints="center",
+        include_intercept=True,
+    )
+    endog = data["city_mpg"].to_numpy(dtype=float)
+    freq_weights = np.resize([1.0, 2.0, 3.0], len(data))
+    model = GLMGam(
+        endog, exog, smoother=smoother, alpha=[1e5, 1e4], freq_weights=freq_weights
+    )
+    res = model.fit(tol=1e-13)
+    assert_allclose(res.cv, 6.05238763250002, rtol=1e-8)
+
+
 @pytest.mark.parametrize(
     "family, alpha",
     [
