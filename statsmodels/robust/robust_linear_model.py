@@ -23,6 +23,7 @@ from scipy import stats
 
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
+from statsmodels.nonparametric.bandwidths import bw_silverman
 import statsmodels.regression._tools as reg_tools
 import statsmodels.regression.linear_model as lm
 from statsmodels.robust import norms, scale
@@ -255,6 +256,7 @@ class RLM(base.LikelihoodModel):
         conv="dev",
         start_params=None,
         start_scale=None,
+        jump_density="normal",
     ):
         """
         Fit the model using iteratively reweighted least squares
@@ -305,6 +307,15 @@ class RLM(base.LikelihoodModel):
             fixed at this level for the estimation of the mean parameters.
             during iteration. If not provided, then the initial scale is
             estimated from the OLS residuals
+        jump_density : {"normal", "kernel"}, optional
+            The density of the scaled errors at the cutoffs of `TrimmedMean`,
+            which its covariance needs because its psi function jumps there.
+            "normal" is the standard normal density, and the default. "kernel"
+            is a kernel density estimate from the scaled residuals, which does
+            not assume normal errors but varies more in small samples. All
+            other norms ignore this option.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -433,6 +444,7 @@ class RLM(base.LikelihoodModel):
             self.normalized_cov_params,
             self.scale,
             cov=cov,
+            jump_density=jump_density,
         )
 
         history["iteration"] = iteration
@@ -483,9 +495,10 @@ class RLMResults(base.LikelihoodModelResults):
 
         The psi function of ``TrimmedMean`` jumps at -c and c, and these jumps
         are not in ``M.psi_deriv``. For this norm, H1, H2 and H3 are multiplied
-        by ``(m / (m - 2 * c * pdf(c)))**2``, where ``pdf`` is the standard
-        normal density, which assumes normally distributed errors near the
-        cutoffs.
+        by ``(m / (m - c * (pdf(-c) + pdf(c))))**2``, where ``pdf`` is the
+        density of the scaled errors. It is the standard normal density or a
+        kernel density estimate, see `jump_density` in `RLM.fit`. The
+        covariance is NaN if the denominator is not positive.
 
         .. versionchanged:: 0.16.0
 
@@ -551,7 +564,15 @@ class RLMResults(base.LikelihoodModelResults):
     statsmodels.base.model.LikelihoodModelResults
     """
 
-    def __init__(self, model, params, normalized_cov_params, scale, cov="H1"):
+    def __init__(
+        self,
+        model,
+        params,
+        normalized_cov_params,
+        scale,
+        cov="H1",
+        jump_density="normal",
+    ):
         super().__init__(model, params, normalized_cov_params, scale)
         self.model = model
         self.df_model = model.df_model
@@ -560,6 +581,9 @@ class RLMResults(base.LikelihoodModelResults):
         # cov is a public constructor argument (not only reachable through
         # the already-validated RLM.fit), so it needs its own validation
         self.cov = string_like(cov, "cov", options=("h1", "h2", "h3")).upper()
+        self.jump_density = string_like(
+            jump_density, "jump_density", options=("normal", "kernel")
+        )
         # Snapshot the final IRLS weights now, rather than deferring to
         # model.weights, so this result is unaffected by any later fit()
         # call on the same model instance.
@@ -591,6 +615,26 @@ class RLMResults(base.LikelihoodModelResults):
     def bcov_unscaled(self):
         return self.normalized_cov_params
 
+    def _mean_psi_deriv(self):
+        """
+        Mean derivative of psi, including the jumps of psi of TrimmedMean
+
+        NaN if it is not positive.
+        """
+        norm = self.model.M
+        mean = np.mean(norm.psi_deriv(self.sresid))
+        if isinstance(norm, norms.TrimmedMean):
+            # psi falls by c at -c and at c, which psi_deriv does not include
+            cutoffs = np.array([-norm.c, norm.c])
+            if self.jump_density == "normal":
+                density = stats.norm.pdf(cutoffs)
+            else:
+                bw = bw_silverman(self.sresid)
+                z = (cutoffs[:, None] - self.sresid) / bw
+                density = stats.norm.pdf(z).mean(1) / bw
+            mean -= norm.c * density.sum()
+        return mean if mean > 0 else np.nan
+
     @cache_readonly
     def bcov_scaled(self):
         model = self.model
@@ -601,8 +645,7 @@ class RLMResults(base.LikelihoodModelResults):
         # has a term for each jump of psi, which psi_deriv does not have
         jump_factor = 1.0
         if isinstance(model.M, norms.TrimmedMean):
-            c = model.M.c
-            jump_factor = (m / (m - 2 * c * stats.norm.pdf(c))) ** 2
+            jump_factor = (m / self._mean_psi_deriv()) ** 2
 
         if self.cov == "H1":
             ss_psi = np.sum(model.M.psi(self.sresid) ** 2)

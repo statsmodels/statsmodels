@@ -1,4 +1,6 @@
 - The standard errors of ``RLM`` with ``M=TrimmedMean()`` are larger, by a
   factor of about 1.3 at the default ``c=2``. The covariance ignored the jumps
   of the psi function, so they were too small. The jumps are now included,
-  with the normal density of the errors at ``-c`` and ``c``. :pr:`12740`
+  with the normal density of the errors at ``-c`` and ``c``, or with a kernel
+  density estimate if the new option ``jump_density`` of ``RLM.fit`` is
+  ``"kernel"``. :pr:`12740`
