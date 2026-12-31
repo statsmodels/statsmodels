@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 from scipy import optimize, stats
 
+from statsmodels import option_context
 from statsmodels.datasets import heart
 from statsmodels.emplike.aft_el import emplikeAFT
 from statsmodels.regression.linear_model import OLS, WLS
@@ -13,9 +14,11 @@ from statsmodels.tools import add_constant
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     IterationLimitWarning,
+    LabelMatchingWarning,
 )
 
 from .results.el_results import AFTRes
+from .test_regression import intercept_profile
 
 
 def heart_arrays():
@@ -124,7 +127,7 @@ class Test_AFTModel(GenRes):
         outputs = []
 
         def one_iteration(func, *args, **kwargs):
-            if func.__name__ != "_EM_test":
+            if not func.__qualname__.startswith("AFTResults.test_beta"):
                 return real_fmin(func, *args, **kwargs)
             out = real_fmin(func, *args, **{**kwargs, "maxiter": 1})
             outputs.append(out)
@@ -443,3 +446,192 @@ class Test_AFTModel(GenRes):
         ul_pval = self.res1.test_beta([ul], [1])[1]
         assert_almost_equal(ul_pval, 0.050000, decimal=4)
         assert_almost_equal(ll_pval, 0.05000, decimal=4)
+
+
+def test_beta_outside_hull():
+    # With an intercept of 10 and a slope of 0 every residual of an uncensored
+    # observation is negative, as is the estimating equation of the
+    # intercept, so that 0 is outside the convex hull of the estimating
+    # equations and the empirical likelihood ratio is 0. The statistic was
+    # about 2400, set by the iteration limit.
+    endog, exog, censors = heart_arrays()
+    assert np.all(endog[censors == 1] < 10)
+    res = emplikeAFT(endog, exog, censors).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        llr, pval = res.test_beta([10.0, 0.0], [0, 1])
+    assert llr == np.inf
+    assert pval == 0
+    # a hypothesis inside the hull far from the estimate keeps its value
+    llr, pval = res.test_beta([3.0, 0.0], [0, 1])
+    assert_allclose(llr, 110.31014601242686, rtol=1e-8)
+    assert_allclose(pval, stats.chi2.sf(llr, 2), rtol=1e-10)
+
+
+@pytest.mark.parametrize("end", ["min", "max"])
+def test_beta_slope_impossible(end):
+    # With the intercept as the nuisance parameter, positive weights on the
+    # uncensored observations meet a slope only between the smallest and the
+    # largest slope of a pair of them, -31.3 and 16.7. The statistic was 1300
+    # to 1400, set by the iteration limit.
+    endog, exog, censors = heart_arrays()
+    uncens = censors == 1
+    dx = np.subtract.outer(exog[uncens, 1], exog[uncens, 1])
+    slopes = np.subtract.outer(endog[uncens], endog[uncens])[dx != 0] / dx[dx != 0]
+    # beyond the smallest, which is negative, or the largest
+    slope = 1.1 * getattr(slopes, end)()
+    res = emplikeAFT(endog, exog, censors).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        llr, pval = res.test_beta([slope], [1])
+    assert llr == np.inf
+    assert pval == 0
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1e-3, 1e3])
+@pytest.mark.parametrize(
+    "b0_vals, param_nums, ref",
+    [([4.0], [0], "test_beta0"), ([-0.04], [1], "test_beta1")],
+)
+def test_beta_scale(scale, b0_vals, param_nums, ref):
+    # Multiplying the response by a scale multiplies the parameters by it and
+    # leaves the statistic unchanged. The search over the parameter that is
+    # not tested had absolute tolerances: test_beta([-0.04], [1]) was
+    # 0.2979554 instead of 0.2979519 for the response in units of 1e-6, and
+    # test_beta([4], [0]) 0.1325030 in the units of the data and 0.1325002
+    # in units of 1e3.
+    endog, exog, censors = heart_arrays()
+    expected = emplikeAFT(endog, exog, censors).fit().test_beta(b0_vals, param_nums)
+    res = emplikeAFT(scale * endog, exog, censors).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        llr, pval = res.test_beta(scale * np.array(b0_vals), param_nums)
+    assert_allclose([llr, pval], expected, rtol=1e-8)
+    # emplik, see AFTRes in results/el_results.py; the EM stops when the
+    # statistic changes by less than 1e-5
+    assert_allclose([llr, pval], getattr(AFTRes(), ref), rtol=1e-4)
+
+
+AFT_RNG = np.random.default_rng(1)
+AFT_X = add_constant(AFT_RNG.uniform(0, 1, (40, 2)))
+AFT_Y = AFT_X @ [1.0, 1.0, -1.0] + 0.3 * AFT_RNG.standard_normal(40)
+AFT_CENSORS = (AFT_RNG.uniform(size=40) > 0.25).astype(float)
+AFT_CENSORS[np.argmax(AFT_Y)] = 1
+
+
+@pytest.mark.parametrize("end", ["min", "max"])
+def test_beta_uncensored_slope_start(end):
+    # Without censoring the statistic is that of OLSResults.el_test, the
+    # smallest over the intercept.  Weights meet half the smallest and the
+    # largest slope of a pair, -587 and 170, but not with the least squares
+    # intercept, and the search did not find them: the statistic was 2678
+    # and 1921 instead of 1111 and 674, without a warning.
+    exog = AFT_X[:, :2]
+    dx = np.subtract.outer(exog[:, 1], exog[:, 1])
+    slopes = np.subtract.outer(AFT_Y, AFT_Y)[dx != 0] / dx[dx != 0]
+    slope = 0.5 * getattr(slopes, end)()
+    res = emplikeAFT(AFT_Y, exog, np.ones(40)).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        llr, pval = res.test_beta([slope], [1])
+        expected = OLS(AFT_Y, exog).fit().el_test([slope], [1], result_object=True)
+    assert_allclose(llr, intercept_profile(AFT_Y, exog, [1], [slope]), rtol=1e-7)
+    assert_allclose([llr, pval], expected[:2], rtol=1e-8)
+
+
+@pytest.mark.slow
+def test_beta_warns_without_newton_convergence():
+    # No weights meet the slope with the other parameters of the uncensored
+    # observations that the search finds, so that the start of the EM was
+    # not a set of weights, and the statistic, 2314, was returned without a
+    # warning.
+    uncensored = OLS(AFT_Y[AFT_CENSORS == 1], AFT_X[AFT_CENSORS == 1]).fit()
+    with pytest.warns(ConvergenceWarning, match="Newton iteration"):
+        uncensored.el_test([20.0], [1], result_object=True)
+    res = emplikeAFT(AFT_Y, AFT_X, AFT_CENSORS).fit()
+    with pytest.warns(ConvergenceWarning, match="Newton iteration") as rec:
+        llr, pval = res.test_beta([20.0], [1])
+    assert all(w.filename == __file__ for w in rec)
+    assert np.isfinite(llr)
+    assert_allclose(pval, stats.chi2.sf(llr, 1), rtol=1e-12)
+
+
+# Labelled inputs. exog and censors are paired with endog by position, with a
+# LabelMatchingWarning where matching their index to the index of endog
+# changes the result, and matched with the option future.match_labels on.
+LABEL_INDEX = pd.Index([f"r{i}" for i in range(30)])
+LABEL_PERM = np.random.default_rng(1221).permutation(30)
+
+
+def _aft_label_data():
+    rng = np.random.default_rng(20261221)
+    exog = np.column_stack([np.ones(30), rng.standard_normal(30)])
+    endog = 0.5 + 0.8 * exog[:, 1] + 0.3 * rng.standard_normal(30)
+    censors = (rng.uniform(size=30) < 0.8).astype(float)
+    return {"endog": endog, "exog": exog, "censors": censors}
+
+
+def _aft_label_params(data):
+    return emplikeAFT(data["endog"], data["exog"], data["censors"]).fit().params
+
+
+def _aft_labelled(data, index=LABEL_INDEX):
+    return {
+        "endog": pd.Series(data["endog"], index=index),
+        "exog": pd.DataFrame(data["exog"], index=index),
+        "censors": pd.Series(data["censors"], index=index),
+    }
+
+
+@pytest.mark.parametrize("default", [False, True], ids=["labels", "default index"])
+@pytest.mark.parametrize("name", ["exog", "censors"])
+def test_labels_reordered(name, default):
+    data = _aft_label_data()
+    labelled = _aft_labelled(data, None if default else LABEL_INDEX)
+    labelled[name] = labelled[name].iloc[LABEL_PERM]
+    positional = dict(data)
+    positional[name] = data[name][LABEL_PERM]
+    expected_off = _aft_label_params(positional)
+    with pytest.warns(LabelMatchingWarning, match="emplikeAFT pairs") as rec:
+        actual = _aft_label_params(labelled)
+    found = [w for w in rec if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__]
+    assert_allclose(actual, expected_off, rtol=1e-12)
+    expected = _aft_label_params(data)
+    with option_context("future.match_labels", True):
+        actual = _aft_label_params(labelled)
+    assert_allclose(actual, expected, rtol=1e-12)
+    assert not np.allclose(expected_off, expected)
+
+
+@pytest.mark.parametrize("name", ["exog", "censors"])
+def test_labels_different(name):
+    data = _aft_label_data()
+    labelled = _aft_labelled(data)
+    labelled[name] = labelled[name].set_axis([f"s{i}" for i in range(30)])
+    with pytest.warns(LabelMatchingWarning, match="different labels"):
+        actual = _aft_label_params(labelled)
+    assert_allclose(actual, _aft_label_params(data), rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            _aft_label_params(labelled)
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize(
+    "case", ["identical", "default index", "arrays", "endog array"]
+)
+def test_labels_unchanged(case, option):
+    data = _aft_label_data()
+    labelled = _aft_labelled(data)
+    if case == "default index":
+        labelled["censors"] = pd.Series(data["censors"])
+    elif case == "arrays":
+        labelled["exog"] = data["exog"]
+        labelled["censors"] = data["censors"]
+    elif case == "endog array":
+        labelled["endog"] = data["endog"]
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = _aft_label_params(labelled)
+    assert_allclose(actual, _aft_label_params(data), rtol=1e-12)

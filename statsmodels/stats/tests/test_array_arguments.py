@@ -57,10 +57,6 @@ BAD_ALPHA = ([0.05, 1.5], [0.05, 0.0], [0.05, 1.0], [0.05, NAN], [-0.1, 0.05])
 MATCH_ALPHA = "alpha must be in the range"
 
 
-def _pvalue(func, **kwds):
-    return func(**kwds).pvalue
-
-
 def _tost_poisson(**kwds):
     return tost_poisson_2indep(**kwds).pvalue
 

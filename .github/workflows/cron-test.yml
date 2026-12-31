@@ -8,10 +8,11 @@ on:
   schedule:
     - cron: '37 0 * * 2' # 2/weekly
 
-# Cancel the running build of a pull request when a new commit is pushed
+# Pull requests: a new commit cancels the running jobs. main: a run that has
+# started finishes, and only the newest waiting run is kept.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build_wheels:

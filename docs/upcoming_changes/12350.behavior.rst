@@ -1,0 +1,8 @@
+- ``Factor.fit`` signs each factor so that the sum of its loadings is
+  nonnegative, and ``FactorResults.rotate`` does the same for the rotated
+  loadings, flipping the columns of ``rotation_matrix`` with them. Before, the
+  signs were left to the solver, so that maximum likelihood fits of the same
+  data with different ``rng``, or with ``rng=None``, could return loadings
+  and factor scores of opposite signs. The signs of the loadings, the
+  rotation matrix, the factor correlations and the factor scores change for
+  some fits; communalities, uniquenesses and the fitted covariance do not. :pr:`12350`

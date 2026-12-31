@@ -74,8 +74,6 @@ find other problems.
 :note: current version
 :note: HTML data format currently specifies tags
 :todo: support a bit more of http://www.oasis-open.org/specs/tr9503.html
-:todo: add labels2formatters method, that associates a cell formatter with a
-       datatype
 :todo: add colspan support to Cell
 :since: 2008-12-21
 :change: 2010-05-02 eliminate newlines that came before and after table
@@ -88,12 +86,15 @@ from itertools import cycle, zip_longest
 from pathlib import Path
 import warnings
 
-from statsmodels.tools.validation import (
+import pandas as pd
+
+from statsmodels.tools._validation import (
     int_like,
     is_bool_like,
     is_int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _csv_labels(value, name):
@@ -108,7 +109,7 @@ def _csv_labels(value, name):
             "deprecated and will raise a TypeError after statsmodels 0.18 is "
             f"released. Pass {name} as a sequence of str.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     try:
         return tuple(str(val) for val in value)
@@ -160,7 +161,7 @@ def csv2st(csvfile, headers=False, stubs=False, title=None):
             "title must be a str or None. Any other type is deprecated and "
             "will raise a TypeError after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     rows = list()
     with Path(csvfile).open(encoding="utf-8") as fh:
@@ -196,7 +197,7 @@ def csv2st(csvfile, headers=False, stubs=False, title=None):
 
 
 class SimpleTable(list):
-    """
+    r"""
     Produce a simple ASCII, CSV, HTML, or LaTeX table
 
     Constructed from a *rectangular* (2d!) array of data, not necessarily
@@ -214,12 +215,30 @@ class SimpleTable(list):
     >>> mystubs = [ "Row 1", "Row 2" ]
     >>> tbl = SimpleTable(mydata, myheaders, mystubs, title="Title")
     >>> print( tbl )
+             Title
+    =======================
+          Column 1 Column 2
+    -----------------------
+    Row 1       11       12
+    Row 2       21       22
+    -----------------------
     >>> print( tbl.as_html() )
-        # set column specific data formatting
+    <table class="simpletable">
+    <caption>Title</caption>
+    ...
+    </table>
+    >>> # set column specific data formatting
     >>> tbl = SimpleTable(mydata, myheaders, mystubs, data_fmts=["%3.2f","%d"])
     >>> print( tbl.as_csv() )
-    >>> with open('c:/temp/temp.tex','w') as fh:
-    ...    fh.write( tbl.as_latex_tabular() )
+         ,Column 1,Column 2
+    Row 1,11.00   ,12
+    Row 2,21.00   ,22
+    >>> print( tbl.as_latex_tabular() )
+    \begin{center}
+    \begin{tabular}{lcc}
+    ...
+    \end{tabular}
+    \end{center}
     """
     def __init__(self, data, headers=None, stubs=None, title="",
                  datatypes=None, csv_fmt=None, txt_fmt=None, ltx_fmt=None,
@@ -227,8 +246,15 @@ class SimpleTable(list):
         """
         Parameters
         ----------
-        data : list of lists or 2d array (not matrix!)
+        data : list of lists, 2d array (not matrix!) or DataFrame
             R rows by K columns of table elements
+
+            .. versionchanged:: 0.16.0
+
+               A DataFrame is used as the 2d array of its values,
+               ``data.to_numpy()``. Its index and column labels are not
+               used as stubs or headers. A DataFrame raised a ``KeyError``
+               or a ``TypeError``.
         headers : sequence of str, optional
             sequence of K strings, one per header
 
@@ -264,6 +290,8 @@ class SimpleTable(list):
         fmt_dict : dict
             general formatting options
         """
+        if isinstance(data, pd.DataFrame):
+            data = data.to_numpy()
         self.title = title
         self._datatypes = datatypes
         if self._datatypes is None:
@@ -332,7 +360,7 @@ class SimpleTable(list):
                     f"statsmodels 0.18 is released. Pass {name} as a sequence "
                     "of str.",
                     FutureWarning,
-                    stacklevel=3,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         if _has_items(headers):
             self.insert_header_row(0, headers, dec_below="header_dec_below")
@@ -367,7 +395,7 @@ class SimpleTable(list):
                 "idx that is a bool is deprecated and will raise a TypeError "
                 "after statsmodels 0.18 is released. Pass an int.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             idx = int(idx)
         idx = int_like(idx, "idx", strict=True)
@@ -384,7 +412,7 @@ class SimpleTable(list):
                     "deprecated and will raise a TypeError after statsmodels "
                     "0.18 is released.",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         row = self._Row(row, datatype=datatype, table=self)
         if datatype == "data":
@@ -503,7 +531,7 @@ class SimpleTable(list):
             "statsmodels 0.18 is released. Use statsmodels.iolib.table.pad "
             "instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         return pad(s, width, align)
 
@@ -899,7 +927,19 @@ class Row(list):
 
         Examples
         --------
+        >>> from statsmodels.iolib.table import SimpleTable
+        >>> tbl = SimpleTable([[11, 12], [21, 22]], ["Column 1", "Column 2"],
+        ...                   ["Row 1", "Row 2"])
+        >>> myrow = tbl[1]  # the first row below the header
         >>> myrow.add_format('txt', row_dec_below='+-')
+        >>> print(tbl)
+        =======================
+              Column 1 Column 2
+        -----------------------
+        Row 1       11       12
+        +-+-+-+-+-+-+-+-+-+-+-+
+        Row 2       21       22
+        -----------------------
         """
         output_format = get_output_format(output_format)
         if output_format not in self.special_fmts:

@@ -1,0 +1,3 @@
+- ``test_heteroskedasticity`` of state space and ETS results has a
+  ``subset_length`` argument for the length of the compared subsets.
+  :pr:`12556`

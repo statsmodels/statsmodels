@@ -117,7 +117,7 @@ _plot_ceres_residuals_doc = """
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> plot_ceres_residuals(results, 'poverty')
+    >>> fig = plot_ceres_residuals(results, 'poverty')
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_ceres_residuals.py
@@ -167,7 +167,12 @@ _plot_influence_doc = """
     combination of large residuals and a high influence value indicates an
     influence point. The value of large residuals can be controlled using the
     `alpha` parameter. Large leverage points are identified as
-    hat_i > 2 * (df_model + 1)/nobs.
+    hat_i > 2 * k/nobs, where k is the rank of the design matrix.
+
+    .. versionchanged:: 0.16.0
+
+       In a linear regression without a constant, k was one larger than
+       the rank, so that fewer points were labeled.
 
     Examples
     --------
@@ -182,7 +187,7 @@ _plot_influence_doc = """
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> sm.graphics.influence_plot(results)
+    >>> fig = sm.graphics.influence_plot(results)
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_influence.py
@@ -208,6 +213,16 @@ _plot_leverage_resid2_doc = """
     Figure
         A matplotlib figure instance.
 
+    Notes
+    -----
+    Observations are labeled if the residual is large or if the leverage is
+    above 2 * k/nobs, where k is the rank of the design matrix.
+
+    .. versionchanged:: 0.16.0
+
+       In a linear regression without a constant, k was one larger than
+       the rank, so that fewer points were labeled.
+
     Examples
     --------
     Using a model built from the state crime dataset, plot the leverage
@@ -221,7 +236,7 @@ _plot_leverage_resid2_doc = """
     >>> crime_data = sm.datasets.statecrime.load_pandas()
     >>> results = smf.ols('murder ~ hs_grad + urban + poverty + single',
     ...                   data=crime_data.data).fit()
-    >>> sm.graphics.plot_leverage_resid2(results)
+    >>> fig = sm.graphics.plot_leverage_resid2(results)
     >>> plt.show()
 
     .. plot:: plots/graphics_regression_leverage_resid2.py

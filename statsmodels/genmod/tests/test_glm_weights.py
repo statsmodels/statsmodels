@@ -39,6 +39,7 @@ import statsmodels.api as sm
 # load data into module namespace
 from statsmodels.datasets.cpunish import load
 from statsmodels.genmod.generalized_linear_model import GLM
+import statsmodels.stats.sandwich_covariance as sw
 from statsmodels.tools.sm_exceptions import SpecificationWarning
 from statsmodels.tools.tools import add_constant
 
@@ -147,6 +148,7 @@ class CheckWeight:
         if isinstance(
             self,
             (
+                TestGlmPoissonPwNr,
                 TestGlmPoissonFwHC,
                 TestGlmPoissonAwHC,
                 TestGlmPoissonFwClu,
@@ -229,31 +231,34 @@ class TestGlmPoissonAwNr(CheckWeight):
         cls.res2.resids[:, 3:5] *= np.sqrt(aweights[:, np.newaxis])
 
 
-# prob_weights fail with HC, not properly implemented yet
+# The pweights of Stata are var_weights with a robust covariance
 class TestGlmPoissonPwNr(CheckWeight):
     @classmethod
     def setup_class(cls):
         fweights = [1, 1, 1, 2, 2, 2, 3, 3, 3, 1, 1, 1, 2, 2, 2, 3, 3]
-        # faking aweights by using normalized freq_weights
         fweights = np.array(fweights)
+        nobs = len(fweights)
+        # Stata uses the small sample correction nobs / (nobs - 1)
+        cls.corr_fact = np.sqrt((nobs - 1.0) / nobs)
 
         cls.res1 = GLM(
             cpunish_data.endog,
             cpunish_data.exog,
             family=sm.families.Poisson(),
-            freq_weights=fweights,
+            var_weights=fweights,
         ).fit(cov_type="HC0")
 
         cls.res2 = res_stata.results_poisson_pweight_nonrobust
 
-    # TODO: find more informative reasons why these fail
-    @pytest.mark.xfail(reason="Known to fail", strict=True)
-    def test_basic(self):
-        super().test_basic()
-
-    @pytest.mark.xfail(reason="Known to fail", strict=True)
-    def test_compare_optimizers(self):
-        super().test_compare_optimizers()
+    def test_residuals(self):
+        # The residuals of Stata do not include the pweights
+        res1, res2 = self.res1, self.res2
+        expected = dict(zip(res2.resids_colnames, res2.resids.T, strict=True))
+        w = np.sqrt(res1.model.var_weights)
+        weights = {"response": 1, "working": 1, "pearson": w, "deviance": w}
+        for name, weight in weights.items():
+            resid = getattr(res1, f"resid_{name}") / weight
+            assert_allclose(resid, expected[f"resid_{name}"], atol=1e-6, rtol=2e-6)
 
 
 class TestGlmPoissonFwHC(CheckWeight):
@@ -325,8 +330,7 @@ class TestGlmPoissonFwClu(CheckWeight):
             family=sm.families.Poisson(),
             freq_weights=fweights,
         )
-        with pytest.warns(SpecificationWarning):
-            cls.res1 = mod.fit(cov_type="cluster", cov_kwds=cov_kwds)
+        cls.res1 = mod.fit(cov_type="cluster", cov_kwds=cov_kwds)
 
         cls.res2 = res_stata.results_poisson_fweight_clu1
 
@@ -541,7 +545,6 @@ def test_wtd_gradient_irls(family_and_link, binom_version):
     exog = rs.normal(size=(n, p))
     exog[:, 0] = 1
 
-    skip_one = False
     family_class, link = family_and_link
 
     method = "bfgs"
@@ -557,8 +560,6 @@ def test_wtd_gradient_irls(family_and_link, binom_version):
         return
     elif (family_class, link) == (fam.Poisson, lnk.Identity):
         lin_pred = 20 + exog.sum(1)
-    elif (family_class, link) == (fam.Binomial, lnk.Log):
-        lin_pred = -1 + exog.sum(1) / 8
     elif (family_class, link) == (fam.Poisson, lnk.Sqrt):
         lin_pred = -2 + exog.sum(1)
     elif (family_class, link) == (fam.Gamma, lnk.Log):
@@ -597,10 +598,6 @@ def test_wtd_gradient_irls(family_and_link, binom_version):
         # Cannot get gradient to converage with var_weights here
         return
 
-    elif (family_class, link) == (fam.Gaussian, lnk.InversePower):
-        # adding skip because of convergence failure
-        skip_one = True
-
     endog = gen_endog(lin_pred, family_class, link, binom_version)
     if binom_version == 0:
         wts = np.ones_like(endog)
@@ -621,9 +618,6 @@ def test_wtd_gradient_irls(family_and_link, binom_version):
 
     # Try with and without starting values.
     for max_start_irls, start_params in ((0, rslt_irls.params), (3, None)):
-        # TODO: skip convergence failures for now
-        if max_start_irls > 0 and skip_one:
-            continue
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             mod_gradient = sm.GLM(
@@ -860,7 +854,9 @@ def test_warnings_raised():
 
     cov_kwds = {"groups": gid, "use_correction": False}
 
-    with pytest.warns(SpecificationWarning):
+    # the robust covariance types are verified with freq_weights, #2827
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", SpecificationWarning)
         res1 = GLM(
             cpunish_data.endog,
             cpunish_data.exog,
@@ -869,7 +865,7 @@ def test_warnings_raised():
         ).fit(cov_type="cluster", cov_kwds=cov_kwds)
     res1.summary()
 
-    with pytest.warns(SpecificationWarning):
+    with pytest.warns(SpecificationWarning, match="var_weights"):
         res1 = GLM(
             cpunish_data.endog,
             cpunish_data.exog,
@@ -1199,3 +1195,376 @@ def test_pseudo_rsquared_freq_weights_r():
     assert_allclose(res.llnull, -29.6606960201116, rtol=1e-8)
     assert_allclose(res.pseudo_rsquared(kind="cs"), 0.739275828487562, rtol=1e-8)
     assert_allclose(res.pseudo_rsquared(kind="mcf"), 0.339917574008966, rtol=1e-8)
+
+
+def _panel_freq_weights(unit_weights):
+    # A small panel stacked by unit, with time increasing within each unit.
+    # The frequency weights differ between the rows, or, with unit_weights,
+    # only between the units.
+    rng = np.random.default_rng(2827)
+    n_units, n_periods = 8, 6
+    nobs = n_units * n_periods
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    endog = rng.poisson(np.exp(exog @ np.array([0.3, 0.5, -0.2])))
+    groups = np.repeat(np.arange(n_units), n_periods)
+    time = np.tile(np.arange(n_periods), n_units)
+    # intp: np.repeat needs counts that safely cast to intp (int32 on wasm32)
+    if unit_weights:
+        fweights = np.repeat(rng.integers(1, 4, size=n_units), n_periods)
+    else:
+        fweights = rng.integers(1, 4, size=nobs)
+    return endog, exog, groups, time, fweights.astype(np.intp)
+
+
+@pytest.mark.parametrize("use_groups", [True, False])
+@pytest.mark.parametrize("use_correction", [False, "hac", "cluster"])
+@pytest.mark.parametrize("maxlags", [0, 2])
+def test_hac_groupsum_freq_weights_repeated_rows(maxlags, use_correction, use_groups):
+    # #2827: Driscoll and Kraay sums the scores within periods. A row with
+    # frequency weight w stands for w copies in the period and the unit of
+    # the row, so the results are those of the data with repeated rows. The
+    # scores were divided by the square root of the weights before the sums,
+    # and the corrections counted rows.
+    endog, exog, groups, time, fweights = _panel_freq_weights(False)
+    cov_kwds = {"time": time, "maxlags": maxlags, "use_correction": use_correction}
+    if use_groups:
+        cov_kwds["groups"] = groups
+    res = GLM(
+        endog, exog, family=sm.families.Poisson(), freq_weights=fweights
+    ).fit(cov_type="hac-groupsum", cov_kwds=cov_kwds)
+
+    # Without groups, the units are counted from the decreases of time, which
+    # the repeated data do not change, but the repeated data have consecutive
+    # rows with the same time and need groups
+    res_rep = GLM(
+        np.repeat(endog, fweights),
+        np.repeat(exog, fweights, axis=0),
+        family=sm.families.Poisson(),
+    ).fit(
+        cov_type="hac-groupsum",
+        cov_kwds={
+            "time": np.repeat(time, fweights),
+            "groups": np.repeat(groups, fweights),
+            "maxlags": maxlags,
+            "use_correction": use_correction,
+        },
+    )
+
+    # the two IRLS fits agree to rounding, not to the convergence tolerance
+    assert_allclose(res.params, res_rep.params, rtol=1e-9)
+    assert_allclose(res.cov_params(), res_rep.cov_params(), rtol=1e-9)
+    assert res.df_resid_inference == res_rep.df_resid_inference == 7
+
+
+@pytest.mark.parametrize("unit_from", ["groups", "time"])
+@pytest.mark.parametrize("use_correction", [False, "hac", "cluster"])
+@pytest.mark.parametrize("maxlags", [0, 2])
+def test_hac_panel_freq_weights_repeated_units(maxlags, use_correction, unit_from):
+    # #2827: hac-panel takes the rows of a unit as its consecutive periods,
+    # so a frequency weight stands for identical copies of the whole unit,
+    # each a unit of its own. The results, also the number of units of the
+    # cluster correction and of the degrees of freedom, are those of the data
+    # with each unit repeated by its weight. The corrections counted rows and
+    # units.
+    endog, exog, groups, time, fweights = _panel_freq_weights(True)
+    n_periods = 6
+    unit_weights = fweights[::n_periods]
+    rows = np.concatenate(
+        [
+            np.arange(unit * n_periods, (unit + 1) * n_periods)
+            for unit in np.repeat(np.arange(len(unit_weights)), unit_weights)
+        ]
+    )
+    n_units_rep = unit_weights.sum()
+    groups_rep = np.repeat(np.arange(n_units_rep), n_periods)
+    time_rep = np.tile(np.arange(n_periods), n_units_rep)
+    if unit_from == "groups":
+        kwds, kwds_rep = {"groups": groups}, {"groups": groups_rep}
+    else:
+        kwds, kwds_rep = {"time": time}, {"time": time_rep}
+
+    kwds_lags = {"maxlags": maxlags, "use_correction": use_correction}
+    res = GLM(
+        endog, exog, family=sm.families.Poisson(), freq_weights=fweights
+    ).fit(cov_type="hac-panel", cov_kwds={**kwds, **kwds_lags})
+    res_rep = GLM(endog[rows], exog[rows], family=sm.families.Poisson()).fit(
+        cov_type="hac-panel", cov_kwds={**kwds_rep, **kwds_lags}
+    )
+
+    # the two IRLS fits agree to rounding, not to the convergence tolerance
+    assert_allclose(res.params, res_rep.params, rtol=1e-9)
+    assert_allclose(res.cov_params(), res_rep.cov_params(), rtol=1e-9)
+    assert_allclose(res.df_resid_inference, n_units_rep - 1, rtol=1e-12)
+    assert res_rep.df_resid_inference == n_units_rep - 1
+
+
+@pytest.mark.parametrize("use_correction", [False, True])
+def test_hac_freq_weights_no_lags_repeated_rows(use_correction):
+    # #2827: without lags, HAC is the White covariance, which does not use
+    # the order of the rows, so any frequency weights give the results of the
+    # data with repeated rows. The correction counted rows.
+    endog, exog, _, _, fweights = _panel_freq_weights(False)
+    cov_kwds = {"maxlags": 0, "use_correction": use_correction}
+    res = GLM(
+        endog, exog, family=sm.families.Poisson(), freq_weights=fweights
+    ).fit(cov_type="HAC", cov_kwds=cov_kwds)
+    res_rep = GLM(
+        np.repeat(endog, fweights),
+        np.repeat(exog, fweights, axis=0),
+        family=sm.families.Poisson(),
+    ).fit(cov_type="HAC", cov_kwds=cov_kwds)
+
+    # the two IRLS fits agree to rounding, not to the convergence tolerance
+    assert_allclose(res.cov_params(), res_rep.cov_params(), rtol=1e-9)
+    # without lags, HAC with the correction is HC0 times nobs / df_resid,
+    # where nobs is the number of rows of the repeated data
+    nobs = fweights.sum()
+    factor = nobs / (nobs - exog.shape[1]) if use_correction else 1
+    res_hc0 = GLM(
+        endog, exog, family=sm.families.Poisson(), freq_weights=fweights
+    ).fit(cov_type="HC0")
+    assert_allclose(res.cov_params(), res_hc0.cov_params() * factor, rtol=1e-12)
+
+
+@pytest.mark.parametrize("use_correction", [False, True])
+def test_hac_freq_weights_equal_repeated_series(use_correction):
+    # #2827: with lags, the same frequency weight c in all rows stands for c
+    # identical copies of the whole time series, the units of a panel
+    endog, exog, _, _, _ = _panel_freq_weights(False)
+    nobs, n_copies = endog.shape[0], 3
+    res = GLM(
+        endog,
+        exog,
+        family=sm.families.Poisson(),
+        freq_weights=np.full(nobs, n_copies),
+    ).fit(cov_type="HAC", cov_kwds={"maxlags": 2, "use_correction": use_correction})
+
+    rows = np.tile(np.arange(nobs), n_copies)
+    res_rep = GLM(endog[rows], exog[rows], family=sm.families.Poisson()).fit(
+        cov_type="hac-panel",
+        cov_kwds={
+            "groups": np.repeat(np.arange(n_copies), nobs),
+            "maxlags": 2,
+            "use_correction": "hac" if use_correction else False,
+            "df_correction": False,
+        },
+    )
+
+    # the two IRLS fits agree to rounding, not to the convergence tolerance
+    assert_allclose(res.cov_params(), res_rep.cov_params(), rtol=1e-9)
+
+
+@pytest.mark.parametrize("df_correction", [False, True])
+@pytest.mark.parametrize("use_correction", [False, "hac"])
+def test_hac_panel_freq_weights_no_lags_repeated_rows(use_correction, df_correction):
+    # #2827: without lags and without the cluster correction, hac-panel does
+    # not use the order of the rows of a unit. It is the White covariance, so
+    # frequency weights that differ within a unit give the results of the
+    # data with repeated rows. The "hac" correction counted rows.
+    # The number of units of df_correction is not defined for such weights.
+    # The distinct units are counted, as before, with a FutureWarning; they
+    # are the units of the data with the rows repeated within their units.
+    endog, exog, groups, _, fweights = _panel_freq_weights(False)
+    cov_kwds = {
+        "maxlags": 0,
+        "use_correction": use_correction,
+        "df_correction": df_correction,
+    }
+    mod = GLM(endog, exog, family=sm.families.Poisson(), freq_weights=fweights)
+    if df_correction:
+        msg = "freq_weights differ within a panel unit"
+        with pytest.warns(FutureWarning, match=msg) as record:
+            res = mod.fit(cov_type="hac-panel", cov_kwds={"groups": groups, **cov_kwds})
+        # attributed to the caller, not to statsmodels
+        assert record[0].filename == __file__
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            res = mod.fit(cov_type="hac-panel", cov_kwds={"groups": groups, **cov_kwds})
+    res_rep = GLM(
+        np.repeat(endog, fweights),
+        np.repeat(exog, fweights, axis=0),
+        family=sm.families.Poisson(),
+    ).fit(
+        cov_type="hac-panel",
+        cov_kwds={"groups": np.repeat(groups, fweights), **cov_kwds},
+    )
+
+    # the two IRLS fits agree to rounding, not to the convergence tolerance
+    assert_allclose(res.cov_params(), res_rep.cov_params(), rtol=1e-9)
+    # HC0 times nobs / df_resid with the "hac" correction, where nobs is the
+    # number of rows of the repeated data
+    nobs = fweights.sum()
+    factor = nobs / (nobs - exog.shape[1]) if use_correction else 1
+    res_hc0 = GLM(
+        endog, exog, family=sm.families.Poisson(), freq_weights=fweights
+    ).fit(cov_type="HC0")
+    assert_allclose(res.cov_params(), res_hc0.cov_params() * factor, rtol=1e-12)
+    if df_correction:
+        # the 8 distinct units
+        assert res.df_resid_inference == res_rep.df_resid_inference == 7
+
+
+@pytest.mark.parametrize(
+    "cov_type, cov_kwds, unit_weights, needed_for",
+    [
+        ("HAC", {"maxlags": 1}, False, "the HAC covariance with lags"),
+        ("HAC", {"maxlags": None}, False, "the HAC covariance with lags"),
+        ("HAC", {"maxlags": 1}, True, "the HAC covariance with lags"),
+        (
+            "hac-panel",
+            {
+                "maxlags": 2,
+                "groups": "groups",
+                "use_correction": False,
+                "df_correction": False,
+            },
+            False,
+            "the 'hac-panel' covariance with lags",
+        ),
+        (
+            "hac-panel",
+            {"maxlags": 2, "groups": "groups"},
+            False,
+            "the 'hac-panel' covariance with lags",
+        ),
+        (
+            "hac-panel",
+            {
+                "maxlags": 0,
+                "time": "time",
+                "use_correction": "cluster",
+                "df_correction": False,
+            },
+            False,
+            "the number of units of the 'cluster' correction",
+        ),
+        (
+            "hac-panel",
+            {"maxlags": 0, "groups": "groups", "use_correction": "cluster"},
+            False,
+            "the number of units of the 'cluster' correction",
+        ),
+    ],
+)
+def test_hac_freq_weights_differ_in_series_raises(
+    cov_type, cov_kwds, unit_weights, needed_for
+):
+    # #2827: HAC and hac-panel take the rows of a time series, the whole data
+    # or a unit, as consecutive periods, so frequency weights that differ
+    # within a series have no data with repeated rows where the lags or the
+    # number of series are used. df_correction is on by default; with it
+    # alone, the distinct units are counted with a FutureWarning (above).
+    endog, exog, groups, time, fweights = _panel_freq_weights(unit_weights)
+    data = {"groups": groups, "time": time}
+    cov_kwds = {
+        key: data[val] if key in data else val for key, val in cov_kwds.items()
+    }
+    mod = GLM(endog, exog, family=sm.families.Poisson(), freq_weights=fweights)
+    msg = f"freq_weights differ within the time series in rows .*, so {needed_for}"
+    with pytest.raises(ValueError, match=msg):
+        mod.fit(cov_type=cov_type, cov_kwds=cov_kwds)
+
+
+def test_cov_white_simple_freq_weights_correction():
+    # #2827: the correction nobs / (nobs - k_params) counts the rows of the
+    # data with repeated rows, not the rows of the weighted data
+    endog, exog, _, _, fweights = _panel_freq_weights(False)
+    res = GLM(endog, exog, family=sm.families.Poisson(), freq_weights=fweights).fit()
+    res_rep = GLM(
+        np.repeat(endog, fweights),
+        np.repeat(exog, fweights, axis=0),
+        family=sm.families.Poisson(),
+    ).fit()
+
+    cov = sw.cov_white_simple(res)
+    # the two IRLS fits agree to rounding, not to the convergence tolerance
+    assert_allclose(cov, sw.cov_white_simple(res_rep), rtol=1e-9)
+    nobs = fweights.sum()
+    expected = sw.cov_white_simple(res, use_correction=False)
+    assert_allclose(cov, expected * nobs / (nobs - exog.shape[1]), rtol=1e-12)
+
+
+def _small_freq_weight_data():
+    x = np.array(
+        [18.0, 19.0, 20.0, 21.0, 22.0, 23.0, 24.0, 25.0, 26.0, 27.0, 28.0, 29.0]
+    )
+    endog = np.array(
+        [76.1, 77.0, 78.1, 78.2, 78.8, 79.7, 79.9, 81.1, 81.2, 81.8, 82.8, 83.5]
+    )
+    return endog, add_constant(x)
+
+
+def test_freq_weights_sum_below_nparams_raises():
+    # GH 8891: variance-style weights used as freq_weights can sum to less
+    # than the number of parameters. The Pearson scale was negative and
+    # nonrobust bse were NaN. The scale is estimated only for X2 and dev.
+    endog, exog = _small_freq_weight_data()
+    freq_weights = np.array(
+        [0.21, 0.15, 0.11, 0.0, 0.0, 0.11, 0.12, 0.15, 0.1, 0.2, 0.15, 0.4]
+    )
+    model = GLM(
+        endog, exog, family=sm.families.Gaussian(), freq_weights=freq_weights
+    )
+    with pytest.raises(ValueError, match="df_resid"):
+        model.fit()
+    with pytest.raises(ValueError, match="df_resid"):
+        model.fit(scale="dev")
+
+    res_fixed = model.fit(scale=1.0)
+    assert res_fixed.scale == 1.0
+    assert np.all(np.isfinite(res_fixed.bse))
+
+    # The same numbers as variance weights remain valid: df_resid counts rows.
+    res_var = GLM(
+        endog, exog, family=sm.families.Gaussian(), var_weights=freq_weights
+    ).fit()
+    assert res_var.scale > 0
+    assert np.all(np.isfinite(res_var.bse))
+
+    # Frequency weights whose sum exceeds the number of parameters still fit.
+    res_ok = GLM(
+        endog, exog, family=sm.families.Gaussian(), freq_weights=np.full(12, 0.3)
+    ).fit()
+    assert res_ok.df_resid > 0
+    assert res_ok.scale > 0
+    assert np.all(np.isfinite(res_ok.bse))
+
+
+@pytest.mark.parametrize("scale", [None, "x2", "dev"])
+def test_zero_df_resid_raises(scale):
+    # df_resid is zero when the frequency weights sum to the number of
+    # parameters, or with as many observations as parameters. The scale and
+    # the standard errors were infinite, with only a RuntimeWarning.
+    endog, exog = _small_freq_weight_data()
+    freq_weights = np.zeros(12)
+    freq_weights[:8] = 0.25  # sums to 2.0, exactly
+    model = GLM(
+        endog, exog, family=sm.families.Gaussian(), freq_weights=freq_weights
+    )
+    assert model.df_resid == 0
+    with pytest.raises(ValueError, match="df_resid"):
+        model.fit(scale=scale)
+
+    saturated = GLM(endog[:2], exog[:2], family=sm.families.Gaussian())
+    assert saturated.df_resid == 0
+    with pytest.raises(ValueError, match="df_resid"):
+        saturated.fit(scale=scale)
+
+    # A numeric scale is not estimated, so the fit stays valid.
+    res = model.fit(scale=1.0)
+    assert res.scale == 1.0
+    assert np.all(np.isfinite(res.bse))
+
+
+def test_poisson_small_freq_weights_fits():
+    # The default Poisson scale is 1, so a negative df_resid is not used.
+    endog, exog = _small_freq_weight_data()
+    res = GLM(
+        endog,
+        exog,
+        family=sm.families.Poisson(),
+        freq_weights=np.full(12, 0.04),
+    ).fit()
+    assert res.scale == 1.0
+    assert np.all(np.isfinite(res.bse))

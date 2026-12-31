@@ -20,6 +20,7 @@ from statsmodels.stats.moment_helpers import (
     mnc2mc,
     mnc2mvsk,
     mvsk2mc,
+    mvsk2mnc,
 )
 
 
@@ -81,8 +82,7 @@ def test_moment_conversion(mom):
         assert_equal(mvsk2mc(mc2mvsk(mom[0])), mom[0])
 
         # round trip: mc -> mvsk -> mnc ==  mc -> mnc
-        # TODO: mvsk2mnc not defined
-        # assert_equal(mvsk2mnc(mc2mvsk(mom[0])), mc2mnc(mom[0]))
+        assert_allclose(mvsk2mnc(mc2mvsk(mom[0])), mc2mnc(mom[0]), rtol=1e-13)
 
 
 rs = np.random.RandomState(12345)
@@ -192,3 +192,32 @@ def test_masked_array_is_converted(func):
     result = func(np.ma.array(cov, mask=np.eye(3, k=1, dtype=bool)))
     assert type(result) is np.ndarray
     assert_allclose(result, func(cov), rtol=1e-15)
+
+
+_CONVERSIONS = [
+    "cum2mc",
+    "mc2cum",
+    "mc2mnc",
+    "mc2mvsk",
+    "mnc2cum",
+    "mnc2mc",
+    "mnc2mvsk",
+    "mvsk2mc",
+    "mvsk2mnc",
+]
+
+
+@pytest.mark.filterwarnings("ignore:the matrix subclass:PendingDeprecationWarning")
+@pytest.mark.parametrize("func_name", _CONVERSIONS)
+def test_moment_conversion_matrix_and_masked_array(func_name):
+    # array subclasses are converted to an ndarray, as for cov2corr. A column
+    # np.matrix returned its input or raised, and the mask of a masked array
+    # was kept in the result.
+    func = getattr(moment_helpers, func_name)
+    moments = np.array([[0.5, 1.5, 0.3, 4.0], [1.0, 2.0, 0.0, 3.0]]).T
+    expected = func(moments)
+    res = func(np.asmatrix(moments))
+    assert_allclose(res, expected, rtol=1e-15)
+    res = func(np.ma.array(moments, mask=np.eye(4, 2, dtype=bool)))
+    assert type(res) is np.ndarray
+    assert_allclose(res, expected, rtol=1e-15)

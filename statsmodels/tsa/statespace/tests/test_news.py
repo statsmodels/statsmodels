@@ -968,7 +968,7 @@ def test_start_end_dates(use_periods):
         news = res.news(endog, start=start, end="2009Q1")
         assert_(news.total_impacts.index.equals(desired))
         # Note: predict does not allow negative indexing
-        if end > 0:
+        if start > 0:
             predicted = res.predict(start=start, end="2009Q1")
             assert_(news.total_impacts.index.equals(predicted.index))
 
@@ -2611,9 +2611,29 @@ def test_summary_impacts_selection_within_tolerance(model, tolerance, kwargs):
                  == kwargs["impacted_variable"])
     assert_equal(mask.sum(), 0)
 
+    # As in a table with rows, a single impacted variable is in the title
     table = news.summary_impacts(**kwargs)
+    if model == "univariate" or "impacted_variable" in kwargs:
+        variable = kwargs.get("impacted_variable", "infl")
+        assert_equal(table_values(table), [["impact date"] + columns])
+        assert_equal(table.title, f"Impacts on [impacted variable = {variable}]")
+    else:
+        assert_equal(table_values(table),
+                     [["impact date", "impacted variable"] + columns])
+        assert_equal(table.title, "Impacts")
+    table = news.summary_impacts(sparsify=False, **kwargs)
     assert_equal(table_values(table),
                  [["impact date", "impacted variable"] + columns])
+
+    # Grouped by variable, it is the single impact date
+    table = news.summary_impacts(groupby="impacted variable", **kwargs)
+    if "impact_date" in kwargs:
+        assert_equal(table_values(table), [["impacted variable"] + columns])
+        assert_equal(table.title,
+                     f"Impacts for [impact date = {kwargs['impact_date']}]")
+    else:
+        assert_equal(table_values(table),
+                     [["impacted variable", "impact date"] + columns])
 
     with pytest.raises(KeyError):
         news.summary_impacts(**{**kwargs, "impact_date": "2010Q4"})

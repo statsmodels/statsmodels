@@ -21,11 +21,12 @@ import warnings
 import numpy as np
 
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from . import correlation_structures as cs
 
 
-def _warn_deprecated(name, replacement=None, stacklevel=3):
+def _warn_deprecated(name, replacement=None):
     prefix = f"statsmodels.sandbox.panel.random_panel.{name}"
     if replacement is None:
         msg = (
@@ -37,7 +38,7 @@ def _warn_deprecated(name, replacement=None, stacklevel=3):
             f"{prefix} is deprecated and will be removed in statsmodels "
             f"0.18.0. Use {replacement} instead."
         )
-    warnings.warn(msg, FutureWarning, stacklevel=stacklevel)
+    warnings.warn(msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
 
 
 class PanelSample:
@@ -112,8 +113,7 @@ class PanelSample:
         scale=1,
         rng=None,
     ):
-        # stacklevel: the deprecate_kwarg wrapper adds a frame
-        _warn_deprecated(type(self).__name__, stacklevel=4)
+        _warn_deprecated(type(self).__name__)
         nobs_i = nobs // n_groups
         nobs = nobs_i * n_groups  # make balanced
         self.nobs = nobs

@@ -8,14 +8,20 @@ import pandas as pd
 import scipy
 import scipy.stats
 
+from statsmodels.base.data import PandasData
+import statsmodels.base.wrapper as wrap
 from statsmodels.iolib.summary import Summary
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import default_rcond
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning, MissingDataError
+from statsmodels.tools._validation import array_like, int_like, is_int_like, string_like
+from statsmodels.tools._validation.validation import _to_float
+from statsmodels.tools.sm_exceptions import (
+    HypothesisTestWarning,
+    MissingDataError,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import pinv_extended
-from statsmodels.tools.validation import array_like, int_like, is_int_like, string_like
-from statsmodels.tools.validation.validation import _to_float
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.coint_tables import c_sja, c_sjt
 from statsmodels.tsa.tsatools import duplication_matrix, lagmat, vec
@@ -108,7 +114,7 @@ def select_order(
             "Other values are deprecated and will raise a ValueError after "
             "statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     maxlags = int_like(maxlags, "maxlags", optional=False)
     if maxlags < 0:
@@ -752,14 +758,14 @@ def coint_johansen(endog, det_order, k_ar_diff):
         warnings.warn(
             "Critical values are only available for a det_order of -1, 0, or 1.",
             category=HypothesisTestWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
-    if endog.shape[1] > 12:  # todo: test with a time series of 13 variables
+    if endog.shape[1] > 12:
         warnings.warn(
             "Critical values are only available for time series "
             "with 12 variables at most.",
             category=HypothesisTestWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     def detrend(y, order):
@@ -1155,6 +1161,14 @@ class VECM(tsbase.TimeSeriesModel):
         self.y = self.endog.T
         self.exog_coint = exog_coint
         self.neqs = self.endog.shape[1]
+        # A NumPy integer such as int8 keeps its dtype in the index
+        # arithmetic and overflows there
+        if is_int_like(k_ar_diff, strict=True):
+            k_ar_diff = int(k_ar_diff)
+        if is_int_like(seasons, strict=True):
+            seasons = int(seasons)
+        if is_int_like(first_season, strict=True):
+            first_season = int(first_season)
         self.k_ar = k_ar_diff + 1
         self.k_ar_diff = k_ar_diff
         if coint_rank < 0:
@@ -1169,7 +1183,7 @@ class VECM(tsbase.TimeSeriesModel):
                 "A coint_rank larger than neqs is deprecated and will raise a "
                 "ValueError after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         self.coint_rank = coint_rank
         deterministic = string_like(
@@ -1207,13 +1221,18 @@ class VECM(tsbase.TimeSeriesModel):
         Returns
         -------
         est : :class:`VECMResults`
+            With pandas data it is wrapped, so that its results have the
+            labels of the data.
 
         References
         ----------
         .. [1] Lütkepohl, H. 2005. *New Introduction to Multiple Time Series Analysis*. Springer.
         """
         _ = string_like(method, "method", options=("ml",), lower=False)
-        return self._estimate_vecm_ml()
+        results = self._estimate_vecm_ml()
+        if isinstance(self.data, PandasData):
+            return VECMResultsWrapper(results)
+        return results
 
     def _estimate_vecm_ml(self):
         y_1_T, delta_y_1_T, y_lag1, delta_x = _endog_matrices(
@@ -1606,6 +1625,27 @@ class VECMResults:
     resid : ndarray (nobs x neqs)
         The residuals.
 
+    Notes
+    -----
+    With pandas data, `fittedvalues` and `resid` are DataFrames with the row
+    labels of the data and a column for each variable. The matrices of
+    estimates, their standard errors, t-values and p-values, `stderr_coint`,
+    `sigma_u` and `cov_var_repr` are DataFrames too. Their rows are the
+    equations, named as the variables, and the columns of the loading
+    coefficients and cointegration relations are ``"ec1"``, ``"ec2"``, ...
+    The other names are those used in `summary`, for example ``"L1.y1"``,
+    ``"const"``, ``"season1"``, ``"lin_trend"``, ``"exog1"`` and
+    ``"exog_coint1"``. The rows of the matrices of the deterministic terms
+    inside the cointegration relation are those terms, and the rows of
+    `cov_var_repr` are pairs of a lagged variable and an equation.
+
+    With NumPy data all of these are arrays.
+
+    .. versionchanged:: 0.16.0
+
+       With pandas data, these results are DataFrames. They were arrays. Use
+       ``iloc`` to select by position.
+
     References
     ----------
     .. [1] Lütkepohl, H. 2005. *New Introduction to Multiple Time Series Analysis*. Springer.
@@ -1700,6 +1740,46 @@ class VECMResults:
             )
         self.nobs = self._y_lag1.shape[1]
 
+    def _axis_names(self):
+        """Names of the axes of the matrices that VECMResultsWrapper labels"""
+        eq = list(self.names)
+        coint_det = ["const"] if "ci" in self.deterministic else []
+        if "li" in self.deterministic:
+            coint_det.append("lin_trend")
+        exog_coint = []
+        if self.exog_coint is not None:
+            k_exog_coint = self.det_coef_coint.shape[0] - len(coint_det)
+            exog_coint = [f"exog_coint{i + 1}" for i in range(k_exog_coint)]
+        coint_det += exog_coint
+
+        const = ["const"] if "co" in self.deterministic else []
+        season = [f"season{i}" for i in range(1, self.seasons)]
+        lin_trend = ["lin_trend"] if "lo" in self.deterministic else []
+        exog = []
+        if self.exog is not None:
+            exog = [f"exog{i + 1}" for i in range(self.exog_coefs.shape[1])]
+        lags = [f"L{i + 1}.{name}" for i in range(self.k_ar) for name in eq]
+        # the rank is at most neqs, also if coint_rank is larger
+        rank = self.alpha.shape[1]
+        ec = [f"{self.model.load_coef_repr}{i + 1}" for i in range(rank)]
+        return {
+            "eq": eq,
+            "ec": ec,
+            "coint_det": coint_det,
+            "exog_coint": exog_coint,
+            "eq_coint_det": eq + coint_det,
+            # const_coint and lin_trend_coint are zeros without these terms
+            "const_coint": ["const"],
+            "lin_trend_coint": ["lin_trend"],
+            "det": const + season + lin_trend + exog,
+            "const": const,
+            "season": season,
+            "lin_trend": lin_trend,
+            "exog": exog,
+            "gamma": lags[: self.neqs * (self.k_ar - 1)],
+            "var_coefs": pd.MultiIndex.from_product((lags, eq)),
+        }
+
     @cache_readonly
     def llf(self):  # Lutkepohl p. 295 (7.2.20)
         """Compute the VECM's loglikelihood"""
@@ -1787,6 +1867,13 @@ class VECMResults:
 
         Notes
         -----
+        .. versionchanged:: 0.16.0
+
+           With a cointegration rank of 2 or more, the standard errors were
+           assigned to the wrong elements of beta and of the deterministic
+           terms if two or more rows are estimated. The t-values, p-values and
+           confidence intervals of these elements were wrong as well.
+
         See p. 297 in [1]_. Using the rule
 
         .. math::
@@ -1814,7 +1901,9 @@ class VECMResults:
         )
         first_rows = np.zeros((r, r))
         last_rows_1d = np.sqrt(np.diag(mat1.dot(mat2)))
-        last_rows = last_rows_1d.reshape((self.neqs - r + det, r), order="F")
+        # the relations vary fastest in the Kronecker products, so the diagonal
+        # runs along the rows of beta
+        last_rows = last_rows_1d.reshape((self.neqs - r + det, r))
         return vstack((first_rows, last_rows))
 
     @cache_readonly
@@ -2937,3 +3026,59 @@ class VECMResults:
             summary.tables.append(table)
 
         return summary
+
+
+# Names of the rows and columns of the matrices of VECMResults, see
+# VECMResults._axis_names
+_MATRIX_AXES = {
+    "alpha": ("eq", "ec"),
+    "beta": ("eq", "ec"),
+    "det_coef_coint": ("coint_det", "ec"),
+    "const_coint": ("const_coint", "ec"),
+    "lin_trend_coint": ("lin_trend_coint", "ec"),
+    "exog_coint_coefs": ("exog_coint", "ec"),
+    "gamma": ("eq", "gamma"),
+    "det_coef": ("eq", "det"),
+    "const": ("eq", "const"),
+    "seasonal": ("eq", "season"),
+    "lin_trend": ("eq", "lin_trend"),
+    "exog_coefs": ("eq", "exog"),
+    "stderr_coint": ("eq_coint_det", "ec"),
+    "cov_var_repr": ("var_coefs", "var_coefs"),
+}
+_MATRIX_AXES.update(
+    {
+        f"{stat}_{name}": _MATRIX_AXES[name]
+        for stat in ("stderr", "tvalues", "pvalues")
+        for name in ("alpha", "beta", "det_coef_coint", "gamma", "det_coef")
+    }
+)
+
+
+class VECMResultsWrapper(wrap.ResultsWrapper):
+    """
+    Wrapper of VECMResults that attaches the labels of pandas data
+
+    Parameters
+    ----------
+    results : VECMResults
+        The results instance to wrap.
+    """
+
+    _attrs = {"fittedvalues": "rows", "resid": "rows", "sigma_u": "cov_eq"}
+    _wrap_attrs = _attrs
+
+    def __getattribute__(self, attr):
+        if attr != "predict" and attr not in _MATRIX_AXES:
+            return super().__getattribute__(attr)
+        results = object.__getattribute__(self, "_results")
+        value = getattr(results, attr)
+        # predict returns forecasts, not values for the rows of the data
+        if attr == "predict" or value is None:
+            return value
+        names = results._axis_names()
+        index, columns = (names[axis] for axis in _MATRIX_AXES[attr])
+        # A coint_rank larger than neqs gives some matrices other shapes
+        if value.shape != (len(index), len(columns)):
+            return value
+        return pd.DataFrame(value, index=index, columns=columns)

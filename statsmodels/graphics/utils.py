@@ -3,7 +3,7 @@ from statsmodels.compat.python import lrange
 
 import sys
 
-from statsmodels.tools.validation import is_int_like
+from statsmodels.tools._validation import is_int_like
 
 __all__ = ["create_mpl_ax", "create_mpl_fig"]
 
@@ -91,6 +91,7 @@ def create_mpl_ax(ax=None):
     A plotting function has a keyword ``ax=None``.  Then calls:
 
     >>> from statsmodels.graphics import utils
+    >>> ax = None  # the default of the keyword
     >>> fig, ax = utils.create_mpl_ax(ax)
     """
     if ax is None:

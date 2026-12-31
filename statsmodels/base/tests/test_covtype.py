@@ -20,7 +20,12 @@ from scipy import stats
 from statsmodels.base.covtype import get_robustcov_results
 from statsmodels.base.model import LikelihoodModel
 from statsmodels.discrete.discrete_model import Poisson
+from statsmodels.genmod import families
+from statsmodels.genmod.generalized_linear_model import GLM
+from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tsa.regime_switching.markov_regression import MarkovRegression
+from statsmodels.tsa.statespace.sarimax import SARIMAX
 
 NOBS = 60
 N_UNITS = 6  # panel units, each with 10 consecutive periods
@@ -264,6 +269,30 @@ def test_hac_panel_requires_groups_or_time(data):
         _fit(data, "hac-panel", cov_kwds={"maxlags": 2})
 
 
+def test_hac_groupsum_groups(data):
+    # The covariance sums the scores of each period, so it does not depend on
+    # the order of the rows. Stacked by period instead of by unit, the units
+    # are counted from groups: the degrees of freedom are N_UNITS - 1.
+    endog, exog, unit, time = data[:4]
+    expected = _fit(data, "hac-groupsum", cov_kwds={"time": time, "maxlags": 2})
+    order = np.lexsort((unit, time))
+    by_period = (endog[order], exog[order])
+    cov_kwds = {"time": time[order], "groups": unit[order], "maxlags": 2}
+    res = _fit(by_period, "hac-groupsum", cov_kwds=cov_kwds)
+    assert_allclose(res.cov_params(), expected.cov_params(), rtol=1e-10)
+    assert res.df_resid_inference == expected.df_resid_inference == N_UNITS - 1
+    assert res.f_test(np.eye(3)[1:]).df_denom == N_UNITS - 1
+    assert_allclose(res.cov_kwds["groups"], unit[order])
+    # without groups, the units cannot be counted from time
+    del cov_kwds["groups"]
+    with pytest.raises(ValueError, match="same value in two consecutive"):
+        _fit(by_period, "hac-groupsum", cov_kwds=cov_kwds)
+    cov_kwds["df_correction"] = False
+    res = _fit(by_period, "hac-groupsum", cov_kwds=cov_kwds)
+    assert not hasattr(res, "df_resid_inference")
+    assert_allclose(res.cov_params(), expected.cov_params(), rtol=1e-10)
+
+
 @pytest.mark.parametrize("cov_type", ["hac-groupsum", "nw-groupsum"])
 @pytest.mark.parametrize("use_correction", ["cluster", "hac", False])
 def test_hac_groupsum(data, cov_type, use_correction):
@@ -304,6 +333,33 @@ def test_hac_groupsum_default_correction(data):
     )
     assert not hasattr(res_nodf, "df_resid_inference")
     assert_allclose(res_nodf.cov_params(), res.cov_params(), rtol=1e-13)
+
+
+@pytest.mark.parametrize("model", ["Poisson", "GLM"])
+@pytest.mark.parametrize("form", ["list", "tuple", "series", "series-index"])
+def test_hac_groupsum_time_array_like(data, model, form):
+    # time is documented as array_like; a list or tuple raised in np.nonzero
+    # and a Series in the comparison of its misaligned slices
+    endog, exog, _, time = data[:4]
+    alt = {
+        "list": time.tolist(),
+        "tuple": tuple(time),
+        "series": pd.Series(time),
+        "series-index": pd.Series(time, index=np.arange(100, 100 + NOBS)),
+    }[form]
+
+    def fit(time):
+        cov_kwds = {"time": time, "maxlags": 2}
+        if model == "GLM":
+            mod = GLM(endog, exog, family=families.Poisson())
+            return mod.fit(cov_type="hac-groupsum", cov_kwds=cov_kwds)
+        return _fit(data, "hac-groupsum", cov_kwds=cov_kwds)
+
+    expected = fit(time)
+    res = fit(alt)
+    assert_allclose(res.cov_params(), expected.cov_params(), rtol=1e-12)
+    assert res.df_resid_inference == expected.df_resid_inference == N_UNITS - 1
+    assert_allclose(res.cov_kwds["time"], time)
 
 
 @pytest.mark.parametrize("cov_type", ["HC0", "HAC"])
@@ -365,3 +421,75 @@ def test_use_t(data, use_t):
     res = _fit(data, "HC0", use_t=use_t)
     assert res.use_t is use_t
     assert res.cov_kwds["use_t"] is use_t
+
+
+@pytest.mark.parametrize("model", [OLS, Poisson, GLM])
+@pytest.mark.parametrize(
+    "misspelled, keyword",
+    [
+        ("use_corection", "use_correction"),
+        ("df_corection", "df_correction"),
+        ("USE_CORRECTION", "use_correction"),
+    ],
+)
+def test_misspelled_cov_kwds_warns(data, model, misspelled, keyword):
+    # The warning names the keyword that was probably meant. The misspelled
+    # keyword is not used, so the results are those without it.
+    endog, exog, unit = data[:3]
+    kwargs = {} if model is OLS else {"disp": 0}
+    mod = model(endog, exog)
+    expected = mod.fit(cov_type="cluster", cov_kwds={"groups": unit}, **kwargs)
+    cov_kwds = {"groups": unit, misspelled: False}
+    match = f"'{misspelled}' is not a keyword.*Did you mean '{keyword}'"
+    with pytest.warns(FutureWarning, match=match) as record:
+        res = mod.fit(cov_type="cluster", cov_kwds=cov_kwds, **kwargs)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert_allclose(res.cov_params(), expected.cov_params(), rtol=1e-10)
+
+
+def test_unknown_cov_kwds_lists_keywords(data):
+    # no keyword has a similar spelling
+    endog, exog, unit = data[:3]
+    res = OLS(endog, exog).fit()
+    match = "'xyz' is not a keyword.*available keywords are 'maxlags', 'kernel'"
+    with pytest.warns(FutureWarning, match=match):
+        res.get_robustcov_results("cluster", groups=unit, xyz=1)
+
+
+@pytest.mark.parametrize("model", [OLS, Poisson])
+def test_misspelled_required_cov_kwds(data, model):
+    # The hint is given before the exception for the missing keyword
+    endog, exog, unit = data[:3]
+    with pytest.warns(FutureWarning, match="Did you mean 'groups'"):
+        with pytest.raises(KeyError, match="groups"):
+            model(endog, exog).fit(cov_type="cluster", cov_kwds={"grups": unit})
+
+
+@pytest.mark.parametrize("model", [OLS, Poisson])
+def test_hc_cov_kwds_raise_without_warning(data, model, recwarn):
+    # HC0 to HC3 have no keywords and raise for all of them
+    endog, exog = data[:2]
+    with pytest.raises(ValueError, match="does not use keywords"):
+        model(endog, exog).fit(cov_type="HC0", cov_kwds={"use_corection": True})
+    assert not [w for w in recwarn if issubclass(w.category, FutureWarning)]
+
+
+@pytest.mark.parametrize("name", ["sarimax", "markov"])
+def test_misspelled_cov_kwds_time_series(name):
+    endog = np.random.default_rng(842).standard_normal(100)
+    if name == "sarimax":
+        mod = SARIMAX(endog, order=(1, 0, 0))
+        params = [0.1, 1.0]
+    else:
+        mod = MarkovRegression(endog, k_regimes=2)
+        params = [0.9, 0.2, -0.5, 0.5, 1.0]
+    expected = mod.smooth(params, cov_type="approx")
+    match = "'approx_centred' is not a keyword.*Did you mean 'approx_centered'"
+    with pytest.warns(FutureWarning, match=match) as record:
+        res = mod.smooth(
+            params, cov_type="approx", cov_kwds={"approx_centred": True}
+        )
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert_allclose(res.cov_params_default, expected.cov_params_default, rtol=1e-10)

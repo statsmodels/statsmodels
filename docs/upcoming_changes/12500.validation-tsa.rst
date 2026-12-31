@@ -1,0 +1,3 @@
+- ``VAR.fit``, ``VAR.select_order`` and ``SVAR.fit`` raise a ``TypeError``
+  that names ``maxlags`` if it is not an integer. ``maxlags=True`` was used as
+  1 lag if ``ic`` was given; other values raised unclear errors. :pr:`12500`

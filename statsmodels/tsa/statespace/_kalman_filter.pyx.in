@@ -158,7 +158,7 @@ cdef void {{prefix}}seek_transition_matrices({{prefix}}Statespace model, int t):
 # ## Kalman filter
 cdef class {{prefix}}KalmanFilter(object):
     """
-    {{prefix}}KalmanFilter(model, filter_method=FILTER_CONVENTIONAL, inversion_method=INVERT_UNIVARIATE | SOLVE_CHOLESKY, stability_method=STABILITY_FORCE_SYMMETRY, filter_timing=TIMING_INIT_PREDICTED, tolerance=1e-19)
+    {{prefix}}KalmanFilter(model, filter_method=FILTER_CONVENTIONAL, inversion_method=INVERT_UNIVARIATE | SOLVE_CHOLESKY, stability_method=STABILITY_FORCE_SYMMETRY, filter_timing=TIMING_INIT_PREDICTED, tolerance=1e-26)
 
     A representation of the Kalman filter recursions.
 
@@ -386,7 +386,7 @@ cdef class {{prefix}}KalmanFilter(object):
                  int stability_method=STABILITY_FORCE_SYMMETRY,
                  int conserve_memory=MEMORY_STORE_ALL,
                  int filter_timing=TIMING_INIT_PREDICTED,
-                 np.float64_t tolerance=1e-19,
+                 np.float64_t tolerance=1e-26,
                  int loglikelihood_burn=0):
 
         # Save the model
@@ -730,6 +730,14 @@ cdef class {{prefix}}KalmanFilter(object):
         # temporary array for M (p \times p)
         self.CtmpM = np.PyArray_ZEROS(2, dim2, {{typenum}}, FORTRAN)
 
+        # Arrays for the nonzero elements of a sparse transition matrix, see
+        # `initialize_sparse_transition`
+        dim1[0] = self.k_states + 1;
+        self.transition_indptr = np.PyArray_ZEROS(1, dim1, np.NPY_INT32, FORTRAN)
+        dim1[0] = 2 * self.k_states;
+        self.transition_indices = np.PyArray_ZEROS(1, dim1, np.NPY_INT32, FORTRAN)
+        self.transition_data = np.PyArray_ZEROS(1, dim1, {{typenum}}, FORTRAN)
+
     cdef void set_dimensions(self):
         """
         Set dimensions for the Kalman filter
@@ -767,6 +775,42 @@ cdef class {{prefix}}KalmanFilter(object):
         self.k_posdef2 = self.k_posdef**2
         self.k_endogstates = self.k_endog * self.k_states
         self.k_statesposdef = self.k_states * self.k_posdef
+
+    cdef void initialize_sparse_transition(self) except *:
+        """
+        Store the nonzero elements of a sparse transition matrix
+
+        The transition matrix is mostly zeros in many models (for example,
+        SARIMAX models with a seasonal component), and then it is faster to
+        multiply by its nonzero elements only than to call gemm. That is done
+        if the matrix is the same in all periods and has at most two nonzero
+        elements per row on average. The limit is low since gemm takes less
+        time per element, so that a small matrix with more nonzero elements is
+        not multiplied faster. Otherwise `sparse_transition` is zero.
+
+        The elements are stored by rows (the CSR format): those of row `i` are
+        `transition_data[k]`, in the columns `transition_indices[k]`, for `k`
+        from `transition_indptr[i]` up to `transition_indptr[i + 1]`.
+        """
+        cdef:
+            int i, j
+            int nnz = 0
+
+        self.sparse_transition = 0
+        if self.model.transition.shape[2] > 1 or self.model.identity_transition:
+            return
+
+        for i in range(self.k_states):      # rows
+            self.transition_indptr[i] = nnz
+            for j in range(self.k_states):  # columns
+                if self.model.transition[i, j, 0] != 0:
+                    if nnz == 2 * self.k_states:
+                        return
+                    self.transition_indices[nnz] = j
+                    self.transition_data[nnz] = self.model.transition[i, j, 0]
+                    nnz += 1
+        self.transition_indptr[self.k_states] = nnz
+        self.sparse_transition = 1
 
     cpdef set_filter_method(self, int filter_method, int force_reset=True):
         """
@@ -846,6 +890,11 @@ cdef class {{prefix}}KalmanFilter(object):
             raise IndexError("Observation index out of range")
         self.t = t
 
+        # The elements of the transition matrix can be changed in place, so the
+        # copy of its nonzero elements is only valid while `__call__` iterates
+        # over all periods, and not if the filter is then advanced with `next`
+        self.sparse_transition = 0
+
         if reset:
             self.nobs_diffuse = 0
             self.nobs_kendog_diffuse_nonsingular = 0
@@ -873,6 +922,9 @@ cdef class {{prefix}}KalmanFilter(object):
 
         # Reset the filter
         self.seek(0, True)
+
+        # Copy the nonzero elements of a sparse transition matrix
+        self.initialize_sparse_transition()
 
         # Perform forward filtering iterations
         for i in range(self.model.nobs):
@@ -1265,7 +1317,9 @@ cdef class {{prefix}}KalmanFilter(object):
         if self.filter_timing == TIMING_INIT_PREDICTED:
             predicted_cov_t += 1
 
-        if self.stability_method & STABILITY_FORCE_SYMMETRY:
+        # The converged predicted covariance matrix is a copy of the one that
+        # was made symmetric when the filter converged
+        if self.stability_method & STABILITY_FORCE_SYMMETRY and not self.converged:
             # Enforce symmetry of predicted covariance matrix
             # $P_{t+1} = 0.5 * (P_{t+1} + P_{t+1}')$
             # See Grewal (2001), Section 6.3.1.1
@@ -1308,6 +1362,10 @@ cdef class {{prefix}}KalmanFilter(object):
             blas_int k_states2 = self.k_states2
             blas_int k_endog2 = self.k_endog2
             blas_int k_endogstates = self.k_endogstates
+            {{cython_type}} * state_cov
+            {{if combined_prefix != 'd'}}
+            np.float64_t scale
+            {{endif}}
         # Indices for arrays that may or may not be stored completely
         cdef:
             int forecast_cov_t = self.t
@@ -1332,23 +1390,34 @@ cdef class {{prefix}}KalmanFilter(object):
             #
             # `tmp0` array used here, dimension $(m \times m)$
             # `tmp00` array used here, dimension $(1 \times 1)$
+            #
+            # The filter has converged once the sum of the squared changes
+            # in the predicted state covariance matrix is less than
+            # `tolerance` times the sum of its squared elements. Relative to
+            # the size of the matrix, the period of convergence does not
+            # depend on the units of the data
             if self.filter_timing == TIMING_INIT_PREDICTED:
                 blas.{{prefix}}copy(&k_states2, self._input_state_cov, &inc, self._tmp0, &inc)
                 blas.{{prefix}}axpy(&k_states2, &gamma, self._predicted_state_cov, &inc, self._tmp0, &inc)
+                state_cov = self._predicted_state_cov
             else:
                 # t >= nobs_diffuse + 1 > 0 here
                 blas.{{prefix}}copy(&k_states2, &self.predicted_state_cov[0,0,predicted_cov_t], &inc, self._tmp0, &inc)
                 blas.{{prefix}}axpy(&k_states2, &gamma, &self.predicted_state_cov[0,0,predicted_cov_t-1], &inc, self._tmp0, &inc)
+                state_cov = &self.predicted_state_cov[0,0,predicted_cov_t]
 
 
             {{if combined_prefix == 'd'}}
-            if blas.{{prefix}}dot(&k_states2, self._tmp0, &inc, self._tmp0, &inc) < self.tolerance:
+            if (blas.{{prefix}}dot(&k_states2, self._tmp0, &inc, self._tmp0, &inc) <
+                    self.tolerance * blas.{{prefix}}dot(&k_states2, state_cov, &inc, state_cov, &inc)):
                 self.converged = 1
                 self.period_converged = self.t
 
             {{else}}
+            blas.{{prefix}}gemv("N", &inc, &k_states2, &alpha, state_cov, &inc, state_cov, &inc, &beta, self._tmp00, &inc)
+            scale = {{combined_prefix}}abs(self._tmp00[0])
             blas.{{prefix}}gemv("N", &inc, &k_states2, &alpha, self._tmp0, &inc, self._tmp0, &inc, &beta, self._tmp00, &inc)
-            if {{combined_prefix}}abs(self._tmp00[0]) < self.tolerance:
+            if {{combined_prefix}}abs(self._tmp00[0]) < self.tolerance * scale:
                 self.converged = 1
                 self.period_converged = self.t
             {{endif}}

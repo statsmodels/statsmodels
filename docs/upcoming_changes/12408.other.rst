@@ -1,0 +1,5 @@
+- With the formulaic engine, linear constraint strings with a sign after any
+  operator, such as ``"x + -z = 0"``, ``"x = 2 * -z"``, ``"z / -2 * 4 = x"`` or
+  ``"x = +0.7"``, or with numbers in scientific notation, such as ``"x =
+  1e-3"``, give the same constraints as with patsy. They raised
+  ``FormulaSyntaxError`` or ``KeyError``. :pr:`12408`

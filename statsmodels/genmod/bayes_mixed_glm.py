@@ -59,9 +59,7 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.genmod import families
 from statsmodels.iolib import summary2
-from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     dict_like,
@@ -69,6 +67,11 @@ from statsmodels.tools.validation import (
     int_like,
     is_bool_like,
     string_like,
+)
+from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 # Gauss-Legendre weights
@@ -212,10 +215,19 @@ _logit_example = """
     A binomial (logistic) random effects model with random intercepts
     for villages and random slopes for each year within each village:
 
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from statsmodels.genmod.api import BinomialBayesMixedGLM
+    >>> rng = np.random.default_rng(12345)
+    >>> village = rng.integers(0, 20, 200)
+    >>> year_cen = rng.uniform(-0.5, 0.5, 200)
+    >>> lpr = rng.normal(size=20)[village] + rng.normal(size=20)[village] * year_cen
+    >>> y = rng.binomial(1, 1 / (1 + np.exp(-lpr)))
+    >>> data = pd.DataFrame({"y": y, "year_cen": year_cen, "Village": village})
     >>> random = {"a": '0 + C(Village)', "b": '0 + C(Village)*year_cen'}
     >>> model = BinomialBayesMixedGLM.from_formula(
     ...     'y ~ year_cen', random, data)
-    >>> result = model.fit_vb()
+    >>> result = model.fit_vb(rng=rng)
 """
 
 # The code in the example should be identical to what appears in
@@ -224,10 +236,19 @@ _poisson_example = """
     A Poisson random effects model with random intercepts for villages
     and random slopes for each year within each village:
 
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from statsmodels.genmod.api import PoissonBayesMixedGLM
+    >>> rng = np.random.default_rng(12345)
+    >>> village = rng.integers(0, 20, 200)
+    >>> year_cen = rng.uniform(-0.5, 0.5, 200)
+    >>> lpr = rng.normal(size=20)[village] + rng.normal(size=20)[village] * year_cen
+    >>> y = rng.poisson(np.exp(lpr))
+    >>> data = pd.DataFrame({"y": y, "year_cen": year_cen, "Village": village})
     >>> random = {"a": '0 + C(Village)', "b": '0 + C(Village)*year_cen'}
     >>> model = PoissonBayesMixedGLM.from_formula(
     ...     'y ~ year_cen', random, data)
-    >>> result = model.fit_vb()
+    >>> result = model.fit_vb(rng=rng)
 """
 
 
@@ -242,7 +263,7 @@ def _check_which(which, linear):
             "statsmodels 0.18.0. Use which='linear' instead of linear=True "
             "and which='mean' instead of linear=False.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         if which != "mean":
             raise ValueError("linear and which cannot both be set")
@@ -263,7 +284,7 @@ def _check_prior_sd(value, name):
             f"{name} must be a float. A str or a bool is deprecated and will "
             "raise a TypeError after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=4,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     value = float_like(value, name)
     if value == 0 or np.isnan(value):
@@ -274,7 +295,7 @@ def _check_prior_sd(value, name):
             "absolute value, which is deprecated and will raise a ValueError "
             "after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=4,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         value = -value
     return value
@@ -728,7 +749,11 @@ class _BayesMixedGLM(base.Model):
             if not r.success:
                 gnorm = np.sqrt(np.sum(r.jac**2))
                 msg = f"Laplace fitting did not converge, |gradient|={gnorm:.6f}"
-                warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+                warnings.warn(
+                    msg,
+                    ConvergenceWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
             hess = approx_fprime(r.x, grad)
             cov = np.linalg.inv(hess)
@@ -1149,7 +1174,9 @@ class _VariationalBayesMixedGLM:
             )
             if not mm.success:
                 warnings.warn(
-                    "VB fitting did not converge", ConvergenceWarning, stacklevel=2
+                    "VB fitting did not converge",
+                    ConvergenceWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         finally:
             self.verbose = verbose_save

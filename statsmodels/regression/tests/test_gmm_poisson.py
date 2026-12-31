@@ -42,25 +42,20 @@ DATA = get_data()
 # ------------- moment conditions for example
 
 
-def moment_exponential_add(params, exog, exp=True):
+def moment_exponential_add(params, exog):
 
     if not np.isfinite(params).all():
         print("invalid params", params)
 
     # moment condition without instrument
-    if exp:
-        predicted = np.exp(np.dot(exog, params))
-        # if not np.isfinite(predicted).all():
-        # print "invalid predicted", predicted
-        # raise RuntimeError('invalid predicted')
-        predicted = np.clip(predicted, 0, 1e100)  # try to avoid inf
-    else:
-        predicted = np.dot(exog, params)
-
-    return predicted
+    predicted = np.exp(np.dot(exog, params))
+    # if not np.isfinite(predicted).all():
+    # print "invalid predicted", predicted
+    # raise RuntimeError('invalid predicted')
+    return np.clip(predicted, 0, 1e100)  # try to avoid inf
 
 
-def moment_exponential_mult(params, data, exp=True):
+def moment_exponential_mult(params, data):
     # multiplicative error model
 
     endog = data[:, 0]
@@ -70,15 +65,11 @@ def moment_exponential_mult(params, data, exp=True):
         print("invalid params", params)
 
     # moment condition without instrument
-    if exp:
-        predicted = np.exp(np.dot(exog, params))
-        predicted = np.clip(predicted, 0, 1e100)  # avoid inf
-        resid = endog / predicted - 1
-        if not np.isfinite(resid).all():
-            print("invalid resid", resid)
-
-    else:
-        resid = endog - np.dot(exog, params)
+    predicted = np.exp(np.dot(exog, params))
+    predicted = np.clip(predicted, 0, 1e100)  # avoid inf
+    resid = endog / predicted - 1
+    if not np.isfinite(resid).all():
+        print("invalid resid", resid)
 
     return resid
 

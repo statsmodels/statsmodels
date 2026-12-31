@@ -1,0 +1,5 @@
+- :class:`~statsmodels.genmod.distributed_gee.DistributedGEE` pools the
+  dependence parameters of ``Exchangeable``, ``Unstructured``,
+  ``Stationary`` and ``Autoregressive`` (with ``grid=True``) across
+  partitions, so its estimate converges to that of ``GEE`` with these
+  working correlations too. :issue:`10793`, :pr:`12226`

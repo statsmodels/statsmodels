@@ -1,0 +1,5 @@
+- A new example notebook, "Mixed Estimation with Stochastic Restrictions",
+  shows ``TheilGLS``: the penalization weight from no restrictions to exact
+  restrictions, Theil's compatibility test, choosing the weight with
+  ``select_pen_weight``, and restrictions given by name, also with
+  ``smf.theilgls``. :pr:`12364`

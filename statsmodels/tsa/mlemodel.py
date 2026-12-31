@@ -15,6 +15,7 @@ with contextlib.suppress(ImportError):
     import numdifftools as ndt
 
 from statsmodels.base.model import LikelihoodModel
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 # copied from sandbox/regression/mle.py
@@ -46,7 +47,7 @@ class TSMLEModel(LikelihoodModel):
             "please open an issue at "
             "https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         # need to override p,q (nar,nma) correctly
         super().__init__(endog, exog)

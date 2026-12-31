@@ -88,7 +88,7 @@ from libc.math cimport NAN, fabs, isnan, sqrt
 
 from statsmodels.compat.pandas import _infer_freq_returns_offset
 
-from statsmodels.tools.validation import array_like, is_int_like
+from statsmodels.tools._validation import array_like, is_int_like
 from statsmodels.tsa.seasonal._seasonal import DecomposeResult
 from statsmodels.tsa.tsatools import freq_to_period
 
@@ -206,14 +206,14 @@ cdef class STL(object):
     >>> import matplotlib.pyplot as plt
     >>> from pandas.plotting import register_matplotlib_converters
     >>> register_matplotlib_converters()
-    >>> data = co2.load(True).data
+    >>> data = co2.load().data
     >>> data = data.resample('ME').mean().ffill()
 
     The period (12) is automatically detected from the data's frequency ('M').
 
     >>> from statsmodels.tsa.seasonal import STL
     >>> res = STL(data).fit()
-    >>> res.plot()
+    >>> fig = res.plot()
     >>> plt.show()
 
     .. plot:: plots/stl_plot.py

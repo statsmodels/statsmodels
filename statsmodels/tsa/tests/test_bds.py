@@ -153,9 +153,10 @@ def test_bds_definition(max_dim):
     epsilon = 1.5 * x.std(ddof=1)
     expected = _bds_reference(x, max_dim, epsilon)
     stat, pvalue = bds(x, max_dim)
-    # 0-dimensional arrays for max_dim = 2
-    expected_shape = (max_dim - 1,) if max_dim > 2 else ()
-    assert stat.shape == pvalue.shape == expected_shape
+    if max_dim == 2:
+        assert type(stat) is type(pvalue) is float
+    else:
+        assert stat.shape == pvalue.shape == (max_dim - 1,)
     assert_allclose(stat, np.squeeze(expected), rtol=1e-12)
     assert_allclose(pvalue, 2 * stats.norm.sf(np.abs(stat)), rtol=1e-12)
     # epsilon given directly, instead of as a multiple of the std. dev.

@@ -1,0 +1,6 @@
+- ``proportion_confint`` with ``method="jeffreys"`` now returns a lower limit
+  of 0 when ``count`` is zero and an upper limit of 1 when ``count`` equals
+  ``nobs``, as ``method="beta"`` does. Before, the interval stopped short of
+  the boundary and did not contain the estimate, for example
+  ``proportion_confint(0, 10, method="jeffreys")`` returned a lower limit of
+  4.8e-5. :pr:`12437`

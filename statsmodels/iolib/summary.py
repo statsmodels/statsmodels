@@ -14,7 +14,8 @@ from statsmodels.iolib.tableformatting import (
     fmt_params,
     gen_fmt,
 )
-from statsmodels.tools.validation import array_like, bool_like, float_like, string_like
+from statsmodels.tools._validation import array_like, bool_like, float_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from .summary2 import _model_types
 
@@ -134,11 +135,12 @@ def summary(self, yname=None, xname=None, title=0, alpha=.05,
 
     Examples
     --------
-    >>> import statsmodels as sm
+    >>> import statsmodels.api as sm
     >>> data = sm.datasets.longley.load()
     >>> data.exog = sm.add_constant(data.exog)
-    >>> ols_results = sm.OLS(data.endog, data.exog).results
+    >>> ols_results = sm.OLS(data.endog, data.exog).fit()
     >>> print(ols_results.summary())
+                                OLS Regression Results
     ...
     """
     warnings.warn(
@@ -148,7 +150,7 @@ def summary(self, yname=None, xname=None, title=0, alpha=.05,
         "statsmodels 0.18 is released. Use the summary method of the results "
         "instance, or statsmodels.iolib.summary.Summary, instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     if title == 0:
         title = _model_types[self.model.__class__.__name__]
@@ -301,7 +303,7 @@ def _warn_unused(name, func):
         f"The argument {name} of {func} has no effect. It is deprecated and "
         "will be removed after statsmodels 0.18 is released.",
         FutureWarning,
-        stacklevel=3,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 
@@ -393,7 +395,7 @@ def _check_items(items, name, strict):
                 f"A label of {name} that is not a str is deprecated and will "
                 "raise a TypeError after statsmodels 0.18 is released.",
                 FutureWarning,
-                stacklevel=3,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         checked.append((label, value))
     return checked
@@ -773,7 +775,7 @@ def summary_params_2d(result, extras=None, endog_names=None, exog_names=None,
         "is released. Use summary_params_2dflat, or "
         "statsmodels.iolib.summary.Summary, instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     if isinstance(extras, str):
         extras = [extras]
@@ -869,7 +871,7 @@ def summary_params_2dflat(result, endog_names=None, exog_names=None, alpha=0.05,
             "endog_cols of summary_params_2dflat is not used and is deprecated. "
             "It will be removed after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     res = result
     params = res.params

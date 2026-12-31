@@ -1,0 +1,4 @@
+- :meth:`~statsmodels.multivariate.factor.Factor.fit` has a keyword-only
+  argument ``max_restarts`` that sets how many times maximum likelihood
+  estimation restarts the optimizer after it stops without convergence (default
+  3, as before; 0 runs it once). A ``maxiter`` in ``opt`` applies to each run. :pr:`12405`

@@ -1,0 +1,8 @@
+- ``DescStatUV.test_mean`` and ``DescStatMV.mv_test_mean`` return a statistic
+  of ``inf``, a p-value of 0 and nan weights when the hypothesized mean is not
+  strictly inside the range or the convex hull of the data, where the
+  empirical likelihood ratio is 0. ``test_mean`` returned nan with a
+  ``RuntimeWarning`` outside the range and raised a ``ValueError`` at its
+  ends, and ``mv_test_mean`` returned a large finite statistic that depended
+  on the iteration limit. ``mv_test_mean`` issues a ``ConvergenceWarning`` if
+  the Newton iteration does not converge for a mean inside the hull. :pr:`12345`

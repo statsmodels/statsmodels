@@ -8,11 +8,14 @@ Created on Sun Jan  7 09:21:39 2018
 Author: Josef Perktold
 """
 
+import re
 import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pytest
 
+from statsmodels.discrete.discrete_model import Poisson
 from statsmodels.genmod.families import family
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import OLS, WLS
@@ -284,3 +287,108 @@ class TestGLMBinomialCountConstrainedHC(TestGLMBinomialCountConstrained):
         cls.idx_p_uc = np.arange(k - 5)
         constraints = np.eye(k)[-5:]
         cls.res1 = cls.mod1.fit_constrained(constraints, cov_type="HC0")
+
+
+def test_fit_constrained_unconstrained_model_saturated():
+    # With as many observations as parameters, the unconstrained model has no
+    # residual degrees of freedom, while the constrained model has some. The
+    # results are those of the model with the restrictions substituted
+    rng = np.random.default_rng(0)
+    exog = add_constant(rng.standard_normal((4, 3)))
+    endog = rng.standard_normal(4)
+    mod = GLM(endog, exog)
+    assert mod.df_resid == 0
+    constraints = (np.array([[0, 1, -1, 0], [0, 0, 0, 1.0]]), np.zeros(2))
+    res = mod.fit_constrained(constraints)
+
+    reduced = GLM(endog, np.column_stack([exog[:, 0], exog[:, 1] + exog[:, 2]]))
+    res_reduced = reduced.fit()
+    params = res_reduced.params
+    assert_allclose(res.params, [params[0], params[1], params[1], 0], atol=1e-12)
+    bse = res_reduced.bse
+    assert_allclose(res.bse, [bse[0], bse[1], bse[1], 0], rtol=1e-10, atol=1e-12)
+    assert_allclose(res.scale, res_reduced.scale, rtol=1e-10)
+    assert_equal(res.df_resid, res_reduced.df_resid)
+    # the scale is estimated by default, as before
+    assert mod.scaletype is None
+    assert_allclose(mod.scale, res.scale, rtol=1e-10)
+
+
+def test_fit_constrained_fewer_obs_than_columns():
+    # The unconstrained model has fewer observations than parameters, so its
+    # exog has rank 4 and df_resid is 0, but the constrained model, with all
+    # five coefficients equal, has one parameter
+    rng = np.random.default_rng(12461)
+    exog = rng.standard_normal((4, 5))
+    endog = exog.sum(1) + rng.standard_normal(4)
+    constraints = (np.eye(5)[:-1] - np.eye(5, k=1)[:-1], np.zeros(4))
+    mod = GLM(endog, exog)
+    assert mod.df_resid == 0
+    res = mod.fit_constrained(constraints)
+
+    res_reduced = GLM(endog, exog.sum(1)).fit()
+    assert_allclose(res.params, np.repeat(res_reduced.params, 5), rtol=1e-10)
+    assert_allclose(res.scale, res_reduced.scale, rtol=1e-10)
+    assert_allclose(res.bse, np.repeat(res_reduced.bse, 5), rtol=1e-10)
+    # these were those of the unconstrained model, whose exog has rank 4,
+    # plus and minus the number of constraints
+    assert_equal(res.df_resid, 3)
+    assert_equal(res.df_model, 0)
+    assert mod.scaletype is None
+    assert_allclose(mod.scale, res.scale, rtol=1e-10)
+
+
+@pytest.mark.parametrize("model", ["GLM", "Poisson"])
+def test_fit_constrained_df_collinear(model):
+    # The constraint removes the collinear column. The model has as many
+    # parameters as the one without this column, whose degrees of freedom it
+    # has, but df_resid was one larger and df_model one smaller
+    rng = np.random.default_rng(20261224)
+    x = rng.standard_normal((50, 2))
+    exog = np.column_stack([np.ones(50), x, x[:, 0]])
+    endog = rng.poisson(np.exp(0.2 + 0.3 * x[:, 0]))
+    kwds = {}
+    if model == "GLM":
+        model_class, fit_kwds = GLM, {}
+        kwds["family"] = family.Poisson()
+    else:
+        model_class, fit_kwds = Poisson, {"disp": 0}
+    constraints = (np.array([[0, 0, 0, 1.0]]), np.zeros(1))
+    res = model_class(endog, exog, **kwds).fit_constrained(constraints, **fit_kwds)
+    expected = model_class(endog, exog[:, :3], **kwds).fit(**fit_kwds)
+    assert_allclose(res.params[:3], expected.params, rtol=1e-6)
+    assert_equal(res.df_resid, expected.df_resid)
+    assert_equal(res.df_model, expected.df_model)
+
+
+@pytest.mark.parametrize(
+    "method", ["IRLS", "newton", "bfgs", "cg", "ncg", "nm", "lbfgs"]
+)
+def test_fit_constrained_status_is_constrained_fit(method):
+    # The status was that of the fit with maxiter=0 that creates the results,
+    # converged False, method "IRLS" and one iteration
+    rng = np.random.default_rng(20261225)
+    exog = add_constant(rng.standard_normal((200, 2)))
+    endog = rng.poisson(np.exp(exog @ [0.3, 0.4, 0.3]))
+    fit_kwds = {} if method == "IRLS" else {"method": method, "maxiter": 1000}
+    mod = GLM(endog, exog, family=family.Poisson())
+    res = mod.fit_constrained("x1 = x2", **fit_kwds)
+
+    res_constr = res.results_constrained
+    assert res.converged is res_constr.converged
+    assert res.converged
+    assert res.method == method
+    assert res.fit_history is res_constr.fit_history
+    assert res.fit_history["iteration"] > 0
+    shown = re.search(r"No. Iterations:\s+(\d+)", str(res.summary()))
+    assert int(shown[1]) == res.fit_history["iteration"]
+    if method == "IRLS":
+        assert not hasattr(res, "mle_retvals")
+        assert res.mle_settings["optimizer"] == "IRLS"
+        # the model on x1 + x2 takes the same steps
+        exog_sum = np.column_stack([exog[:, 0], exog[:, 1] + exog[:, 2]])
+        res_sum = GLM(endog, exog_sum, family=family.Poisson()).fit()
+        assert res.fit_history["iteration"] == res_sum.fit_history["iteration"]
+    else:
+        assert res.mle_retvals is res_constr.mle_retvals
+        assert not hasattr(res, "mle_settings")

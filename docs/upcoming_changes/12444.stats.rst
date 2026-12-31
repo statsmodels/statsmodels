@@ -1,0 +1,2 @@
+- ``acorr_lm`` and ``het_arch`` convert a NumPy integer ``ddof`` to a Python
+  int; an int8 value raised an ``OverflowError``. :pr:`12444`

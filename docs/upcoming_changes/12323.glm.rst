@@ -1,0 +1,18 @@
+- ``predict_prob`` of ``Poisson`` results with a DataFrame ``exog``, or with
+  new data for a model from a formula, raised a ``ValueError``
+  (multi-dimensional indexing). It gives the probabilities of the same data
+  as an ndarray. :pr:`12323`
+- ``score_test`` of ``NegativeBinomial`` results with ``exog_extra`` raised
+  an ``AttributeError``. For ``loglike_method`` "nb2" and "nb1" it gives the
+  score test of ``NegativeBinomialP`` with ``p=2`` and ``p=1``. For
+  "geometric" it raises a ``NotImplementedError``. :pr:`12323`
+- ``hat_matrix_exog_diag`` of the influence of ``NegativeBinomialP`` and
+  ``GeneralizedPoisson`` results raised a ``ValueError``. It gives the
+  leverage of ``exog``. :pr:`12323`
+- ``get_prediction`` of zero-inflated count results with ``transform=False``
+  raised for a model from a formula. It uses ``exog`` as given, as
+  ``predict`` does. :pr:`12323`
+- A ``predict`` of a zero-inflated count model that raised, for example for
+  an ``offset`` of the wrong length, left the count model with the data of
+  the prediction, so that a later ``fit``, ``loglike`` or ``predict`` of the
+  model raised. The data of the model are restored. :pr:`12323`

@@ -22,7 +22,8 @@ from scipy import signal
 import scipy.fftpack as fft
 from scipy.signal._signaltools import _centered as trim_centered
 
-from statsmodels.tools.validation import PandasWrapper, array_like
+from statsmodels.tools._validation import PandasWrapper, array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 if TYPE_CHECKING:
     from statsmodels.tools.typing import ArrayLike1D, ArrayLike2D
@@ -86,7 +87,7 @@ def _warn_invalid_fft_mode(mode):
         "invalid mode returns None, but this is deprecated and will raise a "
         "ValueError in statsmodels 0.18.0.",
         FutureWarning,
-        stacklevel=3,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
 
 
@@ -381,7 +382,7 @@ def recursive_filter(x, ar_coeff, init=None):
                 "will raise a ValueError in statsmodels 0.18.0. Pass the row "
                 "as a 1-D array instead.",
                 FutureWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         # lfilter works along the last axis, so filter x as 1-D and give the
         # result the shape of x
@@ -539,7 +540,7 @@ def convolution_filter(x, filt, nsides=2):
             "own column of filt. This is deprecated and will raise a "
             "ValueError in statsmodels 0.18.0.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     if not by_column:
@@ -666,7 +667,7 @@ def miso_lfilter(ar, ma, x, useic=False):
             "own column of ma. This is deprecated and will raise a "
             "ValueError in statsmodels 0.18.0.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if isinstance(useic, (bool, np.bool_)) and useic:
         msg = (
@@ -681,7 +682,7 @@ def miso_lfilter(ar, ma, x, useic=False):
             "lags. This is deprecated and will raise a ValueError in "
             "statsmodels 0.18.0.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     inp = signal.correlate(x, ma[::-1, :])[:, x.shape[1] - 1]
     # for testing 2d equivalence between convolve and correlate

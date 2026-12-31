@@ -9,10 +9,14 @@ from scipy.stats import f as fdist, t as student_t
 
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.stats.multitest import multipletests
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like, bool_like, float_like
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import (
+    HypothesisTestWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import clean0, fullrank
-from statsmodels.tools.validation import array_like, bool_like, float_like
-from statsmodels.tools.validation.validation import _check_complex
 
 
 # TODO: should this be public if it's just a container?
@@ -40,7 +44,8 @@ class ContrastResults:
         ``effect`` is given.
     df_denom : float, optional
         The denominator degrees of freedom of a t or F test, or the degrees
-        of freedom of a chi2 test.
+        of freedom of a chi2 test. If it is infinite in an F test, the
+        p-value is that of the chi2 test of ``df_num * F``.
     df_num : float, optional
         The numerator degrees of freedom of an F test.
     alpha : float, optional
@@ -76,7 +81,11 @@ class ContrastResults:
             self.df_num = df_num
             self.dist = fdist
             self.dist_args = (df_num, df_denom)
-            self.pvalue = fdist.sf(F, df_num, df_denom)
+            if np.isinf(df_denom):
+                # the limit of the F distribution, for which scipy returns nan
+                self.pvalue = stats.chi2.sf(df_num * F, df_num)
+            else:
+                self.pvalue = fdist.sf(F, df_num, df_denom)
         elif t is not None:
             self.distribution = "t"
             self.tvalue = t
@@ -110,9 +119,12 @@ class ContrastResults:
             self.statistic = None
             self.pvalue = np.nan
 
-        # cleanup
-        # should we return python scalar?
+        # a float for a scalar statistic, otherwise 1-d also with one element
         self.pvalue = np.squeeze(self.pvalue)
+        if np.ndim(self.statistic) == np.ndim(self.pvalue) == 0:
+            self.pvalue = float(self.pvalue)
+        else:
+            self.pvalue = np.atleast_1d(self.pvalue)
 
         if self.effect is not None:
             self.c_names = [f"c{ii:d}" for ii in range(len(self.effect))]
@@ -312,9 +324,11 @@ class Contrast:
     >>> import statsmodels.api as sm
     >>> from statsmodels.stats.contrast import Contrast
     >>> import numpy as np
-    >>> np.random.seed(54321)
-    >>> X = np.random.standard_normal((40,10))
-    # Get a contrast
+    >>> rng = np.random.default_rng(12345)
+    >>> X = rng.standard_normal((40,10))
+
+    Get a contrast
+
     >>> new_term = np.column_stack((X[:,0], X[:,2]))
     >>> c = Contrast(new_term, X)
     >>> test = [[1] + [0]*9, [0]*2 + [1] + [0]*7]
@@ -325,13 +339,14 @@ class Contrast:
 
     >>> P = np.dot(X, np.linalg.pinv(X))
     >>> resid = np.identity(40) - P
-    >>> noise = np.dot(resid,np.random.standard_normal((40,5)))
+    >>> noise = np.dot(resid, rng.standard_normal((40,5)))
     >>> new_term2 = np.column_stack((noise,X[:,2]))
     >>> c2 = Contrast(new_term2, X)
-    >>> print(c2.contrast_matrix)
-    [ -1.26424750e-16   8.59467391e-17   1.56384718e-01  -2.60875560e-17
-    -7.77260726e-17  -8.41929574e-18  -7.36359622e-17  -1.39760860e-16
-    1.82976904e-16  -3.75277947e-18]
+    >>> print(np.abs(c2.contrast_matrix).round(2))
+    [0.   0.   0.15 0.   0.   0.   0.   0.   0.   0.  ]
+
+    The noise columns are orthogonal to ``X``, so only the contrast for
+    ``X[:, 2]`` remains. Its sign and scale are arbitrary.
 
     Get another contrast
 
@@ -384,9 +399,6 @@ class Contrast:
             self.rank = self._contrast_matrix.shape[1]
         except IndexError:
             self.rank = 1
-
-
-# TODO: fix docstring after usage is settled
 
 
 def contrastfromcols(L, D, pseudo=None):
@@ -769,6 +781,35 @@ def _embed_constraints(contrasts, k_params, idx_start):
     return c
 
 
+def _get_formula_param_offset(result, model_spec):
+    """
+    Position of the first formula column among the parameters
+
+    Zero-inflated and hurdle models put the parameters of the inflation or
+    zero model in front of the coefficients of the formula's columns. The term
+    slices of the formula start at the first column, not at the first
+    parameter.
+
+    Parameters
+    ----------
+    result : Results instance
+        Results of a model fit with a formula.
+    model_spec : ModelSpec or DesignInfo
+        The model specification of the formula.
+
+    Returns
+    -------
+    int
+        Index of the first column in the parameters, or 0 if the column is
+        not among the model's exog_names.
+    """
+    cols = list(FormulaManager().get_column_names(model_spec))
+    names = list(result.model.exog_names)
+    if cols and cols[0] in names:
+        return names.index(cols[0])
+    return 0
+
+
 def t_test_pairwise(
     result, term_name, method="hs", alpha=0.05, factor_labels=None, ignore=None
 ):
@@ -838,6 +879,11 @@ def t_test_pairwise(
        which returned comparisons that used only part of the interaction
        coefficients. A main effect whose factor also appears in an
        interaction term gives a HypothesisTestWarning.
+
+       Zero-inflated and hurdle models compare the coefficients of the
+       factor's columns. Before, the positions of the columns were taken as
+       positions in the parameters, which start with those of the inflation
+       or zero model. MixedLM results raised.
     """
     if ignore is not None:
         bool_like(ignore, "ignore")
@@ -847,7 +893,7 @@ def t_test_pairwise(
             "removed after statsmodels 0.18 is released. Remove ignore "
             "from the call to silence this warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     mgr = FormulaManager()
@@ -861,6 +907,7 @@ def t_test_pairwise(
     term_idx = term_names.index(term_name)
     term = model_spec.terms[term_idx]
     idx_start = model_spec.term_slices[term].start
+    idx_start += _get_formula_param_offset(result, model_spec)
     if len(term.factors) > 1:
         raise ValueError(
             f"interaction effects are not supported: {term_name!r} is an "
@@ -881,7 +928,7 @@ def t_test_pairwise(
             "coding, they compare the levels at the reference levels of the "
             "other factors.",
             HypothesisTestWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     cat = mgr.get_factor_categories(factor, model_spec)
     # cat = model_spec.encoder_state[factor][1]["categories"]
@@ -897,7 +944,8 @@ def t_test_pairwise(
     k_level = len(cat)
     cm = mgr.get_contrast_matrix(term, factor, model_spec)
 
-    k_params = len(result.params)
+    # MixedLM t_test takes the fixed effects only and pads the variances
+    k_params = getattr(result, "k_fe", len(result.params))
     labels = _get_pairs_labels(k_level, cat)
 
     c_all_pairs = -_contrast_allpairs(k_level)
@@ -952,6 +1000,7 @@ def _offset_constraint(r_matrix, params_est, params_alt):
     return diff_est - diff_alt
 
 
+@_returns_python_scalars
 def wald_test_noncent(params, r_matrix, value, results, diff=None, joint=True):
     """
     Noncentrality parameter for a wald test in model results
@@ -1006,6 +1055,7 @@ def wald_test_noncent(params, r_matrix, value, results, diff=None, joint=True):
     return nc
 
 
+@_returns_python_scalars
 def wald_test_noncent_generic(
     params, r_matrix, value, cov_params, diff=None, joint=True
 ):

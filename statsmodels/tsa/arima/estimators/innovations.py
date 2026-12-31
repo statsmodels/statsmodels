@@ -9,17 +9,18 @@ import warnings
 
 import numpy as np
 from scipy.linalg import toeplitz
-from scipy.optimize import minimize
+from scipy.optimize import OptimizeResult, minimize
 
-from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import int_like
-from statsmodels.tools.validation.validation import _check_complex
-from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
-from statsmodels.tsa.arima.estimators.hannan_rissanen import (
-    _validate_fixed_params,
-    hannan_rissanen,
+from statsmodels.tools._validation import int_like
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
 )
+from statsmodels.tools.tools import Bunch
+from statsmodels.tsa.arima.estimators._base import ARMAEstimationResult
+from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
 from statsmodels.tsa.innovations import arma_innovations
@@ -321,13 +322,22 @@ def innovations_mle(
         MA polynomial must be invertible. If not provided, default starting
         parameters are computed using the Hannan-Rissanen method.
     minimize_kwargs : dict, optional
-        Arguments to pass to scipy.optimize.minimize.
+        Arguments to pass to scipy.optimize.minimize. The default ``maxiter``
+        in its ``options`` is 100.
+
+        .. versionchanged:: 0.16.0
+
+           The dictionary and its ``options`` are not changed. ``options``
+           with ``maxiter=100`` was added to them.
     fixed_params : dict, optional
         Dictionary of parameter names and fixed values. Keys must be valid
-        AR or MA parameter names as returned by
-        ``SARIMAXSpecification.param_names`` (e.g., ``{"ar.L1": 0.5}``).
-        ``sigma2`` may not be fixed. Default is None, which fixes no
+        parameter names as returned by ``SARIMAXSpecification.param_names``
+        (e.g., ``{"ar.L1": 0.5}``). Default is None, which fixes no
         parameters.
+
+        .. versionchanged:: 0.16.0
+
+           ``sigma2`` can be fixed. It was an invalid name before.
 
     Returns
     -------
@@ -376,6 +386,11 @@ def innovations_mle(
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+    .. versionchanged:: 0.16.0
+
+       A ``ConvergenceWarning`` is given when the optimizer does not report
+       success.
+
     References
     ----------
     .. [1] Brockwell, Peter J., and Richard A. Davis. 2016.
@@ -391,7 +406,8 @@ def innovations_mle(
     )
     endog = spec.endog
 
-    fixed_params = _validate_fixed_params(fixed_params, spec.param_names)
+    fixed_params = {} if fixed_params is None else fixed_params
+    spec.validate_fixed_params(fixed_params)
     param_names = spec.param_names
     fixed_ix = np.array(
         [i for i, name in enumerate(param_names) if name in fixed_params],
@@ -409,7 +425,7 @@ def innovations_mle(
             " eliminate integration prior to ARMA parameter"
             " estimation.",
             SpecificationWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         endog = diff(
             endog,
@@ -500,15 +516,36 @@ def innovations_mle(
     # Untransform the starting parameters, retaining only the free indices
     unconstrained_start_params = spec.unconstrain_params(start_params)[free_ix]
 
-    # Perform the minimization
-    if minimize_kwargs is None:
-        minimize_kwargs = {}
-    if "options" not in minimize_kwargs:
-        minimize_kwargs["options"] = {}
+    # Perform the minimization. Copies, so that the default maxiter does not
+    # change the dictionaries of the caller
+    minimize_kwargs = {} if minimize_kwargs is None else dict(minimize_kwargs)
+    options = minimize_kwargs.get("options")
+    minimize_kwargs["options"] = {} if options is None else dict(options)
     minimize_kwargs["options"].setdefault("maxiter", 100)
-    minimize_results = minimize(obj, unconstrained_start_params, **minimize_kwargs)
-
-    # TODO: show warning if convergence failed.
+    if len(free_ix) > 0:
+        minimize_results = minimize(
+            obj, unconstrained_start_params, **minimize_kwargs
+        )
+    else:
+        # All parameters are fixed, so there is nothing to minimize
+        minimize_results = OptimizeResult(
+            x=np.zeros(0),
+            fun=obj(np.zeros(0)),
+            success=True,
+            status=0,
+            message="All parameters are fixed.",
+            nit=0,
+            nfev=1,
+        )
+    if not minimize_results.success:
+        warnings.warn(
+            "Maximum likelihood optimization failed to converge:"
+            f" {minimize_results.message} Check"
+            " `other_results.minimize_results`, or increase `maxiter` in"
+            ' `minimize_kwargs["options"]`.',
+            ConvergenceWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
     # Reverse the transformation to get the optimal parameters
     full = np.zeros(len(param_names))

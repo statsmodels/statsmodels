@@ -8,7 +8,7 @@ License: BSD-3
 
 import numpy as np
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
 
 from .copulas import Copula
 
@@ -110,7 +110,6 @@ class ExtremeValueCopula(Copula):
             raise ValueError("Only bivariate EV copulas are available.")
 
     def _handle_args(self, args):
-        # TODO: how to we handle non-tuple args? two we allow single values?
         # Model fit might give an args that can be empty
         if isinstance(args, np.ndarray):
             args = tuple(args)  # handles empty arrays, unpacks otherwise

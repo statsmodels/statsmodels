@@ -1,0 +1,9 @@
+- ``combine_effects``, ``effectsize_smd`` and ``effectsize_2proportions`` in
+  ``statsmodels.stats.meta_analysis``, and ``ttost_paired``, match Series and
+  DataFrame inputs by label (see :ref:`labelled_inputs`). pandas aligned them:
+  ``combine_effects`` returned a mean effect of 0 with ``method_re="dl"`` and
+  raised by default for a ``variance`` with other labels than ``effect`` or a
+  default index, and mixed the rows of ``summary_frame`` for labels in another
+  order; ``effectsize_smd`` and ``ttost_paired`` returned nan for other labels
+  or a default index next to labels, and ``effectsize_2proportions`` raised for
+  labels that were not identical. :pr:`12441`

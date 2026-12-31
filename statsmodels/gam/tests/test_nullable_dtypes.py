@@ -64,7 +64,8 @@ def test_smoother(nullable_dtype, smoother):
 def test_smoother_missing(nullable_dtype):
     _, _, x_smooth = _data()
     x_smooth.iloc[[4, 9], 0] = np.nan
-    # the knots and the basis columns of the variable with NaN are NaN
+    # the knots of the variable with NaN are those of its valid values, and
+    # its basis columns are NaN in the rows with NaN
     expected = SMOOTHERS["BSplines"](x_smooth)
     result = SMOOTHERS["BSplines"](x_smooth.astype(nullable_dtype))
     assert_allclose(result.basis, expected.basis, rtol=1e-12)

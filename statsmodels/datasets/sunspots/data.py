@@ -46,7 +46,6 @@ def load_pandas():
     is no exog attribute defined.
     """
     data = _get_data()
-    # TODO: time series
     endog = data.set_index("YEAR")["SUNACTIVITY"]
     dataset = du.Dataset(data=data, names=list(data.columns),
                          endog=endog, endog_name="SUNACTIVITY")

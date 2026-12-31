@@ -217,10 +217,7 @@ def test_fit():
             assert_allclose(res2.standardized_forecasts_error,
                             res.standardized_forecasts_error)
 
-    options_filter_only = [
-        "memory_no_predicted", "memory_no_gain", "memory_no_smoothing",
-        "memory_conserve"]
-    for option in options_filter_only[2:]:
+    for option in ["memory_no_smoothing", "memory_conserve"]:
         mod.ssm.set_conserve_memory(0)
         setattr(mod.ssm, option, True)
         res2 = mod.fit(res.params, disp=False)
@@ -229,17 +226,12 @@ def test_fit():
         assert_(res2.smoothed_state is None)
 
         # Specific checks for each type
-        if option in ["memory_no_predicted", "memory_conserve"]:
+        if option == "memory_conserve":
             assert_(res2.predicted_state_cov is None)
-            if option == "memory_no_predicted":
-                assert_(res2.predicted_state is None)
+            assert_(res2.filter_results._kalman_gain is None)
         else:
             assert_allclose(res2.predicted_state, res.predicted_state)
             assert_allclose(res2.predicted_state_cov, res.predicted_state_cov)
-
-        if option in ["memory_no_gain", "memory_conserve"]:
-            assert_(res2.filter_results._kalman_gain is None)
-        else:
             assert_allclose(res2.filter_results.kalman_gain,
                             res.filter_results.kalman_gain)
 

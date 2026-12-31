@@ -1,0 +1,5 @@
+- ``LeastSquares.rho``, ``Logit.cdf``, ``Logit.pdf``, ``Probit.pdf``, the
+  inverse generators of the independence and Frank copulas and the mean
+  differences of ``tukeyhsd`` wrapped around for small integer types.
+  ``Probit.cdf`` had single precision for ``int8`` and ``int16``. Integers are
+  converted to double first. :pr:`12520`

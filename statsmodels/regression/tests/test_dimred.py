@@ -514,3 +514,30 @@ def test_sir_regularized_slice_n():
     # n_slice is the *count* of slices, i.e., nobs // slice_n
     assert model.n_slice == n // 30
     assert len(model._slice_props) == n // 30
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+@pytest.mark.parametrize(
+    "model_class, method, kwargs",
+    [
+        (SlicedInverseReg, "fit", {}),
+        (
+            SlicedInverseReg,
+            "fit_regularized",
+            {"ndim": 1, "pen_mat": np.eye(3), "maxiter": 20},
+        ),
+        (SAVE, "fit", {}),
+    ],
+    ids=["sir", "sir_regularized", "save"],
+)
+def test_slice_n_numpy_int_scalar(model_class, method, kwargs, int_type):
+    # A NumPy integer slice_n kept its dtype when the number of observations
+    # was divided by it. With 300 observations int8 and uint8 overflowed
+    rng = np.random.default_rng(5)
+    exog = rng.standard_normal((300, 3))
+    endog = exog[:, 0] + 0.5 * exog[:, 1] ** 2 + 0.1 * rng.standard_normal(300)
+    expected = getattr(model_class(endog, exog), method)(slice_n=20, **kwargs)
+    res = getattr(model_class(endog, exog), method)(slice_n=int_type(20), **kwargs)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    if method == "fit":
+        assert_allclose(res.eigs, expected.eigs, rtol=1e-12)

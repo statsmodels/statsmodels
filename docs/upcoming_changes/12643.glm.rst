@@ -1,0 +1,5 @@
+- ``GLM.fit`` with a gradient optimizer, e.g. ``method="bfgs"``, returned
+  standard errors that were wrong by a factor of ``1 / sqrt(scale)`` if it
+  warned that inverting the Hessian failed and used the covariance from the
+  optimizer. Only families with an estimated or fixed scale other than 1 were
+  affected. :pr:`12643`

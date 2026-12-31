@@ -1,0 +1,5 @@
+- The standard errors and confidence intervals of ``get_prediction`` for the
+  mean of the truncated and hurdle count models use the delta method. They
+  were those of ``exp(x'b)``, which is not the mean of these models. For
+  ``HurdleCountModel``, those of ``which="linear"`` use the covariance of the
+  count model instead of the zero model. :pr:`12535`

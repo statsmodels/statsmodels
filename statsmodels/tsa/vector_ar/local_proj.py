@@ -15,7 +15,7 @@ from scipy import stats
 
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
     array_like,
     int_like,
     is_int_like,

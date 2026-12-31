@@ -1,0 +1,5 @@
+- With pandas data, ``results.predict()`` without ``exog`` is a Series or
+  DataFrame with the row labels of the data, as ``results.predict(exog)``. It
+  was an array, except for ``MNLogit`` and time series models. Use ``iloc`` to
+  select by position, or ``np.asarray(results.predict())`` for the array.
+  :pr:`12617`

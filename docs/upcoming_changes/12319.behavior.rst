@@ -1,0 +1,7 @@
+- ``GLMGam.select_penweight`` with the default ``method="basinhopping"``
+  returns the penalty weights with the smallest criterion of all the fits it
+  made. Before, it could return weights with a larger criterion than weights it
+  had already fit, without a warning, because
+  ``scipy.optimize.basinhopping`` keeps the result of a local minimization only
+  if the minimizer reports success. The selected weights change in those
+  cases. :pr:`12319`

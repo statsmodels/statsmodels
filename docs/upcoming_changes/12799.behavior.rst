@@ -1,0 +1,3 @@
+- ``recursive_olsresiduals`` and ``linear_harvey_collier`` are accurate for
+  large or nearly collinear regressors. For a model of the Longley data, the
+  Harvey-Collier statistic was -0.567 instead of -1.359. :pr:`12799`

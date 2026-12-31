@@ -1,0 +1,3 @@
+- ``ci_pvalues`` of ``UECMResults`` uses the Student t distribution if ``use_t``
+  is True. It always used the normal distribution. ``ci_summary`` uses
+  ``alpha`` for its intervals, which were always 95% intervals. :pr:`12686`

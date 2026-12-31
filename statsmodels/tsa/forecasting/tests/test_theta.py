@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels.datasets import macrodata
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tsa.forecasting.theta import ThetaModel
 from statsmodels.tsa.seasonal import seasonal_decompose
@@ -374,11 +375,10 @@ def test_seasonality_test_decision(difference, reject):
     # The data are deseasonalized only if the period-th autocorrelation is
     # significant at 10%, using the differences if difference is True
     rng = np.random.default_rng([20261120, 5])
-    y = 100 + np.cumsum(rng.standard_normal(NOBS))
-    x = np.diff(y) if difference else y
-    rho = acf(x, nlags=PERIOD, fft=True)
-    stat = x.shape[0] * rho[-1] ** 2 / np.sum(rho[:-1] ** 2)
-    assert bool(stat > stats.chi2.ppf(0.9, 1)) is reject
+    # Differencing halves this pattern and amplifies the noise, so that it is
+    # significant in the levels but not in the differences
+    y = 100 + 1.25 * np.sin(2 * np.pi * np.arange(NOBS) / PERIOD)
+    y += rng.standard_normal(NOBS)
 
     mod = ThetaModel(y, period=PERIOD, difference=difference, method="additive")
     res = mod.fit()
@@ -391,6 +391,44 @@ def test_seasonality_test_decision(difference, reject):
     else:
         # Not deseasonalized, so the additive seasonal component is zero
         assert_allclose(season, np.zeros(PERIOD))
+
+
+@pytest.mark.parametrize(
+    "y, reject",
+    [
+        # Statistic 3.38, but 2.16 if the sum includes the seasonal lag
+        ([3, 1, 7, 4, 4, 7, 1, 1, 5, 3, 7, 5], True),
+        # Statistic 2.13, but 3.47 if the sum leaves out the lag before it, and
+        # 2.81 if the squares are not doubled
+        ([5, 9, 7, 1, 9, 4, 2, 7, 3, 4, 9, 4, 8, 9, 5, 9], False),
+        # Statistic 1.50, but 4.70 without the leading 1
+        ([9, 11, 9, 10, 12, 11, 13, 13, 13, 12, 10, 9], False),
+    ],
+)
+def test_seasonality_test_statistic(y, reject):
+    # The critical value is 2.71. Each series gets the other decision if the
+    # variance (1 + 2 * (r[1]^2 + r[2]^2 + r[3]^2)) / n is changed as described
+    res = ThetaModel(np.array(y, dtype=float), period=4, method="additive").fit()
+    seasonal = res.forecast_components(4)["seasonal"]
+    assert bool(np.any(seasonal != 0)) is reject
+
+
+def test_seasonality_test_uses_bartlett_variance():
+    # The seasonally adjusted US unemployment rate, 1969Q1-1979Q4, is strongly
+    # autocorrelated but has no significant autocorrelation at lag 4. The test
+    # is the one of forecast::thetaf in R, which does not deseasonalize if
+    # abs(r[m]) / sqrt((1 + 2 * sum(r[-m]^2)) / n) <= qnorm(0.95)
+    data = macrodata.load_pandas().data
+    y = data.loc[data.year.between(1969, 1979), "unemp"].to_numpy()
+    _, confint = acf(
+        y, nlags=4, alpha=0.1, bartlett_confint=True, result_object=False
+    )
+    assert confint[4, 0] < 0 < confint[4, 1]
+
+    res = ThetaModel(y, period=4).fit()
+    assert_allclose(res.forecast_components(4)["seasonal"], np.ones(4))
+    expected = ThetaModel(y, deseasonalize=False).fit().forecast(4)
+    assert_allclose(res.forecast(4), expected)
 
 
 # list and tuple are left out: ThetaModel.fit raises AttributeError for them
@@ -685,3 +723,10 @@ def test_summary_parameter_table(use_mle):
     assert_allclose(values, res.params.to_numpy(), rtol=5e-4)
     digits = [len(row[1].replace("-", "").replace(".", "").lstrip("0")) for row in rows]
     assert max(digits) <= 4
+
+
+@pytest.mark.parametrize("use_mle", [True, False])
+def test_sigma2_is_python_float(use_mle):
+    y = np.random.default_rng(0).normal(size=60).cumsum() + 50
+    res = ThetaModel(y, period=4, deseasonalize=False).fit(use_mle=use_mle)
+    assert type(res.sigma2) is float

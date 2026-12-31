@@ -1,0 +1,6 @@
+- The keys of ``exog_values`` in ``NominalGEEResults.plot_distribution`` are the
+  full names of the covariates, such as ``C(g)[T.b]``. The names were cut at the
+  first ``[``, so the dummy variables of a categorical term could not be set by
+  name, and ``C(g)`` set only the first one, which gave a wrong plot. A cut name
+  that several covariates share now raises a ``ValueError``.
+  :issue:`12623`, :pr:`12624`

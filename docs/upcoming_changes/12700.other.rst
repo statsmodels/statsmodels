@@ -1,0 +1,3 @@
+- ``summary_col`` supports the results of ``MNLogit`` and
+  ``ConditionalMNLogit``, with one column for each category except the
+  reference category. It raised a ``ValueError``. :pr:`12700`

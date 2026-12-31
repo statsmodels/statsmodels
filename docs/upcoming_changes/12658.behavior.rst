@@ -1,0 +1,6 @@
+- With pandas data, the results of ``PHReg``, ``VECM`` and ``SVAR`` are Series
+  or DataFrames with the row labels of the data or the names of the parameters
+  and variables. They were arrays. Use ``iloc`` to select by position, and
+  ``np.asarray(res.A)[res.A_mask]`` for the estimated entries of ``A`` in
+  ``SVAR``. The results are wrapped, so that ``isinstance`` with the results
+  class is False. :pr:`12658`

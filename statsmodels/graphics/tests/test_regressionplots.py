@@ -497,6 +497,33 @@ def test_plot_partregress_grid_content(
         assert_allclose(line[:, 1], beta[col] * line[:, 0], rtol=1e-7, atol=1e-10)
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("model", ["wls", "gls", "glsar", "offset"])
+def test_plot_partregress_grid_slopes(reg_data, close_figures, model):
+    # The slopes are the coefficients of the model
+    d = reg_data
+    nobs = d.endog.shape[0]
+    if model == "wls":
+        res = sm.WLS(d.endog, d.exog, weights=np.linspace(0.1, 4, nobs)).fit()
+    elif model == "gls":
+        distance = np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+        res = sm.GLS(d.endog, d.exog, sigma=0.8**distance).fit()
+    elif model == "glsar":
+        res = sm.GLSAR(d.endog, d.exog, rho=0.6).fit()
+    else:
+        res = sm.OLS(d.endog, d.exog, offset=d.exog[:, 1] ** 2).fit()
+    ols_params = sm.OLS(d.endog, d.exog).fit().params
+    assert np.all(np.abs(res.params / ols_params - 1) > 1e-3)
+    fig = plot_partregress_grid(res)
+    assert len(fig.axes) == d.exog.shape[1]
+    for ax, param in zip(fig.axes, res.params, strict=True):
+        x, y = ax.lines[0].get_xydata().T
+        assert_allclose(x @ y / (x @ x), param, rtol=1e-8)
+        line = ax.lines[1].get_xydata()
+        assert_allclose(line[:, 1], param * line[:, 0], rtol=1e-8, atol=1e-10)
+
+
 def _studentized(exog, y):
     # internally and externally studentized residuals and Cook's distance of
     # an OLS fit, from the textbook formulas
@@ -596,6 +623,32 @@ def test_influence_plot_unavailable_hat_matrix(close_figures):
     large = np.flatnonzero((np.abs(res.resid_pearson) > cutoff) | (leverage > high))
     assert len(large) > 0
     assert [t.get_text() for t in ax.texts] == [str(i) for i in large]
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("plot", [influence_plot, plot_leverage_resid2])
+@pytest.mark.parametrize("model", [sm.OLS, sm.WLS, sm.GLM])
+def test_high_leverage_without_constant(close_figures, model, plot):
+    # The labeled points have a leverage above 2 k / nobs for the k = 2
+    # columns. Without a constant, OLS and WLS used k = 3.
+    rng = np.random.default_rng(20261225)
+    nobs = 40
+    exog = rng.standard_normal((nobs, 2))
+    endog = exog @ np.array([1.0, -0.5]) + rng.standard_normal(nobs)
+    res = model(endog, exog).fit()
+    hat = _ols_hat_diag(exog)
+    # some points are between the two cutoffs
+    assert np.any((hat > 2 * 2 / nobs) & (hat <= 2 * 3 / nobs))
+
+    # alpha is small enough that no residual is large
+    kwargs = {"alpha": 1e-10}
+    if plot is influence_plot:
+        kwargs["external"] = False
+    fig = plot(res, **kwargs)
+
+    large = np.flatnonzero(hat > 2 * 2 / nobs)
+    assert [t.get_text() for t in fig.axes[0].texts] == [str(i) for i in large]
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
@@ -1600,6 +1653,44 @@ def test_plot_partregress_no_other_regressors(close_figures, empty):
     assert ax.get_ylabel() == "e(y | X)"
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("others", [["x2", "x3"], "x2 + x3"], ids=["list", "str"])
+@pytest.mark.parametrize(
+    "missing",
+    [{"y": 3}, {"y": 3, "x1": 5, "x3": 7}, {"y": 3, "x1": 3, "x3": 3}],
+    ids=["endog", "different-rows", "same-row"],
+)
+def test_plot_partregress_formula_missing(close_figures, others, missing):
+    # Formulas use only the rows without missing values in any variable, so
+    # the points and the slope are those of the complete-case regression
+    df = _partregress_frame()
+    for col, row in missing.items():
+        df.iloc[row, df.columns.get_loc(col)] = np.nan
+    complete = df.dropna()
+    cols = ["const", "x2", "x3"]
+    res = plot_partregress(
+        "y", "x1", others, data=df, obs_labels=False, result_object=True
+    )
+    (ax,) = res.fig.axes
+    xres = _ols_resid(complete.x1.to_numpy(), complete[cols].to_numpy())
+    yres = _ols_resid(complete.y.to_numpy(), complete[cols].to_numpy())
+    # The residuals are O(1); atol only guards entries that are rounding noise
+    assert_allclose(
+        ax.lines[0].get_xydata(), np.column_stack([xres, yres]), rtol=1e-7, atol=1e-10
+    )
+    full = complete[["x1"] + cols].to_numpy()
+    beta = np.linalg.lstsq(full, complete.y.to_numpy(), rcond=None)[0]
+    line = ax.lines[1].get_xydata()
+    assert_allclose(line[:, 1], beta[0] * line[:, 0], rtol=1e-7)
+    # The observation labels are the index of the rows used
+    res = plot_partregress("y", "x1", others, data=df, result_object=True)
+    texts = res.fig.axes[0].texts
+    assert [t.get_text() for t in texts] == list(complete.index)
+    for text, x, y in zip(texts, xres, yres, strict=True):
+        assert_allclose(text.xy, [x, y], rtol=1e-7, atol=1e-10)
+
+
 @pytest.mark.matplotlib
 def test_add_ellipse_and_lowess(close_figures):
     from statsmodels.graphics.regressionplots import add_ellipse, add_lowess
@@ -1877,3 +1968,25 @@ def test_plots_pandas_results(pandas_results, close_figures):
         fig_np.axes[0].lines[0].get_xydata(),
         rtol=1e-6,
     )
+
+
+@pytest.mark.matplotlib
+def test_influence_plot_labels_inside(close_figures):
+    # the label of a point close to the right edge was cut off
+    rng = np.random.default_rng(0)
+    exog = np.column_stack([np.ones(40), rng.standard_normal(40)])
+    exog[3, 1] = 8
+    index = [f"a long label {i}" for i in range(40)]
+    endog = Series(exog.sum(1) + rng.standard_normal(40), index=index)
+    exog = DataFrame(exog, index=index, columns=["const", "x"])
+    fig = influence_plot(sm.OLS(endog, exog).fit())
+    fig.canvas.draw()
+    ax = fig.axes[0]
+    labels = {text.get_text(): text for text in ax.texts}
+    assert index[3] in labels
+    for text in labels.values():
+        extent = text.get_window_extent()
+        assert extent.x0 >= 0
+        assert extent.x1 <= fig.bbox.x1
+    # the label ends at the point instead of starting there
+    assert labels[index[3]].get_ha() == "right"

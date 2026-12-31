@@ -6,7 +6,6 @@ from statsmodels.compat.pandas import assert_frame_equal, assert_series_equal
 from statsmodels.compat.python import lrange
 
 import itertools
-import string
 
 import numpy as np
 from numpy.testing import (
@@ -23,21 +22,6 @@ from statsmodels.datasets import longley
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools import tools
 from statsmodels.tools.tools import pinv_extended
-
-
-@pytest.fixture(scope="module")
-def string_var():
-    string_var = [
-        string.ascii_lowercase[0:5],
-        string.ascii_lowercase[5:10],
-        string.ascii_lowercase[10:15],
-        string.ascii_lowercase[15:20],
-        string.ascii_lowercase[20:25],
-    ]
-    string_var *= 5
-    string_var = np.asarray(sorted(string_var))
-    series = pd.Series(string_var, name="string_var")
-    return series
 
 
 @pytest.mark.parametrize(
@@ -244,6 +228,23 @@ class TestTools:
         y, x = tools.drop_missing(_y, _x, axis=axis)
         assert_equal(y, expected_y)
         assert_equal(x, expected_x)
+
+    def test_drop_missing_scalar(self):
+        # a scalar is one observation of one variable
+        assert_array_equal(tools.drop_missing(2.0), [[2.0]])
+        assert tools.drop_missing(np.nan).shape == (0, 1)
+
+    def test_drop_missing_nullable(self, nullable_dtype):
+        data = pd.DataFrame([[1.0, 2.0], [np.nan, 1.0], [3.0, 4.0]])
+        data = data.astype(nullable_dtype)
+        expected = [[1.0, 2.0], [3.0, 4.0]]
+        for result in [tools.drop_missing(data), *tools.drop_missing(data, data)]:
+            assert result.dtype == np.float64
+            assert_array_equal(result, expected)
+
+    def test_drop_missing_none(self):
+        with pytest.raises(TypeError, match="y must be array_like, not None"):
+            tools.drop_missing(None)
 
     @pytest.mark.parametrize("axis", [2, -3])
     def test_drop_missing_axis_out_of_range(self, axis):
