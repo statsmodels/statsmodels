@@ -718,7 +718,8 @@ class TestHoltWintersHeuristicInitialization(CheckHeuristicInitialization):
         # Get trend from 2x4 MA filter
         trend = aust[:20].rolling(4).mean().rolling(2).mean().shift(-2).dropna()
         nobs = 10
-        exog = np.c_[np.ones(nobs), np.arange(nobs) + 1]
+        # The moving average starts in the third period
+        exog = np.c_[np.ones(nobs), np.arange(nobs) + 3]
         desired = np.linalg.pinv(exog).dot(trend[:nobs])
         if not self.mod.trend:
             desired = desired[:1]

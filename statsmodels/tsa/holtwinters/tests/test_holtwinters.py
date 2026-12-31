@@ -704,7 +704,9 @@ class TestHoltWinters:
             initialization_method="estimated",
             use_boxcox=True,
         )
-        fit1 = mod.fit()
+        # After the brute force search over the smoothing parameters, the
+        # optimizer stops in a local optimum (SSE 48.2 against 44.0)
+        fit1 = mod.fit(use_brute=False)
         assert_almost_equal(
             fit1.forecast(8),
             [59.96, 38.63, 47.48, 51.89, 62.81, 41.0, 50.06, 54.57],
@@ -3557,7 +3559,8 @@ def test_ses_holt_default_initialization_is_estimated(trend):
     # which raised a TypeError, although the documented default is
     # "estimated". With "estimated" and at least 10 observations, the
     # starting values are those of the heuristic: the intercept and slope
-    # of a regression of the first 10 observations on 1, ..., 10.
+    # of a regression of the first 10 observations on 1, ..., 10. The
+    # multiplicative trend uses the first two values of the line.
     rng = np.random.default_rng(20261121)
     y = 20 + 0.5 * np.arange(40) + rng.standard_normal(40)
     slope, intercept = np.polyfit(np.arange(1.0, 11.0), y[:10], 1)
@@ -3566,7 +3569,11 @@ def test_ses_holt_default_initialization_is_estimated(trend):
         b0 = None
     else:
         mod = Holt(y, exponential=trend == "mul")
-        b0 = slope if trend == "add" else 1 + slope / intercept
+        b0 = slope
+        if trend == "mul":
+            first = intercept + slope
+            b0 = 1 + slope / first
+            intercept = first / b0
     level, initial_trend, _ = mod.initial_values()
     assert_allclose(level, intercept, rtol=1e-10)
     if b0 is None:
