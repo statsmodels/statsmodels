@@ -4,6 +4,7 @@ criteria for misspecified models in statsmodels.base._parameter_inference,
 through the results methods of GLM and of the discrete models.
 """
 
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -21,6 +22,7 @@ from statsmodels.discrete.discrete_model import (
 )
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
+import statsmodels.genmod.tests.results as genmod_results
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.tools.numdiff import approx_fprime, approx_hess3
 from statsmodels.tools.tools import add_constant
@@ -145,6 +147,57 @@ def test_score_test_probit_observed(route, observed):
         assert_allclose(st.statistic, RAO_PROBIT_EIM[0], rtol=1e-6)
         assert_allclose(st.pvalue, RAO_PROBIT_EIM[1], rtol=1e-6)
     assert_equal(st.k_constraint, 2)
+
+
+# Score tests in R 4.6.2 for adding ptl, ht and ui to age, lwt and smoke in the
+# birth weight data, from stats/tests/results/generate_results_score_moment_tests.R
+# "separate" is statmod::glm.scoretest, "centered" survey::svyscoretest,
+# "uncentered" mmmgee::mmmgee.test with one observation per cluster, and "observed"
+# uses the numerical Hessian of the log-likelihood.
+RESULTS_LBW_SCORE = {
+    "poisson": {
+        "separate": [-0.646810000774622, -1.48566594275162, -0.476080198986076],
+        "centered": (2.34780057564988, 0.503425483420878),
+        "uncentered": (2.33117644362523, 0.506574652519414),
+    },
+    "probit": {
+        "separate": [2.14668099856216, 2.8654365872824, 1.8415867913519],
+        "centered": (11.5603991899499, 0.00905127660509935),
+        "uncentered": (10.9486423943901, 0.012006851921916),
+        "observed": 14.0899924683913,
+    },
+}
+
+
+@pytest.mark.parametrize("case", ["poisson", "probit"])
+def test_score_test_options_r(case):
+    path = Path(genmod_results.__file__).parent / "stata_lbw_glm.csv"
+    data = pd.read_csv(path)
+    exog = add_constant(data[["age", "lwt", "smoke"]])
+    extra = data[["ptl", "ht", "ui"]]
+    if case == "poisson":
+        mod = GLM(data["ftv"], exog, family=families.Poisson())
+    else:
+        family = families.Binomial(link=families.links.Probit())
+        mod = GLM(data["low"], exog, family=family)
+    res = mod.fit(tol=1e-14)
+    expected = RESULTS_LBW_SCORE[case]
+
+    # the functions in R use the expected information
+    st = res.score_test(exog_extra=extra, hypothesis="separate", observed=False)
+    # rtol: glm in R uses the weights of the iteration before the last
+    assert_allclose(st.statistic[-3:], expected["separate"], rtol=5e-7)
+    assert_allclose(
+        st.pvalue[-3:], 2 * stats.norm.sf(np.abs(expected["separate"])), rtol=5e-6
+    )
+    for demean, key in [(True, "centered"), (False, "uncentered")]:
+        st = res.score_test(
+            exog_extra=extra, cov_type="HC0", demean=demean, observed=False
+        )
+        assert_allclose((st.statistic, st.pvalue), expected[key], rtol=1e-9)
+    if case == "probit":
+        st = res.score_test(exog_extra=extra, observed=True)
+        assert_allclose(st.statistic, expected["observed"], rtol=1e-8)
 
 
 def test_score_test_gaussian_closed_form():

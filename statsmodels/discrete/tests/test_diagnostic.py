@@ -5,6 +5,7 @@ Author: Josef Perktold
 """
 
 from itertools import pairwise
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -15,10 +16,12 @@ from scipy import stats
 
 from statsmodels.datasets import cpunish
 import statsmodels.discrete._diagnostics_count as dia
+from statsmodels.discrete.count_model import ZeroInflatedPoisson
 from statsmodels.discrete.diagnostic import CountDiagnostic, PoissonDiagnostic
 from statsmodels.discrete.discrete_model import NegativeBinomial, Poisson
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
+import statsmodels.genmod.tests.results as genmod_results
 from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import (
     InvalidTestWarning,
@@ -820,6 +823,118 @@ def test_poisson_diagnostic_dispersion(zi_poisson):
     expected = dia.test_poisson_dispersion(res)
     assert_allclose(out.statistic, expected.statistic, rtol=1e-12)
     assert_allclose(out.pvalue, expected.pvalue, rtol=1e-12)
+
+
+@pytest.fixture(scope="module")
+def lbw_visits():
+    # physician visits in the birth weight data of Hosmer and Lemeshow. The
+    # reference values are from results/generate_results_count_diagnostics.R,
+    # R 4.6.2
+    path = Path(genmod_results.__file__).parent / "stata_lbw_glm.csv"
+    data = pd.read_csv(path)
+    exog = add_constant(data[["age", "lwt", "smoke"]]).to_numpy()
+    endog = data["ftv"].to_numpy()
+    return endog, exog, Poisson(endog, exog).fit(disp=0)
+
+
+@pytest.mark.parametrize(
+    "test",
+    [
+        dia.test_poisson_zeroinflation_broek,
+        dia.test_poisson_zeroinflation_jh,
+        dia.test_poisson_zeros,
+    ],
+    ids=["broek", "jh", "zeros"],
+)
+def test_zero_modification_constant_r(lbw_visits, test):
+    # vcdExtra::zero.test, without regressors all three tests are the same
+    endog, _, _ = lbw_visits
+    out = test(Poisson(endog, np.ones(len(endog))).fit(disp=0))
+    if test is dia.test_poisson_zeroinflation_jh:
+        statistic = out.statistic
+    else:
+        # more zeros than expected, zero.test reports the squared statistic
+        assert out.statistic > 0
+        assert_allclose(out.pvalue_smaller, out.pvalue / 2, rtol=1e-12)
+        statistic = out.chi2
+    assert_allclose(statistic, 13.0859788252023, rtol=1e-10)
+    assert_allclose(out.pvalue, 0.000297514329775054, rtol=1e-10)
+
+
+def test_zeroinflation_regressors_r(lbw_visits):
+    # score and expected information of VGAM::zipoisson at the Poisson model,
+    # identity link for the zero-inflation probability
+    endog, exog, res = lbw_visits
+    out = dia.test_poisson_zeroinflation_broek(res)
+    expected = (7.04279760871908, 0.00795846237908481)
+    assert_allclose((out.chi2, out.pvalue_chi2), expected, rtol=1e-9)
+    out = dia.test_poisson_zeroinflation_jh(res)
+    assert_allclose((out.statistic, out.pvalue), expected, rtol=1e-9)
+
+    for columns, expected in [
+        ([0, 3], (10.9877115044994, 0.00411195887436483)),
+        ([0, 3, 1], (16.7552256651296, 0.000793566902802067)),
+    ]:
+        out = dia.test_poisson_zeroinflation_jh(res, exog_infl=exog[:, columns])
+        assert_allclose((out.statistic, out.pvalue), expected, rtol=1e-9)
+        assert out.df == len(columns)
+
+
+def test_poisson_zeros_bootstrap_r(lbw_visits):
+    # Parametric bootstrap as in glmtoolbox::zero.excess, the standard deviation of
+    # the number of zeros minus its estimated expectation, 20000 replications
+    endog, _, res = lbw_visits
+    n_zeros, expected, sd_boot = 100, 88.0069388591973, 3.83131525384154
+    assert_equal((endog == 0).sum(), n_zeros)
+    assert_allclose(np.exp(-res.predict()).sum(), expected, rtol=1e-10)
+    out = dia.test_poisson_zeros(res)
+    # rtol: the simulation error is 0.5%, and the variance in the test is
+    # asymptotic. The naive variance without the effect of the estimated
+    # parameters gives a standard deviation of 6.7.
+    assert_allclose(out.statistic, (n_zeros - expected) / sd_boot, rtol=0.02)
+
+
+def test_dispersion_dean_r(lbw_visits):
+    # Dean B: DCluster::DeanB(alternative="two.sided"). In a model with constant
+    # the sum of the residuals is zero, and Dean A is the same as Dean B.
+    # Dean C is the sum of the dependent variable of the auxiliary regression for
+    # CT nb1 divided by sqrt(2 nobs), and AER::dispersiontest(trafo=1) has the mean
+    # of that variable as its estimate, alpha.
+    endog, _, res = lbw_visits
+    out = dia.test_poisson_dispersion(res)
+    dean_b = (3.05291636080515, 0.00226629094728788)
+    for i in [0, 1]:
+        assert_allclose((out.statistic[i], out.pvalue[i]), dean_b, rtol=1e-9)
+    alpha = 0.329881088514965
+    assert_allclose(out.statistic[2], np.sqrt(len(endog) / 2) * alpha, rtol=1e-9)
+    # dispersiontest(alternative="two.sided"), trafo=2 and trafo=1
+    assert_allclose(
+        out.statistic[3:5], [2.41556847042803, 2.54141441395152], rtol=1e-9
+    )
+    assert_allclose(
+        out.pvalue[3:5], [0.0157106683494407, 0.0110404972594985], rtol=1e-9
+    )
+
+
+@pytest.mark.parametrize("case", ["poisson", "zip"])
+def test_chisquare_prob_r(lbw_visits, case):
+    # Outer product of gradients regression in R with the scores of
+    # sandwich::estfun and the probabilities of stats::dpois and
+    # pscl::zeroinfl, cells 0, 1, 2 and 3 or more
+    endog, exog, res = lbw_visits
+    if case == "poisson":
+        expected, rtol = (11.1915891674051, 0.0107337336441133), 1e-7
+    else:
+        res = ZeroInflatedPoisson(endog, exog, exog[:, [0, 3]]).fit(
+            start_params=np.r_[-1.4, 1.2, res.params], disp=0, maxiter=500
+        )
+        # rtol: the two optimizers agree to about 1e-7 in the parameters
+        expected, rtol = (1.65463268051775, 0.647066630348752), 1e-5
+    probs = res.predict(which="prob", y_values=np.arange(4))
+    probs[:, 3] = 1 - probs[:, :3].sum(1)
+    out = dia.test_chisquare_prob(res, probs)
+    assert_allclose((out.statistic, out.pvalue), expected, rtol=rtol)
+    assert out.df == 3
 
 
 @pytest.mark.parametrize("unwrapped", [False, True], ids=["wrapper", "results"])

@@ -4,6 +4,8 @@ Created on Thu Aug  3 21:08:49 2017
 Author: Josef Perktold
 """
 
+from pathlib import Path
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
@@ -27,6 +29,7 @@ import statsmodels.formula.api as smf
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_estimating_equations import GEE
 from statsmodels.genmod.generalized_linear_model import GLM
+import statsmodels.genmod.tests.results as genmod_results
 from statsmodels.tools import numdiff
 from statsmodels.tools.tools import add_constant
 
@@ -885,6 +888,37 @@ def test_margeff_cov_params_function(overall_margins_results, at):
     )
     assert_allclose(cov, expected, rtol=1e-12)
     assert_allclose(se, np.sqrt(np.diag(expected)), rtol=1e-12)
+
+
+@pytest.mark.parametrize("option", ["dydx", "eyex", "mean"])
+@pytest.mark.parametrize("case", ["poisson", "gamma", "invgauss"])
+def test_glm_freq_weights_marginaleffects(case, option):
+    # R marginaleffects for the data with repeated observations, see
+    # results/generate_results_margins_weights.R
+    results_dir = Path(__file__).parent / "results"
+    results = pd.read_csv(results_dir / "results_margins_weights.csv")
+    results = results[(results["case"] == case) & (results["option"] == option)]
+    path = Path(genmod_results.__file__).parent / "stata_lbw_glm.csv"
+    data = pd.read_csv(path)
+    family = {
+        "poisson": families.Poisson(),
+        "gamma": families.Gamma(families.links.Log()),
+        "invgauss": families.InverseGaussian(families.links.Log()),
+    }[case]
+    endog = data["ftv"] if case == "poisson" else data["bwt"] / 1000
+    exog = add_constant(data[["age", "lwt", "smoke"]])
+    weights = 1 + data["ptl"].to_numpy()
+    res = GLM(endog, exog, family=family, freq_weights=weights).fit(tol=1e-14)
+    kwds = {
+        "dydx": {"dummy": True},
+        "eyex": {"method": "eyex"},
+        "mean": {"at": "mean"},
+    }[option]
+    margins = res.get_margeff(**kwds)
+    k = len(results)
+    # rtol: marginaleffects uses numerical derivatives
+    assert_allclose(margins.margeff[:k], results["effect"], rtol=1e-7)
+    assert_allclose(margins.margeff_se[:k], results["se"], rtol=1e-5)
 
 
 @pytest.mark.thread_unsafe(reason="Monkeypatches statsmodels.tools.numdiff")

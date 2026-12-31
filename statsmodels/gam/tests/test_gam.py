@@ -1017,6 +1017,44 @@ def test_cubic_splines_no_const():
     assert_allclose(res.edf.sum(), res_center.edf.sum(), rtol=1e-10)
 
 
+@pytest.mark.parametrize("constraints", ["center", "no-const"])
+@pytest.mark.parametrize("family", ["gaussian", "poisson"])
+def test_cubic_splines_mgcv(family, constraints):
+    # results/generate_results_cubic_splines_mgcv.R, mgcv 1.9-4 with the same
+    # basis and penalty matrices as paraPen and fixed smoothing parameters
+    results_dir = Path(__file__).parent / "results"
+    data = pd.read_csv(results_dir / "autos.csv")
+    data = data[["city_mpg", "weight", "hp"]].dropna()
+    expected = pd.read_csv(results_dir / "results_cubic_splines_mgcv.csv")
+    if family == "gaussian":
+        fam, sp = Gaussian(), np.array([0.02, 0.5])
+        edf = [5.27004200282, 3.04405723202, 1.2259847708]
+        scale, deviance = 9.01889936479, 1783.30659258
+    else:
+        fam, sp = Poisson(), np.array([0.001, 0.02])
+        edf = [12.7071450913, 7.38863729314, 4.31850779816]
+        scale, deviance = 1, 49.0674268188
+
+    smoother = CubicSplines(
+        data[["weight", "hp"]], df=[10, 8], constraints=constraints
+    )
+    exog = np.ones((len(data), 1))
+    # The penalty matrix in the penalized least squares step is sp times S in
+    # mgcv and 2 alpha times S in GLMGam.
+    mod = GLMGam(
+        data["city_mpg"].to_numpy(), exog, smoother=smoother, alpha=sp / 2, family=fam
+    )
+    res = mod.fit(tol=1e-13, maxiter=200)
+    linpred = res.predict(which="linear")
+    se = np.sqrt(np.einsum("ij,jk,ik->i", mod.exog, res.cov_params(), mod.exog))
+    assert_allclose(linpred, expected[f"{family}_linpred"], rtol=1e-9)
+    assert_allclose(se, expected[f"{family}_se"], rtol=1e-8)
+    k1 = 1 + smoother.smoothers[0].dim_basis
+    edf_res = [res.edf.sum(), res.edf[1:k1].sum(), res.edf[k1:].sum()]
+    assert_allclose(edf_res, edf, rtol=1e-8)
+    assert_allclose([res.scale, res.deviance], [scale, deviance], rtol=1e-9)
+
+
 def test_multivariate_cubic_splines():
     rs = np.random.RandomState(0)
     from statsmodels.gam.smooth_basis import CubicSplines

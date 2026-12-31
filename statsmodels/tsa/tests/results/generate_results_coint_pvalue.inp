@@ -1,0 +1,15 @@
+# Engle-Granger tests in gretl, which uses the p-values of MacKinnon (1996), see
+# tests/test_adfvalues.py. gretl 2023c, run from this directory:
+# gretlcli -b generate_results_coint_pvalue.inp
+open ../../../datasets/macrodata/macrodata.csv --quiet
+logs realcons realgdp realinv realgovt realdpi m1
+coint 2 l_realcons l_realgdp --skip-df
+printf "%.12g %.12g\n", $test, $pvalue
+coint 2 l_realcons l_realgdp l_realinv --skip-df
+printf "%.12g %.12g\n", $test, $pvalue
+coint 2 l_realcons l_realgdp l_realinv l_realgovt --skip-df --ct
+printf "%.12g %.12g\n", $test, $pvalue
+coint 2 l_realcons l_realgdp l_realinv l_realgovt l_realdpi --skip-df
+printf "%.12g %.12g\n", $test, $pvalue
+coint 2 l_realcons l_realgdp l_realinv l_realgovt l_realdpi l_m1 --skip-df --ctt
+printf "%.12g %.12g\n", $test, $pvalue

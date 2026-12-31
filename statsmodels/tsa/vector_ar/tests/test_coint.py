@@ -823,6 +823,22 @@ def test_coint_tables_bool_p_deprecated(func, p):
     assert_allclose(res, COINT_TABLES_N3[func, int(p)], rtol=1e-15)
 
 
+@pytest.mark.parametrize("func, name", [(c_sja, "eigen"), (c_sjt, "trace")])
+@pytest.mark.parametrize("p", [-1, 0, 1])
+def test_coint_tables_doornik(func, name, p):
+    # Gamma approximation of Doornik (1998) in R package tsDyn, for 1 to 12
+    # variables, see results/generate_results_johansen_crit.R. It is independent of
+    # the simulations of MacKinnon, Haug and Michelis.
+    results = pd.read_csv(current_path / "results" / "results_johansen_crit.csv")
+    results = results[(results["type"] == name) & (results["p"] == p)]
+    expected = results[["crit90", "crit95", "crit99"]].to_numpy()
+    crit = np.array([func(n, p) for n in results["n"]])
+    assert crit.shape == (12, 3)
+    # rtol: the approximation has two parameters and is less precise in the tail.
+    for j, rtol in enumerate([0.01, 0.015, 0.025]):
+        assert_allclose(crit[:, j], expected[:, j], rtol=rtol)
+
+
 def test_coint_johansen_bool_det_order_deprecated():
     # det_order=True was used as 1 by coint_johansen and the tables
     endog = np.cumsum(np.random.default_rng(0).standard_normal((100, 2)), axis=0)
