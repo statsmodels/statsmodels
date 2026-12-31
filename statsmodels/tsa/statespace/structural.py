@@ -402,6 +402,19 @@ class UnobservedComponents(MLEModel):
     recursive estimates are available in the results class in the
     `regression_coefficients` attribute.
 
+    **Estimation**
+
+    The loglikelihood can have several local maxima, in particular with a
+    cycle, and `fit` can report convergence at one of them, for example at a
+    solution in which the variance of the cycle is essentially zero. Compare
+    the loglikelihood of fits from several `start_params`. In models with a
+    stochastic level and without a stochastic trend, the default start of the
+    level variance is the variance of an estimate of the level itself, which
+    is far too large for a trending series, so that a smaller value is a
+    natural alternative. The states of a damped cycle are by default
+    initialized as diffuse, and this loglikelihood can have its maximum at a
+    solution without a cycle also when the data have one.
+
     References
     ----------
     .. [1] Durbin, James, and Siem Jan Koopman. 2012.
