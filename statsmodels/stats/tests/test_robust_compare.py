@@ -259,6 +259,56 @@ class TestTrimmedR1:
         with pytest.raises(ValueError, match="transform"):
             tm.ttest_mean(transform="not-a-transform")
 
+    # R PairedData::yuen.t.test and WRS2::winmean, winse with pt, see
+    # results/generate_results_trimmed_mean.R. The columns are the statistic
+    # and the p-value of the trimmed and of the winsorized mean.
+    @pytest.mark.parametrize(
+        "value, alternative, expected",
+        [
+            (
+                0,
+                "two-sided",
+                (3.71157981694944, 0.00189544440273015)
+                + (4.09028355919073, 0.000853778944419479),
+            ),
+            (
+                0,
+                "larger",
+                (3.71157981694944, 0.000947722201365075)
+                + (4.09028355919073, 0.00042688947220974),
+            ),
+            (
+                0,
+                "smaller",
+                (3.71157981694944, 0.999052277798635)
+                + (4.09028355919073, 0.99957311052779),
+            ),
+            (
+                250,
+                "two-sided",
+                (1.00402502428979, 0.330310223286993)
+                + (1.40042520308441, 0.180479900419477),
+            ),
+            (
+                250,
+                "larger",
+                (1.00402502428979, 0.165155111643497)
+                + (1.40042520308441, 0.0902399502097385),
+            ),
+            (
+                250,
+                "smaller",
+                (1.00402502428979, 0.834844888356503)
+                + (1.40042520308441, 0.909760049790261),
+            ),
+        ],
+    )
+    def test_ttest_mean_r(self, value, alternative, expected):
+        res_t = self.tm.ttest_mean(value, "trimmed", alternative)
+        res_w = self.tm.ttest_mean(value, "winsorized", alternative)
+        assert_allclose([*res_t[:2], *res_w[:2]], expected, rtol=1e-12)
+        assert_equal([res_t[2], res_w[2]], [16, 16])
+
     def test_other(self):
         tm = self.tm
         tm2 = tm.reset_fraction(0.0)
