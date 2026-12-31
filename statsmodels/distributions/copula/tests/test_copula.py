@@ -8,6 +8,8 @@ License: BSD-3
 
 from statsmodels.compat.pytest import pytest_warns
 
+import json
+from pathlib import Path
 from unittest import mock
 import warnings
 
@@ -16,6 +18,7 @@ from numpy.testing import assert_allclose, assert_array_almost_equal
 import pytest
 from scipy import stats
 
+from statsmodels.datasets import macrodata
 from statsmodels.distributions.copula.archimedean import (
     ArchimedeanCopula,
     ClaytonCopula,
@@ -45,6 +48,11 @@ from statsmodels.distributions.tools import (
 from statsmodels.tools.numdiff import approx_fprime_cs, approx_hess
 
 uniform = stats.uniform
+
+# see results/generate_results_copula.R
+RESULTS_R = json.loads(
+    (Path(__file__).parent / "results" / "results_copula_r.json").read_text()
+)
 
 
 ev_list = [
@@ -1812,6 +1820,55 @@ def test_copula_fit_corr_param_average_tau(k_dim):
     assert_allclose(res, np.mean(taus), rtol=1e-12)
 
 
+def _macro_growth():
+    data = macrodata.load_pandas().data[["realcons", "realinv", "realgdp"]]
+    return 100 * np.diff(np.log(data.to_numpy()), axis=0)
+
+
+COPULAS = {
+    "clayton": ClaytonCopula,
+    "frank": FrankCopula,
+    "gumbel": GumbelCopula,
+    "gaussian": GaussianCopula,
+}
+
+
+@pytest.mark.parametrize("name", RESULTS_R["fit_2d"])
+def test_fit_corr_param_r(name):
+    # R copula: fitCopula, method="itau"
+    res = COPULAS[name]().fit_corr_param(_macro_growth()[:, :2])
+    # tau is inverted numerically for Frank
+    assert_allclose(res, RESULTS_R["fit_2d"][name], rtol=1e-8)
+
+
+@pytest.mark.parametrize("name", RESULTS_R["fit_2d_negative"])
+def test_fit_corr_param_negative_r(name):
+    # real gdp growth and change of the unemployment rate, which has ties
+    unemp = macrodata.load_pandas().data["unemp"].to_numpy()
+    data = np.column_stack([_macro_growth()[:, 2], np.diff(unemp)])
+    res = COPULAS[name]().fit_corr_param(data)
+    assert_allclose(res, RESULTS_R["fit_2d_negative"][name], rtol=1e-8)
+
+
+@pytest.mark.parametrize("name", RESULTS_R["fit_3d"])
+def test_fit_corr_param_3d_r(name):
+    # R copula: etau, method="tau.mean"
+    res = COPULAS[name](k_dim=3).fit_corr_param(_macro_growth())
+    # etau inverts tau numerically for Frank with a tolerance of 1.2e-4
+    rtol = 1e-4 if name == "frank" else 1e-10
+    assert_allclose(res, RESULTS_R["fit_3d"][name], rtol=rtol)
+
+
+@pytest.mark.parametrize("name", RESULTS_R["fit_3d_mean_theta"])
+def test_fit_corr_param_3d_mean_theta_r(name):
+    # fitCopula in R averages the parameters of the pairs, fit_corr_param uses
+    # the parameter at the average tau for Archimedean copulas
+    data = _macro_growth()
+    pairs = [(0, 1), (0, 2), (1, 2)]
+    theta = [COPULAS[name]().fit_corr_param(data[:, pair]) for pair in pairs]
+    assert_allclose(np.mean(theta), RESULTS_R["fit_3d_mean_theta"][name], rtol=1e-7)
+
+
 class CheckRvsDim:
     # class to check rvs for larger k_dim
     def test_rvs(self):
@@ -2937,6 +2994,15 @@ def test_student_t_copula_spearmans_rho_reference(corr, df, expected):
     assert_allclose(copula.spearmans_rho(mat), expected, rtol=0, atol=1e-5)
 
 
+@pytest.mark.parametrize("res", RESULTS_R["spearman_t"])
+def test_student_t_copula_spearmans_rho_r(res):
+    # cubature of the conditional t copula, cCopula of R copula
+    copula = StudentTCopula(corr=res["corr"], df=res["df"])
+    # documented accuracy, the error is largest for df = 1
+    atol = 1e-5 if res["df"] < 2 else 1e-6
+    assert_allclose(copula.spearmans_rho(), res["rho"], rtol=0, atol=atol)
+
+
 def test_student_t_copula_spearmans_rho_not_gaussian():
     # the Gaussian formula 6 / pi * arcsin(corr / 2) = 0.48258 is not correct
     # for a small number of degrees of freedom
@@ -3053,6 +3119,19 @@ def test_rvs_kernel_default_kernel_distribution():
     # mean of the beta distribution is x / (1 + bw), the standard error is
     # 0.2 / sqrt(3000) = 0.004
     assert_allclose(krvs.mean(axis=0), x / (1 + bw), atol=0.02)
+
+
+def test_rvs_kernel_empirical_beta_copula_r():
+    # R copula: C.n with smoothing="beta". The draws are from the empirical beta
+    # copula if the sample is ranks / n and the bandwidth is 1 / n
+    n, size = 30, 100_000
+    sample = stats.rankdata(_macro_growth()[:n, :2], axis=0) / n
+    krvs = rvs_kernel(sample, size, bw=1 / n, rng=np.random.default_rng(1))
+    x = np.array(RESULTS_R["empirical_beta"]["x"])
+    cdf = np.array(RESULTS_R["empirical_beta"]["cdf"])
+    freq = np.all(krvs[:, None] <= x, axis=-1).mean(0)
+    # four standard errors of the simulated frequencies, at most 0.0063
+    assert np.all(np.abs(freq - cdf) < 4 * np.sqrt(cdf * (1 - cdf) / size))
 
 
 def test_rvs_kernel_small_bandwidth_stays_near_source():
