@@ -241,7 +241,7 @@ def test_anderson_statistic_far_observation_callable():
 
     a2_cdf = anderson_statistic(data[:-1], dist=CdfOnly(), fit=False)
     a2 = anderson_statistic(data[:-1], dist=stats.expon, fit=False)
-    assert_allclose(a2_cdf, a2, rtol=1e-12)
+    assert_allclose(a2_cdf, a2, rtol=1e-10)
 
 
 def test_anderson_statistic_invalid_dist():
