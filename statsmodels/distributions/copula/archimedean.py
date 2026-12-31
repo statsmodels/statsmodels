@@ -8,8 +8,6 @@ License: BSD-3
 
 from statsmodels.compat.pandas import deprecate_kwarg
 
-import sys
-
 import numpy as np
 from scipy import integrate, optimize, stats
 
@@ -105,6 +103,48 @@ def _tau_frank_expansion(x):
         - x**11 * 691 / 4249941696000
     )
     return tau
+
+
+def _theta_frank_approx(tau):
+    """Explicit approximation to Frank theta from Kendall's tau.
+
+    Rational formula of Barak (2026), maximum relative error
+    1.2e-7 for tau in (-1, 1). Used only as a starting value /
+    bracket centre for the exact numerical inversion in
+    ``FrankCopula.theta_from_tau``; it is not returned directly.
+
+    References
+    ----------
+    Barak, M. (2026). An explicit formula for the Frank copula
+    parameter from Kendall's tau. Zenodo.
+    https://doi.org/10.5281/zenodo.25583682
+    """
+    t = abs(tau)
+    # Horner evaluation of degree-6 numerator/denominator in t.
+    num = 0.0
+    for coeff in (
+        -0.135418091774,
+        1.215609274651,
+        -2.118187901964,
+        0.754406924282,
+        2.138698230576,
+        -2.649317936182,
+        1.0,
+    ):
+        num = num * t + coeff
+    den = 0.0
+    for coeff in (
+        0.622722506298,
+        -0.294655628559,
+        -1.475389574027,
+        2.580288962152,
+        -0.320619705607,
+        -1.649317936182,
+        1.0,
+    ):
+        den = den * t + coeff
+    theta = 9.0 * t / (1.0 - t) * num / den
+    return float(np.copysign(theta, tau))
 
 
 class ArchimedeanCopula(Copula):
@@ -839,22 +879,48 @@ class FrankCopula(ArchimedeanCopula):
         -------
         float
             Copula parameter theta corresponding to `tau`, found
-            numerically by least squares.
+            numerically by Brent's method on ``tau(theta) - tau``,
+            bracketed around the explicit approximation of
+            Barak (2026); see ``_theta_frank_approx``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Replaced ``least_squares`` (whose bounds were the logs of
+           the float extremes, capping |theta| near 709 and giving
+           wrong results for |tau| >~ 0.994) with a bracketed Brent
+           solve seeded by an explicit approximation. Results for
+           extreme tau are now correct, and typical calls are
+           several times faster.
         """
-        MIN_FLOAT_LOG = np.log(sys.float_info.min)
-        MAX_FLOAT_LOG = np.log(sys.float_info.max)
+        tau = _to_float(tau)
+        if tau == 0.0:
+            return 0.0
+        if not -1.0 < tau < 1.0:
+            raise ValueError("tau must be in (-1, 1)")
 
-        def _theta_from_tau(alpha):
-            return self.tau(theta=alpha) - tau
+        seed = _theta_frank_approx(tau)
+        # The approximation's relative error is below 1.25e-7, so a
+        # relative bracket of 1e-6 around it contains the root;
+        # expand defensively if it does not.
+        lo, hi = sorted((seed * (1.0 - 1e-6), seed * (1.0 + 1e-6)))
+        f_lo = self.tau(theta=lo) - tau
+        f_hi = self.tau(theta=hi) - tau
+        while f_lo * f_hi > 0:
+            width = hi - lo
+            lo -= width
+            hi += width
+            f_lo = self.tau(theta=lo) - tau
+            f_hi = self.tau(theta=hi) - tau
 
-        # avoid start=1, because break in tau approximation method
-        start = 0.5 if tau < 0.11 else 2
-
-        result = optimize.least_squares(
-            _theta_from_tau, start, bounds=(MIN_FLOAT_LOG, MAX_FLOAT_LOG)
+        return optimize.brentq(
+            lambda theta: self.tau(theta=theta) - tau,
+            lo,
+            hi,
+            xtol=abs(seed) * 1e-14,
+            rtol=1e-14,
         )
-        theta = result.x[0]
-        return theta
 
 
 class GumbelCopula(ArchimedeanCopula):
