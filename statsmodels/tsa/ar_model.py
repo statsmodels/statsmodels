@@ -544,9 +544,20 @@ class AutoReg(tsa_model.TimeSeriesModel):
         -------
         ndarray
             The score vector evaluated at the parameters.
+
+        Notes
+        -----
+        This is the gradient of ``loglike``, where the variance of the errors is
+        concentrated out, ``x.T @ resid / sigma2`` with
+        ``sigma2 = resid @ resid / nobs``.
+
+        .. versionchanged:: 0.16.0
+
+           The score is divided by ``sigma2``. It was ``sigma2`` times too large.
         """
         resid = self._resid(params)
-        return self._x.T @ resid
+        sigma2 = resid @ resid / self.nobs
+        return self._x.T @ resid / sigma2
 
     def information(self, params: ArrayLike) -> np.ndarray:
         """

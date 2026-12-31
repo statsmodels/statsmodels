@@ -18,10 +18,11 @@ import pytest
 from scipy import stats
 
 from statsmodels import option_context
-from statsmodels.datasets import macrodata, sunspots
+from statsmodels.datasets import danish_data, macrodata, sunspots
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.diagnostic import acorr_ljungbox
+from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import (
     EstimationWarning,
     LabelMatchingWarning,
@@ -36,7 +37,7 @@ from statsmodels.tsa.ar_model import (
     InformationCriteria,
     ar_select_order,
 )
-from statsmodels.tsa.ardl import ARDL
+from statsmodels.tsa.ardl import ARDL, UECM
 from statsmodels.tsa.arima_process import arma_generate_sample
 from statsmodels.tsa.deterministic import (
     DeterministicProcess,
@@ -775,6 +776,30 @@ def test_autoreg_score():
     assert score.shape == (4,)
     assert ar.information(res.params).shape == (4, 4)
     assert_allclose(-ar.hessian(res.params), ar.information(res.params))
+
+
+@pytest.mark.parametrize("model", ["AutoReg", "ARDL", "UECM"])
+def test_autoreg_score_is_gradient(model):
+    data = danish_data.load_pandas().data
+    if model == "AutoReg":
+        mod = AutoReg(data.lrm, 2, trend="ct")
+    elif model == "ARDL":
+        mod = ARDL(data.lrm, 2, data[["lry", "ibo"]], 1)
+    else:
+        mod = UECM(data.lrm, 2, data[["lry", "ibo"]], 1)
+    # Away from the estimates, where the score is not zero
+    params = 1.05 * np.asarray(mod.fit().params) + 0.001
+    expected = approx_fprime(params, mod.loglike, centered=True)
+    assert_allclose(mod.score(params), expected, rtol=1e-5)
+
+
+def test_autoreg_score_r():
+    # R 4.6.2: numDeriv::grad of the concentrated log-likelihood
+    data = sunspots.load_pandas()
+    mod = AutoReg(np.asarray(data.endog), 2)
+    score = mod.score([15.0, 1.3, -0.6])
+    expected = [-0.017664707663, 30.307131029518, -27.208748531698]
+    assert_allclose(score, expected, rtol=1e-7)
 
 
 def test_autoreg_roots():
