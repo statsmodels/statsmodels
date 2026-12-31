@@ -2117,6 +2117,15 @@ def linear_reset(
         unweighted regression before, so the statistic and the p-value change
         for results of ``WLS`` and ``GLS`` but not for those of ``OLS``.
 
+    .. versionchanged:: 0.16.0
+
+        The added regressors are scaled before their powers are taken, and
+        also centred if the model has a constant and the powers are 2, 3, ...,
+        without gaps. Neither changes the test.
+        Before, the test could be wrong for data with large values, or with
+        a mean that is large relative to its variation, such as years.
+        Results do not change if some of the powers are redundant.
+
     A ``GLSAR`` result has no ``sigma``, and the AR coefficients of the model
     are not used. Its auxiliary regression is a ``GLSAR`` model of order 1 with
     a zero AR coefficient, which is OLS without the first observation. The
@@ -2181,7 +2190,24 @@ def linear_reset(
             method="nipals",
         )
         aug = pca.factors[:, :1]
-    aug_exog = np.hstack([exog] + [aug**p for p in power])
+    # The powers of columns with large values, or with a mean that is large
+    # relative to their variation, such as years, are numerically collinear.
+    # Scaling does not change the test. Centring does not change it either if
+    # the constant and all lower powers are in the augmented design.
+    centre = res.model.k_constant and max(power, default=1) == len(power) + 1
+    centred = aug - aug.mean(axis=0) if centre else aug
+    scale = np.abs(centred).max(axis=0)
+    centred = centred / np.where(scale > 0, scale, 1.0)
+    aug_exog = np.hstack([exog] + [centred**p for p in power])
+    norm = np.linalg.norm(aug_exog, axis=0)
+    unit_exog = aug_exog / np.where(norm > 0, norm, 1.0)
+    rank_exog = np.linalg.matrix_rank(unit_exog[:, : exog.shape[1]])
+    n_added = aug_exog.shape[1] - exog.shape[1]
+    if np.linalg.matrix_rank(unit_exog) - rank_exog < n_added:
+        # Some powers are redundant, for example those of a regressor that
+        # takes 3 values. The result then depends on the parametrization, and
+        # the powers of the columns as they are are used.
+        aug_exog = np.hstack([exog] + [aug**p for p in power])
     mod_class = res.model.__class__
     mod_kwds = {}
     if isinstance(res.model, WLS) and not isinstance(res.model, OLS):
