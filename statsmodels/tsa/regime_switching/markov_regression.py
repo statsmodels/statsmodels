@@ -401,7 +401,8 @@ class MarkovRegression(markov_switching.MarkovSwitching):
         the OLS estimates, where the interpolation is based on the regime
         number. We rely heavily on the EM algorithm to quickly find much better
         starting parameters, which are then used by the typical scoring
-        approach.
+        approach. `fit` also tries other start parameters, see its
+        `start_params` argument.
         """
         # Inherited parameters
         params = markov_switching.MarkovSwitching.start_params.fget(self)
@@ -428,6 +429,71 @@ class MarkovRegression(markov_switching.MarkovSwitching):
             params[self.parameters["variance"]] = variance
 
         return params
+
+    def _start_variance(self, resid, regimes):
+        """Start parameters of the variance from the residuals of the regimes"""
+        variance = np.mean(resid**2)
+        if not self.switching_variance:
+            return variance
+        # At least one percent of the pooled variance, so that no regime starts
+        # at zero
+        return [max(np.mean(resid[regimes == i]**2), variance / 100)
+                for i in range(self.k_regimes)]
+
+    def _start_params_from_regimes(self, regimes):
+        """
+        Start parameters from an assignment of the observations to regimes
+
+        Parameters
+        ----------
+        regimes : ndarray
+            The regime, 0 to k_regimes - 1, of each observation.
+
+        Returns
+        -------
+        ndarray
+            The (constrained) parameters: least squares estimates for the
+            coefficients and the variances, and a probability of 0.9 of
+            staying in a regime.
+        """
+        params = self.start_params
+        resid = self.endog
+
+        if self._k_exog > 0:
+            weights = np.equal.outer(np.arange(self.k_regimes), regimes)
+            coeffs = self._em_exog(None, self.endog, self.exog,
+                                   self.parameters.switching["exog"],
+                                   weights.astype(float))
+            for i in range(self.k_regimes):
+                params[self.parameters[i, "exog"]] = coeffs[i]
+            resid = self.endog - np.sum(self.exog * coeffs[regimes], axis=1)
+
+        params[self.parameters["variance"]] = self._start_variance(
+            resid, regimes)
+
+        if not self.tvtp:
+            transition = np.full((self.k_regimes,) * 2,
+                                 0.1 / (self.k_regimes - 1))
+            np.fill_diagonal(transition, 0.9)
+            for i in range(self.k_regimes):
+                params[self.parameters[i, "regime_transition"]] = (
+                    transition[i, :-1])
+
+        return params
+
+    def _start_regimes(self):
+        resid = self.endog
+        if self._k_exog > 0:
+            beta = np.dot(np.linalg.pinv(self.exog), self.endog)
+            resid = self.endog - np.dot(self.exog, beta)
+
+        # Regimes of equal size, by the order of the least squares residuals
+        # (for regimes that differ in the level) and by time (for regimes that
+        # last)
+        nobs = len(resid)
+        rank = np.argsort(np.argsort(resid, kind="stable"), kind="stable")
+        return [order * self.k_regimes // nobs
+                for order in (rank, np.arange(nobs))]
 
     @property
     def param_names(self):

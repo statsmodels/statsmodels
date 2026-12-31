@@ -13,9 +13,11 @@ import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
+from scipy.signal import lfilter
 from scipy.special import logsumexp
 
 from statsmodels import option_context
+from statsmodels.datasets import nile
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, LabelMatchingWarning
 from statsmodels.tsa.regime_switching import (
     markov_autoregression,
@@ -4211,8 +4213,9 @@ def test_fit_em_zero_variance():
     mod = markov_regression.MarkovRegression(
         endog, k_regimes=2, switching_variance=True
     )
+    # The default start_params, given so that fit does not try others
     with pytest.raises(ValueError, match=r"estimated sigma2\[0\] = 0\.0\. A"):
-        mod.fit(disp=False)
+        mod.fit(start_params=mod.start_params, disp=False)
 
 
 @pytest.mark.parametrize("switching_variance", [False, True])
@@ -4810,3 +4813,128 @@ def test_fit_nonswitching_exog_maximum():
 
     assert res.llf >= mod.loglike(truth)
     assert_allclose(res.params[2:5], truth[2:5], rtol=0.15)
+
+
+def test_fit_default_start_nile():
+    # The default start_params, means of 0 and about 460 with a variance of
+    # about 28000, led to a maximum with one regime at a log-likelihood of
+    # -654.5. The reference values are from R 4.6.2, maximizing the Hamilton
+    # filter written in R with optim from 60 random start values
+    endog = nile.load_pandas().data["volume"]
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+
+    res = mod.fit(disp=False)
+
+    means = res.params[mod.parameters["exog"]]
+    assert_allclose(res.llf, -631.79255812, rtol=1e-7)
+    assert_allclose(np.sort(means), [850.600260, 1097.306641], rtol=1e-4)
+    assert_allclose(res.params.iloc[-1], 16117.097248, rtol=1e-3)
+
+
+def switching_model(name, nobs=200):
+    # A model for simulated data with regimes that differ in their levels, and
+    # the parameters that they were simulated with
+    rng = np.random.default_rng(20261231)
+    regime = (np.arange(nobs) // 25) % 2
+    noise = rng.standard_normal(nobs)
+    kwds = {"k_regimes": 2}
+    model = markov_regression.MarkovRegression
+    truth = {"p[0->0]": 0.96, "p[1->0]": 0.04}
+    if name == "variance":
+        endog = 5 + 3 * regime + noise
+        kwds["switching_variance"] = True
+        truth.update({"const[0]": 5, "const[1]": 8, "sigma2[0]": 1, "sigma2[1]": 1})
+    elif name == "three-regimes":
+        regime = (np.arange(nobs) // 25) % 3
+        endog = 20 + 4 * regime + noise
+        kwds["k_regimes"] = 3
+        transition = np.array(
+            [[0.94, 0.03, 0.03], [0.03, 0.94, 0.03], [0.03, 0.03, 0.94]]
+        )
+        truth = {f"p[{i}->{j}]": transition[i, j] for i in range(3) for j in range(2)}
+        truth.update({"const[0]": 20, "const[1]": 24, "const[2]": 28, "sigma2": 1})
+    elif name == "trend":
+        endog = 10 + 6 * regime + 0.02 * np.arange(nobs) + noise
+        kwds.update(trend="ct", switching_trend=[True, False])
+        truth.update({"const[0]": 10, "const[1]": 16, "trend": 0.02, "sigma2": 1})
+    elif name == "autoregression":
+        endog = 100 + 4 * regime + lfilter([1.0], [1.0, -0.5], noise)
+        model = markov_autoregression.MarkovAutoregression
+        kwds.update(order=1, switching_ar=False)
+        truth.update({"const[0]": 100, "const[1]": 104, "sigma2": 1, "ar.L1": 0.5})
+    else:
+        z = rng.standard_normal(nobs)
+        state = 0
+        for t in range(nobs):
+            stay = 1 / (1 + np.exp(-(2.5 + z[t])))
+            state = state if rng.random() < stay else 1 - state
+            regime[t] = state
+        endog = 5 + 3 * regime + noise
+        kwds["exog_tvtp"] = np.column_stack([np.ones(nobs), z])
+        truth = {
+            "p[0->0].tvtp0": 2.5,
+            "p[0->0].tvtp1": 1,
+            "p[1->0].tvtp0": -2.5,
+            "p[1->0].tvtp1": -1,
+            "const[0]": 5,
+            "const[1]": 8,
+            "sigma2": 1,
+        }
+    mod = model(endog, **kwds)
+    assert set(truth) == set(mod.param_names)
+    return mod, np.array([truth[key] for key in mod.param_names])
+
+
+@pytest.mark.parametrize(
+    "name", ["variance", "three-regimes", "trend", "autoregression", "tvtp"]
+)
+def test_fit_default_start_separated_regimes(name):
+    # With a mean away from zero, the default start_params of fit led to a
+    # maximum far below the one reached from the simulated parameters, or the
+    # EM steps estimated a variance of zero
+    mod, truth = switching_model(name)
+    reference = mod.fit(start_params=truth, disp=False)
+
+    res = mod.fit(disp=False)
+
+    assert res.llf > reference.llf - 1e-4
+
+
+@pytest.mark.parametrize("scale, shift", [(1e-6, 0.0), (1.0, 1e5)])
+def test_fit_default_start_units(scale, shift):
+    endog = nile.load_pandas().data["volume"].to_numpy()
+    mod = markov_regression.MarkovRegression(endog * scale + shift, k_regimes=2)
+
+    res = mod.fit(disp=False)
+
+    # The density of the rescaled data is that of the data divided by scale
+    llf = res.llf + len(endog) * np.log(scale)
+    assert_allclose(llf, -631.79255812, rtol=1e-7)
+
+
+def test_fit_default_start_kept():
+    # The result from start_params, and so the numbering of its regimes, is
+    # kept if the other start values do not give a larger log-likelihood
+    rng = np.random.default_rng(3)
+    regime = 2 - (np.arange(300) // 50) % 3
+    endog = np.array([0.5, 1.5, 5.0])[regime] * rng.standard_normal(300)
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=3, trend="n", switching_variance=True
+    )
+
+    res = mod.fit(disp=False)
+
+    desired = mod.fit(start_params=mod.start_params, disp=False)
+    assert_allclose(res.params, desired.params, rtol=1e-12)
+
+
+def test_fit_default_start_warnings():
+    # fit runs the optimizer from two start values here, and only issues the
+    # warnings of the run whose result it returns
+    mod, _ = switching_model("variance")
+
+    with pytest.warns(ConvergenceWarning) as record:
+        res = mod.fit(maxiter=1, disp=False)
+
+    assert not res.mle_retvals["converged"]
+    assert len(record) == 1
