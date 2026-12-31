@@ -29,7 +29,8 @@ import numpy as np
 from scipy import special
 
 from statsmodels.base.model import GenericLikelihoodModel
-from statsmodels.tools._validation import array_like
+from statsmodels.genmod.families import links
+from statsmodels.tools._validation import array_like, string_like
 
 # redefine some shortcuts
 np_log = np.log
@@ -81,6 +82,9 @@ class TLinearModel(GenericLikelihoodModel):
         """Initialize the model, setting up parameter names and start values"""
         # TODO: here or in __init__
         self.k_vars = self.exog.shape[1]
+        # get_prediction of the results uses the link of the model, and a log
+        # link for a model without one
+        self.link = links.Identity()
         if not hasattr(self, "fix_df"):
             self.fix_df = False
 
@@ -194,7 +198,7 @@ class TLinearModel(GenericLikelihoodModel):
         lPx -= np_log(scale)  # correction for scale
         return -lPx
 
-    def predict(self, params, exog=None):
+    def predict(self, params, exog=None, which="mean"):
         """
         Return predicted mean values
 
@@ -206,14 +210,29 @@ class TLinearModel(GenericLikelihoodModel):
         exog : array_like, optional
             Explanatory variables to use for prediction. If None,
             `self.exog` is used.
+        which : {"mean", "linear"}, optional
+            The statistic to predict. The mean and the linear prediction are
+            the same in this model.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
         ndarray
             The predicted mean, ``exog @ beta``.
+
+        Notes
+        -----
+        ``get_prediction`` of the results computes the standard error of the
+        predicted mean from the covariance of the regression coefficients.
+
+        .. versionchanged:: 0.16.0
+
+           ``get_prediction`` of the results works. It raised a ``TypeError``.
         """
+        string_like(which, "which", options=("mean", "linear"), lower=False)
         if exog is None:
             exog = self.exog
         else:
             exog = array_like(exog, "exog", dtype=np.floating, mindim=None)
-        return np.dot(exog, params[:self.exog.shape[1]])
+        return np.dot(exog, params[:self.k_vars])
