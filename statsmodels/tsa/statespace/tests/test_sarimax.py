@@ -16,6 +16,7 @@ import pandas as pd
 import pytest
 from scipy.stats import norm
 
+from statsmodels.datasets import elec_equip, macrodata
 import statsmodels.iolib.summary
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools import add_constant
@@ -4380,3 +4381,166 @@ def test_start_params_collinear_lags(order, rounding, monkeypatch):
             combination[i] = 1
             combination[i + 1 : i + 1 + 2 * q] = -ar_long
             assert_allclose(ma[i], combination @ ar, atol=1e-10)
+
+
+@pytest.fixture(scope="module")
+def r_forecasts():
+    # From results/generate_results_sarimax_forecast.R
+    path = current_path / "results" / "results_sarimax_forecast_R.csv"
+    return pd.read_csv(path).groupby(["case", "name"])["value"].apply(np.asarray)
+
+
+def _r_forecast_data():
+    macro = macrodata.load_pandas().data
+    infl_missing = macro["infl"].to_numpy(copy=True)
+    infl_missing[[10, 49, 50, 51, 52, 53, 202]] = np.nan
+    elec = 100 * np.log(elec_equip.load_pandas().data.iloc[:, 0].to_numpy())
+    return macro, infl_missing, elec
+
+
+def _r_forecast_case(case, desired, **kwargs):
+    # Results of stats::arima at its own estimates. arima reports the mean of
+    # the process and SARIMAX has the intercept, which is the mean multiplied
+    # by the value of the autoregressive polynomial at one.
+    macro, infl_missing, elec = _r_forecast_data()
+    infl, tbilrate = macro["infl"].to_numpy(), macro["tbilrate"].to_numpy()
+    coef = desired["coef"]
+    forecast_kwds = {}
+    if case == "arma_mean":
+        endog, spec = infl, {"order": (2, 0, 1), "trend": "c"}
+        params = np.r_[coef[3] * (1 - coef[0] - coef[1]), coef[:3]]
+    elif case == "arima":
+        endog, spec = 100 * np.log(macro["realgdp"].to_numpy()), {"order": (1, 1, 1)}
+        params = coef
+    elif case == "sarima":
+        endog = elec
+        spec = {"order": (0, 1, 1), "seasonal_order": (0, 1, 1, 12)}
+        params = coef
+    elif case == "seasonal_ar":
+        endog = infl
+        spec = {"order": (1, 0, 0), "seasonal_order": (1, 0, 1, 4), "trend": "c"}
+        params = np.r_[coef[3] * (1 - coef[0]) * (1 - coef[1]), coef[:3]]
+    elif case == "armax":
+        endog = infl[:191]
+        spec = {"order": (2, 0, 0), "exog": tbilrate[:191]}
+        params = np.r_[coef[2], coef[:2]]
+        forecast_kwds["exog"] = tbilrate[191:]
+    else:
+        endog, spec = infl_missing, {"order": (1, 0, 1), "trend": "c"}
+        params = np.r_[coef[2] * (1 - coef[0]), coef[:2]]
+    mod = sarimax.SARIMAX(endog, **spec, **kwargs)
+    if not kwargs.get("concentrate_scale", False):
+        params = np.r_[params, desired["sigma2"]]
+    res = mod.smooth(params)
+    return res, res.get_forecast(len(desired["pred"]), **forecast_kwds)
+
+
+@pytest.mark.parametrize("concentrate_scale", [False, True])
+@pytest.mark.parametrize(
+    "case", ["arma_mean", "arima", "sarima", "seasonal_ar", "armax", "missing"]
+)
+def test_forecast_se_r_arima(case, concentrate_scale, r_forecasts):
+    desired = r_forecasts[case]
+    res, forecast = _r_forecast_case(case, desired, concentrate_scale=concentrate_scale)
+    # With differencing both have an approximate diffuse prior, but on states
+    # that are defined differently
+    rtol = 1e-5 if case in ("arima", "sarima") else 1e-10
+    if concentrate_scale:
+        # The estimate of arima maximizes the concentrated likelihood
+        assert_allclose(res.scale, desired["sigma2"][0], rtol=rtol)
+    assert_allclose(res.llf, desired["llf"][0], rtol=rtol)
+    assert_allclose(res.aic, desired["aic"][0], rtol=rtol)
+    if case != "missing":
+        # The sample size of R does not include the missing observations
+        assert_allclose(res.bic, desired["bic"][0], rtol=rtol)
+        assert_allclose(res.hqic, desired["hqic"][0], rtol=rtol)
+    assert_allclose(forecast.predicted_mean, desired["pred"], rtol=2e-8)
+    assert_allclose(forecast.se_mean, desired["se"], rtol=rtol)
+    half_width = norm.ppf(0.9) * desired["se"]
+    assert_allclose(
+        forecast.conf_int(alpha=0.2),
+        np.c_[desired["pred"] - half_width, desired["pred"] + half_width],
+        atol=10 * rtol,
+    )
+
+
+def test_aicc_roots_r(r_forecasts):
+    # aicc of forecast::Arima, moduli of polyroot
+    desired = r_forecasts["arma_mean"]
+    res, _ = _r_forecast_case("arma_mean", desired)
+    assert_allclose(res.aicc, desired["aicc"][0], rtol=1e-10)
+    assert_allclose(np.sort(np.abs(res.arroots)), desired["ar_modulus"], rtol=1e-10)
+    assert_allclose(np.abs(res.maroots), desired["ma_modulus"], rtol=1e-10)
+
+
+@pytest.mark.parametrize("case", ["arma_mean", "seasonal_ar", "armax"])
+def test_residual_diagnostics_r(case, r_forecasts):
+    desired = r_forecasts[case]
+    res, _ = _r_forecast_case(case, desired)
+    actual = res.test_serial_correlation("boxpierce", lags=[8], df_adjust=False)
+    assert_allclose(actual[0, 0, 0], desired["boxpierce"][0], rtol=1e-10)
+    assert_allclose(actual[0, 1, 0], desired["boxpierce_pvalue"][0], rtol=1e-10)
+    actual = res.test_serial_correlation("ljungbox", lags=[8])
+    assert_allclose(actual[0, 0, 0], desired["ljungbox"][0], rtol=1e-10)
+    alternatives = ["increasing", "decreasing", "two-sided"]
+    for use_f, key in [(True, "H_pvalue_f"), (False, "H_pvalue_chi2")]:
+        for alternative, pvalue in zip(alternatives, desired[key], strict=True):
+            stat, actual = res.test_heteroskedasticity(
+                "breakvar", alternative=alternative, use_f=use_f
+            )[0]
+            if alternative == "decreasing":
+                # The test uses the inverse ratio, F(m, m) if H is. That of
+                # the chi-square approximation is not the same as its lower
+                # tail in R, so that p-value is not compared.
+                assert_allclose(stat, 1 / desired["H"][0], rtol=1e-10)
+                if not use_f:
+                    continue
+            else:
+                assert_allclose(stat, desired["H"][0], rtol=1e-10)
+            assert_allclose(actual, pvalue, rtol=1e-9)
+
+
+@pytest.mark.parametrize(
+    "case, params",
+    [
+        ("measurement_error", [0.6, 0.3, -0.4, 1.5, 2]),
+        ("state_regression", [0.5, 0.2, 5]),
+        ("time_varying_regression", [0.5, 0.2, 0.01, 0.02, 4]),
+        ("seasonal_state_regression", [0.5, 0.3, 5]),
+    ],
+)
+def test_state_space_forms_kfas(case, params, r_forecasts):
+    desired = r_forecasts[case]
+    macro, endog, _ = _r_forecast_data()
+    kwargs = {"order": (1, 0, 1)}
+    if case == "measurement_error":
+        kwargs = {"order": (2, 0, 1), "measurement_error": True}
+    else:
+        kwargs["exog"] = macro[["tbilrate", "unemp"]].to_numpy()
+        kwargs["mle_regression"] = False
+        kwargs["time_varying_regression"] = case == "time_varying_regression"
+    if case == "seasonal_state_regression":
+        endog = macro["infl"].to_numpy()
+        kwargs.update(order=(1, 0, 0), seasonal_order=(1, 0, 0, 4))
+    mod = sarimax.SARIMAX(endog, use_exact_diffuse=True, **kwargs)
+    res = mod.smooth(params)
+    d = res.nobs_diffuse
+    assert_equal(d, desired["d"][0])
+    # KFAS leaves out the constant of the loglikelihood in the diffuse periods
+    llf = res.llf + d * 0.5 * np.log(2 * np.pi)
+    assert_allclose(llf, desired["llf"][0], rtol=1e-10)
+    if case == "measurement_error":
+        return
+    # The default approximate diffuse initialization gives the same smoothed
+    # coefficients up to its finite prior variance
+    mod_approx = sarimax.SARIMAX(endog, **kwargs)
+    smoothed_approx = mod_approx.smooth(params).smoothed_state
+    i = mod.state_names.index("beta.x1")
+    nobs = len(desired["beta1"])
+    for j in range(2):
+        beta, var = desired[f"beta{j + 1}"], desired[f"beta_var{j + 1}"]
+        assert_allclose(res.smoothed_state[i + j, :nobs], beta, rtol=1e-9)
+        assert_allclose(res.smoothed_state_cov[i + j, i + j, :nobs], var, rtol=1e-9)
+        assert_allclose(smoothed_approx[i + j, :nobs], beta, atol=1e-5)
+    cov = res.smoothed_state_cov[i, i + 1, :nobs]
+    assert_allclose(cov, desired["beta_cov"], rtol=1e-9)

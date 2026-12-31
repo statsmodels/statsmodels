@@ -1101,6 +1101,84 @@ def test_clone_known_override():
         simple.clone(new, initialization_method="known", initial_level=10)
 
 
+# Models with an additive error of forecast::ets, from
+# results/generate_results_exponential_smoothing_ets.R
+ETS_SPECS = {
+    "ANN": {},
+    "AAN": {"trend": True},
+    "AAdN": {"trend": True, "damped_trend": True},
+    "ANA": {"seasonal": 12},
+    "AAA": {"trend": True, "seasonal": 12},
+}
+
+
+@pytest.fixture(scope="module")
+def r_ets():
+    path = current_path / "results" / "results_exponential_smoothing_ets_R.csv"
+    return pd.read_csv(path).groupby(["case", "name"])["value"].apply(np.asarray)
+
+
+def _ets_data(case):
+    from statsmodels import datasets
+
+    if case == "ANN":
+        return datasets.nile.load_pandas().data["volume"].to_numpy()
+    if case.endswith("A"):
+        return datasets.elec_equip.load_pandas().data.iloc[:120, 0].to_numpy()
+    return 100 * np.log(datasets.macrodata.load_pandas().data["realgdp"].to_numpy()[:80])
+
+
+@pytest.mark.parametrize("concentrate_scale", [False, True])
+@pytest.mark.parametrize("case", list(ETS_SPECS))
+def test_forecast_interval_ets(case, concentrate_scale, r_ets):
+    # 80% intervals up to 26 periods ahead at the estimates of ets
+    desired = r_ets[case]
+    mod = ExponentialSmoothing(
+        _ets_data(case), concentrate_scale=concentrate_scale, **ETS_SPECS[case]
+    )
+    smoothing = desired["par"][: -len(desired["concentrated"])]
+    initial = desired["par"][-len(desired["concentrated"]) :]
+    params = np.r_[smoothing, initial]
+    # ets divides the sum of squares by the degrees of freedom
+    ratio = 1.0
+    if concentrate_scale:
+        ratio = desired["sigma2"][0] / (desired["sse"][0] / mod.nobs)
+    else:
+        params = np.r_[smoothing, desired["sigma2"], initial]
+    res = mod.filter(params)
+    assert_allclose(res.sse, desired["sse"][0], rtol=1e-9)
+    forecast = res.get_forecast(26)
+    assert_allclose(forecast.predicted_mean, desired["mean"], rtol=1e-9)
+    actual = np.diff(forecast.conf_int(alpha=0.2), axis=1)[:, 0] * ratio**0.5
+    assert_allclose(actual, desired["upper"] - desired["lower"], rtol=1e-9)
+
+
+@pytest.mark.parametrize("case", ["ANN", "AAN", "ANA", "AAA"])
+def test_concentrated_initialization_ets(case, r_ets):
+    # The initial states with the smallest sum of squared errors, computed
+    # from the recursions of ets
+    desired = r_ets[case]
+    mod = ExponentialSmoothing(
+        _ets_data(case), initialization_method="concentrated", **ETS_SPECS[case]
+    )
+    k = len(desired["concentrated"])
+    res = mod.filter(desired["par"][:-k])
+    assert_allclose(res.sse, desired["concentrated_sse"][0], rtol=1e-9)
+    actual = np.ravel(res.initial_state)[:k]
+    assert_allclose(actual, desired["concentrated"], rtol=1e-6)
+
+
+def test_heuristic_initialization_ets(r_ets):
+    # The intercept and slope of a regression of the first 10 observations on
+    # time. ets does not do this without a trend (it uses the mean), and it
+    # adjusts seasonal data in another way.
+    mod = ExponentialSmoothing(
+        _ets_data("AAN"), trend=True, initialization_method="heuristic"
+    )
+    actual = [mod._initial_level, mod._initial_trend]
+    assert_allclose(actual, r_ets["AAN"]["heuristic"], rtol=1e-9)
+
+
 def test_initial_state_pandas_without_dates():
     # With pandas data without dates, the initial state is a DataFrame with
     # the default index (with dates it is labelled by the preceding date)
