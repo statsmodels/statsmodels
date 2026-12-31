@@ -434,7 +434,7 @@ class TestOnewayEquivalenc:
     @pytest.mark.parametrize("margin_type", ["f2", "wellek"])
     def test_equivalence_critical_effectsize(self, margin_type):
         # the effect size and its critical value are in the units of
-        # margin_type: f_stat / nobs_t for "f2" and
+        # margin_type: f_stat * (n_groups - 1) / nobs_t for "f2" and
         # f_stat * (n_groups - 1) / nobs_mean for "wellek"
         from scipy import special
 
@@ -444,7 +444,7 @@ class TestOnewayEquivalenc:
         res0 = anova_generic(self.means, self.stds**2, nobs, use_var="equal")
         f_stat = res0.statistic
         if margin_type == "f2":
-            margin, scale = 0.05, 1 / nobs_t
+            margin, scale = 0.05, (n_groups - 1) / nobs_t
             nc = nobs_t * margin
         else:
             margin, scale = 0.5, (n_groups - 1) / self.nobs_mean
@@ -457,6 +457,39 @@ class TestOnewayEquivalenc:
         # the critical value is the alpha quantile at the margin
         assert_allclose(special.ncfdtr(*res0.df, nc, res.crit_f), 0.05, rtol=1e-8)
         assert_equal(res.reject, f_stat < res.crit_f)
+
+
+@pytest.mark.parametrize("use_var", ["unequal", "equal"])
+def test_equivalence_effectsize_f2(use_var):
+    # with margin_type="f2" the effect size is Cohen's f squared, noncentrality
+    # divided by nobs_t, the same definition as in effectsize_oneway
+    means = np.array([-0.5, 0, 0, 0.5])
+    vars_ = np.arange(1.0, 5)
+    nobs = np.array([10, 12, 13, 15])
+    res0 = anova_generic(means, vars_, nobs, use_var=use_var, welch_correction=False)
+    res = equivalence_oneway_generic(res0.statistic, 4, nobs, 0.1, res0.df)
+    f2 = effectsize_oneway(means, vars_, nobs, use_var=use_var)
+    assert_allclose(res.effectsize, f2, rtol=1e-12)
+    # an F statistic at the critical value has the critical effect size
+    res_crit = equivalence_oneway_generic(res.crit_f, 4, nobs, 0.1, res0.df)
+    assert_allclose(res_crit.effectsize, res.crit_es, rtol=1e-12)
+    assert_allclose(res_crit.pvalue, 0.05, rtol=1e-8)
+
+
+def test_equivalence_effectsize_wellek_f2():
+    # both margin types estimate the same effect size. TOSTER 0.8.6
+    # equ_ftest(2, 3, 46) has partial eta squared 0.11538, which is f squared
+    # 0.12 with denominator nobs_t = 50
+    res = equivalence_oneway_generic(2.0, 4, 50, 0.1, (3, 46))
+    res_w = equivalence_oneway_generic(
+        2.0, 4, 50, f2_to_wellek(0.1, 4), (3, 46), margin_type="wellek"
+    )
+    assert_allclose(res.effectsize, 0.12, rtol=1e-12)
+    es_w = wellek_to_f2(np.sqrt(res_w.effectsize), 4)
+    assert_allclose(res.effectsize, es_w, rtol=1e-12)
+    crit_es_w = wellek_to_f2(np.sqrt(res_w.crit_es), 4)
+    assert_allclose(res.crit_es, crit_es_w, rtol=1e-10)
+    assert_allclose(res.pvalue, res_w.pvalue, rtol=1e-10)
 
 
 class TestOnewayScale:
