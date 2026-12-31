@@ -145,8 +145,6 @@ def test_effectsize_fstat_stata():
     lb_eta2 = 0.0742092468714613
     ub_eta2 = 0.4156116886974804
     omega2 = 0.2356418580703085
-    lb_omega2 = 0.0279197092150344
-    ub_omega2 = 0.3863922731323545
     # level = 90
 
     f_stat, df1, df2 = 7.47403193349075, 2, 40
@@ -155,7 +153,25 @@ def test_effectsize_fstat_stata():
     assert_allclose(fes.omega2, omega2, rtol=0.02)  # low agreement
     ci_es = smo.confint_effectsize_oneway(f_stat, (df1, df2), alpha=0.1)
     assert_allclose(ci_es.eta2, (lb_eta2, ub_eta2), rtol=1e-4)
-    assert_allclose(ci_es.ci_omega2, (lb_omega2, ub_omega2), rtol=0.025)
+    # Stata's limits for omega2, (0.02792, 0.38639), are the transform for
+    # epsilon squared. The interval for the population omega squared,
+    # nc / (nc + nobs), is the one of eta2.
+    assert_allclose(ci_es.ci_omega2, (lb_eta2, ub_eta2), rtol=1e-4)
+
+
+@pytest.mark.parametrize(
+    "nobs, expected",
+    [
+        (None, (0.022800729237654523, 0.28928752368420585)),
+        (100, (0.018324144160024512, 0.24564226760912825)),
+    ],
+)
+def test_confint_effectsize_omega2_r(nobs, expected):
+    # R MBESS 5.0.1 ci.omega2(F.value=5, df.1=3, df.2=76, N=nobs), where the
+    # default nobs is df1 + df2 + 1 = 80
+    res = confint_effectsize_oneway(5, (3, 76), nobs=nobs)
+    # scipy.special.ncfdtrinc is only accurate to about 5e-5
+    assert_allclose(res.ci_omega2, expected, rtol=1e-4)
 
 
 def test_convert_effectsize_fsqu():
