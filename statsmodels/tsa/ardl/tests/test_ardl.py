@@ -3536,6 +3536,25 @@ def test_exog_oos_labels(call, rows):
     assert_allclose(actual, positional, rtol=1e-12)
 
 
+@pytest.mark.parametrize("model", [ARDL, UECM])
+def test_normalized_cov_params(model):
+    # normalized_cov_params was 1.0, the default of scale
+    endog, exog = dane_data.lrm, dane_data[["lry", "ibo", "ide"]]
+    res = model(endog, 3, exog, 3).fit()
+    normalized = res.normalized_cov_params
+    names = res.params.index
+    assert normalized.shape == (len(names), len(names))
+    assert_index_equal(normalized.index, names)
+    assert_index_equal(normalized.columns, names)
+    # the nonrobust covariance is normalized_cov_params times ssr / df_resid
+    resid = res.resid.dropna()
+    scale = resid @ resid / (len(resid) - len(names))
+    assert_allclose(res.cov_params(), normalized * scale, rtol=1e-8)
+
+    applied = res.apply(endog.iloc[:40], exog.iloc[:40])
+    assert_allclose(applied.normalized_cov_params, normalized)
+
+
 @pytest.mark.parametrize("trend", ["n", "c", "ct"])
 @pytest.mark.parametrize("lags", [None, 0, 1, 2, 4])
 @pytest.mark.parametrize("seasonal", [False, True])
