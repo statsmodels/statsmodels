@@ -1830,15 +1830,16 @@ def test_score_test_2indep_diff_boundary():
     # testBinomial(x1 = 20, x2 = 10, n1 = 20, n2 = 30, delta0 = 0.5, adj = 0)
     res = score_test_proportions_2indep(0, 150, 84, 300, value=-0.2, correction=False)
     assert_allclose(res.statistic, -3.464101615137759, rtol=1e-12)
+    # atol: the constrained estimate of prop1 is 0 up to rounding, -1.1e-16
     assert_allclose([res.prop1_null, res.prop2_null], [0, 0.2], atol=1e-14)
     res = score_test_proportions_2indep(0, 150, 84, 300, value=-0.2)
     assert_allclose(res.statistic, -3.460250472629599, rtol=1e-12)
     res = score_test_proportions_2indep(100, 100, 81, 100, value=0.1, correction=False)
     assert_allclose(res.statistic, 3, rtol=1e-12)
-    assert_allclose([res.prop1_null, res.prop2_null], [1, 0.9], atol=1e-14)
+    assert_allclose([res.prop1_null, res.prop2_null], [1, 0.9], rtol=1e-14)
     res = score_test_proportions_2indep(20, 20, 10, 30, value=0.5, correction=False)
     assert_allclose(res.statistic, 1.825741858350555, rtol=1e-12)
-    assert_allclose([res.prop1_null, res.prop2_null], [1, 0.5], atol=1e-14)
+    assert_allclose([res.prop1_null, res.prop2_null], [1, 0.5], rtol=1e-14)
 
     res = smprop.test_proportions_2indep(
         0, 150, 84, 300, value=-0.2, method="score", alternative="smaller"
@@ -2666,7 +2667,9 @@ def test_power_2indep_value_pass():
     # Farrington and Manning score test in the documentation of PASS, chapter
     # "Non-Inferiority Tests for the Difference Between Two Proportions".
     # Example 1 and 4: P2 = 0.6, delta0 = -0.05, alpha = 0.025, N1 = N2,
-    # H1: P1 - P2 > delta0, power by the normal approximation
+    # H1: P1 - P2 > delta0, power by the normal approximation. PASS reports
+    # the power with 5 decimals, which is the reason for atol=6e-6 in the
+    # comparisons with these values.
     kwds = dict(alpha=0.025, value=-0.05, alternative="larger")
     nobs1 = [50, 100, 150, 200]
     res = power_proportions_2indep(0.1, 0.6, nobs1, **kwds)
@@ -2679,7 +2682,8 @@ def test_power_2indep_value_pass():
 
     # Example 4 also has the power by binomial enumeration for P1 = 0.7, the
     # probability of all tables for which the score test rejects. The normal
-    # approximation is close to it.
+    # approximation differs by up to 0.0026, which is the reason for
+    # atol=0.003 in its comparison.
     for nobs, power_exact in [(100, 0.60298), (200, 0.88573)]:
         count1 = np.arange(nobs + 1)[:, None]
         count2 = np.arange(nobs + 1)
