@@ -9,10 +9,15 @@ These functions have not been formally tested.
 import numpy as np
 from scipy import stats
 
-from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like, float_like, int_like
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
+@_returns_python_scalars
 def durbin_watson(resids, axis=0):
     r"""
     Calculates the Durbin-Watson statistic
@@ -46,8 +51,18 @@ def durbin_watson(resids, axis=0):
     always be between 0 and 4. The closer to 0 the statistic, the more
     evidence for positive serial correlation. The closer to 4, the more
     evidence for negative serial correlation.
+
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean ``resids`` are converted to double. The squared
+       differences of small integer data overflowed and gave a wrong
+       statistic.
+
+       Complex ``resids`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    resids = np.asarray(resids)
+    resids = array_like(resids, "resids", dtype=np.floating, allow_complex=False)
     diff_resids = np.diff(resids, 1, axis=axis)
     dw = np.sum(diff_resids**2, axis=axis) / np.sum(resids**2, axis=axis)
     return dw
@@ -70,20 +85,45 @@ def omni_normtest(resids, axis=0):
         The Chi^2 test statistic.
     pvalue : float or ndarray
         The two-tailed p-value for the hypothesis test.
+
+    Notes
+    -----
+    The test needs at least 8 observations along ``axis``. With fewer, a
+    ``ValueWarning`` is issued and the statistic and the p-value are nan, a
+    float for 1-d data and an array with one element per series otherwise.
+
+    .. versionchanged:: 0.16.0
+
+       With fewer than 8 observations of 2-d or higher-dimensional data, nan
+       arrays with the shape of the result are returned. A float nan
+       statistic and p-value used to be returned.
     """
-    # TODO: change to exception in summary branch and catch in summary()
-    #   behavior changed between scipy 0.9 and 0.10
-    resids = np.asarray(resids)
+    resids = array_like(resids, "resids", dtype=np.floating, mindim=0)
+    axis = int_like(axis, "axis", optional=False)
+    if axis >= resids.ndim or axis < -resids.ndim:
+        # an out-of-range axis used to leak a bare IndexError from the
+        # shape lookup instead of naming the problem
+        raise ValueError(
+            f"axis {axis} is out of bounds for array of dimension {resids.ndim}"
+        )
     n = resids.shape[axis]
     if n < 8:
         from warnings import warn
-        warn(f"omni_normtest is not valid with less than 8 observations; {int(n):d} "
-             "samples were given.", ValueWarning, stacklevel=2)
-        return np.nan, np.nan
+        warn(
+            f"omni_normtest is not valid with less than 8 observations; {int(n):d} "
+            "samples were given.",
+            ValueWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        # one nan for each series along axis, as normaltest returns, and a
+        # scalar for 1-d data
+        shape = tuple(np.delete(resids.shape, axis))
+        return np.full(shape, np.nan)[()], np.full(shape, np.nan)[()]
 
     return stats.normaltest(resids, axis=axis)
 
 
+@_returns_python_scalars
 def jarque_bera(resids, axis=0):
     r"""
     The Jarque-Bera test of normality
@@ -123,8 +163,14 @@ def jarque_bera(resids, axis=0):
 
     where n is the number of data points, S is the sample skewness, and K is
     the sample kurtosis of the data.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``resids`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    resids = np.atleast_1d(np.asarray(resids, dtype=float))
+    resids = array_like(resids, "resids")
     if resids.size < 2:
         raise ValueError("resids must contain at least 2 elements")
     # Calculate residual skewness and kurtosis
@@ -139,6 +185,7 @@ def jarque_bera(resids, axis=0):
     return jb, jb_pv, skew, kurtosis
 
 
+@_returns_python_scalars
 def robust_skewness(y, axis=0):
     """
     Calculates the four skewness measures in Kim & White
@@ -150,6 +197,12 @@ def robust_skewness(y, axis=0):
     axis : int or None, optional
         Axis along which the skewness measures are computed.  If `None`, the
         entire array is used.
+
+        .. versionchanged:: 0.16.0
+
+           A negative axis gives the same result as the equivalent
+           non-negative axis. Before, ``sk3`` and ``sk4`` were wrong for
+           square input and other shapes raised a ``ValueError``.
 
     Returns
     -------
@@ -184,7 +237,7 @@ def robust_skewness(y, axis=0):
 
     References
     ----------
-    .. [*] Tae-Hwan Kim and Halbert White, "On more robust estimation of
+    .. [1] Tae-Hwan Kim and Halbert White, "On more robust estimation of
        skewness and kurtosis," Finance Research Letters, vol. 1, pp. 56-73,
        March 2004.
     """
@@ -198,14 +251,8 @@ def robust_skewness(y, axis=0):
     q1, q2, q3 = np.percentile(y, [25.0, 50.0, 75.0], axis=axis)
 
     mu = y.mean(axis)
-    shape = (y.size,)
-    if axis is not None:
-        shape = list(mu.shape)
-        shape.insert(axis, 1)
-        shape = tuple(shape)
-
-    mu_b = np.reshape(mu, shape)
-    q2_b = np.reshape(q2, shape)
+    mu_b = np.expand_dims(mu, axis)
+    q2_b = np.expand_dims(q2, axis)
 
     sigma = np.sqrt(np.mean(((y - mu_b)**2), axis))
 
@@ -238,7 +285,7 @@ def _kr3(y, alpha=5.0, beta=50.0):
 
     References
     ----------
-    .. [*] Tae-Hwan Kim and Halbert White, "On more robust estimation of
+    .. [1] Tae-Hwan Kim and Halbert White, "On more robust estimation of
        skewness and kurtosis," Finance Research Letters, vol. 1, pp. 56-73,
        March 2004.
     """
@@ -298,17 +345,28 @@ def expected_robust_kurtosis(ab=(5.0, 50.0), dg=(2.5, 25.0)):
     return expected_value
 
 
+@_returns_python_scalars
 def robust_kurtosis(y, axis=0, ab=(5.0, 50.0), dg=(2.5, 25.0), excess=True):
     """
     Calculates the four kurtosis measures in Kim & White
 
     Parameters
     ----------
-    y : ndarray
+    y : array_like
         Data to compute use in the estimator.
     axis : int or None, optional
         Axis along which the kurtosis are computed.  If `None`, the
         entire array is used.
+
+        .. versionchanged:: 0.16.0
+
+           `axis` is used for all input with more than one dimension, as in
+           :func:`robust_skewness`. Input with only one dimension longer
+           than 1, such as an (n, 1) column or a (1, n) row, was flattened
+           whatever `axis` was: ``axis=1`` on an (n, 1) column returned the
+           measures of the column instead of n NaN (each row is a single
+           observation), and ``axis=0`` returned scalars instead of arrays
+           of shape (1,).
     ab : iterable, optional
         Contains 100*(alpha, beta) in the kr3 measure where alpha is the tail
         quantile cut-off for measuring the extreme tail and beta is the central
@@ -358,18 +416,28 @@ def robust_kurtosis(y, axis=0, ab=(5.0, 50.0), dg=(2.5, 25.0), excess=True):
 
     References
     ----------
-    .. [*] Tae-Hwan Kim and Halbert White, "On more robust estimation of
+    .. [1] Tae-Hwan Kim and Halbert White, "On more robust estimation of
        skewness and kurtosis," Finance Research Letters, vol. 1, pp. 56-73,
        March 2004.
     """
     y = array_like(y, "y")
-    if (axis is None or
-            (y.squeeze().ndim == 1 and y.ndim != 1)):
+    if axis is None:
         y = y.ravel()
         axis = 0
 
-    alpha, beta = ab
-    delta, gamma = dg
+    alpha, beta = (float_like(v, "ab") for v in ab)
+    delta, gamma = (float_like(v, "dg") for v in dg)
+
+    if not 0 < alpha < beta < 100:
+        raise ValueError(
+            f"ab must satisfy 0 < ab[0] < ab[1] < 100 for the tail "
+            f"percentile bands, got {ab}"
+        )
+    if not 0 < delta < gamma < 100:
+        raise ValueError(
+            f"dg must satisfy 0 < dg[0] < dg[1] < 100 for the interquantile "
+            f"bands, got {dg}"
+        )
 
     perc = (12.5, 25.0, 37.5, 62.5, 75.0, 87.5,
             delta, 100.0 - delta, gamma, 100.0 - gamma)
@@ -413,16 +481,15 @@ def _medcouple_1d_legacy(y):
 
     References
     ----------
-    .. [*] M. Hubert and E. Vandervieren, "An adjusted boxplot for skewed
+    .. [1] M. Hubert and E. Vandervieren, "An adjusted boxplot for skewed
        distributions" Computational Statistics & Data Analysis, vol. 52, pp.
        5186-5201, August 2008.
     """
 
     # Parameter changes the algorithm to the slower for large n
 
+    # _medcouple_1d has checked that y is 1-d
     y = np.squeeze(np.asarray(y))
-    if y.ndim != 1:
-        raise ValueError("y must be squeezable to a 1-d array")
 
     y = np.sort(y)
 
@@ -480,20 +547,9 @@ def _wmedian(A, W):
 
     Notes
     -----
-    This is a helper function for the O(N log N) medcouple algorithm.
+    This is a helper function for the O(N log N) medcouple algorithm. A and W
+    are built by _construct_A_W from data without nan, so they are not checked.
     """
-
-    # Validation: NaN protection
-    if np.any(np.isnan(A)) or np.any(np.isnan(W)):
-        raise ValueError("A and W may not contain NaN.")
-
-    # Ensure 1-d arrays
-    if A.ndim != 1 or W.ndim != 1:
-        raise ValueError("A and W must be 1-dimensional arrays.")
-
-    # Ensure same length
-    if A.shape[0] != W.shape[0]:
-        raise ValueError("A and W must have the same length.")
 
     # Sort A and W according to A
     idx = np.argsort(A)
@@ -650,14 +706,16 @@ def _medcouple_nlogn(X, eps1=2**-52, eps2=2**-1022):
     Notes
     -----
 
-    NaNs are not automatically removed. If present in the input, the result
-    will be NaN.
+    NaNs and infinite values are not automatically removed. If present in the
+    input, the result will be NaN.
 
-    .. [*] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
+    .. [1] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
        of Skewness; JCGS 13 (4), 996-1017.
     """
 
-    if np.any(np.isnan(X)):
+    # an infinite value gives nan, as in the O(N**2) algorithm, instead of
+    # an infinite scale that turned the data into nan and zeros
+    if not np.all(np.isfinite(X)):
         return np.nan
 
     n = X.shape[0]
@@ -668,7 +726,7 @@ def _medcouple_nlogn(X, eps1=2**-52, eps2=2**-1022):
             "medcouple is undefined for input with less than 3 elements. "
             "Returning NaN."
         )
-        warn(msg, ValueWarning, stacklevel=2)
+        warn(msg, ValueWarning, stacklevel=_stacklevel_outside_statsmodels())
         return np.nan
 
     if n < 10:
@@ -678,7 +736,7 @@ def _medcouple_nlogn(X, eps1=2**-52, eps2=2**-1022):
             "for small datasets (N < 10). Results may be unstable. Consider "
             "using use_fast=False for accuracy."
         )
-        warn(msg, UserWarning, stacklevel=2)
+        warn(msg, UserWarning, stacklevel=_stacklevel_outside_statsmodels())
 
     Z = np.sort(X)[::-1]
     n2 = (n - 1) // 2
@@ -843,6 +901,7 @@ def _medcouple_1d(y, use_fast=True):
         return _medcouple_1d_legacy(y)
 
 
+@_returns_python_scalars
 def medcouple(y, axis=0, use_fast=True):
     """
     Calculate the medcouple robust measure of skew
@@ -880,22 +939,35 @@ def medcouple(y, axis=0, use_fast=True):
     NaN. To preserve legacy behavior, a number may be returned when
     use_fast=False.
 
+    If infinite values are present in the input, the result is NaN with either
+    algorithm.
+
+    .. versionchanged:: 0.16.0
+
+       ``use_fast=True`` returns NaN for input with an infinite value, as
+       ``use_fast=False`` does. It used to return 0.0 or raise an IndexError.
+
     If the size of ``y`` is less than 3 and ``use_fast=True``, the result will
     be NaN. To preserve legacy behavior, a value may be returned when
     ``use_fast=False``.
 
     Small numerical differences are possible based on the choice of algorithm.
 
-    .. [*] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
-       of Skewness; JCGS 13 (4), 996-1017.
+    .. versionchanged:: 0.16.0
+
+       Complex ``y`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
-    .. [*] M. Hubert and E. Vandervieren, "An adjusted boxplot for skewed
+    .. [1] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
+       of Skewness; JCGS 13 (4), 996-1017.
+    .. [2] M. Hubert and E. Vandervieren, "An adjusted boxplot for skewed
        distributions" Computational Statistics & Data Analysis, vol. 52, pp.
        5186-5201, August 2008.
     """
-    y = np.asarray(y, dtype=np.double)  # GH 4243
+    y = array_like(y, "y")  # GH 4243
     if axis is None:
         return _medcouple_1d(y.ravel(), use_fast=use_fast)
 

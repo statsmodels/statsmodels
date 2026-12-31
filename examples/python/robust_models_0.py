@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Robust Linear Models
@@ -150,3 +152,41 @@ ax.plot(x1, iv_u, "r--")
 ax.plot(x1, iv_l, "r--")
 ax.plot(x1, resrlm2.fittedvalues, "g.-", label="RLM")
 legend = ax.legend(loc="best")
+
+
+# ## Comparing models with robust information criteria
+#
+# The results have the attributes ``aicr`` and ``bicr``, which are robust
+# versions of the AIC and the BIC. Smaller values are better. Two values are
+# only comparable if the models have the same dependent variable, the same
+# norm and the same scale.
+#
+# By default each model estimates its own scale. Here we drop ``AIRFLOW``,
+# the most important regressor in the stack loss data, and let the small
+# model estimate its own scale:
+
+
+full = sm.RLM(data.endog, data.exog).fit()
+small_model = sm.RLM(data.endog, data.exog.drop(columns="AIRFLOW"))
+small_own = small_model.fit()
+print(f"full:  scale={full.scale:.2f} aicr={full.aicr:.2f} bicr={full.bicr:.2f}")
+print(
+    f"small: scale={small_own.scale:.2f} aicr={small_own.aicr:.2f} "
+    f"bicr={small_own.bicr:.2f}"
+)
+
+
+# The small model seems to be better, but only because its scale is more
+# than twice as large. The residuals are divided by the scale, so a large
+# scale hides the bad fit.
+#
+# For a meaningful comparison, estimate the scale in the largest model and
+# hold it fixed in the other models:
+
+
+small = small_model.fit(start_scale=full.scale, update_scale=False)
+print(f"full:  scale={full.scale:.2f} aicr={full.aicr:.2f} bicr={full.bicr:.2f}")
+print(f"small: scale={small.scale:.2f} aicr={small.aicr:.2f} bicr={small.bicr:.2f}")
+
+
+# At the same scale both criteria clearly prefer the full model.

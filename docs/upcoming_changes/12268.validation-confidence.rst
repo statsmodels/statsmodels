@@ -1,0 +1,4 @@
+- ``conf`` of ``OaxacaBlinder.two_fold``, ``three_fold`` and ``variance``
+  must be in (0.5, 1]. Values of at most 0.5 gave nan standard errors and
+  values above 1 the standard deviation of some of the largest
+  replications. :pr:`12268`

@@ -1,0 +1,6 @@
+- ``scale`` of ``GLM``, ``GEE``, ``QIF``, ``DistributedGEE`` and ``GLMGam``
+  results, the QIC, CIC and score tests of ``GEE``, and ``df_model`` and
+  ``df_resid`` of ``GLMGam`` results are Python floats, and ``converged`` of
+  ``GEE`` results is a Python bool. They were NumPy scalars or 0-d arrays.
+  Dividing a number by a scale that is 0 raises ``ZeroDivisionError``, use
+  ``np.divide`` to get inf or nan. :pr:`12591`

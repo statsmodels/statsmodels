@@ -1,0 +1,8 @@
+- ``ic`` of :class:`~statsmodels.multivariate.pca.PCA` and
+  :func:`~statsmodels.multivariate.pca.pca` omits the rows from the first
+  one on whose residual sum of squares is at most 1000 times the machine
+  epsilon times the total sum of squares. With the default ``ncomp``, the
+  residual sum of squares of the last row is rounding noise; the row was
+  omitted when the noise was negative, and otherwise held its log, so that
+  the model with all components had by far the smallest criteria.
+  :pr:`11652`

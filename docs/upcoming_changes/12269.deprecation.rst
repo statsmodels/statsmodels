@@ -1,0 +1,7 @@
+- ``GlobalOddsRatio("nominal")`` is deprecated and gives a FutureWarning; it
+  will raise ValueError after statsmodels 0.18 is released. The global odds
+  ratio is generally not a valid working dependence structure for a nominal
+  response, and ``NominalGEE`` with it often stops at the iteration limit or
+  raises. Use ``NominalIndependence``, the default of ``NominalGEE``, with
+  the robust covariance, the default of ``fit``.
+  ``GlobalOddsRatio("ordinal")`` is unchanged. :pr:`12269`

@@ -1,0 +1,36 @@
+- Functions convert integer and boolean array input to double, so their results
+  for small integer data, such as int8, uint8 or int16, change: products
+  overflowed, differences of unsigned data wrapped around, and square roots and
+  logarithms were half precision. This affects ``durbin_watson``,
+  ``breaks_cusumolsresid``, ``linear_lm``, the range in ``describe``,
+  ``KDEMultivariate``, ``KDEMultivariateConditional``, ``KernelReg``,
+  ``KernelCensoredReg`` and ``monotone_fn_inverter``. :pr:`12213`
+- ``companion_matrix`` computes with integer coefficients in double.
+  Coefficients divided by a leading coefficient other than 1 were truncated, so
+  that ``is_invertible`` called 2 - L - L**2 invertible. :pr:`12213`
+- ``statespace.tools.diff`` differences integer, nullable integer and boolean
+  pandas data in double; the differences of uint8 data wrapped around although
+  the result was float64. This also changes the start parameters of a
+  differenced ``SARIMAX`` with such a regressor, for example a uint8 dummy.
+  :pr:`12213`
+- The ``offset``, ``exposure``, ``freq_weights`` and ``var_weights`` of ``GLM``
+  and ``GEE``, the ``offset`` and ``exposure`` of the count models, the
+  ``weights`` of ``WLS``, the ``sigma`` of ``GLS``, the instruments of
+  ``IVGMM`` and the ``censors`` of ``emplikeAFT`` are converted to double, so
+  results for small integer arrays change. For example, a uint8 ``var_weights``
+  gave a Gaussian ``GLM`` a log-likelihood of 5196 instead of -437. :pr:`12213`
+- The tests and confidence intervals for two proportions and for one or two
+  Poisson rates, the power functions and the power classes of the t and normal
+  tests, ``ttost_paired``, ``ttost_ind``, ``effectsize_smd`` and
+  ``test_cov_oneway`` compute with NumPy integer and boolean counts, sample
+  sizes and data in double, so their results for such input change. For
+  example, ``ttost_paired`` of uint8 scores gave a p-value of 1.0 for a clear
+  difference, and the ratio score interval of ``confint_proportions_2indep``
+  was wrong for the uint64 sum of a uint8 indicator. :pr:`12213`
+- ``loglike_obs``, ``loglike`` and ``resid_anscombe`` of the GLM families
+  convert integer and boolean ``endog`` and ``var_weights`` to double when they
+  are called directly. The log-likelihoods of integer ``endog`` were half or
+  single precision in the Poisson, NegativeBinomial and Gamma families and
+  overflowed in InverseGaussian, uint8 ``var_weights`` wrapped around, and
+  ``resid_anscombe`` took a half-precision square root of int8 and uint8
+  ``var_weights``. :pr:`12213`

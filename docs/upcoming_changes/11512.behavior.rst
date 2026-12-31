@@ -1,0 +1,3 @@
+- ``interaction_plot`` uses the default labels ``X``, ``response`` and
+  ``Trace`` for a Series without a name. The x label was empty, the y label
+  read ``mean of None`` and the legend had no title. :pr:`11512`

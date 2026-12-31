@@ -1,0 +1,3 @@
+- The docstring examples of ``statsmodels.base`` define everything that they
+  use and show current output. The documented p-values of ``t_test`` are the
+  two-sided values that it returns. :pr:`12548`

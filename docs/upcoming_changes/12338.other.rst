@@ -1,0 +1,3 @@
+- The ``FutureWarning`` of ``ConditionalMNLogit.fit`` without
+  ``start_params`` and ``rng`` names the ``rng`` keyword. It named a
+  ``generator`` keyword, which ``fit`` does not have. :pr:`12338`

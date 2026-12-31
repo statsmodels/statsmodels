@@ -88,6 +88,76 @@ def test_poisson_screening():
     assert_allclose(parameters["oracle"], parameters["final"], atol=5e-6)
 
 
+def test_poisson_screening_disp(capsys):
+    # disp prints the selection of each iteration, as in the history
+    y, x, idx_nonzero_true, _ = _get_poisson_data()
+    nobs = len(y)
+    mod_initial = PoissonPenalized(y, np.ones(nobs), pen_weight=nobs * 5)
+    screener = VariableScreening(mod_initial)
+    res_screen = screener.screen_exog(x[:, 1:], maxiter=10, disp=True)
+    assert_equal(np.sort(res_screen.idx_nonzero), idx_nonzero_true)
+    history = res_screen.history
+    expected = "".join(
+        f"{keep}\n{idx}\n"
+        for keep, idx in zip(history["keep"], history["idx_nonzero"], strict=True)
+    )
+    assert capsys.readouterr().out == expected
+
+
+@pytest.mark.parametrize(
+    "options", [{"ranking_attr": "predicted_poisson"}, {"use_weights": False}]
+)
+def test_poisson_screening_options(options):
+    # The ranking by the Pearson residuals of the Poisson model and the
+    # penalization of exog_keep select the true variables. Their parameters
+    # are larger than c * tau of the SCAD penalty, where the penalty is flat,
+    # so the final estimates are the MLE of the true model.
+    y, x, idx_nonzero_true, _ = _get_poisson_data()
+    nobs = len(y)
+    mod_initial = PoissonPenalized(y, np.ones(nobs), pen_weight=nobs * 5)
+    screener = VariableScreening(mod_initial, **options)
+    res_screen = screener.screen_exog(x[:, 1:], maxiter=10)
+    order = np.argsort(res_screen.idx_nonzero)
+    assert_equal(res_screen.idx_nonzero[order], idx_nonzero_true)
+    assert res_screen.converged
+    res_oracle = Poisson(y, x[:, idx_nonzero_true]).fit(
+        method="newton", tol=1e-12, disp=0
+    )
+    # bfgs stops at the tolerance of its gradient, a relative difference of
+    # about 2e-6 here
+    params = np.asarray(res_screen.results_final.params)[order]
+    assert_allclose(params, res_oracle.params, rtol=1e-5)
+
+
+def test_ranking_measure_predicted_poisson():
+    # squared moments of the candidates with the Pearson residuals of the
+    # Poisson model, at the parameters with the trimmed ones set to zero
+    y, x, _, _ = _get_poisson_data()
+    exog = x[:, :3]
+    candidates = x[:, 3:6]
+    res_pen = PoissonPenalized(y, exog).fit(method="newton", disp=0)
+    mod_initial = PoissonPenalized(y, np.ones(len(y)))
+    screener = VariableScreening(
+        mod_initial, ranking_attr="predicted_poisson", ranking_project=False
+    )
+    keep = np.array([True, True, False])
+    params = res_pen.params * keep
+    mu = np.exp(exog @ params)
+    expected = (((y - mu) / np.sqrt(mu)) @ candidates) ** 2
+    measure = screener.ranking_measure(res_pen, candidates, keep=keep)
+    assert_allclose(measure, expected, rtol=1e-10)
+
+    # with all parameters kept, these are the residuals of the default
+    # ranking_attr "resid_pearson"
+    keep = np.ones(3, dtype=bool)
+    screener_pearson = VariableScreening(mod_initial, ranking_project=False)
+    assert_allclose(
+        screener.ranking_measure(res_pen, candidates, keep=keep),
+        screener_pearson.ranking_measure(res_pen, candidates, keep=keep),
+        rtol=1e-10,
+    )
+
+
 def test_screen_iterated():
     rs = np.random.RandomState(987865)
 
@@ -355,3 +425,45 @@ def test_glmgaussian_screening():
         assert_allclose(parameters["oracle"], parameters["final"], atol=1e-5)
         # we need to remove 'final' again for next iteration
         del parameters["final"]
+
+
+@pytest.mark.parametrize(
+    "case, expected",
+    [
+        (
+            "poisson",
+            {0: 1.0995468, 100: 0.7259568, 300: 0.5011975, 400: 0.4992033,
+             411: 0.4016557},
+        ),
+        (
+            "gaussian",
+            {0: 0.999967998, 1: 0.700131394, 300: 0.573316519, 400: 0.501023990,
+             411: 0.441521411},
+        ),
+    ],
+)
+def test_screening_sis(case, expected):
+    # Selected variables and their coefficients in R 4.6.2, package SIS 1.5, with
+    # x and y of the two data functions written to a csv file with 17 digits
+    # set.seed(1)
+    # SIS(x[, -1], y, family = case, penalty = "SCAD", tune = "bic", iter = TRUE,
+    #     standardize = FALSE)
+    # SIS has another ranking and selects the penalty by BIC, so it is the
+    # selected set that is compared. The SCAD penalty is flat at these estimates.
+    if case == "poisson":
+        y, x, _, _ = _get_poisson_data()
+        fam, kwds = family.Poisson(), {}
+    else:
+        y, x, _, _ = _get_gaussian_data()
+        # pen_weight has no automatic choice, the default removes all variables
+        fam, kwds = family.Gaussian(), {"pen_weight": 0.75 * len(y)}
+    nobs = len(y)
+    mod_initial = GLMPenalized(y, np.ones(nobs), family=fam)
+    screener = VariableScreening(mod_initial, **kwds)
+    res = screener.screen_exog(x[:, 1:], maxiter=30)
+    assert res.converged
+    order = np.argsort(res.idx_nonzero)
+    assert_equal(res.idx_nonzero[order], list(expected))
+    # atol: convergence tolerances of the coordinate descent in SIS and of bfgs
+    params = np.asarray(res.results_final.params)[order]
+    assert_allclose(params, list(expected.values()), atol=2e-5)

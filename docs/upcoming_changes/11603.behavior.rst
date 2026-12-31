@@ -1,0 +1,4 @@
+- The models that ``bootstrap`` of the results of
+  :class:`~statsmodels.miscmodels.ordinal_model.OrderedModel` fits to the
+  bootstrap samples have the ``offset`` of the model. They had no offset, so
+  the bootstrap estimates of a model with an offset were wrong. :pr:`11603`

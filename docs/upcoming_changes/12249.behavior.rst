@@ -1,0 +1,7 @@
+- ``anova_lm`` checks ``test``: "F", "Chisq", "LRT" (an alias of "Chisq"),
+  "Cp" or None; other strings raise ValueError and other types TypeError.
+  ``test="Cp"`` adds Mallows' Cp of each model,
+  ``ssr + 2 * scale * (nobs - df_resid)``, to a comparison of models, with no
+  p-value, and raises ValueError for the table of a single model.
+  ``test=None`` leaves out the statistic and p-value columns. Before, "Cp",
+  None and any other value gave a statistic and a p-value of 0. :pr:`12249`

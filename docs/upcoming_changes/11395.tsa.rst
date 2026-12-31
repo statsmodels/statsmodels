@@ -1,0 +1,7 @@
+- The ``summary`` of the results of the state space models, of
+  :class:`~statsmodels.tsa.exponential_smoothing.ets.ETSModel` and of
+  the Markov switching models whose covariance matrix could not be
+  calculated (all NaN, for example at parameters where the
+  information matrix is not finite) reported a singular covariance
+  matrix with condition number nan. It says that the covariance
+  matrix could not be calculated. :pr:`11395`

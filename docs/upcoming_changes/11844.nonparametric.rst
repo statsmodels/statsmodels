@@ -1,0 +1,5 @@
+- ``weights`` of :meth:`~statsmodels.nonparametric.kde.KDEUnivariate.fit` and
+  ``kdensity`` in a single column, for example a one-column ``DataFrame``, are
+  flattened. They gave a density of shape ``(gridsize, 1)`` and wrong results
+  of ``evaluate``, ``cdf``, ``sf`` and ``entropy``. Weights with more than one
+  column raise a ``ValueError`` instead of giving a wrong density. :pr:`11844`

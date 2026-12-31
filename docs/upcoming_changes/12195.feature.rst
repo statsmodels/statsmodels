@@ -1,0 +1,6 @@
+- ``OrdinalGEE.predict`` returns the probabilities of all response categories,
+  with one row per observation, for the data of the fit or for new ``exog``, and
+  the linear predictors of the thresholds with ``which="linear"``. Offsets work
+  as in ``GLM.predict``, and a model from ``from_formula`` accepts a DataFrame.
+  A ``ValueWarning`` is issued if thresholds that are not decreasing give
+  negative probabilities. :issue:`12194`, :pr:`12195`

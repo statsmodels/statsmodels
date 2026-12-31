@@ -1,0 +1,4 @@
+- The GEE page lists ``CategoricalCovStruct``, ``OrdinalIndependence``,
+  ``OrdinalGEEResults``, ``NominalGEEResults`` and the working covariances of
+  ``QIF`` (``QIFCovariance``, ``QIFAutoregressive``, ``QIFExchangeable``,
+  ``QIFIndependence``). :pr:`11796`

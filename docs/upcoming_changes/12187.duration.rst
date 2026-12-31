@@ -1,0 +1,2 @@
+- ``PHReg.from_formula`` no longer raises a shape mismatch error when
+  ``status`` is not given and rows with missing values are dropped. :pr:`12187`

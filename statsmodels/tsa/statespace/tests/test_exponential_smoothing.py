@@ -76,6 +76,7 @@ Author: Chad Fulton
 License: BSD-3
 """
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_equal
@@ -83,6 +84,7 @@ import pandas as pd
 import pytest
 
 from statsmodels.iolib.summary import Summary
+from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tsa.statespace.exponential_smoothing import ExponentialSmoothing
 
 current_path = Path(__file__).resolve().parent
@@ -461,8 +463,9 @@ class TestHoltWintersDampedETSEstimated(CheckExponentialSmoothing):
     @pytest.mark.thread_unsafe(reason="statespace cython code is not thread safe")
     def test_mle_estimates(self):
         # Test that our fitted coefficients are at least as good as those from
-        # `ets`
-        mle_res = self.res.model.fit(disp=0, maxiter=100)
+        # `ets`. L-BFGS-B takes about 100 iterations, so that a maxiter of
+        # 100 could stop it, depending on rounding.
+        mle_res = self.res.model.fit(disp=0)
         assert_(self.res.llf <= mle_res.llf)
 
 
@@ -927,7 +930,8 @@ def test_invalid():
         TypeError,
         match=(
             "seasonal must be integer_like"
-            r" \(int or np.integer, but not bool or timedelta64\) or None"
+            r" \(an int, a NumPy integer or a float with an integral value,"
+            r" but not a bool\) or None"
         ),
     ):
         ExponentialSmoothing(aust, seasonal=True)
@@ -1016,3 +1020,248 @@ def test_summary_after_remove_data():
     assert isinstance(res.summary(), Summary)
     res.remove_data()
     assert isinstance(res.summary(), Summary)
+
+
+# - Known initial states in the results ---------------------------------------
+
+
+def known_initial_state_results(endog):
+    mod = ExponentialSmoothing(
+        endog,
+        trend=True,
+        initialization_method="known",
+        initial_level=1.5,
+        initial_trend=0.25,
+    )
+    return mod.filter([0.5, 0.1])
+
+
+@pytest.mark.parametrize("method", ["append", "extend", "apply"])
+@pytest.mark.parametrize("seasonals", [[2, -1, 3], [2, -1, 3, -4]])
+def test_known_initialization_new_data(method, seasonals):
+    y = [8, 13, 9, 12, 7, 16, 13, 18, 11]
+    new = [15, 17, 19]
+    mod = ExponentialSmoothing(
+        y, trend=True, seasonal=4, initialization_method="known",
+        initial_level=10, initial_trend=0.5, initial_seasonal=seasonals,
+    )
+    res = mod.filter([0.4, 0.2, 0.1])
+    result = getattr(res, method)(new)
+
+    # Additive Holt-Winters innovations recursion, with seasons in time order.
+    level, slope = 10, 0.5
+    factors = [-4, 3, -1, 2]
+    observations = new if method == "apply" else y + new
+    for t, obs in enumerate(observations):
+        j = t % 4
+        error = obs - (level + slope + factors[j])
+        level += slope + 0.4 * error
+        slope += 0.2 * error
+        factors[j] += 0.1 * error
+    h = np.arange(1, 5)
+    expected = level + h * slope + np.take(factors, (len(observations) + h - 1) % 4)
+    assert_allclose(result.forecast(4), expected, rtol=1e-12)
+
+
+def test_clone_known_override():
+    mod = ExponentialSmoothing([8, 5, 7], initialization_method="known",
+                               initial_level=6)
+    clone = mod.clone([9, 10], initial_level=20)
+    assert_allclose(clone.filter([0.4]).fittedvalues, [20, 15.6])
+    estimated = mod.clone([9, 10], initialization_method="estimated")
+    assert_allclose(estimated.filter([0.4, 10]).fittedvalues, [10, 9.6])
+
+    # Trend and seasonal: explicit overrides win, and the method name is
+    # matched regardless of case.
+    y = [8, 13, 9, 12, 7, 16, 13, 18, 11]
+    new = [15, 17, 19]
+    params = [0.4, 0.2, 0.1]
+    states = dict(initial_level=10, initial_trend=0.5,
+                  initial_seasonal=[2, -1, 3, -4])
+    mod = ExponentialSmoothing(y, trend=True, seasonal=4,
+                               initialization_method="known", **states)
+
+    overrides = dict(initial_trend=-1, initial_seasonal=[1, 2, 3, -6])
+    expected = ExponentialSmoothing(
+        new, trend=True, seasonal=4, initialization_method="known",
+        **{**states, **overrides}).filter(params).fittedvalues
+    clone = mod.clone(new, **overrides)
+    assert_allclose(clone.filter(params).fittedvalues, expected)
+
+    expected = ExponentialSmoothing(
+        new, trend=True, seasonal=4, initialization_method="known",
+        **states).filter(params).fittedvalues
+    clone = mod.clone(new, initialization_method="KNOWN")
+    assert_allclose(clone.filter(params).fittedvalues, expected)
+
+    # A model without known initialization has no initial states to keep.
+    simple = ExponentialSmoothing(y, trend=True, seasonal=4,
+                                  initialization_method="simple")
+    with pytest.raises(ValueError, match="initial_trend"):
+        simple.clone(new, initialization_method="known", initial_level=10)
+
+
+# Models with an additive error of forecast::ets, from
+# results/generate_results_exponential_smoothing_ets.R
+ETS_SPECS = {
+    "ANN": {},
+    "AAN": {"trend": True},
+    "AAdN": {"trend": True, "damped_trend": True},
+    "ANA": {"seasonal": 12},
+    "AAA": {"trend": True, "seasonal": 12},
+}
+
+
+@pytest.fixture(scope="module")
+def r_ets():
+    path = current_path / "results" / "results_exponential_smoothing_ets_R.csv"
+    return pd.read_csv(path).groupby(["case", "name"])["value"].apply(np.asarray)
+
+
+def _ets_data(case):
+    from statsmodels import datasets
+
+    if case == "ANN":
+        return datasets.nile.load_pandas().data["volume"].to_numpy()
+    if case.endswith("A"):
+        return datasets.elec_equip.load_pandas().data.iloc[:120, 0].to_numpy()
+    return 100 * np.log(datasets.macrodata.load_pandas().data["realgdp"].to_numpy()[:80])
+
+
+@pytest.mark.parametrize("concentrate_scale", [False, True])
+@pytest.mark.parametrize("case", list(ETS_SPECS))
+def test_forecast_interval_ets(case, concentrate_scale, r_ets):
+    # 80% intervals up to 26 periods ahead at the estimates of ets
+    desired = r_ets[case]
+    mod = ExponentialSmoothing(
+        _ets_data(case), concentrate_scale=concentrate_scale, **ETS_SPECS[case]
+    )
+    smoothing = desired["par"][: -len(desired["concentrated"])]
+    initial = desired["par"][-len(desired["concentrated"]) :]
+    params = np.r_[smoothing, initial]
+    # ets divides the sum of squares by the degrees of freedom
+    ratio = 1.0
+    if concentrate_scale:
+        ratio = desired["sigma2"][0] / (desired["sse"][0] / mod.nobs)
+    else:
+        params = np.r_[smoothing, desired["sigma2"], initial]
+    res = mod.filter(params)
+    assert_allclose(res.sse, desired["sse"][0], rtol=1e-9)
+    forecast = res.get_forecast(26)
+    assert_allclose(forecast.predicted_mean, desired["mean"], rtol=1e-9)
+    actual = np.diff(forecast.conf_int(alpha=0.2), axis=1)[:, 0] * ratio**0.5
+    assert_allclose(actual, desired["upper"] - desired["lower"], rtol=1e-9)
+
+
+@pytest.mark.parametrize("case", ["ANN", "AAN", "ANA", "AAA"])
+def test_concentrated_initialization_ets(case, r_ets):
+    # The initial states with the smallest sum of squared errors, computed
+    # from the recursions of ets
+    desired = r_ets[case]
+    mod = ExponentialSmoothing(
+        _ets_data(case), initialization_method="concentrated", **ETS_SPECS[case]
+    )
+    k = len(desired["concentrated"])
+    res = mod.filter(desired["par"][:-k])
+    assert_allclose(res.sse, desired["concentrated_sse"][0], rtol=1e-9)
+    actual = np.ravel(res.initial_state)[:k]
+    assert_allclose(actual, desired["concentrated"], rtol=1e-6)
+
+
+def test_heuristic_initialization_ets(r_ets):
+    # The intercept and slope of a regression of the first 10 observations on
+    # time. ets does not do this without a trend (it uses the mean), and it
+    # adjusts seasonal data in another way.
+    mod = ExponentialSmoothing(
+        _ets_data("AAN"), trend=True, initialization_method="heuristic"
+    )
+    actual = [mod._initial_level, mod._initial_trend]
+    assert_allclose(actual, r_ets["AAN"]["heuristic"], rtol=1e-9)
+
+
+def test_initial_state_pandas_without_dates():
+    # With pandas data without dates, the initial state is a DataFrame with
+    # the default index (with dates it is labelled by the preceding date)
+    res = known_initial_state_results(pd.Series(np.arange(1.0, 21.0)))
+    expected = pd.DataFrame([[1.5, 0.25]], columns=["level", "trend"])
+    pd.testing.assert_frame_equal(res.initial_state, expected)
+
+
+@pytest.mark.parametrize("index", ["no_freq", "strings", "dates"])
+def test_initial_state_inferred_date_index(index):
+    # The initial state is labelled by the date before the sample also if the
+    # frequency of the date index of the data is inferred, or the dates are
+    # given separately. The former raised NullFrequencyError
+    dates = pd.date_range("2000-01-01", periods=20, freq="MS")
+    endog = pd.Series(np.arange(1.0, 21.0))
+    kwargs = {}
+    if index == "no_freq":
+        endog.index = pd.DatetimeIndex(dates.to_numpy())
+    elif index == "strings":
+        endog.index = dates.strftime("%Y-%m-%d")
+    else:
+        kwargs["dates"] = dates
+
+    with warnings.catch_warnings():
+        # The frequency is inferred, with a warning
+        warnings.filterwarnings(
+            "ignore", "No frequency information", ValueWarning
+        )
+        res = ExponentialSmoothing(endog, trend=True, **kwargs).fit(disp=False)
+
+    assert list(res.initial_state.index) == [pd.Timestamp("1999-12-01")]
+    assert res.forecast(1).index[0] == pd.Timestamp("2001-09-01")
+
+
+def test_summary_initial_state_numpy():
+    # With numpy data the initial state is an array, shown in the summary
+    res = known_initial_state_results(np.arange(1.0, 21.0))
+    assert_allclose(res.initial_state, [1.5, 0.25], rtol=1e-12)
+    table = str(res.summary().tables[-2])
+    assert "initialization method: known" in table
+    rows = [line.split() for line in table.splitlines()]
+    assert ["level", "1.5000"] in rows
+    assert ["trend", "0.2500"] in rows
+
+
+# - Transformation of the parameters ------------------------------------------
+
+
+def _logistic(x):
+    # 1 / (1 + exp(-x)), written so that exp does not overflow
+    if x >= 0:
+        return 1 / (1 + np.exp(-x))
+    return np.exp(x) / (1 + np.exp(x))
+
+
+@pytest.mark.parametrize("concentrate_scale", [True, False])
+@pytest.mark.parametrize("value", [-800.0, -30.0, 0.5, 30.0, 800.0])
+def test_transform_params_logistic(value, concentrate_scale):
+    # The smoothing and damping parameters are the logistic function of the
+    # unconstrained parameters, scaled to their bounds: beta is below alpha
+    # and gamma below 1 - alpha. Far towards a bound, where an optimizer can
+    # step, the logistic function overflowed with a RuntimeWarning; its value
+    # there, the bound, is unchanged
+    mod = ExponentialSmoothing(
+        aust,
+        trend=True,
+        damped_trend=True,
+        seasonal=4,
+        initialization_method="simple",
+        concentrate_scale=concentrate_scale,
+    )
+    unconstrained = np.full(mod.k_params, value)
+    if not concentrate_scale:
+        unconstrained[-1] = 2.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        actual = mod.transform_params(unconstrained)
+
+    low, high = 1e-4, 1 - 1e-4
+    alpha = low + (high - low) * _logistic(value)
+    beta = low + (min(high, alpha) - low) * _logistic(value)
+    gamma = low + (min(high, 1 - alpha) - low) * _logistic(value)
+    phi = 0.8 + (0.98 - 0.8) * _logistic(value)
+    desired = [alpha, beta, gamma, phi] + [4.0] * (not concentrate_scale)
+    # At +-800, these are the bounds
+    assert_allclose(actual, desired, rtol=1e-14)

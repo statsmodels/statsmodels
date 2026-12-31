@@ -1,0 +1,7 @@
+- ``power_proportions_2indep`` and ``samplesize_proportions_2indep_onetail``
+  support a null difference ``value`` that is not zero, for non-inferiority
+  tests and tests of superiority by a margin. The standard deviation under
+  the null hypothesis then uses the constrained maximum likelihood estimate
+  of the proportions, as in the score test (Farrington and Manning, 1990).
+  This raised a ``NotImplementedError``. The results for ``value=0`` are
+  unchanged. :issue:`8251`, :pr:`12682`

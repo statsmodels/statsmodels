@@ -1,0 +1,5 @@
+- ``rho`` of ``TukeyBiweight`` and ``TukeyQuartic``, and ``psi_deriv`` of
+  ``AndrewWave``, ``HuberT``, ``RamsayE``, ``TukeyBiweight`` and
+  ``TukeyQuartic`` in ``statsmodels.robust.norms`` return an ndarray for a
+  pandas Series, as documented and as the other methods of the norms do.
+  They returned a Series. The values do not change. :pr:`11566`

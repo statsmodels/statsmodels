@@ -1,0 +1,4 @@
+- :class:`~statsmodels.stats.runs.Runs`,
+  :func:`~statsmodels.stats.runs.runstest_1samp` and
+  :func:`~statsmodels.stats.runs.runstest_2samp` leave the sandbox for the new
+  module :mod:`statsmodels.stats.runs`. :pr:`11888`

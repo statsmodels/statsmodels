@@ -1,0 +1,5 @@
+- :func:`~statsmodels.stats.rates.confint_poisson` with
+  ``method="sqrt"`` returns different results for valid input: the lower
+  limit is now 0 where it was positive or the interval had zero width,
+  for ``count = 0`` and for small counts with small ``alpha``.
+  :pr:`11472`

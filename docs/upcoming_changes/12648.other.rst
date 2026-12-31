@@ -1,0 +1,3 @@
+- The warning of ``ExpandedNormal`` that the pdf has zeros is correct if the
+  mean is not 0 or the variance is not 1. The zeros in the message are on the
+  scale of the variable. :pr:`12648`

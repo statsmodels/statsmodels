@@ -1,0 +1,10 @@
+- The ``FutureWarning`` that the default of ``rng`` will change, raised by
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariate`,
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariateConditional`,
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg`,
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg` and
+  :class:`~statsmodels.nonparametric.kernel_regression.TestRegCoefC` when
+  ``rng`` is not given, points at the line that creates the estimator instead
+  of at pandas. Warning filters by module apply to it, and the default filter
+  shows it for each caller instead of once per process. The warning is raised
+  as often as before. :pr:`11832`

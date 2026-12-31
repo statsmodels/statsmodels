@@ -13,10 +13,14 @@ from warnings import warn
 import numpy as np
 
 import statsmodels.base.wrapper as wrap
+from statsmodels.tools._validation import string_like
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.sm_exceptions import OutputWarning, SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    OutputWarning,
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import string_like
 from statsmodels.tsa.filters.hp_filter import hpfilter
 from statsmodels.tsa.tsatools import lagmat
 
@@ -35,7 +39,7 @@ _mask_map = {
     3: "deterministic constant",
     6: "random walk",
     7: "local level",
-    8: "fixed slope",
+    10: "fixed slope",
     11: "deterministic trend",
     14: "random walk with drift",
     15: "local linear deterministic trend",
@@ -43,6 +47,17 @@ _mask_map = {
     27: "smooth trend",
     26: "random trend",
 }
+
+
+def _calendar_freq_letter(freq):
+    # The first letter of the frequency string of the data, with business and
+    # custom business month, quarter and year rules (BME, BQS, BYE, CBMS, ...)
+    # reduced to their calendar counterparts, as in tsatools.freq_to_period
+    if freq is None:
+        return ""
+    if freq.startswith(("CBM", "BM", "BQ", "BY")):
+        freq = freq.lstrip("BC")
+    return freq[0]
 
 
 class UnobservedComponents(MLEModel):
@@ -85,12 +100,19 @@ class UnobservedComponents(MLEModel):
         Whether or not any level component is stochastic. Default is False.
     stochastic_trend : bool, optional
         Whether or not any trend component is stochastic. Default is False.
+
+        .. versionchanged:: 0.16.0
+           This option is ignored when ``trend=False``, so that the estimates
+           of a model with ``trend=False``, ``stochastic_level=True`` and
+           ``stochastic_trend=True`` can change.
     stochastic_seasonal : bool, optional
-        Whether or not any seasonal component is stochastic. Default is True.
+        Whether or not the seasonal component given by ``seasonal`` is
+        stochastic. Default is True. The components in ``freq_seasonal`` are
+        set by ``stochastic_freq_seasonal``.
     stochastic_freq_seasonal : list of bool, optional
-        Whether or not each seasonal component(s) is (are) stochastic.  Default
-        is True for each component.  The list should be of the same length as
-        freq_seasonal.
+        Whether or not each frequency-domain seasonal component in
+        ``freq_seasonal`` is stochastic.  Default is True for each component.
+        The list should be of the same length as freq_seasonal.
     stochastic_cycle : bool, optional
         Whether or not any cycle component is stochastic. Default is False.
     damped_cycle : bool, optional
@@ -98,13 +120,21 @@ class UnobservedComponents(MLEModel):
     cycle_period_bounds : tuple, optional
         A tuple with lower and upper allowed bounds for the period of the
         cycle. If not provided, the following default bounds are used:
-        (1) if no date / time information is provided, the frequency is
-        constrained to be between zero and :math:`\pi`, so the period is
-        constrained to be in [0.5, infinity].
-        (2) If the date / time information is provided, the default bounds
-        allow the cyclical component to be between 1.5 and 12 years; depending
-        on the frequency of the endogenous variable, this will imply different
-        specific bounds.
+        (1) if the data are annual, quarterly or monthly (including
+        business-anchored frequencies such as "BYE", "BQS" or "BME"), the
+        default bounds allow the cyclical component to be between 1.5 and 12
+        years; depending on the frequency of the endogenous variable, this
+        will imply different specific bounds.
+        (2) Otherwise (including if no date / time information is provided),
+        the frequency is constrained to be between zero and :math:`\pi`, so
+        the period is constrained to be in [2, infinity].
+
+        .. versionchanged:: 0.16.0
+
+           Business-anchored annual, quarterly and monthly frequencies get
+           the bounds of (1) and a cycle frequency that starts at that of a
+           three-year cycle, as their calendar counterparts do. They got the
+           bounds of (2).
     mle_regression : bool, optional
         Whether or not to estimate regression coefficients by maximum likelihood
         as one of hyperparameters. Default is True.
@@ -113,7 +143,22 @@ class UnobservedComponents(MLEModel):
     use_exact_diffuse : bool, optional
         Whether or not to use exact diffuse initialization for non-stationary
         states. Default is False (in which case approximate diffuse
-        initialization is used).
+        initialization is used). The variance of the approximate diffuse
+        states is the keyword argument `initial_variance`. If it is not given,
+        it is 1e6 times the mean of the squared first differences of `endog`,
+        but not less than the mean of the squared `endog` up to 1e6. For a
+        regression coefficient in the state vector, it is divided by the mean
+        square of the column of `exog`.
+
+        .. versionchanged:: 0.16.0
+
+           The default variance depends on the data. It was 1e6 in all units
+           of the data, which is not diffuse for data with large values:
+           estimates and forecasts change.
+    **kwargs
+        Keyword arguments may be used to provide default values for state space
+        matrices or for Kalman filtering options. See `Representation`, and
+        `KalmanFilter` for more details.
 
     See Also
     --------
@@ -307,13 +352,14 @@ class UnobservedComponents(MLEModel):
     The default bounds, if none are provided, are selected in the following
     way:
 
-    1. If no date / time information is provided, the frequency is
-       constrained to be between zero and :math:`\pi`, so the period is
-       constrained to be in :math:`[0.5, \infty]`.
-    2. If the date / time information is provided, the default bounds
-       allow the cyclical component to be between 1.5 and 12 years; depending
-       on the frequency of the endogenous variable, this will imply different
-       specific bounds.
+    1. If the data are annual, quarterly or monthly (including
+       business-anchored frequencies such as "BYE", "BQS" or "BME"), the
+       default bounds allow the cyclical component to be between 1.5 and 12
+       years; depending on the frequency of the endogenous variable, this
+       will imply different specific bounds.
+    2. Otherwise (including if no date / time information is provided), the
+       frequency is constrained to be between zero and :math:`\pi`, so the
+       period is constrained to be in :math:`[2, \infty]`.
 
     Following the fitting of the model, the unobserved cyclical component
     time series is available in the results class in the `cycle`
@@ -355,6 +401,19 @@ class UnobservedComponents(MLEModel):
     If the regression_coefficients are included in the state vector, the
     recursive estimates are available in the results class in the
     `regression_coefficients` attribute.
+
+    **Estimation**
+
+    The loglikelihood can have several local maxima, in particular with a
+    cycle, and `fit` can report convergence at one of them, for example at a
+    solution in which the variance of the cycle is essentially zero. Compare
+    the loglikelihood of fits from several `start_params`. In models with a
+    stochastic level and without a stochastic trend, the default start of the
+    level variance is the variance of an estimate of the level itself, which
+    is far too large for a trending series, so that a smaller value is a
+    natural alternative. The states of a damped cycle are by default
+    initialized as diffuse, and this loglikelihood can have its maximum at a
+    solution without a cycle also when the data have one.
 
     References
     ----------
@@ -445,63 +504,63 @@ class UnobservedComponents(MLEModel):
                         f"Value of `{attribute}` may be overridden when the trend"
                         " component is specified using a model string.",
                         SpecificationWarning,
-                        stacklevel=2
+                        stacklevel=_stacklevel_outside_statsmodels()
                     )
                     setattr(self, attribute, False)
 
             # Now set the correct specification
             spec = self.trend_specification
-            if spec == "irregular" or spec == "ntrend":
+            if spec in {"irregular", "ntrend"}:
                 self.irregular = True
                 self.trend_specification = "irregular"
             elif spec == "fixed intercept":
                 self.level = True
-            elif spec == "deterministic constant" or spec == "dconstant":
+            elif spec in {"deterministic constant", "dconstant"}:
                 self.irregular = True
                 self.level = True
                 self.trend_specification = "deterministic constant"
-            elif spec == "local level" or spec == "llevel":
+            elif spec in {"local level", "llevel"}:
                 self.irregular = True
                 self.level = True
                 self.stochastic_level = True
                 self.trend_specification = "local level"
-            elif spec == "random walk" or spec == "rwalk":
+            elif spec in {"random walk", "rwalk"}:
                 self.level = True
                 self.stochastic_level = True
                 self.trend_specification = "random walk"
             elif spec == "fixed slope":
                 self.level = True
                 self.trend = True
-            elif spec == "deterministic trend" or spec == "dtrend":
+            elif spec in {"deterministic trend", "dtrend"}:
                 self.irregular = True
                 self.level = True
                 self.trend = True
                 self.trend_specification = "deterministic trend"
-            elif spec == "local linear deterministic trend" or spec == "lldtrend":
+            elif spec in {"local linear deterministic trend", "lldtrend"}:
                 self.irregular = True
                 self.level = True
                 self.stochastic_level = True
                 self.trend = True
                 self.trend_specification = "local linear deterministic trend"
-            elif spec == "random walk with drift" or spec == "rwdrift":
+            elif spec in {"random walk with drift", "rwdrift"}:
                 self.level = True
                 self.stochastic_level = True
                 self.trend = True
                 self.trend_specification = "random walk with drift"
-            elif spec == "local linear trend" or spec == "lltrend":
+            elif spec in {"local linear trend", "lltrend"}:
                 self.irregular = True
                 self.level = True
                 self.stochastic_level = True
                 self.trend = True
                 self.stochastic_trend = True
                 self.trend_specification = "local linear trend"
-            elif spec == "smooth trend" or spec == "strend":
+            elif spec in {"smooth trend", "strend"}:
                 self.irregular = True
                 self.level = True
                 self.trend = True
                 self.stochastic_trend = True
                 self.trend_specification = "smooth trend"
-            elif spec == "random trend" or spec == "rtrend":
+            elif spec in {"random trend", "rtrend"}:
                 self.level = True
                 self.trend = True
                 self.stochastic_trend = True
@@ -515,7 +574,7 @@ class UnobservedComponents(MLEModel):
                 "Trend component specified without level component;"
                 " deterministic level component added.",
                 SpecificationWarning,
-                stacklevel=2
+                stacklevel=_stacklevel_outside_statsmodels()
             )
             self.level = True
             self.stochastic_level = False
@@ -533,7 +592,7 @@ class UnobservedComponents(MLEModel):
                 "Specified model does not contain a stochastic element;"
                 " irregular component added.",
                 SpecificationWarning,
-                stacklevel=2
+                stacklevel=_stacklevel_outside_statsmodels()
             )
             self.irregular = True
 
@@ -624,14 +683,14 @@ class UnobservedComponents(MLEModel):
         if self.k_exog > 0:
             self.ssm._time_invariant = False
 
-        # Need to reset the MLE names (since when they were first set, `setup`
-        # had not been run (and could not have been at that point))
+        # Set the parameter names that label the results (`param_names` needs
+        # `parameters`, which `setup` defines)
         self.data.param_names = self.param_names
 
         # Get bounds for the frequency of the cycle, if we know the frequency
         # of the data.
         if cycle_period_bounds is None:
-            freq = self.data.freq[0] if self.data.freq is not None else ""
+            freq = _calendar_freq_letter(self.data.freq)
             if freq in ("A", "Y"):
                 cycle_period_bounds = (1.5, 12)
             elif freq == "Q":
@@ -668,6 +727,8 @@ class UnobservedComponents(MLEModel):
         ] + list(kwargs.keys())
 
         # Initialize the state
+        if "initial_variance" not in kwargs:
+            self._set_data_prior(1e6)
         self.initialize_default()
 
     def _get_init_kwds(self):
@@ -833,8 +894,33 @@ class UnobservedComponents(MLEModel):
         self._repeat_any_var = any(self._var_repetitions > 1)
 
     def initialize_default(self, approximate_diffuse_variance=None):
+        """
+        Initialize the state vector with the default initialization
+
+        The autoregressive states have the stationary initialization and all
+        other states a diffuse initialization (a model with only an irregular
+        component has a known, zero, state). With approximate diffuse
+        initialization, the `loglikelihood_burn` is set to the number of
+        diffuse states unless it was given to the constructor.
+
+        Parameters
+        ----------
+        approximate_diffuse_variance : float, optional
+            The initial variance of the diffuse states if `use_exact_diffuse`
+            is False. Default is the `initial_variance` of the state space
+            representation. If that is the default computed from the data,
+            the variance of each regression coefficient in the state vector is
+            divided by the mean square of its column of `exog`.
+        """
+        regression_variances = []
         if approximate_diffuse_variance is None:
             approximate_diffuse_variance = self.ssm.initial_variance
+            if (
+                self.regression
+                and not self.mle_regression
+                and not self.use_exact_diffuse
+            ):
+                regression_variances = self._regression_state_variances()
         if self.use_exact_diffuse:
             diffuse_type = "diffuse"
         else:
@@ -851,6 +937,8 @@ class UnobservedComponents(MLEModel):
             self.k_states, approximate_diffuse_variance=approximate_diffuse_variance
         )
 
+        # Regression states with their own variance are set one by one
+        end = self.k_states - len(regression_variances)
         if self._unused_state:
             # If this flag is set, it means we have a model with just an
             # irregular component and nothing else. The state is then
@@ -868,15 +956,35 @@ class UnobservedComponents(MLEModel):
             length = self.ar_order
             init.set((0, offset), diffuse_type)
             init.set((offset, offset + length), "stationary")
-            init.set((offset + length, self.k_states), diffuse_type)
+            init.set((offset + length, end), diffuse_type)
         # If we do not have an autoregressive component, then everything has
         # a diffuse initialization
         else:
-            init.set(None, diffuse_type)
+            init.set((0, end), diffuse_type)
+        for i, variance in enumerate(regression_variances, end):
+            init.set(i, diffuse_type, approximate_diffuse_variance=variance)
 
-        self.ssm.initialization = init
+        self.ssm.initialization = self._data_initialization = init
 
     def clone(self, endog, exog=None, **kwargs):
+        """
+        Clone state space model with new data and optionally new specification
+
+        Parameters
+        ----------
+        endog : array_like
+            The observed time-series process :math:`y`.
+        exog : array_like, optional
+            Exogenous variables.
+        **kwargs
+            Keyword arguments to pass to the new model constructor. Those
+            that are not specified are copied from the specification of the
+            current model.
+
+        Returns
+        -------
+        UnobservedComponents
+        """
         return self._clone_from_init_kwds(endog, exog=exog, **kwargs)
 
     @property
@@ -887,9 +995,26 @@ class UnobservedComponents(MLEModel):
 
     @property
     def start_params(self):
-        if not hasattr(self, "parameters"):
-            return []
+        """
+        (list) Starting parameters for maximum likelihood estimation.
 
+        Missing observations are dropped before the starting parameters are
+        computed.
+
+        .. versionchanged:: 0.16.0
+
+           Missing observations are also dropped in models without a level.
+           Before, the starting parameters of such a model with missing data
+           were NaN, so ``fit`` returned NaN parameters, or computing them
+           raised an error.
+
+        .. versionchanged:: 0.16.0
+
+           The frequency of the cycle starts at that of a three-year cycle
+           for annual data also on pandas 2.2 and later, where the frequency
+           strings of annual data start with "Y". Before, it started in the
+           middle of its bounds there.
+        """
         # Eliminate missing data to estimate starting parameters
         endog = self.endog
         exog = self.exog
@@ -906,7 +1031,7 @@ class UnobservedComponents(MLEModel):
             _hp_result = hpfilter(endog)
             resid, trend1 = _hp_result.cycle, _hp_result.trend
 
-            if self.stochastic_trend:
+            if self.trend and self.stochastic_trend:
                 _hp_result2 = hpfilter(trend1)
                 cycle2, trend2 = _hp_result2.cycle, _hp_result2.trend
                 _start_params["trend_var"] = np.std(trend2) ** 2
@@ -915,7 +1040,7 @@ class UnobservedComponents(MLEModel):
             elif self.stochastic_level:
                 _start_params["level_var"] = np.std(trend1) ** 2
         else:
-            resid = self.ssm.endog[0]
+            resid = endog[:, 0]
 
         # Regression
         if self.regression and self.mle_regression:
@@ -954,8 +1079,8 @@ class UnobservedComponents(MLEModel):
 
             # Set initial period estimate to 3 year, if we know the frequency
             # of the data observations
-            freq = self.data.freq[0] if self.data.freq is not None else ""
-            if freq == "A":
+            freq = _calendar_freq_letter(self.data.freq)
+            if freq in ("A", "Y"):
                 _start_params["cycle_freq"] = 2 * np.pi / 3
             elif freq == "Q":
                 _start_params["cycle_freq"] = 2 * np.pi / 12
@@ -983,8 +1108,6 @@ class UnobservedComponents(MLEModel):
 
     @property
     def param_names(self):
-        if not hasattr(self, "parameters"):
-            return []
         param_names = []
         for key in self.parameters:
             if key == "irregular_var":
@@ -1050,6 +1173,25 @@ class UnobservedComponents(MLEModel):
         """
         Transform unconstrained parameters used by the optimizer to constrained
         parameters used in likelihood evaluation
+
+        Parameters
+        ----------
+        unconstrained : array_like
+            Array of unconstrained parameters used by the optimizer, to be
+            transformed.
+
+        Returns
+        -------
+        constrained : ndarray
+            Array of constrained parameters which may be used in likelihood
+            evaluation.
+
+        Notes
+        -----
+        The variances are squared, the cycle frequency is mapped into the
+        bounds `cycle_frequency_bound` and the cycle damping into (0, 1), both
+        with a logistic function, and the autoregressive coefficients are
+        constrained to be stationary.
         """
         unconstrained = np.array(unconstrained, ndmin=1)
         constrained = np.zeros(unconstrained.shape, dtype=unconstrained.dtype)
@@ -1089,7 +1231,21 @@ class UnobservedComponents(MLEModel):
         return constrained
 
     def untransform_params(self, constrained):
-        """Reverse the transformation"""
+        """
+        Transform constrained parameters used in likelihood evaluation
+        to unconstrained parameters used by the optimizer
+
+        Parameters
+        ----------
+        constrained : array_like
+            Array of constrained parameters used in likelihood evaluation, to
+            be transformed.
+
+        Returns
+        -------
+        unconstrained : ndarray
+            Array of unconstrained parameters used by the optimizer.
+        """
         constrained = np.array(constrained, ndmin=1)
         unconstrained = np.zeros(constrained.shape, dtype=constrained.dtype)
 
@@ -1145,6 +1301,28 @@ class UnobservedComponents(MLEModel):
     def update(
         self, params, transformed=True, includes_fixed=False, complex_step=False
     ):
+        """
+        Update the parameters of the model
+
+        Updates the representation matrices to fill in the new parameter
+        values.
+
+        Parameters
+        ----------
+        params : array_like
+            Array of new parameters.
+        transformed : bool, optional
+            Whether or not `params` is already transformed. If set to False,
+            `transform_params` is called. Default is True.
+        includes_fixed : bool, optional
+            If parameters were previously fixed with the `fix_params` method,
+            this argument describes whether or not `params` also includes
+            the fixed parameters, in addition to the free parameters. Default
+            is False.
+        complex_step : bool, optional
+            Whether or not the update is part of a complex-step differentiation
+            approximation. Default is False.
+        """
         params = self.handle_params(
             params, transformed=transformed, includes_fixed=includes_fixed
         )
@@ -1197,10 +1375,21 @@ class UnobservedComponentsResults(MLEResults):
     ----------
     model : UnobservedComponents instance
         The fitted model instance
+    params : ndarray
+        Fitted parameters
+    filter_results : FilterResults or SmootherResults
+        The underlying state space model and Kalman filter (and smoother)
+        output
+    cov_type : str, optional
+        The method for calculating the covariance matrix of parameter
+        estimates. See `MLEModel.fit` for a description of available options.
+    **kwargs
+        Additional keyword arguments used to initialize the results object,
+        for example `cov_kwds`.
 
     Attributes
     ----------
-    specification : dictionary
+    specification : Bunch
         Dictionary including all attributes from the unobserved components
         model instance.
 
@@ -1259,17 +1448,19 @@ class UnobservedComponentsResults(MLEResults):
 
         Returns
         -------
-        out : Bunch
-            Has the following attributes:
+        out : Bunch or None
+            None if the model has no level component, otherwise a
+            Bunch with the following attributes:
 
             - `filtered`: a time series array with the filtered estimate of
                           the component
             - `filtered_cov`: a time series array with the filtered estimate of
                           the variance/covariance of the component
             - `smoothed`: a time series array with the smoothed estimate of
-                          the component
+                          the component, or None without smoother output
             - `smoothed_cov`: a time series array with the smoothed estimate of
-                          the variance/covariance of the component
+                          the variance/covariance of the component, or None
+                          without smoother output
             - `offset`: an integer giving the offset in the state vector where
                         this component begins
         """
@@ -1298,17 +1489,19 @@ class UnobservedComponentsResults(MLEResults):
 
         Returns
         -------
-        out : Bunch
-            Has the following attributes:
+        out : Bunch or None
+            None if the model has no trend component, otherwise a
+            Bunch with the following attributes:
 
             - `filtered`: a time series array with the filtered estimate of
                           the component
             - `filtered_cov`: a time series array with the filtered estimate of
                           the variance/covariance of the component
             - `smoothed`: a time series array with the smoothed estimate of
-                          the component
+                          the component, or None without smoother output
             - `smoothed_cov`: a time series array with the smoothed estimate of
-                          the variance/covariance of the component
+                          the variance/covariance of the component, or None
+                          without smoother output
             - `offset`: an integer giving the offset in the state vector where
                         this component begins
         """
@@ -1338,17 +1531,19 @@ class UnobservedComponentsResults(MLEResults):
 
         Returns
         -------
-        out : Bunch
-            Has the following attributes:
+        out : Bunch or None
+            None if the model has no seasonal component, otherwise a
+            Bunch with the following attributes:
 
             - `filtered`: a time series array with the filtered estimate of
                           the component
             - `filtered_cov`: a time series array with the filtered estimate of
                           the variance/covariance of the component
             - `smoothed`: a time series array with the smoothed estimate of
-                          the component
+                          the component, or None without smoother output
             - `smoothed_cov`: a time series array with the smoothed estimate of
-                          the variance/covariance of the component
+                          the variance/covariance of the component, or None
+                          without smoother output
             - `offset`: an integer giving the offset in the state vector where
                         this component begins
         """
@@ -1381,18 +1576,28 @@ class UnobservedComponentsResults(MLEResults):
         Returns
         -------
         out : list of Bunch instances
-            Each item has the following attributes:
+            One item for each frequency domain seasonal component (an empty
+            list if there are none). Each item has the following attributes
+            (and a `pretty_name`):
 
             - `filtered`: a time series array with the filtered estimate of
                           the component
             - `filtered_cov`: a time series array with the filtered estimate of
                           the variance/covariance of the component
             - `smoothed`: a time series array with the smoothed estimate of
-                          the component
+                          the component, or None without smoother output
             - `smoothed_cov`: a time series array with the smoothed estimate of
-                          the variance/covariance of the component
+                          the variance/covariance of the component, or None
+                          without smoother output
             - `offset`: an integer giving the offset in the state vector where
                         this component begins
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The variances of components with two or more harmonics include the
+           covariances of the harmonics. They were left out.
         """
         # If present, freq_seasonal components always follows level/trend
         #  and seasonal.
@@ -1403,10 +1608,9 @@ class UnobservedComponentsResults(MLEResults):
         # Additionally, there can be multiple components of this type.
         # These facts make this property messier in implementation than the
         # others.
-        # Fortunately, the states are conditionally mutually independent
-        # (conditional on previous timestep's states), so that the calculations
-        # of the variances are simple summations of individual variances and
-        # the calculation of the returned state is likewise a summation.
+        # The returned state is the sum of these states, and its variance is the
+        # sum of all elements of their covariance matrix: given the data, the
+        # states are correlated.
         out = []
         spec = self.specification
         if spec.freq_seasonal:
@@ -1422,17 +1626,12 @@ class UnobservedComponentsResults(MLEResults):
                 # Only the gamma_jt terms enter the measurement equation (cf.
                 # D&K 2012 (3.7))
                 states_in_sum = np.arange(0, 2 * h, 2)
+                in_sum = np.ix_(offset + states_in_sum, offset + states_in_sum)
 
                 filtered_state = np.sum(
                     [self.filtered_state[offset + j] for j in states_in_sum], axis=0
                 )
-                filtered_cov = np.sum(
-                    [
-                        self.filtered_state_cov[offset + j, offset + j]
-                        for j in states_in_sum
-                    ],
-                    axis=0,
-                )
+                filtered_cov = self.filtered_state_cov[in_sum].sum(axis=(0, 1))
 
                 item = Bunch(
                     filtered=filtered_state,
@@ -1447,13 +1646,7 @@ class UnobservedComponentsResults(MLEResults):
                         [self.smoothed_state[offset + j] for j in states_in_sum], axis=0
                     )
                 if self.smoothed_state_cov is not None:
-                    item.smoothed_cov = np.sum(
-                        [
-                            self.smoothed_state_cov[offset + j, offset + j]
-                            for j in states_in_sum
-                        ],
-                        axis=0,
-                    )
+                    item.smoothed_cov = self.smoothed_state_cov[in_sum].sum(axis=(0, 1))
                 out.append(item)
                 previous_f_seas_offset += 2 * h
         return out
@@ -1465,17 +1658,19 @@ class UnobservedComponentsResults(MLEResults):
 
         Returns
         -------
-        out : Bunch
-            Has the following attributes:
+        out : Bunch or None
+            None if the model has no cycle component, otherwise a
+            Bunch with the following attributes:
 
             - `filtered`: a time series array with the filtered estimate of
                           the component
             - `filtered_cov`: a time series array with the filtered estimate of
                           the variance/covariance of the component
             - `smoothed`: a time series array with the smoothed estimate of
-                          the component
+                          the component, or None without smoother output
             - `smoothed_cov`: a time series array with the smoothed estimate of
-                          the variance/covariance of the component
+                          the variance/covariance of the component, or None
+                          without smoother output
             - `offset`: an integer giving the offset in the state vector where
                         this component begins
         """
@@ -1514,17 +1709,19 @@ class UnobservedComponentsResults(MLEResults):
 
         Returns
         -------
-        out : Bunch
-            Has the following attributes:
+        out : Bunch or None
+            None if the model has no autoregressive component, otherwise a
+            Bunch with the following attributes:
 
             - `filtered`: a time series array with the filtered estimate of
                           the component
             - `filtered_cov`: a time series array with the filtered estimate of
                           the variance/covariance of the component
             - `smoothed`: a time series array with the smoothed estimate of
-                          the component
+                          the component, or None without smoother output
             - `smoothed_cov`: a time series array with the smoothed estimate of
-                          the variance/covariance of the component
+                          the variance/covariance of the component, or None
+                          without smoother output
             - `offset`: an integer giving the offset in the state vector where
                         this component begins
         """
@@ -1562,17 +1759,21 @@ class UnobservedComponentsResults(MLEResults):
 
         Returns
         -------
-        out : Bunch
-            Has the following attributes:
+        out : Bunch or None
+            None if the model has no regression component or if the
+            coefficients are estimated by maximum likelihood (with an
+            OutputWarning, since they are then in the parameters, not in the
+            state vector), otherwise a Bunch with the following attributes:
 
             - `filtered`: a time series array with the filtered estimate of
                           the component
             - `filtered_cov`: a time series array with the filtered estimate of
                           the variance/covariance of the component
             - `smoothed`: a time series array with the smoothed estimate of
-                          the component
+                          the component, or None without smoother output
             - `smoothed_cov`: a time series array with the smoothed estimate of
-                          the variance/covariance of the component
+                          the variance/covariance of the component, or None
+                          without smoother output
             - `offset`: an integer giving the offset in the state vector where
                         this component begins
         """
@@ -1592,7 +1793,7 @@ class UnobservedComponentsResults(MLEResults):
                     " available in the parameters list, not as part"
                     " of the state vector.",
                     OutputWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             else:
                 offset = int(
@@ -1642,7 +1843,8 @@ class UnobservedComponentsResults(MLEResults):
             Type of state estimate to plot. Default is 'smoothed' if smoothed
             results are available otherwise 'filtered'.
         alpha : float, optional
-            The confidence intervals for the components are (1 - alpha) %
+            The confidence intervals for the one-step-ahead predictions of
+            the observed series are (1 - alpha) %. Default is 0.05.
         observed : bool, optional
             Whether or not to plot the observed series against
             one-step-ahead predictions.
@@ -1676,16 +1878,23 @@ class UnobservedComponentsResults(MLEResults):
             If a figure is created, this argument allows specifying a size.
             The tuple is (width, height).
 
+        Returns
+        -------
+        Figure
+            The figure with the plots.
+
         Notes
         -----
         If all options are included in the model and selected, this produces
-        a 6x1 plot grid with the following plots (ordered top-to-bottom):
+        a plot grid with one column and the following plots (ordered
+        top-to-bottom):
 
         0. Observed series against predicted series
         1. Level
         2. Trend
         3. Seasonal
-        4. Freq Seasonal
+        4. Freq Seasonal (one plot for each frequency domain seasonal
+           component)
         5. Cycle
         6. Autoregressive
 
@@ -1693,7 +1902,9 @@ class UnobservedComponentsResults(MLEResults):
         the estimated model or if the corresponding keyword argument is set to
         False.
 
-        All plots contain (1 - `alpha`) %  confidence intervals.
+        The plot of the observed series contains (1 - `alpha`) % confidence
+        intervals for the one-step-ahead predictions. The first
+        `loglikelihood_burn` observations are not shown.
         """
         from scipy.stats import norm
 
@@ -1736,7 +1947,7 @@ class UnobservedComponentsResults(MLEResults):
         k_plots = observed + np.sum(list(components.values()))
 
         # Get dates, if applicable
-        if hasattr(self.data, "dates") and self.data.dates is not None:
+        if self.data.dates is not None:
             dates = self.data.dates._mpl_repr()
         else:
             dates = np.arange(len(self.data.endog))
@@ -1756,7 +1967,9 @@ class UnobservedComponentsResults(MLEResults):
 
             # Get the predicted values and confidence intervals
             predict = self.filter_results.forecasts[0]
-            std_errors = np.sqrt(self.filter_results.forecasts_error_cov[0, 0])
+            # Those of predict are infinite in the exact diffuse periods
+            prediction = self.filter_results.predict()
+            std_errors = np.sqrt(prediction.forecasts_error_cov[0, 0])
             ci_lower = predict - critical_value * std_errors
             ci_upper = predict + critical_value * std_errors
 
@@ -1787,19 +2000,16 @@ class UnobservedComponentsResults(MLEResults):
             ax = fig.add_subplot(k_plots, 1, plot_idx)
             plot_idx += 1
 
-            try:
+            if component.startswith("freq_seasonal_"):
+                # A freq_seasonal component, of which there are possibly
+                # multiple bagged up in property freq_seasonal
+                ix = int(component.replace("freq_seasonal_", ""))
+                big_bunch = self.freq_seasonal
+                component_bunch = big_bunch[ix]
+                title = component_bunch.pretty_name
+            else:
                 component_bunch = getattr(self, component)
                 title = component.title()
-            except AttributeError:
-                # This might be a freq_seasonal component, of which there are
-                #  possibly multiple bagged up in property freq_seasonal
-                if component.startswith("freq_seasonal_"):
-                    ix = int(component.replace("freq_seasonal_", ""))
-                    big_bunch = self.freq_seasonal
-                    component_bunch = big_bunch[ix]
-                    title = component_bunch.pretty_name
-                else:
-                    raise
 
             # Get the predicted values
             value = component_bunch[which]
@@ -1839,7 +2049,17 @@ class UnobservedComponentsResults(MLEResults):
     def summary(self, alpha=0.05, start=None):
         # Create the model name
 
-        model_name = [self.specification.trend_specification]
+        if self.specification.trend_specification is not None:
+            model_name = [self.specification.trend_specification]
+        elif self.specification.level:
+            # The only combination of level and trend components without a
+            # name that has a level: a stochastic level and a stochastic trend
+            # without an irregular component
+            model_name = ["stochastic level", "stochastic trend"]
+        else:
+            # No level or trend component: the name lists the other
+            # components only
+            model_name = []
 
         if self.specification.seasonal:
             seasonal_name = f"seasonal({self.specification.seasonal_periods:d})"

@@ -1,0 +1,4 @@
+- ``interaction_plot`` accepts any ``array_like`` as ``x``. A list of strings,
+  a categorical Series and a Series whose index has no label 0, for example
+  after filtering a DataFrame, raised ``AttributeError``, an error about
+  categorical factors and ``KeyError``. :pr:`11513`

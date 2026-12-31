@@ -1,4 +1,5 @@
 import numpy as np
+from numpy.random import default_rng
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
@@ -699,7 +700,14 @@ def test_invalid():
             None,
             None,
             None,
-            ["yule_walker", "burg", "hannan_rissanen", "innovations_mle", "statespace"],
+            [
+                "yule_walker",
+                "burg",
+                "innovations",
+                "hannan_rissanen",
+                "innovations_mle",
+                "statespace",
+            ],
         ),
         (
             (0, 0, 1),
@@ -715,6 +723,14 @@ def test_invalid():
             None,
             None,
             None,
+            ["innovations", "hannan_rissanen", "innovations_mle", "statespace"],
+        ),
+        (
+            ([1, 3], 0, 1),
+            (0, 0, 0, 0),
+            None,
+            None,
+            None,
             ["hannan_rissanen", "innovations_mle", "statespace"],
         ),
         ((0, 0, 0), (1, 0, 0, 4), None, None, None, ["innovations_mle", "statespace"]),
@@ -726,7 +742,7 @@ def test_invalid():
             False,
             None,
             None,
-            ["yule_walker", "burg", "hannan_rissanen", "statespace"],
+            ["yule_walker", "burg", "innovations", "hannan_rissanen", "statespace"],
         ),
         (
             (1, 0, 0),
@@ -734,7 +750,14 @@ def test_invalid():
             None,
             True,
             None,
-            ["yule_walker", "burg", "hannan_rissanen", "innovations_mle", "statespace"],
+            [
+                "yule_walker",
+                "burg",
+                "innovations",
+                "hannan_rissanen",
+                "innovations_mle",
+                "statespace",
+            ],
         ),
         (
             (1, 0, 0),
@@ -742,7 +765,14 @@ def test_invalid():
             None,
             False,
             None,
-            ["yule_walker", "burg", "hannan_rissanen", "innovations_mle", "statespace"],
+            [
+                "yule_walker",
+                "burg",
+                "innovations",
+                "hannan_rissanen",
+                "innovations_mle",
+                "statespace",
+            ],
         ),
         (
             (1, 0, 0),
@@ -750,7 +780,7 @@ def test_invalid():
             None,
             None,
             True,
-            ["yule_walker", "burg", "hannan_rissanen", "statespace"],
+            ["yule_walker", "burg", "innovations", "hannan_rissanen", "statespace"],
         ),
     ],
 )
@@ -809,3 +839,267 @@ def test_invalid_estimator():
     spec = specification.SARIMAXSpecification()
     with pytest.raises(ValueError):
         spec.validate_estimator("not_an_estimator")
+
+
+@pytest.mark.parametrize(
+    "spec_params, fixed_params, invalid_fixed_params",
+    [
+        # no fixed param
+        (
+            {"seasonal_ar_order": [0, 1], "seasonal_periods": 12},
+            {},
+            None
+        ),
+        # invalid fixed params
+        (
+            {"order": (1, 1, 3)},
+            {"ar.L2": 0, "ma.L2": 0},
+            ["ar.L2"]
+        ),
+        (
+            {"ar_order": [0, 1], "ma_order": [0, 0, 1]},
+            {"ma.L1": 0, "sigma2": 1},
+            ["ma.L1"]
+        ),
+        (
+            {"order": (1, 1, 3), "concentrate_scale": True},
+            {"ar.L2": 0, "ma.L2": 0, "sigma2": 1},
+            ["ar.L2", "sigma2"]
+        ),
+        (
+            {"exog": default_rng(0).random(100)},
+            {"ma.L1": 0, "ar.L1": 0, "ma.S.L2": 0},
+            ["ar.L1", "ma.L1", "ma.S.L2"]
+        ),
+        (
+            {"ar_order": 5, "seasonal_order": (1, 1, 3, 10)},
+            {"random_param": 0, "ar.L1": 0, "ar.S.L10": 0},
+            ["random_param"]
+        ),
+        # valid fixed params
+        (
+            {"exog": np.ones(100), "ma_order": 2},
+            {"ma.L1": 0, "ma.L2": 0, "const": 0},
+            None
+        ),
+        (
+            {
+                "exog": pd.Series(default_rng(0).random(100), name="feature"),
+                "seasonal_order": (1, 0, 0, 2)
+            },
+            {"feature": 0, "ar.S.L2": 0},
+            None
+        ),
+        (
+            {"ar_order": [1, 0, 1], "ma_order": 3},
+            {"ma.L2": 0, "ar.L3": 0, "sigma2": 1},
+            None
+        ),
+        # all fixed
+        (
+            {"ar_order": 2, "ma_order": 2},
+            {"ma.L1": 0, "ma.L2": 0, "ar.L1": 0, "ar.L2": 0, "sigma2": 2},
+            None
+        )
+    ]
+)
+def test_validate_fixed_params_invalid_param_names(spec_params, fixed_params,
+                                                   invalid_fixed_params):
+    spec = specification.SARIMAXSpecification(**spec_params)
+
+    if invalid_fixed_params is None:
+        spec.validate_fixed_params(fixed_params)
+    else:
+        msg = (
+            f"Invalid fixed parameter(s): {invalid_fixed_params}."
+            f" Please select among {sorted(spec.param_names)}."
+        )
+        with pytest.raises(ValueError) as e:
+            spec.validate_fixed_params(fixed_params)
+        assert str(e.value) == msg
+
+
+@pytest.mark.parametrize("fixed_params", [None, [("ar.L1", 0.5)], 0.5])
+def test_validate_fixed_params_not_a_dict(fixed_params):
+    spec = specification.SARIMAXSpecification(ar_order=1)
+    with pytest.raises(TypeError, match="fixed_params must be a dict"):
+        spec.validate_fixed_params(fixed_params)
+
+
+@pytest.mark.parametrize(
+    "spec_params, fixed_params, err_msg",
+    [
+        (
+            {"exog": np.ones(100), "ma_order": 2},
+            {"ma.L1": 1, "const": np.nan},
+            "Parameters vector for fixed parameters includes NaN or Inf values."
+        ),
+        (
+            {"ar_order": [1, 0, 1], "ma_order": 3},
+            {"ma.L2": np.inf, "ar.L3": 0},
+            "Parameters vector for fixed parameters includes NaN or Inf values."
+        ),
+        (
+            {"ar_order": [1, 0, 1], "ma_order": 2},
+            {"ar.L3": 0, "sigma2": -1},
+            "Fixed value for parameter 'sigma2' cannot be negative."
+        )
+    ]
+)
+def test_validate_fixed_params_invalid_param_values(spec_params, fixed_params,
+                                                    err_msg):
+    spec = specification.SARIMAXSpecification(**spec_params)
+    with pytest.raises(ValueError, match=err_msg):
+        spec.validate_fixed_params(fixed_params)
+
+
+@pytest.mark.parametrize(
+    "fixed_params, expected_split_fixed_params, expected_split_is_fixed_param",
+    [
+        (
+            {"ar.L1": 1, "ma.L2": 2, "ar.S.L5": 3, "x2": 4},
+            {
+                "exog_params": np.array([4.], dtype=np.float64),
+                "ar_params": np.array([1.], dtype=np.float64),
+                "ma_params": np.array([2.], dtype=np.float64),
+                "seasonal_ar_params": np.array([3.], dtype=np.float64),
+                "seasonal_ma_params": np.array([], dtype=np.float64),
+                "sigma2": None
+            },
+            {
+                "exog_params": np.array([False,  True], dtype=bool),
+                "ar_params": np.array([True, False], dtype=bool),
+                "ma_params": np.array([False,  True], dtype=bool),
+                "seasonal_ar_params": np.array([True, False], dtype=bool),
+                "seasonal_ma_params": np.array([], dtype=bool),
+                "sigma2": False
+            }
+        ),
+        (
+            {"ar.L1": 1, "ar.L3": 3, "ar.S.L10": 10, "sigma2": 2},
+            {
+                "exog_params": np.array([], dtype=np.float64),
+                "ar_params": np.array([1., 3.], dtype=np.float64),
+                "ma_params": np.array([], dtype=np.float64),
+                "seasonal_ar_params": np.array([10.], dtype=np.float64),
+                "seasonal_ma_params": np.array([], dtype=np.float64),
+                "sigma2": 2
+            },
+            {
+                "exog_params": np.array([False,  False], dtype=bool),
+                "ar_params": np.array([True, True], dtype=bool),
+                "ma_params": np.array([False,  False], dtype=bool),
+                "seasonal_ar_params": np.array([False, True], dtype=bool),
+                "seasonal_ma_params": np.array([], dtype=bool),
+                "sigma2": True
+            }
+        ),
+    ]
+)
+def test_split_fixed_params(fixed_params, expected_split_fixed_params,
+                            expected_split_is_fixed_param):
+    spec = specification.SARIMAXSpecification(
+        exog=default_rng(0).random(size=(20, 2)),
+        ar_order=[1, 0, 1], ma_order=2,
+        seasonal_order=[2, 1, 0, 5],
+    )
+
+    actual_res = spec.split_fixed_params(fixed_params)
+    actual_split_fixed_params, actual_split_is_fixed_param = actual_res
+
+    assert (
+       actual_split_fixed_params.keys() ==
+       expected_split_fixed_params.keys()
+    )
+    assert (
+        actual_split_is_fixed_param.keys() ==
+        expected_split_is_fixed_param.keys()
+    )
+    for k in actual_split_fixed_params.keys():
+        assert_equal(
+            actual_split_fixed_params[k],
+            expected_split_fixed_params[k]
+        )
+        assert_equal(
+            actual_split_is_fixed_param[k],
+            expected_split_is_fixed_param[k],
+        )
+
+
+@pytest.mark.parametrize("component", ["autoregressive", "moving average"])
+def test_duplicate_seasonal_lags(component):
+    # A lag in both the seasonal and non-seasonal polynomials is invalid,
+    # unless the specification is not validated
+    if component == "autoregressive":
+        kwargs = {"ar_order": [1, 4], "seasonal_ar_order": 1}
+    else:
+        kwargs = {"ma_order": [1, 4], "seasonal_ma_order": 1}
+    # NumPy shows the lag as np.int64(4), or np.int32(4) where the default
+    # integer has 32 bits (Pyodide)
+    match = rf"{component} lag\(s\) \{{np\.int(32|64)\(4\)\}} are in both"
+    with pytest.raises(ValueError, match=match):
+        specification.SARIMAXSpecification(seasonal_periods=4, **kwargs)
+    spec = specification.SARIMAXSpecification(
+        seasonal_periods=4, validate_specification=False, **kwargs
+    )
+    # The reduced polynomial has degree 4 + 1 * 4
+    assert spec.max_reduced_ar_order + spec.max_reduced_ma_order == 8
+
+
+@pytest.mark.parametrize("estimator", ["hannan_rissanen", "innovations"])
+def test_validate_estimator_enforce_invertibility(estimator):
+    spec = specification.SARIMAXSpecification(ma_order=1, enforce_invertibility=True)
+    with pytest.raises(ValueError, match="cannot enforce an invertible"):
+        spec.validate_estimator(estimator)
+
+
+@pytest.mark.parametrize(
+    "trend, names, powers",
+    [
+        ("n", [], []),
+        ("t", ["drift"], [1]),
+        ("ctt", ["const", "drift", "trend.2"], [0, 1, 2]),
+        ([0, 0, 0, 1], ["trend.3"], [3]),
+    ],
+    ids=str,
+)
+def test_construct_trend_data_and_names(trend, names, powers):
+    # The trend terms are the powers of t = offset, offset + 1, ...
+    endog = np.zeros(10)
+    spec = specification.SARIMAXSpecification(endog, trend=trend)
+    assert spec.construct_trend_names() == names
+    data = spec.construct_trend_data(5, offset=3)
+    if not powers:
+        assert data is None
+    else:
+        t = np.arange(3.0, 8.0)
+        expected = np.column_stack([t**p for p in powers])
+        assert_allclose(data, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("trend", ["c", "t", "ct", [0, 0, 1]])
+@pytest.mark.parametrize("endog", [None, []])
+def test_trend_without_observations(trend, endog):
+    # A trend without observations raised "zero-size array to reduction
+    # operation maximum" when the trend data, which then has no rows, was
+    # checked for a constant column. The trend data is now left out, and the
+    # trend is described as for a specification with data.
+    spec = specification.SARIMAXSpecification(endog, order=(1, 0, 1), trend=trend)
+    nobs = 10
+    ref = specification.SARIMAXSpecification(
+        np.arange(1.0, nobs + 1) ** 0.5, order=(1, 0, 1), trend=trend
+    )
+    assert spec.exog is None
+    assert spec.k_exog == 0
+    assert_equal(spec.trend_terms, ref.trend_terms)
+    assert_equal(spec.k_trend, ref.k_trend)
+    assert_equal(spec.trend_order, ref.trend_order)
+    assert_equal(spec.trend_degree, ref.trend_degree)
+    # The trend data are the powers of t = 1, ..., nobs in trend_terms
+    time = np.arange(1.0, nobs + 1)[:, None]
+    expected = time ** ref.trend_terms.astype(float)
+    assert_allclose(spec.construct_trend_data(nobs), expected, rtol=1e-12)
+    assert_allclose(ref.exog, expected, rtol=1e-12)
+    # One observation is enough for the trend data
+    one = specification.SARIMAXSpecification([2.0], order=(1, 0, 1), trend=trend)
+    assert_allclose(one.exog, expected[:1], rtol=1e-12)

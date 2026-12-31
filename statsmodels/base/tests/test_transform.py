@@ -1,5 +1,5 @@
 import numpy as np
-from numpy.testing import assert_almost_equal, assert_equal
+from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pytest
 
 from statsmodels.base.transform import BoxCox
@@ -78,6 +78,37 @@ class TestTransform:
         # 0.2 is the value returned by `BoxCox.lambda(x, method="loglik")`
         lmbda = self.bc._est_lambda(self.x, method="loglik")
         assert_almost_equal(lmbda, 0.2, 1)
+
+    # R 4.6.2 for realgdp and unemp:
+    # loglik: maximum of MASS::boxcox(x ~ 1, eps = 1e-8), on a grid for lambda that
+    #   is refined around the maximum, spacing below 1e-9 in the last step
+    # sd: optimize(forecast:::guer.cv, c(-1, 2), x = x,
+    #   nonseasonal.length = window_length, tol = 1e-10)
+    # mad: the same after replacing sd by mad in the source of guer.cv
+    @pytest.mark.parametrize(
+        "variable, kwds, expected",
+        [
+            ("realgdp", {"method": "loglik"}, 0.1621754361),
+            ("realgdp", {"scale": "sd", "window_length": 7}, 0.3471344276),
+            ("realgdp", {"scale": "sd", "window_length": 12}, 0.4102472075),
+            ("realgdp", {"scale": "mad", "window_length": 4}, 0.4886196123),
+            ("realgdp", {"scale": "mad", "window_length": 7}, 0.3707628094),
+            ("realgdp", {"scale": "mad", "window_length": 12}, 0.218462864),
+            ("unemp", {"method": "loglik"}, -0.1362925431),
+            ("unemp", {"scale": "sd", "window_length": 4}, -0.4065994084),
+            ("unemp", {"scale": "mad", "window_length": 4}, -0.1642625251),
+            ("unemp", {"scale": "mad", "window_length": 7}, 0.03350480602),
+        ],
+    )
+    def test_est_lambda_r(self, variable, kwds, expected):
+        x = macrodata.load_pandas().data[variable].to_numpy()
+        # atol: precision of a minimum found from function values only
+        options = {"xatol": 1e-10, "maxiter": 500}
+        lmbda = self.bc._est_lambda(x, options=options, **kwds)
+        assert_allclose(lmbda, expected, rtol=0, atol=1e-7)
+        # the default tolerance of the optimizer is 1e-5
+        lmbda = self.bc.transform_boxcox(x, **kwds)[1]
+        assert_allclose(lmbda, expected, rtol=0, atol=1e-5)
 
     def test_boxcox_transformation_methods(self):
         # testing estimated lambda vs. provided. Should result in almost

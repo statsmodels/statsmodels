@@ -1,0 +1,5 @@
+- ``ppf``, ``isf`` and ``rvs`` of ``genpoisson_p``, ``zigenpoisson``,
+  ``truncatedpoisson`` and ``truncatednegbin`` no longer raise "RuntimeError:
+  updating stopped, endless loop" for some probabilities when the mean is large
+  (about 20 or more) or the support starts at a large truncation point. They
+  return the smallest integer k with cdf(k) >= q. :pr:`11999`

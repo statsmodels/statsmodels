@@ -1,0 +1,2 @@
+- ``MICEData`` with several hundred variables raised a ``RecursionError`` in
+  ``update``. :issue:`4369`, :pr:`12126`

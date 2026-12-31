@@ -5,8 +5,6 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 
-from statsmodels.compat.pandas import MONTH_END
-
 import warnings
 
 import numpy as np
@@ -434,7 +432,6 @@ def test_varmax():
     assert_allclose(response1, response2)
 
     # VARMA(2, 2) + trend + exog
-    # TODO: This is just a smoke test
     rs = np.random.RandomState(2867613)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -446,7 +443,27 @@ def test_varmax():
             enforce_stationarity=False,
             enforce_invertibility=False,
         )
-    mod.impulse_responses(mod.start_params, steps)
+    ar1 = np.array([[0.5, 0.1], [-0.2, 0.3]])
+    ar2 = np.array([[0.1, -0.15], [0.05, 0.2]])
+    ma1 = np.array([[0.4, -0.3], [0.2, 0.1]])
+    ma2 = np.array([[-0.1, 0.25], [0.15, -0.2]])
+    values = dict.fromkeys(mod.param_names, 1.0)
+    values["sqrt.cov.y1.y2"] = 0.3
+    for i, eq in enumerate(["y1", "y2"]):
+        for j, var in enumerate(["y1", "y2"]):
+            values[f"L1.{var}.{eq}"] = ar1[i, j]
+            values[f"L2.{var}.{eq}"] = ar2[i, j]
+            values[f"L1.e({var}).{eq}"] = ma1[i, j]
+            values[f"L2.e({var}).{eq}"] = ma2[i, j]
+    params = [values[name] for name in mod.param_names]
+    # MA(inf) representation of the VARMA(2, 2), trend and exog do not enter
+    psi = [np.eye(2), ar1 + ma1]
+    psi.append(ar1 @ psi[1] + ar2 @ psi[0] + ma2)
+    for h in range(3, steps + 1):
+        psi.append(ar1 @ psi[h - 1] + ar2 @ psi[h - 2])
+    for impulse in [0, 1]:
+        actual = mod.impulse_responses(params, steps, impulse=impulse)
+        assert_allclose(actual, np.array(psi)[:, :, impulse], rtol=1e-12)
 
 
 def test_dynamic_factor():
@@ -473,7 +490,6 @@ def test_dynamic_factor():
     assert_allclose(actual[:, 1], 0.8 * desired)
 
     # DFM, 3 series, VAR(2) factor, exog, error VAR
-    # TODO: This is just a smoke test
     mod = dynamic_factor.DynamicFactor(
         rs.normal(size=(steps, 3)),
         k_factors=2,
@@ -483,7 +499,41 @@ def test_dynamic_factor():
         error_var=True,
         enforce_stationarity=False,
     )
-    mod.impulse_responses(mod.start_params, steps)
+    loadings = np.array([[0.9, -0.3], [0.4, 0.7], [-0.6, 0.2]])
+    factor_ar1 = np.array([[0.5, 0.1], [-0.2, 0.3]])
+    factor_ar2 = np.array([[0.1, -0.15], [0.05, 0.2]])
+    error_ar1 = np.array([[0.4, 0.1, -0.1], [0.0, 0.3, 0.2], [0.1, -0.2, 0.25]])
+    error_ar2 = np.array([[0.1, 0.0, 0.05], [-0.1, 0.2, 0.0], [0.05, 0.1, -0.1]])
+    values = dict.fromkeys(mod.param_names, 1.0)
+    for i, series in enumerate(["y1", "y2", "y3"]):
+        for j, factor in enumerate(["f1", "f2"]):
+            values[f"loading.{factor}.{series}"] = loadings[i, j]
+        for j, other in enumerate(["y1", "y2", "y3"]):
+            values[f"L1.e({other}).e({series})"] = error_ar1[i, j]
+            values[f"L2.e({other}).e({series})"] = error_ar2[i, j]
+    for i, eq in enumerate(["f1", "f2"]):
+        for j, factor in enumerate(["f1", "f2"]):
+            values[f"L1.{factor}.{eq}"] = factor_ar1[i, j]
+            values[f"L2.{factor}.{eq}"] = factor_ar2[i, j]
+    params = [values[name] for name in mod.param_names]
+
+    def var_ma(ar1, ar2):
+        # MA(inf) representation of a VAR(2)
+        psi = [np.eye(len(ar1)), ar1]
+        for h in range(2, steps + 1):
+            psi.append(ar1 @ psi[h - 1] + ar2 @ psi[h - 2])
+        return np.array(psi)
+
+    # the first 2 shocks are factor shocks, the next 3 are error shocks
+    factor_ma = var_ma(factor_ar1, factor_ar2)
+    error_ma = var_ma(error_ar1, error_ar2)
+    # atol: responses that are zero up to rounding
+    for impulse in [0, 1]:
+        actual = mod.impulse_responses(params, steps, impulse=impulse)
+        desired = factor_ma[:, :, impulse] @ loadings.T
+        assert_allclose(actual, desired, rtol=1e-12, atol=1e-15)
+    actual = mod.impulse_responses(params, steps, impulse=3)
+    assert_allclose(actual, error_ma[:, :, 1], rtol=1e-12, atol=1e-15)
 
 
 def test_time_varying_ssm():
@@ -862,7 +912,7 @@ def test_pandas_univariate_rangeindex():
 
 def test_pandas_univariate_dateindex():
     # Impulse responses still have RangeIndex (i.e., aren't wrapped with dates)
-    ix = pd.date_range(start="2000", periods=1, freq=MONTH_END)
+    ix = pd.date_range(start="2000", periods=1, freq="ME")
     endog = pd.Series(np.zeros(1), index=ix)
     mod = sarimax.SARIMAX(endog)
     res = mod.filter([0.5, 1.0])
@@ -887,7 +937,7 @@ def test_pandas_multivariate_rangeindex():
 
 def test_pandas_multivariate_dateindex():
     # Impulse responses still have RangeIndex (i.e., aren't wrapped with dates)
-    ix = pd.date_range(start="2000", periods=1, freq=MONTH_END)
+    ix = pd.date_range(start="2000", periods=1, freq="ME")
     endog = pd.DataFrame(np.zeros((1, 2)), index=ix)
     mod = varmax.VARMAX(endog, trend="n")
     res = mod.filter([0.5, 0.0, 0.0, 0.2, 1.0, 0.0, 1.0])
@@ -900,7 +950,7 @@ def test_pandas_multivariate_dateindex():
 
 def test_pandas_anchor():
     # Test that anchor with dates works
-    ix = pd.date_range(start="2000", periods=10, freq=MONTH_END)
+    ix = pd.date_range(start="2000", periods=10, freq="ME")
     endog = pd.DataFrame(np.zeros((10, 2)), index=ix)
     mod = TVSS(endog)
     res = mod.filter([])
@@ -916,3 +966,117 @@ def test_pandas_anchor():
     actual = res.impulse_responses(2, anchor=-9)
     assert_allclose(actual, desired)
     assert_(actual.index.equals(desired.index))
+
+
+class BivariateSSM(mlemodel.MLEModel):
+    # Two observed series and two states with a non-diagonal design,
+    # transition and selection, and no parameters
+    def __init__(self):
+        super().__init__(np.zeros((10, 2)), k_states=2, k_posdef=2)
+        self["design"] = np.array([[1.0, 0.2], [0.3, 1.0]])
+        self["transition"] = np.array([[0.5, 0.1], [0.2, 0.3]])
+        self["selection"] = np.array([[1.0, 0.0], [0.4, 1.0]])
+        self["state_cov"] = np.eye(2)
+        self["obs_cov"] = np.eye(2)
+        self.ssm.initialize_known(np.zeros(2), np.eye(2))
+
+
+def _bivariate_irf(impulse, steps):
+    # Z T^h R e_j for h = 0, ..., steps
+    mod = BivariateSSM()
+    design, transition = mod["design"], mod["transition"]
+    shock = mod["selection"][:, impulse]
+    return np.array(
+        [design @ np.linalg.matrix_power(transition, h) @ shock for h in range(steps + 1)]
+    )
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.int32, np.uint8])
+@pytest.mark.parametrize("impulse", [0, 1])
+def test_impulse_numpy_integer(dtype, impulse):
+    # A NumPy integer selects the state innovation, as a Python int does
+    desired = _bivariate_irf(impulse, 3)
+    mod = BivariateSSM()
+    actual = mod.ssm.impulse_responses(steps=3, impulse=dtype(impulse))
+    assert_allclose(actual, desired, rtol=1e-12)
+    res = mod.filter([])
+    actual = res.impulse_responses(steps=3, impulse=dtype(impulse))
+    assert_allclose(actual, desired, rtol=1e-12)
+    assert_allclose(mod.ssm.impulse_responses(steps=3, impulse=impulse), desired, rtol=1e-12)
+
+
+@pytest.mark.parametrize("impulse", [True, np.int64(2), np.int64(-1)])
+def test_impulse_invalid_index(impulse):
+    # A bool is not an index (as on earlier versions it is read as a vector),
+    # and an index must select one of the state innovations
+    mod = BivariateSSM()
+    match = "Invalid impulse vector" if impulse is True else "Invalid value for `impulse`"
+    with pytest.raises(ValueError, match=match):
+        mod.ssm.impulse_responses(steps=3, impulse=impulse)
+
+
+@pytest.mark.parametrize("direct", [True, False])
+def test_impulse_responses_direct_deprecated(direct):
+    mod = BivariateSSM()
+    with pytest.warns(FutureWarning, match="direct is not used") as record:
+        actual = mod.ssm.impulse_responses(steps=3, direct=direct)
+    # The warning points to the caller
+    assert record[0].filename == __file__
+    assert_allclose(actual, _bivariate_irf(0, 3), rtol=1e-12)
+    # No warning if direct is not given
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        mod.ssm.impulse_responses(steps=3)
+
+
+@pytest.mark.parametrize(
+    "to_key", [int, np.int64, np.int32, np.array], ids=["int", "int64", "int32", "0d"]
+)
+def test_impulse_int_like_index(to_key):
+    # A NumPy integer or a 0-d integer array is the index of the state
+    # innovation, as an int is. A 0-d array raised a ValueError.
+    endog = np.random.default_rng(20261126).standard_normal((50, 2))
+    mod = varmax.VARMAX(endog, order=(1, 0), trend="n")
+    params = np.array([0.5, 0.1, -0.2, 0.3, 1.0, 0.2, 1.0])
+    irfs = mod.impulse_responses(params, steps=3, impulse=to_key(1))
+    # The responses of a VAR(1) to a unit innovation in variable 1: A^h e_1
+    coefs = params[:4].reshape(2, 2)
+    expected = [np.linalg.matrix_power(coefs, h)[:, 1] for h in range(4)]
+    assert_allclose(irfs, np.array(expected), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "impulse", [True, np.True_, 1.0], ids=["True", "np.True_", "float"]
+)
+def test_impulse_bool_float_index(impulse):
+    # A bool or a float is not the index of a state innovation, so it is
+    # taken as an impulse vector, which has the wrong shape
+    endog = np.random.default_rng(20261126).standard_normal((50, 2))
+    mod = varmax.VARMAX(endog, order=(1, 0), trend="n")
+    params = np.array([0.5, 0.1, -0.2, 0.3, 1.0, 0.2, 1.0])
+    with pytest.raises(ValueError, match="Invalid impulse vector"):
+        mod.impulse_responses(params, steps=3, impulse=impulse)
+
+
+@pytest.mark.parametrize(
+    "impulse, scale",
+    [([[1.0]], 1.0), (np.array([[2.0]]), 2.0), ([2.0], 2.0), (0, 1.0)],
+    ids=["1x1", "1x1-scaled", "1d", "index"],
+)
+def test_impulse_vector_k_posdef_one(impulse, scale):
+    # A custom impulse of shape (k_posdef, 1) was squeezed to 0-d and
+    # rejected when k_posdef is 1
+    phi = 0.5
+    mod = sarimax.SARIMAX(np.zeros(20), order=(1, 0, 0))
+    expected = scale * phi ** np.arange(5)
+    irfs = mod.impulse_responses([phi, 4.0], steps=4, impulse=impulse)
+    assert_allclose(irfs, expected, rtol=1e-12)
+    # The state space representation returns one column for each endog
+    mod.update([phi, 4.0])
+    irfs = mod.ssm.impulse_responses(steps=4, impulse=impulse)
+    assert_allclose(irfs, expected[:, None], rtol=1e-12)
+    # The orthogonalized impulse is scaled by the standard deviation, 2
+    irfs = mod.impulse_responses(
+        [phi, 4.0], steps=4, impulse=impulse, orthogonalized=True
+    )
+    assert_allclose(irfs, 2 * expected, rtol=1e-12)

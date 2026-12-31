@@ -4,6 +4,10 @@ assert functions from numpy and pandas testing
 """
 from statsmodels.compat.pandas import testing as pdt
 
+import contextlib
+import re
+import warnings
+
 import numpy.testing as npt
 import pandas as pd
 
@@ -21,14 +25,21 @@ def bunch_factory(attribute, columns):
     ----------
     attribute : str
         Attribute to access when splitting
-    columns : list of str
-        List of names to use when splitting the columns of attribute
+    columns : sequence of str
+        Names to use when splitting the columns of attribute
+
+    Returns
+    -------
+    type
+        A subclass of Bunch. Its constructor requires the keyword argument
+        `attribute`, a 2-dimensional ndarray, and raises AttributeError if
+        it is missing.
 
     Notes
     -----
     After the class is initialized as a Bunch, the columns of attribute
     are split so that Bunch has the keys in columns and
-    bunch[column[i]] = bunch[attribute][:, i]
+    bunch[columns[i]] = bunch[attribute][:, i]
 
     """
     class FactoryBunch(Bunch):
@@ -75,17 +86,18 @@ def assert_equal(actual, desired, err_msg="", verbose=True, **kwds):
 
     Parameters
     ----------
-    actual : array_like
-        The value to test.
+    actual : array_like, Index, Series or DataFrame
+        The value to test. It must have the type of `desired` if `desired`
+        is a pandas Index, Series, or DataFrame.
     desired : array_like
         The expected value. If a pandas Index, Series, or DataFrame, the
         matching pandas assert function is used.
     err_msg : str, optional
-        The error message to use on failure when neither `desired` is a
+        The error message to use on failure when `desired` is not a
         pandas Index, Series, or DataFrame.
     verbose : bool, optional
         Whether to include the actual and desired values in the error
-        message when neither `desired` is a pandas Index, Series, or
+        message when `desired` is not a pandas Index, Series, or
         DataFrame.
     **kwds
         Additional keyword arguments passed to the pandas assert function
@@ -99,3 +111,41 @@ def assert_equal(actual, desired, err_msg="", verbose=True, **kwds):
         pdt.assert_frame_equal(actual, desired, **kwds)
     else:
         npt.assert_equal(actual, desired, err_msg=err_msg, verbose=verbose)
+
+
+@contextlib.contextmanager
+def warns_or_none(category, match=None):
+    """
+    Allow, but do not require, a warning in a test
+
+    Use this for a warning of another package that depends on the platform or
+    on the version of the package, so that the test cannot expect it with
+    ``pytest.warns``, which fails if the warning is not emitted.
+
+    Parameters
+    ----------
+    category : type of Warning or tuple of type of Warning
+        The category of the warning that is allowed. Subclasses are allowed.
+    match : str or re.Pattern, optional
+        A regular expression that has to match the start of the message of
+        the allowed warning, as in ``pytest.warns``. All messages are allowed
+        if None.
+
+    Notes
+    -----
+    A warning that is not allowed is emitted again when the block ends, so
+    that the warning filters of the test run apply to it, for example if the
+    filters turn it into an error or ``pytest.warns`` expects it around this
+    block.
+    """
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        yield
+    for w in record:
+        allowed = issubclass(w.category, category) and (
+            match is None or re.match(match, str(w.message))
+        )
+        if not allowed:
+            warnings.warn_explicit(
+                w.message, w.category, w.filename, w.lineno, source=w.source
+            )

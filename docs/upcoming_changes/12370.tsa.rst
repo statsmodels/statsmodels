@@ -1,0 +1,10 @@
+- A str value in the ``factors`` dictionary of
+  :class:`~statsmodels.tsa.statespace.dynamic_factor_mq.DynamicFactorMQ` is
+  the name of one factor. It was split into its characters, so that
+  ``"global"`` gave the factors ``g``, ``l``, ``o``, ``b`` and ``a``, or
+  raised when there were fewer monthly variables than characters. :pr:`12370`
+- :class:`~statsmodels.tsa.statespace.varmax.VARMAX` with a variable that
+  has no observed values raises a ``ValueError`` that names the variable
+  when computing starting parameters, instead of an error from ``VAR`` about
+  the number of observations. Filtering and smoothing with given parameters
+  work as before. :pr:`12370`

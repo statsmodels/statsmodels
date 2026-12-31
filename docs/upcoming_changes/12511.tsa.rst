@@ -1,0 +1,4 @@
+- ``DynamicFactorMQ`` raises a ``MissingDataError`` that names the variable and
+  the cause if a variable has no observed values, or a single one with
+  ``standardize=True``, such as one quarter of data, when starting parameters
+  are computed or the model is fit with EM. :pr:`12511`

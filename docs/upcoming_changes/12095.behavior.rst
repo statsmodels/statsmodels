@@ -1,0 +1,3 @@
+- ``var`` and ``std`` of the distributions returned by
+  ``PHRegResults.get_distribution`` returned the square of the mean and the
+  mean. They now return the variance and the standard deviation. :pr:`12095`

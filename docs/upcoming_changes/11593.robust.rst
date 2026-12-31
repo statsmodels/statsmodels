@@ -1,0 +1,5 @@
+- ``mv_test()`` of
+  :class:`~statsmodels.multivariate.multivariate_ols.MultivariateLSResults`
+  without ``hypotheses`` raised ``AttributeError`` for a model that was not
+  created with ``from_formula``. It now tests each exog column, as
+  documented. :pr:`11593`

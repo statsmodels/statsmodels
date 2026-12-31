@@ -1,0 +1,5 @@
+- ``yname``, ``skip_header`` and ``float_format`` of
+  ``summary_params`` in ``statsmodels.iolib.summary2`` are
+  deprecated.
+  Passing them gives a ``FutureWarning``; they have no effect and will
+  be removed after statsmodels 0.18 is released. :pr:`11475`

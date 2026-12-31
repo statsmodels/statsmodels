@@ -1,0 +1,6 @@
+- An ``offset`` with one column, for example a one-column DataFrame, of
+  :class:`~statsmodels.miscmodels.ordinal_model.OrderedModel` and of its
+  ``predict`` gives the same results as a 1-d offset. It raised a
+  broadcasting ``ValueError`` in ``loglike``, ``fit`` and ``predict``. An
+  offset with more than one column raises a ``ValueError`` that names the
+  offset. :pr:`11643`

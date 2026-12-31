@@ -18,9 +18,14 @@ DESCRSHORT = """EU Manufacture of electrical equipment"""
 DESCRLONG = DESCRSHORT
 
 NOTE = """::
+
+    Number of Observations - 257 (monthly, January 1995 - May 2016)
+
+    Number of Variables - 2
+
     Variable name definitions::
 
-        date      - Date in format MMM-1-YYYY
+        date      - Date in format MMM-1-YYYY (the index of data)
 
         STS.M.I7.W.TOVT.NS0016.4.000   - Euro area 18 (fixed composition) -
             Total Turnover Index, NACE 26-27; Treatment and coating of metals;
@@ -67,10 +72,3 @@ def _get_data():
     data = pd.read_csv(curr_dir / "elec_equip.csv")
     data.index = pd.to_datetime(data.pop("DATE"))
     return data
-
-
-variable_names = ["elec_equip"]
-
-
-def __str__():
-    return "elec_equip"

@@ -1,13 +1,22 @@
 from statsmodels.compat.numpy import inplace_reshape
 
+import warnings
+
 import numpy as np
+import pandas as pd
 from scipy import stats
 from scipy.stats import f as fdist, t as student_t
 
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.stats.multitest import multipletests
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like, bool_like, float_like
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import (
+    HypothesisTestWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import clean0, fullrank
-from statsmodels.tools.validation import string_like
 
 
 # TODO: should this be public if it's just a container?
@@ -20,6 +29,35 @@ class ContrastResults:
 
     The attributes depend on the statistical test and are either based on the
     normal, the t, the F or the chisquare distribution.
+
+    Parameters
+    ----------
+    t : array_like, optional
+        The t statistics of a t test. Used if ``F`` is None.
+    F : float, optional
+        The F statistic of an F test. If it is given, the test is an F test.
+    sd : array_like, optional
+        The standard errors of ``effect``, for t and normal tests.
+    effect : array_like, optional
+        The estimated values of the constraints, for t and normal tests.
+        Confidence intervals and the parameter table are only available if
+        ``effect`` is given.
+    df_denom : float, optional
+        The denominator degrees of freedom of a t or F test, or the degrees
+        of freedom of a chi2 test. If it is infinite in an F test, the
+        p-value is that of the chi2 test of ``df_num * F``.
+    df_num : float, optional
+        The numerator degrees of freedom of an F test.
+    alpha : float, optional
+        Not used.
+    **kwds
+        If neither ``F`` nor ``t`` is given, ``statistic`` and
+        ``distribution`` define the test. ``distribution`` is "chi2", with
+        ``df_denom`` degrees of freedom, or "norm", for which ``statistic``
+        is a float or array_like. ``dist_args`` holds the shape parameters
+        of the distribution. Other keywords are ignored. Without any test
+        statistic, ``distribution`` and ``statistic`` are None and
+        ``pvalue`` is nan.
     """
 
     def __init__(
@@ -43,7 +81,11 @@ class ContrastResults:
             self.df_num = df_num
             self.dist = fdist
             self.dist_args = (df_num, df_denom)
-            self.pvalue = fdist.sf(F, df_num, df_denom)
+            if np.isinf(df_denom):
+                # the limit of the F distribution, for which scipy returns nan
+                self.pvalue = stats.chi2.sf(df_num * F, df_num)
+            else:
+                self.pvalue = fdist.sf(F, df_num, df_denom)
         elif t is not None:
             self.distribution = "t"
             self.tvalue = t
@@ -66,16 +108,23 @@ class ContrastResults:
                 self.pvalue = self.dist.sf(self.statistic, df_denom)
                 self.df_denom = df_denom
             else:
-                "normal"
+                # "norm", the statistic can be a float or a sequence
+                value = np.asarray(value, dtype=float)
                 self.pvalue = np.full_like(value, np.nan)
                 not_nan = ~np.isnan(value)
                 self.pvalue[not_nan] = self.dist.sf(np.abs(value[not_nan])) * 2
         else:
+            # no test statistic, as in ContrastResults()
+            self.distribution = None
+            self.statistic = None
             self.pvalue = np.nan
 
-        # cleanup
-        # should we return python scalar?
+        # a float for a scalar statistic, otherwise 1-d also with one element
         self.pvalue = np.squeeze(self.pvalue)
+        if np.ndim(self.statistic) == np.ndim(self.pvalue) == 0:
+            self.pvalue = float(self.pvalue)
+        else:
+            self.pvalue = np.atleast_1d(self.pvalue)
 
         if self.effect is not None:
             self.c_names = [f"c{ii:d}" for ii in range(len(self.effect))]
@@ -100,6 +149,10 @@ class ContrastResults:
             The array has the lower and the upper limit of the confidence
             interval in the columns.
         """
+        alpha = float_like(alpha, "alpha")
+        if not 0 < alpha < 1:
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+
         if self.effect is not None:
             # confidence intervals
             q = self.dist.ppf(1 - alpha / 2.0, *self.dist_args)
@@ -121,14 +174,15 @@ class ContrastResults:
 
         Parameters
         ----------
-        xname : list[str], optional
-            Default is `c_##` for ## in the number of regressors.
+        xname : list of str, optional
+            Names of the constraints. Default is `c#` for # in the number of
+            constraints.
         alpha : float, optional
             Significance level for the confidence intervals. Default is
             alpha = 0.05 which implies a confidence level of 95%.
         title : str, optional
             Title for the params table. If not None, then this replaces the
-            default title.
+            default title. An empty string gives a table without a title.
 
         Returns
         -------
@@ -149,7 +203,6 @@ class ContrastResults:
                 title = None
             # we have everything for a params table
             use_t = self.distribution == "t"
-            yname = "constraints"  # Not used in params_frame
             if xname is None:
                 xname = self.c_names
             from statsmodels.iolib.summary import summary_params
@@ -164,7 +217,6 @@ class ContrastResults:
                     pvalues,
                     self.conf_int(alpha),
                 ),
-                yname=yname,
                 xname=xname,
                 use_t=use_t,
                 title=title,
@@ -188,8 +240,9 @@ class ContrastResults:
 
         Parameters
         ----------
-        xname : list[str], optional
-            Default is `c_##` for ## in the number of regressors.
+        xname : list of str, optional
+            Names of the constraints, used as the index. Default is `c#` for
+            # in the number of constraints.
         alpha : float, optional
             Significance level for the confidence intervals. Default is
             alpha = 0.05 which implies a confidence level of 95%.
@@ -202,7 +255,6 @@ class ContrastResults:
         if self.effect is not None:
             # we have everything for a params table
             use_t = self.distribution == "t"
-            yname = "constraints"  # Not used in params_frame
             if xname is None:
                 xname = self.c_names
             from statsmodels.iolib.summary import summary_params_frame
@@ -216,7 +268,6 @@ class ContrastResults:
                     self.pvalue,
                     self.conf_int(alpha),
                 ),
-                yname=yname,
                 xname=xname,
                 use_t=use_t,
                 alpha=alpha,
@@ -260,14 +311,24 @@ class Contrast:
     contrast_matrix : ndarray
         The contrast matrix, C.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``term`` and ``design`` with a nonzero imaginary part are deprecated and
+       give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
+       is released.
+
     Examples
     --------
     >>> import statsmodels.api as sm
     >>> from statsmodels.stats.contrast import Contrast
     >>> import numpy as np
-    >>> np.random.seed(54321)
-    >>> X = np.random.standard_normal((40,10))
-    # Get a contrast
+    >>> rng = np.random.default_rng(12345)
+    >>> X = rng.standard_normal((40,10))
+
+    Get a contrast
+
     >>> new_term = np.column_stack((X[:,0], X[:,2]))
     >>> c = Contrast(new_term, X)
     >>> test = [[1] + [0]*9, [0]*2 + [1] + [0]*7]
@@ -278,13 +339,14 @@ class Contrast:
 
     >>> P = np.dot(X, np.linalg.pinv(X))
     >>> resid = np.identity(40) - P
-    >>> noise = np.dot(resid,np.random.standard_normal((40,5)))
+    >>> noise = np.dot(resid, rng.standard_normal((40,5)))
     >>> new_term2 = np.column_stack((noise,X[:,2]))
     >>> c2 = Contrast(new_term2, X)
-    >>> print(c2.contrast_matrix)
-    [ -1.26424750e-16   8.59467391e-17   1.56384718e-01  -2.60875560e-17
-    -7.77260726e-17  -8.41929574e-18  -7.36359622e-17  -1.39760860e-16
-    1.82976904e-16  -3.75277947e-18]
+    >>> print(np.abs(c2.contrast_matrix).round(2))
+    [0.   0.   0.15 0.   0.   0.   0.   0.   0.   0.  ]
+
+    The noise columns are orthogonal to ``X``, so only the contrast for
+    ``X[:, 2]`` remains. Its sign and scale are arbitrary.
 
     Get another contrast
 
@@ -305,8 +367,10 @@ class Contrast:
     contrast_matrix = property(_get_matrix)
 
     def __init__(self, term, design):
-        self.term = np.asarray(term)
-        self.design = np.asarray(design)
+        self.term = array_like(term, "term", dtype=np.floating, allow_complex=False)
+        self.design = array_like(
+            design, "design", dtype=np.floating, allow_complex=False
+        )
         # Populated by `compute_matrix`; declared here so they exist (as
         # None) even before `compute_matrix`/`contrast_matrix` has been
         # accessed.
@@ -337,17 +401,14 @@ class Contrast:
             self.rank = 1
 
 
-# TODO: fix docstring after usage is settled
-
-
 def contrastfromcols(L, D, pseudo=None):
     """
     From an n x p design matrix D and a matrix L, tries
-    to determine a p x q contrast matrix C which
+    to determine a q x p contrast matrix C which
     determines a contrast of full rank, i.e., the
     n x q matrix
 
-    dot(transpose(C), pinv(D))
+    dot(D, transpose(C))
 
     is full rank.
 
@@ -360,6 +421,9 @@ def contrastfromcols(L, D, pseudo=None):
     as a contrast matrix. In this case, this function returns an estimable
     contrast corresponding to the dot(D, L.T)
 
+    A 1-d L of length n is a single column, and a 1-d L of length p is a
+    single row of a contrast matrix. When n == p, a 1-d L is a column.
+
     Note that this always produces a meaningful contrast, not always
     with the intended properties because q is always non-zero unless
     L is identically 0. That is, it produces a contrast that spans
@@ -371,6 +435,12 @@ def contrastfromcols(L, D, pseudo=None):
         Matrix used to determine the contrast, either representing columns
         in the column space of D (if L.shape[0] == n) or a contrast matrix
         (if L.shape[1] == p).
+
+        .. versionchanged:: 0.16.0
+
+           A 1-d L of length p is a single contrast row; it raised an
+           IndexError. A scalar L or a 1-d L of another length raises a
+           ValueError instead of an IndexError.
     D : array_like
         The n x p design matrix.
     pseudo : ndarray, optional
@@ -380,15 +450,32 @@ def contrastfromcols(L, D, pseudo=None):
     Returns
     -------
     ndarray
-        The p x q contrast matrix C.
+        The q x p contrast matrix C, with one contrast in each row.
+        Dimensions of length 1 are removed, so that a single contrast
+        (q = 1) has shape (p,).
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `D` are converted to double. Products of small integer
+       designs and contrasts, such as int8, overflowed.
     """
     L = np.asarray(L)
-    D = np.asarray(D)
+    D = array_like(D, "D", dtype=np.floating, mindim=0)
 
     n, p = D.shape
 
-    if L.shape[0] != n and L.shape[1] != p:
-        raise ValueError("shape of L and D mismatched")
+    if L.ndim == 1:
+        valid = L.shape[0] in (n, p)
+    else:
+        valid = L.ndim == 2 and (L.shape[0] == n or L.shape[1] == p)
+    if not valid:
+        raise ValueError(
+            "L must be 2-d with L.shape[0] == n or L.shape[1] == p, or 1-d "
+            f"with length n or p, where D has shape (n, p) = {D.shape}. L has "
+            f"shape {L.shape}."
+        )
 
     if pseudo is None:
         pseudo = np.linalg.pinv(D)  # D^+ \approx= ((dot(D.T,D))^(-1),D.T)
@@ -413,7 +500,41 @@ def contrastfromcols(L, D, pseudo=None):
 
 # TODO: this is currently a minimal version, stub
 class WaldTestResults:
-    # for F and chi2 tests of joint hypothesis, mainly for vectorized
+    """
+    Results of several F or chi2 tests of joint hypotheses
+
+    This is a minimal container, returned for example by `wald_test_terms`
+    of model results.
+
+    Parameters
+    ----------
+    statistic : array_like
+        The test statistics. Not used if ``table`` is given.
+    distribution : {"F", "chi2"}
+        The distribution of the test statistics.
+    dist_args : tuple
+        The degrees of freedom, ``(df_constraints,)`` for "chi2" and
+        ``(df_constraints, df_denom)`` for "F". Not used if ``table`` is
+        given.
+    table : DataFrame, optional
+        A table with the columns "statistic", "pvalue", "df_constraint"
+        and, for "F", "df_denom", one row for each test. If it is given,
+        the attributes are taken from it.
+    pvalues : array_like, optional
+        The p-values of the tests. If None, they are computed from
+        ``statistic`` and ``dist_args``. Not used if ``table`` is given.
+
+    Attributes
+    ----------
+    statistic : array_like
+        The test statistics, as given or from ``table``.
+    pvalues : array_like
+        The p-values of the tests, as given, computed or from ``table``.
+    df_constraints : int or ndarray
+        The number of constraints of each test.
+    df_denom : float or ndarray
+        The denominator degrees of freedom, only for "F".
+    """
 
     def __init__(self, statistic, distribution, dist_args, table=None, pvalues=None):
         self.table = table
@@ -461,12 +582,35 @@ class WaldTestResults:
         return col_names
 
     def summary_frame(self):
+        """
+        Return the table of the tests as a pandas DataFrame
+
+        If the instance was created without a ``table``, the frame is built
+        from `statistic`, `pvalues` and the degrees of freedom.
+
+        Returns
+        -------
+        DataFrame
+            The table with the columns renamed to `col_names`. It is created
+            once and then reused.
+        """
         # needs to be a method for consistency
         if self.dframe is not None:
             return self.dframe
+        table = self.table
+        if table is None:
+            # the same columns as a table, from the attributes
+            data = {
+                "statistic": np.ravel(self.statistic),
+                "pvalue": np.ravel(self.pvalues),
+                "df_constraint": self.df_constraints,
+            }
+            if self.distribution == "F":
+                data["df_denom"] = self.df_denom
+            table = pd.DataFrame(data)
         # rename the column nambes, but do not copy data
-        renaming = dict(zip(self.table.columns, self.col_names, strict=True))
-        self.dframe = self.table.rename(columns=renaming)
+        renaming = dict(zip(table.columns, self.col_names, strict=True))
+        self.dframe = table.rename(columns=renaming)
         return self.dframe
 
     def __str__(self):
@@ -487,12 +631,12 @@ def _get_pairs_labels(k_level, level_names):
     ----------
     k_level : int
         Number of levels or categories.
-    level_names : list[str]
+    level_names : sequence of str
         Names of the levels or categories.
 
     Returns
     -------
-    list[str]
+    list of str
         Labels for the pairwise comparisons of the levels.
     """
     idx_pairs_all = np.triu_indices(k_level, 1)
@@ -502,46 +646,30 @@ def _get_pairs_labels(k_level, level_names):
     return labels
 
 
-def _contrast_pairs(k_params, k_level, idx_start):
+def _contrast_allpairs(nm):
     """
-    Create pairwise contrast for reference coding
-
-    Currently not used,
-    using encoding contrast matrix is more general, but requires
-    factor information from a formula's model_spec.
+    Contrast matrix for all pairs of nm levels
 
     Parameters
     ----------
-    k_params : int
-        number of parameters
-    k_level : int
-        number of levels or categories (including reference case)
-    idx_start : int
-        Index of the first parameter of this factor. The restrictions on the
-        factor are inserted as a block in the full restriction matrix starting
-        at column with index `idx_start`.
+    nm : int
+        Number of levels or categories.
 
     Returns
     -------
-    contrasts : ndarray
-        restriction matrix with k_params columns and number of rows equal to
-        the number of restrictions.
+    ndarray
+        Contrast matrix with shape (nm * (nm - 1) / 2, nm). The row of the
+        pair (i, j), i < j, in the order of ``numpy.triu_indices(nm, 1)``, is
+        1 at i and -1 at j.
     """
-    k_level_m1 = k_level - 1
-    idx_pairs = np.triu_indices(k_level_m1, 1)
-
-    k = len(idx_pairs[0])
-    c_pairs = np.zeros((k, k_level_m1))
-    c_pairs[np.arange(k), idx_pairs[0]] = -1
-    c_pairs[np.arange(k), idx_pairs[1]] = 1
-    c_reference = np.eye(k_level_m1)
-    c = np.concatenate((c_reference, c_pairs), axis=0)
-    k_all = c.shape[0]
-
-    contrasts = np.zeros((k_all, k_params))
-    contrasts[:, idx_start : idx_start + k_level_m1] = c
-
-    return contrasts
+    contr = []
+    for i in range(nm):
+        for j in range(i + 1, nm):
+            contr_row = np.zeros(nm)
+            contr_row[i] = 1
+            contr_row[j] = -1
+            contr.append(contr_row)
+    return np.array(contr)
 
 
 def t_test_multi(
@@ -554,15 +682,19 @@ def t_test_multi(
     ----------
     result : results instance
         Results of an estimated model.
-    contrasts : ndarray
-        Restriction matrix for t_test.
+    contrasts : array_like or str
+        Restriction matrix for t_test, or any other form of the constraints
+        that the ``t_test`` method of ``result`` accepts, for example a string
+        of linear constraints on the parameter names.
     method : str or list of str, optional
         Method for multiple testing p-value correction, default is 'hs'.
+        Each method adds a column with the corrected p-values and a column
+        with the reject decisions, see `multipletests`.
     alpha : float, optional
         Significance level for multiple testing reject decision.
     ci_method : None, optional
         Not used yet, will be for multiplicity corrected confidence intervals.
-    contrast_names : {list[str], None}
+    contrast_names : list of str, optional
         If contrast_names are provided, then they are used in the index of the
         returned dataframe, otherwise some generic default names are created.
 
@@ -600,7 +732,7 @@ class MultiCompResult:
         Restriction matrix of constraints used in the pairwise t_test.
     term : object
         The model_spec term for which pairwise comparisons were computed.
-    contrast_labels : list[str]
+    contrast_labels : list of str
         Labels for the pairwise comparisons of the levels.
     term_encoding_matrix : ndarray
         Contrast matrix for the encoding of the factor as defined by patsy.
@@ -621,7 +753,7 @@ class MultiCompResult:
         self.term_encoding_matrix = term_encoding_matrix
 
 
-def _embed_constraints(contrasts, k_params, idx_start, index=None):
+def _embed_constraints(contrasts, k_params, idx_start):
     """
     Helper function to expand constraints to a full restriction matrix
 
@@ -635,11 +767,6 @@ def _embed_constraints(contrasts, k_params, idx_start, index=None):
         Index of the first parameter of this factor. The restrictions on the
         factor are inserted as a block in the full restriction matrix starting
         at column with index `idx_start`.
-    index : slice or ndarray, optional
-        Column index if constraints do not form a block in the full restriction
-        matrix, i.e., if parameters that are subject to restrictions are not
-        consecutive in the list of parameters.
-        If index is not None, then idx_start is ignored.
 
     Returns
     -------
@@ -650,64 +777,41 @@ def _embed_constraints(contrasts, k_params, idx_start, index=None):
 
     k_c, k_p = contrasts.shape
     c = np.zeros((k_c, k_params))
-    if index is None:
-        c[:, idx_start : idx_start + k_p] = contrasts
-    else:
-        c[:, index] = contrasts
+    c[:, idx_start : idx_start + k_p] = contrasts
     return c
 
 
-def _constraints_factor(
-    encoding_matrix, comparison="pairwise", k_params=None, idx_start=None
-):
+def _get_formula_param_offset(result, model_spec):
     """
-    Helper function to create constraints based on encoding matrix
+    Position of the first formula column among the parameters
+
+    Zero-inflated and hurdle models put the parameters of the inflation or
+    zero model in front of the coefficients of the formula's columns. The term
+    slices of the formula start at the first column, not at the first
+    parameter.
 
     Parameters
     ----------
-    encoding_matrix : ndarray
-        Contrast matrix for the encoding of a factor as defined by patsy.
-        The number of rows should be equal to the number of levels or categories
-        of the factor, the number of columns should be equal to the number
-        of parameters for this factor.
-    comparison : {"pairwise", "pw", "pairs"}, optional
-        Currently only 'pairwise' is implemented. The restriction matrix
-        can be used for testing the hypothesis that all pairwise differences
-        are zero.
-    k_params : int, optional
-        Number of parameters.
-    idx_start : int, optional
-        Index of the first parameter of this factor. The restrictions on the
-        factor are inserted as a block in the full restriction matrix starting
-        at column with index `idx_start`.
+    result : Results instance
+        Results of a model fit with a formula.
+    model_spec : ModelSpec or DesignInfo
+        The model specification of the formula.
 
     Returns
     -------
-    contrast : ndarray
-        Contrast or restriction matrix that can be used in hypothesis test
-        of model results. The number of columns is k_params.
+    int
+        Index of the first column in the parameters, or 0 if the column is
+        not among the model's exog_names.
     """
-
-    cm = encoding_matrix
-    k_level, k_p = cm.shape
-
-    import statsmodels.sandbox.stats.multicomp as mc
-
-    _ = string_like(
-        comparison, "comparison", options=("pairwise", "pw", "pairs"), lower=False
-    )
-    c_all = -mc.contrast_allpairs(k_level)
-
-    contrasts = c_all.dot(cm)
-    if k_params is not None:
-        if idx_start is None:
-            raise ValueError("if k_params is not None, then idx_start is required")
-        contrasts = _embed_constraints(contrasts, k_params, idx_start)
-    return contrasts
+    cols = list(FormulaManager().get_column_names(model_spec))
+    names = list(result.model.exog_names)
+    if cols and cols[0] in names:
+        return names.index(cols[0])
+    return 0
 
 
 def t_test_pairwise(
-    result, term_name, method="hs", alpha=0.05, factor_labels=None, ignore=False
+    result, term_name, method="hs", alpha=0.05, factor_labels=None, ignore=None
 ):
     """
     Perform pairwise t_test with multiple testing corrected p-values
@@ -725,14 +829,20 @@ def t_test_pairwise(
         correspond to the main part of the exog names.
     method : str or list of str, optional
         multiple testing p-value correction, default is 'hs',
-        see stats.multipletesting
+        see `multipletests`.
     alpha : float, optional
         significance level for multiple testing reject decision.
-    factor_labels : list[str], optional
-        Labels for the factor levels used for pairwise labels. If not
-        provided, then the labels from the formula's model_spec are used.
+    factor_labels : sequence of str, optional
+        Labels for the factor levels used for pairwise labels, one for each
+        level. If not provided, then the labels from the formula's
+        model_spec are used.
     ignore : bool, optional
-        Turn off some of the exceptions raised by input checks.
+        Has no effect. An interaction term raises a ValueError whatever the
+        value of `ignore`.
+
+        .. deprecated:: 0.16.0
+           Passing ``ignore`` gives a FutureWarning. The keyword will be
+           removed after statsmodels 0.18 is released.
 
     Returns
     -------
@@ -748,21 +858,78 @@ def t_test_pairwise(
 
     Notes
     -----
-    Status: experimental. Currently only checked for treatment coding with
-    and without specified reference level.
+    Status: experimental. The pairwise differences do not depend on the
+    coding of the factor. This is checked for treatment coding with and
+    without specified reference level, and for sum, difference, Helmert and
+    polynomial coding.
 
     Currently there are no multiple testing corrected confidence intervals
     available.
+
+    Interaction terms are not supported. If the factor of `term_name` also
+    appears in an interaction term, the comparisons use only the
+    coefficients of `term_name`, so they depend on the coding of the other
+    variables of the interaction. With treatment coding, they compare the
+    levels at the reference levels of the other factors. A
+    HypothesisTestWarning says so.
+
+    .. versionchanged:: 0.16.0
+
+       An interaction term raises a ValueError also with ``ignore=True``,
+       which returned comparisons that used only part of the interaction
+       coefficients. A main effect whose factor also appears in an
+       interaction term gives a HypothesisTestWarning.
+
+       Zero-inflated and hurdle models compare the coefficients of the
+       factor's columns. Before, the positions of the columns were taken as
+       positions in the parameters, which start with those of the inflation
+       or zero model. MixedLM results raised.
     """
+    if ignore is not None:
+        bool_like(ignore, "ignore")
+        warnings.warn(
+            "ignore has no effect and is deprecated: an interaction term "
+            "raises a ValueError whatever its value. The keyword will be "
+            "removed after statsmodels 0.18 is released. Remove ignore "
+            "from the call to silence this warning.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
     mgr = FormulaManager()
     model_spec = result.model.data.model_spec
-    term_idx = mgr.get_term_names(model_spec).index(term_name)
+    term_names = mgr.get_term_names(model_spec)
+    if term_name not in term_names:
+        raise ValueError(
+            f"term_name {term_name!r} is not a term of the model. The terms "
+            f"are {term_names}."
+        )
+    term_idx = term_names.index(term_name)
     term = model_spec.terms[term_idx]
     idx_start = model_spec.term_slices[term].start
-    if not ignore and len(term.factors) > 1:
-        raise ValueError("interaction effects not yet supported")
+    idx_start += _get_formula_param_offset(result, model_spec)
+    if len(term.factors) > 1:
+        raise ValueError(
+            f"interaction effects are not supported: {term_name!r} is an "
+            "interaction term."
+        )
     factor = term.factors[0]
+    interactions = [
+        name
+        for name, other in zip(term_names, model_spec.terms, strict=True)
+        if len(other.factors) > 1 and factor in other.factors
+    ]
+    if interactions:
+        warnings.warn(
+            f"{term_name!r} also appears in the interaction term(s) "
+            f"{', '.join(interactions)}. The pairwise comparisons use only "
+            f"the coefficients of {term_name!r}, so they depend on the coding "
+            "of the other variables of the interaction: with treatment "
+            "coding, they compare the levels at the reference levels of the "
+            "other factors.",
+            HypothesisTestWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     cat = mgr.get_factor_categories(factor, model_spec)
     # cat = model_spec.encoder_state[factor][1]["categories"]
     # model_spec.factor_infos[factor].categories
@@ -777,12 +944,11 @@ def t_test_pairwise(
     k_level = len(cat)
     cm = mgr.get_contrast_matrix(term, factor, model_spec)
 
-    k_params = len(result.params)
+    # MixedLM t_test takes the fixed effects only and pads the variances
+    k_params = getattr(result, "k_fe", len(result.params))
     labels = _get_pairs_labels(k_level, cat)
 
-    import statsmodels.sandbox.stats.multicomp as mc
-
-    c_all_pairs = -mc.contrast_allpairs(k_level)
+    c_all_pairs = -_contrast_allpairs(k_level)
     contrasts_sub = c_all_pairs.dot(cm)
     contrasts = _embed_constraints(contrasts_sub, k_params, idx_start)
     res_df = t_test_multi(
@@ -834,6 +1000,7 @@ def _offset_constraint(r_matrix, params_est, params_alt):
     return diff_est - diff_alt
 
 
+@_returns_python_scalars
 def wald_test_noncent(params, r_matrix, value, results, diff=None, joint=True):
     """
     Noncentrality parameter for a wald test in model results
@@ -875,6 +1042,8 @@ def wald_test_noncent(params, r_matrix, value, results, diff=None, joint=True):
     -----
     Status : experimental, API will likely change
     """
+    if value is None:
+        value = 0
     if diff is None:
         diff = r_matrix @ params - value  # at parameter under alternative
 
@@ -886,6 +1055,7 @@ def wald_test_noncent(params, r_matrix, value, results, diff=None, joint=True):
     return nc
 
 
+@_returns_python_scalars
 def wald_test_noncent_generic(
     params, r_matrix, value, cov_params, diff=None, joint=True
 ):
@@ -927,7 +1097,15 @@ def wald_test_noncent_generic(
     Notes
     -----
     Status : experimental, API will likely change
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``params`` and ``cov_params`` with a nonzero imaginary part are
+       deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
+       statsmodels 0.18 is released.
     """
+    params = _check_complex(params, "params")
+    cov_params = _check_complex(cov_params, "cov_params")
     if value is None:
         value = 0
     if diff is None:

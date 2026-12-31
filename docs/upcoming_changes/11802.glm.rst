@@ -1,0 +1,5 @@
+- ``GEE.fit`` of a model with a linear ``constraint`` accepts ``start_params``
+  for all coefficients, for example the estimates of another fit, and projects
+  them onto the constraint. It raised a ``ValueError`` ("shapes ... not
+  aligned"). Integer ``start_params`` no longer raise a ``UFuncTypeError``.
+  :pr:`11802`

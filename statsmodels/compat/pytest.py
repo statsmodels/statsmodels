@@ -22,9 +22,12 @@ class NoWarningsChecker:
         self.rec = self.cw.__enter__()
 
     def __exit__(self, type, value, traceback):
-        if self.rec:
-            warnings = [w.category.__name__ for w in self.rec]
-            joined = "\\n".join(warnings)
+        # Restore the warnings filters and showwarning of the caller
+        self.cw.__exit__(type, value, traceback)
+        # An exception raised in the block propagates unchanged
+        if type is None and self.rec:
+            names = [w.category.__name__ for w in self.rec]
+            joined = "\n".join(names)
             raise AssertionError(
                 "Function is marked as not warning but the following "
                 "warnings were found: \n"
@@ -40,8 +43,9 @@ def pytest_warns(
 
     Parameters
     ----------
-    warning : type[Warning], tuple[type[Warning], ...], or None
-        None if no warning is produced, or a single or multiple Warnings.
+    warning : Warning subclass, tuple of Warning subclasses, or None
+        The expected warning category, or categories, or None if the block
+        must not warn.
 
     Returns
     -------

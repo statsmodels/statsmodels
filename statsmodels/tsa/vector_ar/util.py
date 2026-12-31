@@ -8,8 +8,9 @@ import numpy as np
 import pandas as pd
 from scipy import linalg, stats
 
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like, int_like, is_int_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, int_like
 import statsmodels.tsa.tsatools as tsa
 
 #
@@ -126,6 +127,7 @@ def make_lag_names(names, lag_order, trendorder=1, exog=None):
 
     Examples
     --------
+    >>> from statsmodels.tsa.vector_ar.util import make_lag_names
     >>> make_lag_names(['foo', 'bar'], 2, 1)
     ['const', 'L1.foo', 'L1.bar', 'L2.foo', 'L2.bar']
     """
@@ -271,6 +273,7 @@ def parse_lutkepohl_data(path):  # pragma: no cover
     return data, date_range
 
 
+@_returns_python_scalars
 def norm_signif_level(alpha=0.05):
     """
     Compute the two-sided critical value of the standard normal distribution.
@@ -295,14 +298,22 @@ def acf_to_acorr(acf):
 
     Parameters
     ----------
-    acf : ndarray
+    acf : array_like
         Autocovariance function, of shape (nlags, neqs, neqs).
 
     Returns
     -------
     ndarray
         Autocorrelation function with the same shape as `acf`.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean `acf` are converted to double. The autocorrelations of int8
+       and uint8 autocovariances were computed in half precision.
     """
+    acf = array_like(acf, "acf", dtype=np.floating, mindim=0)
     diag = np.diag(acf[0])
     # numpy broadcasting sufficient
     return acf / np.sqrt(np.outer(diag, diag))
@@ -403,7 +414,7 @@ def varsim(
         initial_values, "initial_values", optional=True, maxdim=2
     )
     if initial_values is not None:
-        if not (initial_values.shape == (p, k) or initial_values.shape == (k,)):
+        if initial_values.shape not in ((p, k), (k,)):
             raise ValueError(
                 "initial_values should have shape (p, k) or (k,) where p is the number of lags and k is the number of equations."
             )
@@ -428,7 +439,13 @@ def get_index(lst, name):
         The list of variable names to search.
     name : str or int
         The variable name to look up. If `name` is already an int, it is
-        returned unchanged, interpreted as a position in `lst`.
+        returned as an int, interpreted as a position in `lst`.
+
+        .. versionchanged:: 0.16.0
+
+           A NumPy integer or a 0-d integer array is a position, as an int
+           is. It raised a ValueError. A bool is not a position and raises
+           a ValueError: True was returned unchanged.
 
     Returns
     -------
@@ -438,20 +455,21 @@ def get_index(lst, name):
     try:
         result = lst.index(name)
     except Exception:
-        if not isinstance(name, int):
+        if not is_int_like(name, strict=True):
             raise
-        result = name
+        result = int(name)
     return result
 
 
 # method used repeatedly in Sims-Zha error bands
+@_returns_python_scalars
 def eigval_decomp(sym_array):
     """
     Compute the eigenvalue decomposition of a symmetric array
 
     Parameters
     ----------
-    sym_array : ndarray
+    sym_array : array_like
         A symmetric array.
 
     Returns
@@ -465,6 +483,9 @@ def eigval_decomp(sym_array):
     """
     # check if symmetric, do not include shock period
     eigva, W = linalg.eig(sym_array, left=True, right=False)
+    # NumPy 2.5 and later return complex arrays even for real eigenvalues
+    eigva = np.real_if_close(eigva)
+    W = np.real_if_close(W)
     k = np.argmax(eigva)
     return W, eigva, k
 
@@ -504,6 +525,10 @@ def seasonal_dummies(n_seasons, len_endog, first_period=0, centered=False):
     n_seasons : int
         Number of seasons (e.g., 12 for monthly data and 4 for quarterly
         data). Must be non-negative.
+
+        .. versionchanged:: 0.16.0
+
+           A negative value raises a ValueError. It returned None.
     len_endog : int
         Total number of observations. Must be non-negative.
     first_period : int, optional
@@ -523,13 +548,14 @@ def seasonal_dummies(n_seasons, len_endog, first_period=0, centered=False):
     ndarray
         Seasonal dummy variables, of shape (len_endog, n_seasons - 1).
     """
+    if n_seasons < 0:
+        raise ValueError(f"n_seasons must be non-negative, got {n_seasons}")
     if n_seasons == 0:
         return np.empty((len_endog, 0))
-    if n_seasons > 0:
-        season_exog = np.zeros((len_endog, n_seasons - 1))
-        for i in range(n_seasons - 1):
-            season_exog[(i - first_period) % n_seasons :: n_seasons, i] = 1
+    season_exog = np.zeros((len_endog, n_seasons - 1))
+    for i in range(n_seasons - 1):
+        season_exog[(i - first_period) % n_seasons :: n_seasons, i] = 1
 
-        if centered:
-            season_exog -= 1 / n_seasons
-        return season_exog
+    if centered:
+        season_exog -= 1 / n_seasons
+    return season_exog

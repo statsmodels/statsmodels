@@ -1,0 +1,3 @@
+- The zero-inflated count models accept a 1-dim array, a list or a Series as
+  ``exog_infl``, as documented. They raised an ``AttributeError`` or an
+  ``IndexError``. :pr:`11985`

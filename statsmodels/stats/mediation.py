@@ -16,11 +16,38 @@ mediator, the results should be similar or identical to the earlier
 Baron-Kenny approach.
 """
 
+import inspect
+
 import numpy as np
 import pandas as pd
+from scipy import sparse
 
 from statsmodels.graphics.utils import maybe_name_or_idx
+from statsmodels.regression.mixed_linear_model import VCSpec
 from statsmodels.tools.rng_qrng import check_random_state
+
+
+def _resample_exog_vc(model, rows):
+    """
+    Variance components of a MixedLM for the resampled rows
+
+    The design matrices are split by group, with the rows of a group in the
+    order of the data.
+    """
+    exog_vc = model.exog_vc
+    groups = np.asarray(model.groups)[rows]
+    position = np.empty(len(groups), dtype=int)
+    for ix in model.row_indices.values():
+        position[ix] = np.arange(len(ix))
+    drawn = [position[rows[groups == group]] for group in model.group_labels]
+    # a group without any resampled row is not part of the new model
+    keep = [i for i, ix in enumerate(drawn) if len(ix) > 0]
+    mats = [
+        [(m[i].tocsr() if sparse.issparse(m[i]) else m[i])[drawn[i]] for i in keep]
+        for m in exog_vc.mats
+    ]
+    colnames = [[names[i] for i in keep] for names in exog_vc.colnames]
+    return VCSpec(exog_vc.names, colnames, mats)
 
 
 class Mediation:
@@ -37,9 +64,10 @@ class Mediation:
         Regression model for the mediator variable.  Predictor
         variables include the treatment/exposure and any other
         variables of interest.
-    exposure : str or (int, int) tuple
+    exposure : str or sequence of int
         The name or column position of the treatment/exposure
-        variable.  If positions are given, the first integer is the
+        variable.  Positions are given as a pair of integers, a tuple
+        or a list ``(i, j)``.  If positions are given, the first integer is the
         column position of the exposure variable in the outcome model
         and the second integer is the position of the exposure variable
         in the mediator model.  If a string is given, it must be the name
@@ -65,22 +93,29 @@ class Mediation:
 
     Notes
     -----
-    The mediator model class must implement ``get_distribution``.
+    The mediator model class must implement ``get_distribution``. The scale
+    of the fitted mediator model is passed to it if it has a ``scale``
+    parameter, so that discrete models such as Logit and Poisson can be used.
 
     Examples
     --------
     A basic mediation analysis using formulas:
 
+    >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> import statsmodels.genmod.families.links as links
     >>> from statsmodels.stats.mediation import Mediation
-    >>> data = sm.datasets.get_rdataset("framing", "mediation")
-    >>> probit = links.probit()
+    >>> data = sm.datasets.get_rdataset("framing", "mediation").data
+    >>> rng = np.random.default_rng(12345)
+    >>> probit = links.Probit()
     >>> outcome_model = sm.GLM.from_formula("cong_mesg ~ emo + treat + age + educ + gender + income",
     ...                                     data, family=sm.families.Binomial(link=probit))
     >>> mediator_model = sm.OLS.from_formula("emo ~ treat + age + educ + gender + income", data)
-    >>> med = Mediation(outcome_model, mediator_model, "treat", "emo").fit()
-    >>> med.summary()
+    >>> med = Mediation(outcome_model, mediator_model, "treat", "emo").fit(
+    ...     n_rep=50, rng=rng)
+    >>> summary = med.summary()
+
+    The examples use few replications to run quickly; the default is 1000.
 
     A basic mediation analysis without formulas.  This may be slightly
     faster than the approach using formulas.  If there are any
@@ -91,7 +126,7 @@ class Mediation:
     >>> outcome = np.asarray(data["cong_mesg"])
     >>> outcome_exog = patsy.dmatrix("emo + treat + age + educ + gender + income", data,
     ...                              return_type='dataframe')
-    >>> probit = sm.families.links.probit()
+    >>> probit = sm.families.links.Probit()
     >>> outcome_model = sm.GLM(outcome, outcome_exog, family=sm.families.Binomial(link=probit))
     >>> mediator = np.asarray(data["emo"])
     >>> mediator_exog = patsy.dmatrix("treat + age + educ + gender + income", data,
@@ -100,8 +135,9 @@ class Mediation:
     >>> tx_pos = [outcome_exog.columns.tolist().index("treat"),
     ...           mediator_exog.columns.tolist().index("treat")]
     >>> med_pos = outcome_exog.columns.tolist().index("emo")
-    >>> med = Mediation(outcome_model, mediator_model, tx_pos, med_pos).fit()
-    >>> med.summary()
+    >>> med = Mediation(outcome_model, mediator_model, tx_pos, med_pos).fit(
+    ...     n_rep=50, rng=rng)
+    >>> summary = med.summary()
 
     A moderated mediation analysis.  The mediation effect is computed
     for people of age 20.
@@ -112,7 +148,7 @@ class Mediation:
     >>> mediator_model = sm.OLS.from_formula("emo ~ treat*age + educ + gender + income", data)
     >>> moderators = {"age" : 20}
     >>> med = Mediation(outcome_model, mediator_model, "treat", "emo",
-    ...                 moderators=moderators).fit()
+    ...                 moderators=moderators).fit(n_rep=50, rng=rng)
 
     References
     ----------
@@ -190,7 +226,7 @@ class Mediation:
         if exp_is_2:
             if model == "outcome":
                 return exp[0]
-            elif model == "mediator":
+            else:  # model == "mediator"
                 return exp[1]
         else:
             return maybe_name_or_idx(exp, mod)[1]
@@ -317,6 +353,15 @@ class Mediation:
                 ii = rng.integers(0, len(endog), len(endog))
             endog = endog[ii]
             exog = exog[ii, :]
+            # The other inputs by observation follow the resampled rows. Those
+            # of GLM, GEE and ProcessMLE are not all listed in _row_inputs.
+            extra = ("n_trials", "dep_data", "exog_scale", "exog_smooth", "exog_noise")
+            for key in (*model._row_inputs, *extra):
+                value = init_kwargs.get(key)
+                if np.ndim(value) > 0:
+                    init_kwargs[key] = np.asarray(value)[ii]
+            if "exog_vc" in init_kwargs and model.exog_vc.names:
+                init_kwargs["exog_vc"] = _resample_exog_vc(model, ii)
         outcome_model = klass(endog, exog, **init_kwargs)
         return outcome_model.fit(**fit_kwargs)
 
@@ -327,7 +372,25 @@ class Mediation:
         Parameters
         ----------
         method : str, optional
-            Either 'parametric' or 'bootstrap'.
+            Either 'parametric' or 'bootstrap'. Abbreviations starting with
+            'para' or 'boot' are accepted.
+
+            .. versionchanged:: 0.16.0
+
+                An abbreviation of 'parametric' such as 'para' used the
+                bootstrap.
+
+            .. versionchanged:: 0.16.0
+
+                For WLS models, the bootstrap now resamples the weights
+                with the observations. Previously the weights stayed in
+                their original order. The same applies to the other inputs
+                with one row for each observation, such as the offset,
+                exposure and weights of a GLM, a discrete model or a GEE,
+                the number of trials of a GLM, and the groups, ``exog_re``
+                and variance components of a MixedLM. The bootstrap of a
+                PHReg or GEE model without weights no longer raises a
+                ``TypeError``.
         n_rep : int, optional
             The number of simulation replications.
         rng : int, array_like of int, numpy.random.Generator, numpy.random.RandomState, optional
@@ -341,11 +404,30 @@ class Mediation:
         -------
         MediationResults
             Results of the mediation analysis.
+
+        Notes
+        -----
+        The bootstrap draws single observations, also if the model has groups.
+        They are drawn from all groups together: each drawn observation keeps
+        its group, and a group without any drawn observation is left out.
+        Whole groups are not resampled. The intervals do not contain the
+        variation between the groups, so they can be far too narrow if the
+        exposure is constant within the groups. The parametric method takes
+        this variation from the covariance of the estimated parameters.
+
+        An observation can be drawn more than once, and then the times within
+        its group are not distinct. The bootstrap therefore raises an error for
+        ``GEE`` with ``Autoregressive(grid=False)``, the default of
+        ``Autoregressive``, and often for ``ProcessMLE``. It also raises an
+        error for ``GEE`` with ``Equivalence``.
+        ``GLS``, ``GLSAR``, ``OrdinalGEE``, ``NominalGEE`` and ``GEE`` with a
+        `constraint` raise an error with both methods.
         """
 
         rng = check_random_state(rng)
 
-        if method.startswith("para"):
+        parametric = method.startswith("para")
+        if parametric:
             # Initial fit to unperturbed data.
             outcome_result = self._fit_model(
                 self.outcome_model, self._outcome_fit_kwargs, rng
@@ -355,13 +437,16 @@ class Mediation:
             )
         elif not method.startswith("boot"):
             raise ValueError("method must be either 'parametric' or 'bootstrap'")
+        # the distributions of discrete models have no scale parameter
+        dist_kwds = inspect.signature(self.mediator_model.get_distribution).parameters
+        dist_scale = "scale" in dist_kwds
 
         indirect_effects = [[], []]
         direct_effects = [[], []]
 
         for _ in range(n_rep):
 
-            if method == "parametric":
+            if parametric:
                 # Realization of outcome model parameters from sampling distribution
                 outcome_params = self._simulate_params(outcome_result, rng)
 
@@ -384,7 +469,7 @@ class Mediation:
             for tm in 0, 1:
                 mex = self._get_mediator_exog(tm)
                 kwargs = {"exog": mex}
-                if hasattr(mediator_result, "scale"):
+                if dist_scale and hasattr(mediator_result, "scale"):
                     kwargs["scale"] = mediator_result.scale
                 gen = self.mediator_model.get_distribution(mediation_params, **kwargs)
                 try:

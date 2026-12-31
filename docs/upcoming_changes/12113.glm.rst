@@ -1,0 +1,3 @@
+- ``CubicSplines.transform``, and so ``predict`` and ``get_prediction`` of a
+  ``GLMGam`` with ``CubicSplines`` at new values of the smooth terms, raised a
+  ``ValueError``. :pr:`12113`

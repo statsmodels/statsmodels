@@ -4,8 +4,11 @@ Holds common functions for l1 solvers.
 
 import numpy as np
 
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._validation import string_like
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 def qc_results(params, alpha, score, qc_tol, qc_verbose=False):
@@ -67,7 +70,9 @@ def qc_results(params, alpha, score, qc_tol, qc_verbose=False):
 
         import warnings
 
-        warnings.warn(message, ConvergenceWarning, stacklevel=2)
+        warnings.warn(
+            message, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+        )
 
     return passed
 
@@ -79,7 +84,7 @@ def _get_verbose_addon(qc_dict):
     passed_array = qc_dict["passed_array"]
 
     addon = "\n------ verbose QC printout -----------------"
-    addon = "\n------ Recall the problem was rescaled by 1 / nobs ---"
+    addon += "\n------ Recall the problem was rescaled by 1 / nobs ---"
     addon += "\n|{:<10}|{:<10}|{:<10}|{:<10}|".format("passed", "alpha", "fprime", "param")
     addon += "\n--------------------------------------------"
     for i in range(len(alpha)):
@@ -113,7 +118,8 @@ def do_trim_params(
     trim_mode : 'auto', 'size', or 'off'
         If not 'off', trim (set to zero) parameters that would have been zero
             if the solver reached the theoretical minimum.
-        If 'auto', trim params using the Theory above.
+        If 'auto', trim params using the Theory above. Nothing is trimmed if
+            the trimmed params do not satisfy the Theory.
         If 'size', trim params if they have very small absolute value.
     size_trim_tol : float
         Threshold below which a parameter is trimmed. Used when
@@ -145,15 +151,35 @@ def do_trim_params(
             "Could not trim params automatically due to failed QC check. "
             "Trimming using trim_mode == 'size' will still work."
         )
-        warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+        warnings.warn(
+            msg, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+        )
         trimmed = np.array([False] * k_params)
     elif trim_mode == "auto" and passed:
+        untrimmed = params.copy()
         fprime = score(params)
         for i in range(k_params):
             if alpha[i] != 0:
                 if (alpha[i] - abs(fprime[i])) / alpha[i] > auto_trim_tol:
                     params[i] = 0.0
                     trimmed[i] = True
+        # If the solver stopped before the minimum, abs(score[i]) < alpha[i] can
+        # also hold for a param that is not zero at the minimum. Condition (ii)
+        # then fails once the param is zero.
+        if any(trimmed) and not np.all((np.abs(score(params)) <= alpha)[trimmed]):
+            import warnings
+
+            msg = (
+                "Could not trim params automatically because the trimmed params "
+                "are not a minimum. Try increasing solver accuracy or using "
+                "other start_params. Trimming using trim_mode == 'size' will "
+                "still work."
+            )
+            warnings.warn(
+                msg, ConvergenceWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
+            params = untrimmed
+            trimmed = [False] * k_params
     else:  # trim_mode == "size"
         for i in range(k_params):
             if alpha[i] != 0:

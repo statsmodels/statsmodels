@@ -1,0 +1,3 @@
+- ``plot_fit`` accepts ``array_like`` ``y_true``. A list failed and a Series
+  with a string index raised ``KeyError``. ``plot_partregress`` accepts a
+  nested list as ``exog_others``. :pr:`11549`

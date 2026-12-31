@@ -1,5 +1,6 @@
 """Tests for dimension reduction regression models."""
 
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -7,8 +8,10 @@ from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 
+from statsmodels.datasets.star98 import load as load_star98
 from statsmodels.regression.dimred import CORE, PHD, SAVE, SlicedInverseReg
 from statsmodels.tools.numdiff import approx_fprime
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, MissingDataError
 
 
 def test_poisson():
@@ -65,10 +68,134 @@ def test_poisson():
         # Check that the estimated direction aligns with the true
         # direction
         params = np.asarray(rslt.params)
+        # NumPy 2.5 and later return complex arrays from eig for real eigenvalues
+        assert not np.iscomplexobj(params)
         q = np.dot(params[:, 0], b)
         q /= np.sqrt(np.sum(params[:, 0] ** 2))
         q /= np.sqrt(np.sum(b**2))
         assert_equal(np.abs(q) > 0.95, True)
+
+
+def _single_index_data(n=300, p=4, seed=20261129):
+    rng = np.random.default_rng(seed)
+    xmat = rng.standard_normal((n, p))
+    y = xmat[:, 0] + 0.5 * xmat[:, 1] ** 2 + 0.3 * rng.standard_normal(n)
+    return y, xmat
+
+
+@pytest.mark.parametrize("form", ["list", "pandas", "column_endog"])
+@pytest.mark.parametrize("model", ["SIR", "PHD", "SAVE"])
+def test_input_forms(model, form):
+    # Lists and an (n, 1) endog give the same estimates as 1-d arrays;
+    # pandas input gives params with the exog column names as index
+    y, xmat = _single_index_data()
+    cls = {"SIR": SlicedInverseReg, "PHD": PHD, "SAVE": SAVE}[model]
+    expected = cls(y, xmat).fit()
+    names = ["a", "b", "c", "d"]
+    if form == "list":
+        endog, exog = y.tolist(), xmat.tolist()
+    elif form == "pandas":
+        index = pd.date_range("2000-01-01", periods=y.shape[0], freq="D")
+        endog = pd.Series(y, index=index)
+        exog = pd.DataFrame(xmat, index=index, columns=names)
+    else:
+        endog, exog = y[:, None], xmat
+    res = cls(endog, exog).fit()
+    assert_allclose(np.asarray(res.params), expected.params, rtol=1e-10)
+    assert_allclose(res.eigs, expected.eigs, rtol=1e-10)
+    assert isinstance(res.eigs, np.ndarray)
+    if form == "pandas":
+        assert isinstance(res.params, pd.DataFrame)
+        assert list(res.params.index) == names
+    else:
+        assert isinstance(res.params, np.ndarray)
+
+
+@pytest.mark.parametrize("where", ["endog", "exog"])
+@pytest.mark.parametrize("model", ["SIR", "PHD", "SAVE"])
+def test_missing_values_raise(model, where):
+    # With the default missing="none", nan in endog was used: SIR gave
+    # params and eigenvalues without an error. missing="drop" gives the
+    # estimates of the data without the rows that contain them.
+    y, xmat = _single_index_data()
+    y, xmat = y.copy(), xmat.copy()
+    if where == "endog":
+        y[[3, 50]] = np.nan
+    else:
+        xmat[3, 1] = np.nan
+        xmat[50, 0] = np.nan
+    cls = {"SIR": SlicedInverseReg, "PHD": PHD, "SAVE": SAVE}[model]
+    # nan in exog already raised in the base model
+    match = 'missing="drop"' if where == "endog" else "exog contains inf or nans"
+    with pytest.raises(MissingDataError, match=match):
+        cls(y, xmat)
+    with pytest.raises(MissingDataError, match=match):
+        cls(y, xmat, missing="none")
+    keep = np.ones(y.shape[0], dtype=bool)
+    keep[[3, 50]] = False
+    res = cls(y, xmat, missing="drop").fit()
+    expected = cls(y[keep], xmat[keep]).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.eigs, expected.eigs, rtol=1e-12)
+
+
+@pytest.mark.parametrize("where", ["endog", "exog"])
+def test_covreduce_missing_values_raise(where):
+    endog, exog = _core_data()
+    endog = endog.astype(float)
+    if where == "endog":
+        endog[10] = np.nan
+    else:
+        exog[10, 2] = np.nan
+    match = "endog contains missing" if where == "endog" else "exog contains inf"
+    with pytest.raises(MissingDataError, match=match):
+        CORE(endog, exog, 2)
+
+
+def test_covreduce_string_groups():
+    # The group labels of CORE can be strings: the check for missing values
+    # must not fail on them
+    endog, exog = _core_data()
+    labels = np.array(["a", "b", "c"])[endog]
+    res = CORE(labels, exog, 2).fit()
+    expected = CORE(endog, exog, 2).fit()
+    assert_allclose(res.llf, expected.llf, rtol=1e-10)
+
+
+def test_sir_fit_extra_keywords_warn():
+    y, xmat = _single_index_data()
+    model = SlicedInverseReg(y, xmat)
+    expected = model.fit(slice_n=30)
+    with pytest.warns(RuntimeWarning, match="does not take any extra keyword"):
+        res = model.fit(slice_n=30, unknown=1)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.eigs, expected.eigs, rtol=1e-12)
+
+
+def test_phd_save_fit_positional():
+    # resid (PHD) and slice_n (SAVE) are parameters of fit
+    y, xmat = _single_index_data()
+    phd = PHD(y, xmat)
+    assert_allclose(phd.fit(True).params, phd.fit(resid=True).params, rtol=1e-12)
+    assert_allclose(phd.fit(False).eigs, phd.fit().eigs, rtol=1e-12)
+    # resid=True removes the linear part of y first, so it changes the result
+    assert not np.allclose(phd.fit(True).eigs, phd.fit().eigs, rtol=1e-3)
+    save = SAVE(y, xmat)
+    assert_allclose(save.fit(100).params, save.fit(slice_n=100).params, rtol=1e-12)
+    assert_allclose(save.fit(50).eigs, save.fit().eigs, rtol=1e-12)
+    assert not np.allclose(save.fit(100).eigs, save.fit().eigs, rtol=1e-3)
+
+
+def test_sir_fit_regularized_errors():
+    y, xmat = _single_index_data()
+    model = SlicedInverseReg(y, xmat)
+    with pytest.raises(ValueError, match="pen_mat is a required argument"):
+        model.fit_regularized(1)
+    pen = np.zeros((1, xmat.shape[1]))
+    expected = model.fit_regularized(1, pen)
+    with pytest.warns(RuntimeWarning, match="does not take keyword arguments"):
+        res = model.fit_regularized(1, pen, unknown=1)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
 
 
 def test_sir_regularized_numdiff():
@@ -101,6 +228,112 @@ def test_sir_regularized_numdiff():
         gn = approx_fprime(pa.ravel(), model._regularized_objective, 1e-7)
         gr = model._regularized_grad(pa.ravel())
         assert_allclose(gn, gr, atol=1e-5, rtol=1e-4)
+
+
+def test_sir_regularized_start_params():
+    # start_params warned "does not take keyword arguments", and a list
+    # raised AttributeError
+    rng = np.random.default_rng(20261129)
+    n, p = 400, 5
+    xmat = rng.standard_normal((n, p))
+    y = xmat[:, :2].sum(1) + 0.5 * rng.standard_normal(n)
+    model = SlicedInverseReg(y, xmat)
+    fmat = np.zeros((1, p))
+    fmat[0, :2] = [1, -1]
+    default = model.fit_regularized(1, fmat)
+    start = np.asarray(default.params)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        # Starting at the converged directions, there is nothing to do
+        res = model.fit_regularized(1, fmat, start_params=start)
+        assert_allclose(res.params, start, rtol=1e-12)
+        res = model.fit_regularized(1, fmat, start_params=start.tolist())
+        assert_allclose(res.params, start, rtol=1e-12)
+        # A different start reaches the same direction
+        other = np.ones((p, 1)) / np.sqrt(p)
+        res = model.fit_regularized(1, fmat, start_params=other)
+    lead = np.asarray(res.params)[:, 0]
+    cos = np.abs(lead @ start[:, 0]) / np.linalg.norm(lead) / np.linalg.norm(start)
+    assert cos > 1 - 1e-4
+    with pytest.raises(ValueError, match=r"must be \(5, 1\)"):
+        model.fit_regularized(1, fmat, start_params=np.ones((p, 2)))
+    with pytest.raises(ValueError, match=r"must be \(5, 1\)"):
+        model.fit_regularized(1, fmat, start_params=np.ones((p - 1, 1)))
+
+
+@pytest.mark.parametrize("form", ["2d", "flat", "list"])
+def test_covreduce_start_params(form):
+    # The documented flattened start_params raised ValueError (and a list
+    # AttributeError)
+    rng = np.random.default_rng(20261129)
+    p = 4
+    groups = np.repeat(np.arange(3), 200)
+    scales = np.ones((3, p))
+    scales[:, 0] = [0.5, 1.0, 2.0]
+    exog = rng.standard_normal((600, p)) * scales[groups]
+    model = CORE(groups, exog, 1)
+    start = np.zeros((p, 1))
+    start[1] = 1.0
+    expected = model.fit(start_params=start)
+    if form == "flat":
+        start = start.ravel()
+    elif form == "list":
+        start = start.tolist()
+    res = model.fit(start_params=start)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    # The covariances differ only in the first coordinate
+    lead = np.asarray(res.params)[:, 0]
+    assert np.abs(lead[0]) / np.linalg.norm(lead) > 0.99
+
+
+# results/generate_results_core.R: maximized log-likelihood and projection matrix
+# for the iris data. The likelihood in R package ldr has the additional term
+# -746.984715944, which does not depend on the subspace.
+RESULTS_CORE_R = {
+    1: (
+        32.5770978401,
+        [
+            [0.127073394558, -0.0925722617197, 0.297888348402, -0.116698993998],
+            [-0.0925722617197, 0.0674383781884, -0.217010006283, 0.085014568568],
+            [0.297888348402, -0.217010006283, 0.698316657252, -0.273568442105],
+            [-0.116698993998, 0.085014568568, -0.273568442105, 0.107171570001],
+        ],
+    ),
+    2: (
+        60.5043728896,
+        [
+            [0.0869967145434, -0.0676382152544, 0.268635537937, 0.0518488745928],
+            [-0.0676382152544, 0.0545283696631, -0.200046992026, -0.0834344016795],
+            [0.268635537937, -0.200046992026, 0.869518621507, -0.035667030966],
+            [0.0518488745928, -0.0834344016795, -0.035667030966, 0.988956294286],
+        ],
+    ),
+    3: (
+        67.2040596781,
+        [
+            [0.270968946543, 0.316531618792, 0.30244247602, 0.0766880665849],
+            [0.316531618792, 0.862567904042, -0.131314854247, -0.0332965211057],
+            [0.30244247602, -0.131314854247, 0.874530102843, -0.0318144592458],
+            [0.0766880665849, -0.0332965211057, -0.0318144592458, 0.991933046571],
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("dim", [1, 2, 3])
+def test_covreduce_r(dim):
+    path = Path(__file__).parents[2] / "genmod" / "tests" / "results" / "iris.csv"
+    data = np.loadtxt(path, delimiter=",", skiprows=1)
+    llf, proj = RESULTS_CORE_R[dim]
+    # The likelihood has several local maxima. The default start_params, the first
+    # columns of the identity matrix, lead to one with llf=39.13 for dim=2.
+    start_params = np.eye(4)[:, {1: [0], 2: [0, 2], 3: [0, 1, 2]}[dim]]
+    res = CORE(data[:, 4], data[:, :4], dim).fit(start_params=start_params)
+    assert_allclose(res.llf, llf, rtol=1e-9)
+    # atol: the gradient at convergence is up to 1e-4
+    params = np.asarray(res.params)
+    assert_allclose(params @ params.T, proj, atol=2e-5)
 
 
 def test_sir_regularized_1d():
@@ -145,6 +378,115 @@ def test_sir_regularized_1d():
     assert_equal(np.sum(np.dot(fmat, pa1) ** 2) > np.sum(np.dot(fmat, pa2) ** 2), True)
 
 
+# Written by results/generate_results_dimred.R: R package dr, and the formulas
+# of Li and Zhu (2007) for SAVE
+DIMRED_R = pd.read_csv(
+    Path(__file__).parent / "results" / "dimred_r.csv", index_col="method"
+)
+
+
+def _star98_shares():
+    data = load_star98().data
+    x = data[["LOWINC", "PERASIAN", "PERBLACK", "PERHISP"]].to_numpy()
+    y = (data["NABOVE"] / (data["NABOVE"] + data["NBELOW"])).to_numpy()
+    # The slices are not defined with ties, keep the first of tied values
+    keep = np.sort(np.unique(y, return_index=True)[1])
+    return y[keep], x[keep]
+
+
+def _unit_columns(params):
+    # The length and the sign of a direction are not identified
+    params = params / np.linalg.norm(params, axis=0)
+    largest = np.abs(params).argmax(0)
+    return params * np.sign(params[largest, np.arange(params.shape[1])])
+
+
+@pytest.mark.parametrize(
+    "method, model, fit_kwds",
+    [
+        ("sir", SlicedInverseReg, {"slice_n": 45}),
+        ("save", SAVE, {"slice_n": 45}),
+        ("csave", SAVE, {"slice_n": 50}),
+        ("phdy", PHD, {"resid": False}),
+        ("phdres", PHD, {"resid": True}),
+    ],
+)
+def test_dimred_matches_r(method, model, fit_kwds):
+    y, x = _star98_shares()
+    init_kwds = {}
+    if method == "csave":
+        # 5 slices of 50, the formulas of the paper have slices of equal size
+        keep = np.sort(np.argsort(y)[:250])
+        y, x = y[keep], x[keep]
+        init_kwds["bc"] = True
+    res = model(y, x, **init_kwds).fit(**fit_kwds)
+    expected = DIMRED_R.loc[method].to_numpy()
+    assert_allclose(_unit_columns(res.params), expected[:, 1:].T, atol=1e-9)
+    if method == "save":
+        # The eigenvalues of fit are not divided by nobs, and not compared
+        return
+    eigs = res.eigs
+    if model is PHD:
+        # dr uses the divisor n for the covariance of exog, PHD uses n - 1
+        eigs = eigs * len(y) / (len(y) - 1)
+    assert_allclose(eigs, expected[:, 0], rtol=1e-9)
+
+
+@pytest.mark.parametrize("penalty", [0, 1])
+def test_sir_regularized_matches_r_optim(penalty):
+    # Global minimum over unit vectors found by optim in R
+    y, x = _star98_shares()
+    x = (x - x.mean(0)) / x.std(0, ddof=1)
+    pen_mat = penalty * 0.5 * np.array([[1, -2, 1, 0], [0, 1, -2, 1]])
+    mod = SlicedInverseReg(y, x)
+    # The objective has a local minimum near the default start with penalty=1
+    start = np.array([[0.0], [0], [0], [1]])
+    res = mod.fit_regularized(
+        1, pen_mat, slice_n=45, maxiter=2000, gtol=1e-7, start_params=start
+    )
+    expected = DIMRED_R.loc[f"sir_penalty{penalty}"].to_numpy()
+    # The objective is flat at the minimum, optim limits the precision
+    assert_allclose(_unit_columns(res.params)[:, 0], expected[1:], atol=1e-6)
+    assert_allclose(
+        mod._regularized_objective(res.params.ravel()), expected[0], rtol=1e-10
+    )
+
+
+@pytest.mark.parametrize("model", ["SIR", "SAVE"])
+def test_integer_exog(model):
+    # exog was centered in place, which raised UFuncTypeError for integers
+    rng = np.random.default_rng(20261129)
+    xmat = rng.integers(-5, 6, size=(300, 4))
+    y = xmat[:, 0] + 0.1 * xmat[:, 1] ** 2 + rng.standard_normal(300)
+    cls = {"SIR": SlicedInverseReg, "SAVE": SAVE}[model]
+    res = cls(y, xmat).fit()
+    expected = cls(y, xmat.astype(float)).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_allclose(res.eigs, expected.eigs, rtol=1e-10)
+    # The leading direction is the first covariate
+    lead = np.asarray(res.params)[:, 0]
+    assert np.abs(lead[0]) / np.linalg.norm(lead) > 0.95
+    # fit leaves the model's exog unchanged
+    assert_equal(cls(y, xmat).exog, xmat)
+
+
+def test_sir_regularized_integer_exog_and_list_pen_mat():
+    # Integer exog raised UFuncTypeError, a pen_mat list AttributeError
+    rng = np.random.default_rng(20261129)
+    p = 5
+    xmat = rng.integers(-5, 6, size=(300, p))
+    y = xmat[:, :2].sum(1) + rng.standard_normal(300)
+    fmat = np.zeros((1, p))
+    fmat[0, :2] = [10, -10]
+    expected = SlicedInverseReg(y, xmat.astype(float)).fit_regularized(1, fmat)
+    res = SlicedInverseReg(y, xmat).fit_regularized(1, fmat.tolist())
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    # The penalty makes the first two coefficients equal, the true direction
+    lead = np.asarray(res.params)[:, 0]
+    assert_allclose(lead[0], lead[1], rtol=1e-2)
+    assert np.linalg.norm(lead[:2]) / np.linalg.norm(lead) > 0.95
+
+
 def test_sir_regularized_2d():
     # Compare regularized SIR to traditional SIR when there is no penalty.
     # The two procedures should agree exactly.
@@ -173,6 +515,26 @@ def test_sir_regularized_2d():
         pa2 = rslt2.params
         _, s, _ = np.linalg.svd(np.dot(pa1.T, pa2))
         assert_allclose(np.sum(s), d, atol=1e-1, rtol=1e-1)
+
+
+@pytest.mark.parametrize("bc", [True, np.True_, 1, False, np.False_, 0])
+def test_save_bc_bool_like(bc):
+    # Only bc=True selected the bias-corrected method; np.True_ and 1 were
+    # silently treated as False
+    rng = np.random.default_rng(20261129)
+    xmat = rng.standard_normal((400, 4))
+    y = xmat[:, 0] + 0.5 * xmat[:, 1] ** 2 + 0.3 * rng.standard_normal(400)
+    corrected = SAVE(y, xmat, bc=True).fit(slice_n=50)
+    cook = SAVE(y, xmat).fit(slice_n=50)
+    # The two methods differ on these data
+    assert not np.allclose(corrected.eigs, cook.eigs, rtol=1e-2)
+    model = SAVE(y, xmat, bc=bc)
+    assert model.bc is bool(bc)
+    assert model._get_init_kwds()["bc"] is bool(bc)
+    expected = corrected if bc else cook
+    res = model.fit(slice_n=50)
+    assert_allclose(res.eigs, expected.eigs, rtol=1e-12)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
 
 
 def test_covreduce():
@@ -210,7 +572,12 @@ def test_covreduce():
 
         assert_allclose(g, gn, 1e-5, 1e-5)
 
-        rslt = cr.fit()
+        if dim < 3:
+            rslt = cr.fit()
+        else:
+            # dim 3 is larger than the 2 dimensional truth, no convergence
+            with pytest.warns(ConvergenceWarning, match="CovReduce optimization did"):
+                rslt = cr.fit()
         proj = rslt.params
         assert_equal(proj.shape[0], p)
         assert_equal(proj.shape[1], dim)
@@ -221,6 +588,36 @@ def test_covreduce():
             projt = np.zeros((p, 2))
             projt[0:2, 0:2] = np.eye(2)
             assert_allclose(np.trace(np.dot(proj.T, projt)), 2, rtol=1e-3, atol=1e-3)
+
+
+def _core_data():
+    rng = np.random.default_rng(20261129)
+    p = 4
+    endog, exog = [], []
+    for k in range(3):
+        c = np.eye(p)
+        x = rng.normal(size=(2, 2))
+        c[0:2, 0:2] = np.dot(x.T, x)
+        m = 200 + 100 * k
+        exog.append(rng.normal(size=(m, p)) @ np.linalg.cholesky(c).T)
+        endog.append(np.full(m, k))
+    return np.concatenate(endog), np.concatenate(exog, axis=0)
+
+
+def test_covreduce_no_convergence():
+    # With gtol=0 the optimizer cannot meet the convergence criterion and
+    # stops when no downhill step along the geodesic is found any more
+    endog, exog = _core_data()
+    model = CORE(endog, exog, 2)
+    default = model.fit()
+    with pytest.warns(ConvergenceWarning, match="CovReduce optimization did not"):
+        res = model.fit(maxiter=100, gtol=0)
+    proj = np.asarray(res.params)
+    assert_allclose(proj.T @ proj, np.eye(2), rtol=1e-8, atol=1e-8)
+    assert_allclose(res.llf, model.loglike(proj.ravel()), rtol=1e-12)
+    # Starts from the same point and takes more downhill steps
+    assert res.llf >= default.llf
+    assert_allclose(res.llf, default.llf, rtol=1e-6)
 
 
 def test_sir_regularized_slice_n():
@@ -242,3 +639,30 @@ def test_sir_regularized_slice_n():
     # n_slice is the *count* of slices, i.e., nobs // slice_n
     assert model.n_slice == n // 30
     assert len(model._slice_props) == n // 30
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+@pytest.mark.parametrize(
+    "model_class, method, kwargs",
+    [
+        (SlicedInverseReg, "fit", {}),
+        (
+            SlicedInverseReg,
+            "fit_regularized",
+            {"ndim": 1, "pen_mat": np.eye(3), "maxiter": 20},
+        ),
+        (SAVE, "fit", {}),
+    ],
+    ids=["sir", "sir_regularized", "save"],
+)
+def test_slice_n_numpy_int_scalar(model_class, method, kwargs, int_type):
+    # A NumPy integer slice_n kept its dtype when the number of observations
+    # was divided by it. With 300 observations int8 and uint8 overflowed
+    rng = np.random.default_rng(5)
+    exog = rng.standard_normal((300, 3))
+    endog = exog[:, 0] + 0.5 * exog[:, 1] ** 2 + 0.1 * rng.standard_normal(300)
+    expected = getattr(model_class(endog, exog), method)(slice_n=20, **kwargs)
+    res = getattr(model_class(endog, exog), method)(slice_n=int_type(20), **kwargs)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    if method == "fit":
+        assert_allclose(res.eigs, expected.eigs, rtol=1e-12)

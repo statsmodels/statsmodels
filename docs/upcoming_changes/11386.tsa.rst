@@ -1,0 +1,5 @@
+- :meth:`~statsmodels.tsa.vector_ar.irf.IRAnalysis.err_band_sz1` with ``repl``
+  less than ``periods`` no longer issues a ``ComplexWarning``. It came from
+  casting the eigenvectors of the zero eigenvalues of the covariance matrix
+  of the simulated responses, which the band does not use, to real numbers.
+  The band is unchanged. :pr:`11386`

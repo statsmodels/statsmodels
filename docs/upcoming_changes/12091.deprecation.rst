@@ -1,0 +1,2 @@
+- ``pred_only`` of ``PHReg.predict`` and ``PHRegResults.predict`` warns with a
+  ``FutureWarning`` for a value other than a bool or 0 and 1. :pr:`12091`

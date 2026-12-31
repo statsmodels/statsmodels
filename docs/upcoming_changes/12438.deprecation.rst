@@ -1,0 +1,8 @@
+- ``effectsize_oneway``, ``anova_generic``, ``icc_oneway``,
+  ``simulate_power_equivalence_oneway``, ``MultiComparison``,
+  ``pairwise_tukeyhsd``, ``runstest_2samp``, ``rank_compare_2ordinal``,
+  ``chisquare``, ``chisquare_effectsize``, ``powerdiscrepancy``,
+  ``distance_covariance_test``, ``distance_statistics``,
+  ``distance_covariance`` and ``distance_correlation`` give a
+  ``LabelMatchingWarning`` where they pair labelled inputs by position and
+  matching by label would change the result. :pr:`12438`

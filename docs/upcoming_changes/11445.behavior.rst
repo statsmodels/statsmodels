@@ -1,0 +1,5 @@
+- The LM statistic of ``compare_lm_test`` for HAC results with a kernel
+  other than Bartlett changes. Nested models with large values, such as
+  Longley, return the test instead of raising "Restricted model is not
+  nested", and non-nested models with small values raise ``ValueError``.
+  :issue:`1787`, :pr:`11445`

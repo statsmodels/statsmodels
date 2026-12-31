@@ -1,0 +1,6 @@
+- ``Table``, ``SquareTable`` and ``Table2x2`` with ``shift_zeros=True``
+  (the default) wrote the 0.5 that replaces a zero cell into the caller's
+  ``float64`` array, and a read-only array, or a ``float64`` DataFrame with
+  pandas 3, raised "ValueError: assignment destination is read-only". The
+  input is no longer changed and such tables are accepted. The results are
+  the same as before. :issue:`11489`, :pr:`11490`

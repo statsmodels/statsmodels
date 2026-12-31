@@ -1,0 +1,3 @@
+- ``acf`` and ``ccf`` now rescale large finite inputs before computing
+  correlations to avoid overflow that could produce NaNs or incorrect zeros.
+  :issue:`12678`, :pr:`12695`

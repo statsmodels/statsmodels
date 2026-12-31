@@ -1,0 +1,6 @@
+- :meth:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg.fit`
+  without ``data_predict`` returns the conditional mean and marginal effects
+  in the order of the observations. They were in the order of the sorted
+  ``endog``, so they did not line up with the rows of the data. The ``endog``,
+  ``exog``, ``d`` and ``W_in`` attributes are also kept in the order of the
+  observations. :pr:`11931`

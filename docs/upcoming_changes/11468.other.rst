@@ -1,0 +1,3 @@
+- ``summary_top`` of ``statsmodels.iolib.summary`` with
+  ``gleft=None`` builds the default table instead of raising
+  ``KeyError('Model type:')``. :pr:`11468`

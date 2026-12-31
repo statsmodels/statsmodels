@@ -14,6 +14,8 @@ Author: Terence L van Zyl
 Modified: Kevin Sheppard
 """
 
+from statsmodels.compat.scipy import BASINHOPPING_RNG
+
 from collections.abc import Hashable, Sequence
 import contextlib
 from typing import Any
@@ -25,25 +27,30 @@ from scipy.optimize import basinhopping, least_squares, minimize
 from scipy.special import inv_boxcox
 from scipy.stats import boxcox
 
-from statsmodels.tools.validation import (
+from statsmodels.base.optimizer import _basinhopping_rng
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     dict_like,
     float_like,
     int_like,
+    is_bool_like,
+    is_float_like,
+    is_int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.base.tsa_model import TimeSeriesModel
 from statsmodels.tsa.exponential_smoothing.ets import (
     _initialization_heuristic,
     _initialization_simple,
 )
-from statsmodels.tsa.holtwinters import (
-    _exponential_smoothers as smoothers,
-    _smoothers as py_smoothers,
-)
+from statsmodels.tsa.exponential_smoothing.initialization import _data_scale
+from statsmodels.tsa.holtwinters import _exponential_smoothers as smoothers
 from statsmodels.tsa.holtwinters._exponential_smoothers import HoltWintersArgs
-from statsmodels.tsa.holtwinters._smoothers import (
+from statsmodels.tsa.holtwinters._smoothers import PY_SMOOTHERS as _PY_SMOOTHERS
+from statsmodels.tsa.holtwinters._transform import (
     to_restricted,
     to_unrestricted,
 )
@@ -65,25 +72,36 @@ SMOOTHERS = {
     (None, None): smoothers.holt__,
 }
 
-PY_SMOOTHERS = {
-    ("mul", "add"): py_smoothers.holt_win_add_mul_dam,
-    ("mul", "mul"): py_smoothers.holt_win_mul_mul_dam,
-    ("mul", None): py_smoothers.holt_win__mul,
-    ("add", "add"): py_smoothers.holt_win_add_add_dam,
-    ("add", "mul"): py_smoothers.holt_win_mul_add_dam,
-    ("add", None): py_smoothers.holt_win__add,
-    (None, "add"): py_smoothers.holt_add_dam,
-    (None, "mul"): py_smoothers.holt_mul_dam,
-    (None, None): py_smoothers.holt__,
+# Names that ExponentialSmoothing does not use. They are deprecated and kept
+# until statsmodels 0.18 is released. PY_SMOOTHERS is the pure-Python twin of
+# SMOOTHERS, kept in _smoothers as the reference for testing the Cython
+# smoothers.
+_DEPRECATED = {
+    "PY_SMOOTHERS": _PY_SMOOTHERS,
 }
+
+
+def __getattr__(name):
+    if name in _DEPRECATED:
+        warnings.warn(
+            f"statsmodels.tsa.holtwinters.model.{name} is not used by "
+            "ExponentialSmoothing and is deprecated. It will be removed after "
+            "statsmodels 0.18 is released. ExponentialSmoothing uses the "
+            "smoothers in SMOOTHERS.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return _DEPRECATED[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def opt_wrapper(func):
     def f(*args, **kwargs):
+        # The smoothers return the array of residuals
         err = func(*args, **kwargs)
-        if isinstance(err, np.ndarray):
+        # The sum is inf where the parameters make a multiplicative trend explode
+        with np.errstate(over="ignore"):
             return err.T @ err
-        return err
 
     return f
 
@@ -130,54 +148,82 @@ class ExponentialSmoothing(TimeSeriesModel):
     seasonal_periods : int, optional
         The number of periods in a complete seasonal cycle, e.g., 4 for
         quarterly data or 7 for daily data with a weekly cycle.
-    initialization_method : str, optional
-        Method for initialize the recursions. One of:
+    initialization_method : {"estimated", "heuristic", "legacy-heuristic", "known"}, optional
+        Method used to initialize the recursions:
 
-        * None
-        * 'estimated'
-        * 'heuristic'
-        * 'legacy-heuristic'
-        * 'known'
+        * "estimated" estimates the initial values together with the other
+          parameters, starting from the "heuristic" values, or from simpler
+          ones if there are fewer than ``10 + 2 * (seasonal_periods // 2)``
+          observations.
+        * "heuristic" computes the initial values from the data with a
+          heuristic and holds them fixed.
+        * "legacy-heuristic" holds them fixed at the values that statsmodels
+          0.11 and earlier used.
+        * "known" uses `initial_level`, and `initial_trend` and
+          `initial_seasonal` if the model has these components. They must
+          then be given.
 
-        None defaults to the pre-0.12 behavior where initial values
-        are passed as part of ``fit``. If any of the other values are
-        passed, then the initial values must also be set when constructing
-        the model. If 'known' initialization is used, then `initial_level`
-        must be passed, as well as `initial_trend` and `initial_seasonal` if
-        applicable. Default is 'estimated'. "legacy-heuristic" uses the same
-        values that were used in statsmodels 0.11 and earlier.
+        Default is "estimated".
     initial_level : float, optional
-        The initial level component. Required if estimation method is "known".
-        If set using either "estimated" or "heuristic" this value is used.
-        This allows one or more of the initial values to be set while
-        deferring to the heuristic for others or estimating the unset
-        parameters.
+        The initial level component. Required if the initialization method
+        is "known"; setting it with any other method raises a ValueError.
+        To fix some initial values and estimate the others, use
+        ``initialization_method="estimated"`` and :meth:`fix_params`.
     initial_trend : float, optional
-        The initial trend component. Required if estimation method is "known".
-        If set using either "estimated" or "heuristic" this value is used.
-        This allows one or more of the initial values to be set while
-        deferring to the heuristic for others or estimating the unset
-        parameters.
+        The initial trend component. Required if the initialization method
+        is "known" and the model has a trend; setting it with any other
+        method raises a ValueError. To fix some initial values and estimate
+        the others, use ``initialization_method="estimated"`` and
+        :meth:`fix_params`.
     initial_seasonal : array_like, optional
-        The initial seasonal component. An array of length `seasonal`
-        or length `seasonal - 1` (in which case the last initial value
-        is computed to make the average effect zero). Only used if
-        initialization is 'known'. Required if estimation method is "known".
-        If set using either "estimated" or "heuristic" this value is used.
-        This allows one or more of the initial values to be set while
-        deferring to the heuristic for others or estimating the unset
+        The initial seasonal component. An array of length
+        `seasonal_periods` or length ``seasonal_periods - 1`` (in which case
+        the last initial value is computed to make the average effect zero).
+        Required if the initialization method is "known" and the model has a
+        seasonal component; setting it with any other method raises a
+        ValueError. Use ``initialization_method="estimated"`` and
+        :meth:`fix_params` to fix some initial values and estimate the other
         parameters.
+
+        .. versionchanged:: 0.16.0
+
+           An array of length ``seasonal_periods - 1`` is completed with the
+           value that makes the average effect zero: minus the sum of the
+           others for an additive seasonal component, and `seasonal_periods`
+           minus their sum, so that the mean is 1, for a multiplicative one.
+           It raised before. With ``seasonal_periods=2``, a single value is
+           still used for both seasons, with a FutureWarning; after
+           statsmodels 0.18 it will be completed too.
     use_boxcox : {True, False, 'log', float}, optional
-        Should the Box-Cox transform be applied to the data first? If 'log'
-        then apply the log. If float then use the value as lambda.
+        Should the Box-Cox transform be applied to the data first? If True,
+        lambda is estimated by maximum likelihood. If 'log' then apply the
+        log. If float then use the value as lambda. False and None apply no
+        transform. An int is used as a bool: 0 applies no transform and any
+        other int estimates lambda. Pass a float, such as 1.0, to fix lambda.
+
+        .. versionchanged:: 0.16.0
+
+           With an int `use_boxcox`, the initial values are computed from
+           the same transform as the fit. They were computed with the int as
+           a fixed lambda, while fitting and forecasting used it as a bool.
     bounds : dict of str to tuple of float, optional
         A dictionary containing bounds for the parameters in the model,
-        excluding the initial values if estimated. The keys of the dictionary
-        are the variable names, e.g., smoothing_level or initial_slope.
-        The initial seasonal variables are labeled initial_seasonal.<j>
-        for j=0,...,m-1 where m is the number of period in a full season.
-        Use None to indicate a non-binding constraint, e.g., (0, None)
-        constrains a parameter to be non-negative.
+        including the initial values when they are estimated. The keys of
+        the dictionary are the variable names, e.g., smoothing_level or
+        initial_trend. The initial seasonal variables are labeled
+        initial_seasonal.<j> for j=0,...,m-1 where m is the number of
+        periods in a full season. The bounds of the smoothing and damping
+        parameters must lie in [0, 1]. For the initial values, use None to
+        indicate a non-binding constraint, e.g., (0, None) constrains a
+        parameter to be non-negative.
+    restrict_trend : bool, optional
+        Should ``smoothing_trend`` be at most ``smoothing_level``. If True, the
+        default, the estimates, the bounds and the values in
+        :meth:`fix_params` must satisfy this limit. If False,
+        ``smoothing_trend`` can be any value between 0 and 1. See Notes.
+
+        .. versionadded:: 0.16.0
+
     dates : array_like of datetime, optional
         An array-like object of datetime objects. If a Pandas object is given
         for endog, it is assumed to have a DateIndex.
@@ -189,12 +235,26 @@ class ExponentialSmoothing(TimeSeriesModel):
         checking is done. If 'drop', any observations with nans are dropped.
         If 'raise', an error is raised. Default is 'none'.
 
+        .. versionchanged:: 0.16.0
+
+           With 'drop', the initial values, the Box-Cox transformation, the
+           parameter estimates and ``simulate`` use the data with the nans
+           dropped. They previously used the data including the nans, which
+           made the estimates wrong, and a model with a multiplicative
+           component raised.
+
     Notes
     -----
     This is a full implementation of the holt winters exponential smoothing as
     per [1]_. This includes all the unstable methods as well as the stable
-    methods. The implementation of the library covers the functionality of the
-    R library as much as possible whilst still being Pythonic.
+    methods.
+
+    The recursions use ``smoothing_trend`` itself, for which every value
+    between 0 and 1 is valid. The limit that `restrict_trend` imposes is that
+    of the trend parameter of an ETS model, which is the product of
+    ``smoothing_level`` and ``smoothing_trend``. If the estimates satisfy
+    ``smoothing_trend = smoothing_level``, the limit is binding, and a model
+    with ``restrict_trend=False`` can have a smaller sum of squared errors.
 
     See the notebook `Exponential Smoothing
     <../examples/notebooks/generated/exponential_smoothing.html>`__
@@ -220,13 +280,15 @@ class ExponentialSmoothing(TimeSeriesModel):
         initial_seasonal=None,
         use_boxcox=False,
         bounds=None,
+        restrict_trend=True,
         dates=None,
         freq=None,
         missing="none",
     ):
         super().__init__(endog, None, dates, freq, missing=missing)
+        # self.endog holds the data after missing values are handled
         self._y = self._data = array_like(
-            endog, "endog", ndim=1, contiguous=True, order="C"
+            self.endog, "endog", ndim=1, contiguous=True, order="C"
         )
         options = ("add", "mul", "additive", "multiplicative")
         trend = string_like(trend, "trend", options=options, optional=True)
@@ -244,7 +306,7 @@ class ExponentialSmoothing(TimeSeriesModel):
             self._data > 0.0
         ):
             raise ValueError(
-                "endog must be strictly positive when using"
+                "endog must be strictly positive when using "
                 "multiplicative trend or seasonal components."
             )
         if self.damped_trend and not self.has_trend:
@@ -285,6 +347,13 @@ class ExponentialSmoothing(TimeSeriesModel):
         self._estimate_trend = estimated and self.trend is not None
         self._estimate_seasonal = estimated and self.seasonal is not None
         self._bounds = self._check_bounds(bounds)
+        self._restrict_trend = bool_like(restrict_trend, "restrict_trend", strict=True)
+        if is_bool_like(use_boxcox, strict=True):
+            use_boxcox = bool(use_boxcox)
+        elif is_int_like(use_boxcox, strict=True):
+            use_boxcox = int(use_boxcox)
+        elif is_float_like(use_boxcox):
+            use_boxcox = float(use_boxcox)
         self._use_boxcox = use_boxcox
         self._lambda = np.nan
         self._y = self._boxcox()
@@ -315,23 +384,32 @@ class ExponentialSmoothing(TimeSeriesModel):
             ub = bound[1] if bound[1] is not None else np.inf
             if len(bound) != 2 or lb >= ub:
                 raise ValueError(msg)
-            if ("smoothing" in key or "damp" in key) and (
-                bound[0] < 0.0 or bound[1] > 1.0
-            ):
-                raise ValueError(f"{key} must have a lower bound >= 0.0 and <= 1.0")
+            if ("smoothing" in key or "damp" in key) and (lb < 0.0 or ub > 1.0):
+                raise ValueError(
+                    f"{key} must have a lower bound >= 0.0 and an upper bound "
+                    f"<= 1.0. None is not a valid bound for {key}."
+                )
         return bounds
 
     def _boxcox(self):
-        if self._use_boxcox is None or self._use_boxcox is False:
+        use_boxcox = self._use_boxcox
+        if isinstance(use_boxcox, int) and not isinstance(use_boxcox, bool):
+            # fit and _predict use an int as a bool, so the initial values
+            # must come from the same transformation
+            use_boxcox = bool(use_boxcox)
+        if use_boxcox is None or use_boxcox is False:
             self._lambda = np.nan
             return self._y
-        if self._use_boxcox is True:
+        if use_boxcox is True:
             y, self._lambda = boxcox(self._y)
-        elif isinstance(self._use_boxcox, (int, float)):
-            self._lambda = float(self._use_boxcox)
-            y = boxcox(self._y, self._use_boxcox)
+        elif use_boxcox == "log":
+            self._lambda = 0.0
+            y = boxcox(self._y, 0.0)
+        elif isinstance(use_boxcox, float):
+            self._lambda = float(use_boxcox)
+            y = boxcox(self._y, use_boxcox)
         else:
-            raise TypeError("use_boxcox must be True, False or a float.")
+            raise TypeError("use_boxcox must be True, False, 'log' or a float.")
         return y
 
     @contextlib.contextmanager
@@ -341,14 +419,39 @@ class ExponentialSmoothing(TimeSeriesModel):
 
         Parameters
         ----------
-        values : dict
+        values : dict of str to float
             Values to fix. The key is the parameter name and the value is the
-            fixed value.
+            fixed value. The names are "smoothing_level", and
+            "smoothing_trend", "smoothing_seasonal" and "damping_trend" if the
+            model has these components. If `initialization_method` is
+            "estimated", the initial values "initial_level", and
+            "initial_trend" and "initial_seasonal.<j>" for
+            j=0,...,m-1, where m is `seasonal_periods`, can be fixed too.
+
+            .. versionchanged:: 0.16.0
+
+               A fit with a fixed ``initial_seasonal.<j>`` no longer changes
+               the initial values stored on the model. It previously did,
+               which changed the results of later fits of the same model.
 
         Yields
         ------
         None
             No value returned.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           A fit with ``optimized=False`` uses fixed ``initial_seasonal.<j>``
+           values. It previously ignored them.
+
+        .. deprecated:: 0.16.0
+
+           The key ``"initial_seasonal"`` is deprecated and will raise a
+           KeyError after statsmodels 0.18 is released. Optimized fits ignore
+           it. Use ``"initial_seasonal.<j>"`` to fix the initial seasonal
+           values.
 
         Examples
         --------
@@ -358,7 +461,9 @@ class ExponentialSmoothing(TimeSeriesModel):
         >>> mod = tsa.ExponentialSmoothing(data.data.realcons, trend="add",
         ...                                initialization_method="estimated")
         >>> with mod.fix_params({"smoothing_level": 0.2}):
-        ...     mod.fit()
+        ...     res = mod.fit()
+        >>> res.params["smoothing_level"]
+        0.2
         """
         values = dict_like(values, "values")
         valid_keys = ("smoothing_level",)
@@ -370,7 +475,7 @@ class ExponentialSmoothing(TimeSeriesModel):
             valid_keys += tuple([f"initial_seasonal.{i}" for i in range(m)])
         if self.damped_trend:
             valid_keys += ("damping_trend",)
-        if self._initialization_method in ("estimated", None):
+        if self._initialization_method == "estimated":
             extra_keys = [
                 key.replace("smoothing_", "initial_")
                 for key in valid_keys
@@ -385,14 +490,29 @@ class ExponentialSmoothing(TimeSeriesModel):
                     f"{key} if not allowed. Only {valid} are supported in "
                     "this specification."
                 )
+        if "initial_seasonal" in values:
+            warnings.warn(
+                'The key "initial_seasonal" is deprecated and will raise a '
+                "KeyError after statsmodels 0.18 is released. It is ignored "
+                "when the parameters are optimized. Use "
+                '"initial_seasonal.<j>" for j=0,...,m-1, where m is '
+                "seasonal_periods, to fix the initial seasonal values.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
+        if not self._restrict_trend and values.get("smoothing_trend", 0.0) > 1:
+            raise ValueError("smoothing_trend must be <= 1")
         if "smoothing_level" in values:
             alpha = values["smoothing_level"]
             if alpha <= 0.0:
                 raise ValueError("smoothing_level must be in (0, 1)")
             beta = values.get("smoothing_trend", 0.0)
-            if beta > alpha:
-                raise ValueError("smoothing_trend must be <= smoothing_level")
+            if self._restrict_trend and beta > alpha:
+                raise ValueError(
+                    "smoothing_trend must be <= smoothing_level unless "
+                    "restrict_trend=False"
+                )
             gamma = values.get("smoothing_seasonal", 0.0)
             if gamma > 1 - alpha:
                 raise ValueError("smoothing_seasonal must be <= 1 - smoothing_level")
@@ -420,11 +540,11 @@ class ExponentialSmoothing(TimeSeriesModel):
             return self._initialize_legacy()
         elif self._initialization_method == "heuristic":
             return self._initialize_heuristic()
-        elif self._initialization_method == "estimated":
-            if self.nobs < 10 + 2 * (self.seasonal_periods // 2):
-                return self._initialize_simple()
-            else:
-                return self._initialize_heuristic()
+        # Otherwise the method is "estimated"
+        elif self.nobs < 10 + 2 * (self.seasonal_periods // 2):
+            return self._initialize_simple()
+        else:
+            return self._initialize_heuristic()
 
     def _initialize_simple(self):
         trend = self.trend if self.has_trend else False
@@ -465,6 +585,31 @@ class ExponentialSmoothing(TimeSeriesModel):
             raise ValueError(msg.format("seasonal"))
         elif not self.has_seasonal and self._initial_seasonal is not None:
             raise ValueError(excess.format("seasonal"))
+        m = self.seasonal_periods
+        seasonal = self._initial_seasonal
+        if self.has_seasonal and seasonal.ndim == 1 and seasonal.shape[0] == m - 1:
+            if m == 2:
+                # A single value was broadcast to both seasons before
+                warnings.warn(
+                    "initial_seasonal has one value and seasonal_periods is "
+                    "2, so the value is used for both seasons. After "
+                    "statsmodels 0.18, the second value will be computed to "
+                    "make the average effect zero, as for longer seasons. "
+                    "Pass both values to keep the current result.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                return
+            # The last value makes the average effect zero: the values sum
+            # to 0 if additive and to m, a mean of 1, if multiplicative
+            total = m if self.seasonal == "mul" else 0.0
+            last = total - seasonal.sum()
+            if self.seasonal == "mul" and last <= 0:
+                raise ValueError(
+                    "A multiplicative initial_seasonal with seasonal_periods "
+                    "- 1 values must sum to less than seasonal_periods."
+                )
+            self._initial_seasonal = np.r_[seasonal, last]
 
     def predict(self, params, start=None, end=None):
         """
@@ -490,7 +635,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         """
         if start is None:
             freq = getattr(self._index, "freq", 1)
-            if isinstance(freq, int):
+            if is_int_like(freq):
                 start = self._index.shape[0]
             else:
                 start = self._index[-1] + freq
@@ -526,10 +671,11 @@ class ExponentialSmoothing(TimeSeriesModel):
                 raise ValueError(f"{name} must not contain '{key}'")
 
     def _check_bound_feasibility(self, bounds):
-        if bounds[1][0] > bounds[0][1]:
+        if self._restrict_trend and bounds[1][0] > bounds[0][1]:
             raise ValueError(
                 "The bounds for smoothing_trend and smoothing_level are "
-                "incompatible since smoothing_trend <= smoothing_level."
+                "incompatible since smoothing_trend <= smoothing_level "
+                "unless restrict_trend=False."
             )
         if bounds[2][0] > (1 - bounds[0][1]):
             raise ValueError(
@@ -538,8 +684,7 @@ class ExponentialSmoothing(TimeSeriesModel):
                 "1 - smoothing_level."
             )
 
-    @staticmethod
-    def _setup_brute(sel, bounds, alpha):
+    def _setup_brute(self, sel, bounds, alpha):
         # More points when fewer parameters
         ns = 87 // sel[:3].sum()
 
@@ -553,7 +698,8 @@ class ExponentialSmoothing(TimeSeriesModel):
                     step = bound[1] - bound[0]
                     lb = bound[0] + 0.005 * step
                     if i == 1:
-                        ub = min(bound[1], alpha) - 0.005 * step
+                        b_max = alpha if self._restrict_trend else 1.0
+                        ub = min(bound[1], b_max) - 0.005 * step
                     else:
                         ub = min(bound[1], 1 - alpha) - 0.005 * step
                     args.append(np.linspace(lb, ub, ns))
@@ -572,14 +718,17 @@ class ExponentialSmoothing(TimeSeriesModel):
         g_bounds = bounds[2]
         if sel[1] and sel[2]:
             for a in points:
+                b_max = a if self._restrict_trend else 1.0
                 b_lb = b_bounds[0]
-                b_ub = min(b_bounds[1], a)
+                b_ub = min(b_bounds[1], b_max)
                 g_lb = g_bounds[0]
                 g_ub = min(g_bounds[1], 1 - a)
-                if b_lb > b_ub or g_lb > g_ub:
+                # g_lb <= g_ub, since _check_bound_feasibility ensures that
+                # g_lb <= 1 - a for every a in points
+                if b_lb > b_ub:
                     # infeasible point
                     continue
-                nb = int(np.ceil(ns * np.sqrt(a)))
+                nb = int(np.ceil(ns * np.sqrt(b_max)))
                 ng = int(np.ceil(ns * np.sqrt(1 - a)))
                 b = np.linspace(b_lb, b_ub, nb)
                 g = np.linspace(g_lb, g_ub, ng)
@@ -590,12 +739,13 @@ class ExponentialSmoothing(TimeSeriesModel):
                 combined.append(final)
         elif sel[1]:
             for a in points:
+                b_max = a if self._restrict_trend else 1.0
                 b_lb = b_bounds[0]
-                b_ub = min(b_bounds[1], a)
+                b_ub = min(b_bounds[1], b_max)
                 if b_lb > b_ub:
                     # infeasible point
                     continue
-                nb = int(np.ceil(ns * np.sqrt(a)))
+                nb = int(np.ceil(ns * np.sqrt(b_max)))
                 final = np.empty((nb, 2))
                 final[:, 0] = a
                 final[:, 1] = np.linspace(b_lb, b_ub, nb)
@@ -604,9 +754,6 @@ class ExponentialSmoothing(TimeSeriesModel):
             for a in points:
                 g_lb = g_bounds[0]
                 g_ub = min(g_bounds[1], 1 - a)
-                if g_lb > g_ub:
-                    # infeasible point
-                    continue
                 ng = int(np.ceil(ns * np.sqrt(1 - a)))
                 final = np.empty((ng, 2))
                 final[:, 1] = np.linspace(g_lb, g_ub, ng)
@@ -651,8 +798,12 @@ class ExponentialSmoothing(TimeSeriesModel):
             phi = fixed.get("damping_trend", phi)
             l0 = fixed.get("initial_level", l0)
             b0 = fixed.get("initial_trend", b0)
-            for i in range(self.seasonal_periods):
-                s0[i] = fixed.get(f"initial_seasonal.{i}", s0[i])
+            # A new list, since s0 is the array of initial values stored on
+            # the model, which must not change
+            s0 = [
+                fixed.get(f"initial_seasonal.{i}", s0[i])
+                for i in range(self.seasonal_periods)
+            ]
         return sel, alpha, beta, gamma, phi, l0, b0, s0
 
     def _construct_bounds(self):
@@ -678,13 +829,13 @@ class ExponentialSmoothing(TimeSeriesModel):
             # Update bounds if fixed alpha
             alpha = fixed["smoothing_level"]
             # beta <= alpha
-            if bounds[1][1] > alpha:
+            if self._restrict_trend and bounds[1][1] > alpha:
                 bounds[1] = (bounds[1][0], alpha)
             # gamma <= 1 - alpha
             if bounds[2][1] > (1 - alpha):
                 bounds[2] = (bounds[2][0], 1 - alpha)
             # gamma <= 1 - alpha
-        if "smoothing_trend" in fixed:
+        if self._restrict_trend and "smoothing_trend" in fixed:
             # beta <= alpha
             beta = fixed["smoothing_trend"]
             bounds[0] = (max(beta, bounds[0][0]), bounds[0][1])
@@ -811,7 +962,9 @@ class ExponentialSmoothing(TimeSeriesModel):
                 "Model has no free parameters to estimate. Set "
                 "optimized=False to suppress this warning"
             )
-            warnings.warn(message, EstimationWarning, stacklevel=3)
+            warnings.warn(
+                message, EstimationWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
             data = data.unpack_parameters(params)
             data.params = params
             data.mask = sel
@@ -820,9 +973,31 @@ class ExponentialSmoothing(TimeSeriesModel):
         orig_bounds = self._construct_bounds()
 
         bounds = np.array(orig_bounds[:3], dtype=float)
-        hw_args = HoltWintersArgs(sel.astype(np.int64), params, bounds, y, m, self.nobs)
-        params = self._get_starting_values(
-            params,
+        # The initial states are in the units of the data, while the smoothing
+        # parameters are between 0 and 1. The optimizer sees the data and the
+        # states divided by a scale of the data, so that the fit does not
+        # depend on the units of the data. The objective is the sum of the
+        # squared errors, so a tenth of the scale of the data makes the default
+        # tolerances of SciPy tight enough.
+        scale = _data_scale(y) / 10
+        units = np.ones(6 + m)
+        units[3] = scale
+        if trend != "mul":
+            units[4] = scale
+        if seasonal != "mul":
+            units[6:] = scale
+        scaled = params / units
+        hw_args = HoltWintersArgs(
+            sel.astype(np.int64),
+            scaled,
+            bounds,
+            y / scale,
+            m,
+            self.nobs,
+            restrict_trend=self._restrict_trend,
+        )
+        scaled = self._get_starting_values(
+            scaled,
             start_params,
             use_brute,
             sel,
@@ -831,9 +1006,14 @@ class ExponentialSmoothing(TimeSeriesModel):
             init_alpha,
             func,
         )
+        if start_params is not None:
+            scaled[sel] /= units[sel]
 
         # We always use [0, 1] for a, b and g and handle transform inside
-        mod_bounds = [(0, 1)] * 3 + orig_bounds[3:]
+        mod_bounds = [(0, 1)] * 3 + [
+            tuple(None if value is None else value / unit for value in bound)
+            for bound, unit in zip(orig_bounds[3:], units[3:], strict=True)
+        ]
         relevant_bounds = [bnd for bnd, flag in zip(mod_bounds, sel, strict=True) if flag]
         bounds = np.array(relevant_bounds, dtype=float)
         lb, ub = bounds.T
@@ -842,11 +1022,13 @@ class ExponentialSmoothing(TimeSeriesModel):
         hw_args.xi = sel.astype(np.int64)
 
         # Ensure strictly inbounds
-        initial_p = self._enforce_bounds(params, sel, lb, ub)
+        initial_p = self._enforce_bounds(scaled, sel, lb, ub)
         # Transform to unrestricted space
-        params[sel] = initial_p
-        params[:3] = to_unrestricted(params, sel, hw_args.bounds)
-        initial_p = params[sel]
+        scaled[sel] = initial_p
+        scaled[:3] = to_unrestricted(
+            scaled, sel, hw_args.bounds, self._restrict_trend
+        )
+        initial_p = scaled[sel]
         # Ensure parameters are transformed internally
         hw_args.transform = True
         if method in ("least_squares", "ls"):
@@ -876,6 +1058,9 @@ class ExponentialSmoothing(TimeSeriesModel):
                 "stepsize": 0.01,
             }
             default_kwargs.update(kwargs)
+            default_kwargs[BASINHOPPING_RNG] = _basinhopping_rng(
+                default_kwargs.pop("seed", None), default_kwargs.pop("rng", None)
+            )
             obj = opt_wrapper(func)
             res = basinhopping(obj, initial_p, **default_kwargs)
             success = res.lowest_optimization_result.success
@@ -892,9 +1077,16 @@ class ExponentialSmoothing(TimeSeriesModel):
             )
             success = res.success
         # finally transform to restricted space
-        params[sel] = res.x
-        params[:3] = to_restricted(params, sel, hw_args.bounds)
+        scaled[sel] = res.x
+        scaled[:3] = to_restricted(scaled, sel, hw_args.bounds, self._restrict_trend)
+        params[sel] = scaled[sel] * units[sel]
         res.x = params[sel]
+        # The objective in the units of the data
+        if method in ("least_squares", "ls"):
+            res.fun = res.fun * scale
+            res.cost = res.cost * scale**2
+        else:
+            res.fun = res.fun * scale**2
 
         if not success:
             from statsmodels.tools.sm_exceptions import ConvergenceWarning
@@ -902,7 +1094,7 @@ class ExponentialSmoothing(TimeSeriesModel):
             warnings.warn(
                 "Optimization failed to converge. Check mle_retvals.",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         params[sel] = res.x
 
@@ -946,6 +1138,13 @@ class ExponentialSmoothing(TimeSeriesModel):
             set then this value will be used as the value.
         optimized : bool, optional
             Estimate model parameters by maximizing the log-likelihood.
+
+            .. versionchanged:: 0.16.0
+
+               If False, a ValueError is raised unless `smoothing_level`, and
+               `smoothing_trend`, `smoothing_seasonal` and `damping_trend` if
+               the model has these components, are given or fixed using
+               ``fix_params``. A TypeError was raised previously.
         remove_bias : bool, optional
             Remove bias from forecast values and fitted values by enforcing
             that the average residual is equal to zero.
@@ -966,7 +1165,8 @@ class ExponentialSmoothing(TimeSeriesModel):
             "SLSQP", "Powell", or "trust-constr", or SciPy's basinhopping
             or least_squares functions. The valid keywords are optimizer
             specific. Consult SciPy's documentation for the full set of
-            options.
+            options. basinhopping uses the global ``RandomState`` of NumPy
+            unless `rng` or `seed` is given.
         use_brute : bool, optional
             Search for good starting values using a brute force (grid)
             optimizer. If False, a naive set of starting values is used.
@@ -980,9 +1180,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         -----
         This is a full implementation of the holt winters exponential smoothing
         as per [1]_. This includes all the unstable methods as well as the
-        stable methods. The implementation of the library covers the
-        functionality of the R library as much as possible whilst still
-        being Pythonic.
+        stable methods.
 
         The parameters are ordered
 
@@ -998,6 +1196,22 @@ class ExponentialSmoothing(TimeSeriesModel):
 
         where sj is the initial value for seasonal component j.
 
+        The initial level, an additive initial trend and additive initial
+        seasonals are in the units of the data, and the smoothing parameters
+        are not. The optimizer minimizes the sum of squared errors of the data
+        divided by a tenth of its standard deviation around a linear trend, so
+        that the fit does not depend on the units of the data. Tolerances in
+        `minimize_kwargs` apply to the divided data, as do the gradient and
+        similar entries of ``mle_retvals``. `start_params` and the results,
+        including ``mle_retvals.x`` and ``mle_retvals.fun``, are in the units
+        of the data.
+
+        .. versionchanged:: 0.16.0
+
+           The data are divided by a scale before the optimization. Before,
+           the estimates depended on the units of the data, and fits of data
+           with large values often stopped far from the minimum.
+
         References
         ----------
         .. [1] Hyndman, Rob J., and George Athanasopoulos. Forecasting: principles
@@ -1009,6 +1223,36 @@ class ExponentialSmoothing(TimeSeriesModel):
         beta = float_like(smoothing_trend, "smoothing_trend", True)
         gamma = float_like(smoothing_seasonal, "smoothing_seasonal", True)
         phi = float_like(damping_trend, "damping_trend", True)
+        for name, value in (
+            ("smoothing_level", alpha),
+            ("smoothing_trend", beta),
+            ("smoothing_seasonal", gamma),
+            ("damping_trend", phi),
+        ):
+            # nan is used as a placeholder for an unused component, and
+            # zero values (no updating / full damping) are valid, tested
+            # choices, so the admissible interval is [0, 1]
+            if value is None or np.isnan(value):
+                continue
+            if not 0 <= value <= 1:
+                raise ValueError(f"{name} must be in [0, 1], got {value}")
+        if not optimized:
+            required = (
+                ("smoothing_level", alpha, True),
+                ("smoothing_trend", beta, self.has_trend),
+                ("smoothing_seasonal", gamma, self.has_seasonal),
+                ("damping_trend", phi, self.damped_trend),
+            )
+            missing = [
+                name
+                for name, value, needed in required
+                if needed and value is None and name not in self._fixed_parameters
+            ]
+            if missing:
+                raise ValueError(
+                    f"{', '.join(missing)} must be given when optimized is "
+                    "False, either as an argument of fit or using fix_params."
+                )
         start_params = array_like(start_params, "start_params", optional=True)
         minimize_kwargs = dict_like(minimize_kwargs, "minimize_kwargs", optional=True)
         minimize_kwargs = {} if minimize_kwargs is None else minimize_kwargs
@@ -1077,6 +1321,10 @@ class ExponentialSmoothing(TimeSeriesModel):
                 res.level = fp.get("initial_level", res.level)
                 res.trend = fp.get("initial_trend", res.trend)
                 res.seasonal = fp.get("initial_seasonal", res.seasonal)
+                res.seasonal = [
+                    fp.get(f"initial_seasonal.{i}", res.seasonal[i])
+                    for i in range(self.seasonal_periods)
+                ]
 
         hwfit = self._predict(
             h=0,
@@ -1094,6 +1342,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         hwfit._results.mle_retvals = res.mle_retvals
         return hwfit
 
+    @_returns_python_scalars
     def initial_values(self, initial_level=None, initial_trend=None, force=False):
         """
         Compute initial values used in the exponential smoothing recursions
@@ -1101,20 +1350,29 @@ class ExponentialSmoothing(TimeSeriesModel):
         Parameters
         ----------
         initial_level : float, optional
-            The initial value used for the level component.
+            The initial value used for the level component. Only used if
+            `force` is True.
         initial_trend : float, optional
-            The initial value used for the trend component.
+            The initial value used for the trend component. Only used if
+            `force` is True.
         force : bool, optional
-            Force the calculation even if initial values exist.
+            Compute the initial values from the data as described in the
+            notes, ignoring the initial values of the model. If False, the
+            default, the initial values of the model are returned; they are
+            the starting values if the initial values are estimated.
 
         Returns
         -------
         initial_level : float
             The initial value used for the level component.
         initial_trend : float or None
-            The initial value used for the trend component.
-        initial_seasons : list of float
-            The initial values used for the seasonal components.
+            The initial value used for the trend component, or None if the
+            model has no trend.
+        initial_seasons : ndarray, list of float or None
+            The initial values used for the seasonal components. If `force`
+            is True, a list that is empty if the model has no seasonal
+            component. Otherwise an ndarray, or None if the model has no
+            seasonal component.
 
         Notes
         -----
@@ -1130,7 +1388,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         seasonal component is added the initialization adapts to account for
         the modified structure.
         """
-        if self._initialization_method is not None and not force:
+        if not force:
             return (
                 self._initial_level,
                 self._initial_trend,
@@ -1257,6 +1515,8 @@ class ExponentialSmoothing(TimeSeriesModel):
         s = np.zeros((self.nobs + h + m + 1,))
         lvls[0] = initial_level
         b[0] = initial_trend
+        # b[0] is overwritten with its damped value below, so keep b0
+        initial_b = b[0]
         s[:m] = initial_seasons
         phi_h = (
             np.cumsum(np.repeat(phi, h + 1) ** np.arange(1, h + 1 + 1))
@@ -1338,9 +1598,10 @@ class ExponentialSmoothing(TimeSeriesModel):
         # (s0 + gamma) + (b0 + beta) + (l0 + alpha) + phi
         k = m * has_seasonal + 2 * has_trend + 2 + 1 * damped
         aic = self.nobs * np.log(sse / self.nobs) + k * 2
-        dof_eff = self.nobs - k - 3
+        # The small sample correction also counts the error variance
+        dof_eff = self.nobs - k - 2
         if dof_eff > 0:
-            aicc_penalty = (2 * (k + 2) * (k + 3)) / dof_eff
+            aicc_penalty = (2 * (k + 1) * (k + 2)) / dof_eff
         else:
             aicc_penalty = np.inf
         aicc = aic + aicc_penalty
@@ -1348,17 +1609,21 @@ class ExponentialSmoothing(TimeSeriesModel):
         resid = data - fitted[: -h - 1]
         if remove_bias:
             fitted += resid.mean()
-        self.params = {
+        params = {
             "smoothing_level": alpha,
             "smoothing_trend": beta,
             "smoothing_seasonal": gamma,
             "damping_trend": phi if damped else np.nan,
             "initial_level": lvls[0],
-            "initial_trend": b[0] / phi if phi > 0 else 0,
+            "initial_trend": initial_b,
             "initial_seasons": s[:m],
             "use_boxcox": use_boxcox,
             "lamda": lamda,
             "remove_bias": remove_bias,
+        }
+        self.params = {
+            key: value.item() if isinstance(value, np.generic) else value
+            for key, value in params.items()
         }
 
         # Format parameters into a DataFrame
@@ -1374,7 +1639,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         ]
         idx += [f"initial_seasons.{i}" for i in range(m)]
 
-        formatted = [alpha, beta, gamma, lvls[0], b[0], phi]
+        formatted = [alpha, beta, gamma, lvls[0], initial_b, phi]
         formatted += s[:m].tolist()
         formatted = [np.nan if v is None else v for v in formatted]
         formatted = np.array(formatted)
@@ -1397,13 +1662,13 @@ class ExponentialSmoothing(TimeSeriesModel):
             fittedfcast=fitted,
             fittedvalues=fitted[: -h - 1],
             fcastvalues=fitted[-h - 1 :],
-            sse=sse,
+            sse=float(sse),
             level=level,
             trend=_trend,
             season=season,
-            aic=aic,
-            bic=bic,
-            aicc=aicc,
+            aic=float(aic),
+            bic=float(bic),
+            aicc=float(aicc),
             resid=resid,
             k=k,
             params_formatted=formatted,
@@ -1420,28 +1685,24 @@ class SimpleExpSmoothing(ExponentialSmoothing):
     ----------
     endog : array_like
         The time series to model.
-    initialization_method : str, optional
-        Method for initialize the recursions. One of:
+    initialization_method : {"estimated", "heuristic", "legacy-heuristic", "known"}, optional
+        Method used to initialize the recursions:
 
-        * None
-        * 'estimated'
-        * 'heuristic'
-        * 'legacy-heuristic'
-        * 'known'
+        * "estimated" estimates the initial level together with the
+          smoothing parameter, starting from the "heuristic" value, or from
+          a simpler one if there are fewer than 10 observations.
+        * "heuristic" computes the initial level from the data with a
+          heuristic and holds it fixed.
+        * "legacy-heuristic" holds it fixed at the value that statsmodels
+          0.11 and earlier used.
+        * "known" uses `initial_level`, which must then be given.
 
-        None defaults to the pre-0.12 behavior where initial values
-        are passed as part of ``fit``. If any of the other values are
-        passed, then the initial values must also be set when constructing
-        the model. If 'known' initialization is used, then `initial_level`
-        must be passed, as well as `initial_trend` and `initial_seasonal` if
-        applicable. Default is 'estimated'. "legacy-heuristic" uses the same
-        values that were used in statsmodels 0.11 and earlier.
+        Default is "estimated".
     initial_level : float, optional
-        The initial level component. Required if estimation method is "known".
-        If set using either "estimated" or "heuristic" this value is used.
-        This allows one or more of the initial values to be set while
-        deferring to the heuristic for others or estimating the unset
-        parameters.
+        The initial level component. Required if the initialization method
+        is "known"; setting it with any other method raises a ValueError.
+        To fix the initial level and estimate the smoothing parameter, use
+        ``initialization_method="estimated"`` and :meth:`fix_params`.
 
     See Also
     --------
@@ -1469,7 +1730,7 @@ class SimpleExpSmoothing(ExponentialSmoothing):
     def __init__(
         self,
         endog,
-        initialization_method=None,  # Future: 'estimated',
+        initialization_method="estimated",
         initial_level=None,
     ):
         super().__init__(
@@ -1521,6 +1782,8 @@ class SimpleExpSmoothing(ExponentialSmoothing):
             "SLSQP", "Powell", or "trust-constr", or SciPy's basinhopping
             or least_squares. The valid keywords are optimizer specific.
             Consult SciPy's documentation for the full set of options.
+            basinhopping uses the global ``RandomState`` of NumPy unless `rng`
+            or `seed` is given.
 
         Returns
         -------
@@ -1557,37 +1820,40 @@ class Holt(ExponentialSmoothing):
     endog : array_like
         The time series to model.
     exponential : bool, optional
-        Type of trend component.
+        Type of trend component: multiplicative if True, additive if False
+        (the default).
     damped_trend : bool, optional
         Should the trend component be damped.
-    initialization_method : str, optional
-        Method for initialize the recursions. One of:
+    initialization_method : {"estimated", "heuristic", "legacy-heuristic", "known"}, optional
+        Method used to initialize the recursions:
 
-        * None
-        * 'estimated'
-        * 'heuristic'
-        * 'legacy-heuristic'
-        * 'known'
+        * "estimated" estimates the initial values together with the other
+          parameters, starting from the "heuristic" values, or from simpler
+          ones if there are fewer than 10 observations.
+        * "heuristic" computes the initial values from the data with a
+          heuristic and holds them fixed.
+        * "legacy-heuristic" holds them fixed at the values that statsmodels
+          0.11 and earlier used.
+        * "known" uses `initial_level` and `initial_trend`, which must then
+          be given.
 
-        None defaults to the pre-0.12 behavior where initial values
-        are passed as part of ``fit``. If any of the other values are
-        passed, then the initial values must also be set when constructing
-        the model. If 'known' initialization is used, then `initial_level`
-        must be passed, as well as `initial_trend` and `initial_seasonal` if
-        applicable. Default is 'estimated'. "legacy-heuristic" uses the same
-        values that were used in statsmodels 0.11 and earlier.
+        Default is "estimated".
     initial_level : float, optional
-        The initial level component. Required if estimation method is "known".
-        If set using either "estimated" or "heuristic" this value is used.
-        This allows one or more of the initial values to be set while
-        deferring to the heuristic for others or estimating the unset
-        parameters.
+        The initial level component. Required if the initialization method
+        is "known"; setting it with any other method raises a ValueError.
+        To fix some initial values and estimate the others, use
+        ``initialization_method="estimated"`` and :meth:`fix_params`.
     initial_trend : float, optional
-        The initial trend component. Required if estimation method is "known".
-        If set using either "estimated" or "heuristic" this value is used.
-        This allows one or more of the initial values to be set while
-        deferring to the heuristic for others or estimating the unset
-        parameters.
+        The initial trend component. Required if the initialization method
+        is "known"; setting it with any other method raises a ValueError.
+        To fix some initial values and estimate the others, use
+        ``initialization_method="estimated"`` and :meth:`fix_params`.
+    restrict_trend : bool, optional
+        Should ``smoothing_trend`` be at most ``smoothing_level``. If False,
+        ``smoothing_trend`` can be any value between 0 and 1. Default is
+        True. See the Notes of :class:`ExponentialSmoothing`.
+
+        .. versionadded:: 0.16.0
 
     See Also
     --------
@@ -1616,9 +1882,11 @@ class Holt(ExponentialSmoothing):
         endog,
         exponential=False,
         damped_trend=False,
-        initialization_method=None,  # Future: 'estimated',
+        initialization_method="estimated",
         initial_level=None,
         initial_trend=None,
+        *,
+        restrict_trend=True,
     ):
         trend = "mul" if exponential else "add"
         super().__init__(
@@ -1628,6 +1896,7 @@ class Holt(ExponentialSmoothing):
             initialization_method=initialization_method,
             initial_level=initial_level,
             initial_trend=initial_trend,
+            restrict_trend=restrict_trend,
         )
 
     def fit(
@@ -1681,6 +1950,8 @@ class Holt(ExponentialSmoothing):
             "SLSQP", "Powell", or "trust-constr", or SciPy's basinhopping
             or least_squares. The valid keywords are optimizer specific.
             Consult SciPy's documentation for the full set of options.
+            basinhopping uses the global ``RandomState`` of NumPy unless `rng`
+            or `seed` is given.
 
         Returns
         -------

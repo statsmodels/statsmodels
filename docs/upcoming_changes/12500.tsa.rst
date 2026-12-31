@@ -1,0 +1,4 @@
+- ``lagmat`` uses a 0-d array ``maxlag`` as an integer. It was used as a list
+  with a single lag, so that the lower lags were missing. :pr:`12500`
+- ``VAR.fit``, ``VAR.select_order`` and ``SVAR.fit`` accept a float with an
+  integral value, such as 2.0, as ``maxlags``. It raised a ``TypeError``. :pr:`12500`

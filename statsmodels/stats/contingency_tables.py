@@ -25,6 +25,7 @@ sampled.  In general the observed units are independent and
 identically distributed.
 """
 
+from math import fsum
 from typing import NamedTuple
 import warnings
 
@@ -34,8 +35,19 @@ from scipy import stats
 
 from statsmodels import iolib
 from statsmodels.tools import sm_exceptions
-from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._decorators import (
+    _python_scalar,
+    _returns_python_scalars,
+    cache_readonly,
+)
+from statsmodels.tools._validation import (
+    array_like,
+    float_like,
+    match_by_labels,
+    string_like,
+)
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _make_df_square(table):
@@ -43,7 +55,10 @@ def _make_df_square(table):
     Reindex a pandas DataFrame so that it becomes square
 
     The row and column indices contain the same values, in the same
-    order.  The row and column index are extended to achieve this.
+    order.  The row and column index are extended to achieve this. The
+    union of the labels is sorted, or, if the labels cannot be sorted, in
+    the order of first appearance: the row labels, then the column labels
+    that are not row labels.
 
     Parameters
     ----------
@@ -63,8 +78,13 @@ def _make_df_square(table):
 
     # If the table is not square, make it square
     if not table.index.equals(table.columns):
-        ix = list(set(table.index) | set(table.columns))
-        ix.sort()
+        # the order of first appearance does not depend on hashing
+        ix = list(dict.fromkeys([*table.index, *table.columns]))
+        try:
+            ix = sorted(ix)
+        except TypeError:
+            # for example strings and integers
+            pass
         table = table.reindex(index=ix, columns=ix, fill_value=0)
 
     # Ensures that the rows and columns are in the same order.
@@ -73,7 +93,34 @@ def _make_df_square(table):
     return table
 
 
+def _check_cell_counts(table):
+    """
+    Check that the cell counts of a contingency table are valid
+
+    Parameters
+    ----------
+    table : ndarray
+        The cell counts, with a float dtype.
+
+    Raises
+    ------
+    ValueError
+        If any cell count is not finite or is negative.
+    """
+    # NaN is not negative, so that it has to be checked first
+    if not np.isfinite(table).all():
+        raise ValueError("contingency table cell counts must be finite")
+    if table.min() < 0:
+        raise ValueError(
+            "contingency table cell counts must be non-negative, got "
+            f"minimum {table.min()}"
+        )
+
+
 class _Bunch:
+
+    def __setattr__(self, name, value):
+        super().__setattr__(name, _python_scalar(value))
 
     def __repr__(self):
         return "<bunch containing results, print to see contents>"
@@ -96,13 +143,18 @@ class Table:
     table : array_like
         A contingency table.
     shift_zeros : bool, optional
-        If True and any cell count is zero, add 0.5 to all values
-        in the table.
+        If True, cells with a count of zero are set to 0.5. The other
+        cells are not changed.
 
     Attributes
     ----------
     table_orig : array_like
         The original table is cached as `table_orig`.
+
+    Raises
+    ------
+    ValueError
+        If any cell of the table is negative or not finite.
 
     See Also
     --------
@@ -116,6 +168,12 @@ class Table:
     distributed, with each unit being classified with respect to two
     categorical variables.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``table`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     Definitions of residuals:
@@ -124,10 +182,14 @@ class Table:
 
     def __init__(self, table, shift_zeros=True):
 
+        table = _check_complex(table, "table")
         self.table_orig = table
-        self.table = np.asarray(table, dtype=np.float64)
+        self.table = array_like(table, "table")
+
+        _check_cell_counts(self.table)
 
         if shift_zeros and (self.table.min() == 0):
+            self.table = self.table.copy()
             self.table[self.table == 0] = 0.5
 
     def __str__(self):
@@ -148,8 +210,8 @@ class Table:
             The raw data, from which a contingency table is constructed
             using the first two columns.
         shift_zeros : bool, optional
-            If True and any cell count is zero, add 0.5 to all values
-            in the table.
+            If True, cells with a count of zero are set to 0.5. The other
+            cells are not changed.
 
         Returns
         -------
@@ -160,6 +222,7 @@ class Table:
         if isinstance(data, pd.DataFrame):
             table = pd.crosstab(data.iloc[:, 0], data.iloc[:, 1])
         else:
+            data = np.asarray(data)
             table = pd.crosstab(data[:, 0], data[:, 1])
 
         return cls(table, shift_zeros)
@@ -187,7 +250,8 @@ class Table:
 
         statistic = np.asarray(self.chi2_contribs).sum()
         df = np.prod(np.asarray(self.table.shape) - 1)
-        pvalue = 1 - stats.chi2.cdf(statistic, df)
+        # 1 - stats.chi2.cdf(statistic, df) loses the upper tail
+        pvalue = stats.chi2.sf(statistic, df)
         b = _Bunch()
         b.statistic = statistic
         b.df = df
@@ -240,6 +304,25 @@ class Table:
 
         if col_scores is None:
             col_scores = np.arange(self.table.shape[1])
+        # the scores are paired with the rows and columns of the table
+        if isinstance(self.table_orig, pd.DataFrame):
+            func = f"{type(self).__name__}.test_ordinal_association"
+            row_scores = match_by_labels(
+                row_scores,
+                names=["row_scores"],
+                func=func,
+                reference=self.table_orig.index,
+                reference_name="the rows of the table",
+            ).arrays[0]
+            col_scores = match_by_labels(
+                col_scores,
+                names=["col_scores"],
+                func=func,
+                reference=self.table_orig.columns,
+                reference_name="the columns of the table",
+            ).arrays[0]
+        row_scores = np.asarray(row_scores)
+        col_scores = np.asarray(col_scores)
 
         if len(row_scores) != self.table.shape[0]:
             msg = (
@@ -252,6 +335,10 @@ class Table:
                 "The length of `col_scores` must match the second dimension of `table`."
             )
             raise ValueError(msg)
+
+        # the squares of small integer scores wrap around
+        row_scores = array_like(row_scores, "row_scores", dtype=np.floating)
+        col_scores = array_like(col_scores, "col_scores", dtype=np.floating)
 
         # The test statistic
         statistic = np.dot(row_scores, np.dot(self.table, col_scores))
@@ -458,8 +545,8 @@ class SquareTable(Table):
         A square contingency table, or DataFrame that is converted
         to a square form.
     shift_zeros : bool, optional
-        If True and any cell count is zero, add 0.5 to all values
-        in the table.
+        If True, cells with a count of zero are set to 0.5. The other
+        cells are not changed.
 
     Notes
     -----
@@ -470,10 +557,22 @@ class SquareTable(Table):
     missing.  Otherwise the table should be provided in a square form,
     with the (implicit) row and column categories appearing in the
     same order.
+
+    If the row and column labels differ, the categories of the square
+    table are their union, sorted, or, if the labels cannot be sorted, in
+    the order of first appearance: the row labels, then the column labels
+    that are not row labels.
+
+    .. versionchanged:: 0.16.0
+
+       Labels that cannot be sorted, such as strings and integers, raised
+       a TypeError.
     """
 
     def __init__(self, table, shift_zeros=True):
         table = _make_df_square(table)  # Non-pandas passes through
+        if not isinstance(table, pd.DataFrame):
+            table = np.asarray(table)
         k1, k2 = table.shape
         if k1 != k2:
             raise ValueError("table must be square")
@@ -516,8 +615,7 @@ class SquareTable(Table):
 
         Notes
         -----
-        The implementation is based on the SAS documentation. R includes
-        it in `mcnemar.test` if the table is not 2 by 2.  However a more
+        The implementation is based on the SAS documentation. A more
         direct generalization of the McNemar test to larger tables is
         provided by the homogeneity test (TableSymmetry.homogeneity).
 
@@ -621,7 +719,7 @@ class SquareTable(Table):
             warnings.warn(
                 "Unable to invert covariance matrix",
                 sm_exceptions.SingularMatrixWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             b = _Bunch()
             b.statistic = np.nan
@@ -629,7 +727,8 @@ class SquareTable(Table):
             b.df = df
             return b
 
-        pvalue = 1 - stats.chi2.cdf(statistic, df)
+        # 1 - stats.chi2.cdf(statistic, df) loses the upper tail
+        pvalue = stats.chi2.sf(statistic, df)
 
         b = _Bunch()
         b.statistic = statistic
@@ -676,8 +775,8 @@ class Table2x2(SquareTable):
     table : array_like
         A 2x2 contingency table
     shift_zeros : bool, optional
-        If True, 0.5 is added to all cells of the table if any cell is
-        equal to zero.
+        If True, cells with a count of zero are set to 0.5. The other
+        cells are not changed.
 
     Notes
     -----
@@ -694,7 +793,7 @@ class Table2x2(SquareTable):
 
     def __init__(self, table, shift_zeros=True):
 
-        if type(table) is list:
+        if not isinstance(table, pd.DataFrame):
             table = np.asarray(table)
 
         if (table.ndim != 2) or (table.shape[0] != 2) or (table.shape[1] != 2):
@@ -713,8 +812,8 @@ class Table2x2(SquareTable):
             The raw data, the first column defines the rows and the
             second column defines the columns.
         shift_zeros : bool, optional
-            If True, and if there are any zeros in the contingency
-            table, add 0.5 to all four cells of the table.
+            If True, cells with a count of zero are set to 0.5. The other
+            cells are not changed.
 
         Returns
         -------
@@ -725,6 +824,7 @@ class Table2x2(SquareTable):
         if isinstance(data, pd.DataFrame):
             table = pd.crosstab(data.iloc[:, 0], data.iloc[:, 1])
         else:
+            data = np.asarray(data)
             table = pd.crosstab(data[:, 0], data[:, 1])
         return cls(table, shift_zeros)
 
@@ -761,6 +861,7 @@ class Table2x2(SquareTable):
 
         return self.log_oddsratio_pvalue(np.log(null))
 
+    @_returns_python_scalars
     def log_oddsratio_pvalue(self, null=0):
         """
         P-value for a hypothesis test about the log odds ratio
@@ -771,17 +872,18 @@ class Table2x2(SquareTable):
             The null value of the log odds ratio.
         """
 
-        zscore = (self.log_oddsratio - null) / self.log_oddsratio_se
+        zscore = np.divide(self.log_oddsratio - null, self.log_oddsratio_se)
         pvalue = 2 * stats.norm.cdf(-np.abs(zscore))
         return pvalue
 
+    @_returns_python_scalars
     def log_oddsratio_confint(self, alpha=0.05, method="normal"):
         """
         A confidence level for the log odds ratio
 
         Parameters
         ----------
-        alpha : float, optional
+        alpha : float or array_like, optional
             `1 - alpha` is the nominal coverage probability of the
             confidence interval.
         method : {"normal"}, optional
@@ -789,20 +891,23 @@ class Table2x2(SquareTable):
             must be 'normal' which uses the normal approximation.
         """
         _ = string_like(method, "method", options=("normal",))
-        f = -stats.norm.ppf(alpha / 2)
+        if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        f = -stats.norm.ppf(np.divide(alpha, 2))
         lor = self.log_oddsratio
         se = self.log_oddsratio_se
         lcb = lor - f * se
         ucb = lor + f * se
         return lcb, ucb
 
+    @_returns_python_scalars
     def oddsratio_confint(self, alpha=0.05, method="normal"):
         """
         A confidence interval for the odds ratio
 
         Parameters
         ----------
-        alpha : float, optional
+        alpha : float or array_like, optional
             `1 - alpha` is the nominal coverage probability of the
             confidence interval.
         method : {"normal"}, optional
@@ -851,6 +956,7 @@ class Table2x2(SquareTable):
 
         return self.log_riskratio_pvalue(np.log(null))
 
+    @_returns_python_scalars
     def log_riskratio_pvalue(self, null=0):
         """
         p-value for a hypothesis test about the log risk ratio
@@ -861,17 +967,18 @@ class Table2x2(SquareTable):
             The null value of the log risk ratio.
         """
 
-        zscore = (self.log_riskratio - null) / self.log_riskratio_se
+        zscore = np.divide(self.log_riskratio - null, self.log_riskratio_se)
         pvalue = 2 * stats.norm.cdf(-np.abs(zscore))
         return pvalue
 
+    @_returns_python_scalars
     def log_riskratio_confint(self, alpha=0.05, method="normal"):
         """
         A confidence interval for the log risk ratio
 
         Parameters
         ----------
-        alpha : float, optional
+        alpha : float or array_like, optional
             `1 - alpha` is the nominal coverage probability of the
             confidence interval.
         method : {"normal"}, optional
@@ -879,20 +986,23 @@ class Table2x2(SquareTable):
             must be 'normal' which uses the normal approximation.
         """
         _ = string_like(method, "method", options=("normal",))
-        f = -stats.norm.ppf(alpha / 2)
+        if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        f = -stats.norm.ppf(np.divide(alpha, 2))
         lrr = self.log_riskratio
         se = self.log_riskratio_se
         lcb = lrr - f * se
         ucb = lrr + f * se
         return lcb, ucb
 
+    @_returns_python_scalars
     def riskratio_confint(self, alpha=0.05, method="normal"):
         """
         A confidence interval for the risk ratio
 
         Parameters
         ----------
-        alpha : float, optional
+        alpha : float or array_like, optional
             `1 - alpha` is the nominal coverage probability of the
             confidence interval.
         method : {"normal"}, optional
@@ -962,9 +1072,76 @@ class Table2x2(SquareTable):
         return tab
 
 
+def _breslow_day_statistic(table, odds, adjust):
+    """Stable finite-OR calculation, or None to retain the legacy path."""
+    if table.shape[2] == 0 or not (np.isfinite(odds) and odds > 0):
+        return None
+    observed = table.reshape(4, -1)
+    a, b, c, d = observed
+
+    # Fit each cell directly: subtracting large fitted cells can erase a
+    # small cell. All four quadratics share this nonnegative discriminant.
+    # Unsupported overflow/underflow falls back to the unchanged method.
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore",
+                     under="ignore"):
+        row, col = a + b, a + c
+        row2, col2 = c + d, b + d
+        margins = np.array([row, col, row2, col2])
+        if not (np.all(np.isfinite(margins)) and np.all(margins > 0)):
+            return None
+        root = np.sqrt((d - a + odds * (b - c)) ** 2
+                       + 4 * odds * col * col2)
+        quadratic = np.array([1 - odds, odds - 1, odds - 1, 1 - odds])[:, None]
+        linear = np.array([
+            d - a + odds * (row + col),
+            odds * (c - b) + row + col2,
+            odds * (b - c) + row2 + col,
+            a - d + odds * (row2 + col2),
+        ])
+        product = np.array([odds * row * col, row * col2,
+                            row2 * col, odds * row2 * col2])
+        positive = linear >= 0
+        roots = np.broadcast_to(root, linear.shape)
+        quadratic = np.broadcast_to(quadratic, linear.shape)
+        fitted = np.empty_like(linear)
+        # Rationalization includes the linear odds == 1 case. The other
+        # branch cannot have zero quadratic coefficient for positive odds.
+        fitted[positive] = 2 * product[positive] / (
+            linear[positive] + roots[positive]
+        )
+        fitted[~positive] = (-linear[~positive] + roots[~positive]) / (
+            2 * quadratic[~positive]
+        )
+        if not (np.all(np.isfinite(fitted)) and np.all(fitted > 0)):
+            return None
+        # All four terms are positive, so the plain sum is accurate to a few
+        # ulp. Only the sums over strata, which can cancel, use fsum.
+        variance = 1 / np.sum(1 / fitted, axis=0)
+        if not (np.all(np.isfinite(variance)) and np.all(variance > 0)):
+            return None
+
+        # Fixed margins give residual signs (+, -, -, +). Select the
+        # smallest subtraction scale, not necessarily the first cell.
+        corner = np.argmin(np.maximum(observed, fitted), axis=0)
+        residual = (observed - fitted) * np.array([1, -1, -1, 1])[:, None]
+        delta = residual[corner, np.arange(table.shape[2])]
+        try:
+            if adjust:
+                # Algebraically identical to Tarone's subtraction, without
+                # subtracting two large, nearly equal sums of squares.
+                delta = delta - (
+                    fsum(delta.tolist()) / fsum(variance.tolist())
+                ) * variance
+            # tolist is faster than iterating over the array in fsum
+            statistic = np.float64(fsum((delta * delta / variance).tolist()))
+        except OverflowError:
+            return None
+        return statistic if np.isfinite(statistic) else None
+
+
 class StratifiedTable:
     """
-    Analyses for a collection of 2x2 contingency tables
+    Analyses for a collection of 2x2 contingency tables.
 
     Such a collection may arise by stratifying a single 2x2 table with
     respect to another factor.  This class implements the
@@ -981,14 +1158,50 @@ class StratifiedTable:
         If True and any cell count is zero, add 0.5 to all cells of the
         affected table(s).
 
+    Raises
+    ------
+    ValueError
+        If the tables are not 2x2 or if any cell count is negative or not
+        finite.
+
     Notes
     -----
     These results are based on a sampling model in which the units are
     independent both within and between strata.
+
+    The input tables are interpreted as follows:
+    * row 0 represents the compared group,
+    * row 1 represents the reference group,
+    * column 0 represents the event,
+    * column 1 represents the non-event.
+
+    The pooled risk ratio and odds ratio compare the risk and odds,
+    respectively, in row 0 with those in row 1. The pooled risk
+    difference is the Mantel-Haenszel estimate of a common risk
+    difference, with the within-stratum differences defined as the
+    risk in row 0 minus the risk in row 1.
+
+    When events are absent from one group across all strata, the pooled
+    odds ratio and risk ratio may be zero or infinite. When events are
+    absent from both groups across all strata, these ratios are
+    undefined. Their logarithms, standard errors, and confidence
+    intervals may consequently contain infinite or undefined values.
+    These calculations may also generate NumPy RuntimeWarnings.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``tables`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
 
     def __init__(self, tables, shift_zeros=False):
 
+        if isinstance(tables, np.ndarray):
+            tables = _check_complex(tables, "tables")
+        else:
+            # a list of 2x2 tables, which as an array would be read as 2x2xn
+            tables = list(_check_complex(tables, "tables"))
         if isinstance(tables, np.ndarray):
             sp = tables.shape
             if (len(sp) != 3) or (sp[0] != 2) or (sp[1] != 2):
@@ -998,6 +1211,12 @@ class StratifiedTable:
             if any(np.asarray(x).shape != (2, 2) for x in tables):
                 m = "If `tables` is a list, all of its elements should be 2x2"
                 raise ValueError(m)
+            # the rows and the columns of the tables are paired
+            names = [f"tables[{i}]" for i in range(len(tables))]
+            for axis in (1, 0):
+                tables = match_by_labels(
+                    *tables, names=names, func="StratifiedTable", axis=axis
+                ).arrays
 
             # Create a data cube
             table = np.dstack(tables).astype(np.float64)
@@ -1008,6 +1227,8 @@ class StratifiedTable:
             if len(ix) > 0:
                 table = table.copy()
                 table[:, :, ix] += 0.5
+
+        _check_cell_counts(table)
 
         self.table = table
 
@@ -1045,8 +1266,19 @@ class StratifiedTable:
             The column index or name of `data` specifying the variable
             defining the strata.
         data : array_like
-            The raw data.  A cross-table for analysis is constructed
-            from the first two columns.
+            The raw data. The table of each stratum is the cross-table of
+            the columns `var1` and `var2`. If `data` is a DataFrame, then
+            `var1`, `var2` and `strata` are column names, otherwise they
+            are column positions.
+
+            .. versionchanged:: 0.16.0
+
+               Data that is not a DataFrame uses the columns at the positions
+               `var1`, `var2` and `strata`. Before, only the positions
+               0, 1 and 2 in this order were used correctly. Other positions
+               gave the tables of the wrong columns, for example transposed
+               tables for ``var1=1, var2=0``, or raised an error. Lists are
+               accepted.
 
         Returns
         -------
@@ -1054,12 +1286,10 @@ class StratifiedTable:
         """
 
         if not isinstance(data, pd.DataFrame):
+            data = np.asarray(data)
             data1 = pd.DataFrame(
-                index=np.arange(data.shape[0]), columns=[var1, var2, strata]
+                {var1: data[:, var1], var2: data[:, var2], strata: data[:, strata]}
             )
-            data1[data1.columns[var1]] = data[:, var1]
-            data1[data1.columns[var2]] = data[:, var2]
-            data1[data1.columns[strata]] = data[:, strata]
         else:
             data1 = data[[var1, var2, strata]]
 
@@ -1085,7 +1315,19 @@ class StratifiedTable:
         ----------
         correction : bool, optional
             If True, use the continuity correction when calculating the
-            test statistic.
+            test statistic. The correction of
+            0.5 is applied only if ``|sum(a - E(a))| >= 0.5``, where the sum
+            is over the strata and ``E(a)`` is the expected count of the
+            upper left cell under the null hypothesis. Otherwise the
+            statistic is not corrected.
+
+            .. versionchanged:: 0.16.0
+
+               The correction is no longer applied if ``|sum(a - E(a))|`` is
+               smaller than 0.5. Previously ``min(0.5, |sum(a - E(a))|)`` was
+               subtracted, which changed the statistic and p-value in this
+               case. If the variance is zero, the statistic and p-value
+               are now nan instead of inf and 0 when the correction is used.
 
         Returns
         -------
@@ -1095,7 +1337,9 @@ class StratifiedTable:
 
         statistic = np.sum(self.table[0, 0, :] - self._apb * self._apc / self._n)
         statistic = np.abs(statistic)
-        if correction:
+        # The continuity correction must not overshoot zero; as in R's
+        # mantelhaen.test it is only applied if |sum(a - E(a))| >= 0.5
+        if correction and statistic >= 0.5:
             statistic -= 0.5
         statistic = statistic**2
         denom = self._apb * self._apc * self._bpd * self._cpd
@@ -1104,7 +1348,8 @@ class StratifiedTable:
         statistic /= denom
 
         # df is always 1
-        pvalue = 1 - stats.chi2.cdf(statistic, 1)
+        # 1 - stats.chi2.cdf(statistic, 1) loses the upper tail
+        pvalue = stats.chi2.sf(statistic, 1)
 
         b = _Bunch()
         b.statistic = statistic
@@ -1143,9 +1388,39 @@ class StratifiedTable:
         return rr
 
     @cache_readonly
+    def logriskratio_pooled(self):
+        """
+        Returns the logarithm of the pooled risk ratio.
+
+        Notes
+        -----
+        .. versionadded:: 0.16.0
+        """
+        return np.log(self.riskratio_pooled)
+
+    @cache_readonly
+    def riskdiff_pooled(self):
+        """
+        Estimate of the pooled risk difference.
+
+        The estimate is the Mantel-Haenszel estimate of the common
+        risk difference across the stratified tables.
+
+        Notes
+        -----
+        .. versionadded:: 0.16.0
+        """
+
+        rd = (
+            np.sum((self._ad - self._bc) / self._n)
+            / np.sum(self._apb * self._cpd / self._n)
+        )
+        return rd
+
+    @cache_readonly
     def logodds_pooled_se(self):
         """
-        Estimated standard error of the pooled log odds ratio
+        Estimated standard error of the pooled log odds ratio.
 
         Based on work by:
 
@@ -1167,9 +1442,10 @@ class StratifiedTable:
         lor_se = np.sqrt(lor_va)
         return lor_se
 
+    @_returns_python_scalars
     def logodds_pooled_confint(self, alpha=0.05, method="normal"):
         """
-        A confidence interval for the pooled log odds ratio
+        A confidence interval for the pooled log odds ratio.
 
         Parameters
         ----------
@@ -1186,21 +1462,35 @@ class StratifiedTable:
             The lower confidence limit.
         ucb : float
             The upper confidence limit.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           The `alpha` argument must satisfy ``0 < alpha < 1``. Values equal
+           to 0 or 1, as well as values outside this interval, now raise
+           ``ValueError``.
         """
+
         _ = string_like(method, "method", options=("normal",))
-        lor = np.log(self.oddsratio_pooled)
-        lor_se = self.logodds_pooled_se
+        alpha = float_like(alpha, "alpha")
+
+        if not 0 < alpha < 1:
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
         f = -stats.norm.ppf(alpha / 2)
+
+        lor = np.log(self.oddsratio_pooled)
+        lor_se = self.logodds_pooled_se
 
         lcb = lor - f * lor_se
         ucb = lor + f * lor_se
 
         return lcb, ucb
 
+    @_returns_python_scalars
     def oddsratio_pooled_confint(self, alpha=0.05, method="normal"):
         """
-        A confidence interval for the pooled odds ratio
+        A confidence interval for the pooled odds ratio.
 
         Parameters
         ----------
@@ -1217,7 +1507,15 @@ class StratifiedTable:
             The lower confidence limit.
         ucb : float
             The upper confidence limit.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           The `alpha` argument must satisfy ``0 < alpha < 1``. Values equal
+           to 0 or 1, as well as values outside this interval, now raise
+           ``ValueError``.
         """
+
         _ = string_like(method, "method", options=("normal",))
         lcb, ucb = self.logodds_pooled_confint(alpha, method=method)
         lcb = np.exp(lcb)
@@ -1226,7 +1524,7 @@ class StratifiedTable:
 
     def test_equal_odds(self, adjust=False):
         """
-        Test that all odds ratios are identical
+        Test that all odds ratios are identical.
 
         This is the 'Breslow-Day' testing procedure.
 
@@ -1245,37 +1543,253 @@ class StratifiedTable:
                 The chi^2 test statistic.
             * pvalue : float
                 The p-value for the test.
+
+        Notes
+        -----
+        The statistic is computed from the fitted cell counts of each stratum
+        given the pooled (Mantel-Haenszel) odds ratio.
+
+        If a stratum has a row or column total of zero, the statistic and the
+        p-value are NaN.
+
+        .. versionchanged:: 0.16.0
+
+           The test can be computed if the pooled odds ratio is exactly 1,
+           where it was NaN before. The fitted counts are computed in a way
+           that avoids a loss of precision if the pooled odds ratio is close
+           to 1 or some fitted counts are small. Results can differ from
+           those of earlier versions by a relative amount of about 1e-12, and
+           by more for tables where the earlier calculation lost precision.
         """
 
         table = self.table
 
         r = self.oddsratio_pooled
-        a = 1 - r
-        b = r * (self._apb + self._apc) + self._dma
-        c = -r * self._apb * self._apc
+        statistic = _breslow_day_statistic(table, r, adjust)
+        if statistic is None:
+            # Preserve existing behavior outside the finite computable domain.
+            a = 1 - r
+            b = r * (self._apb + self._apc) + self._dma
+            c = -r * self._apb * self._apc
 
-        # Expected value of first cell
-        dr = np.sqrt(b**2 - 4 * a * c)
-        e11 = (-b + dr) / (2 * a)
+            # Expected value of first cell
+            dr = np.sqrt(b**2 - 4 * a * c)
+            e11 = (-b + dr) / (2 * a)
 
-        # Variance of the first cell
-        v11 = (
-            1 / e11
-            + 1 / (self._apc - e11)
-            + 1 / (self._apb - e11)
-            + 1 / (self._dma + e11)
+            # Variance of the first cell
+            v11 = (
+                1 / e11
+                + 1 / (self._apc - e11)
+                + 1 / (self._apb - e11)
+                + 1 / (self._dma + e11)
+            )
+            v11 = 1 / v11
+
+            statistic = np.sum((table[0, 0, :] - e11) ** 2 / v11)
+
+            if adjust:
+                adj = table[0, 0, :].sum() - e11.sum()
+                adj = adj**2
+                adj /= np.sum(v11)
+                statistic -= adj
+
+        # 1 - stats.chi2.cdf(statistic, df) loses the upper tail
+        pvalue = stats.chi2.sf(statistic, table.shape[2] - 1)
+
+        b = _Bunch()
+        b.statistic = statistic
+        b.pvalue = pvalue
+
+        return b
+
+    @cache_readonly
+    def logriskratio_pooled_se(self):
+        """
+        Estimated standard error of the pooled log risk ratio.
+
+        The standard error is based on the Greenland-Robins variance
+        estimator:
+        S. Greenland, J.M. Robins "Estimation of a Common Effect Parameter
+        from Sparse Follow-Up Data". Biometrics 41, no. 1 (1985): 55-68.
+
+        Notes
+        -----
+        .. versionadded:: 0.16.0
+        """
+
+        acdns = np.sum(self.table[0, 0, :] * self._cpd / self._n)
+        cabns = np.sum(self.table[1, 0, :] * self._apb / self._n)
+
+        rr_va = (
+            self._apb * self._cpd * self._apc
+            - self.table[0, 0, :] * self.table[1, 0, :] * self._n
         )
-        v11 = 1 / v11
+        rr_va = np.sum(rr_va / self._n**2)
+        rr_va /= acdns * cabns
 
-        statistic = np.sum((table[0, 0, :] - e11) ** 2 / v11)
+        return np.sqrt(rr_va)
 
-        if adjust:
-            adj = table[0, 0, :].sum() - e11.sum()
-            adj = adj**2
-            adj /= np.sum(v11)
-            statistic -= adj
+    @_returns_python_scalars
+    def logriskratio_pooled_confint(self, alpha=0.05, method="normal"):
+        """
+        A confidence interval for the pooled log risk ratio.
 
-        pvalue = 1 - stats.chi2.cdf(statistic, table.shape[2] - 1)
+        Parameters
+        ----------
+        alpha : float, optional
+            `1 - alpha` is the nominal coverage probability of the
+            interval.
+        method : {"normal"}, optional
+            The method for producing the confidence interval. Currently
+            must be 'normal' which uses the normal approximation.
+
+        Returns
+        -------
+        lcb : float
+            The lower confidence limit.
+        ucb : float
+            The upper confidence limit.
+
+        Notes
+        -----
+        .. versionadded:: 0.16.0
+        """
+
+        _ = string_like(method, "method", options=("normal",))
+        alpha = float_like(alpha, "alpha")
+
+        if not 0 < alpha < 1:
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+
+        f = -stats.norm.ppf(alpha / 2)
+
+        lcb = self.logriskratio_pooled - f * self.logriskratio_pooled_se
+        ucb = self.logriskratio_pooled + f * self.logriskratio_pooled_se
+
+        return lcb, ucb
+
+    @_returns_python_scalars
+    def riskratio_pooled_confint(self, alpha=0.05, method="normal"):
+        """
+        A confidence interval for the pooled risk ratio.
+
+        Parameters
+        ----------
+        alpha : float, optional
+            `1 - alpha` is the nominal coverage probability of the
+            interval.
+        method : {"normal"}, optional
+            The method for producing the confidence interval. Currently
+            must be 'normal' which uses the normal approximation.
+
+        Returns
+        -------
+        lcb : float
+            The lower confidence limit.
+        ucb : float
+            The upper confidence limit.
+
+        Notes
+        -----
+        .. versionadded:: 0.16.0
+        """
+
+        lcb, ucb = self.logriskratio_pooled_confint(alpha, method=method)
+        lcb = np.exp(lcb)
+        ucb = np.exp(ucb)
+        return lcb, ucb
+
+    @cache_readonly
+    def riskdiff_pooled_se(self):
+        """
+        Estimated standard error of the pooled risk difference.
+
+        The variance is estimated using the Sato variance estimator
+        for the Mantel-Haenszel common risk difference:
+        T. Sato. "On the variance estimator for the Mantel-Haenszel
+        risk difference". Biometrics, 45, no. 4 (1989): 1323-1324.
+
+        Notes
+        -----
+        .. versionadded:: 0.16.0
+        """
+
+        w = self._apb * self._cpd / self._n
+
+        ph = (
+            self._apb**2 * self.table[1, 0, :]
+            - self._cpd**2 * self.table[0, 0, :]
+            + self._apb * self._cpd * (self._cpd - self._apb) / 2
+        ) / self._n**2
+
+        qh = (self._ad + self._bc) / (2 * self._n)
+
+        rd_var = (
+            self.riskdiff_pooled * np.sum(ph) + np.sum(qh)
+        ) / np.sum(w)**2
+
+        return np.sqrt(rd_var)
+
+    @_returns_python_scalars
+    def riskdiff_pooled_confint(self, alpha=0.05, method="normal"):
+        """
+        A confidence interval for the pooled risk difference.
+
+        Parameters
+        ----------
+        alpha : float, optional
+            `1 - alpha` is the nominal coverage probability of the
+            interval.
+        method : {"normal"}, optional
+            The method for producing the confidence interval. Currently
+            must be 'normal', which uses the normal approximation.
+
+        Returns
+        -------
+        lcb : float
+            The lower confidence limit.
+        ucb : float
+            The upper confidence limit.
+
+        Notes
+        -----
+        .. versionadded:: 0.16.0
+        """
+
+        _ = string_like(method, "method", options=("normal",))
+        alpha = float_like(alpha, "alpha")
+
+        if not 0 < alpha < 1:
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+
+        f = -stats.norm.ppf(alpha / 2)
+
+        rd = self.riskdiff_pooled
+        rd_se = self.riskdiff_pooled_se
+
+        lcb = rd - f * rd_se
+        ucb = rd + f * rd_se
+
+        return lcb, ucb
+
+    def test_riskdiff_pooled(self):
+        """
+        Test that the pooled risk difference is equal to 0.
+
+        This is the Mantel-Haenszel test for the common risk difference.
+
+        Returns
+        -------
+        Bunch
+            A bunch containing the z test statistic and p-value.
+
+        Notes
+        -----
+        .. versionadded:: 0.16.0
+        """
+
+        statistic = np.divide(self.riskdiff_pooled, self.riskdiff_pooled_se)
+        pvalue = 2 * stats.norm.cdf(-np.abs(statistic))
 
         b = _Bunch()
         b.statistic = statistic
@@ -1297,7 +1811,16 @@ class StratifiedTable:
         method : {"normal"}, optional
             The method for producing the confidence interval.  Currently
             must be 'normal' which uses the normal approximation.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           Added rows for the pooled risk ratio, pooled log risk ratio, and
+           pooled risk difference. The `alpha` argument must satisfy
+           ``0 < alpha < 1``. Values equal to 0 or 1, as well as values
+           outside this interval, now raise ``ValueError``.
         """
+
         _ = string_like(method, "method", options=("normal",))
 
         def fmt(x):
@@ -1307,12 +1830,24 @@ class StratifiedTable:
 
         co_lcb, co_ucb = self.oddsratio_pooled_confint(alpha=alpha, method=method)
         clo_lcb, clo_ucb = self.logodds_pooled_confint(alpha=alpha, method=method)
+        cr_lcb, cr_ucb = self.riskratio_pooled_confint(alpha=alpha, method=method)
+        clr_lcb, clr_ucb = self.logriskratio_pooled_confint(alpha=alpha, method=method)
+        cd_lcb, cd_ucb = self.riskdiff_pooled_confint(alpha=alpha, method=method)
         headers = ["Estimate", "LCB", "UCB"]
-        stubs = ["Pooled odds", "Pooled log odds", "Pooled risk ratio", ""]
+        stubs = [
+            "Pooled odds",
+            "Pooled log odds",
+            "Pooled risk ratio",
+            "Pooled log risk ratio",
+            "Pooled risk difference",
+            "",
+        ]
         data = [
             [fmt(x) for x in [self.oddsratio_pooled, co_lcb, co_ucb]],
             [fmt(x) for x in [self.logodds_pooled, clo_lcb, clo_ucb]],
-            [fmt(x) for x in [self.riskratio_pooled, "", ""]],
+            [fmt(x) for x in [self.riskratio_pooled, cr_lcb, cr_ucb]],
+            [fmt(x) for x in [self.logriskratio_pooled, clr_lcb, clr_ucb]],
+            [fmt(x) for x in [self.riskdiff_pooled, cd_lcb, cd_ucb]],
             ["", "", ""],
         ]
         tab1 = iolib.SimpleTable(
@@ -1320,12 +1855,14 @@ class StratifiedTable:
         )
 
         headers = ["Statistic", "P-value", "   "]
-        stubs = ["Test of OR=1", "Test constant OR"]
+        stubs = ["Test of OR=1", "Test constant OR", "Test of risk_diff=0"]
         rslt1 = self.test_null_odds()
         rslt2 = self.test_equal_odds()
+        rslt3 = self.test_riskdiff_pooled()
         data = [
             [fmt(x) for x in [rslt1.statistic, rslt1.pvalue, "    "]],
             [fmt(x) for x in [rslt2.statistic, rslt2.pvalue, "    "]],
+            [fmt(x) for x in [rslt3.statistic, rslt3.pvalue, "    "]]
         ]
         tab2 = iolib.SimpleTable(data, headers, stubs, data_aligns="r")
         tab1.extend(tab2)
@@ -1361,7 +1898,14 @@ def mcnemar(table, exact=True, correction=True):
         test statistic for large sample sizes.
     correction : bool, optional
         If True, then a continuity correction is used for the chisquare
-        distribution (if exact is False.)
+        distribution (if exact is False.) The
+        correction is not applied if the two off-diagonal counts are equal.
+
+        .. versionchanged:: 0.16.0
+
+           The correction is no longer applied if the two off-diagonal counts
+           are equal. Previously the statistic was ``1 / (n1 + n2)`` for
+           equal counts, and ``inf`` with a p-value of 0 if both are 0.
 
     Returns
     -------
@@ -1376,20 +1920,26 @@ def mcnemar(table, exact=True, correction=True):
         * pvalue : float
             p-value of the null hypothesis of equal marginal distributions.
 
+    Raises
+    ------
+    ValueError
+        If the table is not a 2x2 table, if any cell count is negative or not
+        finite, or if ``exact`` is True and the off-diagonal counts do not
+        add up to an integer.
+
     Notes
     -----
     This is a special case of Cochran's Q test, and of the homogeneity
     test. The results when the chisquare distribution is used are
     identical, except for continuity correction.
+
+    If both off-diagonal counts are 0, there is nothing to test. The
+    statistic and the p-value are nan (0 / 0) if exact is False,
+    with or without the correction, and the p-value is 1 if exact is True.
     """
 
     table = _make_df_square(table)
-    table = np.asarray(table, dtype=np.float64)
-    if table.ndim != 2:
-        raise ValueError(
-            "mcnemar requires a two-dimensional contingency table, but the input has "
-            f"shape {table.shape}."
-        )
+    table = array_like(table, "table", shape=(None, None))
     if table.shape != (2, 2):
         raise ValueError(
             "mcnemar requires a 2x2 contingency table, but the input has "
@@ -1397,6 +1947,7 @@ def mcnemar(table, exact=True, correction=True):
             "SquareTable.symmetry (Bowker's test of symmetry), which "
             "generalizes McNemar's test to k x k tables."
         )
+    _check_cell_counts(table)
     n1, n2 = table[0, 1], table[1, 0]
 
     if exact:
@@ -1409,7 +1960,8 @@ def mcnemar(table, exact=True, correction=True):
         pvalue = stats.binom.cdf(statistic, int_sum, 0.5) * 2
         pvalue = np.minimum(pvalue, 1)  # limit to 1 if n1==n2
     else:
-        corr = int(correction)  # convert bool to 0 or 1
+        # no correction for equal counts, |n1 - n2| - 1 would be negative
+        corr = int(correction and n1 != n2)  # convert bool to 0 or 1
         statistic = (np.abs(n1 - n2) - corr) ** 2 / (1.0 * (n1 + n2))
         df = 1
         pvalue = stats.chi2.sf(statistic, df)
@@ -1439,6 +1991,7 @@ class CochransQResult(NamedTuple):
     df: int
 
 
+@_returns_python_scalars
 def cochrans_q(x, return_object=None):
     """
     Cochran's Q test for identical binomial proportions
@@ -1457,7 +2010,7 @@ def cochrans_q(x, return_object=None):
         .. deprecated:: 0.15.0
 
             ``return_object`` no longer affects the return value and will be
-            removed in statsmodels 0.16.0. Passing it raises a
+            removed in statsmodels 0.17.0. Passing it raises a
             ``FutureWarning``; simply stop passing it.
 
     Returns
@@ -1478,6 +2031,16 @@ def cochrans_q(x, return_object=None):
         attributes as the bunch that ``return_object=True`` returned. See
         :class:`~statsmodels.stats.contingency_tables.CochransQResult`.
 
+    Raises
+    ------
+    ValueError
+        If `x` has fewer than 2 columns.
+
+        .. versionchanged:: 0.16.0
+
+           Before, a single column gave a statistic and p-value of nan
+           with a RuntimeWarning.
+
     Notes
     -----
     Cochran's Q is a k-sample extension of the McNemar test. If there
@@ -1495,6 +2058,12 @@ def cochrans_q(x, return_object=None):
     The Null hypothesis of the test is that all treatments have the
     same effect.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     https://en.wikipedia.org/wiki/Cochran_test
@@ -1503,18 +2072,23 @@ def cochrans_q(x, return_object=None):
     if return_object is not None:
         warnings.warn(
             "The return_object keyword of cochrans_q no longer changes the "
-            "return value and will be removed in statsmodels 0.16.0. "
+            "return value and will be removed in statsmodels 0.17.0. "
             "cochrans_q now always returns a CochransQResult, which unpacks "
             "as (statistic, pvalue, df) and also exposes .statistic, "
             ".pvalue and .df. Stop passing return_object to silence this "
             "warning.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
-    x = np.asarray(x, dtype=np.float64)
+    x = array_like(x, "x")
     gruni = np.unique(x)
     N, k = x.shape
+    if k < 2:
+        raise ValueError(
+            "Cochran's Q test compares the proportions of at least 2 "
+            f"variables, x must have at least 2 columns, got {k}"
+        )
     count_row_success = (x == gruni[-1]).sum(1, float)
     count_col_success = (x == gruni[-1]).sum(0, float)
     count_row_ss = count_row_success.sum()

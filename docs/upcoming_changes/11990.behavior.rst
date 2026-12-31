@@ -1,0 +1,4 @@
+- ``HurdleCountModel`` with a pandas ``exog`` or a formula names its
+  parameters with the columns of ``exog``, with the prefix ``zm_`` for the
+  zero model, instead of ``x1, x2, ...`` and ``zm_x1, zm_x2, ...``. The
+  estimates are unchanged. :pr:`11990`

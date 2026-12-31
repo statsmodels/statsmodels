@@ -1,0 +1,3 @@
+- ``endog`` of the ``nile`` dataset (``statsmodels.datasets.nile.load()`` and
+  ``load_pandas()``) holds the 100 annual volumes, indexed by year. It was all
+  NaN. :pr:`12042`

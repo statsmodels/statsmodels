@@ -8,6 +8,7 @@ Author: Josef Perktold
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
+from scipy import optimize, special, stats
 
 from statsmodels.miscmodels.tmodel import TLinearModel
 from statsmodels.tools.testing import Holder
@@ -104,6 +105,17 @@ class CheckTLinearModelMixin:
         # assert_allclose(res1.resid, res2.loc_fit.residuals)
         # assert_allclose(res1.fittedvalues, res2.loc_fit.fitted_values)
 
+    def test_predict_exog(self):
+        res1 = self.res1
+        exog = add_constant(np.array([-0.05, 0.0, 0.1]))
+        k_vars = exog.shape[1]
+        assert_allclose(res1.predict(exog), exog @ res1.params[:k_vars], rtol=1e-12)
+        assert_allclose(
+            res1.model.predict(res1.params, exog=exog),
+            res1.params[0] + res1.params[1] * exog[:, 1],
+            rtol=1e-12,
+        )
+
     def test_formula(self):
         res1 = self.res1
         resf = self.resf
@@ -138,6 +150,16 @@ class CheckTLinearModelMixin:
         resf.f_test(contr)
 
 
+@pytest.mark.parametrize("fix_df", [False, 3])
+def test_no_print(capsys, fix_df):
+    # creating and fitting the model does not write to stdout
+    exog = add_constant(mm.CRSP)
+    mod = TLinearModel(mm.m_marietta, exog, fix_df=fix_df)
+    mod.fit(method="bfgs", disp=False)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+
+
 class TestTModel(CheckTLinearModelMixin):
 
     @classmethod
@@ -156,6 +178,18 @@ class TestTModel(CheckTLinearModelMixin):
         cls.res1 = res  # take from module scope temporarily
         cls.resf = resf
         cls.k_extra = 2
+
+    def test_loglike(self):
+        # log-likelihood of the t distribution with location exog @ beta
+        mod = self.res1.model
+        params = np.array([-0.005, 1.2, 4.0, 0.05])
+        loc = params[0] + params[1] * mm.CRSP
+        llobs = stats.t.logpdf(mm.m_marietta, params[2], loc=loc, scale=params[3])
+        assert_allclose(mod.nloglikeobs(params), -llobs, rtol=1e-12)
+        assert_allclose(mod.loglike(params), llobs.sum(), rtol=1e-12)
+        # the sign of the scale is ignored
+        params[3] *= -1
+        assert_allclose(mod.loglike(params), llobs.sum(), rtol=1e-12)
 
 
 class TestTModelFixed:
@@ -178,6 +212,32 @@ class TestTModelFixed:
         cls.resf = resf
         cls.k_extra = 1
 
+    def test_loglike(self):
+        # df is fixed at 3, the parameters are (const, slope, scale)
+        mod = self.res1.model
+        assert mod.exog_names == ["const", "x1", "scale"]
+        params = np.array([-0.005, 1.2, 0.05])
+        loc = params[0] + params[1] * mm.CRSP
+        llobs = stats.t.logpdf(mm.m_marietta, 3, loc=loc, scale=params[2])
+        assert_allclose(mod.loglike(params), llobs.sum(), rtol=1e-12)
+
+    def test_fit(self):
+        # direct maximization of the t log-likelihood with df = 3
+        def nloglike(params):
+            loc = params[0] + params[1] * mm.CRSP
+            return -stats.t.logpdf(mm.m_marietta, 3, loc=loc, scale=params[2]).sum()
+
+        res1 = self.res1
+        res_direct = optimize.minimize(
+            nloglike, [0.0, 1.0, 0.05], method="BFGS", options={"gtol": 1e-8}
+        )
+        # agreement limited by the convergence tolerance of both optimizers
+        assert_allclose(res1.params, res_direct.x, rtol=1e-4)
+        assert_allclose(res1.llf, -res_direct.fun, rtol=1e-9)
+        nobs = len(mm.m_marietta)
+        assert res1.df_resid == nobs - 3
+        assert_allclose(self.resf.params, res1.params, rtol=1e-4)
+
     @pytest.mark.smoke
     def test_smoke(self):  # TODO: break into well-scoped tests
         res1 = self.res1
@@ -192,3 +252,57 @@ class TestTModelFixed:
         resf.summary()
         resf.t_test(contr)
         resf.f_test(contr)
+
+
+# From R glmmTMB and hett::tlm, see results/generate_results_tmodel.R. The
+# parameters are const, slope, df (if estimated) and scale.
+RES_TMODEL_R = {
+    False: Holder(
+        params=[-0.00724859620892, 1.26373919153, 2.83721423432, 0.0502071744586],
+        bse=[0.00817314007687, 0.18959400952, 1.02068740552, 0.00750064186006],
+        llf=71.812923317,
+        tlm_bse=[0.00816679010293, 0.190152619499],
+        tlm_bse_log_scale2=0.261876267429,
+        tlm_dofse=1.17531698862,
+    ),
+    3: Holder(
+        params=[-0.00717827190236, 1.26709852746, 0.0508169679411],
+        bse=[0.00817650786186, 0.189121821489, 0.00640560377879],
+        llf=71.8010800941,
+        tlm_bse=[0.00820814867259, 0.191115597641],
+        tlm_bse_log_scale2=0.258198889747,
+        tlm_dofse=None,
+    ),
+}
+
+
+@pytest.mark.parametrize("fix_df", [False, 3])
+def test_compare_r(fix_df):
+    res2 = RES_TMODEL_R[fix_df]
+    exog = add_constant(mm.CRSP)
+    mod = TLinearModel(mm.m_marietta, exog, fix_df=fix_df)
+    res = mod.fit(method="bfgs", gtol=1e-6, disp=False)
+    assert_allclose(res.params, res2.params, rtol=1e-6)
+    assert_allclose(res.llf, res2.llf, rtol=1e-10)
+    # both from the observed information, here with a numerical Hessian
+    assert_allclose(res.bse, res2.bse, rtol=1e-6)
+
+    # tlm uses the expected information, which explains the difference of up
+    # to 15% to bse. Compute it at the estimates of the model.
+    df = 3 if fix_df else res.params[-2]
+    scale = res.params[-1]
+    nobs = len(mm.m_marietta)
+    cov_loc = scale**2 * (df + 3) / (df + 1) * np.linalg.inv(exog.T @ exog)
+    assert_allclose(np.sqrt(np.diag(cov_loc)), res2.tlm_bse, rtol=1e-6)
+    # tlm reports log(scale**2) for a given df
+    bse_log_scale2 = np.sqrt(2 * (df + 3) / (nobs * df))
+    assert_allclose(bse_log_scale2, res2.tlm_bse_log_scale2, rtol=1e-6)
+    if not fix_df:
+        info_df = (
+            special.polygamma(1, df / 2) / 4
+            - special.polygamma(1, (df + 1) / 2) / 4
+            - (df + 5) / (2 * df * (df + 1) * (df + 3))
+        )
+        # minus the part from the estimation of the scale
+        info_df -= 2 / (df * (df + 3) * (df + 1) ** 2)
+        assert_allclose(1 / np.sqrt(nobs * info_df), res2.tlm_dofse, rtol=1e-6)

@@ -1,0 +1,8 @@
+- :class:`~statsmodels.regression.recursive_ls.RecursiveLS` with
+  constraints centers ``centered_tss`` on the mean of ``endog``,
+  ``plot_cusum(alpha=0.1)`` uses the critical value 0.850, and
+  ``mse_model`` and ``mse_total`` do not count the constant. :pr:`11450`
+- ``RollingOLS.from_formula`` and ``RollingWLS.from_formula`` keep rows with
+  missing values with formulaic, as with patsy, and
+  ``RollingRegressionResults.info_criteria`` works for every criterion and
+  window. :pr:`11450`

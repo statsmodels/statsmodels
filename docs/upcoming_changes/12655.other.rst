@@ -1,0 +1,2 @@
+- The labels in ``influence_plot`` are no longer cut off at the right edge.
+  :pr:`12655`

@@ -1,0 +1,12 @@
+- ``OriginResults.el_test`` of ``ELOriginRegress`` and ``AFTResults.test_beta``
+  of ``emplikeAFT`` raise a ``ValueError`` unless ``param_nums`` holds distinct
+  positions of parameters that can be tested and ``b0_vals`` has one value for
+  each, and a ``TypeError`` for positions that are not integers. A position
+  that referred to the intercept in ``el_test``, such as -3 with two
+  regressors, tested the intercept, ``b0_vals=None`` returned ``nan``, and an
+  empty ``param_nums`` in ``test_beta`` returned a p-value of ``nan``.
+  ``test_beta`` raises a ``ValueError`` for a ``maxiter`` of 0 or less (a
+  ``TypeError`` if it is not an integer either) and for an ``ftol`` of ``nan``
+  or ``inf``, which returned an infinite statistic, and ``emplikeAFT`` for
+  ``censors`` with values other than 0 and 1 and for ``endog`` or ``censors``
+  without one value for each row of ``exog``. :pr:`12223`

@@ -8,8 +8,10 @@ TODO:
 """
 
 import numpy as np
-from numpy.testing import assert_array_almost_equal
+from numpy.testing import assert_allclose, assert_array_almost_equal
+import pytest
 
+from statsmodels.multivariate.pca import PCA
 from statsmodels.multivariate.tests.results.datamlw import (
     data,
     princomp1,
@@ -17,6 +19,27 @@ from statsmodels.multivariate.tests.results.datamlw import (
     princomp3,
 )
 from statsmodels.sandbox.tools import pca, pcasvd
+
+pytestmark = pytest.mark.filterwarnings(
+    r"ignore:statsmodels\.sandbox\.tools\.tools_pca\.(pca|pcasvd) is "
+    "deprecated:FutureWarning"
+)
+
+
+@pytest.mark.parametrize(
+    "name, func, method", [("pca", pca, "eig"), ("pcasvd", pcasvd, "svd")]
+)
+def test_deprecated(name, func, method):
+    x = data.xo / 1000.0
+    with pytest.warns(
+        FutureWarning, match=rf"statsmodels\.sandbox\.tools\.tools_pca\.{name} is"
+    ) as rec:
+        xreduced, _, evals, _ = func(x, keepdim=2)
+    assert rec[0].filename == __file__
+    # the replacement named in the message gives the same values
+    pc = PCA(x, ncomp=2, standardize=False, normalize=False, method=method)
+    assert_allclose(pc.eigenvals[:2] / (x.shape[0] - 1), evals.real, rtol=1e-12)
+    assert_allclose(pc.projection, xreduced.real, rtol=1e-10)
 
 
 def check_pca_princomp(pcares, princomp):

@@ -1,0 +1,4 @@
+- Passing a bool as ``bw`` to the asymmetric kernel density estimators in
+  ``statsmodels.nonparametric.kernels_asymmetric`` is deprecated. It gives a
+  ``FutureWarning`` and is used as a float, and will raise a ``TypeError``
+  after statsmodels 0.18 is released. :pr:`11862`

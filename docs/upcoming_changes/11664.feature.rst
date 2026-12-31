@@ -1,0 +1,6 @@
+- :meth:`~statsmodels.multivariate.multivariate_ols.MultivariateLS.fit` has
+  a new keyword ``use_endog_names``. With ``True``, the columns of
+  ``params``, ``bse``, ``tvalues`` and ``pvalues`` for pandas data, and of a
+  DataFrame returned by ``predict``, are the endog names, as for ``resid``,
+  ``fittedvalues``, ``conf_int`` and ``cov_params``. ``False`` keeps the
+  columns ``0, 1, ..., k_endog - 1``. :pr:`11664`

@@ -6,14 +6,17 @@ Hamilton, J. D. (2018). Why You Should Never Use the Hodrick-Prescott Filter.
 Review of Economics and Statistics, 100(5), 831-843.
 """
 
+from pathlib import Path
 
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 
+from statsmodels.datasets import macrodata
 from statsmodels.tsa.filters.filtertools import CycleTrendResult
 from statsmodels.tsa.filters.hamilton_filter import hamilton_filter
+from statsmodels.tsa.tests._contract import SERIES_FORMS, series_forms
 
 # ---------------------------------------------------------------------------
 # DGP helpers
@@ -197,6 +200,7 @@ def test_raises_too_short():
         hamilton_filter(np.ones(5), h=8, p=4)
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 @pytest.mark.parametrize("h", [3, 7])
 @pytest.mark.parametrize("p", [2, 5, 7, 11])
 def test_minimum_length_works(h, p):
@@ -309,3 +313,38 @@ def test_hamilton_filter_2d(use_pandas):
     assert_allclose(trend[:, 0], trend[:, 1])
     assert not np.allclose(cycle[:, 0], cycle[:, 2])
     assert not np.allclose(trend[:, 0], trend[:, 2])
+
+
+@pytest.mark.parametrize("form", SERIES_FORMS + ("int",))
+def test_hamilton_filter_input_forms(form):
+    # x is documented as array_like: every form of a 1-d series gives the
+    # values of the ndarray, and pandas input keeps its index
+    x = _QUARTERLY[:80].cumsum()
+    forms = series_forms(x)
+    forms["int"] = np.round(10 * x).astype(np.int64)
+    x_form = forms[form]
+    res = hamilton_filter(x_form, h=8, p=4)
+    expected = hamilton_filter(np.asarray(x_form, dtype=float).squeeze(), h=8, p=4)
+    for actual, desired in zip(res, expected, strict=True):
+        assert_allclose(np.asarray(actual).squeeze(), desired, rtol=1e-10)
+        if isinstance(x_form, (pd.Series, pd.DataFrame)):
+            assert type(actual) is type(x_form)
+            pd.testing.assert_index_equal(actual.index, x_form.index)
+        else:
+            assert isinstance(actual, np.ndarray)
+            assert actual.ndim == np.ndim(x_form)
+
+
+@pytest.mark.parametrize("h, p", [(8, 4), (4, 2), (12, 6)])
+def test_hamilton_filter_r_reference(h, p):
+    # neverhpfilter::yth_filter, written by generate_results_stattools.R in
+    # tsa/tests/results
+    results = Path(__file__).parents[2] / "tests" / "results"
+    frame = pd.read_csv(results / "results_stattools_r.csv")
+    frame = frame[(frame["func"] == "hamilton") & (frame["case"] == f"{h}|{p}")]
+    x = 100 * np.log(macrodata.load_pandas().data["realgdp"][:80])
+    res = hamilton_filter(x, h=h, p=p)
+    for name in ("trend", "cycle"):
+        expected = frame.loc[frame["name"] == name, "value"]
+        # atol: cycle is a difference of values near 800
+        assert_allclose(getattr(res, name), expected, rtol=1e-10, atol=1e-9)

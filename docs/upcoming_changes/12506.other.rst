@@ -1,0 +1,5 @@
+- ``drop_missing`` accepts a DataFrame with a nullable dtype that holds missing
+  values, and a scalar ``y``. Both raised an error. :pr:`12506`
+- ``StepFunction`` ignores the case of ``side``. ``"Left"`` was accepted and
+  raised a ``ValueError`` when the function was evaluated. A ``side`` that is
+  not a string raises a ``TypeError``. :pr:`12506`

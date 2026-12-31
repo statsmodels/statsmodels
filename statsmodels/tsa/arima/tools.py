@@ -38,6 +38,8 @@ def standardize_lag_order(order, title=None):
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.tsa.arima.tools import standardize_lag_order
     >>> standardize_lag_order(3)
     3
     >>> standardize_lag_order(np.arange(1, 4))
@@ -94,7 +96,7 @@ def standardize_lag_order(order, title=None):
             order = 0
         # If we actually were given consecutive lag orders, just use integer
         elif np.all(order == np.arange(1, len(order) + 1)):
-            order = order[-1]
+            order = int(order[-1])
         # Otherwise, convert to list
         else:
             order = order.tolist()

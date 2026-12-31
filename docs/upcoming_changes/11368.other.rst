@@ -1,0 +1,6 @@
+- ``grouputils.combine_indices`` returns a 1-d inverse for 2-d
+  or tuple groups with NumPy 2; it had shape ``(nobs, 1)``, which
+  made ``Group.counts``, ``group_demean`` and the sparse
+  ``dummy`` of such groups raise. It builds the labels of 1-d
+  groups from the whole values; strings were split into
+  characters and integers raised. :pr:`11368`

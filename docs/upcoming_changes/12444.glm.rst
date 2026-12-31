@@ -1,0 +1,3 @@
+- ``NegativeBinomialP`` and ``GeneralizedPoisson`` convert a NumPy integer
+  ``p`` to a Python int. A uint8 ``p`` of 2 wrapped around in ``2 - p``, which
+  gave NaN standard errors or a wrong dispersion parameter. :pr:`12444`

@@ -1,0 +1,7 @@
+- Complex data whose imaginary part is exactly 0 are used as real data, as
+  float32 for complex64 and float64 for complex128, without a warning. This
+  applies to the data of models other than state space models and to every
+  function that deprecates complex data. Results that were complex, or
+  raised, are now those of the real data: for example, the ``f_pvalue`` and
+  ``summary()`` of ``OLS`` raised a ``TypeError``, and ``group_sums`` raised
+  for complex data. :pr:`12242`

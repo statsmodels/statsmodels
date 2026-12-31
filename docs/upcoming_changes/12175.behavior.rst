@@ -1,0 +1,13 @@
+- The rows of ``Description.frame`` and ``Description.numeric`` follow the
+  order of ``stats`` also when ``stats`` has no "percentiles". :pr:`12175`
+- "distinct", "top" and "freq" of ``Description`` and ``describe`` ignore
+  unused categories of a categorical column; they were counted, with a
+  frequency of 0. :pr:`12175`
+- ``Description.summary`` prints bool categories as True and False instead of 1
+  and 0. :pr:`12175`
+- ``sign_test`` raises ValueError for data with more than one column; it pooled
+  the columns. :pr:`12175`
+- ``distance_correlation``, and the distance correlation of
+  ``distance_statistics``, is 0 for constant ``x`` or ``y``, as defined by
+  Szekely, Rizzo and Bakirov (2007); it was nan with a RuntimeWarning.
+  :pr:`12175`

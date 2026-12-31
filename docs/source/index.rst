@@ -16,7 +16,7 @@ statsmodels documentation
    | `Source Repository <https://github.com/statsmodels/statsmodels/>`__
    | `Issues & Ideas <https://github.com/statsmodels/statsmodels/issues>`__
    | `Q&A Support <https://stackoverflow.com/questions/tagged/statsmodels>`__
-   | `Mailing List <https://groups.google.com/forum/?hl=en#!forum/pystatsmodels>`__
+   | `Mailing List <https://groups.google.com/g/pystatsmodels>`__
    | `DOI <https://doi.org/10.5281/zenodo.593847>`__
 
 .. container:: sm-landing-summary

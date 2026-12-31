@@ -1,0 +1,4 @@
+- Correct the docstrings of ``DistributedModel``: ``partitions`` is an int,
+  the exog array is the second element of each tuple of ``data_generator``,
+  and ``fit`` with the default estimation method needs ``alpha`` in
+  ``fit_kwds``. :pr:`12071`

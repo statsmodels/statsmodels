@@ -1,0 +1,3 @@
+- ``t_test``, ``wald_test`` and ``f_test`` work for the results of
+  ``ConditionalMNLogit``, and so does ``conf_int`` with pandas data. They
+  raised a ValueError. :pr:`12629`

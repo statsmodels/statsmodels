@@ -1,0 +1,5 @@
+- ``Summary`` of ``statsmodels.iolib.summary2`` formats each table
+  with its own ``float_format``, so the ``float_format`` passed to
+  ``summary2`` of a results instance is used for the parameter
+  table. It was ignored, and every table used the format of the
+  first one. :pr:`11462`

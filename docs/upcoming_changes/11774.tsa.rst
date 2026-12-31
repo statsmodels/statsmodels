@@ -1,0 +1,17 @@
+- State space models: with ``filter_collapsed=True``,
+  complex-step derivatives of the loglikelihood, used by default
+  for the covariance of the parameters, were zero with respect to
+  the measurement variances and wrong with respect to the
+  loadings, so that every covariance type gave wrong standard
+  errors (by orders of magnitude with ``"opg"``) and
+  ``fit(method="bfgs")`` stopped far from the maximum. The
+  collapse is now left out under complex-step differentiation.
+  :pr:`11774`
+- State space models: complex-step derivatives of the
+  loglikelihood stopped changing once the Kalman filter reached
+  its steady state, before the derivatives themselves had
+  converged, so that scores and standard errors of models whose
+  derivatives converge slowly were off (by up to 2% in the score
+  of a local level model). The steady state is no longer used
+  under complex-step differentiation; standard errors of typical
+  models change by less than 1e-7 (relative). :pr:`11774`

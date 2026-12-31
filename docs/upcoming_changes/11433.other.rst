@@ -1,0 +1,5 @@
+- ``csv2st`` of ``statsmodels.iolib.table`` accepts ``stubs``
+  given as a sequence of strings, as documented, which raised
+  ``UnboundLocalError``, and NumPy booleans as ``headers`` and
+  ``stubs``. A ``headers`` or ``stubs`` that is neither a bool
+  nor a sequence raises ``TypeError``. :pr:`11433`

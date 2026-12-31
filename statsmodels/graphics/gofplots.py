@@ -1,4 +1,7 @@
 from statsmodels.compat.python import lzip
+from statsmodels.compat.scipy import _mquantiles
+
+import warnings
 
 import numpy as np
 from scipy import stats
@@ -6,8 +9,9 @@ from scipy import stats
 from statsmodels.distributions import ECDF
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import string_like
 
 from . import utils
 
@@ -24,7 +28,14 @@ class ProbPlot:
     Parameters
     ----------
     data : array_like
-        A 1d data array.
+        A 1d data array. NaN values are ignored: only the other values are
+        used, and `nobs` is their number.
+
+        .. versionchanged:: 0.16.0
+           A list is accepted and a single column is treated as a 1d array.
+           Data with more than one column raise a ValueError.
+           NaN values are ignored; previously they were kept as the largest
+           values and counted in `nobs`.
     dist : callable, optional
         Compare x against dist. A scipy.stats or statsmodels distribution. The
         default is scipy.stats.distributions.norm (a standard normal). Can be
@@ -44,7 +55,7 @@ class ProbPlot:
     a : float, optional
         Offset for the plotting position of an expected order statistic, for
         example. The plotting positions are given by
-        (i - a)/(nobs - 2*a + 1) for i in range(0,nobs+1).
+        (i - a)/(nobs - 2*a + 1) for i in range(1, nobs + 1).
     loc : float, optional
         Location parameter for dist. Cannot be used if dist is a SciPy frozen
         distribution.
@@ -65,8 +76,9 @@ class ProbPlot:
         The sorted `data`, standardized if `fit` is True.
     sample_percentiles : ndarray
         The percentiles corresponding to `sample_quantiles` given `dist`.
-    fit_params : ndarray
-        The shape, location, and scale parameters used for `dist`.
+    fit_params : ndarray or tuple
+        The shape, location, and scale parameters used for `dist`. This is the
+        tuple returned by `dist.fit` if `fit` is True and an ndarray otherwise.
 
     See Also
     --------
@@ -139,8 +151,9 @@ class ProbPlot:
 
     >>> # example 5
     >>> import numpy as np
-    >>> x = np.random.normal(loc=8.25, scale=2.75, size=37)
-    >>> y = np.random.normal(loc=8.75, scale=3.25, size=37)
+    >>> rng = np.random.default_rng(12345)
+    >>> x = rng.normal(loc=8.25, scale=2.75, size=37)
+    >>> y = rng.normal(loc=8.75, scale=3.25, size=37)
     >>> pp_x = sm.ProbPlot(x, fit=True)
     >>> pp_y = sm.ProbPlot(y, fit=True)
     >>> fig = pp_x.qqplot(line="45", other=pp_y)
@@ -152,8 +165,8 @@ class ProbPlot:
     size of the first by interpolation
 
     >>> # example 6
-    >>> x = np.random.normal(loc=8.25, scale=2.75, size=37)
-    >>> y = np.random.normal(loc=8.75, scale=3.25, size=57)
+    >>> x = rng.normal(loc=8.25, scale=2.75, size=37)
+    >>> y = rng.normal(loc=8.75, scale=3.25, size=57)
     >>> pp_x = sm.ProbPlot(x, fit=True)
     >>> pp_y = sm.ProbPlot(y, fit=True)
     >>> fig = pp_x.qqplot(line="45", other=pp_y)
@@ -163,18 +176,19 @@ class ProbPlot:
 
     In ppplot, sample size of `other` and the first can be different. `other`
     will be used to estimate an empirical cumulative distribution function
-    (ECDF). ECDF(x) will be plotted against p(x)=0.5/n, 1.5/n, ..., (n-0.5)/n
-    where x are sorted samples from the first.
+    (ECDF). ECDF(x) will be plotted against the plotting positions
+    p(x)=1/(n+1), 2/(n+1), ..., n/(n+1) (for the default `a`) where x are
+    sorted samples from the first.
 
     >>> # example 7
-    >>> x = np.random.normal(loc=8.25, scale=2.75, size=37)
-    >>> y = np.random.normal(loc=8.75, scale=3.25, size=57)
+    >>> x = rng.normal(loc=8.25, scale=2.75, size=37)
+    >>> y = rng.normal(loc=8.75, scale=3.25, size=57)
     >>> pp_x = sm.ProbPlot(x, fit=True)
     >>> pp_y = sm.ProbPlot(y, fit=True)
-    >>> pp_y.ppplot(line="45", other=pp_x)
-    >>> plt.title("Ex. 7A- ppplot - compare two sample sets, other=pp_x")
-    >>> pp_x.ppplot(line="45", other=pp_y)
-    >>> plt.title("Ex. 7B- ppplot - compare two sample sets, other=pp_y")
+    >>> fig = pp_y.ppplot(line="45", other=pp_x)
+    >>> h = plt.title("Ex. 7A- ppplot - compare two sample sets, other=pp_x")
+    >>> fig = pp_x.ppplot(line="45", other=pp_y)
+    >>> h = plt.title("Ex. 7B- ppplot - compare two sample sets, other=pp_y")
     >>> plt.show()
 
     The following plot displays some options, follow the link to see the
@@ -194,6 +208,9 @@ class ProbPlot:
         scale=1,
     ):
 
+        data = array_like(data, "data", ndim=1)
+        # missing values are ignored, as in R's qqnorm
+        data = data[~np.isnan(data)]
         self.data = data
         self.a = a
         self.nobs = data.shape[0]
@@ -291,7 +308,7 @@ class ProbPlot:
     @cache_readonly
     def sample_quantiles(self):
         """Sample quantiles"""
-        if self.fit and self.loc != 0 and self.scale != 1:
+        if self.fit:
             return (self.sorted_data - self.loc) / self.scale
         else:
             return self.sorted_data
@@ -300,7 +317,8 @@ class ProbPlot:
     def sample_percentiles(self):
         """Sample percentiles"""
         _check_for(self.dist, "cdf")
-        if self._is_frozen:
+        if self._is_frozen or not self.fit:
+            # dist includes loc and scale, which standardize the data
             return self.dist.cdf(self.sorted_data)
         quantiles = (self.sorted_data - self.fit_params[-2]) / self.fit_params[-1]
         return self.dist.cdf(quantiles)
@@ -336,14 +354,22 @@ class ProbPlot:
             - "q": A line is fit through the quartiles.
             - None: by default no reference line is added to the plot.
 
+            .. deprecated:: 0.16.0
+               The "s" and "q" lines are lines for the quantiles of a Q-Q
+               plot and are not reference lines for probabilities. Using
+               them in `ppplot` is deprecated and will raise a ValueError
+               after statsmodels 0.18 is released.
+
         other : ProbPlot, array_like, or None, optional
             If provided, ECDF(x) will be plotted against p(x) where x are
             sorted samples from `self`. ECDF is an empirical cumulative
             distribution function estimated from `other` and
-            p(x) = 0.5/n, 1.5/n, ..., (n-0.5)/n where n is the number of
-            samples in `self`. If an array-object is provided, it will be
-            turned into a `ProbPlot` instance using default parameters. If
-            not provided (default), `self.dist(x)` is plotted against p(x).
+            p(x) = (i - a)/(n - 2*a + 1) for i in range(1, n + 1), where n is
+            the number of samples in `self` and `a` is set when `self` is
+            created (p(x) = 1/(n+1), ..., n/(n+1) for the default a=0). If an
+            array-object is provided, it will be turned into a `ProbPlot`
+            instance using default parameters. If not provided (default),
+            `self.dist(x)` is plotted against p(x).
 
         ax : AxesSubplot, optional
             If given, this subplot is used to plot in instead of a new figure
@@ -357,6 +383,15 @@ class ProbPlot:
             If `ax` is None, the created figure.  Otherwise the figure to which
             `ax` is connected.
         """
+        if line in ("s", "q"):
+            warnings.warn(
+                f'line="{line}" is not a reference line for a P-P plot, it '
+                "is the line of a Q-Q plot drawn on probabilities. It is "
+                "deprecated and will raise a ValueError after statsmodels 0.18 "
+                'is released. Use line="45" or line="r".',
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         if other is not None:
             check_other = isinstance(other, ProbPlot)
             if not check_other:
@@ -470,7 +505,7 @@ class ProbPlot:
                 # Use quantiles of the smaller set and interpolate quantiles of
                 # the larger data set
                 p = plotting_pos(self.nobs, self.a)
-                s_other = stats.mstats.mquantiles(s_other, p)
+                s_other = _mquantiles(s_other, p)
             fig, ax = _do_plot(
                 s_other, s_self, self.dist, ax=ax, line=line, **plotkwargs
             )
@@ -609,7 +644,13 @@ def qqplot(
     Parameters
     ----------
     data : array_like
-        A 1d data array.
+        A 1d data array. NaN values are ignored.
+
+        .. versionchanged:: 0.16.0
+           A list is accepted and a single column is treated as a 1d array.
+           Data with more than one column raise a ValueError.
+           NaN values are ignored; previously they were kept as the largest
+           values and counted in the number of observations.
     dist : callable, optional
         Comparison distribution. The default is
         scipy.stats.distributions.norm (a standard normal).
@@ -619,7 +660,7 @@ def qqplot(
     a : float, optional
         Offset for the plotting position of an expected order statistic, for
         example. The plotting positions are given by (i - a)/(nobs - 2*a + 1)
-        for i in range(0,nobs+1).
+        for i in range(1, nobs + 1).
     loc : float, optional
         Location parameter for dist.
     scale : float, optional
@@ -763,17 +804,21 @@ def qqplot_2samples(
        `ProbPlot` instance if fine-grained control is needed in the computation
        of the quantiles.
 
+    .. versionchanged:: 0.16.0
+       NaN values in `data1` and `data2` are ignored, as in `ProbPlot`.
+
     Examples
     --------
     >>> import statsmodels.api as sm
     >>> import numpy as np
     >>> import matplotlib.pyplot as plt
     >>> from statsmodels.graphics.gofplots import qqplot_2samples
-    >>> x = np.random.normal(loc=8.5, scale=2.5, size=37)
-    >>> y = np.random.normal(loc=8.0, scale=3.0, size=37)
+    >>> rng = np.random.default_rng(12345)
+    >>> x = rng.normal(loc=8.5, scale=2.5, size=37)
+    >>> y = rng.normal(loc=8.0, scale=3.0, size=37)
     >>> pp_x = sm.ProbPlot(x)
     >>> pp_y = sm.ProbPlot(y)
-    >>> qqplot_2samples(pp_x, pp_y)
+    >>> fig = qqplot_2samples(pp_x, pp_y)
     >>> plt.show()
 
     .. plot:: plots/graphics_gofplots_qqplot_2samples.py
@@ -837,6 +882,12 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
     -----
     There is no return value. The line is plotted on the given `ax`.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``x`` or ``y`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     Import the food expenditure dataset.  Plot annual food expenditure on x-axis
@@ -849,12 +900,12 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
     >>> from statsmodels.graphics.gofplots import qqline
 
     >>> foodexp = sm.datasets.engel.load()
-    >>> x = foodexp.exog
-    >>> y = foodexp.endog
+    >>> x = foodexp.data["foodexp"]
+    >>> y = foodexp.data["income"]
     >>> ax = plt.subplot(111)
-    >>> plt.scatter(x, y)
-    >>> ax.set_xlabel(foodexp.exog_name[0])
-    >>> ax.set_ylabel(foodexp.endog_name)
+    >>> points = plt.scatter(x, y)
+    >>> xlabel = ax.set_xlabel("foodexp")
+    >>> ylabel = ax.set_ylabel("income")
     >>> qqline(ax, "r", x, y)
     >>> plt.show()
 
@@ -862,7 +913,7 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
     """
     line = string_like(line, "line", options=("45", "r", "s", "q"), lower=False)
     lineoptions = lineoptions.copy()
-    for ls in ("-", "--", "-.", ":"):
+    for ls in ("--", "-.", "-", ":"):
         if ls in fmt:
             lineoptions.setdefault("linestyle", ls)
             fmt = fmt.replace(ls, "")
@@ -911,8 +962,8 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
         return  # does this have any side effects?
     if x is None or y is None:
         raise ValueError("If line is not 45, x and y cannot be None.")
-    x = np.array(x)
-    y = np.array(y)
+    x = array_like(x, "x")
+    y = array_like(y, "y")
     if line == "r":
         # could use ax.lines[0].get_xdata(), get_ydata(),
         # but don't know axes are "clean"
@@ -1065,10 +1116,7 @@ def _do_plot(x, y, dist=None, line=None, ax=None, fmt="b", step=False, **kwargs)
     else:
         ax.plot(*args, **plot_style)
     if line:
-        if line not in ["r", "q", "45", "s"]:
-            msg = f"{line} option for line not understood"
-            raise ValueError(msg)
-
+        line = string_like(line, "line", options=("r", "q", "45", "s"), lower=False)
         qqline(ax, line, x=x, y=y, dist=dist)
 
     return fig, ax

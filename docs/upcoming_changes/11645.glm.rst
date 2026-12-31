@@ -1,0 +1,4 @@
+- :class:`~statsmodels.miscmodels.ordinal_model.OrderedModel` accepts a
+  pandas Series of string labels, with object or string dtype, as ``endog``
+  and keeps its index and name. It raised "Pandas data cast to numpy dtype
+  of object". :pr:`11645`

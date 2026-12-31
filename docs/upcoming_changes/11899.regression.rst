@@ -1,0 +1,4 @@
+- The centered weight matrix of ``GMM``, the default, subtracted the mean of
+  all moment conditions instead of the mean of each, so the estimates after
+  the first step, the standard errors and the J statistic of overidentified
+  models were wrong. :pr:`11899`

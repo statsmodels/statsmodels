@@ -1,0 +1,6 @@
+- The deprecations scheduled for 0.16 and 0.17 complete one release later, since
+  the release after 0.15.0 is 0.16.0 instead of 0.15.1: those that named 0.17
+  now name 0.18, and those that named 0.16, which first warned in 0.15.0, now
+  name 0.17. The GLM link aliases and ``cochrans_q``, ``mcnemar`` and
+  ``symmetry_bowker`` in ``statsmodels.sandbox.stats.runs``, deprecated since
+  0.14, remain due. :pr:`11327`

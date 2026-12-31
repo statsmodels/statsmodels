@@ -1,0 +1,6 @@
+- ``cov_hc2`` and ``cov_hc3`` in ``statsmodels.stats.sandwich_covariance`` now
+  use the weighted residuals ``results.wresid`` for WLS and GLS results, so
+  that they agree with ``RegressionResults.cov_HC2`` and ``cov_HC3``. They
+  used the unweighted residuals before, which gave different standard errors,
+  and raised a ``ValueError`` for GLSAR results. Results for OLS are not
+  changed. :pr:`11494`

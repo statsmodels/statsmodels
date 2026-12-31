@@ -1,0 +1,4 @@
+- The ``"flatkernel"`` weight matrix of ``GMM`` added the lagged
+  autocovariances of the moment conditions without their transposes, so it was
+  not symmetric and not the truncated kernel estimator of the long-run
+  covariance. :pr:`11900`

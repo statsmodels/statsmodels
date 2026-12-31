@@ -1,0 +1,4 @@
+- ``AFTResults.params`` of ``emplikeAFT`` is an array, as in every other
+  results class; it was a method. Calling it returns a copy and warns with a
+  ``FutureWarning``, and will raise a ``TypeError`` after statsmodels 0.18 is
+  released. :issue:`3629`, :pr:`12109`

@@ -1,0 +1,9 @@
+- ``mixture_rvs``, ``MixtureDistribution.rvs`` and ``mv_mixture_rvs`` with an
+  integer or an array of integers as ``rng`` seed one generator, which chooses
+  the components and draws from all of them. The components used to get the
+  same seed each, so they were drawn from the same standard random numbers and
+  were not independent; the samples for a given integer ``rng`` change. An
+  array of integers raised a ValueError in ``mixture_rvs``. With ``rng=None``
+  the values came from the global ``RandomState`` of numpy and now come from a
+  new ``Generator``. A ``Generator`` or ``RandomState`` instance gives the
+  samples as before. :pr:`11994`

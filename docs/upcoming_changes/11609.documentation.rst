@@ -1,0 +1,8 @@
+- Correct the docstrings of :class:`~statsmodels.othermod.betareg.BetaModel`:
+  the ``params`` of the log-likelihood and derivative methods are array_like,
+  ``predict`` lists the accepted values of ``which``, ``fit`` documents
+  ``cov_type="eim"`` for the covariance from the expected information
+  matrix, ``score_hessian_factor`` explains the sign of the hessian factors,
+  and the examples import ``Identity`` from
+  ``statsmodels.genmod.families.links``, where the old import failed, and use
+  ``exog_precision_formula``. :pr:`11609`

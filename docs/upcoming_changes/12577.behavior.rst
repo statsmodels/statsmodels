@@ -1,0 +1,6 @@
+- ``get_margeff`` of the truncated count models ``TruncatedLFPoisson``,
+  ``TruncatedLFNegativeBinomialP`` and ``TruncatedLFGeneralizedPoisson``
+  raises a ``NotImplementedError``. It returned the coefficients times the
+  mean of the truncated distribution, which are not its marginal effects.
+  ``HurdleCountModel`` raises the same error, where it raised an
+  ``IndexError``. :pr:`12577`

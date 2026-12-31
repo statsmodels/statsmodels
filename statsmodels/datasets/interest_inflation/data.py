@@ -17,9 +17,10 @@ inflation rate 1972Q2 - 1998Q4
 
 
 NOTE = """::
+
     Number of Observations - 107
 
-    Number of Variables - 2
+    Number of Variables - 4
 
     Variable name definitions::
 
@@ -28,9 +29,6 @@ NOTE = """::
         Dp        - Delta log gdp deflator
         R         - nominal long term interest rate
 """
-
-variable_names = ["Dp", "R"]
-first_season = 1  # 1 stands for: first observation in Q2 (0 would mean Q1)
 
 
 def load():
@@ -41,6 +39,11 @@ def load():
     -------
     Dataset
         A `Dataset` instance with ``data`` and ``names`` attributes.
+
+        .. versionchanged:: 0.16.0
+
+           ``names`` is a list of str, as for the other datasets. It was a
+           pandas Index.
 
     Notes
     -----
@@ -59,13 +62,18 @@ def load_pandas():
     Dataset
         A `Dataset` instance with ``data`` and ``names`` attributes.
 
+        .. versionchanged:: 0.16.0
+
+           ``names`` is a list of str, as for the other datasets. It was a
+           pandas Index.
+
     Notes
     -----
     The interest_inflation Dataset instance does not contain endog and exog
     attributes.
     """
     data = _get_data()
-    names = data.columns
+    names = list(data.columns)
     dataset = du.Dataset(data=data, names=names)
     return dataset
 

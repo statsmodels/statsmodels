@@ -1,0 +1,5 @@
+- A covariate name cut at the first ``[``, such as ``C(s)`` for ``C(s)[T.m]``, as
+  a key of ``exog_values`` in ``NominalGEEResults.plot_distribution`` gives a
+  ``FutureWarning`` if one covariate has it. It will raise a ``ValueError``
+  after statsmodels 0.18 is released. Use the full name.
+  :issue:`12623`, :pr:`12624`

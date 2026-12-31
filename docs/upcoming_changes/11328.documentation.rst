@@ -1,0 +1,4 @@
+- State in the ``cov_type`` entry of :meth:`~statsmodels.genmod.generalized_linear_model.GLM.fit`
+  which information matrix the robust covariances use as the bread: the
+  observed information, or the expected information with
+  ``optim_hessian="eim"`` and a method other than ``"IRLS"``. :pr:`11328`

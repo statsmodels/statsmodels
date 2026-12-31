@@ -1,0 +1,2 @@
+- ``statsmodels.formula.api.theilgls`` creates a ``TheilGLS`` model from a
+  formula and a DataFrame, like the other model functions of the formula API. :pr:`12364`

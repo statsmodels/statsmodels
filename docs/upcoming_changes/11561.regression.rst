@@ -1,0 +1,3 @@
+- ``GLSAR`` raises ``ValueError`` for a negative order, ``yule_walker``
+  raises for a non-positive ``df`` (``df=0`` was treated as ``None``), and
+  the summary2 notes no longer contain runs of spaces. :pr:`11561`

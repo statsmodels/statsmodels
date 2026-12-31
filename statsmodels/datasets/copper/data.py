@@ -34,7 +34,8 @@ Variable name definitions::
     COPPERPRICE - Constant dollar adjusted price of copper
     INCOMEINDEX - An index of real per capita income (base 1970)
     ALUMPRICE - The price of aluminum
-    INVENTORYINDEX - A measure of annual manufacturer inventory trend
+    INVENTORYINDEX - A measure of annual manufacturer inventory trend,
+                     rounded to two decimals
     TIME - A time trend
 
 Years are included in the data file though not returned by load.

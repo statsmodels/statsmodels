@@ -1,0 +1,3 @@
+- ``ConditionalLogit`` and ``ConditionalPoisson`` accept lists and tuples as
+  ``endog``, ``exog``, ``groups`` and ``offset``, as documented, and
+  ``offset=None``. They raised an ``AttributeError``. :pr:`11968`

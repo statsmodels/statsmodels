@@ -410,6 +410,33 @@ class TestTostp2(CheckTostMixin):
         cls.res1.pvalue = res[0]
 
 
+@pytest.mark.parametrize("container", [list, tuple])
+def test_ttost_paired_list(container):
+    # lists and tuples raised TypeError in x1 - x2
+    from scipy import stats
+
+    x, y = clinic[:15, 3], clinic[15:, 3]
+    res = smws.ttost_paired(container(x), container(y), -0.6, 0.6)
+    assert_almost_equal(res[0], tost_clinic_paired.p_value, decimal=13)
+    # the two one-sided paired t-tests
+    tt1 = stats.ttest_1samp(x - y, -0.6, alternative="greater")
+    tt2 = stats.ttest_1samp(x - y, 0.6, alternative="less")
+    assert_almost_equal(res[1], (tt1[0], tt1[1], 14), decimal=12)
+    assert_almost_equal(res[2], (tt2[0], tt2[1], 14), decimal=12)
+    # one list is enough to pair by position
+    res2 = smws.ttost_paired(container(x), y, -0.6, 0.6)
+    assert_almost_equal(res2[0], tost_clinic_paired.p_value, decimal=13)
+
+    # Series are paired by their index
+    import pandas as pd
+
+    index = np.arange(15)
+    x2 = pd.Series(x, index=index)
+    y2 = pd.Series(y[::-1], index=index[::-1])
+    res3 = smws.ttost_paired(x2, y2, -0.6, 0.6)
+    assert_almost_equal(res3[0], tost_clinic_paired.p_value, decimal=13)
+
+
 class TestTosti1(CheckTostMixin):
     @classmethod
     def setup_class(cls):
@@ -504,7 +531,7 @@ def test_tost_asym():
     smws.ttost_paired(
         clinic[15:, 2:7],
         clinic[:15, 2:7],
-        [-1.0, -1.0, -1.5, -1.5, -1.5],
+        np.exp([-1.0, -1.0, -1.5, -1.5, -1.5]),
         0.6,
         transform=np.log,
     )
@@ -590,8 +617,6 @@ def test_ttest():
     assert_(cm.d1 is cm3.d1)
 
 
-@pytest.mark.xfail(reason="shape mismatch between res1[1:] and res_sas[1:]",
-                   raises=AssertionError, strict=True)
 def test_tost_transform_paired():
     raw = np.array("""\
        103.4 90.11  59.92 77.71  68.17 77.71  94.54 97.51
@@ -603,6 +628,7 @@ def test_tost_transform_paired():
     res1 = smws.ttost_paired(x, y, 0.8, 1.25, transform=np.log)
     res_sas = (0.0031, (3.38, 0.0031), (-5.90, 0.00005))
     assert_almost_equal(res1[0], res_sas[0], 3)
-    assert_almost_equal(res1[1:], res_sas[1:], 2)
+    # SAS does not have the df, the third item of the one-sided results
+    assert_almost_equal([res1[1][:2], res1[2][:2]], res_sas[1:], 2)
     # result R tost
     assert_almost_equal(res1[0], tost_s_paired.p_value, 13)

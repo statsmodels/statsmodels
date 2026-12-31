@@ -1,0 +1,4 @@
+- ``info_criteria("aic")`` and ``info_criteria("bic")`` of ``MNLogit`` results
+  count the parameters of all equations and use ``nobs`` for the number of
+  observations, and agree with the ``aic`` and ``bic`` attributes. They
+  counted the parameters of one equation. :pr:`11961`

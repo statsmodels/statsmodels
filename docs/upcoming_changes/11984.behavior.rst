@@ -1,0 +1,3 @@
+- ``predict(which="prob")`` of ``HurdleCountModel`` with ``y_values`` that do
+  not start at zero returns the probabilities of the requested counts. The
+  first column was replaced by the probability of zero. :pr:`11984`

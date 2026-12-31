@@ -1,0 +1,3 @@
+- ``webdoc(stable=False)`` opens the development documentation
+  on a released statsmodels; it opened the stable documentation.
+  :pr:`11347`

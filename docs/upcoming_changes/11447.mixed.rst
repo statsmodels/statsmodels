@@ -1,0 +1,10 @@
+- :class:`~statsmodels.regression.mixed_linear_model.MixedLM` accepts the
+  documented array_like inputs (lists, tuples, Series and DataFrames for
+  ``exog``, ``exog_re``, the variance component designs, ``group_list`` and
+  ``MixedLMParams.from_packed``), and ``from_formula`` accepts a dict or a
+  structured array as ``data``. :pr:`11447`
+- The distribution from ``MixedLM.get_distribution`` simulates models with
+  only variance components and models with a singular random effects
+  covariance. :pr:`11447`
+- ``MixedLM.loglike``, ``score`` and ``score_full`` work before ``fit``.
+  :pr:`11447`

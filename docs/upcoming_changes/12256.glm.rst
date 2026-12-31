@@ -1,0 +1,8 @@
+- The log-likelihood, score and Hessian of ``NegativeBinomial``,
+  ``NegativeBinomialP`` and ``ZeroInflatedNegativeBinomialP`` are accurate
+  close to the Poisson limit, alpha near 0, and defined at alpha = 0, where
+  the terms of the usual formulas cancel. The fits of ``NegativeBinomialP``
+  and ``ZeroInflatedNegativeBinomialP`` to counts that are not overdispersed
+  stepped to a negative alpha and returned a log-likelihood of nan; they now
+  return the Poisson (zero-inflated Poisson) estimate with alpha = 0.
+  :issue:`3863`, :pr:`12256`, :pr:`12293`

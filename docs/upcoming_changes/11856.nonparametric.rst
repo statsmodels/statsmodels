@@ -1,0 +1,7 @@
+- The deprecated ``statsmodels.nonparametric.smoothers_lowess_old.lowess``
+  uses at least two and at most all points in each local regression, returns
+  the observed ``endog`` where fewer than two points have positive weight, and
+  stops the robustness iterations when the residuals are zero up to rounding,
+  as :func:`~statsmodels.nonparametric.smoothers_lowess.lowess` does. A small
+  ``frac`` raised ``LinAlgError``, and exact fits could end far from the data.
+  :pr:`11856`

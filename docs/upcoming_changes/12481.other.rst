@@ -1,0 +1,3 @@
+- ``LikelihoodModel.fit`` with ``method="newton"`` and ``skip_hessian=True`` no
+  longer raises ``LinAlgError`` if the Hessian at the estimates is singular.
+  :pr:`12481`

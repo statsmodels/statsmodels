@@ -16,7 +16,7 @@ cdef class HoltWintersArgs:
     cdef double[::1] _p, _l, _b, _s
     cdef double[:, ::1] _bounds
     cdef Py_ssize_t _m, _n
-    cdef bint _transform
+    cdef bint _transform, _restrict_trend
 
     def __init__(
         self,
@@ -27,6 +27,7 @@ cdef class HoltWintersArgs:
         Py_ssize_t m,
         Py_ssize_t n,
         bint transform=False,
+        bint restrict_trend=True,
     ):
         self._xi = xi
         self._p = p
@@ -38,6 +39,7 @@ cdef class HoltWintersArgs:
         self._m = m
         self._n = n
         self._transform = transform
+        self._restrict_trend = restrict_trend
 
     @property
     def xi(self):
@@ -87,7 +89,12 @@ cdef class HoltWintersArgs:
     def transform(self, value):
         self._transform = value
 
-cdef to_restricted(double[::1] p, np.int64_t[::1] sel, double[:, ::1] bounds):
+cdef to_restricted(
+    double[::1] p,
+    np.int64_t[::1] sel,
+    double[:, ::1] bounds,
+    bint restrict_trend,
+):
     """
     Transform parameters from the unrestricted [0,1] space
 
@@ -100,6 +107,8 @@ cdef to_restricted(double[::1] p, np.int64_t[::1] sel, double[:, ::1] bounds):
     bounds : ndarray
         2-d array of bounds where bound for element i is in row i
         and stored as [lb, ub]
+    restrict_trend : bool
+        Whether beta <= alpha is imposed
 
     Returns
     -------
@@ -116,7 +125,7 @@ cdef to_restricted(double[::1] p, np.int64_t[::1] sel, double[:, ::1] bounds):
         a = lb + a * (ub - lb)
     if sel[1]:
         lb = bounds[1, 0]
-        ub = min(a, bounds[1, 1])
+        ub = min(a if restrict_trend else 1.0, bounds[1, 1])
         b = lb + b * (ub - lb)
     if sel[2]:
         lb = bounds[2, 0]
@@ -125,9 +134,9 @@ cdef to_restricted(double[::1] p, np.int64_t[::1] sel, double[:, ::1] bounds):
 
     return a, b, g
 
-def _test_to_restricted(p, sel, bounds):
+def _test_to_restricted(p, sel, bounds, restrict_trend=True):
     """Testing harness"""
-    return to_restricted(p, sel, bounds)
+    return to_restricted(p, sel, bounds, restrict_trend)
 
 
 # noinspection PyProtectedMember
@@ -146,7 +155,9 @@ cdef object holt_init(double[::1] x, HoltWintersArgs hw_args):
             p[i] = x[idx]
             idx += 1
     if hw_args._transform:
-        alpha, beta, _ = to_restricted(p, xi, hw_args._bounds)
+        alpha, beta, _ = to_restricted(
+            p, xi, hw_args._bounds, hw_args._restrict_trend
+        )
     else:
         alpha = p[0]
         beta = p[1]
@@ -251,7 +262,9 @@ cdef object holt_win_init(double[::1] x, HoltWintersArgs hw_args):
             p[i] = x[idx]
             idx += 1
     if hw_args._transform:
-        alpha, beta, gamma = to_restricted(p, xi, hw_args._bounds)
+        alpha, beta, gamma = to_restricted(
+            p, xi, hw_args._bounds, hw_args._restrict_trend
+        )
     else:
         alpha = p[0]
         beta = p[1]
@@ -439,12 +452,12 @@ def holt_win_mul_add_dam(double[::1] x, HoltWintersArgs hw_args):
     b = hw_args._b
     s = hw_args._s
     m = hw_args._m
-    err[0] = y[0] - ((l[0] * phi * b[0]) + s[0])
+    err[0] = y[0] - ((l[0] * b[0]**phi) + s[0])
     for i in range(1, hw_args._n):
         l[i] = (alpha * y[i - 1]) - (alpha * s[i - 1]) + \
             (alphac * (l[i - 1] * b[i - 1]**phi))
         b[i] = (beta * (l[i] / l[i - 1])) + (betac * b[i - 1]**phi)
         s[i + m - 1] = gamma * y[i - 1] - \
             (gamma * (l[i - 1] * b[i - 1]**phi)) + (gammac * s[i - 1])
-        err[i] = y[i] - ((l[i] * phi * b[i]) + s[i])
+        err[i] = y[i] - ((l[i] * b[i]**phi) + s[i])
     return np.asarray(err)

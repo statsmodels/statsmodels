@@ -119,6 +119,11 @@ cdef class sKalmanFilter(object):
 
     cdef readonly np.float32_t [::1,:] CW, CtmpW, CMW, CM, CprevFiZ, CtmpM, CMWZ
 
+    # ### Nonzero elements of a sparse transition matrix, by rows
+    cdef readonly int sparse_transition
+    cdef int [::1] transition_indptr, transition_indices
+    cdef np.float32_t [::1] transition_data
+
 
     cdef readonly np.float32_t determinant
 
@@ -206,6 +211,7 @@ cdef class sKalmanFilter(object):
 
     cdef allocate_arrays(self)
     cdef void set_dimensions(self)
+    cdef void initialize_sparse_transition(self) except *
     cpdef set_filter_method(self, int filter_method, int force_reset=*)
     cpdef seek(self, unsigned int t, int reset=*)
 
@@ -219,11 +225,6 @@ cdef class sKalmanFilter(object):
     cdef void migrate_storage(self)
     cdef void _reinitialize_pointers(self) except *
 
-    cdef void _forecasting(self)
-    cdef np.float32_t _inversion(self)
-    cdef void _updating(self)
-    cdef np.float32_t _calculate_loglikelihood(self)
-    cdef void _prediction(self)
 
 # Double precision
 cdef class dKalmanFilter(object):
@@ -273,6 +274,11 @@ cdef class dKalmanFilter(object):
     cdef readonly np.float64_t [::1,:] tmpL0, tmpL1
 
     cdef readonly np.float64_t [::1,:] CW, CtmpW, CMW, CM, CprevFiZ, CtmpM, CMWZ
+
+    # ### Nonzero elements of a sparse transition matrix, by rows
+    cdef readonly int sparse_transition
+    cdef int [::1] transition_indptr, transition_indices
+    cdef np.float64_t [::1] transition_data
 
     cdef readonly np.float64_t determinant
 
@@ -360,6 +366,7 @@ cdef class dKalmanFilter(object):
 
     cdef allocate_arrays(self)
     cdef void set_dimensions(self)
+    cdef void initialize_sparse_transition(self) except *
     cpdef set_filter_method(self, int filter_method, int force_reset=*)
     cpdef seek(self, unsigned int t, int reset=*)
 
@@ -373,11 +380,6 @@ cdef class dKalmanFilter(object):
     cdef void migrate_storage(self)
     cdef void _reinitialize_pointers(self) except *
 
-    cdef void _forecasting(self)
-    cdef np.float64_t _inversion(self)
-    cdef void _updating(self)
-    cdef np.float64_t _calculate_loglikelihood(self)
-    cdef void _prediction(self)
 
 # Single precision complex
 cdef class cKalmanFilter(object):
@@ -427,6 +429,11 @@ cdef class cKalmanFilter(object):
     cdef readonly np.complex64_t [::1,:] tmpL0, tmpL1
 
     cdef readonly np.complex64_t [::1,:] CW, CtmpW, CMW, CM, CprevFiZ, CtmpM, CMWZ
+
+    # ### Nonzero elements of a sparse transition matrix, by rows
+    cdef readonly int sparse_transition
+    cdef int [::1] transition_indptr, transition_indices
+    cdef np.complex64_t [::1] transition_data
 
 
     cdef readonly np.complex64_t determinant
@@ -515,6 +522,7 @@ cdef class cKalmanFilter(object):
 
     cdef allocate_arrays(self)
     cdef void set_dimensions(self)
+    cdef void initialize_sparse_transition(self) except *
     cpdef set_filter_method(self, int filter_method, int force_reset=*)
     cpdef seek(self, unsigned int t, int reset=*)
 
@@ -528,11 +536,6 @@ cdef class cKalmanFilter(object):
     cdef void migrate_storage(self)
     cdef void _reinitialize_pointers(self) except *
 
-    cdef void _forecasting(self)
-    cdef np.complex64_t _inversion(self)
-    cdef void _updating(self)
-    cdef np.complex64_t _calculate_loglikelihood(self)
-    cdef void _prediction(self)
 
 # Double precision complex
 cdef class zKalmanFilter(object):
@@ -582,6 +585,11 @@ cdef class zKalmanFilter(object):
     cdef readonly np.complex128_t [::1,:] tmpL0, tmpL1
 
     cdef readonly np.complex128_t [::1,:] CW, CtmpW, CMW, CM, CprevFiZ, CtmpM, CMWZ
+
+    # ### Nonzero elements of a sparse transition matrix, by rows
+    cdef readonly int sparse_transition
+    cdef int [::1] transition_indptr, transition_indices
+    cdef np.complex128_t [::1] transition_data
 
 
     cdef readonly np.complex128_t determinant
@@ -670,6 +678,7 @@ cdef class zKalmanFilter(object):
 
     cdef allocate_arrays(self)
     cdef void set_dimensions(self)
+    cdef void initialize_sparse_transition(self) except *
     cpdef set_filter_method(self, int filter_method, int force_reset=*)
     cpdef seek(self, unsigned int t, int reset=*)
 
@@ -682,9 +691,3 @@ cdef class zKalmanFilter(object):
     cdef void check_convergence(self)
     cdef void migrate_storage(self)
     cdef void _reinitialize_pointers(self) except *
-
-    cdef void _forecasting(self)
-    cdef np.complex128_t _inversion(self)
-    cdef void _updating(self)
-    cdef np.complex128_t _calculate_loglikelihood(self)
-    cdef void _prediction(self)

@@ -130,24 +130,6 @@ class Trivariate:
             self.results_a.smoothed_state_autocov, self.results_b.smoothed_state_autocov
         )
 
-    # Skipped because "measurement" refers to different things; even different
-    # dimensions
-    @pytest.mark.skip
-    def test_smoothed_measurement_disturbance(self):
-        assert_allclose(
-            self.results_a.smoothed_measurement_disturbance,
-            self.results_b.smoothed_measurement_disturbance,
-        )
-
-    # Skipped because "measurement" refers to different things; even different
-    # dimensions
-    @pytest.mark.skip
-    def test_smoothed_measurement_disturbance_cov(self):
-        assert_allclose(
-            self.results_a.smoothed_measurement_disturbance_cov,
-            self.results_b.smoothed_measurement_disturbance_cov,
-        )
-
     def test_smoothed_state_disturbance(self):
         assert_allclose(
             self.results_a.smoothed_state_disturbance,
@@ -459,13 +441,7 @@ class TestDFM:
         levels = dta[["realgdp", "realcons", "realinv"]]
         obs = np.log(levels).diff().iloc[1:] * 400
 
-        if which == "all":
-            obs.iloc[:50, :] = np.nan
-            obs.iloc[119:130, :] = np.nan
-        elif which == "partial":
-            obs.iloc[0:50, 0] = np.nan
-            obs.iloc[119:130, 0] = np.nan
-        elif which == "mixed":
+        if which == "mixed":
             obs.iloc[0:50, 0] = np.nan
             obs.iloc[19:70, 1] = np.nan
             obs.iloc[39:90, 2] = np.nan
@@ -607,24 +583,6 @@ class TestDFM:
             atol=1e-7,
         )
 
-    # Skipped because "measurement" refers to different things; even different
-    # dimensions
-    @pytest.mark.skip
-    def test_smoothed_measurement_disturbance(self):
-        assert_allclose(
-            self.results_a.smoothed_measurement_disturbance,
-            self.results_b.smoothed_measurement_disturbance,
-        )
-
-    # Skipped because "measurement" refers to different things; even different
-    # dimensions
-    @pytest.mark.skip
-    def test_smoothed_measurement_disturbance_cov(self):
-        assert_allclose(
-            self.results_a.smoothed_measurement_disturbance_cov,
-            self.results_b.smoothed_measurement_disturbance_cov,
-        )
-
     def test_smoothed_state_disturbance(self):
         assert_allclose(
             self.results_a.smoothed_state_disturbance,
@@ -639,15 +597,6 @@ class TestDFM:
 
     def test_simulation_smoothed_state(self):
         assert_allclose(self.sim_a.simulated_state, self.sim_b.simulated_state)
-
-    # Skipped because "measurement" refers to different things; even different
-    # dimensions
-    @pytest.mark.skip
-    def test_simulation_smoothed_measurement_disturbance(self):
-        assert_allclose(
-            self.sim_a.simulated_measurement_disturbance,
-            self.sim_b.simulated_measurement_disturbance,
-        )
 
     def test_simulation_smoothed_state_disturbance(self):
         assert_allclose(
@@ -737,3 +686,206 @@ def test_dfm_missing():
     res2 = mod.smooth(mod.start_params)
 
     assert_allclose(res.llf, res2.llf)
+
+
+@pytest.mark.parametrize("cov_type", ["opg", "oim", "approx"])
+def test_collapsed_dfm_cov_params(cov_type):
+    # The collapse does not change the loglikelihood, so neither may it change
+    # its derivatives. Under complex-step differentiation it lost those with
+    # respect to the loadings and the measurement variances, so that each of
+    # these covariance types was wrong (standard errors of the variances of
+    # 6.5e5 and 4.9e6 with "opg", NaN with "approx")
+    rng = np.random.default_rng(5)
+    factor = np.zeros(200)
+    for t in range(1, 200):
+        factor[t] = 0.7 * factor[t - 1] + rng.standard_normal()
+    endog = np.c_[
+        factor + 0.6 * rng.standard_normal(200),
+        0.5 * factor + 1.2 * rng.standard_normal(200),
+    ]
+    mod = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
+    # Near the maximum, where the "approx" covariance is positive definite
+    params = np.array([-1.1, -0.5, 0.2, 1.5, 0.7])
+    desired = mod.filter(params, cov_type=cov_type).bse
+
+    mod.ssm.filter_collapsed = True
+    res = mod.filter(params, cov_type=cov_type)
+    assert res.filter_results.filter_collapsed
+    assert_allclose(res.bse, desired, rtol=1e-6)
+
+
+COLLAPSED_RANK_MSG ="Collapsed filtering requires a design matrix of full column rank"
+
+
+def test_collapsed_dfm_lagged_factor_raises():
+    # With factor_order=2, the lagged factor is a state with a zero column in
+    # the design matrix, so Z' H^{-1} Z is singular
+    endog = np.random.default_rng(0).standard_normal((50, 3))
+    mod = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=2)
+    mod.ssm.filter_collapsed = True
+    with pytest.raises(np.linalg.LinAlgError, match=COLLAPSED_RANK_MSG + ".* period 0"):
+        mod.loglike(mod.start_params)
+
+
+def collapsed_rank_model(endog):
+    # Two local levels; the second loads only on the second series, so the
+    # design matrix of the other series alone has rank 1
+    mod = MLEModel(endog, k_states=2, k_posdef=2)
+    mod["design"] = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 0.0], [0.5, 0.0]])
+    mod["obs_cov"] = np.diag([1.0, 1.5, 2.0, 0.5])
+    mod["transition"] = np.eye(2)
+    mod["selection"] = np.eye(2)
+    mod["state_cov"] = np.diag([0.3, 0.7])
+    mod.ssm.initialize_known(np.zeros(2), np.eye(2))
+    return mod
+
+
+def test_collapsed_rank_deficient_observed_design_raises():
+    # Without the second series in period 10, three series are observed but
+    # the design matrix of those has rank 1 < k_states
+    endog = np.random.default_rng(1).standard_normal((30, 4))
+    endog[10, 1] = np.nan
+    mod = collapsed_rank_model(endog)
+    mod.ssm.filter_collapsed = True
+    with pytest.raises(np.linalg.LinAlgError, match=COLLAPSED_RANK_MSG + ".* period 10"):
+        mod.ssm.loglike()
+
+
+def test_collapsed_full_rank_design():
+    # Periods with no more observed series than states are not collapsed, so
+    # the design matrix of the observed series need not have full column rank
+    # there (period 10); the loglikelihood is that of the conventional filter
+    endog = np.random.default_rng(1).standard_normal((30, 4))
+    endog[10, 1:3] = np.nan
+    endog[20, 2:] = np.nan
+    mod = collapsed_rank_model(endog)
+    desired = mod.ssm.loglike()
+    mod.ssm.filter_collapsed = True
+    assert_allclose(mod.ssm.loglike(), desired, rtol=1e-12)
+
+
+def _three_series_model(k_endog=3):
+    # Three observed series and two states, so the observation vector can be
+    # collapsed to the dimension of the state
+    rng = np.random.default_rng(13579)
+    endog = rng.standard_normal((50, 3)).cumsum(0) * 0.1
+    endog += rng.standard_normal((50, 3))
+    mod = MLEModel(endog[:, :k_endog], k_states=2, k_posdef=2)
+    mod["design"] = np.array([[1.0, 0.0], [0.5, 1.0], [0.2, 0.4]])[:k_endog]
+    mod["obs_cov"] = np.diag([1.0, 0.5, 2.0])[:k_endog, :k_endog]
+    mod["transition"] = np.array([[0.5, 0.1], [0.0, 0.3]])
+    mod["selection"] = np.eye(2)
+    mod["state_cov"] = np.array([[1.0, 0.2], [0.2, 0.5]])
+    mod.ssm.initialize_known(np.zeros(2), np.eye(2))
+    return mod
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        "memory_no_forecast_mean",
+        "memory_no_predicted_mean",
+        "memory_no_forecast_cov",
+        "memory_no_predicted_cov",
+    ],
+)
+def test_collapsed_forecasts_memory_options(option):
+    # The forecasts of the original series and their covariance are rebuilt
+    # from the predicted state, the mean or covariance only if both it and
+    # the forecast one are stored; the conventional filter of the uncollapsed
+    # series is the reference
+    desired = _three_series_model().ssm.filter()
+    mod = _three_series_model()
+    mod.ssm.filter_collapsed = True
+    setattr(mod.ssm, option, True)
+    actual = mod.ssm.filter()
+    assert_allclose(actual.llf, desired.llf)
+    if option.endswith("_cov"):
+        assert_allclose(actual.forecasts, desired.forecasts)
+        assert_allclose(actual.forecasts_error, desired.forecasts_error)
+    else:
+        assert_allclose(actual.forecasts_error_cov, desired.forecasts_error_cov)
+
+
+@pytest.mark.parametrize(
+    "case, error, match",
+    [
+        ("two_series", RuntimeError, "Cannot collapse observation vector if"),
+        ("concentrated", RuntimeError, "Cannot apply a concentrated likelihood"),
+        ("obs_intercept", RuntimeError, "does not currently support an obs"),
+        (
+            "negative_variance",
+            np.linalg.LinAlgError,
+            "Non-positive-definite observation covariance matrix",
+        ),
+    ],
+)
+def test_collapsed_filter_errors(case, error, match):
+    # Two series cannot be collapsed to two states
+    mod = _three_series_model(k_endog=2 if case == "two_series" else 3)
+    mod.ssm.filter_collapsed = True
+    if case == "concentrated":
+        mod.ssm.filter_concentrated = True
+    elif case == "obs_intercept":
+        mod["obs_intercept"] = np.ones(3)
+    elif case == "negative_variance":
+        mod["obs_cov"] = np.diag([1.0, -0.5, 2.0])
+    with pytest.raises(error, match=match):
+        mod.ssm.filter()
+
+
+def _time_varying_intercept(value, start):
+    # Zero before period `start`, and `value` from then on
+    obs_intercept = np.zeros((3, 50))
+    obs_intercept[:, start:] = np.array(value)[:, None]
+    return obs_intercept
+
+
+@pytest.mark.parametrize(
+    "obs_intercept",
+    [
+        # The elements sum to zero
+        np.array([1.0, -1.0, 0.0]),
+        _time_varying_intercept([1.0, -1.0, 0.0], 0),
+        # Nonzero only in the later periods
+        _time_varying_intercept([1.0, 1.0, 1.0], 20),
+    ],
+    ids=["sums_to_zero", "time_varying_sums_to_zero", "later_periods"],
+)
+def test_collapsed_nonzero_obs_intercept_raises(obs_intercept):
+    # These were accepted and gave a wrong loglikelihood
+    mod = _three_series_model()
+    mod["obs_intercept"] = obs_intercept
+    mod.ssm.filter_collapsed = True
+    with pytest.raises(RuntimeError, match="does not currently support an obs"):
+        mod.ssm.filter()
+
+
+def test_collapsed_obs_intercept_changed_raises():
+    # The intercept was only checked in the first run of the filter, so an
+    # intercept set afterwards, for example by the next parameters of an
+    # optimizer, gave a wrong loglikelihood
+    mod = _three_series_model()
+    mod.ssm.filter_collapsed = True
+    desired = _three_series_model().ssm.loglike()
+    assert_allclose(mod.ssm.loglike(), desired, rtol=1e-10)
+
+    mod["obs_intercept"] = np.ones(3)
+    with pytest.raises(RuntimeError, match="does not currently support an obs"):
+        mod.ssm.loglike()
+
+    # The model can be used again once the intercept is zero
+    mod["obs_intercept"] = np.zeros(3)
+    assert_allclose(mod.ssm.loglike(), desired, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "obs_intercept", [np.zeros(3), np.zeros((3, 50))], ids=["constant", "varying"]
+)
+def test_collapsed_zero_obs_intercept(obs_intercept):
+    mod = _three_series_model()
+    mod["obs_intercept"] = obs_intercept
+    desired = mod.ssm.filter()
+    mod.ssm.filter_collapsed = True
+    res = mod.ssm.filter()
+    assert_allclose(res.llf_obs, desired.llf_obs, rtol=1e-10)

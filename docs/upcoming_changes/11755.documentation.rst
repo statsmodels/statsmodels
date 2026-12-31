@@ -1,0 +1,3 @@
+- Document the ``stats`` methods of the knockoff ``RegressionEffects`` classes
+  and ``RegressionFDR.summary``, the ``exposure`` positions of ``Mediation``,
+  and ``df_model`` and ``df_resid`` of ``CCStatsResult``. :pr:`11755`

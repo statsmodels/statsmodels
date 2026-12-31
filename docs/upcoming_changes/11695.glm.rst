@@ -1,0 +1,9 @@
+- Methods of the links and variance functions in
+  ``statsmodels.genmod.families`` that raised a ``TypeError`` for a list or a
+  tuple accept array_like input, as documented, and return an ndarray:
+  ``inverse_deriv2`` of ``Probit`` and ``Cauchy``, ``inverse``,
+  ``inverse_deriv`` and ``inverse_deriv2`` of ``LogLog``, ``inverse``,
+  ``deriv``, ``deriv2`` and ``inverse_deriv2`` of the ``NegativeBinomial``
+  link, ``deriv`` of the ``Power`` variance function, which also raised for a
+  scalar, and ``__call__`` and ``deriv`` of the ``Binomial`` variance
+  function. :pr:`11695`

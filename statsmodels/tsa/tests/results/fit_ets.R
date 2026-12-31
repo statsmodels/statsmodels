@@ -1,3 +1,7 @@
+# Run with: Rscript fit_ets.R  (R 4.6.2, forecast 9.1.0, fpp2 2.5.1, jsonlite 2.1.0)
+# restrict = FALSE also fits the models that ets() excludes by default because
+# they can be numerically unstable, e.g. additive errors with multiplicative
+# trend or seasonality.
 library(fpp2)
 library(forecast)
 library(jsonlite)
@@ -28,7 +32,7 @@ obtain_model_results <- function(models, data) {
     results_damped = list()
     for (model in models) {
       fitted <- tryCatch((function(){
-        fit <- ets(data, model = model, damped = damped)
+        fit <- ets(data, model = model, damped = damped, restrict = FALSE)
         pars <- list()
         # alpha, beta, gamma, phi
         for (name in c("alpha", "beta", "gamma", "phi")) {
@@ -40,6 +44,9 @@ obtain_model_results <- function(models, data) {
         pars$fitted <- fit$fitted
         pars$sigma2 <- fit$sigma2
         pars$loglik <- fit$loglik
+        pars$aic <- fit$aic
+        pars$aicc <- fit$aicc
+        pars$bic <- fit$bic
         pars$forecast <- forecast(fit, 4, PI = FALSE)$mean
         pars$simulation <- simulate(fit, 4, innov = innov)
         return(pars)

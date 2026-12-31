@@ -1,0 +1,7 @@
+- The F approximation of
+  :func:`~statsmodels.stats.multivariate.test_cov_oneway` (Box's M test) is
+  corrected for ``c2 < c1**2``, which is the case for a single variable and
+  for two samples of two variables of about the same size. The F statistic
+  was too small and its p-value too large. When Box's statistic ``M`` is at
+  least ``b`` of this approximation, the F statistic is infinite and its
+  p-value 0. The chi-square approximation is unchanged. :pr:`11771`

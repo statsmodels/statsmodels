@@ -1,0 +1,6 @@
+- The standardized forecast errors of missing observations in state space
+  models are NaN. They were 0, and the residual tests in the results and the
+  summary, for example of ``SARIMAX``, used the zeros as data. The normality and
+  heteroskedasticity tests now leave them out, and the Ljung-Box test is NaN.
+  ``resid_recursive`` of ``RecursiveLS`` is also NaN in these periods.
+  :pr:`12685`

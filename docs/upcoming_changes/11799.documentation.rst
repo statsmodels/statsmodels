@@ -1,0 +1,4 @@
+- The Notes and examples of ``NominalGEE`` said that the model should not have
+  an intercept. The covariates should include a constant, which gives each
+  value of the response its own intercept; without it, all values of the
+  response are equally likely when the covariates are zero. :pr:`11799`

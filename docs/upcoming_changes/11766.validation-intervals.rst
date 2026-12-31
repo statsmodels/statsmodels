@@ -1,0 +1,2 @@
+- ``RegressionFDR`` raises ValueError for a ``method`` other than "knockoff"
+  and TypeError for unknown keyword arguments; both were ignored. :pr:`11766`

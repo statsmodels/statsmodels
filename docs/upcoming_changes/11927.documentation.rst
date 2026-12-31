@@ -1,0 +1,5 @@
+- Corrected the docstrings of the ``AutoRegResults`` information criteria and
+  the ``AutoReg`` example, the ``trim_mode`` and ``qc_tol`` options of
+  ``DiscreteModel.fit_regularized``, the default bounds of
+  ``OLSResults.conf_int_el`` and ``stochastic_seasonal`` of
+  ``UnobservedComponents``. :issue:`9500`, :pr:`11927`

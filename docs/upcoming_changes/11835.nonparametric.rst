@@ -1,0 +1,5 @@
+- :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg` with
+  a single regressor works. It raised ``ValueError`` (not enough values to
+  unpack) for ``bw="cv_ls"``, and ``fit`` raised ``IndexError`` for a
+  user-specified bandwidth. Results with two or more regressors do not change.
+  :pr:`11835`

@@ -18,6 +18,8 @@ https://arxiv.org/pdf/2107.13462.pdf
 """
 from __future__ import annotations
 
+from statsmodels.compat.pandas import _infer_freq_returns_offset
+
 from typing import TYPE_CHECKING
 import warnings
 
@@ -25,6 +27,9 @@ import numpy as np
 import pandas as pd
 from scipy.stats import boxcox
 
+from statsmodels.tools._validation import array_like, is_int_like
+from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.seasonal._seasonal import DecomposeResult
 from statsmodels.tsa.stl._stl import STL
 from statsmodels.tsa.tsatools import freq_to_period
@@ -37,7 +42,7 @@ if TYPE_CHECKING:
 
 class MSTL:
     """
-    MSTL(endog, periods=None, windows=None, lmbda=None, iterate=2,
+    MSTL(endog, *, periods=None, windows=None, lmbda=None, iterate=2,
          stl_kwargs=None)
 
     Season-Trend decomposition using LOESS for multiple seasonalities
@@ -47,17 +52,30 @@ class MSTL:
     Parameters
     ----------
     endog : array_like
-        Data to be decomposed. Must be squeezable to 1-d.
-    periods : int, sequence of int, or None, optional
+        Data to be decomposed, 1-d or a single column.
+
+        .. deprecated:: 0.16.0
+
+           An endog with a leading dimension of size 1, such as a
+           ``(1, nobs)`` row, gives a ``FutureWarning`` and will raise a
+           ``ValueError`` after statsmodels 0.18 is released.
+    periods : int or sequence of int, optional
         Periodicity of the seasonal components. If None and endog is a pandas
         Series or DataFrame, attempts to determine from endog. If endog is a
         ndarray, periods must be provided.
-    windows : int, sequence of int, or None, optional
+    windows : int or sequence of int, optional
         Length of the seasonal smoothers for each corresponding period.
         Must be an odd integer, and should normally be >= 7 (default). If None
         then default values determined using 7 + 4 * np.arange(1, n + 1, 1)
         where n is number of seasonal components.
-    lmbda : float, "auto", or None, optional
+
+        .. versionchanged:: 0.16.0
+
+           A float with an integral value, such as 7.0, or a 0-d integer
+           array is a single period or window, as an int is, for both
+           `periods` and `windows`. They raised a TypeError. A bool raises
+           a TypeError.
+    lmbda : float or "auto", optional
         The lambda parameter for the Box-Cox transform to be applied to `endog`
         prior to decomposition. If None, no transform is applied. If "auto", a
         value will be estimated that maximizes the log-likelihood function.
@@ -69,6 +87,20 @@ class MSTL:
     See Also
     --------
     statsmodels.tsa.seasonal.STL
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Without ``periods``, a pandas endog with a PeriodIndex has the period
+       of the frequency of its index, for example 12 for monthly periods,
+       where it raised a ValueError.
+
+    .. versionchanged:: 0.16.0
+
+       Complex ``endog`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
 
     References
     ----------
@@ -85,12 +117,12 @@ class MSTL:
     >>> import matplotlib.pyplot as plt
     >>> import pandas as pd
     >>> pd.plotting.register_matplotlib_converters()
-    >>> np.random.seed(0)
+    >>> rng = np.random.default_rng(12345)
     >>> t = np.arange(1, 1000)
     >>> trend = 0.0001 * t ** 2 + 100
     >>> daily_seasonality = 5 * np.sin(2 * np.pi * t / 24)
     >>> weekly_seasonality = 10 * np.sin(2 * np.pi * t / (24 * 7))
-    >>> noise = np.random.randn(len(t))
+    >>> noise = rng.standard_normal(len(t))
     >>> y = trend + daily_seasonality + weekly_seasonality + noise
     >>> index = pd.date_range(start='2000-01-01', periods=len(t), freq='h')
     >>> data = pd.DataFrame(data=y, index=index)
@@ -100,7 +132,7 @@ class MSTL:
 
     >>> from statsmodels.tsa.seasonal import MSTL
     >>> res = MSTL(data, periods=(24, 24*7)).fit()
-    >>> res.plot()
+    >>> fig = res.plot()
     >>> plt.tight_layout()
     >>> plt.show()
 
@@ -117,15 +149,26 @@ class MSTL:
         iterate: int = 2,
         stl_kwargs: dict[str, int | bool | None] | None = None,
     ):
+        endog = _check_complex(endog, "endog")
         self.endog = endog
-        self._y = self._to_1d_array(endog)
+        shape = np.shape(endog)
+        if len(shape) > 1 and shape[0] == 1 and sum(s != 1 for s in shape) == 1:
+            warnings.warn(
+                "endog with a leading dimension of size 1, such as a (1, nobs) "
+                "row, is deprecated and will raise a ValueError after "
+                "statsmodels 0.18 is released. Pass a 1-d array or a column.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            endog = np.squeeze(np.asarray(endog))
+        self._y = array_like(endog, "endog", ndim=1, contiguous=True)
         self.nobs = self._y.shape[0]
         self.lmbda = lmbda
         self.est_lmbda = None
         self.periods, self.windows = self._process_periods_and_windows(periods, windows)
         self.iterate = iterate
         self._stl_kwargs = self._remove_overloaded_stl_kwargs(
-            stl_kwargs or {}
+            dict(stl_kwargs or {})
         )
 
     def fit(self):
@@ -150,9 +193,10 @@ class MSTL:
         else:
             y = self._y
 
-        # Get STL fit params
-        stl_inner_iter = self._stl_kwargs.pop("inner_iter", None)
-        stl_outer_iter = self._stl_kwargs.pop("outer_iter", None)
+        # Get STL fit params without consuming them, so fit can be rerun
+        stl_kwargs = dict(self._stl_kwargs)
+        stl_inner_iter = stl_kwargs.pop("inner_iter", None)
+        stl_outer_iter = stl_kwargs.pop("outer_iter", None)
 
         # Iterate over each seasonal component to extract seasonalities
         seasonal = np.zeros(shape=(num_seasons, self.nobs))
@@ -164,7 +208,7 @@ class MSTL:
                     endog=deseas,
                     period=self.periods[i],
                     seasonal=self.windows[i],
-                    **self._stl_kwargs,
+                    **stl_kwargs,
                 ).fit(inner_iter=stl_inner_iter, outer_iter=stl_outer_iter)
                 seasonal[i] = res.seasonal
                 deseas = deseas - seasonal[i]
@@ -221,7 +265,7 @@ class MSTL:
                 "A period(s) is larger than half the length of time series."
                 " Removing these period(s).",
                 UserWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
             periods = tuple(period for period in periods if period < self.nobs / 2)
             windows = windows[: len(periods)]
@@ -233,8 +277,8 @@ class MSTL:
     ) -> Sequence[int]:
         if periods is None:
             periods = (self._infer_period(),)
-        elif isinstance(periods, int):
-            periods = (periods,)
+        elif is_int_like(periods):
+            periods = (int(periods),)
         else:
             pass
         return periods
@@ -246,8 +290,8 @@ class MSTL:
     ) -> Sequence[int]:
         if windows is None:
             windows = self._default_seasonal_windows(num_seasons)
-        elif isinstance(windows, int):
-            windows = (windows,)
+        elif is_int_like(windows):
+            windows = (int(windows),)
         else:
             pass
         return windows
@@ -255,7 +299,12 @@ class MSTL:
     def _infer_period(self) -> int:
         freq = None
         if isinstance(self.endog, (pd.Series, pd.DataFrame)):
-            freq = getattr(self.endog.index, "inferred_freq", None)
+            if isinstance(self.endog.index, pd.PeriodIndex):
+                # a PeriodIndex has a freq but no inferred_freq
+                freq = self.endog.index.freq
+            else:
+                with _infer_freq_returns_offset():
+                    freq = getattr(self.endog.index, "inferred_freq", None)
         if freq is None:
             raise ValueError("Unable to determine period from endog")
         period = freq_to_period(freq)
@@ -280,10 +329,3 @@ class MSTL:
     @staticmethod
     def _default_seasonal_windows(n: int) -> Sequence[int]:
         return tuple(7 + 4 * i for i in range(1, n + 1))  # See [1]
-
-    @staticmethod
-    def _to_1d_array(x):
-        y = np.ascontiguousarray(np.squeeze(np.asarray(x)), dtype=np.double)
-        if y.ndim != 1:
-            raise ValueError("y must be a 1d array")
-        return y

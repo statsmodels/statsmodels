@@ -25,7 +25,9 @@ from statsmodels.stats.weightstats import (
     _zconfint_generic,
     _zstat_generic,
 )
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like, match_by_labels, string_like
+from statsmodels.tools._validation.validation import _check_complex
 
 
 def rankdata_2samp(x1, x2):
@@ -47,9 +49,17 @@ def rankdata_2samp(x1, x2):
         Internal midranks of the first sample.
     ranki2 : ndarray
         Internal midranks of the second sample.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``x1`` or ``x2`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
-    x1 = np.asarray(x1)
-    x2 = np.asarray(x2)
+    x1 = array_like(x1, "x1", dtype=np.floating, allow_complex=False)
+    x2 = array_like(x2, "x2", dtype=np.floating, allow_complex=False)
 
     nobs1 = len(x1)
     nobs2 = len(x2)
@@ -57,18 +67,11 @@ def rankdata_2samp(x1, x2):
         raise ValueError("one sample has zero length")
 
     x_combined = np.concatenate((x1, x2))
-    if x_combined.ndim > 1:
-        rank = np.apply_along_axis(rankdata, 0, x_combined)
-    else:
-        rank = rankdata(x_combined)  # no axis in older scipy
+    rank = rankdata(x_combined, axis=0)
     rank1 = rank[:nobs1]
     rank2 = rank[nobs1:]
-    if x_combined.ndim > 1:
-        ranki1 = np.apply_along_axis(rankdata, 0, x1)
-        ranki2 = np.apply_along_axis(rankdata, 0, x2)
-    else:
-        ranki1 = rankdata(x1)
-        ranki2 = rankdata(x2)
+    ranki1 = rankdata(x1, axis=0)
+    ranki2 = rankdata(x2, axis=0)
     return rank1, rank2, ranki1, ranki2
 
 
@@ -230,6 +233,7 @@ class RankCompareResult(LimitedIterationMixin[float]):
     df: float | None
     use_t: bool
 
+    @_returns_python_scalars
     def conf_int(self, value=None, alpha=0.05, alternative="two-sided"):
         """
         Confidence interval for probability that sample 1 has larger values
@@ -262,6 +266,13 @@ class RankCompareResult(LimitedIterationMixin[float]):
             Upper confidence limit. This is inf for the one-sided alternative
             "larger".
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The infinite limit of a one-sided interval has the shape of the other
+           limit. It was a scalar.
+
         """
 
         p0 = value
@@ -270,7 +281,7 @@ class RankCompareResult(LimitedIterationMixin[float]):
         diff = self.prob1 - p0
         std_diff = np.sqrt(self.var / self.nobs)
 
-        if self.use_t is False:
+        if not self.use_t:
             return _zconfint_generic(diff, std_diff, alpha, alternative)
         else:
             return _tconfint_generic(diff, std_diff, self.df, alpha,
@@ -390,6 +401,7 @@ class RankCompareResult(LimitedIterationMixin[float]):
         )
         return res
 
+    @_returns_python_scalars
     def confint_lintransf(self, const=-1, slope=2, alpha=0.05,
                           alternative="two-sided"):
         """
@@ -424,6 +436,13 @@ class RankCompareResult(LimitedIterationMixin[float]):
             Upper confidence limit. This is inf for the one-sided alternative
             "larger".
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The infinite limit of a one-sided interval has the shape of the other
+           limit. It was a scalar.
+
         """
 
         low_p, upp_p = self.conf_int(alpha=alpha, alternative=alternative)
@@ -433,6 +452,7 @@ class RankCompareResult(LimitedIterationMixin[float]):
             low, upp = upp, low
         return low, upp
 
+    @_returns_python_scalars
     def effectsize_normal(self, prob=None):
         """
         Cohen's d, standardized mean difference under normality assumption
@@ -482,7 +502,6 @@ class RankCompareResult(LimitedIterationMixin[float]):
             Instance with methods to convert to different output formats.
         """
 
-        yname = "None"
         effect = np.atleast_1d(self.prob1)
         if self.pvalue is None:
             psr = self.test_prob_superior()
@@ -507,7 +526,7 @@ class RankCompareResult(LimitedIterationMixin[float]):
 
         summ = summary_params((self, effect, sd, statistic,
                                pvalues, ci),
-                              yname=yname, xname=xname2, use_t=use_t,
+                              xname=xname2, use_t=use_t,
                               title=title, alpha=alpha)
         return summ
 
@@ -613,8 +632,8 @@ def rank_compare_2indep(x1, x2, use_t=True):
            https://doi.org/10.1080/00031305.2017.1305291.
 
     """
-    x1 = np.asarray(x1)
-    x2 = np.asarray(x2)
+    x1 = array_like(x1, "x1", dtype=np.floating)
+    x2 = array_like(x2, "x2", dtype=np.floating)
 
     nobs1 = len(x1)
     nobs2 = len(x2)
@@ -680,13 +699,26 @@ def rank_compare_2ordinal(count1, count2, ddof=1, use_t=True):
 
         p = P(x1 > x2) + 0.5 * P(x1 = x2)
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``count1`` and ``count2`` with a nonzero imaginary part are deprecated
+       and give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels
+       0.18 is released.
+
     Parameters
     ----------
     count1 : array_like
         Counts of the first sample, categories are assumed to be ordered.
+        One-dimensional; a single column, shape (k, 1), is treated as
+        one-dimensional.
+
+        .. versionchanged:: 0.16.0
+
+           A single column of counts is accepted.
     count2 : array_like
         Counts of the second sample, number of categories and ordering needs
-        to be the same as for sample 1.
+        to be the same as for sample 1. One-dimensional or a single column,
+        as `count1`.
     ddof : int, optional
         Degrees of freedom correction for variance estimation. The default
         ddof=1 corresponds to `rank_compare_2indep`.
@@ -714,9 +746,18 @@ def rank_compare_2ordinal(count1, count2, ddof=1, use_t=True):
     function `rank_compare_2indep`.
 
     """
-
-    count1 = np.asarray(count1)
-    count2 = np.asarray(count2)
+    m = match_by_labels(
+        count1, count2, names=["count1", "count2"], func="rank_compare_2ordinal"
+    )
+    count1, count2 = m.arrays
+    # a column of counts is squeezed, the dtype is kept for nobs
+    count1 = array_like(count1, "count1", dtype=None, ndim=1, allow_complex=False)
+    count2 = array_like(count2, "count2", dtype=None, ndim=1, allow_complex=False)
+    if count1.shape[0] != count2.shape[0]:
+        raise ValueError(
+            "count1 and count2 must have the same number of categories, got "
+            f"{count1.shape[0]} and {count2.shape[0]}"
+        )
     nobs1, nobs2 = count1.sum(), count2.sum()
     freq1 = count1 / nobs1
     freq2 = count2 / nobs2
@@ -799,6 +840,7 @@ class JonckheereTerpstraResult(NamedTuple):
     tau: float
 
 
+@_returns_python_scalars
 def jonckheere_terpstra(samples, alternative="larger"):
     """
     Jonckheere-Terpstra test for ordered k-sample alternatives.
@@ -854,6 +896,12 @@ def jonckheere_terpstra(samples, alternative="larger"):
     equivalent to the large-sample Kendall trend test applied to the pooled
     observations and their ordered group labels.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``samples`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     References
     ----------
     .. [1] Terpstra, T. J. "The asymptotic normality and consistency of
@@ -874,7 +922,7 @@ def jonckheere_terpstra(samples, alternative="larger"):
 
     arrays = []
     for idx, sample in enumerate(samples):
-        sample_arr = np.asarray(sample, dtype=float)
+        sample_arr = array_like(sample, "samples", mindim=0)
         if sample_arr.ndim != 1:
             raise ValueError(
                 f"sample at position {idx} must be one-dimensional, got "
@@ -980,6 +1028,7 @@ def jonckheere_terpstra(samples, alternative="larger"):
     )
 
 
+@_returns_python_scalars
 def prob_larger_continuous(distr1, distr2):
     """
     Probability indicating that distr1 is stochastically larger than distr2
@@ -1009,22 +1058,26 @@ def prob_larger_continuous(distr1, distr2):
     Examples
     --------
     >>> from scipy import stats
+    >>> from statsmodels.stats.nonparametric import prob_larger_continuous
     >>> prob_larger_continuous(stats.norm, stats.t(5))
-    0.4999999999999999
+    0.5
 
-    # which is the same as
+    which is the same as
+
     >>> stats.norm.expect(stats.t(5).cdf)
-    0.4999999999999999
+    np.float64(0.5)
 
-    # distribution 1 with smaller mean (loc) than distribution 2
+    distribution 1 with smaller mean (loc) than distribution 2
+
     >>> prob_larger_continuous(stats.norm, stats.norm(loc=1))
-    0.23975006109347669
+    0.23975
 
     """
 
     return distr1.expect(distr2.cdf)
 
 
+@_returns_python_scalars
 def cohensd2problarger(d):
     """
     Convert Cohen's d effect size to stochastically-larger-probability
@@ -1050,7 +1103,16 @@ def cohensd2problarger(d):
     -------
     prob : float or ndarray
         Prob(x1 > x2)
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Complex ``d`` with a nonzero imaginary part is deprecated and gives a
+       ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
     """
+    d = _check_complex(d, "d")
 
     return stats.norm.cdf(d / np.sqrt(2))
 
@@ -1256,6 +1318,13 @@ def samplesize_rank_compare_onetail(
     the reference group sample size is larger, equal to, or smaller
     than the treatment group sample size, respectively.
 
+    .. versionchanged:: 0.16.0
+
+       Complex ``synthetic_sample``, ``reference_sample``, ``alpha``, ``power`` and
+       ``nobs_ratio`` with a nonzero imaginary part are deprecated and give a
+       ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
+       released.
+
     Examples
     --------
     The data for the placebo group of a clinical trial published in
@@ -1279,6 +1348,7 @@ def samplesize_rank_compare_onetail(
     >>> print(f"Total sample size: {result.nobs_total}, "
     ...       f"Treatment group: {result.nobs_treat}, "
     ...       f"Reference group: {result.nobs_ref}")
+    Total sample size: 46.5770, Treatment group: 23.2885, Reference group: 23.2885
 
     References
     ----------
@@ -1288,8 +1358,11 @@ def samplesize_rank_compare_onetail(
     .. [2] Thall, P. F., and Vail, S. C. "Some covariance models for longitudinal
         count data with overdispersion". Biometrics, pp. 657-671, 1990.
     """
-    synthetic_sample = np.asarray(synthetic_sample)
-    reference_sample = np.asarray(reference_sample)
+    synthetic_sample = array_like(synthetic_sample, "synthetic_sample")
+    reference_sample = array_like(reference_sample, "reference_sample")
+    alpha = _check_complex(alpha, "alpha")
+    power = _check_complex(power, "power")
+    nobs_ratio = _check_complex(nobs_ratio, "nobs_ratio")
 
     if not (len(synthetic_sample) > 0 and len(reference_sample) > 0):
         raise ValueError(

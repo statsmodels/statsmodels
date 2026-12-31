@@ -9,11 +9,14 @@ TODO:
 - names of functions, currently just "working titles"
 
 '''
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
+import warnings
 
 import numpy as np
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +188,7 @@ class CCRankTestResult:
     wald_pvalue: float | np.ndarray
 
 
+@_returns_python_scalars
 def cc_ranktest(x1, x2, demean=True, fullrank=False, return_object=False):
     """
     Rank tests based on smallest canonical correlation coefficients
@@ -283,8 +287,9 @@ def cc_ranktest(x1, x2, demean=True, fullrank=False, return_object=False):
     return value, pvalue, df, cc, w_value, w_pvalue
 
 
+# PLW1641: dataclass(frozen=True) adds __hash__, from the fields
 @dataclass(frozen=True, slots=True)
-class CCStatsResult:
+class CCStatsResult:  # noqa: PLW1641
     """
     Result of :func:`cc_stats`.
 
@@ -306,9 +311,31 @@ class CCStatsResult:
     roys_largest_root : float
         Roy's Largest Root statistic.
     df_resid : float
-        Residual degrees of freedom.
+        Residual degrees of freedom, ``k1 * (nobs - k2 - demean)``, where
+        k1 and k2 are the numbers of columns of x1 and x2 and demean
+        counts as 1 if true.
     df_model : float
-        Model (hypothesis) degrees of freedom.
+        ``(k1 * k2 - k1) / 2``, half of the hypothesis degrees of freedom
+        ``k1 * k2`` minus ``k1``. This is the value stored as "df_m" in the
+        dict returned by default.
+
+        .. deprecated:: 0.16.0
+
+            In statsmodels 0.18.0 ``df_model`` will be ``k1 * k2``, the
+            hypothesis degrees of freedom. Reading it issues a
+            FutureWarning. The repr, comparisons, copies and pickles of the
+            result do not warn, but ``dataclasses.asdict`` and
+            ``dataclasses.astuple`` read every field and warn.
+
+    Notes
+    -----
+    Two results are equal if all their fields are equal, the arrays element
+    by element.
+
+    .. versionchanged:: 0.16.0
+
+       ``==`` compares the arrays element by element. It could raise a
+       ValueError when ``ccorr`` had more than one element.
     """
 
     ccorr: np.ndarray
@@ -320,7 +347,65 @@ class CCStatsResult:
     df_resid: float
     df_model: float
 
+    def __getattribute__(self, name):
+        if name == "df_model":
+            _warn_df_model()
+        return object.__getattribute__(self, name)
 
+    def _field_values(self):
+        # The values of the fields, read from the slots without the
+        # df_model FutureWarning
+        return tuple(object.__getattribute__(self, f.name) for f in fields(self))
+
+    def __repr__(self):
+        values = zip(fields(self), self._field_values(), strict=True)
+        text = ", ".join(f"{f.name}={value!r}" for f, value in values)
+        return f"{type(self).__qualname__}({text})"
+
+    def __eq__(self, other):
+        if other.__class__ is not self.__class__:
+            return NotImplemented
+        values = zip(self._field_values(), other._field_values(), strict=True)
+        return all(np.array_equal(value, other_value) for value, other_value in values)
+
+    def __reduce__(self):
+        # Used by copy and pickle, which otherwise read df_model and warn
+        return type(self), self._field_values()
+
+
+def _warn_df_model():
+    warnings.warn(
+        "The model degrees of freedom of cc_stats, 'df_m' or df_model, are "
+        "(k1 * k2 - k1) / 2, where k1 and k2 are the numbers of columns of x1 "
+        "and x2. In statsmodels 0.18.0 they will be k1 * k2, the hypothesis "
+        "degrees of freedom. Use x1.shape[1] * x2.shape[1] for the future "
+        "value.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+
+
+class _CCStatsDict(dict):
+    """
+    The dict returned by cc_stats: reading "df_m" warns
+
+    ``res["df_m"]`` and ``res.get("df_m")`` warn that the value changes in
+    statsmodels 0.18.0. Iterating over the dict, its keys, values or items
+    does not warn.
+    """
+
+    def __getitem__(self, key):
+        if key == "df_m":
+            _warn_df_model()
+        return super().__getitem__(key)
+
+    def get(self, key, default=None):
+        if key == "df_m":
+            _warn_df_model()
+        return super().get(key, default)
+
+
+@_returns_python_scalars
 def cc_stats(x1, x2, demean=True, return_object=False):
     """
     MANOVA statistics based on canonical correlation coefficient
@@ -348,7 +433,16 @@ def cc_stats(x1, x2, demean=True, return_object=False):
     dict or CCStatsResult
         By default, a dict with the legacy keys described above. If
         ``return_object`` is True, a :class:`CCStatsResult` with the same
-        values as attributes.
+        values as attributes. "df_resid" is ``k1 * (nobs - k2 - demean)``
+        and "df_m" (``df_model``) is ``(k1 * k2 - k1) / 2``, where k1 and k2
+        are the numbers of columns of x1 and x2 and demean counts as 1 if
+        true.
+
+        .. deprecated:: 0.16.0
+
+            In statsmodels 0.18.0 "df_m" and ``df_model`` will be
+            ``k1 * k2``, the hypothesis degrees of freedom. Reading them
+            issues a FutureWarning.
 
     See Also
     --------
@@ -396,7 +490,7 @@ def cc_stats(x1, x2, demean=True, return_object=False):
             df_resid=df_resid,
             df_model=m,
         )
-    res = {}
+    res = _CCStatsDict()
     res["canonical correlation coefficient"] = cc
     res["eigenvalues"] = lam
     res["Pillai's Trace"] = pt_value

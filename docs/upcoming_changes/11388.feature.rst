@@ -1,0 +1,4 @@
+- :meth:`~statsmodels.tsa.vector_ar.svar_model.SVAR.fit` has a new
+  keyword ``solver_kwargs``, a dict of keyword arguments for the
+  optimizer of ``solver``, for example the tolerances of
+  ``solver="nm"``. :pr:`11388`

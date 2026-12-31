@@ -1,0 +1,5 @@
+- A negative ``vcp_p`` or ``fe_p`` of ``BinomialBayesMixedGLM`` and
+  ``PoissonBayesMixedGLM``, which acted as its absolute value, and a str or
+  bool value are deprecated. They give a ``FutureWarning`` and the same
+  results as before, and will raise after statsmodels 0.18 is released.
+  :pr:`11789`

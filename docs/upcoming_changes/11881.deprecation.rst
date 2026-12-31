@@ -1,0 +1,5 @@
+- ``pca``, ``pcasvd``, ``KFold``, ``KStepAhead``, ``LeaveOneLabelOut``,
+  ``LeaveOneOut``, ``LeavePOut`` and ``split`` of
+  ``statsmodels.sandbox.tools`` are deprecated and will be removed in
+  statsmodels 0.18.0. Use ``PCA`` of ``statsmodels.multivariate.pca`` and
+  scikit-learn. :pr:`11881`

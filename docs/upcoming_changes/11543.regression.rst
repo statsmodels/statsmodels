@@ -1,0 +1,3 @@
+- Removing the first line drawn by ``abline_plot`` on an axes disconnects its x
+  limit callback. Changing the x limits of the axes afterwards raised
+  ``IndexError``. :pr:`11543`

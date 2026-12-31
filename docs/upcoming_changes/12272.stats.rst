@@ -1,0 +1,6 @@
+- ``power_equivalence_poisson_2indep`` and ``power_equivalence_neginb_2indep``
+  give the power of the one-sided test for ``low=0`` or ``upp=np.inf`` with
+  every ``method_var``. Before, "score" and "ftotal" raised
+  NotImplementedError for ``low=0`` and returned nan for ``upp=np.inf``.
+  ``low=0`` with ``upp=np.inf`` gives power 1, and ``std_null_low`` or
+  ``std_null_upp`` is inf at an open margin. :pr:`12272`

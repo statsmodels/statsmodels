@@ -7,14 +7,19 @@ Author: Josef Perktold
 created on 08/07/2015
 """
 
+from statsmodels.compat.scipy import BASINHOPPING_RNG
+
 from collections.abc import Iterable
 import copy  # check if needed when dropping python 2.7
+import warnings
 
 import numpy as np
 import pandas as pd
 from scipy import optimize
 
 from statsmodels.base._penalized import PenalizedMixin
+from statsmodels.base.data import _match_extra_rows
+from statsmodels.base.optimizer import _basinhopping_rng
 import statsmodels.base.wrapper as wrap
 from statsmodels.discrete.discrete_model import Logit
 from statsmodels.formula._manager import FormulaManager
@@ -31,17 +36,21 @@ from statsmodels.genmod.generalized_linear_model import (
 )
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.linalg import matrix_sqrt
 
 # import statsmodels.regression._tools as reg_tools  # TODO: use this for pirls
 from statsmodels.tools.sm_exceptions import (
-    PerfectSeparationError,
+    PerfectSeparationWarning,
+    SpecificationWarning,
     ValueWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 
-def _transform_predict_exog(model, exog, model_spec=None):
+def _transform_predict_exog(model, exog, model_spec):
     """
     Transform exog for predict using the formula's model_spec
 
@@ -52,9 +61,8 @@ def _transform_predict_exog(model, exog, model_spec=None):
         attribute is used to transform ``exog``.
     exog : array_like
         The values for which you want to predict.
-    model_spec : ModelSpec instance, optional
-        The model_spec used to transform ``exog``. If None, the model_spec
-        attached to ``model.data`` is used, if available.
+    model_spec : ModelSpec instance
+        The model_spec used to transform ``exog``.
 
     Returns
     -------
@@ -74,45 +82,65 @@ def _transform_predict_exog(model, exog, model_spec=None):
 
     exog_index = exog.index if is_pandas else None
 
-    if model_spec is None:
-        model_spec = getattr(model.data, "model_spec", None)
-
     if model_spec is not None and (exog is not None):
         from statsmodels.formula._manager import FormulaManager
 
-        if isinstance(exog, pd.Series):
-            # we are guessing whether it should be column or row
-            if (
-                hasattr(exog, "name")
-                and isinstance(exog.name, str)
-                and exog.name in model_spec.describe()
-            ):
-                # assume we need one column
-                exog = pd.DataFrame(exog)
-            else:
-                # assume we need a row
-                exog = pd.DataFrame(exog).T
-        orig_exog_len = len(exog)
-        is_dict = isinstance(exog, dict)
+        mgr = FormulaManager()
+        model_columns = mgr.get_column_names(model_spec)
 
-        exog = FormulaManager().get_matrices(model_spec, exog, pandas=True)
-        if orig_exog_len > len(exog) and not is_dict:
-            import warnings
-
-            if exog_index is None:
-                warnings.warn(
-                    "nan values have been dropped", ValueWarning, stacklevel=2
+        # If exog is already a design matrix built from a model specification,
+        # then it must not be transformed a second time. This happens, for
+        # example, when a new exog is created with
+        # ``dmatrix(exog.design_info, new_data, return_type="dataframe")``.
+        exog_spec = mgr.get_model_spec(exog, optional=True)
+        if exog_spec is not None:
+            if mgr.get_column_names(exog_spec) != model_columns:
+                raise ValueError(
+                    "exog was created using a different model specification "
+                    "than the one used to fit the model. Pass the original "
+                    "data or an exog created with the fitted model's "
+                    "specification."
                 )
-            else:
-                exog = exog.reindex(exog_index)
-        exog_index = exog.index
+            already_transformed = True
+        elif isinstance(exog, pd.DataFrame):
+            # Design matrices created by some tools do not keep the model
+            # specification attached. Matching column names are then used as
+            # an indicator that exog is already a design matrix.
+            already_transformed = list(exog.columns) == model_columns
+        else:
+            already_transformed = False
 
-    if exog is not None:
-        exog = np.asarray(exog)
-        if exog.ndim == 1 and (model.exog.ndim == 1 or model.exog.shape[1] == 1):
-            exog = exog[:, None]
-        exog = np.atleast_2d(exog)  # needed in count model shape[1]
+        if not already_transformed:
+            if isinstance(exog, pd.Series):
+                # we are guessing whether it should be column or row
+                if (
+                    hasattr(exog, "name")
+                    and isinstance(exog.name, str)
+                    and exog.name in mgr.get_description(model_spec)
+                ):
+                    # assume we need one column
+                    exog = pd.DataFrame(exog)
+                else:
+                    # assume we need a row
+                    exog = pd.DataFrame(exog).T
+            orig_exog_len = len(exog)
+            is_dict = isinstance(exog, dict)
 
+            exog = mgr.get_matrices(model_spec, exog, pandas=True)
+            if orig_exog_len > len(exog) and not is_dict:
+                import warnings
+
+                if exog_index is None:
+                    warnings.warn(
+                        "nan values have been dropped",
+                        ValueWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
+                else:
+                    exog = exog.reindex(exog_index)
+            exog_index = exog.index
+
+    exog = array_like(exog, "exog", dtype=np.floating)
     return exog, exog_index
 
 
@@ -130,18 +158,74 @@ class GLMGamResults(GLMResults):
     edf : ndarray
         list of effective degrees of freedom for each column of the design
         matrix.
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
     hat_matrix_diag : ndarray
         diagonal of hat matrix
+
+        .. versionchanged:: 0.16.0
+
+           A Series with pandas data. It was an array.
     gcv : float
         generalized cross-validation criterion computed as
-        ``gcv = scale / (1. - hat_matrix_trace / self.nobs)**2``
+        ``gcv = n * deviance / (n - hat_matrix_trace)**2``, where ``n`` is
+        the number of observations, the sum of the frequency weights if
+        there are any, ``deviance`` is the deviance of the fit, without the
+        penalty, and ``hat_matrix_trace`` is the total effective degrees of
+        freedom, ``edf.sum()``. For the Gaussian family the deviance is the
+        weighted sum of squared residuals ``SSR``, and this is the usual
+        ``n * SSR / (n - hat_matrix_trace)**2``. For the other families it
+        is the generalized cross-validation criterion of the deviance, which
+        does not use the scale. For families with a fixed scale, such as
+        Poisson and binomial, ``aic`` is an alternative, the unbiased risk
+        criterion: there it is ``deviance + 2 * hat_matrix_trace`` up to a
+        constant that does not depend on the penalization.
+
+        .. versionchanged:: 0.16.0
+
+           Before, ``gcv`` was ``scale / (1 - hat_matrix_trace / nobs)**2``,
+           and ``nobs`` did not count frequency weights. For the Gaussian
+           family this is ``n / (n - hat_matrix_trace)`` times the usual
+           criterion, which penalizes the effective degrees of freedom more,
+           so ``GLMGam.select_penweight`` with ``criterion="gcv"`` selects
+           less smoothing (more effective degrees of freedom) than before, or
+           the same. For families with a fixed scale of 1, such as Poisson
+           and binomial, it depended only on the effective degrees of
+           freedom, not on the residuals, and was smallest for the most
+           smoothing, which ``criterion="gcv"`` selected. For the other
+           families it used the scale estimated from the Pearson chi-squared
+           statistic instead of the deviance.
     cv : float
         cross-validation criterion computed as
-        ``cv = ((resid_pearson / (1 - hat_matrix_diag))**2).sum() / nobs``
+        ``cv = ((resid_pearson / (1 - hat_matrix_diag))**2).sum() / nobs``.
+        With frequency weights ``f``, it is that of the data with each
+        observation repeated ``f`` times,
+        ``(f * (resid_pearson / (1 - hat_matrix_diag / f))**2).sum() / f.sum()``.
+
+        .. versionchanged:: 0.16.0
+
+           Before, with ``freq_weights``, each observation was counted once,
+           with the leverage of all its copies, and the sum was divided by
+           the sum of the frequency weights.
 
     Notes
     -----
     status: experimental
+
+    The covariance of the parameters of a fit with ``method="pirls"`` is based
+    on the expected hessian. ``edf``, ``hat_matrix_diag``,
+    ``get_hat_matrix_diag`` and ``get_influence`` use the expected hessian
+    too, also with ``observed=True``. The two hessians differ only for
+    non-canonical link functions.
+
+    .. versionchanged:: 0.16.0
+
+       After PIRLS, the hat matrix combined the observed hessian with the
+       covariance from the expected hessian, so that ``edf``, ``df_model``,
+       ``scale``, ``bse`` and the criteria for the choice of the penalization
+       were wrong for non-canonical link functions.
 
     Warning: some inherited methods might not correctly take account of the
     penalization.
@@ -155,10 +239,13 @@ class GLMGamResults(GLMResults):
         self.params = params
         self.normalized_cov_params = normalized_cov_params
         self.scale = scale
-        edf = self.edf.sum()
+        # whether normalized_cov_params comes from the observed hessian, the
+        # weights of the hat matrix have to come from the same hessian
+        self._observed_cov = kwds.pop("observed_cov", True)
+        edf = float(self.edf.sum())
         self.df_model = edf - 1  # assume constant
-        # need to use nobs or wnobs attribute
-        self.df_resid = self.model.endog.shape[0] - edf
+        # frequency weights count observations
+        self.df_resid = float(self.model.wnobs - edf)
 
         # we are setting the model df for the case when super is using it
         # df in model will be incorrect state when alpha/pen_weight changes
@@ -191,7 +278,10 @@ class GLMGamResults(GLMResults):
             design matrix for the prediction
         """
         if exog_smooth is not None:
-            exog_smooth = np.asarray(exog_smooth)
+            exog_smooth = _match_extra_rows(
+                None, exog, {"exog_smooth": exog_smooth}, reference_name="exog.index"
+            )["exog_smooth"]
+            exog_smooth = array_like(exog_smooth, "exog_smooth", dtype=np.floating)
         exog_index = None
         if transform is False:
             # the following allows that either or both exog are not None
@@ -201,7 +291,7 @@ class GLMGamResults(GLMResults):
             elif exog is None:
                 ex = exog_smooth
             else:
-                ex = np.column_stack((exog, exog_smooth))
+                ex = np.column_stack((_to_float(exog), exog_smooth))
         else:
             # transform exog_linear if needed
             if exog is not None and hasattr(self.model, "model_spec_linear"):
@@ -215,8 +305,7 @@ class GLMGamResults(GLMResults):
                 if exog is None:
                     ex = ex_smooth
                 else:
-                    # TODO: there might be problems is exog_smooth is 1-D
-                    ex = np.column_stack((exog, ex_smooth))
+                    ex = np.column_stack((_to_float(exog), ex_smooth))
             else:
                 ex = exog
 
@@ -229,20 +318,54 @@ class GLMGamResults(GLMResults):
         Parameters
         ----------
         exog : array_like, optional
-            The values for the linear explanatory variables
+            The values for the linear explanatory variables. This can be the
+            original data used by the formula, or a design matrix created
+            from the fitted model's ``design_info`` or ``model_spec``, for
+            example with ``FormulaManager().get_matrices(model_spec, data)``.
+            A prebuilt design matrix is used as is and the formula is not
+            applied again. It must be created from the fitted design info.
+            Only the column names are compared, so a matrix built with a
+            different transform that produces the same names, for example
+            its own ``center(x1)``, is accepted silently.
+
+            .. versionchanged:: 0.16.0
+
+               A design matrix created from the fitted model's design info is
+               no longer passed through the formula a second time.
         exog_smooth : array_like, optional
-            values for the variables in the smooth terms
+            Values for the smooth terms, one column per variable. With one
+            smooth variable, a 1-D array gives one value per observation.
+
+            .. versionchanged:: 0.16.0
+
+               With multiple smooth variables and ``transform=True``, a 1-D
+               array can now supply one observation in the fitted order.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired
+               with `exog` by position, with a
+               ``LabelMatchingWarning`` where matching by label would change the
+               result. After statsmodels 0.18 is released, it is matched by label,
+               as it is now with the option ``future.match_labels``.
         transform : bool, optional
             If transform is True, then the basis representation of the smooth
-            term will be constructed from the provided ``exog``.
+            term will be constructed from the provided ``exog_smooth``.
         **kwargs
             Some models can take additional arguments or keywords, see the
             predict method of the model for the details.
 
         Returns
         -------
-        prediction : ndarray, pandas.Series or pandas.DataFrame
-            predicted values
+        prediction : ndarray or pandas.Series
+            predicted values, a Series if the model was created with
+            ``from_formula`` and ``exog`` is given
+
+        Raises
+        ------
+        ValueError
+            If ``exog`` carries the design info or model specification of a
+            different design than the one used to fit the model.
 
         Notes
         -----
@@ -280,10 +403,7 @@ class GLMGamResults(GLMResults):
         )
         predict_results = super().predict(ex, transform=False, **kwargs)
         if exog_index is not None and not hasattr(predict_results, "predicted_values"):
-            if predict_results.ndim == 1:
-                return pd.Series(predict_results, index=exog_index)
-            else:
-                return pd.DataFrame(predict_results, index=exog_index)
+            return pd.Series(predict_results, index=exog_index)
         else:
             return predict_results
 
@@ -294,12 +414,43 @@ class GLMGamResults(GLMResults):
         Parameters
         ----------
         exog : array_like, optional
-            The values for which you want to predict.
+            The values for which you want to predict. If None, then the
+            model's exog together with the offset and exposure stored in
+            the model are used, as in ``predict``. If exog is given, then
+            the stored offset and exposure are not used unless they are
+            passed explicitly.
+
+            ``exog`` can be the original data or a design matrix created from
+            the fitted model's ``design_info`` or ``model_spec``. A prebuilt
+            design matrix must be created from the fitted design info. Only
+            the column names are compared, so a matrix built with a different
+            transform that produces the same names, for example its own
+            ``center(x1)``, is accepted silently.
+
+            .. versionchanged:: 0.16.0
+
+               Without exog, the stored offset and exposure are now used.
+               A design matrix created from the fitted model's design info is
+               no longer passed through the formula a second time.
         exog_smooth : array_like, optional
-            values for the variables in the smooth terms
+            Values for the smooth terms, one column per variable. With one
+            smooth variable, a 1-D array gives one value per observation.
+
+            .. versionchanged:: 0.16.0
+
+               With multiple smooth variables and ``transform=True``, a 1-D
+               array can now supply one observation in the fitted order.
+
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame is paired
+               with `exog` by position, with a
+               ``LabelMatchingWarning`` where matching by label would change the
+               result. After statsmodels 0.18 is released, it is matched by label,
+               as it is now with the option ``future.match_labels``.
         transform : bool, optional
             If transform is True, then the basis representation of the smooth
-            term will be constructed from the provided ``exog``.
+            term will be constructed from the provided ``exog_smooth``.
         **kwargs
             Some models can take additional arguments or keywords, see the
             predict method of the model for the details.
@@ -311,6 +462,12 @@ class GLMGamResults(GLMResults):
             variance and can on demand calculate confidence intervals and
             summary tables for the prediction of the mean and of new
             observations.
+
+        Raises
+        ------
+        ValueError
+            If ``exog`` carries the design info or model specification of a
+            different design than the one used to fit the model.
         """
         ex, exog_index = self._tranform_predict_exog(
             exog=exog, exog_smooth=exog_smooth, transform=transform
@@ -416,8 +573,6 @@ class GLMGamResults(GLMResults):
         fig, ax = create_mpl_ax(ax)
 
         if cpr:
-            # TODO: resid_response does not make sense with nonlinear link
-            # use resid_working ?
             residual = self.resid_working[sort_index]
             cpr_ = y_est + residual
             ax.scatter(x, cpr_, s=4)
@@ -463,7 +618,15 @@ class GLMGamResults(GLMResults):
 
         return self.wald_test(constraints, df_constraints=df_constraints)
 
-    def get_hat_matrix_diag(self, observed=True, _axis=1):
+    def _hat_weights(self, observed, scale=None, warn=True):
+        observed = observed and self._observed_cov
+        return super()._hat_weights(observed, scale=scale, warn=warn)
+
+    def _inverse_information(self, wexog):
+        # the information matrix includes the penalty, as in the hat matrix
+        return self.normalized_cov_params * self.scale
+
+    def get_hat_matrix_diag(self, observed=True, _axis=1, _warn=True):
         """
         Compute the diagonal of the hat matrix
 
@@ -475,12 +638,28 @@ class GLMGamResults(GLMResults):
             In the case of a canonical link function both are the same.
             This is only relevant for models that implement both observed
             and expected Hessian, which is currently only GLM. Other
-            models only use the observed Hessian.
+            models only use the observed Hessian. After a fit with
+            ``method="pirls"`` the expected hessian is used in both cases.
+
+            .. versionchanged:: 0.16.0
+
+               Weights of the observed hessian that are zero up to rounding
+               are set to zero. If some weights are negative, which some
+               non-canonical links, for example the log link of the
+               Gaussian family, give for observations far from the mean, the
+               expected hessian is used with a ``SpecificationWarning``, as
+               in ``GLMResults.get_hat_matrix_diag``. This also applies to
+               ``edf``, which is computed when the model is fit, and to
+               ``hat_matrix_diag``, for which ``GLMGam.fit`` issues the
+               warning once. Before, these were nan.
         _axis : int, optional
             This is mainly for internal use. By default it returns the usual
             diagonal of the hat matrix. If _axis is zero, then the result
             corresponds to the effective degrees of freedom, ``edf`` for each
             column of exog.
+        _warn : bool, optional
+            This is for internal use. If false, then no warning is issued
+            when the expected hessian replaces the observed hessian.
 
         Returns
         -------
@@ -488,9 +667,7 @@ class GLMGamResults(GLMResults):
             The diagonal of the hat matrix computed from the observed
             or expected hessian.
         """
-        weights = self.model.hessian_factor(
-            self.params, scale=self.scale, observed=observed
-        )
+        weights, _ = self._hat_weights(observed, scale=self.scale, warn=_warn)
         wexog = np.sqrt(weights)[:, None] * self.model.exog
 
         # we can use inverse hessian directly instead of computing it from
@@ -504,9 +681,10 @@ class GLMGamResults(GLMResults):
         hd = (wexog * hess_inv.dot(wexog.T).T).sum(axis=_axis)
         return hd
 
+    # GLMGam.fit warns if the expected information replaces the observed one
     @cache_readonly
     def edf(self):
-        return self.get_hat_matrix_diag(_axis=0)
+        return self.get_hat_matrix_diag(_axis=0, _warn=False)
 
     @cache_readonly
     def hat_matrix_trace(self):
@@ -514,24 +692,65 @@ class GLMGamResults(GLMResults):
 
     @cache_readonly
     def hat_matrix_diag(self):
-        return self.get_hat_matrix_diag(observed=True)
+        return self.get_hat_matrix_diag(observed=True, _warn=False)
 
     @cache_readonly
     def gcv(self):
-        return self.scale / (1.0 - self.hat_matrix_trace / self.nobs) ** 2
+        # n * deviance / (n - edf)**2, n * SSR / (n - edf)**2 for the Gaussian
+        # family; frequency weights count observations
+        nobs = self.model.wnobs
+        return np.divide(nobs * self.deviance, (nobs - self.hat_matrix_trace) ** 2)
 
     @cache_readonly
     def cv(self):
-        cv_ = ((self.resid_pearson / (1.0 - self.hat_matrix_diag)) ** 2).sum()
-        cv_ /= self.nobs
+        # hat_matrix_diag is the leverage of all freq_weights copies of an
+        # observation, leaving one out uses the leverage of one copy
+        freq = self.model.freq_weights
+        leverage = self.hat_matrix_diag / freq
+        cv_ = (freq * (self.resid_pearson / (1.0 - leverage)) ** 2).sum()
+        cv_ /= self.model.wnobs
         return cv_
 
 
 class GLMGamResultsWrapper(GLMResultsWrapper):
-    pass
+    _attrs = {
+        "edf": "columns",
+        "hat_matrix_diag": "rows",
+    }
+    _wrap_attrs = wrap.union_dicts(GLMResultsWrapper._wrap_attrs, _attrs)
 
 
 wrap.populate_wrapper(GLMGamResultsWrapper, GLMGamResults)
+
+
+def _match_smoother(func, endog, smoother):
+    """
+    Match the rows of the data of a smoother to the index of endog
+
+    Parameters
+    ----------
+    func : str
+        The name of the model, for the messages.
+    endog : array_like
+        The endog given to the model.
+    smoother : AdditiveGamSmoother
+        The smoother, whose data can be a pandas object.
+
+    Returns
+    -------
+    AdditiveGamSmoother
+        A copy of `smoother` with its rows in the order of `endog` if they
+        are matched to another order, else `smoother`.
+    """
+    labels = getattr(smoother, "_row_labels", None)
+    if labels is None or len(labels) != len(endog):
+        return smoother
+    position = np.arange(len(labels))
+    rows = _match_extra_rows(
+        func, endog, {"smoother": pd.Series(position, index=labels)}
+    )["smoother"]
+    rows = np.asarray(rows)
+    return smoother if np.array_equal(rows, position) else smoother._take_rows(rows)
 
 
 class GLMGam(PenalizedMixin, GLM):
@@ -554,9 +773,18 @@ class GLMGam(PenalizedMixin, GLM):
         include a linear part.
     smoother : instance of additive smoother class
         Examples of smoother instances include Bsplines or CyclicCubicSplines.
-    alpha : float or list of floats
-        Penalization weights for smooth terms. The length of the list needs
-        to be the same as the number of smooth terms in the ``smoother``.
+
+        .. deprecated:: 0.16.0
+
+           The smoother of a Series or DataFrame is paired
+           with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as it is now with the option ``future.match_labels``.
+    alpha : float or sequence of float, optional
+        Penalization weights for smooth terms. The length of the sequence
+        needs to be the same as the number of smooth terms in the
+        ``smoother``. A float is used for all smooth terms.
     family : family class instance, optional
         See GLM.
     offset : array_like, optional
@@ -574,9 +802,8 @@ class GLMGam(PenalizedMixin, GLM):
     Status: experimental. This has full unit test coverage for the core
     results with Gaussian and Poisson (without offset and exposure). Other
     options and additional results might not be correctly supported yet.
-    (Binomial with counts, i.e., with n_trials, is most likely wrong in pirls.
-    User specified var or freq weights are most likely also not correct for
-    all results.)
+    (User specified var or freq weights are most likely not correct for all
+    results.)
     """
 
     _results_class = GLMGamResults
@@ -622,7 +849,7 @@ class GLMGam(PenalizedMixin, GLM):
         # TODO: alternative is to take columns from combined exog
         self.exog_linear = exog_linear
 
-        self.smoother = smoother
+        self.smoother = smoother = _match_smoother(type(self).__name__, endog, smoother)
         self.k_smooths = smoother.k_variables
         self.alpha = self._check_alpha(alpha)
         penal = MultivariateGamPenalty(
@@ -634,9 +861,6 @@ class GLMGam(PenalizedMixin, GLM):
         else:
             exog = smoother.basis
 
-        # TODO: check: xnames_linear will be None instead of empty list
-        #       if no exog_linear
-        # can smoother be empty ? I guess not allowed.
         if xnames_linear is None:
             xnames_linear = []
         xnames = xnames_linear + self.smoother.col_names
@@ -666,11 +890,6 @@ class GLMGam(PenalizedMixin, GLM):
 
         if hasattr(self.data, "model_spec"):
             del self.data.model_spec
-        # formula also might be attached which causes problems in predict
-        if hasattr(self, "formula"):
-            self.formula_linear = self.formula
-            self.formula = None
-            del self.formula
 
     def _check_alpha(self, alpha):
         """
@@ -693,6 +912,124 @@ class GLMGam(PenalizedMixin, GLM):
             # we want alpha to be a list
             alpha = list(alpha)
         return alpha
+
+    def fit_constrained(self, constraints, start_params=None, **fit_kwds):
+        """Constrained fitting is unavailable for GLMGam.
+
+        Parameters
+        ----------
+        constraints : str, list of str or tuple
+            Linear equality constraints as accepted by GLM.
+        start_params : array_like, optional
+            Starting values in the original parameter space.
+        **fit_kwds
+            Options for the constrained fit.
+
+        Raises
+        ------
+        NotImplementedError
+            Always raised, including with zero smoothing weights. The
+            inherited GLM method cannot reconstruct the GAM with a
+            transformed design or transform the spline penalty.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           Raise a descriptive error when constrained fitting is requested.
+        """
+        raise NotImplementedError("fit_constrained is not supported for GLMGam")
+
+    def fit_regularized(
+        self,
+        method="elastic_net",
+        alpha=0.0,
+        start_params=None,
+        refit=False,
+        opt_method="bfgs",
+        **kwargs,
+    ):
+        r"""
+        Return a fit with a ridge or L1 penalty added to the smoothing penalty
+
+        Only the ridge fit, ``method="elastic_net"`` with ``L1_wt=0``, and
+        the L1 fit with ``method="l1_slsqp"`` are available.
+
+        Parameters
+        ----------
+        method : {"elastic_net", "l1_slsqp"}, optional
+            "elastic_net" with ``L1_wt=0`` is the ridge fit, and "l1_slsqp"
+            is the L1 fit. "elastic_net" with ``L1_wt`` greater than 0, the
+            default, is not available.
+        alpha : float or array_like, optional
+            The weight of the ridge or L1 penalty. If a scalar, the same
+            weight applies to all parameters, including the coefficients of
+            the smooth terms. If a vector, it must have the same length as
+            `params`. The default is 0, which gives the estimates of ``fit``.
+        start_params : array_like, optional
+            Starting values for `params`.
+        refit : bool, optional
+            ``refit=True`` is not available with ``method="l1_slsqp"``. The
+            ridge fit ignores `refit`.
+        opt_method : str, optional
+            The method of ``scipy.optimize.minimize`` used for the ridge fit.
+        **kwargs
+            Options of the fit, ``L1_wt`` and, for "l1_slsqp", the options of
+            the solver. See
+            :meth:`statsmodels.genmod.generalized_linear_model.GLM.fit_regularized`.
+
+        Returns
+        -------
+        RegularizedResultsWrapper
+            The penalized estimates in a ``RegularizedResults`` instance.
+
+        Raises
+        ------
+        NotImplementedError
+            For "elastic_net" with ``L1_wt`` greater than 0 and for
+            ``refit=True`` with "l1_slsqp". These fits need models with a
+            subset of the columns of ``exog``, which cannot be built for a
+            GAM.
+
+        Notes
+        -----
+        The function that is minimized combines the smoothing penalty of the
+        model with the ridge or the L1 penalty:
+
+        .. math::
+
+            -(loglike - penalty)/n + alpha*((1-L1\_wt)*|params|_2^2/2
+            + L1\_wt*|params|_1)
+
+        where ``loglike`` is the log-likelihood of GLM with a scale of 1,
+        ``penalty`` is the smoothing penalty that ``fit`` uses, the quadratic
+        form of `params` in the penalty matrix of the smooth terms (for each
+        term, its smoothing weight times ``cov_der2`` of its smoother), and
+        ``n`` is the sum of ``freq_weights``. ``L1_wt`` is 0 for the ridge
+        fit and 1 for "l1_slsqp".
+
+        .. versionchanged:: 0.16.0
+
+           "elastic_net" with ``L1_wt`` greater than 0 and ``refit=True``
+           with "l1_slsqp" raise ``NotImplementedError``. Before, they raised
+           ``AttributeError``.
+        """
+        # The same choice of the algorithm as in GLM.fit_regularized
+        coord_descent = method == "elastic_net" and kwargs.get("L1_wt", 1) != 0
+        if coord_descent or (method == "l1_slsqp" and refit):
+            raise NotImplementedError(
+                "fit_regularized of GLMGam supports only the ridge fit, "
+                'method="elastic_net" with L1_wt=0, and method="l1_slsqp" '
+                "without refit. The other fits need models with a subset of "
+                "the columns of exog, which cannot be built for a GAM."
+            )
+        return super().fit_regularized(
+            method=method,
+            alpha=alpha,
+            start_params=start_params,
+            refit=refit,
+            opt_method=opt_method,
+            **kwargs,
+        )
 
     def fit(
         self,
@@ -758,6 +1095,37 @@ class GLMGam(PenalizedMixin, GLM):
         Returns
         -------
         res : instance of wrapped GLMGamResults
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           PIRLS, and with it ``select_penweight``, weights the observations
+           of a Binomial model with counts, ``endog`` with the columns
+           successes and failures, by the number of trials. Before, the
+           penalization was too strong relative to the data, ``bse``, ``edf``
+           and ``scale`` were wrong, and so were the estimates if the number
+           of trials differed between the observations.
+
+        .. versionchanged:: 0.16.0
+
+           PIRLS now checks the latest change in deviance rather than the
+           previous change. This can affect the number of iterations, the
+           convergence flag and the fitted estimates.
+
+           The hat matrix and ``edf`` of a fit with PIRLS use the expected
+           hessian, on which the covariance of the parameters is based.
+           Before, they combined it with the observed hessian, which gave
+           wrong values for non-canonical link functions, see
+           ``GLMGamResults``. With the other methods, if some weights of the
+           observed hessian are negative, then the expected hessian is used
+           and a ``SpecificationWarning`` is issued. Before, ``edf``,
+           ``df_model`` and ``scale`` were nan with any method.
+
+           Perfect separation or prediction, where the fitted mean equals
+           ``endog``, gives a ``PerfectSeparationWarning`` and the results,
+           as in GLM. Before, PIRLS, which also gives the start values of
+           the other methods, raised ``PerfectSeparationError``.
         """
         # TODO: temporary hack to remove attribute
         # formula also might be attached which in inherited from_formula
@@ -810,6 +1178,18 @@ class GLMGam(PenalizedMixin, GLM):
                 max_start_irls=0,
                 **kwargs,
             )
+        # edf, and with it df_model, df_resid and the scale estimate, does not
+        # warn when it uses the expected information, so warn once here
+        if res._hat_weights(True, warn=False)[1]:
+            warnings.warn(
+                "Some weights of the observed information are negative, which "
+                "the link function gives for observations far from the mean. "
+                "The expected information is used instead for the hat matrix "
+                "and the effective degrees of freedom, edf, and so for "
+                "df_model, df_resid and the scale estimate.",
+                SpecificationWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         return res
 
     # pag 165 4.3 # pag 136 PIRLS
@@ -823,7 +1203,6 @@ class GLMGam(PenalizedMixin, GLM):
         cov_type="nonrobust",
         cov_kwds=None,
         use_t=None,
-        weights=None,
     ):
         """
         Fit model with penalized reweighted least squares
@@ -849,9 +1228,6 @@ class GLMGam(PenalizedMixin, GLM):
             parameter estimates.
         use_t : bool, optional
             If True, the Student t-distribution is used for inference.
-        weights : array_like, optional
-            Case weights to be used in the WLS updates. If None, then
-            unit weights are used.
 
         Returns
         -------
@@ -861,7 +1237,6 @@ class GLMGam(PenalizedMixin, GLM):
         # TODO: this currently modifies several attributes
         # self.scale, self.scaletype, self.mu, self.weights
         # self.data_weights,
-        # and possibly self._offset_exposure
         # several of those might not be necessary, e.g., mu and weights
 
         # alpha = alpha * len(y) * self.scale / 100
@@ -872,14 +1247,9 @@ class GLMGam(PenalizedMixin, GLM):
 
         nobs, n_columns = wlsexog.shape
 
-        # TODO what are these values?
-        if weights is None:
-            self.data_weights = np.array([1.0] * nobs)
-        else:
-            self.data_weights = weights
-
-        if not hasattr(self, "_offset_exposure"):
-            self._offset_exposure = 0
+        # prior weights of GLM, freq_weights * var_weights, and the number of
+        # trials of a binomial model
+        self.data_weights = self.iweights * self.n_trials
 
         self.scaletype = scale
         # TODO: check default scale types
@@ -932,12 +1302,19 @@ class GLMGam(PenalizedMixin, GLM):
             history = self._update_history(wls_results, mu, history)
 
             if endog.squeeze().ndim == 1 and np.allclose(mu - endog, 0):
-                msg = "Perfect separation detected, results not available"
-                raise PerfectSeparationError(msg)
+                msg = (
+                    "Perfect separation or prediction detected, "
+                    "parameter may not be identified"
+                )
+                warnings.warn(
+                    msg,
+                    category=PerfectSeparationWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
             # TODO need atol, rtol
-            # args of _check_convergence: (criterion, iteration, atol, rtol)
-            converged = _check_convergence(criterion, iteration, tol, 0)
+            # History starts with infinity and the initial deviance.
+            converged = _check_convergence(criterion, iteration + 1, tol, 0)
             if converged:
                 break
         self.mu = mu
@@ -950,6 +1327,7 @@ class GLMGam(PenalizedMixin, GLM):
             cov_type=cov_type,
             cov_kwds=cov_kwds,
             use_t=use_t,
+            observed_cov=False,
         )
 
         glm_results.method = "PIRLS"
@@ -982,34 +1360,52 @@ class GLMGam(PenalizedMixin, GLM):
         ----------
         criterion : str, optional
             name of results attribute to be minimized.
-            Default is 'aic', other options are 'gcv', 'cv' or 'bic'.
+            Default is 'aic', other options are 'gcv', 'cv' or 'bic'. For
+            families with a fixed scale, such as Poisson and binomial, 'aic'
+            is the unbiased risk criterion, ``deviance + 2 * edf`` up to a
+            constant, and 'gcv' is the generalized cross-validation
+            criterion of the deviance, see ``GLMGamResults``.
         start_params : array_like, optional
-            starting parameters for alpha in the penalization weight
-            minimization. The parameters are internally exponentiated and
-            the minimization is with respect to ``exp(alpha)``
+            starting values of alpha. The minimization is with respect to
+            ``log(alpha)``. If not given, the search runs twice, first from
+            alpha equal to 1 for every smooth and then from the scale alpha
+            (see Notes), and the alpha of the search with the smaller
+            criterion is returned.
         start_model_params : array_like, optional
             starting parameter for the ``model._fit_pirls``.
-        method : 'basinhopping', 'nm' or 'minimize', optional
+        method : {"basinhopping", "nm", "minimize"}, optional
             'basinhopping' and 'nm' directly use the underlying scipy.optimize
             functions `basinhopping` and `fmin`. 'minimize' provides access
-            to the high level interface, `scipy.optimize.minimize`.
+            to the high level interface, `scipy.optimize.minimize`, with its
+            default method, which is BFGS unless ``bounds`` or
+            ``constraints`` are given in ``fit_kwds``. The method of
+            `minimize` cannot be chosen: a ``method`` keyword is this
+            argument and cannot be passed in ``fit_kwds``.
         **fit_kwds
             additional keyword arguments will be used in the call to the
             scipy optimizer. Which keywords are supported depends on the
-            scipy optimization function.
+            scipy optimization function. For "basinhopping", the random
+            displacements use the global ``RandomState`` of NumPy unless `rng`
+            or `seed` is given.
 
         Returns
         -------
         alpha : ndarray
             penalization parameter found by minimizing the criterion.
-            Note that this can be only a local (near) optimum.
-        fit_res : tuple
-            results returned by the scipy optimization routine. The
-            parameters in the optimization problem are `log(alpha)`
+            Note that this can be only a local (near) optimum. For
+            "basinhopping", it is the alpha with the smallest criterion of all
+            fits in `history`, which can differ from the optimizer's result
+            ``fit_res.x``, see Notes. Each alpha is at most ``exp(20)`` times
+            the scale alpha.
+        fit_res : tuple or OptimizeResult
+            results returned by the scipy optimization routine, of the search
+            whose result has the smaller criterion if two searches run, a
+            tuple for "nm" and an OptimizeResult otherwise. The parameters in
+            the optimization problem are `log(alpha)`
         history : dict
             history of calls to pirls and contains alpha, the fit
             criterion and the parameters to which pirls converged to for the
-            given alpha.
+            given alpha, for all searches in the order of the fits.
 
         Notes
         -----
@@ -1019,20 +1415,76 @@ class GLMGam(PenalizedMixin, GLM):
         This does not use any analytical derivatives for the criterion
         minimization.
 
+        `scipy.optimize.basinhopping` keeps the result of a local minimization
+        only if the minimizer reports success, and Nelder-Mead stops after
+        100 iterations by default here. A local minimization that reaches a
+        smaller criterion but stops at the iteration limit is not part of
+        ``fit_res``, so the alpha with the smallest criterion of all fits is
+        returned instead.
+
+        The scale alpha of a smooth is the alpha at which alpha times its
+        penalty matrix has the same mean diagonal as ``X'WX``, both on the
+        columns of the smooth with a nonzero penalty, with the weights W at the
+        starting values of the iterations. A smooth whose penalty matrix is
+        zero has a scale alpha of 1. The criterion
+        can be flat around alpha equal to 1, far from its minimum, when the
+        penalty and the data have very different scales, and a search that
+        starts on a flat part does not leave it. The search from the scale
+        alpha starts closer to the transition from an unpenalized to a fully
+        penalized smooth, but it can also start on a flat part, so both
+        searches run when `start_params` is not given.
+
+        Each alpha is limited to ``exp(20)`` times the scale alpha. There the
+        penalty is much larger than ``X'WX`` and the smooth is fully
+        penalized, and much larger alpha make the penalized fit lose
+        precision, which can give a wrong criterion.
+
+        .. versionchanged:: 0.16.0
+
+           With "basinhopping", the alpha with the smallest criterion of all
+           fits is returned. Before, the optimizer's result was returned even
+           if an earlier fit had a smaller criterion. Without `start_params`,
+           a second search starts from the scale alpha, and each alpha is
+           limited to ``exp(20)`` times the scale alpha. Before, the only
+           search started from alpha equal to 1, and alpha was not limited.
+           The criterion ``gcv`` of the results is the generalized
+           cross-validation criterion of the deviance, see
+           ``GLMGamResults``. Before, for the Gaussian family it penalized
+           the effective degrees of freedom more, and ``criterion="gcv"``
+           selected more smoothing, or the same. For families with a fixed
+           scale, such as Poisson and binomial, it selected the most
+           smoothing whatever the data.
+
         Status: experimental, It is possible that defaults change if there
         is a better way to find a global optimum. API (e.g., type of return)
         might also change.
         """
-        # copy attributes that are changed, so we can reset them
-        scale_keep = self.scale
+        # copy attributes that are changed, so we can reset them; a model
+        # that was not fit has no scale
+        has_scale = hasattr(self, "scale")
+        scale_keep = getattr(self, "scale", None)
         scaletype_keep = self.scaletype
-        # TODO: use .copy() method when available for all types
         alpha_keep = copy.copy(self.alpha)
 
+        # scale alpha: alpha times the penalty matrix of a smooth has the same
+        # mean diagonal as X'WX, on its columns with a nonzero penalty, at the
+        # starting mu of pirls
+        mu = self.family.starting_mu(self.endog)
+        weights = self.iweights * self.n_trials * self.family.weights(mu)
+        xwx_diag = np.einsum("ij,i,ij->j", self.exog, weights, self.exog)
+        log_alpha_scale = np.zeros(self.k_smooths)
+        for i, smoother in enumerate(self.smoother.smoothers):
+            s_diag = np.diag(smoother.cov_der2)
+            penalized = s_diag > 0
+            if penalized.any():
+                xwx_i = xwx_diag[self.penal.mask[i]][penalized]
+                log_alpha_scale[i] = np.log(xwx_i.mean() / s_diag[penalized].mean())
+        log_alpha_max = log_alpha_scale + 20
+
         if start_params is None:
-            start_params = np.zeros(self.k_smooths)
+            starts = [np.zeros(self.k_smooths), log_alpha_scale]
         else:
-            start_params = np.log(1e-20 + start_params)
+            starts = [np.log(1e-20 + start_params)]
 
         history = {}
         history["alpha"] = []
@@ -1040,17 +1492,17 @@ class GLMGam(PenalizedMixin, GLM):
         history["criterion"] = []
 
         def fun(p):
-            a = np.exp(p)
+            a = np.exp(np.minimum(p, log_alpha_max))
             res_ = self._fit_pirls(start_params=history["params"][-1], alpha=a)
             history["alpha"].append(a)
             history["params"].append(np.asarray(res_.params))
-            return getattr(res_, criterion)
+            value = getattr(res_, criterion)
+            history["criterion"].append(value)
+            return value
 
         if method == "nm":
             kwds = dict(full_output=True, maxiter=1000, maxfun=2000)
             kwds.update(fit_kwds)
-            fit_res = optimize.fmin(fun, start_params, **kwds)
-            opt = fit_res[0]
         elif method == "basinhopping":
             kwds = dict(
                 minimizer_kwargs={
@@ -1060,20 +1512,43 @@ class GLMGam(PenalizedMixin, GLM):
                 niter=10,
             )
             kwds.update(fit_kwds)
-            fit_res = optimize.basinhopping(fun, start_params, **kwds)
-            opt = fit_res.x
+            kwds[BASINHOPPING_RNG] = _basinhopping_rng(
+                kwds.pop("seed", None), kwds.pop("rng", None)
+            )
         elif method == "minimize":
-            fit_res = optimize.minimize(fun, start_params, **fit_kwds)
-            opt = fit_res.x
+            kwds = fit_kwds
         else:
             raise ValueError("method not recognized")
 
+        searches = []
+        for start in starts:
+            if method == "nm":
+                fit_res = optimize.fmin(fun, start, **kwds)
+                searches.append((fit_res[1], fit_res[0], fit_res))
+            elif method == "basinhopping":
+                fit_res = optimize.basinhopping(fun, start, **kwds)
+                searches.append((fit_res.fun, fit_res.x, fit_res))
+            else:
+                fit_res = optimize.minimize(fun, start, **kwds)
+                searches.append((fit_res.fun, fit_res.x, fit_res))
+        # the first search with the smallest criterion
+        value, opt, fit_res = min(searches, key=lambda search: search[0])
+        if method == "basinhopping":
+            # basinhopping drops local minimizations that do not report
+            # success, which can have the smallest criterion
+            i_best = np.argmin(history["criterion"])
+            if history["criterion"][i_best] < value:
+                opt = np.log(history["alpha"][i_best])
+
         del history["params"][0]  # remove the model start_params
 
-        alpha = np.exp(opt)
+        alpha = np.exp(np.minimum(opt, log_alpha_max))
 
         # reset attributes that have or might have changed
-        self.scale = scale_keep
+        if has_scale:
+            self.scale = scale_keep
+        else:
+            del self.scale
         self.scaletype = scaletype_keep
         self.alpha = alpha_keep
 
@@ -1121,8 +1596,9 @@ class GLMGam(PenalizedMixin, GLM):
 
         Returns
         -------
-        alpha_cv : list of float
-            Best alpha in grid according to cross-validation
+        alpha_cv : tuple of float
+            Best alpha in grid according to cross-validation, one for each
+            smooth term
         res_cv : instance of MultivariateGAMCVPath
             The instance was used for cross-validation and holds the results
 
@@ -1170,8 +1646,16 @@ class LogitGam(PenalizedMixin, Logit):
     smoother : instance of additive smoother class
         Examples of smoother instances include Bsplines or
         CyclicCubicSplines.
-    alpha : float or list of floats
-        Penalization weights for smooth terms. The length of the list
+
+        .. deprecated:: 0.16.0
+
+           The smoother of a Series or DataFrame is paired
+           with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as it is now with the option ``future.match_labels``.
+    alpha : float or sequence of float
+        Penalization weights for smooth terms. The length of the sequence
         needs to be the same as the number of smooth terms in the
         ``smoother``.
     *args
@@ -1189,12 +1673,128 @@ class LogitGam(PenalizedMixin, Logit):
         if not isinstance(alpha, Iterable):
             alpha = np.array([alpha] * len(smoother.smoothers))
 
-        self.smoother = smoother
+        self.smoother = smoother = _match_smoother(type(self).__name__, endog, smoother)
         self.alpha = alpha
-        self.pen_weight = 1  # TODO: pen weight should not be defined here!!
         penal = MultivariateGamPenalty(smoother, alpha=alpha)
 
         super().__init__(endog, smoother.basis, *args, penal=penal, **kwargs)
+
+    def fit_constrained(self, constraints, start_params=None, **fit_kwds):
+        """Constrained fitting is unavailable for LogitGam.
+
+        Parameters
+        ----------
+        constraints : str, list of str or tuple
+            Linear equality constraints as accepted by Logit.
+        start_params : array_like, optional
+            Starting values in the original parameter space.
+        **fit_kwds
+            Options for the constrained fit.
+
+        Raises
+        ------
+        NotImplementedError
+            Always raised, including with zero smoothing weights. The
+            inherited Logit method cannot reconstruct the GAM with a
+            transformed design or transform the spline penalty.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           Raise a descriptive error when constrained fitting is requested.
+        """
+        raise NotImplementedError("fit_constrained is not supported for LogitGam")
+
+    def fit_regularized(
+        self,
+        start_params=None,
+        method="l1",
+        maxiter="defined_by_method",
+        full_output=1,
+        disp=1,
+        callback=None,
+        alpha=0,
+        trim_mode="auto",
+        auto_trim_tol=0.01,
+        size_trim_tol=1e-4,
+        qc_tol=0.03,
+        **kwargs,
+    ):
+        r"""
+        Fit the model with an L1 penalty added to the smoothing penalty
+
+        Parameters
+        ----------
+        start_params : array_like, optional
+            Initial guess of the solution. The default is an array of zeros.
+        method : {"l1", "l1_cvxopt_cp"}, optional
+            The solver. "l1_cvxopt_cp" requires cvxopt.
+        maxiter : int or "defined_by_method", optional
+            Maximum number of iterations. "defined_by_method" uses 1000 for
+            "l1" and 70 for "l1_cvxopt_cp".
+        full_output : bool, optional
+            Set to True to have all available output in the Results object's
+            mle_retvals attribute.
+        disp : bool, optional
+            Set to True to print convergence messages.
+        callback : callable, optional
+            With ``method="l1"``, called as ``callback(xk)`` after each
+            iteration, where ``xk`` are the current parameters.
+        alpha : float or array_like, optional
+            The non-negative weight of the L1 penalty. If a scalar, the same
+            weight applies to all parameters, which are all coefficients of
+            the smooth terms. If an array, it must have the same length as
+            `params`. The default is 0, which gives the estimates of ``fit``.
+        trim_mode : {"auto", "size", "off"}, optional
+            If not "off", set to zero the parameters that would have been
+            zero if the solver reached the minimum. See
+            :meth:`statsmodels.discrete.discrete_model.Logit.fit_regularized`.
+        auto_trim_tol : float, optional
+            Tolerance used when `trim_mode` is "auto".
+        size_trim_tol : float, optional
+            Tolerance used when `trim_mode` is "size".
+        qc_tol : float, optional
+            Issue a ConvergenceWarning and do not allow the auto trim when
+            the optimality conditions are violated by this much.
+        **kwargs
+            Options of the solver, see
+            :meth:`statsmodels.discrete.discrete_model.Logit.fit_regularized`.
+
+        Returns
+        -------
+        L1BinaryResultsWrapper
+            The results of the penalized fit.
+
+        Notes
+        -----
+        The function that is minimized combines the smoothing penalty of the
+        model with the L1 penalty:
+
+        .. math::
+
+            -loglike + penalty + \sum_k alpha_k |params_k|
+
+        where ``loglike`` is the log-likelihood of Logit and ``penalty`` is
+        the smoothing penalty that ``fit`` uses, the quadratic form of
+        `params` in the penalty matrix of the smooth terms (for each term,
+        its smoothing weight times ``cov_der2`` of its smoother). The L1
+        penalty shrinks each coefficient of the spline bases, and it does
+        not select whole smooth terms.
+        """
+        return super().fit_regularized(
+            start_params=start_params,
+            method=method,
+            maxiter=maxiter,
+            full_output=full_output,
+            disp=disp,
+            callback=callback,
+            alpha=alpha,
+            trim_mode=trim_mode,
+            auto_trim_tol=auto_trim_tol,
+            size_trim_tol=size_trim_tol,
+            qc_tol=qc_tol,
+            **kwargs,
+        )
 
 
 def penalized_wls(endog, exog, penalty_matrix, weights):
@@ -1266,8 +1866,6 @@ def make_augmented_matrix(endog, exog, penalty_matrix, weights):
     )
     nobs = x.shape[0]
 
-    # TODO: needs full because of broadcasting with weights
-    # check what weights should be doing
     rs = matrix_sqrt(s)
     x1 = np.vstack([x, rs])  # augmented x
     n_samp1es_x1 = x1.shape[0]

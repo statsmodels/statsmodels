@@ -1,0 +1,5 @@
+- ``proportion_confint(..., method="binom_test")`` continues the search for a
+  limit outwards across gaps of the set of proportions that the two-sided
+  binomial test does not reject. It could return the inner edge of a gap, which
+  left out proportions that are not rejected; for nobs up to 40 and 11 values
+  of alpha, 86 of 9460 intervals change. :pr:`11762`

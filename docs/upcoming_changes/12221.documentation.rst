@@ -1,0 +1,19 @@
+- The ``method`` entry of ``GLMGam.select_penweight`` says that
+  ``method="minimize"`` uses the default method of
+  ``scipy.optimize.minimize``, which cannot be changed through ``fit_kwds``. :pr:`12221`
+- The docstrings of ``PHReg`` describe ties, case weights, the robust
+  covariance and the entry boundary in statsmodels' own terms. :pr:`12221`
+- The docstrings of ``DistributedModel.fit``, ``fit_sequential`` and
+  ``fit_joblib`` say that WLS and GLS, the examples for
+  ``init_kwds_generator``, need a naive estimation method, because the
+  default debiased method raises ``NotImplementedError`` for them. :pr:`12221`
+- The GMM documentation page says that a subclass without ``instrument`` has
+  to give ``k_moms`` (and without ``exog`` should give ``k_params``), and
+  that ``fit`` needs ``start_params`` unless the subclass defines
+  ``fitstart``. :pr:`12221`
+- The documentation of the ``hac-groupsum`` (Driscoll-Kraay) covariance
+  states that its degrees of freedom are the number of panel units minus one
+  and how the units are counted from ``time``. :pr:`12221`
+- The Notes of ``SurvfuncRight.quantile`` and
+  ``SurvfuncRight.simultaneous_cb`` describe the quantile convention and the
+  critical value of the band in statsmodels' own terms. :pr:`12221`

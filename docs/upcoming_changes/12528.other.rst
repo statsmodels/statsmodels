@@ -1,0 +1,4 @@
+- :func:`~statsmodels.datasets.get_rdataset` and
+  :func:`~statsmodels.datasets.webuse` close the response when the server
+  answers with an HTTP error. The open response gave a ``ResourceWarning``
+  when it was garbage collected. :pr:`12528`

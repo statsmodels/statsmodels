@@ -1,0 +1,4 @@
+- The quantile band curves of
+  :func:`~statsmodels.graphics.functional.hdrboxplot` no longer depend on the
+  number of worker processes: tasks sent to a worker together shared one copy
+  of the random number generator. :pr:`11405`

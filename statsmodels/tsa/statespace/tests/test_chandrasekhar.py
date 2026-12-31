@@ -5,12 +5,17 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 
+import contextlib
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
+from scipy.linalg import solve_discrete_lyapunov
 
+from statsmodels.tools.sm_exceptions import OutputWarning
 from statsmodels.tsa.statespace import sarimax, varmax
+from statsmodels.tsa.statespace.initialization import Initialization
 from statsmodels.tsa.statespace.kalman_filter import (
     MEMORY_CONSERVE,
     MEMORY_NO_LIKELIHOOD,
@@ -155,8 +160,17 @@ def check_multivariate_chandrasekhar(filter_univariate=False,
         res_chand = mod_chand.filter(params)
         res_orig = mod_orig.filter(params)
     else:
-        res_chand = mod_chand.smooth(params)
-        res_orig = mod_orig.smooth(params)
+        # The univariate filter diagonalizes a non-diagonal obs_cov
+        if filter_univariate and gen_obs_cov:
+            ctx = pytest.warns(
+                OutputWarning, match="The univariate filtering approach diagonalized"
+            )
+        else:
+            ctx = contextlib.nullcontext()
+        with ctx:
+            res_chand = mod_chand.smooth(params)
+        with ctx:
+            res_orig = mod_orig.smooth(params)
 
     check_output(res_chand, res_orig, memory_conserve=memory_conserve)
 
@@ -230,3 +244,114 @@ def test_invalid():
     )
                        ):
         mod.filter([0.5, 1.0])
+
+
+def diffuse_model(case):
+    # A model with a diffuse or approximate diffuse initialization of at least
+    # one state
+    endog = np.random.default_rng(1234).standard_normal(50).cumsum()
+    if case == "integrated":
+        # Blocks: approximate diffuse integration state, stationary AR state
+        return sarimax.SARIMAX(endog, order=(1, 1, 0))
+    if case == "nonstationary":
+        # Approximate diffuse for all of the states
+        return sarimax.SARIMAX(
+            endog, order=(1, 0, 0), enforce_stationarity=False
+        )
+    if case == "exact_diffuse":
+        return sarimax.SARIMAX(endog, order=(1, 1, 0), use_exact_diffuse=True)
+    if case == "exact_diffuse_ar":
+        # The recursions are also right for this one
+        return sarimax.SARIMAX(
+            endog,
+            order=(1, 0, 0),
+            enforce_stationarity=False,
+            use_exact_diffuse=True,
+        )
+
+    mod = sarimax.SARIMAX(endog, order=(2, 0, 0))
+    if case == "diffuse_ar":
+        mod.ssm.initialize_diffuse()
+    else:
+        # A diffuse block within a block
+        block = Initialization(2)
+        block.set(0, "diffuse")
+        block.set(1, "stationary")
+        init = Initialization(2)
+        init.set((0, 2), block)
+        mod.ssm.initialize(init)
+    return mod
+
+
+@pytest.mark.parametrize("univariate", [False, True])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "integrated",
+        "nonstationary",
+        "exact_diffuse",
+        "exact_diffuse_ar",
+        "diffuse_ar",
+        "nested",
+    ],
+)
+def test_diffuse_initialization(case, univariate):
+    # The usual prediction step is used, so the results are the same
+    desired_mod = diffuse_model(case)
+    mod = diffuse_model(case)
+    mod.ssm.filter_univariate = desired_mod.ssm.filter_univariate = univariate
+    mod.ssm.filter_chandrasekhar = True
+    params = mod.start_params
+
+    assert_allclose(mod.loglike(params), desired_mod.loglike(params), rtol=1e-10)
+    assert_allclose(mod.score(params), desired_mod.score(params), rtol=1e-6)
+
+    res = mod.smooth(params)
+    desired = desired_mod.smooth(params)
+    assert_allclose(res.smoothed_state, desired.smoothed_state, rtol=1e-10)
+    assert_allclose(
+        res.smoothed_state_cov, desired.smoothed_state_cov, rtol=1e-10, atol=1e-10
+    )
+    assert not res.filter_results.filter_chandrasekhar
+    # The option of the model is kept
+    assert mod.ssm.filter_chandrasekhar
+
+    states = []
+    for model in (mod, desired_mod):
+        sim = model.simulation_smoother()
+        sim.simulate(rng=np.random.default_rng(0))
+        states.append(sim.simulated_state)
+    assert_allclose(states[0], states[1], rtol=1e-10)
+
+
+def test_simulation_smoother_initialization_changes():
+    # The initialization that counts is that of the simulation
+    endog = np.random.default_rng(1234).standard_normal(50)
+    params = [0.5, 0.4, 1.3]
+    states = []
+    for chandrasekhar in (True, False):
+        mod = sarimax.SARIMAX(endog, order=(1, 0, 1))
+        mod.update(params)
+        mod.ssm.filter_chandrasekhar = chandrasekhar
+        sim = mod.simulation_smoother()
+        mod.ssm.initialize_approximate_diffuse()
+        sim.simulate(rng=np.random.default_rng(0))
+        states.append(sim.simulated_state)
+    assert_allclose(states[0], states[1], rtol=1e-10)
+
+
+def test_known_stationary_initialization():
+    # A "known" initialization with the stationary covariance matrix is valid
+    endog = np.random.default_rng(1234).standard_normal(50)
+    params = [0.5, -0.2, 1.3]
+    mod = sarimax.SARIMAX(endog, order=(2, 0, 0))
+    mod.update(params)
+    selected_state_cov = (
+        mod["selection"] @ mod["state_cov"] @ mod["selection"].T
+    )
+    cov = solve_discrete_lyapunov(mod["transition"], selected_state_cov)
+    mod.ssm.initialize_known(np.zeros(2), cov)
+    desired = mod.loglike(params)
+
+    mod.ssm.filter_chandrasekhar = True
+    assert_allclose(mod.loglike(params), desired, rtol=1e-10)

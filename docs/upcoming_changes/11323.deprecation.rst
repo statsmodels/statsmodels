@@ -1,0 +1,7 @@
+- Internal compatibility code for versions below the minimum versions was
+  removed from ``statsmodels.compat``: ``NP_LT_1_24``, ``NP_LT_2``,
+  ``ComplexWarning``, ``np_matrix_rank`` and ``np_new_unique`` from
+  ``compat.numpy``, ``SP_LT_19``, ``SP_LT_110``, ``SP_LT_112`` and
+  ``SP_LT_114`` from ``compat.scipy``, and ``PD_LT_2``, ``PD_LT_2_1_0`` and
+  ``PD_LT_2_2_0`` from ``compat.pandas``. These were not public API, but could
+  be imported directly. :pr:`11323`

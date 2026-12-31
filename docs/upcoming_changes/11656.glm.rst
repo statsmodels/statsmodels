@@ -1,0 +1,6 @@
+- ``from_formula`` of :class:`~statsmodels.othermod.betareg.BetaModel` with
+  ``exog_precision_formula`` drops the rows with missing values in variables
+  that are only in the precision formula from ``endog``, ``exog`` and
+  ``exog_precision``, and raises ``MissingDataError`` for them with
+  ``missing="raise"``. It raised a broadcasting or shape mismatch error.
+  :pr:`11656`

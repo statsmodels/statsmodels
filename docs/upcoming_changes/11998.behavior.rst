@@ -1,0 +1,8 @@
+- ``pmf``, ``logpmf`` and ``cdf`` of ``truncatedpoisson`` and
+  ``truncatednegbin`` normalize with the survival function of the untruncated
+  distribution at ``truncation``. ``truncation=-1``, which means no truncation,
+  raised a ValueError (for example in
+  ``TruncatedLFPoisson(...).fit().predict(which="prob")``), and an array of
+  truncation points was reduced to its largest element, so that
+  ``truncatedpoisson.pmf(5, 3.0, [0, 2, 4])`` returned wrong probabilities
+  without a warning. :pr:`11998`

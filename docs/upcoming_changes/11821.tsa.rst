@@ -1,0 +1,13 @@
+- :class:`~statsmodels.tsa.regime_switching.markov_regression.MarkovRegression`
+  and
+  :class:`~statsmodels.tsa.regime_switching.markov_autoregression.MarkovAutoregression`:
+  ``hessian``, and the ``"approx"`` and ``"robust"`` covariance
+  matrices of the results, were wrong for data in small units, such
+  as returns written as fractions, because the steps of the
+  numerical Hessian were those of a parameter of 0.1 for every
+  smaller parameter, far larger than the variances of such data.
+  For a two-regime model of weekly returns written as fractions
+  instead of percent, the ``"approx"`` standard errors were off by
+  up to 5.4e-4 relative, and for the returns scaled by 1e-3 the
+  covariance matrix had negative variances. The steps are now
+  relative to the scale of each parameter. :pr:`11821`

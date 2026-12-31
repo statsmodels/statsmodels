@@ -1,0 +1,5 @@
+- ``grouputils.Group.dummy`` returns one column per group for
+  groups with several columns (a 2-d group gave a 3-d array, a
+  tuple raised), and marks the rows of a group with a missing
+  label, as the sparse dummy and ``counts`` do.
+  ``Group.interaction`` works; it always raised. :pr:`11373`

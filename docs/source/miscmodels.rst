@@ -37,6 +37,7 @@ Count Models :mod:`count`
    :toctree: generated/
 
    PoissonGMLE
+   PoissonGMLEResults
    PoissonOffsetGMLE
    PoissonZiGMLE
 

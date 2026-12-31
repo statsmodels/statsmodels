@@ -1,0 +1,10 @@
+- Models convert integer and boolean ``endog`` and ``exog`` to double, and
+  state space models convert ``endog``; floating point data keep their dtype.
+  Sums of squares, cross products and differences of small integer data, such
+  as int8, uint8 or int16, overflowed or wrapped around without an error, so
+  results for such data change: ``rsquared`` and the F test of ``OLS`` and
+  ``GLS`` without a constant, the log-likelihood of ``Logit`` and ``Probit``
+  with a uint8 ``endog``, the results of ``QuantReg``, ``ConditionalPoisson``,
+  ``MANOVA``, ``MultivariateLS``, ``SIR``, ``SAVE`` and ``GLM`` with the Gamma
+  and inverse Gaussian families, the R-squared of ``RecursiveLS`` and the start
+  parameters of ``ARIMA`` were wrong. :pr:`12212`

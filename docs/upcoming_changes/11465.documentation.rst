@@ -1,0 +1,6 @@
+- The docstrings of ``statsmodels.iolib.summary`` say that
+  ``yname`` and ``xname`` of ``summary_top`` and ``yname`` of
+  ``summary_params`` do not change the table, and describe the
+  table returned for no parameters, ``xname`` of
+  ``summary_params_frame``, ``yname`` of
+  ``Summary.add_table_params`` and the attributes of ``Summary``. :pr:`11465`

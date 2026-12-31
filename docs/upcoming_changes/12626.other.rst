@@ -1,0 +1,3 @@
+- ``f_test`` and ``wald_test`` with ``use_f=True`` return the p-value of the
+  chi-square limit if the residual degrees of freedom are infinite, for
+  example for ``SARIMAX`` and GMM results. The p-value was nan. :pr:`12626`

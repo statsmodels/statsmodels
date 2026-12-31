@@ -1,0 +1,9 @@
+- :func:`~statsmodels.nonparametric.smoothers_lowess.lowess` fits a point
+  where only one nearby observation has positive weight; if all observations
+  with positive weight have the same ``exog``, the fit is the weighted mean of
+  their ``endog``. A fit needed two such observations, so that with ``xvals``
+  and a small ``frac`` the fit was nan, also inside the range of the data, and
+  at the data an observation whose robustness weight was 0 kept its own
+  ``endog``. The fit is nan at ``xvals``, and the observed ``endog`` at the
+  data, only where no observation has positive weight. :issue:`7337`,
+  :pr:`11866`
