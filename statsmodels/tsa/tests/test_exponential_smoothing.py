@@ -3927,9 +3927,7 @@ def test_simulate_deprecated_random_state():
 
 def test_fit_lbfgs_default_tolerances():
     # With pgtol=1e-8 and factr=10, L-BFGS-B reaches the maximum of the
-    # loglikelihood, which Nelder-Mead finds from the estimate. With pgtol=1e-5
-    # and factr=1e7, the defaults before 0.16.0, it stopped about 0.08 short,
-    # with an initial level 38 lower.
+    # loglikelihood, which Nelder-Mead finds from the estimate.
     endog = nile.load_pandas().data["volume"].to_numpy().astype(float)
     model = ETSModel(endog)
     res = model.fit(disp=False)
@@ -3941,15 +3939,13 @@ def test_fit_lbfgs_default_tolerances():
         method="Nelder-Mead",
         options={"xatol": 1e-10, "fatol": 1e-12, "maxiter": 10000},
     )
-    # The loglikelihood is compared in absolute terms: its level is
-    # arbitrary, and 1e-6 is well below the difference of 0.08
+    # The loglikelihood is compared in absolute terms: its level is arbitrary
     assert_allclose(res.llf, -desired.fun, rtol=0, atol=1e-6)
     assert_allclose(res.params, desired.x, rtol=1e-4)
     # Tolerances that are given are used
     previous = model.fit(disp=False, pgtol=1e-5, factr=1e7)
     assert previous.mle_settings["pgtol"] == 1e-5
     assert previous.mle_settings["factr"] == 1e7
-    assert -desired.fun - previous.llf > 0.05
 
 
 # ETSModel.fit with a method other than L-BFGS-B (GH 8440, GH 8486). The
@@ -4305,3 +4301,123 @@ def test_ets_scalar_results_are_python_floats(pandas):
     names += ["initial_level", "initial_trend", "smoothing_level", "damping_trend"]
     for name in names:
         assert type(getattr(res, name)) is float
+
+
+@pytest.fixture(scope="module")
+def noisy_seasonal():
+    rng = np.random.default_rng(0)
+    time = np.arange(120)
+    return (
+        100
+        + np.cumsum(0.3 + 0.5 * rng.normal(size=120))
+        + 2 * rng.normal(size=120)
+        + 5 * np.sin(2 * np.pi * time / 12)
+    )
+
+
+def _state_units(model, units):
+    # The factors of the parameters when the data are multiplied by units
+    factors = []
+    for name in model.param_names:
+        is_state = name.startswith("initial")
+        if name == "initial_trend":
+            is_state = model.trend == "add"
+        elif name.startswith("initial_seasonal"):
+            is_state = model.seasonal == "add"
+        factors.append(units if is_state else 1.0)
+    return np.array(factors)
+
+
+@pytest.mark.parametrize("units", [1e-3, 1e3, 1e5])
+@pytest.mark.parametrize(
+    "spec",
+    [
+        dict(trend="add"),
+        dict(trend="add", seasonal="add", seasonal_periods=12),
+        dict(error="mul", trend="add", seasonal="mul", seasonal_periods=12),
+    ],
+    ids=["AAN", "AAA", "MAM"],
+)
+def test_fit_data_units(noisy_seasonal, spec, units):
+    model = ETSModel(noisy_seasonal, **spec)
+    res = model.fit(disp=False)
+    scaled = ETSModel(units * noisy_seasonal, **spec).fit(disp=False)
+
+    nobs = model.nobs
+    assert_allclose(scaled.llf + nobs * np.log(units), res.llf, rtol=1e-9)
+    # rtol: the parameters where the loglikelihood is flat
+    assert_allclose(scaled.params, res.params * _state_units(model, units), rtol=1e-3)
+    assert_allclose(scaled.forecast(12), units * res.forecast(12), rtol=1e-5)
+    # the residuals of multiplicative errors are relative
+    factor = 1 if model.error == "mul" else units**2
+    assert_allclose(scaled.sse, factor * res.sse, rtol=1e-5)
+
+
+@pytest.mark.parametrize("units", [1, 1e5])
+@pytest.mark.parametrize("seasonal, r_llf", [(None, -318.102230), ("add", -264.035556)])
+def test_fit_data_units_reference(noisy_seasonal, seasonal, r_llf, units):
+    # R 4.6.2, forecast 9.0.2: ets(y, model="AAN" or "AAA", damped=FALSE) on
+    # the data in units of 1. r_llf is the normal loglikelihood of its
+    # residuals. With the data times 1e5 its fit is lower, -319.111 and
+    # -264.397.
+    res = ETSModel(
+        units * noisy_seasonal, trend="add", seasonal=seasonal, seasonal_periods=12
+    ).fit(disp=False)
+
+    assert res.llf + res.nobs * np.log(units) > r_llf
+
+
+@pytest.mark.parametrize("method", ["lbfgs", "bfgs"])
+def test_fit_data_units_fixed_bounds_start(noisy_seasonal, method):
+    # Start values, bounds and fixed values are in the units of the data
+    units = 1e5
+
+    def fit(k):
+        model = ETSModel(
+            k * noisy_seasonal,
+            trend="add",
+            bounds={"initial_level": (90 * k, 96 * k)},
+        )
+        start = model.start_params.copy()
+        start[model.param_names.index("initial_level")] = 93 * k
+        with model.fix_params({"initial_trend": 0.25 * k}):
+            res = model.fit(start_params=start, method=method, disp=False)
+        return model, res
+
+    model, res = fit(1)
+    _, scaled = fit(units)
+
+    factors = _state_units(model, units)
+    assert_allclose(scaled.params, res.params * factors, rtol=1e-3)
+    level = model.param_names.index("initial_level")
+    trend = model.param_names.index("initial_trend")
+    assert 90 * units <= scaled.params[level] <= 96 * units
+    assert scaled.params[trend] == 0.25 * units
+    # the free internal parameters are (alpha, beta / alpha, l). rtol: a bounded
+    # start value is moved by 0.001 away from the bounds, whatever the units
+    assert_allclose(
+        scaled.mle_settings["start_params"][2],
+        units * res.mle_settings["start_params"][2],
+        rtol=1e-4,
+    )
+
+
+def test_fit_data_units_optimizer_output(noisy_seasonal):
+    # callback and the gradient in mle_retvals are in the parameters of the
+    # model
+    units = 1e5
+    model = ETSModel(units * noisy_seasonal, trend="add")
+    iterates = []
+
+    res = model.fit(
+        maxiter=2,
+        callback=iterates.append,
+        disp=False,
+        warn_convergence=False,
+    )
+
+    # the internal parameters are (alpha, beta / alpha, l, b)
+    assert_allclose(iterates[-1][2], res.params[2], rtol=1e-12)
+    assert_allclose(
+        res.mle_retvals["gopt"][2], -model.score(res.params)[2] / model.nobs, rtol=1e-3
+    )

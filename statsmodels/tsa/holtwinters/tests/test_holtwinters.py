@@ -2322,6 +2322,84 @@ def test_fix_unfixable(ses):
             mod.fit(smoothing_level=0.2)
 
 
+@pytest.fixture(scope="module")
+def noisy_seasonal():
+    rng = np.random.default_rng(0)
+    time = np.arange(120)
+    return (
+        100
+        + np.cumsum(0.3 + 0.5 * rng.normal(size=120))
+        + 2 * rng.normal(size=120)
+        + 5 * np.sin(2 * np.pi * time / 12)
+    )
+
+
+@pytest.mark.parametrize("units", [1e-3, 1e3, 1e5])
+@pytest.mark.parametrize(
+    "spec",
+    [
+        dict(trend="add"),
+        dict(trend="add", seasonal="add", seasonal_periods=12),
+        dict(trend="mul", seasonal="mul", seasonal_periods=12),
+        dict(trend="add", seasonal="add", seasonal_periods=12, use_boxcox=0.5),
+    ],
+    ids=["Holt", "add", "mul", "boxcox"],
+)
+def test_fit_data_units(noisy_seasonal, spec, units):
+    res = ExponentialSmoothing(noisy_seasonal, **spec).fit()
+    scaled = ExponentialSmoothing(units * noisy_seasonal, **spec).fit()
+
+    # The minimized sum of squared errors is that of the transformed data, which
+    # are proportional to units**0.5 with use_boxcox=0.5, up to a constant
+    power = 2 * spec.get("use_boxcox", 1)
+    assert_allclose(
+        scaled.mle_retvals.fun, units**power * res.mle_retvals.fun, rtol=1e-6
+    )
+    assert_allclose(scaled.sse, units**2 * res.sse, rtol=1e-4)
+    assert_allclose(scaled.fittedvalues, units * res.fittedvalues, rtol=1e-4)
+    assert_allclose(scaled.forecast(12), units * res.forecast(12), rtol=1e-4)
+    for name in ("smoothing_level", "smoothing_trend", "smoothing_seasonal"):
+        # atol: estimates at the bound 0, or nan if the component is absent
+        assert_allclose(scaled.params[name], res.params[name], atol=1e-3)
+
+
+@pytest.mark.parametrize("seasonal, r_sse", [(None, 1409.962684), ("add", 572.611386)])
+def test_fit_data_units_reference(noisy_seasonal, seasonal, r_sse):
+    # R 4.6.2, forecast 9.0.2: ets(y, model="AAN" or "AAA", damped=FALSE) is the
+    # same recursion as these models. r_sse is the sum of its squared residuals
+    # with the data in units of 1.
+    units = 1e5
+    res = ExponentialSmoothing(
+        units * noisy_seasonal, trend="add", seasonal=seasonal, seasonal_periods=12
+    ).fit()
+
+    assert res.sse / units**2 < r_sse
+
+
+@pytest.mark.parametrize("method", ["L-BFGS-B", "least_squares", "SLSQP"])
+def test_fit_data_units_start_and_retvals(noisy_seasonal, method):
+    # start_params, fixed values and the solution in mle_retvals are in the
+    # units of the data
+    units = 1e5
+    mod = ExponentialSmoothing(units * noisy_seasonal, trend="add")
+    with mod.fix_params({"initial_trend": 0.3 * units}):
+        res = mod.fit(method=method)
+        again = mod.fit(
+            method=method, start_params=res.mle_retvals.x, use_brute=False
+        )
+
+    assert res.params["initial_trend"] == 0.3 * units
+    assert res.mle_retvals.x[-1] == res.params["initial_level"]
+    # rtol: the second fit stops near its start, which SLSQP only reaches to
+    # its default tolerance
+    assert_allclose(again.sse, res.sse, rtol=1e-4)
+    fun = res.mle_retvals.fun
+    if method == "least_squares":
+        assert_allclose(res.mle_retvals.cost, res.sse / 2, rtol=1e-8)
+        fun = fun @ fun
+    assert_allclose(fun, res.sse, rtol=1e-8)
+
+
 def test_infeasible_bounds(ses):
     bounds = {"smoothing_level": (0.1, 0.2), "smoothing_trend": (0.3, 0.4)}
     with pytest.raises(ValueError, match="The bounds for smoothing_trend"):
