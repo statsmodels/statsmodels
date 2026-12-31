@@ -19,12 +19,18 @@ from statsmodels.base._penalized import PenalizedMixin
 import statsmodels.base._penalties as smpen
 from statsmodels.discrete.discrete_model import Logit, Poisson, Probit
 from statsmodels.formula._manager import FormulaManager
+from statsmodels.gam.gam_cross_validation.cross_validators import KFold
 from statsmodels.gam.generalized_additive_model import (
     GLMGam,
     GLMGamResults,
     GLMGamResultsWrapper,
 )
-from statsmodels.gam.smooth_basis import BSplines, CyclicCubicSplines
+from statsmodels.gam.smooth_basis import (
+    BSplines,
+    CyclicCubicSplines,
+    GenericSmoothers,
+    UnivariateGenericSmoother,
+)
 from statsmodels.genmod.families import family
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.tools.linalg import matrix_sqrt, transf_constraints
@@ -666,8 +672,9 @@ class TestGAMMPGBS(CheckGAMMixin):
 
         rs = np.random.RandomState(987125)
         alpha_cv, _ = mod.select_penweight_kfold(k_folds=3, k_grid=6, rng=rs)
-        # regression number, but in the right ball park
-        assert_allclose(alpha_cv, [10000000.0, 630.957344480193], rtol=1e-5)
+        # regression number, but in the right ball park. The minimum of the
+        # penalized least squares fits on the folds of the first split
+        assert_allclose(alpha_cv, [10000000.0, 15848.931924611], rtol=1e-5)
         assert_equal(mod.alpha, self.alpha)  # assert unchanged
         assert_equal(mod.penal.start_idx, 4)
         pm = mod.penal.penalty_matrix()
@@ -869,3 +876,124 @@ class TestGAMMPGBSPoissonFormula(TestGAMMPGBSPoisson):
 
         assert isinstance(res1a, GLMGamResultsWrapper)
         assert isinstance(res1a._results, GLMGamResults)
+
+
+@pytest.mark.parametrize(
+    "family_name, data",
+    [
+        ("poisson", "offset"),
+        ("poisson", "exposure"),
+        ("binomial", "counts"),
+        ("poisson", "var_weights"),
+        ("poisson", "freq_weights"),
+    ],
+)
+def test_select_penweight_kfold_model_data(family_name, data):
+    # The models of the folds have the family, weights, offset and exposure of
+    # the model. They were unweighted Gaussian models without an offset.
+    rng = np.random.default_rng(20261231)
+    nobs = 90
+    x = rng.uniform(0, 1, nobs)
+    z = rng.uniform(1, 4, nobs)
+    fam = {"poisson": family.Poisson(), "binomial": family.Binomial()}[family_name]
+    weights = rng.integers(1, 6, nobs).astype(float)
+    kwds, fold_kwds = {}, {}
+    if data == "counts":
+        successes = rng.binomial(weights.astype(int), x)
+        endog = np.column_stack([successes, weights - successes])
+        y, fold_kwds["var_weights"] = successes / weights, weights
+    else:
+        endog = y = rng.poisson(z * np.exp(np.sin(6 * x)))
+        value = {"offset": np.log(z), "exposure": z}.get(data, weights)
+        kwds[data] = fold_kwds[data] = value
+    smoother = BSplines(x, df=[8], degree=[3], include_intercept=True)
+    model = GLMGam(endog, smoother=smoother, family=fam, **kwds)
+    alphas = [np.array([1e-4, 1e-2, 1.0])]
+    alpha, res = model.select_penweight_kfold(alphas=alphas, cv_iterator=KFold(3))
+
+    errors = np.empty((3, 3))
+    for i, alpha_i in enumerate(alphas[0]):
+        for j, (train, test) in enumerate(KFold(3).split(x)):
+            train_kwds = {k: v[train] for k, v in fold_kwds.items()}
+            smoother_train = GenericSmoothers(
+                x[train],
+                [
+                    UnivariateGenericSmoother(
+                        x[train],
+                        smoother.basis[train],
+                        None,
+                        None,
+                        smoother.smoothers[0].cov_der2,
+                        "x",
+                    )
+                ],
+            )
+            res_fold = GLMGam(
+                y[train],
+                smoother=smoother_train,
+                alpha=alpha_i,
+                family=fam,
+                **train_kwds,
+            ).fit()
+            linpred = smoother.basis[test] @ res_fold.params
+            if data in ["offset", "exposure"]:
+                linpred += np.log(z[test])
+            mu = fam.link.inverse(linpred)
+            errors[i, j] = np.linalg.norm(y[test] - mu) / test.sum()
+
+    assert_allclose(res.cv_error, errors.mean(1), rtol=1e-10)
+    assert_allclose(res.cv_std, errors.std(1), rtol=1e-8)
+    assert alpha == (alphas[0][errors.mean(1).argmin()],)
+
+
+def test_select_penweight_kfold_mgcv():
+    # R 4.6.2, mgcv 1.9.4, refitting without each of 4 contiguous folds, with
+    # the knots of BSplines and sp = 2 * alpha, and cost
+    # sqrt(sum((city_mpg - predict(m, test, type = "response"))^2)) / nrow(test)
+    #   gam(city_mpg ~ fuel + drive + s(weight, bs = "bs", k = 12)
+    #           + s(hp, bs = "bs", k = 10), family = poisson("log"),
+    #       data = d[fold != k, ], knots = kn, sp = 2 * alpha,
+    #       control = gam.control(scalePenalty = FALSE, epsilon = 1e-13))
+    exog = np.column_stack(
+        [
+            np.ones(len(df_autos)),
+            df_autos["fuel"] == "gas",
+            df_autos["drive"] == "fwd",
+            df_autos["drive"] == "rwd",
+        ]
+    ).astype(float)
+    smoother = BSplines(
+        df_autos[["weight", "hp"]].to_numpy(dtype=float),
+        df=[12, 10],
+        degree=[3, 3],
+        constraints="center",
+        include_intercept=True,
+    )
+    model = GLMGam(
+        df_autos["city_mpg"].to_numpy(dtype=float),
+        exog,
+        smoother=smoother,
+        family=family.Poisson(),
+    )
+    alphas = [np.array([1e8, 1e10]), np.array([1e5, 1e7, 1e9])]
+    _, res = model.select_penweight_kfold(alphas=alphas, cv_iterator=KFold(4))
+    cv_error = [
+        0.391357108691332,
+        0.385769947606317,
+        0.389738330651212,
+        0.40657928405706,
+        0.388194729934204,
+        0.389982179151938,
+    ]
+    assert_allclose(res.cv_error, cv_error, rtol=1e-8)
+
+
+def test_select_penweight_kfold_same_folds():
+    # each value of alpha is evaluated on the same folds
+    rng = np.random.default_rng(20261231)
+    x = rng.uniform(0, 1, 60)
+    y = np.sin(6 * x) + rng.standard_normal(60)
+    smoother = BSplines(x, df=[8], degree=[3], include_intercept=True)
+    model = GLMGam(y, smoother=smoother)
+    _, res = model.select_penweight_kfold(alphas=[[0.1, 0.1, 0.1]], rng=12345)
+    assert_allclose(res.cv_error, res.cv_error[0], rtol=1e-12)
