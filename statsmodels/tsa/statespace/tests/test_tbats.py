@@ -47,8 +47,6 @@ from statsmodels.tsa.statespace.tbats import (
     _distinct_harmonics,
     _innovations_errors,
     _inv_box_cox,
-    _inv_box_cox_derivative,
-    _inv_box_cox_mean,
     _plot_index,
     _search_harmonics,
     _seeds_from_original,
@@ -2020,8 +2018,6 @@ def test_helpers_log_transformation():
     assert_allclose(_seeds_to_original(x, 0), np.exp(x))
     assert_allclose(_seeds_from_original(np.exp(x), 0), x)
     assert_allclose(_inv_box_cox(x, 0.0), np.exp(x))
-    assert_allclose(_inv_box_cox_derivative(x, 0.0), np.exp(x))
-    assert_allclose(_inv_box_cox_mean(x, 0.1, 0.0), 1.05 * np.exp(x))
     # The complex values of complex-step derivatives are not clipped
     z = np.array([1e5 + 1e-20j])
     assert _clip_arma(z) is z

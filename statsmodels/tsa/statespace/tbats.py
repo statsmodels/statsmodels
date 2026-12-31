@@ -12,7 +12,6 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy.linalg import block_diag
-from scipy.stats import norm
 
 from statsmodels.base.data import PandasData
 from statsmodels.base.transform import BoxCox
@@ -255,26 +254,6 @@ def _untransform(x, lmbda):
     if isinstance(x, pd.DataFrame):
         return pd.DataFrame(values, index=x.index, columns=x.columns)
     return values
-
-
-def _inv_box_cox_mean(mean, var, lmbda):
-    # The mean of the inverse Box-Cox transformation of a variable with the
-    # given mean and variance, to second order: f(m) + f''(m) var / 2
-    if np.isclose(lmbda, 0.0):
-        return np.exp(mean) * (1 + var / 2)
-    base = np.maximum(lmbda * np.asarray(mean) + 1, 0.0)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        curvature = (1 - lmbda) / (2 * base**2)
-    return _inv_box_cox(mean, lmbda) * (1 + var * curvature)
-
-
-def _inv_box_cox_derivative(x, lmbda):
-    # The derivative of the inverse Box-Cox transformation
-    if np.isclose(lmbda, 0.0):
-        return np.exp(x)
-    base = np.maximum(lmbda * np.asarray(x) + 1, 0.0)
-    with np.errstate(divide="ignore"):
-        return base ** (1 / lmbda - 1)
 
 
 class TBATS(MLEModel):
@@ -2747,34 +2726,37 @@ class TBATSPredictionResults(PredictionResults):
     """
 
     def __init__(self, prediction, box_cox_lambda=None, bias_adjust=False):
-        # The predictions of the transformed endog, which are changed below
         self.__dict__.update(prediction.__dict__)
+        # The predictions of the transformed endog
+        self._transformed = prediction
         self.box_cox_lambda = box_cox_lambda
         self.bias_adjust = bias_adjust
-        mean = self._predicted_mean
-        var = self._var_pred_mean
-        self._transformed_mean = mean
-        self._transformed_var = var
-        if box_cox_lambda is not None:
+        if box_cox_lambda is None:
+            return
+        median = _inv_box_cox(prediction._predicted_mean, box_cox_lambda)
+        var = prediction._var_pred_mean
+        self._predicted_mean = median
+        with np.errstate(divide="ignore", invalid="ignore"):
             if bias_adjust:
-                self._predicted_mean = _inv_box_cox_mean(mean, var, box_cox_lambda)
-            else:
-                self._predicted_mean = _inv_box_cox(mean, box_cox_lambda)
-            slope = _inv_box_cox_derivative(mean, box_cox_lambda)
-            self._var_pred_mean = var * slope**2
-            if self._simulations is not None:
-                self._simulations = _inv_box_cox(self._simulations, box_cox_lambda)
-                self._var_pred_mean = _simulated_var(self._simulations)
+                # The mean of the inverse transformation f to second order,
+                # f(m) + f''(m) var / 2
+                ratio = var / (2 * median ** (2 * box_cox_lambda))
+                self._predicted_mean = median * (1 + (1 - box_cox_lambda) * ratio)
+            # The delta method, with f'(m) = f(m)^(1 - lambda)
+            self._var_pred_mean = var * median ** (2 - 2 * box_cox_lambda)
+        if self._simulations is not None:
+            self._simulations = _inv_box_cox(self._simulations, box_cox_lambda)
+            self._var_pred_mean = _simulated_var(self._simulations)
 
     @property
     def transformed_mean(self):
         """(ndarray or Series) The predictions of the transformed `endog`"""
-        return self._wrap_pandas(self._transformed_mean, "transformed_mean")
+        return self._wrap_pandas(self._transformed._predicted_mean, "transformed_mean")
 
     @property
     def transformed_var(self):
         """(ndarray or Series) The variance of `transformed_mean`"""
-        return self._wrap_pandas(self._transformed_var, "transformed_var")
+        return self._wrap_pandas(self._transformed._var_pred_mean, "transformed_var")
 
     def conf_int(self, method="endpoint", alpha=0.05, **kwds):
         """
@@ -2795,26 +2777,13 @@ class TBATSPredictionResults(PredictionResults):
         ndarray or DataFrame
             The lower and upper bounds of the interval of each prediction.
         """
-        if self.box_cox_lambda is None or self._simulations is not None:
-            return super().conf_int(method=method, alpha=alpha, **kwds)
         alpha = float_like(alpha, "alpha")
         if not 0 < alpha < 1:
             raise ValueError("alpha must be between 0 and 1.")
-        var = np.array(self._transformed_var, dtype=float, copy=True)
-        # Rounding can make a zero variance negative
-        var[var < 0] = np.nan
-        half = norm.ppf(1 - alpha / 2) * np.sqrt(var)
-        lower = _inv_box_cox(self._transformed_mean - half, self.box_cox_lambda)
-        upper = _inv_box_cox(self._transformed_mean + half, self.box_cox_lambda)
-        conf_int = np.column_stack([lower, upper])
-        if self._row_labels is not None:
-            name = self.model.data.ynames
-            conf_int = pd.DataFrame(
-                conf_int,
-                index=self.row_labels,
-                columns=[f"lower {name}", f"upper {name}"],
-            )
-        return conf_int
+        if self._simulations is not None:
+            return super().conf_int(alpha=alpha)
+        conf_int = self._transformed.conf_int(alpha=alpha)
+        return _untransform(conf_int, self.box_cox_lambda)
 
 
 class TBATSPredictionResultsWrapper(PredictionResultsWrapper):
