@@ -155,8 +155,9 @@ def test_fixed_scale_sarimax():
     # Construct a concentrated version of the given SARIMAX model
     mod_conc = sarimax.SARIMAX(endog, concentrate_scale=True, **kwargs)
 
-    # Construct the non-concentrated version
-    mod_orig = sarimax.SARIMAX(endog, **kwargs)
+    # Construct the non-concentrated version, with the fixed variance of the
+    # approximate diffuse states of the concentrated one at a scale of 1
+    mod_orig = sarimax.SARIMAX(endog, initial_variance=1e6, **kwargs)
 
     # Modify the scale parameter
     params = mod_orig.start_params

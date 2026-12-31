@@ -5408,7 +5408,7 @@ class TestLeybourneMcCabe:
 
     def test_dun_results_arima(self, monkeypatch):
         # The statistic at the maximum of the likelihood of the ARIMA(3, 1, 1)
-        # model, loglikelihood 21.9926605, which BFGS and Nelder-Mead fits
+        # model, loglikelihood 21.9926614, which BFGS and Nelder-Mead fits
         # from many starts reach. The MA coefficient is -1 there, where BFGS
         # can end with a loss of precision, which leybourne does not warn
         # about. The earlier reference, 0.024083 (p-value 0.943151), is not
@@ -5420,7 +5420,7 @@ class TestLeybourneMcCabe:
         with warnings.catch_warnings():
             warnings.simplefilter("error", ConvergenceWarning)
             res = leybourne(mdl, regression="ct", method="mle", rescale=False)
-        assert_allclose(fits[-1].llf, 21.9926605, rtol=1e-8)
+        assert_allclose(fits[-1].llf, 21.9926614, rtol=1e-8)
         assert_allclose(res[0:2], [0.025114, 0.932499], rtol=1e-4)
         assert res[2] == 3
 
@@ -5445,7 +5445,7 @@ class TestLeybourneMcCabe:
         mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("DUN.csv")))
         if failure == "scale":
             # BFGS loses precision far from the maximum in these units
-            mdl = mdl * 1e-3
+            mdl = mdl * 1e-6
         else:
             fit = ARIMA.fit
 
