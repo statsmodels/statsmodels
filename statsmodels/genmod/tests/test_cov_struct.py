@@ -19,6 +19,7 @@ from scipy.linalg import toeplitz
 from scipy.optimize import minimize_scalar
 
 from statsmodels.genmod import cov_struct
+from statsmodels.genmod.families import Binomial, Gaussian, Poisson
 import statsmodels.genmod.generalized_estimating_equations as gee
 from statsmodels.tools.sm_exceptions import NotImplementedWarning, OutputWarning
 
@@ -1106,6 +1107,81 @@ def test_equivalence_single_label_is_exchangeable():
     assert_allclose(
         dp["0.0/0.0"] / dp["0.0/0.0/v"], result1.cov_struct.dep_params, rtol=1e-6
     )
+
+
+@pytest.mark.parametrize(
+    "cov_type", ["robust", "naive", "bias_reduced", "morel_bokossa_neerchal"]
+)
+@pytest.mark.parametrize(
+    "family, scale",
+    [(Gaussian(), None), (Poisson(), "X2"), (Poisson(), None), (Binomial(), None)],
+    ids=["gaussian", "poisson_x2", "poisson", "binomial"],
+)
+def test_equivalence_covariance_families(family, scale, cov_type):
+    # With one label, the covariance structure is exchangeable, with the
+    # variance estimated from the data. The variance function was ignored and
+    # the scale entered the naive covariance twice.
+    rng = np.random.default_rng(20261231)
+    groups = np.repeat(np.arange(30), 4)
+    exog = np.column_stack([np.ones(len(groups)), rng.standard_normal(len(groups))])
+    eta = exog @ [0.3, 0.5] + np.repeat(rng.standard_normal(30), 4) / 2
+    if isinstance(family, Gaussian):
+        endog = eta + 3 * rng.standard_normal(len(groups))
+    elif isinstance(family, Poisson):
+        endog = rng.poisson(np.exp(eta))
+    else:
+        endog = rng.binomial(1, 1 / (1 + np.exp(-eta)))
+
+    eq = cov_struct.Equivalence(labels=np.zeros(len(groups)), return_cov=True)
+    model = gee.GEE(endog, exog, groups, family=family, cov_struct=eq)
+    res = model.fit(ctol=CTOL, scale=scale, cov_type=cov_type)
+    # the exchangeable correlation uses an estimated scale, as the covariance
+    model_ex = gee.GEE(
+        endog, exog, groups, family=family, cov_struct=cov_struct.Exchangeable()
+    )
+    res_ex = model_ex.fit(ctol=CTOL, scale="X2", cov_type=cov_type)
+    assert_allclose(res.params, res_ex.params, rtol=1e-6)
+    assert_allclose(res.bse, res_ex.bse, rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "endog_name, family, params, bse_naive, bse_robust",
+    [
+        (
+            "y_gauss",
+            Gaussian(),
+            [0.395594297268156, 0.478034608679616, -0.151813872012834],
+            [0.192227526565835, 0.152300168192837, 0.33021090627066],
+            [0.184464352095329, 0.16114525465489, 0.301244232077984],
+        ),
+        (
+            "y_pois",
+            Poisson(),
+            [0.638259801471153, 0.516296190658357, -0.351754397020636],
+            [0.171743072147389, 0.0907096870247961, 0.192223402375911],
+            [0.169557348744129, 0.0453553048075545, 0.13535853637818],
+        ),
+    ],
+    ids=["gaussian", "poisson"],
+)
+def test_equivalence_covariance_r_gee(
+    endog_name, family, params, bse_naive, bse_robust
+):
+    # R 4.6.2, gee 4.13-30, with d the first 12 clusters of gee_fg_mbn.csv:
+    #   gee(y ~ x1 + x2, id = id, data = d, family = family,
+    #       corstr = "exchangeable", tol = 1e-14)
+    path = Path(__file__).parent / "results" / "gee_fg_mbn.csv"
+    data = pd.read_csv(path)
+    data = data[data["id"] <= 12]
+    exog = np.column_stack([np.ones(len(data)), data[["x1", "x2"]]])
+    eq = cov_struct.Equivalence(labels=np.zeros(len(data)), return_cov=True)
+    model = gee.GEE(
+        data[endog_name], exog, data["id"], family=family, cov_struct=eq
+    )
+    res = model.fit(ctol=CTOL)
+    assert_allclose(res.params, params, rtol=1e-8)
+    assert_allclose(res.standard_errors("naive"), bse_naive, rtol=1e-8)
+    assert_allclose(res.standard_errors("robust"), bse_robust, rtol=1e-8)
 
 
 def test_equivalence_mixed_class_warns():
