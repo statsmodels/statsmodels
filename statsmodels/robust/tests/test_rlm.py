@@ -922,3 +922,18 @@ class TestGetPrediction:
         with option_context("future.match_labels", True):
             with pytest.raises(ValueError, match="different labels"):
                 res.get_prediction(other)
+
+
+@pytest.mark.parametrize("cov", ["H1", "H2", "H3"])
+@pytest.mark.parametrize("c", [2.0, 2.795])
+def test_bse_trimmed_mean_normal(c, cov):
+    # The asymptotic variance of the trimmed mean M-estimator of location with
+    # standard normal errors is 1 / (P - 2 c pdf(c)), P = Prob(|z| <= c). The
+    # data are the quantiles of the normal distribution.
+    nobs = 20001
+    endog = stats.norm.ppf((np.arange(nobs) + 0.5) / nobs)
+    res = RLM(endog, np.ones(nobs), M=norms.TrimmedMean(c)).fit(cov=cov)
+    denom = 2 * stats.norm.cdf(c) - 1 - 2 * c * stats.norm.pdf(c)
+    expected = res.scale * np.sqrt(1 / denom / nobs)
+    # rtol: the scale and the fraction of observations within c are estimates
+    assert_allclose(res.bse, [expected], rtol=1e-3)

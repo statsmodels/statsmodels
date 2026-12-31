@@ -480,6 +480,17 @@ class RLMResults(base.LikelihoodModelResults):
         ``W_inv = (M.psi_deriv(sresid) exog.T exog)^(-1)``
 
         See the technical documentation for cleaner formulae.
+
+        The psi function of ``TrimmedMean`` jumps at -c and c, and these jumps
+        are not in ``M.psi_deriv``. For this norm, H1, H2 and H3 are multiplied
+        by ``(m / (m - 2 * c * pdf(c)))**2``, where ``pdf`` is the standard
+        normal density, which assumes normally distributed errors near the
+        cutoffs.
+
+        .. versionchanged:: 0.16.0
+
+           The jumps of ``TrimmedMean`` are included. The standard errors were
+           too small, by about 23% at the default ``c=2``.
     bcov_unscaled : ndarray
         The usual p x p covariance matrix with scale set equal to 1.  It
         is then just equivalent to normalized_cov_params.
@@ -586,12 +597,19 @@ class RLMResults(base.LikelihoodModelResults):
         m = np.mean(model.M.psi_deriv(self.sresid))
         var_psiprime = np.var(model.M.psi_deriv(self.sresid))
         k = 1 + (self.df_model + 1) / self.nobs * var_psiprime / m**2
+        # The expected derivative of psi in the denominator of the covariance
+        # has a term for each jump of psi, which psi_deriv does not have
+        jump_factor = 1.0
+        if isinstance(model.M, norms.TrimmedMean):
+            c = model.M.c
+            jump_factor = (m / (m - 2 * c * stats.norm.pdf(c))) ** 2
 
         if self.cov == "H1":
             ss_psi = np.sum(model.M.psi(self.sresid) ** 2)
             s_psi_deriv = np.sum(model.M.psi_deriv(self.sresid))
             return (
-                k**2
+                jump_factor
+                * k**2
                 * (1 / self.df_resid * ss_psi * self.scale**2)
                 / ((1 / self.nobs * s_psi_deriv) ** 2)
                 * model.normalized_cov_params
@@ -604,7 +622,8 @@ class RLMResults(base.LikelihoodModelResults):
             if self.cov == "H2":
                 # These are correct, based on Huber (1973) 8.13
                 return (
-                    k
+                    jump_factor
+                    * k
                     * (1 / self.df_resid)
                     * np.sum(model.M.psi(self.sresid) ** 2)
                     * self.scale**2
@@ -613,7 +632,8 @@ class RLMResults(base.LikelihoodModelResults):
                 )
             else:  # self.cov == "H3"
                 return (
-                    k**-1
+                    jump_factor
+                    * k**-1
                     * 1
                     / self.df_resid
                     * np.sum(model.M.psi(self.sresid) ** 2)

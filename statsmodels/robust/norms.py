@@ -1223,7 +1223,8 @@ class TrimmedMean(RobustNorm):
 
         Notes
         -----
-        Used to estimate the robust covariance matrix.
+        Used to estimate the robust covariance matrix. ``RLMResults`` adds a
+        term for the two jumps of psi to it.
         """
         test = self._subset(z)
         return test
