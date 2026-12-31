@@ -393,6 +393,17 @@ def hdrboxplot(
     Outliers are defined as curves that fall outside the band corresponding
     to the quantile given by `threshold`.
 
+    The density level of a quantile ``alpha`` is the quantile ``1 - alpha`` of
+    the density at the curves. If ``(n - 1) * (1 - alpha)`` is an integer, for
+    ``n`` curves, it is one of these densities.
+
+    .. versionchanged:: 0.16.0
+
+       The floating point error of ``1 - alpha`` no longer moves the level off
+       an integer position, where it was the average of two densities. This
+       changes the 90% band and the outliers, for example for ``n=61`` curves
+       with the default `threshold`.
+
     The non-outlying region is defined as the band made up of all the
     non-outlying curves.
 
@@ -441,7 +452,7 @@ def hdrboxplot(
     >>> import statsmodels.api as sm
     >>> data = sm.datasets.elnino.load()
 
-    Create an HDR boxplot.  We see that the years 1982-83 and 1997-98 are
+    Create an HDR boxplot.  We see that the years 1983 and 1997-98 are
     outliers; these are the years where El Nino (a climate pattern
     characterized by warming up of the sea surface and higher air pressures)
     occurred with unusual intensity.
@@ -526,12 +537,16 @@ def hdrboxplot(
         alpha = list(set(alpha))
     alpha.sort(reverse=True)
 
-    n_quantiles = len(alpha)
     pdf_r = ks_gaussian.pdf(data_r).flatten()
-    pvalues = [
-        np.percentile(pdf_r, (1 - alpha[i]) * 100, method="midpoint")
-        for i in range(n_quantiles)
-    ]
+    # The density levels are the midpoints of the order statistics around the
+    # positions (n - 1) (1 - alpha). The rounding removes the floating point
+    # error of 1 - alpha, which moved an integer position off its order
+    # statistic.
+    pos = np.percentile(np.arange(n_samples), (1 - np.asarray(alpha)) * 100)
+    pos = np.round(pos, 8)
+    pdf_sorted = np.sort(pdf_r)
+    low = pdf_sorted[np.floor(pos).astype(np.intp)]
+    pvalues = (low + pdf_sorted[np.ceil(pos).astype(np.intp)]) / 2
 
     # Find mean, outliers curves
     if not use_brute:
