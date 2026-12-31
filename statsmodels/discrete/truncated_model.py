@@ -43,7 +43,11 @@ from statsmodels.tools._validation import (
     int_like,
     string_like,
 )
-from statsmodels.tools.numdiff import approx_fprime, approx_hess
+from statsmodels.tools.numdiff import (
+    _loglike_epsilon,
+    approx_fprime,
+    approx_hess,
+)
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 
@@ -118,9 +122,12 @@ class _CountFitMixin:
 
     def _hessian(self, params):
         if not self._nonnegative_alpha:
-            return approx_hess(params, self.loglike)
+            epsilon = _loglike_epsilon(params, 4, self.loglike, self.exog)
+            return approx_hess(params, self.loglike, epsilon=epsilon)
         # forward differences do not step to a negative alpha
-        hess = approx_fprime(np.asarray(params, dtype=float), self.score)
+        params = np.asarray(params, dtype=float)
+        epsilon = _loglike_epsilon(params, 2, self.loglike, self.exog)
+        hess = approx_fprime(params, self.score, epsilon=epsilon)
         return (hess + hess.T) / 2
 
 

@@ -35,7 +35,11 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import array_like
 from statsmodels.tools.data import _to_pandas
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.numdiff import approx_fprime, approx_hess
+from statsmodels.tools.numdiff import (
+    _loglike_epsilon,
+    approx_fprime,
+    approx_hess,
+)
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 _doc_zi_params = """
@@ -416,7 +420,10 @@ class GenericZeroInflated(CountModel):
             dldw[nonzero_idx, :] = -(self.exog_infl[nonzero_idx].T * w[nonzero_idx]).T
         else:
             # probit, other values of inflation are rejected in __init__
-            return approx_fprime(params, self.loglikeobs)
+            epsilon = _loglike_epsilon(
+                params, 2, self.loglike, self.exog, self.exog_infl
+            )
+            return approx_fprime(params, self.loglikeobs, epsilon=epsilon)
         return np.hstack((dldw, dldp))
 
     def score(self, params):
@@ -520,7 +527,10 @@ class GenericZeroInflated(CountModel):
         hess_arr_infl = self._hessian_inflate(params)
 
         if hess_arr_main is None or hess_arr_infl is None:
-            return approx_hess(params, self.loglike)
+            epsilon = _loglike_epsilon(
+                params, 4, self.loglike, self.exog, self.exog_infl
+            )
+            return approx_hess(params, self.loglike, epsilon=epsilon)
 
         dim = self.k_exog + self.k_inflate
 

@@ -37,7 +37,7 @@ from statsmodels.tools._validation import (
 )
 from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.numdiff import approx_fprime
+from statsmodels.tools.numdiff import _loglike_epsilon, approx_fprime
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     HessianInversionWarning,
@@ -925,12 +925,19 @@ class LikelihoodModel(Model):
             H = -1 * self.hessian(xopt, *fargs)
             invertible = False
             if np.all(np.isfinite(H)):
-                eigvals, eigvecs = np.linalg.eigh(H)
+                # Decompose H scaled to a unit diagonal. The small eigenvalues
+                # of H are not accurate if the units of the regressors differ
+                # by orders of magnitude. The signs of the eigenvalues do not
+                # change.
+                d = np.sqrt(np.abs(np.diag(H)))
+                d[d == 0] = 1
+                eigvals, eigvecs = np.linalg.eigh(H / np.outer(d, d))
                 if np.min(eigvals) > 0:
                     invertible = True
 
             if invertible:
                 Hinv = eigvecs.dot(np.diag(1.0 / eigvals)).dot(eigvecs.T)
+                Hinv /= np.outer(d, d)
                 Hinv = np.asfortranarray((Hinv + Hinv.T) / 2.0)
             else:
                 warnings.warn(
@@ -1226,6 +1233,18 @@ class GenericLikelihoodModel(LikelihoodModel):
     Hessian is not positive definite the covariance matrix of the parameter
     estimates based on the outer product of the Jacobian might still be valid.
 
+    If `exog` has values larger than 100 in absolute value, then the steps of
+    the numerical derivatives are reduced for the parameters for which the
+    default steps change the log-likelihood too much, for example for the
+    coefficient of income in dollars. The parameters do not need to correspond
+    to the columns of `exog`.
+
+    .. versionchanged:: 0.16.0
+
+       The standard errors of models that use these derivatives are corrected
+       for regressors with large values. The default steps did not depend on
+       the units of the data.
+
 
     Examples
     --------
@@ -1376,9 +1395,10 @@ class GenericLikelihoodModel(LikelihoodModel):
 
     def score(self, params):
         """Gradient of log-likelihood evaluated at params"""
-        kwds = {}
-        kwds.setdefault("centered", True)
-        return approx_fprime(params, self.loglike, **kwds).ravel()
+        epsilon = _loglike_epsilon(params, 3, self.loglike, self.exog)
+        return approx_fprime(
+            params, self.loglike, epsilon=epsilon, centered=True
+        ).ravel()
 
     def score_obs(self, params, **kwds):
         """
@@ -1401,6 +1421,9 @@ class GenericLikelihoodModel(LikelihoodModel):
         """
         # kwds.setdefault('epsilon', 1e-4)
         kwds.setdefault("centered", True)
+        if "epsilon" not in kwds:
+            s = 3 if kwds["centered"] else 2
+            kwds["epsilon"] = _loglike_epsilon(params, s, self.loglike, self.exog)
         return approx_fprime(params, self.loglikeobs, **kwds)
 
     def hessian(self, params):
@@ -1408,7 +1431,8 @@ class GenericLikelihoodModel(LikelihoodModel):
         from statsmodels.tools.numdiff import approx_hess
 
         # need options for hess (epsilon)
-        return approx_hess(params, self.loglike)
+        epsilon = _loglike_epsilon(params, 4, self.loglike, self.exog)
+        return approx_hess(params, self.loglike, epsilon=epsilon)
 
     def hessian_factor(self, params, scale=None, observed=True):
         """

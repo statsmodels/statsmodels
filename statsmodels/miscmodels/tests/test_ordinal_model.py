@@ -12,6 +12,7 @@ import pytest
 from scipy import stats
 
 from statsmodels.base.model import LikelihoodModelResults
+from statsmodels.datasets import macrodata
 from statsmodels.discrete.discrete_model import Logit
 from statsmodels.iolib.summary import Summary
 from statsmodels.miscmodels.ordinal_model import OrderedModel, OrderedResults
@@ -1387,6 +1388,51 @@ def test_margeff_raises():
     marg = _ucla_results_polr("logit").get_margeff(at="all")
     with pytest.raises(ValueError, match="Only margeff are available"):
         marg.summary_frame()
+
+
+# R 4.6.2, ordinal 2026.7.26, clm(y ~ gdp + unemp) with gradTol=1e-10, where
+# y is findInterval(infl, c(2, 5)) and gdp is realgdp of macrodata in millions.
+# margeff_se is from marginaleffects 1.0.0, avg_slopes(type="prob"), with gdp
+# in trillions and divided by 1e6 for gdp, because its numerical derivatives
+# are less accurate in millions.
+CLM_LARGE_EXOG = {
+    "logit": {
+        "params": [-1.069746629e-07, 1.432577953e-01],
+        "bse": [4.394523692e-08, 9.285165369e-02],
+        "llf": -198.816357823,
+        "margeff_se": [
+            [6.766042022e-09, 2.858579825e-09, 8.039721842e-09],
+            [1.461798471e-02, 4.081504367e-03, 1.682782634e-02],
+        ],
+    },
+    "probit": {
+        "params": [-5.861687060e-08, 8.379530772e-02],
+        "bse": [2.472441757e-08, 5.448752369e-02],
+        "llf": -199.021134328,
+        "margeff_se": [
+            [6.801056618e-09, 2.116945617e-09, 7.526659962e-09],
+            [1.510943883e-02, 3.233286936e-03, 1.665170893e-02],
+        ],
+    },
+}
+
+
+@pytest.mark.filterwarnings("ignore:Maximum Likelihood optimization failed")
+@pytest.mark.parametrize("method", ["newton", "bfgs"])
+@pytest.mark.parametrize("distr", ["logit", "probit"])
+def test_bse_regressor_large_values(distr, method):
+    # The numerical derivatives used steps that did not depend on the units of
+    # exog, and the standard errors of GDP in millions were wrong
+    data = macrodata.load_pandas().data
+    y = np.digitize(data["infl"], [2, 5])
+    x = data[["realgdp", "unemp"]] * [1000, 1]
+    res = OrderedModel(y, x, distr=distr).fit(method=method, disp=False)
+    ref = CLM_LARGE_EXOG[distr]
+    assert_allclose(res.llf, ref["llf"], rtol=1e-8)
+    assert_allclose(res.params.iloc[:2], ref["params"], rtol=1e-4)
+    assert_allclose(res.bse.iloc[:2], ref["bse"], rtol=1e-4)
+    # the margins of R are computed with numerical derivatives
+    assert_allclose(res.get_margeff().margeff_se, ref["margeff_se"], rtol=2e-4)
 
 
 @pytest.mark.parametrize("distr", ["probit", "logit"])

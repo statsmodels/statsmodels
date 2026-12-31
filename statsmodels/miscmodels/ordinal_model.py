@@ -148,6 +148,13 @@ class OrderedModel(GenericLikelihoodModel):
        A numerically rank-deficient design matrix triggers a
        ``SpecificationWarning``.
 
+    .. versionchanged:: 0.16.0
+
+       The standard errors, also of the marginal effects, are corrected for
+       regressors with large values, for example income in dollars. The
+       numerical derivatives used steps that did not depend on the units of
+       exog.
+
     ``bootstrap`` of the results raises a ValueError if a bootstrap sample does
     not contain all levels of endog, because the thresholds of the levels that
     are not in the sample are not identified.

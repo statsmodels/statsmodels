@@ -737,7 +737,7 @@ class _BayesMixedGLM(base.Model):
         rng = check_random_state(rng)
         start = self._get_start(rng)
 
-        from statsmodels.tools.numdiff import approx_fprime
+        from statsmodels.tools.numdiff import _loglike_epsilon, approx_fprime
 
         # Fit with the scaled design matrix, and restore the original one
         # also if the fit raises
@@ -755,7 +755,8 @@ class _BayesMixedGLM(base.Model):
                     stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
-            hess = approx_fprime(r.x, grad)
+            epsilon = _loglike_epsilon(r.x, 2, self.logposterior, self.exog)
+            hess = approx_fprime(r.x, grad, epsilon=epsilon)
             cov = np.linalg.inv(hess)
         finally:
             if scale_fe:

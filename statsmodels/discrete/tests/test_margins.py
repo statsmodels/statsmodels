@@ -938,6 +938,29 @@ def overall_margins_results():
     }
 
 
+def test_margeff_cov_params_fixed_at_zero():
+    # finite differences for a parameter that is 0 with a standard error of 0
+    def derivative(params, exog, method):
+        if np.iscomplexobj(params):
+            raise TypeError("complex params are not supported")
+        return exog * params
+
+    cov_params = np.diag([0.0, 0.25])
+    cov = discrete_margins.margeff_cov_params(
+        None,
+        np.array([0.0, 2.0]),
+        np.ones((3, 2)),
+        cov_params,
+        "overall",
+        derivative,
+        None,
+        None,
+        "dydx",
+        1,
+    )
+    assert_allclose(cov, cov_params, rtol=1e-7)
+
+
 def _margeff_cov_overall_per_obs(results, method, dummy, count):
     # delta method covariance of the average marginal effects with the
     # Jacobian at each observation averaged afterwards, as before GH#4158

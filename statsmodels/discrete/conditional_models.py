@@ -177,10 +177,11 @@ class _ConditionalModel(base.LikelihoodModel):
             score function.
         """
 
-        from statsmodels.tools.numdiff import approx_fprime
+        from statsmodels.tools.numdiff import _loglike_epsilon, approx_fprime
 
         params = array_like(params, "params", ndim=1)
-        hess = approx_fprime(params, self.score)
+        epsilon = _loglike_epsilon(params, 2, self.loglike, self.exog)
+        hess = approx_fprime(params, self.score, epsilon=epsilon)
         hess = np.atleast_2d(hess)
         return hess
 
