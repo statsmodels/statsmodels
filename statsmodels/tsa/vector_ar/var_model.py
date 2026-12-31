@@ -478,6 +478,18 @@ def _reordered(self, order):
     )
 
 
+def _mc_error_band(sims, signif):
+    # The band between the signif / 2 and 1 - signif / 2 quantiles of the
+    # simulated impulse responses, whose first dimension is the replication
+    repl = len(sims)
+    sims = np.sort(sims, axis=0)
+    # With few replications, round(signif / 2 * repl) is 0 and the lower
+    # band is the smallest value (-1 would select the largest)
+    lower = max(int(round(signif / 2 * repl) - 1), 0)
+    upper = int(round((1 - signif / 2) * repl) - 1)
+    return ErrorBand(sims[lower], sims[upper])
+
+
 def orth_ma_rep(results, maxn=10, P=None):
     r"""
     Compute Orthogonalized MA coefficient matrices using P matrix such
@@ -2370,14 +2382,7 @@ class VARResults(VARProcess):
             orth=orth, repl=repl, steps=steps, rng=rng, burn=burn, cum=cum
         )
 
-        ma_sort = np.sort(ma_coll, axis=0)  # sort to get quantiles
-        # With few replications, round(signif / 2 * repl) is 0 and the lower
-        # band is the smallest value (-1 would select the largest)
-        low_idx = max(int(round(signif / 2 * repl) - 1), 0)
-        upp_idx = int(round((1 - signif / 2) * repl) - 1)
-        lower = ma_sort[low_idx, :, :, :]
-        upper = ma_sort[upp_idx, :, :, :]
-        return ErrorBand(lower, upper)
+        return _mc_error_band(ma_coll, signif)
 
     @deprecate_kwarg("seed", "rng")
     def irf_resim(self, orth=False, repl=1000, steps=10, rng=None, burn=100, cum=False):
