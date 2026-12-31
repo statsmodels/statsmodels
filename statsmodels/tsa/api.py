@@ -11,7 +11,7 @@ __all__ = [
     "VECM",
     "ArmaProcess",
     "AutoReg",
-    "BATSModel",
+    "BATS",
     "DynamicFactor",
     "DynamicFactorMQ",
     "ETSModel",
@@ -22,7 +22,7 @@ __all__ = [
     "MarkovRegression",
     "STLForecast",
     "SimpleExpSmoothing",
-    "TBATSModel",
+    "TBATS",
     "UnobservedComponents",
     "acf",
     "acovf",
@@ -97,7 +97,7 @@ from .statespace.dynamic_factor import DynamicFactor
 from .statespace.dynamic_factor_mq import DynamicFactorMQ
 from .statespace.sarimax import SARIMAX
 from .statespace.structural import UnobservedComponents
-from .statespace.tbats import BATSModel, TBATSModel, bats_select, tbats_select
+from .statespace.tbats import BATS, TBATS, bats_select, tbats_select
 from .statespace.varmax import VARMAX
 from .stattools import (
     acf,

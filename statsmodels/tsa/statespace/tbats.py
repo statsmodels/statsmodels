@@ -106,7 +106,7 @@ _box_cox = BoxCox()
 def _constrain_bound(x, lower, upper):
     # A bounded parameter is optimized on its own scale, and is on its bound
     # outside of it, where loglike subtracts a penalty (see
-    # TBATSModel._bound_penalty). A logistic map would make the likelihood
+    # TBATS._bound_penalty). A logistic map would make the likelihood
     # flat near the bound, where Nelder-Mead does not converge.
     if np.real(x) < lower:
         return lower
@@ -236,12 +236,12 @@ def _innovations_loglike(
     r"""
     Loglikelihood of a TBATS model from the recursion of the errors
 
-    Reference implementation of ``TBATSModel.loglike`` without the Kalman
+    Reference implementation of ``TBATS.loglike`` without the Kalman
     filter, for endog without missing values.
 
     Parameters
     ----------
-    model : TBATSModel
+    model : TBATS
         The model.
     params : ndarray
         The transformed parameters, including any fixed ones.
@@ -393,7 +393,7 @@ def _inv_box_cox_derivative(x, lmbda):
         return base ** (1 / lmbda - 1)
 
 
-class TBATSModel(InnovationsMLEModel):
+class TBATS(InnovationsMLEModel):
     r"""
     Trigonometric seasonal, Box-Cox, ARMA errors, trend and seasonal model
 
@@ -534,7 +534,7 @@ class TBATSModel(InnovationsMLEModel):
     seed states, unlike the marginal likelihood, which the objective in
     ``mle_retvals`` is. Parameters other than the estimates can have a larger
     ``llf``. ``df_model`` counts every seed state, although a constant can move
-    between the level and the seasonal states of `BATSModel`, so that it counts
+    between the level and the seasonal states of `BATS`, so that it counts
     one more than the free values for each period there.
 
     The R function ``forecast::tbats`` [2]_ estimates the same model. With
@@ -557,9 +557,9 @@ class TBATSModel(InnovationsMLEModel):
     Examples
     --------
     >>> import statsmodels.api as sm
-    >>> from statsmodels.tsa.statespace.tbats import TBATSModel
+    >>> from statsmodels.tsa.statespace.tbats import TBATS
     >>> data = sm.datasets.elec_equip.load().data
-    >>> mod = TBATSModel(data, periods=[12], harmonics=[3], trend=True)
+    >>> mod = TBATS(data, periods=[12], harmonics=[3], trend=True)
     >>> res = mod.fit(disp=False)
     >>> fcast = res.forecast(12)
     """
@@ -874,10 +874,10 @@ class TBATSModel(InnovationsMLEModel):
 
         Returns
         -------
-        TBATSModel
+        TBATS
         """
         if exog is not None:
-            raise NotImplementedError("TBATSModel does not support exog.")
+            raise NotImplementedError("TBATS does not support exog.")
         return self._clone_from_init_kwds(endog, **kwargs)
 
     def _setup_matrices(self):
@@ -1182,6 +1182,7 @@ class TBATSModel(InnovationsMLEModel):
                 # switch to finite differences because of it
                 self.ssm._complex_endog = False
                 self._box_cox_lambda = lmbda
+        beta = phi = gamma = None
         alpha = params[i]
         i += 1
         if self.trend:
@@ -1510,7 +1511,7 @@ class TBATSModel(InnovationsMLEModel):
         Fit the model by maximum likelihood
 
         With the concentrated initialization, the estimates maximize the
-        marginal likelihood, see the Notes of `TBATSModel`.
+        marginal likelihood, see the Notes of `TBATS`.
 
         Parameters
         ----------
@@ -1578,7 +1579,7 @@ class TBATSModel(InnovationsMLEModel):
         EstimationWarning
             If the estimates with `initialization_method` "start" or "known"
             are on the limit of the admissible parameters, see
-            `check_admissible` of `TBATSModel`.
+            `check_admissible` of `TBATS`.
 
         See Also
         --------
@@ -1731,7 +1732,7 @@ class TBATSModel(InnovationsMLEModel):
         return res
 
 
-class BATSModel(TBATSModel):
+class BATS(TBATS):
     r"""
     BATS model: exponential smoothing with Box-Cox transformation, ARMA
     errors, trend and seasonal components
@@ -1746,17 +1747,17 @@ class BATSModel(TBATSModel):
         The lengths of the seasonal periods, integers larger than 1. Each has
         one seasonal state per season. Default is no seasonality.
     **kwargs
-        The options of `TBATSModel` other than `harmonics`.
+        The options of `TBATS` other than `harmonics`.
 
     See Also
     --------
-    TBATSModel
+    TBATS
         The model with trigonometric seasonal components, which allow periods
         that are not integers and need fewer states for long periods.
 
     Notes
     -----
-    The model of De Livera, Hyndman and Snyder (2011) that `TBATSModel`
+    The model of De Livera, Hyndman and Snyder (2011) that `TBATS`
     describes, with the seasonal component of period :math:`m_i`
 
     .. math::
@@ -1764,15 +1765,15 @@ class BATSModel(TBATSModel):
         s^{(i)}_t = s^{(i)}_{t-m_i} + \gamma_i d_t
 
     and :math:`s^{(i)}_{t-m_i}` in the measurement equation, as in
-    ``forecast::bats``. Its parameters are those of `TBATSModel` with one
+    ``forecast::bats``. Its parameters are those of `TBATS` with one
     ``gamma.<period name>`` for each period.
 
     Examples
     --------
     >>> import statsmodels.api as sm
-    >>> from statsmodels.tsa.statespace.tbats import BATSModel
+    >>> from statsmodels.tsa.statespace.tbats import BATS
     >>> data = sm.datasets.elec_equip.load().data
-    >>> mod = BATSModel(data, periods=[12], trend=True)
+    >>> mod = BATS(data, periods=[12], trend=True)
     >>> res = mod.fit(disp=False)
     >>> fcast = res.forecast(12)
     """
@@ -1780,6 +1781,10 @@ class BATSModel(TBATSModel):
     _n_gamma = 1
     _name = "BATS"
     _start_gamma = (0.2, 0.6)
+
+    @property
+    def _res_classes(self):
+        return {"fit": (BATSResults, BATSResultsWrapper)}
 
     def _fast_gamma(self, alpha, gamma):
         return [gamma] * self.k_periods
@@ -1790,7 +1795,7 @@ class BATSModel(TBATSModel):
 
     def __init__(self, endog, periods=None, **kwargs):
         if kwargs.get("harmonics") is not None:
-            raise TypeError("BATSModel has no harmonics.")
+            raise TypeError("BATS has no harmonics.")
         kwargs.pop("harmonics", None)
         super().__init__(endog, periods, **kwargs)
         self._init_keys.remove("harmonics")
@@ -1865,7 +1870,7 @@ class TBATSResults(MLEResults):
 
     Parameters
     ----------
-    model : TBATSModel
+    model : TBATS
         The fitted model instance.
     params : ndarray
         The fitted parameters.
@@ -1885,7 +1890,7 @@ class TBATSResults(MLEResults):
 
     See Also
     --------
-    statsmodels.tsa.statespace.tbats.TBATSModel
+    statsmodels.tsa.statespace.tbats.TBATS
     statsmodels.tsa.statespace.mlemodel.MLEResults
 
     Notes
@@ -2039,7 +2044,7 @@ class TBATSResults(MLEResults):
         transformed `endog`: the level :math:`l_t` and the trend :math:`b_t`
         after its observation, the seasonal effect of each seasonal period in
         :math:`y_t`, which is :math:`s^{(i)}_{t-1}` in the notation of
-        `TBATSModel`, and the ARMA error :math:`d_t`. Given the seed states,
+        `TBATS`, and the ARMA error :math:`d_t`. Given the seed states,
         they are determined by the observations, so filtered and smoothed
         values are the same.
         """
@@ -2198,6 +2203,10 @@ class TBATSResults(MLEResults):
             steps, signal_only=signal_only, bias_adjust=bias_adjust, **kwargs
         )
 
+    @property
+    def _prediction_classes(self):
+        return TBATSPredictionResults, TBATSPredictionResultsWrapper
+
     def get_prediction(
         self,
         start=None,
@@ -2336,8 +2345,9 @@ class TBATSResults(MLEResults):
             simulations = self._simulate_predictions(
                 prediction, start, end, index, simulate_repetitions, bootstrap, rng
             )
-        return TBATSPredictionResultsWrapper(
-            TBATSPredictionResults(
+        results_class, wrapper_class = self._prediction_classes
+        return wrapper_class(
+            results_class(
                 prediction,
                 box_cox_lambda=self._box_cox_lambda,
                 bias_adjust=bias_adjust,
@@ -2575,7 +2585,7 @@ class TBATSResults(MLEResults):
             If the seed states are estimated and the parameters are not
             admissible for the new data. Estimates on the limit of the
             admissible parameters are not admissible for a longer sample, see
-            the Notes of `TBATSModel`.
+            the Notes of `TBATS`.
 
         See Also
         --------
@@ -2789,6 +2799,45 @@ class TBATSResultsWrapper(MLEResultsWrapper):
 wrap.populate_wrapper(TBATSResultsWrapper, TBATSResults)
 
 
+class BATSResults(TBATSResults):
+    """
+    Results from fitting a BATS model
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    model : BATS
+        The fitted model instance.
+    params : ndarray
+        The fitted parameters.
+    filter_results : FilterResults or SmootherResults
+        The output of the Kalman filter or smoother.
+    cov_type : str, optional
+        The type of covariance matrix estimator.
+    **kwargs
+        Passed to `MLEResults`.
+
+    See Also
+    --------
+    statsmodels.tsa.statespace.tbats.BATS
+    statsmodels.tsa.statespace.tbats.TBATSResults
+        The results of a TBATS model, which have the same attributes and
+        methods.
+    """
+
+    @property
+    def _prediction_classes(self):
+        return BATSPredictionResults, BATSPredictionResultsWrapper
+
+
+class BATSResultsWrapper(TBATSResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(BATSResultsWrapper, BATSResults)
+
+
 class TBATSPredictionResults(PredictionResults):
     """
     Predictions of a TBATS model on the scale of `endog`
@@ -2931,6 +2980,28 @@ class TBATSPredictionResultsWrapper(PredictionResultsWrapper):
 wrap.populate_wrapper(TBATSPredictionResultsWrapper, TBATSPredictionResults)
 
 
+class BATSPredictionResults(TBATSPredictionResults):
+    """
+    Predictions of a BATS model on the scale of `endog`
+
+    .. versionadded:: 0.16.0
+
+    See Also
+    --------
+    statsmodels.tsa.statespace.tbats.BATSResults.get_prediction
+    statsmodels.tsa.statespace.tbats.TBATSPredictionResults
+        The predictions of a TBATS model, which have the same parameters,
+        attributes and methods.
+    """
+
+
+class BATSPredictionResultsWrapper(TBATSPredictionResultsWrapper):
+    pass
+
+
+wrap.populate_wrapper(BATSPredictionResultsWrapper, BATSPredictionResults)
+
+
 class TBATSSelectionResults:
     """
     The model selected by `tbats_select`
@@ -2948,7 +3019,7 @@ class TBATSSelectionResults:
 
     Attributes
     ----------
-    model : TBATSModel
+    model : TBATS
         The selected model.
     results : TBATSResults
         The results of the selected model.
@@ -2976,6 +3047,27 @@ class TBATSSelectionResults:
             f"{self.ic}={getattr(self.results, self.ic):.4f}, "
             f"candidates={len(self.candidates)})"
         )
+
+
+class BATSSelectionResults(TBATSSelectionResults):
+    """
+    The model selected by `bats_select`
+
+    .. versionadded:: 0.16.0
+
+    See Also
+    --------
+    statsmodels.tsa.statespace.tbats.bats_select
+    statsmodels.tsa.statespace.tbats.TBATSSelectionResults
+        The model selected by `tbats_select`, which has the same parameters
+        and attributes.
+    """
+
+
+def _selection_results(results, candidates, ic):
+    bats = isinstance(results.model, BATS)
+    results_class = BATSSelectionResults if bats else TBATSSelectionResults
+    return results_class(results, candidates, ic)
 
 
 def tbats_select(
@@ -3010,7 +3102,7 @@ def tbats_select(
         If it is constant, the selected model is a constant level, as in the
         R package forecast, which is not estimated.
     periods : array_like, optional
-        The lengths of the seasonal periods, see `TBATSModel`. Each must be
+        The lengths of the seasonal periods, see `TBATS`. Each must be
         smaller than half the number of observations, and repeated periods
         are dropped with a warning. The default, None, uses the period of the
         frequency of the date index of `endog` (12 for monthly data, 4 for
@@ -3039,7 +3131,7 @@ def tbats_select(
     ic : {"aic", "aicc", "bic", "hqic"}, optional
         The information criterion that selects the model. Default is "aic".
     initialization_method : {"concentrated", "start"}, optional
-        How the seed states of the selected model are set, see `TBATSModel`.
+        How the seed states of the selected model are set, see `TBATS`.
         Default is "concentrated".
     candidate_initialization : {"concentrated", "start"}, optional
         How the seed states of the candidate models are set. The default,
@@ -3060,9 +3152,9 @@ def tbats_select(
         forecast. -1 uses all CPUs. Default is 1, no parallel processes.
         Processes take time to start, so this pays off for long series.
     period_names : sequence of str, optional
-        The names of the seasonal periods, see `TBATSModel`.
+        The names of the seasonal periods, see `TBATS`.
     fit_kwargs : dict, optional
-        Keyword arguments passed to `TBATSModel.fit`. ``disp`` is False
+        Keyword arguments passed to `TBATS.fit`. ``disp`` is False
         unless given. With `fast_fit`, they apply to the fits of the
         candidates too, except that the optimizer is Nelder-Mead unless
         ``method`` is given.
@@ -3080,7 +3172,7 @@ def tbats_select(
 
     See Also
     --------
-    statsmodels.tsa.statespace.tbats.TBATSModel
+    statsmodels.tsa.statespace.tbats.TBATS
     statsmodels.tsa.stattools.arma_order_select_ic
 
     Notes
@@ -3218,12 +3310,12 @@ def bats_select(
 
     Returns
     -------
-    TBATSSelectionResults
-        The selected `BATSModel` results and the candidates.
+    BATSSelectionResults
+        The selected `BATS` results and the candidates.
 
     See Also
     --------
-    BATSModel
+    BATS
         The model.
     tbats_select
         The selection of a model with trigonometric seasonal components.
@@ -3261,7 +3353,7 @@ def bats_select(
         candidate_initialization=candidate_initialization,
         fast_fit=fast_fit,
         n_jobs=n_jobs,
-        model_class=BATSModel,
+        model_class=BATS,
     )
 
 
@@ -3361,7 +3453,7 @@ def _constant_selection(model_class, endog, y, ic, **kwargs):
         res = mod.smooth([1.0], cov_type="none")
     columns = ["seasonal", "box_cox", "trend", "damped_trend"]
     columns += ["harmonics", "order", ic]
-    return TBATSSelectionResults(res, pd.DataFrame(columns=columns), ic)
+    return _selection_results(res, pd.DataFrame(columns=columns), ic)
 
 
 def _valid_periods(periods, trigonometric):
@@ -3528,9 +3620,9 @@ def _tbats_select(
     # sets the seed states of the candidates, and fast_fit fits them by one
     # loose Nelder-Mead optimizer; either refits the selected model.
     if model_class is None:
-        model_class = TBATSModel
+        model_class = TBATS
     # Trigonometric seasonal components, with harmonics to select
-    trigonometric = model_class is TBATSModel
+    trigonometric = model_class is TBATS
     fast_fit = bool_like(fast_fit, "fast_fit")
     n_jobs = int_like(n_jobs, "n_jobs")
     if n_jobs == 0 or n_jobs < -1:
@@ -3572,7 +3664,7 @@ def _tbats_select(
         screen_kwargs["cov_type"] = "none"
 
     # The model checks endog, and gives it as an array with its index
-    data_model = TBATSModel(
+    data_model = TBATS(
         endog,
         initialization_method="known",
         initial_state=[0.0],
@@ -3583,8 +3675,8 @@ def _tbats_select(
     nobs = y.shape[0]
     if np.any(np.isnan(y)):
         raise ValueError(
-            "The selection does not allow missing values in endog. TBATSModel and "
-            'BATSModel do, with initialization_method="known".'
+            "The selection does not allow missing values in endog. TBATS and "
+            'BATS do, with initialization_method="known".'
         )
     if nobs and np.ptp(y) == 0:
         # As in the R package forecast, a constant level that is not
@@ -3716,4 +3808,4 @@ def _tbats_select(
         best.model._warn_on_limit(np.asarray(best.params))
 
     candidates = pd.DataFrame(candidates)
-    return TBATSSelectionResults(best, candidates, ic)
+    return _selection_results(best, candidates, ic)

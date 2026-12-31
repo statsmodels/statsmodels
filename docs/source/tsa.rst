@@ -244,9 +244,10 @@ state space framework.
 .. autosummary::
    :toctree: generated/
 
-   statespace.tbats.TBATSModel
-   statespace.tbats.BATSModel
+   statespace.tbats.TBATS
+   statespace.tbats.BATS
    statespace.tbats.TBATSResults
+   statespace.tbats.BATSResults
    statespace.tbats.tbats_select
    statespace.tbats.bats_select
 

@@ -7,7 +7,7 @@ The compiled version of ``statsmodels.tsa.statespace.tbats.
 _innovations_errors``, for float64 only. Complex values, of
 complex-step differentiation, use the Kalman filter.
 
-Private: the only caller is ``TBATSModel.loglike``, which passes arrays of
+Private: the only caller is ``TBATS.loglike``, which passes arrays of
 the required type and layout.
 """
 import numpy as np

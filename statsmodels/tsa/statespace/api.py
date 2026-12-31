@@ -1,11 +1,11 @@
 __all__ = [
            "SARIMAX",
-           "BATSModel",
+           "BATS",
            "ExponentialSmoothing",
            "Initialization",
            "MLEModel",
            "MLEResults",
-           "TBATSModel",
+           "TBATS",
            "bats_select",
            "tbats_select",
            "tools",
@@ -15,4 +15,4 @@ from .exponential_smoothing import ExponentialSmoothing
 from .initialization import Initialization
 from .mlemodel import MLEModel, MLEResults
 from .sarimax import SARIMAX
-from .tbats import BATSModel, TBATSModel, bats_select, tbats_select
+from .tbats import BATS, TBATS, bats_select, tbats_select
