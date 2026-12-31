@@ -116,10 +116,6 @@ def _constrain_bound(x, lower, upper):
     return x
 
 
-def _unconstrain_bound(x, lower, upper):
-    return np.clip(x, lower, upper)
-
-
 def _clip_arma(x):
     # Complex values, of complex-step derivatives, are not limited
     if np.iscomplexobj(x):
@@ -521,6 +517,24 @@ class TBATS(MLEModel):
             )
         self.k_gamma = self._n_gamma * self.k_periods
         self.k_harmonics = sum(block[0].size for block in self._seasonal_blocks)
+
+        # The number of parameters of each kind, in their order, and the slice
+        # of params that has them
+        self._param_sizes = {
+            "lambda": int(self.box_cox),
+            "alpha": 1,
+            "beta": int(self.trend),
+            "phi": int(self.damped_trend),
+            "gamma": self.k_gamma,
+            "ar": p,
+            "ma": q,
+            "sigma2": int(not self.concentrate_scale),
+        }
+        ends = np.cumsum(list(self._param_sizes.values()))
+        self._param_slices = {
+            name: slice(end - size, end)
+            for (name, size), end in zip(self._param_sizes.items(), ends, strict=True)
+        }
 
         # State layout: level, trend, seasonal, AR and MA states
         self._level_state_offset = 0
@@ -938,19 +952,19 @@ class TBATS(MLEModel):
         # optimizer changes each parameter by a sensible amount: the smallest
         # start values of the smoothing parameters
         alpha = min(_START_ALPHA)
-        scale = []
-        if self.box_cox:
-            scale.append(0.1)
-        scale.append(alpha)
-        if self.trend:
-            scale.append(_START_BETA_RATIO * alpha)
-        if self.damped_trend:
-            scale.append(0.01)
-        scale += [_START_GAMMA_RATIO * alpha] * self.k_gamma
-        scale += [0.1] * sum(self.order)
-        if not self.concentrate_scale:
-            scale.append(0.01)
-        return np.array(scale)
+        scales = {
+            "lambda": 0.1,
+            "alpha": alpha,
+            "beta": _START_BETA_RATIO * alpha,
+            "phi": 0.01,
+            "gamma": _START_GAMMA_RATIO * alpha,
+            "ar": 0.1,
+            "ma": 0.1,
+            "sigma2": 0.01,
+        }
+        return np.concatenate(
+            [np.full(size, scales[name]) for name, size in self._param_sizes.items()]
+        )
 
     def _bound_penalty(self, params, includes_fixed):
         # The distance of the bounded unconstrained parameters outside of
@@ -960,18 +974,18 @@ class TBATS(MLEModel):
             full = np.full(len(self.param_names), np.nan)
             full[self._free_params_index] = np.real(params)
             params = full
+        values = np.real(params) * self._param_scale
         penalty = 0.0
-        bounds = []
-        if self.box_cox:
-            bounds.append((0, *self.box_cox_bounds))
-        if self.damped_trend:
-            bounds.append((self.param_names.index("phi"), *_PHI_BOUNDS))
-        for i, lower, upper in bounds:
+        for name, (lower, upper) in self._bounds.items():
+            x = values[self._param_slices[name]]
             # Fixed parameters are NaN here, and are not penalized
-            x = np.real(params[i]) * self._param_scale[i]
-            if not np.isnan(x):
-                penalty += max(lower - x, 0.0) + max(x - upper, 0.0)
+            penalty += np.nansum(np.maximum(lower - x, 0) + np.maximum(x - upper, 0))
         return penalty
+
+    @property
+    def _bounds(self):
+        # The bounds of the parameters that have them
+        return {"lambda": self.box_cox_bounds, "phi": _PHI_BOUNDS}
 
     @property
     def start_params(self):
@@ -1063,9 +1077,8 @@ class TBATS(MLEModel):
         if not (arma.is_stationary and arma.is_invertible):
             return []
         params = params.copy()
-        first = self.param_names.index(f"{'ar' if self.order[0] else 'ma'}.L1")
-        arma_params = np.r_[arma.ar_params, arma.ma_params]
-        params[first : first + arma_params.size] = arma_params
+        params[self._param_slices["ar"]] = arma.ar_params
+        params[self._param_slices["ma"]] = arma.ma_params
         return [self._shrink_to_admissible(params)]
 
     def _shrink_to_admissible(self, params, fixed=()):
@@ -1095,56 +1108,33 @@ class TBATS(MLEModel):
     def transform_params(self, unconstrained):
         unconstrained = np.array(unconstrained, ndmin=1) * self._param_scale
         constrained = unconstrained.copy()
-        i = 0
-        if self.box_cox:
-            constrained[i] = _constrain_bound(unconstrained[i], *self.box_cox_bounds)
-            i += 1
-        i += 1 + self.trend
-        if self.damped_trend:
-            constrained[i] = _constrain_bound(unconstrained[i], *_PHI_BOUNDS)
-            i += 1
-        i += self.k_gamma
-        p, q = self.order
-        if p and self.enforce_stationarity:
-            constrained[i : i + p] = constrain_stationary_univariate(
-                _clip_arma(unconstrained[i : i + p])
-            )
-        i += p
-        if q and self.enforce_invertibility:
-            constrained[i : i + q] = -constrain_stationary_univariate(
-                _clip_arma(unconstrained[i : i + q])
-            )
-        i += q
-        if not self.concentrate_scale:
-            constrained[i] = unconstrained[i] ** 2
+        slices = self._param_slices
+        for name, bounds in self._bounds.items():
+            for i in range(slices[name].start, slices[name].stop):
+                constrained[i] = _constrain_bound(unconstrained[i], *bounds)
+        ar, ma, sigma2 = slices["ar"], slices["ma"], slices["sigma2"]
+        if self.order[0] and self.enforce_stationarity:
+            x = _clip_arma(unconstrained[ar])
+            constrained[ar] = constrain_stationary_univariate(x)
+        if self.order[1] and self.enforce_invertibility:
+            x = _clip_arma(unconstrained[ma])
+            constrained[ma] = -constrain_stationary_univariate(x)
+        constrained[sigma2] = unconstrained[sigma2] ** 2
         return constrained
 
     @Appender(MLEModel.untransform_params.__doc__)
     def untransform_params(self, constrained):
         constrained = np.array(constrained, ndmin=1)
         unconstrained = constrained.copy()
-        i = 0
-        if self.box_cox:
-            unconstrained[i] = _unconstrain_bound(constrained[i], *self.box_cox_bounds)
-            i += 1
-        i += 1 + self.trend
-        if self.damped_trend:
-            unconstrained[i] = _unconstrain_bound(constrained[i], *_PHI_BOUNDS)
-            i += 1
-        i += self.k_gamma
-        p, q = self.order
-        if p and self.enforce_stationarity:
-            unconstrained[i : i + p] = unconstrain_stationary_univariate(
-                constrained[i : i + p]
-            )
-        i += p
-        if q and self.enforce_invertibility:
-            unconstrained[i : i + q] = unconstrain_stationary_univariate(
-                -constrained[i : i + q]
-            )
-        i += q
-        if not self.concentrate_scale:
-            unconstrained[i] = constrained[i] ** 0.5
+        slices = self._param_slices
+        for name, bounds in self._bounds.items():
+            unconstrained[slices[name]] = np.clip(constrained[slices[name]], *bounds)
+        ar, ma, sigma2 = slices["ar"], slices["ma"], slices["sigma2"]
+        if self.order[0] and self.enforce_stationarity:
+            unconstrained[ar] = unconstrain_stationary_univariate(constrained[ar])
+        if self.order[1] and self.enforce_invertibility:
+            unconstrained[ma] = unconstrain_stationary_univariate(-constrained[ma])
+        unconstrained[sigma2] = constrained[sigma2] ** 0.5
         return unconstrained / self._param_scale
 
     def _update_matrices(self, params):
@@ -1154,10 +1144,9 @@ class TBATS(MLEModel):
                 f"params must have {len(self.param_names)} elements, one for each "
                 f"of param_names, got {len(params)}."
             )
-        i = 0
+        slices = self._param_slices
         if self.box_cox:
-            lmbda = params[i]
-            i += 1
+            lmbda = params[0]
             # Bind the transformed endog when lambda changes, also from a
             # complex lambda of complex-step differentiation to a real one
             last = self._box_cox_lambda
@@ -1172,33 +1161,25 @@ class TBATS(MLEModel):
                 # switch to finite differences because of it
                 self.ssm._complex_endog = False
                 self._box_cox_lambda = lmbda
-        beta = phi = gamma = None
-        alpha = params[i]
-        i += 1
-        if self.trend:
-            beta = params[i]
-            i += 1
-        if self.damped_trend:
-            phi = params[i]
-            i += 1
+        alpha = params[slices["alpha"]]
+        beta = params[slices["beta"]]
+        phi = params[slices["phi"]]
         if self.seasonal:
             # The gamma of each seasonal state, 0 for a state without one
-            gamma = np.append(params[i : i + self.k_gamma], 0)[self._gamma_index]
-            i += self.k_gamma
+            gamma = np.append(params[slices["gamma"]], 0)[self._gamma_index]
         p, q = self.order
-        arma = params[i : i + p + q]
-        i += p + q
+        arma = params[slices["ar"].start : slices["ma"].stop]
 
         w, F, g = self._matrices(np.result_type(params, float))
 
         # Smoothing and damping parameters
-        g[self._level_state_offset] = alpha
+        g[self._level_state_offset] = alpha[0]
         if self.trend:
             j = self._trend_state_offset
-            g[j] = beta
+            g[j] = beta[0]
             if self.damped_trend:
-                w[j] = phi
-                F[j - 1 : j + 1, j] = phi
+                w[j] = phi[0]
+                F[j - 1 : j + 1, j] = phi[0]
         if self.seasonal:
             seasonal = slice(self._seasonal_state_offset, self._ar_state_offset)
             g[seasonal] = gamma
@@ -1219,7 +1200,7 @@ class TBATS(MLEModel):
         # The variance of the innovation, the only random part of the
         # initial state
         if not self.concentrate_scale:
-            self.ssm["state_cov", 0, 0] = params[i]
+            self.ssm["state_cov", 0, 0] = params[-1]
         stationary_cov = np.zeros(
             (self.k_states, self.k_states), dtype=self.ssm["state_cov"].dtype
         )
@@ -2126,8 +2107,8 @@ class TBATSResults(MLEResults):
             offset += design.size
         p, q = model.order
         if p + q:
-            start = model.box_cox + 1 + model.trend + model.damped_trend + model.k_gamma
-            arma = np.real(self.params[start : start + p + q])
+            slices = model._param_slices
+            arma = np.real(self.params[slices["ar"].start : slices["ma"].stop])
             s = slice(model._ar_state_offset, model._ma_state_offset + q)
             error = np.real(self.filter_results.forecasts_error[0])
             out.append(states[:-1, s] @ arma + error)
@@ -2608,7 +2589,7 @@ class TBATSResults(MLEResults):
             lmbda = f"{np.round(self._box_cox_lambda, 3):g}"
         phi = "-"
         if model.damped_trend:
-            value = np.real(self.params[model.param_names.index("phi")])
+            value = np.real(self.params[model._param_slices["phi"]][0])
             phi = f"{np.round(value, 3):g}"
         elif model.trend:
             phi = "1"
