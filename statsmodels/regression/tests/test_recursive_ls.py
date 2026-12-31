@@ -1304,6 +1304,25 @@ def test_late_identification(data, constrained):
     assert_allclose(mod.loglike([]), res.llf)
 
 
+def test_constraint_residual_in_diffuse_period():
+    # The first observation identifies the intercept, which the constraint
+    # fixes, so the constraint has a residual in the diffuse periods. ssr left
+    # it out
+    rng = np.random.default_rng(20261231)
+    dummy = (np.arange(30) >= 10).astype(float)
+    exog = np.column_stack([np.ones(30), dummy])
+    endog = exog @ [1.0, 2.0] + rng.standard_normal(30)
+    # Least squares with the intercept fixed at 2
+    ols = OLS(endog - 2, dummy).fit()
+
+    res = RecursiveLS(endog, exog, constraints=([[1, 0]], [2])).fit()
+
+    assert_allclose(res.params, [2, ols.params[0]])
+    assert_allclose(res.scale, ols.scale)
+    assert_allclose(res.ssr, ols.ssr)
+    assert_allclose(res.mse_resid, ols.mse_resid)
+
+
 @pytest.mark.parametrize("use_pandas", [False, True])
 @pytest.mark.parametrize("constraints", [None, "x1 = 0.4"])
 def test_clone(use_pandas, constraints):

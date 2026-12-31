@@ -744,15 +744,14 @@ class RecursiveLSResults(MLEResults):
            counted. ``ssr`` and the statistics computed from it, the scale and
            the standard errors did not include them.
         """
-        burn = self.loglikelihood_burn
-        n_resid = np.sum(self._observed[burn:])
-        if self.nobs_diffuse > burn:
-            # The periods that identify a new coefficient, which have a
-            # positive diffuse forecast error variance, have no residual
-            diffuse = slice(burn, self.nobs_diffuse)
-            variance = self.forecasts_error_diffuse_cov[0, 0, diffuse]
-            identifies = variance > self.filter_results._tolerance_diffuse
-            n_resid -= np.sum(identifies & self._observed[diffuse])
+        # The residuals that the scale is computed from: those of the diffuse
+        # periods that do not identify a coefficient, which with constraints
+        # can be a residual of a constraint, and all the later ones
+        start = max(self.loglikelihood_burn, self.nobs_diffuse)
+        n_resid = (
+            self.filter_results._nobs_diffuse_finite
+            + np.sum(self._observed[start:])
+        )
         return n_resid * self.filter_results.obs_cov[0, 0, 0]
 
     @cache_readonly

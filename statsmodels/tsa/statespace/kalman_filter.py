@@ -1910,7 +1910,16 @@ class FilterResults(FrozenRepresentation):
 
         # Diffuse objects
         self.nobs_diffuse = kalman_filter.nobs_diffuse
-        self._tolerance_diffuse = kalman_filter.tolerance_diffuse
+        # The number of observations in the diffuse periods that have a term
+        # in a concentrated scale (also needed if the scale is fixed, as for
+        # RecursiveLS)
+        self._nobs_diffuse_finite = 0
+        if self.nobs_diffuse > 0:
+            burn = (
+                0 if self.memory_no_likelihood else self.loglikelihood_burn
+            )
+            self._nobs_diffuse_finite = _diffuse_scale_obs(
+                kalman_filter, burn)[1]
         self.initial_diffuse_state_cov = None
         self.forecasts_error_diffuse_cov = None
         self.predicted_diffuse_state_cov = None
