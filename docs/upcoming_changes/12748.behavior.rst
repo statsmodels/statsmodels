@@ -1,0 +1,6 @@
+- The "heuristic" initial states of ``ETSModel``, the Holt-Winters models and
+  state space ``ExponentialSmoothing`` changed. With a seasonal component the
+  initial level was ``seasonal_periods // 2`` periods of the trend off. A
+  multiplicative trend could give a negative initial level for positive data,
+  and the fit then stopped far from the optimum. "estimated" fits start from
+  these values, so their results can change too. :pr:`12748`
