@@ -1407,6 +1407,15 @@ class GLMGam(PenalizedMixin, GLM):
            scale, such as Poisson and binomial, it selected the most
            smoothing whatever the data.
 
+        .. versionchanged:: 0.16.0
+
+           With a link that is not in ``family.safe_links``, each fit of the
+           search starts from the default starting values, not from the
+           parameters of the previous alpha. Before, the search could stop
+           with a ``MissingDataError``, or return an alpha whose criterion
+           was computed from a fit with a negative mean, for example with the
+           default link of the Gamma family.
+
         Status: experimental, It is possible that defaults change if there
         is a better way to find a global optimum. API (e.g., type of return)
         might also change.
@@ -1442,10 +1451,17 @@ class GLMGam(PenalizedMixin, GLM):
         history["alpha"] = []
         history["params"] = [start_model_params]
         history["criterion"] = []
+        safe_link = isinstance(self.family.link, tuple(self.family.safe_links))
 
         def fun(p):
             a = np.exp(np.minimum(p, log_alpha_max))
-            res_ = self._fit_pirls(start_params=history["params"][-1], alpha=a)
+            start = history["params"][-1]
+            if history["alpha"] and not safe_link:
+                # The mean at the params of the previous alpha can be invalid,
+                # for example negative with an inverse link, and then the
+                # iterations diverge. Use the default starting values.
+                start = None
+            res_ = self._fit_pirls(start_params=start, alpha=a)
             history["alpha"].append(a)
             history["params"].append(np.asarray(res_.params))
             value = getattr(res_, criterion)

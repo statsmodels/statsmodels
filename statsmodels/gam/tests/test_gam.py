@@ -722,6 +722,41 @@ def test_select_penweight_alpha_limit():
     assert_allclose(alpha, [alpha_max], rtol=1e-12)
 
 
+# the default link of the Gamma family warns that it is not safe
+@pytest.mark.filterwarnings("ignore::statsmodels.tools.sm_exceptions.DomainWarning")
+@pytest.mark.parametrize("criterion", ["bic", "gcv"])
+def test_select_penweight_unsafe_link(criterion):
+    # The mean of the Gamma family with its default inverse link can be
+    # negative at the params of the previous alpha. The search stopped with a
+    # MissingDataError, or selected an alpha whose criterion came from a fit
+    # with a negative mean, such as a gcv of -41.
+    path = Path(__file__).parent / "results" / "autos.csv"
+    data = pd.read_csv(path)[["price", "hp"]].dropna()
+    endog = np.round(data["price"] / 1000)
+
+    def make_model(alpha):
+        smoother = BSplines(
+            data[["hp"]],
+            df=[10],
+            degree=[3],
+            constraints="center",
+            include_intercept=True,
+        )
+        exog = np.ones((len(endog), 1))
+        return GLMGam(endog, exog, smoother=smoother, alpha=alpha, family=Gamma())
+
+    model = make_model([1.0])
+    alpha, _, history = model.select_penweight(criterion, rng=np.random.default_rng(3))
+
+    # every criterion of the search is the one of a fit at that alpha
+    assert np.min(history["criterion"]) > 0
+    value = getattr(make_model(alpha).fit(), criterion)
+    assert_allclose(value, np.min(history["criterion"]), rtol=1e-12)
+    # and the selected alpha is a minimum
+    for factor in [0.5, 2.0]:
+        assert value < getattr(make_model(factor * alpha).fit(), criterion)
+
+
 def test_select_penweight_scale_alpha_zero_penalty():
     # The scale alpha uses the columns of a smooth with a nonzero penalty.
     # The penalty matrix of a linear polynomial is zero, so its scale alpha
