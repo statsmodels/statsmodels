@@ -30,6 +30,9 @@ from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.tools import numdiff
 from statsmodels.tools.tools import add_constant
 
+from .results.results_r import load_results_r
+from .test_discrete import _fit_r
+
 cpunish_data = load()
 cpunish_data.exog = np.asarray(cpunish_data.exog)
 cpunish_data.endog = np.asarray(cpunish_data.endog)
@@ -1024,3 +1027,31 @@ def test_margeff_overall_jacobian_shape(overall_margins_results, model, monkeypa
     res.get_margeff(at="overall")
     k_effects = res.model.exog.shape[1] * getattr(res.model, "J", 1)
     assert shapes == [(k_effects, res.params.size)]
+
+
+@pytest.mark.parametrize(
+    "name", ["logit", "probit", "poisson", "nb2", "nb1", "gp1", "mnlogit"]
+)
+def test_margeff_r(name):
+    # marginaleffects 1.0.0 with glm, glmmTMB and nnet::multinom, see
+    # results/generate_results_discrete.R
+    results = load_results_r("discrete")[1]["margins"][name]
+    res = _fit_r(name)
+    shape = (3, -1)
+    for key, ref in results.items():
+        at, method = key.split("_")
+        # continuous changes for x1 and x3, x2 is binary
+        rows = {"dummy": [1], "count": [2]}.get(at, [0, 2])
+        if at in ("dummy", "count"):
+            margeff = res.get_margeff(method=method, **{at: True})
+        elif at == "hc0":
+            margeff = _fit_r(name, cov_type="HC0").get_margeff(method=method)
+        else:
+            margeff = res.get_margeff(at=at, method=method)
+        # by category and then by variable, as in R
+        effect = np.reshape(margeff.margeff, shape)[rows].ravel("F")
+        se = np.reshape(margeff.margeff_se, shape)[rows].ravel("F")
+        # numerical derivatives and the optimizers of glmmTMB and multinom
+        # limit the precision
+        assert_allclose(effect, ref["margeff"], rtol=1e-5, err_msg=key)
+        assert_allclose(se, ref["se"], rtol=1e-5, err_msg=key)
