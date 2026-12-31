@@ -361,8 +361,14 @@ class TestBetaMeth:
         assert_allclose(res1.llf, res2.loglik, rtol=1e-10)
         assert_allclose(res1.aic, res2.aic, rtol=1e-10)
         assert_allclose(res1.bic, res2.bic, rtol=1e-10)
-        # dofferent definitions for prsquared
-        assert_allclose(res1.prsquared, res2.pseudo_r_squared, atol=0.01)
+        # prsquared is Cox-Snell, from the LR statistic of lmtest below
+        assert_allclose(res1.prsquared, 1 - np.exp(-86.51986502084107 / 36),
+                        rtol=1e-10)
+        # pseudo_r_squared of betareg is the squared correlation of the linear
+        # predictor and the transformed response
+        corr = np.corrcoef(res1.predict(which="linear"),
+                           res1.model.link(res1.model.endog))[0, 1]
+        assert_allclose(corr**2, res2.pseudo_r_squared, rtol=1e-6)
         assert_equal(res1.df_resid, res2.df_residual)
         assert_equal(res1.nobs, res2.nobs)
 
@@ -390,6 +396,7 @@ class TestBetaMeth:
                         rtol=1e-8)
         assert_allclose(res1.resid, res2.resid["response"],
                         atol=1e-8, rtol=1e-8)
+        assert_allclose(res1.resid_pearson, res2.resid["pearson"], rtol=1e-5)
 
     def test_oim(self):
         # estimate with default oim, cov_type nonrobust
@@ -1211,6 +1218,83 @@ def test_fit_matches_direct_mle(mean_link, precision_link):
     # about 2e-6
     bse = np.sqrt(np.diag(np.linalg.inv(approx_hess3(np.asarray(res.params), nll))))
     assert_allclose(res.bse, bse, rtol=1e-4)
+
+
+@pytest.fixture(scope="module")
+def betareg_links():
+    # reference values from R, see results/generate_results_betareg.R
+    table = pd.read_csv(res_dir / "results_betareg_links.csv")
+    return table.groupby(["link", "link_phi", "stat"])["value"].apply(np.asarray)
+
+
+def _fit_quiet(mod, **kwds):
+    # BFGS can report precision loss at this tolerance, see
+    # test_fit_matches_direct_mle
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        return mod.fit(gtol=1e-8, **kwds)
+
+
+@pytest.mark.parametrize(
+    "mean_link, precision_link",
+    [(link, "log") for link in MEAN_LINKS] + [("logit", "identity"), ("logit", "sqrt")],
+)
+def test_links_betareg(betareg_links, mean_link, precision_link):
+    res2 = betareg_links["cauchit" if mean_link == "cauchy" else mean_link]
+    res2 = res2[precision_link]
+    mod = _link_case(mean_link, precision_link)[0]
+    res = _fit_quiet(mod)
+    # limited by the optimizer
+    assert_allclose(res.params, res2["params"], rtol=2e-6)
+    assert_allclose(res.llf, res2["llf"], rtol=1e-10)
+    assert_allclose(res.aic, res2["aic"], rtol=1e-10)
+    assert_allclose(res.bic, res2["bic"], rtol=1e-10)
+    # Cox-Snell, betareg reports the squared correlation of the linear
+    # predictor and the transformed response instead
+    assert_allclose(res.prsquared, res2["prsquared"], rtol=1e-7)
+
+    nobs = len(mod.endog)
+    cov_types = {
+        "eim": {},
+        "nonrobust": {},
+        "HC0": {},
+        # correction G / (G - 1) * (n - 1) / (n - k), as type HC1 of vcovCL
+        "cluster": {"cov_kwds": {"groups": np.arange(nobs) // 4}},
+        "HAC": {"cov_kwds": {"maxlags": 2}},
+    }
+    for cov_type, kwds in cov_types.items():
+        bse = _fit_quiet(mod, cov_type=cov_type, **kwds).bse
+        assert_allclose(bse, res2[cov_type], rtol=5e-6, err_msg=cov_type)
+
+    assert_allclose(res.fittedvalues[:5], res2["fitted"], rtol=1e-6)
+    assert_allclose(res.fitted_precision[:5], res2["precision"], rtol=2e-6)
+    assert_allclose(res.resid_pearson[:5], res2["pearson"], rtol=5e-6)
+    for which, name in [
+        ("mean", "response"), ("linear", "link"), ("precision", "precision")
+    ]:
+        se = res.get_prediction(which=which).se[:5]
+        assert_allclose(se, res2[f"se_{name}"], rtol=5e-6)
+
+
+@pytest.mark.parametrize("precision_link", list(PRECISION_LINKS))
+def test_influence_betareg(betareg_links, precision_link):
+    res2 = betareg_links["logit"][precision_link]
+    res = _fit_quiet(_link_case("logit", precision_link)[0])
+    infl = res.get_influence()
+    leverage = res2["gleverage"]
+    assert_allclose(infl.hat_matrix_diag[:5], leverage, rtol=5e-6)
+    resid = res2["pearson"] / np.sqrt(1 - leverage)
+    assert_allclose(infl.resid_studentized[:5], resid, rtol=5e-6)
+    # one-step changes from the scores and the observed information in R
+    # values close to zero have the absolute error of the others
+    dfbetas = res2["dfbetas"].reshape(5, -1, order="F")
+    assert_allclose(infl.dfbetas[:5], dfbetas, rtol=5e-6, atol=1e-6)
+    assert_allclose(infl.cooks_distance[0][:5], res2["cooks"], rtol=1e-5)
+    # change of the fitted mean for the change of the mean parameters
+    mu = res2["fitted"]
+    dparams = dfbetas[:, :3] * res2["nonrobust"][:3]
+    dfitted = mu * (1 - mu) * np.sum(res.model.exog[:5] * dparams, axis=1)
+    assert_allclose(infl.d_fittedvalues[:5], dfitted, rtol=1e-5)
 
 
 @pytest.mark.parametrize("cov_type", [None, "nonrobust", "eim", "EIM", "HC0"])

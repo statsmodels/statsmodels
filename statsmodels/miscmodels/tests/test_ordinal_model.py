@@ -789,6 +789,56 @@ def test_compare_clm(link, distr):
     assert_equal(table.values[3], np.r_[res2.pred_table.sum(0), ds.nobs])
 
 
+@pytest.mark.parametrize(
+    "link, distr",
+    [("logit", "logit"), ("probit", "probit"), ("cloglog", stats.gumbel_l)],
+)
+def test_compare_r_robust(link, distr):
+    # three levels: robust covariances from R sandwich for ordinal::clm,
+    # residuals from PResiduals, see results/generate_results_ordinal.R
+    path = Path(__file__).resolve().parent / "results" / "results_ordinal_robust.csv"
+    table = pd.read_csv(path)
+    res2 = table[table["link"] == link].groupby("stat")["value"].apply(np.asarray)
+    data = ds.df
+    exog = data[["pared", "public", "gpa"]]
+    kwds = {"method": "bfgs", "gtol": 1e-8, "disp": False}
+    mod = OrderedModel(data["apply"], exog, distr=distr)
+
+    nobs = len(exog)
+    cov_types = {
+        "nonrobust": ("nonrobust", None),
+        "HC0": ("HC0", None),
+        "HC0_scaled": ("HC0", {"scaling_factor": nobs / (nobs - 1)}),
+        # both use the correction G / (G - 1) * (n - 1) / (n - k)
+        "cluster": ("cluster", {"groups": np.arange(nobs) // 10}),
+        "HAC": ("HAC", {"maxlags": 3}),
+    }
+    for name, (cov_type, cov_kwds) in cov_types.items():
+        res = mod.fit(cov_type=cov_type, cov_kwds=cov_kwds, **kwds)
+        # limited by the optimizer and the numerical Hessian
+        assert_allclose(res.params, res2["params"], rtol=2e-6)
+        assert_allclose(res.bse, res2[name], rtol=1e-4, err_msg=name)
+
+    assert_allclose(res.aic, res2["aic"], rtol=1e-10)
+    assert_allclose(res.bic, res2["bic"], rtol=1e-10)
+
+    resid = np.asarray(res.resid_prob)
+    # rtol for the values, some residuals are close to 0
+    assert_allclose(resid[:20], res2["resid_prob"], rtol=1e-5, atol=1e-7)
+    stats_prob = [resid.mean(), resid.min(), resid.max(), resid.var(ddof=1)]
+    # the mean is about 1e-6
+    assert_allclose(stats_prob, res2["resid_prob_stats"], rtol=1e-6, atol=1e-7)
+
+    # the offset is added to the linear predictor as in clm
+    mod = OrderedModel(
+        data["apply"], exog[["pared", "public"]], offset=0.5 * exog["gpa"], distr=distr
+    )
+    res = mod.fit(**kwds)
+    assert_allclose(res.params, res2["params_offset"], rtol=5e-6)
+    assert_allclose(res.bse, res2["bse_offset"], rtol=2e-5)
+    assert_allclose(res.llf, res2["llf_offset"], rtol=1e-10)
+
+
 class _LogisticNotScipy:
     # has the methods that OrderedModel uses, but is not a scipy distribution
     name = "logistic_not_scipy"
