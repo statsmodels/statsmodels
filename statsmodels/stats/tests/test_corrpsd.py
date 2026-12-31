@@ -26,8 +26,13 @@ from statsmodels.stats.correlation_tools import (
     cov_nearest,
     cov_nearest_factor_homog,
 )
-from statsmodels.tools.sm_exceptions import IterationLimitWarning
+from statsmodels.tools.sm_exceptions import (
+    IterationLimitWarning,
+    SpecificationWarning,
+)
 from statsmodels.tools.testing import Holder, warns_or_none
+
+from .results.results_covariance_tools import results_r
 
 ITER_LIMIT = r"\s*Maximum iteration reached"
 
@@ -476,6 +481,39 @@ class TestCorrPSD1(CheckCorrPSDMixin):
         ).reshape(6, 6)
         cls.x = x
         cls.res = cov1_r
+
+
+def test_corr_clipped_r():
+    # R sfsmisc::posdefify(method="someEVadd"), whose eps.ev is relative to the
+    # largest eigenvalue: eps.ev = threshold / max(eigenvalues)
+    res = results_r["clip"]
+    corr = np.array(res["corr"])
+    for threshold, name in zip(res["threshold"], ["corr0", "corr1"], strict=True):
+        assert_allclose(corr_clipped(corr, threshold), res[name], rtol=1e-12)
+
+
+def test_cov_nearest_clipped_r():
+    # as test_corr_clipped_r, rescaled to the variances. min_diag=2 raises the
+    # variances -0.1 and 0.25, in R before the conversion to a correlation.
+    res = results_r["clip"]
+    cov = np.array(res["corr"]) * np.outer(res["sd"], res["sd"])
+    assert_allclose(cov_nearest(cov, threshold=0.05), res["cov1"], rtol=1e-12)
+    with pytest.warns(SpecificationWarning):
+        cov = cov_nearest(np.array(res["cov_neg"]), threshold=0.05, min_diag=2)
+    assert_allclose(cov, res["cov_min_diag"], rtol=1e-12)
+
+
+@pytest.mark.parametrize("rank", [1, 2, 3])
+def test_corr_nearest_factor_r(rank):
+    # R psych::fa(fm="minres"), for a target without exact factor structure
+    target = np.array(results_r["factor"]["corr"])
+    expected = np.array(results_r["factor"][f"fit{rank}"])
+    res = corr_nearest_factor(target, rank, rng=np.random.default_rng(0))
+    assert res.Converged
+    # the communalities, 1 - diag, are the diagonal of the R result
+    fitted = res.corr.to_matrix() - np.diag(res.corr.diag)
+    # atol: both are iterative optimizers, the largest difference is 2.2e-6
+    assert_allclose(fitted, expected, rtol=0, atol=5e-6)
 
 
 @pytest.mark.parametrize("threshold", [0, 1e-15, 1e-10, 1e-6])
