@@ -1,0 +1,7 @@
+- ``wald_test``, ``f_test`` and the F statistic of a regression could be
+  arbitrary, even negative, when there were more restrictions than a one-way
+  cluster robust covariance (or the robust covariance of GEE) has rank, for
+  example many dummy variables and few clusters, because rounding error was
+  counted as rank. The rank is now at most the number of clusters minus one
+  (the number of clusters with ``cov_type="cluster-crv3"``), so the statistic,
+  the p-value and the degrees of freedom change in these cases. :pr:`12817`
