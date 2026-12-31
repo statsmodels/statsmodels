@@ -4125,6 +4125,86 @@ def test_qic_warnings():
         result.qic()
 
 
+def _multgee_model(kind, data, **kwargs):
+    if kind == "ordinal":
+        return gee.OrdinalGEE(
+            data["y"], data[["x"]], data["id"], time=data["time"], **kwargs
+        )
+    exog = tools.add_constant(data[["x"]])
+    return gee.NominalGEE(data["y"], exog, data["id"], time=data["time"], **kwargs)
+
+
+@pytest.mark.parametrize(
+    "kind, offset, ql, cic",
+    [
+        ("ordinal", False, -509.582137637439, 4.14243300791141),
+        ("nominal", False, -381.33053812849, 4.70472740348309),
+        ("ordinal", True, -511.938766625322, 4.20040464864951),
+        ("nominal", True, -382.848099807125, 4.72118005047135),
+    ],
+)
+def test_qic_categorical_multgee(kind, offset, ql, cic):
+    # R 4.6.2, multgee 1.9.0, with f <- ordLORgee(y ~ x, ...) or nomLORgee,
+    # LORstr = "independence", with offset(off) for the offset: cic is
+    # sum(solve(f$naive.variance) * f$robust.variance) and ql the sum of the
+    # logs of fitted(f) of the observed categories. The indicators of one
+    # observation were treated as independent. multgee models P(y <= c) of an
+    # ordinal response, so the offset of OrdinalGEE has the opposite sign.
+    path = Path(__file__).parent / "results" / f"gee_{kind}_multgee.csv"
+    data = pd.read_csv(path)
+    sign = -1 if kind == "ordinal" else 1
+    kwargs = {"offset": sign * data["off"]} if offset else {}
+    model = _multgee_model(kind, data, **kwargs)
+    res = model.fit(ctol=1e-12)
+
+    assert_allclose(res.cic(scale=1), cic, rtol=1e-8)
+    expected = [ql, -2 * ql + 2 * cic, -2 * ql + 2 * len(res.params)]
+    assert_allclose(model.qic(res.params, 1, res.cov_robust), expected, rtol=1e-8)
+    assert_allclose(res.qic(scale=1), expected[1:], rtol=1e-8)
+    assert_allclose(res.qic(scale=2)[1], -ql + 2 * len(res.params), rtol=1e-8)
+
+
+@pytest.mark.parametrize("kind", ["ordinal", "nominal"])
+def test_qic_categorical_weights(kind):
+    # integer weights give the criteria of the repeated observations
+    path = Path(__file__).parent / "results" / f"gee_{kind}_multgee.csv"
+    data = pd.read_csv(path)
+    weights = 1 + np.arange(len(data)) % 3
+    repeated = data.loc[data.index.repeat(weights)]
+    res = _multgee_model(kind, data, weights=weights).fit(ctol=1e-12)
+    res_rep = _multgee_model(kind, repeated).fit(ctol=1e-12)
+    assert_allclose(res.cic(scale=1), res_rep.cic(scale=1), rtol=1e-8)
+    assert_allclose(res.qic(scale=1), res_rep.qic(scale=1), rtol=1e-8)
+
+
+@pytest.mark.parametrize("kind", ["ordinal", "nominal"])
+def test_qic_categorical_constraint(kind):
+    # a coefficient that is fixed at zero by a constraint
+    path = Path(__file__).parent / "results" / f"gee_{kind}_multgee.csv"
+    data = pd.read_csv(path)
+    data["x2"] = np.cos(np.arange(len(data)))
+    if kind == "ordinal":
+        res = gee.OrdinalGEE(data["y"], data[["x"]], data["id"]).fit(ctol=1e-12)
+        model = gee.OrdinalGEE(
+            data["y"],
+            data[["x", "x2"]],
+            data["id"],
+            constraint=(np.array([[0, 0, 0, 0, 1]]), np.zeros(1)),
+        )
+    else:
+        exog = tools.add_constant(data[["x"]])
+        res = gee.NominalGEE(data["y"], exog, data["id"]).fit(ctol=1e-12)
+        model = gee.NominalGEE(
+            data["y"],
+            tools.add_constant(data[["x", "x2"]]),
+            data["id"],
+            constraint=(np.eye(6)[[2, 5]], np.zeros(2)),
+        )
+    res_constrained = model.fit(ctol=1e-12)
+    assert_allclose(res_constrained.cic(scale=1), res.cic(scale=1), rtol=1e-8)
+    assert_allclose(res_constrained.qic(scale=1), res.qic(scale=1), rtol=1e-8)
+
+
 # R 4.6.2, geepack 1.3.13, on the data of simple_qic_data:
 #   m <- geeglm(y ~ x, family=family, id=g, corstr="independence")
 #   sum(diag(solve(m$geese$vbeta.naiv) %*% m$geese$vbeta)) * m$geese$gamma

@@ -3600,6 +3600,93 @@ class _MulticategoryGEE:
         exog, _ = self._exog_fit()
         return array_like(exog, "exog", ndim=2), self.ncut + 1
 
+    def _qic_penalty(self, params, scale, cov_params):
+        """Reduced params, means and trace of the QIC penalty."""
+        params, means, _ = super()._qic_penalty(params, scale, cov_params)
+        if self.constraint is not None:
+            lhs0 = self.constraint.lhs0
+            cov_params = np.dot(lhs0.T, np.dot(cov_params, lhs0))
+
+        # Independence is that of the observations. The indicators of one
+        # observation have the multinomial covariance.
+        independence = self._independence()
+        independence.initialize(self)
+        weights_li = getattr(self, "weights_li", None)
+        stops = np.cumsum([len(y) for y in self.endog_li])[:-1]
+        omega = 0.0
+        for i, expval in enumerate(np.split(means, stops)):
+            lpr = np.dot(self.exog_li[i], params)
+            if self.offset_li is not None:
+                lpr += self.offset_li[i]
+            dmat = self.mean_deriv(self.exog_li[i], lpr)
+            vinv_d = independence.covariance_matrix_solve(expval, i, None, (dmat,))[0]
+            if weights_li is not None:
+                dmat = dmat * weights_li[i][:, None]
+            omega += np.dot(dmat.T, vinv_d) / scale
+
+        return params, means, float(np.trace(np.dot(omega, cov_params)))
+
+    def qic(self, params, scale, cov_params, n_step=1000):
+        """
+        Returns quasi-information criteria and quasi-likelihood values.
+
+        Parameters
+        ----------
+        params : array_like
+            The GEE estimates of the regression parameters. For a model
+            with a constraint, those of the full model, as in the results.
+        scale : float
+            The scale parameter, 1 for the multinomial distribution.
+        cov_params : array_like
+            An estimate of the covariance matrix for the
+            model parameters.  Conventionally this is the robust
+            covariance matrix. For a model with a constraint, that of the
+            parameters of the full model, as in the results.
+        n_step : int, optional
+            Not used. The quasi-likelihood has a closed form.
+
+        Returns
+        -------
+        ql : float
+            The quasi-likelihood value
+        qic : float
+            A QIC that can be used to compare the mean and covariance
+            structures of the model.
+        qicu : float
+            A simplified QIC that can be used to compare mean structures
+            but not covariance structures
+
+        Notes
+        -----
+        The quasi-likelihood is the multinomial log-likelihood of the
+        observations, divided by `scale`, and the penalty of the QIC uses
+        the model-based information under independence of the observations.
+        The indicators of one observation are dependent.
+
+        .. versionchanged:: 0.16.0
+
+           The indicators of one observation were treated as independent
+           binary observations, in the quasi-likelihood and in the penalty.
+           The criteria of responses with more than two categories differ.
+        """
+        params, means, trace = self._qic_penalty(params, scale, cov_params)
+
+        # one column for each category, one row for each observation
+        endog = np.reshape(np.concatenate(self.endog_li), (-1, self.ncut))
+        endog = self._category_values(endog)
+        probs = self._category_values(np.reshape(means, (-1, self.ncut)))
+        llobs = special.xlogy(endog, probs).sum(1)
+        weights_li = getattr(self, "weights_li", None)
+        if weights_li is not None:
+            llobs = llobs * np.concatenate(weights_li)[:: self.ncut]
+        ql = float(llobs.sum() / scale)
+
+        # the number of parameters that are not fixed by a constraint
+        qicu = -2 * ql + 2 * len(params)
+        qic = -2 * ql + 2 * trace
+
+        return ql, qic, qicu
+
 
 class OrdinalGEE(_MulticategoryGEE, GEE):
 
@@ -3741,6 +3828,13 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
             weights=weights,
         )
         self._set_data_orig(kwargs)
+
+    _independence = cov_structs.OrdinalIndependence
+
+    def _category_values(self, values):
+        # from the values of the indicators I(y > c), or their means, to
+        # those of the categories
+        return -np.diff(values, axis=1, prepend=1, append=0)
 
     def setup_ordinal(self, endog, exog, groups, time, offset):
         """
@@ -4456,6 +4550,13 @@ class NominalGEE(_MulticategoryGEE, GEE):
         )
         result = model.fit()
         return result.params
+
+    _independence = cov_structs.NominalIndependence
+
+    def _category_values(self, values):
+        # from the values of the indicators I(y == c), or their means, to
+        # those of all categories, the largest one last
+        return np.column_stack((values, 1 - values.sum(1)))
 
     def setup_nominal(self, endog, exog, groups, time, offset):
         """
