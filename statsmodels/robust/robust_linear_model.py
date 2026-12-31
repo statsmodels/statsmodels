@@ -713,7 +713,8 @@ class RLMResults(base.LikelihoodModelResults):
         ``alpha = 2 * sum(M.psi(sresid)**2) / sum(M.psi_deriv(sresid))``.
         It is NaN if the scale is zero or if the sum of
         ``M.psi_deriv(sresid)`` is not positive, because the penalty is then
-        not defined.
+        not defined. For `TrimmedMean`, the sum includes the jumps of psi, as
+        in the covariance of the parameters, see `jump_density` in `RLM.fit`.
 
         Smaller values are better. RLM does not have a likelihood, so the
         value cannot be compared with the aic of other models.
@@ -756,10 +757,10 @@ class RLMResults(base.LikelihoodModelResults):
         21.44
         """
         norm = self.model.M
-        s_psi_deriv = np.sum(norm.psi_deriv(self.sresid))
-        if self.scale == 0 or s_psi_deriv <= 0:
+        if self.scale == 0:
             return np.nan
-        alpha = 2 * np.sum(norm.psi(self.sresid) ** 2) / s_psi_deriv
+        # NaN if the mean derivative is not positive
+        alpha = 2 * np.mean(norm.psi(self.sresid) ** 2) / self._mean_psi_deriv()
         return 2 * np.sum(norm.rho(self.sresid)) + alpha * (self.df_model + 1)
 
     @cache_readonly

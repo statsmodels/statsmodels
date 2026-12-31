@@ -977,3 +977,18 @@ def test_bse_trimmed_mean_kernel_nan():
     mod = RLM(endog, np.ones(100), M=norms.TrimmedMean(1.6))
     res = mod.fit(start_scale=1.0, update_scale=False, jump_density="kernel")
     assert np.isnan(res.bse).all()
+
+
+@pytest.mark.parametrize("jump_density", ["normal", "kernel"])
+@pytest.mark.parametrize("c", [2.0, 2.795])
+def test_aicr_trimmed_mean(c, jump_density):
+    # With normal errors, E(psi**2) = E(psi') = P(|z| <= c) - 2 c pdf(c) if the
+    # jumps of psi are included, so the penalty is 2 for each parameter. The
+    # data are the quantiles of the normal distribution.
+    nobs = 20001
+    endog = stats.norm.ppf((np.arange(nobs) + 0.5) / nobs)
+    mod = RLM(endog, np.ones(nobs), M=norms.TrimmedMean(c))
+    res = mod.fit(jump_density=jump_density)
+    penalty = res.aicr - 2 * mod.M.rho(res.sresid).sum()
+    # rtol: the bias of the kernel density estimate
+    assert_allclose(penalty, 2, rtol=1e-2)
