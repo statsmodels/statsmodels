@@ -229,7 +229,8 @@ class SlicedInverseReg(_DimReductionRegression):
             falls below this value, the algorithm has converged.
         start_params : array_like, optional
             Starting values for the EDR directions, a (k_vars, ndim) array.
-            By default, the first `ndim` coordinate axes.
+            By default, the first `ndim` coordinate axes. The closest array
+            with orthonormal columns is used.
 
             .. versionchanged:: 0.16.0
 
@@ -247,6 +248,12 @@ class SlicedInverseReg(_DimReductionRegression):
 
         Notes
         -----
+        .. versionchanged:: 0.16.0
+
+           The columns of `params` are orthonormal. With a penalty and
+           `ndim` of 2 or more, they could be almost collinear and did not
+           minimize the objective function.
+
         If each row of `exog` can be viewed as containing the values of a
         function evaluated at equally-spaced locations, then setting the
         rows of `pen_mat` to [[1, -2, 1, ...], [0, 1, -2, 1, ..], ...]
@@ -601,7 +608,13 @@ def _grass_opt(params, fun, grad, maxiter, gtol):
     http://math.mit.edu/~edelman/publications/geometry_of_algorithms.pdf
     """
     p, d = params.shape
-    params = params.ravel()
+
+    def orthonormalize(a):
+        # The closest matrix with orthonormal columns
+        u, _, vt = np.linalg.svd(a, full_matrices=False)
+        return np.dot(u, vt)
+
+    params = orthonormalize(params).ravel()
 
     f0 = fun(params)
     cnvrg = False
@@ -610,7 +623,8 @@ def _grass_opt(params, fun, grad, maxiter, gtol):
 
         # Project the gradient to the tangent space
         g = grad(params)
-        g -= np.dot(g, params) * params / np.dot(params, params)
+        pm = params.reshape((p, d))
+        g -= np.dot(pm, np.dot(pm.T, g.reshape((p, d)))).ravel()
 
         if np.sqrt(np.sum(g * g)) < gtol:
             cnvrg = True
@@ -626,7 +640,8 @@ def _grass_opt(params, fun, grad, maxiter, gtol):
             # Parameterize the geodesic path in the direction
             # of the gradient as a function of a real value t.
             pa = pa0 * np.cos(s * t) + u * np.sin(s * t)
-            return np.dot(pa, vt).ravel()
+            # Remove the rounding errors, which accumulate over the steps
+            return orthonormalize(np.dot(pa, vt)).ravel()
 
         # Try to find a downhill step along the geodesic path.
         step = 2.0
@@ -795,6 +810,11 @@ class CovarianceReduction(_DimReductionRegression):
         DimReductionResultsWrapper
             Results instance that can be used to access the fitted
             parameters.
+
+        Notes
+        -----
+        The optimization starts at the array with orthonormal columns that is
+        closest to `start_params`.
         """
         p = self.covm.shape[0]
         d = self.dim
