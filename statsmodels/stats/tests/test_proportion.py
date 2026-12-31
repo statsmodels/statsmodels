@@ -65,9 +65,9 @@ def _wilson_confint_oracle(count, nobs, alpha, alternative):
     lower = np.clip(center - half_width, 0, 1)
     upper = np.clip(center + half_width, 0, 1)
     if alternative == "larger":
-        lower = np.zeros_like(lower)
-    elif alternative == "smaller":
         upper = np.ones_like(upper)
+    elif alternative == "smaller":
+        lower = np.zeros_like(lower)
     return lower, upper
 
 
@@ -121,11 +121,11 @@ def test_confint_proportion_jeffreys_boundary(nobs):
         assert_allclose(upp, expected_upp, rtol=1e-13)
 
     ci = proportion_confint(
-        0, nobs, alpha=alpha, method="jeffreys", alternative="smaller"
+        0, nobs, alpha=alpha, method="jeffreys", alternative="larger"
     )
     assert_allclose(ci, [0, 1])
     ci = proportion_confint(
-        nobs, nobs, alpha=alpha, method="jeffreys", alternative="larger"
+        nobs, nobs, alpha=alpha, method="jeffreys", alternative="smaller"
     )
     assert_allclose(ci, [0, 1])
 
@@ -2806,10 +2806,10 @@ def test_ci_symmetry_array(count, method):
     [
         (1, 1, "two-sided", [1.0, 1.0]),
         (0, 1, "two-sided", [0.0, 0.0]),
-        (1, 1, "larger", [0.0, 1.0]),
-        (0, 1, "larger", [0.0, 0.0]),
-        (1, 1, "smaller", [1.0, 1.0]),
-        (0, 1, "smaller", [0.0, 1.0]),
+        (1, 1, "larger", [1.0, 1.0]),
+        (0, 1, "larger", [0.0, 1.0]),
+        (1, 1, "smaller", [0.0, 1.0]),
+        (0, 1, "smaller", [0.0, 0.0]),
     ],
 )
 def test_proportion_confint_edge(count, nobs, alternative, expected):
@@ -2832,17 +2832,17 @@ def test_proportion_confint_edge(count, nobs, alternative, expected):
         ("wilson", 0.05, "two-sided", [0.4313609, 0.5686391]),
         ("jeffreys", 0.05, "two-sided", [0.4311217, 0.5688783]),
         # larger
-        ("normal", 0.05, "larger", [0.0, 0.5581544]),
-        ("agresti_coull", 0.05, "larger", [0.0, 0.557765]),
-        ("beta", 0.05, "larger", [0.0, 0.560359]),
-        ("wilson", 0.05, "larger", [0.0, 0.557765]),
-        ("jeffreys", 0.05, "larger", [0.0, 0.5578862]),
+        ("normal", 0.05, "larger", [0.4418456, 1.0]),
+        ("agresti_coull", 0.05, "larger", [0.442235, 1.0]),
+        ("beta", 0.05, "larger", [0.439641, 1.0]),
+        ("wilson", 0.05, "larger", [0.442235, 1.0]),
+        ("jeffreys", 0.05, "larger", [0.4421138, 1.0]),
         # smaller
-        ("normal", 0.05, "smaller", [0.4418456, 1.0]),
-        ("agresti_coull", 0.05, "smaller", [0.442235, 1.0]),
-        ("beta", 0.05, "smaller", [0.439641, 1.0]),
-        ("wilson", 0.05, "smaller", [0.442235, 1.0]),
-        ("jeffreys", 0.05, "smaller", [0.4421138, 1.0]),
+        ("normal", 0.05, "smaller", [0.0, 0.5581544]),
+        ("agresti_coull", 0.05, "smaller", [0.0, 0.557765]),
+        ("beta", 0.05, "smaller", [0.0, 0.560359]),
+        ("wilson", 0.05, "smaller", [0.0, 0.557765]),
+        ("jeffreys", 0.05, "smaller", [0.0, 0.5578862]),
     ],
 )
 def test_proportion_confint(count, nobs, method, alpha, alternative, expected):
@@ -2874,9 +2874,9 @@ def test_proportion_confint_one_sided_shape(method, alternative, kind):
         count, nobs, method=method, alternative=alternative
     )
     if alternative == "larger":
-        fixed, computed, value, idx = ci_low, ci_upp, 0.0, 1
-    else:
         fixed, computed, value, idx = ci_upp, ci_low, 1.0, 0
+    else:
+        fixed, computed, value, idx = ci_low, ci_upp, 0.0, 1
     assert type(fixed) is type(computed)
     assert type(fixed) is (np.ndarray if kind in ("list", "ndarray") else type(count))
     assert fixed.shape == computed.shape == np.shape(count)
@@ -2904,12 +2904,12 @@ def test_proportion_confint_invalid_alternative_raises():
         (0.01, "two-sided", [0.4094, 0.5906], 1e-4),
         (0.05, "two-sided", [0.4299, 0.5701], 1e-4),
         (0.10, "two-sided", [0.44, 0.56], 1e-4),
-        (0.01, "larger", [0.0, 0.5840449], 1e-7),
-        (0.05, "larger", [0.0, 0.560359], 1e-7),
-        (0.10, "larger", [0.0, 0.5476422], 1e-7),
-        (0.01, "smaller", [0.4159551, 1.0], 1e-7),
-        (0.05, "smaller", [0.439641, 1.0], 1e-7),
-        (0.10, "smaller", [0.4523578, 1.0], 1e-7),
+        (0.01, "larger", [0.4159551, 1.0], 1e-7),
+        (0.05, "larger", [0.439641, 1.0], 1e-7),
+        (0.10, "larger", [0.4523578, 1.0], 1e-7),
+        (0.01, "smaller", [0.0, 0.5840449], 1e-7),
+        (0.05, "smaller", [0.0, 0.560359], 1e-7),
+        (0.10, "smaller", [0.0, 0.5476422], 1e-7),
     ],
 )
 def test_proportion_confint_binom_test(count, nobs, alpha, alternative, expected, rtol):
@@ -2918,6 +2918,80 @@ def test_proportion_confint_binom_test(count, nobs, alpha, alternative, expected
         count, nobs, alpha=alpha, method="binom_test", alternative=alternative
     )
     assert_allclose(np.array([ci_low, ci_upp]), np.array(expected), rtol=rtol)
+
+
+def test_proportion_confint_beta_one_sided_duality():
+    count, nobs, alpha, p0 = 6, 10, 0.05, 0.25
+    ci_larger = proportion_confint(
+        count, nobs, alpha=alpha, method="beta", alternative="larger"
+    )
+    ci_smaller = proportion_confint(
+        count, nobs, alpha=alpha, method="beta", alternative="smaller"
+    )
+
+    assert_allclose(
+        ci_larger, (stats.beta.ppf(alpha, count, nobs - count + 1), 1.0)
+    )
+    assert_allclose(
+        ci_smaller,
+        (0.0, stats.beta.ppf(1 - alpha, count + 1, nobs - count)),
+    )
+    assert stats.binom.sf(count - 1, nobs, p0) < alpha
+    assert not ci_larger[0] <= p0 <= ci_larger[1]
+    assert stats.binom.cdf(count, nobs, p0) > alpha
+    assert ci_smaller[0] <= p0 <= ci_smaller[1]
+
+
+@pytest.mark.parametrize(
+    "method", ["normal", "agresti_coull", "wilson", "beta", "jeffreys", "binom_test"]
+)
+def test_proportion_confint_one_sided_all_methods(method):
+    count, nobs, alpha = 6, 10, 0.05
+    ci_larger = proportion_confint(
+        count, nobs, alpha=alpha, method=method, alternative="larger"
+    )
+    ci_smaller = proportion_confint(
+        count, nobs, alpha=alpha, method=method, alternative="smaller"
+    )
+
+    assert ci_larger[1] == 1.0
+    assert 0.0 < ci_larger[0] < 0.6
+    assert ci_smaller[0] == 0.0
+    assert 0.6 < ci_smaller[1] < 1.0
+
+
+@pytest.mark.parametrize(
+    "method", ["normal", "agresti_coull", "wilson", "beta", "jeffreys", "binom_test"]
+)
+def test_proportion_confint_one_sided_vectorized(method):
+    counts = np.array([2, 6, 8])
+    nobs = np.array([10, 10, 10])
+
+    ci_larger = proportion_confint(
+        counts, nobs, method=method, alternative="larger"
+    )
+    ci_smaller = proportion_confint(
+        counts, nobs, method=method, alternative="smaller"
+    )
+
+    assert ci_larger[0].shape == ci_larger[1].shape == counts.shape
+    assert ci_smaller[0].shape == ci_smaller[1].shape == counts.shape
+    assert_allclose(ci_larger[1], np.ones_like(counts, dtype=float))
+    assert_allclose(ci_smaller[0], np.zeros_like(counts, dtype=float))
+
+
+@pytest.mark.parametrize(
+    "method", ["normal", "agresti_coull", "wilson", "beta", "jeffreys", "binom_test"]
+)
+def test_proportion_confint_one_sided_boundaries(method):
+    assert_allclose(
+        proportion_confint(0, 10, method=method, alternative="larger"),
+        (0.0, 1.0),
+    )
+    assert_allclose(
+        proportion_confint(10, 10, method=method, alternative="smaller"),
+        (0.0, 1.0),
+    )
 
 
 @pytest.mark.parametrize(
