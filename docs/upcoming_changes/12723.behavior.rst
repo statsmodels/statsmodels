@@ -1,0 +1,4 @@
+- The AIC, BIC and HQIC of ``ar_select_order`` count the constant in the
+  penalty, as ``AutoReg`` does. Those of models with a constant, including
+  models with seasonal dummies, were too small by one penalty. The selected
+  lags do not change. :pr:`12723`
