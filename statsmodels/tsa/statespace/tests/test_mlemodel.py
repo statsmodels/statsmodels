@@ -357,6 +357,12 @@ def test_fit_newton_optimum(name, optim_hessian):
     # at about 1e-5.
     mod = _newton_model(name)
     fit_kwargs = {"disp": 0}
+    start = {}
+    if name == "sarimax_infl" and optim_hessian is None:
+        # Newton has no line search: at the start values that SARIMAX computes
+        # for this series the loglikelihood is not concave, and it cannot take
+        # a step
+        start = {"start_params": [0.7, 0.85, -0.5, 5.2]}
     if name.endswith("_fixed"):
         res = mod.fit_constrained(
             {"ar.L1": 0.6}, method="newton", optim_hessian=optim_hessian, **fit_kwargs
@@ -365,7 +371,9 @@ def test_fit_newton_optimum(name, optim_hessian):
             {"ar.L1": 0.6}, method="lbfgs", optim_score="approx", **fit_kwargs
         )
     else:
-        res = mod.fit(method="newton", optim_hessian=optim_hessian, **fit_kwargs)
+        res = mod.fit(
+            method="newton", optim_hessian=optim_hessian, **start, **fit_kwargs
+        )
         desired = mod.fit(method="lbfgs", optim_score="approx", **fit_kwargs)
     assert res.mle_retvals["converged"]
     assert desired.mle_retvals["converged"]
@@ -2940,12 +2948,14 @@ FIXED_PARAMS_SCORE_METHODS = [
 
 
 def _fixed_params_score_model():
-    # ARMA(2, 1) with the MA coefficient fixed at its starting value
+    # ARMA(2, 1) with the MA coefficient fixed, and parameters near its start
+    # values, but not at them, where the score of the constant is 0
     mod = _score_model("sarimax_arma21")
     names = mod.param_names
-    fixed = {"ma.L1": mod.start_params[names.index("ma.L1")]}
+    params = mod.start_params + 0.1
+    fixed = {"ma.L1": params[names.index("ma.L1")]}
     free = [i for i, name in enumerate(names) if name not in fixed]
-    return mod, fixed, free
+    return mod, params, fixed, free
 
 
 @pytest.mark.parametrize("method, approx_complex_step", FIXED_PARAMS_SCORE_METHODS)
@@ -2954,8 +2964,7 @@ def test_score_obs_fixed_params(method, approx_complex_step):
     # with includes_fixed=True, although score has one for each free
     # parameter. The scores are those of the model without fixed parameters,
     # at the same values, for the free parameters, and they sum to the score
-    mod, fixed, free = _fixed_params_score_model()
-    params = mod.start_params
+    mod, params, fixed, free = _fixed_params_score_model()
     kwds = {"method": method, "approx_complex_step": approx_complex_step}
     desired = mod.score_obs(params, **kwds)[:, free]
     desired_opg = mod.opg_information_matrix(params)[np.ix_(free, free)]
@@ -2978,7 +2987,7 @@ def test_score_obs_fixed_params_untransformed(method, approx_complex_step):
     # those at other parameters. The reference is the derivative of the
     # loglikelihood of each observation with respect to the unconstrained
     # free parameters, and their sum is the score
-    mod, fixed, free = _fixed_params_score_model()
+    mod, _, fixed, free = _fixed_params_score_model()
     uparams = mod.untransform_params(mod.start_params)[free] + 0.1
     kwds = {"method": method, "approx_complex_step": approx_complex_step}
     with mod.fix_params(fixed):
@@ -4917,9 +4926,18 @@ def test_news_time_varying_dataset_beyond_end_message(comparison_type):
         res.news(endog[:nobs], exog=exog[:nobs], impact_date=22)
 
 
+class _NileARMA(sarimax.SARIMAX):
+    # SARIMAX moves the intercept of the optimizer to the level of the data and
+    # computes better start values, so that the fit reaches the maximum. These
+    # tests need a fit that stops short: the intercept in the units of the data
+    # and the start values of statsmodels 0.15.
+    fit = MLEModel.fit
+    start_params = np.array([315.936495, 0.655460979, -0.278730184, 19742.6863])
+
+
 def _nile_arma():
     endog = nile.load_pandas().data["volume"].to_numpy().astype(float)
-    return sarimax.SARIMAX(endog, order=(1, 0, 1), trend="c")
+    return _NileARMA(endog, order=(1, 0, 1), trend="c")
 
 
 # The tolerances of L-BFGS-B before 0.16.0, those of SciPy. With them, the

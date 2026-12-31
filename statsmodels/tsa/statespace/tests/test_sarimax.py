@@ -27,6 +27,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tools.tools import Bunch
+from statsmodels.tsa import arima_process
 import statsmodels.tsa.arima.model as arima_model
 from statsmodels.tsa.statespace import sarimax, tools
 
@@ -4237,6 +4238,176 @@ def test_ndarray_endog_with_dates(freq):
     fcast_pd = res_pd.forecast(3)
     assert fcast_pd.index.equals(expected_index)
     assert_allclose(fcast.to_numpy(), fcast_pd.to_numpy())
+
+
+@pytest.fixture(scope="module")
+def arma_with_constant():
+    # ARMA(1, 1) errors and a random walk regressor
+    rng = np.random.default_rng(1234)
+    e = arima_process.ArmaProcess([1, -0.6], [1, 0.3]).generate_sample(
+        200, burnin=200, distrvs=lambda size: rng.normal(size=size)
+    )
+    return e, rng.normal(size=200).cumsum()
+
+
+@pytest.mark.parametrize("add_exog", [False, True])
+@pytest.mark.parametrize("level", [10, 1000, 100000])
+def test_fit_constant_level(arma_with_constant, level, add_exog):
+    # The model is the same whatever the level of the data, so is the fit. It
+    # stopped far below the maximum for a level that is large compared with the
+    # standard deviation of the innovations, and reported convergence.
+    e, x = arma_with_constant
+    exog = x if add_exog else None
+    endog = e + 0.5 * x if add_exog else e
+    kwargs = {"order": (1, 0, 1), "trend": "c", "exog": exog}
+    res0 = sarimax.SARIMAX(endog, **kwargs).fit(disp=False)
+    mod = sarimax.SARIMAX(level + endog, **kwargs)
+    res = mod.fit(disp=False)
+
+    assert res.mle_retvals["converged"]
+    assert_allclose(res.llf, res0.llf, rtol=1e-8)
+    assert_allclose(res.params[1:], res0.params[1:], rtol=1e-3)
+    mean = res.params / (1 - res.params[-3])
+    mean0 = res0.params / (1 - res0.params[-3])
+    assert_allclose(mean[0] - level, mean0[0], rtol=1e-3, atol=1e-3)
+
+    # mle_retvals and mlefit use the usual unconstrained parameters
+    assert_allclose(mod.transform_params(res.mlefit.params), res.params, rtol=1e-10)
+
+
+def test_fit_constant_reference():
+    # Reference values from stats::arima(method="ML") of R 4.6.2, which has the
+    # mean of the series as "intercept"
+    rng = np.random.default_rng(0)
+
+    def coefficients():
+        pacf = rng.uniform(-0.9, 0.9, 2)
+        return np.array([pacf[0] - pacf[1] * pacf[0], pacf[1]])
+
+    ar = coefficients()
+    ma = -coefficients()
+    endog = 10 + arima_process.ArmaProcess(np.r_[1, -ar], np.r_[1, ma]).generate_sample(
+        150, burnin=300, distrvs=lambda size: rng.normal(size=size)
+    )
+
+    res = sarimax.SARIMAX(endog, order=(2, 0, 2), trend="c").fit(disp=False)
+
+    assert_allclose(res.llf, -208.418018237, rtol=1e-8)
+    assert_allclose(res.params[1:3], [0.212962087, -0.382190638], rtol=1e-3)
+    assert_allclose(res.params[3:5], [1.562105187, 0.889677153], rtol=1e-3)
+    assert_allclose(res.params[0] / (1 - res.params[1:3].sum()), 10.12127109, rtol=1e-3)
+    assert_allclose(res.params[5], 0.906611234, rtol=1e-3)
+
+
+def test_fit_constant_nile():
+    from statsmodels import datasets
+
+    # Reference value from stats::arima(order = c(3, 0, 1), method = "ML") of
+    # R 4.6.2 for datasets::Nile
+    endog = datasets.nile.load_pandas().data["volume"].to_numpy()
+
+    res = sarimax.SARIMAX(endog, order=(3, 0, 1), trend="c").fit(disp=False)
+
+    assert_allclose(res.llf, -636.108075, rtol=1e-6)
+
+
+@pytest.mark.parametrize("trend", ["c", "ct"])
+def test_start_params_trend_ar(trend):
+    # y[t] = a + b t + u[t] with u an AR(1) is y[t] = c + d t + 0.8 y[t-1] + e[t]
+    # with c = 0.2 a + 0.8 b and d = 0.2 b
+    rng = np.random.default_rng(4321)
+    u = arima_process.ArmaProcess([1, -0.8]).generate_sample(
+        2000, burnin=200, distrvs=lambda size: rng.normal(size=size)
+    )
+    slope = 2.0 if trend == "ct" else 0.0
+    endog = 5 + slope * np.arange(1, 2001) + u
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0), trend=trend)
+
+    desired = [2.6, 0.4, 0.8, 1.0] if trend == "ct" else [1.0, 0.8, 1.0]
+    assert_allclose(mod.start_params, desired, rtol=0.1)
+
+
+def test_start_params_trend_short():
+    # Fewer observations than the seasonal lag
+    endog = np.arange(10.0) % 3 + 100
+    mod = sarimax.SARIMAX(endog, seasonal_order=(1, 0, 0, 12), trend="c")
+
+    constant, ar = mod.start_params[:2]
+
+    assert_allclose(constant, endog.mean() * (1 - ar), rtol=1e-2)
+
+
+def test_start_params_trend_exog():
+    # Without ARMA parameters the variance starts at the OLS residual variance
+    rng = np.random.default_rng(909)
+    exog = rng.normal(size=50)
+    endog = 100 + 2 * exog + rng.normal(size=50)
+    mod = sarimax.SARIMAX(endog, exog=exog, order=(0, 0, 0), trend="c")
+    x = add_constant(exog)
+    params = np.linalg.lstsq(x, endog, rcond=None)[0]
+    resid = endog - x @ params
+
+    assert_allclose(mod.start_params, np.r_[params, resid @ resid / 50], rtol=1e-10)
+
+
+def test_start_params_trend_rejected_ar():
+    from statsmodels import datasets
+
+    # The autoregressive estimates for this series are not stationary. The MA
+    # estimate that belongs to them is not used without them.
+    endog = datasets.macrodata.load_pandas().data["infl"].to_numpy()
+    mod = sarimax.SARIMAX(endog, order=(2, 0, 1), trend="c")
+
+    with pytest.warns(EstimationWarning, match="autoregressive"):
+        start_params = mod.start_params
+
+    # atol: the values are 0
+    assert_allclose(start_params[1:4], 0, atol=1e-12)
+    assert_allclose(start_params[0], endog.mean(), rtol=1e-2)
+
+
+def test_start_params_trend_collinear_exog():
+    # A constant in exog next to trend="c" is not identified. The starting
+    # value of the constant of exog takes the level, as before.
+    rng = np.random.default_rng(910)
+    endog = 100 + rng.normal(size=80)
+    mod = sarimax.SARIMAX(
+        endog, exog=np.ones(80), order=(0, 0, 0), trend="c", validate_exog=False
+    )
+
+    start_params = mod.start_params
+
+    # atol: the value is 0 up to rounding
+    assert_allclose(start_params[0], 0, atol=1e-8)
+    assert_allclose(start_params[1], endog.mean(), rtol=1e-12)
+
+
+def test_fit_constant_restores_parameterization():
+    # The parameterization that `fit` uses is not kept, also if it fails
+    rng = np.random.default_rng(911)
+    mod = sarimax.SARIMAX(1000 + rng.normal(size=80), trend="c")
+    unconstrained = mod.untransform_params([1.0, 0.5, 1.0])
+
+    with pytest.raises(ValueError, match="method"):
+        mod.fit(method="invalid", disp=False)
+
+    assert_allclose(mod.untransform_params([1.0, 0.5, 1.0]), unconstrained)
+    assert_allclose(unconstrained[0], 1.0)
+
+
+@pytest.mark.parametrize("method", ["nm", "powell"])
+def test_fit_constant_derivative_free(method):
+    from statsmodels import datasets
+
+    # Methods without derivatives take steps in proportion to the parameters,
+    # so that the constant is not measured from the level of the data for them
+    endog = datasets.macrodata.load_pandas().data["realint"].to_numpy()
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0), trend="c")
+
+    res = mod.fit(method=method, maxiter=5, disp=False, warn_convergence=False)
+
+    desired = mod.untransform_params(mod.start_params)
+    assert_allclose(res.mle_settings["start_params"], desired, rtol=1e-12)
 
 
 @pytest.mark.parametrize("rounding", [False, True])
