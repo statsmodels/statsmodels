@@ -121,3 +121,38 @@ cat("\nExog case irfs (rows=horizon 0..3, col=realgdp):\n")
 print(res_exog$irfs)
 cat("Exog case stderr:\n")
 print(res_exog$ses)
+
+# ---------------------------------------------------------------------------
+# trend = "n", "c" and "ct", two shocks (realgdp and realinv) and the default
+# bandwidth max(h, ceiling(4 * (max(h, 1) / 100)^(2 / 9))), with lm() and
+# sandwich::NeweyWest() for every regression: lags = 2, horizons = 6. The
+# confidence limits have level 90%. Written to results_local_proj_trend.csv
+# (R 4.6.2, sandwich 3.1-3). Python test: ::test_against_r_trend_bandwidth
+# ---------------------------------------------------------------------------
+horizons <- 6
+idx <- 3:(nrow(Y) - horizons)
+rows <- NULL
+for (trend in c("n", "c", "ct")) {
+  for (h in 0:horizons) {
+    lag <- max(h, ceiling(4 * (max(h, 1) / 100)^(2 / 9)))
+    det <- switch(trend, n = "- 1", c = "", ct = "+ idx")
+    for (i in 1:3) {
+      form <- as.formula(paste("Y[idx + h, i] ~ Y[idx, c(1, 3)] + Y[idx - 1, ] +",
+                               "Y[idx - 2, ]", det))
+      fit <- lm(form)
+      se <- sqrt(diag(NeweyWest(fit, lag = lag, prewhite = FALSE, adjust = FALSE)))
+      keep <- grep("c(1, 3)", names(coef(fit)), fixed = TRUE)
+      b <- coef(fit)[keep]
+      rows <- rbind(rows, data.frame(
+        trend = trend, horizon = h, response = i - 1, shock = 0:1, irf = b,
+        stderr = se[keep], lower = b + qnorm(0.05) * se[keep],
+        upper = b + qnorm(0.95) * se[keep]
+      ))
+    }
+  }
+}
+# the responses at h = 0 of a shock variable to the shocks fit perfectly
+rows <- rows[rows$horizon > 0 | rows$response == 1, ]
+num <- c("irf", "stderr", "lower", "upper")
+rows[num] <- lapply(rows[num], function(x) sprintf("%.12g", x))
+write.csv(rows, "results_local_proj_trend.csv", row.names = FALSE, quote = FALSE)

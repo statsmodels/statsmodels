@@ -22,6 +22,7 @@ import statsmodels.tools.data as data_util
 from statsmodels.tools.sm_exceptions import (
     LabelMatchingWarning,
     MissingDataError,
+    OutputWarning,
     SingularMatrixWarning,
     ValueWarning,
 )
@@ -684,19 +685,18 @@ class TestVARResultsLutkepohl:
         cls.lut = E1_Results()
 
     def test_approx_mse(self):
-        # 3.5.18, p. 99
-        mse2 = (
-            np.array(
-                [
-                    [25.12, 0.580, 1.300],
-                    [0.580, 1.581, 0.586],
-                    [1.300, 0.586, 1.009],
-                ]
-            )
-            * 1e-4
+        # Estimated approximate MSE of the 2-step forecast, 3.5.18, p. 99
+        mse2 = np.array(
+            [
+                [25.12, 0.580, 1.300],
+                [0.580, 1.581, 0.586],
+                [1.300, 0.586, 1.009],
+            ]
         )
-
-        assert_almost_equal(mse2, self.res.forecast_cov(3)[1], DECIMAL_3)
+        with pytest.warns(OutputWarning, match="parameter uncertainty"):
+            covs = self.res.forecast_cov(3, method="auto")
+        # the book has 4 significant digits, 3 for two of the elements
+        assert_allclose(covs[1] * 1e4, mse2, rtol=5e-4)
 
     def test_irf_stderr(self):
         irf_stderr = self.irf.stderr(orth=False)
@@ -1764,6 +1764,41 @@ def test_sample_acov(bivariate_var_result):
     for col in range(2):
         ref = acovf(x[:, col], demean=True, fft=False, nlag=nlags)
         assert_allclose(acov[:, col, col], ref)
+
+
+# vars::VAR and acf, see results/generate_results_var_moments.R
+MOMENTS_R = {
+    "sample_acov": [
+        [0.24044374971201, 0.28123604613393, 0.82460442973079],
+        [0.16715454011310, 0.14332761225839, 0.74433654182180],
+        [1.22455854542843, 1.62376135516462, 3.66885396215275],
+    ],
+    "resid_acov": [
+        [-0.010151347533327, -0.0036008017034987, -0.057658365796553],
+        [-0.021782251160438, -0.0132003116397887, -0.086645323557878],
+        [0.051431177425145, 0.0250353640193215, 0.194995679371634],
+    ],
+    "resid_acorr": [
+        [-0.018418594265865, -0.0075444086164064, -0.019967891816525],
+        [-0.045638226392711, -0.0319376820805375, -0.034650397882632],
+        [0.017811330110282, 0.0100119116506795, 0.012889378456327],
+    ],
+    "cov_ybar": [
+        [2.2550953910217, 1.7177377893085, 9.3736978629114],
+        [1.7177377893085, 1.4863527478876, 6.9035320374644],
+        [9.3736978629114, 6.9035320374644, 44.5256340419908],
+    ],
+}
+
+
+def test_moments_r():
+    data = macrodata.load_pandas().data[["realgdp", "realcons", "realinv"]]
+    res = VAR(100 * np.diff(np.log(data.to_numpy()), axis=0)).fit(2)
+    assert_allclose(res.sample_acov(1)[1], MOMENTS_R["sample_acov"], rtol=1e-10)
+    # the residuals have a mean of zero and small autocovariances
+    assert_allclose(res.resid_acov(1)[1], MOMENTS_R["resid_acov"], rtol=1e-8)
+    assert_allclose(res.resid_acorr(1)[1], MOMENTS_R["resid_acorr"], rtol=1e-8)
+    assert_allclose(res.cov_ybar(), MOMENTS_R["cov_ybar"], rtol=1e-8)
 
 
 def test_sample_acorr(bivariate_var_result):

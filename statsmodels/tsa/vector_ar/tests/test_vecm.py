@@ -1,3 +1,4 @@
+from pathlib import Path
 import pickle
 
 import numpy as np
@@ -1974,6 +1975,139 @@ def test_vecm_deterministic_rrr(
     gauss = -nobs / 2 * (neqs * np.log(2 * np.pi) + log_det + neqs)
     assert_allclose(res.llf, gauss, rtol=1e-9)
     assert_allclose(res.resid + res.fittedvalues, y[k_ar_diff + 1 :], rtol=1e-12)
+
+
+@pytest.fixture(scope="module")
+def gretl_vecm():
+    path = Path(__file__).parent / "results" / "results_vecm_gretl.csv"
+    data = pd.read_csv(path).groupby(["deterministic", "rank", "name"])
+
+    def get(*key):
+        group = data.get_group(key)
+        return group.pivot(index="row", columns="col", values="value").to_numpy()
+
+    return get
+
+
+@pytest.mark.parametrize("deterministic", DETERMINISTIC)
+@pytest.mark.parametrize("rank", [1, 2])
+def test_vecm_gretl(gretl_vecm, deterministic, rank):
+    # References from tests/results/results_vecm_gretl.inp (gretl 2023c)
+    y = _danish().to_numpy()
+    neqs = y.shape[1]
+    res = VECM(y, k_ar_diff=1, coint_rank=rank, deterministic=deterministic).fit()
+    rtol = 1e-7
+    beta = np.vstack((res.beta, res.det_coef_coint))
+    ref_beta = gretl_vecm(deterministic, rank, "beta")
+    assert_allclose(beta[rank:], ref_beta[rank:], rtol=rtol)
+    assert_allclose(res.llf, gretl_vecm(deterministic, rank, "llf")[0, 0], rtol=1e-10)
+    # gretl's standard errors use the residual covariance with divisor nobs
+    # less the number of free parameters per equation, rounded down, and those
+    # of VECM the divisor nobs (Luetkepohl 2005, p. 296)
+    n_params = res.gamma.size + res.det_coef.size + res.alpha.size
+    n_params += beta[rank:].size
+    scale = np.sqrt((res.nobs - n_params // neqs) / res.nobs)
+    stderr = np.vstack((res.stderr_beta, res.stderr_det_coef_coint))
+    expected = gretl_vecm(deterministic, rank, "stderr_beta") * scale
+    assert_allclose(stderr[rank:], expected, rtol=rtol)
+    if rank == 1:
+        return
+    assert_allclose(res.sigma_u, gretl_vecm(deterministic, rank, "sigma"), rtol=rtol)
+    # order of the columns of gretl: constant, lagged differences, trend, alpha
+    n_const = int("co" in deterministic)
+    for name, ref in (("", "coef"), ("stderr_", "stderr")):
+        det_coef = getattr(res, f"{name}det_coef")
+        obtained = np.column_stack(
+            (
+                det_coef[:, :n_const],
+                getattr(res, f"{name}gamma"),
+                det_coef[:, n_const:],
+                getattr(res, f"{name}alpha"),
+            )
+        )
+        expected = gretl_vecm(deterministic, rank, ref).T
+        if name:
+            expected = expected * scale
+        assert_allclose(obtained, expected, rtol=rtol)
+
+
+# vars::VARselect(y, lag.max=4), R 4.6.2 and vars 1.6-1, see
+# results/generate_results_vecm_tests.R. Rows: lags 1 to 4 in levels
+VARSELECT = {
+    "const": {
+        "aic": [-34.4555532565476, -34.7123527033697, -34.5038901189597, -34.30153322773],
+        "hqic": [-34.1660600364645, -34.1912649072202, -33.7512077467438, -33.3172562794477],
+        "bic": [-33.6979745770478, -33.3487110802702, -32.5341855522603, -31.7257657174309],
+        "fpe": [
+            1.08953455344621e-15,
+            8.53302436049692e-16,
+            1.08421723497653e-15,
+            1.40940160790506e-15,
+        ],
+    },
+    "both": {
+        "aic": [-34.4977065236771, -34.7314525888272, -34.4979091231941, -34.4031667745079],
+        "hqic": [-34.1503146595775, -34.1524661486611, -33.6873281069616, -33.3609911822089],
+        "bic": [-33.5886121082774, -33.2162952298277, -32.3766888205949, -31.6758835283088],
+        "fpe": [
+            1.04649712212722e-15,
+            8.41897963966373e-16,
+            1.10369790027121e-15,
+            1.30014523981458e-15,
+        ],
+    },
+}
+
+
+@pytest.mark.parametrize("deterministic", DETERMINISTIC)
+def test_select_order_values_r(deterministic):
+    # select_order adds the constant of VAR to the terms of deterministic (see
+    # its Notes): "n" has a constant, and "co" and "ci" have two, of which the
+    # second does not change the fit but is counted as a parameter.
+    trend = "li" in deterministic or "lo" in deterministic
+    ref = VARSELECT["both" if trend else "const"]
+    res = select_order(_danish(), 3, deterministic=deterministic)
+    neqs, nobs = 4, 55 - 4
+    n_params = neqs * np.arange(1, 5) + 1 + trend  # in each equation
+    extra = "co" in deterministic or "ci" in deterministic
+    penalty = {
+        "aic": 2,
+        "bic": np.log(nobs),
+        "hqic": 2 * np.log(np.log(nobs)),
+    }
+    for name, value in penalty.items():
+        expected = np.array(ref[name]) + extra * neqs * value / nobs
+        assert_allclose(res.ics[name], expected, rtol=1e-10)
+
+    def factor(m):
+        return ((nobs + m) / (nobs - m)) ** neqs
+
+    expected = np.array(ref["fpe"]) * factor(n_params + extra) / factor(n_params)
+    assert_allclose(res.ics["fpe"], expected, rtol=1e-8)
+
+
+# (F statistic, degrees of freedom, p-value) by the lags in levels, caused and
+# causing: vars::VAR and aod::wald.test, see results/generate_results_vecm_tests.R
+GRANGER_R = [
+    (2, "lrm", "lry", 0.899507600311031, (2, 156), 0.408868984246166),
+    (2, "lrm", None, 3.325237440345, (6, 156), 0.00414311342526695),
+    (2, ["lrm", "ibo"], ["lry", "ide"], 1.68366227222667, (8, 156), 0.106307344324811),
+    (2, ["lry", "ibo", "ide"], "lrm", 1.33359052989716, (6, 156), 0.245349268619866),
+    (3, "lrm", "lry", 1.14401861002903, (3, 136), 0.333714966352456),
+    (3, "lrm", None, 3.81410190469247, (9, 136), 0.000255060165804081),
+    (3, ["lrm", "ibo"], ["lry", "ide"], 1.59291169718525, (12, 136), 0.100507135469435),
+    (3, ["lry", "ibo", "ide"], "lrm", 2.19306702088083, (9, 136), 0.0260897135405921),
+]
+
+
+@pytest.mark.parametrize("k_ar, caused, causing, statistic, df, pvalue", GRANGER_R)
+def test_granger_causality_r(k_ar, caused, causing, statistic, df, pvalue):
+    res = VECM(_danish(), k_ar_diff=k_ar - 1, deterministic="co").fit()
+    test = res.test_granger_causality(caused, causing)
+    # the covariance of a VAR in levels has a large condition number
+    assert_allclose(test.test_statistic, statistic, rtol=1e-8)
+    assert test.df == df
+    assert_allclose(test.pvalue, pvalue, rtol=1e-8)
 
 
 @pytest.mark.parametrize(
