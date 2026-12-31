@@ -3112,3 +3112,28 @@ def test_plot_scatter_deprecated_random_state(close_figures):
         _, sample = copula.plot_scatter(nobs=100, random_state=np.random.default_rng(3))
     _, desired = copula.plot_scatter(nobs=100, rng=np.random.default_rng(3))
     assert_allclose(sample, desired)
+
+
+@pytest.mark.parametrize(
+    "cop, args",
+    [
+        (ClaytonCopula(-0.5), ()),
+        (ClaytonCopula(), (-0.8,)),
+        (FrankCopula(-4.0), ()),
+        (FrankCopula(), (-20.0,)),
+    ],
+    ids=["clayton", "clayton-args", "frank", "frank-args"],
+)
+def test_rvs_negative_theta(cop, args):
+    nobs = 20000
+    u = cop.rvs(nobs, args=args, rng=4859)
+    assert u.shape == (nobs, 2)
+    for i in range(2):
+        assert stats.kstest(u[:, i], "uniform").pvalue > 1e-3
+    theta = args[0] if args else cop.theta
+    # atol: about four standard errors
+    tau = stats.kendalltau(u[:, 0], u[:, 1])[0]
+    assert_allclose(tau, cop.tau(theta), rtol=0, atol=0.02)
+    points = np.array([[0.3, 0.3], [0.6, 0.6], [0.3, 0.8], [0.8, 0.3]])
+    freq = [(u <= point).all(1).mean() for point in points]
+    assert_allclose(freq, cop.cdf(points, args=args), rtol=0, atol=0.015)
