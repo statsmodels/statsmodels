@@ -1,0 +1,2 @@
+- ``VECMResults.test_whiteness`` raises a ``ValueError`` if ``nlags`` does not
+  give positive degrees of freedom. :pr:`12719`
