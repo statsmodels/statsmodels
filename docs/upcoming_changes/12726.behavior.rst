@@ -1,0 +1,5 @@
+- ``ETSResults.df_model`` of a seasonal model with estimated initial states is
+  one smaller, since the last initial seasonal is computed from the others and
+  is not a free parameter. ``df_resid`` is one larger, AIC is 2 and BIC
+  ``log(nobs)`` smaller, which can change the choice between seasonal and
+  non-seasonal models. :pr:`12726`

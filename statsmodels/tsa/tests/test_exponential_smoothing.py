@@ -544,6 +544,118 @@ def test_predict_vs_R(setup_model):
 #
 
 
+# forecast 9.1.0 (R 4.6.2): ets(y, model, damped) where y is the austourists
+# fixture. par holds 3 of the 4 initial seasonals, and stats holds loglik, aic,
+# aicc and bic
+R_ETS_AUSTOURISTS = {
+    "AAA": {
+        "kwargs": {"error": "add", "trend": "add", "seasonal": "add"},
+        "par": [
+            0.202819516275,
+            0.000169786227,
+            0.464523797585,
+            23.069960355428,
+            0.577866216702,
+            1.654516929388,
+            -1.177503255932,
+            -8.979886116758,
+        ],
+        "stats": [
+            -201.273114593859,
+            420.546229187717,
+            423.649677463579,
+            440.521798534302,
+        ],
+    },
+    "MNA": {
+        "kwargs": {"error": "mul", "seasonal": "add"},
+        "par": [
+            0.532842556755,
+            0.346387433608,
+            25.266912075786,
+            1.939119323895,
+            -0.519910637330,
+            -5.895507407769,
+        ],
+        "stats": [
+            -206.757682899912,
+            427.515365799823,
+            429.382032466490,
+            443.051919736056,
+        ],
+    },
+    "MAdM": {
+        "kwargs": {
+            "error": "mul",
+            "trend": "add",
+            "damped_trend": True,
+            "seasonal": "mul",
+        },
+        "par": [
+            0.483975835390,
+            0.003517281304,
+            0.000113097844,
+            0.979999998322,
+            23.546238013361,
+            0.798329102747,
+            1.035305900633,
+            0.960506334663,
+            0.770078562513,
+        ],
+        "stats": [
+            -196.362979436537,
+            412.725958873074,
+            416.585607995881,
+            434.921035924835,
+        ],
+    },
+}
+
+
+@pytest.mark.parametrize("name", list(R_ETS_AUSTOURISTS))
+def test_information_criteria_r(austourists, name):
+    ref = R_ETS_AUSTOURISTS[name]
+    model = ETSModel(austourists, seasonal_periods=4, **ref["kwargs"])
+    # the last initial seasonal: they sum to 0 (additive) or to 4
+    mul = ref["kwargs"]["seasonal"] == "mul"
+    params = ref["par"] + [4 * mul - sum(ref["par"][-3:])]
+    res = model.smooth(params, param_index="integer")
+    llf, aic, aicc, bic = ref["stats"]
+    # R leaves a constant out of the log-likelihood. With multiplicative errors
+    # and seasonality, the seasonal states of the two differ by a term that is
+    # tiny here, since R estimates gamma close to 0
+    const = res.nobs * (np.log(2 * np.pi / res.nobs) + 1)
+    rtol = 1e-5 if mul else 1e-9
+    assert_allclose(res.llf, llf - const / 2, rtol=rtol)
+    assert_allclose(res.aic, aic + const, rtol=rtol)
+    assert_allclose(res.aicc, aicc + const, rtol=rtol)
+    assert_allclose(res.bic, bic + const, rtol=rtol)
+
+
+@pytest.mark.parametrize("seasonal", ["add", "mul"])
+@pytest.mark.parametrize(
+    "kwargs, fixed, k",
+    [
+        # alpha, gamma, level and 3 of the 4 initial seasonals
+        ({}, {}, 6),
+        # the computed seasonal is one of the 3 that are not fixed
+        ({}, {"initial_seasonal.0": 1.0}, 5),
+        # all 4 initial seasonals are free or fixed
+        ({}, {"initial_seasonal.3": 1.0}, 6),
+        ({"bounds": {"initial_seasonal.3": (-50.0, 50.0)}}, {}, 7),
+        # no initial states are estimated
+        ({"initialization_method": "heuristic"}, {}, 2),
+    ],
+    ids=["estimated", "fixed_other", "fixed_last", "bounded_last", "heuristic"],
+)
+def test_df_model_seasonal(austourists, seasonal, kwargs, fixed, k):
+    model = ETSModel(austourists, seasonal=seasonal, seasonal_periods=4, **kwargs)
+    with model.fix_params(fixed):
+        res = model.smooth(model.start_params, param_index="integer")
+    # and the variance of the errors
+    assert res.df_model == k + 1
+
+
 def test_initialization_known(austourists):
     initial_level, initial_trend = [36.46466837, 34.72584983]
     model = ETSModel(
@@ -2428,8 +2540,9 @@ def test_information_criteria(austourists):
         res = model.smooth(params, param_index="integer")
     n = res.nobs
     llf = res.llf
-    # the free parameters and the variance of the errors
-    df = (len(params) - 1) + 1
+    # the free parameters and the variance of the errors. The last initial
+    # seasonal is computed from the others, and one parameter is fixed
+    df = (len(params) - 2) + 1
     assert res.df_model == df
     assert res.df_resid == n - df
     assert_allclose(res.aic, -2 * llf + 2 * df, rtol=1e-12)
