@@ -1,0 +1,59 @@
+# Dynamic forecasts and their standard errors for AutoReg and ARDL
+#
+# gretl 2023c. Run from this directory:
+#     gretlcli -b generate_results_ar_forecasts.inp
+# Writes results_ar_forecasts_gretl.csv
+#
+# The models are estimated with ols on the sample without the last
+# observations, which are then forecast with their observed regressors. The
+# standard errors use $sigma, i.e. SSR / (nobs - k).
+set verbose off
+set workdir .
+outfile "results_ar_forecasts_gretl.csv" --quiet
+    printf "model,step,mean,se,nobs,k\n"
+end outfile
+
+function void store_fcast (string name, matrix f, int nobs, int k)
+    outfile "results_ar_forecasts_gretl.csv" --append --quiet
+        loop i = 1..rows(f)
+            printf "%s,%d,%.15g,%.15g,%d,%d\n", name, i, f[i,1], f[i,2], nobs, k
+        endloop
+    end outfile
+end function
+
+open "../../../datasets/sunspots/sunspots.csv" --quiet
+setobs 1 1 --time-series
+smpl 1 299
+ols SUNACTIVITY const SUNACTIVITY(-1 to -9) --quiet
+scalar n = $T
+scalar k = $ncoeff
+fcast 300 309 --dynamic --quiet
+store_fcast("sunspots", $fcast ~ $fcse, n, k)
+
+open "../../../datasets/danish_data/data.csv" --quiet
+setobs 1 1 --time-series
+genr time
+series q = (time - 1) % 4 + 1
+series s2 = q == 2
+series s3 = q == 3
+series s4 = q == 4
+
+smpl 1 45
+# lags 1, 2 and 4, trend, seasonal and exog
+ols lrm const time s2 s3 s4 lrm(-1) lrm(-2) lrm(-4) lry ide --quiet
+scalar n = $T
+scalar k = $ncoeff
+fcast 46 55 --dynamic --quiet
+store_fcast("autoreg_full", $fcast ~ $fcse, n, k)
+
+ols lrm const lrm(-1 to -3) lry(0 to -1) ibo(0 to -3) ide(0 to -2) --quiet
+scalar n = $T
+scalar k = $ncoeff
+fcast 46 55 --dynamic --quiet
+store_fcast("ardl", $fcast ~ $fcse, n, k)
+
+ols lrm const time s2 s3 s4 lrm(-1 to -2) lry(0 to -2) ibo(0) ide(0 to -1) lpy --quiet
+scalar n = $T
+scalar k = $ncoeff
+fcast 46 55 --dynamic --quiet
+store_fcast("ardl_seasonal_fixed", $fcast ~ $fcse, n, k)
