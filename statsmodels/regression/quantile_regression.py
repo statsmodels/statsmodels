@@ -706,6 +706,62 @@ class QuantRegResults(RegressionResults):
     def HC3_se(self):
         raise NotImplementedError
 
+    def get_prediction(
+        self, exog=None, transform=True, weights=None, row_labels=None, pred_kwds=None
+    ):
+        """
+        Compute prediction results for the conditional quantile
+
+        Parameters
+        ----------
+        exog : array_like, optional
+            The values for which you want to predict. If None, the exog of the
+            model is used.
+        transform : bool, optional
+            If the model was fit using a formula, pass exog through the
+            formula. Default is True.
+        weights : array_like, optional
+            Only affect the variance of a new observation, which is NaN, see
+            Notes. A scalar or one weight per row of `exog`.
+        row_labels : array_like, optional
+            Row labels of the prediction. The default is the index of `exog`
+            if it has one.
+        pred_kwds : dict, optional
+            Keyword arguments for the predict method of the model.
+
+        Returns
+        -------
+        PredictionResults
+            The predicted quantile with its standard error and confidence
+            interval.
+
+        Notes
+        -----
+        A quantile regression does not estimate the variance of the errors, so
+        it has no prediction interval for a new observation. ``var_resid`` and
+        ``se_obs`` of the returned results, the interval of
+        ``conf_int(obs=True)`` and the columns ``obs_ci_lower`` and
+        ``obs_ci_upper`` of ``summary_frame`` are NaN. The quantile regressions
+        for ``alpha / 2`` and ``1 - alpha / 2`` estimate the limits of an
+        interval that covers a new observation with probability
+        ``1 - alpha``.
+
+        .. versionchanged:: 0.16.0
+
+           The values for a new observation are NaN. They assumed an error
+           variance of 1, whatever the units of endog.
+        """
+        res = super().get_prediction(
+            exog=exog,
+            transform=transform,
+            weights=weights,
+            row_labels=row_labels,
+            pred_kwds=pred_kwds,
+        )
+        # scale is 1 in this class, it is not the variance of the errors
+        res.var_resid = np.nan
+        return res
+
     def summary(
             self,
             yname=None,
