@@ -2725,10 +2725,14 @@ def breakvar_heteroskedasticity_test(
         This specifies the alternative for the p-value calculation. Default
         is two-sided.
     use_f : bool, optional
-        Whether or not to compare against the asymptotic distribution
-        (chi-squared) or the approximate small-sample distribution (F).
-        Default is True (i.e., default is to compare against an F
-        distribution).
+        If True (default), compare against the F distribution. If False,
+        compare :math:`h H(h)` against the chi-squared distribution with
+        :math:`h` degrees of freedom, which is not valid (see Notes).
+
+        .. deprecated:: 0.16.0
+
+           ``use_f=False`` gives a ``FutureWarning`` and will be removed after
+           statsmodels 0.18 is released.
 
     Returns
     -------
@@ -2766,10 +2770,14 @@ def breakvar_heteroskedasticity_test(
         H(h) = \sum_{t=T-h+1}^T  \tilde v_t^2
         \Bigg / \sum_{t=1}^{h} \tilde v_t^2
 
-    This statistic can be tested against an :math:`F(h,h)` distribution.
-    Alternatively, :math:`h H(h)` is asymptotically distributed according
-    to :math:`\chi_h^2`; this second test can be applied by passing
-    `use_f=False` as an argument.
+    This statistic is tested against an :math:`F(h,h)` distribution, which
+    is exact for independent and normally distributed residuals.
+
+    With ``use_f=False``, :math:`h H(h)` is referred to a
+    :math:`\chi_h^2` distribution. That treats the denominator as known,
+    although it is a sum of as many squares as the numerator, and so the
+    test rejects a true null hypothesis too often in samples of any size,
+    about 17% of the time at the 5% level in the two-sided test.
 
     See section 5.4 of [1]_ for the above formula and discussion, as well
     as additional details.
@@ -2800,6 +2808,16 @@ def breakvar_heteroskedasticity_test(
         },
         removed_after="0.17",
     )
+    if not use_f:
+        warnings.warn(
+            "use_f=False is deprecated and will be removed after statsmodels "
+            "0.18 is released. h * H(h) is not asymptotically chi-squared "
+            "with h degrees of freedom, so that the test rejects a true null "
+            "hypothesis about 17% of the time at the 5% level. Use the default, "
+            "use_f=True, which compares H(h) with the F distribution.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     squared_resid = array_like(resid, "resid", mindim=2) ** 2
     nobs = len(resid)
 
@@ -2850,8 +2868,8 @@ def breakvar_heteroskedasticity_test(
     # they differ only when missing observations leave the two subsets with
     # different numbers of usable residuals.
     #
-    # The chi2 form is the dfd -> oo limit: the denominator sum converges to
-    # dfd * sigma**2, so dfd * H(h) -> chi2(dfn).
+    # The deprecated chi2 form is the limit for dfd -> oo and fixed dfn, which
+    # two subsets of the same length do not approach.
     if use_f:
 
         def tail_pvalues(stat, dfn, dfd):

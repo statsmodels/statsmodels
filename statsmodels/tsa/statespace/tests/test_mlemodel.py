@@ -1335,7 +1335,8 @@ def test_diagnostics():
         res.test_serial_correlation(method="invalid")
 
     # Smoke tests for other options
-    res.test_heteroskedasticity(method=None, alternative="decreasing", use_f=False)
+    with pytest.warns(FutureWarning, match="use_f=False is deprecated"):
+        res.test_heteroskedasticity(method=None, alternative="decreasing", use_f=False)
     res.test_serial_correlation(method="boxpierce")
 
 

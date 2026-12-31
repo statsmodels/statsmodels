@@ -2,6 +2,7 @@ from statsmodels.compat.pandas import assert_index_equal
 from statsmodels.compat.platform import PLATFORM_WIN
 from statsmodels.compat.python import PYTHON_IMPL_WASM, lrange
 
+import contextlib
 import inspect
 from pathlib import Path
 import re
@@ -1271,9 +1272,15 @@ class TestBreakvarHeteroskedasticityTest:
         else:
             expected = dist.sf(scaled, *args)
 
-        result = breakvar_heteroskedasticity_test(
-            resid, alternative=alternative, use_f=use_f
+        ctx = (
+            contextlib.nullcontext()
+            if use_f
+            else pytest.warns(FutureWarning, match="use_f=False is deprecated")
         )
+        with ctx:
+            result = breakvar_heteroskedasticity_test(
+                resid, alternative=alternative, use_f=use_f
+            )
         assert_allclose(result.statistic, stat)
         assert_allclose(result.pvalue, expected)
 
@@ -1367,10 +1374,11 @@ class TestBreakvarHeteroskedasticityTest:
             self.chi2.cdf(2 * expected_statistic, 2),
             self.chi2.sf(2 * expected_statistic, 2),
         )
-        _result = breakvar_heteroskedasticity_test(
-            input_residuals,
-            use_f=False,
-        )
+        with pytest.warns(FutureWarning, match="use_f=False is deprecated"):
+            _result = breakvar_heteroskedasticity_test(
+                input_residuals,
+                use_f=False,
+            )
         actual_statistic, actual_pvalue = _result.statistic, _result.pvalue
         assert actual_statistic == expected_statistic
         assert actual_pvalue == expected_pvalue

@@ -670,10 +670,14 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
             This specifies the alternative for the p-value calculation. Default
             is two-sided.
         use_f : bool, optional
-            Whether or not to compare against the asymptotic distribution
-            (chi-squared) or the approximate small-sample distribution (F).
-            Default is True (i.e., default is to compare against an F
-            distribution).
+            If True (default), compare against the F distribution. If False,
+            compare :math:`h H(h)` against the chi-squared distribution with
+            :math:`h` degrees of freedom, which is not valid (see Notes).
+
+            .. deprecated:: 0.16.0
+
+               ``use_f=False`` gives a ``FutureWarning`` and will be removed
+               after statsmodels 0.18 is released.
         subset_length : int or float, optional
             Length of the subsets to test (h in Notes below). A float in
             0 < subset_length < 1 is a fraction of the T - d residuals that
@@ -728,10 +732,14 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
         :math:`h` is that number; if it is a fraction, :math:`h` is the
         fraction of :math:`T - d` rounded to the nearest integer.
 
-        This statistic can be tested against an :math:`F(h,h)` distribution.
-        Alternatively, :math:`h H(h)` is asymptotically distributed according
-        to :math:`\chi_h^2`; this second test can be applied by passing
-        ``use_f=False`` as an argument.
+        This statistic is tested against an :math:`F(h,h)` distribution, which
+        is exact for independent and normally distributed residuals.
+
+        With ``use_f=False``, :math:`h H(h)` is referred to a
+        :math:`\chi_h^2` distribution. That treats the denominator as known,
+        although it is a sum of as many squares as the numerator, and so the
+        test rejects a true null hypothesis too often in samples of any size,
+        about 17% of the time at the 5% level in the two-sided test.
 
         See section 5.4 of [1]_ for the above formula and discussion, as well
         as additional details.
