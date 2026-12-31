@@ -1453,3 +1453,30 @@ def test_from_formula_subset_precision_formula(use_subset):
     assert_allclose(
         mod.exog_precision, np.column_stack([ones, data.loc[rows, "z"]])
     )
+
+
+@pytest.mark.parametrize(
+    "weighted, expected",
+    [
+        (False, [-0.9320639816, 0.0609726070, -1.0515680955, -0.8125598678]),
+        (True, [-0.8571252618, 0.0820916307, -1.0180219014, -0.6962286222]),
+    ],
+)
+def test_get_prediction_linear_average_r(weighted, expected):
+    # R 4.6.2, betareg 3.2-6 and marginaleffects 1.0.0:
+    # avg_predictions(fit, type="link", vcov=V), with wts=persons if weighted,
+    # where V is the inverse of the observed information. The values are the
+    # estimate, standard error and confidence interval.
+    endog, exog, exog_prec = _income_arrays()
+    mod = BetaModel(endog, exog, exog_precision=exog_prec)
+    res = mod.fit(disp=0, method="newton", tol=1e-12)
+    kwds = {}
+    if weighted:
+        # agg_weights are not normalized, those of marginaleffects are
+        persons = exog[:, 2]
+        kwds["agg_weights"] = persons / persons.mean()
+    pred = res.get_prediction(which="linear", average=True, **kwds)
+    assert_allclose(pred.predicted, [expected[0]], rtol=1e-7)
+    # rtol: numerical derivatives of marginaleffects
+    assert_allclose(pred.se, [expected[1]], rtol=1e-5)
+    assert_allclose(pred.conf_int().ravel(), expected[2:], rtol=1e-5)

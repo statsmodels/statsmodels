@@ -6341,6 +6341,11 @@ class DiscreteResults(base.LikelihoodModelResults):
            The predictions and standard errors of the truncated and hurdle
            models with an estimate of ``alpha = 0`` are those of the Poisson
            limit. They were nan.
+
+        .. versionchanged:: 0.16.0
+
+           ``average`` and ``agg_weights`` are used with ``which="linear"``.
+           They were ignored.
         """
         pred_kwds = kwargs
         # y_values is explicit so we can add it to the docstring
