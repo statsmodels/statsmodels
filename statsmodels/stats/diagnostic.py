@@ -2373,7 +2373,9 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
     Mahalanobis distance to the centroid of ``exog``. Using the centroid (the
     multivariate mean) as the center follows Utts (1982) [1]_; the subset used
     is the middle band of the distance ranks (the same slicing as the
-    ``order_by`` path), not the "closest ``frac``" subset of Utts. Because the
+    ``order_by`` path), not the "closest ``frac``" subset of Utts. R's
+    ``lmtest::raintest`` with ``order.by="mahalanobis"`` uses the closest
+    observations, so that its statistic differs. Because the
     centroid is order invariant and exact ties in distance are broken
     deterministically using the exog values, the returned statistic does not
     depend on the order of the rows of the data. The one exception is a pair of
