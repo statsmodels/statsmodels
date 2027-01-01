@@ -1168,12 +1168,39 @@ def test_seasonal_decompose_period_validation():
     # period <= 0 used to crash with ZeroDivisionError when building the
     # filter and negative periods silently produced garbage
     x = np.arange(48.0) + 10 * np.sin(np.arange(48.0) / 3)
-    for period in (0, -3, 1):
-        with pytest.raises(ValueError, match=f"period must be >= 2, got {period}"):
+    for period in (0, -3):
+        with pytest.raises(ValueError, match=f"period must be >= 1, got {period}"):
             seasonal_decompose(x, period=period)
     # a float period with an integral value is still tolerated
     res = seasonal_decompose(x, period=12.0)
     assert_equal(res.trend.shape[0], 48)
+
+
+@pytest.mark.parametrize("model, neutral", [("additive", 0.0), ("multiplicative", 1.0)])
+@pytest.mark.parametrize("two_sided", [True, False])
+@pytest.mark.parametrize("extrapolate_trend", [0, "period"])
+def test_seasonal_decompose_period_one(model, neutral, two_sided, extrapolate_trend):
+    # no seasonality: the trend is the series, as in statsmodels 0.15
+    x = pd.Series(np.arange(1.0, 11.0))
+    res = seasonal_decompose(
+        x,
+        model=model,
+        period=1,
+        two_sided=two_sided,
+        extrapolate_trend=extrapolate_trend,
+    )
+    assert_allclose(res.trend, x, rtol=1e-15)
+    assert_allclose(res.seasonal, np.full(10, neutral), rtol=1e-15)
+    assert_allclose(res.resid, np.full(10, neutral), rtol=1e-15)
+
+
+def test_seasonal_decompose_annual_index():
+    # the period of annual data, taken from the index, is 1
+    index = pd.date_range("1990-01-01", periods=20, freq="YE")
+    x = pd.Series(np.arange(20.0), index=index)
+    res = seasonal_decompose(x)
+    assert_allclose(res.trend, x, rtol=1e-15)
+    assert_allclose(res.seasonal, np.zeros(20), rtol=1e-15)
 
 
 def test_period_from_inferred_freq():

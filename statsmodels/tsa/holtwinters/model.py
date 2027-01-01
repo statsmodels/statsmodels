@@ -266,6 +266,9 @@ class ExponentialSmoothing(TimeSeriesModel):
         and practice. OTexts, 2014.
     """
 
+    # the value for models pickled by statsmodels 0.15, which lack it
+    _restrict_trend = True
+
     def __init__(
         self,
         endog,

@@ -17,7 +17,6 @@ from __future__ import annotations
 from statsmodels.compat.pandas import _infer_freq_returns_offset
 
 from typing import TYPE_CHECKING
-import warnings
 
 import numpy as np
 import pandas as pd
@@ -32,7 +31,6 @@ from statsmodels.tools._validation import (
     int_like,
     string_like,
 )
-from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.deterministic import DeterministicTerm
 from statsmodels.tsa.seasonal import seasonal_decompose
 from statsmodels.tsa.statespace.exponential_smoothing import (
@@ -76,13 +74,11 @@ class ThetaModel:
     period : int, optional
         The period of the data that is used in the seasonality test and
         adjustment. If None, the period is determined from y's index, if
-        available.
+        available. Must be at least 1. A period of 1 has no seasonality.
 
-        .. deprecated:: 0.16.0
+        .. versionchanged:: 0.16.0
 
-           With `deseasonalize` False, where `period` is not used, a period
-           less than 2 is accepted with a FutureWarning. It will raise a
-           ValueError in statsmodels 0.18.
+           A period below 1 raises a ValueError.
     deseasonalize : bool, optional
         Whether to deseasonalize the data. If True and use_test is True,
         the data is only deseasonalized if the null of no seasonal
@@ -180,17 +176,9 @@ class ThetaModel:
         else:
             self.endog_orig = endog
         self._period = int_like(period, "period", optional=True)
+        if self._period is not None and self._period < 1:
+            raise ValueError(f"period must be >= 1, got {self._period}")
         self._deseasonalize = bool_like(deseasonalize, "deseasonalize")
-        if self._period is not None and self._period < 2:
-            if self._deseasonalize:
-                raise ValueError(f"period must be >= 2, got {self._period}")
-            warnings.warn(
-                "A period less than 2 is deprecated and will raise a "
-                "ValueError in statsmodels 0.18, also when deseasonalize is "
-                "False and period is not used. Do not pass period.",
-                FutureWarning,
-                stacklevel=_stacklevel_outside_statsmodels(),
-            )
         self._use_test = (
             bool_like(use_test, "use_test") and self._deseasonalize
         )
@@ -225,7 +213,10 @@ class ThetaModel:
         y = self._y
         if self._diff:
             y = np.diff(y)
-        rho = acf(y, nlags=self._period, fft=True)
+        # a period longer than the data, for which only the existing lags are
+        # tested; seasonal_decompose raises if the test is passed
+        nlags = min(self._period, y.shape[0] - 1)
+        rho = acf(y, nlags=nlags, fft=True)
         nobs = y.shape[0]
         # Bartlett's formula, var(rho[m]) = (1 + 2 * sum(rho[1:m] ** 2)) / nobs
         stat = nobs * rho[-1] ** 2 / (1 + 2 * np.sum(rho[1:-1] ** 2))

@@ -169,6 +169,19 @@ class BetaModel(GenericLikelihoodModel):
     # inputs with one row for each observation, see Model._row_inputs
     _row_inputs = ("exog_precision",)
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "_k_mean" not in state:
+            # Pickled by statsmodels 0.15. The names of the precision
+            # parameters follow those of the mean, and are "precision" for
+            # the default exog_precision and "precision-<name>" otherwise
+            names = [str(name) for name in self.data.xnames]
+            self._default_exog_precision = names[-1] == "precision"
+            k_precision = 1
+            if not self._default_exog_precision:
+                k_precision = sum(n.startswith("precision-") for n in names)
+            self._k_mean = len(names) - k_precision
+
     def __init__(
         self,
         endog,

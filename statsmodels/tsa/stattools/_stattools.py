@@ -1072,6 +1072,13 @@ def acf(
            as observations, so it could give more lags, or raise because
            the default was not smaller than the number of non-missing
            observations.
+
+        .. deprecated:: 0.16.0
+
+           nlags that is not smaller than the number of observations emits a
+           ``FutureWarning``, and only the lags that can be computed are
+           returned, as before. It will raise a ``ValueError`` in statsmodels
+           0.18.
     qstat : bool, optional
         If True, returns the Ljung-Box q statistic for each autocorrelation
         coefficient.  See q_stat for more information.
@@ -1227,9 +1234,14 @@ def acf(
     if nlags < 0:
         raise ValueError(f"nlags must be non-negative, got {nlags}")
     if nlags >= nobs:
-        raise ValueError(
+        # the slice of avf below keeps the lags that exist
+        warnings.warn(
             "nlags must be smaller than the number of observations "
-            f"({nobs}), got {nlags}"
+            f"({nobs}), got {nlags}. Only the lags that can be computed are "
+            "returned for now. This will raise a ValueError in statsmodels "
+            "0.18, use for example nlags=min(nlags, len(x) - 1).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     x = _rescale_for_correlation(x)

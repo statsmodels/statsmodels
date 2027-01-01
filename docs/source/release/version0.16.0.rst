@@ -131,8 +131,7 @@ Behavior changes
 - ``NegativeBinomial`` in ``statsmodels.discrete.discrete_model`` raises a
   ``TypeError`` if the ``alpha`` keyword is passed. The dispersion parameter
   is estimated jointly with the regression coefficients, and a value passed as
-  ``alpha`` was silently ignored. ``alpha=None`` gives a ``FutureWarning`` and
-  will raise in 0.18. :pr:`10427`
+  ``alpha`` was silently ignored. :pr:`10427`
 - The ``cov_type`` values ``"HC1"``, ``"HC2"`` and ``"HC3"`` are only
   implemented for linear regression models. For other models, for example GLM
   and the discrete models, HC0 was used silently while the results reported
@@ -833,10 +832,8 @@ Generalized linear models and discrete models
   exog frame could not be reused for any linear term that is not a plain
   column, for example ``np.log(x1)``, ``I(x1**2)``, an interaction with a
   factor, or ``C(g)``. An ``exog`` that carries the ``design_info`` of another
-  design used to be re-evaluated by the formula. It now raises a
-  ``ValueError``, except that an ``exog`` whose columns have the variables of
-  the formula gives a ``FutureWarning`` and will raise in 0.18.
-  :issue:`9562` :pr:`10752`
+  design used to be re-evaluated by the formula and now raises a
+  ``ValueError``. :issue:`9562` :pr:`10752`
 - ``cov_type`` of ``GEE.fit``, ``OrdinalGEE.fit`` and ``NominalGEE.fit`` is
   case-insensitive. A value such as ``"Bias_Reduced"`` raised an
   ``UnboundLocalError``. If the expansion of the ``"bias_reduced"`` or
@@ -990,9 +987,8 @@ Time series analysis
   order. :issue:`9490`, :pr:`10231`
 - ``ARIMA``, ``SARIMAX`` and ``VARMAX`` accept a polynomial ``trend`` that is
   a NumPy array. An array that is not one-dimensional with finite numeric
-  values raises the ``ValueError`` that lists the valid trends (a list with
-  one column and a list of Fraction or Decimal values are still accepted, with
-  a ``FutureWarning``). :issue:`9145`, :pr:`10365`, :pr:`10448`
+  values raises the ``ValueError`` that lists the valid trends. :issue:`9145`,
+  :pr:`10365`, :pr:`10448`
 - ``VARMAX.start_params`` failed for integer ``endog`` with a trend or
   ``exog``. :issue:`9014`, :pr:`10362`
 - ``VARProcess.simulate_var`` for a stand-alone ``VARProcess`` counted the
@@ -1080,16 +1076,13 @@ Time series analysis
   so that it did not depend on them. They are now included as controls, and
   the statistic matches R's ``ARDL::bounds_f_test``. A model that uses
   ``deterministic`` raises a ``NotImplementedError`` instead of ignoring the
-  process. If the process holds only a constant and a time trend, it warns
-  with a ``FutureWarning`` for now and will raise in statsmodels 0.18.
-  :pr:`10579`
+  process. :pr:`10579`
 - ``x13_arima_analysis`` reads a ``rawspec`` file as UTF-8 independent of the
   locale. Before, the file was decoded with the locale encoding, so that text
   with non-ASCII characters was garbled or failed, for example on Windows.
-  A UTF-8 byte order mark is ignored, a file that is not valid UTF-8 and that
-  the locale encoding does not decode either raises a ``ValueError`` that says
-  so (a file that it decodes is still read, with a ``FutureWarning``), and
-  ``rawspec`` accepts a ``pathlib.Path`` as documented. :pr:`10585`
+  A UTF-8 byte order mark is ignored, a file that is not valid UTF-8 raises a
+  ``ValueError`` that says so, and ``rawspec`` accepts a ``pathlib.Path`` as
+  documented. :pr:`10585`
 - ``x13_arima_analysis`` and ``x13_arima_select_order`` remove the output files
   written by X-12/X-13 from the temporary directory. Before, each call left
   files such as ``.out``, ``.err``, ``.log``, ``.d11``, ``.d12`` and ``.d13``
@@ -1671,32 +1664,15 @@ Confidence level and significance
   ``confint_proportions_2indep``, the ``Table2x2`` confidence intervals,
   ``confint_poisson``, ``tolerance_int_poisson``,
   ``confint_quantile_poisson``, ``confint_mvmean_fromstats``,
-  ``confint_noncentrality``, ``tukeyhsd``, the
+  ``confint_noncentrality``, ``combine_effects``, ``tukeyhsd``, the
   confidence intervals of ``acf``, ``pacf``, ``ccf`` and ``pccf``,
   ``multipletests`` and ``fdrcorrection_twostage``. ``fdrcorrection`` accepts
   values in (0, 1]. ``signif`` of ``VARResults.test_whiteness`` has to be in
   (0, 1). The p-values that are passed to ``multipletests`` have to be in
-  [0, 1], where values above 1 by rounding error are used as 1. Where
-  0.15.0 gave the limit of the procedure, ``alpha`` equal to 0 in
-  ``fdrcorrection`` and 1 in ``confint_mvmean_fromstats`` and
-  ``confint_noncentrality`` gives a ``FutureWarning`` for now and will raise a
-  ``ValueError`` in statsmodels 0.18. ``combine_effects``, which does not use
-  ``alpha``, ignores an array or a number outside (0, 1) with a
-  ``FutureWarning`` and will raise in statsmodels 0.18. ``alpha=1`` of
-  ``acf`` and ``signif`` of 0 or 1 of ``test_whiteness`` are still
-  accepted, with a ``FutureWarning``. In ``conf_int`` of the results of
-  the models and of their prediction results, an array with one level for
-  each value gave a correct interval, and so did 0 and 1, except in the
-  mean predictions of ``GLM`` and ``RLM`` and in the predictions of the
-  linear regression models. These values give a ``FutureWarning`` and will
-  raise in 0.18. :pr:`10391`, :pr:`10433`, :pr:`10392`, :pr:`10403`,
-  :pr:`10380`,
+  [0, 1]. :pr:`10391`, :pr:`10433`, :pr:`10392`, :pr:`10403`, :pr:`10380`,
   :pr:`10397`, :pr:`10399`, :pr:`10379`, :pr:`10413`, :pr:`10384`,
   :pr:`10415`, :pr:`10333`, :pr:`10390`, :pr:`10338`, :pr:`10310`,
   :pr:`10410`
-  An ``alpha`` of 0 or 1 is still accepted by ``tukeyhsd`` and the
-  ``Table2x2`` confidence intervals where the limits are defined, with a
-  ``FutureWarning``, and will raise in statsmodels 0.18.
 - The power functions and classes of ``statsmodels.stats.power``
   (``TTestPower``, ``TTestIndPower``, ``NormalIndPower``, ``FTestPower``,
   ``FTestPowerF2``, ``FTestAnovaPower``, ``ttest_power``, ``normal_power``,
@@ -1738,8 +1714,6 @@ Counts, sample sizes, weights and probabilities
   be positive. :pr:`10422`, :pr:`10426`, :pr:`10357`
 - The cell counts of ``Table``, ``StratifiedTable`` and ``mcnemar`` have to be
   finite and non-negative. :pr:`10332`, :pr:`10350`, :pr:`10370`
-  A nan on the diagonal of a ``mcnemar`` table, which is not used, gives a
-  ``FutureWarning`` and will raise in statsmodels 0.18.
 - ``probs`` of ``DescrStatsW.quantile`` has to be in [0, 1] and ``ddof`` of
   ``ztest`` and ``zconfint`` has to be non-negative. :pr:`10404`,
   :pr:`10405`
@@ -1747,9 +1721,6 @@ Counts, sample sizes, weights and probabilities
   ``test_cov_diagonal``, ``test_cov_blockdiagonal``, ``test_cov_oneway``,
   ``confint_mvmean_fromstats`` and ``confint_effectsize_oneway``, and
   ``effectsize_oneway`` requires non-negative ``vars_`` and positive ``nobs``.
-  With ``use_var="unequal"``, a sample with ``nobs`` equal to 0, which has no
-  weight, gives a ``FutureWarning`` for now and will raise a ``ValueError`` in
-  statsmodels 0.18.
   :pr:`10423`, :pr:`10433`, :pr:`10408`, :pr:`10356`
 - The variances in ``combine_effects``, the diagonal of ``cov`` in
   ``cov2corr`` and the standard deviations in ``corr2cov`` have to be
@@ -1765,27 +1736,20 @@ Intervals, tuning parameters and shapes
   ``power_binom_tost``, ``power_ztost_prop``, ``tost_poisson_2indep``,
   ``nonequivalence_poisson_2indep`` and the Poisson and negative binomial
   equivalence power functions. ``equiv_margin`` of ``equivalence_oneway`` has
-  to be positive, where a negative margin with ``margin_type="wellek"``, which
-  is squared, gives a ``FutureWarning`` for now and will raise a ``ValueError``
-  in statsmodels 0.18. ``p_alt`` of ``power_binom_tost`` and
+  to be positive and ``p_alt`` of ``power_binom_tost`` and
   ``power_ztost_prop`` has to be in [0, 1]. :pr:`10334`, :pr:`10382`,
   :pr:`10406`, :pr:`10411`, :pr:`10421`, :pr:`10420`
 - ``c`` of ``mad`` and ``iqr`` has to be positive, the percentile bands of
   ``robust_kurtosis`` have to be ordered, ``scale`` of ``GLM.fit`` has to be
-  positive, ``exposure`` of ``GLM.predict`` has to be positive (an exposure of
-  0, except with ``which="linear"``, is deprecated: it gives a
-  ``FutureWarning`` and will raise a ``ValueError`` in 0.18) and the length of
-  ``offset`` of the binary discrete models has to match ``endog``.
+  positive, ``exposure`` of ``GLM.predict`` has to be positive and the length
+  of ``offset`` of the binary discrete models has to match ``endog``.
   :pr:`10419`, :pr:`10416`, :pr:`10394`, :pr:`10428`, :pr:`10352`
 - ``bw`` of ``KDEUnivariate.fit`` has to be positive, ``ncomp`` of ``PCA`` has
-  to be positive (``ncomp=0`` with array data and finite results gives a
-  ``FutureWarning`` and will raise in statsmodels 0.18), ``nlags`` of ``cov_hac`` and ``S_hac_simple`` has to be
+  to be positive, ``nlags`` of ``cov_hac`` and ``S_hac_simple`` has to be
   non-negative, ``degree`` of ``reset_ramsey`` has to be at least 2,
   ``exog_idx`` of ``variance_inflation_factor`` and ``axis`` of
   ``omni_normtest`` are checked, and ``local_fdr`` checks ``deg`` and
-  ``nbins``. An ``exog_idx`` that is a list with one index is still used, with
-  a ``FutureWarning`` that it will raise a ``TypeError`` in statsmodels 0.18.
-  :pr:`10396`, :pr:`10341`, :pr:`10344`, :pr:`10343`,
+  ``nbins``. :pr:`10396`, :pr:`10341`, :pr:`10344`, :pr:`10343`,
   :pr:`10424`, :pr:`10347`, :pr:`10348`
 - ``het_goldfeldquandt`` checks ``split`` and that both subsamples have
   residual degrees of freedom, ``compare_cox`` and ``compare_j`` check that
@@ -1793,10 +1757,6 @@ Intervals, tuning parameters and shapes
   ``cohens_kappa`` and ``to_table`` check the shape of their input.
   :pr:`10342`, :pr:`10369`, :pr:`10351`, :pr:`10314`, :pr:`10315`,
   :pr:`10316`
-  A negative ``split`` that gives two large enough subsamples, and a table
-  with a single row or column for which ``cohens_kappa`` with
-  ``return_results=False`` is 0, give a ``FutureWarning`` and will raise in
-  statsmodels 0.18.
 - The tuning constants of the robust norms in ``statsmodels.robust.norms`` are
   validated. ``t`` of ``HuberT``, ``a`` of ``RamsayE`` and ``AndrewWave``,
   ``c`` of ``TrimmedMean``, ``TukeyBiweight``, ``TukeyQuartic`` and
@@ -1808,18 +1768,15 @@ Intervals, tuning parameters and shapes
   constants of ``Hampel`` failed in every method. The check applies to the
   constructor and to ``_set_tuning_param``, attributes that are assigned later
   are not checked. Arguments of the wrong type, for example ``None``, a string
-  or a complex number, raise a ``TypeError``. A negative number ``c`` of
-  ``StudentT``, bool and object arrays of numbers and, where a scalar is
-  required, arrays with one element warn and will raise in 0.18.
-  :pr:`10418`
+  or a complex number, raise a ``TypeError``. :pr:`10418`
 
 Time series
 -----------
 
-- ``nlags`` has to be non-negative in ``pacf``, ``kpss`` and
-  ``levinson_durbin``, and smaller than the number of observations in ``acf``
-  and ``acorr_breusch_godfrey``. ``ccf`` warns with a ``FutureWarning`` if
-  ``nlags`` is larger than the number of observations, ``acovf`` requires a non-negative ``nlag``,
+- ``nlags`` has to be non-negative in ``acf``, ``pacf``, ``kpss`` and
+  ``levinson_durbin``, and smaller than the number of observations in
+  ``acorr_breusch_godfrey``. ``ccf`` checks ``nlags`` against the number
+  of observations, ``acovf`` requires a non-negative ``nlag``,
   ``levinson_durbin`` raises if fewer autocovariances than lags are available,
   ``nobs`` of ``arma_acovf`` has to be positive and ``nobs`` of ``q_stat``
   has to be larger than the number of lags. :pr:`10317`, :pr:`10319`,
@@ -1832,18 +1789,11 @@ Time series
   have to be non-negative. :pr:`10353`, :pr:`10322`, :pr:`10339`,
   :pr:`10429`
 - ``period`` of ``seasonal_decompose`` and ``ThetaModel`` has to be at least
-  2, ``order`` of ``detrend`` has to be non-negative (-1 is still accepted,
-  with a ``FutureWarning``), ``lamb`` of ``hpfilter``
+  1, ``order`` of ``detrend`` has to be non-negative, ``lamb`` of ``hpfilter``
   has to be positive, ``bkfilter`` requires ``low < high`` and more than
-  ``2 * K`` observations, and ``cffilter`` requires ``low < high``. ``lamb=0``
-  in the two-sided ``hpfilter`` warns with a ``FutureWarning`` for now and
-  will raise in statsmodels 0.18. With ``deseasonalize=False``, where
-  ``ThetaModel`` does not use ``period``, a ``period`` below 2 also warns
-  for now.
+  ``2 * K`` observations, and ``cffilter`` requires ``low < high``.
   :pr:`10309`, :pr:`10359`, :pr:`10323`, :pr:`10305`, :pr:`10304`
 - The smoothing and damping parameters of ``ExponentialSmoothing.fit`` have to
-  be in [0, 1]. For a model without trend and seasonal components, a
-  ``smoothing_level`` between 1 and 2 warns with a ``FutureWarning`` for now
-  and will raise in statsmodels 0.18. :pr:`10387`
+  be in [0, 1]. :pr:`10387`
 
 .. include:: _upcoming_changes.rst

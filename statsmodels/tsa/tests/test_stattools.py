@@ -4256,10 +4256,40 @@ def test_acf_nlags_validation():
     e = rs.standard_normal(20)
     with pytest.raises(ValueError, match="non-negative"):
         acf(e, nlags=-4)
-    with pytest.raises(ValueError, match="smaller than the number of observations"):
-        acf(e, nlags=20)
     # the largest valid lag is still allowed
     assert acf(e, nlags=19).shape == (20,)
+
+
+@pytest.mark.parametrize("fft", [False, True])
+@pytest.mark.parametrize("nlags", [10, 40])
+def test_acf_nlags_not_smaller_than_nobs(fft, nlags):
+    # statsmodels 0.15 returned the lags 0 to nobs - 1, and tsfresh asks for
+    # 40 lags of any series
+    x = np.arange(10.0) % 3
+    expected = acf(x, nlags=9, fft=fft, qstat=True, alpha=0.05, result_object=True)
+    match = r"nlags must be smaller than the number of observations \(10\)"
+    with pytest.warns(FutureWarning, match=match) as record:
+        res = acf(
+            x, nlags=nlags, fft=fft, qstat=True, alpha=0.05, result_object=True
+        )
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    for field, expected_field in zip(res, expected, strict=True):
+        assert_allclose(field, expected_field, rtol=1e-12)
+
+
+@pytest.mark.parametrize("missing", ["drop", "conservative"])
+def test_acf_nlags_not_smaller_than_nobs_missing(missing):
+    # only the non-missing observations count
+    x = np.arange(20.0) % 3
+    x[2:14] = np.nan
+    with pytest.warns(FutureWarning, match=r"number of observations \(8\)"):
+        res = acf(x, nlags=15, missing=missing, fft=False)
+    # "drop" treats the non-missing values as contiguous, "conservative" has
+    # lags up to the length of x
+    data, nlags = (x[~np.isnan(x)], 7) if missing == "drop" else (x, 15)
+    assert res.shape == (nlags + 1,)
+    assert_allclose(res, _nan_acf(data, nlags), rtol=1e-10, atol=1e-14)
 
 
 @pytest.mark.parametrize("nobs, nlags", [(10, 9), (200, 23)])

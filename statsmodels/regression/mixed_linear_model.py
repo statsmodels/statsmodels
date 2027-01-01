@@ -810,6 +810,12 @@ class MixedLM(base.LikelihoodModel):
     # inputs with one row for each observation, see Model._row_inputs
     _row_inputs = ("groups", "exog_re")
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if not hasattr(self.data, "variance_param_names"):
+            # Pickled by statsmodels 0.15, which labels bse_re with them now
+            self.data.variance_param_names = self.data.param_names[self.k_fe :]
+
     def __init__(
         self,
         endog,
@@ -3543,6 +3549,10 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
     statsmodels.LikelihoodModelResults
 
     """
+
+    # the values for results pickled by statsmodels 0.15, which lack them
+    _fe_nonzero = None
+    _llf_fe_fixed = None
 
     def __init__(self, model, params, cov_params):
 

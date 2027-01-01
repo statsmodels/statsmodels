@@ -2007,6 +2007,39 @@ def test_simulate_boxcox(austourists):
     assert np.all(np.abs(mean - expected) < 5)
 
 
+@pytest.mark.parametrize("random_errors", [None, "bootstrap"])
+@pytest.mark.parametrize("error", ["add", "mul"])
+def test_simulate_boxcox_zero(austourists, error, random_errors):
+    # use_boxcox=0.0 is the log. The paths were left on the log scale and the
+    # error variance was wrong
+    kwargs = dict(seasonal_periods=4, trend="add", seasonal="add")
+    # Fixed parameters, since rounding decides where the optimizer stops
+    fit_kwargs = dict(
+        smoothing_level=0.4,
+        smoothing_trend=0.1,
+        smoothing_seasonal=0.3,
+        optimized=False,
+    )
+    res = ExponentialSmoothing(austourists, use_boxcox=0.0, **kwargs).fit(**fit_kwargs)
+    log = ExponentialSmoothing(austourists, use_boxcox="log", **kwargs).fit(
+        **fit_kwargs
+    )
+    sim_kwargs = dict(repetitions=5, error=error, random_errors=random_errors)
+    sim = res.simulate(4, rng=np.random.default_rng(0), **sim_kwargs)
+    expected = log.simulate(4, rng=np.random.default_rng(0), **sim_kwargs)
+    assert_allclose(sim, expected, rtol=1e-10)
+    zero = res.simulate(4, error=error, random_errors=np.zeros((4, 1)))
+    assert_allclose(zero, res.forecast(4), rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_boxcox", [0.0, "log", 0.5, False])
+def test_summary_boxcox_flag(austourists, use_boxcox):
+    res = ExponentialSmoothing(austourists, use_boxcox=use_boxcox).fit()
+    rows = str(res.summary().tables[0]).splitlines()
+    row = next(row for row in rows if "Box-Cox:" in row)
+    assert row.split("Box-Cox:")[1].split()[0] == str(use_boxcox is not False)
+
+
 @pytest.mark.parametrize("ix", [10, 100, 1000, 2000])
 def test_forecast_index(ix):
     # GH 6549

@@ -230,6 +230,17 @@ def test_plot_acf_values(kwargs, lags, close_figures):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("lags", [10, 40])
+@pytest.mark.parametrize("missing", ["none", "drop"])
+def test_plot_acf_too_many_lags(lags, missing, close_figures):
+    # unlike acf, the plot cannot use the lags that exist
+    x = np.arange(10.0) % 3
+    with pytest.raises(ValueError, match="smaller than the number of observations"):
+        plot_acf(x, lags=lags, missing=missing)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 @pytest.mark.parametrize("zero", [True, False])
 @pytest.mark.parametrize("alpha", [0.05, None])
 def test_plot_acf_auto_ylims(zero, alpha, close_figures):

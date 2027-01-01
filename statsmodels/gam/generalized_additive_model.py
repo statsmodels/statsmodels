@@ -243,6 +243,9 @@ class GLMGamResults(GLMResults):
     penalization.
     """
 
+    # the value for results pickled by statsmodels 0.15, which lack it
+    _observed_cov = True
+
     def __init__(self, model, params, normalized_cov_params, scale, **kwds):
 
         # this is a messy way to compute edf and update scale

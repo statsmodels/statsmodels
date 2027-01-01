@@ -458,6 +458,13 @@ class SARIMAX(MLEModel):
     # Set by `fit` while it runs, see `transform_params`
     _trend_shift = None
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "_measurement_variance_param" not in state:
+            # Pickled by statsmodels 0.15, where the measurement error
+            # variance was a parameter whenever there was measurement error
+            self._measurement_variance_param = self.measurement_error
+
     def __init__(self, endog, exog=None, order=(1, 0, 0),
                  seasonal_order=(0, 0, 0, 0), trend=None,
                  measurement_error=False, time_varying_regression=False,

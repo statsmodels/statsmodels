@@ -3010,8 +3010,12 @@ def test_score_obs_fixed_params(method, approx_complex_step):
         opg = mod.opg_information_matrix(params[free])
         hessian = mod.hessian(params[free], method="opg")
     assert_allclose(actual, desired, rtol=1e-12)
-    # The score differentiates the sum of the loglikelihoods instead
-    assert_allclose(actual.sum(0), score, rtol=1e-6)
+    # The score differentiates the sum of the loglikelihoods instead. Two finite
+    # differences of different sums differ by up to about 6e-6 (relative), and
+    # which side of 1e-6 they are on depends on the platform; complex step
+    # derivatives agree to rounding. 1e-4 is the scale used below
+    rtol = 1e-4 if approx_complex_step is False else 1e-6
+    assert_allclose(actual.sum(0), score, rtol=rtol)
     assert_allclose(opg, desired_opg, rtol=1e-12)
     assert_allclose(hessian, -desired_opg, rtol=1e-12)
 
@@ -5215,7 +5219,9 @@ def _lgdp_arima():
     # maximum of the loglikelihood of this model: the growth rates as
     # fractions are in small units
     endog = np.log(macrodata.load_pandas().data["realgdp"].to_numpy())
-    return sarimax.SARIMAX(endog, order=(1, 1, 0))
+    # The default initial_variance until 0.16.0; with the variance computed
+    # from the data, whether the line search fails depends on rounding
+    return sarimax.SARIMAX(endog, order=(1, 1, 0), initial_variance=1e6)
 
 
 @pytest.mark.parametrize("converged", [True, False])
@@ -5861,8 +5867,9 @@ def test_information_matrices_kfas(case, kfas_multivariate):
         (mod.opg_information_matrix(params), "opg"),
         (mod.hessian(params, method="approx"), "hessian"),
     ]:
-        # Only one of the two derivatives of the Hessian is a complex step
-        atol = 3e-5 if name == "hessian" else 1e-6
+        # Only one of the two derivatives of the Hessian is a complex step. The
+        # rounding error of the other is up to 5e-5 in the element of exog
+        atol = 1e-4 if name == "hessian" else 1e-6
         assert_allclose(actual, desired[name].reshape(k, k, order="F"), atol=atol)
 
     if case in ("vma_exog", "sarimax"):

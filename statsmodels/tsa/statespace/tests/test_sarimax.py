@@ -3882,8 +3882,9 @@ def test_time_varying_regression_trend_start_params(hamilton_representation):
     )
     res_pd = mod_pd.fit(disp=False)
     assert_equal(list(res_pd.params.index), names)
-    # The same model as with arrays
-    assert_allclose(res_pd.params.to_numpy(), res.params, rtol=1e-8)
+    # The same model as with arrays. The estimates can differ: var.x1 is at its
+    # bound of 0, where rounding decides at which point the optimizer stops
+    assert_allclose(mod_pd.loglike(res.params), res.llf, rtol=1e-12)
     assert_allclose(res_pd.llf, res.llf, rtol=1e-10)
 
 

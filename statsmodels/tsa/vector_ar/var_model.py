@@ -752,6 +752,18 @@ class VAR(TimeSeriesModel):
     Lütkepohl (2005) New Introduction to Multiple Time Series Analysis
     """
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "_orig_exog_names" not in state:
+            # Pickled by statsmodels 0.15, where fit added the names of the
+            # exog to data.xnames, after the trend terms
+            names = None
+            if self.exog is not None:
+                names = self.data.xnames
+                if self.k_trend is not None:
+                    names = names[self.k_trend : self.k_trend + self.exog.shape[1]]
+            self._orig_exog_names = names
+
     def __init__(self, endog, exog=None, dates=None, freq=None, missing="none"):
         super().__init__(endog, exog, dates, freq, missing=missing)
         if self.endog.ndim == 1:

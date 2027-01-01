@@ -473,6 +473,9 @@ class Exchangeable(CovStruct):
        weight of the i'th observation of the data for the i'th group.
     """
 
+    # the value for objects pickled by statsmodels 0.15, which lack it
+    bias_correction = False
+
     def __init__(self, bias_correction=False):
 
         super().__init__()

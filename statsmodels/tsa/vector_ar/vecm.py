@@ -638,8 +638,9 @@ def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
         The data with presample.
     det_order : {-1, 0, 1}
         * -1 - no deterministic terms
-        * 0 - constant term
-        * 1 - linear trend
+        * 0 - constant outside the cointegration relation, for data that can
+          have a linear trend
+        * 1 - the data are detrended before the test (see Notes)
     k_ar_diff : int, nonnegative
         Number of lagged differences in the model.
     method : {"trace", "maxeig"}, optional
@@ -654,8 +655,16 @@ def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
         A :class:`CointRankResults` object containing the cointegration rank suggested
         by the test and allowing a summary to be printed.
 
+    See Also
+    --------
+    statsmodels.tsa.vector_ar.vecm.coint_johansen
+
     Notes
     -----
+    With ``det_order=1`` the rank is often too large for data with linear
+    trends. See the Notes of
+    :func:`~statsmodels.tsa.vector_ar.vecm.coint_johansen`.
+
     .. versionchanged:: 0.16.0
 
        The test statistics, and so the rank, were wrong for ``k_ar_diff=0``
@@ -710,8 +719,9 @@ def coint_johansen(endog, det_order, k_ar_diff):
         Data to test
     det_order : {-1, 0, 1}
         * -1 - no deterministic terms
-        * 0 - constant term
-        * 1 - linear trend
+        * 0 - constant outside the cointegration relation, for data that can
+          have a linear trend
+        * 1 - the data are detrended before the test (see Notes)
     k_ar_diff : int, nonnegative
         Number of lagged differences in the model.
 
@@ -732,6 +742,15 @@ def coint_johansen(endog, det_order, k_ar_diff):
     -----
     The implementation might change to make more use of the existing VECM
     framework.
+
+    With ``det_order=1`` a linear trend is removed from each series by OLS
+    before the test, which is not one of the five cases of Johansen (1995) in
+    the table of :class:`VECM`. The statistics are not the likelihood ratios of
+    ``VECM`` with ``deterministic="coli"`` or ``"colo"``, and the critical
+    values are those of ``"colo"``, a trend outside the cointegration relation.
+    For data with linear trends the test rejects a true null hypothesis too
+    often: in simulations of independent random walks with drift, 20% of the
+    time for two variables and 12% for four, at the 5% level.
 
     The eigenvalues and eigenvectors are computed from a QR decomposition and
     a singular value decomposition using the algorithm of [2]_, which avoids
