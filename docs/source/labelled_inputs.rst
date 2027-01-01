@@ -41,7 +41,10 @@ of its data.
   labels, counts as no labels: it is paired by position. The exception is a
   default index next to the labels ``0, 1, ..., n - 1`` in another order, for
   example after ``DataFrame.sample`` or ``sort_values``; these are the same
-  labels, and they are matched.
+  labels, and they are matched. The ``endog`` and ``exog`` of a model also give
+  a ``ValueWarning`` if one has a default index and the other the index
+  ``k, k + 1, ..., k + n - 1`` that overlaps it, such as 1, ..., n after
+  ``diff().dropna()``, since their rows may be shifted against each other.
 * **Arrays, lists and scalars** have no labels and are paired by position.
 * **Duplicate labels** are fine if they are the same in all inputs. Labels
   that would have to be reordered with duplicates raise a ``ValueError``.
