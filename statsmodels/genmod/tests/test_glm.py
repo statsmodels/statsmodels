@@ -5770,6 +5770,76 @@ def test_canonical_link(family, link, canonical):
     assert mod._canonical_link() is canonical
 
 
+class _SquaredBinomialVariance(sm.families.varfuncs.VarianceFunction):
+    """mu**2 * (1 - mu)**2, the variance of the quasi-binomial example"""
+
+    def __call__(self, mu):
+        return mu**2 * (1 - mu) ** 2
+
+
+@pytest.mark.parametrize(
+    "family, variance, canonical",
+    [
+        ("Binomial", _SquaredBinomialVariance(), False),
+        ("Binomial", sm.families.varfuncs.Binomial(), True),
+        ("Poisson", sm.families.varfuncs.mu_squared, False),
+        ("Poisson", sm.families.varfuncs.Power(power=1), True),
+        ("Gaussian", sm.families.varfuncs.mu, False),
+        ("Gamma", sm.families.varfuncs.mu, False),
+        ("InverseGaussian", sm.families.varfuncs.mu_squared, False),
+    ],
+)
+def test_canonical_link_replaced_variance(family, variance, canonical):
+    fam = getattr(sm.families, family)()
+    fam.variance = variance
+    mod = GLM(np.ones(5), np.ones((5, 1)), family=fam)
+    assert mod._canonical_link() is canonical
+
+
+# R 4.6.2, glm.control(epsilon=1e-15, maxit=500), for x = seq(-2, 2,
+# length.out=20):
+# binomial: family=quasi(link="logit", variance=list(varfun=function(mu)
+#     mu^2*(1-mu)^2, dev.resids=function(y, mu, wt)
+#     wt*(y-mu)^2/(mu^2*(1-mu)^2), ...))
+# poisson: family=quasi(link="log", variance="mu^2")
+# proportions in percent
+_PERCENT = "1 4 2 10 3 30 8 12 45 20 65 25 55 90 60 97 75 99 85 98"
+
+REPLACED_VARIANCE_CASES = {
+    "binomial": (
+        sm.families.Binomial,
+        _SquaredBinomialVariance(),
+        np.array(_PERCENT.split(), dtype=float) / 100,
+        [-0.430848386085, 1.687326549558],
+        [0.207574845998, 0.170990707468],
+    ),
+    "poisson": (
+        sm.families.Poisson,
+        sm.families.varfuncs.mu_squared,
+        [0, 1, 0, 0, 2, 0, 1, 5, 0, 2, 1, 7, 2, 0, 9, 3, 2, 14, 4, 6],
+        [0.710535640675, 0.805581370471],
+        [0.254341551500, 0.209514990221],
+    ),
+}
+
+
+@pytest.mark.parametrize("method", ["IRLS", "newton"])
+@pytest.mark.parametrize("case", REPLACED_VARIANCE_CASES)
+def test_replaced_variance_function_converges(case, method):
+    # The step halving took the link for canonical although the variance
+    # function was replaced, and the fit did not converge.
+    cls, variance, endog, params, bse = REPLACED_VARIANCE_CASES[case]
+    family = cls()
+    family.variance = variance
+    exog = add_constant(np.linspace(-2, 2, 20))
+    res = GLM(endog, exog, family=family).fit(method=method, disp=0, scale="x2")
+    assert res.converged
+    assert_allclose(res.params, params, rtol=1e-7)
+    if method == "IRLS":
+        # newton uses the observed Hessian, which differs from R
+        assert_allclose(res.bse, bse, rtol=1e-6)
+
+
 def _irls_wiring_data(family, seed=20261117):
     rng = np.random.default_rng(seed)
     exog = add_constant(rng.uniform(0.5, 1.5, size=(200, 2)))

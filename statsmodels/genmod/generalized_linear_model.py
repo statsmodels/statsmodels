@@ -1200,7 +1200,13 @@ class GLM(base.LikelihoodModel):
         return True
 
     def _canonical_link(self):
-        """True if the link of the family is its canonical link"""
+        """
+        True if the link of the family is canonical for its variance function
+
+        The variance function of a family instance can be replaced. The link
+        is then not canonical, IRLS is not Newton's method for the deviance and
+        a step that increases the deviance is not halved.
+        """
         family = self.family
         link = family.link
         links = families.links
@@ -1226,10 +1232,14 @@ class GLM(base.LikelihoodModel):
         link_class = next((c for c in type(link).__mro__ if c in known), None)
         for fam, lnk in canonical:
             if isinstance(family, fam) and link_class is lnk:
-                if lnk is links.NegativeBinomial:
-                    # the link is only canonical for the alpha of the family
-                    return bool(np.array_equal(link.alpha, family.alpha))
-                return True
+                # For a canonical link, link.deriv(mu) * variance(mu) does not
+                # depend on mu. This is not the case for a replaced variance
+                # function, or if the alpha of the link and of the negative
+                # binomial family differ. One value for each observation, since
+                # a variance function can use data of the observations.
+                mu = np.linspace(0.2, 0.8, self.exog.shape[0])
+                product = link.deriv(mu) * family.variance(mu)
+                return bool(np.allclose(product, product[0], atol=0))
         return False
 
     def _halve_irls_step(
@@ -1818,12 +1828,13 @@ class GLM(base.LikelihoodModel):
             Newton's method that gives a log-likelihood that is not finite or
             lower. The default is True, which halves such a step up to 30
             times, if the link is the canonical link of the family. For the
-            other links the default is ``"finite"``, which halves only a step
+            other links, and if the variance function of the family is
+            replaced, the default is ``"finite"``, which halves only a step
             that gives a log-likelihood that is not finite. A step that gives
-            a lower log-likelihood is kept for these links, since for some of
-            them, for example the square root link, the score and the Hessian
-            are not the derivatives of the log-likelihood where the linear
-            predictor is negative. False takes the full step. See Notes of
+            a lower log-likelihood is kept in these cases, since the score and
+            the Hessian need not be the derivatives of the log-likelihood,
+            for example with the square root link where the linear predictor
+            is negative. False takes the full step. See Notes of
             `LikelihoodModel.fit`.
 
             .. versionadded:: 0.16.0
