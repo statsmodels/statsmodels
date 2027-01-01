@@ -1800,6 +1800,8 @@ Time series
   for now.
   :pr:`10309`, :pr:`10359`, :pr:`10323`, :pr:`10305`, :pr:`10304`
 - The smoothing and damping parameters of ``ExponentialSmoothing.fit`` have to
-  be in [0, 1]. :pr:`10387`
+  be in [0, 1]. For a model without trend and seasonal components, a
+  ``smoothing_level`` between 1 and 2 warns with a ``FutureWarning`` for now
+  and will raise in statsmodels 0.18. :pr:`10387`
 
 .. include:: _upcoming_changes.rst
