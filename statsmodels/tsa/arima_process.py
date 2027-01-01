@@ -974,7 +974,9 @@ def deconvolve(num, den, n=None):
     return quot, rem
 
 
-def _arma_lags_method_doc(func, name, description, changes=(), keep=()):
+def _arma_lags_method_doc(
+    func, name, description, changes=(), keep=(), deprecated=None
+):
     """
     Build the docstring of an ArmaProcess method from a module level function
 
@@ -992,6 +994,8 @@ def _arma_lags_method_doc(func, name, description, changes=(), keep=()):
     keep : sequence of str, optional
         The parameters of func that the method also takes. They are
         documented after the parameter, as in func.
+    deprecated : str, optional
+        The text of a deprecated note of the parameter.
 
     Returns
     -------
@@ -1022,6 +1026,14 @@ def _arma_lags_method_doc(func, name, description, changes=(), keep=()):
         subsequent_indent="    ",
     )
     desc += ["", ".. versionchanged:: 0.16.0", "", *note]
+    if deprecated is not None:
+        note = textwrap.wrap(
+            deprecated,
+            width=72,
+            initial_indent="    ",
+            subsequent_indent="    ",
+        )
+        desc += ["", ".. deprecated:: 0.16.0", "", *note]
     params = [Parameter(name, "int, optional", desc)]
     params += [param for param in ds._ds["Parameters"] if param.name in keep]
     ds.replace_block("Parameters", params)
@@ -1362,10 +1374,31 @@ class ArmaProcess:
             "The number of frequencies, equally spaced on [0, pi), at which the "
             "periodogram is computed.",
             keep=["normalization"],
+            deprecated="A list, a tuple or a float that is not an integer is "
+            "used as the frequencies, with a FutureWarning. It will raise a "
+            "TypeError in statsmodels 0.18. Use arma_periodogram with worN "
+            "for given frequencies.",
         )
     )
     def periodogram(self, nobs=None, *, normalization=None):
-        nobs = self._check_lags(nobs, "nobs")
+        # A list, a tuple or a float that is not an integer was passed on to
+        # freqz as the frequencies
+        if (
+            isinstance(nobs, (list, tuple, float, np.floating))
+            and np.size(nobs) > 0
+            and np.all(np.isfinite(nobs))
+            and (isinstance(nobs, (list, tuple)) or nobs % 1 != 0)
+        ):
+            warnings.warn(
+                "Passing frequencies as nobs is deprecated and will raise a "
+                "TypeError in statsmodels 0.18. The periodogram is computed at "
+                "these frequencies. Use arma_periodogram(ar, ma, "
+                "worN=frequencies) instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+        else:
+            nobs = self._check_lags(nobs, "nobs")
         normalization = _periodogram_normalization(
             normalization, "ArmaProcess.periodogram"
         )

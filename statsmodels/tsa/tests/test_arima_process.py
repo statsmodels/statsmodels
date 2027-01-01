@@ -500,9 +500,15 @@ class TestArmaProcess:
         for value in (7, np.int64(7), 7.0):
             res = np.asarray(getattr(process, method)(value, **kwargs))
             assert_allclose(res, default, rtol=1e-15)
-        for value in (7.5, True):
+        # A float that is not an integer is a frequency in periodogram, see
+        # test_periodogram_frequencies_as_nobs
+        if method != "periodogram":
             with pytest.raises(TypeError, match="must be integer_like"):
-                getattr(process, method)(value, **kwargs)
+                getattr(process, method)(7.5, **kwargs)
+        # A bool is still used as 0 or 1
+        with pytest.warns(FutureWarning, match="of type bool is deprecated"):
+            res = np.asarray(getattr(process, method)(True, **kwargs))
+        assert_allclose(res, np.asarray(getattr(process, method)(1, **kwargs)))
 
     def test_lags_one(self):
         # One value, against the closed forms of an ARMA(1, 1) with unit
@@ -826,9 +832,12 @@ def test_arma_functions_lags_integer_like(func, name):
     expected = func(ar, ma, **{name: 7})
     for value in (np.int64(7), 7.0):
         assert_allclose(func(ar, ma, **{name: value}), expected, rtol=1e-15)
-    for value in (7.5, True):
-        with pytest.raises(TypeError, match="must be integer_like"):
-            func(ar, ma, **{name: value})
+    with pytest.raises(TypeError, match="must be integer_like"):
+        func(ar, ma, **{name: 7.5})
+    # A bool is still used as 0 or 1
+    with pytest.warns(FutureWarning, match="of type bool is deprecated"):
+        res = func(ar, ma, **{name: True})
+    assert_allclose(res, [1.0], rtol=1e-15)
 
 
 def test_arma_acovf_negative_sigma2():
@@ -910,6 +919,33 @@ def test_lag_polynomial_identities():
     assert_allclose(process.ma, [1.0, 0.2], rtol=1e-15)
     assert process.isstationary
     assert process.isinvertible
+
+
+@pytest.mark.parametrize(
+    "frequencies",
+    [[0.5, 1.0], (0.0, 0.5, 3.0), 3.5, np.float64(0.25)],
+    ids=["list", "tuple", "float", "float64"],
+)
+def test_periodogram_frequencies_as_nobs(frequencies):
+    # nobs was passed to freqz, which computes at the given frequencies
+    phi, theta = 0.5, 0.4
+    process = ArmaProcess([1.0, -phi], [1.0, theta])
+    with pytest.warns(FutureWarning, match="Passing frequencies as nobs"):
+        freq, sd = process.periodogram(frequencies, normalization="2pi")
+    w = np.atleast_1d(frequencies)
+    num = 1 + 2 * theta * np.cos(w) + theta**2
+    den = 1 - 2 * phi * np.cos(w) + phi**2
+    assert_allclose(freq, w, rtol=1e-15)
+    assert_allclose(sd, num / den / (2 * np.pi), rtol=1e-12)
+
+
+@pytest.mark.parametrize("frequencies", [[], [0.5, np.nan], np.nan, np.array([0.5])])
+def test_periodogram_nobs_not_frequencies(frequencies):
+    # These did not give the periodogram at the requested frequencies, or
+    # raised
+    process = ArmaProcess([1.0, -0.5], [1.0, 0.4])
+    with pytest.raises(TypeError, match="nobs must be integer_like"):
+        process.periodogram(frequencies, normalization="2pi")
 
 
 def test_arma_periodogram_closed_form():
