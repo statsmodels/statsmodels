@@ -6582,3 +6582,17 @@ def test_arma_order_select_ic_r_reference(r_results, macro, trend):
         if trend == "c":
             order = np.unravel_index(expected.argmin(), expected.shape)
             assert res[f"{name}_min_order"] == order
+
+
+@pytest.mark.parametrize("name", ["mse", "mae", "sse"])
+def test_arma_order_select_ic_error_measures(name):
+    # Error measures of the fitted models are accepted for now
+    from statsmodels.tsa.arima.model import ARIMA
+
+    y = np.random.default_rng(20261127).standard_normal(100)
+    with pytest.warns(FutureWarning, match="in ic is deprecated"):
+        res = arma_order_select_ic(y, max_ar=2, max_ma=0, ic=name, trend="n")
+    fits = [ARIMA(y, order=(p, 0, 0), trend="n").fit() for p in range(3)]
+    expected = np.array([getattr(fit, name) for fit in fits])
+    assert_allclose(res[name][0], expected, rtol=1e-10)
+    assert res[f"{name}_min_order"] == (np.argmin(expected), 0)
