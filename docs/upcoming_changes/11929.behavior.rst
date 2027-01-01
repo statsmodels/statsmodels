@@ -4,4 +4,8 @@
   per observation and non-reference category, and returned the stacked
   probabilities of those categories. Use ``fittedvalues`` for the stacked
   fitted probabilities. ``fittedvalues``, ``resid``, ``get_prediction`` and
-  ``get_margeff`` are unchanged. :issue:`11928`, :pr:`11929`
+  ``get_margeff`` are unchanged. The arguments of the old ``predict`` (the
+  expanded design as ``exog``, ``which="var_unscaled"``, and an ``offset`` with
+  one value per row of that design, or one value in an array) still give the
+  stacked values, with a ``FutureWarning``, and will raise a ``ValueError`` in
+  statsmodels 0.18. :issue:`11928`, :pr:`11929`

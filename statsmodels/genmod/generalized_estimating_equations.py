@@ -797,6 +797,44 @@ def _check_args(endog, exog, groups, time, offset, exposure):
         raise ValueError("'exposure' and 'endog' should have the same size")
 
 
+def _time_with_two_dims(time):
+    """
+    A time with shape (nobs, 1, 1, ...) as a column, with a FutureWarning.
+    """
+    if np.ndim(time) <= 2 or np.shape(time)[1:] != (1,) * (np.ndim(time) - 1):
+        return time
+    warnings.warn(
+        "Passing time with more than 2 dimensions is deprecated and will raise "
+        "a ValueError in statsmodels 0.18. The trailing dimensions of length 1 "
+        "are dropped. Pass time with one or two dimensions.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+    return np.reshape(time, (-1, 1))
+
+
+def _drop_unit_weights(weights):
+    """
+    None for a scalar or 2d weights of ones, with a FutureWarning.
+
+    OrdinalGEE and NominalGEE ignored weights, which is right for these. Other
+    values are returned unchanged.
+    """
+    if weights is None or np.squeeze(weights).ndim == 1:
+        return weights
+    if not np.all(np.asarray(weights) == 1):
+        return weights
+    warnings.warn(
+        "Passing weights of ones that are not a 1d array is deprecated and will "
+        "raise a ValueError in statsmodels 0.18. The weights are ignored, which "
+        "gives the unweighted fit. Pass weights=None or one weight for each "
+        "observation.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+    return None
+
+
 class GEE(GLM):
 
     # inputs with one row for each observation, see Model._row_inputs
@@ -822,6 +860,13 @@ class GEE(GLM):
        ``time`` can have several columns, as documented, and an ``offset``
        or ``exposure`` with one column, such as ``df[["off"]]``, is used as
        a 1d array. Both raised a ``ValueError``.
+
+    .. deprecated:: 0.16.0
+
+       A ``time`` with more than two dimensions, whose trailing dimensions
+       have length 1, gives a ``FutureWarning`` and the trailing dimensions
+       are dropped. It will raise a ``ValueError`` after statsmodels 0.18 is
+       released.
 """,
         }
     )
@@ -882,6 +927,7 @@ class GEE(GLM):
 
         groups = np.asarray(groups)  # in case groups is pandas
         # keep the dtype of time, Unstructured needs integer times
+        time = _time_with_two_dims(time)
         time = array_like(
             time, "time", dtype=None, maxdim=2, optional=True, allow_complex=False
         )
@@ -3608,6 +3654,61 @@ class _MulticategoryGEE:
         )
         return params, exog, offset
 
+    def _predict_stacked(self, params, exog, exposure, offset, which):
+        """
+        The stacked predictions of statsmodels 0.15, with a FutureWarning.
+
+        predict was GLM.predict of the design with ``ncut`` rows per
+        observation. Returns None unless the arguments are those of that
+        predict.
+        """
+        ncut = self.ncut
+        k_exog = np.shape(self.exog_orig)[1]
+        stacked_offset = False
+        if exog is None and offset is not None and np.ndim(offset) == 1:
+            # one value for each row of the expanded design, or one for all
+            nrows = self.exog.shape[0]
+            stacked_offset = len(offset) in (1, nrows) and len(offset) != nrows // ncut
+
+        use_exposure = exposure is not None and isinstance(self.family.link, Log)
+        if exog is not None:
+            if not self._is_expanded_exog(exog, which):
+                return None
+            what, instead = (
+                "the design matrix with ncut rows per observation as exog",
+                f"Pass exog with one row per observation and {k_exog} columns.",
+            )
+        elif which == "var_unscaled":
+            what, instead = (
+                "which='var_unscaled'",
+                "Compute p * (1 - p) from the probabilities p that predict returns.",
+            )
+        elif stacked_offset:
+            what, instead = (
+                "an offset with one value for each row of the expanded design",
+                "Pass a scalar or one value per observation.",
+            )
+        elif use_exposure:
+            what, instead = "exposure", "Pass offset=np.log(exposure)."
+        else:
+            return None
+
+        warnings.warn(
+            f"Passing {what} to predict is deprecated and will raise a "
+            "ValueError in statsmodels 0.18. The values of the indicators of "
+            f"the expanded design are returned as a 1d array. {instead}",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return GLM.predict(
+            self,
+            params,
+            exog=exog,
+            exposure=exposure,
+            offset=offset,
+            which=which,
+        )
+
     def _margeff_exog(self):
         # A binary response has one indicator row per observation, and its
         # marginal effects are those of the mean of the expanded design, as
@@ -3674,6 +3775,14 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
        parameters have one decimal, or as many as are needed to tell them
        apart. With one decimal, values such as 1.0 and 1.04 gave the same
        name.
+
+    .. deprecated:: 0.16.0
+
+       A ``time`` with more than two dimensions, whose trailing dimensions
+       have length 1, and ``weights`` of ones that are not a 1d array give a
+       ``FutureWarning``. The trailing dimensions are dropped and the weights
+       are ignored. They will raise a ``ValueError`` after statsmodels 0.18
+       is released.
 """,
         }
     )
@@ -3713,6 +3822,7 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         groups, time = extras["groups"], extras["time"]
         offset, weights = extras["offset"], extras["weights"]
         dep_data = extras["dep_data"]
+        weights = _drop_unit_weights(weights)
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
         # An offset with one column, such as df[["off"]], is used as a 1d
@@ -3809,6 +3919,7 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         else:
             self.offset_orig = None
             offset = np.zeros(len(endog))
+        time = _time_with_two_dims(time)
         if time is not None:
             self.time_orig = time.copy()
         else:
@@ -3867,6 +3978,21 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
 
         return endog_out, exog_out, groups_out, time_out, offset_out
 
+    def _is_expanded_exog(self, exog, which):
+        # Whether exog has the columns of the expanded design: an indicator of
+        # one of the thresholds, followed by the covariates
+        ncut = self.ncut
+        k_exog = np.shape(self.exog_orig)[1]
+        exog = np.asarray(exog)
+        if exog.ndim == 1 and k_exog > 1:
+            exog = exog[None, :]
+        if exog.ndim != 2 or exog.shape[1] != ncut + k_exog:
+            return False
+        icept = exog[:, :ncut]
+        return bool(
+            np.all((icept == 0) | (icept == 1)) and np.all((icept == 1).sum(1) == 1)
+        )
+
     def predict(self, params, exog=None, exposure=None, offset=None, which="mean"):
         """
         Return the predicted category probabilities or linear predictors.
@@ -3879,6 +4005,15 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
            design matrix with ``ncut`` indicator rows per observation, and
            it returned the probabilities ``P(y > c)`` of the thresholds
            ``c``, stacked into a 1d array.
+
+        .. deprecated:: 0.16.0
+
+           The arguments of the old ``predict`` give its 1d array with a
+           ``FutureWarning``: the design matrix with ``ncut`` rows per
+           observation as ``exog``, ``which="var_unscaled"``, an ``offset``
+           with one value per row of that design, or one value in an array,
+           and ``exposure`` with the log link. They will raise a
+           ``ValueError`` after statsmodels 0.18 is released.
 
         Parameters
         ----------
@@ -3948,6 +4083,9 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         predicted probabilities are those of ``OrderedModel`` with
         ``distr="logit"``.
         """
+        stacked = self._predict_stacked(params, exog, exposure, offset, which)
+        if stacked is not None:
+            return stacked
         which = string_like(which, "which", options=("mean", "linear"), lower=False)
         if exposure is not None:
             raise ValueError("exposure can only be used with the log link function")
@@ -4366,6 +4504,14 @@ _gee_nominal_notes = (
        Complex ``exog`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+    .. deprecated:: 0.16.0
+
+       A ``time`` with more than two dimensions, whose trailing dimensions
+       have length 1, and ``weights`` of ones that are not a 1d array give a
+       ``FutureWarning``. The trailing dimensions are dropped and the weights
+       are ignored. They will raise a ``ValueError`` after statsmodels 0.18
+       is released.
 """
 )
 
@@ -4418,6 +4564,7 @@ class NominalGEE(_MulticategoryGEE, GEE):
         groups, time = extras["groups"], extras["time"]
         offset, weights = extras["offset"], extras["weights"]
         dep_data = extras["dep_data"]
+        weights = _drop_unit_weights(weights)
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
         # An offset with one column, such as df[["off"]], is used as a 1d
@@ -4525,6 +4672,7 @@ class NominalGEE(_MulticategoryGEE, GEE):
         else:
             self.offset_orig = None
             offset = np.zeros(len(endog))
+        time = _time_with_two_dims(time)
         if time is not None:
             self.time_orig = time.copy()
         else:
@@ -4585,6 +4733,25 @@ class NominalGEE(_MulticategoryGEE, GEE):
     # confidence interval is not a transformation of that of a linear predictor
     _use_endpoint = False
 
+    def _is_expanded_exog(self, exog, which):
+        # Whether exog has the columns of the expanded design: ncut rows for
+        # each observation, with its covariates in the block of the category of
+        # the row and zeros elsewhere
+        ncut = self.ncut
+        k_exog = np.shape(self.exog_orig)[1]
+        exog = np.asarray(exog)
+        if exog.ndim != 2 or exog.shape[1] != ncut * k_exog or exog.shape[0] % ncut:
+            return False
+        # with two categories it is the design used to create the model, which
+        # predict takes for all statistics but which="var_unscaled"
+        if ncut == 1 and which != "var_unscaled":
+            return False
+        blocks = exog.reshape(-1, ncut, ncut, k_exog)
+        # the covariates of the observations, from the row of the first category
+        values = blocks[:, 0, 0]
+        expected = np.eye(ncut)[None, :, :, None] * values[:, None, None, :]
+        return np.array_equal(blocks, expected)
+
     def predict(self, params, exog=None, exposure=None, offset=None, which="mean"):
         """
         Return the predicted category probabilities or linear predictors.
@@ -4597,6 +4764,15 @@ class NominalGEE(_MulticategoryGEE, GEE):
            design matrix with ``ncut`` indicator rows per observation, and
            it returned the probabilities of the categories other than the
            largest one, stacked into a 1d array.
+
+        .. deprecated:: 0.16.0
+
+           The arguments of the old ``predict`` give its 1d array with a
+           ``FutureWarning``: the design matrix with ``ncut`` rows per
+           observation as ``exog``, ``which="var_unscaled"``, and an
+           ``offset`` with one value per row of that design, or one value in
+           an array. They will raise a ``ValueError`` after statsmodels 0.18
+           is released.
 
         Parameters
         ----------
@@ -4633,6 +4809,9 @@ class NominalGEE(_MulticategoryGEE, GEE):
             category, is the last column. With ``which="linear"``, an
             array of shape ``(nobs, ncut)``.
         """
+        stacked = self._predict_stacked(params, exog, exposure, offset, which)
+        if stacked is not None:
+            return stacked
         which = string_like(which, "which", options=("mean", "linear"), lower=False)
         if exposure is not None:
             raise ValueError("exposure can only be used with the log link function")
