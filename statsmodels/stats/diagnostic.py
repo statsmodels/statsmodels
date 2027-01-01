@@ -58,12 +58,14 @@ from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.tsatools import lagmat
 
 __all__ = [
+    "EscancianoLobatoResult",
     "GoldfeldQuandtResult",
     "LMTestResult",
     "NonNestedTestResult",
     "PesaranTimmermannResult",
     "VuongTestResult",
     "acorr_breusch_godfrey",
+    "acorr_escanciano_lobato",
     "acorr_ljungbox",
     "acorr_lm",
     "anderson_statistic",
@@ -1075,6 +1077,8 @@ def acorr_ljungbox(
         Regression model fitting.
     statsmodels.regression.linear_model.RegressionResults
         Results from linear regression models.
+    statsmodels.stats.diagnostic.acorr_escanciano_lobato
+        Test with a data-driven number of lags that is robust to ARCH effects.
     statsmodels.stats.stattools.q_stat
         Ljung-Box test statistic computed from estimated
         autocorrelations.
@@ -1093,7 +1097,8 @@ def acorr_ljungbox(
     The p-values are the usual ones for a fixed number of lags and ignore that
     it was chosen with the same data. The test in [2]_ uses autocorrelations
     that are robust to ARCH effects and a chi-square distribution with one
-    degree of freedom.
+    degree of freedom, see
+    :func:`~statsmodels.stats.diagnostic.acorr_escanciano_lobato`.
 
     References
     ----------
@@ -1238,6 +1243,126 @@ def acorr_ljungbox(
             "bp_pvalue": pvalbp,
         },
         index=lags,
+    )
+
+
+class EscancianoLobatoResult(NamedTuple):
+    """
+    Result of :func:`acorr_escanciano_lobato`.
+
+    Parameters
+    ----------
+    statistic : float
+        The test statistic.
+    pvalue : float
+        The p-value from the chi-square distribution with one degree of freedom.
+    lags : int
+        The number of autocorrelations in the statistic.
+    """
+
+    statistic: float
+    pvalue: float
+    lags: int
+
+
+@_returns_python_scalars
+def acorr_escanciano_lobato(x, maxlag=None):
+    """
+    Escanciano-Lobato automatic portmanteau test for autocorrelation
+
+    The number of lags is chosen from the data, and the test is robust to
+    conditional heteroskedasticity, such as ARCH effects.
+
+    Parameters
+    ----------
+    x : array_like
+        The data series, 1-d. The data is demeaned before the test statistic is
+        computed.
+    maxlag : int, optional
+        The largest number of lags that can be chosen, at least 1 and smaller
+        than nobs, the number of observations. Default is min(10, nobs // 5).
+
+    Returns
+    -------
+    EscancianoLobatoResult
+        A result object with fields:
+
+        statistic : float
+            The test statistic.
+        pvalue : float
+            The p-value from the chi-square distribution with one degree of
+            freedom.
+        lags : int
+            The number of autocorrelations in the statistic.
+
+    See Also
+    --------
+    statsmodels.stats.diagnostic.acorr_ljungbox
+        Ljung-Box test for given numbers of lags.
+
+    Notes
+    -----
+    The null hypothesis is that x is not autocorrelated. The statistic for p
+    lags is
+
+    .. math::
+
+        Q_p = n \\sum_{j=1}^p \\tilde\\rho_j^2,
+        \\quad \\tilde\\rho_j^2 = \\hat\\gamma_j^2 / \\hat\\tau_j
+
+    where :math:`\\hat\\gamma_j` is the autocovariance at lag j and
+    :math:`\\hat\\tau_j` is the mean of the products of the squared deviations
+    from the mean that are j observations apart. The number of lags maximizes
+    :math:`Q_p` minus a penalty, which is :math:`p \\log n` if all
+    :math:`\\sqrt{n} |\\tilde\\rho_j|` are at most :math:`\\sqrt{2.4 \\log n}`, and
+    :math:`2 p` otherwise. In large samples one lag is chosen under the null
+    hypothesis, so that the distribution has one degree of freedom.
+
+    The distribution is for an observed series. It does not take into account
+    that residuals depend on estimated parameters.
+
+    .. versionadded:: 0.16.0
+
+    References
+    ----------
+    .. [1] Escanciano, J. C. and Lobato, I. N. 2009. "An automatic Portmanteau
+          test for serial correlation." Journal of Econometrics, 151(2),
+          140-149.
+
+    Examples
+    --------
+    >>> import statsmodels.api as sm
+    >>> data = sm.datasets.macrodata.load_pandas().data
+    >>> change = data["infl"].diff().dropna()
+    >>> res = sm.stats.acorr_escanciano_lobato(change)
+    >>> res.lags
+    1
+    >>> round(res.pvalue, 5)
+    0.00039
+    """
+    x = array_like(x, "x")
+    nobs = x.shape[0]
+    maxlag = int_like(maxlag, "maxlag", optional=True)
+    if maxlag is None:
+        maxlag = min(10, nobs // 5)
+    if not 1 <= maxlag < nobs:
+        raise ValueError(
+            "maxlag must be at least 1 and smaller than the number of "
+            f"observations, got maxlag={maxlag} (nobs={nobs})"
+        )
+    x = x - x.mean()
+    x2 = x**2
+    lags = np.arange(1, maxlag + 1)
+    autocov = np.array([x[j:] @ x[:-j] for j in lags]) / nobs
+    tau = np.array([x2[j:] @ x2[:-j] for j in lags]) / (nobs - lags)
+    # squared autocorrelations, robust to conditional heteroskedasticity
+    rho2 = autocov**2 / tau
+    penalty = np.log(nobs) if nobs * rho2.max() <= 2.4 * np.log(nobs) else 2
+    statistics = nobs * np.cumsum(rho2)
+    selected = np.argmax(statistics - penalty * lags)
+    statistic = statistics[selected]
+    return EscancianoLobatoResult(
+        statistic, stats.chi2.sf(statistic, 1), int(lags[selected])
     )
 
 

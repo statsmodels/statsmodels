@@ -2074,6 +2074,72 @@ def test_ljungbox_auto_lag_threshold_excludes_lag_zero():
     assert smsdia.acorr_ljungbox(data, auto_lag=True).shape[0] == 1
 
 
+def _escanciano_lobato_data(name):
+    if name == "sunspots":
+        return np.diff(sunspots.load_pandas().data["SUNACTIVITY"])
+    elif name == "ma7":
+        e = np.random.RandomState(20090151).standard_normal(307)
+        return e[7:] + 0.6 * e[:-7]
+    data = macrodata.load_pandas().data
+    if name == "gdp":
+        return 400 * np.diff(np.log(data["realgdp"]))
+    return np.diff(data["infl"])
+
+
+@pytest.mark.parametrize(
+    "name, maxlag, statistic, pvalue",
+    [
+        ("gdp", 5, 21.8304043299, 2.97842845604e-06),
+        ("gdp", 10, 21.8304043299, 2.97842845604e-06),
+        ("gdp", 20, 21.8304043299, 2.97842845604e-06),
+        ("infl", 5, 12.5747624016, 0.000390990949014),
+        ("infl", 10, 12.5747624016, 0.000390990949014),
+        ("infl", 20, 12.5747624016, 0.000390990949014),
+        ("ma7", 5, 3.45849850248, 0.0629274335071),
+        ("ma7", 10, 43.2851938037, 4.73150322679e-11),
+        ("ma7", 20, 43.2851938037, 4.73150322679e-11),
+        ("sunspots", 5, 172.28816569, 2.34113973666e-39),
+        ("sunspots", 10, 321.694803526, 6.19069400764e-72),
+        ("sunspots", 20, 544.167867255, 2.33737379344e-120),
+    ],
+)
+def test_escanciano_lobato_r(name, maxlag, statistic, pvalue):
+    # Auto.Q(x, lags=maxlag) of the R package vrtest 1.0, and
+    # pchisq(Stat, 1, lower.tail=FALSE)
+    x = _escanciano_lobato_data(name)
+    res = smsdia.acorr_escanciano_lobato(x, maxlag=maxlag)
+    assert_allclose(res.statistic, statistic, rtol=1e-9)
+    assert_allclose(res.pvalue, pvalue, rtol=1e-9)
+    if maxlag == 10:
+        assert smsdia.acorr_escanciano_lobato(x) == res
+        assert smsdia.acorr_escanciano_lobato(pd.Series(x)) == res
+    # Auto.Q does not return the number of lags. The autocorrelation of the
+    # MA(7) is at lag 7.
+    if name == "ma7":
+        assert res.lags == (1 if maxlag == 5 else 7)
+
+
+def test_escanciano_lobato_size_arch():
+    # No autocorrelation, but ARCH effects. The Ljung-Box test with an automatic
+    # lag rejects more than 20% of the samples at the 5% level. 1000 samples
+    # give a standard error of 0.7%.
+    rng = np.random.default_rng(20270101)
+    e = rng.standard_normal((350, 1000))
+    x = np.zeros_like(e)
+    x[0] = e[0]
+    for t in range(1, 350):
+        x[t] = np.sqrt(0.5 + 0.5 * x[t - 1] ** 2) * e[t]
+    pvalues = [smsdia.acorr_escanciano_lobato(col).pvalue for col in x[50:].T]
+    assert 0.03 < np.mean(np.array(pvalues) < 0.05) < 0.085
+
+
+@pytest.mark.parametrize("maxlag", [0, -1, 50])
+def test_escanciano_lobato_invalid_maxlag(maxlag):
+    x = np.random.default_rng(0).standard_normal(50)
+    with pytest.raises(ValueError, match="maxlag must be at least 1"):
+        smsdia.acorr_escanciano_lobato(x, maxlag=maxlag)
+
+
 def test_ljungbox_auto_lag_boxpierce():
     # With boxpierce=True the automatic lag maximises the penalised Box-Pierce
     # statistic n * sum(rho_j ** 2) of Escanciano and Lobato (2009) instead of
