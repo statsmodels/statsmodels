@@ -775,11 +775,10 @@ class TBATS(MLEModel):
         # equally well: no Box-Cox transformation, a level that is the last
         # observation, no other changes of the states and no errors
         params = np.zeros(len(self.param_names))
-        if self.box_cox:
-            params[0] = np.clip(1.0, *self.box_cox_bounds)
-        params[self.param_names.index("alpha")] = 1.0
-        if self.damped_trend:
-            params[self.param_names.index("phi")] = _PHI_BOUNDS[1]
+        slices = self._param_slices
+        params[slices["lambda"]] = np.clip(1.0, *self.box_cox_bounds)
+        params[slices["alpha"]] = 1.0
+        params[slices["phi"]] = _PHI_BOUNDS[1]
         fixed = ()
         if self._has_fixed_params:
             fixed = self._fixed_params
