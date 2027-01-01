@@ -267,7 +267,7 @@ def test_cov_kwds_groups_3d_deprecated(model_name):
     assert res.df_resid_inference == N_GROUPS - 1
 
 
-@pytest.mark.parametrize("model_name", ["GLM", "Logit"])
+@pytest.mark.parametrize("model_name", ["OLS", "GLM", "Logit"])
 @pytest.mark.parametrize(
     "cov_type, name, extra",
     [

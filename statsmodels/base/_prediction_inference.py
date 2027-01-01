@@ -15,7 +15,7 @@ from statsmodels.base.model import (
     _exog_is_one_column,
     _exog_row_labels,
 )
-from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools._validation import array_like, float_like, string_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
@@ -480,8 +480,8 @@ class PredictionResultsMean(PredictionResultsBase):
 
             .. deprecated:: 0.16.0
 
-               0, 1 and an array with one level for each prediction are
-               deprecated and will raise in 0.18.
+               An array with one level for each prediction is deprecated and
+               will raise a TypeError in 0.18.
         kwds : extra keyword arguments
             Currently ignored, only for compatibility, consistent signature.
 
@@ -494,7 +494,12 @@ class PredictionResultsMean(PredictionResultsBase):
         method = string_like(
             method, "method", options=("endpoint", "delta"), lower=False
         )
-        alpha = _conf_int_alpha(alpha, self.se)
+        if np.ndim(alpha) == 0:
+            alpha = float_like(alpha, "alpha")
+            if not 0 < alpha < 1:
+                raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        else:
+            alpha = _conf_int_alpha(alpha, self.se)
 
         if self.link is None:
             # there is no endpoint transformation
@@ -508,7 +513,6 @@ class PredictionResultsMean(PredictionResultsBase):
                 self.link.inverse(ci_linear),
                 self.link.inverse_deriv(self.linpred.predicted),
             )
-            _check_limit_interval(ci, alpha)
         elif method == "delta" or is_linear:
             se = self.se_mean
             q = self.dist.ppf(1 - alpha / 2.0, *self.dist_args)
@@ -531,8 +535,8 @@ class PredictionResultsMean(PredictionResultsBase):
 
             .. deprecated:: 0.16.0
 
-               0, 1 and an array with one level for each prediction are
-               deprecated and will raise in 0.18.
+               An array with one level for each prediction is deprecated and
+               will raise a TypeError in 0.18.
 
         Returns
         -------

@@ -737,7 +737,14 @@ def _prediction(kind):
     return get_prediction_monotonic(res, new), {}
 
 
-@pytest.mark.parametrize("kind", ["mean_delta", "linear", "monotonic"])
+@pytest.mark.parametrize("alpha", [0, 1])
+def test_conf_int_alpha_limits_mean_raises(alpha):
+    pred, kwds = _prediction("mean_delta")
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        pred.conf_int(alpha=alpha, **kwds)
+
+
+@pytest.mark.parametrize("kind", ["linear", "monotonic"])
 def test_conf_int_alpha_limits_deprecated(kind):
     pred, kwds = _prediction(kind)
     predicted = np.column_stack((pred.predicted, pred.predicted))
@@ -790,18 +797,14 @@ def test_conf_int_alpha_array_invalid(alpha):
 @pytest.mark.parametrize(
     "family", [families.Gamma(), families.InverseGaussian()], ids=["inv", "inv_sq"]
 )
-@pytest.mark.parametrize("monotonic", [False, True])
-def test_conf_int_alpha_zero_no_limit_interval(family, monotonic):
+def test_conf_int_alpha_zero_no_limit_interval(family):
     # the infinite limits of the linear predictor are not mapped to an interval
     rng = np.random.default_rng(65432)
     exog = np.column_stack((np.ones(100), rng.uniform(size=100)))
     mean = 1 / (1 + exog[:, 1])
     endog = rng.gamma(20, mean / 20)
     res = GLM(endog, exog, family=family).fit()
-    if monotonic:
-        pred = get_prediction_monotonic(res, exog[:2])
-    else:
-        pred = res.get_prediction(exog[:2])
+    pred = get_prediction_monotonic(res, exog[:2])
     with (
         pytest.raises(ValueError, match="alpha must be in the range"),
         pytest.warns(FutureWarning, match="alpha equal to 0 or 1"),

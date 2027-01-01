@@ -196,23 +196,14 @@ class ModelData:
                 spec = spec.subset(spec_cols)
                 design_columns = list(mgr.get_column_names(spec))
             if columns is not None and design_columns != list(columns):
-                # Deprecated: the saved results are right, so load them, but
-                # without model_spec, which would give wrong predictions
-                warnings.warn(
+                raise ValueError(
                     f"The formula {d['formula']!r} gives the columns "
                     f"{list(design.columns)} when the pickle is loaded, but the "
                     f"model was estimated with {list(columns)}. The formula "
                     "engine, or a function that the formula uses, differs from "
-                    "the one that estimated the model. Loading such a pickle is "
-                    "deprecated and will raise a ValueError in statsmodels 0.18. "
-                    "The saved results are loaded without the formula "
-                    "information, so that predict with new data raises an "
-                    "AttributeError. Fit the model again.",
-                    FutureWarning,
-                    stacklevel=_stacklevel_outside_statsmodels(),
+                    "the one that estimated the model."
                 )
-            else:
-                self.model_spec = spec
+            self.model_spec = spec
             del d["restore_model_spec"]
         self.__dict__.update(d)
 
@@ -935,7 +926,7 @@ def handle_data(endog, exog, missing="none", hasconst=None, **kwargs):
 
         .. deprecated:: 0.16.0
 
-           Another value, for data without missing values, is deprecated and
+           Another value, for arrays without missing values, is deprecated and
            will raise in 0.18.
     hasconst : bool, optional
         Whether exog includes a constant. It is checked if None.
@@ -953,7 +944,8 @@ def handle_data(endog, exog, missing="none", hasconst=None, **kwargs):
             missing, "missing", options=("none", "drop", "raise"), lower=False
         )
     except (TypeError, ValueError) as exc:
-        if missing is None:
+        # from_formula has dropped the rows with missing values already
+        if missing is None or "formula" in kwargs:
             raise
         # Without missing values the option has no effect, which "raise" checks
         option_error, missing, invalid = exc, "raise", missing

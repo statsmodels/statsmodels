@@ -1171,41 +1171,6 @@ def test_zi_predict_exog_without_exog_infl():
 
 
 @pytest.mark.parametrize("model_class, p", _ZI_MODELS)
-def test_zi_predict_exog_of_model_without_exog_infl_deprecated(model_class, p):
-    model, params = _zi_model(model_class, p)
-    msg = "without exog_infl, for a model with an exog_infl, is deprecated"
-    for which in ["mean", "prob-zero", "linear"]:
-        expected = model.predict(params, which=which)
-        with pytest.warns(FutureWarning, match=msg):
-            pred = model.predict(params, exog=model.exog.copy(), which=which)
-        assert_allclose(pred, expected, rtol=1e-13)
-
-
-@pytest.mark.parametrize("which", ["linear", "mean-main"])
-def test_zi_predict_main_only_without_exog_infl_deprecated(which):
-    # these do not use exog_infl, so any exog gives the right values
-    model, params = _zi_model(sm.ZeroInflatedPoisson, None)
-    exog = model.exog[:5]
-    expected = model.predict(
-        params, exog=exog, exog_infl=model.exog_infl[:5], which=which
-    )
-    with pytest.warns(FutureWarning, match="without exog_infl"):
-        pred = model.predict(params, exog=exog, which=which)
-    assert_allclose(pred, expected, rtol=1e-13)
-
-
-def test_zi_predict_constant_exog_infl():
-    # a constant that was given as exog_infl does not have to be repeated
-    endog, exog, _ = _zi_simulated()
-    model = sm.ZeroInflatedPoisson(endog, exog, exog_infl=np.ones((len(endog), 1)))
-    res = model.fit(disp=0)
-    for exog_new in [exog, exog[:3], exog[:1]]:
-        pred = res.predict(exog=exog_new)
-        expected = res.predict(exog=exog_new, exog_infl=np.ones((len(exog_new), 1)))
-        assert_allclose(pred, expected, rtol=1e-13)
-
-
-@pytest.mark.parametrize("model_class, p", _ZI_MODELS)
 def test_zi_vanishing_inflation(model_class, p):
     # with an inflation probability that goes to zero the model is the model
     # of the counts

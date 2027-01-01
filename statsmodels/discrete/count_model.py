@@ -36,10 +36,7 @@ from statsmodels.tools._validation import array_like
 from statsmodels.tools.data import _to_pandas
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.numdiff import approx_fprime, approx_hess
-from statsmodels.tools.sm_exceptions import (
-    ConvergenceWarning,
-    _stacklevel_outside_statsmodels,
-)
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 _doc_zi_params = """
     exog_infl : array_like or None, optional
@@ -562,13 +559,6 @@ class GenericZeroInflated(CountModel):
                A ValueError is raised if ``exog_infl`` is required but not
                provided. The ``exog_infl`` of the model was used, which gave
                wrong predictions or raised.
-
-            .. deprecated:: 0.16.0
-
-               Without ``exog_infl``, an ``exog`` that equals the ``exog`` of
-               the model, and any ``exog`` with ``which="linear"`` or
-               ``"mean-main"``, which do not use ``exog_infl``, are deprecated
-               and will raise a ValueError in 0.18.
         offset : array_like, optional
             Offset is added to the linear predictor of the mean function with
             coefficient equal to 1.
@@ -631,22 +621,6 @@ class GenericZeroInflated(CountModel):
                 exog_infl = self.exog_infl
             elif self._no_exog_infl:
                 exog_infl = np.ones((len(exog), 1))
-            elif np.all(self.exog_infl == self.exog_infl[:1]):
-                # the inflation model only has a constant
-                exog_infl = np.repeat(
-                    self.exog_infl[:1], len(np.atleast_2d(exog)), axis=0
-                )
-            elif which in ("linear", "mean-main") or np.array_equal(exog, self.exog):
-                warnings.warn(
-                    "Predicting with exog and without exog_infl, for a model "
-                    "with an exog_infl, is deprecated and will raise a "
-                    "ValueError in statsmodels 0.18. The exog_infl of the model "
-                    "is used, which is right for the exog of the model and does "
-                    "not change 'linear' and 'mean-main'. Pass exog_infl.",
-                    FutureWarning,
-                    stacklevel=_stacklevel_outside_statsmodels(),
-                )
-                exog_infl = self.exog_infl
             else:
                 raise ValueError(
                     "exog_infl is required if exog is given and the model has "
@@ -1415,15 +1389,7 @@ class ZeroInflatedResults(CountResults):
 
                Without exog, the stored offset and exposure are now used.
         exog_infl : array_like, optional
-            Explanatory variables for the zero-inflation model. It is required
-            with ``exog`` unless the inflation model only has a constant, see
-            the ``predict`` method of the model.
-
-            .. deprecated:: 0.16.0
-
-               Leaving it out with an ``exog`` that equals the ``exog`` of the
-               model, or with ``which="linear"`` or ``"mean-main"``, is
-               deprecated and will raise a ValueError in 0.18.
+            Explanatory variables for the zero-inflation model.
         exposure : array_like, optional
             Log(exposure) is added to the linear predictor of the mean
             function with coefficient equal to 1.

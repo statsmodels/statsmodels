@@ -250,15 +250,6 @@ def _get_margeff_exog(exog, at, atexog, ind, weights=None):
     exog : ndarray
         The exogenous regressors evaluated at the requested `at` option.
     """
-    if atexog is False or (isinstance(atexog, (list, tuple)) and not atexog):
-        warnings.warn(
-            "atexog=False and an empty atexog are deprecated and will raise a "
-            "ValueError in statsmodels 0.18. They give no values and are "
-            "ignored. Use atexog=None.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
-        atexog = None
     if atexog is not None:  # user supplied
         if isinstance(atexog, dict):
             # assumes values are singular or of len(exog)
@@ -1171,11 +1162,6 @@ class DiscreteMargins:
                The dictionary is also used with ``at="zero"``, and array_like
                other than ndarray, for example a list or a pandas DataFrame,
                are used. They were ignored before.
-
-            .. deprecated:: 0.16.0
-
-               ``atexog=False`` and an empty list or tuple are deprecated and
-               will raise a ValueError in 0.18. Use None.
         dummy : bool, optional
             If False, treats binary variables (if present) as continuous.  This
             is the default.  Else if True, treats binary variables as

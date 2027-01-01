@@ -760,16 +760,7 @@ class BinaryModel(DiscreteModel):
             )
             self.offset = offset_
             if offset_.ndim > 0 and offset_.shape[0] != self.endog.shape[0]:
-                if offset_.shape[0] != 1:
-                    raise ValueError("offset is not the same length as endog")
-                warnings.warn(
-                    "An offset with one value in an array or a list is "
-                    "deprecated and will raise a ValueError in statsmodels 0.18. "
-                    "It is used for all observations. Pass a scalar.",
-                    FutureWarning,
-                    stacklevel=_stacklevel_outside_statsmodels(),
-                )
-                self.offset = offset_[0]
+                raise ValueError("offset is not the same length as endog")
         if offset is None:
             del self.offset
 
@@ -805,11 +796,6 @@ class BinaryModel(DiscreteModel):
                An offset with one column, such as a one-column DataFrame, is
                used as 1d. It raised a ValueError.
 
-            .. deprecated:: 0.16.0
-
-               A 2-dim offset with more than one column is deprecated and will
-               raise a ValueError in 0.18.
-
         Returns
         -------
         ndarray
@@ -821,17 +807,9 @@ class BinaryModel(DiscreteModel):
         elif offset is None:
             offset = 0.0
         else:
-            offset = _one_column_as_1d(offset, "offset")
-            if np.ndim(offset) == 2:
-                warnings.warn(
-                    "A 2-dim offset with more than one column is deprecated and "
-                    "will raise a ValueError in statsmodels 0.18. It is added to "
-                    "the linear predictor with numpy broadcasting. Pass a scalar "
-                    "or a 1-dim offset, once for each set of offsets.",
-                    FutureWarning,
-                    stacklevel=_stacklevel_outside_statsmodels(),
-                )
-            offset = array_like(offset, "offset", mindim=0, maxdim=2)
+            offset = array_like(
+                _one_column_as_1d(offset, "offset"), "offset", mindim=0, maxdim=1
+            )
 
         if exog is None:
             exog = self.exog
@@ -3147,11 +3125,6 @@ class Logit(BinaryModel):
 
         .. deprecated:: 0.16.0
 
-           An array or a list with one value is deprecated and will raise a
-           ValueError in 0.18. Pass a scalar.
-
-        .. deprecated:: 0.16.0
-
            A Series or DataFrame is paired
            with endog by position, with a
            ``LabelMatchingWarning`` where matching by label would change the
@@ -3470,11 +3443,6 @@ class Probit(BinaryModel):
     {base._model_params_doc}
     offset : array_like, optional
         Offset is added to the linear prediction with coefficient equal to 1.
-
-        .. deprecated:: 0.16.0
-
-           An array or a list with one value is deprecated and will raise a
-           ValueError in 0.18. Pass a scalar.
 
         .. deprecated:: 0.16.0
 
@@ -6529,11 +6497,6 @@ class DiscreteResults(base.LikelihoodModelResults):
                The dictionary is also used with ``at="zero"``, and array_like
                other than ndarray, for example a list or a pandas DataFrame,
                are used. They were ignored before.
-
-            .. deprecated:: 0.16.0
-
-               ``atexog=False`` and an empty list or tuple are deprecated and
-               will raise a ValueError in 0.18. Use None.
         dummy : bool, optional
             If False, treats binary variables (if present) as continuous.  This
             is the default.  Else if True, treats binary variables as

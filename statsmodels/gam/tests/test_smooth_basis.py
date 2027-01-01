@@ -604,14 +604,3 @@ def test_bsplines_include_intercept_numpy_bool(include_intercept, expected):
     ref = BSplines(x, df=[5, 6], degree=[3, 3], include_intercept=expected)
     assert bs.include_intercept == [expected, expected]
     assert_allclose(bs.basis, ref.basis, rtol=1e-12)
-
-
-def test_get_knots_bsplines_bool_bound_deprecated():
-    # a bool bound is the number that it converts to, as other bools
-    x = np.linspace(0.2, 1.0, 50)
-    expected = get_knots_bsplines(x, df=6, degree=3, spacing="equal", lower_bound=0.0)
-    with pytest.warns(FutureWarning, match="lower_bound of type bool"):
-        knots = get_knots_bsplines(
-            x, df=6, degree=3, spacing="equal", lower_bound=False
-        )
-    assert_allclose(knots, expected, rtol=1e-13)

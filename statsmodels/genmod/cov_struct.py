@@ -8,6 +8,7 @@ http://www.stata.com/manuals13/xtxtgee.pdf
 """
 
 from collections import defaultdict
+from datetime import date, timedelta
 import warnings
 
 import numpy as np
@@ -1093,6 +1094,20 @@ class Stationary(CovStruct):
         return pd.DataFrame({"Lag": lag, "Cov": self.dep_params})
 
 
+def _is_dates(time):
+    """
+    Whether every time is a date or a duration that is not missing
+
+    The order of these is the order in time, unlike that of strings.
+    """
+    time = np.asarray(time)
+    if time.dtype.kind == "O":
+        dates = all(isinstance(t, (date, timedelta)) for t in time.flat)
+    else:
+        dates = time.dtype.kind in "mM"
+    return dates and not pd.isna(time).any()
+
+
 class Autoregressive(CovStruct):
     """
     A first-order autoregressive working dependence structure.
@@ -1139,9 +1154,9 @@ class Autoregressive(CovStruct):
 
         .. deprecated:: 0.16.0
 
-           Times that cannot be used as floats, such as dates or strings,
-           are passed to `dist_func` as they are. This is deprecated and will
-           raise in 0.18, pass numeric `time` to the model.
+           Dates and durations that cannot be used as floats are passed to
+           `dist_func` as they are. This is deprecated and will raise in 0.18,
+           pass numeric `time` to the model.
     grid : None or bool, optional
         If True, use the grid-based implementation for equally spaced data.
         If False, estimate the dependence parameter using all available
@@ -1236,14 +1251,13 @@ class Autoregressive(CovStruct):
                     dist = self._pair_distances(converted)
                     time = converted
                 except (TypeError, ValueError) as err:
-                    # dates or strings for a dist_func that reads them
-                    kind = np.asarray(time).dtype.kind
-                    if not (self._custom_dist and kind in "mMUSO"):
+                    # dates for a dist_func that reads them
+                    if not (self._custom_dist and _is_dates(time)):
                         raise
                     as_float = False
                     error = "TypeError" if isinstance(err, TypeError) else "ValueError"
                     warnings.warn(
-                        "Times that dist_func cannot use as floats are "
+                        "Dates that dist_func cannot use as floats are "
                         f"deprecated and will raise a {error} in statsmodels "
                         "0.18. The times are passed to dist_func as they are. "
                         "Pass numeric time.",

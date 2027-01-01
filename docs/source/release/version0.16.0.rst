@@ -1672,9 +1672,11 @@ Confidence level and significance
   ``multipletests`` and ``fdrcorrection_twostage``. ``fdrcorrection`` accepts
   values in (0, 1]. ``signif`` of ``VARResults.test_whiteness`` has to be in
   (0, 1). The p-values that are passed to ``multipletests`` have to be in
-  [0, 1]. In ``conf_int`` of the results of the models and of the prediction
-  results, 0, 1 and an array with one level for each value gave a correct
-  interval. They give a ``FutureWarning`` and will raise in 0.18.
+  [0, 1]. In ``conf_int`` of the results of the models and of their
+  prediction results, an array with one level for each value gave a correct
+  interval, and so did 0 and 1, except in the mean predictions of ``GLM`` and
+  ``RLM`` and in the predictions of the linear regression models. These values
+  give a ``FutureWarning`` and will raise in 0.18.
   :pr:`10391`, :pr:`10433`, :pr:`10392`, :pr:`10403`, :pr:`10380`,
   :pr:`10397`, :pr:`10399`, :pr:`10379`, :pr:`10413`, :pr:`10384`,
   :pr:`10415`, :pr:`10333`, :pr:`10390`, :pr:`10338`, :pr:`10310`,

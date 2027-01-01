@@ -6,6 +6,6 @@
   or ``zerodist``, and other functions an ``AttributeError`` or ``ValueError``
   for a value that is not a string. The ``Nested`` dependence structure raises
   a ``TypeError``, not an ``IndexError``, if the model has no ``dep_data``.
-  An invalid ``missing`` of the models with data that have no missing values
+  An invalid ``missing`` of the models with arrays that have no missing values
   gives a ``FutureWarning`` for now, and raises the error from 0.18.
   :pr:`12505`
