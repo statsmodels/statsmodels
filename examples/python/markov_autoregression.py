@@ -289,7 +289,7 @@ mod_filardo = sm.tsa.MarkovAutoregression(
     k_regimes=2,
     order=4,
     switching_ar=False,
-    exog_tvtp=sm.add_constant(dta_filardo.iloc[1:-1]["dmdlleading"]),
+    exog_tvtp=sm.add_constant(dta_filardo["dmdlleading"].shift(1).iloc[2:]),
 )
 
 np.random.seed(12345)
