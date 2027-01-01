@@ -100,12 +100,6 @@ class Runs:
        ``x`` and an ``x`` with values other than 0 and 1 (including NaN)
        raise a ``ValueError``; they used to give a meaningless result.
 
-    .. deprecated:: 0.16.0
-
-       An ``x`` with finite values other than 0 and 1 gives a
-       ``FutureWarning`` and will raise a ``ValueError`` in statsmodels 0.18.
-       The runs are computed, :meth:`runs_test` raises for such an ``x``.
-
     """
 
     def __init__(self, x):
@@ -113,17 +107,7 @@ class Runs:
         if x.shape[0] == 0:
             raise ValueError("x must not be empty")
         if not ((x == 0) | (x == 1)).all():
-            if not np.isfinite(x).all():
-                raise ValueError("x must contain only the values 0 and 1")
-            # the runs and their number are defined for any values, the
-            # runs test is not and raises in runs_test
-            warnings.warn(
-                "x with values other than 0 and 1 is deprecated and will "
-                "raise a ValueError in statsmodels 0.18. The runs of x are "
-                "computed, runs_test raises. Code x as 0 and 1.",
-                FutureWarning,
-                stacklevel=_stacklevel_outside_statsmodels(),
-            )
+            raise ValueError("x must contain only the values 0 and 1")
         self.x = x
 
         self.runstart = runstart = np.nonzero(np.diff(np.r_[[-np.inf], x, [np.inf]]))[0]
@@ -193,8 +177,6 @@ class Runs:
 
         """
         correction = bool_like(correction, "correction")
-        if not ((self.x == 0) | (self.x == 1)).all():
-            raise ValueError("x must contain only the values 0 and 1")
         self.npo = npo = (self.runs_pos).sum()
         self.nne = nne = (self.runs_neg).sum()
 

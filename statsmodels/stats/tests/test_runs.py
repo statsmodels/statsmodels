@@ -172,28 +172,16 @@ def test_runs_array_like(kind):
     "x, match",
     [
         ([], "x must not be empty"),
+        (2 * _X01 - 1, "only the values 0 and 1"),
+        (_X01 + 1, "only the values 0 and 1"),
+        (np.r_[_X01, 2], "only the values 0 and 1"),
         (np.r_[_X01, np.nan], "only the values 0 and 1"),
-        (np.r_[_X01, np.inf], "only the values 0 and 1"),
         (np.column_stack([_X01, _X01]), "x is required to have ndim 1"),
     ],
 )
 def test_runs_invalid(x, match):
     with pytest.raises(ValueError, match=match):
         Runs(x)
-
-
-@pytest.mark.parametrize(
-    "x", [2 * _X01 - 1, _X01 + 1, np.array([1, 1, 2, 2, 2, 3, 1, 1])]
-)
-def test_runs_other_codes_deprecated(x):
-    # the runs are those of x, the test of them is undefined
-    with pytest.warns(FutureWarning, match="values other than 0 and 1"):
-        res = Runs(x)
-    lengths = [len(list(grp)) for _, grp in itertools.groupby(x)]
-    assert_array_equal(res.runs, lengths)
-    assert res.n_runs == len(lengths)
-    with pytest.raises(ValueError, match="only the values 0 and 1"):
-        res.runs_test()
 
 
 @pytest.mark.parametrize("cutoff", [True, False, Decimal(0), Decimal("0.5")])

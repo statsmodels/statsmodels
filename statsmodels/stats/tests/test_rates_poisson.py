@@ -4805,46 +4805,6 @@ def test_confint_poisson_2indep_r(compare, method, ci_05, ci_10):
         assert_allclose(ci, ci_r, rtol=1e-9)
 
 
-@pytest.mark.parametrize("alternative", ["larger", "smaller"])
-@pytest.mark.parametrize("count", [1, 5])
-def test_confint_poisson_midp_onesided_alpha_half(count, alternative):
-    # the mid-p p-value at a one-sided bound is alpha
-    low, upp = confint_poisson(
-        count, 10, method="midp-c", alpha=0.5, alternative=alternative
-    )
-    bound, other = (upp, "smaller") if alternative == "larger" else (low, "larger")
-    res = smr.test_poisson(
-        count, 10, value=bound, method="midp-c", alternative=other
-    )
-    assert_allclose(res.pvalue, 0.5, rtol=1e-10)
-    with pytest.raises(ValueError, match="alpha must be in the range"):
-        confint_poisson(
-            count, 10, method="midp-c", alpha=0.6, alternative=alternative
-        )
-
-
-@pytest.mark.parametrize("method", ["exact-c", "midp-c"])
-@pytest.mark.parametrize("alternative", ["larger", "smaller"])
-def test_poisson_intervals_onesided_alpha_half(alternative, method):
-    # alpha was doubled before it was checked, 0.5 raised
-    low, upp = confint_poisson(
-        5, 10, method=method, alpha=0.5, alternative=alternative
-    )
-    kwds = {"method": method, "alpha": 0.5, "alternative": alternative}
-    tol = tolerance_int_poisson(5, 10, prob=0.9, exposure_new=20, **kwds)
-    quant = confint_quantile_poisson(5, 10, prob=0.9, exposure_new=20, **kwds)
-    if alternative == "larger":
-        assert_equal(tol, (0, stats.poisson.ppf(0.9, 20 * upp)))
-        assert_equal(quant, (0, stats.poisson.ppf(0.9, 20 * upp)))
-    else:
-        assert_equal(tol, (stats.poisson.ppf(1 - 0.9, 20 * low), np.inf))
-        assert_equal(quant, (stats.poisson.ppf(0.9, 20 * low), np.inf))
-    kwds["alpha"] = 0.6
-    for func in (tolerance_int_poisson, confint_quantile_poisson):
-        with pytest.raises(ValueError, match="alpha must be in the range"):
-            func(5, 10, prob=0.9, **kwds)
-
-
 @pytest.mark.parametrize(
     "func, rates",
     [

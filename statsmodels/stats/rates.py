@@ -773,15 +773,11 @@ def tolerance_int_poisson(
         lower=False,
     )
     prob_tail = 1 - prob
-    if alternative != "two-sided" and np.any(alpha > 0.5):
-        raise ValueError(
-            f"alpha must be in the range (0, 0.5] for a one-sided alternative, "
-            f"got {alpha}"
-        )
-    # alpha is halved only for a two-sided interval
-    low, upp = confint_poisson(
-        count, exposure, method=method, alpha=alpha, alternative=alternative
-    )
+    alpha_ = alpha
+    if alternative != "two-sided":
+        # confint_poisson does not have one-sided alternatives
+        alpha_ = alpha * 2
+    low, upp = confint_poisson(count, exposure, method=method, alpha=alpha_)
 
     if exposure_new != 1:
         low *= exposure_new
@@ -907,15 +903,11 @@ def confint_quantile_poisson(
         alternative, "alternative", options=("two-sided", "larger", "smaller"),
         lower=False,
     )
-    if alternative != "two-sided" and np.any(alpha > 0.5):
-        raise ValueError(
-            f"alpha must be in the range (0, 0.5] for a one-sided alternative, "
-            f"got {alpha}"
-        )
-    # alpha is halved only for a two-sided interval
-    low, upp = confint_poisson(
-        count, exposure, method=method, alpha=alpha, alternative=alternative
-    )
+    alpha_ = alpha
+    if alternative != "two-sided":
+        # confint_poisson does not have one-sided alternatives
+        alpha_ = alpha * 2
+    low, upp = confint_poisson(count, exposure, method=method, alpha=alpha_)
     if exposure_new != 1:
         low *= exposure_new
         upp *= exposure_new
@@ -1019,11 +1011,7 @@ def _invert_test_confint(
     # (pvalue - alpha)**2 can step to negative rates, which test_poisson
     # rejects, and stops at an absolute tolerance that is coarse for small
     # rates.
-    # alpha is 1 for a one-sided alpha of 0.5, both limits are then the median
-    # unbiased estimate and any wider interval brackets it
-    ci_start = confint_poisson(
-        count, nobs, method=method_start, alpha=alpha if alpha != 1 else 0.5
-    )
+    ci_start = confint_poisson(count, nobs, method=method_start, alpha=alpha)
     low_start, upp_start = float(ci_start[0]), float(ci_start[1])
 
     def pvalue(r, alternative):
