@@ -494,10 +494,8 @@ def test_t_test_one_restriction_old_uses_warn(use_t):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         expected = {
-            "sd": float(res.bse[1]),
-            "tvalue": float(res.tvalues[1]),
-            "statistic": float(res.tvalues[1]),
-            "pvalue": tt.pvalue.item(),
+            name: float(np.asarray(getattr(tt, name))[0])
+            for name in ("sd", "tvalue", "statistic", "pvalue")
         }
         # the uses that stay
         assert tt.tvalue[0] == expected["tvalue"]
@@ -511,6 +509,8 @@ def test_t_test_one_restriction_old_uses_warn(use_t):
         assert tt.summary_frame().shape == (1, 6)
         str(tt.summary())
     assert_allclose(expected["sd"], res.bse[1], rtol=1e-12)
+    assert_allclose(expected["tvalue"], res.tvalues[1], rtol=1e-12)
+    assert_allclose(expected["statistic"], res.tvalues[1], rtol=1e-12)
     for name, value in expected.items():
         arr = getattr(tt, name)
         assert arr.shape == (1,)
