@@ -702,12 +702,23 @@ def test_powerdiscrepancy_legal_negative_axis_1d():
     assert_allclose(p_pos, p_neg, rtol=1e-13, atol=1e-13)
 
 
-@pytest.mark.parametrize("axis", [None, 1.0, -1.0, "a", "0", True, (0,), [0], 0.5])
+@pytest.mark.parametrize("axis", [None, 1.0, -1.0, "a", "0", (0,), [0], 0.5])
 def test_powerdiscrepancy_axis_type_rejected(axis):
     observed = np.array([[2.0, 4.0], [5.0, 1.0]])
     expected = np.array([[3.0, 3.0], [3.0, 3.0]])
     with pytest.raises(TypeError, match="axis must be integer_like"):
         powerdiscrepancy(observed, expected, axis=axis)
+
+
+@pytest.mark.parametrize("axis", [True, np.False_])
+def test_powerdiscrepancy_axis_bool_warns(axis):
+    observed = np.array([[2.0, 4.0], [5.0, 1.0]])
+    # the same expected count in each of the two bins in axis
+    total = observed.sum(int(axis), keepdims=True)
+    expected = np.broadcast_to(total / 2, observed.shape)
+    with pytest.warns(FutureWarning, match="axis of type bool"):
+        result = powerdiscrepancy(observed, expected, axis=axis)
+    assert_allclose(result, powerdiscrepancy(observed, expected, axis=int(axis)))
 
 
 @pytest.mark.parametrize(
@@ -908,7 +919,8 @@ PROBS = np.array([1020.0, 690, 510, 420, 360]) / 3000
         (np.array([3.0, 7, 12]), np.array([[7.0], [8.0], [7.0]])),
         (np.array([3.0, 7, 12]), np.array([[7.0, 8.0, 7.0]])),
         (FREQ[:, None], 3000 * PROBS),
-        (FREQ[:, None], 3000 * np.column_stack([PROBS, PROBS])),
+        # more than one bin in the columns of f_obs
+        (np.column_stack([FREQ, FREQ])[:, :1].T, 3000 * np.ones((2, 1))),
     ],
 )
 def test_chisquare_f_exp_adds_samples(f_obs, f_exp):
@@ -936,8 +948,9 @@ def test_chisquare_f_exp_broadcast():
     [
         (np.array([3.0, 7, 12]), np.array([[7.0], [8.0], [7.0]]), 0),
         (np.array([3.0, 7, 12]), np.array([[0.3, 0.4, 0.3]]), 0),
-        (FREQ[:, None], np.column_stack([PROBS, PROBS]), 0),
-        (FREQ[None, :], np.vstack([PROBS, PROBS]), 1),
+        # a single bin in observed against several in expected
+        (FREQ[None, :], np.vstack([PROBS, PROBS]), 0),
+        (FREQ[:, None], np.column_stack([PROBS, PROBS]), 1),
     ],
 )
 def test_powerdiscrepancy_expected_adds_series(observed, expected, axis):
@@ -1003,3 +1016,115 @@ def test_chisquare_effectsize_correction_unbiased(case, probs0, counts):
     actual = chisquare_effectsize(probs0, counts, correction=correction, cohen=False)
     expected = r_values("chisquare_effectsize")[case][0]
     assert_allclose(actual, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("func", ["chisquare", "powerdiscrepancy-0",
+                                  "powerdiscrepancy-1"])
+def test_one_series_several_expected_warns(func):
+    f_exp = np.column_stack([3000 * PROBS, np.full(5, 600.0)])
+    f_obs = FREQ[:, None]
+    if func == "chisquare":
+        match = "Each series of f_exp is compared with f_obs"
+        with pytest.warns(FutureWarning, match=match):
+            stat, pval = chisquare(f_obs, f_exp)
+        repeated = chisquare(np.broadcast_to(f_obs, f_exp.shape), f_exp)
+    else:
+        axis = int(func[-1])
+        if axis == 1:
+            f_obs, f_exp = f_obs.T, f_exp.T
+        match = "Each series of expected is compared with observed"
+        with pytest.warns(FutureWarning, match=match):
+            stat, pval = powerdiscrepancy(f_obs, f_exp, lambd=1, axis=axis)
+        repeated = powerdiscrepancy(
+            np.broadcast_to(f_obs, f_exp.shape), f_exp, lambd=1, axis=axis
+        )
+    assert_allclose(np.ravel(stat), np.ravel(repeated[0]), rtol=1e-13)
+    assert_allclose(np.ravel(pval), np.ravel(repeated[1]), rtol=1e-13)
+    ref = [stats.chisquare(FREQ, e) for e in (3000 * PROBS, np.full(5, 600.0))]
+    assert_allclose(np.ravel(stat), [r[0] for r in ref], rtol=1e-12)
+    assert_allclose(np.ravel(pval), [r[1] for r in ref], rtol=1e-12)
+
+
+class _OnlyCdf:
+    # the support in the attributes a and b, and no support or ppf method
+    a, b = 0, np.inf
+
+    def cdf(self, k, mu):
+        return stats.poisson.cdf(k, mu)
+
+
+def test_gof_binning_discrete_without_support_warns():
+    rng = np.random.default_rng(33)
+    sample = rng.poisson(3, 200)
+    expected = gof_binning_discrete(sample, stats.poisson, (3,))
+    with pytest.warns(FutureWarning, match="without a support method"):
+        result = gof_binning_discrete(sample, _OnlyCdf(), (3,))
+    assert_equal(result[0], expected[0])
+    assert_allclose(result[1], expected[1], rtol=1e-13)
+    # poisson has the support 0, 1, ..., and the lower edge is a
+    assert_allclose(result[2], expected[2], rtol=1e-13)
+
+
+@pytest.mark.parametrize("nsupp", [7.5, np.float64(1.5), np.float32(12.5)])
+def test_gof_binning_discrete_non_integer_nsupp_warns(nsupp):
+    rng = np.random.default_rng(33)
+    sample = rng.poisson(3, 200)
+    with pytest.warns(FutureWarning, match="non-integer nsupp"):
+        freq, expfreq, edges = gof_binning_discrete(
+            sample, stats.poisson, (3,), nsupp=nsupp
+        )
+    # each bin but the last has at least the probability 1 / nsupp, and no
+    # smaller upper edge does
+    upper = np.floor(edges[1:-1])
+    lower = np.r_[-1, upper[:-1]]
+    mass = stats.poisson.cdf(upper, 3) - stats.poisson.cdf(lower, 3)
+    assert np.all(mass >= 1 / nsupp - 1e-14)
+    assert np.all(
+        stats.poisson.cdf(upper - 1, 3) - stats.poisson.cdf(lower, 3) < 1 / nsupp
+    )
+    assert_allclose(expfreq[:-1], 200 * mass, rtol=1e-12)
+    assert_equal(freq, np.histogram(sample, edges)[0])
+
+
+@pytest.mark.parametrize("nsupp", [np.inf, np.nan, 0.5])
+def test_gof_binning_discrete_non_integer_nsupp_raises(nsupp):
+    with pytest.raises(TypeError, match="nsupp"):
+        gof_binning_discrete(np.arange(10), stats.randint, (0, 10), nsupp=nsupp)
+
+
+def test_chisquare_power_nobs_zero_warns():
+    nobs = np.array([0, 50, 100])
+    with pytest.warns(FutureWarning, match="nobs=0 is deprecated"):
+        power = chisquare_power(0.3, nobs, 4, alpha=0.1)
+    # without observations the test rejects with probability alpha
+    expected = np.r_[0.1, chisquare_power(0.3, nobs[1:], 4, alpha=0.1)]
+    assert_allclose(power, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("alpha", [0, 1, [0, 0.05, 1]])
+def test_chisquare_power_alpha_end_points_warns(alpha):
+    with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
+        power = chisquare_power(0.3, 100, 4, alpha=alpha)
+    # a test of level 0 never rejects and one of level 1 always does
+    inner = chisquare_power(0.3, 100, 4, alpha=0.05)
+    expected = [inner if a == 0.05 else a for a in np.atleast_1d(alpha)]
+    assert_allclose(np.atleast_1d(power), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kwds, match",
+    [
+        # no degrees of freedom, or a nan or inf argument: nan power
+        ({"nobs": 0, "n_bins": 1}, "nobs must be positive"),
+        ({"nobs": [0, 50], "n_bins": 4, "ddof": 3}, "nobs must be positive"),
+        ({"nobs": 0, "effect_size": np.inf}, "nobs must be positive"),
+        ({"nobs": 0, "effect_size": [0.3, np.nan]}, "nobs must be positive"),
+        ({"alpha": 0, "n_bins": 1}, "alpha must be in the range"),
+        ({"alpha": 1, "effect_size": np.nan}, "alpha must be in the range"),
+        ({"alpha": 0, "effect_size": np.nan}, "alpha must be in the range"),
+    ],
+)
+def test_chisquare_power_limits_undefined_raises(kwds, match):
+    kwds = {"effect_size": 0.3, "nobs": 100, "n_bins": 4} | kwds
+    with pytest.raises(ValueError, match=match):
+        chisquare_power(**kwds)

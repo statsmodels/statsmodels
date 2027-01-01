@@ -19,6 +19,7 @@ changes
 
 '''
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from scipy import special, stats
@@ -31,6 +32,7 @@ from statsmodels.tools._validation import (
     string_like,
 )
 from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _match_bins(x, y, names, func, mixed_axis=1):
@@ -86,6 +88,13 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
            an error. An ``expected`` that does not broadcast to the shape of
            ``observed`` raises a ValueError. It returned statistics for
            series that ``observed`` does not have.
+
+        .. deprecated:: 0.16.0
+
+           A 2-d ``expected`` with several series for the single series of a
+           2-d ``observed`` compares each of them with ``observed``, with a
+           ``FutureWarning``. It will raise a ``ValueError`` in statsmodels
+           0.18.
     lambd : float or {'loglikeratio', 'freeman_tukey', 'pearson', 'modified_loglikeratio', 'cressie_read'}, optional
         * float : exponent `a` for power discrepancy
         * 'loglikeratio': a = 0
@@ -263,7 +272,7 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
         e = np.atleast_2d(e)
         if axis == 0:
             e = e.T
-    _check_expected_shape(o, e, ["observed", "expected"])
+    _check_expected_shape(o, e, ["observed", "expected"], axis)
 
     if np.allclose(np.sum(e, axis=axis), 1, rtol=1e-8, atol=0):
         e = nt * e
@@ -439,12 +448,24 @@ def gof_binning_discrete(rvs, distfn, arg, nsupp=20):
     distfn : distribution instance
         Discrete distribution function to be tested; needs ``support``,
         ``ppf`` and ``cdf`` methods.
+
+        .. deprecated:: 0.16.0
+
+           A distribution without a ``support`` method, with the ends of the
+           support in the attributes ``a`` and ``b``, gives a
+           ``FutureWarning``. It will raise an ``AttributeError`` in
+           statsmodels 0.18.
     arg : sequence
         parameters of distribution
     nsupp : int, optional
         number of bins, at least 1. The default is 20. The algorithm tries to
         find bins with equal weights. depending on the distribution, the
         actual number of bins can be smaller.
+
+        .. deprecated:: 0.16.0
+
+           A non-integer float larger than 1 gives a ``FutureWarning``. It
+           will raise a ``TypeError`` in statsmodels 0.18.
 
     Returns
     -------
@@ -507,7 +528,20 @@ def gof_binning_discrete(rvs, distfn, arg, nsupp=20):
     """
 
     rvs = _check_complex(rvs, "rvs")
-    nsupp = int_like(nsupp, "nsupp")
+    if (
+        isinstance(nsupp, (float, np.floating))
+        and 1 < nsupp < np.inf
+        and not nsupp.is_integer()
+    ):
+        warnings.warn(
+            "A non-integer nsupp is deprecated and will raise a TypeError in "
+            "statsmodels 0.18. The minimum probability of a bin is 1 / nsupp. "
+            "Pass an integer nsupp instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    else:
+        nsupp = int_like(nsupp, "nsupp")
     if nsupp < 1:
         raise ValueError(f"nsupp must be an integer >= 1, got {nsupp}")
 
@@ -518,11 +552,22 @@ def gof_binning_discrete(rvs, distfn, arg, nsupp=20):
 
     # Construct intervals with minimum mass 1/nsupp, apart from the tail.
     # Use quantiles rather than scanning a fixed range of integers.
-    lower, upper = distfn.support(*arg)
+    use_cdf_search = not hasattr(distfn, "support")
+    if use_cdf_search:
+        lower, upper = distfn.a, distfn.b
+        warnings.warn(
+            "A distfn without a support method is deprecated and will raise an "
+            "AttributeError in statsmodels 0.18. distfn.a and distfn.b are "
+            "used as the ends of the support. Add the methods support(*arg) "
+            "and ppf(q, *arg) to distfn instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    else:
+        lower, upper = distfn.support(*arg)
     last = 0
     distsupp = [lower]
     distmass = []
-    use_cdf_search = False
     while last < 1 - wsupp:
         # Retain the tolerance used for comparing the bin mass to 1/nsupp.
         q = last + wsupp - 1e-14
@@ -594,15 +639,32 @@ class ChisquareResult(NamedTuple):
     distribution: str
 
 
-def _check_expected_shape(observed, expected, names):
+def _check_expected_shape(observed, expected, names, axis):
     """
     Raise if broadcasting the expected values adds series to the observed
 
-    Shapes that do not broadcast are left to the caller.
+    Shapes that do not broadcast are left to the caller. Several expected
+    series for the single series of a 2-d observed only give a FutureWarning.
+    The bins of each series are in axis.
     """
     # the trailing dimensions are aligned, as in broadcasting
     dims = zip(observed.shape[::-1], expected.shape[::-1], strict=False)
     if expected.ndim > observed.ndim or any(n_o == 1 < n_e for n_o, n_e in dims):
+        if (
+            observed.ndim == expected.ndim == 2
+            and observed.shape[1 - axis] == 1
+            and observed.shape[axis] == expected.shape[axis]
+        ):
+            warnings.warn(
+                f"{names[1]} with more than one series for a single series in "
+                f"{names[0]} is deprecated and will raise a ValueError in "
+                f"statsmodels 0.18. Each series of {names[1]} is compared with "
+                f"{names[0]}. Repeat {names[0]} instead, for example with "
+                f"np.broadcast_to({names[0]}, {names[1]}.shape).",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            return
         raise ValueError(
             f"{names[1]} with shape {expected.shape} does not broadcast to the "
             f"shape {observed.shape} of {names[0]}"
@@ -639,6 +701,13 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
            raised a ValueError before. An ``f_exp`` that does not broadcast to
            the shape of ``f_obs`` raises a ValueError. It returned statistics
            for samples that ``f_obs`` does not have.
+
+        .. deprecated:: 0.16.0
+
+           A 2-d ``f_exp`` with several columns for a 2-d ``f_obs`` with one
+           column compares each of them with ``f_obs``, with a
+           ``FutureWarning``. It will raise a ``ValueError`` in statsmodels
+           0.18.
     value : float, optional
         Value of the effect size under the null hypothesis.
     ddof : int, optional
@@ -692,7 +761,7 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
         f_exp = np.broadcast_to(nobs / float(n_bins), f_obs.shape)
 
     f_exp = array_like(f_exp, "f_exp", dtype=np.floating)
-    _check_expected_shape(f_obs, f_exp, ["f_obs", "f_exp"])
+    _check_expected_shape(f_obs, f_exp, ["f_obs", "f_exp"], 0)
 
     df = n_bins - 1 - ddof
     chisq = ((f_obs - f_exp)**2 / f_exp).sum(0)
@@ -725,10 +794,21 @@ def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
         statistic. This follows Cohen's definition (sqrt).
     nobs : float or array_like
         number of observations
+
+        .. deprecated:: 0.16.0
+
+           ``nobs=0`` gives the power ``alpha``, with a ``FutureWarning``. It
+           will raise a ``ValueError`` in statsmodels 0.18.
     n_bins : float or array_like
         number of bins, or points in the discrete distribution
     alpha : float or array_like, optional
         significance level of the test, default alpha=0.05
+
+        .. deprecated:: 0.16.0
+
+           ``alpha`` equal to 0 or 1 gives the power 0 or 1, with a
+           ``FutureWarning``. It will raise a ``ValueError`` in statsmodels
+           0.18.
     ddof : int, optional
         degrees of freedom correction, default 0
 
@@ -769,15 +849,35 @@ def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
     effect_size = array_like(effect_size, "effect_size", mindim=0)
     nobs = array_like(nobs, "nobs", mindim=0)
     n_bins = array_like(n_bins, "n_bins", mindim=0)
-    if not np.all(np.greater(nobs, 0)):
-        raise ValueError("nobs must be positive")
+    nobs_msg = "nobs must be positive"
+    alpha_msg = f"alpha must be in the range (0, 1), got {alpha}"
+    if not np.all(np.greater_equal(nobs, 0)):
+        raise ValueError(nobs_msg)
     if not np.all(np.greater_equal(n_bins, 1)):
         raise ValueError("n_bins must be at least 1")
-    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
-        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    if not np.all(np.greater_equal(alpha, 0) & np.less_equal(alpha, 1)):
+        raise ValueError(alpha_msg)
 
     crit = stats.chi2.isf(alpha, n_bins - 1 - ddof)
     power = stats.ncx2.sf(crit, n_bins - 1 - ddof, effect_size**2 * nobs)
+
+    # the limits of the open ranges, deprecated if the power is defined there
+    limits = [
+        (nobs_msg, "nobs=0", np.any(nobs == 0)),
+        (alpha_msg, "alpha equal to 0 or 1", np.any(np.isin(alpha, [0, 1]))),
+    ]
+    for msg, value, found in limits:
+        if not found:
+            continue
+        if not (np.all(np.isfinite(power)) and np.all(np.isfinite(effect_size))):
+            raise ValueError(msg)
+        warnings.warn(
+            f"{value} is deprecated and will raise a ValueError in statsmodels "
+            "0.18. The power in the limit is returned. Pass positive nobs and "
+            "alpha in (0, 1) instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     return power
 
 
