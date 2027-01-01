@@ -1,4 +1,6 @@
 - A quarter key such as ``"2001Q2"`` for which the date index of a time
   series model has no date (for example annual or semiannual dates)
   silently selected a date of another quarter. It raises a ``KeyError``.
-  :pr:`10945`
+  With dates at the end of each year, where the date of the year that
+  contains the quarter was selected, it warns with a ``FutureWarning``
+  for now and will raise in statsmodels 0.18. :pr:`10945`
