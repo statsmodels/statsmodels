@@ -1577,3 +1577,43 @@ def test_krippendorff_alpha_bootstrap_no_valid_sample():
     assert_allclose(res.statistic, 1.0)
     assert res.nboot_valid == 0
     assert np.isnan([res.ci_low, res.ci_upp]).all()
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        np.array([[10.0], [3], [1]]),
+        np.array([[10, 3, 1]]),
+        [[0], [3], [1]],
+        pd.crosstab(pd.Series(list("aaabbbccc")), pd.Series(list("bbbbbbbbb"))),
+    ],
+    ids=["column", "row", "list", "crosstab"],
+)
+def test_cohens_kappa_single_row_or_column_warns(table):
+    with pytest.warns(FutureWarning, match="single row or column"):
+        kappa = cohens_kappa(table, return_results=False)
+    assert kappa == 0
+    # the square table with the unused category of the constant rater
+    counts = np.asarray(table)
+    counts = counts.ravel()
+    square = np.zeros((3, 3))
+    square[:, 1] = counts
+    assert_allclose(cohens_kappa(square, return_results=False), kappa, atol=1e-15)
+
+
+@pytest.mark.parametrize(
+    "table, kwds",
+    [
+        ([[10], [3]], {}),
+        ([[10], [3]], {"return_results": False, "wt": "linear"}),
+        ([[10], [3]], {"return_results": False, "weights": [0, 1]}),
+        # both raters used only one category, kappa may be 0 / 0
+        ([[10], [0]], {"return_results": False}),
+        ([[10], [-3]], {"return_results": False}),
+        ([[10], [np.nan]], {"return_results": False}),
+        ([[10, 3], [3, 2], [1, 1]], {"return_results": False}),
+    ],
+)
+def test_cohens_kappa_single_column_still_raises(table, kwds):
+    with pytest.raises(ValueError, match="square 2-d array"):
+        cohens_kappa(table, **kwds)
