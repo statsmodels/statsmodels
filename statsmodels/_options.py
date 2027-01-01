@@ -194,8 +194,8 @@ def set_option(name: str, value: Any) -> None:
         DataFrame with the row labels of the data if the model has pandas
         data. If False (the default until statsmodels 0.18 is released), it
         is an array as in earlier releases, with a ``FutureWarning``.
-        ``MNLogit``, ``PHReg`` and the time series models return pandas
-        objects with either value. The environment variable is
+        ``PHReg`` and the time series models return pandas objects with
+        either value. The environment variable is
         ``STATSMODELS_FUTURE_PANDAS_PREDICT``, with the same values.
     ``future.python_scalars`` : bool
         If True, scalar results such as ``rsquared`` or a test statistic are
