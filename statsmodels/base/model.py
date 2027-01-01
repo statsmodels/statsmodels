@@ -2312,6 +2312,14 @@ class LikelihoodModelResults(Results):
            ``pvalue`` have shape (1,), like ``effect``. Before, ``pvalue`` was
            a 0-d array and the others had shape (1, 1).
 
+        .. deprecated:: 0.16.0
+
+           With a single restriction, using these arrays as before, by
+           indexing with ``[0, 0]`` or ``[0][0]``, with ``float`` or with a
+           format specification, gives the number with a ``FutureWarning``
+           and will raise in statsmodels 0.18. Use the element, as in
+           ``tvalue[0]``.
+
         Examples
         --------
         >>> import numpy as np
@@ -2404,15 +2412,16 @@ class LikelihoodModelResults(Results):
 
         if use_t:
             df_resid = getattr(self, "df_resid_inference", self.df_resid)
-            return ContrastResults(effect=_effect, t=_t, sd=_sd, df_denom=df_resid)
+            res = ContrastResults(effect=_effect, t=_t, sd=_sd, df_denom=df_resid)
         else:
             # do not use df_resid, some results do not have it
-            return ContrastResults(
+            res = ContrastResults(
                 effect=_effect,
                 statistic=_t,
                 sd=_sd,
                 distribution="norm",
             )
+        return res._one_restriction()
 
     def f_test(self, r_matrix, cov_p=None, invcov=None):
         """
@@ -2609,6 +2618,12 @@ class LikelihoodModelResults(Results):
            (1,). Before, the statistic had shape (1, 1) and the p-value was a
            0-d array. With ``scalar=True``, the p-value is a Python float
            instead of a NumPy scalar.
+
+        .. deprecated:: 0.16.0
+
+           With ``scalar=False``, using the two arrays as before, by indexing
+           with ``[0, 0]`` or with ``float``, gives the number with a
+           ``FutureWarning`` and will raise in statsmodels 0.18.
         """
         use_f = bool_like(use_f, "use_f", strict=True, optional=True)
         scalar = bool_like(scalar, "scalar", strict=True)
@@ -2692,11 +2707,12 @@ class LikelihoodModelResults(Results):
                 df_resid = getattr(self, "df_resid", np.inf)
 
             F /= J
-            return ContrastResults(F=F, df_denom=df_resid, df_num=J)  # invcov.shape[0])
+            res = ContrastResults(F=F, df_denom=df_resid, df_num=J)
         else:
-            return ContrastResults(
+            res = ContrastResults(
                 chi2=F, df_denom=J, statistic=F, distribution="chi2", dist_args=(J,)
             )
+        return res._one_restriction()
 
     def wald_test_terms(
         self, skip_single=False, extra_constraints=None, combine_terms=None, scalar=True

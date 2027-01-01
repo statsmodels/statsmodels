@@ -1,3 +1,5 @@
+import copy
+import pickle
 import re
 import warnings
 
@@ -474,6 +476,85 @@ def test_t_test_shapes(k_constraints, use_t):
     table = tt.summary_frame()
     assert table.shape == (k_constraints, 6)
     assert_allclose(table["std err"], tt.sd, rtol=1e-12)
+
+
+def _one_restriction_results():
+    rng = np.random.default_rng(12345)
+    exog = sm.add_constant(rng.standard_normal((50, 2)))
+    res = sm.OLS(exog.sum(1) + rng.standard_normal(50), exog).fit()
+    return res, [0, 1, 0]
+
+
+@pytest.mark.parametrize("use_t", [True, False])
+def test_t_test_one_restriction_old_uses_warn(use_t):
+    # 0.15: sd and tvalue had shape (1, 1) and pvalue was a 0-d array
+    res, r_matrix = _one_restriction_results()
+    tt = res.t_test(r_matrix, use_t=use_t)
+    msg = r"arrays of shape \(1,\) since statsmodels 0\.16"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        expected = {
+            "sd": float(res.bse[1]),
+            "tvalue": float(res.tvalues[1]),
+            "statistic": float(res.tvalues[1]),
+            "pvalue": tt.pvalue.item(),
+        }
+        # the uses that stay
+        assert tt.tvalue[0] == expected["tvalue"]
+        assert tt.tvalue[-1] == tt.tvalue.item() == expected["tvalue"]
+        assert tt.tvalue[:1].shape == tt.tvalue[[0]].shape == (1,)
+        assert str(tt.pvalue) == str(np.asarray(tt.pvalue))
+        assert (tt.tvalue * 2).shape == (1,)
+        assert type(pickle.loads(pickle.dumps(tt.pvalue))) is np.ndarray
+        assert type(pickle.loads(pickle.dumps(tt.pvalue[0]))) is np.float64
+        assert type(copy.deepcopy(tt).pvalue[0] + 0) is np.float64
+        assert tt.summary_frame().shape == (1, 6)
+        str(tt.summary())
+    assert_allclose(expected["sd"], res.bse[1], rtol=1e-12)
+    for name, value in expected.items():
+        arr = getattr(tt, name)
+        assert arr.shape == (1,)
+        with pytest.warns(FutureWarning, match=msg):
+            assert arr[0, 0] == value
+        with pytest.warns(FutureWarning, match=msg):
+            assert arr[0][0] == value
+        with pytest.warns(FutureWarning, match=msg):
+            assert float(arr) == value
+        with pytest.warns(FutureWarning, match=msg):
+            assert f"{arr:.6f}" == f"{value:.6f}"
+        with pytest.warns(FutureWarning, match=msg):
+            assert "%.6f" % arr == f"{value:.6f}"  # noqa: UP031
+        for key in [(0, 1), (1, 0), (0, 0, 0), 1]:
+            with pytest.raises(IndexError):
+                arr[key]
+        with pytest.raises(IndexError):
+            arr[0][1]
+
+
+def test_t_test_several_restrictions_are_plain_arrays():
+    res, _ = _one_restriction_results()
+    tt = res.t_test(np.eye(3)[:2])
+    for name in ("sd", "tvalue", "statistic", "pvalue"):
+        assert type(getattr(tt, name)) is np.ndarray
+        with pytest.raises(IndexError):
+            getattr(tt, name)[0, 0]
+
+
+@pytest.mark.parametrize("use_f", [True, False])
+def test_wald_test_array_one_restriction_old_uses_warn(use_f):
+    # 0.15, scalar=False: statistic of shape (1, 1) and a 0-d p-value
+    res, r_matrix = _one_restriction_results()
+    wt = res.wald_test(r_matrix, use_f=use_f, scalar=False)
+    ref = res.wald_test(r_matrix, use_f=use_f, scalar=True)
+    assert type(ref.statistic) is float
+    msg = r"arrays of shape \(1,\) since statsmodels 0\.16"
+    for arr, value in [(wt.statistic, ref.statistic), (wt.pvalue, ref.pvalue)]:
+        assert arr.shape == (1,)
+        assert arr[0] == value
+        with pytest.warns(FutureWarning, match=msg):
+            assert arr[0, 0] == value
+        with pytest.warns(FutureWarning, match=msg):
+            assert float(arr) == value
 
 
 @pytest.mark.parametrize("use_f", [True, False])
