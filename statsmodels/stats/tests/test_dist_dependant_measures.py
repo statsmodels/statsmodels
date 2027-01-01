@@ -485,3 +485,23 @@ def test_permutation_pvalue_r():
     # 4 standard errors of the simulated p-value, about 0.014
     std_err = np.sqrt(expected[1] * (1 - expected[1]) / n_perm)
     assert_allclose(pvalue, expected[1], rtol=0, atol=4 * std_err)
+
+
+@pytest.mark.parametrize("which", ["x", "y"])
+def test_distance_statistics_non_numeric_with_distances_warns(which):
+    words = np.array("a bb ccc dddd eeeee ffffff a bbb cc ddddd".split())
+    length = np.array([len(w) for w in words], dtype=float)
+    dist = np.abs(length[:, None] - length[None, :])
+    other = length + np.random.default_rng(31).standard_normal(10)
+    if which == "x":
+        args, kwds = (words, other), {"x_dist": dist}
+        expected = ddm.distance_statistics(length, other)
+    else:
+        args, kwds = (other, words.tolist()), {"y_dist": dist}
+        expected = ddm.distance_statistics(other, length)
+    with pytest.warns(FutureWarning, match="will raise a ValueError"):
+        res = ddm.distance_statistics(*args, **kwds)
+    assert_allclose(res, expected)
+    # without the distances the observations are needed
+    with pytest.raises(ValueError, match="could not convert"):
+        ddm.distance_statistics(*args)

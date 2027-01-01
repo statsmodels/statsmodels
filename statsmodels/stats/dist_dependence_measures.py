@@ -16,6 +16,7 @@ References
 """
 
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from scipy.spatial.distance import pdist, squareform
@@ -24,6 +25,7 @@ from scipy.stats import norm
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, match_by_labels, string_like
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class DistDependStat(NamedTuple):
@@ -61,6 +63,28 @@ def _match_observations(x, y, func):
     """Pair the observations (rows) of x and y"""
     m = match_by_labels(x, y, names=["x", "y"], func=func, stacklevel=None)
     return m.arrays
+
+
+def _as_observations(value, name, dist):
+    """
+    value as a 2-d float array, or as given where only its rows are counted
+    """
+    try:
+        return array_like(
+            value, name, dtype=np.floating, mindim=2, allow_complex=False
+        )
+    except (TypeError, ValueError):
+        arr = np.asarray(value)
+        if dist is None or arr.dtype.kind not in "OSU" or arr.ndim not in (1, 2):
+            raise
+        warnings.warn(
+            f"Non-numeric {name} is deprecated and will raise a ValueError in "
+            f"statsmodels 0.18. Only the number of observations in {name} is "
+            f"used with {name}_dist. Pass {name}=np.arange(n) instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return arr
 
 
 def _as_arrays(x, y):
@@ -372,6 +396,12 @@ def distance_statistics(x, y, x_dist=None, y_dist=None):
         A square 2-D array_like object whose values are the euclidean
         distances between `y`'s rows.
 
+        .. deprecated:: 0.16.0
+
+           Non-numeric `x` with `x_dist`, or `y` with `y_dist`, gives a
+           ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+           0.18.
+
     Returns
     -------
     DistDependStat
@@ -409,8 +439,8 @@ def distance_statistics(x, y, x_dist=None, y_dist=None):
     """
     x, y = _match_observations(x, y, "distance_statistics")
     # a 1-d x or y is a single variable, a column
-    x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
-    y = array_like(y, "y", dtype=np.floating, mindim=2, allow_complex=False)
+    x = _as_observations(x, "x", x_dist)
+    y = _as_observations(y, "y", y_dist)
     if x.shape[0] != y.shape[0]:
         raise ValueError("x and y must have the same number of observations (rows).")
 
