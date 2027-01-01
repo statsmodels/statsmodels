@@ -203,14 +203,14 @@ class DescrStatsW:
             # TODO: why squeeze?
             if len(self.weights.shape) > 1 and len(self.weights) > 1:
                 self.weights = self.weights.squeeze()
-        # NaN is not negative, so that it has to be checked first
-        if not np.isfinite(self.weights).all():
-            raise ValueError("weights must be finite")
-        if np.any(self.weights < 0):
-            raise ValueError("weights must be non-negative")
-        # empty data keeps its nan results
-        if self.weights.size > 0 and not np.any(self.weights > 0):
-            raise ValueError("at least one weight must be positive")
+            # NaN is not negative, so that it has to be checked first
+            if not np.isfinite(self.weights).all():
+                raise ValueError("weights must be finite")
+            if np.any(self.weights < 0):
+                raise ValueError("weights must be non-negative")
+            # empty data keeps its nan results
+            if self.weights.size > 0 and not np.any(self.weights > 0):
+                raise ValueError("at least one weight must be positive")
         self.ddof = ddof
 
         # Remember pandas labels, if any, so methods returning pandas objects
