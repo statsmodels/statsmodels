@@ -21,6 +21,7 @@ McCullagh, P. and Nelder, J.A.  1989.  "Generalized Linear Models." 2nd ed.
 from statsmodels.compat.numpy import np_matrix_rank
 
 import copy
+from decimal import Decimal
 import inspect
 import warnings
 
@@ -1521,6 +1522,13 @@ class GLM(base.LikelihoodModel):
 
         Exposure values must be strictly positive.
 
+        .. deprecated:: 0.16.0
+
+           An exposure of 0, whose predicted mean is 0, gives a
+           ``FutureWarning``, except with ``which="linear"``, which raises a
+           ``ValueError``. It will raise a ``ValueError`` after statsmodels
+           0.18 is released.
+
         .. versionchanged:: 0.16.0
 
            An ``offset`` or ``exposure`` with one column, such as
@@ -1568,11 +1576,23 @@ class GLM(base.LikelihoodModel):
                 mindim=None,
                 allow_complex=False,
             )
-            if np.any(exposure <= 0):
+            zero = exposure == 0
+            # the linear predictor of a zero exposure is -inf
+            if np.any(exposure < 0) or (np.any(zero) and which == "linear"):
                 raise ValueError(
                     "exposure must be positive, got non-positive values"
                 )
-            exposure = np.log(exposure)
+            if np.any(zero):
+                warnings.warn(
+                    "An exposure of 0 is deprecated and will raise a ValueError "
+                    "in statsmodels 0.18. The mean of these rows is 0. Pass a "
+                    "positive exposure, and use 0 for the predicted mean of the "
+                    "rows without exposure.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+            with np.errstate(divide="ignore"):
+                exposure = np.log(exposure)
 
         which = string_like(
             which, "which", options=("mean", "linear", "var_unscaled"), lower=False
@@ -1754,6 +1774,12 @@ class GLM(base.LikelihoodModel):
                endog, `X2` uses Pearson's chi-square of the counts,
                ``pearson_chi2``. Before, it left out the number of trials,
                so that the scale and the standard errors were too small.
+
+            .. deprecated:: 0.16.0
+
+               A ``Decimal`` or bytes ``scale`` is converted to a float with a
+               ``FutureWarning``. It will raise a ``TypeError`` after
+               statsmodels 0.18 is released.
         cov_type : str, optional
             The type of parameter estimate covariance matrix to compute.
             "HC1", "HC2" and "HC3" are not implemented for GLM and fall back
@@ -1869,6 +1895,16 @@ class GLM(base.LikelihoodModel):
         if isinstance(scale, str):
             scale = string_like(scale, "scale", options=("x2", "dev"))
         elif scale is not None:
+            if isinstance(scale, (Decimal, bytes)):
+                number = float(scale)
+                warnings.warn(
+                    f"Passing scale of type {type(scale).__name__} is deprecated "
+                    "and will raise a TypeError in statsmodels 0.18. It is "
+                    "converted to a float. Pass scale as a float instead.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                scale = number
             # GH-6627
             scale = float_like(scale, "scale")
             if not scale > 0:
@@ -4101,6 +4137,10 @@ class GLMResults(base.LikelihoodModelResults):
         ``freq_weights`` are not used, so the table counts the rows of the
         data.
         """
+        # pred_table is new in 0.16, so that no old code passes a bool, which
+        # float_like converts for now
+        if isinstance(threshold, (bool, np.bool_)):
+            raise TypeError("threshold must be float_like, not a bool")
         threshold = float_like(threshold, "threshold")
         if not 0 <= threshold <= 1:
             raise ValueError(f"threshold must be in [0, 1], got {threshold}")

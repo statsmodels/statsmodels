@@ -1741,8 +1741,10 @@ Intervals, tuning parameters and shapes
   :pr:`10406`, :pr:`10411`, :pr:`10421`, :pr:`10420`
 - ``c`` of ``mad`` and ``iqr`` has to be positive, the percentile bands of
   ``robust_kurtosis`` have to be ordered, ``scale`` of ``GLM.fit`` has to be
-  positive, ``exposure`` of ``GLM.predict`` has to be positive and the length
-  of ``offset`` of the binary discrete models has to match ``endog``.
+  positive, ``exposure`` of ``GLM.predict`` has to be positive (an exposure of
+  0, except with ``which="linear"``, is deprecated: it gives a
+  ``FutureWarning`` and will raise a ``ValueError`` in 0.18) and the length of
+  ``offset`` of the binary discrete models has to match ``endog``.
   :pr:`10419`, :pr:`10416`, :pr:`10394`, :pr:`10428`, :pr:`10352`
 - ``bw`` of ``KDEUnivariate.fit`` has to be positive, ``ncomp`` of ``PCA`` has
   to be positive, ``nlags`` of ``cov_hac`` and ``S_hac_simple`` has to be

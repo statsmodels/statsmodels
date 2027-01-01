@@ -2,6 +2,7 @@
 Test functions for models.GLM
 """
 import copy
+from decimal import Decimal
 import itertools
 from pathlib import Path
 import re
@@ -5244,12 +5245,28 @@ def test_glm_predict_nonpositive_exposure_raises():
 
     with pytest.raises(ValueError, match="exposure must be positive"):
         res.predict(x, exposure=-np.ones(60))
+    # the linear predictor of a zero exposure is -inf
     with pytest.raises(ValueError, match="exposure must be positive"):
-        res.predict(x, exposure=np.zeros(60))
+        res.predict(x, exposure=np.zeros(60), which="linear")
 
     # positive exposure keeps working
     pred = res.predict(x, exposure=np.full(60, 2.0))
     assert np.all(np.isfinite(pred))
+
+
+@pytest.mark.parametrize("which", ["mean", "var_unscaled"])
+def test_glm_predict_zero_exposure_deprecated(which):
+    rng = np.random.default_rng(2027010104)
+    x = add_constant(rng.standard_normal(60))
+    y = rng.poisson(2, size=60)
+    res = GLM(y, x, family=sm.families.Poisson()).fit()
+    exposure = np.full(60, 2.0)
+    exposure[:3] = 0
+    with pytest.warns(FutureWarning, match="An exposure of 0 is deprecated"):
+        pred = res.predict(x, exposure=exposure, which=which)
+    assert_equal(pred[:3], 0)
+    expected = res.predict(x[3:], exposure=exposure[3:], which=which)
+    assert_allclose(pred[3:], expected, rtol=1e-13)
 
 
 def test_glm_predict_exposure_needs_log_link():
@@ -6113,11 +6130,9 @@ def test_glm_fixed_scale_numeric_types(scale):
 
 
 @pytest.mark.parametrize(
-    "scale", [True, np.True_, 2 + 1j, np.array([2.0])],
-    ids=["bool", "np.bool_", "complex", "1 element array"],
+    "scale", [2 + 1j, np.array([2.0])], ids=["complex", "1 element array"]
 )
 def test_glm_fixed_scale_not_a_number(scale):
-    # float(scale) accepted a bool as the scale 1.0
     rng = np.random.default_rng(20261127)
     exog = add_constant(rng.standard_normal((30, 1)))
     endog = exog @ [1.0, 0.5] + rng.standard_normal(30)
@@ -6128,6 +6143,22 @@ def test_glm_fixed_scale_not_a_number(scale):
         return
     with pytest.raises(TypeError, match="scale must be float_like"):
         GLM(endog, exog).fit(scale=scale)
+
+
+@pytest.mark.parametrize(
+    "scale, value",
+    [(Decimal("2.0"), 2.0), (b"2.0", 2.0), (True, 1.0), (np.True_, 1.0)],
+    ids=["Decimal", "bytes", "bool", "np.bool_"],
+)
+def test_glm_fixed_scale_converted_deprecated(scale, value):
+    rng = np.random.default_rng(2027010105)
+    exog = add_constant(rng.standard_normal((80, 2)))
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(80)
+    expected = GLM(endog, exog).fit(scale=value)
+    with pytest.warns(FutureWarning, match="Passing scale of type"):
+        res = GLM(endog, exog).fit(scale=scale)
+    assert res.scale == value
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
 
 
 # Gamma data like the example of GH 1932, where the mean increases with x, so
