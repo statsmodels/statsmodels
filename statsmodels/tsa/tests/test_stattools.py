@@ -6606,3 +6606,18 @@ def test_arma_order_select_ic_error_measures(name):
     expected = np.array([getattr(fit, name) for fit in fits])
     assert_allclose(res[name][0], expected, rtol=1e-10)
     assert res[f"{name}_min_order"] == (np.argmin(expected), 0)
+
+
+@pytest.mark.parametrize(
+    "func, nvar, row", [(acf, 1, 1), (pacf, 1, 1), (ccf, 2, 0), (pccf, 2, 0)]
+)
+def test_confint_tiny_alpha(func, nvar, row):
+    # 1 - alpha / 2 rounds to 1, and the interval was infinite
+    x = np.random.default_rng(2027010104).standard_normal((nvar, 100))
+    res = func(*x, nlags=3, alpha=1e-300, result_object=True)
+    value = getattr(res, func.__name__)[row]
+    # R 4.6.2: qnorm(1e-300 / 2, lower.tail = FALSE) / sqrt(100)
+    halfwidth = 3.70657878807721
+    assert_allclose(
+        res.confint[row], [value - halfwidth, value + halfwidth], rtol=1e-12
+    )

@@ -5215,13 +5215,18 @@ def test_fit_default_maxiter_other_methods(method):
 
 
 def _lgdp_arima():
-    # L-BFGS-B stops with a failed line search about 0.018 short of the
-    # maximum of the loglikelihood of this model: the growth rates as
-    # fractions are in small units
+    # L-BFGS-B stops about 0.018 short of the maximum of the loglikelihood of
+    # this model: the growth rates as fractions are in small units
     endog = np.log(macrodata.load_pandas().data["realgdp"].to_numpy())
-    # The default initial_variance until 0.16.0; with the variance computed
-    # from the data, whether the line search fails depends on rounding
+    # The default initial_variance until 0.16.0
     return sarimax.SARIMAX(endog, order=(1, 1, 0), initial_variance=1e6)
+
+
+# With the default maxfun, the fit of _lgdp_arima stops with a failed line
+# search or converges, depending on rounding. A maxfun below the evaluations
+# of its first iteration stops it there, where it did not converge, with the
+# same estimate on every platform.
+_LGDP_STOPPED = {**_SCIPY_LBFGS, "maxfun": 1}
 
 
 @pytest.mark.parametrize("converged", [True, False])
@@ -5229,13 +5234,14 @@ def test_fit_polish(converged):
     # A fit that converged short of the maximum (Nile) and one that did not
     # converge (log GDP) are polished to the maximum, without a warning
     mod = _nile_arma() if converged else _lgdp_arima()
+    kwargs = _SCIPY_LBFGS if converged else _LGDP_STOPPED
     with warnings.catch_warnings():
         warnings.simplefilter("error", ConvergenceWarning)
-        res = mod.fit(disp=False, **_SCIPY_LBFGS)
+        res = mod.fit(disp=False, **kwargs)
     # The results and settings of L-BFGS-B are kept
     retvals = res.mle_retvals
     assert retvals["converged"] is converged
-    assert ("FACTR" if converged else "ABNORMAL") in retvals["message"]
+    assert ("FACTR" if converged else "EXCEEDS LIMIT") in retvals["message"]
     assert res.mle_settings["optimizer"] == "lbfgs"
     # The maximum, which BFGS finds from the estimate. The tolerance is well
     # above the difference of at most 6e-5 that is left, and well below the
@@ -5265,7 +5271,7 @@ def test_fit_polish(converged):
     # Without the polish, the fit stops short and warns
     match = "reported convergence" if converged else "failed to converge"
     with pytest.warns(ConvergenceWarning, match=match):
-        unpolished = mod.fit(disp=False, polish=False, **_SCIPY_LBFGS)
+        unpolished = mod.fit(disp=False, polish=False, **kwargs)
     assert "polish" not in unpolished.mle_retvals
     assert_allclose(polish["llf_before"], unpolished.llf, rtol=1e-13)
     assert desired.llf - unpolished.llf > 0.01
@@ -5299,10 +5305,12 @@ def test_fit_polish_maxiter_given():
     # polished, and it warns as without the polish
     mod = _lgdp_arima()
     with pytest.warns(ConvergenceWarning, match="Maximum Likelihood"):
-        res = mod.fit(disp=False, maxiter=500)
+        res = mod.fit(disp=False, maxiter=500, **_LGDP_STOPPED)
     assert res.mle_retvals["polish"] == {"ran": False}
     assert "predicted_gain" not in res.mle_retvals
-    unpolished = mod.fit(disp=False, warn_convergence=False, polish=False)
+    unpolished = mod.fit(
+        disp=False, warn_convergence=False, polish=False, **_LGDP_STOPPED
+    )
     assert_allclose(res.llf, unpolished.llf, rtol=1e-13)
     # A converged fit is polished, also with warn_convergence=False
     unpolished = _nile_arma().fit(

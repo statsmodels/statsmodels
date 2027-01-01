@@ -1965,3 +1965,19 @@ def test_month_plot_dates_other_length(index, close_figures):
         series = series.reset_index(drop=True)
     with pytest.raises(ValueError, match="Length of values"):
         month_plot(series, dates=dates, ylabel="v")
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "plot, nvar", [(plot_acf, 1), (plot_pacf, 1), (plot_ccf, 2), (plot_pccf, 2)]
+)
+def test_corr_plot_band_tiny_alpha(plot, nvar, close_figures):
+    # 1 - alpha / 2 rounds to 1, and no band was drawn
+    x = np.random.default_rng(2027010104).standard_normal((nvar, 100))
+    fig = plot(*x, lags=1, alpha=1e-300)
+    (path,) = fig.axes[0].collections[-1].get_paths()
+    # R 4.6.2: qnorm(1e-300 / 2, lower.tail = FALSE) / sqrt(100)
+    halfwidth = 3.70657878807721
+    assert_allclose(path.vertices[:, 1].max(), halfwidth, rtol=1e-12)
+    assert_allclose(path.vertices[:, 1].min(), -halfwidth, rtol=1e-12)

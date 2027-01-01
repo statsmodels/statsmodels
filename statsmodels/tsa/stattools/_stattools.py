@@ -1090,6 +1090,11 @@ def acf(
         returned where the standard deviation is computed according to
         Bartlett's formula.
 
+        .. versionchanged:: 0.16.0
+
+           The intervals are finite for ``alpha`` below about 1e-16. Their
+           width was infinite.
+
         .. deprecated:: 0.16.0
 
            alpha=1, which gives intervals of zero width, emits a
@@ -1271,7 +1276,7 @@ def acf(
             varacf[2:] *= 1 + 2 * np.cumsum(acf[1:-1] ** 2)
         else:
             varacf = 1.0 / nobs
-        interval = stats.norm.ppf(1 - alpha / 2.0) * np.sqrt(varacf)
+        interval = stats.norm.isf(alpha / 2.0) * np.sqrt(varacf)
         confint = np.array(lzip(acf - interval, acf + interval))
 
     qstat_vals = pvalue = None
@@ -1782,6 +1787,11 @@ def pacf(
         returned. For instance if alpha=.05, 95 % confidence intervals are
         returned where the standard deviation is computed according to
         1/sqrt(len(x)).
+
+        .. versionchanged:: 0.16.0
+
+           The intervals are finite for ``alpha`` below about 1e-16. Their
+           width was infinite.
     result_object : bool, optional
         Flag controlling whether a :class:`PacfResult` is returned. When
         ``alpha`` is not None a :class:`PacfResult` is always returned; it
@@ -1901,7 +1911,7 @@ def pacf(
 
     if alpha is not None:
         varacf = 1.0 / len(x)  # for all lags >=1
-        interval = stats.norm.ppf(1.0 - alpha / 2.0) * np.sqrt(varacf)
+        interval = stats.norm.isf(alpha / 2.0) * np.sqrt(varacf)
         confint = np.array(lzip(ret - interval, ret + interval))
         confint[0] = ret[0]  # fix confidence interval for lag 0 to varpacf=0
 
@@ -2045,6 +2055,11 @@ def ccf(
         returned. For instance if alpha=.05, 95 % confidence intervals are
         returned where the standard deviation is computed according to
         1/sqrt(len(x)).
+
+        .. versionchanged:: 0.16.0
+
+           The intervals are finite for ``alpha`` below about 1e-16. Their
+           width was infinite.
     result_object : bool, optional
         Flag controlling whether a :class:`CcfResult` is returned. When
         ``alpha`` is not None a :class:`CcfResult` is always returned; it
@@ -2156,7 +2171,7 @@ def ccf(
     ret = ret[:nlags]
 
     if alpha is not None:
-        interval = stats.norm.ppf(1.0 - alpha / 2.0) / np.sqrt(len(x))
+        interval = stats.norm.isf(alpha / 2.0) / np.sqrt(len(x))
         confint = ret.reshape(-1, 1) + interval * np.array([-1, 1])
 
     # CcfResult is always used when alpha is not None.  When alpha is
@@ -2365,6 +2380,11 @@ def pccf(
         given level are returned. For instance if alpha=.05,
         95 % confidence intervals are returned where the standard
         deviation is 1/sqrt(n).
+
+        .. versionchanged:: 0.16.0
+
+           The intervals are finite for ``alpha`` below about 1e-16. Their
+           width was infinite.
     result_object : bool, optional
         Flag controlling whether a :class:`PccfResult` is returned. When
         ``alpha`` is not None a :class:`PccfResult` is always returned;
@@ -2541,7 +2561,7 @@ def pccf(
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
     if alpha is not None:
-        interval = stats.norm.ppf(1.0 - alpha / 2.0) / np.sqrt(nobs)
+        interval = stats.norm.isf(alpha / 2.0) / np.sqrt(nobs)
         confint = ret.reshape(-1, 1) + interval * np.array([-1, 1])
 
     # PccfResult is always used when alpha is not None.  When alpha is
