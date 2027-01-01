@@ -1,0 +1,5 @@
+- ``confint_effectsize_oneway`` returns a higher ``ci_omega2``. It is now the
+  interval for the population omega squared, ``nc / (nc + nobs)``, and equal
+  to ``eta2``. The bias correction of the sample estimate was applied to the
+  limits, which shifted the interval down, most with many small groups.
+  :pr:`12734`

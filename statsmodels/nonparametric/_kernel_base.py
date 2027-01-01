@@ -227,6 +227,24 @@ def _compute_subset(
     return sample_scale_sub, bw_sub
 
 
+def _read_cv_ls(bw):
+    """
+    Read a `bw` that is "cv_ls" in another case as "cv_ls"
+
+    0.15.0 ran cross validation least squares for it. This is deprecated.
+    Other input is returned unchanged.
+    """
+    if isinstance(bw, str) and bw != "cv_ls" and bw.lower() == "cv_ls":
+        warnings.warn(
+            f"bw={bw!r} is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. It is read as 'cv_ls'. Pass bw='cv_ls' instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return "cv_ls"
+    return bw
+
+
 class GenericKDE:
     """
     Base class for density estimation and regression KDE classes
@@ -249,9 +267,15 @@ class GenericKDE:
         Notes
         -----
         The default value for bw is 'normal_reference'.
+
+        .. deprecated:: 0.16.0
+
+           'cv_ls' in another case, such as 'CV_LS', gives a FutureWarning. It
+           will raise a ValueError in statsmodels 0.18.
         """
         if bw is None:
             bw = "normal_reference"
+        bw = _read_cv_ls(bw)
 
         if not isinstance(bw, str):
             self._bw_method = "user-specified"
@@ -345,6 +369,9 @@ class GenericKDE:
         See p.9 in socserv.mcmaster.ca/racine/np_faq.pdf
         """
 
+        # The regression classes used another spelling of cv_ls as aic
+        if not hasattr(self, "_compute_reg_bw"):
+            bw = _read_cv_ls(bw)
         if bw is None:
             self._bw_method = "normal_reference"
         elif isinstance(bw, str):

@@ -640,6 +640,45 @@ def test_johansen_urca_danish(k_ar_diff):
     assert_allclose(res.lr2, max_eig, rtol=1e-8)
 
 
+# urca 1.3.4, R 4.6.2: ca.jo(resid(lm(y ~ poly(trend, det_order))),
+# ecdet="none", K=k_ar_diff + 1), see results/results_johansen_urca.R
+URCA_DETRENDED = {
+    (1, 1): (
+        [56.999041379105066, 26.231352255974997, 10.565480043609893, 1.963738912051641],
+        [30.767689123130072, 15.665872212365105, 8.601741131558251, 1.963738912051641],
+    ),
+    (1, 2): (
+        [56.107609496651598, 27.596111040083592, 13.922532196663113, 2.950511126175613],
+        [28.511498456567999, 13.673578843420483, 10.972021070487498, 2.950511126175613],
+    ),
+    (2, 1): (
+        [74.382194313355996, 33.696063088019251, 15.283628703288903, 5.055117003241191],
+        [40.686131225336752, 18.412434384730350, 10.228511700047710, 5.055117003241191],
+    ),
+    (2, 2): (
+        [72.327598296224579, 37.071994118426161, 19.468849565476145, 6.460968027918784],
+        [35.255604177798411, 17.603144552950017, 13.007881537557362, 6.460968027918784],
+    ),
+}
+
+
+@pytest.mark.parametrize("det_order, k_ar_diff", list(URCA_DETRENDED))
+def test_johansen_urca_detrended(det_order, k_ar_diff):
+    # det_order of 1 or more detrends the levels by OLS before the test with an
+    # unrestricted constant. This is not the likelihood ratio test of a VECM
+    # with a restricted (59.51 for rank 0 and 1 lagged difference) or an
+    # unrestricted (58.51) trend, gretl's coint2 --crt and --ct.
+    trace, max_eig = URCA_DETRENDED[det_order, k_ar_diff]
+    y = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]]
+    if det_order > 1:
+        with pytest.warns(HypothesisTestWarning, match="Critical values are only"):
+            res = coint_johansen(y, det_order, k_ar_diff)
+    else:
+        res = coint_johansen(y, det_order, k_ar_diff)
+    assert_allclose(res.lr1, trace, rtol=1e-8)
+    assert_allclose(res.lr2, max_eig, rtol=1e-8)
+
+
 def _near_cointegrated(noise):
     rng = np.random.default_rng(20261028)
     y1 = np.cumsum(rng.standard_normal(200))
@@ -806,6 +845,61 @@ COINT_TABLES_N3 = {
 }
 
 
+# Rows p - r = 9, ..., 12 of Tables 1, 3 and 5 (10%, 5% and 1%) of MacKinnon, Haug
+# and Michelis (1996), "Numerical distribution functions of likelihood ratio
+# tests for cointegration", the working paper of their 1999 article in the
+# Journal of Applied Econometrics 14. det_order=1 is their case 2, the
+# unrestricted trend, and not case 2* with a restricted trend.
+MHM_LARGE = {
+    (c_sja, -1): [
+        [51.85, 54.97, 61.35],
+        [57.80, 61.03, 67.65],
+        [63.73, 67.08, 73.89],
+        [69.65, 73.09, 80.12],
+    ],
+    (c_sjt, -1): [
+        [173.23, 179.52, 191.83],
+        [212.47, 219.41, 232.84],
+        [255.68, 263.26, 278.00],
+        [302.90, 311.13, 326.96],
+    ],
+    (c_sja, 0): [
+        [55.24, 58.43, 64.99],
+        [61.20, 64.51, 71.26],
+        [67.13, 70.53, 77.49],
+        [73.06, 76.58, 83.70],
+    ],
+    (c_sjt, 0): [
+        [190.88, 197.37, 210.06],
+        [232.11, 239.25, 253.24],
+        [277.38, 285.14, 300.29],
+        [326.53, 334.98, 351.25],
+    ],
+    (c_sja, 1): [
+        [58.53, 61.81, 68.50],
+        [64.53, 67.90, 74.74],
+        [70.46, 73.94, 81.07],
+        [76.41, 79.97, 87.23],
+    ],
+    (c_sjt, 1): [
+        [208.36, 215.12, 228.23],
+        [251.63, 259.02, 273.37],
+        [298.89, 306.90, 322.41],
+        [350.12, 358.72, 375.30],
+    ],
+}
+
+
+@pytest.mark.parametrize("func", [c_sja, c_sjt])
+@pytest.mark.parametrize("p", [-1, 0, 1])
+def test_coint_tables_large_systems(func, p):
+    # Both are response surface estimates from simulations, the paper's with 2
+    # decimals and the tables from a run of the authors' program, so they
+    # differ by up to 0.04
+    obtained = np.array([func(n, p) for n in range(9, 13)])
+    assert_allclose(obtained, MHM_LARGE[func, p], rtol=0, atol=0.04)
+
+
 @pytest.mark.parametrize("func", [c_sja, c_sjt])
 @pytest.mark.parametrize("p", [-1, 0, 1])
 def test_coint_tables_integral_p(func, p):
@@ -821,6 +915,22 @@ def test_coint_tables_bool_p_deprecated(func, p):
     with pytest.warns(FutureWarning, match="^p must be an integer. Passing a bool"):
         res = func(3, p)
     assert_allclose(res, COINT_TABLES_N3[func, int(p)], rtol=1e-15)
+
+
+@pytest.mark.parametrize("func, name", [(c_sja, "eigen"), (c_sjt, "trace")])
+@pytest.mark.parametrize("p", [-1, 0, 1])
+def test_coint_tables_doornik(func, name, p):
+    # Gamma approximation of Doornik (1998) in R package tsDyn, for 1 to 12
+    # variables, see results/generate_results_johansen_crit.R. It is independent of
+    # the simulations of MacKinnon, Haug and Michelis.
+    results = pd.read_csv(current_path / "results" / "results_johansen_crit.csv")
+    results = results[(results["type"] == name) & (results["p"] == p)]
+    expected = results[["crit90", "crit95", "crit99"]].to_numpy()
+    crit = np.array([func(n, p) for n in results["n"]])
+    assert crit.shape == (12, 3)
+    # rtol: the approximation has two parameters and is less precise in the tail.
+    for j, rtol in enumerate([0.01, 0.015, 0.025]):
+        assert_allclose(crit[:, j], expected[:, j], rtol=rtol)
 
 
 def test_coint_johansen_bool_det_order_deprecated():
@@ -872,3 +982,196 @@ def test_johansen_list_endog(form):
     assert rank.neqs == 4
     assert_allclose(rank.test_stats, trace[:2], rtol=1e-8)
     assert_allclose(rank.crit_vals, crit, rtol=1e-15)
+
+
+# R 4.6.2: maximum eigenvalue statistics of the five cases of Johansen, from the
+# canonical correlations of the residuals, see results/results_johansen_urca.R
+R_FIVE_CASES = {
+    ("n", 0): [
+        19.2153211300,
+        10.4068846961,
+        8.6844959775,
+        0.8734815200,
+    ],
+    ("ci", 0): [
+        31.0547197697,
+        15.5995391032,
+        9.5841329908,
+        1.0363957456,
+    ],
+    ("co", 0): [
+        29.7858886965,
+        15.0240391633,
+        9.5242858017,
+        0.4684605805,
+    ],
+    ("coli", 0): [
+        32.3835273004,
+        21.3147075287,
+        13.6315848311,
+        4.0300342334,
+    ],
+    ("colo", 0): [
+        31.6604161357,
+        21.1686946141,
+        13.5528214021,
+        3.5514125679,
+    ],
+    ("n", 1): [
+        16.9075449754,
+        7.8802919436,
+        5.8356183219,
+        2.2304569057,
+    ],
+    ("ci", 1): [
+        33.6162238793,
+        10.1469808586,
+        6.6598120356,
+        2.2878492651,
+    ],
+    ("co", 1): [
+        31.5135589765,
+        10.1452836044,
+        6.5888726149,
+        0.5560157619,
+    ],
+    ("coli", 1): [
+        32.8758089478,
+        15.8824495526,
+        8.6231115549,
+        2.1302428285,
+    ],
+    ("colo", 1): [
+        32.2259988668,
+        15.8791930474,
+        8.4667592955,
+        1.9369588726,
+    ],
+    ("n", 2): [
+        15.1673551948,
+        8.9928462127,
+        2.4235379170,
+        1.3974992501,
+    ],
+    ("ci", 2): [
+        29.3572530605,
+        13.5932551380,
+        6.3192906800,
+        2.0891337473,
+    ],
+    ("co", 2): [
+        29.0025819776,
+        13.5584528230,
+        5.9994196419,
+        1.1637525136,
+    ],
+    ("coli", 2): [
+        29.6047437070,
+        13.7206859581,
+        10.9895505780,
+        3.3618675783,
+    ],
+    ("colo", 2): [
+        29.5467849748,
+        13.6737223650,
+        10.6703628919,
+        2.7213693451,
+    ],
+}
+
+
+@pytest.mark.parametrize("deterministic, k_ar_diff", list(R_FIVE_CASES))
+def test_johansen_deterministic_r(deterministic, k_ar_diff):
+    y = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]]
+    res = coint_johansen(y, k_ar_diff=k_ar_diff, deterministic=deterministic)
+    max_eig = np.array(R_FIVE_CASES[deterministic, k_ar_diff])
+    assert_allclose(res.max_eig_stat, max_eig, rtol=1e-7)
+    assert_allclose(res.trace_stat, np.cumsum(max_eig[::-1])[::-1], rtol=1e-7)
+
+
+@pytest.mark.parametrize("k_ar_diff", [0, 2])
+@pytest.mark.parametrize("deterministic", ["n", "ci", "co", "coli", "colo"])
+def test_johansen_deterministic_vecm(deterministic, k_ar_diff):
+    # The trace statistics are likelihood ratios, and the first eigenvectors
+    # are the cointegration vectors, of the VECM with the same terms
+    y = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]].to_numpy()
+    res = coint_johansen(y, k_ar_diff=k_ar_diff, deterministic=deterministic)
+    fits = [
+        VECM(y, k_ar_diff=k_ar_diff, coint_rank=r, deterministic=deterministic).fit()
+        for r in range(5)
+    ]
+    llf = np.array([fit.llf for fit in fits])
+    assert_allclose(res.trace_stat, 2 * (llf[4] - llf[:4]), rtol=1e-7)
+    extra = int(deterministic in ("ci", "coli"))
+    assert res.evec.shape == (4 + extra, 4)
+    assert res.rkt.shape[1] == 4 + extra
+    vector = res.evec[:, 0] / res.evec[0, 0]
+    expected = np.r_[fits[1].beta[:, 0], fits[1].det_coef_coint.ravel()]
+    assert_allclose(vector, expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("det_order, deterministic", [(-1, "n"), (0, "co")])
+def test_johansen_det_order_equals_deterministic(det_order, deterministic):
+    y = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]]
+    expected = coint_johansen(y, det_order, 1)
+    res = coint_johansen(y, deterministic=deterministic)
+    for name in ("eig", "evec", "lr1", "lr2", "cvt", "cvm"):
+        assert_allclose(getattr(res, name), getattr(expected, name), rtol=1e-10)
+
+
+def test_johansen_colo_crit_vals():
+    y = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]]
+    expected = coint_johansen(y, 1, 1)
+    res = coint_johansen(y, deterministic="colo")
+    assert_equal(res.cvt, expected.cvt)
+    assert_equal(res.cvm, expected.cvm)
+
+
+def test_select_coint_rank_deterministic():
+    # Detrending first finds a cointegration relation in these data, the
+    # likelihood ratio test does not
+    y = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]]
+    assert select_coint_rank(y, 1, 1).rank == 1
+    res = select_coint_rank(y, k_ar_diff=1, deterministic="coli")
+    johansen = coint_johansen(y, k_ar_diff=1, deterministic="coli")
+    assert res.rank == 0
+    assert_equal(res.test_stats, johansen.trace_stat[:1])
+    assert_equal(res.crit_vals, johansen.trace_stat_crit_vals[:1, 1])
+
+
+@pytest.mark.parametrize("deterministic", ["ci", "coli"])
+def test_johansen_restricted_size(deterministic):
+    # Independent random walks, with a drift if the relation has a trend. 1000
+    # samples give a standard error of 0.7%.
+    rng = np.random.default_rng(20270101)
+    y = rng.standard_normal((1000, 300, 2)).cumsum(1)
+    if deterministic == "coli":
+        y += np.arange(300)[:, None]
+    reject = np.zeros((1000, 2))
+    for i, endog in enumerate(y):
+        res = coint_johansen(endog, k_ar_diff=0, deterministic=deterministic)
+        reject[i] = (
+            res.trace_stat[0] > res.trace_stat_crit_vals[0, 1],
+            res.max_eig_stat[0] > res.max_eig_stat_crit_vals[0, 1],
+        )
+    assert np.all((reject.mean(0) > 0.025) & (reject.mean(0) < 0.075))
+
+
+@pytest.mark.parametrize("func", [coint_johansen, select_coint_rank])
+def test_johansen_deterministic_invalid(func):
+    y = np.random.default_rng(0).standard_normal((50, 2)).cumsum(0)
+    with pytest.raises(ValueError, match="Exactly one of det_order"):
+        func(y)
+    with pytest.raises(ValueError, match="Exactly one of det_order"):
+        func(y, 0, 1, deterministic="co")
+    with pytest.raises(ValueError, match="deterministic must be one of"):
+        func(y, deterministic="lo")
+
+
+def test_johansen_deterministic_many_variables():
+    y = np.random.default_rng(0).standard_normal((200, 13)).cumsum(0)
+    with pytest.warns(HypothesisTestWarning, match="12 variables at most"):
+        res = coint_johansen(y, k_ar_diff=0, deterministic="coli")
+    for crit_vals in (res.cvt, res.cvm):
+        assert np.all(np.isnan(crit_vals[0]))
+        assert np.all(np.isfinite(crit_vals[1:]))

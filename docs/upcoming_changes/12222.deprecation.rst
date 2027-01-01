@@ -1,0 +1,11 @@
+- ``statsmodels.compat.pandas`` no longer provides ``MONTH_END``,
+  ``QUARTER_END``, ``YEAR_END``, ``FUTURE_STACK``, ``to_numpy``, ``Appender``
+  and ``cache_readonly``, ``statsmodels.compat.python`` no longer provides
+  ``with_metaclass``, and ``asbytes`` can only be imported from
+  ``statsmodels.compat.python``. These were not public API. Use the pandas
+  aliases ``"ME"``, ``"QE"`` and ``"YE"``, ``future_stack=True`` with
+  ``DataFrame.stack`` and the ``to_numpy`` method of pandas objects.
+  :pr:`12222`
+- The patsy compatibility functions ``monkey_patch_cat_dtype`` and
+  ``ensure_patsy_compat`` of ``statsmodels.compat.patsy`` were removed. They
+  were not public API. :pr:`12222`

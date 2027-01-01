@@ -3,5 +3,10 @@
   They took the expanded design with one row per observation and threshold,
   and returned the probabilities ``P(y > c)`` of the thresholds, stacked into a
   1d array. Use ``fittedvalues`` for the stacked fitted probabilities.
-  ``fittedvalues``, ``resid`` and ``get_prediction`` are unchanged.
+  ``fittedvalues``, ``resid`` and ``get_prediction`` are unchanged. The
+  arguments of the old ``predict`` (the expanded design as ``exog``,
+  ``which="var_unscaled"``, an ``offset`` with one value per row of that design,
+  or one value in an array, and ``exposure`` with the log link) still give the
+  stacked values, with a ``FutureWarning``, and will raise a ``ValueError`` in
+  statsmodels 0.18.
   :issue:`12194`, :pr:`12195`

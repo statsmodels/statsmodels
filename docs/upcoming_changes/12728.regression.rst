@@ -1,0 +1,4 @@
+- ``fit_regularized`` of ``OLS``, ``WLS`` and ``GLS`` with
+  ``profile_scale=True`` returned coefficients that could be far from the
+  minimum of the objective function, without a warning. For ``WLS`` and
+  ``GLS`` the estimates also depended on the scale of the weights. :pr:`12728`

@@ -74,7 +74,11 @@ class ThetaModel:
     period : int, optional
         The period of the data that is used in the seasonality test and
         adjustment. If None, the period is determined from y's index, if
-        available.
+        available. Must be at least 1. A period of 1 has no seasonality.
+
+        .. versionchanged:: 0.16.0
+
+           A period below 1 raises a ValueError.
     deseasonalize : bool, optional
         Whether to deseasonalize the data. If True and use_test is True,
         the data is only deseasonalized if the null of no seasonal
@@ -172,8 +176,8 @@ class ThetaModel:
         else:
             self.endog_orig = endog
         self._period = int_like(period, "period", optional=True)
-        if self._period is not None and self._period < 2:
-            raise ValueError(f"period must be >= 2, got {self._period}")
+        if self._period is not None and self._period < 1:
+            raise ValueError(f"period must be >= 1, got {self._period}")
         self._deseasonalize = bool_like(deseasonalize, "deseasonalize")
         self._use_test = (
             bool_like(use_test, "use_test") and self._deseasonalize
@@ -209,7 +213,10 @@ class ThetaModel:
         y = self._y
         if self._diff:
             y = np.diff(y)
-        rho = acf(y, nlags=self._period, fft=True)
+        # a period longer than the data, for which only the existing lags are
+        # tested; seasonal_decompose raises if the test is passed
+        nlags = min(self._period, y.shape[0] - 1)
+        rho = acf(y, nlags=nlags, fft=True)
         nobs = y.shape[0]
         # Bartlett's formula, var(rho[m]) = (1 + 2 * sum(rho[1:m] ** 2)) / nobs
         stat = nobs * rho[-1] ** 2 / (1 + 2 * np.sum(rho[1:-1] ** 2))

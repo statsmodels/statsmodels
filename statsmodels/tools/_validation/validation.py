@@ -207,6 +207,53 @@ def _nullable_to_numpy(arr):
     return arr
 
 
+def _is_real_numpy_dtype(dtype):
+    """
+    True for a NumPy boolean, integer or floating dtype, not a pandas dtype
+    """
+    return isinstance(dtype, np.dtype) and dtype.kind in "biuf"
+
+
+def _require_array(obj, name, dtype, order, contiguous, writeable, allow_complex):
+    """
+    The conversion of array_like, whose parameters it takes
+
+    The dimensions are checked by the caller.
+    """
+    # Boolean, integer and floating pandas data are converted once, here. Their
+    # dtypes are slow to read, and the steps below would read them several times
+    if isinstance(obj, pd.Series):
+        if _is_real_numpy_dtype(obj.dtype):
+            obj = obj.to_numpy()
+    elif isinstance(obj, pd.DataFrame):
+        if all(map(_is_real_numpy_dtype, obj.dtypes)):
+            obj = obj.to_numpy()
+    real_dtype = (
+        dtype is not None
+        and dtype is not np.floating
+        and np.dtype(dtype).kind in "biuf"
+    )
+    if real_dtype or not allow_complex:
+        obj = _check_complex(obj, name)
+    if dtype is np.floating:
+        dtype = _floating_dtype(obj)
+    if isinstance(obj, (pd.DataFrame, pd.Series)) and not all(
+        isinstance(dtype, np.dtype)
+        for dtype in (obj.dtypes if isinstance(obj, pd.DataFrame) else [obj.dtype])
+    ):
+        # a pandas object with a nullable dtype, which np.require cannot read
+        # as is, converts to plain dtypes first; with dtype=None, data without
+        # missing values keep their dtype, so that integer labels stay integer
+        obj = _nullable_to_numpy(obj) if dtype is None else _to_float(obj)
+    # "E" makes np.require return a base-class ndarray, as np.asarray does
+    reqs = ["E", "W"] if writeable else ["E"]
+    if order == "C" or contiguous:
+        reqs += ["C"]
+    elif order == "F":
+        reqs += ["F"]
+    return np.require(obj, dtype=dtype, requirements=reqs)
+
+
 def array_like(
     obj,
     name,
@@ -372,30 +419,20 @@ def array_like(
         if optional:
             return None
         raise TypeError(f"{name} must be array_like, not None")
-    real_dtype = (
-        dtype is not None
-        and dtype is not np.floating
-        and np.dtype(dtype).kind in "biuf"
-    )
-    if real_dtype or not allow_complex:
-        obj = _check_complex(obj, name)
-    if dtype is np.floating:
-        dtype = _floating_dtype(obj)
-    if isinstance(obj, (pd.DataFrame, pd.Series)) and not all(
-        isinstance(dtype, np.dtype)
-        for dtype in (obj.dtypes if isinstance(obj, pd.DataFrame) else [obj.dtype])
+    if (
+        type(obj) is np.ndarray
+        and obj.dtype == np.double
+        and (dtype is np.double or dtype is np.floating)
+        and order is None
+        and not contiguous
+        and (not writeable or obj.flags.writeable)
     ):
-        # a pandas object with a nullable dtype, which np.require cannot read
-        # as is, converts to plain dtypes first; with dtype=None, data without
-        # missing values keep their dtype, so that integer labels stay integer
-        obj = _nullable_to_numpy(obj) if dtype is None else _to_float(obj)
-    # "E" makes np.require return a base-class ndarray, as np.asarray does
-    reqs = ["E", "W"] if writeable else ["E"]
-    if order == "C" or contiguous:
-        reqs += ["C"]
-    elif order == "F":
-        reqs += ["F"]
-    arr = np.require(obj, dtype=dtype, requirements=reqs)
+        # the most common input needs no check and no conversion
+        arr = obj
+    else:
+        arr = _require_array(
+            obj, name, dtype, order, contiguous, writeable, allow_complex
+        )
     input_ndim = arr.ndim
     if maxdim is not None:
         if arr.ndim > maxdim:
@@ -730,15 +767,22 @@ def _legacy_int_like(value: Any, strict: bool) -> int | None:
 
     They accepted a container holding a single value (a size-1 ndarray,
     Series or DataFrame) and, unless strict, any number that equals its floor,
-    such as ``Decimal("3")``. Bools are rejected here too: accepting
-    ``np.bool_`` and boolean containers was a bug, not a deprecated feature.
-    Returns None if the old rules reject the value as well.
+    such as ``Decimal("3")``. They also accepted ``np.bool_`` and boolean
+    containers, and many functions that did not validate their arguments
+    before 0.16.0 used ``True`` as 1, so that a bool is converted here as
+    well. Returns None if the old rules reject the value as well.
     """
     if hasattr(value, "squeeze") and callable(value.squeeze):
         value = value.squeeze()
     kind = getattr(getattr(value, "dtype", None), "kind", None)
-    if isinstance(value, bool) or kind in ("b", "m", "M"):
+    if kind in ("m", "M"):
         return None
+    if isinstance(value, bool) or kind == "b":
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            # a boolean container with more than one value
+            return None
     if isinstance(value, (int, np.integer)):
         return int(value)
     if not strict:
@@ -808,10 +852,11 @@ def int_like(
     Warns
     -----
     FutureWarning
-        If `value` is a container holding a single integer-like value (a
-        size-1 ndarray, Series or DataFrame) or, unless `strict`, a number
-        such as ``Decimal("3")`` that :func:`is_int_like` rejects. These are
-        accepted for now and will raise a ``TypeError`` in statsmodels 0.18.
+        If `value` is a bool, a container holding a single integer-like
+        value (a size-1 ndarray, Series or DataFrame) or, unless `strict`, a
+        number such as ``Decimal("3")`` that :func:`is_int_like` rejects.
+        These are accepted for now and will raise a ``TypeError`` in
+        statsmodels 0.18.
 
     See Also
     --------
@@ -822,9 +867,9 @@ def int_like(
     -----
     .. versionchanged:: 0.16.0
 
-       ``np.bool_`` and boolean arrays and Series are rejected, as ``bool``
-       always was. Objects that support ``__index__`` are accepted.
-       Containers that hold a single value are deprecated.
+       Objects that support ``__index__`` are accepted. Bools, including
+       ``np.bool_`` and boolean containers that hold a single value, and
+       other containers that hold a single value are deprecated.
        The keyword ``stacklevel`` was added.
     """
     if optional and value is None:

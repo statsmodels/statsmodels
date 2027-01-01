@@ -1206,13 +1206,16 @@ class RandHIE:
     zero_inflated_poisson_offset = zero_inflated_poisson_offset()
 
     def zero_inflated_generalized_poisson():
+        # bse from R 4.6.2, glmmTMB 1.1.14 with family=genpois and
+        # ziformula=~z. It has sigma = (1 + alpha)**2, the standard error of
+        # alpha uses the delta method. params and llf agree with glmmTMB.
         obj = Namespace()
         obj.nobs = 20190
         obj.params = [3.57337, -17.95797, -0.21380, 0.03847,
                       -0.05348, 1.15666, 1.36468]
         obj.llf = -43630.6
-        obj.bse = [1.66109, 7.62052, 0.02066, 0.00339,
-                   0.00289, 0.01680, 0.01606]
+        obj.bse = [0.754383823, 3.45893555, 0.0191107666, 0.00334342979,
+                   0.0025833549, 0.0169216424, 0.0215225454]
         obj.aic = 87275
         return obj
 

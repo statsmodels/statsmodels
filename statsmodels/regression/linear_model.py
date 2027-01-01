@@ -139,6 +139,16 @@ _fit_regularized_doc = r"""
             If True the penalized fit is computed using the profile
             (concentrated) log-likelihood for the Gaussian model.
             Otherwise the fit uses the residual sum of squares.
+            With the profile log-likelihood, the elastic net replaces
+            ``0.5*RSS/n`` in the objective function by ``log(RSS)/2``.
+
+            .. versionchanged:: 0.16.0
+
+               The elastic net with ``profile_scale=True`` minimizes this
+               objective function. Before, the coefficients could be far from
+               the minimum, and for WLS and GLS ``alpha`` was multiplied by
+               the mean weight, so that the estimates depended on the scale
+               of the weights.
         refit : bool, optional
             If True, the model is refit using only the variables that
             have non-zero coefficients in the regularized fit.  The
@@ -1007,12 +1017,15 @@ class RegressionModel(base.LikelihoodModel):
         if weights is not None:
             weights = np.asarray(weights, dtype=float)
             if weights.ndim > 1 or (
-                weights.ndim == 1 and weights.shape != np.shape(fit)
+                weights.ndim == 1 and weights.shape != np.shape(fit)[:1]
             ):
                 raise ValueError(
                     "weights must be a scalar or have one element for each "
                     "row of exog"
                 )
+            if weights.ndim == 1:
+                # one column of predicted values for each column of params
+                weights = weights.reshape((-1,) + (1,) * (np.ndim(fit) - 1))
             var = scale / weights
         if dist_class is None:
             from scipy.stats.distributions import norm
@@ -1366,8 +1379,9 @@ class GLS(RegressionModel):
         if not np.isscalar(alpha):
             alpha = np.asarray(alpha)
         # Need to adjust since RSS/n term in elastic net uses nominal
-        # n in denominator
-        if self.sigma is not None:
+        # n in denominator. log(RSS) of the profile likelihood does not need it
+        profile = profile_scale and method == "elastic_net" and L1_wt != 0
+        if self.sigma is not None and not profile:
             if self.sigma.ndim == 2:
                 var_obs = np.diag(self.sigma)
             elif self.sigma.ndim == 1:
@@ -1627,10 +1641,12 @@ class WLS(RegressionModel):
         if not np.isscalar(alpha):
             alpha = np.asarray(alpha)
         # Need to adjust since RSS/n in elastic net uses nominal n in
-        # denominator
-        scale = np.sum(self.weights) / len(self.weights)
-        # the square root lasso objective scales with sqrt(RSS)
-        alpha = alpha * (np.sqrt(scale) if method == "sqrt_lasso" else scale)
+        # denominator. log(RSS) of the profile likelihood does not need it
+        profile = profile_scale and method == "elastic_net" and L1_wt != 0
+        if not profile:
+            scale = np.sum(self.weights) / len(self.weights)
+            # the square root lasso objective scales with sqrt(RSS)
+            alpha = alpha * (np.sqrt(scale) if method == "sqrt_lasso" else scale)
 
         rslt = OLS(self.wendog, self.wexog).fit_regularized(
             method=method,
@@ -2017,10 +2033,14 @@ class OLS(WLS):
         defaults = {"maxiter": 50, "cnvrg_tol": 1e-10, "zero_tol": 1e-8}
         defaults.update(kwargs)
 
-        if method == "sqrt_lasso" or L1_wt == 0:
-            # fit_elasticnet matches the labels of alpha for the elastic net
+        if method == "sqrt_lasso" or L1_wt == 0 or profile_scale:
+            # fit_elasticnet matches the labels of alpha for the elastic net,
+            # but the objective function below needs them matched already
             alpha = _match_alpha(
-                alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+                alpha,
+                self.exog_names,
+                f"{type(self).__name__}.fit_regularized",
+                lookup=method == "elastic_net" and L1_wt != 0,
             )
 
         if method == "sqrt_lasso":
@@ -2050,19 +2070,35 @@ class OLS(WLS):
             score_kwds = {"scale": 1}
             hess_kwds = {"scale": 1}
 
-        return fit_elasticnet(
-            self,
+        kwds = dict(
             method=method,
             alpha=alpha,
             L1_wt=L1_wt,
-            start_params=start_params,
             loglike_kwds=loglike_kwds,
             score_kwds=score_kwds,
             hess_kwds=hess_kwds,
-            refit=refit,
-            check_step=False,
+            # log(RSS) is not quadratic, so a Newton step can increase it
+            check_step=profile_scale,
             **defaults,
         )
+
+        if profile_scale and start_params is None and self.nobs > self.exog.shape[1]:
+            # log(RSS) is not convex, and zero can be a local minimum that is
+            # not the minimum. Start from the better of the fits that start at
+            # zero and at least squares
+            ls_params = np.linalg.lstsq(self.exog, self.wendog, rcond=None)[0]
+            fits = [
+                fit_elasticnet(self, start_params=start, **kwds).params
+                for start in (None, ls_params)
+            ]
+
+            def objective(params):
+                penalty = (1 - L1_wt) * params**2 / 2 + L1_wt * np.abs(params)
+                return -self.loglike(params) / self.nobs + np.sum(alpha * penalty)
+
+            start_params = min(fits, key=objective)
+
+        return fit_elasticnet(self, start_params=start_params, refit=refit, **kwds)
 
     def _sqrt_lasso(self, alpha, refit, zero_tol):
 
@@ -2176,6 +2212,13 @@ class GLSAR(GLS):
            array of bools) raises a ``TypeError``: ``True`` was an order of 1.
            A negative order raises a ``ValueError``; before, NumPy's
            "negative dimensions" error was raised.
+
+        .. deprecated:: 0.16.0
+
+           ``True`` and ``False`` give a ``FutureWarning`` and are the orders
+           1 and 0, and a negative 0-d integer array gives a ``FutureWarning``
+           and is a coefficient. They will raise a ``TypeError`` and a
+           ``ValueError`` in statsmodels 0.18. A NumPy bool raises.
     {base._missing_param_doc + base._extra_param_doc}
 
     Notes
@@ -2253,6 +2296,29 @@ class GLSAR(GLS):
         self, endog, exog=None, rho=1, missing="none", hasconst=None, **kwargs
     ):
         # this looks strange, interpreting rho as order if it is int
+        if isinstance(rho, bool):
+            warnings.warn(
+                "A bool rho is deprecated and will raise a TypeError in "
+                f"statsmodels 0.18. It is the AR order {int(rho)}. Pass the order "
+                "as an int instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            rho = int(rho)
+        elif (
+            isinstance(rho, np.ndarray)
+            and rho.ndim == 0
+            and rho.dtype.kind == "i"
+            and rho < 0
+        ):
+            warnings.warn(
+                "A negative 0-d integer array as rho is deprecated and will raise "
+                "a ValueError in statsmodels 0.18. It is used as the AR "
+                "coefficient. Pass a float instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            rho = float(rho)
         if np.asarray(rho).dtype.kind == "b":
             raise TypeError(
                 "rho must be an int (the AR order) or the AR coefficients, not a bool"
@@ -2656,11 +2722,11 @@ def burg(endog, order=1, demean=True):
 
         .. deprecated:: 0.16.0
 
-           A non-integral float (such as ``2.5``), a str (such as ``"2"``)
-           or a bool order emits a ``FutureWarning`` and is truncated by
-           ``int`` as before. It will raise a ``TypeError`` after statsmodels
-           0.18 is released. An integral float such as ``2.0`` is still
-           accepted.
+           A non-integral float (such as ``2.5``), a str or bytes (such as
+           ``"2"``) or a bool order emits a ``FutureWarning`` and is truncated
+           by ``int`` as before. It will raise a ``TypeError`` after
+           statsmodels 0.18 is released. An integral float such as ``2.0`` is
+           still accepted.
     demean : bool, optional
         Flag indicating to subtract the mean from endog before estimation.
 
@@ -2704,7 +2770,7 @@ def burg(endog, order=1, demean=True):
     endog = np.squeeze(np.asarray(endog))
     if endog.ndim != 1:
         raise ValueError("endog must be 1-d or squeezable to 1-d.")
-    if isinstance(order, str):
+    if isinstance(order, (str, bytes)):
         try:
             int_order = int(order)
         except ValueError:
@@ -2720,7 +2786,7 @@ def burg(endog, order=1, demean=True):
     if int_order is not None:
         warnings.warn(
             f"order must be an integer, got {order!r}, which is converted to "
-            f"{int_order} for now. A non-integral float, str or bool order "
+            f"{int_order} for now. A non-integral float, str, bytes or bool order "
             "will raise a TypeError after statsmodels 0.18 is released.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
@@ -2794,6 +2860,10 @@ def _constant_endog(model):
     Observations with a weight of 0 do not enter the fit and are left out.
     """
     endog = model.endog
+    if endog is None:
+        # Removed by remove_data, which keeps the sums of squares that are
+        # stored, such as those of rolling regressions
+        return False
     weights = getattr(model, "weights", None)
     if weights is not None:
         endog = endog[weights != 0]
@@ -4251,7 +4321,7 @@ class RegressionResults(base.LikelihoodModelResults):
             # HCx raises if any kwargs
             _warn_unknown_cov_kwds(kwargs, (*_ROBUST_COV_KWDS, "scale"))
         kwargs = _match_cov_kwds_rows(self.model, kwargs)
-        kwargs = _drop_missing_rows_cov_kwds(self.model, kwargs)
+        kwargs = _drop_missing_rows_cov_kwds(self.model, kwargs, cov_type)
         if "kernel" in kwargs:
             kwargs["weights_func"] = kwargs.pop("kernel")
         if "weights_func" in kwargs and not callable(kwargs["weights_func"]):

@@ -1,5 +1,6 @@
 import functools
 import itertools
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -1873,13 +1874,14 @@ def test_moment_start_none(x, skew0, kurt0):
     "attr, args",
     [
         ("test_var", ((1 - 1e-10) * HALF_RANGE_SQ,)),
-        ("test_skew", (1e7,)),
-        ("test_kurt", (1e15,)),
-        ("test_joint_skew_kurt", (1.0, 1e10)),
+        ("test_skew", (1e10,)),
+        ("test_kurt", (1e18,)),
+        ("test_joint_skew_kurt", (1.0, 1e14)),
     ],
 )
 def test_uv_newton_not_converged_warns(attr, args):
-    # Some weights have these moments, but they are too small to be found.
+    # Some weights have these moments, but they are too small to be found. For
+    # smaller moments, rounding errors decide whether the search finds them.
     # The statistic is then not an empirical likelihood ratio statistic, since
     # the weights do not sum to 1.
     with pytest.warns(ConvergenceWarning, match="Newton iteration") as rec:
@@ -2064,3 +2066,19 @@ def test_mv_test_mean_labels_replaced_endog():
         warnings.simplefilter("error", LabelMatchingWarning)
         res = desc.mv_test_mean(mu_l, result_object=True)
     assert_allclose(res[:2], _mv_label_test(endog[:, :2], mu[:2]), rtol=1e-12)
+
+
+@pytest.mark.parametrize("name", ["skew", "kurt", "corr"])
+def test_moment_ci_r(name):
+    # R emplik::el.test with the means and variances profiled out by optim,
+    # see results/generate_results_emplike.R. The limits of uniroot are exact
+    # to about 1e-9, and those for the correlation have four nuisance
+    # parameters, which limits the minimum found by either optimizer.
+    res = pd.read_csv(Path(__file__).parent / "results" / "emplike_r.csv")
+    expected = res.loc[res["name"] == f"{name}_ci", "value"]
+    exog = np.asarray(star98.load().exog)[:50, 5:7]
+    if name == "corr":
+        ci = DescStat(exog).ci_corr()
+    else:
+        ci = getattr(DescStat(exog[:, 0]), f"ci_{name}")()
+    assert_allclose(ci, expected, rtol=1e-7 if name == "corr" else 1e-8)

@@ -1,0 +1,2 @@
+- ``normalized_cov_params`` of ``ARDL`` and ``UECM`` results was 1.0 instead
+  of the matrix ``inv(x'x)``. :pr:`12819`

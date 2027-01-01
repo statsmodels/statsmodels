@@ -1,0 +1,2 @@
+- ``pvalues``, ``conf_int`` and ``use_t`` of the results of ``ProcessMLE``
+  raised an ``AttributeError``. :pr:`12721`

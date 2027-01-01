@@ -1,0 +1,2 @@
+- ``summary2`` and ``null`` of ``GEE`` results with an offset or exposure
+  no longer warn about unknown kwargs. :pr:`12794`

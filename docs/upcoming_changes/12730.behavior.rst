@@ -1,0 +1,4 @@
+- ``GLMGamResults.cv`` with ``freq_weights`` is the leave-one-out criterion of
+  the data with each observation repeated. It counted each observation once,
+  with the leverage of all its copies, and divided by the sum of the weights.
+  :pr:`12730`

@@ -7,6 +7,7 @@ expected exceptions are raised, etc.
 
 from statsmodels.compat.pandas import assert_frame_equal, assert_series_equal
 
+from pathlib import Path
 import re
 import warnings
 
@@ -14,7 +15,9 @@ import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_equal
 import pandas as pd
 import pytest
+from scipy.stats import norm
 
+from statsmodels.datasets import macrodata
 from statsmodels.iolib.summary import Summary
 from statsmodels.multivariate.pca import PCA
 from statsmodels.regression.linear_model import OLS
@@ -4795,3 +4798,119 @@ def test_results_summary_quasi_newton_fit():
     assert_equal(len(summary.tables), len(desired.tables))
     for table, desired_table in zip(summary.tables[1:], desired.tables[1:], strict=True):
         assert_equal(str(table), str(desired_table))
+
+
+# Values of KFAS and dfms, from results/generate_results_dynamic_factor_mq.R
+RESULTS = Path(__file__).parent / "results"
+
+
+@pytest.fixture(scope="module")
+def r_results():
+    out = pd.read_csv(RESULTS / "results_dynamic_factor_mq_R.csv")
+    return out.groupby(["case", "name"])["value"].apply(np.asarray)
+
+
+def _r_mixed_frequency_model(**kwargs):
+    # January 2008 to May 2016, with missing observations
+    path = RESULTS / "frbny_nowcast" / "Nowcasting" / "data" / "US" / "2016-06-29.csv"
+    raw = pd.read_csv(path).iloc[:-1]
+    raw.index = pd.period_range(start="1985-01", periods=len(raw), freq="M")
+    monthly = pd.DataFrame(
+        {
+            "cpi": 100 * np.log(raw["CPIAUCSL"]).diff(),
+            "unrate": raw["UNRATE"].diff(),
+            "payems": 100 * np.log(raw["PAYEMS"]).diff(),
+        }
+    ).loc["2008-01":]
+    monthly.iloc[9, 0] = monthly.iloc[19, 1] = np.nan
+    gdp = 100 * np.log(raw["GDPC1"].dropna()).diff()
+    gdp.index = gdp.index.asfreq("Q")
+    return dynamic_factor_mq.DynamicFactorMQ(
+        monthly, endog_quarterly=gdp.loc["2008Q1":], factors=1, **kwargs
+    )
+
+
+def _r_mixed_frequency_results(case):
+    ar = [0.5, 0.1, 0.1, 0, 0.05, 0.1] if case == "ar1_lags6" else [0.8]
+    idiosyncratic_ar1 = case != "white"
+    mod = _r_mixed_frequency_model(
+        factor_orders=len(ar), idiosyncratic_ar1=idiosyncratic_ar1
+    )
+    rho = [0.3, -0.1, 0.2, -0.2] if idiosyncratic_ar1 else []
+    params = np.r_[0.4, -0.6, 0.65, 0.06, ar, 0.8, rho, 0.8, 0.6, 0.3, 0.04]
+    return mod.smooth(params)
+
+
+@pytest.mark.parametrize("case", ["ar1", "ar1_lags6", "white"])
+def test_mixed_frequency_kfas(case, r_results):
+    # Factors with their variances, forecasts with their standard errors and
+    # R^2 at given parameters
+    res = _r_mixed_frequency_results(case)
+    desired = r_results[case]
+    assert_allclose(res.llf, desired["llf"][0], rtol=1e-10)
+    for name in ["filtered", "filtered_cov", "smoothed", "smoothed_cov"]:
+        actual = np.squeeze(np.asarray(res.factors[name]))
+        assert_allclose(actual, desired[name], atol=1e-12, err_msg=name)
+    for original_scale, suffix in [(False, ""), (True, "_original")]:
+        forecast = res.get_forecast(6, original_scale=original_scale)
+        mean = desired[f"forecast{suffix}"].reshape(6, 4, order="F")
+        se = desired[f"se{suffix}"].reshape(6, 4, order="F")
+        assert_allclose(forecast.predicted_mean, mean, atol=1e-12)
+        assert_allclose(forecast.se_mean, se, rtol=1e-10)
+        half_width = norm.ppf(0.975) * se
+        actual = forecast.conf_int(alpha=0.05)
+        assert_allclose(actual, np.c_[mean - half_width, mean + half_width], atol=1e-12)
+    actual = res.get_coefficients_of_determination(method="individual")
+    assert_allclose(actual.iloc[:, 0], desired["rsquared"], rtol=1e-10)
+
+
+def test_smoothed_decomposition_kfas(r_results):
+    # Contributions of each observation to the smoothed signal in the last
+    # period, from the smoother of KFAS with one observation that is not zero.
+    # They are in terms of the standardized data.
+    res = _r_mixed_frequency_results("ar1")
+    desired = r_results["ar1"]["contributions"].reshape(4, 101, 4, order="F")
+    # From [to, date, from] in R to rows "to" and columns (from, date)
+    desired = desired.transpose(0, 2, 1).reshape(4, 404)
+    names = res.model.endog_names
+    columns = pd.MultiIndex.from_product([names, res.model._index])
+
+    def actual(**kwargs):
+        data = res.get_smoothed_decomposition("smoothed_signal", **kwargs)[0]
+        data = data.xs(pd.Period("2016-05", "M"), level="date_to")
+        return np.nan_to_num(data.loc[names, columns])
+
+    assert_allclose(actual(original_scale=False), desired, atol=1e-12)
+    # In the original scale the weight of a variable is multiplied by the ratio
+    # of the standard deviations, and applies to the variable with its mean
+    standardized = res.model.endog.T.ravel()
+    mean = np.repeat(np.asarray(res.model._endog_mean), 101)
+    std = np.asarray(res.model._endog_std).ravel()
+    original = mean + np.repeat(std, 101) * standardized
+    ratio = std[:, None] / np.repeat(std, 101)
+    desired = np.nan_to_num(desired / standardized * original * ratio)
+    assert_allclose(actual(), desired, atol=1e-11)
+
+
+def test_em_dfms(r_results):
+    # The path of 100 EM iterations with two factors and errors that are white
+    # noise against dfms, which has an initial state in period 0
+    columns = ["realgdp", "realcons", "realinv", "realdpi", "cpi", "m1"]
+    endog = 100 * np.log(macrodata.load_pandas().data[columns]).diff().iloc[1:121]
+    endog.iloc[6, 0] = endog.iloc[29:31, 3] = np.nan
+    endog.index = pd.period_range(start="2000-01", periods=120, freq="M")
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        endog,
+        k_endog_monthly=6,
+        factors=2,
+        factor_orders={("0", "1"): 1},
+        idiosyncratic_ar1=False,
+        init_t0=True,
+    )
+    desired = r_results["em"]
+    with pytest.warns(ConvergenceWarning, match="maximum number of iterations"):
+        res = mod.fit_em(desired["start"], maxiter=100, tolerance=0)
+    assert_allclose(res.params, desired["estimate"], rtol=1e-8)
+    assert_allclose(res.mle_retvals.llf, desired["llf"], rtol=1e-10)
+    factors = desired["factors"].reshape(120, 2, order="F")
+    assert_allclose(res.factors.smoothed.iloc[1:], factors, atol=1e-10)

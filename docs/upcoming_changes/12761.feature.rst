@@ -1,0 +1,2 @@
+- ``rvs`` of the bivariate ``ClaytonCopula`` and ``FrankCopula`` supports
+  negative ``theta``. It raised a ``ValueError``. :pr:`12761`

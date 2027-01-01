@@ -21,6 +21,8 @@ from statsmodels.tools.sm_exceptions import (
     SingularMatrixWarning,
 )
 
+from .results.results_robust_r import results_r
+
 DECIMAL_4 = 4
 DECIMAL_3 = 3
 DECIMAL_2 = 2
@@ -599,6 +601,108 @@ def test_scale_is_python_float(kwds):
 
 def _scale_aad_model(model, resid):
     return _scale_aad(resid)
+
+
+def _statecrime():
+    data = sm.datasets.statecrime.load_pandas()
+    exog = data.data[["urban", "poverty", "hs_grad", "single"]]
+    return data.data["murder"].to_numpy(), sm.add_constant(exog).to_numpy()
+
+
+def _mad_rlm(model, resid):
+    # MASS::rlm rounds the constant of the mad, norm.ppf(0.75)
+    return np.median(np.abs(resid)) / 0.6745
+
+
+def _bse_rlm(res):
+    # The correction factor k of H1 has the variance of psi_deriv with divisor
+    # nobs in RLM and nobs - 1 in MASS::summary.rlm
+    psi_deriv = res.model.M.psi_deriv(res.sresid)
+    ratio = len(res.params) / res.nobs / np.mean(psi_deriv) ** 2
+    k = 1 + ratio * np.var(psi_deriv)
+    k_rlm = 1 + ratio * np.var(psi_deriv, ddof=1)
+    return res.bse * k_rlm / k
+
+
+FIT_KWDS = {"conv": "coefs", "tol": 1e-11, "maxiter": 1000}
+
+
+@pytest.mark.parametrize(
+    "norm, case",
+    [
+        (norms.HuberT(), "huber"),
+        (norms.Hampel(), "hampel"),
+        (norms.TukeyBiweight(), "biweight"),
+        (norms.AndrewWave(), "andrew"),
+        (norms.RamsayE(), "ramsay"),
+        (norms.TukeyQuartic(), "quartic"),
+        (norms.StudentT(df=1), "t1"),
+        (norms.StudentT(c=1.5, df=4), "t4"),
+        (norms.TrimmedMean(), "trimmed"),
+        (norms.LeastSquares(), "ls"),
+    ],
+)
+def test_norms_mass_rlm(norm, case):
+    endog, exog = _statecrime()
+    expected = results_r[f"rlm_{case}"]
+    mod = RLM(endog, exog, M=norm)
+    res = mod.fit(scale_est=_mad_rlm, **FIT_KWDS)
+    assert_allclose(res.params, expected["params"], rtol=1e-8)
+    assert_allclose(res.scale, expected["scale"], rtol=1e-9)
+    if case != "trimmed":
+        # psi_deriv leaves out the jumps of psi of TrimmedMean
+        assert_allclose(_bse_rlm(res), expected["bse"], rtol=1e-9)
+
+    # the default scale differs in the fifth digit of the constant of the mad
+    res = mod.fit(**FIT_KWDS)
+    assert_allclose(res.params, expected["params"], rtol=2e-4)
+    assert_allclose(res.scale, expected["scale"], rtol=2e-5)
+
+
+@pytest.mark.parametrize("d", [1.345, 2])
+def test_huber_scale_mass_rlm(d):
+    # scale.est = "proposal 2"
+    endog, exog = _statecrime()
+    expected = results_r[f"rlm_huber_prop2_{d}"]
+    scale_est = HuberScale(d=d, tol=1e-12, maxiter=500)
+    res = RLM(endog, exog).fit(scale_est=scale_est, **FIT_KWDS)
+    assert_allclose(res.params, expected["params"], rtol=1e-9)
+    assert_allclose(res.scale, expected["scale"], rtol=1e-9)
+    assert_allclose(_bse_rlm(res), expected["bse"], rtol=1e-9)
+
+
+@pytest.mark.parametrize(
+    "norm, case",
+    [(norms.TukeyBiweight(c=4.685), "bisquare"), (norms.Hampel(), "hampel")],
+)
+def test_fixed_scale_robustbase(norm, case):
+    # second stage of lmrob, M-estimation with a given scale
+    endog, exog = _statecrime()
+    res = RLM(endog, exog, M=norm).fit(
+        start_scale=1.5, update_scale=False, **FIT_KWDS
+    )
+    assert res.scale == 1.5
+    expected = results_r[f"fixed_scale_{case}"]["params"]
+    assert_allclose(res.params, expected, rtol=1e-9)
+
+
+@pytest.mark.parametrize("q", [0.2, 0.7])
+@pytest.mark.parametrize(
+    "base_norm, case", [(norms.HuberT(t=1.345), "mq"), (norms.LeastSquares(), "ex")]
+)
+def test_mquantiles_r(q, base_norm, case):
+    # M-quantiles (Huber) and expectiles (least squares) of expectreg, and with
+    # standard errors of MASS::rlm
+    endog, exog = _statecrime()
+    res = RLM(endog, exog, M=norms.MQuantileNorm(q, base_norm)).fit(
+        scale_est=_mad_rlm, **FIT_KWDS
+    )
+    name = f"{case}{100 * q:.0f}"
+    assert_allclose(res.params, results_r[f"expectreg_{name}"]["params"], rtol=1e-9)
+    expected = results_r[f"rlm_{name}"]
+    assert_allclose(res.params, expected["params"], rtol=1e-9)
+    assert_allclose(res.scale, expected["scale"], rtol=1e-9)
+    assert_allclose(_bse_rlm(res), expected["bse"], rtol=1e-9)
 
 
 @pytest.mark.parametrize("two_args", [False, True])

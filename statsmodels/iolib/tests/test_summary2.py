@@ -1396,3 +1396,41 @@ def test_summary2_integer_df():
     info = _info_table(res)
     assert info["Df Model:"] == "2"
     assert info["Df Residuals:"] == "37"
+
+
+@pytest.mark.parametrize("view", ["keys", "values"])
+def test_summary_params_xname_view_deprecated(ols_res, view):
+    from statsmodels.iolib.summary2 import summary_params
+
+    names = ["a", "b", "c"]
+    if view == "keys":
+        given = dict.fromkeys(names).keys()
+    else:
+        given = dict(enumerate(names)).values()
+    with pytest.warns(FutureWarning, match="as xname are deprecated"):
+        tab = summary_params(ols_res, xname=given)
+    pd.testing.assert_frame_equal(tab, summary_params(ols_res, xname=names))
+
+
+def test_summary_params_xname_tuples_deprecated(ols_res):
+    from statsmodels.iolib.summary2 import summary_params
+
+    names = [("y", "a"), ("y", "b"), ("z", "c")]
+    with pytest.warns(FutureWarning, match="Tuples as xname are deprecated"):
+        tab = summary_params(ols_res, xname=names)
+    assert tab.index.nlevels == 2
+    assert list(tab.index) == names
+    np.testing.assert_allclose(tab["Coef."], ols_res.params, rtol=1e-12)
+
+
+def test_summary_col_model_names_tuples_deprecated(ols_res):
+    names = [("a", "1"), ("a", "2")]
+    expected = summary_col([ols_res] * 2, model_names=["u", "v"]).tables[0]
+    with pytest.warns(FutureWarning, match="Tuples as model_names"):
+        tab = summary_col([ols_res] * 2, model_names=names).tables[0]
+    assert list(tab.columns) == names
+    np.testing.assert_array_equal(tab.to_numpy(), expected.to_numpy())
+    # repeated tuples raised in 0.15.0
+    with pytest.raises(ValueError, match="model_names"):
+        summary_col([ols_res] * 2, model_names=[("a", "1")] * 2)
+

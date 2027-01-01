@@ -1,0 +1,4 @@
+- The parameters, standard errors and log-likelihood of ``RecursiveLS`` were
+  NaN if a coefficient is identified only by the last observation, for example
+  that of a dummy variable for it. With constraints, the ``llf`` of ``filter``
+  and ``loglikeobs`` differed from ``fit().llf`` and ``loglike``. :pr:`12821`

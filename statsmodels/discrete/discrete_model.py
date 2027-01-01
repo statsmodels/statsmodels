@@ -318,6 +318,10 @@ class DiscreteModel(base.LikelihoodModel):
     _has_exposure = False
     _offset_name = None
     _exposure_name = None
+    # True if the last parameter is a dispersion parameter and the
+    # log-likelihood is nan if it is negative. The value here is for models
+    # pickled by statsmodels 0.15, which lack it.
+    _nonnegative_alpha = False
 
     def __init__(self, endog, exog, check_rank=True, **kwargs):
         self._check_rank = check_rank
@@ -3979,6 +3983,21 @@ class MNLogit(MultinomialModel):
         logprob = np.log(self.cdf(np.dot(self.exog, params)))
         return d * logprob
 
+    def _params_2d(self, params):
+        """
+        The params of a derivative as a 1-dim or 2-dim array
+        """
+        if np.shape(params) == (self.K, self.J - 1, 1):
+            warnings.warn(
+                "params with shape (K, J - 1, 1) is deprecated and will raise a "
+                "ValueError in statsmodels 0.18. The last dimension is dropped. "
+                "Pass params with shape (K, J - 1).",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            params = np.asarray(params)[:, :, 0]
+        return array_like(params, "params", dtype=None, maxdim=2)
+
     def score(self, params):
         """
         Score matrix for multinomial logit model log-likelihood.
@@ -3987,6 +4006,11 @@ class MNLogit(MultinomialModel):
         ----------
         params : array_like
             The parameters of the multinomial logit model.
+
+            .. deprecated:: 0.16.0
+
+               An array with shape (K, J - 1, 1) is deprecated and will raise
+               in 0.18.
 
         Returns
         -------
@@ -4004,7 +4028,7 @@ class MNLogit(MultinomialModel):
         In the multinomial model the score matrix is K x J-1 but is returned
         as a flattened array to work with the solvers.
         """
-        params = array_like(params, "params", dtype=None, maxdim=2)
+        params = self._params_2d(params)
         params = params.reshape(self.K, -1, order="F")
         firstterm = self.wendog[:, 1:] - self.cdf(np.dot(self.exog, params))[:, 1:]
         # NOTE: might need to switch terms if params is reshaped
@@ -4033,6 +4057,11 @@ class MNLogit(MultinomialModel):
         params : array_like
             The parameters of the multinomial logit model.
 
+            .. deprecated:: 0.16.0
+
+               An array with shape (K, J - 1, 1) is deprecated and will raise
+               in 0.18.
+
         Returns
         -------
         jac : ndarray
@@ -4049,7 +4078,7 @@ class MNLogit(MultinomialModel):
         as a flattened array. The Jacobian has the observations in rows and
         the flattened array of derivatives in columns.
         """
-        params = array_like(params, "params", dtype=None, maxdim=2)
+        params = self._params_2d(params)
         params = params.reshape(self.K, -1, order="F")
         firstterm = self.wendog[:, 1:] - self.cdf(np.dot(self.exog, params))[:, 1:]
         # NOTE: might need to switch terms if params is reshaped
@@ -4065,6 +4094,11 @@ class MNLogit(MultinomialModel):
         ----------
         params : array_like
             The parameters of the model
+
+            .. deprecated:: 0.16.0
+
+               An array with shape (K, J - 1, 1) is deprecated and will raise
+               in 0.18.
 
         Returns
         -------
@@ -4087,7 +4121,7 @@ class MNLogit(MultinomialModel):
         This implementation does not take advantage of the symmetry of
         the Hessian and could probably be refactored for speed.
         """
-        params = array_like(params, "params", dtype=None, maxdim=2)
+        params = self._params_2d(params)
         params = params.reshape(self.K, -1, order="F")
         X = self.exog
         pr = self.cdf(np.dot(X, params))
@@ -4320,6 +4354,32 @@ def _nbinom_poisson_expansion(y, mu, alpha, Q, deriv=2):
     ])
 
 
+def _nbinom_pmf(y_values, mu, alpha, Q):
+    """Negative binomial pmf, accurate close to the Poisson boundary.
+
+    ``y_values`` and ``mu`` must broadcast against each other, and the size
+    parameter is ``mu**Q / alpha``. ``scipy.stats.nbinom`` takes the success
+    probability ``size / (size + mu)``, which rounds to one when alpha is
+    small, so its pmf puts all mass at zero. Where ``alpha`` is small enough
+    for ``_nbinom_poisson_expansion``, the log pmf comes from that expansion.
+    """
+    y_values, mu = np.broadcast_arrays(
+        np.asarray(y_values, dtype=float), np.asarray(mu, dtype=float)
+    )
+    shape = mu.shape
+    y_flat, mu_flat = y_values.ravel(), mu.ravel()
+    mask, expansion = _nbinom_poisson_expansion(
+        y_flat, mu_flat, alpha, Q, deriv=0
+    )
+    logpmf = np.empty(mu_flat.shape, dtype=float)
+    logpmf[mask] = expansion[0]
+    if not mask.all():
+        size = mu_flat[~mask] ** Q / alpha
+        prob = size / (size + mu_flat[~mask])
+        logpmf[~mask] = nbinom.logpmf(y_flat[~mask], size, prob)
+    return np.exp(logpmf).reshape(shape)
+
+
 class NegativeBinomial(CountModel):
     __doc__ = """
     Negative Binomial Model
@@ -4397,6 +4457,11 @@ class NegativeBinomial(CountModel):
     exposure : array_like, optional
         Log(exposure) is added to the linear prediction with coefficient
         equal to 1.
+
+        .. deprecated:: 0.16.0
+
+           ``alpha=None`` is ignored, but deprecated, and will raise a
+           TypeError in 0.18. ``alpha`` is estimated, it is not an argument.
     """ + base._missing_param_doc + _check_rank_doc,
     )
 
@@ -4411,6 +4476,16 @@ class NegativeBinomial(CountModel):
         check_rank=True,
         **kwargs,
     ):
+        if "alpha" in kwargs and kwargs["alpha"] is None:
+            # None does not ask for a value of alpha
+            del kwargs["alpha"]
+            warnings.warn(
+                "The alpha keyword is deprecated and will raise a TypeError in "
+                "statsmodels 0.18. alpha=None is ignored, the dispersion "
+                "parameter is estimated. Leave alpha out.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         if "alpha" in kwargs:
             raise TypeError(
                 "NegativeBinomial does not accept an alpha keyword: the "
@@ -4468,6 +4543,9 @@ class NegativeBinomial(CountModel):
 
     def __setstate__(self, indict):
         self.__dict__.update(indict)
+        if "_nonnegative_alpha" not in indict:
+            # pickled by statsmodels 0.15: nb1 and nb2 have the extra alpha
+            self._nonnegative_alpha = self.k_extra == 1
         self._initialize()
 
     def _ll_nbin(self, params, alpha, Q=0):
@@ -4901,15 +4979,21 @@ class NegativeBinomial(CountModel):
     ):
         # avoid duplicate computation for get-distribution
         if which == "prob":
-            distr = self.get_distribution(
-                params, exog=exog, exposure=exposure, offset=offset
-            )
             if y_values is None:
                 y_values = np.arange(0, np.max(self.endog) + 1)
             else:
                 y_values = np.asarray(y_values)
 
             assert y_values.ndim == 1
+            if self.loglike_method in ("nb1", "nb2") and params[-1] != 0:
+                mu = self.predict(
+                    params, exog=exog, exposure=exposure, offset=offset
+                )
+                Q = 0 if self.loglike_method == "nb2" else 1
+                return _nbinom_pmf(y_values[None, :], mu[:, None], params[-1], Q)
+            distr = self.get_distribution(
+                params, exog=exog, exposure=exposure, offset=offset
+            )
             y_values = y_values[..., None]
             return distr.pmf(y_values).T
 
@@ -5205,6 +5289,8 @@ class NegativeBinomialP(CountModel):
         equal to 1.
     """ + base._missing_param_doc + _check_rank_doc,
     )
+
+    _nonnegative_alpha = True
 
     def __init__(
         self,
@@ -5814,8 +5900,8 @@ class NegativeBinomialP(CountModel):
             if params[-1] == 0:
                 # the Poisson limit
                 return stats.poisson.pmf(y_values, mu[:, None])
-            size, prob = self.convert_params(params, mu)
-            return nbinom.pmf(y_values, size[:, None], prob[:, None])
+            Q = 2 - self.parameterization
+            return _nbinom_pmf(y_values, mu[:, None], params[-1], Q)
         else:
             raise ValueError(f'keyword "which" = {which} not recognized')
 
@@ -6341,6 +6427,11 @@ class DiscreteResults(base.LikelihoodModelResults):
            The predictions and standard errors of the truncated and hurdle
            models with an estimate of ``alpha = 0`` are those of the Poisson
            limit. They were nan.
+
+        .. versionchanged:: 0.16.0
+
+           ``average`` and ``agg_weights`` are used with ``which="linear"``.
+           They were ignored.
         """
         pred_kwds = kwargs
         # y_values is explicit so we can add it to the docstring

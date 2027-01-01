@@ -786,6 +786,25 @@ def test_predict_fitted(family, mu, linear_predictor):
     assert_allclose(family.fitted(lin_pred), mu, rtol=1e-12)
 
 
+def test_gaussian_weights_none_deprecated():
+    # the weights of the identity link do not depend on mu
+    family = F.Gaussian()
+    with pytest.warns(FutureWarning, match="mu=None to weights is deprecated"):
+        weights = family.weights(None)
+    assert weights == family.weights(np.array(3.0)) == 1
+
+
+@pytest.mark.parametrize(
+    "family",
+    [F.Gaussian(link=L.Log()), F.Poisson(link=L.Identity())],
+    ids=["Gaussian-Log", "Poisson-Identity"],
+)
+def test_weights_none_raises(family):
+    # the weights depend on mu
+    with pytest.raises(TypeError, match="mu must be array_like"):
+        family.weights(None)
+
+
 @pytest.mark.parametrize(
     "family, endog, variance",
     [

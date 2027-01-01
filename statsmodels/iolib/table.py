@@ -275,6 +275,12 @@ class SimpleTable(list):
                NumPy integers are indexes, as ints are. Bools are not. A
                ``colwidths`` option that is a NumPy integer or an integral
                float is the width of every column, as an int is.
+
+            .. deprecated:: 0.16.0
+
+               True and False in a list or tuple give a ``FutureWarning`` and
+               are used as 1 and 0. They will raise a ``ValueError`` in
+               statsmodels 0.18.
         txt_fmt : dict, optional
             text formatting options
         ltx_fmt : dict, optional
@@ -296,6 +302,20 @@ class SimpleTable(list):
         self._datatypes = datatypes
         if self._datatypes is None:
             self._datatypes = [] if len(data) == 0 else lrange(len(data[0]))
+        elif isinstance(datatypes, (list, tuple)) and any(
+            isinstance(datatype, bool) for datatype in datatypes
+        ):
+            warnings.warn(
+                "A bool in datatypes is deprecated and will raise a ValueError "
+                "in statsmodels 0.18. True and False are used as 1 and 0. Pass "
+                "ints.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            self._datatypes = [
+                int(datatype) if isinstance(datatype, bool) else datatype
+                for datatype in datatypes
+            ]
         # start with default formatting
         self._txt_fmt = default_txt_fmt.copy()
         self._latex_fmt = default_latex_fmt.copy()
