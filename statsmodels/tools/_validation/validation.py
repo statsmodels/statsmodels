@@ -730,15 +730,22 @@ def _legacy_int_like(value: Any, strict: bool) -> int | None:
 
     They accepted a container holding a single value (a size-1 ndarray,
     Series or DataFrame) and, unless strict, any number that equals its floor,
-    such as ``Decimal("3")``. Bools are rejected here too: accepting
-    ``np.bool_`` and boolean containers was a bug, not a deprecated feature.
-    Returns None if the old rules reject the value as well.
+    such as ``Decimal("3")``. They also accepted ``np.bool_`` and boolean
+    containers, and many functions that did not validate their arguments
+    before 0.16.0 used ``True`` as 1, so that a bool is converted here as
+    well. Returns None if the old rules reject the value as well.
     """
     if hasattr(value, "squeeze") and callable(value.squeeze):
         value = value.squeeze()
     kind = getattr(getattr(value, "dtype", None), "kind", None)
-    if isinstance(value, bool) or kind in ("b", "m", "M"):
+    if kind in ("m", "M"):
         return None
+    if isinstance(value, bool) or kind == "b":
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            # a boolean container with more than one value
+            return None
     if isinstance(value, (int, np.integer)):
         return int(value)
     if not strict:
@@ -808,10 +815,11 @@ def int_like(
     Warns
     -----
     FutureWarning
-        If `value` is a container holding a single integer-like value (a
-        size-1 ndarray, Series or DataFrame) or, unless `strict`, a number
-        such as ``Decimal("3")`` that :func:`is_int_like` rejects. These are
-        accepted for now and will raise a ``TypeError`` in statsmodels 0.18.
+        If `value` is a bool, a container holding a single integer-like
+        value (a size-1 ndarray, Series or DataFrame) or, unless `strict`, a
+        number such as ``Decimal("3")`` that :func:`is_int_like` rejects.
+        These are accepted for now and will raise a ``TypeError`` in
+        statsmodels 0.18.
 
     See Also
     --------
@@ -822,9 +830,9 @@ def int_like(
     -----
     .. versionchanged:: 0.16.0
 
-       ``np.bool_`` and boolean arrays and Series are rejected, as ``bool``
-       always was. Objects that support ``__index__`` are accepted.
-       Containers that hold a single value are deprecated.
+       Objects that support ``__index__`` are accepted. Bools, including
+       ``np.bool_`` and boolean containers that hold a single value, and
+       other containers that hold a single value are deprecated.
        The keyword ``stacklevel`` was added.
     """
     if optional and value is None:
@@ -957,15 +965,22 @@ def _legacy_float_like(value: Any, strict: bool) -> float | None:
 
     They accepted a container holding a single value (a size-1 ndarray,
     Series or DataFrame) and, unless strict, a complex number with a zero
-    imaginary part. Bools are rejected here too: accepting ``np.bool_`` and
-    boolean containers was a bug, not a deprecated feature. Returns None if
-    the old rules reject the value as well.
+    imaginary part. They also accepted ``np.bool_`` and boolean containers,
+    and many functions that did not validate their arguments before 0.16.0
+    used ``True`` as 1.0, so that a bool is converted here as well. Returns
+    None if the old rules reject the value as well.
     """
     if hasattr(value, "squeeze") and callable(value.squeeze):
         value = value.squeeze()
     kind = getattr(getattr(value, "dtype", None), "kind", None)
-    if isinstance(value, bool) or kind in ("b", "m", "M"):
+    if kind in ("m", "M"):
         return None
+    if isinstance(value, bool) or kind == "b":
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            # a boolean container with more than one value
+            return None
     is_complex = isinstance(value, (complex, np.complexfloating)) or kind == "c"
     if isinstance(value, (int, np.integer, float, np.floating)):
         return float(value)
@@ -1038,10 +1053,10 @@ def float_like(
     Warns
     -----
     FutureWarning
-        If `value` is a container holding a single real number (a size-1
-        ndarray, Series or DataFrame) or, unless `strict`, a complex number
-        with a zero imaginary part. These are accepted for now and will raise
-        a ``TypeError`` in statsmodels 0.18.
+        If `value` is a bool, a container holding a single real number (a
+        size-1 ndarray, Series or DataFrame) or, unless `strict`, a complex
+        number with a zero imaginary part. These are accepted for now and
+        will raise a ``TypeError`` in statsmodels 0.18.
 
     See Also
     --------
@@ -1052,10 +1067,10 @@ def float_like(
     -----
     .. versionchanged:: 0.16.0
 
-       ``np.bool_``, ``np.timedelta64`` and boolean arrays and Series are
-       rejected, as ``bool`` always was. Containers that hold a single value
-       and complex numbers with a zero imaginary part are deprecated.
-       The keyword ``stacklevel`` was added.
+       ``np.timedelta64`` is rejected. Bools, including ``np.bool_`` and
+       boolean containers that hold a single value, other containers that
+       hold a single value and complex numbers with a zero imaginary part
+       are deprecated. The keyword ``stacklevel`` was added.
     """
     if optional and value is None:
         return None

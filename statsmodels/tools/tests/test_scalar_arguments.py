@@ -7,7 +7,7 @@ a TypeError that names the argument, and a value that is not in the valid range
 is a ValueError. NaN is not in any range, which the comparison of the form
 ``x <= 0`` does not catch.
 """
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 
 import numpy as np
 import pytest
@@ -93,9 +93,9 @@ INT_IDS = [c[0] for c in INT_CASES]
 
 # The wrong types of each argument. A string or None are not wrong for the
 # arguments where they select a default or a method.
-ALL_BAD_TYPES = ("array", "list", "str", "None", "bool")
+ALL_BAD_TYPES = ("array", "list", "str", "None")
 NOT_BAD = {
-    "GLM.fit scale": ("str", "None", "bool"),
+    "GLM.fit scale": ("str", "None"),
     # an array raises ValueError in the truth test that selects the default
     "proportions_ztest prop_var": ("array", "None"),
     "KDEUnivariate.fit bw": ("str",),
@@ -109,9 +109,19 @@ def _bad_types(name, good):
         "list": [good, good],
         "str": "a",
         "None": None,
-        "bool": True,
     }
     return [bad[k] for k in ALL_BAD_TYPES if k not in NOT_BAD.get(name, ())]
+
+
+def _check_bool_is_deprecated(func):
+    # A bool is used as 1 for now, which many of these functions did before
+    # they validated the argument. 1 can be outside the range of the argument.
+    def call():
+        with suppress(Exception):
+            func(True)
+
+    with pytest.warns(FutureWarning, match="of type bool is deprecated"):
+        call()
 
 
 @pytest.mark.parametrize("name, func, good", [c[:3] for c in FLOAT_CASES], ids=FLOAT_IDS)
@@ -131,6 +141,8 @@ def test_float_argument_is_a_scalar(name, func, good):
     for bad in _bad_types(name, good):
         with pytest.raises(TypeError):
             func(bad)
+    if name != "GLM.fit scale":
+        _check_bool_is_deprecated(func)
 
 
 @pytest.mark.parametrize("func, bad_values", [c[1:2] + c[3:] for c in FLOAT_CASES], ids=FLOAT_IDS)
@@ -145,9 +157,10 @@ def test_int_argument_is_a_scalar(func, good):
     func(good)
     func(np.int64(good))
     func(float(good))  # a whole float is an integer for int_like
-    for bad in (good + 0.5, [good, good], "a", None, True):
+    for bad in (good + 0.5, [good, good], "a", None):
         with pytest.raises((TypeError, ValueError)):
             func(bad)
+    _check_bool_is_deprecated(func)
 
 
 @pytest.mark.parametrize("func, bad_values", [c[1:2] + c[3:] for c in INT_CASES], ids=INT_IDS)
