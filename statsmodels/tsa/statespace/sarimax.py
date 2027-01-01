@@ -100,6 +100,12 @@ class SARIMAX(MLEModel):
         iterable defining the non-zero polynomial exponents to include, in
         increasing order. For example, `[1,1,0,1]` denotes
         :math:`a + bt + ct^3`. Default is to not include a trend component.
+
+        .. deprecated:: 0.16.0
+
+           A list with one column, such as ``[[1], [1]]``, and a list of
+           Fraction or Decimal values emit a ``FutureWarning`` and will raise a
+           ``ValueError`` in statsmodels 0.18.
     measurement_error : bool, optional
         Whether or not to assume the endogenous observations `endog` were
         measured with error. Default is False.

@@ -114,6 +114,7 @@ Opening Windows into the Black Box', Journal of Statistical Software,
 from statsmodels.compat.pandas import PD_LT_3
 
 from collections import defaultdict
+from collections.abc import Mapping
 import warnings
 
 import numpy as np
@@ -502,6 +503,12 @@ class MICEData:
 
                Any other value raises a ValueError.  Before, the error was
                raised at the first update of the variable.
+
+            .. deprecated:: 0.16.0
+
+               For a variable without missing values, whose method is never
+               used, another str gives a ``FutureWarning`` and is ignored.
+               It will raise a ``ValueError`` in statsmodels 0.18.
         regularized : bool, optional
             If True, `fit_regularized` rather than `fit` is called
             when fitting the imputation model for this variable.  If
@@ -526,6 +533,22 @@ class MICEData:
               ndarray, a Series or an object with a `predicted_values`
               attribute.
         """
+        # The method of a variable without missing values is never used
+        ix_miss = self.ix_miss.get(endog_name)
+        if (
+            isinstance(perturbation_method, str)
+            and perturbation_method not in ("gaussian", "boot")
+            and ix_miss is not None
+            and len(ix_miss) == 0
+        ):
+            warnings.warn(
+                "An unknown perturbation_method is deprecated and will raise a "
+                f"ValueError in statsmodels 0.18. It is ignored, since {endog_name} "
+                "has no missing values. Pass 'gaussian', 'boot' or None.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            perturbation_method = None
         perturbation_method = string_like(
             perturbation_method,
             "perturbation_method",
@@ -1105,6 +1128,12 @@ class MICEData:
 
            The dictionaries of keyword arguments are not modified.  Before,
            ``histtype="step"`` was added to them.
+
+        .. deprecated:: 0.16.0
+
+           A Mapping that is not a dict as one of the keyword argument
+           dictionaries gives a ``FutureWarning`` and will raise a
+           ``TypeError`` in statsmodels 0.18.
         """
 
         from statsmodels.graphics import utils as gutils
@@ -1115,6 +1144,15 @@ class MICEData:
             ("obs_hist_args", obs_hist_args),
             ("all_hist_args", all_hist_args),
         ):
+            if isinstance(args, Mapping) and not isinstance(args, dict):
+                warnings.warn(
+                    f"A {name} that is a Mapping and not a dict is deprecated and "
+                    "will raise a TypeError in statsmodels 0.18. It is used as a "
+                    "dict. Pass a dict.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                args = dict(args)
             args = dict_like(args, name, optional=True)
             # A copy, so that the caller's dict does not get the histtype
             hist_args.append({"histtype": "step", **(args or {})})

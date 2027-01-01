@@ -574,11 +574,22 @@ class MultiComparison:
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+    .. deprecated:: 0.16.0
+
+       `allpairtest` with a testfunc that needs integer data gives a
+       ``FutureWarning``. In statsmodels 0.18 testfunc receives integer and
+       boolean ``data`` as float64 only.
+
     """
 
     def __init__(self, data, groups, group_order=None):
         groups = _match_groups(data, groups, "MultiComparison")
         self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
+        # for a testfunc of allpairtest that needs integers
+        raw = np.asarray(data)
+        self._int_data = None
+        if raw.dtype.kind in "biu":
+            self._int_data = raw.reshape(self.data.shape)
         self.groups = groups = np.asarray(groups)
 
         # Allow for user-provided sorting of groups
@@ -611,6 +622,8 @@ class MultiComparison:
                 mask_keep = self.groupintlab != -999
                 self.groupintlab = self.groupintlab[mask_keep]
                 self.data = self.data[mask_keep]
+                if self._int_data is not None:
+                    self._int_data = self._int_data[mask_keep]
                 self.groups = self.groups[mask_keep]
 
         if len(self.groupsunique) < 2:
@@ -753,9 +766,23 @@ class MultiComparison:
 
         from statsmodels.stats.multitest import multipletests
 
-        res = []
-        for i, j in zip(*self.pairindices, strict=True):
-            res.append(testfunc(self.datali[i], self.datali[j]))
+        pairs = list(zip(*self.pairindices, strict=True))
+        try:
+            res = [testfunc(self.datali[i], self.datali[j]) for i, j in pairs]
+        except (TypeError, IndexError):
+            if self._int_data is None:
+                raise
+            datali = [self._int_data[self.groups == k] for k in self.groupsunique]
+            res = [testfunc(datali[i], datali[j]) for i, j in pairs]
+            warnings.warn(
+                "A testfunc that needs integer data is deprecated and will "
+                "raise a TypeError or IndexError in statsmodels 0.18, where "
+                "testfunc receives float64 data. The integer data are passed "
+                "here. Convert them in testfunc, for example with "
+                "x.astype(int).",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         res = np.array(res)
         reject, pvals_corrected, alphacSidak, alphacBonf = multipletests(
             res[:, pvalidx], alpha=alpha, method=method
@@ -821,6 +848,11 @@ class MultiComparison:
         ----------
         alpha : float, optional
             Value of FWER at which to calculate HSD.
+
+            .. deprecated:: 0.16.0
+
+               0 and 1 give a ``FutureWarning`` and will raise a
+               ``ValueError`` in statsmodels 0.18.
         use_var : {"unequal", "equal"}, optional
             If ``use_var`` is "equal", then the Tukey-hsd pvalues are returned.
             Tukey-hsd assumes that (within) variances are the same across groups.
@@ -842,10 +874,9 @@ class MultiComparison:
         .. versionadded:: 0.15.0
         """
         alpha = float_like(alpha, "alpha", optional=False)
-        if not 0 < alpha < 1:
-            raise ValueError(
-                f"alpha must be in the range (0, 1), got {alpha}"
-            )
+        alpha_error = f"alpha must be in the range (0, 1), got {alpha}"
+        if not 0 <= alpha <= 1:
+            raise ValueError(alpha_error)
         self.groupstats = _GroupsStats(
             np.column_stack([self.data, self.groupintlab]), useranks=False
         )
@@ -859,6 +890,19 @@ class MultiComparison:
             var_ = self.groupstats.groupvarwithin()
         else:  # use_var == "equal"
             var_ = np.var(self.groupstats.groupdemean(), ddof=len(gmeans))
+
+        if alpha in (0, 1):
+            # without a positive variance the limits are nan
+            if not np.all(var_ > 0):
+                raise ValueError(alpha_error)
+            warnings.warn(
+                f"alpha={alpha} is deprecated and will raise a ValueError in "
+                "statsmodels 0.18. The limiting results are returned, the "
+                "intervals are infinite for 0 and have zero width for 1. Pass "
+                "alpha in (0, 1).",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         # res contains: 0:(idx1, idx2), 1:reject, 2:meandiffs, 3: std_pairs,
         # 4:confint, 5:q_crit, 6:df_total, 7:reject2, 8: pvals

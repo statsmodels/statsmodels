@@ -53,6 +53,12 @@ class PCA:
     ncomp : int, optional
         Number of components to return.  If None, returns as many as the
         smaller of the number of rows or columns in data.
+
+        .. deprecated:: 0.16.0
+
+           0 with data that is not a pandas object gives a ``FutureWarning``
+           if ``rsquare`` and ``ic`` are finite, and will raise a
+           ``ValueError`` in statsmodels 0.18.
     standardize : bool, optional
         Flag indicating to use standardized data with mean 0 and unit
         variance.  standardize being True implies demean.  Using standardized
@@ -322,7 +328,9 @@ class PCA:
         # Check ncomp against maximum
         min_dim = min(self._nobs, self._nvar)
         ncomp = int_like(ncomp, "ncomp", optional=True)
-        if ncomp is not None and ncomp < 1:
+        # 0 components worked with array data, see the check of the results
+        minimum = 0 if self._index is None else 1
+        if ncomp is not None and ncomp < minimum:
             raise ValueError(f"ncomp must be a positive integer, got {ncomp}")
         self._ncomp = min_dim if ncomp is None else ncomp
         if self._ncomp > min_dim:
@@ -390,6 +398,18 @@ class PCA:
 
         # Final calculations
         self._compute_rsquare_and_ic()
+        if ncomp == 0:
+            if not (np.isfinite(self.rsquare).all() and np.isfinite(self.ic).all()):
+                raise ValueError(f"ncomp must be a positive integer, got {ncomp}")
+            import warnings
+
+            warnings.warn(
+                "ncomp=0 is deprecated and will raise a ValueError in "
+                "statsmodels 0.18. No components are computed. Pass a positive "
+                "ncomp.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         if self._index is not None:
             self._to_pandas()
 

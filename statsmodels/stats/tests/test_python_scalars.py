@@ -38,6 +38,7 @@ from statsmodels.stats.meta_analysis import combine_effects, effectsize_smd
 from statsmodels.stats.multitest import NullDistribution, multipletests
 from statsmodels.stats.oaxaca import OaxacaBlinder
 from statsmodels.stats.outliers_influence import variance_inflation_factor
+from statsmodels.tools._testing import is_python_float
 
 RNG = np.random.default_rng(0)
 X, Y = RNG.normal(size=(2, 40))
@@ -235,12 +236,12 @@ def test_trimmed_anova_one_observation_left():
     # the winsorized variance is divided by nobs_reduced - 1 = 0
     with np.errstate(all="ignore"):
         res = oneway.anova_oneway([[1.0, 2, 4], [2.0, 3, 7]], trim_frac=0.34)
-    assert type(res.statistic) is float
+    assert is_python_float(res.statistic)
 
 
 def test_distance_covariance_constant():
     x = np.ones(20)
     with np.errstate(all="ignore"):
         statistic, pvalue, _ = distance_covariance_test(x, Y[:20], method="asym")
-    assert type(statistic) is float
-    assert type(pvalue) is float
+    assert is_python_float(statistic)
+    assert is_python_float(pvalue)

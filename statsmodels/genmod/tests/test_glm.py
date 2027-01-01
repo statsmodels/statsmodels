@@ -2,6 +2,7 @@
 Test functions for models.GLM
 """
 import copy
+from decimal import Decimal
 import itertools
 from pathlib import Path
 import re
@@ -5244,12 +5245,47 @@ def test_glm_predict_nonpositive_exposure_raises():
 
     with pytest.raises(ValueError, match="exposure must be positive"):
         res.predict(x, exposure=-np.ones(60))
+    # the linear predictor of a zero exposure is -inf
     with pytest.raises(ValueError, match="exposure must be positive"):
-        res.predict(x, exposure=np.zeros(60))
+        res.predict(x, exposure=np.zeros(60), which="linear")
 
     # positive exposure keeps working
     pred = res.predict(x, exposure=np.full(60, 2.0))
     assert np.all(np.isfinite(pred))
+
+
+@pytest.mark.parametrize("which", ["mean", "var_unscaled"])
+def test_glm_predict_zero_exposure_deprecated(which):
+    rng = np.random.default_rng(2027010104)
+    x = add_constant(rng.standard_normal(60))
+    y = rng.poisson(2, size=60)
+    res = GLM(y, x, family=sm.families.Poisson()).fit()
+    exposure = np.full(60, 2.0)
+    exposure[:3] = 0
+    with pytest.warns(FutureWarning, match="An exposure of 0 is deprecated"):
+        pred = res.predict(x, exposure=exposure, which=which)
+    assert_equal(pred[:3], 0)
+    expected = res.predict(x[3:], exposure=exposure[3:], which=which)
+    assert_allclose(pred[3:], expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "family",
+    [sm.families.Poisson(), sm.families.Gamma(link=sm.families.links.Log())],
+    ids=["Poisson", "Gamma"],
+)
+def test_glm_get_distribution_zero_exposure_raises(family):
+    # predict is deprecated for an exposure of 0, get_distribution still raises
+    rng = np.random.default_rng(2027010106)
+    x = add_constant(rng.standard_normal(60))
+    y = rng.gamma(2.0, size=60).round() + 1
+    model = GLM(y, x, family=family)
+    res = model.fit()
+    exposure = [1.5, 0, 2]
+    with pytest.raises(ValueError, match="exposure must be positive"):
+        res.get_distribution(x[:3], exposure=exposure)
+    with pytest.raises(ValueError, match="exposure must be positive"):
+        model.get_distribution(res.params, res.scale, x[:3], exposure=exposure)
 
 
 def test_glm_predict_exposure_needs_log_link():
@@ -6128,6 +6164,18 @@ def test_glm_fixed_scale_not_a_number(scale):
         return
     with pytest.raises(TypeError, match="scale must be float_like"):
         GLM(endog, exog).fit(scale=scale)
+
+
+@pytest.mark.parametrize("scale", [Decimal("2.0"), b"2.0"], ids=["Decimal", "bytes"])
+def test_glm_fixed_scale_converted_deprecated(scale):
+    rng = np.random.default_rng(2027010105)
+    exog = add_constant(rng.standard_normal((80, 2)))
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(80)
+    expected = GLM(endog, exog).fit(scale=2.0)
+    with pytest.warns(FutureWarning, match="Passing scale of type"):
+        res = GLM(endog, exog).fit(scale=scale)
+    assert res.scale == 2.0
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
 
 
 # Gamma data like the example of GH 1932, where the mean increases with x, so

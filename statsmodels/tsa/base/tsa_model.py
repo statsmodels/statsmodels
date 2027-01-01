@@ -358,6 +358,13 @@ def get_index_label_loc(key, index, row_labels):
            prediction starts at the next date or ends at the previous one.
            This is deprecated and will raise a KeyError after statsmodels
            0.18 is released.
+
+        .. deprecated:: 0.16.0
+
+           With a DatetimeIndex of year-end dates, a quarter string without a
+           date, such as "1990Q1", selects the date of the year that contains
+           the quarter, with a FutureWarning. It will raise a KeyError in
+           statsmodels 0.18.
     index : pd.Index
         The index to search.
     row_labels : pd.Index
@@ -404,7 +411,21 @@ def get_index_label_loc(key, index, row_labels):
                 index.quarter == period.quarter
             )
             if not in_quarter.any():
-                raise
+                # With dates at the end of each year, 0.15 used the date of
+                # the year that contains the quarter, if the quarter does not
+                # end before the first date
+                start = period.start_time.tz_localize(index.tz)
+                loc = int(index.searchsorted(start))
+                if loc == 0 or not (index.freqstr or "").startswith(("YE", "BYE")):
+                    raise
+                warnings.warn(
+                    f"No date of the index is in the quarter {key!r}. Using the "
+                    "date of the year that contains it is deprecated and will "
+                    "raise a KeyError in statsmodels 0.18. Pass that date.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                return loc, index[: loc + 1], False
         # Without row labels (e.g. numpy data) there is nothing else to search
         if not is_int_like(key, strict=True) and row_labels is not None:
             loc = row_labels.get_loc(key)
@@ -559,6 +580,12 @@ def get_prediction_index(
        A quarter string such as "2001Q2" as `start` or `end` covers the
        whole quarter of a date index, so that prediction starts at its first
        date or ends at its last date in the sample.
+
+    .. deprecated:: 0.16.0
+
+       With a DatetimeIndex of year-end dates, a quarter without a date, such
+       as "1990Q1", is the date of the year that contains it, with a
+       FutureWarning. It will raise a KeyError in statsmodels 0.18.
     """
 
     # Convert index keys (start, end) to index locations and get associated

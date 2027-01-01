@@ -2691,3 +2691,40 @@ def test_normal_reference_np():
     nobs = data.shape[0]
     factor = 1.059224 / 1.06 * np.sqrt(nobs / (nobs - 1))
     assert_allclose(factor * model.bw, NP["normal-reference"], rtol=1e-10)
+
+
+@pytest.mark.parametrize("efficient", [False, True])
+@pytest.mark.parametrize("conditional", [False, True])
+def test_bw_cv_ls_case_deprecated(efficient, conditional):
+    rng = np.random.default_rng(1915)
+    data = rng.standard_normal((60, 2))
+    settings = sm.nonparametric.EstimatorSettings(
+        efficient=efficient, randomize=False, n_sub=30, n_jobs=1
+    )
+
+    def fit(bw):
+        if conditional:
+            return sm.nonparametric.KDEMultivariateConditional(
+                data[:, 0], data[:, 1], "c", "c", bw, defaults=settings
+            )
+        return KDEMultivariate(data, "cc", bw=bw, defaults=settings)
+
+    expected = fit("cv_ls")
+    with pytest.warns(FutureWarning, match="It is read as 'cv_ls'"):
+        res = fit("CV_LS")
+    assert_allclose(res.bw, expected.bw, rtol=1e-10)
+    assert res._bw_method == "cv_ls"
+
+
+@pytest.mark.parametrize("efficient", [False, True])
+def test_bw_cv_ls_case_regression_raises(efficient):
+    # KernelReg ran aic for "CV_LS", so there is no value to keep
+    rng = np.random.default_rng(1915)
+    x = rng.standard_normal((60, 1))
+    settings = sm.nonparametric.EstimatorSettings(
+        efficient=efficient, randomize=False, n_sub=30, n_jobs=1
+    )
+    with pytest.raises(ValueError, match="bw must be one of"):
+        sm.nonparametric.KernelReg(
+            x[:, 0], x, "c", bw="CV_LS", defaults=settings
+        )

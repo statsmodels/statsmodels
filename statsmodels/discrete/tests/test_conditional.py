@@ -2285,3 +2285,50 @@ def test_conditional_elastic_net_r(r_conditional, name, l1_wt):
     # the lasso sets the last coefficient to zero, the elastic net does not
     assert_allclose(params == 0, [False, False, l1_wt == 1])
     assert_allclose(params, expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("cov_type", [None, "NonRobust", "NONROBUST"])
+@pytest.mark.parametrize(
+    "model_class", [ConditionalLogit, ConditionalPoisson, ConditionalMNLogit]
+)
+def test_conditional_cov_type_nonrobust_spellings_deprecated(model_class, cov_type):
+    rng = np.random.default_rng(6843)
+    groups = np.repeat(np.arange(40), 3)
+    exog = rng.standard_normal((120, 2))
+    kwds = {}
+    if model_class is ConditionalMNLogit:
+        endog = rng.integers(0, 3, 120)
+        # the default starting values are random
+        kwds["start_params"] = np.zeros(4)
+    else:
+        endog = rng.integers(0, 2, 120)
+    model = model_class(endog, exog, groups=groups)
+    expected = model.fit(**kwds)
+    with pytest.warns(FutureWarning, match="cov_type=.* is deprecated"):
+        res = model.fit(cov_type=cov_type, **kwds)
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_allclose(res.bse, expected.bse, rtol=1e-10)
+
+
+def _logit_model(**kwds):
+    rng = np.random.default_rng(6843)
+    groups = np.repeat(np.arange(30), 4)
+    exog = rng.standard_normal((120, 2))
+    endog = rng.integers(0, 2, 120)
+    return ConditionalLogit(endog, exog, groups=groups, **kwds)
+
+
+def test_conditional_logit_loglike_columns_deprecated():
+    model = _logit_model()
+    params = np.array([[0.1, 0.5, -1.0], [0.2, 0.5, 0.3]])
+    expected = [model.loglike(col) for col in params.T]
+    with pytest.warns(FutureWarning, match="one vector in each column"):
+        llf = model.loglike(params)
+    assert_allclose(llf, expected, rtol=1e-12)
+
+
+def test_conditional_logit_loglike_columns_offset_raises():
+    # 0.15.0 added the offset to the columns of the linear predictor
+    model = _logit_model(offset=np.linspace(-1, 1, 120))
+    with pytest.raises(ValueError, match="params is required to have ndim 1"):
+        model.loglike(np.array([[0.1, 0.5], [0.2, 0.5]]))

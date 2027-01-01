@@ -129,6 +129,30 @@ class TestDistributions:
         probe = np.linspace(values.min(), values.max(), 7)
         npt.assert_allclose(inverse(probe), probe ** (1 / power), rtol=2e-2)
 
+    @pytest.mark.parametrize("dtype", [np.int64, np.int8, np.uint8])
+    def test_monotone_fn_inverter_integer_fn_deprecated(self, dtype):
+        # fn indexes a table, which fails for the double grid
+        table = np.array([0.0, 0.1, 0.4, 0.8, 1.0])
+        grid = np.arange(5, dtype=dtype)
+        expected = monotone_fn_inverter(lambda i: table[i.astype(int)], grid)
+        with pytest.warns(FutureWarning, match="needs an integer grid"):
+            inverse = monotone_fn_inverter(lambda i: table[i], grid)
+        npt.assert_allclose(inverse(table), np.arange(5.0), rtol=1e-14)
+        npt.assert_allclose(inverse([0.25, 0.9]), expected([0.25, 0.9]), rtol=1e-14)
+
+    def test_monotone_fn_inverter_range_fn_deprecated(self):
+        # range needs an int, the triangular numbers 0, 1, 3, 6, 10, 15
+        with pytest.warns(FutureWarning, match="raise a TypeError"):
+            inverse = monotone_fn_inverter(
+                lambda k: sum(range(k + 1)), np.arange(6), vectorized=False
+            )
+        npt.assert_allclose(inverse([4.0, 10.0]), [2 + 1 / 3, 4.0], rtol=1e-14)
+
+    def test_monotone_fn_inverter_float_grid_error(self):
+        # a double grid is an error of fn, as before
+        with pytest.raises(IndexError):
+            monotone_fn_inverter(lambda i: np.arange(5)[i], np.arange(5.0))
+
     def test_ecdf_discrete(self):
         x = [3, 3, 1, 4]
         e = ECDFDiscrete(x)

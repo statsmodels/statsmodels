@@ -2099,7 +2099,8 @@ def test_power_alpha_range(func, kwargs):
     # alpha outside (0, 1) was only checked by four of the classes: 0 and 1
     # gave a power of 0 and 1, alpha above 1 a power above 1 and a negative
     # alpha nan
-    for alpha in [0, 1, 1.5, -0.1, np.nan, [0.05, 1.5], [np.nan, 0.05]]:
+    bad = [0, 1, True, 1.5, -0.1, np.nan, [0.05, 1.5], [0.05, 0]]
+    for alpha in [*bad, [np.nan, np.nan], [np.nan, 5], [True, False]]:
         with pytest.raises(ValueError, match="alpha must be in the range"):
             func(alpha=alpha, **kwargs)
     power = func(alpha=np.array([0.01, 0.05, 0.1]), **kwargs)
@@ -3029,3 +3030,57 @@ def test_labels_plot_power(close_figures, option):
         ratio_used = ratio.to_numpy() if option else reordered.to_numpy()
         expected = smp.NormalIndPower().power(es, np.array(NOBS), 0.05, ratio_used)
         assert_allclose(line.get_ydata(), expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "func, kwargs, name",
+    [(*case, name) for case, name in zip(POWER_ALPHA, POWER_ALPHA_IDS, strict=True)],
+    ids=POWER_ALPHA_IDS,
+)
+def test_power_alpha_nan_element(func, kwargs, name):
+    alpha = np.array([np.nan, 0.05])
+    if "TTest" in name or name == "ttest_power":
+        # 0.15 returned a single nan for the whole array
+        with pytest.raises(ValueError, match="alpha must be in the range"):
+            func(alpha=alpha, **kwargs)
+        return
+    with pytest.warns(FutureWarning, match="A nan element of alpha"):
+        power = func(alpha=alpha, **kwargs)
+    assert np.isnan(power[0])
+    assert_allclose(power[1], func(alpha=0.05, **kwargs), rtol=1e-13)
+
+
+@pytest.mark.parametrize("cls", [smp.FTestPower, smp.FTestPowerF2])
+@pytest.mark.parametrize("name", ["df_num", "df_denom"])
+def test_ftest_power_some_df_not_positive(cls, name):
+    kwargs = {"effect_size": 0.3, "df_num": 3, "df_denom": 40, "alpha": 0.05}
+    df = np.array([0, -2, 5, 30])
+    with pytest.warns(FutureWarning, match="not positive in some elements"):
+        power = cls().power(**{**kwargs, name: df})
+    assert_equal(np.isnan(power), [True, True, False, False])
+    expected = cls().power(**{**kwargs, name: df[2:]})
+    assert_allclose(power[2:], expected, rtol=1e-13)
+    for bad in [0, -2, np.array([0, -2])]:
+        with pytest.raises(ValueError, match="df_num and df_denom must be positive"):
+            cls().power(**{**kwargs, name: bad})
+
+
+@pytest.mark.parametrize("x, nc", [(True, 0.5), (1.5, True), ([True, False], 0.5)])
+def test_nct_sf_bool_raises(x, nc):
+    with pytest.raises(TypeError):
+        smp.nct_sf(x, 10, nc)
+
+
+@pytest.mark.parametrize(
+    "cls", [smp.TTestPower, smp.TTestIndPower, smp.NormalIndPower]
+)
+def test_solve_power_unused_alternative(cls):
+    # with effect_size=0 alpha is the power for every alternative
+    with pytest.warns(FutureWarning, match="alternative='one-sided'"):
+        with pytest.warns(HypothesisTestWarning):
+            res = cls().solve_power(0, 30, None, 0.8, alternative="one-sided")
+    assert res == 0.8
+    with pytest.raises(ValueError, match="alternative must be one of"):
+        cls().solve_power(0.3, 30, None, 0.8, alternative="one-sided")
+    with pytest.raises(ValueError, match="alternative must be one of"):
+        cls().solve_power(0, 30, 0.05, None, alternative="one-sided")

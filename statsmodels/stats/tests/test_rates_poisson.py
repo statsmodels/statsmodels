@@ -27,6 +27,7 @@ from statsmodels.stats.rates import (  # test_poisson, # cannot import functions
     power_poisson_ratio_2indep,
     tolerance_int_poisson,
 )
+from statsmodels.tools._testing import is_python_float
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 
 methods = [
@@ -2574,7 +2575,7 @@ def test_test_poisson_result_types(method):
     res = smr.test_poisson(10, 2, 4.0, method=method)
     assert res.nobs == 2
     assert type(res.nobs) is int
-    assert type(res.rate) is float
+    assert is_python_float(res.rate)
     assert_allclose(res.rate, 5.0, rtol=1e-14)
 
     index = pd.Index(["a", "b", "c"], name="group")
@@ -4797,3 +4798,55 @@ def test_confint_poisson_2indep_r(compare, method, ci_05, ci_10):
             60, 51477.5, 30, 54308.7, method=method, compare=compare, alpha=alpha
         )
         assert_allclose(ci, ci_r, rtol=1e-9)
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+@pytest.mark.parametrize(
+    "func, rates",
+    [
+        (power_poisson_ratio_2indep, (0.5, 0.6)),
+        (power_poisson_diff_2indep, (0.6, 0.5)),
+        (power_negbin_ratio_2indep, (0.5, 0.6)),
+    ],
+)
+def test_power_2indep_nobs1_zero_deprecated(func, rates, alternative):
+    # without observations the power is alpha with method_var="alt"
+    kwds = {"alpha": 0.1, "alternative": alternative, "method_var": "alt"}
+    kwds["return_results"] = False
+    match = "nobs1 of 0 with method_var"
+    with pytest.warns(FutureWarning, match=match):
+        assert_allclose(func(*rates, 0, **kwds), 0.1, rtol=1e-12)
+    with pytest.warns(FutureWarning, match=match):
+        power = func(*rates, np.array([0, 50]), **kwds)
+    assert_allclose(power, [0.1, func(*rates, 50, **kwds)], rtol=1e-12)
+    # the other variances do not give alpha, and a power can be nan
+    others = ["score"]
+    if func is power_negbin_ratio_2indep:
+        others.append("ftotal")
+    for method_var in others:
+        kwds["method_var"] = method_var
+        for nobs1 in [0, np.array([0, 50])]:
+            with pytest.raises(ValueError, match="nobs1 must be positive"):
+                func(*rates, nobs1, **kwds)
+    kwds["method_var"] = "alt"
+    with (
+        np.errstate(invalid="ignore"),
+        pytest.raises(ValueError, match="nobs1 must be positive"),
+    ):
+        func(np.inf, 0.3, 0, **kwds)
+
+
+@pytest.mark.parametrize("method_var", ["Score", "SCORE"])
+def test_power_poisson_diff_method_var_case_deprecated(method_var):
+    args = (0.6, 0.5, 100)
+    with pytest.warns(FutureWarning, match="It is used as 'score'"):
+        power = power_poisson_diff_2indep(
+            *args, method_var=method_var, return_results=False
+        )
+    expected = power_poisson_diff_2indep(
+        *args, method_var="score", return_results=False
+    )
+    assert_equal(power, expected)
+    # "Alt" was used as "score", not as "alt"
+    with pytest.raises(ValueError, match="method_var must be one of"):
+        power_poisson_diff_2indep(*args, method_var="Alt")

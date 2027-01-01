@@ -1940,7 +1940,7 @@ class TestGEE:
         "kwargs, error, msg",
         [
             ({"update_dep": np.array([True, False])}, TypeError, "update_dep must"),
-            ({"weights": np.ones((200, 2))}, ValueError, "weights is required"),
+            ({"weights": np.full((200, 2), 2.0)}, ValueError, "weights is required"),
             ({"dep_data": np.ones((200, 2, 2))}, ValueError, "dep_data must"),
         ],
     )
@@ -7951,3 +7951,114 @@ def test_r_geeglm_margins(fam, at):
         marg = res.get_margeff(at=at, method=method, dummy=True, count=True)
         assert_allclose(marg.margeff[1:], ref["effect"], rtol=1e-7)
         assert_allclose(marg.margeff_se[1:], ref["se"], rtol=1e-6)
+
+
+@pytest.mark.parametrize("trailing", [(1, 1), (1, 1, 1)])
+@pytest.mark.parametrize("model_class", [gee.GEE, gee.OrdinalGEE, gee.NominalGEE])
+def test_time_trailing_axes_deprecated(model_class, trailing):
+    rng = np.random.default_rng(2027010101)
+    groups = np.repeat(np.arange(40), 4)
+    time = np.tile(np.arange(4.0), 40)
+    exog = tools.add_constant(rng.standard_normal((160, 1)))
+    if model_class is gee.OrdinalGEE:
+        exog = exog[:, 1:]
+    endog = rng.integers(0, 3, size=160)
+
+    def params(time):
+        model = model_class(endog, exog, groups, time=time)
+        return model.time, model.fit().params
+
+    time_2d, expected = params(time[:, None])
+    with pytest.warns(FutureWarning, match="time with more than 2 dimensions"):
+        time_nd, result = params(time.reshape((160,) + trailing))
+    assert_equal(time_nd, time_2d)
+    assert_allclose(result, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("weights", [1, np.ones(1), np.ones((160, 2))])
+@pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+def test_multicategory_unit_weights_deprecated(model_class, weights):
+    rng = np.random.default_rng(2027010102)
+    groups = np.repeat(np.arange(40), 4)
+    exog = rng.standard_normal((160, 2))
+    endog = rng.integers(0, 3, size=160)
+    expected = model_class(endog, exog, groups).fit()
+    with pytest.warns(FutureWarning, match="weights of ones that are not a 1d"):
+        model = model_class(endog, exog, groups, weights=weights)
+    assert_allclose(model.fit().params, expected.params, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "make_model", [_ordinal_multgee_model, _nominal_multgee_model]
+)
+def test_multicategory_predict_design_deprecated(make_model):
+    # predict of statsmodels 0.15 returned one value for each row of the
+    # expanded design: the probabilities of all categories but the last one
+    # that predict returns now, cumulated from the highest for OrdinalGEE
+    model = make_model()
+    res = model.fit()
+    probs = np.asarray(res.predict(model.exog_orig))
+    if make_model is _ordinal_multgee_model:
+        stacked = 1 - np.cumsum(probs[:, :-1], axis=1)
+    else:
+        stacked = probs[:, :-1]
+    stacked = stacked.ravel()
+
+    msg = "design matrix with ncut rows per observation"
+    # the rows of one observation
+    rows = slice(model.ncut, 2 * model.ncut)
+    with pytest.warns(FutureWarning, match=msg):
+        pred = res.predict(model.exog)
+    assert_allclose(pred, stacked, rtol=1e-12)
+    with pytest.warns(FutureWarning, match=msg):
+        pred = res.predict(model.exog[rows])
+    assert_allclose(pred, stacked[rows], rtol=1e-12)
+    with pytest.warns(FutureWarning, match=msg):
+        pred = model.predict(res.params, model.exog, which="linear")
+    assert_allclose(pred, model.exog @ res.params, rtol=1e-12)
+    with pytest.warns(FutureWarning, match=msg):
+        pred = res.predict(model.exog, which="var_unscaled")
+    assert_allclose(pred, stacked * (1 - stacked), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "make_model", [_ordinal_multgee_model, _nominal_multgee_model]
+)
+def test_multicategory_predict_stacked_args_deprecated(make_model):
+    model = make_model()
+    res = model.fit()
+    linpred = model.exog @ res.params
+    prob = 1 / (1 + np.exp(-linpred))
+    if make_model is _nominal_multgee_model:
+        # the multinomial logit of the ncut rows of each observation
+        expx = np.exp(linpred).reshape(-1, model.ncut)
+        prob = (expx / (1 + expx.sum(1))[:, None]).ravel()
+    nrows = model.exog.shape[0]
+
+    with pytest.warns(FutureWarning, match="which='var_unscaled'"):
+        pred = res.predict(which="var_unscaled")
+    assert_allclose(pred, prob * (1 - prob), rtol=1e-12)
+
+    offset = np.linspace(-0.5, 0.5, nrows)
+    with pytest.warns(FutureWarning, match="one value for each row"):
+        pred = res.predict(offset=offset, which="linear")
+    assert_allclose(pred, linpred + offset, rtol=1e-12)
+    with pytest.warns(FutureWarning, match="one value for each row"):
+        pred = res.predict(offset=np.array([0.25]), which="linear")
+    assert_allclose(pred, linpred + 0.25, rtol=1e-12)
+
+
+def test_ordinal_predict_exposure_log_link_deprecated():
+    rng = np.random.default_rng(2027010103)
+    groups = np.repeat(np.arange(40), 4)
+    exog = rng.standard_normal((160, 2))
+    endog = rng.integers(0, 3, size=160)
+    family = families.Binomial(link=families.links.Log())
+    with warnings.catch_warnings():
+        # the log link is not a safe link of the Binomial family
+        warnings.simplefilter("ignore")
+        model = gee.OrdinalGEE(endog, exog, groups, family=family)
+    params = np.array([-1.5, -2.0, 0.1, 0.1])
+    with pytest.warns(FutureWarning, match="Passing exposure to predict"):
+        pred = model.predict(params, exposure=0.5)
+    assert_allclose(pred, 0.5 * np.exp(model.exog @ params), rtol=1e-12)

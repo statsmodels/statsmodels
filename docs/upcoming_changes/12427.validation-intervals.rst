@@ -3,4 +3,6 @@
   ``chisquare_effectsize`` if ``probs0`` and ``probs1`` have different lengths
   in ``axis``. They returned statistics or effect sizes for series that the
   observed values do not have, for example one statistic for each bin for a 1-d
-  ``f_obs`` and an ``f_exp`` with one column. :pr:`12427`
+  ``f_obs`` and an ``f_exp`` with one column. Several expected series for a
+  2-d observed with a single series are still compared with it, with a
+  FutureWarning, and will raise in statsmodels 0.18.0. :pr:`12427`

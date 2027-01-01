@@ -126,6 +126,12 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
            An order below 1 raises ValueError. Before, ``order=0`` was
            accepted, but ``fit``, ``transform_params`` and, with the
            default index, ``predict`` failed.
+
+        .. deprecated:: 0.16.0
+
+           ``order=0`` is accepted with a FutureWarning, so that ``loglike``,
+           ``filter`` and ``smooth`` can be used, as before. It will raise a
+           ValueError in statsmodels 0.18. Use MarkovRegression.
     trend : {'n', 'c', 't', 'ct'}, optional
         Whether or not to include a trend. To include a constant, time trend,
         or both, set `trend='c'`, `trend='t'`, or `trend='ct'`. For no trend,
@@ -280,8 +286,16 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
                  dates=None, freq=None, missing="none"):
 
         order = int_like(order, "order")
-        if order < 1:
+        if order < 0:
             raise ValueError("The order of the autoregression must be at least 1.")
+        if order == 0:
+            warnings.warn(
+                "order=0 is deprecated and will raise a ValueError in "
+                "statsmodels 0.18. The model has no autoregressive terms and "
+                "fit fails. Use MarkovRegression.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         # Properties
         self.switching_ar = switching_ar
@@ -326,7 +340,8 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
             self.data._cache["row_labels"] = (
                 self.data.row_labels[self.order:])
         if self._index_generated:
-            self._index = self._index[:-self.order]
+            # not [: -self.order], which is empty for order=0
+            self._index = self._index[: len(self._index) - self.order]
         else:
             self._index = self._index[self.order:]
 

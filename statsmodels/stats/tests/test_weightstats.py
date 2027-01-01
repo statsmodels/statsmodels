@@ -42,6 +42,7 @@ from statsmodels.stats.weightstats import (
     ztest,
     ztost,
 )
+from statsmodels.tools._testing import is_python_float
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 from statsmodels.tools.testing import Holder
 
@@ -1899,10 +1900,10 @@ def test_scalar_statistics_are_float():
     for data in (x, x[:, None]):
         d = DescrStatsW(data)
         for name in ("sum_weights", "nobs"):
-            assert type(getattr(d, name)) is float, name
+            assert is_python_float(getattr(d, name)), name
     d = DescrStatsW(x)
     for name in ("sum", "mean", "var", "std", "std_mean", "sumsquares"):
-        assert type(getattr(d, name)) is float, name
+        assert is_python_float(getattr(d, name)), name
 
 
 class TestCompareMeansSummaryNames:
@@ -2009,3 +2010,22 @@ class TestCompareMeansSummaryNames:
         ser1, ser2 = self.df1["Age"].rename("log_age"), self.df2["Age"].rename("log_age")
         latex = CompareMeans.from_data(ser1, ser2).summary().as_latex_tabular()
         assert r"log\_age" in latex
+
+
+@pytest.mark.parametrize("return_pandas", [True, False])
+def test_quantile_probs_rounding_below_zero_deprecated(return_pandas):
+    d = DescrStatsW([3.0, 1.0, 2.0], weights=[1.0, 2.0, 1.0])
+    prob = 1 - np.sum([0.1] * 10) - 2e-16
+    assert prob < 0
+    with pytest.warns(FutureWarning, match="probs below 0"):
+        res = d.quantile([prob, 0.5], return_pandas=return_pandas)
+    expected = d.quantile([0, 0.5], return_pandas=return_pandas)
+    assert_allclose(res, expected, rtol=1e-15)
+    with pytest.raises(ValueError, match="probs must be in the range"):
+        d.quantile(-1e-8)
+    # a zero weight on the smallest value: the quantile of 0 is 1.5, not 1
+    d = DescrStatsW([1.0, 2.0, 3.0], weights=[0, 1, 1])
+    with pytest.warns(FutureWarning, match="probs below 0"):
+        res = d.quantile(-1e-10, return_pandas=return_pandas)
+    assert_allclose(res, d.quantile(0, return_pandas=return_pandas), rtol=1e-15)
+    assert_allclose(res, [1.5], rtol=1e-15)

@@ -17,6 +17,7 @@ from scipy import optimize
 from statsmodels.nonparametric._kernel_base import initialize_generator
 from statsmodels.tools._validation import bool_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -1477,6 +1478,11 @@ def _basinhopping_rng(seed=None, rng=None):
         given, the global ``RandomState`` of NumPy is used, as in
         ``initialize_generator``. Only one of `seed` and `rng` can be given.
 
+        .. deprecated:: 0.16.0
+
+           ``seed=np.random``, which uses the global ``RandomState``, is
+           deprecated and will raise in 0.18.
+
     Returns
     -------
     {numpy.random.Generator, numpy.random.RandomState}
@@ -1487,6 +1493,16 @@ def _basinhopping_rng(seed=None, rng=None):
     """
     if seed is not None and rng is not None:
         raise ValueError("seed and rng cannot both be given")
+    if seed is np.random:
+        # scipy reads the numpy.random module as the global RandomState
+        warnings.warn(
+            "seed=np.random is deprecated and will raise a TypeError in "
+            "statsmodels 0.18. The global RandomState of NumPy is used, as "
+            "without seed and rng. Leave seed out.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return np.random.mtrand._rand
     if seed is not None:
         return check_random_state(seed, deprecated=True, warn=False)
     return initialize_generator(rng, warn=False)
