@@ -18,6 +18,7 @@ from statsmodels.compat.scipy import BASINHOPPING_RNG
 
 from collections.abc import Hashable, Sequence
 import contextlib
+import copy
 from typing import Any
 import warnings
 
@@ -46,7 +47,10 @@ from statsmodels.tsa.exponential_smoothing.ets import (
     _initialization_heuristic,
     _initialization_simple,
 )
-from statsmodels.tsa.exponential_smoothing.initialization import _data_scale
+from statsmodels.tsa.exponential_smoothing.initialization import (
+    _data_scale,
+    _second_start_heuristic,
+)
 from statsmodels.tsa.holtwinters import _exponential_smoothers as smoothers
 from statsmodels.tsa.holtwinters._exponential_smoothers import HoltWintersArgs
 from statsmodels.tsa.holtwinters._smoothers import PY_SMOOTHERS as _PY_SMOOTHERS
@@ -118,6 +122,8 @@ class _OptConfig:
     params: np.ndarray
     mask: np.ndarray
     mle_retvals: Any
+    success: bool = True
+    sse: float = np.nan
 
     def unpack_parameters(self, params) -> "_OptConfig":
         self.alpha = params[0]
@@ -904,7 +910,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         return params
 
     def _optimize_parameters(
-        self, data: _OptConfig, use_brute, method, kwargs
+        self, data: _OptConfig, use_brute, method, kwargs, second_start=None
     ) -> _OptConfig:
         # Prepare starting values
         alpha = data.alpha
@@ -925,6 +931,8 @@ class ExponentialSmoothing(TimeSeriesModel):
         l0, b0, s0 = self.initial_values(
             initial_level=data.level, initial_trend=data.trend
         )
+        if second_start is not None:
+            l0, b0 = second_start
 
         init_alpha = alpha if alpha is not None else 0.5 / max(m, 1)
         init_beta = beta
@@ -1084,6 +1092,9 @@ class ExponentialSmoothing(TimeSeriesModel):
                 **kwargs,
             )
             success = res.success
+        # The optimizer can report nan, from its last trial point, for valid
+        # parameters
+        data.sse = opt_wrapper(func)(res.x, hw_args) * scale**2
         # finally transform to restricted space
         scaled[sel] = res.x
         scaled[:3] = to_restricted(scaled, sel, hw_args.bounds, self._restrict_trend)
@@ -1096,7 +1107,41 @@ class ExponentialSmoothing(TimeSeriesModel):
         else:
             res.fun = res.fun * scale**2
 
-        if not success:
+        params[sel] = res.x
+
+        data.unpack_parameters(params)
+        data.params = params
+        data.mask = sel
+        data.mle_retvals = res
+        data.success = success
+
+        return data
+
+    def _optimize_starts(self, data: _OptConfig, *args) -> _OptConfig:
+        """
+        Optimize from one or two starts and return the better fit
+
+        There are two starts if the initial values are estimated and no start
+        values are given, see the notes of `fit`. The second fit is only used
+        if it is better by more than rounding.
+        """
+        names = ["initial_level"] + ["initial_trend"] * self.has_trend
+        second_start = None
+        if (
+            self._initialization_method == "estimated"
+            and data.params is None
+            and not all(name in self._fixed_parameters for name in names)
+        ):
+            second_start = _second_start_heuristic(
+                data.y, self.trend, self.seasonal, self.seasonal_periods
+            )
+        second = copy.copy(data)
+        best = self._optimize_parameters(data, *args)
+        if second_start is not None:
+            second = self._optimize_parameters(second, *args, second_start)
+            if second.sse * (1 + 1e-6) < best.sse or np.isnan(best.sse):
+                best = second
+        if not best.success:
             from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
             warnings.warn(
@@ -1104,14 +1149,7 @@ class ExponentialSmoothing(TimeSeriesModel):
                 ConvergenceWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
-        params[sel] = res.x
-
-        data.unpack_parameters(params)
-        data.params = params
-        data.mask = sel
-        data.mle_retvals = res
-
-        return data
+        return best
 
     def fit(
         self,
@@ -1214,6 +1252,17 @@ class ExponentialSmoothing(TimeSeriesModel):
         including ``mle_retvals.x`` and ``mle_retvals.fun``, are in the units
         of the data.
 
+        The sum of squared errors can have several local minima. If the initial
+        values are estimated and `start_params` is None, a model with a seasonal
+        component or a multiplicative trend is therefore fit from two starts,
+        and the fit with the lower sum is returned. They differ in the initial
+        level and trend: the "heuristic" values, and those of the same line
+        without placing it in time, which were the only start before 0.16.0.
+
+        .. versionchanged:: 0.16.0
+
+           Added the second start.
+
         .. versionchanged:: 0.16.0
 
            The data are divided by a scale before the optimization. Before,
@@ -1314,7 +1363,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         res.mle_retvals = res.mask = None
         method = "L-BFGS-B" if method is None else method
         if optimized:
-            res = self._optimize_parameters(res, use_brute, method, minimize_kwargs)
+            res = self._optimize_starts(res, use_brute, method, minimize_kwargs)
         else:
             l0, b0, s0 = self.initial_values()
             res.level = l0
