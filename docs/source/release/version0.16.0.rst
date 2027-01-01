@@ -1789,7 +1789,7 @@ Time series
   have to be non-negative. :pr:`10353`, :pr:`10322`, :pr:`10339`,
   :pr:`10429`
 - ``period`` of ``seasonal_decompose`` and ``ThetaModel`` has to be at least
-  2, ``order`` of ``detrend`` has to be non-negative, ``lamb`` of ``hpfilter``
+  1, ``order`` of ``detrend`` has to be non-negative, ``lamb`` of ``hpfilter``
   has to be positive, ``bkfilter`` requires ``low < high`` and more than
   ``2 * K`` observations, and ``cffilter`` requires ``low < high``.
   :pr:`10309`, :pr:`10359`, :pr:`10323`, :pr:`10305`, :pr:`10304`
