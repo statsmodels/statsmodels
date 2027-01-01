@@ -6,7 +6,6 @@ License: BSD-3
 
 """
 
-from decimal import Decimal
 import warnings
 
 import numpy as np
@@ -1077,121 +1076,6 @@ def test_bw_number_types(kind):
         assert_allclose(result, expected, rtol=1e-15)
 
 
-def _per_obs_mean(kind, x, sample, bw, kernel):
-    # the estimate with one bandwidth per point is the mean of the estimates
-    # that use one sample point and its bandwidth
-    return np.mean(
-        [
-            _asym_estimate(kind, x, sample[i : i + 1], float(bw[i]), kernel)
-            for i in range(len(sample))
-        ],
-        axis=0,
-    )
-
-
-@pytest.mark.parametrize("batch_size", [10, 0.001])
-@pytest.mark.parametrize("kernel", sorted(set(_REF_KERNELS) - {"beta2", "gamma2"}))
-@pytest.mark.parametrize("kind", ["pdf", "cdf"])
-def test_bw_per_observation_deprecated(kind, kernel, batch_size):
-    # batch_size=0.001 takes the batch loop with a sample larger than a batch
-    sample = _asym_data(kernel, 20)
-    bw = np.linspace(0.05, 0.2, 20)
-    x = np.array([0.0, 0.3, 0.6])
-    expected = _per_obs_mean(kind, x, sample, bw, kernel)
-    with pytest.warns(FutureWarning, match="one bandwidth for each point") as rec:
-        result = _asym_estimate(kind, x, sample, bw, kernel, batch_size=batch_size)
-    assert rec[0].filename == __file__
-    assert_allclose(result, expected, rtol=1e-12)
-    with pytest.warns(FutureWarning, match="one bandwidth for each point"):
-        result = _asym_estimate(
-            kind, 0.3, sample, list(bw), kernel, batch_size=batch_size
-        )
-    assert_allclose(result, expected[1], rtol=1e-12)
-
-
-@pytest.mark.parametrize("kind", ["pdf", "cdf"])
-def test_bw_per_observation_gamma2(kind):
-    # the gamma2 kernel only broadcasts an array bw for an array x
-    sample = _asym_data("gamma2", 20)
-    bw = np.linspace(0.05, 0.2, 20)
-    x = np.array([0.0, 0.3, 0.6])
-    expected = _per_obs_mean(kind, x, sample, bw, "gamma2")
-    with pytest.warns(FutureWarning, match="one bandwidth for each point"):
-        result = _asym_estimate(kind, x, sample, bw, "gamma2")
-    assert_allclose(result, expected, rtol=1e-12)
-    kernel_func = getattr(kern, f"kernel_{kind}_gamma2")
-    with pytest.warns(FutureWarning, match="one bandwidth for each point"):
-        result = kernel_func(x[:, None], sample, bw)
-    assert_allclose(result.mean(-1), expected, rtol=1e-12)
-
-
-@pytest.mark.parametrize(
-    "bw",
-    [
-        np.r_[0.0, np.full(19, 0.1)],
-        np.r_[-0.1, np.full(19, 0.1)],
-        np.r_[np.nan, np.full(19, 0.1)],
-        np.ones(20, dtype=bool),
-        np.full(19, 0.1),
-        np.full((20, 1), 0.1),
-    ],
-    ids=["zero", "negative", "nan", "bool", "length", "column"],
-)
-@pytest.mark.parametrize("kind", ["pdf", "cdf"])
-def test_bw_array_rejected(kind, bw):
-    sample = _asym_data("gamma", 20)
-    with pytest.raises(TypeError, match="bw must be float_like"):
-        _asym_estimate(kind, 0.3, sample, bw, "gamma")
-
-
-@pytest.mark.parametrize(
-    "bw",
-    [(0.25, 2.0), None, "0.25", np.full(20, 0.25)],
-    ids=["tuple", "None", "str", "array"],
-)
-@pytest.mark.parametrize("batch_size", [10, 0.001])
-@pytest.mark.parametrize("kind", ["pdf", "cdf"])
-def test_callable_kernel_bw_deprecated(kind, bw, batch_size):
-    # a callable kernel received any bw unchanged, and with the whole sample
-    sample = _asym_data("gamma", 20)
-    received = []
-
-    def kernel(x, sample, bw):
-        received.append(bw)
-        assert len(sample) == 20
-        return np.ones_like(np.asarray(sample) * x)
-
-    match = "not a number is deprecated for a callable"
-    with pytest.warns(FutureWarning, match=match) as rec:
-        result = _asym_estimate(
-            kind, 0.3, sample, bw, kernel, batch_size=batch_size
-        )
-    assert rec[0].filename == __file__
-    assert all(value is bw for value in received)
-    assert_allclose(result, 1.0, rtol=1e-15)
-
-
-@pytest.mark.parametrize("batch_size", [True, Decimal(10)])
-@pytest.mark.parametrize("kind", ["pdf", "cdf"])
-def test_batch_size_deprecated(kind, batch_size):
-    sample = _asym_data("gamma", 20)
-    x = np.array([0.3, 0.6])
-    expected = _asym_estimate(kind, x, sample, 0.1, "gamma")
-    with pytest.warns(FutureWarning, match="batch_size"):
-        result = _asym_estimate(
-            kind, x, sample, 0.1, "gamma", batch_size=batch_size
-        )
-    assert_allclose(result, expected, rtol=1e-15)
-
-
-@pytest.mark.parametrize("batch_size", [Decimal("NaN"), "10", None])
-@pytest.mark.parametrize("kind", ["pdf", "cdf"])
-def test_batch_size_rejected(kind, batch_size):
-    sample = _asym_data("gamma", 20)
-    with pytest.raises(TypeError, match="batch_size must be float_like"):
-        _asym_estimate(kind, 0.3, sample, 0.1, "gamma", batch_size=batch_size)
-
-
 @pytest.mark.parametrize("kernel_type", ["Beta", "normal", "", None, 1, ["beta"]])
 @pytest.mark.parametrize("kind", ["pdf", "cdf"])
 def test_unknown_kernel_type(kind, kernel_type):
@@ -1297,6 +1181,7 @@ def test_series_sample_matches_array(kind):
         pytest.param(np.int64(10), "ok", id="numpy-int"),
         pytest.param(float("inf"), "ok", id="inf"),
         pytest.param(float("nan"), "ValueError", id="nan"),
+        pytest.param(True, "TypeError", id="bool"),
         pytest.param(None, "TypeError", id="none"),
         pytest.param("10", "TypeError", id="string"),
     ],

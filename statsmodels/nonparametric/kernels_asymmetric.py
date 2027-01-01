@@ -42,13 +42,12 @@ License: BSD-3
 
 """
 
-from decimal import Decimal
 import warnings
 
 import numpy as np
 from scipy import special, stats
 
-from statsmodels.tools._validation import float_like, is_float_like
+from statsmodels.tools._validation import float_like
 from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
@@ -77,12 +76,6 @@ Parameters
            Previously the kernel values were nan or a ZeroDivisionError was
            raised.
 
-        .. deprecated:: 0.16.0
-
-           An array with one bandwidth for each point of `sample` gives a
-           ``FutureWarning``. It will raise a ``TypeError`` in statsmodels
-           0.18.
-
     Returns
     -------
     ndarray
@@ -102,13 +95,6 @@ def pdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
     bw : float
         Bandwidth parameter, there is currently no default value for it.
         ``bw`` has to be positive.
-
-        .. deprecated:: 0.16.0
-
-           An array with one positive bandwidth for each point of `sample`,
-           and, for a callable `kernel_type`, any `bw` that is not a number,
-           give a ``FutureWarning``. They will raise a ``TypeError`` in
-           statsmodels 0.18.
     kernel_type : str or callable
         Kernel name or kernel function.
         Currently supported kernel names are "beta", "beta2", "gamma",
@@ -145,12 +131,6 @@ def pdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
            on both axes, the evaluation points and the sample. Previously a
            sample with more than ``batch_size * 1000`` observations raised an
            error. A single-element ``x`` now always returns a scalar.
-
-        .. deprecated:: 0.16.0
-
-           A :class:`decimal.Decimal` is converted to a float with a
-           ``FutureWarning``. It will raise a ``TypeError`` in statsmodels
-           0.18.
 
        Complex ``x`` and ``sample`` with a nonzero imaginary part are deprecated and
        give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
@@ -199,12 +179,9 @@ def pdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
     """
 
     kfunc = _get_kernel(kernel_type, kernel_dict_pdf)
-    bw = _check_bw_of_kernel(bw, sample, kernel_type)
+    bw = _check_bw(bw)
 
     max_elements = _check_batch_size(batch_size)
-    if not is_float_like(bw):
-        # a deprecated bw is not split into blocks, so neither is the sample
-        max_elements = max(max_elements, len(sample))
     _check_weights_sum(weights)
 
     if np.size(x) * len(sample) < max_elements:
@@ -242,13 +219,6 @@ def cdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
     bw : float
         Bandwidth parameter, there is currently no default value for it.
         ``bw`` has to be positive.
-
-        .. deprecated:: 0.16.0
-
-           An array with one positive bandwidth for each point of `sample`,
-           and, for a callable `kernel_type`, any `bw` that is not a number,
-           give a ``FutureWarning``. They will raise a ``TypeError`` in
-           statsmodels 0.18.
     kernel_type : str or callable
         Kernel name or kernel function.
         Currently supported kernel names are "beta", "beta2", "gamma",
@@ -285,12 +255,6 @@ def cdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
            on both axes, the evaluation points and the sample. Previously a
            sample with more than ``batch_size * 1000`` observations raised an
            error. A single-element ``x`` now always returns a scalar.
-
-        .. deprecated:: 0.16.0
-
-           A :class:`decimal.Decimal` is converted to a float with a
-           ``FutureWarning``. It will raise a ``TypeError`` in statsmodels
-           0.18.
 
        Complex ``x`` and ``sample`` with a nonzero imaginary part are deprecated and
        give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
@@ -356,12 +320,9 @@ def cdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
     """
 
     kfunc = _get_kernel(kernel_type, kernel_dict_cdf)
-    bw = _check_bw_of_kernel(bw, sample, kernel_type)
+    bw = _check_bw(bw)
 
     max_elements = _check_batch_size(batch_size)
-    if not is_float_like(bw):
-        # a deprecated bw is not split into blocks, so neither is the sample
-        max_elements = max(max_elements, len(sample))
     _check_weights_sum(weights)
 
     if np.size(x) * len(sample) < max_elements:
@@ -417,57 +378,18 @@ def _get_kernel(kernel_type, kernel_dict):
     )
 
 
-def _check_bw_of_kernel(bw, sample, kernel_type):
-    """Return the bandwidth that is passed to the kernel.
-
-    Parameters
-    ----------
-    bw : float
-        Bandwidth.
-    sample : array_like
-        The sample.
-    kernel_type : str or callable
-        Kernel name or kernel function.
-
-    Returns
-    -------
-    object
-        `bw` checked by ``_check_bw``, or unchanged if it is not a number and
-        `kernel_type` is callable, which is deprecated.
-    """
-    try:
-        # a callable kernel receives its bw unchanged, also an array
-        return _check_bw(bw, None if callable(kernel_type) else sample)
-    except TypeError:
-        if not callable(kernel_type):
-            raise
-        warnings.warn(
-            "A bw that is not a number is deprecated for a callable "
-            "kernel_type and will raise a TypeError in statsmodels 0.18. It is "
-            "passed to kernel_type unchanged. Pass bw as a float, and bind "
-            "other values in kernel_type, for example with functools.partial.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
-        return bw
-
-
-def _check_bw(bw, sample=None):
+def _check_bw(bw):
     """Return the bandwidth as a float.
 
     Parameters
     ----------
     bw : float
         Bandwidth.
-    sample : array_like, optional
-        The sample. If given, `bw` can be an array with one bandwidth for each
-        point of `sample`, which is deprecated.
 
     Returns
     -------
-    float or ndarray
-        `bw` as a float, or as a float array with one bandwidth for each point
-        of `sample`.
+    float
+        `bw` as a float.
 
     Raises
     ------
@@ -479,22 +401,9 @@ def _check_bw(bw, sample=None):
     Warns
     -----
     FutureWarning
-        If `bw` is a bool, which is used as a float, or an array with one
-        bandwidth for each point of `sample`. They will raise a TypeError
-        after statsmodels 0.18 is released.
+        If `bw` is a bool, which is used as a float. It will raise a
+        TypeError after statsmodels 0.18 is released.
     """
-    if np.ndim(bw) == 1 and np.size(bw) > 1 and np.shape(bw) == np.shape(sample):
-        values = np.asarray(bw)
-        if values.dtype.kind in "iuf" and np.all(values > 0):
-            warnings.warn(
-                "An array bw with one bandwidth for each point of sample is "
-                "deprecated and will raise a TypeError in statsmodels 0.18. "
-                "Each bandwidth is used for its point. Pass bw as a float "
-                "instead.",
-                FutureWarning,
-                stacklevel=_stacklevel_outside_statsmodels(),
-            )
-            return values.astype(float)
     if isinstance(bw, (bool, np.bool_)):
         warnings.warn(
             f"Passing a bool as bw is deprecated, and bw={bw} is used as "
@@ -531,15 +440,6 @@ def _check_batch_size(batch_size):
     ValueError
         If ``batch_size * 1000`` is smaller than 1 or is nan.
     """
-    if isinstance(batch_size, Decimal) and batch_size.is_finite():
-        warnings.warn(
-            "A decimal.Decimal batch_size is deprecated and will raise a "
-            "TypeError in statsmodels 0.18. It is converted to a float. Pass "
-            f"batch_size={float(batch_size)} instead.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
-        batch_size = float(batch_size)
     batch_size = float_like(batch_size, "batch_size")
     max_elements = batch_size * 1000
     # written so that nan fails the check
@@ -675,7 +575,7 @@ def _beta_pdf(sample, a, b):
 
 
 def kernel_pdf_beta(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Beta kernel for density, pdf, estimation
@@ -704,7 +604,7 @@ kernel_pdf_beta.__doc__ = f"""\
 
 
 def kernel_cdf_beta(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Beta kernel for cumulative distribution, cdf, estimation
@@ -733,7 +633,7 @@ kernel_cdf_beta.__doc__ = f"""\
 
 
 def kernel_pdf_beta2(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Beta kernel for density, pdf, estimation with boundary corrections
@@ -802,7 +702,7 @@ kernel_pdf_beta2.__doc__ = f"""\
 
 
 def kernel_cdf_beta2(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Beta kernel for cdf estimation with boundary correction
@@ -862,7 +762,7 @@ kernel_cdf_beta2.__doc__ = f"""\
 
 
 def kernel_pdf_gamma(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Gamma kernel for density, pdf, estimation
@@ -892,7 +792,7 @@ kernel_pdf_gamma.__doc__ = f"""\
 
 
 def kernel_cdf_gamma(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Gamma kernel for cumulative distribution, cdf, estimation
@@ -924,7 +824,7 @@ kernel_cdf_gamma.__doc__ = f"""\
 
 
 def kernel_pdf_gamma2(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Gamma kernel for density, pdf, estimation with boundary correction
@@ -973,7 +873,7 @@ kernel_pdf_gamma2.__doc__ = f"""\
 
 
 def kernel_cdf_gamma2(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Gamma kernel for cdf estimation with boundary correction
@@ -1155,7 +1055,7 @@ def _recipinvgauss_kernel(x, sample, bw, method):
 
 
 def kernel_pdf_invgamma(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Inverse gamma kernel for density, pdf, estimation
@@ -1185,7 +1085,7 @@ kernel_pdf_invgamma.__doc__ = f"""\
 
 
 def kernel_cdf_invgamma(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Inverse gamma kernel for cumulative distribution, cdf, estimation
@@ -1214,7 +1114,7 @@ kernel_cdf_invgamma.__doc__ = f"""\
 
 
 def kernel_pdf_invgauss(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Inverse gaussian kernel for density, pdf, estimation
@@ -1283,7 +1183,7 @@ def kernel_pdf_invgauss_(x, sample, bw):
 
 
 def kernel_cdf_invgauss(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Inverse gaussian kernel for cumulative distribution, cdf, estimation
@@ -1314,7 +1214,7 @@ kernel_cdf_invgauss.__doc__ = f"""\
 
 
 def kernel_pdf_recipinvgauss(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Reciprocal inverse gaussian kernel for density, pdf, estimation
@@ -1401,7 +1301,7 @@ def kernel_pdf_recipinvgauss_(x, sample, bw):
 
 
 def kernel_cdf_recipinvgauss(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Reciprocal inverse gaussian kernel for cdf estimation
@@ -1435,7 +1335,7 @@ kernel_cdf_recipinvgauss.__doc__ = f"""\
 
 
 def kernel_pdf_bs(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Birnbaum Saunders (normal) kernel for density, pdf, estimation
@@ -1465,7 +1365,7 @@ kernel_pdf_bs.__doc__ = f"""\
 
 
 def kernel_cdf_bs(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Birnbaum Saunders (normal) kernel for cdf estimation
@@ -1497,7 +1397,7 @@ kernel_cdf_bs.__doc__ = f"""\
 
 
 def kernel_pdf_lognorm(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Log-normal kernel for density, pdf, estimation
@@ -1538,7 +1438,7 @@ kernel_pdf_lognorm.__doc__ = f"""\
 
 
 def kernel_cdf_lognorm(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Log-normal kernel for cumulative distribution, cdf, estimation
@@ -1619,7 +1519,7 @@ def kernel_pdf_lognorm_(x, sample, bw):
 
 
 def kernel_pdf_weibull(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Weibull kernel for density, pdf, estimation
@@ -1653,7 +1553,7 @@ kernel_pdf_weibull.__doc__ = f"""\
 
 
 def kernel_cdf_weibull(x, sample, bw):
-    bw = _check_bw(bw, sample)
+    bw = _check_bw(bw)
     x = _check_complex(x, "x")
     sample = _check_complex(sample, "sample")
     # Weibull kernel for cumulative distribution, cdf, estimation

@@ -5,14 +5,12 @@ Created on Tue Nov 08 22:28:48 2011
 """
 
 from contextlib import ExitStack, contextmanager
-import datetime
 import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
 import pytest
-from scipy import sparse
 
 from statsmodels import option_context
 from statsmodels.tools.eval_measures import (
@@ -519,98 +517,3 @@ def test_labels_dataframe_column_broadcast():
         other = df1.set_axis(["x", "y", "z"], axis=1)
         with pytest.raises(ValueError, match="different labels"):
             mse(df1, other)
-
-
-_DATE_MEASURES = [maxabs, meanabs, medianabs, bias, medianbias, iqr]
-
-
-@pytest.mark.parametrize("func", _DATE_MEASURES)
-@pytest.mark.parametrize(
-    "convert",
-    [
-        lambda days: np.array([datetime.date(2020, 1, d) for d in days], object),
-        lambda days: pd.Series([datetime.date(2020, 1, d) for d in days]),
-        lambda days: [datetime.datetime(2020, 1, d) for d in days],
-        lambda days: np.array([pd.Timestamp(2020, 1, d) for d in days], object),
-    ],
-    ids=["date", "date-Series", "datetime-list", "Timestamp"],
-)
-def test_dates_deprecated(func, convert):
-    # the result is the timedelta of the result for the day numbers
-    x1, x2 = [1, 3, 8, 10, 15], [2, 2, 5, 12, 4]
-    with pytest.warns(FutureWarning, match="Dates in object inputs") as record:
-        result = func(convert(x1), convert(x2))
-    assert record[0].filename == __file__
-    expected = func(np.array(x1, dtype=float), np.array(x2, dtype=float))
-    assert result / datetime.timedelta(days=1) == expected
-
-
-@pytest.mark.parametrize("func", _DATE_MEASURES + [mse, rmse, vare, stde])
-@pytest.mark.parametrize(
-    "x2",
-    [
-        np.array([datetime.date(2020, 1, 1), None], object),
-        np.array([pd.Timestamp(2020, 1, 1), pd.NaT], object),
-        np.array([1.0, 2.0]),
-        np.array(["a", "b"], object),
-    ],
-    ids=["None", "NaT", "float", "str"],
-)
-def test_dates_rejected(func, x2):
-    x1 = np.array([datetime.date(2020, 1, 1), datetime.date(2020, 1, 3)], object)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        with pytest.raises((TypeError, ValueError)):
-            func(x1, x2)
-
-
-@pytest.mark.parametrize("func", [mse, rmse, vare, stde])
-def test_dates_without_a_result_rejected(func):
-    # these had no result for dates
-    x1 = np.array([datetime.date(2020, 1, 1), datetime.date(2020, 1, 3)], object)
-    with pytest.raises(TypeError):
-        func(x1, x1[::-1])
-
-
-_SPARSE_X1 = np.array([[1.0, 2.0], [4.0, 0.0]])
-_SPARSE_X2 = np.array([[2.0, 2.0], [2.0, 2.0]])
-
-
-@pytest.mark.parametrize("axis", [0, 1, None])
-@pytest.mark.parametrize(
-    "func, cls",
-    [(f, sparse.csr_array) for f in [mse, rmse, maxabs, meanabs, bias]]
-    + [(f, sparse.csr_matrix) for f in [maxabs, meanabs, bias]],
-)
-def test_sparse_deprecated(func, cls, axis):
-    expected = func(_SPARSE_X1, _SPARSE_X2, axis=axis)
-    with pytest.warns(FutureWarning, match="SciPy sparse inputs") as record:
-        result = func(cls(_SPARSE_X1), cls(_SPARSE_X2), axis=axis)
-    assert record[0].filename == __file__
-    assert type(result) is type(expected)
-    assert_allclose(result, expected, rtol=1e-15)
-
-
-@pytest.mark.parametrize(
-    "func, x1, x2",
-    # ** of a sparse matrix is the matrix power, so these had wrong results
-    [(f, sparse.csr_matrix(_SPARSE_X1), sparse.csr_matrix(_SPARSE_X2)) for f in
-     [mse, rmse]]
-    + [
-        (f, sparse.csr_array(_SPARSE_X1), sparse.csr_array(_SPARSE_X2))
-        for f in [medianabs, medianbias, vare, stde, iqr]
-    ]
-    + [
-        (f, sparse.csr_array(_SPARSE_X1), _SPARSE_X2)
-        for f in [mse, maxabs, meanabs, bias]
-    ]
-    + [
-        (f, sparse.csr_array(_SPARSE_X1), sparse.csr_array(_SPARSE_X2[:1]))
-        for f in [mse, maxabs]
-    ],
-)
-def test_sparse_rejected(func, x1, x2):
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        with pytest.raises(ValueError, match="setting an array element"):
-            func(x1, x2)

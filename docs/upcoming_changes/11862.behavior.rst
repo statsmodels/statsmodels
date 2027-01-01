@@ -6,7 +6,4 @@
   a ``bw`` that is not positive or is nan, and for an unknown ``kernel_type``,
   whose message lists the kernel names. The estimate was nan, or a
   ``ZeroDivisionError`` or a ``KeyError`` was raised. A ``bw`` that is not a
-  number, such as None or a str, raises a ``TypeError``. An array with one
-  bandwidth for each observation, and a ``bw`` that is not a number with a
-  callable ``kernel_type``, which worked before, warn and will raise in
-  statsmodels 0.18. :pr:`11862`
+  number, such as None or a str, raises a ``TypeError``. :pr:`11862`
