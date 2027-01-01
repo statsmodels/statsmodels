@@ -59,7 +59,9 @@ class CountDiagnostic:
             kwds = {"y_values": np.arange(self.y_max + 1)}
         else:
             kwds = {}
-        return np.asarray(self.results.predict(which="prob", **kwds))
+        # the results without the wrapper predict arrays
+        results = getattr(self.results, "_results", self.results)
+        return np.asarray(results.predict(which="prob", **kwds))
 
     def test_chisquare_prob(self, bin_edges=None, method=None):
         """
@@ -154,7 +156,8 @@ class CountDiagnostic:
         if bin_edges is not None:
             # the last bin, which may be open (inf), is dropped in the test
             kwds["y_values"] = np.arange(bin_edges[-2] + 1)
-        probs = np.asarray(self.results.predict(which="prob", **kwds))
+        results = getattr(self.results, "_results", self.results)
+        probs = np.asarray(results.predict(which="prob", **kwds))
         res = test_chisquare_prob(
             self.results, probs, bin_edges=bin_edges
         )

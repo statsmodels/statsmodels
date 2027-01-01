@@ -57,6 +57,12 @@ _REGISTRY: dict[str, _Option] = {
         from_text=_bool_from_text,
         env="STATSMODELS_FUTURE_MATCH_LABELS",
     ),
+    "future.pandas_predict": _Option(
+        default=False,
+        validator=_validate_bool,
+        from_text=_bool_from_text,
+        env="STATSMODELS_FUTURE_PANDAS_PREDICT",
+    ),
     "future.python_scalars": _Option(
         default=False,
         validator=_validate_bool,
@@ -183,6 +189,14 @@ def set_option(name: str, value: Any) -> None:
         variable is ``STATSMODELS_FUTURE_MATCH_LABELS`` (``1``, ``true``,
         ``yes`` or ``on`` for True; ``0``, ``false``, ``no``, ``off`` or
         empty for False). See :ref:`labelled_inputs`.
+    ``future.pandas_predict`` : bool
+        If True, ``results.predict()`` without ``exog`` is a Series or
+        DataFrame with the row labels of the data if the model has pandas
+        data. If False (the default until statsmodels 0.18 is released), it
+        is an array as in earlier releases, with a ``FutureWarning``.
+        ``MNLogit``, ``PHReg`` and the time series models return pandas
+        objects with either value. The environment variable is
+        ``STATSMODELS_FUTURE_PANDAS_PREDICT``, with the same values.
     ``future.python_scalars`` : bool
         If True, scalar results such as ``rsquared`` or a test statistic are
         plain Python floats. If False (the default until statsmodels 0.18 is

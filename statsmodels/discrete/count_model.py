@@ -1336,8 +1336,9 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=ConvergenceWarning)
             res = self._poisson_model().fit(disp=0)
-        mu = res.predict(which="mean-main")
-        w = res.predict(which="prob-main")
+        # the results without the wrapper predict arrays
+        mu = res._results.predict(which="mean-main")
+        w = res._results.predict(which="prob-main")
         p = self.model_main.parameterization
         alpha = np.sum(self.endog**2 - w * (mu + mu**2)) / np.sum(w * mu**p)
         return np.append(res.params, max(alpha, 0.001))

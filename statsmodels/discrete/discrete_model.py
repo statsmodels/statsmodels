@@ -2615,7 +2615,7 @@ class GeneralizedPoisson(CountModel):
             res_poi = self._fit_poisson(optim_kwds_prelim)
             start_params = res_poi.params
             a = self._estimate_dispersion(
-                res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
+                res_poi._results.predict(), res_poi.resid, df_resid=res_poi.df_resid
             )
             # alpha must be positive if the optimizer works with log(alpha)
             a_min = 0.05 if self._transparams else -0.1
@@ -5075,7 +5075,7 @@ class NegativeBinomial(CountModel):
             start_params = params_poisson = res_poi.params
             if self.loglike_method.startswith("nb"):
                 a = self._estimate_dispersion(
-                    res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
+                    res_poi._results.predict(), res_poi.resid, df_resid=res_poi.df_resid
                 )
                 start_params = np.append(start_params, max(0.05, a))
         elif use_lnalpha and _start_at_poisson_limit(start_params, maxiter):
@@ -5737,7 +5737,7 @@ class NegativeBinomialP(CountModel):
             res_poi = self._fit_poisson(optim_kwds_prelim)
             start_params = params_poisson = res_poi.params
             a = self._estimate_dispersion(
-                res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
+                res_poi._results.predict(), res_poi.resid, df_resid=res_poi.df_resid
             )
             start_params = np.append(start_params, max(0.05, a))
 
