@@ -318,6 +318,10 @@ class DiscreteModel(base.LikelihoodModel):
     _has_exposure = False
     _offset_name = None
     _exposure_name = None
+    # True if the last parameter is a dispersion parameter and the
+    # log-likelihood is nan if it is negative. The value here is for models
+    # pickled by statsmodels 0.15, which lack it.
+    _nonnegative_alpha = False
 
     def __init__(self, endog, exog, check_rank=True, **kwargs):
         self._check_rank = check_rank
@@ -4494,6 +4498,9 @@ class NegativeBinomial(CountModel):
 
     def __setstate__(self, indict):
         self.__dict__.update(indict)
+        if "_nonnegative_alpha" not in indict:
+            # pickled by statsmodels 0.15: nb1 and nb2 have the extra alpha
+            self._nonnegative_alpha = self.k_extra == 1
         self._initialize()
 
     def _ll_nbin(self, params, alpha, Q=0):
@@ -5237,6 +5244,8 @@ class NegativeBinomialP(CountModel):
         equal to 1.
     """ + base._missing_param_doc + _check_rank_doc,
     )
+
+    _nonnegative_alpha = True
 
     def __init__(
         self,

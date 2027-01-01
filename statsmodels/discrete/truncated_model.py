@@ -688,6 +688,8 @@ class TruncatedLFNegativeBinomialP(TruncatedLFGeneric):
     """ + base._missing_param_doc,
        )
 
+    _nonnegative_alpha = True
+
     def __init__(self, endog, exog, offset=None, exposure=None,
                  truncation=0, p=2, missing="none", **kwargs):
         super().__init__(
@@ -1088,6 +1090,12 @@ class _RCensored(_RCensoredGeneric):
 
     """ + base._missing_param_doc,
        )
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "_nonnegative_alpha" not in state:
+            # pickled by statsmodels 0.15, see __init__
+            self._nonnegative_alpha = self.model_main._nonnegative_alpha
 
     def __init__(self, endog, exog, model=Poisson,
                  distribution=truncatedpoisson, offset=None,
