@@ -5971,3 +5971,24 @@ def test_score_obs_small_measurement_variance():
     # first observations when the variance, and so its complex step, was tiny
     mod = dynamic_factor.DynamicFactor(_factor_data(1e-12), k_factors=1, factor_order=2)
     _assert_score_obs_matches_differences(mod, [0.5, 0.9, 0.5, 1e-12, 0.5, -0.3])
+
+
+@pytest.mark.parametrize(
+    "sigma2, kwargs, params",
+    [
+        # A variance in the state covariance matrix, of errors that follow a VAR
+        (
+            1e-12,
+            {"factor_order": 1, "error_order": 1, "error_var": True},
+            [0.5, 0.9, 0.5, 1e-12, 0.5, 0.2, 0.3, -0.3, 0.2],
+        ),
+        # A coefficient in the transition matrix
+        (0.5, {"factor_order": 3}, [0.5, 0.9, 0.5, 0.5, 0.5, -0.3, 1e-15]),
+    ],
+    ids=["state-variance", "coefficient"],
+)
+def test_score_obs_small_parameter_of_initial_state(sigma2, kwargs, params):
+    # The parameter enters the initial state, so the Lyapunov equation is solved
+    # with complex arithmetic, whose rounding noise swamped the tiny step
+    mod = dynamic_factor.DynamicFactor(_factor_data(sigma2), k_factors=1, **kwargs)
+    _assert_score_obs_matches_differences(mod, params)

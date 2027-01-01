@@ -631,7 +631,13 @@ def solve_discrete_lyapunov(a, q, complex_step=False):
         aHI_inv = np.linalg.inv(aH + eye)
         b = np.dot(aH - eye, aHI_inv)
         c = 2*np.dot(np.dot(np.linalg.inv(a + eye), q), aHI_inv)
-        return solve_sylvester(b.transpose(), b, -c)
+        x = solve_sylvester(b.transpose(), b, -c)
+        # One step of iterative refinement: rounding in the complex Schur
+        # decompositions leaves noise of the order of the machine epsilon in
+        # the imaginary part of x, which swamps a complex-step derivative
+        residual = a @ x @ aH + q - x
+        c = 2*np.dot(np.dot(np.linalg.inv(a + eye), residual), aHI_inv)
+        return x + solve_sylvester(b.transpose(), b, -c)
 
 
 def constrain_stationary_univariate(unconstrained):

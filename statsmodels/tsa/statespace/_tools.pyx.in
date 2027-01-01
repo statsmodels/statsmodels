@@ -153,6 +153,48 @@ cdef blas_bint _{{prefix}}select2({{cython_type}} * a, {{cython_type}} * b):
     return 0  # pragma: no cover
 
 cdef int _{{prefix}}solve_discrete_lyapunov({{cython_type}} * a, {{cython_type}} * q, int n, int complex_step=False) except *:
+    # Solve X = A X A' + Q. q holds Q and is overwritten by X; a is also
+    # overwritten.
+    {{if combined_prefix == 'z'}}
+    {{py: real = 's' if prefix == 'c' else 'd'}}
+    if complex_step:
+        # Rounding in the complex Schur decomposition leaves noise of the order
+        # of the machine epsilon in the imaginary part of X, which swamps a
+        # complex-step derivative with a small step. One step of iterative
+        # refinement removes it.
+        a_mat = np.asarray(<{{cython_type}}[:n:1, :n]> a)
+        q_mat = np.asarray(<{{cython_type}}[:n:1, :n]> q)
+        if not (a_mat.imag.any() or q_mat.imag.any()):
+            # Neither matrix is perturbed, so the imaginary part of X, the
+            # derivative with respect to a parameter that is not in them, must
+            # be exactly zero. Solve as real: rounding noise there swamps the
+            # derivative when the step is small, and passes for information
+            # about a parameter that does not enter the model.
+            a_real = a_mat.real.copy(order="F")
+            q_real = q_mat.real.copy(order="F")
+            _{{real}}solve_discrete_lyapunov(
+                <{{TYPES[real][0]}} *> np.PyArray_DATA(a_real),
+                <{{TYPES[real][0]}} *> np.PyArray_DATA(q_real),
+                n,
+            )
+            q_mat[...] = q_real
+            return 0
+        a0 = a_mat.copy(order="F")
+        q0 = q_mat.copy(order="F")
+        _{{prefix}}solve_lyapunov_schur(a, q, n, complex_step)
+        x = q_mat.copy(order="F")
+        # The solver transposes q, which only matters if it is not symmetric
+        q_mat[...] = (q0 + a0 @ x @ a0.T - x).T
+        a_mat[...] = a0
+        _{{prefix}}solve_lyapunov_schur(a, q, n, complex_step)
+        q_mat += x
+        return 0
+    {{endif}}
+    _{{prefix}}solve_lyapunov_schur(a, q, n, complex_step)
+    return 0
+
+
+cdef int _{{prefix}}solve_lyapunov_schur({{cython_type}} * a, {{cython_type}} * q, int n, int complex_step) except *:
     # Note: some of this code (esp. the Sylvester solving part) cribbed from
     # https://raw.githubusercontent.com/scipy/scipy/master/scipy/linalg/_solvers.py
 
@@ -192,28 +234,6 @@ cdef int _{{prefix}}solve_discrete_lyapunov({{cython_type}} * a, {{cython_type}}
     cdef np.float32_t [:] wi
     {{else}}
     cdef np.float64_t [:] wi
-    {{endif}}
-
-    {{if combined_prefix == 'z'}}
-    {{py: real = 's' if prefix == 'c' else 'd'}}
-    if complex_step:
-        a_mat = np.asarray(<{{cython_type}}[:n:1, :n]> a)
-        q_mat = np.asarray(<{{cython_type}}[:n:1, :n]> q)
-        if not (a_mat.imag.any() or q_mat.imag.any()):
-            # Neither matrix is perturbed, so the imaginary part of X, the
-            # derivative with respect to a parameter that is not in them, must
-            # be exactly zero. Solve as real: rounding noise there swamps the
-            # derivative when the step is small, and passes for information
-            # about a parameter that does not enter the model.
-            a_real = a_mat.real.copy(order="F")
-            q_real = q_mat.real.copy(order="F")
-            _{{real}}solve_discrete_lyapunov(
-                <{{TYPES[real][0]}} *> np.PyArray_DATA(a_real),
-                <{{TYPES[real][0]}} *> np.PyArray_DATA(q_real),
-                n,
-            )
-            q_mat[...] = q_real
-            return 0
     {{endif}}
 
     # Initialize arrays
