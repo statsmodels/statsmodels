@@ -3010,8 +3010,12 @@ def test_score_obs_fixed_params(method, approx_complex_step):
         opg = mod.opg_information_matrix(params[free])
         hessian = mod.hessian(params[free], method="opg")
     assert_allclose(actual, desired, rtol=1e-12)
-    # The score differentiates the sum of the loglikelihoods instead
-    assert_allclose(actual.sum(0), score, rtol=1e-6)
+    # The score differentiates the sum of the loglikelihoods instead. Two finite
+    # differences of different sums differ by up to about 6e-6 (relative), and
+    # which side of 1e-6 they are on depends on the platform; complex step
+    # derivatives agree to rounding. 1e-4 is the scale used below
+    rtol = 1e-4 if approx_complex_step is False else 1e-6
+    assert_allclose(actual.sum(0), score, rtol=rtol)
     assert_allclose(opg, desired_opg, rtol=1e-12)
     assert_allclose(hessian, -desired_opg, rtol=1e-12)
 
