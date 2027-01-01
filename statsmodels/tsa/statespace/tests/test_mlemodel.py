@@ -5219,7 +5219,9 @@ def _lgdp_arima():
     # maximum of the loglikelihood of this model: the growth rates as
     # fractions are in small units
     endog = np.log(macrodata.load_pandas().data["realgdp"].to_numpy())
-    return sarimax.SARIMAX(endog, order=(1, 1, 0))
+    # The default initial_variance until 0.16.0; with the variance computed
+    # from the data, whether the line search fails depends on rounding
+    return sarimax.SARIMAX(endog, order=(1, 1, 0), initial_variance=1e6)
 
 
 @pytest.mark.parametrize("converged", [True, False])
@@ -5865,8 +5867,9 @@ def test_information_matrices_kfas(case, kfas_multivariate):
         (mod.opg_information_matrix(params), "opg"),
         (mod.hessian(params, method="approx"), "hessian"),
     ]:
-        # Only one of the two derivatives of the Hessian is a complex step
-        atol = 3e-5 if name == "hessian" else 1e-6
+        # Only one of the two derivatives of the Hessian is a complex step. The
+        # rounding error of the other is up to 5e-5 in the element of exog
+        atol = 1e-4 if name == "hessian" else 1e-6
         assert_allclose(actual, desired[name].reshape(k, k, order="F"), atol=atol)
 
     if case in ("vma_exog", "sarimax"):
