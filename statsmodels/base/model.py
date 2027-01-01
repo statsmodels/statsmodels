@@ -63,8 +63,9 @@ _model_params_doc = """Parameters
 
            pandas `endog` and `exog` whose index has the same labels in
            another order are matched by label, and a default index is paired
-           by position with the index of the other. Before, any difference
-           between the indexes raised an exception."""
+           by position with the index of the other, with a ``ValueWarning``
+           if that index is a shifted one, such as 1, ..., n. Before, any
+           difference between the indexes raised an exception."""
 
 _missing_param_doc = """\
 missing : str, optional
