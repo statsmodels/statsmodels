@@ -10,4 +10,8 @@
   ``ValueError`` if ``exog`` is given without ``exog_infl`` and the
   inflation model has more than a constant, as documented. The
   ``exog_infl`` of the model was used, which gave predictions of the wrong
-  shape or for the wrong rows, or raised a broadcast error. :pr:`12323`
+  shape or for the wrong rows, or raised a broadcast error. If ``exog``
+  equals the ``exog`` of the model, or ``which`` is "linear" or
+  "mean-main", the values were right: these give a ``FutureWarning`` and
+  will raise in 0.18. An ``exog_infl`` of the model that is a constant does
+  not have to be passed. :pr:`12323`
