@@ -13,10 +13,14 @@ from warnings import warn
 import numpy as np
 
 import statsmodels.base.wrapper as wrap
+from statsmodels.tools._validation import string_like
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.sm_exceptions import OutputWarning, SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    OutputWarning,
+    SpecificationWarning,
+    _stacklevel_outside_statsmodels,
+)
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import string_like
 from statsmodels.tsa.filters.hp_filter import hpfilter
 from statsmodels.tsa.tsatools import lagmat
 
@@ -139,7 +143,24 @@ class UnobservedComponents(MLEModel):
     use_exact_diffuse : bool, optional
         Whether or not to use exact diffuse initialization for non-stationary
         states. Default is False (in which case approximate diffuse
-        initialization is used).
+        initialization is used). The variance of the approximate diffuse
+        states is the keyword argument `initial_variance`. If it is not given,
+        it is 1e6 times the mean of the squared first differences of `endog`,
+        but not less than the mean of the squared `endog` up to 1e6. For a
+        regression coefficient in the state vector, it is divided by the mean
+        square of the column of `exog`.
+
+        With approximate diffuse initialization and two or more diffuse
+        states, the smoothed variances and covariances of the first periods
+        can be rounding error, even negative, if they are small relative to
+        this initial variance. Use exact diffuse initialization if these are
+        needed.
+
+        .. versionchanged:: 0.16.0
+
+           The default variance depends on the data. It was 1e6 in all units
+           of the data, which is not diffuse for data with large values:
+           estimates and forecasts change.
     **kwargs
         Keyword arguments may be used to provide default values for state space
         matrices or for Kalman filtering options. See `Representation`, and
@@ -387,6 +408,19 @@ class UnobservedComponents(MLEModel):
     recursive estimates are available in the results class in the
     `regression_coefficients` attribute.
 
+    **Estimation**
+
+    The loglikelihood can have several local maxima, in particular with a
+    cycle, and `fit` can report convergence at one of them, for example at a
+    solution in which the variance of the cycle is essentially zero. Compare
+    the loglikelihood of fits from several `start_params`. In models with a
+    stochastic level and without a stochastic trend, the default start of the
+    level variance is the variance of an estimate of the level itself, which
+    is far too large for a trending series, so that a smaller value is a
+    natural alternative. The states of a damped cycle are by default
+    initialized as diffuse, and this loglikelihood can have its maximum at a
+    solution without a cycle also when the data have one.
+
     References
     ----------
     .. [1] Durbin, James, and Siem Jan Koopman. 2012.
@@ -476,7 +510,7 @@ class UnobservedComponents(MLEModel):
                         f"Value of `{attribute}` may be overridden when the trend"
                         " component is specified using a model string.",
                         SpecificationWarning,
-                        stacklevel=2
+                        stacklevel=_stacklevel_outside_statsmodels()
                     )
                     setattr(self, attribute, False)
 
@@ -546,7 +580,7 @@ class UnobservedComponents(MLEModel):
                 "Trend component specified without level component;"
                 " deterministic level component added.",
                 SpecificationWarning,
-                stacklevel=2
+                stacklevel=_stacklevel_outside_statsmodels()
             )
             self.level = True
             self.stochastic_level = False
@@ -564,7 +598,7 @@ class UnobservedComponents(MLEModel):
                 "Specified model does not contain a stochastic element;"
                 " irregular component added.",
                 SpecificationWarning,
-                stacklevel=2
+                stacklevel=_stacklevel_outside_statsmodels()
             )
             self.irregular = True
 
@@ -655,8 +689,8 @@ class UnobservedComponents(MLEModel):
         if self.k_exog > 0:
             self.ssm._time_invariant = False
 
-        # Need to reset the MLE names (since when they were first set, `setup`
-        # had not been run (and could not have been at that point))
+        # Set the parameter names that label the results (`param_names` needs
+        # `parameters`, which `setup` defines)
         self.data.param_names = self.param_names
 
         # Get bounds for the frequency of the cycle, if we know the frequency
@@ -699,6 +733,8 @@ class UnobservedComponents(MLEModel):
         ] + list(kwargs.keys())
 
         # Initialize the state
+        if "initial_variance" not in kwargs:
+            self._set_data_prior(1e6)
         self.initialize_default()
 
     def _get_init_kwds(self):
@@ -878,10 +914,19 @@ class UnobservedComponents(MLEModel):
         approximate_diffuse_variance : float, optional
             The initial variance of the diffuse states if `use_exact_diffuse`
             is False. Default is the `initial_variance` of the state space
-            representation.
+            representation. If that is the default computed from the data,
+            the variance of each regression coefficient in the state vector is
+            divided by the mean square of its column of `exog`.
         """
+        regression_variances = []
         if approximate_diffuse_variance is None:
             approximate_diffuse_variance = self.ssm.initial_variance
+            if (
+                self.regression
+                and not self.mle_regression
+                and not self.use_exact_diffuse
+            ):
+                regression_variances = self._regression_state_variances()
         if self.use_exact_diffuse:
             diffuse_type = "diffuse"
         else:
@@ -898,6 +943,8 @@ class UnobservedComponents(MLEModel):
             self.k_states, approximate_diffuse_variance=approximate_diffuse_variance
         )
 
+        # Regression states with their own variance are set one by one
+        end = self.k_states - len(regression_variances)
         if self._unused_state:
             # If this flag is set, it means we have a model with just an
             # irregular component and nothing else. The state is then
@@ -915,13 +962,15 @@ class UnobservedComponents(MLEModel):
             length = self.ar_order
             init.set((0, offset), diffuse_type)
             init.set((offset, offset + length), "stationary")
-            init.set((offset + length, self.k_states), diffuse_type)
+            init.set((offset + length, end), diffuse_type)
         # If we do not have an autoregressive component, then everything has
         # a diffuse initialization
         else:
-            init.set(None, diffuse_type)
+            init.set((0, end), diffuse_type)
+        for i, variance in enumerate(regression_variances, end):
+            init.set(i, diffuse_type, approximate_diffuse_variance=variance)
 
-        self.ssm.initialization = init
+        self.ssm.initialization = self._data_initialization = init
 
     def clone(self, endog, exog=None, **kwargs):
         """
@@ -972,9 +1021,6 @@ class UnobservedComponents(MLEModel):
            strings of annual data start with "Y". Before, it started in the
            middle of its bounds there.
         """
-        if not hasattr(self, "parameters"):
-            return []
-
         # Eliminate missing data to estimate starting parameters
         endog = self.endog
         exog = self.exog
@@ -1068,8 +1114,6 @@ class UnobservedComponents(MLEModel):
 
     @property
     def param_names(self):
-        if not hasattr(self, "parameters"):
-            return []
         param_names = []
         for key in self.parameters:
             if key == "irregular_var":
@@ -1553,6 +1597,13 @@ class UnobservedComponentsResults(MLEResults):
                           without smoother output
             - `offset`: an integer giving the offset in the state vector where
                         this component begins
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The variances of components with two or more harmonics include the
+           covariances of the harmonics. They were left out.
         """
         # If present, freq_seasonal components always follows level/trend
         #  and seasonal.
@@ -1563,10 +1614,9 @@ class UnobservedComponentsResults(MLEResults):
         # Additionally, there can be multiple components of this type.
         # These facts make this property messier in implementation than the
         # others.
-        # Fortunately, the states are conditionally mutually independent
-        # (conditional on previous timestep's states), so that the calculations
-        # of the variances are simple summations of individual variances and
-        # the calculation of the returned state is likewise a summation.
+        # The returned state is the sum of these states, and its variance is the
+        # sum of all elements of their covariance matrix: given the data, the
+        # states are correlated.
         out = []
         spec = self.specification
         if spec.freq_seasonal:
@@ -1582,17 +1632,12 @@ class UnobservedComponentsResults(MLEResults):
                 # Only the gamma_jt terms enter the measurement equation (cf.
                 # D&K 2012 (3.7))
                 states_in_sum = np.arange(0, 2 * h, 2)
+                in_sum = np.ix_(offset + states_in_sum, offset + states_in_sum)
 
                 filtered_state = np.sum(
                     [self.filtered_state[offset + j] for j in states_in_sum], axis=0
                 )
-                filtered_cov = np.sum(
-                    [
-                        self.filtered_state_cov[offset + j, offset + j]
-                        for j in states_in_sum
-                    ],
-                    axis=0,
-                )
+                filtered_cov = self.filtered_state_cov[in_sum].sum(axis=(0, 1))
 
                 item = Bunch(
                     filtered=filtered_state,
@@ -1607,13 +1652,7 @@ class UnobservedComponentsResults(MLEResults):
                         [self.smoothed_state[offset + j] for j in states_in_sum], axis=0
                     )
                 if self.smoothed_state_cov is not None:
-                    item.smoothed_cov = np.sum(
-                        [
-                            self.smoothed_state_cov[offset + j, offset + j]
-                            for j in states_in_sum
-                        ],
-                        axis=0,
-                    )
+                    item.smoothed_cov = self.smoothed_state_cov[in_sum].sum(axis=(0, 1))
                 out.append(item)
                 previous_f_seas_offset += 2 * h
         return out
@@ -1760,7 +1799,7 @@ class UnobservedComponentsResults(MLEResults):
                     " available in the parameters list, not as part"
                     " of the state vector.",
                     OutputWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             else:
                 offset = int(
@@ -1914,7 +1953,7 @@ class UnobservedComponentsResults(MLEResults):
         k_plots = observed + np.sum(list(components.values()))
 
         # Get dates, if applicable
-        if hasattr(self.data, "dates") and self.data.dates is not None:
+        if self.data.dates is not None:
             dates = self.data.dates._mpl_repr()
         else:
             dates = np.arange(len(self.data.endog))
@@ -1934,7 +1973,9 @@ class UnobservedComponentsResults(MLEResults):
 
             # Get the predicted values and confidence intervals
             predict = self.filter_results.forecasts[0]
-            std_errors = np.sqrt(self.filter_results.forecasts_error_cov[0, 0])
+            # Those of predict are infinite in the exact diffuse periods
+            prediction = self.filter_results.predict()
+            std_errors = np.sqrt(prediction.forecasts_error_cov[0, 0])
             ci_lower = predict - critical_value * std_errors
             ci_upper = predict + critical_value * std_errors
 
@@ -1965,19 +2006,16 @@ class UnobservedComponentsResults(MLEResults):
             ax = fig.add_subplot(k_plots, 1, plot_idx)
             plot_idx += 1
 
-            try:
+            if component.startswith("freq_seasonal_"):
+                # A freq_seasonal component, of which there are possibly
+                # multiple bagged up in property freq_seasonal
+                ix = int(component.replace("freq_seasonal_", ""))
+                big_bunch = self.freq_seasonal
+                component_bunch = big_bunch[ix]
+                title = component_bunch.pretty_name
+            else:
                 component_bunch = getattr(self, component)
                 title = component.title()
-            except AttributeError:
-                # This might be a freq_seasonal component, of which there are
-                #  possibly multiple bagged up in property freq_seasonal
-                if component.startswith("freq_seasonal_"):
-                    ix = int(component.replace("freq_seasonal_", ""))
-                    big_bunch = self.freq_seasonal
-                    component_bunch = big_bunch[ix]
-                    title = component_bunch.pretty_name
-                else:
-                    raise
 
             # Get the predicted values
             value = component_bunch[which]

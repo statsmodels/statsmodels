@@ -13,7 +13,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy import optimize
 
-from statsmodels.tools.validation import is_int_like
+from statsmodels.tools._validation import is_int_like
 
 
 class BrentqExpandingInfo(NamedTuple):
@@ -216,7 +216,7 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
                                  "\nspecify increasing or change starting "
                                  "bounds")
 
-        increasing = (f_low < f_upp)
+        increasing = bool(f_low < f_upp)
 
     if not increasing:
         sl, su = su, sl

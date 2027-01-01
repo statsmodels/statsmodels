@@ -1,19 +1,25 @@
 import itertools
 import math
 from pathlib import Path
+import pickle
 import warnings
 
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_equal
 import pandas as pd
+from pandas.testing import assert_frame_equal, assert_index_equal, assert_series_equal
 import pytest
 from scipy.special import logsumexp
 
 from statsmodels.discrete.conditional_models import ConditionalLogit
-from statsmodels.duration.hazard_regression import PHReg
+from statsmodels.duration.hazard_regression import PHReg, PHRegResults
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib.summary2 import Summary
-from statsmodels.tools.sm_exceptions import SpecificationWarning, ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    SpecificationWarning,
+    ValueWarning,
+)
 
 # All the R results
 from .results import (
@@ -500,6 +506,70 @@ def test_r(fname, ties, entry_f, strata_f):
     TestPHReg.do1(fname, ties, entry_f, strata_f)
 
 
+# Keyword arguments of PHReg, alpha and L1_wt for each fit in
+# results/generate_results_phreg_regularized.R
+_reg_weights = np.tile([1, 2, 0.5, 1.5], 25)
+_reg_strata = np.tile([1, 2], 50)
+_reg_offset = np.tile([-0.2, 0.1, 0.3, 0, 0.4], 20)
+regularized_cases = {
+    "none": ((), 0, 1),
+    "none_coxph": ((), 0, 1),
+    "lasso": ((), 0.1, 1),
+    "enet": ((), 0.05, 0.5),
+    "ridge": ((), 0.05, 0),
+    "ridge_coxph": ((), 0.05, 0),
+    "entry": (("entry",), 0.05, 0.5),
+    "strata": (("strata",), 0.05, 0.5),
+    "entry_strata": (("entry", "strata"), 0.05, 0.5),
+    "offset": (("offset",), 0.05, 0.5),
+    # glmnet divides the log-likelihood by the sum of the weights, not by the
+    # number of observations; the R script rescales its penalty accordingly
+    "weights": (("weights",), 0.05, 0.5),
+    "vector": ((), np.array([0.02, 0.1, 0.05, 0, 0.2]), 0.5),
+}
+
+
+@pytest.fixture(scope="module")
+def regularized_r():
+    res = pd.read_csv(rdir / "phreg_regularized.csv")
+    res = {name: g["coef"].to_numpy() for name, g in res.groupby("name")}
+    data = np.loadtxt(rdir / "survival_data_100_5.csv")
+    return data, res
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+@pytest.mark.parametrize("case", list(regularized_cases))
+def test_fit_regularized_r(regularized_r, case, ties):
+    # R glmnet, and survival::coxph for the cases with the suffix coxph
+    data, res = regularized_r
+    names, alpha, L1_wt = regularized_cases[case]
+    kwds = {
+        "entry": data[:, 2],
+        "strata": _reg_strata,
+        "offset": _reg_offset,
+        "weights": _reg_weights,
+    }
+    kwds = {name: kwds[name] for name in names}
+    model = PHReg(data[:, 0], data[:, 3:], status=data[:, 1], ties=ties, **kwds)
+    result = model.fit_regularized(alpha=alpha, L1_wt=L1_wt, maxiter=500)
+    assert result.converged
+    expected = res[f"{ties}_{case}"]
+    # The convergence criterion of glmnet limits its precision to about 1e-8
+    atol = 1e-10 if case.endswith("coxph") else 1e-7
+    assert_allclose(result.params, expected, rtol=0, atol=atol)
+    assert_equal(np.asarray(result.params) == 0, expected == 0)
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+def test_fit_regularized_refit_r(regularized_r, ties):
+    # The variables that glmnet selects, fit by survival::coxph
+    data, res = regularized_r
+    model = PHReg(data[:, 0], data[:, 3:], status=data[:, 1], ties=ties)
+    result = model.fit_regularized(alpha=0.1, L1_wt=1, refit=True, maxiter=500)
+    assert_allclose(result.params, res[f"{ties}_refit"], rtol=1e-8)
+    assert_allclose(result.bse, res[f"{ties}_refit_bse"], rtol=1e-8)
+
+
 @pytest.mark.parametrize("stratified", [False, True])
 def test_schoenfeld_residuals_efron_ties(stratified):
     # GH 10288.  Reference values from R 4.6.1, survival 3.8.6:
@@ -787,6 +857,17 @@ def test_unknown_init_kwargs_warn(kwds):
         PHReg.from_formula("time ~ x", df, status="status", **kw)
 
 
+def test_remove_data_without_cached_values():
+    # remove_data raised an AttributeError before a value was cached
+    rng = np.random.default_rng(0)
+    exog = rng.standard_normal((50, 2))
+    res = PHReg(rng.exponential(size=50), exog).fit()
+    params = np.array(res.params)
+    res.remove_data()
+    assert_allclose(res.params, params, rtol=1e-15)
+    assert res.model.exog is None
+
+
 def test_known_init_kwargs_no_warning():
     rng = np.random.default_rng(1)
     n = 40
@@ -883,6 +964,40 @@ def test_groups_invalid():
     with pytest.raises(ValueError, match="`groups` must be specified"):
         mod.robust_covariance(res.params)
 
+
+@pytest.mark.parametrize("use_formula", [False, True])
+def test_groups_missing_rows(use_formula):
+    # groups with one value for each row of the data, when the model drops the
+    # rows with missing values
+    rng = np.random.default_rng(20261225)
+    nobs = 100
+    data = pd.DataFrame(
+        {
+            "time": rng.exponential(size=nobs),
+            "x1": rng.standard_normal(nobs),
+            "x2": rng.standard_normal(nobs),
+            "status": rng.integers(0, 2, size=nobs).astype(float),
+            "cluster": np.repeat(np.arange(20), 5),
+        }
+    )
+    data.loc[[3, 40], "x1"] = np.nan
+    data.loc[10, "status"] = np.nan
+    data.loc[50, "time"] = np.nan
+    clean = data.dropna()
+
+    def model(df):
+        if use_formula:
+            return PHReg.from_formula("time ~ x1 + x2", df, status="status")
+        return PHReg(df["time"], df[["x1", "x2"]], status=df["status"])
+
+    res = model(data).fit(groups=data["cluster"])
+    res_clean = model(clean).fit(groups=clean["cluster"])
+    assert_allclose(res.bse, res_clean.bse, rtol=1e-12)
+    # groups that already have one value for each observation used
+    res_used = model(data).fit(groups=clean["cluster"])
+    assert_allclose(res_used.bse, res_clean.bse, rtol=1e-12)
+    with pytest.raises(ValueError, match="groups has 99 rows"):
+        model(data).fit(groups=data["cluster"][:-1])
 
 
 def test_predict_arguments():
@@ -1138,6 +1253,30 @@ def test_predict_array_like(kind, pred_type):
         cumhaz = np.exp(lhr) * np.array(cumhaz)
         expected = cumhaz if pred_type == "cumhaz" else np.exp(-cumhaz)
     assert_allclose(pred.predicted_values, expected, rtol=1e-12)
+
+
+def test_model_predict_exog_dataframe_nan():
+    # PHReg.predict used a DataFrame exog as is: the standard errors were a
+    # Series, and the sum over the columns skipped NaN, which gave 0
+    time, status, exog, _, _, _ = _baseline_hazard_data()
+    res = PHReg(time, exog, status).fit(disp=0)
+    exog_nan = exog[:8].copy()
+    exog_nan[[2, 5], [0, 1]] = np.nan
+    frame = pd.DataFrame(exog_nan, columns=["x1", "x2"], index=np.arange(8) + 100)
+    kwds = {"cov_params": res.cov_params(), "pred_type": "lhr"}
+    pred = res.model.predict(res.params, exog=frame, **kwds)
+    se = np.sqrt(np.einsum("ij,jk,ik->i", exog_nan, res.cov_params(), exog_nan))
+    assert_equal(np.isnan(se), np.isin(np.arange(8), [2, 5]))
+    assert isinstance(pred.standard_errors, np.ndarray)
+    assert_allclose(pred.standard_errors, se, rtol=1e-12)
+    assert_allclose(pred.predicted_values, exog_nan @ res.params, rtol=1e-12)
+    # the ndarray exog and the results' predict
+    for expected in (
+        res.model.predict(res.params, exog=exog_nan, **kwds),
+        res.predict(exog=frame),
+    ):
+        assert_allclose(pred.standard_errors, expected.standard_errors, rtol=1e-12)
+        assert_allclose(pred.predicted_values, expected.predicted_values, rtol=1e-12)
 
 
 def test_predict_invalid_arguments():
@@ -1628,6 +1767,25 @@ def test_exact_r(name):
     assert_allclose(res.martingale_residuals, case["resid_martingale"], rtol=1e-7)
 
 
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+def test_get_distribution_r(ties):
+    # R survival::survfit.coxph, see results/generate_results_survfunc.R. The
+    # mass that is left after the last failure time is put on that time, so
+    # the mean is the restricted mean up to the last failure time.
+    res = pd.read_csv(rdir / "survfunc_r.csv")
+    res = {name: g["value"].to_numpy() for name, g in res.groupby("name")}
+    data = np.loadtxt(rdir / "survival_data_100_5.csv")
+    model = PHReg(data[:, 0], data[:, 3:], status=data[:, 1], ties=ties)
+    result = model.fit()
+    for dist in (result.get_distribution(), model.get_distribution(result.params)):
+        assert_allclose(dist.mean()[:20], res[f"dist_mean_{ties}"], rtol=1e-10)
+        assert_allclose(dist.xk[0], res[f"dist_times_{ties}"], rtol=1e-12)
+        surv = 1 - np.cumsum(dist.pk[:3], axis=1)
+        expected = res[f"dist_surv_{ties}"].reshape(3, -1)
+        assert_allclose(surv[:, :-1], expected[:, :-1], rtol=0, atol=1e-12)
+        assert_allclose(surv[:, -1], 0, atol=1e-12)
+
+
 def test_exact_no_ties():
     # Without tied failure times the exact partial likelihood, the Breslow and
     # the Efron approximation are the same.
@@ -1790,7 +1948,7 @@ def test_exact_not_implemented():
 
 
 def test_exact_fit_regularized_not_implemented():
-    # fit_regularized maximizes the Breslow likelihood, not the exact one
+    # fit_regularized is not available for the exact likelihood
     d = exact_results.data
     exog = np.column_stack([d["x"], d["z"]])
     mod = PHReg(d["time"], exog, d["status"], ties="exact")
@@ -1811,3 +1969,126 @@ def test_exact_martingale_residuals_sum(name):
         for g in np.unique(strata):
             assert_allclose(np.nansum(resid[strata == g]), 0, atol=1e-10)
     assert_allclose(res.martingale_residuals, mod._martingale_residuals(res.params))
+
+
+def _label_data():
+    # unsorted times, a shuffled index of strings, a stratum without events,
+    # observations that leave before the first event and a missing value
+    rng = np.random.default_rng(34958)
+    n = 80
+    index = pd.Index([f"r{i}" for i in rng.permutation(n)])
+    data = pd.DataFrame(rng.normal(size=(n, 2)), index=index, columns=["x1", "x2"])
+    data["time"] = rng.exponential(size=n)
+    data["status"] = (rng.uniform(size=n) < 0.7).astype(float)
+    data["strata"] = np.arange(n) % 4
+    data.loc[data["strata"] == 3, "status"] = 0
+    data.loc[index[[9, 50]], "time"] = 1e-6
+    data.loc[index[[9, 50]], "status"] = 0
+    data.loc[index[7], "x1"] = np.nan
+    return data
+
+
+def _fit_labels(data, ties):
+    mod = PHReg(
+        data["time"],
+        data[["x1", "x2"]],
+        status=data["status"],
+        strata=data["strata"],
+        ties=ties,
+        missing="drop",
+    )
+    return mod.fit()
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+def test_results_labels(ties):
+    data = _label_data()
+    res = _fit_labels(data, ties)
+    complete = data.dropna()
+    res_np = PHReg(
+        complete["time"].to_numpy(),
+        complete[["x1", "x2"]].to_numpy(),
+        status=complete["status"].to_numpy(),
+        strata=complete["strata"].to_numpy(),
+        ties=ties,
+    ).fit()
+    assert type(res_np) is PHRegResults
+    names = pd.Index(["x1", "x2"])
+
+    for attr in ("params", "bse", "standard_errors", "tvalues", "pvalues"):
+        value, value_np = getattr(res, attr), getattr(res_np, attr)
+        assert type(value_np) is np.ndarray
+        assert_series_equal(value, pd.Series(value_np, index=names))
+    for value, value_np in (
+        (res.cov_params(), res_np.cov_params()),
+        (res.normalized_cov_params, res_np.normalized_cov_params),
+    ):
+        assert type(value_np) is np.ndarray
+        assert_frame_equal(value, pd.DataFrame(value_np, names, names))
+    assert_frame_equal(res.conf_int(), pd.DataFrame(res_np.conf_int(), names))
+
+    value_np = res_np.martingale_residuals
+    assert type(value_np) is np.ndarray
+    assert_series_equal(
+        res.martingale_residuals, pd.Series(value_np, index=complete.index)
+    )
+    for attr in ("score_residuals", "schoenfeld_residuals"):
+        value_np = getattr(res_np, attr)
+        assert type(value_np) is np.ndarray
+        assert_frame_equal(
+            getattr(res, attr), pd.DataFrame(value_np, complete.index, names)
+        )
+    # the unused observations are NaN at their own labels
+    unused = complete.index[complete["strata"] == 3].union(data.index[[9, 50]])
+    assert res.martingale_residuals[unused].isna().all()
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+def test_results_labels_row_order(ties):
+    # each label has the values of its observation for any order of the rows
+    data = _label_data()
+    res = _fit_labels(data, ties)
+    res_sorted = _fit_labels(data.sort_values("time"), ties)
+    for attr in ("martingale_residuals", "score_residuals", "schoenfeld_residuals"):
+        value = getattr(res, attr).sort_index()
+        expected = getattr(res_sorted, attr).sort_index()
+        assert_allclose(value, expected, rtol=1e-10, atol=1e-12)
+        assert_index_equal(value.index, expected.index)
+
+
+def test_results_labels_formula():
+    data = _label_data()
+    res = PHReg.from_formula(
+        "time ~ x1 + x2", data, status="status", strata="strata"
+    ).fit()
+    expected = _fit_labels(data, "breslow")
+    assert_series_equal(res.params, expected.params)
+    assert_series_equal(res.martingale_residuals, expected.martingale_residuals)
+
+
+@pytest.mark.parametrize("alpha", [0.001, 100])
+def test_results_labels_refit(alpha):
+    # the refit model is fit to arrays, its results are labelled too
+    data = _label_data()
+    model = _fit_labels(data, "breslow").model
+    with warnings.catch_warnings():
+        # without selected variables the refit does not iterate
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = model.fit_regularized(alpha=alpha, refit=True)
+    assert (res.params != 0).all() == (alpha < 1)
+    names = pd.Index(["x1", "x2"])
+    assert_index_equal(res.params.index, names)
+    assert_index_equal(res.bse.index, names)
+    assert_index_equal(res.martingale_residuals.index, data.dropna().index)
+
+
+def test_results_labels_pickle():
+    res = _fit_labels(_label_data(), "breslow")
+    loaded = pickle.loads(pickle.dumps(res))
+    assert_series_equal(loaded.params, res.params)
+    # cache a residual, which remove_data drops
+    assert res.martingale_residuals.notna().any()
+    res.remove_data()
+    loaded = pickle.loads(pickle.dumps(res))
+    assert_series_equal(loaded.params, res.params)
+    assert_series_equal(loaded.bse, res.bse)

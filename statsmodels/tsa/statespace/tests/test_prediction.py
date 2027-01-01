@@ -16,6 +16,8 @@ import pytest
 from statsmodels import datasets
 from statsmodels.regression.recursive_ls import RecursiveLS
 from statsmodels.tsa.statespace import mlemodel, sarimax, varmax
+from statsmodels.tsa.statespace.initialization import Initialization
+from statsmodels.tsa.statespace.kalman_filter import KalmanFilter
 from statsmodels.tsa.statespace.structural import UnobservedComponents
 from statsmodels.tsa.statespace.tests.test_impulse_responses import TVSS
 
@@ -843,6 +845,166 @@ def test_in_sample_prediction_kwargs_recursive_ls():
     assert record[0].filename == __file__
 
 
+def _diffuse_endog(missing):
+    endog = np.random.default_rng(0).standard_normal(14).cumsum()
+    endog[missing] = np.nan
+    return endog
+
+
+@pytest.mark.parametrize("signal_only", [True, False])
+@pytest.mark.parametrize("information_set", ["predicted", "filtered"])
+@pytest.mark.parametrize("dynamic", [False, 0, 1, 2])
+@pytest.mark.parametrize(
+    "model, missing, kwargs, params",
+    [
+        (UnobservedComponents, [], {"level": "llevel"}, [1, 1.0]),
+        (UnobservedComponents, [0, 1], {"level": "llevel"}, [1, 1.0]),
+        (UnobservedComponents, [1], {"level": "lltrend"}, [1, 0.5, 0.2]),
+        (UnobservedComponents, [], {"level": "llevel", "seasonal": 4}, [1, 0.5, 0.2]),
+        (sarimax.SARIMAX, [], {"order": (1, 2, 1)}, [0.5, 0.3, 1.0]),
+    ],
+)
+def test_exact_diffuse_variance(
+    model, missing, kwargs, params, dynamic, information_set, signal_only
+):
+    # The variances with an exact diffuse initialization are the limits of
+    # those with an approximate one, as the initial variance increases
+    endog = _diffuse_endog(missing)
+    variances = []
+    for initial_variance in (None, 1e5, 1e7):
+        mod = model(endog, use_exact_diffuse=initial_variance is None, **kwargs)
+        if initial_variance is not None:
+            mod.initialize_default(approximate_diffuse_variance=initial_variance)
+        pred = mod.filter(params).get_prediction(
+            0,
+            16,
+            dynamic=dynamic,
+            information_set=information_set,
+            signal_only=signal_only,
+        )
+        variances.append(pred.var_pred_mean)
+    actual, small, large = variances
+    infinite = large > 30 * np.maximum(small, 100)
+    if information_set == "predicted":
+        assert infinite[0]
+    assert_equal(np.isinf(actual), infinite)
+    assert_allclose(actual[~infinite], small[~infinite], rtol=1e-3, atol=1e-3)
+
+
+def test_exact_diffuse_conf_int():
+    mod = UnobservedComponents(_diffuse_endog([]), "llevel", use_exact_diffuse=True)
+    frame = mod.filter([1, 1.0]).get_prediction(0, 2, dynamic=1).summary_frame()
+    # Period 0 is not identified, after it the variance of the level is that
+    # of the observation error and increases by one in each period
+    assert_allclose(frame["mean_se"], [np.inf, np.sqrt(3), 2], rtol=1e-12)
+    assert_equal(frame["mean_ci_lower"].iloc[0], -np.inf)
+    assert_equal(frame["mean_ci_upper"].iloc[0], np.inf)
+    assert np.all(np.isfinite(frame.iloc[1:]))
+
+
+@pytest.mark.parametrize("time_varying", [True, False])
+@pytest.mark.parametrize("dynamic", [None, 0, 1, 3])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "forecasts_error_cov",
+        "predicted_signal_cov",
+        "filtered_forecasts_error_cov",
+        "filtered_signal_cov",
+    ],
+)
+def test_exact_diffuse_covariance_bivariate(name, dynamic, time_varying):
+    # One series is missing in the first period and both in the second. The
+    # loadings of the first state have opposite signs, so that the
+    # covariances are minus infinity.
+    endog = np.random.default_rng(1).standard_normal((8, 2)).cumsum(0)
+    endog[0, 0] = np.nan
+    endog[1] = np.nan
+    transition = np.array([[1.0, 0.4], [0, 0.9]])
+    kwargs = {}
+    if time_varying:
+        kwargs["transition"] = np.repeat(transition[..., None], 3, axis=-1)
+        transition = transition[..., None] * (1 + 0.1 * np.arange(8))
+    covs = []
+    for initial_variance in (None, 1e5, 1e7):
+        mod = KalmanFilter(k_endog=2, k_states=2, k_posdef=2)
+        mod.bind(endog)
+        mod["design"] = np.array([[1.0, 0.3], [-0.7, 0]])
+        mod["obs_cov"] = 0.5 * np.eye(2)
+        mod["transition"] = transition
+        mod["selection"] = np.eye(2)
+        mod["state_cov"] = np.array([[1, 0.2], [0.2, 0.6]])
+        if initial_variance is None:
+            mod.initialize(Initialization(2, "diffuse"))
+        else:
+            mod.initialize_approximate_diffuse(initial_variance)
+        pred = mod.filter().predict(0, 11, dynamic=dynamic, **kwargs)
+        covs.append(getattr(pred, name))
+    actual, small, large = covs
+    infinite = np.abs(large) > 30 * np.maximum(np.abs(small), 100)
+    assert infinite.any()
+    assert_equal(np.isinf(actual), infinite)
+    assert_equal(np.sign(actual[infinite]), np.sign(large[infinite]))
+    assert_allclose(actual[~infinite], small[~infinite], rtol=1e-3, atol=1e-3)
+
+
+@pytest.mark.parametrize("information_set", ["predicted", "filtered"])
+@pytest.mark.parametrize("option", ["memory_no_predicted", "memory_no_smoothing"])
+def test_exact_diffuse_variance_conserve_memory(option, information_set):
+    variances = []
+    for value in (False, True):
+        mod = UnobservedComponents(
+            _diffuse_endog([]), "llevel", use_exact_diffuse=True
+        )
+        setattr(mod.ssm, option, value)
+        pred = mod.filter([1, 1.0]).get_prediction(
+            0, 16, information_set=information_set
+        )
+        variances.append(pred.var_pred_mean)
+    assert_equal(np.isinf(variances[1][0]), information_set == "predicted")
+    assert_allclose(variances[1], variances[0], rtol=1e-12)
+
+
+@pytest.mark.parametrize("memory_no_predicted", [True, False])
+def test_exact_diffuse_forecast_without_observations(memory_no_predicted):
+    mod = UnobservedComponents(np.full(4, np.nan), "llevel", use_exact_diffuse=True)
+    mod.ssm.memory_no_predicted = memory_no_predicted
+    pred = mod.filter([1, 1.0]).get_forecast(3)
+    assert_equal(pred.var_pred_mean, np.full(3, np.inf))
+
+
+@pytest.mark.parametrize("scale", [1e-2, 1e4])
+def test_exact_diffuse_variance_exog_scale(scale):
+    # The level and two coefficients are identified by three observations,
+    # whatever the scale of exog. The diffuse covariance matrix of the filter
+    # then still has rounding errors, which must not give infinite variances.
+    rng = np.random.default_rng(7)
+    exog = scale * rng.standard_normal((40, 2))
+    mod = UnobservedComponents(
+        _diffuse_endog([]),
+        "llevel",
+        exog=exog[:14],
+        mle_regression=False,
+        use_exact_diffuse=True,
+    )
+    pred = mod.filter([1, 1.0]).get_prediction(0, 39, exog=exog[14:])
+    assert_equal(np.isinf(pred.var_pred_mean), np.arange(40) < 3)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_exact_diffuse_plot_components(close_figures):
+    mod = UnobservedComponents(_diffuse_endog([]), "llevel", use_exact_diffuse=True)
+    res = mod.filter([1, 1.0])
+    fig = res.plot_components(level=False)
+    # The band starts in the first period with a finite variance
+    band = fig.axes[0].collections[0].get_paths()[0].vertices
+    assert_equal(band[:, 0].min(), 1)
+    limits = band[band[:, 0] == 1, 1]
+    expected = res.get_prediction(1, 1).conf_int()[0]
+    assert_allclose([limits.min(), limits.max()], expected, rtol=1e-8)
+
+
 def _bivariate_ssm():
     # Two observed series, two states, an observation intercept and
     # correlated observation disturbances
@@ -888,3 +1050,76 @@ def test_prediction_results_forecasts_error_cov(information_set, means_first, en
     desired_cov = np.einsum("ij,jkt,lk->ilt", design, state_cov, design)
     desired_cov += mod["obs_cov"][:, :, None]
     assert_allclose(cov, desired_cov, rtol=1e-12)
+
+def test_se_mean_clamps_tiny_negative_variance():
+    # GH 7305: Floating-point dust around 0 in var_pred_mean (e.g. -1e-26)
+    # should clamp to 0.0 so se_mean and conf_int() don't return NaN.
+    from statsmodels.tsa.statespace.sarimax import SARIMAX
+
+    base = np.array([10.0, 20, 30, 40, 50, 60, 70, 80, 90, 100])
+    data = np.repeat(base[:, np.newaxis], 20, axis=1).T.ravel()[:100]
+    mod = SARIMAX(data, order=(10, 0, 10), seasonal_order=(0, 1, 0, 52))
+    res = mod.fit(disp=False)
+    fcast = res.get_forecast(5)
+
+    assert_equal(fcast.se_mean[:4], 0.0)
+    # Ensure the small positive standard error (~1e-5) is not clamped to 0.0.
+    assert fcast.se_mean[4] > 0
+    assert_allclose(
+        fcast.se_mean[4],
+        np.sqrt(fcast.var_pred_mean[4]),
+        rtol=1e-12,
+    )
+    assert np.all(np.isfinite(fcast.se_mean))
+    assert np.all(np.isfinite(fcast.conf_int(alpha=0.5)))
+
+
+def test_se_mean_negative_variance_stays_nan():
+    # Clearly negative variances (well below the scale-relative tolerance)
+    # must stay NaN rather than being masked as 0.0.
+    from statsmodels.tsa.statespace.sarimax import SARIMAX
+
+    rng = np.random.default_rng(12345)
+    n = 100
+    y = rng.normal(size=n)
+    res = SARIMAX(y, order=(1, 0, 0)).fit(disp=False)
+    pred = res.get_prediction(0, n - 1)
+
+    cov = pred.prediction_results.forecasts_error_cov
+    max_cov = np.nanmax(np.abs(cov))
+    cov[..., 0] = -1e-3 * max_cov
+    # Catches a too-loose tolerance (e.g. 1e-6 * max_cov).
+    cov[..., 1] = -1e-9 * max_cov
+    # Tiny negative rounding noise below 1e-12 * max_cov clamps to 0.0.
+    cov[..., 2] = -1e-14 * max_cov
+
+    assert np.isnan(pred.se_mean[0])
+    assert np.isnan(pred.se_mean[1])
+    assert pred.se_mean[2] == 0.0
+
+
+def test_se_mean_clamps_scaled_data_and_varmax():
+    # Tolerance must scale with variance magnitude so rescaled series and
+    # multi-output models clamp floating-point noise without returning NaN.
+    from statsmodels.tsa.statespace.sarimax import SARIMAX
+    from statsmodels.tsa.statespace.varmax import VARMAX
+
+    rng = np.random.default_rng(12345)
+    n = 200
+    ar_data = np.zeros(n)
+    eps = rng.normal(size=n)
+    for t in range(1, n):
+        ar_data[t] = 0.7 * ar_data[t - 1] + eps[t]
+
+    # Rescaled AR(1) series (scale = 1e3)
+    scaled_mod = SARIMAX(ar_data * 1e3, order=(1, 0, 1))
+    scaled_res = scaled_mod.fit(disp=False)
+    scaled_pred = scaled_res.get_prediction(0, n - 1, information_set="smoothed")
+    assert np.all(np.isfinite(scaled_pred.se_mean))
+
+    # Multi-output VARMAX
+    endog = np.column_stack([ar_data, ar_data * 2.0 + rng.normal(scale=0.1, size=n)])
+    vmax_mod = VARMAX(endog, order=(1, 0))
+    vmax_res = vmax_mod.fit(disp=False)
+    vmax_pred = vmax_res.get_prediction(0, n - 1, information_set="smoothed")
+    assert np.all(np.isfinite(vmax_pred.se_mean))

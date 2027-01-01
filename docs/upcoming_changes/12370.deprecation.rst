@@ -1,0 +1,7 @@
+- An empty factor block ``()`` in ``factor_orders`` of
+  :class:`~statsmodels.tsa.statespace.dynamic_factor_mq.DynamicFactorMQ` is
+  deprecated. It adds nothing to the model, gives the same results as before
+  with a ``FutureWarning``, and will raise a ``ValueError`` after
+  statsmodels 0.18 is released. Starting parameters for an empty block of
+  nonzero order raise a ``ValueError`` that names the block; they failed
+  with an ``UnboundLocalError`` or a shape mismatch. :pr:`12370`

@@ -240,9 +240,9 @@ class KDEMultivariate(GenericKDE):
     Estimate a bivariate distribution and display the bandwidth found:
 
     >>> dens_u = sm.nonparametric.KDEMultivariate(data=np.column_stack([c1, c2]),
-    ...     var_type='cc', bw='normal_reference', rng=rng)
-    >>> dens_u.bw
-    array([0.42146699, 0.41994233])
+    ...     var_type='cc', bw='cv_ml', rng=rng)
+    >>> dens_u.bw.round(2)
+    array([0.5, 0.4])
     """
 
     @deprecate_kwarg("seed", "rng")
@@ -385,8 +385,9 @@ class KDEMultivariate(GenericKDE):
 
         Returns
         -------
-        pdf_est : ndarray
-            Probability density function evaluated at `data_predict`.
+        pdf_est : float or ndarray
+            Probability density function evaluated at `data_predict`.  A single
+            point gives a scalar.
 
         Notes
         -----
@@ -414,8 +415,7 @@ class KDEMultivariate(GenericKDE):
                 / self.nobs
             )
 
-        pdf_est = np.squeeze(pdf_est)
-        return pdf_est
+        return np.squeeze(pdf_est)[()]
 
     def cdf(self, data_predict=None):
         r"""
@@ -436,8 +436,8 @@ class KDEMultivariate(GenericKDE):
 
         Returns
         -------
-        cdf_est : ndarray
-            The estimate of the cdf.
+        cdf_est : float or ndarray
+            The estimate of the cdf.  A single point gives a scalar.
 
         Notes
         -----
@@ -476,8 +476,7 @@ class KDEMultivariate(GenericKDE):
                 / self.nobs
             )
 
-        cdf_est = np.squeeze(cdf_est)
-        return cdf_est
+        return np.squeeze(cdf_est)[()]
 
     def imse(self, bw):
         r"""
@@ -777,11 +776,10 @@ class KDEMultivariateConditional(GenericKDE):
     >>> c1 = rng.normal(size=nobs)
     >>> c2 = rng.normal(2, 1, size=nobs)
 
-    >>> dens_c = sm.nonparametric.KDEMultivariateConditional(endog=c1,
-    ...     exog=c2, dep_type='c', indep_type='c', bw='normal_reference',
-    ...     rng=rng)
-    >>> dens_c.bw   # show computed bandwidth
-    array([0.42146699, 0.41994233])
+    >>> dens_c = sm.nonparametric.KDEMultivariateConditional(endog=c1 + c2,
+    ...     exog=c2, dep_type='c', indep_type='c', bw='cv_ml', rng=rng)
+    >>> dens_c.bw.round(2)   # show computed bandwidth
+    array([0.33, 0.39])
     """
 
     @deprecate_kwarg("seed", "rng")
@@ -894,8 +892,9 @@ class KDEMultivariateConditional(GenericKDE):
 
         Returns
         -------
-        pdf : ndarray
+        pdf : float or ndarray
             The value of the probability density at `endog_predict` and `exog_predict`.
+            A single point gives a scalar.
 
         Notes
         -----
@@ -938,7 +937,7 @@ class KDEMultivariateConditional(GenericKDE):
             )
             pdf_est.append(f_yx / f_x)
 
-        return np.squeeze(pdf_est)
+        return np.squeeze(pdf_est)[()]
 
     def cdf(self, endog_predict=None, exog_predict=None):
         r"""
@@ -964,8 +963,13 @@ class KDEMultivariateConditional(GenericKDE):
 
         Returns
         -------
-        cdf_est : ndarray
-            The estimate of the cdf.
+        cdf_est : float or ndarray
+            The estimate of the cdf.  A single point gives a scalar.
+
+            .. versionchanged:: 0.16.0
+
+               A single point gives a scalar, as for `pdf`.  It gave an array
+               with one element.
 
         Notes
         -----
@@ -1026,7 +1030,7 @@ class KDEMultivariateConditional(GenericKDE):
             # the density f(x) of the exog at the evaluation point
             cdf_est[i] = S / cdf_exog.sum(axis=0)
 
-        return cdf_est
+        return np.squeeze(cdf_est)[()]
 
     def imse(self, bw):
         r"""

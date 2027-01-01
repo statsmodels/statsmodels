@@ -8,16 +8,19 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels.datasets import macrodata
 from statsmodels.stats._adnorm import anderson_statistic, normal_ad
 from statsmodels.stats.stattools import (
     _medcouple_1d,
     durbin_watson,
+    expected_robust_kurtosis,
     jarque_bera,
     medcouple,
     omni_normtest,
     robust_kurtosis,
     robust_skewness,
 )
+from statsmodels.stats.tests.results.results_diagnostics import r_values
 from statsmodels.tools.sm_exceptions import ValueWarning
 
 # a random array, rounded to 4 decimals
@@ -109,15 +112,10 @@ def test_omni_normtest():
     )
 
     x2 = x**2
-    # TODO: fix precision in these test with relative tolerance
-    nt = omni_normtest(x2)
-    assert_almost_equal(nt, st_pv_R[:, 0], 12)
-
-    st = stats.skewtest(x2)
-    assert_almost_equal(st, st_pv_R[:, 1], 12)
-
-    kt = stats.kurtosistest(x2)
-    assert_almost_equal(kt, st_pv_R[:, 2], 12)
+    results = [omni_normtest(x2), stats.skewtest(x2), stats.kurtosistest(x2)]
+    for (statistic, pvalue), (st_R, pv_R) in zip(results, st_pv_R.T, strict=True):
+        assert_allclose(statistic, st_R, rtol=1e-14)
+        assert_allclose(pvalue, pv_R, rtol=1e-10)
 
 
 @pytest.mark.parametrize(
@@ -730,3 +728,71 @@ def test_robust_kurtosis_invalid_percentile_bands_raises():
     # defaults remain valid
     kr1, kr2, kr3, kr4 = robust_kurtosis(x)
     assert np.isfinite([kr1, kr2, kr3, kr4]).all()
+
+
+# A single observation has no kurtosis: the measures are NaN, with
+# RuntimeWarnings from 0 / 0 and the mean of an empty tail
+_ONE_OBS = pytest.mark.filterwarnings("ignore::RuntimeWarning")
+
+
+@pytest.mark.parametrize(
+    "shape, axis",
+    [
+        ((40, 1), 0),
+        pytest.param((40, 1), 1, marks=_ONE_OBS),
+        pytest.param((40, 1), -1, marks=_ONE_OBS),
+        ((40, 1), None),
+        pytest.param((1, 40), 0, marks=_ONE_OBS),
+        ((1, 40), 1),
+        ((1, 40), None),
+        ((40, 1, 1), 0),
+        pytest.param((40, 1, 1), 2, marks=_ONE_OBS),
+    ],
+)
+def test_robust_kurtosis_axis_column_row(shape, axis):
+    # An (n, 1) column or a (1, n) row was flattened whatever the axis, so
+    # axis=1 on a column gave the measures of the column, and axis=0 gave
+    # scalars. Now each 1-D slice along axis gives its own measures, as in
+    # robust_skewness.
+    rng = np.random.default_rng(20261220)
+    y = rng.standard_t(5, size=shape)
+    kr = robust_kurtosis(y, axis=axis)
+
+    if axis is None:
+        slices = y.reshape((1, -1))
+        out_shape = ()
+    else:
+        slices = np.moveaxis(y, axis, -1).reshape((-1, shape[axis]))
+        out_shape = tuple(int(s) for s in np.delete(np.array(shape), axis))
+    expected = np.array([robust_kurtosis(s) for s in slices])
+    for i in range(4):
+        assert np.shape(kr[i]) == out_shape
+        assert_allclose(kr[i], expected[:, i].reshape(out_shape), rtol=1e-12)
+        if slices.shape[1] == 1:
+            assert np.isnan(kr[i]).all()
+    # kr1 is the excess kurtosis of each slice
+    excess = stats.kurtosis(slices, axis=1, fisher=True)
+    assert_allclose(kr[0], excess.reshape(out_shape), rtol=1e-12)
+
+
+def test_robust_skewness_kurtosis_r():
+    # sk2 and kr2 are the measures of Bowley and Moors in R sn::fournum, the
+    # others are computed in R from the definitions in Kim and White (2004)
+    d = macrodata.load_pandas().data
+    ginv = 400 * np.diff(np.log(d["realinv"].to_numpy()))
+    sk = r_values("robust_skewness")
+    expected = [sk[name][0] for name in ("sk2", "sk3", "sk4")]
+    assert_allclose(robust_skewness(ginv)[1:], expected, rtol=1e-10)
+
+    ref = {name: value[0] for name, value in r_values("robust_kurtosis").items()}
+    for kwds, kr3, kr4 in (
+        ({}, "kr3 5 50", "kr4 2.5 25"),
+        ({"ab": (10, 40), "dg": (10, 40)}, "kr3 10 40", "kr4 10 40"),
+    ):
+        names = ("kr2", kr3, kr4)
+        expected = np.array([ref[name] for name in names])
+        normal = np.array([ref[f"normal {name}"] for name in names])
+        actual = robust_kurtosis(ginv, excess=False, **kwds)[1:]
+        assert_allclose(actual, expected, rtol=1e-10)
+        assert_allclose(robust_kurtosis(ginv, **kwds)[1:], expected - normal, rtol=1e-9)
+        assert_allclose(expected_robust_kurtosis(**kwds)[1:], normal, rtol=1e-10)

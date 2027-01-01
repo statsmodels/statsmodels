@@ -1,3 +1,4 @@
+import copy
 import warnings
 
 import numpy as np
@@ -304,15 +305,10 @@ def test_brockwell_davis_example_524():
 
 
 @pytest.mark.low_precision("Test against Example 5.2.4 in Brockwell and Davis (2016)")
-@pytest.mark.xfail(reason="Suspicious result reported in Brockwell and Davis (2016).")
 def test_brockwell_davis_example_524_variance():
     # See `test_brockwell_davis_example_524` for the main test
-    # TODO: the test for sigma2 fails, but the value reported by BD (0.02117)
-    # is suspicious. For example, the Burg results have an AR coefficient of
-    # 0.4371 and sigma2 = 0.1423. It seems unlikely that the small difference
-    # in AR coefficient would result in an order of magniture reduction in
-    # sigma2 (see test_burg::test_brockwell_davis_example_513). Should run
-    # this in the ITSM program to check its output.
+    # The value reported by BD (0.02117) is the square of sigma2 (0.1455). The
+    # Burg estimate in test_burg::test_brockwell_davis_example_513 is 0.1423.
     endog = dowj.diff().iloc[1:]
 
     # Use Burg method to get initial coefficients for MLE
@@ -323,7 +319,7 @@ def test_brockwell_davis_example_524_variance():
         endog, order=(1, 0, 0), demean=True, start_params=initial.params
     ).parameters
 
-    assert_allclose(p.sigma2, 0.02117, atol=1e-4)
+    assert_allclose(p.sigma2**2, 0.02117, atol=1e-5)
 
 
 @pytest.mark.low_precision("Test against Example 5.2.5 in Brockwell and Davis (2016)")
@@ -486,10 +482,14 @@ def test_innovations_mle_integrated():
     endog = np.r_[0, np.cumsum(lake.copy())]
 
     start_params = [0, np.var(lake.copy())]
-    with pytest.warns(UserWarning, match="Provided `endog` series"):
-        _result = innovations_mle(
-            endog, order=(1, 1, 0), demean=False, start_params=start_params
-        )
+    with warnings.catch_warnings():
+        # BFGS can stop with a precision loss at the optimum, depending on
+        # the platform
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        with pytest.warns(UserWarning, match="Provided `endog` series"):
+            _result = innovations_mle(
+                endog, order=(1, 1, 0), demean=False, start_params=start_params
+            )
     p, mleres = _result.parameters, _result.other_results
 
     mod = sarimax.SARIMAX(endog, order=(1, 1, 0), simple_differencing=True)
@@ -536,6 +536,24 @@ def test_innovations_mle_misc():
     assert hr.ma_params[0] > 1
     res = innovations_mle(endog, order=(0, 0, 1)).other_results
     assert_allclose(res.start_params[0], 0)
+
+
+def test_innovations_mle_convergence_warning():
+    # One iteration is not enough for the optimizer to converge
+    endog = lake.copy()
+    with pytest.warns(ConvergenceWarning, match="failed to converge"):
+        res = innovations_mle(
+            endog, order=(1, 0, 1), minimize_kwargs={"options": {"maxiter": 1}}
+        )
+    assert not res.other_results.minimize_results.success
+
+    # With the default options, the warning is given exactly when the optimizer
+    # does not report success
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        res = innovations_mle(endog, order=(1, 0, 1))
+    warned = any(issubclass(w.category, ConvergenceWarning) for w in record)
+    assert warned != res.other_results.minimize_results.success
 
 
 def test_innovations_mle_invalid():
@@ -637,6 +655,40 @@ def test_innovations_mle_fixed_params_statespace():
     assert_allclose(-mleres.minimize_results.fun, res.llf)
 
 
+def test_innovations_mle_fixed_params_sigma2():
+    endog = lake.copy()
+    endog = endog - endog.mean()
+
+    p = innovations_mle(
+        endog, order=(1, 0, 1), demean=False, fixed_params={"sigma2": 2.0}
+    ).parameters
+    assert_allclose(p.sigma2, 2.0)
+
+    # The same constrained likelihood as the state space model
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 1))
+    with mod.fix_params({"sigma2": 2.0}):
+        res = mod.fit(disp=0)
+    assert_allclose(p.params, res.params, rtol=1e-3)
+
+
+def test_innovations_mle_fixed_params_all():
+    # Nothing is estimated, and the likelihood is that of the state space
+    # model at the fixed parameters
+    endog = lake.copy()
+    endog = endog - endog.mean()
+    fixed_params = {"ar.L1": 0.5, "ma.L1": 0.2, "sigma2": 1.5}
+
+    _result = innovations_mle(
+        endog, order=(1, 0, 1), demean=False, fixed_params=fixed_params
+    )
+    p, mleres = _result.parameters, _result.other_results
+    assert_allclose(p.params, [0.5, 0.2, 1.5])
+
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 1))
+    res = mod.filter(p.params)
+    assert_allclose(-mleres.minimize_results.fun, res.llf)
+
+
 def test_innovations_mle_fixed_params_no_fixed():
     endog = lake.copy()
     endog = endog - endog.mean()
@@ -661,15 +713,22 @@ def test_innovations_mle_fixed_params_no_fixed():
         fixed_params={},
     ).parameters
 
-    assert_allclose(p_none.params, p_baseline.params)
-    assert_allclose(p_empty.params, p_baseline.params)
+    # Runs of the optimizer can differ by rounding, for example on macOS
+    assert_allclose(p_none.params, p_baseline.params, rtol=1e-5)
+    assert_allclose(p_empty.params, p_baseline.params, rtol=1e-5)
 
 
 def test_innovations_mle_fixed_params_invalid():
     endog = lake.copy()
 
-    with pytest.raises(ValueError, match="Invalid fixed parameter"):
-        innovations_mle(endog, order=(1, 0, 1), fixed_params={"sigma2": 1.0})
+    with pytest.raises(ValueError, match="includes NaN or Inf"):
+        innovations_mle(endog, order=(1, 0, 1), fixed_params={"ar.L1": np.nan})
+
+    with pytest.raises(ValueError, match="cannot be negative"):
+        innovations_mle(endog, order=(1, 0, 1), fixed_params={"sigma2": -1.0})
+
+    with pytest.raises(TypeError, match="fixed_params must be a dict"):
+        innovations_mle(endog, order=(1, 0, 1), fixed_params=[("ar.L1", 0.5)])
 
     with pytest.raises(ValueError, match="Invalid fixed parameter"):
         innovations_mle(endog, order=(1, 0, 1), fixed_params={"ar.L5": 0.5})
@@ -706,7 +765,8 @@ def test_innovations_mle_minimize_options():
     x = np.random.default_rng(20261130).standard_normal(201)
     x = x[1:] + 0.5 * x[:-1]
     kwargs = {"options": {"maxiter": 2}}
-    p, other = innovations_mle(x, order=(0, 0, 1), minimize_kwargs=kwargs)
+    with pytest.warns(ConvergenceWarning, match="Maximum number of iterations"):
+        p, other = innovations_mle(x, order=(0, 0, 1), minimize_kwargs=kwargs)
     assert other.minimize_results.nit <= 2
     assert other.minimize_kwargs["options"] == {"maxiter": 2}
     llf = arma_loglike(
@@ -716,3 +776,31 @@ def test_innovations_mle_minimize_options():
     _, converged = innovations_mle(x, order=(0, 0, 1))
     assert converged.minimize_results.nit > 2
     assert converged.minimize_results.fun <= other.minimize_results.fun
+
+
+@pytest.mark.parametrize(
+    "minimize_kwargs",
+    [
+        {"method": "BFGS"},
+        {"options": {"gtol": 1e-6}},
+        {"options": {"maxiter": 3}},
+        {"options": None},
+    ],
+)
+def test_innovations_mle_minimize_kwargs_unchanged(minimize_kwargs):
+    # The default maxiter was added to the dictionary of the caller, or to its
+    # options
+    x = np.random.default_rng(20261221).standard_normal(201)
+    x = x[1:] + 0.5 * x[:-1]
+    original = copy.deepcopy(minimize_kwargs)
+    with warnings.catch_warnings():
+        # maxiter=3 stops the optimizer before it converges
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        p, other = innovations_mle(x, order=(0, 0, 1), minimize_kwargs=minimize_kwargs)
+        p2, _ = innovations_mle(x, order=(0, 0, 1), minimize_kwargs=minimize_kwargs)
+    assert minimize_kwargs == original
+    options = original.get("options") or {}
+    assert other.minimize_kwargs["options"] == {"maxiter": 100, **options}
+    assert minimize_kwargs == original
+    # Two runs of the optimizer can differ by rounding, for example on macOS
+    assert_allclose(p2.params, p.params, rtol=1e-5)

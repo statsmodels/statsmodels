@@ -19,16 +19,20 @@ import warnings
 
 import numpy as np
 
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
 warnings.warn(
     "statsmodels.tools.sequences is deprecated and will be removed after "
     "statsmodels 0.18 is released. Use scipy.stats.qmc instead: "
     "Halton(scramble=False) for the Halton and van der Corput sequences and "
     'discrepancy(method="CD") for the centered discrepancy.',
     FutureWarning,
-    stacklevel=2,
+    stacklevel=_stacklevel_outside_statsmodels(),
 )
 
 
+@_returns_python_scalars
 def discrepancy(sample, bounds=None):
     """
     Discrepancy
@@ -156,6 +160,7 @@ def n_primes(n):
     return primes
 
 
+@_returns_python_scalars
 def van_der_corput(n_sample, base=2, start_index=0):
     """
     Van der Corput sequence

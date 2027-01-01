@@ -12,6 +12,7 @@ import warnings
 import numpy as np
 
 from statsmodels.gam.smooth_basis import GenericSmoothers, UnivariateGenericSmoother
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class BaseCV(metaclass=ABCMeta):
@@ -124,14 +125,17 @@ def _split_train_test_smoothers(x, smoothers, train_index, test_index):
     -----
     This does not take exog_linear into account.
     """
+    def take(values, index):
+        # the cubic splines do not compute the derivatives of the basis
+        return None if values is None else values[index]
+
     train_smoothers = []
     test_smoothers = []
     for smoother in smoothers.smoothers:
         train_basis = smoother.basis[train_index]
-        train_der_basis = smoother.der_basis[train_index]
-        train_der2_basis = smoother.der2_basis[train_index]
+        train_der_basis = take(smoother.der_basis, train_index)
+        train_der2_basis = take(smoother.der2_basis, train_index)
         train_cov_der2 = smoother.cov_der2
-        # TODO: Double check this part. cov_der2 is calculated with all data
         train_x = smoother.x[train_index]
 
         train_smoothers.append(
@@ -146,9 +150,9 @@ def _split_train_test_smoothers(x, smoothers, train_index, test_index):
         )
 
         test_basis = smoother.basis[test_index]
-        test_der_basis = smoother.der_basis[test_index]
+        test_der_basis = take(smoother.der_basis, test_index)
+        test_der2_basis = take(smoother.der2_basis, test_index)
         test_cov_der2 = smoother.cov_der2
-        # TODO: Double check this part. cov_der2 is calculated with all data
         test_x = smoother.x[test_index]
 
         test_smoothers.append(
@@ -156,7 +160,7 @@ def _split_train_test_smoothers(x, smoothers, train_index, test_index):
                 test_x,
                 test_basis,
                 test_der_basis,
-                train_der2_basis,
+                test_der2_basis,
                 test_cov_der2,
                 smoother.variable_name + " test",
             )
@@ -212,6 +216,9 @@ class MultivariateGAMCV(BaseCV):
         self.exog_linear = exog
         self.alphas = alphas
         self.cv_iterator = cv_iterator
+        # keywords of the model with a value for each observation, for example
+        # weights and offset, which are split with the folds
+        self._data_kwds = {}
         # TODO: super does not do anything with endog, exog, except get nobs
         # refactor to clean up what where `exog` and `exog_linear` is attached
         # exog is not used in super
@@ -248,17 +255,22 @@ class MultivariateGAMCV(BaseCV):
             exog_linear_train = None
             exog_linear_test = None
 
+        train_kwds = {k: v[train_index] for k, v in self._data_kwds.items()}
         gam = self.gam(
             endog_train,
             exog=exog_linear_train,
             smoother=train_smoother,
             alpha=self.alphas,
+            **train_kwds,
         )
         gam_res = gam.fit(**kwargs)
+        predict_kwds = {}
+        if "offset" in self._data_kwds:
+            predict_kwds["offset"] = self._data_kwds["offset"][test_index]
         # exog_linear_test and test_smoother.basis will be column_stacked
         #     but not transformed in predict
         endog_est = gam_res.predict(
-            exog_linear_test, test_smoother.basis, transform=False
+            exog_linear_test, test_smoother.basis, transform=False, **predict_kwds
         )
 
         return self.cost(endog_test, endog_est)
@@ -300,7 +312,7 @@ class BasePenaltiesPathCV(metaclass=ABCMeta):  # noqa: B024
             "and will be removed after statsmodels 0.18 is released. Use "
             "MultivariateGAMCVPath instead.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         self.alphas = alphas
         self.alpha_cv = None
@@ -374,6 +386,14 @@ class MultivariateGAMCVPath:
     Warnings
     --------
     The API of this class is preliminary and will change.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The folds are drawn once and used for all elements of
+       ``alphas_grid``. Before, a shuffling ``cv_iterator`` gave different
+       folds for each of them.
     """
 
     def __init__(self, smoother, alphas, gam, cost, endog, exog, cv_iterator):
@@ -400,6 +420,8 @@ class MultivariateGAMCVPath:
             )
         )
         self.alpha_cv = None
+        # see MultivariateGAMCV
+        self._data_kwds = {}
 
     def fit(self, **kwargs):
         """
@@ -415,6 +437,10 @@ class MultivariateGAMCVPath:
         self : MultivariateGAMCVPath
             instance with ``cv_error``, ``cv_std`` and ``alpha_cv`` set
         """
+        # the same folds for all alphas, so that their errors are comparable
+        folds = list(
+            self.cv_iterator.split(self.smoother.basis, self.endog, label=None)
+        )
         for i, alphas_i in enumerate(self.alphas_grid):
             gam_cv = MultivariateGAMCV(
                 smoother=self.smoother,
@@ -425,6 +451,8 @@ class MultivariateGAMCVPath:
                 exog=self.exog,
                 cv_iterator=self.cv_iterator,
             )
+            gam_cv._data_kwds = self._data_kwds
+            gam_cv.train_test_cv_indices = folds
             cv_err = gam_cv.fit(**kwargs)
             self.cv_error[i] = cv_err.mean()
             self.cv_std[i] = cv_err.std()

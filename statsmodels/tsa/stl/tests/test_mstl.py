@@ -274,10 +274,53 @@ def test_empty_windows_raises():
         MSTL(_monthly_series(), periods=(4, 12), windows=[])
 
 
-def test_2d_endog_raises():
+@pytest.mark.parametrize("shape", [(-1, 2), (1, 2, -1)])
+def test_2d_endog_raises(shape):
+    # a leading dimension of size 1 with two other dimensions is no row, so
+    # there is no FutureWarning
     y = _monthly_series()
-    with pytest.raises(ValueError, match="y must be a 1d array"):
-        MSTL(np.c_[y, y], periods=12)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="endog is required to have ndim 1"):
+            MSTL(y.reshape(shape), periods=12)
+
+
+def test_none_endog_raises():
+    with pytest.raises(TypeError, match="endog must be array_like, not None"):
+        MSTL(None, periods=12)
+
+
+@pytest.mark.parametrize(
+    "shape, matrix",
+    [((1, -1), False), ((1, 1, -1), False), ((1, -1, 1), False), ((1, -1), True)],
+)
+def test_leading_unit_dimension_deprecated(shape, matrix):
+    # A (1, nobs) row was squeezed to 1-d. It still is, with a FutureWarning.
+    y = _monthly_series()
+    endog = y.reshape(shape)
+    if matrix:
+        with pytest.warns(PendingDeprecationWarning, match="the matrix subclass"):
+            endog = np.matrix(endog)
+    with pytest.warns(FutureWarning, match="endog with a leading dimension of size"):
+        res = MSTL(endog, periods=(4, 12)).fit()
+    expected = MSTL(y, periods=(4, 12)).fit()
+    for attr in ("observed", "seasonal", "trend", "resid", "weights"):
+        assert_allclose(getattr(res, attr), getattr(expected, attr), rtol=1e-12)
+    assert_allclose(res.observed, y, rtol=1e-15)
+
+
+@pytest.mark.parametrize("dtype", [bool, np.int8, np.uint8, np.intp, np.float32])
+def test_endog_dtypes(dtype):
+    # endog is decomposed in double precision for every dtype
+    y = np.round(_monthly_series()).astype(np.int8)
+    if dtype is bool:
+        y = y > 12
+    endog = y.astype(dtype)
+    res = MSTL(endog, periods=(4, 12)).fit()
+    expected = MSTL(y.astype(np.float64), periods=(4, 12)).fit()
+    for attr in ("observed", "seasonal", "trend", "resid", "weights"):
+        assert getattr(res, attr).dtype == np.float64
+        assert_allclose(getattr(res, attr), getattr(expected, attr), rtol=1e-12)
 
 
 def test_str():
@@ -395,3 +438,33 @@ def test_bool_periods_and_windows(data, value, arg):
     kwargs = {"periods": 5, "windows": 7, arg: value}
     with pytest.raises(TypeError):
         MSTL(endog=data, **kwargs)
+
+
+@pytest.mark.parametrize(
+    "case, kwargs, stl_kwargs",
+    [
+        ("lambda", {"lmbda": 0.5}, {}),
+        ("lambda-negative", {"lmbda": -0.3}, {}),
+        ("iterate-1", {"iterate": 1}, {}),
+        ("iterate-4", {"iterate": 4}, {}),
+        ("windows", {"windows": (7, 35)}, {}),
+        ("robust", {}, {"robust": True, "inner_iter": 1, "outer_iter": 15}),
+    ],
+)
+def test_options_r_reference(data, case, kwargs, stl_kwargs):
+    # forecast::mstl, see results/generate_results_mstl.R. The other arguments
+    # are the defaults of stl in R: a seasonal degree of 0, and 2 inner
+    # iterations or, if robust, 1 inner and 15 outer iterations. The robust fit
+    # has an odd number of observations, since the median of the absolute
+    # residuals is wrong in R if it is even (see the notes of STL)
+    nobs = 1007 if case == "robust" else 1008
+    results = pd.read_csv(Path(__file__).parent / "results/mstl_options_results.csv")
+    expected = results.query("case == @case")
+    options = {"seasonal_deg": 0, "inner_iter": 2, "outer_iter": 0, **stl_kwargs}
+    res = MSTL(data[:nobs], periods=(24, 168), stl_kwargs=options, **kwargs).fit()
+    index = expected["index"].to_numpy()
+    actual = np.column_stack([res.trend, res.seasonal, res.resid])[index]
+    columns = ["Trend", "Seasonal24", "Seasonal168", "Remainder"]
+    # atol: components that are close to zero, relative to the size of the data
+    atol = 1e-9 * np.abs(res.trend).max()
+    assert_allclose(actual, expected[columns], rtol=1e-8, atol=atol)

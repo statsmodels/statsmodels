@@ -19,8 +19,9 @@ from scipy.stats import rankdata
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.multivariate.pca import PCA
 from statsmodels.nonparametric.kernel_density import KDEMultivariate
+from statsmodels.tools._validation import array_like, int_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, int_like, string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from . import utils
 
@@ -436,25 +437,26 @@ def hdrboxplot(
     surface temperature data.
 
     >>> import matplotlib.pyplot as plt
+    >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> data = sm.datasets.elnino.load()
 
-    Create a functional boxplot.  We see that the years 1982-83 and 1997-98 are
+    Create an HDR boxplot.  We see that the years 1982-83 and 1997-98 are
     outliers; these are the years where El Nino (a climate pattern
     characterized by warming up of the sea surface and higher air pressures)
     occurred with unusual intensity.
 
     >>> fig = plt.figure()
     >>> ax = fig.add_subplot(111)
-    >>> res = sm.graphics.hdrboxplot(data.raw_data[:, 1:],
-    ...                              labels=data.raw_data[:, 0].astype(int),
-    ...                              ax=ax)
+    >>> fig, res = sm.graphics.hdrboxplot(data.raw_data.loc[:, "JAN":],
+    ...                                   labels=data.raw_data["YEAR"].astype(int),
+    ...                                   ax=ax, bw="cv_ml", rng=12345)
 
-    >>> ax.set_xlabel("Month of the year")
-    >>> ax.set_ylabel("Sea surface temperature (C)")
-    >>> ax.set_xticks(np.arange(13, step=3) - 1)
-    >>> ax.set_xticklabels(["", "Mar", "Jun", "Sep", "Dec"])
-    >>> ax.set_xlim([-0.2, 11.2])
+    >>> xlabel = ax.set_xlabel("Month of the year")
+    >>> ylabel = ax.set_ylabel("Sea surface temperature (C)")
+    >>> xticks = ax.set_xticks(np.arange(13, step=3) - 1)
+    >>> xticklabels = ax.set_xticklabels(["", "Mar", "Jun", "Sep", "Dec"])
+    >>> xlim = ax.set_xlim([-0.2, 11.2])
 
     >>> plt.show()
 
@@ -509,7 +511,7 @@ def hdrboxplot(
             "deviation. Pass bw explicitly to silence this warning, "
             f"bw={ks_gaussian.bw.tolist()} to keep the current bandwidths.",
             FutureWarning,
-            stacklevel=4,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     # Boundaries of the n-variate space
@@ -790,6 +792,7 @@ def fboxplot(
     surface temperature data.
 
     >>> import matplotlib.pyplot as plt
+    >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> data = sm.datasets.elnino.load()
 
@@ -800,15 +803,15 @@ def fboxplot(
 
     >>> fig = plt.figure()
     >>> ax = fig.add_subplot(111)
-    >>> res = sm.graphics.fboxplot(data.raw_data[:, 1:], wfactor=2.58,
-    ...                            labels=data.raw_data[:, 0].astype(int),
+    >>> res = sm.graphics.fboxplot(data.raw_data.loc[:, "JAN":], wfactor=2.58,
+    ...                            labels=data.raw_data["YEAR"].astype(int),
     ...                            ax=ax)
 
-    >>> ax.set_xlabel("Month of the year")
-    >>> ax.set_ylabel("Sea surface temperature (C)")
-    >>> ax.set_xticks(np.arange(13, step=3) - 1)
-    >>> ax.set_xticklabels(["", "Mar", "Jun", "Sep", "Dec"])
-    >>> ax.set_xlim([-0.2, 11.2])
+    >>> xlabel = ax.set_xlabel("Month of the year")
+    >>> ylabel = ax.set_ylabel("Sea surface temperature (C)")
+    >>> xticks = ax.set_xticks(np.arange(13, step=3) - 1)
+    >>> xticklabels = ax.set_xticklabels(["", "Mar", "Jun", "Sep", "Dec"])
+    >>> xlim = ax.set_xlim([-0.2, 11.2])
 
     >>> plt.show()
 
@@ -961,6 +964,7 @@ def rainbowplot(data, xdata=None, depth=None, method="MBD", ax=None, cmap=None):
     surface temperature data.
 
     >>> import matplotlib.pyplot as plt
+    >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> data = sm.datasets.elnino.load()
 
@@ -968,13 +972,13 @@ def rainbowplot(data, xdata=None, depth=None, method="MBD", ax=None, cmap=None):
 
     >>> fig = plt.figure()
     >>> ax = fig.add_subplot(111)
-    >>> res = sm.graphics.rainbowplot(data.raw_data[:, 1:], ax=ax)
+    >>> res = sm.graphics.rainbowplot(data.raw_data.loc[:, "JAN":], ax=ax)
 
-    >>> ax.set_xlabel("Month of the year")
-    >>> ax.set_ylabel("Sea surface temperature (C)")
-    >>> ax.set_xticks(np.arange(13, step=3) - 1)
-    >>> ax.set_xticklabels(["", "Mar", "Jun", "Sep", "Dec"])
-    >>> ax.set_xlim([-0.2, 11.2])
+    >>> xlabel = ax.set_xlabel("Month of the year")
+    >>> ylabel = ax.set_ylabel("Sea surface temperature (C)")
+    >>> xticks = ax.set_xticks(np.arange(13, step=3) - 1)
+    >>> xticklabels = ax.set_xticklabels(["", "Mar", "Jun", "Sep", "Dec"])
+    >>> xlim = ax.set_xlim([-0.2, 11.2])
     >>> plt.show()
 
     .. plot:: plots/graphics_functional_rainbowplot.py

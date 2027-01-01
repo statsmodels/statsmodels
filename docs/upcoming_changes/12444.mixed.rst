@@ -1,0 +1,5 @@
+- ``MICEData`` converts a NumPy integer ``k_pmm`` to a Python int. A uint8
+  value wrapped around in the predictive mean matching, so the imputed values
+  did not come from the cases with the closest predictions. :pr:`12444`
+- ``BayesGaussMI`` converts a NumPy integer ``cov_prior_df`` to a Python int;
+  an int8 value raised an ``OverflowError``. :pr:`12444`

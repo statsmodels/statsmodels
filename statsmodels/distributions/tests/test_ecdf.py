@@ -150,8 +150,23 @@ class TestDistributions:
         ids=["StepFunction", "ECDF", "ECDFDiscrete"],
     )
     def test_invalid_side(self, make, side):
-        with pytest.raises(ValueError, match="side can take the values"):
+        with pytest.raises(ValueError, match="side must be one of"):
             make(side)
+
+    @pytest.mark.parametrize("side", [None, 1, b"left"])
+    @pytest.mark.parametrize("make", [StepFunction, ECDF, ECDFDiscrete])
+    def test_side_not_a_string(self, make, side):
+        args = ([1, 2], [3, 4]) if make is StepFunction else ([1, 2],)
+        with pytest.raises(TypeError, match="side must be a string"):
+            make(*args, side=side)
+
+    @pytest.mark.parametrize("side", ["Left", "RIGHT"])
+    def test_side_case_is_ignored(self, side):
+        points = [0.5, 1.0, 2.0, 3.0]
+        result = StepFunction([1, 2], [10, 20], side=side)(points)
+        # (a, b] intervals for "left" and [a, b) for "right"
+        expected = {"Left": [0, 0, 10, 20], "RIGHT": [0, 10, 20, 20]}[side]
+        npt.assert_array_equal(result, expected)
 
     @pytest.mark.parametrize("side", ["left", "right"])
     def test_ecdf_matches_count(self, side):

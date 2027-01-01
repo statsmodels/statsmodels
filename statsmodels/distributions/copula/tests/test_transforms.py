@@ -411,3 +411,22 @@ def test_archimedean_copula(cls, args, cdf, pdf):
         + cdf(u - h, v - h, *args)
     ) / (4 * h * h)
     assert_allclose(cop.pdf(U_GRID, args=args), mixed, rtol=1e-4)
+
+
+@pytest.mark.parametrize(
+    "name", ["inverse", "deriv2_inverse", "deriv3_inverse", "deriv4_inverse"]
+)
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8])
+def test_indep_inverse_small_integers(dtype, name):
+    # -phi of an unsigned integer wrapped around, and exp of int8 has half
+    # precision
+    sign = -1 if name == "deriv3_inverse" else 1
+    result = getattr(tra.TransfIndep(), name)(np.array([1, 2], dtype=dtype))
+    assert_allclose(result, sign * np.exp([-1.0, -2.0]), rtol=1e-15)
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8])
+def test_frank_inverse_small_integers(dtype):
+    phi = np.array([1, 2], dtype=dtype)
+    expected = -np.log1p(np.exp([-1.0, -2.0]) * np.expm1(-3.0)) / 3.0
+    assert_allclose(tra.TransfFrank().inverse(phi, 3.0), expected, rtol=1e-14)

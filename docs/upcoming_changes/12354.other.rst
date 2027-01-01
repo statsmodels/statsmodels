@@ -1,0 +1,9 @@
+- ``fit(fargs=...)`` of :class:`~statsmodels.base.model.LikelihoodModel` and of
+  the models based on it, such as
+  :class:`~statsmodels.base.model.GenericLikelihoodModel`, now passes ``fargs``
+  to the Hessian it computes after the optimization for the covariance of the
+  parameters. Before, that Hessian was evaluated without them. The standard
+  errors were therefore wrong when the Hessian depends on the extra arguments,
+  and the fit raised a ``TypeError`` when it requires them.
+  ``method="newton"`` was not affected, and results without ``fargs`` do not
+  change. :pr:`12354`

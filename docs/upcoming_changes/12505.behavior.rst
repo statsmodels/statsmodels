@@ -1,0 +1,8 @@
+- Functions with an argument that is one of a set of strings, such as
+  ``missing`` of the models, ``cov_type`` of ``GEE``, ``method`` of ``Factor``
+  and ``line`` of ``qqplot``, raise a ``ValueError`` that lists the options for
+  an unknown string and a ``TypeError`` for a value that is not a string.
+  ``HurdleCountModel`` raised a ``NotImplementedError`` for an unknown ``dist``
+  or ``zerodist``, and other functions an ``AttributeError`` or ``ValueError``
+  for a value that is not a string. The ``Nested`` dependence structure raises
+  a ``TypeError``, not an ``IndexError``, if the model has no ``dep_data``. :pr:`12505`

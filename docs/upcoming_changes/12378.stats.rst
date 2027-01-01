@@ -1,0 +1,5 @@
+- ``test_poisson``, ``test_poisson_2indep``, ``etest_poisson_2indep`` and
+  ``power_poisson_diff_2indep`` convert an integer or boolean null ``value``
+  to double. An int8 ``value`` overflowed in the score statistics and
+  variances and gave wrong statistics or a nan p-value or power without an
+  error, and a list ``value`` was repeated instead of used elementwise. :pr:`12378`

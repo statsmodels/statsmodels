@@ -26,12 +26,17 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from statsmodels.tools.sm_exceptions import HypothesisTestWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
+    match_by_labels,
     string_like,
+)
+from statsmodels.tools.sm_exceptions import (
+    HypothesisTestWarning,
+    _stacklevel_outside_statsmodels,
 )
 
 __all__ = ["Runs", "runstest_1samp", "runstest_2samp"]
@@ -112,8 +117,9 @@ class Runs:
         self.runs_neg = runs[runs_sign == 0]
         self.runs_freqs = np.bincount(runs)
         self.n_runs = len(self.runs)
-        self.n_pos = (x == 1).sum()
+        self.n_pos = int((x == 1).sum())
 
+    @_returns_python_scalars
     def runs_test(self, correction=True):
         """
         Runs test for randomness of the sequence
@@ -272,6 +278,7 @@ def runstest_1samp(x, cutoff="mean", correction=True):
     return Runs(xindicator).runs_test(correction=correction)
 
 
+@_returns_python_scalars
 def runstest_2samp(x, y=None, groups=None, correction=True):
     """
     Wald-Wolfowitz runs test for two samples
@@ -361,6 +368,15 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
        now raise a ``ValueError`` instead of returning a meaningless result
        or raising an unrelated error. Integer data with ties is accepted.
     """
+    if y is None and groups is not None:
+        m = match_by_labels(
+            groups,
+            names=["groups"],
+            func="runstest_2samp",
+            reference=x.index if isinstance(x, (pd.Series, pd.DataFrame)) else None,
+            reference_name="x.index",
+        )
+        groups = m.arrays[0]
     x = array_like(x, "x", ndim=1)
     correction = bool_like(correction, "correction")
     if y is not None:
@@ -400,7 +416,7 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
             "ties detected. The test statistic and p-value are those of the "
             "ordering of the tied observations with the larger p-value.",
             HypothesisTestWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         x_mindiff = x_diff[x_diff > 0].min()
         eps = x_mindiff / 2.0

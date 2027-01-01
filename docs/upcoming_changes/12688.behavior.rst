@@ -1,0 +1,3 @@
+- The standard errors of ``GEE.fit_regularized`` were divided by the scale
+  parameter, and so were wrong unless the scale is 1, for example with the
+  Gaussian family. The parameter estimates do not change. :pr:`12688`

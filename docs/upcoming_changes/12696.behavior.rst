@@ -1,0 +1,4 @@
+- ``transform_corr_normal(..., return_var=True)`` evaluates the variance for
+  Kendall, quadrant and Spearman correlations at the transformed correlation. It
+  used the correlation before the transformation, which gave variances that were
+  too large. :pr:`12696`

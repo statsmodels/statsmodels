@@ -27,11 +27,6 @@ DEC5 = 5
 DEC6 = 6
 DEC8 = 8
 DEC13 = 13
-DEC14 = 14
-
-
-def maxabs(x, y):
-    return np.abs(x - y).max()
 
 
 def fun(beta, x):
@@ -331,8 +326,6 @@ class TestDerivativeFun1(CheckDerivativeMixin):
 
     def hesstrue(self, params):
         return None
-        y, x = self.y, self.x
-        return -x * 2 * (y - np.dot(x, params))[:, None]  # TODO: check shape
 
 
 def test_dtypes():

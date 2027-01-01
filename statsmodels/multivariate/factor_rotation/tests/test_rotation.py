@@ -1,7 +1,10 @@
+import json
+from pathlib import Path
 import unittest
 
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 from scipy.linalg import orthogonal_procrustes
 
@@ -487,6 +490,34 @@ def test_rotate_factors_target_recovers_rotation(rotation_method, algorithm, kwa
 
 
 @pytest.mark.parametrize("algorithm", ["gpa", "gpa_der_free"])
+@pytest.mark.parametrize(
+    "case, method, method_args",
+    [
+        ("parsimax", "parsimax", ()),
+        ("parsimony", "parsimony", ()),
+        ("cf_oblique_varimax", "CF", (1 / 12, "oblique")),
+        ("cf_oblique_0.3", "CF", (0.3, "oblique")),
+        ("oblimin_oblique_m0.5", "oblimin", (-0.5, "oblique")),
+        ("oblimin_oblique_0.3", "oblimin", (0.3, "oblique")),
+        ("target_oblique", "target", (H_GPA, "oblique")),
+    ],
+)
+def test_rotate_factors_against_gparotation(case, method, method_args, algorithm):
+    # R GPArotation 2026.8-2 parsimax, cfT, cfQ, oblimin and targetQ, without
+    # row normalization: multivariate/tests/results/generate_results_factor.R
+    path = Path(__file__).resolve().parents[2] / "tests" / "results"
+    results = json.loads((path / "results_factor_r.json").read_text(encoding="utf-8"))
+    ref = results["rotate_factors"][case]
+    A = A_GPA if method == "target" else A_HARMAN
+    L, T = rotate_factors(A, method, *method_args, algorithm=algorithm, tol=1e-7)
+    # the reference has columns with positive sums
+    signs = np.sign(L.sum(0))
+    # accuracy of GPA at tol=1e-7, see test_rotate_factors_orthogonal
+    assert_allclose(L * signs, ref["L"], atol=1e-6)
+    assert_allclose(T * signs, ref["T"], atol=1e-6)
+
+
+@pytest.mark.parametrize("algorithm", ["gpa", "gpa_der_free"])
 def test_rotate_factors_partial_target(algorithm):
     # without weights, the orthogonal Procrustes rotation towards the target
     L, T = rotate_factors(
@@ -550,6 +581,25 @@ def test_rotate_factors_unknown_algorithm(method, method_args):
     match = f"Algorithm gpa-der-free is not possible for {method} rotation"
     with pytest.raises(ValueError, match=match):
         rotate_factors(A_GPA, method, *method_args, algorithm="gpa-der-free")
+
+
+@pytest.mark.parametrize("form", ["DataFrame", "Float64", "list"])
+@pytest.mark.parametrize("method", ["varimax", "quartimin"])
+def test_rotate_factors_array_like(method, form):
+    # A DataFrame A gave a DataFrame L with the columns 0, ..., k - 1 (and a
+    # DataFrame T for oblique rotations); Float64 and a list raised
+    frame = pd.DataFrame(A_GPA, index=list("abcdefgh"), columns=["f1", "f2"])
+    A = {
+        "DataFrame": frame,
+        "Float64": frame.astype("Float64"),
+        "list": A_GPA.tolist(),
+    }[form]
+    expected_L, expected_T = rotate_factors(A_GPA, method)
+    L, T = rotate_factors(A, method)
+    assert type(L) is np.ndarray
+    assert type(T) is np.ndarray
+    assert_allclose(L, expected_L, rtol=1e-13)
+    assert_allclose(T, expected_T, rtol=1e-13)
 
 
 def test_rotate_factors_unknown_method():

@@ -14,6 +14,7 @@ from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 from scipy.linalg import block_diag
+from scipy.special import gammaln, xlogy
 
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.gam.gam_cross_validation.cross_validators import KFold
@@ -31,17 +32,26 @@ from statsmodels.gam.generalized_additive_model import (
 )
 from statsmodels.gam.smooth_basis import (
     BSplines,
+    CubicSplines,
     CyclicCubicSplines,
     GenericSmoothers,
     PolynomialSmoother,
     UnivariateCubicSplines,
     UnivariatePolynomialSmoother,
 )
-from statsmodels.genmod.families.family import Gaussian
+from statsmodels.genmod.families.family import (
+    Binomial,
+    Gamma,
+    Gaussian,
+    InverseGaussian,
+    Poisson,
+)
+from statsmodels.genmod.families.links import Log
 from statsmodels.genmod.generalized_linear_model import GLM, lm
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.linalg import matrix_sqrt
 from statsmodels.tools.sm_exceptions import (
+    MissingDataError,
     PerfectSeparationWarning,
     SingularMatrixWarning,
 )
@@ -298,6 +308,27 @@ def test_logitgam_penalized_loglike(alpha):
         assert_allclose(
             model.score(params), logit.score(params) - 2 * 0.5 * s @ params, rtol=1e-12
         )
+
+
+@pytest.mark.parametrize("alpha", [0.001, 0.1, 10])
+def test_logitgam_mgcv(alpha):
+    # see results/generate_results_logit_gam.R
+    # mgcv minimizes -2 loglik + sp b'S b, sp = 2 alpha. The standard errors
+    # are those of the Bayesian covariance Vp of mgcv, not of Ve.
+    results_dir = Path(__file__).resolve().parent / "results"
+    data = pd.read_csv(results_dir / "prediction_from_mgcv.csv")
+    expected = pd.read_csv(results_dir / "results_logit_gam.csv")
+    expected = expected.loc[expected["case"] == f"gam_{alpha}", "value"].to_numpy()
+    params, bse, (loglik, penalized) = np.split(expected, [8, 16])
+    x = data["x"].to_numpy()
+    bsplines = BSplines(x, df=[8], degree=[3], include_intercept=True)
+    mod = LogitGam(data["ybin"].to_numpy(), bsplines, alpha=alpha)
+    res = mod.fit(disp=0, maxiter=1000, gtol=1e-8)
+    assert_allclose(res.params, params, rtol=1e-5)
+    assert_allclose(res.bse, bse, rtol=1e-5)
+    # llf includes the penalty
+    assert_allclose(res.llf, penalized, rtol=1e-9)
+    assert_allclose(mod.loglike(res.params, pen_weight=0), loglik, rtol=1e-6)
 
 
 def multivariate_sample_data(seed=1):
@@ -625,6 +656,131 @@ def test_select_penweight_invalid_method():
         model.select_penweight(method="bfgs")
 
 
+def test_select_penweight_basinhopping_smallest_criterion():
+    # basinhopping keeps the result of a local minimization only if it reports
+    # success. With at most 5 Nelder-Mead iterations none does, so fit_res is
+    # the first local minimization, and later fits have a smaller criterion.
+    # The alpha with the smallest criterion of all fits is returned.
+    y, exog, smoother = _gam_one_smooth_data()
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0])
+    minimizer_kwargs = {"method": "Nelder-Mead", "options": {"maxiter": 5}}
+    alpha, fit_res, history = model.select_penweight(
+        criterion="gcv",
+        minimizer_kwargs=minimizer_kwargs,
+        niter=5,
+        rng=np.random.default_rng(20261220),
+    )
+    criterion = np.array(history["criterion"])
+    i_best = np.argmin(criterion)
+    assert criterion[i_best] < fit_res.fun
+    assert_allclose(alpha, history["alpha"][i_best], rtol=1e-12)
+    gcv = GLMGam(y, exog, smoother=smoother, alpha=alpha).fit().gcv
+    assert_allclose(gcv, criterion[i_best], rtol=1e-8)
+
+
+def _gam_autos(family):
+    # the GAM of the example in the documentation
+    path = Path(__file__).parent / "results" / "autos.csv"
+    data = pd.read_csv(path)[["city_mpg", "fuel", "drive", "weight", "hp"]].dropna()
+    smoother = BSplines(data[["weight", "hp"]], df=[12, 10], degree=[3, 3])
+    return GLMGam.from_formula(
+        "city_mpg ~ fuel + drive",
+        data=data,
+        smoother=smoother,
+        alpha=[1.0, 1.0],
+        family=family,
+    )
+
+
+def test_select_penweight_scale_start():
+    # The AIC of the Poisson GAM is flat around alpha = 1, and Nelder-Mead
+    # from there stops at once. The second search starts from the scale
+    # alpha and finds the weights that minimize the AIC, the weights from
+    # mgcv in TestGAMMPGBSPoisson of test_penalized.py.
+    model = _gam_autos(Poisson())
+    alpha, fit_res, history = model.select_penweight(method="nm", disp=False)
+    assert_allclose(alpha, [8283989284.5829611, 14628207.58927821], rtol=5e-4)
+    _, fit_res_one, _ = model.select_penweight(
+        start_params=np.ones(2), method="nm", disp=False
+    )
+    assert fit_res[1] < fit_res_one[1] - 20
+    # history has the fits of both searches
+    nfev_one = fit_res_one[3]
+    assert len(history["criterion"]) == nfev_one + fit_res[3]
+    # The second search starts at the scale alpha, where alpha times the mean
+    # diagonal of the penalty matrix is the mean diagonal of X'WX. For the
+    # Poisson log link W is mu, at the starting mu (y + mean(y)) / 2.
+    y = model.endog
+    mu = (y + y.mean()) / 2
+    alpha_scale = []
+    for smoother in model.smoother.smoothers:
+        xwx_diag = np.sum(mu[:, None] * smoother.basis**2, axis=0)
+        alpha_scale.append(xwx_diag.mean() / np.diag(smoother.cov_der2).mean())
+    assert_allclose(history["alpha"][nfev_one], alpha_scale, rtol=1e-10)
+
+
+def test_select_penweight_first_search_kept():
+    # In the Gaussian GAM the search from alpha = 1 ends with a smaller AIC
+    # than the search from the scale alpha, so its alpha is returned.
+    model = _gam_autos(Gaussian())
+    alpha, fit_res, history = model.select_penweight(method="nm", disp=False)
+    alpha_one, fit_res_one, _ = model.select_penweight(
+        start_params=np.ones(2), method="nm", disp=False
+    )
+    assert_allclose(alpha, alpha_one, rtol=1e-12)
+    assert_allclose(fit_res[1], fit_res_one[1], rtol=1e-12)
+    assert min(history["criterion"][fit_res_one[3] :]) > fit_res[1]
+
+
+def test_select_penweight_alpha_limit():
+    # alpha is limited to exp(20) times the scale alpha, at which alpha times
+    # the penalty matrix has the same mean diagonal as X'WX on the columns of
+    # the smooth, with W = 1 for the Gaussian family.
+    y, exog, smoother = _gam_one_smooth_data()
+    s_diag = np.diag(smoother.smoothers[0].cov_der2)
+    alpha_scale = np.mean(np.sum(smoother.basis**2, axis=0)) / np.mean(s_diag)
+    alpha_max = alpha_scale * np.exp(20)
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0])
+    alpha, fit_res, history = model.select_penweight(
+        criterion="gcv", start_params=np.array([1e50]), method="nm", disp=False
+    )
+    assert_allclose(history["alpha"][0], [alpha_max], rtol=1e-12)
+    assert np.max(history["alpha"]) <= alpha_max * (1 + 1e-12)
+    assert_allclose(alpha, [alpha_max], rtol=1e-12)
+
+
+def test_select_penweight_scale_alpha_zero_penalty():
+    # The scale alpha uses the columns of a smooth with a nonzero penalty.
+    # The penalty matrix of a linear polynomial is zero, so its scale alpha
+    # is 1. The penalty of a quadratic polynomial is zero for x, so its scale
+    # alpha uses only the column of x**2. W is the frequency weights for the
+    # Gaussian family.
+    rng = np.random.default_rng(20261220)
+    nobs = 100
+    x = rng.uniform(0, 1, (nobs, 2))
+    y = 2 * x[:, 0] + x[:, 1] ** 2 + rng.normal(0, 0.3, nobs)
+    freq_weights = rng.integers(1, 4, nobs).astype(float)
+    smoother = PolynomialSmoother(x, degrees=[1, 2])
+    model = GLMGam(
+        y,
+        np.ones((nobs, 1)),
+        smoother=smoother,
+        alpha=[1.0, 1.0],
+        freq_weights=freq_weights,
+    )
+    _, _, history = model.select_penweight(method="nm", disp=False)
+    quadratic = smoother.smoothers[1]
+    xwx = np.sum(freq_weights * quadratic.basis[:, 1] ** 2)
+    alpha_scale = xwx / quadratic.cov_der2[1, 1]
+    alphas = np.asarray(history["alpha"])
+    assert_allclose(alphas[0], [1.0, 1.0], rtol=1e-15)
+    # The second search starts at the scale alpha. Its position in the history
+    # is the number of evaluations of the first search, which changes with
+    # the rounding of the criterion, so it is found by its value.
+    start = np.isclose(alphas, [1.0, alpha_scale], rtol=1e-12, atol=0).all(axis=1)
+    assert start.any()
+
+
 def test_select_penweight_kfold_cost_cv_iterator():
     # The cross-validation error of each alpha is the mean of the cost over
     # the folds of the penalized least squares fits on the training rows.
@@ -654,6 +810,41 @@ def test_select_penweight_kfold_cost_cv_iterator():
     assert_allclose(alpha_cv, [alphas[0][np.argmin(errors.mean(1))]], rtol=1e-15)
 
 
+@pytest.mark.parametrize("smoother_class", [CubicSplines, CyclicCubicSplines])
+def test_select_penweight_kfold_cubic_splines(smoother_class):
+    # These smoothers do not have derivatives of the basis, which raised
+    # TypeError. The CV error of each alpha is that of penalized least squares
+    # on the training rows with the penalty matrix of the full data.
+    y, exog, _ = _gam_one_smooth_data()
+    rng = np.random.default_rng(20261225)
+    x_smooth = rng.uniform(-1, 1, (len(y), 2))
+    smoother = smoother_class(x_smooth, df=[6, 5], constraints="center")
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0, 1.0])
+    alphas = [np.array([0.01, 1.0]), np.array([0.1, 10.0])]
+
+    alpha_cv, res_cv = model.select_penweight_kfold(
+        alphas=alphas, cv_iterator=KFold(k_folds=4)
+    )
+
+    x = np.column_stack([exog, smoother.basis])
+    errors = []
+    for alpha in res_cv.alphas_grid:
+        penalty = block_diag(
+            np.zeros((1, 1)),
+            *[a * s.cov_der2 for a, s in zip(alpha, smoother.smoothers, strict=True)],
+        )
+        errors.append([])
+        for train, test in KFold(k_folds=4).split(x):
+            xtr = x[train]
+            params = np.linalg.solve(xtr.T @ xtr + 2 * penalty, xtr.T @ y[train])
+            resid = y[test] - x[test] @ params
+            errors[-1].append(np.linalg.norm(resid) / len(resid))
+    errors = np.array(errors)
+    assert_allclose(res_cv.cv_error, errors.mean(1), rtol=1e-8)
+    assert_allclose(res_cv.cv_std, errors.std(1), rtol=1e-6)
+    assert_allclose(alpha_cv, res_cv.alphas_grid[np.argmin(errors.mean(1))])
+
+
 def test_train_test_smoothers():
     n = 6
     x = np.zeros(shape=(n, 2))
@@ -679,6 +870,15 @@ def test_train_test_smoothers():
         [5.0, 25.0, 125.0, 11.0, 121.0, 1331.0],
     ]
     assert_allclose(test_smoother.basis, expected_test_basis)
+    # the second derivatives are those of the rows of each set
+    for train_s, test_s, full_s in zip(
+        train_smoother.smoothers,
+        test_smoother.smoothers,
+        poly.smoothers,
+        strict=True,
+    ):
+        assert_allclose(train_s.der2_basis, full_s.der2_basis[:3], rtol=1e-15)
+        assert_allclose(test_s.der2_basis, full_s.der2_basis[3:], rtol=1e-15)
 
 
 def test_base_penalties_path_cv_deprecated():
@@ -836,6 +1036,44 @@ def test_cubic_splines_no_const():
     res_center = GLMGam(y, exog, smoother=smoother_center, alpha=[0.1]).fit()
     assert_allclose(res.fittedvalues, res_center.fittedvalues, rtol=1e-10)
     assert_allclose(res.edf.sum(), res_center.edf.sum(), rtol=1e-10)
+
+
+@pytest.mark.parametrize("constraints", ["center", "no-const"])
+@pytest.mark.parametrize("family", ["gaussian", "poisson"])
+def test_cubic_splines_mgcv(family, constraints):
+    # results/generate_results_cubic_splines_mgcv.R, mgcv 1.9-4 with the same
+    # basis and penalty matrices as paraPen and fixed smoothing parameters
+    results_dir = Path(__file__).parent / "results"
+    data = pd.read_csv(results_dir / "autos.csv")
+    data = data[["city_mpg", "weight", "hp"]].dropna()
+    expected = pd.read_csv(results_dir / "results_cubic_splines_mgcv.csv")
+    if family == "gaussian":
+        fam, sp = Gaussian(), np.array([0.02, 0.5])
+        edf = [5.27004200282, 3.04405723202, 1.2259847708]
+        scale, deviance = 9.01889936479, 1783.30659258
+    else:
+        fam, sp = Poisson(), np.array([0.001, 0.02])
+        edf = [12.7071450913, 7.38863729314, 4.31850779816]
+        scale, deviance = 1, 49.0674268188
+
+    smoother = CubicSplines(
+        data[["weight", "hp"]], df=[10, 8], constraints=constraints
+    )
+    exog = np.ones((len(data), 1))
+    # The penalty matrix in the penalized least squares step is sp times S in
+    # mgcv and 2 alpha times S in GLMGam.
+    mod = GLMGam(
+        data["city_mpg"].to_numpy(), exog, smoother=smoother, alpha=sp / 2, family=fam
+    )
+    res = mod.fit(tol=1e-13, maxiter=200)
+    linpred = res.predict(which="linear")
+    se = np.sqrt(np.einsum("ij,jk,ik->i", mod.exog, res.cov_params(), mod.exog))
+    assert_allclose(linpred, expected[f"{family}_linpred"], rtol=1e-9)
+    assert_allclose(se, expected[f"{family}_se"], rtol=1e-8)
+    k1 = 1 + smoother.smoothers[0].dim_basis
+    edf_res = [res.edf.sum(), res.edf[1:k1].sum(), res.edf[k1:].sum()]
+    assert_allclose(edf_res, edf, rtol=1e-8)
+    assert_allclose([res.scale, res.deviance], [scale, deviance], rtol=1e-9)
 
 
 def test_multivariate_cubic_splines():
@@ -1009,6 +1247,9 @@ def test_glmgam_pirls_weights(kind):
     wnobs = weights.sum() if kind == "freq_weights" else nobs
     ssr = weights @ (y - design @ params) ** 2
     assert_allclose(res.scale, ssr / (wnobs - edf.sum()), rtol=1e-8)
+    # GCV is the usual wnobs * SSR / (wnobs - edf)**2, for frequency weights
+    # that of the repeated observations
+    assert_allclose(res.gcv, wnobs * ssr / (wnobs - edf.sum()) ** 2, rtol=1e-8)
     # without penalty, the fit is that of GLM with the same weights
     res0 = GLMGam(y, exog, smoother=smoother, alpha=[0.0], **{kind: weights}).fit()
     res_glm = GLM(y, design, **{kind: weights}).fit()
@@ -1044,8 +1285,9 @@ def test_select_penweight_history_criterion():
     exog = np.ones((nobs, 1))
     model = GLMGam(y, exog, smoother=smoother, alpha=[1.0])
     model.fit()
+    # with start_params, one search runs
     alpha, fit_res, history = model.select_penweight(
-        criterion="gcv", method="nm", disp=False
+        criterion="gcv", start_params=np.array([1.0]), method="nm", disp=False
     )
     nfev = fit_res[3]
     assert len(history["criterion"]) == nfev
@@ -1055,6 +1297,97 @@ def test_select_penweight_history_criterion():
     for i in [0, nfev // 2, nfev - 1]:
         res = GLMGam(y, exog, smoother=smoother, alpha=history["alpha"][i]).fit()
         assert_allclose(history["criterion"][i], res.gcv, rtol=1e-8)
+
+
+def _deviance(family, y, mu, weights):
+    # the deviance of each family in closed form
+    if isinstance(family, Gaussian):
+        dev = (y - mu) ** 2
+    elif isinstance(family, Poisson):
+        dev = 2 * (xlogy(y, y / mu) - (y - mu))
+    elif isinstance(family, Binomial):
+        dev = -2 * (xlogy(y, mu) + xlogy(1 - y, 1 - mu))
+    else:
+        dev = 2 * (-np.log(y / mu) + (y - mu) / mu)
+    return weights @ dev
+
+
+@pytest.mark.parametrize("kind", [None, "freq_weights", "var_weights"])
+@pytest.mark.parametrize(
+    "family",
+    [Gaussian(), Poisson(), Binomial(), Gamma(link=Log())],
+    ids=["gaussian", "poisson", "binomial", "gamma"],
+)
+def test_gcv_deviance(family, kind):
+    # gcv is n * deviance / (n - edf)**2 for every family, with frequency
+    # weights counted in n. Before, it was scale / (1 - edf / n), which is
+    # the same for the Gaussian family, where the deviance is the sum of
+    # squared residuals, but used the fixed scale 1 for the Poisson and
+    # binomial families and the Pearson chi-squared scale for the others.
+    rng = np.random.default_rng(20261221)
+    nobs = 120
+    x = np.sort(rng.uniform(0, 1, nobs))
+    signal = np.sin(2 * np.pi * x)
+    if isinstance(family, Gaussian):
+        y = signal + rng.normal(0, 0.3, nobs)
+    elif isinstance(family, Poisson):
+        y = rng.poisson(np.exp(1 + signal)).astype(float)
+    elif isinstance(family, Binomial):
+        y = (rng.uniform(size=nobs) < 1 / (1 + np.exp(-2 * signal))).astype(float)
+    else:
+        y = rng.gamma(4.0, np.exp(1 + signal) / 4.0)
+    weights = rng.integers(1, 4, nobs).astype(float)
+    kwds = {} if kind is None else {kind: weights}
+    smoother = BSplines(x, df=[8], degree=[3], constraints="center")
+    exog = np.ones((nobs, 1))
+    res = GLMGam(y, exog, smoother=smoother, alpha=[0.5], family=family, **kwds).fit()
+    n = weights.sum() if kind == "freq_weights" else nobs
+    dev_weights = weights if kwds else np.ones(nobs)
+    deviance = _deviance(family, y, res.fittedvalues, dev_weights)
+    edf = res.hat_matrix_trace
+    assert_allclose(res.gcv, n * deviance / (n - edf) ** 2, rtol=1e-10)
+    if isinstance(family, Gaussian):
+        # unchanged, scale / (1 - edf / n) with scale = SSR / (n - edf)
+        assert_allclose(res.gcv, res.scale / (1 - edf / n), rtol=1e-14)
+
+
+def test_select_penweight_gcv_poisson():
+    # For a family with the fixed scale 1, gcv was 1 / (1 - edf / n), which
+    # does not depend on the residuals and is smallest for the most
+    # smoothing, so that criterion="gcv" selected the largest alpha, at the
+    # limit exp(20) times the scale alpha, and a linear fit. The gcv of the
+    # deviance selects about the smoothing that the aic selects.
+    rng = np.random.default_rng(20261221)
+    nobs = 200
+    x = np.sort(rng.uniform(0, 1, nobs))
+    y = rng.poisson(np.exp(1 + np.sin(2 * np.pi * x))).astype(float)
+    smoother = BSplines(x, df=[10], degree=[3], constraints="center")
+    exog = np.ones((nobs, 1))
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0], family=Poisson())
+    # the limit of alpha, W is mu at the starting mu of the iterations
+    mu = (y + y.mean()) / 2
+    s_diag = np.diag(smoother.smoothers[0].cov_der2)
+    xwx_diag = np.sum(mu[:, None] * smoother.basis**2, axis=0)
+    alpha_max = xwx_diag.mean() / s_diag.mean() * np.exp(20)
+
+    results = {}
+    for criterion in ["gcv", "aic"]:
+        alpha = model.select_penweight(criterion, method="nm", disp=False)[0]
+        assert alpha[0] < 1e-6 * alpha_max
+        results[criterion] = GLMGam(
+            y, exog, smoother=smoother, alpha=alpha, family=Poisson()
+        ).fit()
+    # about the same effective degrees of freedom, more than the 2 of a line
+    edf_gcv = results["gcv"].hat_matrix_trace
+    assert edf_gcv > 4
+    assert_allclose(edf_gcv, results["aic"].hat_matrix_trace, rtol=0.1)
+    # The aic is the unbiased risk criterion, deviance + 2 * edf, up to a
+    # constant that does not depend on alpha
+    constant = -2 * np.sum(xlogy(y, y) - y - gammaln(y + 1))
+    for res in results.values():
+        assert_allclose(
+            res.aic, res.deviance + 2 * res.hat_matrix_trace + constant, rtol=1e-12
+        )
 
 
 def test_spl_s():
@@ -1298,7 +1631,10 @@ def test_glmgam_results_hat_matrix_cv_gcv_test_significance():
     hd = res.get_hat_matrix_diag(observed=True)
     assert_allclose(res.hat_matrix_diag, hd)
     assert_allclose(res.hat_matrix_trace, hd.sum())
-    assert_allclose(res.gcv, res.scale / (1.0 - hd.sum() / res.nobs) ** 2)
+    # the usual GCV, n * SSR / (n - edf)**2. Before, it was n / (n - edf)
+    # times larger.
+    ssr = np.sum((y - res.fittedvalues) ** 2)
+    assert_allclose(res.gcv, n * ssr / (n - hd.sum()) ** 2, rtol=1e-12)
     expected_cv = ((res.resid_pearson / (1.0 - hd)) ** 2).sum() / res.nobs
     assert_allclose(res.cv, expected_cv)
 
@@ -1314,6 +1650,43 @@ def test_glmgam_results_hat_matrix_cv_gcv_test_significance():
         assert_allclose(wt.df_denom, res.edf[idx:idx + k_constraints].sum())
 
 
+def test_glmgam_cv_freq_weights_mgcv():
+    # cv of frequency weights is that of the repeated observations, it was
+    # 7.800 instead of 6.052.
+    # R 4.6.2, mgcv 1.9.4:
+    #   sm <- 's(weight, bs = "bs", k = 12) + s(hp, bs = "bs", k = 10)'
+    #   m <- gam(as.formula(paste("city_mpg ~ fuel + drive +", sm)),
+    #            data = d[rep(seq_len(nrow(d)), rep_len(1:3, nrow(d))), ],
+    #            knots = kn, sp = 2 * c(1e5, 1e4),
+    #            control = gam.control(scalePenalty = FALSE, epsilon = 1e-13))
+    #   mean((residuals(m, "pearson") / (1 - m$hat))^2)
+    # with d the complete rows of autos.csv and kn the knots of BSplines.
+    path = Path(__file__).parent / "results" / "autos.csv"
+    data = pd.read_csv(path)[["city_mpg", "fuel", "drive", "weight", "hp"]].dropna()
+    exog = np.column_stack(
+        [
+            np.ones(len(data)),
+            data["fuel"] == "gas",
+            data["drive"] == "fwd",
+            data["drive"] == "rwd",
+        ]
+    ).astype(float)
+    smoother = BSplines(
+        data[["weight", "hp"]].to_numpy(dtype=float),
+        df=[12, 10],
+        degree=[3, 3],
+        constraints="center",
+        include_intercept=True,
+    )
+    endog = data["city_mpg"].to_numpy(dtype=float)
+    freq_weights = np.resize([1.0, 2.0, 3.0], len(data))
+    model = GLMGam(
+        endog, exog, smoother=smoother, alpha=[1e5, 1e4], freq_weights=freq_weights
+    )
+    res = model.fit(tol=1e-13)
+    assert_allclose(res.cv, 6.05238763250002, rtol=1e-8)
+
+
 @pytest.mark.parametrize(
     "family, alpha",
     [
@@ -1324,24 +1697,21 @@ def test_glmgam_results_hat_matrix_cv_gcv_test_significance():
     ],
 )
 def test_glmgam_hat_matrix_penalized(family, alpha):
-    # The hat matrix of GLMGam is w x' (X' W X + 2 S)^-1 x, with the weights W
-    # of the fit (penalized_wls uses twice the penalty matrix S) and the
-    # weights w of the observed information. Its edf are the diagonal of
-    # (X' W X + 2 S)^-1 X' w X.
-    # - Gaussian, log link: the weights of the observed information,
-    #   mu * (2 * mu - endog), are negative for some observations of the
-    #   ccard data (8 have endog > 2 * mu, the largest endog / mu is 5 with
-    #   alpha=1e6 and 80 with alpha=1), so that the expected information,
-    #   w = mu**2, is used with a warning. Before, edf, df_model, scale and
-    #   the hat matrix were nan. With alpha=1e6 the penalty lowers edf.sum()
-    #   from 6 to about 5.5, with alpha=1 it has almost no effect.
+    # The hat matrix of GLMGam after PIRLS is w x' (X' W X + 2 S)^-1 x, with
+    # the weights W of the fit (penalized_wls uses twice the penalty matrix S)
+    # and the weights w of the expected information at the final params. Its
+    # edf are the diagonal of (X' W X + 2 S)^-1 X' w X.
+    # - Gaussian, log link: w = mu**2. The weights of the observed
+    #   information, mu * (2 * mu - endog), are negative for some
+    #   observations of the ccard data. With alpha=1e6 the penalty lowers
+    #   edf.sum() from 6 to about 5.5, with alpha=1 it has almost no effect.
     #   W = mu**2 is model.weights of the last PIRLS
     #   iteration, which uses the mu of the iteration before. Where PIRLS
     #   stops depends on the BLAS: this W differs from mu**2 at the final
     #   params by 4e-12 to 2e-8 on one machine, and edf computed with the
     #   latter differed by 2.5e-8 on Linux.
     # - Gaussian, identity link: w = W = 1.
-    # - Gamma, log link: w = endog / mu, all positive, and W = 1.
+    # - Gamma, log link: w = W = 1, the observed information has endog / mu.
     from statsmodels.datasets import ccard
     from statsmodels.genmod.families import Gamma, links
     from statsmodels.tools.sm_exceptions import SpecificationWarning
@@ -1358,56 +1728,27 @@ def test_glmgam_hat_matrix_penalized(family, alpha):
         "gamma_log": Gamma(links.Log()),
     }[family]
     model = GLMGam(endog, exog, smoother=smoother, alpha=[alpha], family=fam)
-    with warnings.catch_warnings(record=True) as record_fit:
-        warnings.simplefilter("always")
+    with warnings.catch_warnings():
+        # also for the Gaussian family with log link, PIRLS does not use the
+        # observed information
+        warnings.simplefilter("error", SpecificationWarning)
         res = model.fit(tol=1e-12)
         weights_pirls = model.weights.copy()
         edf = res.edf
         hat_matrix_diag = res.hat_matrix_diag
-    with warnings.catch_warnings(record=True) as record_influence:
-        warnings.simplefilter("always")
         hat_influence = res.get_influence().hat_matrix_diag
-    with warnings.catch_warnings():
         # a later fit of the same model changes its df_resid and so the
         # scale that it estimates, which the hat matrix of res must not use
-        warnings.simplefilter("ignore", SpecificationWarning)
         model.fit(maxiter=1)
-    with warnings.catch_warnings(record=True) as record_get:
-        warnings.simplefilter("always")
         hat_refit = res.get_hat_matrix_diag()
-    n_warn = int(family == "gaussian_log")
-    # fit warns once with what it did, edf and hat_matrix_diag do not warn
-    msg_fit = (
-        "Some weights of the observed information are negative, which the "
-        "link function gives for observations far from the mean. The expected "
-        "information is used instead for the hat matrix and the effective "
-        "degrees of freedom, edf, and so for df_model, df_resid and the scale "
-        "estimate."
-    )
-    # the methods with an observed argument warn as in GLM
-    msg_get = (
-        "Some weights of the observed information are negative, which the "
-        "link function gives for observations far from the mean. The expected "
-        "information is used instead. Use observed=False to avoid this warning."
-    )
-    for record, msg in [
-        (record_fit, msg_fit),
-        (record_influence, msg_get),
-        (record_get, msg_get),
-    ]:
-        expected = [(SpecificationWarning, msg, __file__)] * n_warn
-        assert [(w.category, str(w.message), w.filename) for w in record] == expected
 
     mu = res.fittedvalues
     x = np.column_stack([exog, smoother.basis])
     if family == "gaussian_log":
         weights = mu**2
         weights_fit = weights_pirls
-    elif family == "gaussian":
-        weights_fit = weights = np.ones(len(endog))
     else:
-        weights_fit = np.ones(len(endog))
-        weights = endog / mu
+        weights_fit = weights = np.ones(len(endog))
     penalty = block_diag(np.zeros((3, 3)), alpha * smoother.smoothers[0].cov_der2)
     cov = np.linalg.inv((x.T * weights_fit) @ x + 2 * penalty)
     hat = weights * np.einsum("ij,jk,ik->i", x, cov, x)
@@ -1423,6 +1764,241 @@ def test_glmgam_hat_matrix_penalized(family, alpha):
     resid_pearson = endog - mu if family != "gamma_log" else (endog - mu) / mu
     scale = np.sum(resid_pearson**2) / (len(endog) - edf_expected.sum())
     assert_allclose(res.scale, scale, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "family, alpha, edf, scale, linpred_se",
+    [
+        (
+            Gamma(Log()),
+            [1e9, 1e7],
+            [7.030451747021364, 1.9463134970835148, 1.0841382499378496],
+            0.00858131596439402,
+            [
+                0.0144488869197415,
+                0.0144488869197415,
+                0.0143557637069225,
+                0.0101845107889396,
+                0.0314603342904584,
+            ],
+        ),
+        (
+            InverseGaussian(Log()),
+            [1e8, 1e6],
+            [6.6433965619100706, 1.594837828508888, 1.048558733401184],
+            0.000382151757282912,
+            [
+                0.0139476610409686,
+                0.0139476610409686,
+                0.0130849348015072,
+                0.0102148060104132,
+                0.0313864864412726,
+            ],
+        ),
+    ],
+    ids=["gamma", "inverse_gaussian"],
+)
+def test_glmgam_noncanonical_edf_mgcv(family, alpha, edf, scale, linpred_se):
+    # Fixed penalty weights. The hat matrix combined the observed hessian with
+    # the covariance from the expected one, edf.sum() of the Gamma model was
+    # 7.105 instead of 7.030.
+    # R 4.6.2, mgcv 1.9.4:
+    #   sm <- 's(weight, bs = "bs", k = 12) + s(hp, bs = "bs", k = 10)'
+    #   gam(as.formula(paste("city_mpg ~ fuel + drive +", sm)),
+    #       family = Gamma("log"), data = d, knots = kn,
+    #       sp = 2 * c(1e9, 1e7), control = gam.control(
+    #           scalePenalty = FALSE, scale.est = "pearson", epsilon = 1e-13))
+    # and inverse.gaussian("log") with sp = 2 * c(1e8, 1e6), where d are the
+    # complete rows of autos.csv and kn the knots of BSplines.
+    path = Path(__file__).parent / "results" / "autos.csv"
+    data = pd.read_csv(path)[["city_mpg", "fuel", "drive", "weight", "hp"]].dropna()
+    exog = np.column_stack(
+        [
+            np.ones(len(data)),
+            data["fuel"] == "gas",
+            data["drive"] == "fwd",
+            data["drive"] == "rwd",
+        ]
+    ).astype(float)
+    smoother = BSplines(
+        data[["weight", "hp"]].to_numpy(dtype=float),
+        df=[12, 10],
+        degree=[3, 3],
+        constraints="center",
+        include_intercept=True,
+    )
+    endog = data["city_mpg"].to_numpy(dtype=float)
+    model = GLMGam(endog, exog, smoother=smoother, alpha=alpha, family=family)
+    res = model.fit(tol=1e-13)
+
+    edf_res = [res.edf.sum(), res.edf[4:15].sum(), res.edf[15:].sum()]
+    assert_allclose(edf_res, edf, rtol=1e-8)
+    assert_allclose(res.scale, scale, rtol=1e-8)
+    pred = res.get_prediction(which="linear")
+    assert_allclose(pred.se[:5], linpred_se, rtol=1e-8)
+    for hat in [
+        res.get_hat_matrix_diag(),
+        res.get_hat_matrix_diag(observed=False),
+        res.get_influence().hat_matrix_diag,
+    ]:
+        assert_allclose(hat, res.hat_matrix_diag, rtol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["pirls", "newton"])
+def test_glmgam_noncanonical_hat_matrix_method(method):
+    # The hat matrix uses the hessian of the covariance of the parameters,
+    # the expected one for PIRLS and the observed one for the optimizers
+    rng = np.random.default_rng(20261231)
+    nobs = 80
+    x = np.sort(rng.uniform(-2, 2, nobs))
+    y = rng.gamma(2, np.exp(np.sin(x)) / 2)
+    smoother = BSplines(x, df=[6], degree=[3], include_intercept=True)
+    model = GLMGam(y, smoother=smoother, alpha=0.5, family=Gamma(Log()))
+    res = model.fit(method=method, tol=1e-12)
+
+    # Gamma with log link: the weights of the expected information are 1,
+    # those of the observed information are endog / mu
+    weights = np.ones(nobs) if method == "pirls" else y / res.fittedvalues
+    basis = smoother.basis
+    penalty = 2 * 0.5 * smoother.smoothers[0].cov_der2
+    cov = np.linalg.inv((basis.T * weights) @ basis + penalty)
+    hat = weights * np.einsum("ij,jk,ik->i", basis, cov, basis)
+    # rtol: newton stops at its own tolerance
+    assert_allclose(res.hat_matrix_diag, hat, rtol=1e-6)
+    assert_allclose(res.edf.sum(), hat.sum(), rtol=1e-6)
+
+    # without penalization edf is the number of parameters
+    model = GLMGam(y, smoother=smoother, alpha=0, family=Gamma(Log()))
+    res = model.fit(method=method, tol=1e-12)
+    assert_allclose(res.edf.sum(), basis.shape[1], rtol=1e-8)
+
+
+def test_glmgam_influence_penalized():
+    # The changes in the parameters use the information matrix with the
+    # penalty. Without the division by 1 - hii they are the derivative of the
+    # estimates with respect to the weight of an observation.
+    rng = np.random.default_rng(20261230)
+    n = 60
+    x = np.sort(rng.uniform(-2, 2, n))
+    y = rng.poisson(np.exp(0.5 + np.sin(x)))
+    smoother = BSplines(x[:, None], df=[6], degree=[3])
+
+    def fit(weights):
+        model = GLMGam(
+            y,
+            np.ones((n, 1)),
+            smoother=smoother,
+            alpha=[5.0],
+            family=Poisson(),
+            freq_weights=weights,
+        )
+        return model.fit(tol=1e-13, maxiter=200)
+
+    res = fit(np.ones(n))
+    infl = res.get_influence()
+    for i in [0, 20, 40, 59]:
+        change = 1e-4 * (np.arange(n) == i)
+        deriv = (fit(1 + change).params - fit(1 - change).params) / 2e-4
+        d_params = infl.d_params[i] * (1 - infl.hat_matrix_diag[i])
+        # atol: numerical error of the derivative, relative to the size of the
+        # standard errors
+        assert_allclose(d_params / res.bse, deriv / res.bse, rtol=1e-6, atol=1e-6)
+
+
+def test_glmgam_binomial_counts_mgcv():
+    # 60 trials for each observation and fixed penalty weights. PIRLS ignored
+    # the number of trials, edf.sum() was 453 instead of 13.3.
+    # R 4.6.2, mgcv 1.9.4:
+    #   sm <- 's(weight, bs = "bs", k = 12) + s(hp, bs = "bs", k = 10)'
+    #   gam(as.formula(paste("cbind(city_mpg, 60 - city_mpg) ~ fuel + drive +",
+    #                        sm)),
+    #       family = binomial(), data = d, knots = kn, sp = 2 * c(1e8, 1e6),
+    #       control = gam.control(scalePenalty = FALSE, epsilon = 1e-13))
+    # with d the complete rows of autos.csv and kn the knots of BSplines.
+    path = Path(__file__).parent / "results" / "autos.csv"
+    data = pd.read_csv(path)[["city_mpg", "fuel", "drive", "weight", "hp"]].dropna()
+    city_mpg = data["city_mpg"].to_numpy(dtype=float)
+    exog = np.column_stack(
+        [
+            np.ones(len(data)),
+            data["fuel"] == "gas",
+            data["drive"] == "fwd",
+            data["drive"] == "rwd",
+        ]
+    ).astype(float)
+    smoother = BSplines(
+        data[["weight", "hp"]].to_numpy(dtype=float),
+        df=[12, 10],
+        degree=[3, 3],
+        constraints="center",
+        include_intercept=True,
+    )
+    endog = np.column_stack([city_mpg, 60 - city_mpg])
+    model = GLMGam(endog, exog, smoother=smoother, alpha=[1e8, 1e6], family=Binomial())
+    res = model.fit(tol=1e-13)
+
+    edf = [res.edf.sum(), res.edf[4:15].sum(), res.edf[15:].sum()]
+    assert_allclose(
+        edf, [13.267662077186339, 6.315992041671452, 2.9516700355148866], rtol=1e-8
+    )
+    assert_allclose(res.deviance, 65.8220675187215, rtol=1e-10)
+    pred = res.get_prediction(which="linear")
+    linpred = [
+        -0.559885252995881,
+        -0.559885252995881,
+        -0.779482704457988,
+        -0.399323098463988,
+        -0.68664926333702,
+    ]
+    linpred_se = [
+        0.0588239728205499,
+        0.0588239728205499,
+        0.0600864761517501,
+        0.0455501312976605,
+        0.103163804872124,
+    ]
+    assert_allclose(pred.predicted[:5], linpred, rtol=1e-8)
+    assert_allclose(pred.se[:5], linpred_se, rtol=1e-8)
+
+
+def test_glmgam_binomial_counts_unequal_trials():
+    # Counts are the same model as the proportions with the number of trials
+    # as var_weights
+    rng = np.random.default_rng(20261231)
+    nobs = 80
+    x = np.sort(rng.uniform(-2, 2, nobs))
+    trials = rng.integers(1, 80, nobs)
+    successes = rng.binomial(trials, 1 / (1 + np.exp(-np.sin(2 * x))))
+    smoother = BSplines(x, df=[8], degree=[3], constraints="center")
+    exog = np.ones((nobs, 1))
+    counts = GLMGam(
+        np.column_stack([successes, trials - successes]),
+        exog,
+        smoother=smoother,
+        alpha=1.0,
+        family=Binomial(),
+    )
+    weighted = GLMGam(
+        successes / trials,
+        exog,
+        smoother=smoother,
+        alpha=1.0,
+        family=Binomial(),
+        var_weights=trials,
+    )
+    res = counts.fit(tol=1e-13)
+    res_weighted = weighted.fit(tol=1e-13)
+    for name in ["params", "bse", "edf", "deviance", "pearson_chi2"]:
+        expected = getattr(res_weighted, name)
+        assert_allclose(getattr(res, name), expected, rtol=1e-10, err_msg=name)
+
+    kwds = {"criterion": "gcv", "method": "nm", "disp": 0}
+    alpha, _, history = counts.select_penweight(**kwds)
+    alpha_weighted, _, history_weighted = weighted.select_penweight(**kwds)
+    # the search starts from a value computed from the weights of the data
+    assert_allclose(history["alpha"][:5], history_weighted["alpha"][:5], rtol=1e-10)
+    # the criterion is flat at the minimum
+    assert_allclose(alpha, alpha_weighted, rtol=1e-4)
 
 
 def test_pirls_convergence_at_iteration_limit():
@@ -1474,10 +2050,11 @@ def test_glmgam_perfect_prediction_warns(method, alpha):
 @pytest.mark.parametrize("method", ["pirls", "bfgs"])
 def test_glmgam_observed_hat_warns_once_per_fit(method):
     # The weights of the observed information of the Gaussian log model,
-    # mu * (2 * mu - endog), are negative if endog > 2 * mu. The fit warns
-    # once, although it computes edf for its results, and for "bfgs" also for
-    # the PIRLS start values, and the attributes based on edf and the hat
-    # matrix do not warn again.
+    # mu * (2 * mu - endog), are negative if endog > 2 * mu. With "bfgs" the
+    # fit warns once, although it computes edf for its results and for the
+    # PIRLS start values, and the attributes based on edf and the hat matrix
+    # do not warn again. PIRLS does not use the observed information and does
+    # not warn.
     from statsmodels.datasets import ccard
     from statsmodels.genmod.families import links
     from statsmodels.tools.sm_exceptions import SpecificationWarning
@@ -1499,11 +2076,9 @@ def test_glmgam_observed_hat_warns_once_per_fit(method):
         res.summary()
     # where "bfgs" stops depends on the platform, so the sign of the weights
     # is checked at its params, and its own warnings are not tested here
-    n_warn = int(np.any(endog > 2 * res.fittedvalues))
-    if method == "pirls":
-        # 8 observations of the ccard data have endog > 2 * mu, up to
-        # endog / mu = 80
-        assert n_warn == 1
+    # 8 observations of the ccard data have endog > 2 * mu at the PIRLS
+    # estimate, up to endog / mu = 80
+    n_warn = int(method == "bfgs" and np.any(endog > 2 * res.fittedvalues))
     msg = (
         "Some weights of the observed information are negative, which the "
         "link function gives for observations far from the mean. The expected "
@@ -1776,3 +2351,41 @@ def test_gam_fit_constrained_unsupported(model_class, alpha, constraint_format):
     msg = f"fit_constrained is not supported for {model_class.__name__}"
     with pytest.raises(NotImplementedError, match=msg):
         model.fit_constrained(constraints[constraint_format])
+
+
+def test_glmgam_missing_smooth_variable():
+    # NaN in the smooth variable gives NaN basis rows only where it is NaN, so
+    # that missing="drop" fits the complete cases, and the default raises
+    # MissingDataError. The whole basis was NaN, and missing="drop" raised
+    # that all observations were dropped.
+    rng = np.random.default_rng(12267)
+    nobs = 80
+    x = rng.uniform(0, 10, size=nobs)
+    exog = np.column_stack((np.ones(nobs), rng.standard_normal(nobs)))
+    endog = exog[:, 1] + np.sin(x) + 0.3 * rng.standard_normal(nobs)
+    x[[4, 9, 30]] = np.nan
+    valid = ~np.isnan(x)
+    smoother = BSplines(x, df=6, degree=3)
+    res = GLMGam(endog, exog, smoother=smoother, alpha=1.0, missing="drop").fit()
+    expected = GLMGam(
+        endog[valid],
+        exog[valid],
+        smoother=BSplines(x[valid], df=6, degree=3),
+        alpha=1.0,
+    ).fit()
+    assert res.nobs == valid.sum()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+    assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-12)
+    with pytest.raises(MissingDataError, match="exog contains inf or nans"):
+        GLMGam(endog, exog, smoother=smoother, alpha=1.0)
+
+
+def test_scalar_results_are_python_floats():
+    rng = np.random.default_rng(0)
+    x = np.linspace(0, 1, 60)
+    y = np.sin(4 * x) + 0.1 * rng.normal(size=60)
+    smoother = BSplines(x, df=[6], degree=[3])
+    res = GLMGam(y, np.ones(60), smoother=smoother, alpha=0.1).fit()
+    for name in ("scale", "df_model", "df_resid"):
+        assert type(getattr(res, name)) is float

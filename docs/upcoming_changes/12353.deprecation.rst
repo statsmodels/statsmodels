@@ -1,0 +1,6 @@
+- ``PY_SMOOTHERS`` in ``statsmodels.tsa.holtwinters`` and
+  ``statsmodels.tsa.holtwinters.model`` is deprecated and will be removed after
+  statsmodels 0.18 is released. It holds the pure-Python smoothers that are
+  kept as the reference for testing the Cython smoothers used by
+  ``ExponentialSmoothing``. Accessing it gives a ``FutureWarning``, and it is no
+  longer in ``statsmodels.tsa.holtwinters.__all__``. :pr:`12353`

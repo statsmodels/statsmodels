@@ -11,8 +11,9 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels import option_context
 from statsmodels.imputation import ros
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning, ValueWarning
 
 
 def load_basic_data():
@@ -880,6 +881,31 @@ def test_impute_ros_tied_uncensored_input_order():
     npt.assert_allclose(result["plot_pos"][~cen], expected, rtol=1e-14)
 
 
+@pytest.mark.parametrize(
+    "censored",
+    [
+        [True, False, False, True, False],
+        [False, True, False, True, False],
+        [False] * 5,
+        [True, True, True, True, False],
+    ],
+    ids=["ros", "ros-missing-censored", "no-censored", "substitution"],
+)
+def test_impute_ros_missing_raises(censored, nullable_dtype):
+    # Missing values are not supported. ROS raised "index -1 is out of
+    # bounds", and substitution and data without censored values returned
+    # NaN for them.
+    obs = pd.Series([1.0, np.nan, 3.0, 4.0, 5.0])
+    cen = np.array(censored)
+    match = "observations contains missing values"
+    for data in (obs.to_numpy(), obs, obs.astype(nullable_dtype)):
+        with pytest.raises(ValueError, match=match):
+            ros.impute_ros(data, cen)
+    df = pd.DataFrame({"conc": obs.astype(nullable_dtype), "censored": cen})
+    with pytest.raises(ValueError, match=match):
+        ros.impute_ros("conc", "censored", df=df)
+
+
 class CheckROSMixin:
     def test_ros_df(self):
         result = ros.impute_ros(self.rescol, self.cencol, df=self.df)
@@ -1555,3 +1581,130 @@ class Test_ROS_OnlyDL_GT_MaxUncen(Test_NoOp_ZeroND):
         10.0,
     ]
     cen = ([False] * N) + [True, True]
+
+
+# The censorship is matched with the observations by label. pandas aligned
+# them in the frame: the same labels in another order gave the observations
+# in sorted label order, and other labels or a default index next to labels
+# raised the error about missing values.
+ROS_OBS = np.array([5.0, 1.0, 3.0, 2.0, 4.0, 1.5])
+ROS_CEN = np.array([False, True, False, False, False, True])
+ROS_LABELS = ["e", "a", "d", "b", "f", "c"]
+ROS_PERM = np.array([3, 5, 0, 4, 1, 2])
+
+
+def _ros_label_cases():
+    # observations, censorship, index of the result (None: raises)
+    obs = pd.Series(ROS_OBS, index=ROS_LABELS)
+    cen = pd.Series(ROS_CEN, index=ROS_LABELS)
+    default = pd.RangeIndex(6)
+    return {
+        "identical": (obs, cen, obs.index),
+        "reordered": (obs, cen.iloc[ROS_PERM], obs.index),
+        "different": (obs, cen.set_axis(list("uvwxyz")), None),
+        "default index": (obs, cen.reset_index(drop=True), obs.index),
+        "default observations": (obs.reset_index(drop=True), cen, default),
+        "shuffled default": (
+            pd.Series(ROS_OBS),
+            pd.Series(ROS_CEN[ROS_PERM], index=ROS_PERM),
+            default,
+        ),
+        "ndarray": (obs, ROS_CEN, obs.index),
+    }
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize("case", list(_ros_label_cases()))
+def test_impute_ros_labels(case, match_labels):
+    obs, cen, index = _ros_label_cases()[case]
+    with option_context("future.match_labels", match_labels):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            if index is None:
+                msg = "impute_ros: censorship.index and observations.index have"
+                with pytest.raises(ValueError, match=msg):
+                    ros.impute_ros(obs, cen)
+                return
+            result = ros.impute_ros(obs, cen, as_array=False)
+            final = ros.impute_ros(obs, cen)
+    expected = ros.impute_ros(ROS_OBS, ROS_CEN)
+    npt.assert_allclose(final, expected, rtol=1e-14)
+    pd.testing.assert_index_equal(result.index, index)
+    npt.assert_allclose(result["final"].to_numpy(), expected, rtol=1e-14)
+    assert_equal(result["cen"].to_numpy(), ROS_CEN)
+
+
+def test_impute_ros_labels_regression():
+    # pandas sorted the observations by label, and imputed values were
+    # assigned to the wrong observations
+    obs = pd.Series(ROS_OBS, index=ROS_LABELS)
+    cen = pd.Series(ROS_CEN, index=ROS_LABELS).iloc[ROS_PERM]
+    result = ros.impute_ros(obs, cen, as_array=False)
+    assert list(result.index) == ROS_LABELS
+    npt.assert_allclose(
+        ros.impute_ros(obs, cen), ros.impute_ros(ROS_OBS, ROS_CEN), rtol=1e-14
+    )
+
+
+def _censorship_cases():
+    rng = np.random.default_rng(20261222)
+    obs = np.round(rng.lognormal(size=12), 3)
+    # three censored observations: ROS
+    ros_cens = np.zeros(12, dtype=bool)
+    ros_cens[[3, 5, 8]] = True
+    # two uncensored observations, fewer than min_uncensored=3: substitution
+    sub_cens = np.ones(12, dtype=bool)
+    sub_cens[[2, 7]] = False
+    return obs, {
+        "ros": ros_cens,
+        "substitution": sub_cens,
+        "none": np.zeros(12, dtype=bool),
+    }
+
+
+def _as_kind(cens, kind):
+    if kind == "Int64":
+        return pd.array(cens.astype(int), dtype="Int64")
+    if kind == "object":
+        return cens.astype(object)
+    return cens.astype(kind)
+
+
+@pytest.mark.parametrize("method", ["ros", "substitution", "none"])
+@pytest.mark.parametrize("kind", ["int64", "uint8", "float64", "Int64", "object"])
+def test_impute_ros_numeric_censorship(method, kind):
+    # Numbers that are all 0 or 1 and bools of object dtype are used as
+    # bools. With 0/1 numbers, substitution halved the observations labelled
+    # 0 and 1 instead of the censored ones, and ROS raised a KeyError, as it
+    # did for bools of object dtype (TypeError for floats).
+    obs, cases = _censorship_cases()
+    cens = cases[method]
+    expected = ros.impute_ros(obs, cens, min_uncensored=3)
+    res = ros.impute_ros(obs, _as_kind(cens, kind), min_uncensored=3)
+    assert_equal(res, expected)
+
+    df = pd.DataFrame({"obs": obs, "cen": _as_kind(cens, kind)})
+    res_df = ros.impute_ros("obs", "cen", df=df, min_uncensored=3, as_array=False)
+    assert_equal(res_df["final"].to_numpy(), expected)
+    assert res_df["cen"].dtype == bool
+    assert_equal(res_df["cen"].to_numpy(), cens)
+    # the DataFrame of the caller is not changed
+    assert df["cen"].dtype == _as_kind(cens, kind).dtype
+
+
+@pytest.mark.parametrize(
+    "cens",
+    [
+        np.array([0, 2] * 6),
+        np.array([0.0, 0.5] * 6),
+        np.array([0.0, np.nan] * 6),
+        pd.array([0, None] * 6, dtype="Int64"),
+        np.array(["a", "b"] * 6, dtype=object),
+        np.array([True, None] * 6, dtype=object),
+    ],
+    ids=["two", "half", "nan", "Int64-NA", "strings", "object-None"],
+)
+def test_impute_ros_invalid_censorship(cens):
+    obs, _ = _censorship_cases()
+    with pytest.raises(ValueError, match="censorship must be bools"):
+        ros.impute_ros(obs, cens)

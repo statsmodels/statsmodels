@@ -1,0 +1,4 @@
+- The docstrings of ``linear_rainbow``, ``power_ztost_prop`` and
+  ``KernelReg.sig_test`` describe where results differ from R, that the
+  default normal power of ``power_ztost_prop`` is below the exact power, and
+  that ``sig_test`` can reject more often than its level. :pr:`12764`

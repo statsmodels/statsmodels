@@ -1,0 +1,12 @@
+- ``VAR.fit``, ``VAR.select_order`` and ``SVAR.fit`` convert a NumPy integer
+  ``maxlags`` to a Python int. An int8 ``maxlags`` raised an ``OverflowError``
+  and a uint8 ``maxlags`` gave wrong log-likelihoods and lag selection. :pr:`12444`
+- ``VECM`` converts NumPy integer ``k_ar_diff``, ``seasons`` and
+  ``first_season`` to Python ints; with int8 or uint8 values the model or
+  ``predict`` raised. :pr:`12444`
+- ``MarkovRegression`` and ``MarkovAutoregression`` convert a NumPy integer
+  ``order`` to a Python int; an int8 ``order`` raised an ``OverflowError`` and
+  a uint8 ``order`` made ``MarkovAutoregression`` predictions raise. :pr:`12444`
+- ``SARIMAX`` and ``ARIMA`` convert a NumPy integer ``trend_offset`` to a
+  Python int; an int8 or uint8 value raised an ``OverflowError`` once the time
+  trend passed the range of the dtype. :pr:`12444`

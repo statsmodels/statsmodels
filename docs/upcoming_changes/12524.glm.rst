@@ -1,0 +1,3 @@
+- ``get_prediction`` of ``NominalGEE`` results raised a ``TypeError`` with the
+  default arguments and with ``which="mean"``. The standard errors and
+  confidence intervals of the probabilities use the delta method. :pr:`12524`

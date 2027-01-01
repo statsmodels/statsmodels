@@ -1,0 +1,4 @@
+- ``ELOriginRegress.predict`` prepends the column of ones whenever ``exog``
+  has one column fewer than ``params``, also when a regressor has a single
+  value, as in one new row, which raised a ``ValueError``. A scalar ``exog``
+  is one observation; it returned the parameters times the scalar. :pr:`12357`

@@ -6,6 +6,7 @@ License: Simplified-BSD
 """
 from statsmodels.compat.platform import PLATFORM_WIN
 
+from itertools import product
 from pathlib import Path
 import warnings
 
@@ -15,6 +16,7 @@ import pandas as pd
 import pytest
 from scipy.stats import norm
 
+from statsmodels.datasets import elec_equip, macrodata
 import statsmodels.iolib.summary
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools import add_constant
@@ -26,6 +28,8 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tools.tools import Bunch
+from statsmodels.tsa import arima_process
+import statsmodels.tsa.arima.model as arima_model
 from statsmodels.tsa.statespace import sarimax, tools
 
 from .results import results_sarimax
@@ -802,7 +806,11 @@ class TestFriedmanStateRegression(Friedman):
 
     @pytest.mark.thread_unsafe(reason="statespace cython is not thread safe")
     def test_mle(self):
-        result = self.model.fit(disp=-1)
+        # The default fit stops about 0.2 short of the maximum, which
+        # MLEModel.fit reports if the optimizer reports convergence. As for
+        # TestFriedmanMLERegression, that can depend on rounding.
+        with warns_or_none(ConvergenceWarning):
+            result = self.model.fit(disp=-1)
         assert_allclose(result.params, self.result.params, atol=1e-1, rtol=2e-1)
 
     def test_regression_parameters(self):
@@ -2054,9 +2062,12 @@ def test_invalid_time_varying():
 
 def test_time_varying_regression_differencing():
     # GH 8725: with time-varying regression and differencing integrated in
-    # the state vector (so that there are no ARMA states), the design matrix
-    # was missing the differencing-state columns and the differencing states
-    # were incorrectly coupled into the regression state
+    # the state vector, the design matrix was missing the differencing-state
+    # columns and the differencing states were incorrectly coupled into the
+    # regression state. The model keeps its white noise state (sigma2), which
+    # the differencing state integrates. Before 0.16.0 it was replaced by a
+    # measurement error, so the differencing state never had a shock and the
+    # model was a constant level plus noise, not ARIMA(0, 1, 0).
     nobs = 100
     rng = np.random.default_rng(1234)
     exog = rng.normal(size=nobs)
@@ -2069,16 +2080,23 @@ def test_time_varying_regression_differencing():
         time_varying_regression=True,
         mle_regression=False,
     )
+    assert_equal(mod.param_names, ["var.x1", "sigma2"])
+    assert_equal(len(mod.start_params), 2)
 
-    # The design matrix must contain the differencing state column along
-    # with the time-varying exogenous column
+    # The design matrix must contain the differencing state and white noise
+    # state columns along with the time-varying exogenous column
     design = mod.ssm["design"]
-    assert_equal(design.shape, (1, 2, nobs))
+    assert_equal(design.shape, (1, 3, nobs))
     assert_almost_equal(design[0, 0], np.ones(nobs))
-    assert_almost_equal(design[0, 1], exog)
+    assert_almost_equal(design[0, 1], np.ones(nobs))
+    assert_almost_equal(design[0, 2], exog)
 
-    # The differencing state must not feed into the regression state
-    assert_almost_equal(mod.ssm["transition"], np.eye(2))
+    # The differencing state integrates the white noise state and does not
+    # feed into the regression state
+    assert_almost_equal(
+        mod.ssm["transition"], [[1, 1, 0], [0, 0, 0], [0, 0, 1]]
+    )
+    assert_almost_equal(mod.ssm["selection"], [[0, 0], [1, 0], [0, 1]])
 
     # The model can now be fit, and the time-varying coefficient should
     # estimate the static regression slope of the differenced data
@@ -2088,12 +2106,13 @@ def test_time_varying_regression_differencing():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         res = mod.fit(disp=-1)
-    assert_allclose(res.smoothed_state[1].mean(), slope, atol=0.2)
+    assert_allclose(res.smoothed_state[2].mean(), slope, atol=0.2)
 
 
 def test_time_varying_regression_seasonal_differencing():
     # GH 8725: same failure mode as test_time_varying_regression_differencing
-    # but with seasonal differencing states
+    # but with seasonal differencing states. As there, the model keeps its
+    # white noise state (sigma2) since 0.16.0.
     nobs = 80
     rng = np.random.default_rng(1234)
     exog = rng.normal(size=nobs)
@@ -2107,16 +2126,19 @@ def test_time_varying_regression_seasonal_differencing():
         time_varying_regression=True,
         mle_regression=False,
     )
+    assert_equal(mod.param_names, ["var.x1", "sigma2"])
 
     design = mod.ssm["design"]
-    assert_equal(design.shape, (1, 5, nobs))
+    assert_equal(design.shape, (1, 6, nobs))
+    assert_almost_equal(design[0, 4], np.ones(nobs))
     assert_almost_equal(design[0, -1], exog)
 
-    # The seasonal differencing states must not feed into the regression
-    # state
+    # The seasonal differencing states integrate the white noise state and
+    # do not feed into the regression state
     transition = mod.ssm["transition"]
-    assert_almost_equal(transition[-1], [0, 0, 0, 0, 1])
-    assert_(np.all(transition[:4, 4] == 0))
+    assert_almost_equal(transition[0], [0, 0, 0, 1, 1, 0])
+    assert_almost_equal(transition[-1], [0, 0, 0, 0, 0, 1])
+    assert_(np.all(transition[:5, 5] == 0))
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -2404,6 +2426,10 @@ def check_concentrated_scale(filter_univariate=False):
         # Sometimes we can have slight differences if the Kalman filters
         # converge at different observations, so disable convergence.
         kwargs["tolerance"] = 0
+
+        # The approximate diffuse variance, which is relative to the scale in
+        # the concentrated model, has to be the same in both models
+        kwargs["initial_variance"] = 1e10 if "mle_regression" in kwargs else 1e6
 
         mod_orig = sarimax.SARIMAX(endog, **kwargs)
         mod_conc = sarimax.SARIMAX(endog, concentrate_scale=True, **kwargs)
@@ -3411,11 +3437,10 @@ def test_hamilton_representation_differencing_raises():
 
 @pytest.mark.parametrize("index_type", ["int64", "range"])
 def test_simple_differencing_integer_index(index_type):
-    # Simple differencing drops the first observation. An int64 index
-    # 0, ..., nobs - 1 is replaced by a RangeIndex that starts from one (see
-    # the Notes of SARIMAX) and a RangeIndex keeps its remaining labels, so
-    # the forecasts continue at nobs. They are the forecasts of the AR(1) of
-    # the differences: phi**h times the last difference.
+    # Simple differencing drops the first observation, and the differenced
+    # data keep the labels of the remaining observations, so the forecasts
+    # continue at nobs. They are the forecasts of the AR(1) of the
+    # differences: phi**h times the last difference.
     nobs = 20
     if index_type == "int64":
         index = pd.Index(np.arange(nobs, dtype=np.int64))
@@ -3430,6 +3455,59 @@ def test_simple_differencing_integer_index(index_type):
     assert_equal(fcast.index.to_numpy(), np.array([nobs, nobs + 1]))
     last_diff = endog.iloc[-1] - endog.iloc[-2]
     assert_allclose(fcast, last_diff * np.array([0.5, 0.25]), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "order, seasonal_order",
+    [((1, 1, 0), (0, 0, 0, 0)), ((1, 0, 0), (0, 1, 0, 4)), ((1, 2, 0), (0, 1, 0, 4))],
+)
+def test_simple_differencing_int64_index_labels(order, seasonal_order):
+    # An integer index 0, ..., nobs - 1 gives the labels of a RangeIndex: the
+    # differenced data keep the labels of their observations and forecasts
+    # continue after the last one, whatever the number of differences
+    nobs = 24
+    rng = np.random.default_rng(20261221)
+    values = rng.standard_normal(nobs + 3).cumsum()
+    x = rng.standard_normal((nobs + 5, 1))
+    spec = dict(order=order, seasonal_order=seasonal_order, simple_differencing=True)
+    params = [0.3, 0.5, 1.0]
+    out = {}
+    for name, index in [
+        ("int64", pd.Index(np.arange(nobs + 3, dtype=np.int64), name="t")),
+        ("range", pd.RangeIndex(nobs + 3, name="t")),
+    ]:
+        endog = pd.Series(values, index=index, name="y")
+        exog = pd.DataFrame(x[: nobs + 3], index=index, columns=["x"])
+        mod = sarimax.SARIMAX(endog.iloc[:nobs], exog=exog.iloc[:nobs], **spec)
+        res = mod.filter(params)
+        new = x[nobs : nobs + 2]
+        out[name] = {
+            "index": mod._index,
+            "fitted": res.fittedvalues,
+            "predict": res.predict(start=0, end=mod.nobs + 1, exog=new),
+            "forecast": res.get_forecast(2, exog=new).summary_frame(),
+            "simulate": res.simulate(
+                2, anchor="end", exog=new, rng=np.random.default_rng(0)
+            ),
+            "append": res.append(endog.iloc[nobs:], exog=exog.iloc[nobs:]).forecast(
+                2, exog=x[nobs + 3 :]
+            ),
+            "extend": res.extend(endog.iloc[nobs:], exog=exog.iloc[nobs:]).forecast(
+                2, exog=x[nobs + 3 :]
+            ),
+        }
+    k = nobs - out["range"]["fitted"].shape[0]
+    pd.testing.assert_index_equal(
+        out["int64"]["index"], pd.RangeIndex(k, nobs, name="t")
+    )
+    pd.testing.assert_index_equal(
+        out["range"]["index"], pd.RangeIndex(k, nobs, name="t")
+    )
+    assert_equal(out["int64"]["forecast"].index.to_numpy(), [nobs, nobs + 1])
+    assert_equal(out["int64"]["append"].index.to_numpy(), [nobs + 3, nobs + 4])
+    for key in ["fitted", "predict", "simulate", "append", "extend"]:
+        pd.testing.assert_series_equal(out["int64"][key], out["range"][key])
+    pd.testing.assert_frame_equal(out["int64"]["forecast"], out["range"]["forecast"])
 
 
 def test_initialize_default_approximate_diffuse_variance():
@@ -3659,3 +3737,981 @@ def test_time_varying_regression_without_exog(kwargs):
         # of the second observation)
         expected = norm.logpdf(np.diff(endog), scale=np.sqrt(2.0)).sum()
         assert_allclose(res_tvr.llf, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "tz,freq,seasonal_order",
+    [
+        ("Europe/London", "h", (1, 0, 0, 24)),
+        ("America/New_York", "h", (0, 1, 0, 24)),
+        ("Australia/Sydney", "30min", (0, 0, 1, 48)),
+    ],
+    ids=["london-hourly-sar", "ny-hourly-sdiff", "sydney-30min-sma"],
+)
+def test_sarimax_tz_aware_subdaily_dst_warns(tz, freq, seasonal_order):
+    # GH#6667: seasonal SARIMAX with a sub-daily DatetimeIndex in a DST
+    # timezone warns that seasonal lags count fixed observations rather than
+    # local clock time.
+    rng = np.random.default_rng(20261218)
+    index = pd.date_range("2020-01-01", periods=100, freq=freq, tz=tz)
+    y = pd.Series(rng.standard_normal(len(index)), index=index)
+    with pytest.warns(ValueWarning, match="daylight saving time") as w:
+        sarimax.SARIMAX(y, order=(1, 0, 0), seasonal_order=seasonal_order)
+    assert_equal(Path(w[0].filename).name, Path(__file__).name)
+
+
+@pytest.mark.parametrize(
+    "tz,freq,seasonal_order",
+    [
+        ("Europe/London", "h", (0, 0, 0, 0)),
+        ("Europe/London", "h", (0, 0, 0, 24)),
+        ("UTC", "h", (1, 0, 0, 24)),
+        ("Asia/Singapore", "h", (1, 0, 0, 24)),
+        ("Etc/GMT+5", "h", (1, 0, 0, 24)),
+        ("Europe/London", "D", (1, 0, 0, 7)),
+        (None, "h", (1, 0, 0, 24)),
+    ],
+    ids=[
+        "non-seasonal",
+        "zero-seasonal-orders",
+        "utc-no-dst",
+        "singapore-no-dst",
+        "fixed-offset-no-dst",
+        "daily-freq",
+        "tz-naive",
+    ],
+)
+def test_sarimax_tz_aware_no_dst_warning(tz, freq, seasonal_order):
+    rng = np.random.default_rng(20261218)
+    index = pd.date_range("2020-01-01", periods=100, freq=freq, tz=tz)
+    y = pd.Series(rng.standard_normal(len(index)), index=index)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        sarimax.SARIMAX(y, order=(1, 0, 0), seasonal_order=seasonal_order)
+
+
+def test_sarimax_tz_aware_subdaily_offset_change_warns():
+    # Cover the endpoint UTC-offset check in _has_dst_transitions when
+    # Jan 1 and Jul 1 share the same offset (Europe/Moscow shifted from
+    # UTC+4 to UTC+3 on 2014-10-26).
+    rng = np.random.default_rng(20261218)
+    index = pd.date_range("2014-10-20", periods=300, freq="h", tz="Europe/Moscow")
+    assert index[0].utcoffset() != index[-1].utcoffset()
+    y = pd.Series(rng.standard_normal(len(index)), index=index)
+    with pytest.warns(ValueWarning, match="daylight saving time") as w:
+        sarimax.SARIMAX(y, order=(1, 0, 0), seasonal_order=(1, 0, 0, 24))
+    assert_equal(Path(w[0].filename).name, Path(__file__).name)
+
+
+def _dst_warnings(record):
+    return [w for w in record if "daylight saving time" in str(w.message)]
+
+
+def test_sarimax_tz_aware_subdaily_dst_warns_arima():
+    # ARIMA creates the model one frame deeper inside statsmodels than
+    # SARIMAX does, and the warning still points at the caller.
+    rng = np.random.default_rng(20261218)
+    index = pd.date_range("2020-01-01", periods=100, freq="h", tz="Europe/London")
+    y = pd.Series(rng.standard_normal(len(index)), index=index)
+    with pytest.warns(ValueWarning, match="daylight saving time") as record:
+        arima_model.ARIMA(y, order=(1, 0, 0), seasonal_order=(1, 0, 0, 24))
+    dst = _dst_warnings(record)
+    assert len(dst) == 1
+    assert_equal(Path(dst[0].filename).name, Path(__file__).name)
+
+
+def test_sarimax_tz_aware_subdaily_dst_warns_append():
+    # append creates a new model from the results, many frames deeper inside
+    # statsmodels than creating the model directly.
+    rng = np.random.default_rng(20261218)
+    index = pd.date_range("2020-01-01", periods=100, freq="h", tz="Europe/London")
+    y = pd.Series(rng.standard_normal(len(index)), index=index)
+    with pytest.warns(ValueWarning, match="daylight saving time"):
+        mod = sarimax.SARIMAX(y, order=(1, 0, 0), seasonal_order=(1, 0, 0, 24))
+    res = mod.smooth([0.3, 0.3, 1.0])
+    new_index = pd.date_range(index[-1] + pd.Timedelta(hours=1), periods=10, freq="h")
+    y_new = pd.Series(rng.standard_normal(len(new_index)), index=new_index)
+    with pytest.warns(ValueWarning, match="daylight saving time") as record:
+        res.append(y_new)
+    dst = _dst_warnings(record)
+    assert len(dst) == 1
+    assert_equal(Path(dst[0].filename).name, Path(__file__).name)
+
+
+def _time_varying_regression_trend_data():
+    rng = np.random.default_rng(20261221)
+    nobs = 60
+    exog = rng.standard_normal((nobs, 1))
+    beta = 0.5 + 0.1 * rng.standard_normal(nobs).cumsum()
+    endog = 1.0 + exog[:, 0] * beta + rng.standard_normal(nobs)
+    return endog, exog
+
+
+@pytest.mark.parametrize("hamilton_representation", [False, True])
+def test_time_varying_regression_trend_start_params(hamilton_representation):
+    # Time-varying regression without ARMA terms replaces the error of the
+    # transition equation by a measurement error, but a trend is the
+    # intercept of the transition equation, so with a trend the model keeps
+    # that error (sigma2). start_params had a fourth value for the three
+    # parameters 'intercept', 'var.x1' and 'var.measurement_error', which made
+    # the fitted params longer than param_names: summary and pandas input
+    # raised.
+    endog, exog = _time_varying_regression_trend_data()
+    kwargs = dict(
+        order=(0, 0, 0),
+        trend="c",
+        mle_regression=False,
+        time_varying_regression=True,
+        hamilton_representation=hamilton_representation,
+    )
+    mod = sarimax.SARIMAX(endog, exog=exog, **kwargs)
+    names = ["intercept", "var.x1", "sigma2"]
+    assert_equal(mod.param_names, names)
+    assert_equal(len(mod.start_params), len(names))
+    res = mod.fit(disp=False)
+    assert_equal(len(res.params), len(names))
+    params_table = str(res.summary().tables[1])
+    for name in names:
+        assert name in params_table
+
+    index = pd.date_range("2000-01-01", periods=len(endog), freq="MS")
+    mod_pd = sarimax.SARIMAX(
+        pd.Series(endog, index=index),
+        exog=pd.DataFrame(exog, index=index, columns=["x1"]),
+        **kwargs,
+    )
+    res_pd = mod_pd.fit(disp=False)
+    assert_equal(list(res_pd.params.index), names)
+    # The same model as with arrays
+    assert_allclose(res_pd.params.to_numpy(), res.params, rtol=1e-8)
+    assert_allclose(res_pd.llf, res.llf, rtol=1e-10)
+
+
+@pytest.mark.parametrize("hamilton_representation", [False, True])
+def test_time_varying_regression_trend_loglike(hamilton_representation):
+    # Without ARMA terms the model with intercept mu is the model without a
+    # trend for endog - mu. In the default representation the trend was the
+    # state intercept of the regression coefficient, so a drift of the
+    # coefficient instead of an intercept (loglikelihood -433.50 instead of
+    # -91.18 below), and the fitted intercept was 0.016.
+    # The two models write the error differently: with the trend it is a
+    # state with variance sigma2, without it a measurement error. They are
+    # compared under the exact diffuse initialization because the default
+    # approximate diffuse variance of 1e10 leaves about 6 significant digits
+    # in the first update of the state variance, so the two forms need not
+    # agree beyond about 8 significant digits (3e-8 apart on Windows on ARM).
+    endog, exog = _time_varying_regression_trend_data()
+    kwargs = dict(
+        order=(0, 0, 0),
+        mle_regression=False,
+        time_varying_regression=True,
+        hamilton_representation=hamilton_representation,
+    )
+    mod_exact = sarimax.SARIMAX(
+        endog, exog=exog, trend="c", use_exact_diffuse=True, **kwargs
+    )
+    mod_demeaned = sarimax.SARIMAX(
+        endog - 0.8, exog=exog, use_exact_diffuse=True, **kwargs
+    )
+    assert_allclose(
+        mod_exact.loglike([0.8, 0.05, 1.1]),
+        mod_demeaned.loglike([0.05, 1.1]),
+        rtol=1e-10,
+    )
+
+    # The variance of the coefficient is estimated near zero, so the
+    # intercept is that of the regression with a fixed coefficient (0.866,
+    # standard error 0.134; the true value is 1). rtol: the coefficient
+    # variance is not exactly zero.
+    mod = sarimax.SARIMAX(endog, exog=exog, trend="c", **kwargs)
+    res = mod.fit(disp=False)
+    const = np.ones((len(endog), 1))
+    params_ols = np.linalg.lstsq(np.c_[const, exog], endog, rcond=None)[0]
+    assert_allclose(res.params[0], params_ols[0], rtol=1e-2)
+
+
+@pytest.mark.parametrize(
+    "trend, params_trend", [("c", [0.8]), ("t", [0.02]), ("ct", [0.8, 0.02])]
+)
+@pytest.mark.parametrize(
+    "order, seasonal_order, params_arma, hamilton_representation",
+    [
+        ((0, 0, 0), (0, 0, 0, 0), [], False),
+        ((0, 0, 0), (0, 0, 0, 0), [], True),
+        ((0, 1, 0), (0, 0, 0, 0), [], False),
+        ((0, 2, 0), (0, 0, 0, 0), [], False),
+        ((0, 0, 0), (0, 1, 0, 4), [], False),
+        ((1, 1, 0), (0, 0, 0, 0), [0.3], False),
+    ],
+    ids=["harvey", "hamilton", "harvey-d1", "harvey-d2", "harvey-sd1", "ar1-d1"],
+)
+def test_time_varying_regression_trend_fixed_coefficient(
+    order, seasonal_order, params_arma, hamilton_representation, trend, params_trend
+):
+    # With a zero variance of the coefficient, time-varying regression is
+    # the regression with a fixed coefficient in the state vector, also with
+    # a trend: the trend is the intercept of the transition equation, which
+    # with differencing is that of the differenced series.
+    endog, exog = _time_varying_regression_trend_data()
+    # Compared under the exact diffuse initialization: with the approximate
+    # one (a large initial variance of the diffuse states), equivalent
+    # computations of the filter give loglikelihoods that differ by up to
+    # 4e-7 relative, so that the result depends on the platform's BLAS
+    kwargs = dict(
+        order=order,
+        seasonal_order=seasonal_order,
+        trend=trend,
+        mle_regression=False,
+        hamilton_representation=hamilton_representation,
+        use_exact_diffuse=True,
+    )
+    mod = sarimax.SARIMAX(
+        endog, exog=exog, time_varying_regression=True, **kwargs
+    )
+    mod_fixed = sarimax.SARIMAX(endog, exog=exog, **kwargs)
+    assert_allclose(
+        mod.loglike(np.r_[params_trend, params_arma, 0.0, 1.1]),
+        mod_fixed.loglike(np.r_[params_trend, params_arma, 1.1]),
+        rtol=1e-10,
+    )
+
+
+@pytest.mark.parametrize(
+    "order, seasonal_order, params_arma",
+    [
+        ((0, 1, 0), (0, 0, 0, 0), []),
+        ((0, 2, 0), (0, 0, 0, 0), []),
+        ((0, 0, 0), (0, 1, 0, 4), []),
+        ((0, 1, 0), (0, 1, 0, 4), []),
+        ((1, 1, 0), (0, 0, 0, 0), [0.3]),
+        ((0, 1, 1), (0, 0, 0, 0), [0.3]),
+        ((1, 2, 1), (0, 0, 0, 0), [0.3, 0.2]),
+        ((1, 0, 0), (0, 1, 0, 4), [0.3]),
+    ],
+    ids=["d1", "d2", "sd1", "d1-sd1", "ar1-d1", "ma1-d1", "arma11-d2", "ar1-sd1"],
+)
+def test_time_varying_regression_differencing_fixed_coefficient(
+    order, seasonal_order, params_arma
+):
+    # With a zero variance of the coefficient, time-varying regression with
+    # differencing in the state vector is the regression with a fixed
+    # coefficient in the state vector. Without ARMA terms the white noise
+    # state was replaced by a measurement error, which the differencing
+    # states do not integrate, and with ARMA terms the state error went into
+    # the first differencing state instead of the first ARMA state.
+    endog, exog = _time_varying_regression_trend_data()
+    # Compared under the exact diffuse initialization: with the approximate
+    # one (a large initial variance of the diffuse states), equivalent
+    # computations of the filter give loglikelihoods that differ by up to
+    # 1e-6 relative, so that the result depends on the platform's BLAS
+    kwargs = dict(
+        order=order,
+        seasonal_order=seasonal_order,
+        mle_regression=False,
+        use_exact_diffuse=True,
+    )
+    mod = sarimax.SARIMAX(
+        endog, exog=exog, time_varying_regression=True, **kwargs
+    )
+    mod_fixed = sarimax.SARIMAX(endog, exog=exog, **kwargs)
+    assert_equal(mod.param_names[-2:], ["var.x1", "sigma2"])
+    with warnings.catch_warnings():
+        # The conditional sum of squares start values of the MA term of the
+        # ARIMA(1, 2, 1) case are not invertible for these data
+        warnings.simplefilter("ignore", EstimationWarning)
+        start_params = mod.start_params
+    assert_equal(len(start_params), len(mod.param_names))
+    assert_allclose(
+        mod.loglike(np.r_[params_arma, 0.0, 1.1]),
+        mod_fixed.loglike(np.r_[params_arma, 1.1]),
+        rtol=1e-10,
+    )
+
+
+@pytest.mark.parametrize("time_varying_regression", [False, True])
+@pytest.mark.parametrize(
+    "order, seasonal_order, params_arma",
+    [
+        ((0, 0, 2), (0, 0, 0, 0), [0.3, 0.2]),
+        ((1, 0, 3), (0, 0, 0, 0), [0.4, 0.3, 0.2, -0.1]),
+        ((0, 0, 1), (0, 0, 1, 4), [0.3, 0.25]),
+    ],
+    ids=["ma2", "arma13", "seasonal-ma"],
+)
+def test_hamilton_representation_state_regression_ma(
+    order, seasonal_order, params_arma, time_varying_regression
+):
+    # With state regression the design matrix holds the exogenous data and
+    # is time-varying, and setting the MA coefficients in it raised for more
+    # than one MA lag. The Hamilton and Harvey representations are the same
+    # model, with the same loglikelihood and forecasts.
+    rng = np.random.default_rng(20261222)
+    nobs = 60
+    exog = rng.standard_normal((nobs, 2))
+    endog = 1.0 + exog @ [0.5, -0.3] + rng.standard_normal(nobs)
+    # Compared under the exact diffuse initialization: with the approximate
+    # one (a large initial variance of the diffuse states), equivalent
+    # computations of the filter give loglikelihoods that differ by up to
+    # 2e-8 relative, so that the result depends on the platform's BLAS
+    kwargs = dict(
+        order=order,
+        seasonal_order=seasonal_order,
+        trend="c",
+        mle_regression=False,
+        time_varying_regression=time_varying_regression,
+        use_exact_diffuse=True,
+    )
+    mod = sarimax.SARIMAX(endog, exog=exog, hamilton_representation=True, **kwargs)
+    mod_harvey = sarimax.SARIMAX(endog, exog=exog, **kwargs)
+    params = np.r_[0.3, params_arma, [0.05, 0.1] * time_varying_regression, 1.2]
+    assert_equal(len(params), len(mod.param_names))
+    res = mod.smooth(params)
+    res_harvey = mod_harvey.smooth(params)
+    assert_allclose(res.llf, res_harvey.llf, rtol=1e-10)
+    # The one-step forecast has a time-invariant design, the longer one a
+    # time-varying design
+    for steps in (1, 3):
+        new_exog = rng.standard_normal((steps, 2))
+        assert_allclose(
+            res.forecast(steps, exog=new_exog),
+            res_harvey.forecast(steps, exog=new_exog),
+            rtol=1e-10,
+        )
+
+
+@pytest.mark.parametrize(
+    "order, seasonal_order",
+    [
+        ((0, 0, 0), (0, 0, 0, 0)),
+        ((1, 0, 0), (0, 0, 0, 0)),
+        ((0, 0, 1), (0, 0, 0, 0)),
+        ((1, 1, 1), (0, 0, 0, 0)),
+        ((0, 1, 0), (0, 0, 0, 0)),
+        ((0, 2, 0), (0, 0, 0, 0)),
+        ((0, 0, 0), (0, 1, 0, 4)),
+        ((0, 0, 0), (1, 0, 0, 4)),
+    ],
+)
+def test_time_varying_regression_k_params(order, seasonal_order):
+    # k_params left out the variances of the time-varying coefficients and
+    # counted sigma2 also without a state error. Concentrating the scale
+    # removes exactly one parameter.
+    rng = np.random.default_rng(20261224)
+    nobs = 40
+    endog = rng.standard_normal(nobs).cumsum()
+    exog = rng.standard_normal((nobs, 2))
+    for trend, k_exog, measurement_error, simple_differencing in product(
+        ["n", "c", "ct"], [1, 2], [False, True], [False, True]
+    ):
+        k_params = {}
+        for concentrate_scale in [False, True]:
+            mod = sarimax.SARIMAX(
+                endog,
+                exog=exog[:, :k_exog],
+                order=order,
+                seasonal_order=seasonal_order,
+                trend=trend,
+                measurement_error=measurement_error,
+                simple_differencing=simple_differencing,
+                concentrate_scale=concentrate_scale,
+                mle_regression=False,
+                time_varying_regression=True,
+            )
+            with warnings.catch_warnings():
+                # Start values of the AR and MA terms may be rejected
+                warnings.simplefilter("ignore", EstimationWarning)
+                start_params = mod.start_params
+            assert_equal(mod.k_params, len(mod.param_names))
+            assert_equal(len(start_params), len(mod.param_names))
+            k_params[concentrate_scale] = mod.k_params
+        assert_equal(k_params[True], k_params[False] - 1)
+
+
+def _time_varying_regression_scale_data():
+    rng = np.random.default_rng(20261223)
+    nobs = 120
+    exog = rng.standard_normal((nobs, 1))
+    beta = 0.5 + 0.3 * rng.standard_normal(nobs).cumsum()
+    endog = 1.0 + exog[:, 0] * beta + rng.standard_normal(nobs)
+    return endog, exog
+
+
+def test_time_varying_regression_concentrate_scale_profile():
+    # Without a state error (no ARMA terms, trend or differencing) the
+    # concentrated scale is the measurement error variance, and the only
+    # parameter is the variance ratio of the coefficient. Both variances
+    # were ratios to the scale, so the likelihood was flat along their
+    # common scaling.
+    endog, exog = _time_varying_regression_scale_data()
+    kwargs = dict(
+        order=(0, 0, 0),
+        mle_regression=False,
+        time_varying_regression=True,
+        use_exact_diffuse=True,
+    )
+    mod = sarimax.SARIMAX(endog, exog=exog, **kwargs)
+    mod_conc = sarimax.SARIMAX(endog, exog=exog, concentrate_scale=True, **kwargs)
+    assert_equal(mod.param_names, ["var.x1", "var.measurement_error"])
+    assert_equal(mod_conc.param_names, ["snr.x1"])
+
+    snr = 0.05
+    res_conc = mod_conc.smooth([snr])
+    scale = res_conc.scale
+    # The concentrated loglikelihood is that of the unconcentrated model at
+    # the variances given by the ratio and the scale
+    llf = mod.loglike([snr * scale, scale])
+    assert_allclose(res_conc.llf, llf, rtol=1e-12)
+    # and is the maximum along the common scaling of the variances
+    for factor in [0.5, 0.9, 1.1, 2.0]:
+        assert mod.loglike([factor * snr * scale, factor * scale]) < llf - 1e-3
+
+
+@pytest.mark.parametrize(
+    "order, trend",
+    [((0, 0, 0), "n"), ((0, 0, 0), "c"), ((1, 0, 0), "n"), ((0, 1, 0), "n")],
+    ids=["no-state-error", "trend", "ar1", "d1"],
+)
+def test_time_varying_regression_concentrate_scale_fit(order, trend):
+    # The concentrated fit is the unconcentrated fit. The scale is the
+    # measurement error variance without a state error and sigma2 otherwise,
+    # the last parameter in both cases.
+    endog, exog = _time_varying_regression_scale_data()
+    kwargs = dict(
+        order=order,
+        trend=trend,
+        mle_regression=False,
+        time_varying_regression=True,
+        use_exact_diffuse=True,
+    )
+    mod = sarimax.SARIMAX(endog, exog=exog, **kwargs)
+    mod_conc = sarimax.SARIMAX(endog, exog=exog, concentrate_scale=True, **kwargs)
+    assert_equal(len(mod_conc.param_names), len(mod.param_names) - 1)
+    fit_kwargs = dict(disp=False, method="bfgs", gtol=1e-8)
+    res = mod.fit(**fit_kwargs)
+    res_conc = mod_conc.fit(**fit_kwargs)
+    params_conc = res_conc.params
+    params = np.r_[
+        params_conc[:-1], params_conc[-1] * res_conc.scale, res_conc.scale
+    ]
+    # rtol: where the optimizers stop (both converge)
+    assert_allclose(params, res.params, rtol=1e-6)
+    assert_allclose(res_conc.llf, res.llf, rtol=1e-10)
+    # The concentrated scale counts as a parameter
+    assert_allclose(res_conc.aic, res.aic, rtol=1e-10)
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+def test_trend_offset_numpy_int_scalar(int_type):
+    # A NumPy integer trend_offset kept its dtype in the time trend. With 300
+    # observations int8 and uint8 overflowed
+    rng = np.random.default_rng(4)
+    endog = 0.05 * np.arange(300) + 0.1 * np.cumsum(rng.standard_normal(300))
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0), trend="ct", trend_offset=3)
+    params = mod.start_params
+    expected = mod.smooth(params)
+    res = sarimax.SARIMAX(
+        endog, order=(1, 0, 0), trend="ct", trend_offset=int_type(3)
+    ).smooth(params)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-12)
+    res = res.append(endog[:5])
+    expected = expected.append(endog[:5])
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-12)
+
+
+@pytest.mark.parametrize("freq", [None, "D"])
+def test_ndarray_endog_with_dates(freq):
+    # GH#8747: the `dates` and `freq` arguments were ignored for ndarray endog
+    rng = np.random.default_rng(20261221)
+    endog = rng.standard_normal(20).cumsum()
+    dates = pd.date_range("2000-01-01", periods=20, freq="D")
+    given = dates if freq is None else list(dates)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0), dates=given, freq=freq)
+    assert mod._index.equals(dates)
+    assert mod._index_freq == dates.freq
+    res = mod.smooth([0.5, 1.0])
+    fcast = res.forecast(3)
+    expected_index = pd.date_range("2000-01-21", periods=3, freq="D")
+    assert isinstance(fcast, pd.Series)
+    assert fcast.index.equals(expected_index)
+
+    # Same results as for a Series with the same dates as its index
+    mod_pd = sarimax.SARIMAX(pd.Series(endog, index=dates), order=(1, 0, 0))
+    res_pd = mod_pd.smooth([0.5, 1.0])
+    assert_allclose(res.llf, res_pd.llf)
+    fcast_pd = res_pd.forecast(3)
+    assert fcast_pd.index.equals(expected_index)
+    assert_allclose(fcast.to_numpy(), fcast_pd.to_numpy())
+
+
+@pytest.mark.parametrize("units", [1e-3, 1, 1e6])
+def test_approximate_diffuse_units(units):
+    # The variance of the approximate diffuse states was 1e6 in all units of
+    # the data, too small for data with large values
+    from statsmodels.datasets import macrodata
+
+    endog = units * macrodata.load_pandas().data["realgdp"].to_numpy()
+    # R 4.6.2, stats::arima(realgdp, order = c(1, 1, 1), method = "ML")
+    params = np.array([0.9345210465, -0.5904886821, 3095.444592])
+    mod = sarimax.SARIMAX(endog, order=(1, 1, 1))
+    res = mod.smooth(params * [1, 1, units**2])
+    llf = res.llf + res.nobs_effective * np.log(units)
+    assert_allclose(llf, -1098.876841, rtol=1e-7)
+    fcast = res.get_forecast(3)
+    desired = [12975.94446, 12962.49059, 12949.91767]
+    assert_allclose(fcast.predicted_mean / units, desired, rtol=1e-8)
+    desired = [55.63671982, 93.20475787, 131.4303646]
+    assert_allclose(fcast.se_mean / units, desired, rtol=1e-6)
+
+
+def test_approximate_diffuse_variance_given():
+    rng = np.random.default_rng(20261231)
+    endog = 1e4 * rng.standard_normal(30).cumsum()
+    params = [0.5, -0.2, 1e8]
+
+    def initial_variance(mod):
+        return mod.smooth(params).filter_results.initial_state_cov[0, 0]
+
+    mod = sarimax.SARIMAX(endog, order=(1, 1, 1))
+    assert_allclose(initial_variance(mod), 1e6 * np.mean(np.diff(endog) ** 2))
+
+    # A value that is given is used unchanged
+    given = sarimax.SARIMAX(endog, order=(1, 1, 1), initial_variance=123.0)
+    assert initial_variance(given) == 123
+    assert given.clone(10 * endog).initial_variance == 123
+    mod.initialize_default(456.0)
+    assert initial_variance(mod) == 456
+    mod.ssm.initial_variance = 789.0
+    mod.initialize_default()
+    assert initial_variance(mod) == 789
+    mod.ssm.initialize_approximate_diffuse(12.0)
+    assert initial_variance(mod) == 12
+
+    # With a concentrated scale, the variance is relative to the scale
+    mod = sarimax.SARIMAX(endog, order=(1, 1, 1), concentrate_scale=True)
+    assert mod.initial_variance == 1e6
+    # Constant data have no size
+    mod = sarimax.SARIMAX(np.full(9, 5.0), order=(0, 1, 1))
+    assert mod.initial_variance == 1e6
+
+    # The prior covers the level of data with little noise, up to 1e6
+    noise = 0.01 * rng.standard_normal(30)
+    mod = sarimax.SARIMAX(1e5 + noise, order=(0, 1, 1))
+    assert mod.initial_variance == 1e6
+    mod = sarimax.SARIMAX(300 + noise, order=(0, 1, 1))
+    assert_allclose(mod.initial_variance, np.mean((300 + noise) ** 2))
+
+
+def test_approximate_diffuse_variance_new_data():
+    rng = np.random.default_rng(20261231)
+    endog = 1e5 + 100 * rng.standard_normal(60).cumsum()
+    params = [0.5, 1e4]
+    mod = sarimax.SARIMAX(endog[:50], order=(1, 1, 0))
+    res = mod.smooth(params)
+
+    # Appended data give the model of all the data
+    full = sarimax.SARIMAX(endog, order=(1, 1, 0)).smooth(params)
+    appended = res.append(endog[50:])
+    assert_allclose(appended.llf_obs, full.llf_obs)
+    assert_allclose(appended.forecast(3), full.forecast(3))
+
+    # With the parameters of the fitted model, its variance is used: these data
+    # are too few, and too close to each other, to compute one
+    new = res.apply(np.array([1e5, 1e5 + 1e-3]))
+    assert new.model.initial_variance == mod.initial_variance
+    assert_allclose(new.forecast(1), 1e5, rtol=1e-5)
+
+    # New estimates, or a new model, use the variance of their own data
+    desired = 100 * mod.initial_variance
+    assert_allclose(mod.clone(10 * endog[:50]).initial_variance, desired)
+    refit = res.apply(10 * endog[:50], refit=True, fit_kwargs={"disp": False})
+    assert_allclose(refit.model.initial_variance, desired)
+
+
+@pytest.mark.parametrize("y_units, x_units", [(1e5, 1), (1, 1e-6), (1, 1e6)])
+def test_approximate_diffuse_regression_state(y_units, x_units):
+    # With the regression coefficients in the state, their variance depends on
+    # the units of endog and of exog
+    rng = np.random.default_rng(20261231)
+    exog = np.column_stack([np.ones(100), rng.standard_normal(100)])
+    endog = y_units * (exog @ [30.0, 4.0] + rng.standard_normal(100))
+    exog = exog * [1, x_units]
+    desired = np.linalg.lstsq(exog, endog, rcond=None)[0]
+
+    mod = sarimax.SARIMAX(endog, exog=exog, mle_regression=False, order=(0, 0, 0))
+    res = mod.smooth([y_units**2])
+    assert_allclose(res.filtered_state[-2:, -1], desired, rtol=1e-6)
+
+
+@pytest.fixture(scope="module")
+def arma_with_constant():
+    # ARMA(1, 1) errors and a random walk regressor
+    rng = np.random.default_rng(1234)
+    e = arima_process.ArmaProcess([1, -0.6], [1, 0.3]).generate_sample(
+        200, burnin=200, distrvs=lambda size: rng.normal(size=size)
+    )
+    return e, rng.normal(size=200).cumsum()
+
+
+@pytest.mark.parametrize("add_exog", [False, True])
+@pytest.mark.parametrize("level", [10, 1000, 100000])
+def test_fit_constant_level(arma_with_constant, level, add_exog):
+    # The model is the same whatever the level of the data, so is the fit. It
+    # stopped far below the maximum for a level that is large compared with the
+    # standard deviation of the innovations, and reported convergence.
+    e, x = arma_with_constant
+    exog = x if add_exog else None
+    endog = e + 0.5 * x if add_exog else e
+    kwargs = {"order": (1, 0, 1), "trend": "c", "exog": exog}
+    res0 = sarimax.SARIMAX(endog, **kwargs).fit(disp=False)
+    mod = sarimax.SARIMAX(level + endog, **kwargs)
+    res = mod.fit(disp=False)
+
+    assert res.mle_retvals["converged"]
+    assert_allclose(res.llf, res0.llf, rtol=1e-8)
+    assert_allclose(res.params[1:], res0.params[1:], rtol=1e-3)
+    mean = res.params / (1 - res.params[-3])
+    mean0 = res0.params / (1 - res0.params[-3])
+    assert_allclose(mean[0] - level, mean0[0], rtol=1e-3, atol=1e-3)
+
+    # mle_retvals and mlefit use the usual unconstrained parameters
+    assert_allclose(mod.transform_params(res.mlefit.params), res.params, rtol=1e-10)
+
+
+def test_fit_constant_reference():
+    # Reference values from stats::arima(method="ML") of R 4.6.2, which has the
+    # mean of the series as "intercept"
+    rng = np.random.default_rng(0)
+
+    def coefficients():
+        pacf = rng.uniform(-0.9, 0.9, 2)
+        return np.array([pacf[0] - pacf[1] * pacf[0], pacf[1]])
+
+    ar = coefficients()
+    ma = -coefficients()
+    endog = 10 + arima_process.ArmaProcess(np.r_[1, -ar], np.r_[1, ma]).generate_sample(
+        150, burnin=300, distrvs=lambda size: rng.normal(size=size)
+    )
+
+    res = sarimax.SARIMAX(endog, order=(2, 0, 2), trend="c").fit(disp=False)
+
+    assert_allclose(res.llf, -208.418018237, rtol=1e-8)
+    assert_allclose(res.params[1:3], [0.212962087, -0.382190638], rtol=1e-3)
+    assert_allclose(res.params[3:5], [1.562105187, 0.889677153], rtol=1e-3)
+    assert_allclose(res.params[0] / (1 - res.params[1:3].sum()), 10.12127109, rtol=1e-3)
+    assert_allclose(res.params[5], 0.906611234, rtol=1e-3)
+
+
+def test_fit_constant_nile():
+    from statsmodels import datasets
+
+    # Reference value from stats::arima(order = c(3, 0, 1), method = "ML") of
+    # R 4.6.2 for datasets::Nile
+    endog = datasets.nile.load_pandas().data["volume"].to_numpy()
+
+    res = sarimax.SARIMAX(endog, order=(3, 0, 1), trend="c").fit(disp=False)
+
+    assert_allclose(res.llf, -636.108075, rtol=1e-6)
+
+
+@pytest.mark.parametrize("trend", ["c", "ct"])
+def test_start_params_trend_ar(trend):
+    # y[t] = a + b t + u[t] with u an AR(1) is y[t] = c + d t + 0.8 y[t-1] + e[t]
+    # with c = 0.2 a + 0.8 b and d = 0.2 b
+    rng = np.random.default_rng(4321)
+    u = arima_process.ArmaProcess([1, -0.8]).generate_sample(
+        2000, burnin=200, distrvs=lambda size: rng.normal(size=size)
+    )
+    slope = 2.0 if trend == "ct" else 0.0
+    endog = 5 + slope * np.arange(1, 2001) + u
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0), trend=trend)
+
+    desired = [2.6, 0.4, 0.8, 1.0] if trend == "ct" else [1.0, 0.8, 1.0]
+    assert_allclose(mod.start_params, desired, rtol=0.1)
+
+
+def test_start_params_trend_short():
+    # Fewer observations than the seasonal lag
+    endog = np.arange(10.0) % 3 + 100
+    mod = sarimax.SARIMAX(endog, seasonal_order=(1, 0, 0, 12), trend="c")
+
+    constant, ar = mod.start_params[:2]
+
+    assert_allclose(constant, endog.mean() * (1 - ar), rtol=1e-2)
+
+
+def test_start_params_trend_exog():
+    # Without ARMA parameters the variance starts at the OLS residual variance
+    rng = np.random.default_rng(909)
+    exog = rng.normal(size=50)
+    endog = 100 + 2 * exog + rng.normal(size=50)
+    mod = sarimax.SARIMAX(endog, exog=exog, order=(0, 0, 0), trend="c")
+    x = add_constant(exog)
+    params = np.linalg.lstsq(x, endog, rcond=None)[0]
+    resid = endog - x @ params
+
+    assert_allclose(mod.start_params, np.r_[params, resid @ resid / 50], rtol=1e-10)
+
+
+def test_start_params_trend_rejected_ar():
+    from statsmodels import datasets
+
+    # The autoregressive estimates for this series are not stationary. The MA
+    # estimate that belongs to them is not used without them.
+    endog = datasets.macrodata.load_pandas().data["infl"].to_numpy()
+    mod = sarimax.SARIMAX(endog, order=(2, 0, 1), trend="c")
+
+    with pytest.warns(EstimationWarning, match="autoregressive"):
+        start_params = mod.start_params
+
+    # atol: the values are 0
+    assert_allclose(start_params[1:4], 0, atol=1e-12)
+    assert_allclose(start_params[0], endog.mean(), rtol=1e-2)
+
+
+def test_start_params_trend_collinear_exog():
+    # A constant in exog next to trend="c" is not identified. The starting
+    # value of the constant of exog takes the level, as before.
+    rng = np.random.default_rng(910)
+    endog = 100 + rng.normal(size=80)
+    mod = sarimax.SARIMAX(
+        endog, exog=np.ones(80), order=(0, 0, 0), trend="c", validate_exog=False
+    )
+
+    start_params = mod.start_params
+
+    # atol: the value is 0 up to rounding
+    assert_allclose(start_params[0], 0, atol=1e-8)
+    assert_allclose(start_params[1], endog.mean(), rtol=1e-12)
+
+
+def test_fit_constant_restores_parameterization():
+    # The parameterization that `fit` uses is not kept, also if it fails
+    rng = np.random.default_rng(911)
+    mod = sarimax.SARIMAX(1000 + rng.normal(size=80), trend="c")
+    unconstrained = mod.untransform_params([1.0, 0.5, 1.0])
+
+    with pytest.raises(ValueError, match="method"):
+        mod.fit(method="invalid", disp=False)
+
+    assert_allclose(mod.untransform_params([1.0, 0.5, 1.0]), unconstrained)
+    assert_allclose(unconstrained[0], 1.0)
+
+
+@pytest.mark.parametrize("method", ["nm", "powell"])
+def test_fit_constant_derivative_free(method):
+    from statsmodels import datasets
+
+    # Methods without derivatives take steps in proportion to the parameters,
+    # so that the constant is not measured from the level of the data for them
+    endog = datasets.macrodata.load_pandas().data["realint"].to_numpy()
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0), trend="c")
+
+    res = mod.fit(method=method, maxiter=5, disp=False, warn_convergence=False)
+
+    desired = mod.untransform_params(mod.start_params)
+    assert_allclose(res.mle_settings["start_params"], desired, rtol=1e-12)
+
+
+@pytest.mark.parametrize("rounding", [False, True])
+@pytest.mark.parametrize("order", [(3, 0, 1), (4, 1, 1), (6, 0, 2)])
+def test_start_params_collinear_lags(order, rounding, monkeypatch):
+    # The residuals that stand in for the MA terms are those of an AR(2 q)
+    # model. All q lags of them are linear combinations of the lags of endog
+    # if p >= 3 q. Whether the zero singular values were dropped depended on the
+    # rounding, which differs between platforms: the starting parameters were
+    # huge on Windows ARM64 and Pyodide, and the AR part was set to zero with a
+    # warning.
+    p, d, q = order
+    rng = np.random.default_rng(20261224)
+    if rounding:
+        # errors of a few units in the last place, as on another platform
+        pinv = np.linalg.pinv
+
+        def pinv_rounding(a, **kwargs):
+            ulps = rng.integers(-16, 17, size=a.shape)
+            return pinv(a * (1 + ulps * np.finfo(float).eps), **kwargs)
+
+        monkeypatch.setattr(np.linalg, "pinv", pinv_rounding)
+    for _ in range(20):
+        endog = rng.standard_normal(200)
+        if d:
+            endog = np.cumsum(endog)
+        mod = sarimax.SARIMAX(endog, order=order, enforce_invertibility=False)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", EstimationWarning)
+            ar, ma = np.split(mod.start_params[:-1], [p])
+        # The starting parameters with the smallest norm are orthogonal to the
+        # combinations of the columns that are zero
+        y = np.diff(endog) if d else endog
+        x = np.column_stack([y[2 * q - i : -i] for i in range(1, 2 * q + 1)])
+        ar_long = np.linalg.lstsq(x, y[2 * q :], rcond=None)[0]
+        for i in range(q):
+            combination = np.zeros(p)
+            combination[i] = 1
+            combination[i + 1 : i + 1 + 2 * q] = -ar_long
+            assert_allclose(ma[i], combination @ ar, atol=1e-10)
+
+
+@pytest.fixture(scope="module")
+def r_forecasts():
+    # From results/generate_results_sarimax_forecast.R
+    path = current_path / "results" / "results_sarimax_forecast_R.csv"
+    return pd.read_csv(path).groupby(["case", "name"])["value"].apply(np.asarray)
+
+
+def _r_forecast_data():
+    macro = macrodata.load_pandas().data
+    infl_missing = macro["infl"].to_numpy(copy=True)
+    infl_missing[[10, 49, 50, 51, 52, 53, 202]] = np.nan
+    elec = 100 * np.log(elec_equip.load_pandas().data.iloc[:, 0].to_numpy())
+    return macro, infl_missing, elec
+
+
+def _r_forecast_case(case, desired, **kwargs):
+    # Results of stats::arima at its own estimates. arima reports the mean of
+    # the process and SARIMAX has the intercept, which is the mean multiplied
+    # by the value of the autoregressive polynomial at one.
+    macro, infl_missing, elec = _r_forecast_data()
+    infl, tbilrate = macro["infl"].to_numpy(), macro["tbilrate"].to_numpy()
+    coef = desired["coef"]
+    forecast_kwds = {}
+    if case == "arma_mean":
+        endog, spec = infl, {"order": (2, 0, 1), "trend": "c"}
+        params = np.r_[coef[3] * (1 - coef[0] - coef[1]), coef[:3]]
+    elif case == "arima":
+        endog, spec = 100 * np.log(macro["realgdp"].to_numpy()), {"order": (1, 1, 1)}
+        params = coef
+    elif case == "sarima":
+        endog = elec
+        spec = {"order": (0, 1, 1), "seasonal_order": (0, 1, 1, 12)}
+        params = coef
+    elif case == "seasonal_ar":
+        endog = infl
+        spec = {"order": (1, 0, 0), "seasonal_order": (1, 0, 1, 4), "trend": "c"}
+        params = np.r_[coef[3] * (1 - coef[0]) * (1 - coef[1]), coef[:3]]
+    elif case == "armax":
+        endog = infl[:191]
+        spec = {"order": (2, 0, 0), "exog": tbilrate[:191]}
+        params = np.r_[coef[2], coef[:2]]
+        forecast_kwds["exog"] = tbilrate[191:]
+    else:
+        endog, spec = infl_missing, {"order": (1, 0, 1), "trend": "c"}
+        params = np.r_[coef[2] * (1 - coef[0]), coef[:2]]
+    mod = sarimax.SARIMAX(endog, **spec, **kwargs)
+    if not kwargs.get("concentrate_scale", False):
+        params = np.r_[params, desired["sigma2"]]
+    res = mod.smooth(params)
+    return res, res.get_forecast(len(desired["pred"]), **forecast_kwds)
+
+
+@pytest.mark.parametrize("concentrate_scale", [False, True])
+@pytest.mark.parametrize(
+    "case", ["arma_mean", "arima", "sarima", "seasonal_ar", "armax", "missing"]
+)
+def test_forecast_se_r_arima(case, concentrate_scale, r_forecasts):
+    desired = r_forecasts[case]
+    res, forecast = _r_forecast_case(case, desired, concentrate_scale=concentrate_scale)
+    # With differencing both have an approximate diffuse prior, but on states
+    # that are defined differently
+    rtol = 1e-5 if case in ("arima", "sarima") else 1e-10
+    if concentrate_scale:
+        # The estimate of arima maximizes the concentrated likelihood
+        assert_allclose(res.scale, desired["sigma2"][0], rtol=rtol)
+    assert_allclose(res.llf, desired["llf"][0], rtol=rtol)
+    assert_allclose(res.aic, desired["aic"][0], rtol=rtol)
+    if case != "missing":
+        # The sample size of R does not include the missing observations
+        assert_allclose(res.bic, desired["bic"][0], rtol=rtol)
+        assert_allclose(res.hqic, desired["hqic"][0], rtol=rtol)
+    assert_allclose(forecast.predicted_mean, desired["pred"], rtol=2e-8)
+    assert_allclose(forecast.se_mean, desired["se"], rtol=rtol)
+    half_width = norm.ppf(0.9) * desired["se"]
+    assert_allclose(
+        forecast.conf_int(alpha=0.2),
+        np.c_[desired["pred"] - half_width, desired["pred"] + half_width],
+        atol=10 * rtol,
+    )
+
+
+def test_aicc_roots_r(r_forecasts):
+    # aicc of forecast::Arima, moduli of polyroot
+    desired = r_forecasts["arma_mean"]
+    res, _ = _r_forecast_case("arma_mean", desired)
+    assert_allclose(res.aicc, desired["aicc"][0], rtol=1e-10)
+    assert_allclose(np.sort(np.abs(res.arroots)), desired["ar_modulus"], rtol=1e-10)
+    assert_allclose(np.abs(res.maroots), desired["ma_modulus"], rtol=1e-10)
+
+
+@pytest.mark.parametrize("case", ["arma_mean", "seasonal_ar", "armax"])
+def test_residual_diagnostics_r(case, r_forecasts):
+    desired = r_forecasts[case]
+    res, _ = _r_forecast_case(case, desired)
+    actual = res.test_serial_correlation("boxpierce", lags=[8], df_adjust=False)
+    assert_allclose(actual[0, 0, 0], desired["boxpierce"][0], rtol=1e-10)
+    assert_allclose(actual[0, 1, 0], desired["boxpierce_pvalue"][0], rtol=1e-10)
+    actual = res.test_serial_correlation("ljungbox", lags=[8])
+    assert_allclose(actual[0, 0, 0], desired["ljungbox"][0], rtol=1e-10)
+    alternatives = ["increasing", "decreasing", "two-sided"]
+    for use_f, key in [(True, "H_pvalue_f"), (False, "H_pvalue_chi2")]:
+        for alternative, pvalue in zip(alternatives, desired[key], strict=True):
+            stat, actual = res.test_heteroskedasticity(
+                "breakvar", alternative=alternative, use_f=use_f
+            )[0]
+            if alternative == "decreasing":
+                # The test uses the inverse ratio, F(m, m) if H is. That of
+                # the chi-square approximation is not the same as its lower
+                # tail in R, so that p-value is not compared.
+                assert_allclose(stat, 1 / desired["H"][0], rtol=1e-10)
+                if not use_f:
+                    continue
+            else:
+                assert_allclose(stat, desired["H"][0], rtol=1e-10)
+            assert_allclose(actual, pvalue, rtol=1e-9)
+
+
+@pytest.mark.parametrize(
+    "case, params",
+    [
+        ("measurement_error", [0.6, 0.3, -0.4, 1.5, 2]),
+        ("state_regression", [0.5, 0.2, 5]),
+        ("time_varying_regression", [0.5, 0.2, 0.01, 0.02, 4]),
+        ("seasonal_state_regression", [0.5, 0.3, 5]),
+    ],
+)
+def test_state_space_forms_kfas(case, params, r_forecasts):
+    desired = r_forecasts[case]
+    macro, endog, _ = _r_forecast_data()
+    kwargs = {"order": (1, 0, 1)}
+    if case == "measurement_error":
+        kwargs = {"order": (2, 0, 1), "measurement_error": True}
+    else:
+        kwargs["exog"] = macro[["tbilrate", "unemp"]].to_numpy()
+        kwargs["mle_regression"] = False
+        kwargs["time_varying_regression"] = case == "time_varying_regression"
+    if case == "seasonal_state_regression":
+        endog = macro["infl"].to_numpy()
+        kwargs.update(order=(1, 0, 0), seasonal_order=(1, 0, 0, 4))
+    mod = sarimax.SARIMAX(endog, use_exact_diffuse=True, **kwargs)
+    res = mod.smooth(params)
+    d = res.nobs_diffuse
+    assert_equal(d, desired["d"][0])
+    # KFAS leaves out the constant of the loglikelihood in the diffuse periods
+    llf = res.llf + d * 0.5 * np.log(2 * np.pi)
+    assert_allclose(llf, desired["llf"][0], rtol=1e-10)
+    if case == "measurement_error":
+        return
+    # The default approximate diffuse initialization gives the same smoothed
+    # coefficients up to its finite prior variance
+    mod_approx = sarimax.SARIMAX(endog, **kwargs)
+    smoothed_approx = mod_approx.smooth(params).smoothed_state
+    i = mod.state_names.index("beta.x1")
+    nobs = len(desired["beta1"])
+    for j in range(2):
+        beta, var = desired[f"beta{j + 1}"], desired[f"beta_var{j + 1}"]
+        assert_allclose(res.smoothed_state[i + j, :nobs], beta, rtol=1e-9)
+        assert_allclose(res.smoothed_state_cov[i + j, i + j, :nobs], var, rtol=1e-9)
+        assert_allclose(smoothed_approx[i + j, :nobs], beta, atol=1e-5)
+    cov = res.smoothed_state_cov[i, i + 1, :nobs]
+    assert_allclose(cov, desired["beta_cov"], rtol=1e-9)

@@ -19,8 +19,11 @@ from statsmodels.discrete._diagnostics_count import (
     test_poisson_zeros,
 )
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.sm_exceptions import ModelWarning
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import (
+    ModelWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 class CountDiagnostic:
@@ -56,7 +59,7 @@ class CountDiagnostic:
             kwds = {"y_values": np.arange(self.y_max + 1)}
         else:
             kwds = {}
-        return self.results.predict(which="prob", **kwds)
+        return np.asarray(self.results.predict(which="prob", **kwds))
 
     def test_chisquare_prob(self, bin_edges=None, method=None):
         """
@@ -104,8 +107,21 @@ class CountDiagnostic:
 
         Examples
         --------
-        The following call is a test for the probability of zeros
-        `test_chisquare_prob(bin_edges=np.arange(3))`
+        Fit a Poisson model to simulated data:
+
+        >>> import numpy as np
+        >>> import statsmodels.api as sm
+        >>> rng = np.random.default_rng(12345)
+        >>> exog = sm.add_constant(rng.uniform(size=500))
+        >>> endog = rng.poisson(np.exp(exog @ [0.5, 1.0]))
+        >>> res = sm.Poisson(endog, exog).fit(disp=False)
+        >>> dia = res.get_diagnostic()
+
+        The following call is a test for the probability of zeros:
+
+        >>> zeros = dia.test_chisquare_prob(bin_edges=np.arange(3))
+        >>> round(zeros.statistic, 3), round(zeros.pvalue, 3), zeros.df
+        (0.672, 0.412, 1)
 
         `test_chisquare_prob(bin_edges=np.arange(10))` tests the hypothesis
         that the frequencies for counts up to 7 correspond to the estimated
@@ -116,8 +132,12 @@ class CountDiagnostic:
         to the model prediction for those frequencies. Predicted probabilities
         Prob(y_i = k | x) are aggregated over observations ``i``.
 
+        >>> counts = dia.test_chisquare_prob(bin_edges=np.arange(10))
+        >>> round(counts.statistic, 3), round(counts.pvalue, 3), counts.df
+        (7.968, 0.437, 8)
+
         """
-        from statsmodels.tools.validation import string_like
+        from statsmodels.tools._validation import string_like
 
         if method is not None:
             try:
@@ -128,13 +148,13 @@ class CountDiagnostic:
                     "Any other value will raise a ValueError after "
                     "statsmodels 0.18 is released.",
                     FutureWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
         kwds = {}
         if bin_edges is not None:
-            # TODO: verify upper bound, we drop last bin (may be open, inf)
+            # the last bin, which may be open (inf), is dropped in the test
             kwds["y_values"] = np.arange(bin_edges[-2] + 1)
-        probs = self.results.predict(which="prob", **kwds)
+        probs = np.asarray(self.results.predict(which="prob", **kwds))
         res = test_chisquare_prob(
             self.results, probs, bin_edges=bin_edges
         )
@@ -298,7 +318,7 @@ class PoissonDiagnostic(CountDiagnostic):
                Analysis 40 (1): 75-96.
                https://doi.org/10.1016/S0167-9473(01)00104-9.
         """
-        from statsmodels.tools.validation import string_like
+        from statsmodels.tools._validation import string_like
 
         method = string_like(method, "method", options=("prob", "broek"))
         if method == "prob":
@@ -306,7 +326,7 @@ class PoissonDiagnostic(CountDiagnostic):
                 warnings.warn(
                     'exog_infl is only used if method = "broek"',
                     ModelWarning,
-                    stacklevel=2,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             res = test_poisson_zeros(self.results)
         elif method == "broek":
@@ -314,10 +334,12 @@ class PoissonDiagnostic(CountDiagnostic):
                 res = test_poisson_zeroinflation_broek(self.results)
             else:
                 exog_infl = array_like(
-                    exog_infl, "exog_infl", dtype=np.floating, allow_complex=False
+                    exog_infl,
+                    "exog_infl",
+                    dtype=np.floating,
+                    mindim=2,
+                    allow_complex=False,
                 )
-                if exog_infl.ndim == 1:
-                    exog_infl = exog_infl[:, None]
                 res = test_poisson_zeroinflation_jh(self.results, exog_infl=exog_infl)
 
         return res

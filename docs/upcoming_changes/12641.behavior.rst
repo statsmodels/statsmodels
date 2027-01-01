@@ -1,0 +1,5 @@
+- ``fit_regularized`` of ``ZeroInflatedNegativeBinomialP`` and
+  ``ZeroInflatedGeneralizedPoisson`` does not penalize the dispersion
+  parameter if ``alpha`` is a scalar, as documented and like the other count
+  models, so the estimates change. Pass an array with one weight for each
+  parameter to penalize it. :pr:`12641`

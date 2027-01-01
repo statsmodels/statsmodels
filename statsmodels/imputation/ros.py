@@ -18,8 +18,11 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like, match_by_labels
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 def _ros_sort(df, observations, censorship):
@@ -507,7 +510,7 @@ def _do_ros(df, observations, censorship, transform_in, transform_out):
             f"uncensored observation; the imputed values of {n_dropped} of the "
             f"{n_censored} censored observations are NaN.",
             ValueWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     # restore the input order and index, with NaN in the dropped rows
@@ -538,7 +541,8 @@ def impute_ros(
     Parameters
     ----------
     observations : str or array_like
-        Label of the column or the float array of censored observations
+        Label of the column or the float array of censored observations.
+        Missing values (NaN or ``pd.NA``) are not supported.
 
     censorship : str or array_like
         Label of the column or the bool array of the censorship
@@ -546,6 +550,26 @@ def impute_ros(
 
           * True if censored,
           * False if uncensored
+
+        .. versionchanged:: 0.16.0
+
+           A Series ``censorship`` is matched with a Series
+           ``observations`` by their index: the same labels in another
+           order are reordered, other labels raise a ``ValueError``, and a
+           default index is paired by position (see
+           :ref:`labelled_inputs`). pandas aligned them: the same labels in
+           another order gave the observations in sorted label order, and
+           other labels or a default index next to labels raised an error
+           about missing values.
+
+        .. versionchanged:: 0.16.0
+
+           Numbers that are all 0 or 1 are used as bools, 1 for censored,
+           and so are bools of object dtype. Before, substitution scaled
+           the observations labelled 0 and 1 instead of the censored ones,
+           and ROS raised a ``KeyError`` or ``TypeError``. Other numbers
+           and missing values raise a ``ValueError``. The censorship column
+           of the returned DataFrame holds bools.
 
     df : DataFrame, optional
         If `observations` and `censorship` are labels, this is the
@@ -616,9 +640,35 @@ def impute_ros(
        Complex observations give a ``FutureWarning`` before they fail as
        before. They will raise a ``TypeError`` where they enter after
        statsmodels 0.18 is released.
+
+    .. versionchanged:: 0.16.0
+
+       Missing values (NaN or ``pd.NA``) in the observations raise a
+       ``ValueError``. Before, ROS raised an unclear ``IndexError``, and
+       substitution and data without censored observations returned NaN
+       for them, although they counted as observations in the choice
+       between ROS and substitution.
     """
     # process arrays into a dataframe, if necessary
     if df is None:
+        # the censorship is matched with the observations by label, and then
+        # used by position next to a Series of observations, so that the
+        # frame does not align them with a union
+        m = match_by_labels(
+            observations,
+            censorship,
+            names=["observations", "censorship"],
+            func="impute_ros",
+            reference=(
+                observations.index if isinstance(observations, pd.Series) else None
+            ),
+            reference_name="observations.index",
+            always=True,
+        )
+        observations, censorship = m.arrays
+        if isinstance(observations, pd.Series) and isinstance(censorship, pd.Series):
+            # its values with their dtype, another length raises below
+            censorship = censorship.array
         df = pd.DataFrame({"obs": observations, "cen": censorship})
         observations = "obs"
         censorship = "cen"
@@ -628,6 +678,24 @@ def impute_ros(
     df[observations] = array_like(
         df[observations], "observations", dtype=np.floating, allow_complex=False
     )
+    if np.isnan(df[observations]).any():
+        raise ValueError(
+            "observations contains missing values (NaN or pd.NA), which are "
+            "not supported. Remove the observations with missing values first."
+        )
+    # the censorship as bools: 0/1 numbers selected the rows labelled 0 and 1
+    # in substitution and raised in ROS, as did bools of object dtype in ROS
+    if not pd.api.types.is_bool_dtype(df[censorship]):
+        try:
+            cens = df[censorship].to_numpy(dtype=float)
+        except (TypeError, ValueError):
+            cens = None
+        if cens is None or not np.isin(cens, (0.0, 1.0)).all():
+            raise ValueError(
+                "censorship must be bools, or numbers that are all 0 or 1 (1 for "
+                "censored), without missing values."
+            )
+        df[censorship] = cens == 1.0
 
     # basic counts/metrics of the dataset
     N_observations = df.shape[0]

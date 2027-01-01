@@ -178,6 +178,26 @@ def test_get_knots_bsplines_all_knots():
     assert res is all_knots
 
 
+# 20 values with two missing, and the knots of splines::bs(x, df = 6,
+# intercept = TRUE) of R 4.6.2, which leaves out the missing values: the
+# boundary knots are the range of the 18 valid values, and the interior knots
+# their quantiles 1/3 and 2/3
+X_MISSING = [6.05, 5.56, 9.23, np.nan, 4.75, 7.07, 6.89, 4.55, 8.78, 6.05]
+X_MISSING += [5.22, np.nan, 0.08, 5.91, 0.87, 6.07, 1.44, 8.51, 0.75, 8.41]
+R_BS_KNOTS = [0.08] * 4 + [5.0633333333333326, 6.3433333333333319] + [9.23] * 4
+
+
+@pytest.mark.parametrize("spacing", ["quantile", "equal"])
+def test_get_knots_bsplines_missing(spacing):
+    # missing values are left out. The bounds and the knots were NaN.
+    x = np.array(X_MISSING)
+    knots = get_knots_bsplines(x, df=6, degree=3, spacing=spacing)
+    expected = get_knots_bsplines(x[~np.isnan(x)], df=6, degree=3, spacing=spacing)
+    assert_allclose(knots, expected, rtol=1e-15)
+    if spacing == "quantile":
+        assert_allclose(knots, R_BS_KNOTS, rtol=1e-14)
+
+
 @pytest.mark.parametrize(
     "kwds, match",
     [
@@ -368,6 +388,35 @@ def test_bsplines_all_knots():
     assert_allclose(bs.basis, design[:, 1:], rtol=1e-12, atol=1e-15)
 
 
+def test_bsplines_missing():
+    # NaN is a missing value, as in R's splines::bs. The knots of a variable
+    # are those of its valid values, and its basis is NaN only in the rows
+    # where it is NaN. The knots were NaN, and with them the whole basis.
+    rng = np.random.default_rng(12267)
+    x = rng.uniform(0, 10, size=(60, 2))
+    x[[4, 9], 0] = np.nan
+    x[17, 1] = np.nan
+    bs = BSplines(x, df=[6, 5], degree=[3, 2])
+    for j, (df, degree) in enumerate([(6, 3), (5, 2)]):
+        valid = ~np.isnan(x[:, j])
+        expected = BSplines(x[valid, j], df=df, degree=degree)
+        basis = bs.basis[:, bs.mask[j]]
+        assert_equal(np.isnan(basis).any(axis=1), ~valid)
+        assert np.isnan(basis[~valid]).all()
+        assert_allclose(basis[valid], expected.basis, rtol=1e-13)
+        assert_allclose(bs.smoothers[j].knots, expected.smoothers[0].knots, rtol=1e-15)
+        assert_allclose(
+            bs.penalty_matrices[j], expected.penalty_matrices[0], rtol=1e-13
+        )
+    # the first row of splines::bs(x, df = 6, intercept = TRUE) of R 4.6.2,
+    # and its NaN rows; atol for the basis functions that are 0 at x[0]
+    bs = BSplines(np.array(X_MISSING), df=6, degree=3, include_intercept=True)
+    row = [0, 0.00050264715859433065, 0.29060314251560154, 0.66567031699247081]
+    row += [0.043223893333333416, 0]
+    assert_allclose(bs.basis[0], row, rtol=1e-12, atol=1e-15)
+    assert_equal(np.isnan(bs.basis).all(axis=1), np.isnan(X_MISSING))
+
+
 @pytest.mark.parametrize("kind", ["frame", "series", "array"])
 def test_bsplines_variable_names_from_pandas(kind):
     rng = np.random.default_rng(20261214)
@@ -387,6 +436,31 @@ def test_bsplines_variable_names_from_pandas(kind):
     ]
     assert bs.col_names == col_names
     expected = BSplines(np.asarray(x), df=df, degree=degree)
+    assert_allclose(bs.basis, expected.basis, rtol=1e-15)
+
+
+@pytest.mark.parametrize("kind", ["unnamed_series", "int_name_series", "int_frame"])
+def test_bsplines_variable_names_unnamed_and_int_labels(kind):
+    # an unnamed Series gets the name of an ndarray, x0, and integer labels
+    # are used as str, as the same labels given as str. Both raised a
+    # TypeError when the names of the basis columns were created.
+    rng = np.random.default_rng(12267)
+    arr = rng.uniform(size=(40, 2))
+    if kind == "unnamed_series":
+        x, x_expected, names = pd.Series(arr[:, 0]), arr[:, 0], ["x0"]
+    elif kind == "int_name_series":
+        # a column of a DataFrame with integer labels
+        x, x_expected = pd.DataFrame(arr)[1], pd.Series(arr[:, 1], name="1")
+        names = ["1"]
+    else:
+        x, x_expected = pd.DataFrame(arr), pd.DataFrame(arr, columns=["0", "1"])
+        names = ["0", "1"]
+    df = [5, 6][: len(names)]
+    degree = [3] * len(names)
+    bs = BSplines(x, df=df, degree=degree)
+    expected = BSplines(x_expected, df=df, degree=degree)
+    assert bs.variable_names == names
+    assert bs.col_names == expected.col_names
     assert_allclose(bs.basis, expected.basis, rtol=1e-15)
 
 

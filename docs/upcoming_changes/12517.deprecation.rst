@@ -1,0 +1,6 @@
+- The statistic of ``leybourne`` with ``method="mle"`` depends on the units and
+  the level of the data. The new keyword ``rescale=True`` fits the ARIMA model
+  to the data less the first value, divided by the standard deviation of the
+  differences, and the statistic does not depend on them. If ``rescale`` is not
+  given, the result is unchanged with a ``FutureWarning``, and the default will
+  change to True after statsmodels 0.18 is released. :pr:`12517`

@@ -1,5 +1,5 @@
 """
-Univariate lowess function, like in R.
+Univariate lowess function.
 
 References
 ----------
@@ -13,6 +13,8 @@ import warnings
 
 import numpy as np
 from numpy.linalg import lstsq
+
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def lowess(endog, exog, frac=2.0 / 3, it=3):
@@ -96,16 +98,17 @@ def lowess(endog, exog, frac=2.0 / 3, it=3):
     >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> lowess = sm.nonparametric.lowess
-    >>> x = np.random.uniform(low=-2*np.pi, high=2*np.pi, size=500)
-    >>> y = np.sin(x) + np.random.normal(size=len(x))
+    >>> rng = np.random.default_rng(12345)
+    >>> x = rng.uniform(low=-2*np.pi, high=2*np.pi, size=500)
+    >>> y = np.sin(x) + rng.normal(size=len(x))
     >>> z = lowess(y, x)
     >>> w = lowess(y, x, frac=1./3)
 
     This gives a similar comparison for when it is 0 vs not.
 
     >>> from scipy import stats
-    >>> x = np.random.uniform(low=-2*np.pi, high=2*np.pi, size=500)
-    >>> y = np.sin(x) + stats.cauchy.rvs(size=len(x))
+    >>> x = rng.uniform(low=-2*np.pi, high=2*np.pi, size=500)
+    >>> y = np.sin(x) + stats.cauchy.rvs(size=len(x), random_state=rng)
     >>> z = lowess(y, x, frac= 1./3, it=0)
     >>> w = lowess(y, x, frac=1./3)
     """
@@ -119,7 +122,7 @@ def lowess(endog, exog, frac=2.0 / 3, it=3):
         "function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     x = exog
 

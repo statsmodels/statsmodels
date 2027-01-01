@@ -3,9 +3,9 @@ Tests for Results.predict
 """
 
 from statsmodels.compat.pandas import testing as pdt
-from statsmodels.compat.pytest import pytest_warns
 
 from io import BytesIO
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -14,6 +14,7 @@ import pytest
 from scipy import stats
 from scipy.special import expit
 
+from statsmodels.base._prediction_inference import get_prediction_monotonic
 from statsmodels.discrete.discrete_model import MNLogit, NegativeBinomial, Poisson
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
@@ -151,11 +152,7 @@ def test_get_prediction_mean_after_remove_data(model_class, formula):
     result.remove_data()
     assert result.model.exog is None
 
-    # NegativeBinomial has no link, and the endpoint transformation of its
-    # mean warns that it uses the log link
-    warn = UserWarning if model_class is NegativeBinomial else None
-    with pytest_warns(warn):
-        frame = result.get_prediction(exog, which="mean").summary_frame()
+    frame = result.get_prediction(exog, which="mean").summary_frame()
 
     # delta method with the parameters of exog, without alpha of
     # NegativeBinomial, and the endpoint confidence interval
@@ -255,6 +252,43 @@ def test_get_prediction_glm_mean(cpunish_poisson, use_t):
     labels = ["x", "y", "z"]
     frame = res.get_prediction(new.values, row_labels=labels).summary_frame()
     assert_equal(list(frame.index), labels)
+
+
+@pytest.mark.parametrize(
+    "family, inverse",
+    [
+        (families.Gamma(), lambda z: 1 / z),
+        (families.InverseGaussian(), lambda z: 1 / np.sqrt(z)),
+        (families.Binomial(families.links.LogC()), lambda z: 1 - np.exp(z)),
+    ],
+    ids=["inverse", "inverse_squared", "logc"],
+)
+def test_get_prediction_decreasing_link(family, inverse):
+    # the lower and the upper limit were interchanged
+    rng = np.random.default_rng(65432)
+    x = rng.uniform(size=400)
+    exog = np.column_stack([np.ones(400), x])
+    if isinstance(family, families.Binomial):
+        mean = 1 - np.exp(-0.5 - 0.6 * x)
+        endog = (rng.uniform(size=400) < mean).astype(float)
+    else:
+        mean = inverse(0.5 + 0.5 * x)
+        endog = rng.gamma(20, mean / 20)
+    res = GLM(endog, exog, family=family).fit()
+
+    exog_new = exog[:5]
+    linpred = exog_new @ res.params
+    se = np.sqrt(np.diag(exog_new @ res.cov_params() @ exog_new.T))
+    q = stats.norm.ppf(0.975)
+    expected = np.column_stack([inverse(linpred + q * se), inverse(linpred - q * se)])
+    assert np.all(expected[:, 0] < expected[:, 1])
+
+    pred = res.get_prediction(exog_new)
+    assert_allclose(pred.conf_int(), expected, rtol=1e-10)
+    frame = pred.summary_frame()
+    assert_allclose(frame[["mean_ci_lower", "mean_ci_upper"]], expected, rtol=1e-10)
+    pred = get_prediction_monotonic(res, exog_new)
+    assert_allclose(pred.conf_int(), expected, rtol=1e-10)
 
 
 def test_get_prediction_glm_identity_link():
@@ -639,3 +673,49 @@ class TestPredictGLM(CheckPredictReturns):
         fitted_nan = fitted.copy()
         fitted_nan.iloc[0] = np.nan
         assert_allclose(pred.values, fitted_nan.values, rtol=1e-13)
+
+
+@pytest.mark.parametrize("which", [None, "mean"])
+@pytest.mark.parametrize(
+    "family",
+    [families.Gamma, families.InverseGaussian],
+)
+def test_get_prediction_inverse_links_no_warning(family, which):
+    # The check for a linear link evaluated the inverse link at 0, which warned
+    # "divide by zero encountered in power"
+    rng = np.random.default_rng(34567)
+    exog = np.column_stack([np.ones(100), rng.uniform(0.5, 1.5, size=100)])
+    endog = rng.gamma(5.0, 0.2 / (exog @ [0.5, 0.5]))
+    res = GLM(endog, exog, family=family()).fit()
+    kwds = {} if which is None else {"which": which}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        frame = res.get_prediction(exog[:3], **kwds).summary_frame()
+    linpred = exog[:3] @ res.params
+    se = np.sqrt((exog[:3] @ res.cov_params() * exog[:3]).sum(1))
+    q = stats.norm.isf(0.025)
+    ends = res.model.family.link.inverse(
+        np.column_stack([linpred - q * se, linpred + q * se])
+    )
+    # the confidence interval is in the last two columns, the inverse link is
+    # decreasing so that the order of the limits is not used
+    assert_allclose(np.sort(frame.iloc[:, -2:]), np.sort(ends), rtol=1e-10)
+
+
+@pytest.mark.parametrize("weights", [None, np.array([1.0, 2.0, 0.5])])
+@pytest.mark.parametrize("model", ["glm", "poisson"])
+def test_get_prediction_linear_average(cpunish_poisson, model, weights):
+    # the average of w * x'b is xbar'b with xbar the average of w * x
+    endog, exog, new = cpunish_poisson
+    if model == "glm":
+        res = GLM(endog, exog, family=families.Poisson()).fit()
+    else:
+        start = GLM(endog, exog, family=families.Poisson()).fit().params
+        res = Poisson(endog, exog).fit(start_params=start, disp=0)
+    w = np.ones(3) if weights is None else weights
+    xbar = np.mean(w[:, None] * new.to_numpy(), axis=0)
+    pred = res.get_prediction(new, which="linear", average=True, agg_weights=weights)
+    assert_allclose(pred.predicted, [xbar @ np.asarray(res.params)], rtol=1e-10)
+    # the delta method uses numerical derivatives
+    cov = np.asarray(res.cov_params())
+    assert_allclose(pred.se, [np.sqrt(xbar @ cov @ xbar)], rtol=1e-6)

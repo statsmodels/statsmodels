@@ -789,6 +789,56 @@ def test_compare_clm(link, distr):
     assert_equal(table.values[3], np.r_[res2.pred_table.sum(0), ds.nobs])
 
 
+@pytest.mark.parametrize(
+    "link, distr",
+    [("logit", "logit"), ("probit", "probit"), ("cloglog", stats.gumbel_l)],
+)
+def test_compare_r_robust(link, distr):
+    # three levels: robust covariances from R sandwich for ordinal::clm,
+    # residuals from PResiduals, see results/generate_results_ordinal.R
+    path = Path(__file__).resolve().parent / "results" / "results_ordinal_robust.csv"
+    table = pd.read_csv(path)
+    res2 = table[table["link"] == link].groupby("stat")["value"].apply(np.asarray)
+    data = ds.df
+    exog = data[["pared", "public", "gpa"]]
+    kwds = {"method": "bfgs", "gtol": 1e-8, "disp": False}
+    mod = OrderedModel(data["apply"], exog, distr=distr)
+
+    nobs = len(exog)
+    cov_types = {
+        "nonrobust": ("nonrobust", None),
+        "HC0": ("HC0", None),
+        "HC0_scaled": ("HC0", {"scaling_factor": nobs / (nobs - 1)}),
+        # both use the correction G / (G - 1) * (n - 1) / (n - k)
+        "cluster": ("cluster", {"groups": np.arange(nobs) // 10}),
+        "HAC": ("HAC", {"maxlags": 3}),
+    }
+    for name, (cov_type, cov_kwds) in cov_types.items():
+        res = mod.fit(cov_type=cov_type, cov_kwds=cov_kwds, **kwds)
+        # limited by the optimizer and the numerical Hessian
+        assert_allclose(res.params, res2["params"], rtol=2e-6)
+        assert_allclose(res.bse, res2[name], rtol=1e-4, err_msg=name)
+
+    assert_allclose(res.aic, res2["aic"], rtol=1e-10)
+    assert_allclose(res.bic, res2["bic"], rtol=1e-10)
+
+    resid = np.asarray(res.resid_prob)
+    # rtol for the values, some residuals are close to 0
+    assert_allclose(resid[:20], res2["resid_prob"], rtol=1e-5, atol=1e-7)
+    stats_prob = [resid.mean(), resid.min(), resid.max(), resid.var(ddof=1)]
+    # the mean is about 1e-6
+    assert_allclose(stats_prob, res2["resid_prob_stats"], rtol=1e-6, atol=1e-7)
+
+    # the offset is added to the linear predictor as in clm
+    mod = OrderedModel(
+        data["apply"], exog[["pared", "public"]], offset=0.5 * exog["gpa"], distr=distr
+    )
+    res = mod.fit(**kwds)
+    assert_allclose(res.params, res2["params_offset"], rtol=5e-6)
+    assert_allclose(res.bse, res2["bse_offset"], rtol=2e-5)
+    assert_allclose(res.llf, res2["llf_offset"], rtol=1e-10)
+
+
 class _LogisticNotScipy:
     # has the methods that OrderedModel uses, but is not a scipy distribution
     name = "logistic_not_scipy"
@@ -1387,3 +1437,53 @@ def test_margeff_raises():
     marg = _ucla_results_polr("logit").get_margeff(at="all")
     with pytest.raises(ValueError, match="Only margeff are available"):
         marg.summary_frame()
+
+
+@pytest.mark.parametrize("distr", ["probit", "logit"])
+def test_rank_deficient_predictors(distr):
+    # GH 8730: only the sum of the slopes on identical columns is identified.
+    x = np.arange(12.0)
+    y = np.array([0, 1, 2, 0, 2, 1, 0, 2, 1, 1, 2, 0])
+    with pytest.warns(SpecificationWarning, match="rank deficient"):
+        model = OrderedModel(y, np.column_stack((x, x)), distr=distr)
+    assert model.df_model == 2
+    assert model.df_resid == len(y) - 4
+    with pytest.warns(SpecificationWarning, match="rank deficient"):
+        OrderedModel(y, pd.DataFrame({"x": x, "duplicate": x}), distr=distr)
+    with pytest.warns(SpecificationWarning, match="rank deficient"):
+        OrderedModel(y, np.column_stack((x, x)), distr=distr, hasconst=False)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", SpecificationWarning)
+        OrderedModel(y, np.column_stack((x, x**2)), distr=distr)
+        OrderedModel(y, None, offset=x, distr=distr)
+
+
+def test_rank_deficient_formula_warning_location():
+    x = np.arange(12.0)
+    data = pd.DataFrame({"y": np.arange(12) % 3, "x": x, "duplicate": x})
+    with pytest.warns(SpecificationWarning, match="rank deficient") as caught:
+        OrderedModel.from_formula("y ~ x + duplicate", data)
+    assert Path(caught[0].filename).resolve() == Path(__file__).resolve()
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_average_prediction_r(weighted):
+    # average probabilities by the delta method, avg_predictions of
+    # marginaleffects for ordinal::clm, see
+    # othermod/tests/results/generate_results_betareg_inference.R
+    path = Path(__file__).parent / "results"
+    data = pd.read_csv(path / "ologit_ucla.csv")
+    ref = pd.read_csv(path / "results_ordinal_prediction.csv")
+    ref = ref.loc[ref["case"] == ("weighted" if weighted else "average"), "value"]
+    predicted, se, lower, upper = ref.to_numpy().reshape(4, 3)
+    endog = pd.Categorical(data["apply"], categories=_UCLA_LEVELS, ordered=True)
+    model = OrderedModel(pd.Series(endog), data[_UCLA_VARS], distr="logit")
+    res = model.fit(method="bfgs", disp=0, gtol=1e-8)
+    # agg_weights are not normalized, those of marginaleffects are
+    weights = (data["gpa"] / data["gpa"].mean()).to_numpy() if weighted else None
+    pred = res.get_prediction(which="prob", average=True, agg_weights=weights)
+    assert_allclose(pred.predicted, predicted, rtol=1e-6)
+    # rtol: numerical derivatives of marginaleffects
+    assert_allclose(pred.se, se, rtol=1e-5)
+    assert_allclose(pred.conf_int(), np.column_stack((lower, upper)), rtol=1e-5)

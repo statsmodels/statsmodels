@@ -28,13 +28,13 @@ from scipy.special import gamma as sps_gamma, gammaln as sps_gammaln
 from scipy.stats import chi
 
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # mvstdnormcdf was importable from this module
 from .extras import _mvstdnormcdf, mvstdnormcdf  # noqa: F401
 
 
-def _deprecated(name, replacement=None, stacklevel=3):
-    # stacklevel 3: the caller of the deprecated function (4 when decorated)
+def _deprecated(name, replacement=None):
     if replacement is None:
         msg = (
             f"statsmodels.sandbox.distributions.multivariate.{name} is not used "
@@ -47,7 +47,7 @@ def _deprecated(name, replacement=None, stacklevel=3):
             "deprecated and will be removed in statsmodels 0.18.0. "
             f"Use {replacement} instead."
         )
-    warnings.warn(msg, FutureWarning, stacklevel=stacklevel)
+    warnings.warn(msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
 
 
 def chi2_pdf(x, df):
@@ -115,8 +115,7 @@ def funbgh(s, a, b, R, df):
 
        ``funbgh`` is not used by statsmodels and is deprecated. It will be
        removed in statsmodels 0.18.0. It is known to scale the
-       limits by ``sqrt(df + 0.5)`` instead of ``sqrt(df)`` and to raise
-       ImportError with SciPy >= 1.16.
+       limits by ``sqrt(df + 0.5)`` instead of ``sqrt(df)``.
     """
     _deprecated("funbgh")
     sqrt_df = np.sqrt(df + 0.5)
@@ -136,8 +135,7 @@ def funbgh2(s, a, b, R, df):
     .. deprecated:: 0.16.0
 
        ``funbgh2`` is not used by statsmodels and is deprecated. It will be
-       removed in statsmodels 0.18.0. It is known to raise
-       ImportError with SciPy >= 1.16.
+       removed in statsmodels 0.18.0.
     """
     _deprecated("funbgh2")
     return _funbgh2(s, a, b, R, df)
@@ -181,8 +179,11 @@ def mvstdtprob(a, b, R, df, ieps=1e-5, quadkwds=None):
 
        ``mvstdtprob`` is deprecated and will be removed in statsmodels
        0.18.0. Use ``scipy.stats.multivariate_t.cdf`` with
-       ``lower_limit`` and a positive definite shape matrix instead. It is
-       known to raise ImportError with SciPy >= 1.16.
+       ``lower_limit`` and a positive definite shape matrix instead.
+
+    .. versionchanged:: 0.16.0
+
+       SciPy 1.16 and newer are supported. It raised an ImportError.
 
     Parameters
     ----------
@@ -265,7 +266,7 @@ def multivariate_t_rvs(m, S, df=np.inf, n=1, rng=None):
 
 
     """
-    _deprecated("multivariate_t_rvs", "scipy.stats.multivariate_t.rvs", stacklevel=4)
+    _deprecated("multivariate_t_rvs", "scipy.stats.multivariate_t.rvs")
     return _multivariate_t_rvs(m, S, df=df, n=n, rng=rng)
 
 

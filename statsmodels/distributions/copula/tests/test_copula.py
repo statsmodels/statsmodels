@@ -8,6 +8,8 @@ License: BSD-3
 
 from statsmodels.compat.pytest import pytest_warns
 
+import json
+from pathlib import Path
 from unittest import mock
 import warnings
 
@@ -16,6 +18,7 @@ from numpy.testing import assert_allclose, assert_array_almost_equal
 import pytest
 from scipy import stats
 
+from statsmodels.datasets import macrodata
 from statsmodels.distributions.copula.archimedean import (
     ArchimedeanCopula,
     ClaytonCopula,
@@ -45,6 +48,11 @@ from statsmodels.distributions.tools import (
 from statsmodels.tools.numdiff import approx_fprime_cs, approx_hess
 
 uniform = stats.uniform
+
+# see results/generate_results_copula.R
+RESULTS_R = json.loads(
+    (Path(__file__).parent / "results" / "results_copula_r.json").read_text()
+)
 
 
 ev_list = [
@@ -283,17 +291,8 @@ def check_cop_rvs(cop, rvs=None, nobs=2000, k=10, use_pdf=True, rng=None):
 
     freq = freq.ravel()
     count_pdf = count_pdf.ravel()
-    mask = count_pdf < 2
-    if mask.sum() > 5:
-        cp = count_pdf[mask]
-        cp = np.concatenate([cp, [nobs - cp.sum()]])
-        fr = freq[mask]
-        cp = np.concatenate([fr, [nobs - fr.sum()]])
-    else:
-        fr = freq.ravel()
-        cp = count_pdf.ravel()
 
-    chi2_test = stats.chisquare(freq.ravel(), count_pdf.ravel())
+    chi2_test = stats.chisquare(freq, count_pdf)
     return chi2_test, rvs
 
 
@@ -1087,7 +1086,7 @@ def test_archimedean_cdf_pdf_r(copula, cdf, pdf):
     assert_allclose(copula.pdf(u_ref), pdf, rtol=1e-11)
 
 
-@pytest.mark.parametrize("copula, cdf, pdf", arch_ref_pos)
+@pytest.mark.parametrize("copula, cdf, pdf", arch_ref_all)
 def test_archimedean_logpdf_r(copula, cdf, pdf):
     assert_allclose(copula.logpdf(u_ref), np.log(pdf), rtol=1e-11)
 
@@ -1424,6 +1423,103 @@ def test_archimedean_dimension_mismatch(cls, method):
     assert_allclose(res, expected, rtol=1e-13)
 
 
+# theta: cdf, pdf and conditional cdf of the second component
+FRANK_PRECISION = {
+    -40: (
+        [
+            0.017328679462469792,
+            0.80000000000000031,
+            0.70000000000001696,
+            5.1511238009698572e-11,
+            0.052766602665899529,
+        ],
+        [
+            10.000000041223073,
+            5.0656662196375467e-13,
+            2.7657600427723278e-11,
+            8.2446144557790075e-8,
+            4.3385979409666578,
+        ],
+        [
+            0.5,
+            0.99999999999998757,
+            0.99999999999930879,
+            2.0611409540261318e-9,
+            0.87884252177532468,
+        ],
+    ),
+    -5: (
+        [
+            0.12285148925347914,
+            0.80057015224212972,
+            0.70150663980576442,
+            0.0079562980855426444,
+            0.081659046830833145,
+        ],
+        [
+            1.47356372458463,
+            0.091675247934184574,
+            0.14973806627095606,
+            0.38160687666040176,
+            2.8565316913090516,
+        ],
+        [
+            0.5,
+            0.99276512460320559,
+            0.98092635223899498,
+            0.061698034773209277,
+            0.33814292620908403,
+        ],
+    ),
+    25: (
+        [
+            0.47227426184345131,
+            0.87395045363497926,
+            0.79709426207777084,
+            0.19686486106665648,
+            0.099999999984529805,
+        ],
+        [
+            6.2500465833382509,
+            6.7964370160245335,
+            1.7746246375666514,
+            1.7543858948445129,
+            1.4763259986145605e-8,
+        ],
+        [
+            0.5,
+            0.52139954023068131,
+            0.07633349470163718,
+            0.92410302864172202,
+            5.420567126295864e-10,
+        ],
+    ),
+    100: (
+        [
+            0.49306852819440055,
+            0.89306875519662584,
+            0.79999954603161843,
+            0.19999954601100877,
+            0.1,
+        ],
+        [
+            25.0,
+            25.001135036891862,
+            0.0045395807923078643,
+            0.0045395807735960167,
+            1.2160992992528256e-35,
+        ],
+        [
+            0.5,
+            0.50001135024009067,
+            4.5397868796002128e-5,
+            0.99995460213129756,
+            1.2160440884300553e-37,
+        ],
+    ),
+}
+
+
 class TestFrankConditional:
     # R: cCopula(cbind(c(0.3, 0.6, 0.9), c(0.2, 0.7, 0.4)),
     #            copula = frankCopula(2), indices = 2)
@@ -1458,6 +1554,48 @@ class TestFrankConditional:
         ppfc = FrankCopula().ppfcond_2g1(cdfc[:, None], self.u[:, :1], args=(theta,))
         assert_allclose(ppfc[:, 0], self.u[:, 1], rtol=1e-11)
 
+    @pytest.mark.parametrize("theta", [-40, -5, 25, 100])
+    def test_precision(self, theta):
+        # closed forms evaluated with 80 digits (mpmath 1.3), the terms of the
+        # textbook formulas cancel for large theta
+        u = np.array([[0.5, 0.5], [0.9, 0.9], [0.9, 0.8], [0.2, 0.3], [0.95, 0.1]])
+        cdf, pdf, cdfc = FRANK_PRECISION[theta]
+        cop = FrankCopula(theta=theta)
+        assert_allclose(cop.cdf(u), cdf, rtol=1e-11)
+        assert_allclose(cop.pdf(u), pdf, rtol=1e-11)
+        assert_allclose(cop.logpdf(u), np.log(pdf), rtol=1e-11)
+        assert_allclose(cop.cdfcond_2g1(u), cdfc, rtol=1e-11)
+        # without the points where the conditional cdf is close to 1, rounding
+        # it changes the quantile
+        mask = np.array(cdfc) < 0.999
+        ppfc = cop.ppfcond_2g1(np.array(cdfc)[mask, None], u[mask, :1])
+        assert_allclose(ppfc[:, 0], u[mask, 1], rtol=1e-11)
+
+    @pytest.mark.parametrize(
+        "theta, expected", [(25, 0.78784457958530161), (60, 0.79915109857677406)]
+    )
+    def test_precision_trivariate_cdf(self, theta, expected):
+        # closed form evaluated with 80 digits (mpmath 1.3)
+        cop = FrankCopula(theta=theta, k_dim=3)
+        assert_allclose(cop.cdf([0.9, 0.8, 0.85]), expected, rtol=1e-12)
+
+    @pytest.mark.parametrize("theta", [-40, 2, 40])
+    def test_boundary(self, theta):
+        # C(0, v) = 0, C(1, v) = v, and the quantiles for q = 0 and q = 1
+        cop = FrankCopula(theta=theta)
+        v = np.array([0.0, 0.2, 0.7, 1.0])
+        # C(0, v) is zero up to rounding, scale of the cdf is 1
+        assert_allclose(
+            cop.cdf(np.column_stack([np.zeros(4), v])), np.zeros(4), atol=1e-14
+        )
+        # v = 0, expected value zero as above
+        assert_allclose(
+            cop.cdf(np.column_stack([np.ones(4), v])), v, rtol=1e-12, atol=1e-14
+        )
+        assert_allclose(
+            cop.ppfcond_2g1([[0.0], [1.0]], [[0.3], [0.3]]), [[0], [1]], atol=1e-14
+        )
+
     def test_not_bivariate(self):
         cop = FrankCopula(theta=2, k_dim=3)
         with pytest.raises(NotImplementedError, match="bivariate"):
@@ -1491,10 +1629,6 @@ class CheckCopula:
     )
     pdf_u = None
     cdf_u = None
-
-    def _est_visualization(self):
-        sample = self.copula.rvs(10000)
-        assert sample.shape == (10000, 2)
         # h = sns.jointplot(sample[:, 0], sample[:, 1], kind='hex')
         # h.set_axis_labels('X1', 'X2', fontsize=16)
 
@@ -1558,7 +1692,7 @@ class CheckModernCopula(CheckCopula):
         assert isinstance(rvs, np.ndarray)
         assert np.issubdtype(rvs.dtype, np.float64)
 
-    @pytest.mark.parametrize("seed", ["random_state", "generator", "qmc", 0])
+    @pytest.mark.parametrize("seed", ["random_state", "generator", 0])
     def test_seed(self, seed):
         if seed == "random_state":
             seed1 = np.random.RandomState(0)
@@ -1566,13 +1700,6 @@ class CheckModernCopula(CheckCopula):
         elif seed == "generator":
             seed1 = np.random.default_rng(0)
             seed2 = 0
-        elif seed == "qmc":
-            if not hasattr(stats, "qmc"):
-                pytest.skip("QMC not available")
-            else:
-                pytest.xfail("QMC not working")
-            seed1 = stats.qmc.Halton(2)
-            seed2 = stats.qmc.Halton(2)
         else:
             seed1 = 0
             seed2 = np.random.default_rng(0)
@@ -1691,6 +1818,55 @@ def test_copula_fit_corr_param_average_tau(k_dim):
     ]
     res = _TauCopula(k_dim=k_dim).fit_corr_param(data)
     assert_allclose(res, np.mean(taus), rtol=1e-12)
+
+
+def _macro_growth():
+    data = macrodata.load_pandas().data[["realcons", "realinv", "realgdp"]]
+    return 100 * np.diff(np.log(data.to_numpy()), axis=0)
+
+
+COPULAS = {
+    "clayton": ClaytonCopula,
+    "frank": FrankCopula,
+    "gumbel": GumbelCopula,
+    "gaussian": GaussianCopula,
+}
+
+
+@pytest.mark.parametrize("name", RESULTS_R["fit_2d"])
+def test_fit_corr_param_r(name):
+    # R copula: fitCopula, method="itau"
+    res = COPULAS[name]().fit_corr_param(_macro_growth()[:, :2])
+    # tau is inverted numerically for Frank
+    assert_allclose(res, RESULTS_R["fit_2d"][name], rtol=1e-8)
+
+
+@pytest.mark.parametrize("name", RESULTS_R["fit_2d_negative"])
+def test_fit_corr_param_negative_r(name):
+    # real gdp growth and change of the unemployment rate, which has ties
+    unemp = macrodata.load_pandas().data["unemp"].to_numpy()
+    data = np.column_stack([_macro_growth()[:, 2], np.diff(unemp)])
+    res = COPULAS[name]().fit_corr_param(data)
+    assert_allclose(res, RESULTS_R["fit_2d_negative"][name], rtol=1e-8)
+
+
+@pytest.mark.parametrize("name", RESULTS_R["fit_3d"])
+def test_fit_corr_param_3d_r(name):
+    # R copula: etau, method="tau.mean"
+    res = COPULAS[name](k_dim=3).fit_corr_param(_macro_growth())
+    # etau inverts tau numerically for Frank with a tolerance of 1.2e-4
+    rtol = 1e-4 if name == "frank" else 1e-10
+    assert_allclose(res, RESULTS_R["fit_3d"][name], rtol=rtol)
+
+
+@pytest.mark.parametrize("name", RESULTS_R["fit_3d_mean_theta"])
+def test_fit_corr_param_3d_mean_theta_r(name):
+    # fitCopula in R averages the parameters of the pairs, fit_corr_param uses
+    # the parameter at the average tau for Archimedean copulas
+    data = _macro_growth()
+    pairs = [(0, 1), (0, 2), (1, 2)]
+    theta = [COPULAS[name]().fit_corr_param(data[:, pair]) for pair in pairs]
+    assert_allclose(np.mean(theta), RESULTS_R["fit_3d_mean_theta"][name], rtol=1e-7)
 
 
 class CheckRvsDim:
@@ -1828,7 +2004,8 @@ class TestStudentTCopula(CheckModernCopula):
     ]
 
     def test_cdf(self):
-        pytest.skip("Not implemented.")
+        with pytest.raises(NotImplementedError):
+            self.copula.cdf(self.u)
 
     def test_rvs(self):
         super().test_rvs()
@@ -2817,6 +2994,15 @@ def test_student_t_copula_spearmans_rho_reference(corr, df, expected):
     assert_allclose(copula.spearmans_rho(mat), expected, rtol=0, atol=1e-5)
 
 
+@pytest.mark.parametrize("res", RESULTS_R["spearman_t"])
+def test_student_t_copula_spearmans_rho_r(res):
+    # cubature of the conditional t copula, cCopula of R copula
+    copula = StudentTCopula(corr=res["corr"], df=res["df"])
+    # documented accuracy, the error is largest for df = 1
+    atol = 1e-5 if res["df"] < 2 else 1e-6
+    assert_allclose(copula.spearmans_rho(), res["rho"], rtol=0, atol=atol)
+
+
 def test_student_t_copula_spearmans_rho_not_gaussian():
     # the Gaussian formula 6 / pi * arcsin(corr / 2) = 0.48258 is not correct
     # for a small number of degrees of freedom
@@ -2935,6 +3121,19 @@ def test_rvs_kernel_default_kernel_distribution():
     assert_allclose(krvs.mean(axis=0), x / (1 + bw), atol=0.02)
 
 
+def test_rvs_kernel_empirical_beta_copula_r():
+    # R copula: C.n with smoothing="beta". The draws are from the empirical beta
+    # copula if the sample is ranks / n and the bandwidth is 1 / n
+    n, size = 30, 100_000
+    sample = stats.rankdata(_macro_growth()[:n, :2], axis=0) / n
+    krvs = rvs_kernel(sample, size, bw=1 / n, rng=np.random.default_rng(1))
+    x = np.array(RESULTS_R["empirical_beta"]["x"])
+    cdf = np.array(RESULTS_R["empirical_beta"]["cdf"])
+    freq = np.all(krvs[:, None] <= x, axis=-1).mean(0)
+    # four standard errors of the simulated frequencies, at most 0.0063
+    assert np.all(np.abs(freq - cdf) < 4 * np.sqrt(cdf * (1 - cdf) / size))
+
+
 def test_rvs_kernel_small_bandwidth_stays_near_source():
     # for a very small bandwidth the Beta-kernel perturbation concentrates
     # tightly around the resampled source point: the mean of
@@ -2992,3 +3191,28 @@ def test_plot_scatter_deprecated_random_state(close_figures):
         _, sample = copula.plot_scatter(nobs=100, random_state=np.random.default_rng(3))
     _, desired = copula.plot_scatter(nobs=100, rng=np.random.default_rng(3))
     assert_allclose(sample, desired)
+
+
+@pytest.mark.parametrize(
+    "cop, args",
+    [
+        (ClaytonCopula(-0.5), ()),
+        (ClaytonCopula(), (-0.8,)),
+        (FrankCopula(-4.0), ()),
+        (FrankCopula(), (-20.0,)),
+    ],
+    ids=["clayton", "clayton-args", "frank", "frank-args"],
+)
+def test_rvs_negative_theta(cop, args):
+    nobs = 20000
+    u = cop.rvs(nobs, args=args, rng=4859)
+    assert u.shape == (nobs, 2)
+    for i in range(2):
+        assert stats.kstest(u[:, i], "uniform").pvalue > 1e-3
+    theta = args[0] if args else cop.theta
+    # atol: about four standard errors
+    tau = stats.kendalltau(u[:, 0], u[:, 1])[0]
+    assert_allclose(tau, cop.tau(theta), rtol=0, atol=0.02)
+    points = np.array([[0.3, 0.3], [0.6, 0.6], [0.3, 0.8], [0.8, 0.3]])
+    freq = [(u <= point).all(1).mean() for point in points]
+    assert_allclose(freq, cop.cdf(points, args=args), rtol=0, atol=0.015)

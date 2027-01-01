@@ -1,0 +1,13 @@
+- Models warn with ``LabelMatchingWarning`` when a pandas input with one row
+  for each observation is in another order than ``endog`` or has other labels:
+  ``weights`` of ``WLS``, ``sigma`` of ``GLS``, ``offset``, ``exposure``,
+  ``freq_weights`` and ``var_weights`` of ``GLM``, ``offset`` and ``exposure``
+  of the count models, ``exog_infl`` of the zero-inflated models, ``groups``,
+  ``time``, ``offset``, ``exposure`` and ``weights`` of ``GEE``, ``OrdinalGEE``
+  and ``NominalGEE``, ``groups`` and ``exog_re`` of ``MixedLM``, ``status``,
+  ``entry``, ``strata``, ``offset`` and ``weights`` of ``PHReg``, ``groups``
+  and ``offset`` of the conditional models, ``exog_precision`` of
+  ``BetaModel``, ``instrument`` of ``IV2SLS``, ``treatment`` of
+  ``TreatmentEffect``, and ``groups`` and ``time`` in the ``cov_kwds`` of
+  ``fit``. After statsmodels 0.18 is released they will be matched to the index
+  of ``endog``. :pr:`12431`

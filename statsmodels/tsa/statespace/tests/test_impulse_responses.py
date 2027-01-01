@@ -432,7 +432,6 @@ def test_varmax():
     assert_allclose(response1, response2)
 
     # VARMA(2, 2) + trend + exog
-    # TODO: This is just a smoke test
     rs = np.random.RandomState(2867613)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -444,7 +443,27 @@ def test_varmax():
             enforce_stationarity=False,
             enforce_invertibility=False,
         )
-    mod.impulse_responses(mod.start_params, steps)
+    ar1 = np.array([[0.5, 0.1], [-0.2, 0.3]])
+    ar2 = np.array([[0.1, -0.15], [0.05, 0.2]])
+    ma1 = np.array([[0.4, -0.3], [0.2, 0.1]])
+    ma2 = np.array([[-0.1, 0.25], [0.15, -0.2]])
+    values = dict.fromkeys(mod.param_names, 1.0)
+    values["sqrt.cov.y1.y2"] = 0.3
+    for i, eq in enumerate(["y1", "y2"]):
+        for j, var in enumerate(["y1", "y2"]):
+            values[f"L1.{var}.{eq}"] = ar1[i, j]
+            values[f"L2.{var}.{eq}"] = ar2[i, j]
+            values[f"L1.e({var}).{eq}"] = ma1[i, j]
+            values[f"L2.e({var}).{eq}"] = ma2[i, j]
+    params = [values[name] for name in mod.param_names]
+    # MA(inf) representation of the VARMA(2, 2), trend and exog do not enter
+    psi = [np.eye(2), ar1 + ma1]
+    psi.append(ar1 @ psi[1] + ar2 @ psi[0] + ma2)
+    for h in range(3, steps + 1):
+        psi.append(ar1 @ psi[h - 1] + ar2 @ psi[h - 2])
+    for impulse in [0, 1]:
+        actual = mod.impulse_responses(params, steps, impulse=impulse)
+        assert_allclose(actual, np.array(psi)[:, :, impulse], rtol=1e-12)
 
 
 def test_dynamic_factor():
@@ -471,7 +490,6 @@ def test_dynamic_factor():
     assert_allclose(actual[:, 1], 0.8 * desired)
 
     # DFM, 3 series, VAR(2) factor, exog, error VAR
-    # TODO: This is just a smoke test
     mod = dynamic_factor.DynamicFactor(
         rs.normal(size=(steps, 3)),
         k_factors=2,
@@ -481,7 +499,41 @@ def test_dynamic_factor():
         error_var=True,
         enforce_stationarity=False,
     )
-    mod.impulse_responses(mod.start_params, steps)
+    loadings = np.array([[0.9, -0.3], [0.4, 0.7], [-0.6, 0.2]])
+    factor_ar1 = np.array([[0.5, 0.1], [-0.2, 0.3]])
+    factor_ar2 = np.array([[0.1, -0.15], [0.05, 0.2]])
+    error_ar1 = np.array([[0.4, 0.1, -0.1], [0.0, 0.3, 0.2], [0.1, -0.2, 0.25]])
+    error_ar2 = np.array([[0.1, 0.0, 0.05], [-0.1, 0.2, 0.0], [0.05, 0.1, -0.1]])
+    values = dict.fromkeys(mod.param_names, 1.0)
+    for i, series in enumerate(["y1", "y2", "y3"]):
+        for j, factor in enumerate(["f1", "f2"]):
+            values[f"loading.{factor}.{series}"] = loadings[i, j]
+        for j, other in enumerate(["y1", "y2", "y3"]):
+            values[f"L1.e({other}).e({series})"] = error_ar1[i, j]
+            values[f"L2.e({other}).e({series})"] = error_ar2[i, j]
+    for i, eq in enumerate(["f1", "f2"]):
+        for j, factor in enumerate(["f1", "f2"]):
+            values[f"L1.{factor}.{eq}"] = factor_ar1[i, j]
+            values[f"L2.{factor}.{eq}"] = factor_ar2[i, j]
+    params = [values[name] for name in mod.param_names]
+
+    def var_ma(ar1, ar2):
+        # MA(inf) representation of a VAR(2)
+        psi = [np.eye(len(ar1)), ar1]
+        for h in range(2, steps + 1):
+            psi.append(ar1 @ psi[h - 1] + ar2 @ psi[h - 2])
+        return np.array(psi)
+
+    # the first 2 shocks are factor shocks, the next 3 are error shocks
+    factor_ma = var_ma(factor_ar1, factor_ar2)
+    error_ma = var_ma(error_ar1, error_ar2)
+    # atol: responses that are zero up to rounding
+    for impulse in [0, 1]:
+        actual = mod.impulse_responses(params, steps, impulse=impulse)
+        desired = factor_ma[:, :, impulse] @ loadings.T
+        assert_allclose(actual, desired, rtol=1e-12, atol=1e-15)
+    actual = mod.impulse_responses(params, steps, impulse=3)
+    assert_allclose(actual, error_ma[:, :, 1], rtol=1e-12, atol=1e-15)
 
 
 def test_time_varying_ssm():

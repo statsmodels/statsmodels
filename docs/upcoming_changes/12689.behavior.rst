@@ -1,0 +1,3 @@
+- ``filtered_cov`` and ``smoothed_cov`` of the ``freq_seasonal`` components of
+  ``UnobservedComponents`` with two or more harmonics include the covariances
+  of the harmonics. They were left out. :pr:`12689`

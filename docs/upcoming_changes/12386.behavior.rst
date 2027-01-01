@@ -1,0 +1,13 @@
+- The empirical likelihood tests and confidence intervals in
+  ``statsmodels.emplike`` and ``OLSResults.el_test`` no longer depend on the
+  units of the data. The Newton iteration for the Lagrange multiplier had an
+  absolute tolerance and an absolute ridge, so that for data with a variance
+  of about 1e-5 or less the statistics were wrong (``test_kurt(1)`` on
+  ``1e-3 * x`` gave 0.12 instead of 1.22) and the confidence intervals raised
+  a ``ValueError``. At unit scale the statistics change by at most 1e-10
+  relative, or within the tolerance of Nelder-Mead for ``test_corr`` and
+  ``ci_corr``; in small samples a search over nuisance parameters can end at
+  a different local minimum. ``DescStatMV.test_corr`` and ``ci_corr`` no
+  longer try negative variances, which raised a ``RuntimeWarning``, and
+  ``ANOVA.compute_ANOVA`` uses the value of a group whose observations are
+  all equal as the common mean. :pr:`12386`

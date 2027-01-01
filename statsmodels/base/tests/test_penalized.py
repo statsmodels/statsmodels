@@ -5,6 +5,7 @@ Author: Josef Perktold
 License: BSD-3
 """
 
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -131,14 +132,9 @@ class CheckPenalizedPoisson:
         )
 
         if not self.skip_hessian:
-            if isinstance(self.exog_index, slice):
-                idx1 = idx2 = self.exog_index
-            else:
-                idx1 = self.exog_index[:, None]
-                idx2 = self.exog_index
-
-            h1 = res1.model.hessian(res1.params, **kwds)[idx1, idx2]
-            h2 = res1.model.hessian_numdiff(res1.params, **kwds)[idx1, idx2]
+            idx = self.exog_index
+            h1 = res1.model.hessian(res1.params, **kwds)[idx, idx]
+            h2 = res1.model.hessian_numdiff(res1.params, **kwds)[idx, idx]
             assert_allclose(h1, h2, rtol=0.02)
 
 
@@ -894,6 +890,30 @@ def test_trim_drops_small_parameter(position):
     assert_allclose(res.bse[keep], res_mle.bse, rtol=1e-6)
 
 
+def test_logit_ridge_trim_mgcv():
+    # The parameter of the column x**3 is shrunk below the trim threshold, the
+    # trimmed fit is the ridge regression of R mgcv without this column, see
+    # gam/tests/results/generate_results_logit_gam.R
+    results_dir = Path(__file__).resolve().parents[2] / "gam" / "tests" / "results"
+    data = pd.read_csv(results_dir / "prediction_from_mgcv.csv")
+    expected = pd.read_csv(results_dir / "results_logit_gam.csv")
+    expected = expected.loc[expected["case"] == "trim", "value"].to_numpy()
+    params, bse, (loglik, penalized) = np.split(expected, [3, 6])
+
+    x = data["x"].to_numpy() / data["x"].max()
+    exog = np.column_stack((np.ones(len(x)), x, x**3, x**2))
+    keep = [0, 1, 3]
+    penal = smpen.L2(weights=np.array([0, 0.5, 1e6, 2]))
+    mod = LogitPenalized(data["ybin"].to_numpy(), exog, penal=penal, pen_weight=1)
+    res = mod.fit(trim=True, disp=0, maxiter=1000, gtol=1e-8)
+    assert res.params[2] == 0
+    assert_allclose(res.params[keep], params, rtol=1e-5)
+    assert_allclose(res.bse[keep], bse, rtol=1e-5)
+    assert_allclose(mod.loglike(res.params, pen_weight=0), loglik, rtol=1e-9)
+    # llf includes the penalty
+    assert_allclose(res.llf, penalized, rtol=1e-9)
+
+
 @pytest.fixture(scope="module")
 def trim_data():
     # The slopes of columns 1 and 3 are in the part of the SCAD penalty with
@@ -1124,3 +1144,60 @@ def test_loglikeobs_sums_to_loglike():
         assert_allclose(
             llobs.sum(), mod.loglike(params, pen_weight=pen_weight), rtol=1e-10
         )
+
+
+def test_glm_trim_no_df_resid():
+    # trim refits the kept variables with _fit_zeros, which builds its
+    # results from a fit of the full model. With more variables than
+    # observations that model has no residual degrees of freedom, so it
+    # cannot estimate a scale, and the results take the scale of the refit,
+    # here the fixed scale of the fit
+    rng = np.random.default_rng(12461)
+    exog = rng.standard_normal((20, 25))
+    endog = 2 * exog[:, 0] + rng.standard_normal(20)
+    mod = GLMPenalized(endog, exog, penal=smpen.SCADSmoothed(0.1, c0=0.0001))
+    mod.pen_weight *= 1.5
+    res = mod.fit(method="bfgs", maxiter=1000, trim=True, scale=2.0, disp=0)
+    kept = np.flatnonzero(res.params)
+    assert 0 < kept.size < 20
+    assert_equal(res.scale, 2.0)
+    assert np.all(np.isfinite(res.bse[kept]))
+    assert np.all(res.bse[kept] > 0)
+    assert mod.scaletype is None
+
+
+@pytest.mark.parametrize("scale", [None, "X2", "dev", 2.0])
+@pytest.mark.parametrize("fam", [family.Gaussian, family.Poisson])
+def test_glm_trim_scale(fam, scale):
+    # The trimmed results have the scale of the refit: the fixed scale of the
+    # fit, or the scale estimated with the residual degrees of freedom of the
+    # kept variables. It was estimated with those of the full model, also if
+    # the scale was fixed.
+    rng = np.random.default_rng(20261224)
+    nobs = 50
+    exog = rng.standard_normal((nobs, 8))
+    linpred = exog[:, 0] + 0.8 * exog[:, 1]
+    if fam is family.Gaussian:
+        endog = linpred + rng.standard_normal(nobs)
+    else:
+        endog = rng.poisson(np.exp(0.5 * linpred))
+    penal = smpen.SCADSmoothed(0.2, c0=0.01)
+    mod = GLMPenalized(endog, exog, family=fam(), penal=penal)
+    res = mod.fit(method="bfgs", trim=0.01, scale=scale, disp=0)
+    keep = np.flatnonzero(res.params)
+    assert 0 < keep.size < 8
+
+    mu = fam().link.inverse(exog @ res.params)
+    df_resid = nobs - keep.size
+    if scale == 2.0:
+        expected = 2.0
+    elif scale is None and fam is family.Poisson:
+        expected = 1.0
+    elif scale == "dev":
+        expected = fam().deviance(endog, mu) / df_resid
+    else:
+        expected = np.sum((endog - mu) ** 2 / fam().variance(mu)) / df_resid
+    assert_allclose(res.scale, expected, rtol=1e-10)
+    res_keep = res.results_constrained
+    assert_allclose(res.bse[keep], res_keep.bse, rtol=1e-10)
+    assert_allclose(res.llf, res_keep.llf, rtol=1e-10)

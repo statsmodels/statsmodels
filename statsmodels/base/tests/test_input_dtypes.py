@@ -242,8 +242,9 @@ def test_multivariate_ls_float64_endog():
     rng = np.random.default_rng(9)
     endog = pd.DataFrame(rng.standard_normal((60, 2)), columns=["y1", "y2"])
     exog = add_constant(rng.standard_normal((60, 1)))
-    control = MultivariateLS(endog.to_numpy(), exog).fit()
-    result = MultivariateLS(endog.astype("Float64"), exog).fit()
+    # use_endog_names is passed to avoid the FutureWarning of its default
+    control = MultivariateLS(endog.to_numpy(), exog).fit(use_endog_names=False)
+    result = MultivariateLS(endog.astype("Float64"), exog).fit(use_endog_names=False)
     assert_allclose(result.params, control.params, **TOL)
 
 
@@ -259,7 +260,7 @@ def test_sarimax_float64_exog():
 
 
 def test_array_like_float64_frame_with_na():
-    from statsmodels.tools.validation.validation import array_like
+    from statsmodels.tools._validation.validation import array_like
 
     frame = pd.DataFrame(
         {
@@ -275,7 +276,7 @@ def test_array_like_float64_frame_with_na():
 
 
 def test_to_float_float64_columns():
-    from statsmodels.tools.validation.validation import _to_float
+    from statsmodels.tools._validation.validation import _to_float
 
     frame = pd.DataFrame(
         {
@@ -366,8 +367,8 @@ def test_descstatmv_float64_frame():
 
     # mv_test_mean drives endog through the likelihood machinery.
     mu = np.zeros(2)
-    stat_c, pval_c = control.mv_test_mean(mu)
-    stat, pval = case.mv_test_mean(mu)
+    stat_c, pval_c = control.mv_test_mean(mu, result_object=False)
+    stat, pval = case.mv_test_mean(mu, result_object=False)
     assert_allclose(stat, stat_c, **TOL)
     assert_allclose(pval, pval_c, **TOL)
 

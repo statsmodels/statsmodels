@@ -8,8 +8,9 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.graphics import utils
-from statsmodels.tools.validation import array_like, bool_like, is_int_like
-from statsmodels.tools.validation.validation import _check_complex, _to_float
+from statsmodels.tools._validation import array_like, bool_like, is_int_like
+from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.stattools import acf, ccf, pacf, pccf
 
 if TYPE_CHECKING:
@@ -40,7 +41,7 @@ def _prepare_data_corr_plot(x, lags, zero):
         True if `lags` was given as an explicit, possibly non-contiguous,
         array of lag values.
     """
-    zero = bool(zero)
+    zero = bool_like(zero, "zero")
     irregular = False if zero else True
     if lags is None:
         # GH 4663 - use a sensible default value
@@ -205,6 +206,12 @@ def plot_acf(
     zero : bool, optional
         Flag indicating whether to include the 0-lag autocorrelation.
         Default is True.
+
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool or the integer 0 or 1 gives a
+           ``FutureWarning``, and will raise a ``TypeError`` in
+           statsmodels 0.18.
     auto_ylims : bool, optional
         If True, adjusts automatically the y-axis limits to ACF values.
     bartlett_confint : bool, optional
@@ -273,7 +280,7 @@ def plot_acf(
     >>> dta = sm.datasets.sunspots.load_pandas().data
     >>> dta.index = pd.Index(sm.tsa.datetools.dates_from_range('1700', '2008'))
     >>> del dta["YEAR"]
-    >>> sm.graphics.tsa.plot_acf(dta.values.squeeze(), lags=40)
+    >>> fig = sm.graphics.tsa.plot_acf(dta.values.squeeze(), lags=40)
     >>> plt.show()
 
     .. plot:: plots/graphics_tsa_plot_acf.py
@@ -372,6 +379,12 @@ def plot_pacf(
     zero : bool, optional
         Flag indicating whether to include the 0-lag partial autocorrelation.
         Default is True.
+
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool or the integer 0 or 1 gives a
+           ``FutureWarning``, and will raise a ``TypeError`` in
+           statsmodels 0.18.
     vlines_kwargs : dict, optional
         Optional dictionary of keyword arguments that are passed to vlines.
     **kwargs
@@ -414,7 +427,7 @@ def plot_pacf(
     >>> dta = sm.datasets.sunspots.load_pandas().data
     >>> dta.index = pd.Index(sm.tsa.datetools.dates_from_range('1700', '2008'))
     >>> del dta["YEAR"]
-    >>> sm.graphics.tsa.plot_pacf(dta.values.squeeze(), lags=40, method="ywm")
+    >>> fig = sm.graphics.tsa.plot_pacf(dta.values.squeeze(), lags=40, method="ywm")
     >>> plt.show()
 
     .. plot:: plots/graphics_tsa_plot_pacf.py
@@ -530,7 +543,7 @@ def plot_ccf(
 
     >>> dta = sm.datasets.macrodata.load_pandas().data
     >>> diffed = dta.diff().dropna()
-    >>> sm.graphics.tsa.plot_ccf(diffed["unemp"], diffed["infl"])
+    >>> fig = sm.graphics.tsa.plot_ccf(diffed["unemp"], diffed["infl"])
     >>> plt.show()
     """
     fig, ax = utils.create_mpl_ax(ax)
@@ -665,7 +678,7 @@ def plot_pccf(
 
     >>> dta = sm.datasets.macrodata.load_pandas().data
     >>> diffed = dta.diff().dropna()
-    >>> sm.graphics.tsa.plot_pccf(
+    >>> fig = sm.graphics.tsa.plot_pccf(
     ...     diffed["unemp"], diffed["infl"]
     ... )
     >>> plt.show()
@@ -772,6 +785,12 @@ def plot_accf_grid(
         (which are always equal to 1) in the plots on the main diagonal.
         The plots of the cross-correlations always include lag 0.
         Default is True.
+
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool or the integer 0 or 1 gives a
+           ``FutureWarning``, and will raise a ``TypeError`` in
+           statsmodels 0.18.
     auto_ylims : bool, optional
         If True, adjusts automatically the vertical axis limits
         to correlation values.
@@ -805,7 +824,7 @@ def plot_accf_grid(
 
     >>> dta = sm.datasets.macrodata.load_pandas().data
     >>> diffed = dta.diff().dropna()
-    >>> sm.graphics.tsa.plot_accf_grid(diffed[["unemp", "infl"]])
+    >>> fig = sm.graphics.tsa.plot_accf_grid(diffed[["unemp", "infl"]])
     >>> plt.show()
     """
     from statsmodels.tools.data import _is_using_pandas
@@ -879,7 +898,7 @@ def _warn_ylabel_name(func, x, ylabel):
             'released. Pass ylabel to choose the label (ylabel="" keeps the '
             "y-axis unlabeled).",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
 
@@ -1003,7 +1022,7 @@ def month_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
     >>> dta['YEAR'] = dta.YEAR.astype(int).astype(str)
     >>> dta = dta.set_index('YEAR').T.unstack()
     >>> dates = pd.to_datetime(list(map(lambda x: '-'.join(x) + '-1',
-    ...                                 dta.index.values)))
+    ...                                 dta.index.values)), format='%Y-%b-%d')
     >>> dta.index = pd.DatetimeIndex(dates, freq='MS')
     >>> fig = sm.graphics.tsa.month_plot(dta)
 
@@ -1095,7 +1114,7 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
     >>> dta['YEAR'] = dta.YEAR.astype(int).astype(str)
     >>> dta = dta.set_index('YEAR').T.unstack()
     >>> dates = pd.to_datetime(list(map(lambda x: '-'.join(x) + '-1',
-    ...                                 dta.index.values)))
+    ...                                 dta.index.values)), format='%Y-%b-%d')
     >>> dta.index = dates.to_period('Q')
     >>> fig = sm.graphics.tsa.quarter_plot(dta)
 

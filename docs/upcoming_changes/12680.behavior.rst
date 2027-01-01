@@ -1,0 +1,2 @@
+- ``summary`` of the discrete models shows the AIC and the BIC, as
+  ``summary2`` does. :issue:`926`, :pr:`12680`

@@ -11,16 +11,20 @@ from pandas import DataFrame
 from pandas.tseries import offsets
 from pandas.tseries.frequencies import to_offset
 
-from statsmodels.tools.data import _is_recarray, _is_using_pandas
-from statsmodels.tools.sm_exceptions import ValueWarning
-from statsmodels.tools.validation import (
+from statsmodels.tools._validation import (
+    PandasWrapper,
     array_like,
     bool_like,
     int_like,
     is_int_like,
     string_like,
 )
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation.validation import _to_float
+from statsmodels.tools.data import _is_recarray, _is_using_pandas
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 if TYPE_CHECKING:
     from statsmodels.tools.typing import NDArray
@@ -269,7 +273,7 @@ def add_lag(x, col=None, lags=1, drop=False, insert=True):
             warnings.warn(
                 "insert > number of variables, inserting at the last position",
                 ValueWarning,
-                stacklevel=2,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         ins_idx = insert
 
@@ -315,6 +319,11 @@ def detrend(x, order=1, axis=0):
        data used to detrend along axis 0. An `axis` that is out of range
        for `x` warns and is used as axis 0, as before. It will raise after
        statsmodels 0.18 is released.
+
+    .. versionchanged:: 0.16.0
+       With ``order=0``, a NaN in a Series or DataFrame makes every value of
+       the series that holds it NaN, as for an ndarray and for ``order >= 1``.
+       The mean of the other values was subtracted.
     """
     order = int_like(order, "order")
     axis = int_like(axis, "axis")
@@ -330,7 +339,7 @@ def detrend(x, order=1, axis=0):
             "and is used as axis 0. It will raise after statsmodels 0.18 is "
             "released.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         axis = 0
 
@@ -341,8 +350,9 @@ def detrend(x, order=1, axis=0):
     if order < 0:
         raise ValueError(f"order must be non-negative, got {order}")
     if order == 0:
-        # Special case demean
-        resid = x - x.mean(axis=0)
+        # Special case demean. The NumPy mean propagates NaN, as the
+        # regression of order >= 1 does, also for pandas input
+        resid = x - np.asarray(x).mean(axis=0)
     else:
         trends = np.vander(np.arange(float(nobs)), N=order + 1)
         beta = np.linalg.pinv(trends).dot(x)
@@ -455,32 +465,35 @@ def lagmat(
     >>> import numpy as np
     >>> X = np.arange(1,7).reshape(-1,2)
     >>> lagmat(X, maxlag=2, trim="forward", original='in')
-    array([[ 1.,  2.,  0.,  0.,  0.,  0.],
-       [ 3.,  4.,  1.,  2.,  0.,  0.],
-       [ 5.,  6.,  3.,  4.,  1.,  2.]])
+    array([[1., 2., 0., 0., 0., 0.],
+           [3., 4., 1., 2., 0., 0.],
+           [5., 6., 3., 4., 1., 2.]])
 
     >>> lagmat(X, maxlag=2, trim="backward", original='in')
-    array([[ 5.,  6.,  3.,  4.,  1.,  2.],
-       [ 0.,  0.,  5.,  6.,  3.,  4.],
-       [ 0.,  0.,  0.,  0.,  5.,  6.]])
+    array([[5., 6., 3., 4., 1., 2.],
+           [0., 0., 5., 6., 3., 4.],
+           [0., 0., 0., 0., 5., 6.]])
 
     >>> lagmat(X, maxlag=2, trim="both", original='in')
-    array([[ 5.,  6.,  3.,  4.,  1.,  2.]])
+    array([[5., 6., 3., 4., 1., 2.]])
 
     >>> lagmat(X, maxlag=2, trim="none", original='in')
-    array([[ 1.,  2.,  0.,  0.,  0.,  0.],
-       [ 3.,  4.,  1.,  2.,  0.,  0.],
-       [ 5.,  6.,  3.,  4.,  1.,  2.],
-       [ 0.,  0.,  5.,  6.,  3.,  4.],
-       [ 0.,  0.,  0.,  0.,  5.,  6.]])
+    array([[1., 2., 0., 0., 0., 0.],
+           [3., 4., 1., 2., 0., 0.],
+           [5., 6., 3., 4., 1., 2.],
+           [0., 0., 5., 6., 3., 4.],
+           [0., 0., 0., 0., 5., 6.]])
 
+    >>> X = np.arange(1,11).reshape(-1,2)
     >>> lagmat(X, maxlag=[1, 3], trim="forward", original='ex')
-    array([[ 1.,  2.,  0.,  0.,  0.,  0.],
-       [ 3.,  4.,  1.,  2.,  0.,  0.],
-       [ 5.,  6.,  3.,  4.,  1.,  2.]])
+    array([[0., 0., 0., 0.],
+           [1., 2., 0., 0.],
+           [3., 4., 0., 0.],
+           [5., 6., 1., 2.],
+           [7., 8., 3., 4.]])
 
     """
-    if np.isscalar(maxlag):
+    if np.ndim(maxlag) == 0:
         maxlag = int_like(maxlag, "maxlag")
         if maxlag < 0:
             raise ValueError(f"`maxlag` must be non-negative. Got {maxlag}.")
@@ -518,7 +531,6 @@ def lagmat(
     x = array_like(x, "x", ndim=2, dtype=None, allow_complex=False)
     is_pandas = _is_using_pandas(orig, None) and use_pandas
     trim = "none" if trim is None else trim
-    trim = trim.lower()
     if is_pandas and trim in ("none", "backward"):
         raise ValueError(
             "trim cannot be 'none' or 'backward' when used on Series or DataFrames"
@@ -562,7 +574,7 @@ def lagmat(
         for lag in lag_indices:
             lag_str = str(lag)
             columns.extend([str(col) + ".L." + lag_str for col in x_columns])
-        lm = DataFrame(lm[:stopobs], index=x.index, columns=columns)
+        lm = PandasWrapper(x).wrap(lm[:stopobs], columns=columns)
         lags = lm.iloc[startobs:]
         if original in ("sep", "ex"):
             leads = lags[x_columns]
@@ -879,7 +891,7 @@ def unintegrate_levels(x, d):
         "If you rely on this function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     d = int_like(d, "d")
     x = x[:d]
@@ -910,12 +922,14 @@ def unintegrate(x, levels):
 
     Examples
     --------
+    >>> import numpy as np
+    >>> from statsmodels.tsa.tsatools import unintegrate, unintegrate_levels
     >>> x = np.array([1, 3, 9., 19, 8.])
     >>> levels = unintegrate_levels(x, 2)
     >>> levels
-    array([ 1.,  2.])
+    array([1., 2.])
     >>> unintegrate(np.diff(x, 2), levels)
-    array([  1.,   3.,   9.,  19.,   8.])
+    array([ 1.,  3.,  9., 19.,  8.])
     """
     warnings.warn(
         "statsmodels.tsa.tsatools.unintegrate is deprecated and is not "
@@ -924,7 +938,7 @@ def unintegrate(x, levels):
         "If you rely on this function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return _unintegrate(x, levels)
 
@@ -960,13 +974,22 @@ def freq_to_period(freq: str | offsets.DateOffset) -> int:
     is honored for sub-daily frequencies only; calendar frequencies keep
     their standard period, e.g. "2W" still maps to 52. Business
     month/quarter/year frequencies (e.g. "BME", "BQS", "BYE") map to the
-    same period as their calendar counterparts.
+    same period as their calendar counterparts. Sub-second frequencies
+    (milli-, micro- and nanoseconds) are not supported.
+
+    .. versionchanged:: 0.16.0
+
+       Millisecond frequencies ("ms") raise ValueError instead of being
+       read as month start ("MS") and mapped to 12.
     """
     if not isinstance(freq, offsets.BaseOffset):
         freq = to_offset(freq)  # go ahead and standardize
     assert isinstance(freq, offsets.BaseOffset)
     n = getattr(freq, "n", 1)
-    freq = freq.rule_code.upper()
+    # Keep the sub-second rule codes as they are: upper-cased, "ms"
+    # (millisecond) would become "MS" (month start).
+    rule_code = freq.rule_code
+    freq = rule_code if rule_code in ("ms", "us", "ns") else rule_code.upper()
     # Business month/quarter/year rules (BME, BQS, BYE, CBMS, ...) share
     # the seasonal period of their calendar counterparts, so reduce them
     # to the corresponding calendar rule (ME, QS, YE, MS) before mapping.

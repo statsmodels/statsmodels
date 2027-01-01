@@ -694,20 +694,26 @@ def test_fit_minim_opts():
     ],
 )
 def test_fit_unknown_kwargs_warn(kwargs, names):
-    # Unknown keywords were silently ignored; they will raise in 0.17.0.
+    # Unknown keywords were silently ignored; they will raise after 0.18.
     # verbose and minim_opts are used and do not warn.
     mod = ProcessMLE(*_fit_data())
+    # BFGS stops close to its gradient tolerance, so whether the fits warn
+    # that they did not converge depends on rounding (on Windows and Pyodide)
     with warnings.catch_warnings():
         warnings.simplefilter("error", FutureWarning)
+        warnings.simplefilter("ignore", ConvergenceWarning)
         expected = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, verbose=False)
     match = f"keyword arguments {names}, which"
-    with pytest.warns(FutureWarning, match=match) as rec:
-        res = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, **kwargs)
-    # The fit can also warn that it did not converge, as it does on Windows
+    # pytest.warns records the ConvergenceWarning and emits it again on exit,
+    # where this filter ignores it
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        with pytest.warns(FutureWarning, match=match) as rec:
+            res = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, **kwargs)
     future = [w for w in rec if issubclass(w.category, FutureWarning)]
     assert len(future) == 1
     assert future[0].filename == __file__
-    assert "TypeError in statsmodels 0.17.0" in str(future[0].message)
+    assert "TypeError after statsmodels 0.18 is released" in str(future[0].message)
     # Still ignored: the same optimizer run
     assert_allclose(res.params, expected.params, rtol=1e-12)
 
@@ -1124,6 +1130,24 @@ def test_arrays_drop_missing(k, nan_in, pandas):
         ProcessMLE(**arrays, missing="raise")
 
 
+def test_pvalues_conf_int():
+    # the normal distribution, as in summary and t_test
+    rng = np.random.default_rng(2873)
+    exog = np.ones((60, 1))
+    time = np.tile(np.arange(3.0), 20)
+    groups = np.repeat(np.arange(20), 3)
+    endog = 1 + rng.standard_normal(60)
+    res = ProcessMLE(endog, exog, exog, exog, None, time, groups).fit()
+
+    assert res.use_t is False
+    zvalues = res.params / res.bse
+    assert_allclose(res.pvalues, 2 * scipy.stats.norm.sf(np.abs(zvalues)), rtol=1e-12)
+    assert_allclose(res.pvalues, res.t_test(np.eye(3)).pvalue, rtol=1e-12)
+    half_width = scipy.stats.norm.ppf(0.975) * res.bse
+    expected = np.column_stack((res.params - half_width, res.params + half_width))
+    assert_allclose(res.conf_int(), expected, rtol=1e-12)
+
+
 def test_list_groups_str_and_time_drop_missing():
     arrays = _missing_arrays(1, False)
     nobs = arrays["endog"].shape[0]
@@ -1179,4 +1203,11 @@ def test_exog_length_mismatch(missing):
     arrays = _missing_arrays(1, False)
     arrays["exog"] = arrays["exog"][:-1]
     with pytest.raises(ValueError, match="different sizes"):
+        ProcessMLE(**arrays, missing=missing)
+
+
+@pytest.mark.parametrize("missing", [None, 1, b"drop"])
+def test_missing_not_a_string_raises(missing):
+    arrays = _missing_arrays(1, False)
+    with pytest.raises(TypeError, match="missing must be a string"):
         ProcessMLE(**arrays, missing=missing)

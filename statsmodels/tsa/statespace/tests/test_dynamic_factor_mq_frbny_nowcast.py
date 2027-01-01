@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 from scipy.io import matlab
 
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tsa.statespace import dynamic_factor_mq, initialization
 
 DELETE_LOCK = threading.Lock()
@@ -309,6 +310,39 @@ def test_emstep1(matlab_results, run):
     assert_allclose(
         params2[mod._p["idiosyncratic_var"]], true2[mod._p["idiosyncratic_var"]]
     )
+
+
+def test_em_converged(matlab_results):
+    # EM iterations from the first ones of the FRBNY code to its final estimates
+    endog_M, endog_Q = matlab_results[:2]
+    results1 = matlab_results[2]["111"]
+    desired = matlab_results[2]["11F"]
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        endog_M.iloc[:, : results1["k_endog_M"]],
+        endog_quarterly=endog_Q,
+        factors=results1["factors"],
+        factor_orders=results1["factor_orders"],
+        idiosyncratic_ar1=True,
+        init_t0=True,
+        obs_cov_diag=True,
+        standardize=True,
+    )
+    mod.initialize_known(results1["initial_state"], results1["initial_state_cov"])
+    # The FRBNY code stops if the relative increase is below 1e-4. That is the
+    # rule of fit_em, but its loglikelihood does not have the constant, so the
+    # number of iterations differs and is given here.
+    with pytest.warns(ConvergenceWarning, match="maximum number of iterations"):
+        res = mod.fit_em(results1["params"], maxiter=177, tolerance=0)
+    assert_allclose(res.params, desired["params"], rtol=1e-8)
+    llf = res.mle_retvals.llf - mod.loglike_constant
+    assert_allclose(llf[-1], desired["llf"], rtol=1e-9)
+    delta = 2 * np.abs(np.diff(llf) / (llf[1:] + llf[:-1]))
+    assert np.all(delta[:175] > 1e-4)
+    assert delta[175] < 1e-4
+    # The initial state of the last iteration
+    init = res.mle_retvals.inits[-1]
+    assert_allclose(init.constant, desired["initial_state"], atol=1e-8)
+    assert_allclose(init.stationary_cov, desired["initial_state_cov"], atol=1e-8)
 
 
 @pytest.mark.parametrize(

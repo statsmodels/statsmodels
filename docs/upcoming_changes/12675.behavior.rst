@@ -1,0 +1,3 @@
+- ``OrderedModel`` now emits a ``SpecificationWarning`` when the columns of
+  ``exog`` are linearly dependent, that is, when the predictor matrix is
+  numerically rank deficient. :issue:`8730`, :pr:`12675`

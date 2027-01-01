@@ -17,7 +17,8 @@ import warnings
 import numpy as np
 from scipy.interpolate import Rbf, interp1d
 
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class TableDist:
@@ -145,7 +146,7 @@ class TableDist:
             "critv_bounds is deprecated and will be removed in statsmodels "
             "0.18.0.",
             FutureWarning,
-            stacklevel=2,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
         if self.signcrit > 0:  # increasing
             return self.crit_table[:, [0, 1]]
@@ -194,6 +195,7 @@ class TableDist:
 
         return cv
 
+    @_returns_python_scalars
     def prob(self, x, n):
         """
         Find p-values by interpolation, for either cdf(x) or sf(x)
@@ -248,6 +250,7 @@ class TableDist:
 
             return probs
 
+    @_returns_python_scalars
     def crit(self, prob, n):
         """
         Returns interpolated quantiles, similar to ppf or isf
@@ -284,13 +287,14 @@ class TableDist:
             if cond_interior:
                 return interp1d(alpha, critv)(prob)
             else:
-                return np.nan
+                return np.full(prob.shape, np.nan)
 
         # vectorized
         quantile = np.nan * np.ones(prob.shape)  # nans for outside
         quantile[cond_interior] = interp1d(alpha, critv)(prob[cond_interior])
         return quantile
 
+    @_returns_python_scalars
     def crit3(self, prob, n):
         """
         Returns interpolated quantiles, similar to ppf or isf
@@ -330,7 +334,7 @@ class TableDist:
                 # Rbf needs arguments with the same shape
                 return self.polyrbf(*np.broadcast_arrays(n, prob))
             else:
-                return np.nan
+                return np.full(prob.shape, np.nan)
 
         # vectorized
         quantile = np.nan * np.ones(prob.shape)  # nans for outside

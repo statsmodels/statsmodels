@@ -1,0 +1,2 @@
+- Fix the output of the ``lagmat`` examples and the description of the return
+  value of ``plot_ccpr_grid``. :pr:`12659`

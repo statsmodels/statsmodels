@@ -4,8 +4,6 @@ Created on Sun Apr 17 22:13:36 2011
 @author: josef
 """
 
-from statsmodels.compat.scipy import SP_LT_116
-
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_almost_equal
 import pytest
@@ -183,22 +181,19 @@ def test_transf_gen_invdnormalg_cdf_ppf_roundtrip():
         assert_allclose(invdnormalg.cdf(invdnormalg.ppf(q)), q, rtol=1e-6)
 
 
-@pytest.mark.xfail(
-    reason=(
-        "BUG: loggammaexpg = Transf_gen(stats.gamma, log, exp, "
-        "numargs=1) is meant to be called as loggammaexpg.cdf(x, a) "
-        "for gamma shape parameter `a`, mirroring lognormalg's usage. "
-        "But Transf_gen._cdf(self, x, *args, **kwargs) does not receive "
-        "the shape argument by the time it calls "
-        "self.kls._cdf(self.funcinv(x), *args, **kwargs) -- args is "
-        "empty -- so stats.gamma._cdf() always raises TypeError for a "
-        "missing required `a` argument."
-    ),
-    raises=TypeError,
-    strict=True,
-)
 def test_transf_gen_loggammaexpg():
-    loggammaexpg.cdf(1, 2)
+    # The log of a gamma variable. The shape parameter was not passed to the
+    # gamma distribution, which raised a TypeError.
+    x = np.array([-1.0, 0.0, 1.0])
+    expected = stats.loggamma(2)
+    assert_allclose(loggammaexpg.cdf(x, 2), expected.cdf(x), rtol=1e-10)
+    assert_allclose(loggammaexpg.sf(x, 2), expected.sf(x), rtol=1e-10)
+    assert_allclose(loggammaexpg.ppf([0.1, 0.5], 2), expected.ppf([0.1, 0.5]))
+    # numerical differentiation of the cdf
+    assert_allclose(loggammaexpg.pdf(x, 2), expected.pdf(x), rtol=1e-6)
+    assert_allclose(loggammaexpg.cdf(x, 2, loc=1), expected.cdf(x - 1))
+    rvs = loggammaexpg.rvs(2, size=5, random_state=0)
+    assert_allclose(rvs, np.log(stats.gamma.rvs(2, size=5, random_state=0)))
 
 
 def test_exptransf_gen_matches_underlying_distribution():
@@ -255,13 +250,6 @@ def test_get_u_argskwargs_u_args_is_silently_dropped():
     assert u_kwargs == {"loc": 3}
 
 
-@pytest.mark.skipif(
-    not SP_LT_116,
-    reason=(
-        "mvstdnormcdf/mvnormcdf delegate to mvndst, a compiled scipy.stats "
-        "Fortran routine removed in SciPy >= 1.16.0"
-    ),
-)
 class TestMvstdnormcdf:
     def test_mvstdnormcdf_matches_docstring_example(self):
         result = mvstdnormcdf([-np.inf, -np.inf], [0.0, np.inf], 0.5)

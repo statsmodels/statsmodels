@@ -15,8 +15,9 @@ from numpy.testing import (
 )
 import pandas as pd
 import pytest
-from scipy import sparse
+from scipy import sparse, stats
 
+from statsmodels import option_context
 from statsmodels.base import _penalties as penalties
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib.summary2 import Summary
@@ -31,6 +32,7 @@ from statsmodels.regression.mixed_linear_model import (
 import statsmodels.tools.numdiff as nd
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
+    LabelMatchingWarning,
     MissingDataError,
     SingularMatrixWarning,
 )
@@ -4305,6 +4307,12 @@ _DIFF = ([[-1.0, 1.0]], [0.0])
         ((-1, 1), _DIFF),
         (pd.Series([-1.0, 1.0]), _DIFF),
         (pd.DataFrame([[0.0, 1.0], [-1.0, 1.0]]), _TWO_ZERO),
+        (((0, 1), (-1, 1)), _TWO_ZERO),
+        ((np.array([[0.0, 1.0]]), 0.0), _ONE),
+        ((np.array([[0.0, 1.0], [-1.0, 1.0]]), np.array([0.0, 0.5])), _TWO),
+        (([[0.0, 1.0], [-1.0, 1.0]], [0.0, 0.5]), _TWO),
+        ((np.array([0.0, 1.0]), 0.0), _ONE),
+        (([0.0, 1.0], [0.0]), _ONE),
     ],
     ids=[
         "string",
@@ -4319,6 +4327,12 @@ _DIFF = ([[-1.0, 1.0]], [0.0])
         "tuple-1d",
         "series-1d",
         "frame-2d",
+        "tuple-of-rows",
+        "r-q-scalar",
+        "r-q-array",
+        "r-q-lists",
+        "r-q-1d",
+        "r-q-1d-list",
     ],
 )
 def test_mixedlm_t_test_input_forms(t_test_res, r_matrix, restrictions):
@@ -4354,8 +4368,6 @@ def test_mixedlm_t_test_input_forms(t_test_res, r_matrix, restrictions):
         (np.zeros((1, 2, 1)), ValueError, "r_matrix must have ndim <= 2"),
         (np.zeros((1, 3)), ValueError, "should have 2 columns"),
         (np.ones(3), ValueError, "should have 2 columns"),
-        # (R, q) is not an accepted form
-        ((np.array([[0.0, 1.0]]), 0.0), ValueError, "inhomogeneous"),
     ],
     ids=[
         "empty-string",
@@ -4372,9 +4384,190 @@ def test_mixedlm_t_test_input_forms(t_test_res, r_matrix, restrictions):
         "three-dim",
         "wrong-columns-2d",
         "wrong-columns-1d",
-        "r-q-tuple",
     ],
 )
 def test_mixedlm_t_test_invalid_r_matrix(t_test_res, r_matrix, error, message):
     with pytest.raises(error, match=message):
         t_test_res.t_test(r_matrix)
+
+
+@pytest.mark.parametrize("re_formula", [None, "~x"])
+def test_mixedlm_t_test_pairwise(re_formula):
+    rng = np.random.default_rng(2902)
+    n_group = 20
+    group = np.repeat(np.arange(n_group), 6)
+    x = rng.normal(size=group.size)
+    level = rng.choice(list("abc"), group.size)
+    y = (
+        1 + x + (level == "b") + 2 * (level == "c")
+        + rng.normal(size=n_group)[group] + rng.normal(size=group.size)
+    )
+    df = pd.DataFrame({"y": y, "x": x, "g": level, "grp": group})
+    res = MixedLM.from_formula(
+        "y ~ x + C(g)", df, groups="grp", re_formula=re_formula
+    ).fit()
+
+    pw = res.t_test_pairwise("C(g)", method="hs").result_frame
+
+    # Reference from the named fixed effects and their covariance
+    params = res.fe_params
+    cov = res.cov_params().loc[params.index, params.index]
+    b, c = "C(g)[T.b]", "C(g)[T.c]"
+    var_cb = cov.loc[b, b] + cov.loc[c, c] - 2 * cov.loc[b, c]
+    assert_allclose(
+        pw["coef"], [params[b], params[c], params[c] - params[b]], rtol=1e-8
+    )
+    assert_allclose(
+        pw["std err"],
+        np.sqrt([cov.loc[b, b], cov.loc[c, c], var_cb]),
+        rtol=1e-8,
+    )
+    by_name = res.t_test(f"{c} - {b} = 0")
+    assert_allclose(pw["coef"].iloc[2], by_name.effect[0], rtol=1e-8)
+
+
+@pytest.mark.parametrize("missing", ["none", "drop"])
+@pytest.mark.parametrize("name, label", [(None, "x_re1"), (0, "0"), ("z", "z")])
+def test_exog_re_series_names(name, label, missing):
+    # a Series without a name raised an IndexError, and one whose name is not
+    # a string a TypeError
+    rng = np.random.default_rng(8237)
+    groups = np.repeat(np.arange(20), 5)
+    exog = np.column_stack((np.ones(100), rng.standard_normal(100)))
+    z = rng.standard_normal(100)
+    endog = exog.sum(1) + rng.standard_normal(20)[groups] * z
+    endog = pd.Series(endog + rng.standard_normal(100))
+    exog_re = pd.Series(z, name=name)
+    res = MixedLM(endog, exog, groups, exog_re=exog_re, missing=missing).fit()
+    expected = MixedLM(endog, exog, groups, exog_re=z, missing=missing).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_equal(list(res.params.index), ["const", "x1", f"{label} Var"])
+    assert f"{label} Var" in str(res.summary())
+
+
+def test_exog_re_integer_columns():
+    # column names that are not strings raised a TypeError
+    rng = np.random.default_rng(8238)
+    groups = np.repeat(np.arange(40), 5)
+    exog = np.column_stack((np.ones(200), rng.standard_normal(200)))
+    effects = rng.standard_normal((40, 2))[groups]
+    endog = exog.sum(1) + (effects * exog).sum(1) + rng.standard_normal(200)
+    endog = pd.Series(endog)
+    res = MixedLM(endog, exog, groups, exog_re=pd.DataFrame(exog)).fit()
+    expected = MixedLM(endog, exog, groups, exog_re=exog).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_equal(list(res.params.index[2:]), ["0 Var", "0 x 1 Cov", "1 Var"])
+    assert "0 x 1 Cov" in str(res.summary())
+
+
+@pytest.mark.parametrize("reml", [True, False])
+def test_scale_is_python_float(reml):
+    rng = np.random.default_rng(0)
+    groups = np.repeat(np.arange(20), 4)
+    y = rng.normal(size=20)[groups] + rng.normal(size=80)
+    res = MixedLM(y, np.ones((80, 1)), groups).fit(reml=reml)
+    assert type(res.scale) is float
+
+
+@pytest.mark.parametrize("vc", [False, True])
+def test_mixedlm_wald_test_fixed_effects(vc):
+    # wald_test and f_test raised for restrictions on the fixed effects only
+    rng = np.random.default_rng(4817)
+    n = 200
+    data = pd.DataFrame({"g": np.repeat(np.arange(20), 10)})
+    data["c"] = np.tile(np.repeat(["a", "b"], 5), 20)
+    data["x1"], data["x2"] = rng.normal(size=(2, n))
+    data["y"] = data["x1"] * 0.3 + rng.normal(size=20)[data["g"]] + rng.normal(size=n)
+    kwargs = {"vc_formula": {"c": "0 + C(c)"}} if vc else {}
+    res = MixedLM.from_formula(
+        "y ~ x1 + x2", data, groups="g", re_formula="~x1", **kwargs
+    ).fit()
+    k_params = len(res.params)
+    r_fe = np.array([[0.0, 1.0, 0.0], [0.0, 1.0, -1.0]])
+    r_all = np.column_stack([r_fe, np.zeros((2, k_params - 3))])
+    null = np.array([0.1, 0.2])
+    params = np.asarray(res.params)
+    middle = np.linalg.inv(r_all @ np.asarray(res.cov_params()) @ r_all.T)
+
+    names = list(res.fe_params.index)
+    labelled = pd.DataFrame(r_fe, columns=names)
+    for r_matrix, q in [
+        (r_all, 0),
+        (r_fe, 0),
+        (r_fe.tolist(), 0),
+        (labelled, 0),
+        ("x1 = 0, x1 - x2 = 0", 0),
+        ((r_all, null), null),
+        ((r_fe, null), null),
+        ((labelled, null), null),
+        ("x1 = 0.1, x1 - x2 = 0.2", null),
+    ]:
+        diff = r_all @ params - q
+        statistic = diff @ middle @ diff
+        wald = res.wald_test(r_matrix, use_f=False)
+        assert_allclose(wald.statistic, statistic, rtol=1e-10)
+        assert_allclose(wald.pvalue, stats.chi2.sf(statistic, 2), rtol=1e-10)
+        f_test = res.f_test(r_matrix)
+        assert_allclose(f_test.statistic, statistic / 2, rtol=1e-10)
+        f_pvalue = stats.f.sf(statistic / 2, 2, res.df_resid)
+        assert_allclose(f_test.pvalue, f_pvalue, rtol=1e-10)
+
+    # one restriction is the square of the t_test
+    single = pd.Series(r_fe[1], index=names)
+    for r_matrix in (r_fe[1], single, (r_fe[1], 0.0)):
+        tvalue = res.t_test(r_matrix).tvalue
+        assert_allclose(res.wald_test(r_matrix).statistic, tvalue**2, rtol=1e-10)
+
+    # the variance parameters can still be used
+    r_var = np.eye(1, k_params, k_params - 1)
+    expected = params[-1] ** 2 / np.asarray(res.cov_params())[-1, -1]
+    assert_allclose(res.wald_test(r_var).statistic, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("name", ["wald_test", "f_test", "t_test"])
+def test_mixedlm_test_labels_are_matched(t_test_res, name):
+    # a DataFrame with the fixed effects in a different order
+    res = t_test_res
+    r_matrix = pd.DataFrame([[2.0, 1.0]], columns=["x", "Intercept"])
+    expected = getattr(res, name)(np.array([[1.0, 2.0]]))
+    with option_context("future.match_labels", True):
+        actual = getattr(res, name)(r_matrix)
+    assert_allclose(actual.statistic, expected.statistic, rtol=1e-12)
+    # without the option, it is used by position with a warning
+    by_position = getattr(res, name)(np.array([[2.0, 1.0]]))
+    with option_context("future.match_labels", False):
+        with pytest.warns(LabelMatchingWarning, match=f"MixedLMResults.{name}"):
+            actual = getattr(res, name)(r_matrix)
+    assert_allclose(actual.statistic, by_position.statistic, rtol=1e-12)
+
+
+@pytest.mark.parametrize("name", ["wald_test", "f_test"])
+def test_mixedlm_wald_test_wrong_columns(t_test_res, name):
+    # neither the 2 fixed effects nor the 3 parameters
+    with pytest.raises(ValueError):
+        getattr(t_test_res, name)(np.eye(1, 4))
+
+
+@pytest.mark.parametrize(
+    "reml, expected",
+    [
+        # R glmnet 5.0 on the data whitened with the variances of lme4, with
+        # lambda = alpha / (2 nobs)
+        (True, [0.564065544262, 0.156438532260, 0, 0.178306502762, 0]),
+        (False, [0.565980591640, 0.157237243659, 0, 0.179990851756, 0]),
+    ],
+)
+def test_fit_regularized_zero_coefficient_reenters(reml, expected):
+    # The fourth coefficient is set to zero in an early iteration and is not
+    # zero at the minimum, the regressors have correlation 0.9
+    rng = np.random.default_rng(2)
+    groups = np.repeat(np.arange(40), 5)
+    exog = 0.9**0.5 * rng.standard_normal((200, 1))
+    exog = exog + 0.1**0.5 * rng.standard_normal((200, 5))
+    endog = exog @ [1, 0.5, -0.5, 0.3, -0.3]
+    endog += np.repeat(rng.standard_normal(40), 5) + rng.standard_normal(200)
+    model = MixedLM(endog, exog, groups)
+
+    res = model.fit_regularized(alpha=40.0, reml=reml, ptol=1e-10, gtol=1e-8)
+    # rtol: precision of the variances of the two packages
+    assert_allclose(res.fe_params, expected, rtol=1e-5, atol=1e-10)

@@ -21,7 +21,8 @@ import warnings
 import numpy as np
 from scipy.special import erf
 
-from statsmodels.tools.validation.validation import _to_float
+from statsmodels.tools._validation.validation import _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # TODO:
 # - make sure we only receive int input for wang-ryzin and aitchison-aitken
@@ -61,9 +62,9 @@ def aitchison_aitken(h, Xi, x, num_levels=None):
 
     References
     ----------
-    .. [*] J. Aitchison and C.G.G. Aitken, "Multivariate binary discrimination
+    .. [1] J. Aitchison and C.G.G. Aitken, "Multivariate binary discrimination
            by the kernel method", Biometrika, vol. 63, pp. 413-420, 1976.
-    .. [*] Racine, Jeff. "Nonparametric Econometrics: A Primer," Foundation
+    .. [2] Racine, Jeff. "Nonparametric Econometrics: A Primer," Foundation
            and Trends in Econometrics: Vol 3: No 1, pp1-88., 2008.
     """
     Xi = Xi.reshape(Xi.size)  # seems needed in case Xi is scalar
@@ -116,10 +117,10 @@ def wang_ryzin(h, Xi, x):
 
     References
     ----------
-    .. [*] Racine, Jeff. "Nonparametric Econometrics: A Primer," Foundation
+    .. [1] Racine, Jeff. "Nonparametric Econometrics: A Primer," Foundation
            and Trends in Econometrics: Vol 3: No 1, pp1-88., 2008.
            http://dx.doi.org/10.1561/0800000009
-    .. [*] M.-C. Wang and J. van Ryzin, "A class of smooth estimators for
+    .. [2] M.-C. Wang and J. van Ryzin, "A class of smooth estimators for
            discrete distributions", Biometrika, vol. 68, pp. 301-309, 1981.
     """
     Xi = _to_float(Xi)
@@ -425,7 +426,7 @@ def d_gaussian(h, Xi, x):
         "d_gaussian is deprecated and will be removed after statsmodels 0.18 "
         "is released.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     return (Xi - x) * gaussian(h, Xi, x) / h**2
 
@@ -488,7 +489,7 @@ def wang_ryzin_reg(h, Xi, x):
 
     References
     ----------
-    .. [*] Racine, Jeff. "Nonparametric Econometrics: A Primer," Foundation
+    .. [1] Racine, Jeff. "Nonparametric Econometrics: A Primer," Foundation
            and Trends in Econometrics: Vol 3: No 1, pp1-88., 2008.
            http://dx.doi.org/10.1561/0800000009
     """

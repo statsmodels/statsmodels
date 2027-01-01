@@ -7,6 +7,7 @@ Author: Padarn Wilson
 
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 from scipy import stats
 
@@ -17,6 +18,7 @@ from statsmodels.nonparametric.bandwidths import (
     bw_normal_reference,
     select_bandwidth,
 )
+from statsmodels.nonparametric.tests.results.r_results import NONPARAMETRIC
 
 # setup test data
 RANDOM_STATE = np.random.RandomState(12345)
@@ -121,9 +123,57 @@ def test_rules_of_thumb_r(case):
     assert_allclose(select_bandwidth(x, "normal_reference", kern), expected, rtol=1e-13)
 
 
+@pytest.mark.parametrize("rule", ["scott", "silverman", "normal_reference"])
+def test_rules_of_thumb_2d(rule):
+    # each column of a 2-d x gets the bandwidth of the column alone. The IQR
+    # was computed from all values together, which gave the second column,
+    # whose spread is 10 times larger, a bandwidth that was much too small.
+    # More than half of the values of the third column are tied, so that its
+    # IQR is 0 and its std is used.
+    rng = np.random.default_rng(12267)
+    x = np.column_stack(
+        [
+            rng.standard_normal(50),
+            10 * rng.standard_normal(50),
+            np.r_[np.zeros(30), rng.standard_normal(20)],
+        ]
+    )
+    kern = kernels.Epanechnikov()
+    expected = [select_bandwidth(x[:, j], rule, kern) for j in range(3)]
+    for data in [x, pd.DataFrame(x)]:
+        bw = select_bandwidth(data, rule, kern)
+        assert isinstance(bw, np.ndarray)
+        assert_allclose(bw, expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("rule", ["scott", "silverman", "normal_reference"])
+def test_rules_of_thumb_missing(rule, nullable_dtype):
+    # pandas input with a missing value gives NaN for its column, as NaN in
+    # an ndarray does. The std of a Series skipped the NaN, so that the
+    # bandwidth was finite and wrong, and pd.NA in a DataFrame raised.
+    rng = np.random.default_rng(12268)
+    x = pd.DataFrame(rng.integers(0, 10, size=(40, 2)).astype(float))
+    x.iloc[3, 0] = np.nan
+    kern = kernels.Gaussian()
+    expected = select_bandwidth(x.to_numpy(), rule, kern)
+    assert np.isnan(expected[0])
+    assert_allclose(
+        expected[1], select_bandwidth(x[1].to_numpy(), rule, kern), rtol=1e-13
+    )
+    for data in [x, x.astype(nullable_dtype)]:
+        assert_allclose(select_bandwidth(data, rule, kern), expected, rtol=1e-13)
+        assert np.isnan(select_bandwidth(data[0], rule, kern))
+
+
 def test_select_bandwidth_unknown():
-    with pytest.raises(ValueError, match="Bandwidth bogus not understood"):
+    with pytest.raises(ValueError, match="bw must be one of"):
         select_bandwidth(Xi, "bogus", kernels.Gaussian())
+
+
+@pytest.mark.parametrize("bw", [None, 1.5, b"scott"])
+def test_select_bandwidth_not_a_string(bw):
+    with pytest.raises(TypeError, match="bw must be a string"):
+        select_bandwidth(Xi, bw, kernels.Gaussian())
 
 
 def test_weighted_quantiles_hand_computed():
@@ -389,3 +439,51 @@ class TestAnyBandwidthZero(BandwidthZero):
     rs = np.random.RandomState(328193821)
     xx = rs.normal(size=(100, 3))
     xx[:, 0] = 1.0
+
+
+@pytest.mark.parametrize("key", ["z", "z3"])
+def test_scott_and_weighted_rules_r(key):
+    # stats::bw.nrd, and with weights cov.wt and the weighted type 7 quantiles
+    # (Akinshin 2023) of cNORM, but with Kish's effective number of
+    # observations, see results/generate_results_nonparametric.R.  The spread
+    # of z is the standard deviation, that of z3 the interquartile range.
+    i = np.arange(1, 31)
+    x = 2 * np.sin(1.3 * i) + 0.05 * i
+    if key == "z3":
+        x = x**3
+    # bw.nrd has the constant 1.06 and IQR / 1.34, statsmodels has 1.059 and
+    # IQR / 1.349
+    nrd, sd, iqr = NONPARAMETRIC[f"bw.nrd {key}"]
+    assert (iqr / 1.34 < sd) == (key == "z3")
+    factor = 1.059 / 1.06 * (1.34 / 1.349 if key == "z3" else 1)
+    assert_allclose(select_bandwidth(x, "scott", None), factor * nrd, rtol=1e-12)
+
+    weights = 1.0 + i % 4
+    sd, iqr, nobs = NONPARAMETRIC[f"bw weights {key}"]
+    assert (iqr / 1.349 < sd) == (key == "z3")
+    spread = min(sd, iqr / 1.349)
+    for rule, constant in [("scott", 1.059), ("silverman", 0.9)]:
+        result = select_bandwidth(x, rule, None, weights=weights)
+        assert_allclose(result, constant * spread * nobs ** (-0.2), rtol=1e-12)
+
+
+@pytest.mark.parametrize("key", ["gau", "epa", "biw", "triw", "uni", "cos", "tric"])
+def test_normal_reference_constant_r(key):
+    # the constant of the rule from the roughness and variance of the kernels
+    # of evmix, see results/generate_results_nonparametric.R
+    i = np.arange(1, 31)
+    x = 2 * np.sin(1.3 * i) + 0.05 * i
+    roughness, variance = NONPARAMETRIC[f"kernel {key}"][:2]
+    constant = 2 * (np.sqrt(np.pi) * roughness / (12 * variance**2)) ** 0.2
+    kernel = {
+        "gau": kernels.Gaussian,
+        "epa": kernels.Epanechnikov,
+        "biw": kernels.Biweight,
+        "triw": kernels.Triweight,
+        "uni": kernels.Uniform,
+        "cos": kernels.Cosine,
+        "tric": kernels.Tricube,
+    }[key]()
+    sd = NONPARAMETRIC["bw.nrd z"][1]
+    result = select_bandwidth(x, "normal_reference", kernel)
+    assert_allclose(result, constant * sd * 30 ** (-0.2), rtol=1e-6)

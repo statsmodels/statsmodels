@@ -5,12 +5,14 @@ Created on Tue Nov 08 22:28:48 2011
 """
 
 from contextlib import ExitStack, contextmanager
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
 import pytest
 
+from statsmodels import option_context
 from statsmodels.tools.eval_measures import (
     aic,
     aic_sigma,
@@ -32,6 +34,7 @@ from statsmodels.tools.eval_measures import (
     stde,
     vare,
 )
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 from statsmodels.tools.testing import warns_or_none
 
 
@@ -101,6 +104,35 @@ def test_eval_measures():
     assert_equal(vare(x, y, axis=1), np.array([2.0, 2.0, 2.0, 2.0]))
 
 
+# Reference values from R, see results/generate_results_eval_measures.R
+Y = np.array([12.1, 8.4, -3.7, 5.2, 9.9, 14.3, -1.8, 7.7, 2.6, 11.5, 4.1, 6.8, 10.4])
+Y_HAT = np.array([11.2, 9.1, -3.1, 5.9, 9.2, 15.8, -2.3, 7.1, 3.3, 11.9, 3.2, 7.5, 9.6])
+
+
+@pytest.mark.parametrize("n, expected", [(5, 1.4), (9, 1.3), (13, 1.400000000000001)])
+def test_iqr_r(n, expected):
+    # IQR(type = 7), which does not interpolate for n = 1 (mod 4)
+    assert_allclose(iqr(Y[:n], Y_HAT[:n]), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("n", range(1, 14))
+def test_iqr_nearest(n):
+    # For other n, R interpolates and iqr uses the nearest order statistics
+    q1, q3 = np.percentile(Y[:n] - Y_HAT[:n], [25, 75], method="nearest")
+    assert_allclose(iqr(Y[:n], Y_HAT[:n]), q3 - q1, rtol=1e-12)
+
+
+def test_rmspe_r():
+    # MLmetrics::RMSPE, which is a fraction and not a percentage
+    expected = 100 * 0.1505181372487735
+    assert_allclose(rmspe(Y, Y_HAT), expected, rtol=1e-12)
+    # R gives Inf if y has zeros. They are left out by default, and with zeros=0
+    # they only count as observations in the mean.
+    y, y_hat = np.append(Y, [0, 0, 0]), np.append(Y_HAT, [1, -1, 2])
+    assert_allclose(rmspe(y, y_hat), expected, rtol=1e-12)
+    assert_allclose(rmspe(y, y_hat, zeros=0), expected * np.sqrt(13 / 16), rtol=1e-12)
+
+
 ics = [aic, aicc, bic, hqic]
 ics_sig = [aic_sigma, aicc_sigma, bic_sigma, hqic_sigma]
 
@@ -109,8 +141,8 @@ ics_sig = [aic_sigma, aicc_sigma, bic_sigma, hqic_sigma]
 def test_ic_equivalence(ic, ic_sig):
     # consistency check
 
-    assert ic(np.array(2), 10, 2).dtype == float
-    assert ic_sig(np.array(2), 10, 2).dtype == float
+    assert type(ic(np.array(2), 10, 2)) is float
+    assert type(ic_sig(np.array(2), 10, 2)) is float
 
     assert_almost_equal(
         ic(-10.0 / 2.0 * np.log(2.0), 10, 2) / 10, ic_sig(2, 10, 2), decimal=14
@@ -350,3 +382,138 @@ def test_rmspe_matrix_input():
     x2 = np.matrix([[1.5, 2.5], [3.5, 4.5]])
     expected = rmspe(np.asarray(x1), np.asarray(x2))
     assert_equal(rmspe(x1, x2), expected)
+
+
+# Labelled inputs. x2 is paired with x1 by position, with a
+# LabelMatchingWarning where matching its index (and the columns of a
+# DataFrame) to those of x1 changes the result, and matched with the option
+# future.match_labels on. The expected values are those of the inputs put in
+# order by hand.
+LABEL_FUNCS = [
+    mse,
+    rmse,
+    rmspe,
+    maxabs,
+    meanabs,
+    medianabs,
+    bias,
+    medianbias,
+    vare,
+    stde,
+    iqr,
+]
+LABEL_INDEX = pd.Index([f"r{i}" for i in range(25)])
+LABEL_PERM = np.random.default_rng(1221).permutation(25)
+
+
+def _label_values():
+    rng = np.random.default_rng(20261221)
+    return 3 + rng.standard_normal(25), 3 + rng.standard_normal(25)
+
+
+def _check_label_warnings(record, count=1):
+    found = [w for w in record if issubclass(w.category, LabelMatchingWarning)]
+    assert [w.filename for w in found] == [__file__] * count
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize(
+    "case", ["identical", "default index", "array", "list", "length 1"]
+)
+@pytest.mark.parametrize("func", LABEL_FUNCS)
+def test_labels_unchanged(func, case, option):
+    x1, x2 = _label_values()
+    expected = func(x1, x2)
+    s1 = pd.Series(x1, index=LABEL_INDEX)
+    s2 = {
+        "identical": pd.Series(x2, index=LABEL_INDEX),
+        "default index": pd.Series(x2),
+        "array": x2,
+        "list": list(x2),
+        # broadcast, paired by position
+        "length 1": pd.Series(x2[:1], index=["r3"]),
+    }[case]
+    if case == "length 1":
+        expected = func(x1, x2[:1])
+    with option_context("future.match_labels", option), warnings.catch_warnings():
+        warnings.simplefilter("error", LabelMatchingWarning)
+        actual = func(s1, s2)
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("default", [False, True], ids=["labels", "default index"])
+@pytest.mark.parametrize("func", LABEL_FUNCS)
+def test_labels_reordered(func, default):
+    x1, x2 = _label_values()
+    index = None if default else LABEL_INDEX
+    s1 = pd.Series(x1, index=index)
+    s2 = pd.Series(x2, index=index).iloc[LABEL_PERM]
+    positional = func(x1, x2[LABEL_PERM])
+    with pytest.warns(LabelMatchingWarning, match=f"{func.__name__} pairs") as rec:
+        actual = func(s1, s2)
+    _check_label_warnings(rec)
+    assert_allclose(actual, positional, rtol=1e-12)
+    with option_context("future.match_labels", True):
+        actual = func(s1, s2)
+    assert_allclose(actual, func(x1, x2), rtol=1e-12)
+    if func is not bias:
+        # The mean of the differences does not depend on how they are paired
+        assert not np.allclose(positional, func(x1, x2))
+
+
+@pytest.mark.parametrize("func", LABEL_FUNCS)
+def test_labels_different(func):
+    x1, x2 = _label_values()
+    s1 = pd.Series(x1, index=LABEL_INDEX)
+    s2 = pd.Series(x2, index=[f"s{i}" for i in range(25)])
+    with pytest.warns(LabelMatchingWarning, match="different labels") as rec:
+        actual = func(s1, s2)
+    _check_label_warnings(rec)
+    assert_allclose(actual, func(x1, x2), rtol=1e-12)
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            func(s1, s2)
+
+
+@pytest.mark.parametrize("axis", [0, 1, None])
+@pytest.mark.parametrize("how", ["rows", "columns", "both"])
+@pytest.mark.parametrize("func", [mse, iqr])
+def test_labels_dataframes(func, how, axis):
+    # The rows and the columns are matched, whatever the axis of the result
+    rng = np.random.default_rng(20261221)
+    columns = ["a", "b", "c"]
+    df1 = pd.DataFrame(rng.standard_normal((25, 3)), LABEL_INDEX, columns)
+    df2 = pd.DataFrame(rng.standard_normal((25, 3)), LABEL_INDEX, columns)
+    reordered = df2
+    if how in ("rows", "both"):
+        reordered = reordered.iloc[LABEL_PERM]
+    if how in ("columns", "both"):
+        reordered = reordered[["c", "a", "b"]]
+    positional = func(df1.to_numpy(), reordered.to_numpy(), axis=axis)
+    count = 2 if how == "both" else 1
+    with pytest.warns(LabelMatchingWarning, match=f"{func.__name__} pairs") as rec:
+        actual = func(df1, reordered, axis=axis)
+    _check_label_warnings(rec, count)
+    assert_allclose(actual, positional, rtol=1e-12)
+    expected = func(df1.to_numpy(), df2.to_numpy(), axis=axis)
+    with option_context("future.match_labels", True):
+        actual = func(df1, reordered, axis=axis)
+    assert isinstance(actual, (float, np.ndarray))
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+def test_labels_dataframe_column_broadcast():
+    # A single column is broadcast against the columns, its rows are matched
+    rng = np.random.default_rng(20261221)
+    df1 = pd.DataFrame(rng.standard_normal((25, 3)), LABEL_INDEX, ["a", "b", "c"])
+    col = pd.DataFrame({"z": rng.standard_normal(25)}, index=LABEL_INDEX)
+    reordered = col.iloc[LABEL_PERM]
+    with pytest.warns(LabelMatchingWarning, match="mse pairs"):
+        actual = mse(df1, reordered)
+    assert_allclose(actual, mse(df1.to_numpy(), reordered.to_numpy()))
+    with option_context("future.match_labels", True):
+        actual = mse(df1, reordered)
+        assert_allclose(actual, mse(df1.to_numpy(), col.to_numpy()))
+        other = df1.set_axis(["x", "y", "z"], axis=1)
+        with pytest.raises(ValueError, match="different labels"):
+            mse(df1, other)

@@ -5,11 +5,13 @@ Test SVAR estimation
 from statsmodels.compat.platform import PLATFORM_WIN
 
 from contextlib import nullcontext
+import pickle
 import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
+from pandas.testing import assert_frame_equal, assert_index_equal
 import pytest
 from scipy import stats
 
@@ -42,7 +44,6 @@ class TestSVAR:
         B = np.asarray([["E", 0, 0], [0, "E", 0], [0, 0, "E"]], dtype="U")
         results = SVAR(data, svar_type="AB", A=A, B=B).fit(maxlags=3)
         cls.res1 = results
-        # cls.res2 = results_svar.SVARdataResults()
         from .results import results_svar_st
 
         cls.res2 = results_svar_st.results_svar1_small
@@ -941,6 +942,20 @@ def test_svar_solver(solver):
     assert gap_end < 0.05 * gap_start
 
 
+@pytest.mark.parametrize("solver", ["nm", "ncg", "powell", "cg", "newton"])
+def test_svar_solver_reaches_maximum(solver):
+    # From the default start values, all these solvers stopped short of the
+    # maximum of this model with small entries in B. nm and ncg reported
+    # convergence there, with log-likelihoods more than 100 too low.
+    ref = results_svar_vars.ab
+    model = SVAR(_macro_data(), svar_type="AB", A=_UNIT_LOWER, B=_DIAG)
+    # whether bfgs reports convergence depends on the platform
+    with warns_or_none(ConvergenceWarning, match="Maximum Likelihood optim"):
+        res = model.fit(maxlags=3, solver=solver)
+    assert_allclose(res.A, ref["A"], rtol=1e-3)
+    assert_allclose(np.abs(res.B), np.abs(ref["B"]), rtol=1e-3)
+
+
 def test_svar_solver_invalid():
     model = SVAR(_macro_data(), svar_type="A", A=_LOWER)
     with pytest.raises(ValueError, match="method must be one of"):
@@ -1564,3 +1579,65 @@ def test_err_band_sz_svar_int_seed():
         band = irf.err_band_sz2(svar=True, repl=10, signif=0.2, rng=0, burn=10)
     # identical replications would give lower == upper
     assert not np.allclose(band.lower[1:], band.upper[1:])
+
+
+@pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
+def test_maxlags_numpy_int_scalar(int_type):
+    # A NumPy integer maxlags kept its dtype in the lag arithmetic. With 202
+    # observations int8 overflowed and uint8 wrapped around (wrong A)
+    mdata = statsmodels.datasets.macrodata.load_pandas().data
+    levels = mdata[["realgdp", "realcons", "realinv"]].to_numpy()
+    data = np.diff(np.log(levels), axis=0)
+    a = np.asarray([[1, 0, 0], ["E", 1, 0], ["E", "E", 1]], dtype="U")
+    expected = SVAR(data, svar_type="A", A=a).fit(maxlags=3)
+    res = SVAR(data, svar_type="A", A=a).fit(maxlags=int_type(3))
+    assert_equal(res.k_ar, 3)
+    assert_allclose(res.A, expected.A, rtol=1e-12)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+
+
+def test_results_labels():
+    rng = np.random.default_rng(56312)
+    index = pd.period_range("2000-01", periods=80, freq="M")
+    names = ["a", "b", "c"]
+    endog = pd.DataFrame(rng.normal(size=(80, 3)), index, names)
+    endog = endog + 0.5 * endog.shift(1, fill_value=0)
+    A = np.array([[1, 0, 0], ["E", 1, 0], ["E", "E", 1]])
+    B = np.array([["E", 0, 0], [0, "E", 0], [0, 0, "E"]])
+    model = SVAR(endog, svar_type="AB", A=A, B=B)
+    res = model.fit(maxlags=2)
+    # a later fit with other regressors does not change the earlier results
+    res1 = model.fit(maxlags=1, trend="ct")
+    res_np = SVAR(endog.to_numpy(), svar_type="AB", A=A, B=B).fit(maxlags=2)
+    assert type(res_np) is SVARResults
+
+    lags = ["L1.a", "L1.b", "L1.c", "L2.a", "L2.b", "L2.c"]
+    regressors = ["const", *lags]
+    assert list(res1.params.index) == ["const", "trend", "L1.a", "L1.b", "L1.c"]
+    for attr in ("params", "bse", "stderr", "tvalues", "pvalues"):
+        value_np = getattr(res_np, attr)
+        assert type(value_np) is np.ndarray
+        expected = pd.DataFrame(value_np, regressors, names)
+        assert_frame_equal(getattr(res, attr), expected)
+    for attr in ("sigma_u", "sigma_u_mle", "resid_corr", "A", "B", "A_solve",
+                 "B_solve"):
+        value_np = getattr(res_np, attr)
+        assert type(value_np) is np.ndarray
+        expected = pd.DataFrame(value_np, names, names)
+        assert_frame_equal(getattr(res, attr), expected)
+    for attr in ("fittedvalues", "resid"):
+        value_np = getattr(res_np, attr)
+        assert type(value_np) is np.ndarray
+        expected = pd.DataFrame(value_np, index[2:], names)
+        assert_frame_equal(getattr(res, attr), expected)
+    cov = res.cov_params()
+    assert_allclose(cov, res_np.cov_params(), rtol=1e-12)
+    assert_index_equal(cov.index, pd.MultiIndex.from_product((regressors, names)))
+    assert type(res.A_mask) is np.ndarray
+
+    assert_allclose(res.irf(3).svar_irfs, res_np.irf(3).svar_irfs, rtol=1e-12)
+    assert_allclose(res.fevd(3).decomp, res_np.fevd(3).decomp, rtol=1e-12)
+    loaded = pickle.loads(pickle.dumps(res))
+    assert_frame_equal(loaded.A, res.A)
+    assert_frame_equal(loaded.params, res.params)

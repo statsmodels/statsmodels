@@ -1,0 +1,4 @@
+- ``predict`` and ``get_prediction`` of ``HurdleCountModel`` with ``"negbin"``
+  and of ``TruncatedLFNegativeBinomialP`` no longer return nan if the estimate
+  of ``alpha`` is 0. They use the Poisson limit, and the standard errors keep
+  ``alpha`` fixed at 0. :pr:`12634`

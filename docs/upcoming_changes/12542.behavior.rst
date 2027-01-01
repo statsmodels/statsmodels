@@ -1,0 +1,3 @@
+- ``influence_plot``, ``plot_leverage_resid2`` and ``plot_influence`` label
+  more points in a linear regression without a constant: the leverage cutoff
+  is ``2 * k / nobs`` instead of ``2 * (k + 1) / nobs``. :pr:`12542`

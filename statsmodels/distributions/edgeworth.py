@@ -6,7 +6,8 @@ from scipy import special
 from scipy.special import factorial
 from scipy.stats import rv_continuous
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools._validation import array_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # TODO:
 # * actually solve (31) of Blinnikov & Moessner
@@ -41,6 +42,7 @@ def _faa_di_bruno_partitions(n):
 
     Examples
     --------
+    >>> from statsmodels.distributions.edgeworth import _faa_di_bruno_partitions
     >>> _faa_di_bruno_partitions(2)
     [[(1, 2)], [(2, 1)]]
     >>> for p in _faa_di_bruno_partitions(4):
@@ -88,7 +90,7 @@ def cumulant_from_moments(momt, n):
         "statsmodels 0.18 is released. Use "
         "statsmodels.stats.moment_helpers.mnc2cum or mc2cum instead.",
         FutureWarning,
-        stacklevel=2,
+        stacklevel=_stacklevel_outside_statsmodels(),
     )
     if n < 1:
         raise ValueError(f"Expected a positive integer. Got {n} instead.")
@@ -163,18 +165,22 @@ class ExpandedNormal(rv_continuous):
     the known values of the cumulants:
 
     >>> import matplotlib.pyplot as plt
+    >>> import numpy as np
     >>> from scipy import stats
     >>> from scipy.special import factorial
+    >>> from statsmodels.distributions import ExpandedNormal
     >>> df = 12
     >>> chi2_c = [2**(j-1) * factorial(j-1) * df for j in range(1, 5)]
     >>> edgw_chi2 = ExpandedNormal(chi2_c, name='edgw_chi2', momtype=0)
 
     Calculate several moments:
+
     >>> m, v = edgw_chi2.stats(moments='mv')
     >>> np.allclose([m, v], [df, 2 * df])
     True
 
     Plot the density function:
+
     >>> mu, sigma = df, np.sqrt(2*df)
     >>> x = np.linspace(mu - 3*sigma, mu + 3*sigma)
     >>> fig1 = plt.plot(x, stats.chi2.pdf(x, df=df), 'g-', lw=4, alpha=0.5)
@@ -205,11 +211,14 @@ class ExpandedNormal(rv_continuous):
             self._herm_cdf = lambda x: 0.0
 
         # warn if pdf(x) < 0 for some values of x within 4 sigma
-        r = np.real_if_close(self._herm_pdf.roots())
-        r = (r - self._mu) / self._sigma
-        if r[(np.imag(r) == 0) & (np.abs(r) < 4)].any():
-            mesg = f"PDF has zeros at {r} "
-            warnings.warn(mesg, RuntimeWarning, stacklevel=2)
+        # the roots are in units of sigma from the mean
+        r = self._herm_pdf.roots()
+        r = np.sort(np.real(r[(np.imag(r) == 0) & (np.abs(r) < 4)]))
+        if r.size > 0:
+            mesg = f"PDF has zeros at {self._mu + self._sigma * r}"
+            warnings.warn(
+                mesg, RuntimeWarning, stacklevel=_stacklevel_outside_statsmodels()
+            )
 
         kwds.update({"name": name, "momtype": 0})  # use pdf, not ppf in self.moment()
         super().__init__(**kwds)

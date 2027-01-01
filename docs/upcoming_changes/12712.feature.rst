@@ -1,0 +1,3 @@
+- ``summary`` of ``GEE`` results shows the names of the offset and of the
+  exposure if the model has them, as ``summary2`` does. :issue:`2002`,
+  :pr:`12712`

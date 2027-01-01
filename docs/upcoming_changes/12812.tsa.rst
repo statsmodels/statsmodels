@@ -1,0 +1,4 @@
+- The state space ``ExponentialSmoothing`` no longer raises for pandas data
+  with a ``DatetimeIndex`` without a frequency, for data indexed by date
+  strings or for separately given ``dates``. As in other time series models,
+  an inferred frequency is used, with a warning. :pr:`12812`

@@ -105,6 +105,7 @@ endforeach
 
 top_level_py_list = [
     '__init__.py',
+    '_options.py',
     'api.py',
     'conftest.py',
 ]

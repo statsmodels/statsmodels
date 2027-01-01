@@ -501,7 +501,17 @@ def test_innovations_sigma2_not_positive(sigma2):
 
 # The score functions do not use prefix
 @pytest.mark.parametrize("func", FUNCTIONS[:3])
-def test_unknown_prefix(func):
-    # An unknown prefix raised a bare KeyError
-    with pytest.raises(ValueError, match='prefix must be one of "s", "d", "c", "z"'):
-        getattr(arma_innovations, func)(np.zeros(10), [0.5], [0.3], prefix="x")
+@pytest.mark.parametrize(
+    "prefix, error, match",
+    [
+        ("x", ValueError, "prefix must be one of: 's', 'd', 'c', 'z'"),
+        ("D", ValueError, "prefix must be one of: 's', 'd', 'c', 'z'"),
+        (1, TypeError, "prefix must be a string"),
+        (b"d", TypeError, "prefix must be a string"),
+    ],
+)
+def test_unknown_prefix(func, prefix, error, match):
+    # An unknown prefix raised a bare KeyError; a prefix that is not a string
+    # raises a TypeError
+    with pytest.raises(error, match=match):
+        getattr(arma_innovations, func)(np.zeros(10), [0.5], [0.3], prefix=prefix)

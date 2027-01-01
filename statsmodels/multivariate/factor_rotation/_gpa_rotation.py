@@ -23,7 +23,7 @@ Psychometrika, 67, 7-19.
 
 import numpy as np
 
-from statsmodels.tools.validation import string_like
+from statsmodels.tools._validation import string_like
 
 
 def GPA(A, ff=None, vgQ=None, T=None, max_tries=501,

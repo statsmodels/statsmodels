@@ -20,9 +20,9 @@ from statsmodels.distributions.tools import (
     prob2cdf_grid,
 )
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._validation import array_like, int_like, is_int_like
+from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, int_like, is_int_like
-from statsmodels.tools.validation.validation import _to_float
 
 
 class BernsteinDistribution:
@@ -116,12 +116,9 @@ class BernsteinDistribution:
         its last grid point 1, where it holds for all observations, so
         that the cdf is one at the upper corner of the unit hypercube.
         """
-        data = array_like(data, "data", maxdim=2)
+        data = array_like(data, "data", mindim=2, maxdim=2)
         if np.any(data < 0) or np.any(data > 1):
             raise ValueError("data needs to be in [0, 1]")
-
-        if data.ndim == 1:
-            data = data[:, None]
 
         k_dim = data.shape[1]
         if is_int_like(k_bins):

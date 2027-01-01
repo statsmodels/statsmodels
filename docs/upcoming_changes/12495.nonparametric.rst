@@ -1,0 +1,4 @@
+- ``entropy`` of :class:`~statsmodels.nonparametric.kde.KDEUnivariate` with a
+  kernel of unbounded support (such as ``gau``) integrates over the range of
+  the data and both tails. It integrated over the whole line at once, which
+  missed a density far from 0 and returned about 0. :pr:`12495`

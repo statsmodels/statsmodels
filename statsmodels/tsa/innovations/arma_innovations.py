@@ -3,9 +3,10 @@ import warnings
 import numpy as np
 from scipy.linalg.blas import find_best_blas_type
 
+from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.numdiff import _get_epsilon, approx_fprime_cs
-from statsmodels.tools.validation import array_like
-from statsmodels.tools.validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa import arima_process
 from statsmodels.tsa.statespace.tools import prefix_dtype_map
 
@@ -15,13 +16,6 @@ NON_STATIONARY_ERROR = """\
 The model's autoregressive parameters (ar_params) indicate that the process
  is non-stationary. The innovations algorithm cannot be used.
 """
-
-
-def _prefix_dtype(prefix):
-    if prefix not in prefix_dtype_map:
-        valid = ", ".join(f'"{key}"' for key in prefix_dtype_map)
-        raise ValueError(f"prefix must be one of {valid}, got {prefix!r}.")
-    return prefix_dtype_map[prefix]
 
 
 def arma_innovations(endog, ar_params=None, ma_params=None, sigma2=1,
@@ -76,7 +70,10 @@ def arma_innovations(endog, ar_params=None, ma_params=None, sigma2=1,
     if prefix is None:
         prefix, dtype, _ = find_best_blas_type(
             [endog, ar_params, ma_params, np.array(sigma2)])
-    dtype = _prefix_dtype(prefix)
+    prefix = string_like(
+        prefix, "prefix", options=tuple(prefix_dtype_map), lower=False
+    )
+    dtype = prefix_dtype_map[prefix]
 
     # Make arrays contiguous for BLAS calls
     endog = np.asfortranarray(endog, dtype=dtype)
@@ -198,7 +195,10 @@ def arma_loglikeobs(endog, ar_params=None, ma_params=None, sigma2=1,
     if prefix is None:
         prefix, dtype, _ = find_best_blas_type(
             [endog, ar_params, ma_params, np.array(sigma2)])
-    dtype = _prefix_dtype(prefix)
+    prefix = string_like(
+        prefix, "prefix", options=tuple(prefix_dtype_map), lower=False
+    )
+    dtype = prefix_dtype_map[prefix]
 
     endog = np.ascontiguousarray(endog, dtype=dtype)
     # The Cython routines need writable arrays, so read-only parameters (for
@@ -219,7 +219,7 @@ def _warn_unused_prefix(prefix, func_name):
             f"prefix is not used by {func_name} and is deprecated. It will be "
             "removed after statsmodels 0.18 is released.",
             FutureWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
 

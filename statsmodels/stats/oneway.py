@@ -19,11 +19,59 @@ from statsmodels.stats.base import LimitedIterationMixin
 # functions that use scipy.special instead of boost based function in stats
 from statsmodels.stats.power import ncf_cdf, ncf_ppf
 from statsmodels.stats.robust_compare import TrimmedMean, scale_transform
+from statsmodels.tools._decorators import _returns_python_scalars
+from statsmodels.tools._validation import (
+    array_like,
+    float_like,
+    match_by_labels,
+    string_like,
+)
+from statsmodels.tools._validation.labels import _match_elementwise
+from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, float_like, string_like
-from statsmodels.tools.validation.validation import _check_complex
 
 
+def _data_index(data):
+    """The index of data that are a Series or DataFrame, None otherwise"""
+    return data.index if isinstance(data, (pd.Series, pd.DataFrame)) else None
+
+
+def _match_groups(data, groups, func, always=False):
+    """
+    Pair the groups of data in long format with the observations of data
+
+    A Series of groups is paired with the index of Series or DataFrame data,
+    by label or by position (see match_by_labels), and returned as an array
+    that is paired by position with the data, so that the functions called
+    with it do not pair it again. Other groups are returned as given. Data and
+    groups of different lengths raise a ValueError.
+
+    The oneway functions match by label with ``always=True``: pandas aligned
+    the boolean Series that selects the data of each group with the data,
+    which raised an IndexingError for other labels and for a default index
+    next to labels. MultiComparison and pairwise_tukeyhsd pair by position
+    with a warning while the option is off.
+    """
+    if len(data) != len(groups):
+        raise ValueError(
+            f"data has {len(data):d} elements and groups has {len(groups):d}"
+        )
+    m = match_by_labels(
+        groups,
+        names=["groups"],
+        func=func,
+        reference=_data_index(data),
+        reference_name="data.index",
+        always=always,
+        stacklevel=None,
+    )
+    (groups,) = m.arrays
+    if isinstance(groups, (pd.Series, pd.DataFrame)):
+        groups = np.asarray(groups)
+    return groups
+
+
+@_returns_python_scalars
 def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
     """
     Effect size corresponding to Cohen's f = nc / nobs for oneway anova
@@ -108,6 +156,7 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
     i.e.``use_var="equal"`` overestimates the simulated power by a few percent.
     The equal variance assumption does not hold in this example.
 
+    >>> import numpy as np
     >>> from statsmodels.stats.oneway import effectsize_oneway
     >>> from statsmodels.stats.power import FTestAnovaPower
     >>>
@@ -118,33 +167,41 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
     >>>
     >>> f2_alt = effectsize_oneway(means_alt, vars_, nobs, use_var="equal")
     >>> f2_alt
-    0.04581300813008131
+    0.045813
     >>>
     >>> kwds = {'effect_size': np.sqrt(f2_alt), 'nobs': 100, 'alpha': 0.05,
     ...         'k_groups': 4}
     >>> power = FTestAnovaPower().power(**kwds)
     >>> power
-    0.39165892158983273
+    0.391655
     >>>
     >>> f2_alt = effectsize_oneway(means_alt, vars_, nobs, use_var="unequal")
     >>> f2_alt
-    0.060640138408304504
+    0.060640
     >>>
     >>> kwds['effect_size'] = np.sqrt(f2_alt)
     >>> power = FTestAnovaPower().power(**kwds)
     >>> power
-    0.5047366512800622
+    0.504734
     >>>
     >>> f2_alt = effectsize_oneway(means_alt, vars_, nobs, use_var="bf")
     >>> f2_alt
-    0.04391324307956788
+    0.043913
     >>>
     >>> kwds['effect_size'] = np.sqrt(f2_alt)
     >>> power = FTestAnovaPower().power(**kwds)
     >>> power
-    0.3765792117047725
+    0.376576
 
     """
+    m = _match_elementwise(
+        means,
+        vars_,
+        nobs,
+        names=["means", "vars_", "nobs"],
+        func="effectsize_oneway",
+    )
+    means, vars_, nobs = m.arrays
     means = array_like(means, "means", dtype=np.floating, allow_complex=False)
     vars_ = array_like(vars_, "vars_", dtype=np.floating, allow_complex=False)
     nobs = array_like(nobs, "nobs", dtype=np.floating, allow_complex=False)
@@ -225,6 +282,7 @@ class EffectSizeFsquResult(NamedTuple):
     eta2: float
 
 
+@_returns_python_scalars
 def convert_effectsize_fsqu(f2=None, eta2=None):
     """
     Convert squared effect sizes in f family
@@ -368,6 +426,7 @@ def _fstat2effectsize(f_stat, df):
 # these are mainly to compare with literature
 
 
+@_returns_python_scalars
 def wellek_to_f2(eps, n_groups):
     """
     Convert Wellek's effect size (sqrt) to Cohen's f-squared
@@ -402,6 +461,7 @@ def wellek_to_f2(eps, n_groups):
     return f2
 
 
+@_returns_python_scalars
 def f2_to_wellek(f2, n_groups):
     """
     Convert Cohen's f-squared to Wellek's effect size (sqrt)
@@ -436,6 +496,7 @@ def f2_to_wellek(f2, n_groups):
     return eps
 
 
+@_returns_python_scalars
 def fstat_to_wellek(f_stat, n_groups, nobs_mean):
     """
     Convert F statistic to wellek's effect size eps squared
@@ -578,7 +639,8 @@ class ConfintEffectSizeResult(NamedTuple):
         Squared eta effect size at the confidence limits of the
         noncentrality parameter.
     ci_omega2 : ndarray
-        Confidence interval for the omega-squared effect size.
+        Confidence interval for the population omega squared,
+        ``nc / (nc + nobs)``. It is equal to `eta2`.
     ci_nc : ndarray
         Confidence interval for the noncentrality parameter.
     ci_f : ndarray
@@ -605,6 +667,12 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
 
     This does not yet handle non-negativity constraint on nc.
     Currently only two-sided alternative is supported.
+
+    .. versionchanged:: 0.16.0
+
+       `ci_omega2` is the interval for ``nc / (nc + nobs)`` and equal to
+       `eta2`. Before, the bias correction of the sample estimate of omega
+       squared was applied to the limits, which shifted them down.
 
     .. versionchanged:: 0.16.0
 
@@ -652,11 +720,22 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
     inverting the cdf of the noncentral F distribution. Confidence intervals
     for other effect sizes are computed by endpoint transformation.
 
+    The population omega squared and the population eta squared are the same
+    proportion of explained variance, ``nc / (nc + nobs)``, so `ci_omega2` and
+    `eta2` are equal (Steiger 2004). The limits of the noncentrality parameter
+    do not have the upward bias of the observed F-statistic, and no bias
+    correction is applied to them.
+
     R package ``effectsize`` does not compute the confidence intervals in the
     same way. Their confidence intervals can be replicated with
 
+    >>> from statsmodels.stats import oneway as smo
+    >>> from statsmodels.stats.oneway import confint_noncentrality
+    >>> f_stat, df1, df2 = 4.5, 3, 40
     >>> ci_nc = confint_noncentrality(f_stat, (df1, df2), alpha=0.1)
     >>> ci_es = smo._fstat2effectsize(ci_nc / df1, (df1, df2))
+    >>> ci_es.eta2.round(3)
+    array([0.048, 0.404])
     """
     df = _check_complex(df, "df")
     nobs = _check_complex(nobs, "nobs")
@@ -674,7 +753,7 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
     ci_res = ConfintEffectSizeResult(
         f2=es.f2,
         eta2=es.eta2,
-        ci_omega2=(ci_f2 - df1 / df2) / (ci_f2 + 1 + 1 / df2),
+        ci_omega2=es.eta2,
         ci_nc=ci_nc,
         ci_f=np.sqrt(es.f2),
         ci_eta=np.sqrt(es.eta2),
@@ -810,6 +889,14 @@ def anova_generic(
        released.
 
     """
+    m = _match_elementwise(
+        means,
+        variances,
+        nobs,
+        names=["means", "variances", "nobs"],
+        func="anova_generic",
+    )
+    means, variances, nobs = m.arrays
     nobs = array_like(nobs, "nobs", dtype=np.floating, mindim=0, allow_complex=False)
     means = array_like(means, "means", dtype=np.floating, mindim=0, allow_complex=False)
     variances = array_like(
@@ -913,6 +1000,15 @@ def anova_oneway(
         If data is in long format, then groups is needed as indicator to which
         group or sample and observations belongs. The samples are ordered by
         the sorted unique values of ``groups``.
+
+        .. versionchanged:: 0.16.0
+
+           A Series ``groups`` is matched with a Series or DataFrame ``data``
+           by its index: the same labels in another order are reordered,
+           other labels raise a ``ValueError``, and a default index is paired
+           by position (see :ref:`labelled_inputs`). pandas raised an
+           ``IndexingError`` for other labels and for a default index next to
+           labels.
     use_var : {"unequal", "equal", "bf"}, optional
         `use_var` specified how to treat heteroscedasticity, unequal variance,
         across samples. Three approaches are available
@@ -990,7 +1086,7 @@ def anova_oneway(
     Simulation and Computation 26 (3): 1139-1145.
     doi:10.1080/03610919708813431.
     """
-    args = _oneway_samples(data, groups)
+    args = _oneway_samples(data, groups, "anova_oneway")
 
     nobs = np.array([len(x) for x in args], float)
     # n_groups = len(args)  # not used
@@ -1006,7 +1102,10 @@ def anova_oneway(
         # R doesn't use uncorrected var_winsorized
         # vars_ = np.array([tm.var_winsorized for tm in tms])
         vars_ = np.array(
-            [tm.var_winsorized * (tm.nobs - 1) / (tm.nobs_reduced - 1) for tm in tms]
+            [
+                np.divide(tm.var_winsorized * (tm.nobs - 1), tm.nobs_reduced - 1)
+                for tm in tms
+            ]
         )
         # nobs_original = nobs  # store just in case
         nobs = np.array([tm.nobs_reduced for tm in tms])
@@ -1018,7 +1117,7 @@ def anova_oneway(
     return res
 
 
-def _oneway_samples(data, groups):
+def _oneway_samples(data, groups, func):
     """
     Split the data of a oneway comparison into a list of 1-d samples
 
@@ -1030,6 +1129,8 @@ def _oneway_samples(data, groups):
         outcome observations in long format.
     groups : array_like or Series or None
         Group membership of the observations in long format.
+    func : str
+        The name of the calling function, used in messages.
 
     Returns
     -------
@@ -1038,13 +1139,13 @@ def _oneway_samples(data, groups):
         `groups` in long format.
     """
     if groups is not None:
+        # groups are matched with the data by label, and then by position
+        groups = _match_groups(data, groups, func, always=True)
+        groups = array_like(groups, "groups", dtype=None, ndim=1)
         if isinstance(data, pd.DataFrame) and data.shape[1] == 1:
-            # keep the index, a Series of groups aligns with it as for a Series
             data = data.iloc[:, 0]
         if not isinstance(data, pd.Series):
             data = array_like(data, "data", dtype=None, ndim=1)
-        if not isinstance(groups, pd.Series):
-            groups = array_like(groups, "groups", dtype=None, ndim=1)
         data = [data[groups == uni] for uni in np.unique(groups)]
     elif isinstance(data, pd.DataFrame):
         # wide format, one sample per column
@@ -1196,12 +1297,12 @@ def icc_oneway(data, groups=None, alpha=0.05):
 
     References
     ----------
-    .. [*] Donner, Allan. 1986. "A Review of Inference Procedures for the
+    .. [1] Donner, Allan. 1986. "A Review of Inference Procedures for the
        Intraclass Correlation Coefficient in the One-Way Random Effects
        Model." International Statistical Review 54 (1): 67-82.
        https://doi.org/10.2307/1403259
-    .. [*] Searle, S. R. 1971. Linear Models. New York: Wiley.
-    .. [*] Thomas, J. D., and R. A. Hultquist. 1978. "Interval Estimation for
+    .. [2] Searle, S. R. 1971. Linear Models. New York: Wiley.
+    .. [3] Thomas, J. D., and R. A. Hultquist. 1978. "Interval Estimation for
        the Unbalanced Case of the One-Way Random Effects Model." The Annals
        of Statistics 6 (3): 582-587. https://doi.org/10.1214/aos/1176344202
 
@@ -1223,6 +1324,14 @@ def icc_oneway(data, groups=None, alpha=0.05):
     if not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     if groups is not None:
+        m = match_by_labels(
+            groups,
+            names=["groups"],
+            func="icc_oneway",
+            reference=_data_index(data),
+            reference_name="data.index",
+        )
+        groups = m.arrays[0]
         data = array_like(data, "data", ndim=1)
         groups = array_like(groups, "groups", ndim=1, dtype=None)
         if groups.shape != data.shape:
@@ -1445,7 +1554,7 @@ def equivalence_oneway_generic(
         )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-    nobs_t = nobs.sum()
+    nobs_t = np.sum(nobs)
     nobs_mean = nobs_t / n_groups
 
     if margin_type == "wellek":
@@ -1523,6 +1632,15 @@ def equivalence_oneway(
         If data is in long format, then groups is needed as indicator to which
         group or sample and observations belongs. The samples are ordered by
         the sorted unique values of ``groups``.
+
+        .. versionchanged:: 0.16.0
+
+           A Series ``groups`` is matched with a Series or DataFrame ``data``
+           by its index: the same labels in another order are reordered,
+           other labels raise a ``ValueError``, and a default index is paired
+           by position (see :ref:`labelled_inputs`). pandas raised an
+           ``IndexingError`` for other labels and for a default index next to
+           labels.
     use_var : {"unequal", "equal", "bf"}, optional
         `use_var` specified how to treat heteroscedasticity, unequal variance,
         across samples. Three approaches are available
@@ -1567,6 +1685,8 @@ def equivalence_oneway(
     equivalence_scale_oneway
     """
 
+    if groups is not None:
+        groups = _match_groups(data, groups, "equivalence_oneway", always=True)
     # use anova to compute summary statistics and f-statistic
     res0 = anova_oneway(
         data,
@@ -1632,6 +1752,7 @@ def _power_equivalence_oneway_emp(f_stat, n_groups, nobs, eps, df, alpha=0.05):
     return pow_
 
 
+@_returns_python_scalars
 def power_equivalence_oneway(
     f2_alt, equiv_margin, nobs_t, n_groups=None, df=None, alpha=0.05, margin_type="f2"
 ):
@@ -1808,6 +1929,14 @@ def simulate_power_equivalence_oneway(
         `other`, `pvalue` and `reject`, each an ndarray with one row per
         Monte Carlo replication and one column per entry in `options_var`.
     """
+    m = match_by_labels(
+        means,
+        nobs,
+        vars_,
+        names=["means", "nobs", "vars_"],
+        func="simulate_power_equivalence_oneway",
+    )
+    means, nobs, vars_ = m.arrays
     if options_var is None:
         options_var = ["unequal", "equal", "bf"]
     if vars_ is not None:
@@ -1991,7 +2120,7 @@ def test_scale_oneway(
 
     xxd = [
         scale_transform(x, center=center, transform=transform, trim_frac=trim_frac_mean)
-        for x in _oneway_samples(data, groups)
+        for x in _oneway_samples(data, groups, "test_scale_oneway")
     ]
 
     res0 = anova_oneway(
@@ -2166,7 +2295,7 @@ def equivalence_scale_oneway(
     """
     xxd = [
         scale_transform(x, center=center, transform=transform, trim_frac=trim_frac_mean)
-        for x in _oneway_samples(data, groups)
+        for x in _oneway_samples(data, groups, "equivalence_scale_oneway")
     ]
 
     res0 = equivalence_oneway(
