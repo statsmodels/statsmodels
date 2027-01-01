@@ -1311,33 +1311,36 @@ class DynamicFactorMQ(mlemodel.MLEModel):
     **Fitting parameters**
 
     To fit the model, use the `fit` method. This method uses the EM algorithm
-    by default.
+    by default. These examples use the growth rates of GDP and consumption and
+    the change in the unemployment rate, all quarterly.
 
+    >>> endog = endog_Q.assign(dunemp=data['unemp'].diff())
     >>> mod = sm.tsa.DynamicFactorMQ(endog)
-    >>> res = mod.fit(maxiter=2000)
+    >>> res = mod.fit()
     >>> print(res.summary())
-                              Dynamic Factor Results
+                                        Dynamic Factor Results
     =====================================...=====================================
-    Dep. Variable:      ['infl', 'tbilrate']   No. Observations:         300
-    Model:              Dynamic Factor Model   Log Likelihood       -126.301
-                     + 1 factors in 1 blocks   AIC                   268.602
-                       + AR(1) idiosyncratic   BIC                   298.232
-    Date:                                ...   HQIC                  280.460
-    Time:                                ...   EM Iterations             ...
-    Sample:                       10-31-1984
+    Dep. Variable:     ['realgdp', 'realcons', 'dunemp']   No. Observations:   99
+    Model:              Dynamic Factor Model   Log Likelihood            -318.805
+                     + 1 factors in 1 blocks   AIC                        659.610
+                       + AR(1) idiosyncratic   BIC                        688.156
+    Date:                                ...   HQIC                       671.160
+    Time:                                ...   EM Iterations                   52
+    Sample:                       03-31-1985
                                 - 09-30-2009
     Covariance Type:            Not computed
                         Observation equation:
     ==============================================================
     Factor loadings:          0    idiosyncratic: AR(1)       var.
     --------------------------------------------------------------
-                infl      -0.37                    0.42       0.73
-            tbilrate      -1.11                    0.00       0.00
+             realgdp      -0.58                   -0.27       0.30
+            realcons      -0.50                   -0.23       0.45
+              dunemp       0.50                    0.52       0.28
            Transition: Factor block 0
     =======================================
                      L1.0    error variance
     ---------------------------------------
-             0       0.99              0.01
+             0       0.80              0.70
     =======================================
     Warnings:
     [1] Covariance matrix not calculated.
@@ -1346,22 +1349,15 @@ class DynamicFactorMQ(mlemodel.MLEModel):
 
     To display information about the EM iterations, use the `disp` argument.
 
-    >>> mod = sm.tsa.DynamicFactorMQ(endog)
-    >>> res = mod.fit(maxiter=2000, disp=100)
-    EM start iterations, llf=-291.21
-    EM iteration 100, llf=-128.05, convergence criterion=0.00017769
-    EM iteration 200, llf=-127.02, convergence criterion=3.7472e-05
-    EM iteration 300, llf=-126.71, convergence criterion=1.5604e-05
-    EM iteration 400, llf=-126.57, convergence criterion=8.4747e-06
-    EM iteration 500, llf=-126.48, convergence criterion=5.3051e-06
-    EM iteration 600, llf=-126.43, convergence criterion=3.628e-06
-    EM iteration 700, llf=-126.39, convergence criterion=2.6355e-06
-    EM iteration 800, llf=-126.36, convergence criterion=2.0003e-06
-    EM iteration 900, llf=-126.34, convergence criterion=1.5696e-06
-    EM iteration 1000, llf=-126.32, convergence criterion=1.2642e-06
-    EM iteration 1100, llf=-126.3, convergence criterion=1.0399e-06
-    EM converged at iteration ..., llf=-126.3,
-       convergence criterion=... < tolerance=1e-06
+    >>> res = mod.fit(disp=10)
+    EM start iterations, llf=-340.65
+    EM iteration 10, llf=-318.98, convergence criterion=0.00010348
+    EM iteration 20, llf=-318.84, convergence criterion=1.5657e-05
+    EM iteration 30, llf=-318.82, convergence criterion=3.8341e-06
+    EM iteration 40, llf=-318.81, convergence criterion=1.7882e-06
+    EM iteration 50, llf=-318.81, convergence criterion=1.065e-06
+    EM converged at iteration 52, llf=-318.81,
+       convergence criterion=9.7393e-07 < tolerance=1e-06
 
     **Results: forecasting, impulse responses, and more**
 
@@ -1370,28 +1366,24 @@ class DynamicFactorMQ(mlemodel.MLEModel):
 
     *Forecasting*
 
-    >>> mod = sm.tsa.DynamicFactorMQ(endog)
-    >>> res = mod.fit(maxiter=2000)
     >>> print(res.forecast(steps=5))
-                 infl  tbilrate
-    2009-10  1.556666  0.215235
-    2009-11  1.473697  0.246364
-    2009-12  1.445251  0.277263
-    2010-01  1.439606  0.307934
-    2010-02  1.443469  0.338379
+             realgdp  realcons    dunemp
+    2009Q4  1.150214  1.886913  0.260845
+    2010Q1  1.879734  2.350205  0.180087
+    2010Q2  1.921382  2.422823  0.131458
+    2010Q3  2.102715  2.551502  0.100896
+    2010Q4  2.208595  2.638632  0.080792
 
     *Impulse responses*
 
-    >>> mod = sm.tsa.DynamicFactorMQ(endog)
-    >>> res = mod.fit(maxiter=2000)
     >>> print(res.impulse_responses(steps=5))
-           infl  tbilrate
-    0 -0.840528 -2.374143
-    1 -0.834326 -2.356625
-    2 -0.828170 -2.339235
-    3 -0.822059 -2.321974
-    4 -0.815993 -2.304840
-    5 -0.809971 -2.287833
+        realgdp  realcons    dunemp
+    0 -1.404755 -1.100235  0.142013
+    1 -1.130544 -0.885467  0.114292
+    2 -0.909859 -0.712622  0.091982
+    3 -0.732253 -0.573516  0.074027
+    4 -0.589315 -0.461565  0.059576
+    5 -0.474280 -0.371466  0.047947
 
     For other available methods (including in-sample prediction, simulation of
     time series, extending the results to incorporate new data, and the news),
