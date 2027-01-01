@@ -108,6 +108,11 @@ class BernsteinDistribution:
            `k_bins` are validated, a float `k_bins` with an integer value
            such as 5.0 is accepted.
 
+        .. deprecated:: 0.16.0
+
+           ``k_bins=True`` gives a ``FutureWarning`` and is used as 1. It
+           will raise a ``TypeError`` in statsmodels 0.18.
+
         The bins of each variable are the ``k_bins`` intervals of equal
         width of [0, 1], the last one is closed. The cdf grid has
         ``k_bins + 1`` points j / k_bins, j = 0, ..., k_bins. Its value is
@@ -121,6 +126,10 @@ class BernsteinDistribution:
             raise ValueError("data needs to be in [0, 1]")
 
         k_dim = data.shape[1]
+        # int_like uses False as 0 bins, which gives no distribution
+        bool_bins = np.asarray(k_bins)
+        if bool_bins.dtype == bool and not bool_bins.all():
+            raise TypeError("k_bins must be a positive integer, not False")
         if is_int_like(k_bins):
             k_bins = [int_like(k_bins, "k_bins")] * k_dim
         else:
