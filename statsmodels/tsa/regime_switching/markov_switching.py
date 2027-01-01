@@ -1507,7 +1507,8 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
            Without `start_params`, a MarkovRegression or MarkovAutoregression
            model also starts from regimes that are groups of observations with
            similar residuals, and returns that solution if its loglikelihood is
-           higher by more than 1. Before, the regimes only started between zero
+           higher by more than 1. This takes 50 EM iterations, and is not done
+           with ``em_iter=0``. Before, the regimes only started between zero
            and the regression without regimes, so that `fit` often returned
            regimes that are not distinct, or raised an error, if the mean of
            `endog` was zero or far from zero compared to its standard deviation.
@@ -1517,7 +1518,9 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         if start_params is None:
             start_params = self.start_params
             transformed = True
-            alternative = self._alternative_start_params()
+            # The second starting point needs EM iterations
+            if em_iter:
+                alternative = self._alternative_start_params()
         else:
             start_params = np.array(start_params, ndmin=1)
 
@@ -1603,7 +1606,10 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         if start_params is None:
             return None
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
+            # The EM iterations can re-scale probabilities, and divide by the
+            # zero probability of a regime without observations
+            warnings.simplefilter("ignore", EstimationWarning)
+            warnings.simplefilter("ignore", RuntimeWarning)
             try:
                 params = self._fit_em(start_params, maxiter=em_iter, tolerance=0)
                 if self.loglike(params) > llf and self._em_params_usable(params):

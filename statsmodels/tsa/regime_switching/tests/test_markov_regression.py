@@ -17,7 +17,11 @@ from scipy.special import logsumexp
 
 from statsmodels import option_context
 from statsmodels.datasets import nile
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, LabelMatchingWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    EstimationWarning,
+    LabelMatchingWarning,
+)
 from statsmodels.tsa.regime_switching import (
     markov_autoregression,
     markov_regression,
@@ -4261,6 +4265,24 @@ def test_fit_keeps_solution_of_start_params():
     assert mod._em_params_above(start, desired.llf + 1) is None
 
 
+def test_fit_without_em_iterations(monkeypatch):
+    # em_iter=0 also turns off the EM iterations of the second starting point,
+    # which finds a better solution for these data
+    endog = nile.load_pandas().data["volume"].to_numpy(dtype=float)
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+    with_em = mod.fit(disp=False)
+
+    def em_iteration(params):
+        raise AssertionError("fit ran an EM iteration")
+
+    monkeypatch.setattr(mod, "_em_iteration", em_iteration)
+    res = mod.fit(em_iter=0, disp=False)
+
+    desired = mod.fit(start_params=mod.start_params, em_iter=0, disp=False)
+    assert_allclose(res.params, desired.params, rtol=1e-12)
+    assert with_em.llf > res.llf + 1
+
+
 def test_alternative_start_params():
     # A regime for each third of the observations, sorted by endog
     endog = np.array([5.0, 1.0, 9.0, 2.0, 6.0, 10.0])
@@ -4305,6 +4327,35 @@ def test_em_params_above():
     llf = mod.loglike(params)
     assert llf > mod.loglike(start)
     assert mod._em_params_above(start, llf) is None
+
+
+@pytest.mark.parametrize(
+    "category, hidden",
+    [
+        (EstimationWarning, True),
+        (RuntimeWarning, True),
+        (ConvergenceWarning, False),
+        (FutureWarning, False),
+        (UserWarning, False),
+    ],
+)
+def test_em_params_above_warnings(monkeypatch, category, hidden):
+    # Only the classes of warnings that the EM iterations raise are hidden
+    endog, _ = two_regime_data()
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+    start = mod._alternative_start_params()
+    fit_em = mod._fit_em
+
+    def fit_em_with_warning(*args, **kwargs):
+        warnings.warn("a warning", category, stacklevel=2)
+        return fit_em(*args, **kwargs)
+
+    monkeypatch.setattr(mod, "_fit_em", fit_em_with_warning)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        assert mod._em_params_above(start, -np.inf) is not None
+
+    assert [w.category for w in record] == ([] if hidden else [category])
 
 
 def test_fit_both_starting_points_fail():
