@@ -1052,8 +1052,16 @@ def survdiff(time, status, group, weight_type=None, strata=None,
     ).arrays
     time = np.asarray(time)
     status = array_like(status, "status", dtype=np.floating)
+    # Dates and durations are only compared with time, so keep their dtype
+    entry_dtype = np.floating
+    if (
+        entry is not None
+        and time.dtype.kind in "mMO"
+        and np.asarray(entry).dtype.kind in "mMO"
+    ):
+        entry_dtype = None
     entry = array_like(
-        entry, "entry", dtype=np.floating, optional=True, allow_complex=False
+        entry, "entry", dtype=entry_dtype, optional=True, allow_complex=False
     )
     group = np.asarray(group)
 
