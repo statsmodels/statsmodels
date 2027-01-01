@@ -5,6 +5,7 @@ Created on Fri Aug 16 13:41:12 2013
 Author: Josef Perktold
 """
 
+from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
@@ -137,15 +138,14 @@ class Test_Trim:
         "frac, error, match",
         [
             (np.nan, ValueError, "must be non-negative"),
-            (True, TypeError, "must be float_like"),
             ("0.25", TypeError, "must be float_like"),
             ([0.25], TypeError, "must be float_like"),
         ],
-        ids=["nan", "bool", "str", "list"],
+        ids=["nan", "str", "list"],
     )
     def test_fraction_invalid(self, frac, error, match):
-        # nan failed in int(nan * nobs), True trimmed everything ("Proportion
-        # too big"), and a str or list failed in the comparison with 0
+        # nan failed in int(nan * nobs), and a str or list failed in the
+        # comparison with 0
         a = np.arange(12.0)
         with pytest.raises(error, match=f"proportiontocut {match}"):
             trimboth(a, frac)
@@ -157,6 +157,45 @@ class Test_Trim:
             TrimmedMean(a, frac)
         with pytest.raises(error, match=f"fraction {match}"):
             smo.anova_oneway([a, a + 1], trim_frac=frac)
+
+
+    @pytest.mark.parametrize(
+        "frac, expected",
+        [(False, 0), (Decimal("0.25"), 0.25), (Decimal(0), 0)],
+        ids=["False", "Decimal", "Decimal zero"],
+    )
+    def test_fraction_deprecated_type(self, frac, expected):
+        a = np.arange(12.0) ** 2
+        match = "proportiontocut.* is deprecated"
+        with pytest.warns(FutureWarning, match=match):
+            assert_equal(trimboth(a, frac), trimboth(a, expected))
+        with pytest.warns(FutureWarning, match=match):
+            assert_equal(trim_mean(a, frac), trim_mean(a, expected))
+        with pytest.warns(FutureWarning, match=match):
+            res = smo.scale_transform(a, center="trimmed", trim_frac=frac)
+        assert_equal(
+            res, smo.scale_transform(a, center="trimmed", trim_frac=expected)
+        )
+        with pytest.warns(FutureWarning, match="fraction.* is deprecated"):
+            tm = TrimmedMean(a, frac)
+        assert tm.fraction == expected
+        assert_equal(tm.mean_trimmed, TrimmedMean(a, expected).mean_trimmed)
+
+    def test_fraction_decimal_count_unchanged(self):
+        # 100 * float(Decimal("0.29")) is below 29, 100 * Decimal("0.29") is 29
+        a = np.arange(100.0)
+        with pytest.warns(FutureWarning, match="A Decimal proportiontocut"):
+            assert trimboth(a, Decimal("0.29")).shape == (42,)
+        with pytest.warns(FutureWarning, match="A Decimal fraction"):
+            assert TrimmedMean(a, Decimal("0.29")).lowercut == 29
+
+    @pytest.mark.parametrize("frac", [Decimal("-0.1"), Decimal("nan")])
+    def test_fraction_decimal_invalid(self, frac):
+        a = np.arange(12.0)
+        with pytest.raises(TypeError, match="proportiontocut must be float_like"):
+            trimboth(a, frac)
+        with pytest.raises(TypeError, match="fraction must be float_like"):
+            TrimmedMean(a, frac)
 
 
 class TestTrimmedR1:
@@ -368,6 +407,17 @@ def test_scale_transform_invalid_transform_message():
         scale_transform(np.ones(3), transform=5)
     x = np.array([1.0, 2.0, 4.0])
     assert_allclose(scale_transform(x, transform="identity"), x - 2.0)
+
+
+def test_scale_transform_center_false_deprecated():
+    # False was used as the center 0
+    x = np.array([-1.0, 2.0, 4.0])
+    with pytest.warns(FutureWarning, match="center=False is deprecated"):
+        res = smo.scale_transform(x, center=False)
+    assert_equal(res, smo.scale_transform(x, center=0.0))
+    for center in [True, np.False_]:
+        with pytest.raises(ValueError, match="center should be median"):
+            smo.scale_transform(x, center=center)
 
 
 class TestTrimmedRAnova:
