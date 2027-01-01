@@ -492,7 +492,9 @@ def test_bernstein_from_data_k_bins_true_deprecated(k_bins):
     assert_allclose(bpd.cdf_grid, [0, 1.0], rtol=1e-14)
 
 
-@pytest.mark.parametrize("k_bins", [False, np.False_, [False, False]])
+@pytest.mark.parametrize(
+    "k_bins", [False, np.False_, [False, False], np.array([2, False], dtype=object)]
+)
 def test_bernstein_from_data_k_bins_false(k_bins):
     # no bins, there is no distribution to return
     data = np.full((3, 2), 0.5)

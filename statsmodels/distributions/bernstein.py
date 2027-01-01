@@ -128,7 +128,9 @@ class BernsteinDistribution:
         k_dim = data.shape[1]
         # int_like uses False as 0 bins, which gives no distribution
         bool_bins = np.asarray(k_bins)
-        if bool_bins.dtype == bool and not bool_bins.all():
+        if bool_bins.dtype in (bool, object) and any(
+            isinstance(ki, (bool, np.bool_)) and not ki for ki in bool_bins.flat
+        ):
             raise TypeError("k_bins must be a positive integer, not False")
         if is_int_like(k_bins):
             k_bins = [int_like(k_bins, "k_bins")] * k_dim
