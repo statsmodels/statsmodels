@@ -8,7 +8,7 @@ License: Simplified-BSD
 """
 
 
-from warnings import warn
+from warnings import catch_warnings, simplefilter, warn
 
 import numpy as np
 
@@ -412,7 +412,9 @@ class UnobservedComponents(MLEModel):
 
     The loglikelihood can have several local maxima, in particular with a
     cycle, and `fit` can report convergence at one of them, for example at a
-    solution in which the variance of the cycle is essentially zero. Compare
+    solution in which the variance of the cycle is essentially zero. Models
+    with a cycle are therefore fit from two starts by default (see `fit`),
+    which finds the highest maximum more often, but not always. Compare
     the loglikelihood of fits from several `start_params`. In models with a
     stochastic level and without a stochastic trend, the default start of the
     level variance is the variance of an estimate of the level itself, which
@@ -1111,6 +1113,104 @@ class UnobservedComponents(MLEModel):
             else:
                 start_params += _start_params[key]
         return start_params
+
+    def _cycle_start_params(self):
+        """
+        Second default start of models with a cycle, all parameters
+        """
+        names = self.param_names
+        start = {"damping.cycle": 0.9}
+        if self.level:
+            # The variances of the disturbances are those of the changes of
+            # the level and of the slope, not of the level itself
+            trend = hpfilter(self.endog[~np.isnan(self.endog)]).trend
+            start["sigma2.level"] = np.var(np.diff(trend))
+            start["sigma2.trend"] = np.var(np.diff(trend, 2))
+        fixed = self._fixed_params if self._has_fixed_params else {}
+        start.update(fixed)
+        params = np.array(
+            [
+                start.get(name, value)
+                for name, value in zip(names, self.start_params, strict=True)
+            ]
+        )
+        if "frequency.cycle" in fixed:
+            return params
+
+        # The loglikelihood has many local maxima in the frequency
+        low, high = self.cycle_frequency_bound
+        candidates = np.tile(params, (20, 1))
+        candidates[:, names.index("frequency.cycle")] = np.linspace(low, high, 22)[1:-1]
+        return max(candidates, key=self._finite_loglike)
+
+    def _finite_loglike(self, params):
+        """
+        Loglikelihood of all parameters, -inf if it is not finite
+        """
+        llf = self.loglike(params, includes_fixed=True)
+        return llf if np.isfinite(llf) else -np.inf
+
+    def fit(
+        self, start_params=None, transformed=True, includes_fixed=False, *args, **kwargs
+    ):
+        """
+        Fit the model by maximum likelihood via Kalman filter
+
+        Parameters
+        ----------
+        start_params : array_like, optional
+            Initial guess of the solution for the loglikelihood maximization.
+            If None, `UnobservedComponents.start_params` is used, and models
+            with a cycle are also fit from a second start.
+        transformed : bool, optional
+            Whether or not `start_params` is already transformed. Default is
+            True.
+        includes_fixed : bool, optional
+            Whether or not `start_params` includes the parameters that were
+            fixed with `fix_params`. Default is False.
+        *args
+            Positional arguments passed to `MLEModel.fit`.
+        **kwargs
+            Keyword arguments passed to `MLEModel.fit`.
+
+        Returns
+        -------
+        MLEResults or ndarray
+            See `MLEModel.fit`.
+
+        Notes
+        -----
+        The loglikelihood of a model with a cycle can have many local maxima,
+        and from the default start the optimizer often stops far below the
+        highest one. If `start_params` is None, a model with a cycle is
+        therefore fit twice, and the fit with the higher loglikelihood is
+        returned. The second start takes the variances of the level and of the
+        trend from the changes of a smooth trend, a damping of 0.9, and the
+        frequency with the highest loglikelihood among 20 values within the
+        bounds. Messages are printed, and `callback` is called, in both fits,
+        but only the warnings of the fit that is returned are issued.
+
+        .. versionchanged:: 0.16.0
+
+           The second start of models with a cycle was added.
+        """
+        if start_params is not None or not self.cycle:
+            return super().fit(
+                start_params, transformed, includes_fixed, *args, **kwargs
+            )
+
+        fits = []
+        for start in (self.start_params, self._cycle_start_params()):
+            with catch_warnings(record=True) as caught:
+                simplefilter("always")
+                res = super().fit(start, True, True, *args, **kwargs)
+            # The fit is a results instance, or parameters with return_params
+            llf = self._finite_loglike(getattr(res, "params", res))
+            fits.append((llf, res, caught))
+        _, res, caught = max(fits, key=lambda fit: fit[0])
+        for warning in caught:
+            warn(warning.message, stacklevel=_stacklevel_outside_statsmodels())
+        return res
 
     @property
     def param_names(self):
