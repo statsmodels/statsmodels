@@ -1,0 +1,4 @@
+- ``mv_test`` of ``MultivariateLS`` and ``MANOVA`` no longer reports too few
+  degrees of freedom for variables in very different units, for example GDP in
+  dollars and an unemployment rate. The degrees of freedom, F values and
+  p-values change for such data. :pr:`12879`
