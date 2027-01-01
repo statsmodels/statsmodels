@@ -1692,12 +1692,46 @@ class Results:
             exog_index = exog.index
 
         if exog is not None:
-            exog = array_like(exog, "exog", dtype=np.floating)
+            try:
+                exog = array_like(exog, "exog", dtype=np.floating)
+            except (TypeError, ValueError) as exc:
+                exog = self._deprecated_predict_exog(exog, exc)
             if exog.ndim == 1 and _exog_is_one_column(self.model):
                 exog = exog[:, None]
             exog = np.atleast_2d(exog)  # needed in count model shape[1]
 
         return exog, exog_index
+
+    def _deprecated_predict_exog(self, exog, error):
+        """
+        Keep exog that cannot be converted to float, if it predicted before
+
+        An object array with pd.NA gets NaN instead, and the predict method
+        of a model that is not part of statsmodels gets exog as it is. Other
+        input raises `error`.
+        """
+        values = np.asarray(exog, dtype=object)
+        is_na = np.frompyfunc(lambda value: value is pd.NA, 1, 1)(values)
+        is_na = np.asarray(is_na, dtype=bool)
+        if isinstance(error, TypeError) and is_na.any():
+            values = np.where(is_na, np.nan, values)
+            exog = array_like(values, "exog", dtype=np.floating)
+            what, action = "pd.NA in an object exog", "It is treated as NaN"
+            instead = "Use NaN or a float array"
+        elif not type(self.model).predict.__module__.startswith("statsmodels."):
+            exog = np.asarray(exog)
+            what = "exog that cannot be converted to float"
+            action = "It is passed to the predict method of the model as it is"
+            instead = "Call model.predict to predict with other data"
+        else:
+            raise error
+        warnings.warn(
+            f"{what} is deprecated and will raise a {type(error).__name__} in "
+            f"statsmodels 0.18. {action}. {instead}.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return exog
 
     def predict(self, exog=None, transform=True, *args, **kwargs):
         """
@@ -1748,6 +1782,12 @@ class Results:
 
         Notes
         -----
+        .. deprecated:: 0.16.0
+
+           ``pd.NA`` in an object array `exog`, which is treated as NaN, and
+           `exog` that cannot be converted to float for models defined
+           outside of statsmodels are deprecated and will raise in 0.18.
+
         The types of exog that are supported depends on whether a formula
         was used in the specification of the model.
 

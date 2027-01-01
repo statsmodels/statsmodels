@@ -15,6 +15,7 @@ from scipy import stats
 from scipy.special import expit
 
 from statsmodels.base._prediction_inference import get_prediction_monotonic
+from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.discrete.discrete_model import MNLogit, NegativeBinomial, Poisson
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
@@ -806,3 +807,48 @@ def test_conf_int_alpha_zero_no_limit_interval(family, monotonic):
         pytest.warns(FutureWarning, match="alpha equal to 0 or 1"),
     ):
         pred.conf_int(alpha=0)
+
+
+@pytest.mark.parametrize("container", ["array", "list"])
+def test_predict_object_na_deprecated(container):
+    rng = np.random.default_rng(2468)
+    exog = np.column_stack((np.ones(30), rng.standard_normal(30)))
+    res = OLS(exog @ [1.0, 0.5] + rng.standard_normal(30), exog).fit()
+    new = [[1.0, pd.NA], [1.0, 2.0]]
+    if container == "array":
+        new = np.array(new, dtype=object)
+    expected = res.predict(np.array([[1.0, np.nan], [1.0, 2.0]]))
+    with pytest.warns(FutureWarning, match="pd.NA in an object exog"):
+        predicted = res.predict(new)
+    assert predicted.dtype == np.float64
+    assert_allclose(predicted, expected, rtol=1e-13)
+
+
+def test_predict_object_strings_raises():
+    rng = np.random.default_rng(2468)
+    exog = np.column_stack((np.ones(30), rng.standard_normal(30)))
+    res = OLS(exog @ [1.0, 0.5] + rng.standard_normal(30), exog).fit()
+    new = np.array([[1.0, "a"], [1.0, pd.NA]], dtype=object)
+    with pytest.raises(ValueError, match="could not convert string"):
+        res.predict(new)
+    with pytest.raises(ValueError, match="could not convert string"):
+        res.predict(np.array([["a", "b"]]))
+
+
+class _LabelModel(GenericLikelihoodModel):
+    def nloglikeobs(self, params):
+        return 0.5 * (self.endog - params[0]) ** 2
+
+    def predict(self, params, exog=None):
+        return np.array([f"{value}:{params[0]:.1f}" for value in np.ravel(exog)])
+
+
+def test_predict_user_model_non_numeric_exog_deprecated(monkeypatch):
+    # a model that is defined outside of statsmodels
+    monkeypatch.setattr(_LabelModel.predict, "__module__", "user_module")
+    res = _LabelModel(np.arange(10.0), np.ones((10, 1))).fit(disp=0)
+    exog = np.array(["a", "b"])
+    expected = res.model.predict(res.params, exog)
+    with pytest.warns(FutureWarning, match="cannot be converted to float"):
+        predicted = res.predict(exog, transform=False)
+    assert_equal(predicted, expected)
