@@ -45,6 +45,14 @@ import numpy as np
 from scipy import optimize, special, stats
 
 from statsmodels.graphics.utils import _import_mpl
+from statsmodels.stats._fast_dist import (
+    norm_cdf,
+    norm_isf,
+    norm_ppf,
+    norm_sf,
+    t_isf,
+    t_ppf,
+)
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     PandasWrapper,
@@ -427,14 +435,14 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
     with np.errstate(invalid="ignore"):
         nc = d * np.sqrt(nobs)
     if alternative in ["two-sided", "larger"]:
-        crit_upp = stats.t.isf(alpha_, df)
+        crit_upp = t_isf(alpha_, df)
         # print crit_upp, df, d*np.sqrt(nobs)
         # use private methods, generic methods return nan with negative d
         # pow_ = stats.nct._sf(crit_upp, df, d*np.sqrt(nobs))
         # use scipy.special
         pow_ = nct_sf(crit_upp, df, nc)
     if alternative in ["two-sided", "smaller"]:
-        crit_low = stats.t.ppf(alpha_, df)
+        crit_low = t_ppf(alpha_, df)
         # print crit_low, df, d*np.sqrt(nobs)
         # pow_ += stats.nct._cdf(crit_low, df, d*np.sqrt(nobs))
         pow_ += nct_cdf(crit_low, df, nc)
@@ -518,11 +526,11 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
 
     pow_ = 0
     if alternative in ["two-sided", "larger"]:
-        crit = stats.norm.isf(alpha_)
-        pow_ = stats.norm.sf(crit - d * np.sqrt(nobs) / sigma)
+        crit = norm_isf(alpha_)
+        pow_ = norm_sf(crit - d * np.sqrt(nobs) / sigma)
     if alternative in ["two-sided", "smaller"]:
-        crit = stats.norm.ppf(alpha_)
-        pow_ += stats.norm.cdf(crit - d * np.sqrt(nobs) / sigma)
+        crit = norm_ppf(alpha_)
+        pow_ += norm_cdf(crit - d * np.sqrt(nobs) / sigma)
     return _wrap_results(match, pow_)
 
 

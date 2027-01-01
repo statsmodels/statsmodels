@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 from scipy import optimize, stats
 
+from statsmodels.stats._fast_dist import norm_isf
 from statsmodels.stats.base import AllPairsResults, LimitedIterationMixin
 from statsmodels.stats.power import normal_power_het, normal_sample_size_one_tail
 from statsmodels.stats.weightstats import _zstat_generic2
@@ -369,7 +370,7 @@ def proportion_confint(
 
     if method == "normal":
         std_ = np.sqrt(q_ * (1 - q_) / nobs_a)
-        dist = stats.norm.isf(alpha) * std_
+        dist = norm_isf(alpha) * std_
         ci_low = q_ - dist
         ci_upp = q_ + dist
     elif method == "binom_test" and alternative == "two-sided":
@@ -444,7 +445,7 @@ def proportion_confint(
             ci_low = 0 if q_ == 0 else ci_low
             ci_upp = 1 if q_ == 1 else ci_upp
     elif method == "agresti_coull":
-        crit = stats.norm.isf(alpha)
+        crit = norm_isf(alpha)
         nobs_c = nobs_a + crit**2
         q_c = (count_a + crit**2 / 2.0) / nobs_c
         std_c = np.sqrt(q_c * (1.0 - q_c) / nobs_c)
@@ -452,7 +453,7 @@ def proportion_confint(
         ci_low = q_c - dist
         ci_upp = q_c + dist
     elif method == "wilson":
-        crit = stats.norm.isf(alpha)
+        crit = norm_isf(alpha)
         crit2 = crit**2
         denom = 1 + crit2 / nobs_a
         center = (q_ + crit2 / (2 * nobs_a)) / denom
@@ -2561,7 +2562,7 @@ def confint_proportions_2indep(
             p2_ = count2_ / nobs2_
             diff_ = p1_ - p2_
             var = p1_ * (1 - p1_) / nobs1_ + p2_ * (1 - p2_) / nobs2_
-            z = stats.norm.isf(alpha / 2)
+            z = norm_isf(alpha / 2)
             d_wald = z * np.sqrt(var)
             low = diff_ - d_wald
             upp = diff_ + d_wald
@@ -2598,7 +2599,7 @@ def confint_proportions_2indep(
             p2_ = count2_ / nobs2_
             ratio_ = p1_ / p2_
             var = (1 / count1_) - 1 / nobs1_ + 1 / count2_ - 1 / nobs2_
-            z = stats.norm.isf(alpha / 2)
+            z = norm_isf(alpha / 2)
             d_log = z * np.sqrt(var)
             low = np.exp(np.log(ratio_) - d_log)
             upp = np.exp(np.log(ratio_) + d_log)
@@ -2659,7 +2660,7 @@ def confint_proportions_2indep(
                 + 1 / count2_
                 + 1 / (nobs2_ - count2_)
             )
-            z = stats.norm.isf(alpha / 2)
+            z = norm_isf(alpha / 2)
             d_log = z * np.sqrt(var)
             low = np.exp(np.log(odds_ratio_) - d_log)
             upp = np.exp(np.log(odds_ratio_) + d_log)

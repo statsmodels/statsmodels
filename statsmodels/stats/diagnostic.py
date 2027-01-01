@@ -36,6 +36,7 @@ from scipy.linalg import solve_triangular
 
 from statsmodels.regression.linear_model import GLS, OLS, WLS, RegressionResultsWrapper
 from statsmodels.stats._adnorm import anderson_statistic, normal_ad
+from statsmodels.stats._fast_dist import chi2_sf, f_sf
 from statsmodels.stats._lilliefors import (
     kstest_exponential,
     kstest_fit,
@@ -1383,7 +1384,7 @@ def acorr_lm(
     fpval = float(resols.f_pvalue)
     if cov_type == "nonrobust":
         lm = (nobs - ddof) * resols.rsquared
-        lmpval = stats.chi2.sf(lm, usedlag)
+        lmpval = chi2_sf(lm, usedlag)
         # Note: deg of freedom for LM test: nvars - constant = lags used
     else:
         r_matrix = np.hstack((np.zeros((usedlag, 1)), np.eye(usedlag)))
@@ -1599,7 +1600,7 @@ def acorr_breusch_godfrey(
     fval = float(np.squeeze(fval))
     fpval = float(np.squeeze(fpval))
     lm = nobs * resols.rsquared
-    lmpval = stats.chi2.sf(lm, nlags)
+    lmpval = chi2_sf(lm, nlags)
     # Note: degrees of freedom for LM test is nvars minus constant = usedlags
 
     if store:
@@ -1722,7 +1723,7 @@ def het_breuschpagan(resid, exog_het, robust=True):
     fpval = resols.f_pvalue
     lm = nobs * resols.rsquared if robust else resols.ess / 2
     # Note: degrees of freedom for LM test is nvars minus constant
-    return lm, stats.chi2.sf(lm, nvars - 1), fval, fpval
+    return lm, chi2_sf(lm, nvars - 1), fval, fpval
 
 
 @_returns_python_scalars
@@ -1779,7 +1780,7 @@ def het_white(resid, exog, interaction_terms=True):
     fval = resols.fvalue
     fpval = resols.f_pvalue
     lm = nobs * resols.rsquared
-    lmpval = stats.chi2.sf(lm, resols.df_model)
+    lmpval = chi2_sf(lm, resols.df_model)
     return lm, lmpval, fval, fpval
 
 
@@ -1997,14 +1998,14 @@ def het_goldfeldquandt(
     fval = np.divide(resols2.mse_resid, resols1.mse_resid)
     # if fval>1:
     if alternative == "increasing":
-        fpval = stats.f.sf(fval, resols2.df_resid, resols1.df_resid)
+        fpval = f_sf(fval, resols2.df_resid, resols1.df_resid)
         ordering = "increasing"
     elif alternative == "decreasing":
         fpval = stats.f.cdf(fval, resols2.df_resid, resols1.df_resid)
         ordering = "decreasing"
     elif alternative == "two-sided":
         fpval_sm = stats.f.cdf(fval, resols2.df_resid, resols1.df_resid)
-        fpval_la = stats.f.sf(fval, resols2.df_resid, resols1.df_resid)
+        fpval_la = f_sf(fval, resols2.df_resid, resols1.df_resid)
         fpval = 2 * min(fpval_sm, fpval_la)
         ordering = "two-sided"
 
@@ -2557,7 +2558,7 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
     ss_mi = res_mi.ssr
     ss = res.ssr
     fstat = np.divide(ss - ss_mi, nobs - nobs_mi) / ss_mi * res_mi.df_resid
-    pval = stats.f.sf(fstat, nobs - nobs_mi, res_mi.df_resid)
+    pval = f_sf(fstat, nobs - nobs_mi, res_mi.df_resid)
     return fstat, pval
 
 
@@ -2624,7 +2625,7 @@ def linear_lm(resid, exog, func=None):
     ls = OLS(resid, exog_aux).fit()
     ftest = ls.f_test(np.eye(k_restr, k_vars + k_restr, k_vars))
     lm = nobs * ls.rsquared
-    lm_pval = stats.chi2.sf(lm, k_restr)
+    lm_pval = chi2_sf(lm, k_restr)
     return lm, lm_pval, ftest
 
 

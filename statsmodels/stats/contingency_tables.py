@@ -34,6 +34,7 @@ import pandas as pd
 from scipy import stats
 
 from statsmodels import iolib
+from statsmodels.stats._fast_dist import chi2_sf, norm_cdf, norm_ppf
 from statsmodels.tools import sm_exceptions
 from statsmodels.tools._decorators import (
     _python_scalar,
@@ -251,7 +252,7 @@ class Table:
         statistic = np.asarray(self.chi2_contribs).sum()
         df = np.prod(np.asarray(self.table.shape) - 1)
         # 1 - stats.chi2.cdf(statistic, df) loses the upper tail
-        pvalue = stats.chi2.sf(statistic, df)
+        pvalue = chi2_sf(statistic, df)
         b = _Bunch()
         b.statistic = statistic
         b.df = df
@@ -358,7 +359,7 @@ class Table:
         sd_stat = np.sqrt(v_stat)
 
         zscore = (statistic - e_stat) / sd_stat
-        pvalue = 2 * stats.norm.cdf(-np.abs(zscore))
+        pvalue = 2 * norm_cdf(-np.abs(zscore))
 
         b = _Bunch()
         b.statistic = statistic
@@ -636,7 +637,7 @@ class SquareTable(Table):
 
         statistic = ((tril - triu) ** 2 / (tril + triu + 1e-20)).sum()
         df = k * (k - 1) / 2.0
-        pvalue = stats.chi2.sf(statistic, df)
+        pvalue = chi2_sf(statistic, df)
 
         b = _Bunch()
         b.statistic = statistic
@@ -728,7 +729,7 @@ class SquareTable(Table):
             return b
 
         # 1 - stats.chi2.cdf(statistic, df) loses the upper tail
-        pvalue = stats.chi2.sf(statistic, df)
+        pvalue = chi2_sf(statistic, df)
 
         b = _Bunch()
         b.statistic = statistic
@@ -873,7 +874,7 @@ class Table2x2(SquareTable):
         """
 
         zscore = np.divide(self.log_oddsratio - null, self.log_oddsratio_se)
-        pvalue = 2 * stats.norm.cdf(-np.abs(zscore))
+        pvalue = 2 * norm_cdf(-np.abs(zscore))
         return pvalue
 
     @_returns_python_scalars
@@ -893,7 +894,7 @@ class Table2x2(SquareTable):
         _ = string_like(method, "method", options=("normal",))
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-        f = -stats.norm.ppf(np.divide(alpha, 2))
+        f = -norm_ppf(np.divide(alpha, 2))
         lor = self.log_oddsratio
         se = self.log_oddsratio_se
         lcb = lor - f * se
@@ -968,7 +969,7 @@ class Table2x2(SquareTable):
         """
 
         zscore = np.divide(self.log_riskratio - null, self.log_riskratio_se)
-        pvalue = 2 * stats.norm.cdf(-np.abs(zscore))
+        pvalue = 2 * norm_cdf(-np.abs(zscore))
         return pvalue
 
     @_returns_python_scalars
@@ -988,7 +989,7 @@ class Table2x2(SquareTable):
         _ = string_like(method, "method", options=("normal",))
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-        f = -stats.norm.ppf(np.divide(alpha, 2))
+        f = -norm_ppf(np.divide(alpha, 2))
         lrr = self.log_riskratio
         se = self.log_riskratio_se
         lcb = lrr - f * se
@@ -1349,7 +1350,7 @@ class StratifiedTable:
 
         # df is always 1
         # 1 - stats.chi2.cdf(statistic, 1) loses the upper tail
-        pvalue = stats.chi2.sf(statistic, 1)
+        pvalue = chi2_sf(statistic, 1)
 
         b = _Bunch()
         b.statistic = statistic
@@ -1477,7 +1478,7 @@ class StratifiedTable:
         if not 0 < alpha < 1:
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
-        f = -stats.norm.ppf(alpha / 2)
+        f = -norm_ppf(alpha / 2)
 
         lor = np.log(self.oddsratio_pooled)
         lor_se = self.logodds_pooled_se
@@ -1594,7 +1595,7 @@ class StratifiedTable:
                 statistic -= adj
 
         # 1 - stats.chi2.cdf(statistic, df) loses the upper tail
-        pvalue = stats.chi2.sf(statistic, table.shape[2] - 1)
+        pvalue = chi2_sf(statistic, table.shape[2] - 1)
 
         b = _Bunch()
         b.statistic = statistic
@@ -1661,7 +1662,7 @@ class StratifiedTable:
         if not 0 < alpha < 1:
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
-        f = -stats.norm.ppf(alpha / 2)
+        f = -norm_ppf(alpha / 2)
 
         lcb = self.logriskratio_pooled - f * self.logriskratio_pooled_se
         ucb = self.logriskratio_pooled + f * self.logriskratio_pooled_se
@@ -1762,7 +1763,7 @@ class StratifiedTable:
         if not 0 < alpha < 1:
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
-        f = -stats.norm.ppf(alpha / 2)
+        f = -norm_ppf(alpha / 2)
 
         rd = self.riskdiff_pooled
         rd_se = self.riskdiff_pooled_se
@@ -1789,7 +1790,7 @@ class StratifiedTable:
         """
 
         statistic = np.divide(self.riskdiff_pooled, self.riskdiff_pooled_se)
-        pvalue = 2 * stats.norm.cdf(-np.abs(statistic))
+        pvalue = 2 * norm_cdf(-np.abs(statistic))
 
         b = _Bunch()
         b.statistic = statistic
@@ -1964,7 +1965,7 @@ def mcnemar(table, exact=True, correction=True):
         corr = int(correction and n1 != n2)  # convert bool to 0 or 1
         statistic = (np.abs(n1 - n2) - corr) ** 2 / (1.0 * (n1 + n2))
         df = 1
-        pvalue = stats.chi2.sf(statistic, df)
+        pvalue = chi2_sf(statistic, df)
 
     b = _Bunch()
     b.statistic = statistic
@@ -2109,7 +2110,7 @@ def cochrans_q(x, return_object=None):
     #         / (k * count_col_ss - np.sum(count_col_success**2))
 
     df = k - 1
-    pvalue = stats.chi2.sf(q_stat, df)
+    pvalue = chi2_sf(q_stat, df)
 
     # CochransQResult replaces both legacy return paths at once: it unpacks
     # as the (statistic, pvalue, df) tuple that return_object=False produced
