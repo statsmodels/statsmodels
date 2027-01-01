@@ -1,6 +1,12 @@
 from statsmodels.compat.python import lzip
 
-from collections.abc import Iterable, KeysView, Mapping, ValuesView
+from collections.abc import (
+    Iterable,
+    KeysView,
+    Mapping,
+    Set as AbstractSet,
+    ValuesView,
+)
 import datetime as dt
 from functools import reduce
 import textwrap
@@ -791,8 +797,9 @@ def _name_list(names, name, iterable=False):
     """
     Convert a name, a sequence of names or None to a list
 
-    With `iterable`, the names can also be in a set, a dict, dict.keys() or
-    another iterable that NumPy does not read as a sequence.
+    With `iterable`, the names can also be in an iterable that NumPy does not
+    read as a sequence. A set, a dict and the keys or values of a dict are
+    deprecated there: 0.15.0 used them as names.
     """
     if names is None:
         return []
@@ -806,6 +813,16 @@ def _name_list(names, name, iterable=False):
             stacklevel=_stacklevel_outside_statsmodels(),
         )
         return []
+    if iterable and isinstance(names, (AbstractSet, Mapping, ValuesView)):
+        # the keys of a dict are a Set
+        warnings.warn(
+            f"A set, a dict or the keys or values of a dict as {name} are "
+            f"deprecated and will raise a TypeError in statsmodels 0.18. The "
+            f"names are used as a list. Pass list({name}).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return list(names)
     if (
         iterable
         and np.ndim(names) == 0
@@ -866,13 +883,18 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
         result.default_model_infos, if this property exists)
     regressor_order : iterable of str, optional
         list of names of the regressors in the desired order. All regressors
-        not specified will be appended to the end of the list. The order of a
-        set is arbitrary.
+        not specified will be appended to the end of the list.
 
         .. versionchanged:: 0.16.0
 
            The names of a generator are used in order. Before, they did not
            change the order of the rows.
+
+        .. deprecated:: 0.16.0
+
+           A set, a dict and the keys or values of a dict give a
+           ``FutureWarning`` and will raise a ``TypeError`` in statsmodels
+           0.18. Pass a list.
     drop_omitted : bool, optional
         Drops regressors that are not specified in regressor_order. If
         False, regressors not specified will be appended to end of the list.
@@ -882,6 +904,12 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
     fixed_effects : str or sequence of str, optional
         List of categorical variables for which to indicate presence of
         fixed effects. A str is one variable, not a sequence of characters.
+
+        .. deprecated:: 0.16.0
+
+           A set, a dict and the keys or values of a dict give a
+           ``FutureWarning`` and will raise a ``TypeError`` in statsmodels
+           0.18. Pass a list.
     fe_present : str, optional
         String to indicate the presence of fixed effects. Default is "Yes".
     fe_absent : str, optional
