@@ -32,12 +32,15 @@ kernel function.
 # pylint: disable-msg=E1101
 # pylint: disable-msg=E0611
 
+import warnings
+
 import numpy as np
 from numpy import inf
 import scipy.integrate
 from scipy.special import factorial
 
 from statsmodels.tools._validation import array_like, float_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 __all__ = [
     "Biweight",
@@ -71,6 +74,13 @@ class CustomKernel:
         should not be negative.
     h : float, optional
         The bandwidth. The default is 1.
+
+        .. deprecated:: 0.16.0
+
+           A 1-d array of several positive floats, for a kernel whose
+           `domain` is the real line, gives a ``FutureWarning`` and `density`
+           returns one estimate for each bandwidth. It will raise a
+           ``TypeError`` in statsmodels 0.18.
     domain : list of float, optional
         The support of the kernel, ``[lower, upper]``, in units of the scaled
         distance. The kernel is zero outside of it. If None, the default,
@@ -127,10 +137,75 @@ class CustomKernel:
 
     def seth(self, value):
         """Setter for kernel bandwidth, h"""
+        # With several bandwidths, 0.15.0 gave the right density only for a
+        # support that is the real line
+        if (
+            self.domain is None
+            and isinstance(value, np.ndarray)
+            and value.ndim == 1
+            and value.size > 1
+            and value.dtype.kind == "f"
+            and np.all(value > 0)
+        ):
+            warnings.warn(
+                "An array h of several bandwidths is deprecated and will raise "
+                "a TypeError in statsmodels 0.18. density returns one estimate "
+                "for each bandwidth. Use one kernel for each bandwidth.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            self._h = value.astype(float)
+            return
         # small integer types overflow in the density
         self._h = float_like(value, "h")
 
     h = property(geth, seth, doc="Kernel Bandwidth")
+
+    def __getattr__(self, name):
+        """
+        The deprecated smoothing methods that the kernels had in 0.15.0
+
+        in_domain, smooth and, for a support that is the real line,
+        smoothvar. The bounds of smoothconf and smoothvar of the other
+        kernels were wrong, so that these are not available.
+
+        Parameters
+        ----------
+        name : str
+            The name of an attribute that the kernel does not have.
+
+        Returns
+        -------
+        method
+            The deprecated method, after a FutureWarning. Other names raise
+            an AttributeError.
+        """
+        if name in ("in_domain", "smooth") or (
+            name == "smoothvar" and self.domain is None
+        ):
+            # imported here, as the sandbox module imports this one
+            from statsmodels.sandbox.nonparametric import kernels as sandbox
+
+            # the class of this module, also for a subclass of a user
+            base = next(
+                klass for klass in type(self).__mro__ if klass.__module__ == __name__
+            )
+            cls = getattr(sandbox, f"_{base.__name__}", None)
+            if cls is not None:
+                warnings.warn(
+                    f"{type(self).__name__}.{name} is deprecated and will "
+                    "raise an AttributeError in statsmodels 0.18. Use KernelReg"
+                    ' with reg_type="lc" to smooth data.',
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                # the same kernel, as the class that has the method
+                kernel = cls.__new__(cls)
+                kernel.__dict__ = self.__dict__
+                return getattr(kernel, f"_{name}")
+        raise AttributeError(
+            f"{type(self).__name__!r} object has no attribute {name!r}"
+        )
 
     def density(self, xs, x):
         """

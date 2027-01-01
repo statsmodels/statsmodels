@@ -341,3 +341,107 @@ def test_density_var_confint_np(kernel, name, scale):
     expected = np.column_stack([dens - crit * derr, dens + crit * derr])
     result = kern.density_confint(density, 30, alpha=0.1)
     assert_allclose(result, expected, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda h: Gaussian(h=h),
+        lambda h: CustomKernel(scipy.stats.norm.pdf, h=h),
+    ],
+    ids=["gaussian", "custom"],
+)
+def test_several_bandwidths_deprecated(make):
+    xs = np.random.default_rng(4219).standard_normal(50)
+    expected = [make(h).density(xs, 0.2) for h in (0.5, 1.0)]
+    with pytest.warns(FutureWarning, match="An array h of several bandwidths"):
+        kernel = make(np.array([0.5, 1.0]))
+    assert_allclose(kernel.density(xs, 0.2), np.squeeze(expected), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kernel, h",
+    [
+        # the density of a bounded kernel was wrong for several bandwidths
+        (Epanechnikov, np.array([0.5, 1.0])),
+        (Gaussian, np.array([0.5, -1.0])),
+        (Gaussian, np.array([[0.5, 1.0]])),
+        (Gaussian, np.array([1, 2])),
+        (Gaussian, [0.5, 1.0]),
+    ],
+)
+def test_several_bandwidths_invalid(kernel, h):
+    with pytest.raises(TypeError, match="h must be float_like"):
+        kernel(h=h)
+
+
+_ALL_KERNELS = [*_QUAD_COMPATIBLE_KERNELS, Uniform]
+
+
+def _smoothing_data():
+    rng = np.random.default_rng(8821)
+    xs = rng.uniform(-2, 2, 60)
+    ys = xs**2 + rng.standard_normal(60)
+    return xs, ys
+
+
+def _local_mean(kernel, xs, ys, x):
+    u = (xs - x) / kernel.h
+    if kernel.domain is not None:
+        keep = (u >= kernel.domain[0]) & (u <= kernel.domain[1])
+        u, ys = u[keep], ys[keep]
+    weights = kernel(u)
+    return np.sum(weights * ys) / np.sum(weights)
+
+
+@pytest.mark.parametrize("Kernel", _ALL_KERNELS)
+def test_smooth_deprecated(Kernel):
+    xs, ys = _smoothing_data()
+    kernel = Kernel(h=0.8)
+    match = f"{Kernel.__name__}.smooth is deprecated"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        value = kernel.smooth(xs, ys, np.float64(0.25))
+    assert rec[0].filename == __file__
+    assert_allclose(value, _local_mean(kernel, xs, ys, 0.25), rtol=1e-12)
+
+
+@pytest.mark.parametrize("Kernel", [Gaussian, Epanechnikov])
+def test_in_domain_deprecated(Kernel):
+    xs, ys = _smoothing_data()
+    kernel = Kernel(h=0.8)
+    with pytest.warns(FutureWarning, match="in_domain is deprecated"):
+        xin, yin = kernel.in_domain(xs, ys, 0.25)
+    keep = np.ones(xs.shape, dtype=bool)
+    if kernel.domain is not None:
+        keep = np.abs(xs - 0.25) <= 0.8
+    assert_allclose(xin, xs[keep])
+    assert_allclose(yin, ys[keep])
+
+
+def test_smoothvar_gaussian_deprecated():
+    xs, ys = _smoothing_data()
+
+    class MyKernel(Gaussian):
+        pass
+
+    for kernel in (Gaussian(h=0.8), MyKernel(h=0.8)):
+        resid = ys - [_local_mean(kernel, xs, ys, x) for x in xs]
+        with pytest.warns(FutureWarning, match="smoothvar is deprecated"):
+            value = kernel.smoothvar(xs, ys, 0.25)
+        expected = _local_mean(kernel, xs, resid**2, 0.25)
+        assert_allclose(value, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "Kernel, name",
+    [
+        (Gaussian, "smoothconf"),
+        (Epanechnikov, "smoothvar"),
+        (Biweight, "smoothvar"),
+        (Biweight, "smoothconf_"),
+        (Gaussian, "_smooth"),
+    ],
+)
+def test_smoothing_methods_not_available(Kernel, name):
+    # these were wrong, or private
+    assert not hasattr(Kernel(), name)

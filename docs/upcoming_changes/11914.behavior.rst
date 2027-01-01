@@ -1,4 +1,7 @@
-- ``KDEUnivariate.kernel`` no longer has the deprecated ``smooth``,
-  ``smoothvar``, ``smoothconf``, ``in_domain`` and ``Biweight.smoothconf_``,
-  and ``KernelSmoother`` no longer accepts it; use ``KernelReg`` with
-  ``reg_type="lc"`` or a kernel from the old location. :pr:`11914`
+- The ``smooth`` and ``in_domain`` methods of the kernels of
+  ``KDEUnivariate``, and ``smoothvar`` of the Gaussian kernel, are deprecated.
+  They give a ``FutureWarning`` and will be removed in statsmodels 0.18.
+  ``smoothconf``, ``Biweight.smoothconf_`` and ``smoothvar`` of the kernels
+  with a bounded support, whose values were wrong, are removed, and
+  ``KernelSmoother`` no longer accepts these kernels. Use ``KernelReg`` with
+  ``reg_type="lc"``. :pr:`11914`
