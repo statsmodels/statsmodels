@@ -1,0 +1,3 @@
+- ``MixedLM.fit_regularized`` with ``method="l1"`` no longer keeps a
+  coefficient at zero once it was set to zero in an iteration. The result
+  could miss the minimum, mostly with correlated regressors. :pr:`12733`

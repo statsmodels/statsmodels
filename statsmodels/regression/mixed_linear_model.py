@@ -1509,6 +1509,12 @@ class MixedLM(base.LikelihoodModel):
         the covariance of the observations of the unpenalized fit.  If
         method is a Penalty object, see `fit` for the criterion.
 
+        .. versionchanged:: 0.16.0
+
+           A coefficient that is zero in one iteration is updated again in the
+           next ones. It was left at zero, so that the result could miss the
+           minimum, mostly with correlated regressors.
+
         For both, `llf` of the results is the log-likelihood without the
         penalty at the penalized fixed effects and the variances of the
         unpenalized fit, and the standard errors are those of the
@@ -1583,7 +1589,7 @@ class MixedLM(base.LikelihoodModel):
             fe_params_s = fe_params.copy()
             for j in range(self.k_fe):
 
-                if abs(fe_params[j]) < ceps or not fe_free[j]:
+                if not fe_free[j]:
                     continue
 
                 # The residuals
