@@ -2543,6 +2543,10 @@ class GEE(GLM):
 
         .. versionchanged:: 0.16.0
 
+           The case ``weights`` of the model are used. They were ignored.
+
+        .. versionchanged:: 0.16.0
+
            The penalty of the QIC uses the model-based information under
            independence, which includes the inverse of the variance function
            of the family.  It was only correct for the Gaussian family.
