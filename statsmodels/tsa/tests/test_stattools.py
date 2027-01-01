@@ -2916,37 +2916,14 @@ def test_diebold_mariano_horizon_used(dm_data, kwargs):
     [
         lambda y, f: np.mean((y - f) ** 2),
         lambda y, f: np.array([np.mean((y - f) ** 2)]),
-        lambda y, f: np.r_[(y - f) ** 2, 1.0],
+        lambda y, f: ((y - f) ** 2)[:-1],
         lambda y, f: np.column_stack([(y - f) ** 2, (y - f) ** 2]),
     ],
-    ids=["scalar", "one-loss", "too-long", "two-columns"],
+    ids=["scalar", "one-loss", "too-short", "two-columns"],
 )
 def test_diebold_mariano_criterion_shape(dm_data, criterion):
     with pytest.raises(ValueError, match="one loss per observation"):
         diebold_mariano_test(*dm_data, criterion=criterion)
-
-
-def test_diebold_mariano_criterion_fewer_losses(dm_data):
-    # The losses that the criterion returns are tested: the statistic is the
-    # t-statistic of their mean with a HAC standard error
-    y, f1, f2 = dm_data
-
-    def criterion(y, f):
-        return (np.diff(y) - np.diff(f)) ** 2
-
-    with pytest.warns(FutureWarning, match="losses for"):
-        res = diebold_mariano_test(y, f1, f2, criterion=criterion, lags=2)
-    d = criterion(y, f1) - criterion(y, f2)
-    ols = OLS(d, np.ones_like(d)).fit(cov_type="HAC", cov_kwds={"maxlags": 2})
-    assert_allclose(res.statistic, ols.tvalues[0])
-
-
-def test_diebold_mariano_criterion_fewer_losses_harvey(dm_data):
-    # The Harvey et al. adjustment uses the number of observations
-    with pytest.raises(ValueError, match="one loss per observation"):
-        diebold_mariano_test(
-            *dm_data, criterion=lambda y, f: np.diff(y - f) ** 2, harvey_adj=True
-        )
 
 
 def test_diebold_mariano_criterion_column(dm_data):
@@ -5735,43 +5712,36 @@ def _confint_call(func, alpha):
     return func(*args, nlags=5, alpha=alpha, result_object=True)
 
 
-@pytest.mark.parametrize("alpha", [-0.1, 2, np.nan])
+@pytest.mark.parametrize("alpha", [-0.1, 0, 2, np.nan])
 @pytest.mark.parametrize("func", [acf, pacf, ccf, pccf])
 def test_confint_alpha_out_of_range(func, alpha):
-    # alpha outside [0, 1] previously returned meaningless bounds silently
+    # alpha outside (0, 1) previously returned meaningless bounds silently
     with pytest.raises(ValueError, match="alpha must be in the range"):
         _confint_call(func, alpha)
+
+
+@pytest.mark.parametrize("func", [pacf, ccf, pccf])
+def test_confint_alpha_one_raises(func):
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        _confint_call(func, 1)
 
 
 @pytest.mark.parametrize("alpha", [True, False, np.True_])
-@pytest.mark.parametrize("func", [acf, pacf, pccf])
-def test_confint_alpha_bool(func, alpha):
-    # these functions never accepted a bool
-    with pytest.raises(TypeError, match="alpha must be float_like"):
+@pytest.mark.parametrize(
+    "func, error",
+    [(acf, TypeError), (pacf, TypeError), (pccf, TypeError), (ccf, ValueError)],
+)
+def test_confint_alpha_bool(func, error, alpha):
+    # a bool is not a level: these functions never took one as one
+    with pytest.raises(error, match="alpha must be"):
         _confint_call(func, alpha)
 
 
-def test_acf_alpha_zero():
-    # the interval at lag 0 was nan
-    with pytest.raises(ValueError, match="alpha must be in the range"):
-        _confint_call(acf, 0)
-
-
-@pytest.mark.parametrize(
-    "func, alpha",
-    [(acf, 1), (pacf, 0), (pacf, 1), (ccf, 0), (ccf, 1), (pccf, 0), (pccf, 1)],
-)
-def test_confint_alpha_boundary(func, alpha):
-    # the intervals have infinite width for alpha=0 and zero width for alpha=1
-    with pytest.warns(FutureWarning, match="alpha=[01] is deprecated"):
-        res = _confint_call(func, alpha)
-    estimate, confint = getattr(res, func.__name__), res.confint
-    width = np.inf if alpha == 0 else 0.0
-    expected = estimate[:, None] + np.array([-width, width])
-    if func in (acf, pacf):
-        # the autocorrelation at lag 0 is 1 by definition
-        expected[0] = 1.0
-    assert_allclose(confint, expected)
+def test_acf_alpha_one():
+    # the intervals have zero width
+    with pytest.warns(FutureWarning, match="alpha=1 is deprecated"):
+        res = _confint_call(acf, 1)
+    assert_allclose(res.confint, np.column_stack([res.acf, res.acf]))
 
 
 def test_arma_order_select_ic_negative_bounds():

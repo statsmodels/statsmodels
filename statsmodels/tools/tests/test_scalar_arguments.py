@@ -78,7 +78,7 @@ FLOAT_CASES = [
     ("cffilter low", lambda v: cffilter(SERIES, low=v, high=32), 6.0, [NAN, 1.0, 40.0]),
     ("cffilter high", lambda v: cffilter(SERIES, low=6, high=v), 32.0, [NAN, 6.0, 2.0]),
     ("KDEUnivariate.fit bw", lambda v: KDEUnivariate(SERIES).fit(bw=v), 0.5, POSITIVE),
-    ("VARResults.test_whiteness", lambda v: VAR_RES.test_whiteness(nlags=6, signif=v), 0.05, RANGE),
+    ("VARResults.test_whiteness", lambda v: VAR_RES.test_whiteness(nlags=6, signif=v), 0.05, [NAN, -0.1, 1.5]),
     ("robust_kurtosis ab", lambda v: robust_kurtosis(SERIES, ab=(5.0, v)), 50.0, [NAN, 3.0, 100.0]),
     ("robust_kurtosis dg", lambda v: robust_kurtosis(SERIES, dg=(2.5, v)), 25.0, [NAN, 2.0, 100.0]),
 ]

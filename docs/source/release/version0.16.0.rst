@@ -284,10 +284,8 @@ Behavior changes
   before, which is 0 with ``harvey_adj=True`` if ``horizon`` is the number of
   observations or one more); and if ``criterion`` does not return one loss
   per observation (a ``TypeError`` before for a scalar, otherwise a
-  statistic from a loss series of the wrong length; a callable that returns
-  more than one but fewer losses is still accepted with ``harvey_adj=False``,
-  with a ``FutureWarning``). The results that were returned for other input
-  are unchanged. :issue:`10753`, :pr:`10755`
+  statistic from a loss series of the wrong length). The results that were
+  returned for other input are unchanged. :issue:`10753`, :pr:`10755`
 - :func:`~statsmodels.tsa.stattools.acf` and
   :func:`~statsmodels.tsa.stattools.pacf` return 1.0 for lag 0 and ``nan`` for
   lags 1 and higher when the input series is constant, for every method of
@@ -1673,9 +1671,9 @@ Confidence level and significance
   ``multipletests`` and ``fdrcorrection_twostage``. ``fdrcorrection`` accepts
   values in (0, 1]. ``signif`` of ``VARResults.test_whiteness`` has to be in
   (0, 1). The p-values that are passed to ``multipletests`` have to be in
-  [0, 1]. ``alpha=1`` of ``acf``, ``alpha`` of 0 or 1 of ``pacf``, ``ccf`` and
-  ``pccf``, and ``signif`` of 0 or 1 of ``test_whiteness`` are still accepted,
-  with a ``FutureWarning``. :pr:`10391`, :pr:`10433`, :pr:`10392`, :pr:`10403`, :pr:`10380`,
+  [0, 1]. ``alpha=1`` of ``acf`` and ``signif`` of 0 or 1 of
+  ``test_whiteness`` are still accepted, with a ``FutureWarning``.
+  :pr:`10391`, :pr:`10433`, :pr:`10392`, :pr:`10403`, :pr:`10380`,
   :pr:`10397`, :pr:`10399`, :pr:`10379`, :pr:`10413`, :pr:`10384`,
   :pr:`10415`, :pr:`10333`, :pr:`10390`, :pr:`10338`, :pr:`10310`,
   :pr:`10410`

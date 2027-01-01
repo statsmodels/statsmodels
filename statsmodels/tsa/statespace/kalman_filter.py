@@ -2206,41 +2206,14 @@ class FilterResults(FrozenRepresentation):
            the Kalman gain and either the predicted state or the forecast error
            covariance matrices. It raised IndexError, or returned wrong values
            for short samples.
-
-        .. deprecated:: 0.16.0
-
-           With a single observation that the multivariate filter processed
-           without missing values or exact diffuse initialization, the gain is
-           still computed after memory conservation, with a ``FutureWarning``.
-           It will raise a ``ValueError`` in statsmodels 0.18.
         """
         if self._kalman_gain is None:
             # The gain is computed from the covariance matrices of every period
             if self.memory_no_predicted_cov or self.memory_no_forecast_cov:
-                # The matrices of a single period are stored, and they give the
-                # gain of the multivariate filter if no value is missing
-                if (
-                    self.nobs > 1
-                    or self.nmissing[0] > 0
-                    or self.univariate_filter[0]
-                    or self.nobs_diffuse > 0
-                    or self.filter_collapsed
-                ):
-                    raise ValueError(
-                        "The Kalman gain is not available if memory"
-                        " conservation has been used to avoid storing it and"
-                        " the predicted state or forecast error covariance"
-                        " matrices."
-                    )
-                warn(
-                    "Accessing kalman_gain after memory conservation is"
-                    " deprecated and will raise a ValueError in statsmodels"
-                    " 0.18. It is computed from the matrices of the single"
-                    " period for now. Filter without conserving the Kalman"
-                    " gain or the predicted state and forecast error"
-                    " covariance matrices.",
-                    FutureWarning,
-                    stacklevel=_stacklevel_outside_statsmodels(),
+                raise ValueError(
+                    "The Kalman gain is not available if memory conservation"
+                    " has been used to avoid storing it and the predicted"
+                    " state or forecast error covariance matrices."
                 )
             # k x n
             self._kalman_gain = np.zeros(
