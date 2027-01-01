@@ -2010,8 +2010,17 @@ def test_simulate_boxcox_zero(austourists, error, random_errors):
     # use_boxcox=0.0 is the log. The paths were left on the log scale and the
     # error variance was wrong
     kwargs = dict(seasonal_periods=4, trend="add", seasonal="add")
-    res = ExponentialSmoothing(austourists, use_boxcox=0.0, **kwargs).fit()
-    log = ExponentialSmoothing(austourists, use_boxcox="log", **kwargs).fit()
+    # Fixed parameters, since rounding decides where the optimizer stops
+    fit_kwargs = dict(
+        smoothing_level=0.4,
+        smoothing_trend=0.1,
+        smoothing_seasonal=0.3,
+        optimized=False,
+    )
+    res = ExponentialSmoothing(austourists, use_boxcox=0.0, **kwargs).fit(**fit_kwargs)
+    log = ExponentialSmoothing(austourists, use_boxcox="log", **kwargs).fit(
+        **fit_kwargs
+    )
     sim_kwargs = dict(repetitions=5, error=error, random_errors=random_errors)
     sim = res.simulate(4, rng=np.random.default_rng(0), **sim_kwargs)
     expected = log.simulate(4, rng=np.random.default_rng(0), **sim_kwargs)
