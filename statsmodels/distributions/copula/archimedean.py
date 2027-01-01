@@ -319,7 +319,13 @@ class ClaytonCopula(ArchimedeanCopula):
 
     Notes
     -----
-    The method ``rvs`` requires ``theta > 0``.
+    The method ``rvs`` with ``theta < 0`` is only available in the
+    bivariate case.
+
+    .. versionchanged:: 0.16.0
+
+       The bivariate ``rvs`` supports ``theta < 0``. It raised a
+       ``ValueError``.
 
     .. versionchanged:: 0.16.0
 
@@ -370,6 +376,11 @@ class ClaytonCopula(ArchimedeanCopula):
         rng = check_random_state(rng)
         (th,) = self._handle_args(args)
         x = rng.random((nobs, self.k_dim))
+        if self.k_dim == 2 and -1 < th < 0:
+            # there is no gamma frailty, invert the conditional cdf
+            u, p = x[:, 0], x[:, 1]
+            v = (u**-th * (p ** (-th / (th + 1)) - 1) + 1) ** (-1.0 / th)
+            return np.column_stack((u, v))
         v = stats.gamma(1.0 / th).rvs(size=(nobs, 1), random_state=rng)
         if self.k_dim != 2:
             rv = (1 - np.log(x) / v) ** (-1.0 / th)
@@ -550,7 +561,13 @@ class FrankCopula(ArchimedeanCopula):
 
     Notes
     -----
-    The method ``rvs`` requires ``theta > 0``.
+    The method ``rvs`` with ``theta < 0`` is only available in the
+    bivariate case.
+
+    .. versionchanged:: 0.16.0
+
+       The bivariate ``rvs`` supports ``theta < 0``. It raised a
+       ``ValueError``.
 
     .. versionchanged:: 0.16.0
 
@@ -606,6 +623,10 @@ class FrankCopula(ArchimedeanCopula):
         rng = check_random_state(rng)
         (th,) = self._handle_args(args)
         x = rng.random((nobs, self.k_dim))
+        if self.k_dim == 2 and th < 0:
+            # there is no logarithmic series frailty, invert the conditional cdf
+            u, p = x[:, :1], x[:, 1:]
+            return np.column_stack((u, self.ppfcond_2g1(p, u, args=(th,))))
         v = stats.logser.rvs(1.0 - np.exp(-th), size=(nobs, 1), random_state=rng)
 
         return -1.0 / th * np.log(1.0 + np.exp(-(-np.log(x) / v)) * (np.exp(-th) - 1.0))

@@ -1,5 +1,6 @@
 import functools
 import itertools
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -2065,3 +2066,19 @@ def test_mv_test_mean_labels_replaced_endog():
         warnings.simplefilter("error", LabelMatchingWarning)
         res = desc.mv_test_mean(mu_l, result_object=True)
     assert_allclose(res[:2], _mv_label_test(endog[:, :2], mu[:2]), rtol=1e-12)
+
+
+@pytest.mark.parametrize("name", ["skew", "kurt", "corr"])
+def test_moment_ci_r(name):
+    # R emplik::el.test with the means and variances profiled out by optim,
+    # see results/generate_results_emplike.R. The limits of uniroot are exact
+    # to about 1e-9, and those for the correlation have four nuisance
+    # parameters, which limits the minimum found by either optimizer.
+    res = pd.read_csv(Path(__file__).parent / "results" / "emplike_r.csv")
+    expected = res.loc[res["name"] == f"{name}_ci", "value"]
+    exog = np.asarray(star98.load().exog)[:50, 5:7]
+    if name == "corr":
+        ci = DescStat(exog).ci_corr()
+    else:
+        ci = getattr(DescStat(exog[:, 0]), f"ci_{name}")()
+    assert_allclose(ci, expected, rtol=1e-7 if name == "corr" else 1e-8)

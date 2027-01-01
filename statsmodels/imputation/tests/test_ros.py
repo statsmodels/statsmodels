@@ -886,15 +886,14 @@ def test_impute_ros_tied_uncensored_input_order():
     [
         [True, False, False, True, False],
         [False, True, False, True, False],
-        [False] * 5,
         [True, True, True, True, False],
     ],
-    ids=["ros", "ros-missing-censored", "no-censored", "substitution"],
+    ids=["ros", "ros-missing-censored", "substitution-missing-censored"],
 )
 def test_impute_ros_missing_raises(censored, nullable_dtype):
     # Missing values are not supported. ROS raised "index -1 is out of
-    # bounds", and substitution and data without censored values returned
-    # NaN for them.
+    # bounds", and substitution returned NaN for them, although a censored
+    # one counts in the choice between ROS and substitution.
     obs = pd.Series([1.0, np.nan, 3.0, 4.0, 5.0])
     cen = np.array(censored)
     match = "observations contains missing values"
@@ -904,6 +903,29 @@ def test_impute_ros_missing_raises(censored, nullable_dtype):
     df = pd.DataFrame({"conc": obs.astype(nullable_dtype), "censored": cen})
     with pytest.raises(ValueError, match=match):
         ros.impute_ros("conc", "censored", df=df)
+
+
+@pytest.mark.parametrize(
+    "censored",
+    [[False] * 5, [True, False, True, False, True]],
+    ids=["no-censored", "substitution"],
+)
+def test_impute_ros_missing_deprecated(censored, nullable_dtype):
+    # A missing uncensored value stays NaN, and the other values are those of
+    # the data without it
+    obs = pd.Series([1.0, np.nan, 3.0, 4.0, 5.0])
+    cen = np.array(censored)
+    kwds = {"max_fraction_censored": 0.1}
+    keep = obs.notna().to_numpy()
+    valid = ros.impute_ros(obs[keep].to_numpy(), cen[keep], **kwds)
+    expected = np.insert(valid, 1, np.nan)
+    for data in (obs.to_numpy(), obs, obs.astype(nullable_dtype)):
+        with pytest.warns(FutureWarning, match="Missing values") as record:
+            result = ros.impute_ros(data, cen, **kwds)
+        assert record[0].filename == __file__
+        npt.assert_allclose(result, expected, rtol=1e-12)
+    with pytest.raises(ValueError, match="missing values"):
+        ros.impute_ros(np.full(5, np.nan), cen, **kwds)
 
 
 class CheckROSMixin:

@@ -1,0 +1,4 @@
+- ``QuantReg.fit`` returned wrong ``params`` and ``bse``, without a warning,
+  when a regressor was in large units, for example with the Longley data or
+  income in dollars. The estimates no longer depend on the units of the
+  columns of exog. :pr:`12797`

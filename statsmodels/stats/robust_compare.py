@@ -6,6 +6,8 @@ Created on Sun Jun 09 23:51:34 2013
 Author: Josef Perktold
 """
 
+import warnings
+
 import numpy as np
 
 from statsmodels.tools._decorators import _python_scalar, _returns_python_scalars
@@ -15,6 +17,7 @@ from statsmodels.tools._validation import (
     is_float_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # the trimboth and trim_mean are taken from scipy.stats.stats
 # and enhanced by axis
@@ -331,6 +334,11 @@ def scale_transform(data, center="median", transform="abs", trim_frac=0.2, axis=
     center : {'median', 'mean', 'trimmed'} or float, optional
         Statistic used for centering observations. If a float, then this
         value is used to center. Default is median.
+
+        .. deprecated:: 0.16.0
+
+           ``False``, which is used as 0, gives a ``FutureWarning`` and will
+           raise a ``ValueError`` in statsmodels 0.18.
     transform : {'abs', 'square', 'identity'} or callable, optional
         The transform for the centered data.
     trim_frac : float in [0, 0.5), optional
@@ -381,6 +389,15 @@ def scale_transform(data, center="median", transform="abs", trim_frac=0.2, axis=
         center = string_like(
             center, "center", options=("median", "mean", "trimmed"), lower=False
         )
+    elif center is False:
+        warnings.warn(
+            "center=False is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. It is used as 0, the data are not centered. "
+            "Use center=0.0.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        center = 0.0
     if center == "median":
         res = tfunc(x - np.expand_dims(np.median(x, axis=axis), axis))
     elif center == "mean":

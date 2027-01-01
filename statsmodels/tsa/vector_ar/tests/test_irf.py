@@ -16,20 +16,23 @@ Reference values come from
   SVARs, the orthogonalized covariances of the VAR.
 """
 
+from pathlib import Path
 import re
 import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 from scipy import linalg, stats
 
-from statsmodels.datasets import macrodata
+from statsmodels.datasets import danish_data, macrodata
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tsa.vector_ar.hypothesis_test_results import ErrorBand
 from statsmodels.tsa.vector_ar.svar_model import SVAR, SVARResults
 from statsmodels.tsa.vector_ar.var_model import VAR
+from statsmodels.tsa.vector_ar.vecm import VECM
 
 PERIODS = 4
 NAMES = ["realgdp", "realcons", "realinv"]
@@ -302,6 +305,50 @@ def test_asymptotic_cov_delta_method(macro_res, kind, orth, flip):
     assert_allclose(stderr, se, rtol=1e-6, atol=np.sqrt(atol))
 
 
+@pytest.fixture(scope="module")
+def r_stderr_res(macro_data):
+    # The three models of results/generate_results_irf_stderr.R
+    y = 100 * np.asarray(macro_data)
+    a = np.array([["1", "0", "0"], ["E", "1", "0"], ["0", "E", "1"]])
+    b = np.array([["E", "0", "0"], ["0", "E", "0"], ["0", "0", "E"]])
+    danish = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]]
+    vecm = VECM(
+        100 * danish.to_numpy(), k_ar_diff=1, coint_rank=2, deterministic="co"
+    )
+    return {
+        "var": VAR(y).fit(2),
+        "svar": SVAR(y, svar_type="AB", A=a, B=b).fit(maxlags=2, solver="newton"),
+        "vecm": vecm.fit(),
+    }
+
+
+@pytest.mark.parametrize(
+    "model, kwargs",
+    [
+        ("var", {"orth": False}),
+        ("var", {"orth": True}),
+        ("svar", {"svar": True}),
+        ("vecm", {"orth": False}),
+        ("vecm", {"orth": True}),
+    ],
+)
+@pytest.mark.parametrize("kind", ["irf", "cum", "lr"])
+def test_asymptotic_stderr_r(r_stderr_res, model, kwargs, kind):
+    # Delta method in R with the estimates of vars and urca and the derivatives
+    # of numDeriv, see results/generate_results_irf_stderr.R
+    if model == "vecm" and kind == "lr":
+        pytest.skip("A VECM has no long-run effects")
+    irf = r_stderr_res[model].irf(4)
+    names = {"irf": "stderr", "cum": "cum_effect_stderr", "lr": "lr_effect_stderr"}
+    stderr = getattr(irf, names[kind])(**kwargs)
+    ref = pd.read_csv(Path(__file__).parent / "results" / "results_irf_stderr.csv")
+    orth = kwargs.get("orth", False)
+    ref = ref[(ref.model == model) & (ref.kind == kind) & (ref.orth == orth)]
+    ref = ref.sort_values(["horizon", "response", "impulse"])
+    # atol: zeros at the impact period
+    assert_allclose(stderr.ravel(), ref.stderr, rtol=1e-7, atol=1e-12)
+
+
 def test_lr_effect_cov_delta_method(macro_res):
     irf = macro_res.irf(PERIODS)
     expected = _delta_method_cov(macro_res, "lr", False, PERIODS, np.ones(3))[0]
@@ -323,6 +370,66 @@ def test_svar_irf_closed_form(macro_svar_res):
     assert_allclose(irf.svar_cum_effects, phis.cumsum(0) @ p, rtol=1e-10, atol=atol)
     lr = np.linalg.inv(np.eye(3) - res.coefs.sum(0))
     assert_allclose(irf.svar_lr_effects, lr @ p, rtol=1e-10)
+
+
+def _r_simulation(model, cum):
+    # Mean, standard deviation and 5% and 95% quantiles of the responses of the
+    # parametric bootstrap in R (5000 samples, 2000 for the SVAR) of
+    # results/generate_results_var_simulation.R, without the constants at the
+    # impact period
+    path = Path(__file__).parent / "results" / "results_var_simulation.csv"
+    ref = pd.read_csv(path)
+    ref = ref[(ref.model == model) & (ref.cum == cum) & (ref.sd > 1e-8)]
+    return ref, (ref.horizon, ref.response, ref.impulse)
+
+
+@pytest.mark.parametrize("orth", [False, True])
+def test_irf_resim_errband_mc_r(macro_data, monkeypatch, orth):
+    res = VAR(100 * np.asarray(macro_data)).fit(2)
+    irf = res.irf(4)
+    repl = 400
+    sims = irf.model.irf_resim(
+        orth=orth, repl=repl, steps=4, rng=np.random.default_rng(20261229)
+    )
+
+    def resim(cum=False, **kwargs):
+        # avoid a second simulation for the bands
+        return sims.cumsum(1) if cum else sims
+
+    monkeypatch.setattr(irf.model, "irf_resim", resim)
+    for cum in (False, True):
+        ref, idx = _r_simulation("orth" if orth else "var", cum)
+        x = resim(cum)[(slice(None), *idx)]
+        method = irf.cum_errband_mc if cum else irf.errband_mc
+        band = method(orth=orth, repl=repl, signif=0.1)
+        # Four times the simulation error, in units of the standard deviation:
+        # 1 / sqrt(repl) for the mean, 1 / sqrt(2 repl) for the standard
+        # deviation and sqrt(0.05 * 0.95 / repl) / phi(1.645) for the quantiles
+        # (0.05, 0.035 and 0.11)
+        z = (x.mean(0) - ref["mean"]) / ref.sd
+        assert np.abs(z).max() < 0.2
+        assert_allclose(x.std(0, ddof=1), ref.sd, rtol=0.15)
+        assert (np.abs(band.lower[idx] - ref.lower) / ref.sd).max() < 0.45
+        assert (np.abs(band.upper[idx] - ref.upper) / ref.sd).max() < 0.45
+
+
+@pytest.mark.parametrize("cum", [False, True])
+def test_sirf_errband_mc_r(macro_data, cum):
+    # Over-identified AB model
+    a = np.array([["1", "0", "0"], ["E", "1", "0"], ["0", "E", "1"]])
+    b = np.array([["E", "0", "0"], ["0", "E", "0"], ["0", "0", "E"]])
+    res = SVAR(100 * np.asarray(macro_data), svar_type="AB", A=a, B=b).fit(
+        A_guess=[-0.5, -0.8], B_guess=[0.8, 0.5, 4.0], maxlags=2
+    )
+    # The signs of the shocks are not normalized. R has a positive diagonal.
+    assert np.all(np.diag(res.B) > 0)
+    band = res.sirf_errband_mc(
+        repl=150, steps=4, signif=0.1, rng=np.random.default_rng(20261229), cum=cum
+    )
+    ref, idx = _r_simulation("svar", cum)
+    # Four times the simulation error of the quantiles, see above (0.17)
+    assert (np.abs(band.lower[idx] - ref.lower) / ref.sd).max() < 0.7
+    assert (np.abs(band.upper[idx] - ref.upper) / ref.sd).max() < 0.7
 
 
 @pytest.mark.parametrize("cum", [False, True])
@@ -393,6 +500,41 @@ def test_err_band_sz1_principal_component(macro_res, orth, component):
                 # documented order: that of scipy.linalg.eig, not sorted
                 unsorted = np.real(linalg.eig(cov, left=True, right=False)[0])
                 assert_allclose(lam, unsorted[component], rtol=1e-8)
+
+
+@pytest.mark.parametrize("svar", [False, True])
+def test_err_band_sz1_msbvar(macro_data, monkeypatch, svar):
+    # The bands of MSBVAR for the same simulated responses, see
+    # results/generate_results_sims_zha.R
+    results = Path(__file__).parent / "results"
+    draws = pd.read_csv(results / "results_sims_zha_draws.csv").to_numpy()
+    ref = pd.read_csv(results / "results_sims_zha.csv")
+    repl, periods, neqs = len(draws), 4, 2
+    sims = np.zeros((repl, periods + 1, neqs, neqs))
+    sims[:, 1:] = draws.reshape((repl, periods, neqs, neqs), order="F")
+    y = 100 * np.asarray(macro_data[["realgdp", "realinv"]])
+    if svar:
+        a = np.array([["1", "0"], ["E", "1"]])
+        b = np.array([["E", "0"], ["0", "E"]])
+        res = SVAR(y, svar_type="AB", A=a, B=b).fit(maxlags=2)
+    else:
+        res = VAR(y).fit(2)
+    irf = res.irf(periods)
+    name = "_sirf_resim" if svar else "irf_resim"
+    monkeypatch.setattr(irf.model, name, lambda *args, **kwargs: sims)
+    point = irf.svar_irfs if svar else irf.irfs
+    band = irf.err_band_sz1(svar=svar, repl=repl, signif=0.1)
+    idx = (ref.horizon, ref.response, ref.impulse)
+    # MSBVAR centers the band on the mean of the simulated responses and
+    # statsmodels on the estimate. The sign of an eigenvector is arbitrary, so
+    # it is chosen by the largest element of each response.
+    for limit, sign in ((band.lower, 1), (band.upper, -1)):
+        ref_dev = (ref.q95 - ref["mean"]).to_numpy().reshape(-1, periods)
+        dev = sign * (limit - point)[idx].reshape(-1, periods)
+        rows = np.arange(len(dev)), np.abs(ref_dev).argmax(1)
+        flip = np.sign(dev[rows]) * np.sign(ref_dev[rows])
+        assert_allclose(dev * flip[:, None], ref_dev, rtol=1e-7)
+    assert_allclose(band.lower[0], point[0], rtol=1e-12)
 
 
 @pytest.mark.parametrize("method", ["err_band_sz2", "err_band_sz3"])

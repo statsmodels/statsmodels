@@ -699,6 +699,11 @@ class MixedLM(base.LikelihoodModel):
            DataFrame were its column names. Other 2-d input raises a
            ValueError.
 
+        .. deprecated:: 0.16.0
+
+           A list of tuples warns, with each distinct tuple as a group. It
+           will raise a ValueError in statsmodels 0.18.
+
         .. versionchanged:: 0.16.0
 
            ``groups`` must have one entry per observation, otherwise a
@@ -804,6 +809,12 @@ class MixedLM(base.LikelihoodModel):
 
     # inputs with one row for each observation, see Model._row_inputs
     _row_inputs = ("groups", "exog_re")
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if not hasattr(self.data, "variance_param_names"):
+            # Pickled by statsmodels 0.15, which labels bse_re with them now
+            self.data.variance_param_names = self.data.param_names[self.k_fe :]
 
     def __init__(
         self,
@@ -1014,7 +1025,8 @@ class MixedLM(base.LikelihoodModel):
         Return groups as a 1-d array or Series
 
         A column vector or a DataFrame with one column is raveled, as endog
-        is. Other 2-d input raises.
+        is. A list of tuples is deprecated and becomes a 1-d array of tuples.
+        Other 2-d input raises.
         """
         if isinstance(groups, pd.DataFrame):
             shape = groups.shape
@@ -1025,6 +1037,19 @@ class MixedLM(base.LikelihoodModel):
         if len(shape) < 2:
             return groups
         if len(shape) > 2 or shape[1] != 1:
+            # statsmodels 0.15 used each distinct tuple of a list as a group
+            if isinstance(groups, (list, tuple)) and all(
+                isinstance(group, tuple) and not any(map(pd.isna, group))
+                for group in groups
+            ):
+                warnings.warn(
+                    "A list of tuples as groups is deprecated and will raise a "
+                    "ValueError in statsmodels 0.18. Each distinct tuple is a "
+                    "group. Pass pandas.Series(groups) instead.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                return np.fromiter(groups, dtype=object, count=len(groups))
             raise ValueError(
                 "groups must be 1-dimensional or a single column, it has "
                 f"shape {shape}"
@@ -1516,6 +1541,12 @@ class MixedLM(base.LikelihoodModel):
         the covariance of the observations of the unpenalized fit.  If
         method is a Penalty object, see `fit` for the criterion.
 
+        .. versionchanged:: 0.16.0
+
+           A coefficient that is zero in one iteration is updated again in the
+           next ones. It was left at zero, so that the result could miss the
+           minimum, mostly with correlated regressors.
+
         For both, `llf` of the results is the log-likelihood without the
         penalty at the penalized fixed effects and the variances of the
         unpenalized fit, and the standard errors are those of the
@@ -1590,7 +1621,7 @@ class MixedLM(base.LikelihoodModel):
             fe_params_s = fe_params.copy()
             for j in range(self.k_fe):
 
-                if abs(fe_params[j]) < ceps or not fe_free[j]:
+                if not fe_free[j]:
                     continue
 
                 # The residuals
@@ -3533,6 +3564,10 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
     statsmodels.LikelihoodModelResults
 
     """
+
+    # the values for results pickled by statsmodels 0.15, which lack them
+    _fe_nonzero = None
+    _llf_fe_fixed = None
 
     def __init__(self, model, params, cov_params):
 

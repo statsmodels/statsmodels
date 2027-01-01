@@ -6,7 +6,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
-from scipy import linalg, stats
+from scipy import linalg, sparse, stats
 
 from statsmodels import robust
 import statsmodels.robust.covariance as robcov
@@ -15,6 +15,7 @@ import statsmodels.robust.scale as robscale
 from statsmodels.robust.tools import scale_bias_cov_biw
 
 from .results import results_cov as res_cov
+from .results.results_robust_r import results_r
 
 cur_dir = Path(__file__).parent.resolve()
 
@@ -38,6 +39,19 @@ def test_mahalanobis():
     assert_allclose(d3, 0.5 * d1, rtol=1e-10)
     d4 = robcov.mahalanobis(x, cov_inv=2 * np.eye(3))
     assert_allclose(d4, 2 * d1, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "container", [sparse.csr_matrix, sparse.coo_matrix, sparse.csc_array]
+)
+def test_mahalanobis_sparse_cov_inv_deprecated(container):
+    x = np.random.default_rng(12345).standard_normal((10, 3))
+    cov_inv = np.diag([1.0, 2.0, 4.0])
+    with pytest.warns(FutureWarning, match="sparse cov_inv is deprecated") as rec:
+        d = robcov.mahalanobis(x, cov_inv=container(cov_inv))
+    assert rec[0].filename == __file__
+    assert type(d) is np.ndarray
+    assert_allclose(d, (x**2) @ [1.0, 2.0, 4.0], rtol=1e-12)
 
 
 def test_mahalanobis_requires_cov():
@@ -91,29 +105,71 @@ class TestOGKTau(TestOGKMad):
 
     @classmethod
     def setup_class(cls):
-
-        def sfunc(x):
-            return robscale.scale_tau(x, normalize=False, ddof=0)[1]
-
+        # the location of rrcov is the weighted mean of the tau scale
         cls.res1 = robcov.cov_ogk(
-            dta_hbk, scale_func=sfunc, rescale=False, ddof=0, reweight=0.9
+            dta_hbk,
+            scale_func=lambda x: robscale.scale_tau(x)[1],
+            loc_func=lambda x: robscale.scale_tau(x)[0],
+            rescale=False,
+            ddof=0,
+            reweight=0.9,
         )
         cls.res2 = res_cov.results_ogk_tau
 
-    def test(self):
-        # not inherited because of weak agreement with R
-        # I did not find options to improve agreement
-        res1 = self.res1
-        res2 = self.res2
-        assert_allclose(res1.cov, res2.cov, atol=0.05, rtol=1e-10)
-        assert_allclose(res1.mean, res2.center, atol=0.03, rtol=1e-10)
-        # cov raw differs in scaling, no idea why
-        # note rrcov uses C code for this case with hardoced tau scale
-        # our results are "better", i.e., correct outliers same as dgp
-        # rrcov has one extra outlier
-        fact = 1.1356801031633883
-        assert_allclose(res1.cov_raw, res2.cov_raw * fact, rtol=1e-8)
-        assert_allclose(res1.loc_raw, res2.center_raw, rtol=0.2, atol=0.1)
+
+# R robustbase, see results/generate_results_cov_ogk_tyler.R
+_results_r = pd.read_csv(Path(cur_dir) / "results" / "results_cov_ogk_tyler.csv")
+RESULTS_OGK_TYLER_R = {
+    name: np.squeeze(group.iloc[:, 1:].to_numpy())
+    for name, group in _results_r.groupby("name")
+}
+
+
+@pytest.mark.parametrize("reweight", [0.9, 0.975])
+@pytest.mark.parametrize("scale", ["mad", "scaleTau2"])
+def test_cov_ogk_robustbase(scale, reweight):
+    key = f"ogk {scale} {reweight}"
+    loc_raw, cov_raw, mean, cov = (
+        RESULTS_OGK_TYLER_R[f"{key} {name}"]
+        for name in ["loc_raw", "cov_raw", "mean", "cov"]
+    )
+    n_inlier, factor = RESULTS_OGK_TYLER_R[f"{key} n_factor"][:2]
+    kwds = {"reweight": reweight}
+    if scale == "scaleTau2":
+        kwds["scale_func"] = lambda x: robscale.scale_tau(x)[1]
+        kwds["loc_func"] = lambda x: robscale.scale_tau(x)[0]
+
+    # covOGK divides by the number of inliers and has no consistency factors
+    res = robcov.cov_ogk(dta_hbk, rescale=False, rescale_raw=False, ddof=0, **kwds)
+    assert res.mask.sum() == n_inlier
+    assert_allclose(res.loc_raw, loc_raw, rtol=1e-10)
+    assert_allclose(res.cov_raw, cov_raw, rtol=1e-9)
+    assert_allclose(res.mean, mean, rtol=1e-10)
+    assert_allclose(res.cov, cov, rtol=1e-10)
+
+    # the default uses ddof=1 and the consistency factor at the normal
+    # distribution, .MCDcons in robustbase
+    res = robcov.cov_ogk(dta_hbk, **kwds)
+    assert_allclose(res.scale_factor, factor, rtol=1e-12)
+    assert_allclose(res.cov, cov * factor * n_inlier / (n_inlier - 1), rtol=1e-10)
+
+
+@pytest.mark.parametrize("normalize", ["normal", "weights"])
+def test_cov_tyler_size_r(normalize):
+    x = dta_hbk.to_numpy()
+    res = robcov.cov_tyler(x - np.median(x, 0), normalize=normalize)
+    assert_allclose(res.cov, RESULTS_OGK_TYLER_R[f"tyler {normalize}"], rtol=1e-10)
+
+
+def test_cov_tyler_regularized_r():
+    x = dta_hbk.to_numpy()
+    x = x - np.median(x, 0)
+    res = robcov.cov_tyler_regularized(x, shrinkage_factor=0.2)
+    assert_allclose(res.cov, RESULTS_OGK_TYLER_R["regularized 0.2"], rtol=1e-10)
+    res = robcov.cov_tyler_regularized(x)
+    shrinkage = RESULTS_OGK_TYLER_R["regularized shrinkage"][0]
+    assert_allclose(res.shrinkage_factor, shrinkage, rtol=1e-10)
+    assert_allclose(res.cov, RESULTS_OGK_TYLER_R["regularized plug-in"], rtol=1e-10)
 
 
 def test_cov_tyler_normalize_normal():
@@ -213,6 +269,42 @@ def test_cov_tyler_zero_row_raises(normalize, maxiter, rows):
     x[rows] = [0.0, 0.0, 1.0]
     res = robcov.cov_tyler(x, normalize="trace", maxiter=maxiter)
     assert_allclose(np.trace(res.cov), 3, rtol=1e-12)
+
+
+@pytest.mark.parametrize("start_cov", [None, np.diag([1.0, 2.0, 4.0])])
+@pytest.mark.parametrize("normalize", [False, None, "trace", "det"])
+def test_cov_tyler_zero_row_maxiter_zero_deprecated(normalize, start_cov):
+    # no iteration, so that the weights of the rows of zeros are not used
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy().copy()
+    x[7] = 0
+    expected = start_cov
+    if expected is None:
+        expected = np.diag(robscale.mad(x, center=0) ** 2)
+    if normalize == "trace":
+        expected = expected * 3 / np.trace(expected)
+    elif normalize == "det":
+        expected = expected / np.linalg.det(expected) ** (1 / 3)
+    with pytest.warns(FutureWarning, match="Rows of zeros in data") as rec:
+        res = robcov.cov_tyler(x, start_cov=start_cov, normalize=normalize, maxiter=0)
+    assert rec[0].filename == __file__
+    assert res.n_iter == 0
+    assert_allclose(res.cov, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "zero, normalize",
+    [
+        (1, "normal"),
+        (1, "weights"),
+        # the mad is zero, so that the starting matrix is zero
+        (50, False),
+    ],
+)
+def test_cov_tyler_zero_row_maxiter_zero_raises(zero, normalize):
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy().copy()
+    x[:zero] = 0
+    with pytest.raises(ValueError, match=rf"data has {zero} row\(s\) of zeros"):
+        robcov.cov_tyler(x, normalize=normalize, maxiter=0)
 
 
 def test_cov_tyler_array_like():
@@ -486,8 +578,9 @@ def test_covdetmcd():
     mod = robcov.CovDetMCD(dta_hbk)
     res = mod.fit(40, maxiter_step=100)  # default is reweight=True
     assert_allclose(res.mean, mean_dmcdw_r, rtol=1e-5)
-    # R uses different trimming correction
-    # compare only shape (using trace for simplicity)
+    # robustbase before 0.99-0 used a different trimming correction, compare
+    # only shape (using trace for simplicity). test_covdetmcd_covmcd compares
+    # the covariance with a newer version.
     shape = res.cov / np.trace(res.cov)
     shape_r = cov_dmcdw_r / np.trace(cov_dmcdw_r)
     assert_allclose(shape, shape_r, rtol=1e-5)
@@ -1038,9 +1131,51 @@ def test_covm_fit_start_values_array_like():
 
 
 @pytest.mark.parametrize(
+    "start_mean, full",
+    [
+        (1, [1.0, 1.0, 1.0]),
+        (np.float64(1.5), [1.5, 1.5, 1.5]),
+        ([[1.0, 2.0, 1.5]], [1.0, 2.0, 1.5]),
+        (pd.DataFrame([[1.0, 2.0, 1.5]]), [1.0, 2.0, 1.5]),
+    ],
+)
+def test_covm_fit_start_mean_broadcast_deprecated(start_mean, full):
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    mod = robcov.CovM(x)
+    with pytest.warns(FutureWarning, match="start_mean with shape") as rec:
+        res = mod.fit(start_mean=start_mean)
+    assert rec[0].filename == __file__
+    expected = mod.fit(start_mean=full)
+    assert_allclose(res.mean, expected.mean, rtol=1e-13)
+    assert_allclose(res.cov, expected.cov, rtol=1e-13)
+
+    with pytest.warns(FutureWarning, match="start_mean with shape"):
+        res0 = mod.fit(start_mean=start_mean, maxiter=0)
+    assert_allclose(res0.mean, full, rtol=1e-15)
+
+
+@pytest.mark.parametrize("start_mean", [0.3, np.array(0.3), [0.3], [[0.3]]])
+def test_covm_fit_start_mean_one_variable(start_mean):
+    # these are valid for one variable and do not warn
+    x = dta_hbk[["X1"]].to_numpy()
+    mod = robcov.CovM(x)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = mod.fit(start_mean=start_mean)
+    assert_allclose(res.mean, mod.fit(start_mean=[0.3]).mean, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
     "kwds, error, match",
     [
         ({"start_mean": np.zeros(2)}, ValueError, "start_mean"),
+        ({"start_mean": [1.5]}, ValueError, "start_mean"),
+        ({"start_mean": "0"}, ValueError, "start_mean"),
+        ({"start_mean": np.complex128(1 + 2j)}, ValueError, "start_mean"),
+        ({"start_mean": np.array([[1 + 2j, 1, 1]])}, ValueError, "start_mean"),
+        ({"start_mean": np.zeros((2, 3))}, ValueError, "start_mean"),
+        ({"start_mean": np.nan}, ValueError, "start_mean"),
+        ({"start_mean": np.inf}, ValueError, "start_mean"),
         ({"start_shape": np.eye(2)}, ValueError, "start_shape"),
         ({"start_scale": "1"}, TypeError, "start_scale"),
         ({"maxiter": 2.5}, TypeError, "maxiter"),
@@ -1490,6 +1625,21 @@ def test_covdet_breakdown_point_invalid(cov_class, bp):
         cov_class(x, breakdown_point=bp)
 
 
+@pytest.mark.parametrize("cov_class", [robcov.CovDetS, robcov.CovDetMM])
+def test_covdet_breakdown_point_none_deprecated(cov_class):
+    x = np.random.default_rng(0).standard_normal((30, 3))
+    with pytest.warns(FutureWarning, match="breakdown_point=None") as rec:
+        mod = cov_class(x, breakdown_point=None)
+    assert len(rec) == 1
+    assert rec[0].filename == __file__
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = mod.fit()
+    expected = cov_class(x).fit()
+    assert_allclose(res.mean, expected.mean, rtol=1e-13)
+    assert_allclose(res.cov, expected.cov, rtol=1e-13)
+
+
 def test_covdet_breakdown_point_not_float():
     x = np.random.default_rng(0).standard_normal((30, 3))
     with pytest.raises(TypeError, match="breakdown_point"):
@@ -1517,6 +1667,13 @@ def test_covdet_breakdown_point_no_solution(monkeypatch):
     msg = r"breakdown_point=0.25 and k_vars=3"
     with pytest.raises(ValueError, match=msg):
         robcov.CovDetS(x, breakdown_point=0.25)
+
+
+@pytest.mark.parametrize("shrinkage_factor", [False, True, np.False_])
+def test_cov_tyler_regularized_bool_shrinkage_raises(shrinkage_factor):
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    with pytest.raises(TypeError, match="shrinkage_factor must be float_like"):
+        robcov.cov_tyler_regularized(x, shrinkage_factor=shrinkage_factor)
 
 
 def test_cov_tyler_regularized_n_iter():
@@ -2002,3 +2159,27 @@ def test_cov_gk_closed_form():
 def test_cov_gk_ogk_rejects_non_2d(func, data):
     with pytest.raises(ValueError, match="data must have"):
         func(data)
+
+
+@pytest.mark.parametrize("alpha", [0.5, 0.6, 0.9])
+def test_covdetmcd_covmcd(alpha):
+    # robustbase covMcd without small sample correction, h is 40, 47 and 68
+    raw_r = results_r[f"mcd_{alpha}"]
+    mod = robcov.CovDetMCD(dta_hbk)
+    h = int(raw_r["h"])
+    res = mod.fit(h)
+    assert_allclose(res.results_raw.mean, raw_r["raw_center"], rtol=1e-10)
+    assert_allclose(res.results_raw.cov.ravel(), raw_r["raw_cov"], rtol=1e-10)
+    if alpha < 0.9:
+        # Both keep the same 59 and 60 observations in the reweighting step
+        assert_allclose(res.mean, raw_r["center"], rtol=1e-10)
+        assert_allclose(res.cov.ravel(), raw_r["cov"], rtol=1e-10)
+
+    # The cutoff for the squared distances d is chi2.ppf(trim_frac) in covMcd
+    # and median(d) * chi2.ppf(trim_frac) / chi2.ppf(0.5) in CovDetMCD, which
+    # was given to covMcd as wgtFUN. For h = 68 the cutoffs keep 71 and 70.
+    for trim_frac in [0.9, 0.975, 0.99]:
+        expected = results_r[f"mcd_median_{alpha}_{trim_frac}"]
+        res = mod.fit(h, trim_frac=trim_frac)
+        assert_allclose(res.mean, expected["center"], rtol=1e-10)
+        assert_allclose(res.cov.ravel(), expected["cov"], rtol=1e-10)

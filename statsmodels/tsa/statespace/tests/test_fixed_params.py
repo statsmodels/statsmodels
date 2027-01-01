@@ -679,7 +679,9 @@ def test_structural():
 
     # Note: have to reinitialize, so the estimate of the trend term stays at
     # zero.
-    init = initialization.Initialization(mod2.k_states)
+    init = initialization.Initialization(
+        mod2.k_states, approximate_diffuse_variance=mod2.initial_variance
+    )
     init[0] = "approximate_diffuse"
     init.set(1, "known", constant=[0])
     mod2.ssm.initialization = init

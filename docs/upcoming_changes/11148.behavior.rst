@@ -4,4 +4,7 @@
   returned more predictions than the periods from ``start`` to ``end``
   with numpy data, and raised a ``ValueError`` about their number with
   pandas data. They raise a ``ValueError`` that says that dynamic
-  prediction cannot begin before ``start``. :pr:`11148`
+  prediction cannot begin before ``start``. If ``start`` and the
+  ``dynamic`` observation are after the sample, where ``dynamic`` does not
+  change the forecasts, it warns with a ``FutureWarning`` for now and will
+  raise in statsmodels 0.18. :pr:`11148`

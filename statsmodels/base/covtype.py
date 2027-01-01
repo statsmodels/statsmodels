@@ -231,7 +231,7 @@ def _match_cov_kwds_rows(model, kwds):
     return kwds
 
 
-def _drop_missing_rows_cov_kwds(model, kwds):
+def _drop_missing_rows_cov_kwds(model, kwds, cov_type=None):
     """
     Drop the rows removed by ``missing="drop"`` from ``groups`` and ``time``
 
@@ -242,6 +242,9 @@ def _drop_missing_rows_cov_kwds(model, kwds):
         ``model.data.missing_row_idx``.
     kwds : dict
         The keywords of the covariance type.
+    cov_type : str, optional
+        The covariance type. If given, ``groups`` and ``time`` that it does
+        not use can have any length, which is deprecated.
 
     Returns
     -------
@@ -266,10 +269,31 @@ def _drop_missing_rows_cov_kwds(model, kwds):
     keep = np.ones(nobs_all, dtype=bool)
     keep[dropped] = False
     kwds = dict(kwds)
+    # the keywords that cov_type does not read
+    unused = ()
+    if cov_type is not None and cov_type.lower() == "hac":
+        unused = ("groups", "time")
+    elif cov_type is not None and cov_type.lower().startswith("cluster"):
+        unused = ("time",)
     for key in ("groups", "time"):
         value = kwds.get(key)
         if value is None:
             continue
+        if (
+            key == "groups"
+            and np.ndim(value) > 2
+            and len(value) == nobs
+            and np.squeeze(value).ndim <= 2
+        ):
+            warnings.warn(
+                "groups with more than 2 dimensions is deprecated if "
+                "missing='drop' removed rows, and will raise a ValueError in "
+                "statsmodels 0.18. The dimensions of length 1 are removed. Pass "
+                "a 1-d or 2-d array.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            value = np.squeeze(value)
         if key == "groups" and not hasattr(value, "shape"):
             # a list with one array of group labels for each way
             value = np.asarray([np.squeeze(np.asarray(group)) for group in value]).T
@@ -277,6 +301,16 @@ def _drop_missing_rows_cov_kwds(model, kwds):
         if arr.shape[0] == nobs_all:
             kwds[key] = arr[keep]
         elif arr.shape[0] != nobs:
+            if key in unused:
+                warnings.warn(
+                    f"cov_type {cov_type!r} does not use {key}, which has "
+                    f"{arr.shape[0]} rows and not one row for each observation. "
+                    "It is ignored. This is deprecated and will raise a "
+                    "ValueError in statsmodels 0.18. Do not pass it.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                continue
             raise ValueError(
                 f"{key} has {arr.shape[0]} rows. Missing values were dropped "
                 f"from the data, so it needs {nobs} rows, one for each "
@@ -695,6 +729,13 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
        original data raised an exception. An array that has one row for each
        observation used is still accepted. Any other length raises a
        ``ValueError``.
+
+    .. deprecated:: 0.16.0
+
+       With ``missing="drop"``, ``groups`` with more than 2 dimensions, and
+       ``groups`` or ``time`` of any other length that the ``cov_type`` does
+       not use, issue a ``FutureWarning``. They will raise a ``ValueError``
+       in 0.18.
     """
 
     import statsmodels.stats.sandwich_covariance as sw
@@ -713,7 +754,7 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
     sc_factor = kwds.pop("scaling_factor", None)
     kwds = _match_cov_kwds_rows(self.model, kwds)
-    kwds = _drop_missing_rows_cov_kwds(self.model, kwds)
+    kwds = _drop_missing_rows_cov_kwds(self.model, kwds, cov_type)
 
     # TODO: make separate function that returns a robust cov plus info
 

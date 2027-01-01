@@ -2115,6 +2115,35 @@ def test_groups_2d_raises(form):
         MixedLM(y, exog, groups2)
 
 
+@pytest.mark.parametrize("missing", ["none", "drop"])
+def test_groups_tuples_deprecated(missing):
+    y, x, z, groups = _input_forms_data()
+    exog = np.column_stack([np.ones_like(y), x])
+    if missing == "drop":
+        y = y.copy()
+        y[3] = np.nan
+    ref = MixedLM(y, exog, groups, exog_re=z, missing=missing).fit()
+    # one group per distinct pair
+    tuples = [(int(g) % 3, f"s{g // 3}") for g in groups]
+    with pytest.warns(FutureWarning, match="A list of tuples as groups") as rec:
+        model = MixedLM(y, exog, tuples, exog_re=z, missing=missing)
+    assert rec[0].filename == __file__
+    assert model.n_groups == len(np.unique(groups))
+    res = model.fit()
+    assert_allclose(res.params, ref.params, rtol=1e-6)
+    assert_allclose(res.bse, ref.bse, rtol=1e-4)
+    assert set(res.random_effects) == set(tuples)
+
+
+@pytest.mark.parametrize("missing_value", [None, np.nan])
+def test_groups_tuples_with_missing_raise(missing_value):
+    y, x, z, groups = _input_forms_data()
+    exog = np.column_stack([np.ones_like(y), x])
+    tuples = [(g, missing_value) for g in groups]
+    with pytest.raises(ValueError, match="groups must be 1-dimensional or a single"):
+        MixedLM(y, exog, tuples)
+
+
 @pytest.mark.parametrize("n_groups", [40, 1, 100])
 @pytest.mark.parametrize("missing", ["none", "drop"])
 def test_groups_length_raises(n_groups, missing):
@@ -4567,3 +4596,28 @@ def test_mixedlm_wald_test_wrong_columns(t_test_res, name):
     # neither the 2 fixed effects nor the 3 parameters
     with pytest.raises(ValueError):
         getattr(t_test_res, name)(np.eye(1, 4))
+
+
+@pytest.mark.parametrize(
+    "reml, expected",
+    [
+        # R glmnet 5.0 on the data whitened with the variances of lme4, with
+        # lambda = alpha / (2 nobs)
+        (True, [0.564065544262, 0.156438532260, 0, 0.178306502762, 0]),
+        (False, [0.565980591640, 0.157237243659, 0, 0.179990851756, 0]),
+    ],
+)
+def test_fit_regularized_zero_coefficient_reenters(reml, expected):
+    # The fourth coefficient is set to zero in an early iteration and is not
+    # zero at the minimum, the regressors have correlation 0.9
+    rng = np.random.default_rng(2)
+    groups = np.repeat(np.arange(40), 5)
+    exog = 0.9**0.5 * rng.standard_normal((200, 1))
+    exog = exog + 0.1**0.5 * rng.standard_normal((200, 5))
+    endog = exog @ [1, 0.5, -0.5, 0.3, -0.3]
+    endog += np.repeat(rng.standard_normal(40), 5) + rng.standard_normal(200)
+    model = MixedLM(endog, exog, groups)
+
+    res = model.fit_regularized(alpha=40.0, reml=reml, ptol=1e-10, gtol=1e-8)
+    # rtol: precision of the variances of the two packages
+    assert_allclose(res.fe_params, expected, rtol=1e-5, atol=1e-10)

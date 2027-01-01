@@ -145,6 +145,31 @@ def _check_kernels(**kertypes):
             )
 
 
+def _check_aic_spelling(bw):
+    """
+    Read a `bw` that is "aic" in another case as "aic", which is deprecated
+
+    Parameters
+    ----------
+    bw : str or array_like
+        The bandwidth argument of the estimator.
+
+    Returns
+    -------
+    str or array_like
+        "aic" for another spelling of "aic", otherwise `bw` unchanged.
+    """
+    if isinstance(bw, str) and bw != "aic" and bw.lower() == "aic":
+        warnings.warn(
+            f"bw={bw!r} is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. It is read as 'aic'. Pass bw='aic' instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return "aic"
+    return bw
+
+
 class KernelReg(GenericKDE):
     """
     Nonparametric kernel regression class
@@ -205,6 +230,13 @@ class KernelReg(GenericKDE):
         ``1.06 * s * nobs ** (-1 / (4 + k_vars))``.  After statsmodels 0.18 is
         released, they will start at the rule of thumb for the continuous
         variables, and a FutureWarning is issued if it differs.
+
+        .. deprecated:: 0.16.0
+
+            'aic' in another case, such as 'AIC', and a negative bandwidth of
+            a continuous variable, which is replaced by its absolute value,
+            give a FutureWarning. They will raise a ValueError in statsmodels
+            0.18.
 
         .. versionchanged:: 0.16.0
 
@@ -340,6 +372,7 @@ class KernelReg(GenericKDE):
                 raise ValueError(
                     "bw must have the same dimension as the number of variables."
                 )
+        bw = _check_aic_spelling(bw)
         with warnings.catch_warnings():
             self._ignore_search_warnings()
             if not self.efficient:
@@ -353,7 +386,22 @@ class KernelReg(GenericKDE):
             self._bw_method = "user-specified"
             bw = array_like(bw, "bw", ndim=1)
             if not np.all(bw >= 0):
-                raise ValueError("bw must be non-negative")
+                # The kernels of the continuous variables are even in the
+                # bandwidth, so a negative one fits as its absolute value.
+                ix_cont = _get_type_pos(self.data_type)[0]
+                if not (
+                    len(bw) == self.k_vars
+                    and np.all((bw >= 0) | (ix_cont & np.isfinite(bw)))
+                ):
+                    raise ValueError("bw must be non-negative")
+                warnings.warn(
+                    "A negative bw of a continuous variable is deprecated and "
+                    "will raise a ValueError in statsmodels 0.18. Its absolute "
+                    "value is used. Pass bw=np.abs(bw) instead.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                bw = np.abs(bw)
             return bw
         else:
             # The user specified a bandwidth selection method e.g., 'cv_ls'
@@ -1334,6 +1382,13 @@ class KernelCensoredReg(KernelReg):
               into account
             - normal_reference: normal reference rule of thumb
 
+        .. deprecated:: 0.16.0
+
+            'aic' in another case, such as 'AIC', and a negative bandwidth of
+            a continuous variable, which is replaced by its absolute value,
+            give a FutureWarning. They will raise a ValueError in statsmodels
+            0.18.
+
     ckertype : str, optional
         The kernel used for the continuous variables, "gaussian" (default)
         or "tricube".
@@ -1474,6 +1529,7 @@ class KernelCensoredReg(KernelReg):
         else:
             self.W_in = np.ones((self.nobs, 1))
 
+        bw = _check_aic_spelling(bw)
         with warnings.catch_warnings():
             self._ignore_search_warnings()
             if not self.efficient:

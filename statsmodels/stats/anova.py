@@ -109,6 +109,16 @@ def _check_robust(robust, typ):
             stacklevel=_stacklevel_outside_statsmodels(),
         )
         return None
+    if type1 and isinstance(robust, str) and robust.lower() == "nonrobust":
+        # the non-robust table is what was asked for
+        warnings.warn(
+            "robust='nonrobust' is deprecated for Type I tables and model "
+            "comparisons and will raise a ValueError in statsmodels 0.18. "
+            "Use robust=None, the default, which gives the same table.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return None
     robust = string_like(
         robust, "robust", optional=True, options=("hc0", "hc1", "hc2", "hc3")
     )
@@ -656,6 +666,12 @@ def anova_lm(*args, **kwargs):
            with a model comparison is deprecated: it gives a FutureWarning,
            is treated as None and will raise a TypeError after statsmodels
            0.18 is released.
+
+        .. deprecated:: 0.16.0
+
+           ``robust="nonrobust"`` with a Type I table or with a model
+           comparison gives a FutureWarning and will raise a ValueError in
+           statsmodels 0.18.
 
     Returns
     -------

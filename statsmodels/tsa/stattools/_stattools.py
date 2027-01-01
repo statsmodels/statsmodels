@@ -1012,6 +1012,31 @@ class AcfResult(NamedTuple):
     pvalues: np.ndarray | None
 
 
+def _rescale_for_correlation(x):
+    """Avoid overflow in lag products without changing correlation units."""
+    # A centered FFT coefficient can be as large as 2 * n * max(abs(x)).
+    # Ignore NaNs here so acovf can still apply its missing-data policy.
+    peak = np.fmax.reduce(np.abs(x), axis=None, initial=0.0)
+    limit = np.sqrt(np.finfo(float).max) / (2 * max(x.size, 1))
+    if np.isfinite(peak) and peak > limit:
+        # A power of two preserves small differences between large values.
+        return np.ldexp(x, -np.frexp(peak)[1])
+    return x
+
+
+def _float_not_bool(value, name, optional=False):
+    """
+    float_like for arguments that have never accepted a bool
+
+    A bool read as 0 or 1 would give, for example, intervals of infinite width
+    for alpha=False.
+    """
+    if isinstance(value, (bool, np.bool_)):
+        extra = " or None" if optional else ""
+        raise TypeError(f"{name} must be float_like (float or np.inexact){extra}")
+    return float_like(value, name, optional=optional)
+
+
 def acf(
     x,
     adjusted=False,
@@ -1047,6 +1072,13 @@ def acf(
            as observations, so it could give more lags, or raise because
            the default was not smaller than the number of non-missing
            observations.
+
+        .. deprecated:: 0.16.0
+
+           nlags that is not smaller than the number of observations emits a
+           ``FutureWarning``, and only the lags that can be computed are
+           returned, as before. It will raise a ``ValueError`` in statsmodels
+           0.18.
     qstat : bool, optional
         If True, returns the Ljung-Box q statistic for each autocorrelation
         coefficient.  See q_stat for more information.
@@ -1057,6 +1089,12 @@ def acf(
         returned. For instance if alpha=.05, 95 % confidence intervals are
         returned where the standard deviation is computed according to
         Bartlett's formula.
+
+        .. deprecated:: 0.16.0
+
+           alpha=1, which gives intervals of zero width, emits a
+           ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+           0.18.
     bartlett_confint : bool, optional
         Confidence intervals for ACF values are generally placed at 2
         standard errors around r_k. The formula used for standard error
@@ -1154,6 +1192,8 @@ def acf(
 
        Returns 1.0 for lag 0 and NaN for lags 1 and higher when `x` is
        constant.
+       Large finite values are rescaled before computing autocorrelations
+       to avoid overflow.
 
     References
     ----------
@@ -1175,7 +1215,7 @@ def acf(
     nlags = int_like(nlags, "nlags", optional=True)
     qstat = bool_like(qstat, "qstat")
     fft = bool_like(fft, "fft", optional=False)
-    alpha = float_like(alpha, "alpha", optional=True)
+    alpha = _float_not_bool(alpha, "alpha", optional=True)
     result_object = bool_like(result_object, "result_object", optional=True)
     missing = string_like(
         missing, "missing", options=("none", "raise", "conservative", "drop")
@@ -1194,11 +1234,17 @@ def acf(
     if nlags < 0:
         raise ValueError(f"nlags must be non-negative, got {nlags}")
     if nlags >= nobs:
-        raise ValueError(
+        # the slice of avf below keeps the lags that exist
+        warnings.warn(
             "nlags must be smaller than the number of observations "
-            f"({nobs}), got {nlags}"
+            f"({nobs}), got {nlags}. Only the lags that can be computed are "
+            "returned for now. This will raise a ValueError in statsmodels "
+            "0.18, use for example nlags=min(nlags, len(x) - 1).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
+    x = _rescale_for_correlation(x)
     avf = acovf(x, adjusted=adjusted, demean=True, fft=fft, missing=missing)
     with np.errstate(invalid="ignore", divide="ignore"):
         acf = avf[: nlags + 1] / avf[0]
@@ -1206,7 +1252,15 @@ def acf(
         acf[0] = 1.0
 
     confint = None
-    if alpha is not None and not 0 < alpha < 1:
+    if alpha == 1:
+        warnings.warn(
+            "alpha=1 is deprecated and will raise a ValueError in statsmodels "
+            "0.18. The confidence intervals have zero width for now. Pass "
+            "alpha in (0, 1).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    elif alpha is not None and not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
     if alpha is not None:
@@ -1806,7 +1860,7 @@ def pacf(
     )
     x = array_like(x, "x", maxdim=2)
     method = string_like(method, "method", options=methods)
-    alpha = float_like(alpha, "alpha", optional=True)
+    alpha = _float_not_bool(alpha, "alpha", optional=True)
 
     nobs = x.shape[0]
     if nlags is None:
@@ -1980,6 +2034,12 @@ def ccf(
     nlags : int, optional
         Number of lags to return cross-correlations for. If not provided,
         the number of lags equals len(x).
+
+        .. deprecated:: 0.16.0
+
+           nlags larger than len(x) emits a ``FutureWarning``, and only the
+           len(x) lags that exist are returned, as before. It will raise a
+           ``ValueError`` in statsmodels 0.18.
     alpha : float, optional
         If a number is given, the confidence intervals for the given level are
         returned. For instance if alpha=.05, 95 % confidence intervals are
@@ -2033,6 +2093,8 @@ def ccf(
     .. versionchanged:: 0.16.0
 
        Returns NaN when either series is constant.
+       Large finite values in either series are rescaled before computing
+       cross-correlations to avoid overflow.
 
     .. deprecated:: 0.16.0
 
@@ -2058,15 +2120,22 @@ def ccf(
         if nlags < 0:
             raise ValueError(f"nlags must be non-negative, got {nlags}")
         if nlags > len(x):
-            raise ValueError(
+            warnings.warn(
                 "nlags must be smaller than the number of observations in x "
-                f"({len(x)}), got {nlags}"
+                f"({len(x)}), got {nlags}. Only the lags that can be computed "
+                "are returned for now. This will raise a ValueError in "
+                "statsmodels 0.18, use for example nlags=min(nlags, len(x)).",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
+            nlags = len(x)
 
     confint = None
     if alpha is not None and not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
+    x = _rescale_for_correlation(x)
+    y = _rescale_for_correlation(y)
     x_valid = x[~np.isnan(x)]
     y_valid = y[~np.isnan(y)]
     is_constant = (x_valid.size > 0 and np.ptp(x_valid) == 0) or (
@@ -2440,7 +2509,7 @@ def pccf(
         "yw_mle",
     )
     method = string_like(method, "method", options=methods)
-    alpha = float_like(alpha, "alpha", optional=True)
+    alpha = _float_not_bool(alpha, "alpha", optional=True)
     result_object = bool_like(result_object, "result_object", optional=True)
 
     nobs = len(x)
@@ -2803,7 +2872,7 @@ def breakvar_heteroskedasticity_test(
     squared_resid = array_like(resid, "resid", mindim=2) ** 2
     nobs = len(resid)
 
-    length = float_like(subset_length, "subset_length")
+    length = _float_not_bool(subset_length, "subset_length")
     if 0 < length < 1:
         h = int(np.round(nobs * length))
     elif length >= 1 and length.is_integer():
@@ -4644,163 +4713,182 @@ class ZivotAndrewsUnitRoot:
         Notes
         -----
         The p-values are generated through Monte Carlo simulation using
-        100,000 replications and 2000 data points.
+        20,000,000 replications, 2000 data points, the default trim of 0.15
+        and no lags. See
+        arch/unitroot/critical_values/simulation/zivot_andrews_critical_values_simulation.py
+        in the arch package, https://github.com/bashtage/arch.
+
+        .. versionchanged:: 0.16.0
+
+           The tables were replaced, which changes the p-values and critical
+           values. The "t" table was wrong at and below 1%, where the 1%
+           critical value was -5.03 instead of -4.90, and the "c" and "ct"
+           tables were wrong far in the lower tail.
         """
         self._za_critical_values = {}
         # constant-only model
         self._c = (
-            (0.001, -6.78442),
-            (0.100, -5.83192),
-            (0.200, -5.68139),
-            (0.300, -5.58461),
-            (0.400, -5.51308),
-            (0.500, -5.45043),
-            (0.600, -5.39924),
-            (0.700, -5.36023),
-            (0.800, -5.33219),
-            (0.900, -5.30294),
-            (1.000, -5.27644),
-            (2.500, -5.03340),
-            (5.000, -4.81067),
-            (7.500, -4.67636),
-            (10.000, -4.56618),
-            (12.500, -4.48130),
-            (15.000, -4.40507),
-            (17.500, -4.33947),
-            (20.000, -4.28155),
-            (22.500, -4.22683),
-            (25.000, -4.17830),
-            (27.500, -4.13101),
-            (30.000, -4.08586),
-            (32.500, -4.04455),
-            (35.000, -4.00380),
-            (37.500, -3.96144),
-            (40.000, -3.92078),
-            (42.500, -3.88178),
-            (45.000, -3.84503),
-            (47.500, -3.80549),
-            (50.000, -3.77031),
-            (52.500, -3.73209),
-            (55.000, -3.69600),
-            (57.500, -3.65985),
-            (60.000, -3.62126),
-            (65.000, -3.54580),
-            (70.000, -3.46848),
-            (75.000, -3.38533),
-            (80.000, -3.29112),
-            (85.000, -3.17832),
-            (90.000, -3.04165),
-            (92.500, -2.95146),
-            (95.000, -2.83179),
-            (96.000, -2.76465),
-            (97.000, -2.68624),
-            (98.000, -2.57884),
-            (99.000, -2.40044),
-            (99.900, -1.88932),
+            (0.001, -6.81302),
+            (0.010, -6.36974),
+            (0.020, -6.22974),
+            (0.050, -6.03360),
+            (0.100, -5.87505),
+            (0.200, -5.71088),
+            (0.300, -5.61108),
+            (0.400, -5.53857),
+            (0.500, -5.48106),
+            (0.600, -5.43343),
+            (0.700, -5.39228),
+            (0.800, -5.35641),
+            (0.900, -5.32415),
+            (1.000, -5.29457),
+            (2.500, -5.02631),
+            (5.000, -4.80116),
+            (7.500, -4.65721),
+            (10.000, -4.54787),
+            (12.500, -4.45858),
+            (15.000, -4.38141),
+            (17.500, -4.31306),
+            (20.000, -4.25151),
+            (22.500, -4.19460),
+            (25.000, -4.14173),
+            (27.500, -4.09186),
+            (30.000, -4.04457),
+            (32.500, -3.99918),
+            (35.000, -3.95554),
+            (37.500, -3.91326),
+            (40.000, -3.87205),
+            (42.500, -3.83172),
+            (45.000, -3.79201),
+            (47.500, -3.75275),
+            (50.000, -3.71378),
+            (52.500, -3.67498),
+            (55.000, -3.63623),
+            (57.500, -3.59719),
+            (60.000, -3.55790),
+            (65.000, -3.47731),
+            (70.000, -3.39255),
+            (75.000, -3.30105),
+            (80.000, -3.19872),
+            (85.000, -3.07813),
+            (90.000, -2.92272),
+            (92.500, -2.81948),
+            (95.000, -2.68065),
+            (96.000, -2.60671),
+            (97.000, -2.51370),
+            (98.000, -2.38617),
+            (99.000, -2.17599),
+            (99.900, -1.54491),
         )
         self._za_critical_values["c"] = np.asarray(self._c)
         # trend-only model
         self._t = (
-            (0.001, -83.9094),
-            (0.100, -13.8837),
-            (0.200, -9.13205),
-            (0.300, -6.32564),
-            (0.400, -5.60803),
-            (0.500, -5.38794),
-            (0.600, -5.26585),
-            (0.700, -5.18734),
-            (0.800, -5.12756),
-            (0.900, -5.07984),
-            (1.000, -5.03421),
-            (2.500, -4.65634),
-            (5.000, -4.40580),
-            (7.500, -4.25214),
-            (10.000, -4.13678),
-            (12.500, -4.03765),
-            (15.000, -3.95185),
-            (17.500, -3.87945),
-            (20.000, -3.81295),
-            (22.500, -3.75273),
-            (25.000, -3.69836),
-            (27.500, -3.64785),
-            (30.000, -3.59819),
-            (32.500, -3.55146),
-            (35.000, -3.50522),
-            (37.500, -3.45987),
-            (40.000, -3.41672),
-            (42.500, -3.37465),
-            (45.000, -3.33394),
-            (47.500, -3.29393),
-            (50.000, -3.25316),
-            (52.500, -3.21244),
-            (55.000, -3.17124),
-            (57.500, -3.13211),
-            (60.000, -3.09204),
-            (65.000, -3.01135),
-            (70.000, -2.92897),
-            (75.000, -2.83614),
-            (80.000, -2.73893),
-            (85.000, -2.62840),
-            (90.000, -2.49611),
-            (92.500, -2.41337),
-            (95.000, -2.30820),
-            (96.000, -2.25797),
-            (97.000, -2.19648),
-            (98.000, -2.11320),
-            (99.000, -1.99138),
-            (99.900, -1.67466),
+            (0.001, -6.49604),
+            (0.010, -6.02305),
+            (0.020, -5.87373),
+            (0.050, -5.66866),
+            (0.100, -5.50547),
+            (0.200, -5.33419),
+            (0.300, -5.22915),
+            (0.400, -5.15343),
+            (0.500, -5.09337),
+            (0.600, -5.04328),
+            (0.700, -4.99977),
+            (0.800, -4.96124),
+            (0.900, -4.92749),
+            (1.000, -4.89725),
+            (2.500, -4.61564),
+            (5.000, -4.37812),
+            (7.500, -4.22597),
+            (10.000, -4.11040),
+            (12.500, -4.01532),
+            (15.000, -3.93345),
+            (17.500, -3.86099),
+            (20.000, -3.79520),
+            (22.500, -3.73478),
+            (25.000, -3.67855),
+            (27.500, -3.62550),
+            (30.000, -3.57528),
+            (32.500, -3.52712),
+            (35.000, -3.48077),
+            (37.500, -3.43595),
+            (40.000, -3.39218),
+            (42.500, -3.34947),
+            (45.000, -3.30758),
+            (47.500, -3.26637),
+            (50.000, -3.22554),
+            (52.500, -3.18492),
+            (55.000, -3.14446),
+            (57.500, -3.10402),
+            (60.000, -3.06332),
+            (65.000, -2.98081),
+            (70.000, -2.89518),
+            (75.000, -2.80450),
+            (80.000, -2.70572),
+            (85.000, -2.59384),
+            (90.000, -2.45785),
+            (92.500, -2.37328),
+            (95.000, -2.26701),
+            (96.000, -2.21413),
+            (97.000, -2.15032),
+            (98.000, -2.06811),
+            (99.000, -1.94454),
+            (99.900, -1.62477),
         )
         self._za_critical_values["t"] = np.asarray(self._t)
         # constant + trend model
         self._ct = (
-            (0.001, -38.17800),
-            (0.100, -6.43107),
-            (0.200, -6.07279),
-            (0.300, -5.95496),
-            (0.400, -5.86254),
-            (0.500, -5.77081),
-            (0.600, -5.72541),
-            (0.700, -5.68406),
-            (0.800, -5.65163),
-            (0.900, -5.60419),
-            (1.000, -5.57556),
-            (2.500, -5.29704),
-            (5.000, -5.07332),
-            (7.500, -4.93003),
-            (10.000, -4.82668),
-            (12.500, -4.73711),
-            (15.000, -4.66020),
-            (17.500, -4.58970),
-            (20.000, -4.52855),
-            (22.500, -4.47100),
-            (25.000, -4.42011),
-            (27.500, -4.37387),
-            (30.000, -4.32705),
-            (32.500, -4.28126),
-            (35.000, -4.23793),
-            (37.500, -4.19822),
-            (40.000, -4.15800),
-            (42.500, -4.11946),
-            (45.000, -4.08064),
-            (47.500, -4.04286),
-            (50.000, -4.00489),
-            (52.500, -3.96837),
-            (55.000, -3.93200),
-            (57.500, -3.89496),
-            (60.000, -3.85577),
-            (65.000, -3.77795),
-            (70.000, -3.69794),
-            (75.000, -3.61852),
-            (80.000, -3.52485),
-            (85.000, -3.41665),
-            (90.000, -3.28527),
-            (92.500, -3.19724),
-            (95.000, -3.08769),
-            (96.000, -3.03088),
-            (97.000, -2.96091),
-            (98.000, -2.85581),
-            (99.000, -2.71015),
-            (99.900, -2.28767),
+            (0.001, -7.12460),
+            (0.010, -6.66627),
+            (0.020, -6.52526),
+            (0.050, -6.32813),
+            (0.100, -6.17167),
+            (0.200, -6.00836),
+            (0.300, -5.90865),
+            (0.400, -5.83631),
+            (0.500, -5.77854),
+            (0.600, -5.73107),
+            (0.700, -5.69053),
+            (0.800, -5.65431),
+            (0.900, -5.62228),
+            (1.000, -5.59333),
+            (2.500, -5.32563),
+            (5.000, -5.10012),
+            (7.500, -4.95599),
+            (10.000, -4.84664),
+            (12.500, -4.75707),
+            (15.000, -4.67972),
+            (17.500, -4.61114),
+            (20.000, -4.54917),
+            (22.500, -4.49200),
+            (25.000, -4.43887),
+            (27.500, -4.38881),
+            (30.000, -4.34127),
+            (32.500, -4.29560),
+            (35.000, -4.25184),
+            (37.500, -4.20951),
+            (40.000, -4.16804),
+            (42.500, -4.12755),
+            (45.000, -4.08777),
+            (47.500, -4.04864),
+            (50.000, -4.00986),
+            (52.500, -3.97128),
+            (55.000, -3.93271),
+            (57.500, -3.89407),
+            (60.000, -3.85517),
+            (65.000, -3.77597),
+            (70.000, -3.69358),
+            (75.000, -3.60562),
+            (80.000, -3.50884),
+            (85.000, -3.39743),
+            (90.000, -3.25911),
+            (92.500, -3.17110),
+            (95.000, -3.05715),
+            (96.000, -2.99858),
+            (97.000, -2.92639),
+            (98.000, -2.83054),
+            (99.000, -2.67804),
+            (99.900, -2.23700),
         )
         self._za_critical_values["ct"] = np.asarray(self._ct)
 
@@ -5168,6 +5256,16 @@ class ZivotAndrewsUnitRoot:
         Notes
         -----
         H0 = unit root with a single structural break
+
+        The p-values and critical values are quantiles of simulated test
+        statistics with 2000 observations, ``trim=0.15`` and no lags.
+
+        .. versionchanged:: 0.16.0
+
+           The simulated quantiles were replaced. The p-values and critical
+           values change, mostly with ``regression="t"`` in the lower tail,
+           where the 1% critical value is -4.90 and was -5.03, and with "c" in
+           the middle of the distribution.
 
         Algorithm follows Baum (2004/2015) approximation to original
         Zivot-Andrews method. Rather than performing an autolag regression at

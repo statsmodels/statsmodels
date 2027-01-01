@@ -1,6 +1,6 @@
 from statsmodels.compat.python import lzip
 
-from collections.abc import Mapping
+from collections.abc import KeysView, Mapping, ValuesView
 import datetime as dt
 from functools import reduce
 import textwrap
@@ -20,6 +20,36 @@ from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from .table import SimpleTable
 from .tableformatting import fmt_latex, fmt_txt
+
+
+def _names_from_view(names, name, error):
+    """
+    The list of the keys or values of a dict, which is deprecated
+
+    0.15.0 used them as names. `error` is the class of the exception that
+    is raised for them after statsmodels 0.18. Other input is returned
+    unchanged.
+    """
+    if not isinstance(names, (KeysView, ValuesView)):
+        return names
+    warnings.warn(
+        f"The keys or values of a dict as {name} are deprecated and will raise "
+        f"a {error.__name__} in statsmodels 0.18. They are used as a list. "
+        f"Pass list({name}).",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+    return list(names)
+
+
+def _is_tuple_labels(names):
+    """Whether names is a list or tuple of tuples of the same length"""
+    return (
+        isinstance(names, (list, tuple))
+        and len(names) > 0
+        and all(isinstance(label, tuple) for label in names)
+        and len({len(label) for label in names}) == 1
+    )
 
 
 class Summary:
@@ -498,6 +528,11 @@ def summary_params(results, yname=_UNUSED, xname=None, alpha=.05, use_t=True,
         .. versionchanged:: 0.16.0
 
            An ndarray or an Index is accepted, as well as a list.
+
+        .. deprecated:: 0.16.0
+
+           Tuples, and the keys or values of a dict, give a ``FutureWarning``
+           and will raise a ``ValueError`` in statsmodels 0.18.
     alpha : float, optional
         significance level for the confidence intervals, in (0, 1)
 
@@ -549,7 +584,18 @@ def summary_params(results, yname=_UNUSED, xname=None, alpha=.05, use_t=True,
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
-    xname = array_like(xname, "xname", dtype=None, ndim=1, optional=True)
+    xname = _names_from_view(xname, "xname", ValueError)
+    if _is_tuple_labels(xname):
+        warnings.warn(
+            "Tuples as xname are deprecated and will raise a ValueError in "
+            "statsmodels 0.18. They are the labels of a MultiIndex. Pass str "
+            "names, or set the index of the returned table.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        xname = pd.MultiIndex.from_tuples(xname)
+    else:
+        xname = array_like(xname, "xname", dtype=None, ndim=1, optional=True)
 
     if isinstance(results, tuple):
         results, params, bse, tvalues, pvalues, conf_int = results
@@ -787,6 +833,12 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
         Must have same length as the number of results. If the names are not
         unique, a roman number will be appended to all model names. The
         category is appended to the name of a multinomial model.
+
+        .. deprecated:: 0.16.0
+
+           Unique tuples of the same length, for models with 1-d `params`,
+           give a ``FutureWarning`` and will raise a ``ValueError`` in
+           statsmodels 0.18.
     stars : bool, optional
         print significance stars
     info_dict : dict, optional
@@ -850,7 +902,22 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
         string_like(fe, "fixed_effects", lower=False)
         for fe in _name_list(fixed_effects, "fixed_effects")
     ]
-    model_names = _name_list(model_names, "model_names")
+    # Unique tuples were column labels, if each model has one column
+    if (
+        _is_tuple_labels(model_names)
+        and len(set(model_names)) == len(model_names)
+        and all(np.ndim(result.params) == 1 for result in results)
+    ):
+        warnings.warn(
+            "Tuples as model_names are deprecated and will raise a ValueError "
+            "in statsmodels 0.18. They are the labels of MultiIndex columns. "
+            "Pass str names, or set the columns of the returned table.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        model_names = list(model_names)
+    else:
+        model_names = _name_list(model_names, "model_names")
     if model_names and len(model_names) < len(results):
         raise ValueError(
             f"model_names has {len(model_names)} names for "
