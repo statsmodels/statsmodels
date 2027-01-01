@@ -2024,8 +2024,12 @@ def test_equivalence_oneway_alpha_boundary_deprecated(alpha):
         res = equivalence_oneway_generic(0.5, 3, nobs, 0.5, (2, 57), alpha=alpha)
     expected = equivalence_oneway_generic(0.5, 3, nobs, 0.5, (2, 57))
     assert_allclose(res.pvalue, expected.pvalue, rtol=1e-13)
-    assert res.crit_f == (np.inf if alpha else 0)
+    # SciPy 1.14 returns 5e-51 for the quantile at 0 and a power of 1 - 8e-7
+    if alpha:
+        assert res.crit_f == np.inf
+    else:
+        assert res.crit_f < 1e-40
     assert res.reject == bool(alpha)
     with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
         power = power_equivalence_oneway(0.01, 0.2, 60, n_groups=3, alpha=alpha)
-    assert_allclose(power, alpha, atol=1e-12)
+    assert_allclose(power, alpha, atol=1e-5)
