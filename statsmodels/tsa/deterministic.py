@@ -15,6 +15,11 @@ import numpy as np
 import pandas as pd
 from scipy.linalg import qr
 
+from statsmodels._deprecated_names import (
+    NO_PUBLIC_VALIDATION,
+    VERSION_FLAG,
+    deprecated_getattr,
+)
 from statsmodels.iolib.summary import d_or_f
 from statsmodels.tools._validation import (
     bool_like,
@@ -221,7 +226,7 @@ class TimeTrendDeterministicTerm(DeterministicTerm, ABC):
 
     def __init__(self, constant: bool = True, order: int = 0) -> None:
         self._constant = bool_like(constant, "constant")
-        self._order = int_like(order, "order")
+        self._order = int_like(order, "order", bool_deprecated="numpy")
         if self._order < 0:
             raise ValueError(f"order must be non-negative, got {self._order}.")
 
@@ -413,7 +418,9 @@ class Seasonality(DeterministicTerm):
 
     def __init__(self, period: int, initial_period: int = 1) -> None:
         self._period = int_like(period, "period")
-        self._initial_period = int_like(initial_period, "initial_period")
+        self._initial_period = int_like(
+            initial_period, "initial_period", bool_deprecated="numpy"
+        )
         if period < 2:
             raise ValueError("period must be >= 2")
         if not 1 <= self._initial_period <= period:
@@ -509,7 +516,7 @@ class FourierDeterministicTerm(DeterministicTerm, ABC):
     """Abstract Base Class for all Fourier Deterministic Terms"""
 
     def __init__(self, order: int) -> None:
-        self._order = int_like(order, "terms")
+        self._order = int_like(order, "terms", bool_deprecated="numpy")
 
     @property
     def order(self) -> int:
@@ -810,7 +817,7 @@ class CalendarFourier(CalendarDeterministicTerm, FourierDeterministicTerm):
     ) -> None:
         super().__init__(freq, map_start_anchored=map_start_anchored)
         FourierDeterministicTerm.__init__(self, order)
-        self._order = int_like(order, "terms")
+        self._order = int_like(order, "terms", bool_deprecated="numpy")
 
     @property
     def _columns(self) -> list[str]:
@@ -1391,9 +1398,9 @@ class DeterministicProcess:
         self._validate_index()
         period = float_like(period, "period", optional=True)
         self._constant = constant = bool_like(constant, "constant")
-        self._order = int_like(order, "order")
+        self._order = int_like(order, "order", bool_deprecated="numpy")
         self._seasonal = seasonal = bool_like(seasonal, "seasonal")
-        self._fourier = int_like(fourier, "fourier")
+        self._fourier = int_like(fourier, "fourier", bool_deprecated="numpy")
         additional_terms = tuple(additional_terms)
         self._cached_in_sample = None
         self._drop = bool_like(drop, "drop")
@@ -1553,7 +1560,7 @@ you can pass additional components using the additional_terms input.""")
                the forecast index. Before, it had the rows and index of the
                sample.
         """
-        steps = int_like(steps, "steps")
+        steps = int_like(steps, "steps", bool_deprecated="numpy")
         if self._retain_cols is None:
             self.in_sample()
         index = self._index
@@ -1720,8 +1727,8 @@ RangeIndex, and integral Indexes with a constant step can be extended \
 when producing out-of-sample forecasts.
 """)
         if type(self._index) is pd.RangeIndex or is_int_index(self._index):
-            start = int_like(start, "start")
-            stop = int_like(stop, "stop")
+            start = int_like(start, "start", bool_deprecated="numpy")
+            stop = int_like(stop, "stop", bool_deprecated="numpy")
             # Add 1 to ensure that the end point is inclusive
             stop += 1
             return self._range_from_range_index(start, stop)
@@ -1774,3 +1781,23 @@ when producing out-of-sample forecasts.
             additional_terms=self._additional_terms,
             drop=self._drop,
         )
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "PD_LT_2_2_0": (
+            "statsmodels.compat.pandas:_PD_LT_2_2_0",
+            VERSION_FLAG,
+        ),
+        "required_int_like": (
+            "statsmodels.tools._validation.validation:required_int_like",
+            NO_PUBLIC_VALIDATION,
+        ),
+        "to_numpy": (
+            "statsmodels.compat.pandas:_to_numpy",
+            "Use the to_numpy method of the pandas object instead.",
+        ),
+    },
+)

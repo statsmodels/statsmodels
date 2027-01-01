@@ -10,14 +10,6 @@
   The new option ``future.python_scalars``, set with ``sm.set_option`` or the
   environment variable ``STATSMODELS_FUTURE_PYTHON_SCALARS``, returns plain
   floats now. :pr:`12875`
-- ``t_test`` and ``wald_test`` of a single restriction return arrays of shape
-  (1,). Converting them with ``float``, formatting them as a number and
-  indexing them with ``[0][0]`` or ``[0, 0]`` still work and give a
-  ``FutureWarning``. They will raise in statsmodels 0.18; use the element, for
-  example ``pvalue[0]``. :pr:`12875`
-- A bool where an integer is checked, for example ``lags=True``, gives a
-  ``FutureWarning`` and is used as 1 or 0. It will raise a ``TypeError`` in
-  statsmodels 0.18. :pr:`12875`
 - ``RegressionFDR`` gives a ``FutureWarning`` for ``method`` in another case,
   such as ``"Knockoff"``, and will raise a ``ValueError`` in statsmodels 0.18.
   :pr:`12875`

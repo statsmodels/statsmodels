@@ -22,6 +22,7 @@ import numpy as np
 from scipy.spatial.distance import pdist, squareform
 from scipy.stats import norm
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, match_by_labels, string_like
 from statsmodels.tools.rng_qrng import check_random_state
@@ -630,3 +631,14 @@ def distance_correlation(x, y):
     """
     x, y = _match_observations(x, y, "distance_correlation")
     return distance_statistics(*_as_arrays(x, y)).distance_correlation
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "HypothesisTestWarning": (
+            "statsmodels.tools.sm_exceptions:HypothesisTestWarning"
+        ),
+    },
+)

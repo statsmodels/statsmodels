@@ -175,7 +175,9 @@ class ThetaModel:
             self.endog_orig = self._y
         else:
             self.endog_orig = endog
-        self._period = int_like(period, "period", optional=True)
+        self._period = int_like(
+            period, "period", optional=True, bool_deprecated="numpy"
+        )
         if self._period is not None and self._period < 1:
             raise ValueError(f"period must be >= 1, got {self._period}")
         self._deseasonalize = bool_like(deseasonalize, "deseasonalize")
@@ -462,7 +464,7 @@ class ThetaModelResults:
            arXiv:1503.03529.
         """
 
-        steps = int_like(steps, "steps")
+        steps = int_like(steps, "steps", bool_deprecated="numpy")
         if steps < 1:
             raise ValueError("steps must be a positive integer")
         theta = float_like(theta, "theta")
@@ -506,7 +508,7 @@ class ThetaModelResults:
         seasonality is multiplicative or `seasonal + fcast` if the seasonality
         is additive.
         """
-        steps = int_like(steps, "steps")
+        steps = int_like(steps, "steps", bool_deprecated="numpy")
         if steps < 1:
             raise ValueError("steps must be a positive integer")
         alpha = self._alpha

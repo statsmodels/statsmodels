@@ -1419,3 +1419,13 @@ def test_seasonal_decompose_r_reference(decompose_r_results, case, data, kwargs)
         # atol: residuals close to zero
         expected = decompose_r_results[case, r_name]
         assert_allclose(getattr(res, name), expected, rtol=1e-10, atol=1e-10)
+
+
+def test_seasonal_decompose_period_true_deprecated():
+    # statsmodels 0.15 used True as a period of 1
+    x = pd.Series(np.arange(1.0, 11.0))
+    with pytest.warns(FutureWarning, match="period of type bool is deprecated"):
+        res = seasonal_decompose(x, period=True)
+    expected = seasonal_decompose(x, period=1)
+    assert_allclose(res.trend, expected.trend, rtol=1e-15)
+    assert_allclose(res.seasonal, expected.seasonal, rtol=1e-15)

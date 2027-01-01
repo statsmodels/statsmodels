@@ -246,7 +246,7 @@ class HoltWintersResults(Results):
             past the sample if `endog` is a pandas object, otherwise an
             ndarray.
         """
-        steps = int_like(steps, "steps")
+        steps = int_like(steps, "steps", bool_deprecated=True)
         freq = getattr(self.model._index, "freq", 1)
         if not is_int_like(freq) and isinstance(
             self.model._index, (pd.DatetimeIndex, pd.PeriodIndex)

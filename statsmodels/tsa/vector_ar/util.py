@@ -387,7 +387,9 @@ def varsim(
     rs = check_random_state(rng, deprecated=True, warn=False)
     rmvnorm = rs.multivariate_normal
     p, k, _ = coefs.shape
-    nsimulations = int_like(nsimulations, "nsimulations", optional=True)
+    nsimulations = int_like(
+        nsimulations, "nsimulations", optional=True, bool_deprecated="numpy"
+    )
     if isinstance(nsimulations, int) and nsimulations <= 0:
         raise ValueError("nsimulations must be a positive integer if provided")
     if nsimulations is None:

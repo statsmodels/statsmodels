@@ -11,6 +11,7 @@ Deprecated location of the input validation helpers
 
 import warnings
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.tools._validation.validation import (
     PandasWrapper,
     array_like,
@@ -41,3 +42,10 @@ __all__ = [
     "required_int_like",
     "string_like",
 ]
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    submodules=("validation",),
+)

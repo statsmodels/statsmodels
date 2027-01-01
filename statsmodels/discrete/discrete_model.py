@@ -38,6 +38,7 @@ from scipy import special, stats
 from scipy.special import digamma, gammaln, loggamma, polygamma
 from scipy.stats import nbinom
 
+from statsmodels._options import get_option
 from statsmodels.base import _prediction_inference as pred
 from statsmodels.base._constraints import fit_constrained_wrap
 import statsmodels.base._parameter_inference as pinfer
@@ -2615,7 +2616,7 @@ class GeneralizedPoisson(CountModel):
             res_poi = self._fit_poisson(optim_kwds_prelim)
             start_params = res_poi.params
             a = self._estimate_dispersion(
-                res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
+                res_poi._results.predict(), res_poi.resid, df_resid=res_poi.df_resid
             )
             # alpha must be positive if the optimizer works with log(alpha)
             a_min = 0.05 if self._transparams else -0.1
@@ -5075,7 +5076,7 @@ class NegativeBinomial(CountModel):
             start_params = params_poisson = res_poi.params
             if self.loglike_method.startswith("nb"):
                 a = self._estimate_dispersion(
-                    res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
+                    res_poi._results.predict(), res_poi.resid, df_resid=res_poi.df_resid
                 )
                 start_params = np.append(start_params, max(0.05, a))
         elif use_lnalpha and _start_at_poisson_limit(start_params, maxiter):
@@ -5737,7 +5738,7 @@ class NegativeBinomialP(CountModel):
             res_poi = self._fit_poisson(optim_kwds_prelim)
             start_params = params_poisson = res_poi.params
             a = self._estimate_dispersion(
-                res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
+                res_poi._results.predict(), res_poi.resid, df_resid=res_poi.df_resid
             )
             start_params = np.append(start_params, max(0.05, a))
 
@@ -7359,7 +7360,7 @@ class MultinomialResults(DiscreteResults):
         # these are the actual, predicted indices
         # idx = lzip(self.model.endog, self.predict().argmax(1))
         bins = np.concatenate(([0], np.linspace(0.5, ju - 0.5, ju), [ju]))
-        pred = np.asarray(self.predict()).argmax(1)
+        pred = self.model.predict(self.params).argmax(1)
         return np.histogram2d(self.model.endog, pred, bins=bins)[0]
 
     @cache_readonly
@@ -7410,12 +7411,13 @@ class MultinomialResults(DiscreteResults):
             ``exog`` that is not a pandas object. If ``exog`` is a DataFrame, or
             if the model was fit using a formula and ``exog`` is a DataFrame
             or a dict, a DataFrame with the row index of ``exog`` is
-            returned. If ``exog`` is omitted and the model was fit with pandas
-            data (``endog`` or ``exog``) or with a formula, a DataFrame with
-            the training row index is returned (0, 1, ..., nobs - 1 if the
-            formula was used with a dict or a recarray). If ``exog`` is
-            omitted and the model was fit with NumPy data and no formula, an
-            ndarray is returned.
+            returned. If ``exog`` is omitted, the model was fit with pandas
+            data (``endog`` or ``exog``) or with a formula and the option
+            ``future.pandas_predict`` is True, a DataFrame with the training
+            row index is returned (0, 1, ..., nobs - 1 if the formula was
+            used with a dict or a recarray). If ``exog`` is omitted and the
+            option is False, or the model was fit with NumPy data and no
+            formula, an ndarray is returned.
             The columns of the DataFrame are the categories of the
             endogenous variable in the order of the columns of ``wendog`` and
             of ``names``, so that the first column is the reference category.
@@ -7434,16 +7436,29 @@ class MultinomialResults(DiscreteResults):
 
            The columns of the returned DataFrame are the categories of
            ``endog``. In previous versions they were 0, 1, ..., J - 1.
-           In-sample predictions from models fit with pandas data or a
-           formula return a DataFrame instead of an ndarray.
+           With the option ``future.pandas_predict``, and in statsmodels
+           0.18, in-sample predictions from models fit with pandas data or a
+           formula are a DataFrame instead of an ndarray.
+
+        .. deprecated:: 0.16.0
+
+           An ndarray for the data of a model with pandas data or a formula
+           gives a ``FutureWarning``.
         """
         pred = super().predict(exog, transform, *args, **kwargs)
         if exog is None:
             index = self.model.data.row_labels
             if index is not None:
-                if len(index) != len(pred):
-                    index = index.delete(self.model.data.missing_row_idx)
-                pred = DataFrame(pred, index=index)
+                # labels of rows that were dropped, which the wrapper of the
+                # results cannot match to the predictions
+                dropped = len(index) != len(pred)
+                if get_option("future.pandas_predict"):
+                    if dropped:
+                        index = index.delete(self.model.data.missing_row_idx)
+                    pred = DataFrame(pred, index=index)
+                elif dropped:
+                    # in the other cases the wrapper warns
+                    wrap._warn_predict_array()
         categories = getattr(self.model, "_endog_categories", None)
         if isinstance(pred, DataFrame) and categories is not None:
             # label the columns with the endog categories, see GH 4804
@@ -7478,7 +7493,7 @@ class MultinomialResults(DiscreteResults):
         # `endog` holds the 1-dim category codes for the multinomial models,
         # so the base class version does not conform with `predict`. `wendog`
         # is the indicator matrix of the observed categories, which does.
-        return self.model.wendog - np.asarray(self.predict())
+        return self.model.wendog - self.model.predict(self.params)
 
     @cache_readonly
     def resid_misclassified(self):
@@ -7497,7 +7512,7 @@ class MultinomialResults(DiscreteResults):
         and 1 otherwise.
         """
         # it's 0 or 1 - 0 for correct prediction and 1 for a missed one
-        pred = np.asarray(self.predict()).argmax(1)
+        pred = self.model.predict(self.params).argmax(1)
         return (self.model.wendog.argmax(1) != pred).astype(float)
 
     def summary2(self, alpha=0.05, float_format="%.4f"):

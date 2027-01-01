@@ -41,6 +41,7 @@ from scipy import optimize, stats
 from scipy.linalg import cho_solve, cholesky, toeplitz
 from scipy.linalg.lapack import get_lapack_funcs
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
@@ -1480,7 +1481,7 @@ class WLS(RegressionModel):
     array([2.91666667, 0.0952381 ])
     >>> results.tvalues
     array([2.0652652 , 0.35684428])
-    >>> print(results.t_test([1, 0]))
+    >>> print(results.t_test([1, 0], flat=True))
                                  Test for Constraints
     ==============================================================================
                      coef    std err          t      P>|t|      [0.025      0.975]
@@ -1744,7 +1745,7 @@ class OLS(WLS):
     education    6.892802
     dtype: float64
 
-    >>> print(results.t_test([1, 0]))
+    >>> print(results.t_test([1, 0], flat=True))
                                  Test for Constraints
     ==============================================================================
                      coef    std err          t      P>|t|      [0.025      0.975]
@@ -2274,7 +2275,7 @@ class GLSAR(GLS):
     array([-0.66661205,  1.60850853])
     >>> results.tvalues
     array([-2.10304127, 21.8047269 ])
-    >>> print(results.t_test([1, 0]))
+    >>> print(results.t_test([1, 0], flat=True))
                                  Test for Constraints
     ==============================================================================
                      coef    std err          t      P>|t|      [0.025      0.975]
@@ -2642,7 +2643,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
 
     # TODO: Require??
     x = array_like(x, "x").copy()  # demeaned in place below
-    order = int_like(order, "order", optional=False)
+    order = int_like(order, "order", optional=False, bool_deprecated=True)
     if order < 0:
         # a negative order used to leak a bare IndexError from the
         # autocovariance loop; order 0 stays valid — it yields empty AR
@@ -5575,3 +5576,13 @@ class RegressionResultsWrapper(wrap.ResultsWrapper):
 
 
 wrap.populate_wrapper(RegressionResultsWrapper, RegressionResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "ValueWarning": "statsmodels.tools.sm_exceptions:ValueWarning",
+        "pinv_extended": "statsmodels.tools.tools:pinv_extended",
+    },
+)

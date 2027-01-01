@@ -572,7 +572,7 @@ class QIF(base.Model):
             The results instance.
         """
 
-        maxiter = int_like(maxiter, "maxiter")
+        maxiter = int_like(maxiter, "maxiter", bool_deprecated=True)
         if maxiter < 1:
             raise ValueError("maxiter must be at least 1")
         # tol is only compared with the length of a step, so that None and a

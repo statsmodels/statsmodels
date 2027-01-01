@@ -233,7 +233,7 @@ def add_lag(x, col=None, lags=1, drop=False, insert=True):
     >>> data = data.data[['year','quarter','realgdp','cpi']]
     >>> data = sm.tsa.add_lag(data, 'realgdp', lags=2)
     """
-    lags = int_like(lags, "lags")
+    lags = int_like(lags, "lags", bool_deprecated="numpy")
     drop = bool_like(drop, "drop")
     if col is not None and not is_int_like(col, strict=True):
         # Resolve a pandas column label to its position before the
@@ -330,8 +330,8 @@ def detrend(x, order=1, axis=0):
        the series that holds it NaN, as for an ndarray and for ``order >= 1``.
        The mean of the other values was subtracted.
     """
-    order = int_like(order, "order")
-    axis = int_like(axis, "axis")
+    order = int_like(order, "order", bool_deprecated="numpy")
+    axis = int_like(axis, "axis", bool_deprecated="numpy")
     x = _to_float(x)
     if x.ndim > 2:
         raise NotImplementedError("x.ndim > 2 is not implemented until it is needed")
@@ -508,7 +508,7 @@ def lagmat(
 
     """
     if np.ndim(maxlag) == 0:
-        maxlag = int_like(maxlag, "maxlag")
+        maxlag = int_like(maxlag, "maxlag", bool_deprecated="numpy")
         if maxlag < 0:
             raise ValueError(f"`maxlag` must be non-negative. Got {maxlag}.")
         # Convert to array to simplify and use only array path
@@ -646,8 +646,8 @@ def lagmat2ds(x, maxlag0, maxlagex=None, dropex=0, trim="forward", use_pandas=Fa
     -----
     Inefficient implementation for unequal lags, implemented for convenience.
     """
-    maxlag0 = int_like(maxlag0, "maxlag0")
-    maxlagex = int_like(maxlagex, "maxlagex", optional=True)
+    maxlag0 = int_like(maxlag0, "maxlag0", bool_deprecated="numpy")
+    maxlagex = int_like(maxlagex, "maxlagex", optional=True, bool_deprecated="numpy")
     trim = string_like(
         trim,
         "trim",
@@ -824,7 +824,7 @@ def duplication_matrix(n):
     D_n : ndarray
         The duplication matrix.
     """
-    n = int_like(n, "n")
+    n = int_like(n, "n", bool_deprecated="numpy")
     tmp = np.eye(n * (n + 1) // 2)
     return np.array([unvech(x).ravel() for x in tmp]).T
 
@@ -844,7 +844,7 @@ def elimination_matrix(n):
     L_n : ndarray
         The elimination matrix.
     """
-    n = int_like(n, "n")
+    n = int_like(n, "n", bool_deprecated="numpy")
     vech_indices = vec(np.tril(np.ones((n, n))))
     return np.eye(n * n)[vech_indices != 0]
 
@@ -865,8 +865,8 @@ def commutation_matrix(p, q):
     K : ndarray
         The commutation matrix, of shape `(pq, pq)`.
     """
-    p = int_like(p, "p")
-    q = int_like(q, "q")
+    p = int_like(p, "p", bool_deprecated="numpy")
+    q = int_like(q, "q", bool_deprecated="numpy")
 
     K = np.eye(p * q)
     indices = np.arange(p * q).reshape((p, q), order="F")
@@ -907,7 +907,7 @@ def unintegrate_levels(x, d):
         FutureWarning,
         stacklevel=_stacklevel_outside_statsmodels(),
     )
-    d = int_like(d, "d")
+    d = int_like(d, "d", bool_deprecated="numpy")
     x = x[:d]
     return np.asarray([np.diff(x, d - i)[0] for i in range(d, 0, -1)])
 

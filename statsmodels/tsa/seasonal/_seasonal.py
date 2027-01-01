@@ -241,7 +241,7 @@ def seasonal_decompose(
                 "You must specify a period or x must be a pandas object with "
                 "a PeriodIndex or a DatetimeIndex with a freq not set to None"
             )
-    period = int_like(period, "period", optional=False)
+    period = int_like(period, "period", optional=False, bool_deprecated=True)
     if period < 1:
         # period <= 0 crashed with ZeroDivisionError when building the
         # filter and negative periods silently produced garbage

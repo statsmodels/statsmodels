@@ -1469,3 +1469,13 @@ def test_add_lag_bool_float_col(col, use_pandas):
     else:
         with pytest.raises(TypeError, match="col can only be a label"):
             tools.add_lag(x, col, 2)
+
+
+def test_lagmat_bool_maxlag():
+    # statsmodels 0.15 rejected a bool maxlag, but used np.True_ as 1
+    x = np.arange(1.0, 6.0)
+    with pytest.warns(FutureWarning, match="maxlag of type bool"):
+        res = tools.lagmat(x, np.True_)
+    assert_allclose(res, tools.lagmat(x, 1), rtol=1e-15)
+    with pytest.raises(TypeError, match="maxlag must be integer_like"):
+        tools.lagmat(x, True)

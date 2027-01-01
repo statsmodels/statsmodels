@@ -42,6 +42,7 @@ import numpy as np
 import pandas as pd
 from scipy import linalg, special, stats
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.data import handle_data
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
@@ -5721,3 +5722,12 @@ class GEEMargins:
                 shape = (k_effects, k_eq)
                 self.margeff_se = self.margeff_se.reshape(shape, order="F")
                 self.margeff = self.margeff.reshape(shape, order="F")
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "Substitution": "statsmodels.tools.docstring_helpers:Substitution",
+    },
+)

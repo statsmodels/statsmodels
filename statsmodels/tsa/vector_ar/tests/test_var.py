@@ -3683,9 +3683,9 @@ def test_exog_future_labels(call, how):
     assert not np.allclose(positional, expected)
 
 
-@pytest.mark.parametrize("maxlags", [2.5, "1"])
+@pytest.mark.parametrize("maxlags", [True, np.True_, 2.5, "1"])
 def test_maxlags_not_int_like(maxlags):
-    # These gave errors that did not name maxlags
+    # These gave errors that did not name maxlags, or fitted 1 lag for True
     y = np.random.default_rng(0).standard_normal((60, 2))
     model = VAR(y)
     svar = svar_model.SVAR(y, svar_type="B", B=np.array([["E", 0], ["E", "E"]]))
@@ -3698,21 +3698,6 @@ def test_maxlags_not_int_like(maxlags):
         model.select_order(maxlags=maxlags)
     with pytest.raises(TypeError, match=match):
         svar.fit(maxlags=maxlags)
-
-
-@pytest.mark.parametrize("maxlags", [True, np.True_], ids=["True", "np.True_"])
-def test_maxlags_bool(maxlags):
-    # A bool is used as 1 for now
-    y = np.random.default_rng(0).standard_normal((60, 2))
-    model = VAR(y)
-    match = "Passing maxlags of type bool"
-    with pytest.warns(FutureWarning, match=match):
-        res = model.fit(maxlags=maxlags)
-    assert res.k_ar == 1
-    assert_allclose(res.params, model.fit(maxlags=1).params, rtol=1e-12)
-    with pytest.warns(FutureWarning, match=match):
-        order = model.select_order(maxlags=maxlags)
-    assert_allclose(order.ics["aic"], model.select_order(maxlags=1).ics["aic"])
 
 
 def test_maxlags_integral_float():

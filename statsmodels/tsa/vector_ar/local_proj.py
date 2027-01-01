@@ -404,11 +404,13 @@ class LocalProjections:
                             if isinstance(endog, pd.DataFrame) else None)
 
         endog = array_like(endog, "endog", ndim=2, optional=False, dtype=float)
-        lags = int_like(lags, "lags", optional=False)
-        horizons = int_like(horizons, "horizons", optional=False)
+        lags = int_like(lags, "lags", optional=False, bool_deprecated="numpy")
+        horizons = int_like(
+            horizons, "horizons", optional=False, bool_deprecated="numpy"
+        )
         exog = array_like(exog, "exog", ndim=2, optional=True, dtype=float)
         trend = string_like(trend, "trend", optional=False, options=("n", "c", "ct"))
-        nw_lags = int_like(nw_lags, "nw_lags", optional=True)
+        nw_lags = int_like(nw_lags, "nw_lags", optional=True, bool_deprecated="numpy")
 
         self.endog = endog
         t, n = self.endog.shape

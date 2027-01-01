@@ -30,12 +30,14 @@ could be loaded with webuse
 
 from statsmodels.compat.pandas import Substitution
 
+import re
 import warnings
 
 import numpy as np
 import pandas as pd
 from scipy.linalg import block_diag
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.gmm import GMM
 from statsmodels.regression.linear_model import WLS
 from statsmodels.stats.contrast import ContrastResults
@@ -696,9 +698,9 @@ class TreatmentEffect:
 
         if results_select is not None:
             self.results_select = results_select
-            self.prob_select = np.clip(
-                np.asarray(results_select.predict()), *ps_bounds
-            )
+            # the results without the wrapper predict arrays
+            results = getattr(results_select, "_results", results_select)
+            self.prob_select = np.clip(np.asarray(results.predict()), *ps_bounds)
 
         self.model_pool = model
         endog = model.endog
@@ -758,7 +760,8 @@ class TreatmentEffect:
         dropped and no model is refitted.
         """
         mask = self._diagnostic_sample()
-        prob = np.asarray(self.results_select.predict(), dtype=float)
+        results = getattr(self.results_select, "_results", self.results_select)
+        prob = np.asarray(results.predict(), dtype=float)
         if (prob.shape != (self.nobs,) or not np.isfinite(prob).all()
                 or np.any((prob < 0) | (prob > 1))):
             raise ValueError("selection predictions must be finite probabilities "
@@ -1238,3 +1241,21 @@ class TreatmentEffect:
                                      effect_group=effect_group,
                                      )
         return res
+
+
+# The doc_params_returns2 of statsmodels 0.15, deprecated
+_doc_params_returns2 = re.sub(
+    r"effect_group :.*?(?=disp : bool)", "", doc_params_returns, flags=re.DOTALL
+)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "doc_params_returns2": (
+            "statsmodels.treatment.treatment_effects:_doc_params_returns2",
+            "Use the docstring of TreatmentEffect.aipw instead.",
+        ),
+    },
+)

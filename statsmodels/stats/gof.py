@@ -24,6 +24,7 @@ import warnings
 import numpy as np
 from scipy import special, stats
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
@@ -534,7 +535,7 @@ def gof_binning_discrete(rvs, distfn, arg, nsupp=20):
             stacklevel=_stacklevel_outside_statsmodels(),
         )
     else:
-        nsupp = int_like(nsupp, "nsupp")
+        nsupp = int_like(nsupp, "nsupp", bool_deprecated=True)
     if nsupp < 1:
         raise ValueError(f"nsupp must be an integer >= 1, got {nsupp}")
 
@@ -921,3 +922,12 @@ def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
         return np.sqrt(d2)
     else:
         return d2
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "lrange": "statsmodels.compat.python:lrange",
+    },
+)

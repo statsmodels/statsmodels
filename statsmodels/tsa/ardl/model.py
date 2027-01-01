@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
 from statsmodels.formula.formulatools import advance_eval_env
@@ -2008,7 +2009,9 @@ def ardl_select_order(
         A results holder containing the selected model and the complete set
         of information criteria for all models fit.
     """
-    orig_hold_back = int_like(hold_back, "hold_back", optional=True)
+    orig_hold_back = int_like(
+        hold_back, "hold_back", optional=True, bool_deprecated="numpy"
+    )
     ic = string_like(ic, "ic", options=("aic", "bic", "hqic"))
 
     def ics_from_ssr(ssr, nobs, df_model):
@@ -3528,3 +3531,13 @@ class UECMResultsWrapper(wrap.ResultsWrapper):
 
 
 wrap.populate_wrapper(UECMResultsWrapper, UECMResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "PredictionResults": "statsmodels.tsa.base.prediction:PredictionResults",
+        "arma2ma": "statsmodels.tsa.arima_process:arma2ma",
+    },
+)

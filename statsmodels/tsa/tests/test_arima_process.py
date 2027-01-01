@@ -505,10 +505,39 @@ class TestArmaProcess:
         if method != "periodogram":
             with pytest.raises(TypeError, match="must be integer_like"):
                 getattr(process, method)(7.5, **kwargs)
-        # A bool is still used as 0 or 1
+        if method not in self.BOOL_LAGS_METHODS:
+            with pytest.raises(TypeError, match="must be integer_like"):
+                getattr(process, method)(True, **kwargs)
+
+    # These used True as 1 in statsmodels 0.15
+    BOOL_LAGS_METHODS = ["acf", "acovf", "periodogram"]
+
+    @pytest.mark.parametrize("method", BOOL_LAGS_METHODS)
+    def test_lags_true_deprecated(self, method):
+        process = ArmaProcess.from_coeffs([0.6], [0.3], nobs=7)
+        kwargs = {"normalization": "2pi"} if method == "periodogram" else {}
+        func = getattr(process, method)
         with pytest.warns(FutureWarning, match="of type bool is deprecated"):
-            res = np.asarray(getattr(process, method)(True, **kwargs))
-        assert_allclose(res, np.asarray(getattr(process, method)(1, **kwargs)))
+            res = func(True, **kwargs)
+        assert_allclose(res, func(1, **kwargs), rtol=1e-14)
+
+    @pytest.mark.parametrize(
+        "method, value",
+        [
+            # False selected nobs in statsmodels 0.15
+            ("acf", False),
+            ("acf", np.False_),
+            ("acovf", False),
+            ("acovf", np.False_),
+            ("periodogram", False),
+            # np.True_ was a frequency
+            ("periodogram", np.True_),
+        ],
+    )
+    def test_lags_bool_raises(self, method, value):
+        process = ArmaProcess.from_coeffs([0.6], [0.3], nobs=7)
+        with pytest.raises(TypeError, match="must be integer_like"):
+            getattr(process, method)(value)
 
     def test_lags_one(self):
         # One value, against the closed forms of an ARMA(1, 1) with unit
@@ -832,12 +861,9 @@ def test_arma_functions_lags_integer_like(func, name):
     expected = func(ar, ma, **{name: 7})
     for value in (np.int64(7), 7.0):
         assert_allclose(func(ar, ma, **{name: value}), expected, rtol=1e-15)
-    with pytest.raises(TypeError, match="must be integer_like"):
-        func(ar, ma, **{name: 7.5})
-    # A bool is still used as 0 or 1
-    with pytest.warns(FutureWarning, match="of type bool is deprecated"):
-        res = func(ar, ma, **{name: True})
-    assert_allclose(res, [1.0], rtol=1e-15)
+    for value in (7.5, True):
+        with pytest.raises(TypeError, match="must be integer_like"):
+            func(ar, ma, **{name: value})
 
 
 def test_arma_acovf_negative_sigma2():

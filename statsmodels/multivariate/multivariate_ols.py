@@ -11,6 +11,7 @@ from numpy.linalg import eigvals, inv, matrix_rank, pinv, solve, svd
 import pandas as pd
 from scipy import stats
 
+from statsmodels._options import get_option
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.base.data import PandasData
 from statsmodels.base.model import LikelihoodModelResults, Model
@@ -217,8 +218,8 @@ def multivariate_stats(eigenvals,
     """
     v = df_resid
     # unsigned ranks wrap around in p - q
-    p = int_like(r_err_sscp, "r_err_sscp")
-    q = int_like(r_contrast, "r_contrast")
+    p = int_like(r_err_sscp, "r_err_sscp", bool_deprecated=True)
+    q = int_like(r_contrast, "r_contrast", bool_deprecated=True)
     s = np.min([p, q])
     ind = eigenvals > tolerance
     # n_e = ind.sum()
@@ -1054,19 +1055,29 @@ class MultivariateLSResults(LikelihoodModelResults):
         ndarray or DataFrame
             The predictions, with shape (nobs, k_endog). A DataFrame if exog
             is a pandas object or the formula is applied to it, with the row
-            labels of exog, or if exog is None and the model was fit with
-            pandas data, with the row labels of the data. Its columns are the
+            labels of exog. If exog is None, the model was fit with pandas
+            data and the option ``future.pandas_predict`` is True, it is a
+            DataFrame with the row labels of the data. Its columns are the
             endog names if the model was fit with ``use_endog_names=True``,
             and 0, 1, ..., k_endog - 1 otherwise.
 
             .. versionchanged:: 0.16.0
 
                The columns can be the endog names, see ``use_endog_names``
-               of ``MultivariateLS.fit``. The predictions for the data of
-               the model are a DataFrame if the data are pandas objects.
+               of ``MultivariateLS.fit``. With the option
+               ``future.pandas_predict``, and in statsmodels 0.18, the
+               predictions for the data of the model are a DataFrame if the
+               data are pandas objects.
+
+            .. deprecated:: 0.16.0
+
+               An ndarray for the data of a model with pandas data gives a
+               ``FutureWarning``.
         """
         pred = super().predict(exog, transform, *args, **kwargs)
-        if exog is None:
+        # without the option, the wrapper of the results warns that the
+        # predictions for the data of the model will be labelled
+        if exog is None and get_option("future.pandas_predict"):
             pred = self.model.data.attach_in_sample(pred)
         if isinstance(pred, pd.DataFrame):
             if self._use_endog_names:

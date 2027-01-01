@@ -26,6 +26,7 @@ __all__ = [
     "multipletests",
 ]
 
+from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
@@ -941,7 +942,7 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
     from statsmodels.genmod.generalized_linear_model import GLM, families
     from statsmodels.regression.linear_model import OLS
 
-    deg = int_like(deg, "deg", optional=False)
+    deg = int_like(deg, "deg", optional=False, bool_deprecated=True)
     if deg < 1:
         # a non-positive degree used to build an empty Vandermonde matrix
         # and leak a bare numpy error from the density fit
@@ -1170,3 +1171,15 @@ class NullDistribution:
 
         zval = np.subtract(zscores, self.mean) / self.sd
         return np.exp(-0.5 * zval**2 - np.log(self.sd) - 0.5 * np.log(2 * np.pi))
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "SP_LT_112": (
+            "statsmodels.compat.scipy:_SP_LT_112",
+            VERSION_FLAG,
+        ),
+    },
+)

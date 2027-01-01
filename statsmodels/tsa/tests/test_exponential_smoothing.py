@@ -3475,7 +3475,12 @@ def test_t_test_wald_test_constraints(use_pandas):
     expected = 2 * scipy.stats.t.sf(np.abs(diff / (2 * sd)), res.df_resid)
     assert_allclose(t_test.pvalue, expected, rtol=1e-10)
     wald_test = res.wald_test(
-        constraint, cov_p=4 * cov, use_f=True, df_constraints=4, scalar=False
+        constraint,
+        cov_p=4 * cov,
+        use_f=True,
+        df_constraints=4,
+        scalar=False,
+        flat=True,
     )
     assert np.shape(wald_test.fvalue) == np.shape(wald_test.pvalue) == (1,)
     assert_allclose(wald_test.fvalue, wald / 16, rtol=1e-10)

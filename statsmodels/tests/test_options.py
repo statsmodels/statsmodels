@@ -7,6 +7,9 @@ import subprocess
 import sys
 
 import numpy as np
+from numpy.testing import assert_allclose
+import pandas as pd
+from pandas.testing import assert_index_equal
 import pytest
 
 import statsmodels
@@ -17,7 +20,7 @@ OPTION = "future.match_labels"
 ENV = "STATSMODELS_FUTURE_MATCH_LABELS"
 UNKNOWN = (
     "Unknown option {!r}. The options are: 'future.match_labels', "
-    "'future.python_scalars'."
+    "'future.pandas_predict', 'future.python_scalars'."
 )
 NOT_BOOL = r"future.match_labels must be a bool \(True, False or a NumPy bool\)"
 
@@ -83,6 +86,42 @@ def test_python_scalars_option():
         with pytest.warns(FutureWarning, match="future.python_scalars"):
             rounded = value.round(3)
         assert rounded == round(value, 3)
+
+
+def test_pandas_predict_option():
+    # the predictions for pandas data are labelled with the option
+    name = "future.pandas_predict"
+    assert get_option(name) is False
+    index = pd.Index([f"r{i}" for i in range(10)])
+    exog = pd.DataFrame({"const": 1.0, "x": np.arange(10.0) ** 2}, index=index)
+    res = sm.OLS(pd.Series(np.arange(10.0) % 3, index=index), exog).fit()
+    with option_context(name, True):
+        labelled = res.predict()
+    assert isinstance(labelled, pd.Series)
+    assert_index_equal(labelled.index, index)
+    with pytest.warns(FutureWarning, match=name):
+        predicted = res.predict()
+    assert type(predicted) is np.ndarray
+    assert_allclose(predicted, labelled, rtol=1e-12)
+
+
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="Can't start subprocess in WASM/Pyodide")
+@pytest.mark.parametrize("env_value, expected", [("1", True), ("0", False)])
+def test_pandas_predict_environment_variable(env_value, expected):
+    env = os.environ.copy()
+    env["STATSMODELS_FUTURE_PANDAS_PREDICT"] = env_value
+    code = (
+        "import statsmodels; "
+        "print(statsmodels.get_option('future.pandas_predict'))"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert out.stdout.strip() == str(expected)
 
 
 @pytest.mark.parametrize("outside", [False, True])

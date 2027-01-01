@@ -16,6 +16,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.covtype import (
     _stacklevel_outside_statsmodels,
     _warn_unknown_cov_kwds,
@@ -6545,3 +6546,21 @@ class PredictionResultsWrapper(wrap.ResultsWrapper):
 
 
 wrap.populate_wrapper(PredictionResultsWrapper, PredictionResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "PrecisionWarning": "statsmodels.tools.sm_exceptions:PrecisionWarning",
+        "aic": "statsmodels.tools.eval_measures:aic",
+        "aicc": "statsmodels.tools.eval_measures:aicc",
+        "approx_hess_cs": "statsmodels.tools.numdiff:approx_hess_cs",
+        "bic": "statsmodels.tools.eval_measures:bic",
+        "breakvar_heteroskedasticity_test": (
+            "statsmodels.tsa.stattools:breakvar_heteroskedasticity_test"
+        ),
+        "hqic": "statsmodels.tools.eval_measures:hqic",
+        "pinv_extended": "statsmodels.tools.tools:pinv_extended",
+    },
+)

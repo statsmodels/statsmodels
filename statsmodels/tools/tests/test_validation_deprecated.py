@@ -45,7 +45,8 @@ def _forget(monkeypatch):
     for name in list(sys.modules):
         if name == PACKAGE or name.startswith(PACKAGE + "."):
             monkeypatch.delitem(sys.modules, name)
-    monkeypatch.delattr(statsmodels.tools, "validation", raising=False)
+    # delitem, as delattr would import the package through statsmodels.tools
+    monkeypatch.delitem(vars(statsmodels.tools), "validation", raising=False)
 
 
 @pytest.fixture

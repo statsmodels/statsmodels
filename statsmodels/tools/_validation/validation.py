@@ -761,16 +761,16 @@ def is_int_like(value: Any, strict: bool = False) -> bool:
     return True
 
 
-def _legacy_int_like(value: Any, strict: bool) -> int | None:
+def _legacy_int_like(
+    value: Any, strict: bool, bool_deprecated: bool | Literal["numpy"]
+) -> int | None:
     """
     Apply the rules int_like used before 0.16.0 to a value is_int_like rejects
 
     They accepted a container holding a single value (a size-1 ndarray,
     Series or DataFrame) and, unless strict, any number that equals its floor,
-    such as ``Decimal("3")``. They also accepted ``np.bool_`` and boolean
-    containers, and many functions that did not validate their arguments
-    before 0.16.0 used ``True`` as 1, so that a bool is converted here as
-    well. Returns None if the old rules reject the value as well.
+    such as ``Decimal("3")``. Bools are rejected unless `bool_deprecated`, see
+    :func:`int_like`, allows them. Returns None if the value is rejected.
     """
     if hasattr(value, "squeeze") and callable(value.squeeze):
         value = value.squeeze()
@@ -778,6 +778,11 @@ def _legacy_int_like(value: Any, strict: bool) -> int | None:
     if kind in ("m", "M"):
         return None
     if isinstance(value, bool) or kind == "b":
+        # the rules before 0.16.0 rejected bool, but took np.bool_
+        if not bool_deprecated or (
+            bool_deprecated == "numpy" and isinstance(value, bool)
+        ):
+            return None
         try:
             return int(value)
         except (TypeError, ValueError):
@@ -801,6 +806,7 @@ def int_like(
     optional: Literal[False] = ...,
     strict: bool = ...,
     *,
+    bool_deprecated: bool | Literal["numpy"] = ...,
     stacklevel: int | None = ...,
 ) -> int: ...
 @overload
@@ -810,6 +816,7 @@ def int_like(
     optional: bool,
     strict: bool = ...,
     *,
+    bool_deprecated: bool | Literal["numpy"] = ...,
     stacklevel: int | None = ...,
 ) -> int | None: ...
 def int_like(
@@ -818,6 +825,7 @@ def int_like(
     optional: bool = False,
     strict: bool = False,
     *,
+    bool_deprecated: bool | Literal["numpy"] = False,
     stacklevel: int | None = None,
 ) -> int | None:
     """
@@ -834,6 +842,13 @@ def int_like(
     strict : bool, optional
         If True, only integer types are accepted. If False, a finite float
         with an integral value, such as ``3.0``, is also accepted.
+    bool_deprecated : {False, True, "numpy"}, optional
+        Keyword only. If False, a bool raises a ``TypeError``. If True, a bool,
+        including ``np.bool_`` and a container that holds a single bool, gives
+        a ``FutureWarning`` and is used as 1 or 0. "numpy" does the same for
+        NumPy bools and containers, but raises for a ``bool``. Only pass True
+        or "numpy" where statsmodels 0.15 accepted such a bool and gave the
+        right result.
     stacklevel : int or None, optional
         Keyword only. The stack level of the ``FutureWarning``, as in
         :func:`warnings.warn`. The default, None, points at the first caller
@@ -852,11 +867,11 @@ def int_like(
     Warns
     -----
     FutureWarning
-        If `value` is a bool, a container holding a single integer-like
-        value (a size-1 ndarray, Series or DataFrame) or, unless `strict`, a
-        number such as ``Decimal("3")`` that :func:`is_int_like` rejects.
-        These are accepted for now and will raise a ``TypeError`` in
-        statsmodels 0.18.
+        If `value` is a container holding a single integer-like value (a
+        size-1 ndarray, Series or DataFrame), unless `strict` a number such as
+        ``Decimal("3")`` that :func:`is_int_like` rejects, or a bool that
+        `bool_deprecated` allows. These are accepted for now and will raise a
+        ``TypeError`` in statsmodels 0.18.
 
     See Also
     --------
@@ -867,16 +882,17 @@ def int_like(
     -----
     .. versionchanged:: 0.16.0
 
-       Objects that support ``__index__`` are accepted. Bools, including
-       ``np.bool_`` and boolean containers that hold a single value, and
-       other containers that hold a single value are deprecated.
-       The keyword ``stacklevel`` was added.
+       Objects that support ``__index__`` are accepted. ``np.bool_`` and
+       boolean containers are rejected, as ``bool`` always was, unless
+       `bool_deprecated` allows them. Containers that hold a single value are
+       deprecated. The keywords ``bool_deprecated`` and ``stacklevel`` were
+       added.
     """
     if optional and value is None:
         return None
     if is_int_like(value, strict=strict):
         return int(value)
-    legacy = _legacy_int_like(value, strict)
+    legacy = _legacy_int_like(value, strict, bool_deprecated)
     if legacy is not None:
         if stacklevel is None:
             stacklevel = _stacklevel_outside_statsmodels()

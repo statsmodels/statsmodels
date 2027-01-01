@@ -117,6 +117,7 @@ def test_unequal_dimensions_preserve_complements_and_determinism():
 
 @pytest.mark.parametrize("options,match", [
     ({"n_resamples": 0}, "n_resamples"),
+    ({"n_resamples": True}, "n_resamples"),
     ({"n_components": 0}, "n_components"),
     ({"n_components": 1.5}, "n_components"),
     ({"n_components": 4}, "n_components"),

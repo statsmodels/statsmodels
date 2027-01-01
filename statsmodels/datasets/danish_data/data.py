@@ -1,6 +1,7 @@
 """Danish Money Demand Data"""
 import pandas as pd
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.datasets import utils as du
 
 __docformat__ = "restructuredtext"
@@ -80,3 +81,18 @@ def _get_data():
         data.loc[data.index[i], "period"] = f"{parts[0]}-{month:02d}-01"
     data["period"] = pd.to_datetime(data.period)
     return data.set_index("period").astype(float)
+
+
+# Constants of statsmodels 0.15, deprecated
+_variable_names = ["lrm", "lry", "lpy", "ibo", "ide"]
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "variable_names": (
+            "statsmodels.datasets.danish_data.data:_variable_names",
+            "Use the names attribute of the dataset that load_pandas returns instead.",
+        ),
+    },
+)
