@@ -88,6 +88,22 @@ def _one_column_as_1d(value, name):
     return value
 
 
+def _check_distribution_exposure(exposure):
+    # predict accepts an exposure of 0 for now, but the distribution with a
+    # mean of 0 is nan for some families, so get_distribution keeps rejecting it
+    if exposure is None:
+        return
+    exposure = array_like(
+        _one_column_as_1d(exposure, "exposure"),
+        "exposure",
+        dtype=np.floating,
+        mindim=None,
+        allow_complex=False,
+    )
+    if np.any(exposure <= 0):
+        raise ValueError("exposure must be positive, got non-positive values")
+
+
 class GLM(base.LikelihoodModel):
     __doc__ = f"""
     Generalized Linear Models
@@ -1527,7 +1543,8 @@ class GLM(base.LikelihoodModel):
            An exposure of 0, whose predicted mean is 0, gives a
            ``FutureWarning``, except with ``which="linear"``, which raises a
            ``ValueError``. It will raise a ``ValueError`` after statsmodels
-           0.18 is released.
+           0.18 is released. ``get_distribution`` raises a ``ValueError`` for
+           an exposure of 0.
 
         .. versionchanged:: 0.16.0
 
@@ -1668,6 +1685,7 @@ class GLM(base.LikelihoodModel):
         ):
             scale = 1.0
 
+        _check_distribution_exposure(exposure)
         mu = self.predict(params, exog, exposure, offset, which="mean")
 
         kwds = {}
@@ -3764,6 +3782,7 @@ class GLMResults(base.LikelihoodModelResults):
         else:
             scale = self.scale
 
+        _check_distribution_exposure(exposure)
         mu = self.predict(
             exog, transform=False, exposure=exposure, offset=offset, which="mean"
         )
@@ -4137,8 +4156,7 @@ class GLMResults(base.LikelihoodModelResults):
         ``freq_weights`` are not used, so the table counts the rows of the
         data.
         """
-        # pred_table is new in 0.16, so that no old code passes a bool, which
-        # float_like converts for now
+        # pred_table is new in 0.16, so that no old code passes a bool
         if isinstance(threshold, (bool, np.bool_)):
             raise TypeError("threshold must be float_like, not a bool")
         threshold = float_like(threshold, "threshold")

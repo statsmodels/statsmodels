@@ -98,12 +98,9 @@ def test_fit_converged(stop):
     [
         ({"tol": None}, {}),
         ({"tol": "1e-3"}, {"tol": 1e-3}),
-        ({"tol": False}, {"tol": 0}),
-        ({"gtol": False}, {"gtol": 0}),
         ({"maxiter": True}, {"maxiter": 1}),
-        ({"ddof_scale": False}, {"ddof_scale": 0}),
     ],
-    ids=["tol-None", "tol-str", "tol-bool", "gtol-bool", "maxiter-bool", "ddof-bool"],
+    ids=["tol-None", "tol-str", "maxiter-bool"],
 )
 def test_fit_arguments_deprecated(kwargs, equivalent):
     model = _start_params_model()

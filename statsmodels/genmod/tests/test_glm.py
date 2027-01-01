@@ -5269,6 +5269,25 @@ def test_glm_predict_zero_exposure_deprecated(which):
     assert_allclose(pred[3:], expected, rtol=1e-13)
 
 
+@pytest.mark.parametrize(
+    "family",
+    [sm.families.Poisson(), sm.families.Gamma(link=sm.families.links.Log())],
+    ids=["Poisson", "Gamma"],
+)
+def test_glm_get_distribution_zero_exposure_raises(family):
+    # predict is deprecated for an exposure of 0, get_distribution still raises
+    rng = np.random.default_rng(2027010106)
+    x = add_constant(rng.standard_normal(60))
+    y = rng.gamma(2.0, size=60).round() + 1
+    model = GLM(y, x, family=family)
+    res = model.fit()
+    exposure = [1.5, 0, 2]
+    with pytest.raises(ValueError, match="exposure must be positive"):
+        res.get_distribution(x[:3], exposure=exposure)
+    with pytest.raises(ValueError, match="exposure must be positive"):
+        model.get_distribution(res.params, res.scale, x[:3], exposure=exposure)
+
+
 def test_glm_predict_exposure_needs_log_link():
     rng = np.random.default_rng(1303)
     x = add_constant(rng.standard_normal(40))
@@ -6130,9 +6149,11 @@ def test_glm_fixed_scale_numeric_types(scale):
 
 
 @pytest.mark.parametrize(
-    "scale", [2 + 1j, np.array([2.0])], ids=["complex", "1 element array"]
+    "scale", [True, np.True_, 2 + 1j, np.array([2.0])],
+    ids=["bool", "np.bool_", "complex", "1 element array"],
 )
 def test_glm_fixed_scale_not_a_number(scale):
+    # float(scale) accepted a bool as the scale 1.0
     rng = np.random.default_rng(20261127)
     exog = add_constant(rng.standard_normal((30, 1)))
     endog = exog @ [1.0, 0.5] + rng.standard_normal(30)
@@ -6145,19 +6166,15 @@ def test_glm_fixed_scale_not_a_number(scale):
         GLM(endog, exog).fit(scale=scale)
 
 
-@pytest.mark.parametrize(
-    "scale, value",
-    [(Decimal("2.0"), 2.0), (b"2.0", 2.0), (True, 1.0), (np.True_, 1.0)],
-    ids=["Decimal", "bytes", "bool", "np.bool_"],
-)
-def test_glm_fixed_scale_converted_deprecated(scale, value):
+@pytest.mark.parametrize("scale", [Decimal("2.0"), b"2.0"], ids=["Decimal", "bytes"])
+def test_glm_fixed_scale_converted_deprecated(scale):
     rng = np.random.default_rng(2027010105)
     exog = add_constant(rng.standard_normal((80, 2)))
     endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(80)
-    expected = GLM(endog, exog).fit(scale=value)
+    expected = GLM(endog, exog).fit(scale=2.0)
     with pytest.warns(FutureWarning, match="Passing scale of type"):
         res = GLM(endog, exog).fit(scale=scale)
-    assert res.scale == value
+    assert res.scale == 2.0
     assert_allclose(res.bse, expected.bse, rtol=1e-12)
 
 

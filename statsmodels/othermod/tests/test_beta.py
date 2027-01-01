@@ -946,6 +946,35 @@ def test_predict_new_exog_precision_columns(columns):
     assert_allclose(pred, expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "k_mean, exog_new",
+    [
+        (1, np.ones(5)),
+        (1, 1.0),
+        (1, np.ones((4, 2))),
+        (2, "abc"),
+        (2, 1.0),
+        (2, np.ones(5)),
+        (2, np.ones((4, 7))),
+        (2, np.ones((4, 1))),
+        (2, np.ones((2, 3, 2))),
+        (2, np.array([["a", "b"]] * 3)),
+    ],
+)
+@pytest.mark.parametrize("which", ["precision", "linear-precision", "var"])
+def test_predict_unusable_exog_constant_precision(k_mean, exog_new, which):
+    # the precision of a column of ones does not use exog, so that an exog
+    # that the mean cannot use must not give values
+    endog = (income["food"] / income["income"]).to_numpy()
+    nobs = len(endog)
+    exog = np.column_stack([np.ones(nobs), income["income"] / 100])[:, :k_mean]
+    mod = BetaModel(endog, exog, exog_precision=np.ones((nobs, 1)))
+    params = np.array([-0.6, 0.1, 3.0])[-(k_mean + 1) :]
+    # the mean of "var" raises first for some of these
+    with pytest.raises((ValueError, TypeError)):
+        mod.predict(params, exog_new, which=which)
+
+
 @pytest.mark.parametrize("how", ["arrays", "pickle", "precision-formula"])
 def test_predict_new_exog_default_precision(how):
     # Whether the model was created without exog_precision is stored with
