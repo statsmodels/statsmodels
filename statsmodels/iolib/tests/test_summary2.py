@@ -1233,102 +1233,276 @@ def test_summarycol_fixed_effects_before_info_dict():
     ]
 
 
-def test_summarycol_parentheses_options():
+@pytest.mark.parametrize(
+    "model, paren, expected_label, stat_attr",
+    [
+        ("ols_res", "se", "Standard errors in parentheses.", "bse"),
+        ("ols_res", "SE", "Standard errors in parentheses.", "bse"),
+        ("ols_res", "t", "t-statistics in parentheses.", "tvalues"),
+        ("ols_res", "stat", "t-statistics in parentheses.", "tvalues"),
+        ("ols_res", "p", "p-values in parentheses.", "pvalues"),
+        ("ols_res", None, None, None),
+        ("logit_res", "se", "Standard errors in parentheses.", "bse"),
+        ("logit_res", "z", "z-statistics in parentheses.", "tvalues"),
+        ("logit_res", "stat", "z-statistics in parentheses.", "tvalues"),
+        ("logit_res", "p", "p-values in parentheses.", "pvalues"),
+        ("logit_res", None, None, None),
+    ],
+)
+def test_summarycol_parentheses_options(
+    request, model, paren, expected_label, stat_attr
+):
     # gh-8996
-    x = [1, 5, 7, 3, 5]
-    x = add_constant(x)
-    y = [6, 4, 2, 7, 4]
-    reg = OLS(y, x).fit()
-
-    # t-statistics
-    s_t = summary_col([reg], parentheses="t", float_format="%.4f")
-    assert s_t.extra_txt == ["t-statistics in parentheses."]
-    assert f"({reg.tvalues[0]:.4f})" in str(s_t)
-    assert f"({reg.bse[0]:.4f})" not in str(s_t)
-
-    # z-statistics
-    s_z = summary_col([reg], parentheses="z", float_format="%.4f")
-    assert s_z.extra_txt == ["z-statistics in parentheses."]
-    assert f"({reg.tvalues[0]:.4f})" in str(s_z)
-
-    # stat
-    s_stat = summary_col([reg], parentheses="stat", float_format="%.4f")
-    assert s_stat.extra_txt == ["Test statistics in parentheses."]
-
-    # p-values
-    s_p = summary_col([reg], parentheses="p", float_format="%.4f")
-    assert s_p.extra_txt == ["p-values in parentheses."]
-    assert f"({reg.pvalues[0]:.4f})" in str(s_p)
-
-    # None / False
-    s_none = summary_col([reg], parentheses=None)
-    assert s_none.extra_txt == []
-    assert "(" not in str(s_none)
-    assert list(s_none.tables[0].index) == ["const", "x1", "R-squared", "R-squared Adj."]
-
-    s_false = summary_col([reg], parentheses=False)
-    assert s_false.extra_txt == []
-    assert list(s_false.tables[0].index) == ["const", "x1", "R-squared", "R-squared Adj."]
-
-    with pytest.raises(ValueError, match="Unknown parentheses option"):
-        summary_col([reg], parentheses="unsupported")
+    reg = request.getfixturevalue(model)
+    smry = summary_col([reg], parentheses=paren, float_format="%.4f")
+    if expected_label is None:
+        assert smry.extra_txt == []
+        assert "(" not in str(smry)
+        expected_idx = (
+            ["const", "x1", "x2", "R-squared", "R-squared Adj."]
+            if hasattr(reg, "rsquared")
+            else ["const", "x1", "x2"]
+        )
+        assert list(smry.tables[0].index) == expected_idx
+    else:
+        assert smry.extra_txt == [expected_label]
+        stat_val = getattr(reg, stat_attr).iloc[0]
+        assert f"({stat_val:.4f})" in str(smry)
 
 
-def test_summarycol_float_format_dict():
+def test_summarycol_parentheses_mixed_and_errors(ols_res, logit_res):
     # gh-8996
-    x = [1, 5, 7, 3, 5]
-    x = add_constant(x)
-    y = [6, 4, 2, 7, 4]
-    reg = OLS(y, x).fit()
+    mixed = summary_col([ols_res, logit_res], parentheses="stat", float_format="%.4f")
+    assert mixed.extra_txt == ["Test statistics in parentheses."]
+    assert f"({ols_res.tvalues.iloc[0]:.4f})" in str(mixed)
+    assert f"({logit_res.tvalues.iloc[0]:.4f})" in str(mixed)
 
-    fmt = {"coeff": "%.2f", "parentheses": "%.3f", "r2": "%.1f"}
-    s = summary_col([reg], float_format=fmt)
-    # Coeff format: 7.75
-    assert "7.75" in str(s)
-    # SE format: 1.106
-    assert "(1.106)" in str(s)
-    # R2 format: 0.8
-    assert "0.8" in str(s)
+    with pytest.raises(ValueError, match="use_t is False"):
+        summary_col([logit_res], parentheses="t")
+    with pytest.raises(ValueError, match="use_t is False"):
+        summary_col([ols_res, logit_res], parentheses="t")
+    with pytest.raises(ValueError, match="use_t is True"):
+        summary_col([ols_res], parentheses="z")
+    with pytest.raises(ValueError, match="use_t is True"):
+        summary_col([ols_res, logit_res], parentheses="z")
+    with pytest.raises(ValueError, match="parentheses must be one of"):
+        summary_col([ols_res], parentheses="unsupported")
+    with pytest.raises(TypeError, match="parentheses must be a string"):
+        summary_col([ols_res], parentheses=False)
+
+
+@pytest.mark.parametrize("parentheses", ["se", None], ids=["se", "none"])
+@pytest.mark.parametrize("drop_omitted", [False, True], ids=["keep", "drop"])
+def test_summarycol_parentheses_regressor_order(ols_res, parentheses, drop_omitted):
+    # gh-8996
+    x_short = add_constant(ols_res.model.exog[:, 1])
+    reg_short = OLS(ols_res.model.endog, x_short).fit()
+
+    smry = summary_col(
+        [reg_short, ols_res],
+        regressor_order=["x1", "const"],
+        drop_omitted=drop_omitted,
+        parentheses=parentheses,
+    )
+    idx = list(smry.tables[0].index)
+    if parentheses is None:
+        expected = ["x1", "const"]
+        if not drop_omitted:
+            expected.append("x2")
+        expected += ["R-squared", "R-squared Adj."]
+    else:
+        expected = ["x1", "", "const", ""]
+        if not drop_omitted:
+            expected += ["x2", ""]
+        expected += ["R-squared", "R-squared Adj."]
+    assert idx == expected
+
+
+@pytest.mark.parametrize("parentheses", ["se", None], ids=["se", "none"])
+def test_summarycol_parentheses_fixed_effects(parentheses):
+    # gh-8996
+    from statsmodels.datasets.fair import load_pandas
+
+    df_fair = load_pandas().data
+    res = OLS.from_formula(
+        "affairs ~ yrs_married + educ + C(occupation)", df_fair
+    ).fit()
+
+    smry = summary_col(
+        [res],
+        fixed_effects=["occupation"],
+        float_format="%.2f",
+        parentheses=parentheses,
+    )
+    idx = list(smry.tables[0].index)
+    if parentheses is None:
+        assert idx == [
+            "Intercept",
+            "yrs_married",
+            "educ",
+            "occupation FE",
+            "R-squared",
+            "R-squared Adj.",
+        ]
+    else:
+        assert idx == [
+            "Intercept",
+            "",
+            "yrs_married",
+            "",
+            "educ",
+            "",
+            "occupation FE",
+            "R-squared",
+            "R-squared Adj.",
+        ]
+    assert smry.tables[0].loc["occupation FE"].iloc[0] == "Yes"
+    coef = res.params["yrs_married"]
+    assert smry.tables[0].loc["yrs_married"].iloc[0] == f"{coef:.2f}"
+
+
+def test_summarycol_float_format_dict(ols_res):
+    # gh-8996
+    from types import MappingProxyType
+
+    fmt = {"coeff": "%.2f", "parentheses": "%.3f", "r2": "%.1f", "N": "%04d"}
+    s = summary_col([ols_res], float_format=fmt, include_n=True)
+    assert f"{ols_res.params.iloc[0]:.2f}" in str(s)
+    assert f"({ols_res.bse.iloc[0]:.3f})" in str(s)
+    assert f"{ols_res.rsquared:.1f}" in str(s)
+    assert s.tables[0].loc["N"].iloc[0] == "0060"
+
+    # Partial dict leaves unspecified keys at their defaults
+    s_partial = summary_col(
+        [ols_res], parentheses="t", float_format={"parentheses": "%.1f"}
+    )
+    assert f"{ols_res.params.iloc[0]:.4f}" in str(s_partial)
+    assert f"({ols_res.tvalues.iloc[0]:.1f})" in str(s_partial)
+    assert f"{ols_res.rsquared:.4f}" in str(s_partial)
 
     with pytest.raises(TypeError, match="float_format must be a string"):
-        summary_col([reg], float_format=1234)
+        summary_col([ols_res], float_format=1234)
+    with pytest.raises(TypeError, match="float_format must be a dict"):
+        summary_col([ols_res], float_format=MappingProxyType({"coeff": "%.2f"}))
+    with pytest.raises(TypeError, match="float_format\\['coeff'\\] must be a string"):
+        summary_col([ols_res], float_format={"coeff": 123})
 
 
-def test_summarycol_granular_r2_and_n():
+@pytest.mark.parametrize(
+    "bad_fmt",
+    [
+        {"p": "%.1f"},
+        {"unknown": "%.2f"},
+        {"coefficient": "%.2f"},
+        {"N": "invalid"},
+        {"N": "%q"},
+        {"coeff": "not_a_format"},
+        {"r2": "%.2f %.2f"},
+        "not_a_format",
+        "%q",
+        "",
+    ],
+)
+def test_summarycol_float_format_invalid_values(ols_res, bad_fmt):
+    with pytest.raises(ValueError, match="float_format"):
+        summary_col([ols_res], float_format=bad_fmt, include_n=True)
+
+
+@pytest.mark.parametrize(
+    "include_r2, include_adj_r2, has_r2, has_adj",
+    [
+        (True, None, True, True),
+        (False, None, False, False),
+        (True, False, True, False),
+        (False, True, False, True),
+        (False, False, False, False),
+    ],
+)
+def test_summarycol_granular_r2(
+    ols_res, include_r2, include_adj_r2, has_r2, has_adj
+):
     # gh-8996
-    x = [1, 5, 7, 3, 5]
-    x = add_constant(x)
-    y = [6, 4, 2, 7, 4]
-    reg = OLS(y, x).fit()
-
-    # include_adj_r2=False
-    s_no_adj = summary_col([reg], include_r2=True, include_adj_r2=False)
-    assert "R-squared" in str(s_no_adj)
-    assert "R-squared Adj." not in str(s_no_adj)
-
-    # include_r2=False, include_adj_r2=True
-    s_only_adj = summary_col([reg], include_r2=False, include_adj_r2=True)
-    assert "R-squared Adj." in str(s_only_adj)
-    assert "R-squared  " not in str(s_only_adj)
-
-    # include_n=True
-    s_n = summary_col([reg], include_n=True)
-    assert "N" in s_n.tables[0].index
-    assert s_n.tables[0].loc["N"].iloc[0] == "5"
-
-    # include_n=True with custom N format in float_format dict
-    s_n_fmt = summary_col([reg], include_n=True, float_format={"N": "%04d"})
-    assert s_n_fmt.tables[0].loc["N"].iloc[0] == "0005"
-
-    # include_n=True combined with info_dict
-    s_n_info = summary_col(
-        [reg],
-        include_n=True,
-        info_dict={"AIC": lambda m: f"{m.aic:.1f}"},
+    smry = summary_col(
+        [ols_res], include_r2=include_r2, include_adj_r2=include_adj_r2
     )
-    idx = list(s_n_info.tables[0].index)
-    assert "N" in idx
-    assert "AIC" in idx
+    idx = list(smry.tables[0].index)
+    assert ("R-squared" in idx) is has_r2
+    assert ("R-squared Adj." in idx) is has_adj
+
+
+def test_summarycol_include_n_and_info_dict(ols_res, logit_res, mnlogit_res):
+    # gh-8996
+    # Class-keyed info_dict with OLS + Logit still includes N for both
+    class_info = {
+        "OLS": {"AIC": lambda m: f"{m.aic:.1f}"},
+        "Logit": {"LLF": lambda m: f"{m.llf:.1f}"},
+    }
+    s_mixed = summary_col([ols_res, logit_res], include_n=True, info_dict=class_info)
+    tab = s_mixed.tables[0]
+    assert list(tab.loc["N"]) == ["60", "60"]
+    assert tab.loc["AIC", "y"] == f"{ols_res.aic:.1f}"
+    assert tab.loc["AIC", "z"] == ""
+    assert tab.loc["LLF", "y"] == ""
+    assert tab.loc["LLF", "z"] == f"{logit_res.llf:.1f}"
+
+    # Partial class-keyed N falls back to include_n where missing
+    partial_n_info = {
+        "OLS": {"N": lambda m: f"obs={int(m.nobs)}"},
+        "Logit": {"LLF": lambda m: f"{m.llf:.1f}"},
+    }
+    tab_partial = summary_col(
+        [ols_res, logit_res], include_n=True, info_dict=partial_n_info
+    ).tables[0]
+    assert list(tab_partial.loc["N"]) == ["obs=60", "60"]
+
+    # include_n with MNLogit repeats N across all equation columns
+    tab_mnl = summary_col([ols_res, mnlogit_res], include_n=True).tables[0]
+    assert list(tab_mnl.loc["N"]) == ["60", "300", "300"]
+
+    # include_n with fixed_effects and info_dict=None
+    from statsmodels.datasets.fair import load_pandas
+
+    df_fair = load_pandas().data
+    res_fe = OLS.from_formula("affairs ~ yrs_married + C(occupation)", df_fair).fit()
+    tab_fe = summary_col(
+        [res_fe], fixed_effects=["occupation"], include_n=True
+    ).tables[0]
+    assert tab_fe.loc["N"].iloc[0] == str(int(res_fe.nobs))
+
+
+@pytest.mark.parametrize(
+    "nobs_val, expected",
+    [
+        ("N/A", "N/A"),
+        (float("nan"), "nan"),
+        (None, ""),
+    ],
+)
+def test_summarycol_include_n_non_integer_nobs(ols_res, nobs_val, expected):
+    class _DummyRes:
+        def __init__(self, base, nobs):
+            self.params = base.params
+            self.bse = base.bse
+            self.tvalues = base.tvalues
+            self.pvalues = base.pvalues
+            self.use_t = base.use_t
+            self.model = base.model
+            self._conf_int = base.conf_int()
+            self.nobs = nobs
+
+        def conf_int(self, alpha=0.05):
+            return self._conf_int
+
+    dummy = _DummyRes(ols_res, nobs_val)
+    tab = summary_col([dummy], include_n=True).tables[0]
+    assert tab.loc["N"].iloc[0] == expected
+
+
+@pytest.mark.parametrize("param", ["include_n", "include_adj_r2"])
+@pytest.mark.parametrize("bad_val", ["yes", 2])
+def test_summarycol_new_bool_flags_validation(ols_res, param, bad_val):
+    with pytest.raises(TypeError, match=f"{param} must be a bool"):
+        summary_col([ols_res], **{param: bad_val})
 
 
 def _info_table(res):

@@ -1,0 +1,4 @@
+- Added ``parentheses``, ``include_adj_r2``, ``include_n``, and dictionary
+  ``float_format`` options to ``summary_col`` to select parenthetical
+  statistics, format metrics independently, control adjusted R-squared, and
+  include the observation count. :issue:`8996`, :pr:`10516`

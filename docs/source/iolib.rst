@@ -30,6 +30,7 @@ Module Reference
    table.csv2st
    smpickle.save_pickle
    smpickle.load_pickle
+   summary2.summary_col
 
 
 The following are classes and functions used to return the summary of

@@ -654,74 +654,99 @@ def _equation_params(result):
     }
 
 
-def _resolve_parentheses(parentheses):
+_PAREN_OPTIONS = ("se", "t", "z", "stat", "p")
+_FLOAT_FORMAT_KEYS = ("coeff", "parentheses", "r2", "N")
+
+
+def _resolve_parentheses(parentheses, results=None):
     """
     Resolve parentheses parameter to (stat_col_index, footnote_label).
     """
-    if parentheses is None or parentheses is False:
+    parentheses = string_like(
+        parentheses,
+        "parentheses",
+        optional=True,
+        options=_PAREN_OPTIONS,
+    )
+    if parentheses is None:
         return None, None
-    paren_key = str(parentheses).lower()
-    if paren_key in ("se", "std_err", "stderr", "bse"):
+    if parentheses == "se":
         return 1, "Standard errors in parentheses."
-    elif paren_key in ("t", "t_stat", "t_value", "tvalues", "t-stat", "t-statistic"):
-        return 2, "t-statistics in parentheses."
-    elif paren_key in ("z", "z_stat", "z_value", "z-stat", "z-statistic"):
-        return 2, "z-statistics in parentheses."
-    elif paren_key in ("stat", "statistic"):
-        return 2, "Test statistics in parentheses."
-    elif paren_key in ("p", "p_val", "p_value", "pvalues", "p-value", "proba"):
+    if parentheses == "p":
         return 3, "p-values in parentheses."
-    else:
-        raise ValueError(
-            f"Unknown parentheses option: {parentheses!r}. "
-            "Valid options are: 'se', 't', 'z', 'stat', 'p', None, or False."
-        )
+
+    use_t_vals = (
+        {getattr(res, "use_t", None) for res in results}
+        if results is not None
+        else set()
+    )
+    if parentheses == "t":
+        if False in use_t_vals:
+            raise ValueError(
+                "parentheses='t' cannot be used with results where use_t is "
+                "False; use 'z' or 'stat'."
+            )
+        return 2, "t-statistics in parentheses."
+    if parentheses == "z":
+        if True in use_t_vals:
+            raise ValueError(
+                "parentheses='z' cannot be used with results where use_t is "
+                "True; use 't' or 'stat'."
+            )
+        return 2, "z-statistics in parentheses."
+    if use_t_vals == {True}:
+        return 2, "t-statistics in parentheses."
+    if use_t_vals == {False}:
+        return 2, "z-statistics in parentheses."
+    return 2, "Test statistics in parentheses."
+
+
+def _validate_format_string(fmt, name, sample=1.0):
+    """Validate a printf-style format string."""
+    fmt = string_like(fmt, name, lower=False)
+    try:
+        fmt % sample
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid format string for {name}: {fmt!r}") from exc
+    return fmt
 
 
 def _parse_float_format(float_format):
     """
-    Parse float_format into a dictionary with formats for 'coeff',
-    'parentheses', and 'r2'.
+    Parse float_format into a dictionary of validated format strings.
     """
-    if isinstance(float_format, str):
+    if isinstance(float_format, Mapping):
+        float_format = dict_like(float_format, "float_format")
+        unknown = set(float_format) - set(_FLOAT_FORMAT_KEYS)
+        if unknown:
+            unknown_str = ", ".join(repr(k) for k in sorted(unknown, key=str))
+            valid_str = ", ".join(repr(k) for k in _FLOAT_FORMAT_KEYS)
+            raise ValueError(
+                f"Unknown float_format key(s): {unknown_str}. "
+                f"Valid keys are: {valid_str}."
+            )
         return {
-            "coeff": float_format,
-            "parentheses": float_format,
-            "r2": float_format,
-            "default": float_format,
+            "coeff": _validate_format_string(
+                float_format.get("coeff", "%.4f"), "float_format['coeff']"
+            ),
+            "parentheses": _validate_format_string(
+                float_format.get("parentheses", "%.4f"),
+                "float_format['parentheses']",
+            ),
+            "r2": _validate_format_string(
+                float_format.get("r2", "%.4f"), "float_format['r2']"
+            ),
+            "N": _validate_format_string(
+                float_format.get("N", "%d"), "float_format['N']", sample=1
+            ),
         }
-    elif isinstance(float_format, dict):
-        fmt_default = float_format.get("default", "%.4f")
-        fmt_coeff = (
-            float_format.get("coeff")
-            or float_format.get("coefficient")
-            or float_format.get("params")
-            or fmt_default
-        )
-        fmt_paren = (
-            float_format.get("parentheses")
-            or float_format.get("se")
-            or float_format.get("stat")
-            or float_format.get("bse")
-            or float_format.get("t")
-            or float_format.get("z")
-            or float_format.get("p")
-            or fmt_coeff
-        )
-        fmt_r2 = (
-            float_format.get("r2")
-            or float_format.get("rsquared")
-            or float_format.get("R-squared")
-            or fmt_coeff
-        )
-        return {
-            "coeff": fmt_coeff,
-            "parentheses": fmt_paren,
-            "r2": fmt_r2,
-            "default": fmt_default,
-        }
-    else:
-        raise TypeError("float_format must be a str or dict")
+    fmt = _validate_format_string(float_format, "float_format")
+    return {
+        "coeff": fmt,
+        "parentheses": fmt,
+        "r2": fmt,
+        "N": "%d",
+    }
 
 
 # Vertical summary instance for multiple models
@@ -742,7 +767,7 @@ def _col_params(result, float_format="%.4f", stars=True, include_r2=False,
         If True, include R-squared in the column.
     include_adj_r2 : bool or None, optional
         If True, include adjusted R-squared. If None, follows include_r2.
-    parentheses : {'se', 't', 'z', 'stat', 'p', None, False}, optional
+    parentheses : {"se", "t", "z", "stat", "p"} or None, optional
         Statistic to display in parentheses beneath coefficients.
     table : DataFrame, optional
         The parameter table, default is that of ``summary_params``.
@@ -755,12 +780,25 @@ def _col_params(result, float_format="%.4f", stars=True, include_r2=False,
         model.
     """
     fmts = _parse_float_format(float_format)
-    stat_idx, _ = _resolve_parentheses(parentheses)
+    stat_idx, _ = _resolve_parentheses(parentheses, results=(result,))
+    include_r2 = bool_like(include_r2, "include_r2")
+    include_adj_r2 = bool_like(
+        include_adj_r2, "include_adj_r2", optional=True, strict=True
+    )
 
     if table is None and hasattr(result.model, "_ynames_map"):
-        cols = {name: _col_params(result, float_format, stars,
-                                  parentheses=parentheses, table=eq).iloc[:, 0]
-                for name, eq in _equation_params(result).items()}
+        cols = {
+            name: _col_params(
+                result,
+                float_format,
+                stars,
+                include_r2=include_r2,
+                include_adj_r2=include_adj_r2,
+                parentheses=parentheses,
+                table=eq,
+            ).iloc[:, 0]
+            for name, eq in _equation_params(result).items()
+        }
         return pd.concat(cols, axis=1)
 
     # Extract parameters
@@ -899,7 +937,11 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
                 fe_absent="", include_adj_r2=None, include_n=False,
                 parentheses="se"):
     """
-    Summarize multiple results instances side-by-side (coefs and SEs)
+    Summarize multiple results instances side-by-side.
+
+    Display coefficients, parenthetical statistics, goodness-of-fit measures,
+    and optional model information for one or more fitted models in a single
+    table.
 
     Parameters
     ----------
@@ -917,12 +959,15 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
            one column for each category of endog except the reference
            category, for example "y=1" and "y=2".
     float_format : str or dict, optional
-        Float format for coefficients, statistics, and model metrics.
-        If a string, it is used for all float values (default: '%.4f').
-        If a dict, individual formats can be provided with keys 'coeff'
-        (or 'coefficient'), 'parentheses' (or 'se', 't', 'p', 'stat'),
-        'r2' (or 'rsquared'), and 'N' (e.g. {'coeff': '%.3f',
-        'parentheses': '%.2f', 'N': '%d'}).
+        Float format for coefficients, statistics, and model metrics. If a
+        str, it is used for all floating-point values (default is ``'%.4f'``).
+        If a dict, individual formats may be provided with keys ``'coeff'``,
+        ``'parentheses'``, ``'r2'``, and ``'N'`` (defaulting to ``'%.4f'`` for
+        floating-point keys and ``'%d'`` for ``'N'``).
+
+        .. versionchanged:: 0.16.0
+
+           Accepts a dict mapping metric keys to format strings.
     model_names : sequence of str, optional
         Must have same length as the number of results. If the names are not
         unique, a roman number will be appended to all model names. The
@@ -934,25 +979,26 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
            give a ``FutureWarning`` and will raise a ``ValueError`` in
            statsmodels 0.18.
     stars : bool, optional
-        print significance stars
+        Print significance stars.
     info_dict : dict, optional
-        dict of functions to be applied to results instances to retrieve
+        Dict of functions to be applied to results instances to retrieve
         model info. To use specific information for different models, add a
         (nested) info_dict with model name as the key.
-        Example: `info_dict = {"N":lambda x:(x.nobs), "R2": ..., "OLS":{
-        "R2":...}}` would only show `R2` for OLS regression models, but
-        additionally `N` for all other results.
-        Default : None (use the info_dict specified in
-        result.default_model_infos, if this property exists)
+        Example: ``info_dict = {"N": lambda x: x.nobs, "R2": ...,
+        "OLS": {"R2": ...}}`` would only show ``R2`` for OLS regression models,
+        but additionally ``N`` for all other results.
+        Default is None (use the info_dict specified in
+        ``result.default_model_infos``, if this property exists).
     regressor_order : sequence of str, optional
-        list of names of the regressors in the desired order. All regressors
+        List of names of the regressors in the desired order. All regressors
         not specified will be appended to the end of the list.
     drop_omitted : bool, optional
-        Drops regressors that are not specified in regressor_order. If
+        Drops regressors that are not specified in ``regressor_order``. If
         False, regressors not specified will be appended to end of the list.
-        If True, only regressors in regressor_order will be included.
+        If True, only regressors in ``regressor_order`` will be included.
     include_r2 : bool, optional
-        Includes R2 in the summary table. Default is True.
+        Includes R2 in the summary table. When ``include_adj_r2`` is None,
+        adjusted R2 is also included. Default is True.
     fixed_effects : str or sequence of str, optional
         List of categorical variables for which to indicate presence of
         fixed effects. A str is one variable, not a sequence of characters.
@@ -963,24 +1009,81 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
         string.
     include_adj_r2 : bool or None, optional
         Includes adjusted R2 in the summary table. If None (default),
-        follows the value of include_r2.
+        follows ``include_r2``.
+
+        .. versionadded:: 0.16.0
     include_n : bool, optional
         Includes the number of observations (N) in the summary table.
         Default is False.
-    parentheses : {'se', 't', 'z', 'stat', 'p', None, False}, optional
+
+        .. versionadded:: 0.16.0
+    parentheses : {"se", "t", "z", "stat", "p"} or None, optional
         Statistic to display in parentheses beneath coefficients.
-        - 'se' (default) : standard errors
-        - 't' : t-statistics
-        - 'z' : z-statistics
-        - 'stat' : test statistics
-        - 'p' : p-values
-        - None or False : do not display parenthetical statistics
+
+        - ``'se'`` : standard errors (default).
+        - ``'t'`` : t-statistics (requires ``use_t=True`` on all results).
+        - ``'z'`` : z-statistics (requires ``use_t=False`` on all results).
+        - ``'stat'`` : test statistics (label inferred from
+          ``result.use_t``).
+        - ``'p'`` : p-values.
+        - ``None`` : omit the parenthetical row and footnote.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
     Summary
         Summary instance containing a single table with the coefficients
         and statistics of all results, side-by-side.
+
+    Raises
+    ------
+    TypeError
+        If ``float_format`` is not a str or dict, if ``parentheses`` is not
+        a str or None, or if boolean flags are not bool-like.
+    ValueError
+        If ``results`` is empty, ``model_names`` has fewer names than
+        ``results``, ``float_format`` contains unknown keys or invalid format
+        strings, or ``parentheses`` is not a supported option or conflicts
+        with ``result.use_t``.
+
+    Examples
+    --------
+    >>> from statsmodels.datasets.longley import load_pandas
+    >>> from statsmodels.iolib.summary2 import summary_col
+    >>> from statsmodels.regression.linear_model import OLS
+    >>> from statsmodels.tools.tools import add_constant
+    >>> data = load_pandas()
+    >>> mod1 = OLS(data.endog, add_constant(data.exog[["GNP"]])).fit()
+    >>> mod2 = OLS(data.endog, add_constant(data.exog[["GNP", "POP"]])).fit()
+    >>> table = summary_col(
+    ...     [mod1, mod2],
+    ...     stars=True,
+    ...     parentheses="t",
+    ...     float_format={
+    ...         "coeff": "%.2f",
+    ...         "parentheses": "%.2f",
+    ...         "r2": "%.3f",
+    ...         "N": "%d",
+    ...     },
+    ...     include_n=True,
+    ... )
+    >>> print(table)  # doctest: +NORMALIZE_WHITESPACE
+    ======================================
+                     TOTEMP I   TOTEMP II
+    --------------------------------------
+    const          51843.59*** 88938.80***
+                   (76.09)     (6.45)
+    GNP            0.03***     0.06***
+                   (20.37)     (5.93)
+    POP                        -0.41**
+                               (-2.69)
+    R-squared      0.967       0.979
+    R-squared Adj. 0.965       0.976
+    N              16          16
+    ======================================
+    t-statistics in parentheses.
+    * p<.1, ** p<.05, ***p<.01
     """
 
     if hasattr(results, "params") or not hasattr(results, "__iter__"):
@@ -989,11 +1092,14 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
         results = list(results)
     if not results:
         raise ValueError("results must contain at least one results instance")
-    if not isinstance(float_format, dict):
-        float_format = string_like(float_format, "float_format", lower=False)
+    fmts = _parse_float_format(float_format)
     stars = bool_like(stars, "stars")
     drop_omitted = bool_like(drop_omitted, "drop_omitted")
     include_r2 = bool_like(include_r2, "include_r2")
+    include_adj_r2 = bool_like(
+        include_adj_r2, "include_adj_r2", optional=True, strict=True
+    )
+    include_n = bool_like(include_n, "include_n", strict=True)
     if info_dict is not None and not isinstance(info_dict, Mapping):
         if (np.ndim(info_dict) == 0 and not info_dict) or not np.size(info_dict):
             # 0, False, "", [] and () were treated as no info_dict
@@ -1041,7 +1147,7 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
 
-    stat_idx, paren_label = _resolve_parentheses(parentheses)
+    stat_idx, paren_label = _resolve_parentheses(parentheses, results=results)
 
     cols = [_col_params(x, stars=stars, float_format=float_format,
                         include_r2=include_r2, include_adj_r2=include_adj_r2,
@@ -1082,7 +1188,8 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
     summ = summ.reindex(index)
 
     if regressor_order:
-        varnames = summ.index.get_level_values(0).tolist()
+        is_param = summ.index.get_level_values(1) != ""
+        varnames = summ.index.get_level_values(0)[is_param].tolist()
         vc = pd.Series(varnames).value_counts()
         expected_count = 2 if stat_idx is not None else 1
         varnames = vc.loc[vc == expected_count].index.tolist()
@@ -1124,38 +1231,23 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
                     else fe_absent
                 )
 
-    # Build user info dict incorporating include_n if requested
-    user_info = None
-    if include_n:
-        n_fmt = (
-            float_format.get("N", "%d")
-            if isinstance(float_format, dict)
-            else "%d"
-        )
+    # the model info is the same for all equations of a model
+    repeats = np.repeat(np.arange(len(results)), n_cols)
 
-        def _get_n(res):
-            nobs = getattr(res, "nobs", None)
-            if nobs is None:
-                return ""
-            try:
-                return n_fmt % int(nobs)
-            except (ValueError, TypeError):
-                return str(nobs)
-
-        user_info = {"N": _get_n}
-        if info_dict:
-            for k, v in info_dict.items():
-                if k == "N":
-                    user_info["N"] = v
-                else:
-                    user_info[k] = v
-    elif info_dict:
-        user_info = info_dict
+    def _build_info_table(row_dict):
+        info_cols = [_col_info(x, row_dict) for x in results]
+        for df, name in zip(
+            info_cols,
+            _make_unique([df.columns[0] for df in info_cols]),
+            strict=True,
+        ):
+            df.columns = [name]
+        return reduce(merg, info_cols).iloc[:, repeats]
 
     # add infos about the models.
-    if user_info:
-        cols = [_col_info(x, user_info.get(x.model.__class__.__name__,
-                                           user_info)) for x in results]
+    if info_dict:
+        cols = [_col_info(x, info_dict.get(x.model.__class__.__name__,
+                                           info_dict)) for x in results]
     elif not fixed_effects:
         cols = [_col_info(x, getattr(x, "default_model_infos", None)) for x in
                 results]
@@ -1167,17 +1259,35 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
     for df, name in zip(cols, _make_unique([df.columns[0] for df in cols]), strict=True):
         df.columns = [name]
 
-    # the model info is the same for all equations of a model
-    repeats = np.repeat(np.arange(len(results)), n_cols)
     info = reduce(merg, cols).iloc[:, repeats]
 
+    if include_n:
+        n_fmt = fmts["N"]
+
+        def _get_n(res):
+            nobs = getattr(res, "nobs", None)
+            if nobs is None:
+                return ""
+            try:
+                nobs_int = int(nobs)
+            except (ValueError, TypeError):
+                return str(nobs)
+            return n_fmt % nobs_int
+
+        n_info = _build_info_table({"N": _get_n})
+        if "N" in info.index:
+            row = info.loc["N"].to_numpy()
+            n_row = n_info.loc["N"].to_numpy()
+            info.loc["N"] = np.where(pd.isna(row), n_row, row)
+        else:
+            info = pd.DataFrame(
+                np.vstack([n_info, info]),
+                index=n_info.index.tolist() + info.index.tolist(),
+                columns=info.columns,
+            )
+
     if fe_dict:
-        fe_cols = [_col_info(x, fe_dict) for x in results]
-        for df, name in zip(fe_cols,
-                            _make_unique([df.columns[0] for df in fe_cols]),
-                            strict=True):
-            df.columns = [name]
-        fe_info = reduce(merg, fe_cols).iloc[:, repeats]
+        fe_info = _build_info_table(fe_dict)
 
         # the R-squared rows end the params block; place them after the
         # fixed-effects indicators and before the other model info rows
