@@ -182,10 +182,19 @@ class PredictionResultsBase:
             If the predictions have shape (n, m), for example the
             probabilities of m values, then it has n * m rows and a MultiIndex
             with the row and the value, or its position if it is not known.
+            The averages over the rows of the probabilities of given values
+            (``average=True`` and ``y_values``) have the values as index, and
+            so do the probabilities of several values for a single row.
 
             .. versionchanged:: 0.16.0
 
                Predictions of shape (n, m) are supported. They raised.
+
+            .. versionchanged:: 0.16.0
+
+               The index of average probabilities and of the probabilities for
+               a single row is `y_values`. It was the position of the value,
+               and a single row of a DataFrame raised.
         """
         ci = self.conf_int(alpha=alpha)
         to_include = {}
@@ -1028,13 +1037,24 @@ def get_prediction_delta(
 
     nlpm = self._get_wald_nonlinear(f_pred)
     # TODO: currently returns NonlinearDeltaCov
-    # the average is not a prediction for each row
     y_values = pred_kwds.get("y_values")
+    column_labels = None if y_values is None else np.ravel(y_values)
+    if average:
+        # the average is not a prediction for each row
+        row_labels = None
     res = PredictionResultsDelta(
         nlpm,
-        row_labels=None if average else row_labels,
-        column_labels=None if y_values is None else np.ravel(y_values),
+        row_labels=row_labels,
+        column_labels=column_labels,
     )
+    if (
+        y_values is not None
+        and which in ("prob", "prob-base")
+        and (average or (column_labels.size > 1 and res.predicted.ndim == 1))
+    ):
+        # one probability for each of the y_values, which other statistics
+        # ignore, the axis of the rows is dropped if exog has one row
+        res.row_labels = column_labels
     return res
 
 
