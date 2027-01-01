@@ -111,6 +111,25 @@ def union_dicts(*dicts):
     return result
 
 
+def _warn_predict_array():
+    """
+    Warn that predictions for pandas data will be labelled
+
+    Used where ``results.predict()`` returns an array because the option
+    ``future.pandas_predict`` is False.
+    """
+    warnings.warn(
+        "predict without exog returns an array for a model with pandas data. "
+        "In statsmodels 0.18 it will return a Series or DataFrame with the "
+        "index of the data. Set the option future.pandas_predict to True, for "
+        'example with statsmodels.set_option("future.pandas_predict", True), '
+        "to get that now, and use np.asarray(results.predict()) where an "
+        "array is needed.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+
+
 def _label_in_sample(predict, data):
     """
     Wrap predict to attach the row labels of the data to in-sample predictions
@@ -145,16 +164,7 @@ def _label_in_sample(predict, data):
         labelled = data.attach_in_sample(predicted)
         if labelled is predicted or get_option("future.pandas_predict"):
             return labelled
-        warnings.warn(
-            "predict without exog returns an array for a model with pandas data. "
-            "In statsmodels 0.18 it will return a Series or DataFrame with the "
-            "index of the data. Set the option future.pandas_predict to True, for "
-            'example with statsmodels.set_option("future.pandas_predict", True), '
-            "to get that now, and use np.asarray(results.predict()) where an "
-            "array is needed.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
+        _warn_predict_array()
         return predicted
 
     return wrapper

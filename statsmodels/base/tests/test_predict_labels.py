@@ -37,7 +37,7 @@ from statsmodels.discrete.discrete_model import (
 )
 from statsmodels.discrete.truncated_model import HurdleCountModel
 from statsmodels.duration.hazard_regression import PHReg
-from statsmodels.formula.api import ols
+from statsmodels.formula.api import mnlogit, ols
 from statsmodels.gam.api import BSplines, GLMGam
 from statsmodels.genmod.families import Poisson as PoissonFamily
 from statsmodels.genmod.generalized_estimating_equations import GEE
@@ -81,6 +81,10 @@ MODELS = {
     "hurdle": lambda y, x: HurdleCountModel(y(COUNT), x(EXOG)).fit(disp=0),
     "ordered": lambda y, x: OrderedModel(y(LEVEL), x(EXOG[["x"]])).fit(disp=0),
     "beta": lambda y, x: BetaModel(y(PROPORTION), x(EXOG)).fit(disp=0),
+    "mnlogit": lambda y, x: MNLogit(y(LEVEL), x(EXOG)).fit(disp=0),
+    "mnlogit_l1": lambda y, x: MNLogit(y(LEVEL), x(EXOG)).fit_regularized(
+        alpha=0.1, disp=0
+    ),
 }
 CASES = [(name, {}) for name in MODELS]
 CASES += [
@@ -90,6 +94,7 @@ CASES += [
     ("poisson", {"which": "prob", "y_values": [0]}),
     ("zip", {"which": "prob-zero"}),
     ("ordered", {"which": "linpred"}),
+    ("mnlogit", {"which": "linear"}),
 ]
 
 
@@ -157,13 +162,49 @@ def test_other_calls_do_not_warn(name, kwargs):
 @pytest.mark.parametrize("value", [False, True])
 def test_already_pandas(value):
     # these returned pandas objects in 0.15, and do so with either value
-    mnlogit = MNLogit(LEVEL, EXOG).fit(disp=0)
     dates = pd.period_range("2000-01", periods=NOBS, freq="M")
     arima = ARIMA(pd.Series(Y.to_numpy(), index=dates), order=(1, 0, 0)).fit()
     with option_context(OPTION, value):
-        predicted = no_future_warning(mnlogit.predict)
-        assert isinstance(predicted, pd.DataFrame)
         assert isinstance(no_future_warning(arima.predict), pd.Series)
+
+
+@pytest.mark.parametrize("kind", ["frame", "dict"])
+def test_mnlogit_formula(kind):
+    data = EXOG.assign(o=LEVEL)
+    if kind == "dict":
+        data = {name: np.asarray(data[name]) for name in data}
+    res = mnlogit("o ~ x", data).fit(disp=0)
+    index = INDEX if kind == "frame" else pd.RangeIndex(NOBS)
+    with option_context(OPTION, True):
+        labelled = no_future_warning(res.predict)
+    assert_index_equal(labelled.index, index)
+    assert list(labelled.columns) == [0, 1, 2]
+    with pytest.warns(FutureWarning, match=MATCH) as record:
+        predicted = res.predict()
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert type(predicted) is np.ndarray
+    assert_allclose(predicted, labelled.to_numpy(), rtol=1e-12)
+
+
+def test_mnlogit_dropped_rows():
+    # pandas endog and NumPy exog: the labels still include the dropped rows
+    exog = EXOG.to_numpy().copy()
+    exog[[3, 7], 1] = np.nan
+    res = MNLogit(LEVEL, exog, missing="drop").fit(disp=0)
+    with option_context(OPTION, True):
+        labelled = no_future_warning(res.predict)
+    assert_index_equal(labelled.index, INDEX.delete([3, 7]))
+    with pytest.warns(FutureWarning, match=MATCH) as record:
+        predicted = res.predict()
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert type(predicted) is np.ndarray
+    assert_allclose(predicted, labelled.to_numpy(), rtol=1e-12)
+    # the diagnostics use the predictions of the model and do not warn
+    no_future_warning(res.pred_table)
+    for name in ("resid_response", "resid_misclassified"):
+        no_future_warning(getattr, res._results, name)
 
 
 @pytest.mark.usefixtures("labelled")

@@ -30,6 +30,7 @@ import pytest
 from scipy import stats
 from scipy.stats import nbinom
 
+from statsmodels import option_context
 import statsmodels.api as sm
 from statsmodels.discrete.count_model import (
     ZeroInflatedGeneralizedPoisson,
@@ -2664,6 +2665,7 @@ def test_mnlogit_predict_columns_formula():
 
 @pytest.mark.parametrize("which", ["mean", "linear", "var"])
 @pytest.mark.parametrize("kind", ["categorical", "string", "numeric"])
+@option_context("future.pandas_predict", True)
 def test_mnlogit_predict_in_sample_pandas(kind, which):
     # GH 4541: omitting exog preserves the training index and categories.
     endog = _mnlogit_names_endog(kind)
@@ -2689,6 +2691,7 @@ def test_mnlogit_predict_in_sample_pandas(kind, which):
 
 @pytest.mark.parametrize("pandas_endog", [False, True])
 @pytest.mark.parametrize("pandas_exog", [False, True])
+@option_context("future.pandas_predict", True)
 def test_mnlogit_predict_in_sample_input_types(pandas_endog, pandas_exog):
     endog = _mnlogit_names_endog("numeric")
     exog = _mnlogit_predict_data(endog)
@@ -2713,6 +2716,7 @@ def test_mnlogit_predict_in_sample_input_types(pandas_endog, pandas_exog):
 
 @pytest.mark.parametrize("which", ["mean", "linear", "var"])
 @pytest.mark.parametrize("pandas_exog", [False, True])
+@option_context("future.pandas_predict", True)
 def test_mnlogit_predict_in_sample_pandas_missing(which, pandas_exog):
     # The NaN are only in exog, test_mnlogit_missing_endog has NaN in endog.
     endog = _mnlogit_names_endog("categorical")
@@ -2781,6 +2785,7 @@ def _check_mnlogit_missing_endog(endog, exog, codes):
 @pytest.mark.parametrize(
     "kind", ["ndarray", "Series", "DataFrame", "object", "category"]
 )
+@option_context("future.pandas_predict", True)
 def test_mnlogit_missing_endog(kind):
     # get_dummies coded a missing endog as a row of zeros, which the missing
     # option did not find, so that the fit used the observation
@@ -2810,6 +2815,7 @@ def test_mnlogit_missing_endog_nullable(nullable_dtype):
     _check_mnlogit_missing_endog(endog, exog, codes)
 
 
+@option_context("future.pandas_predict", True)
 def test_mnlogit_predict_in_sample_formula_missing():
     rng = np.random.default_rng(4541)
     df = pd.DataFrame({"y": np.tile([-1, 0, 1], 10), "x": rng.standard_normal(30)})
@@ -2865,6 +2871,7 @@ PICKLED_IDS = ["fitted"] if PYTHON_IMPL_WASM else ["fitted", "pickled"]
 
 @pytest.mark.parametrize("regularized", [False, True], ids=["fit", "fit_regularized"])
 @pytest.mark.parametrize("pickled", PICKLED, ids=PICKLED_IDS)
+@option_context("future.pandas_predict", True)
 def test_mnlogit_predict_in_sample_fit_methods(regularized, pickled):
     # GH 4541: the in-sample DataFrame is kept by the results of
     # fit_regularized and by results that are pickled and unpickled
@@ -2890,6 +2897,7 @@ def _mnlogit_predict_data(endog, seed=4804):
     return exog
 
 
+@option_context("future.pandas_predict", True)
 def test_mnlogit_predict_columns_index_and_types():
     # GH 4804: non-default index, one row and ndarray exog
     endog = _mnlogit_names_endog("categorical")
