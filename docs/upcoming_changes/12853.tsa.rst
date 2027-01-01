@@ -1,0 +1,5 @@
+- The ``loglike`` method of state space models with the stationary
+  initialization returns ``-inf``, not a value that can be far above the true
+  one, for parameters so close to a unit root that the computed initial state
+  covariance is not a covariance matrix, so that fits no longer end at such
+  parameters. :pr:`12853`
