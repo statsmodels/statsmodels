@@ -2008,7 +2008,9 @@ def ardl_select_order(
         A results holder containing the selected model and the complete set
         of information criteria for all models fit.
     """
-    orig_hold_back = int_like(hold_back, "hold_back", optional=True)
+    orig_hold_back = int_like(
+        hold_back, "hold_back", optional=True, bool_deprecated="numpy"
+    )
     ic = string_like(ic, "ic", options=("aic", "bic", "hqic"))
 
     def ics_from_ssr(ssr, nobs, df_model):

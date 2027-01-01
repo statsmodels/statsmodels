@@ -55,11 +55,11 @@ The model's autoregressive parameters (ar) indicate that the process
 """
 
 
-def _validate_lags(value, name):
+def _validate_lags(value, name, bool_deprecated=False):
     # The number of values to return must be a positive integer. 0 used to
     # raise an IndexError in the module level functions, and to select the
     # default in the ArmaProcess methods.
-    value = int_like(value, name)
+    value = int_like(value, name, bool_deprecated=bool_deprecated)
     if value < 1:
         raise ValueError(f"{name} must be a positive integer, got {value}")
     return value
@@ -257,7 +257,7 @@ def arma_acovf(ar, ma, nobs=10, sigma2=1, dtype=None):
     if dtype is None:
         dtype = np.common_type(np.array(ar), np.array(ma), np.array(sigma2))
 
-    nobs = int_like(nobs, "nobs", optional=False)
+    nobs = int_like(nobs, "nobs", optional=False, bool_deprecated=True)
     if nobs < 1:
         raise ValueError(f"nobs must be a positive integer, got {nobs}")
 
@@ -1325,12 +1325,15 @@ class ArmaProcess:
     def __str__(self):
         return f"ArmaProcess\nAR: {self.ar.tolist()}\nMA: {self.ma.tolist()}"
 
-    def _check_lags(self, value, name):
+    def _check_lags(self, value, name, bool_deprecated=False):
         # None selects nobs. This used to be "value or self.nobs", which
         # also selected nobs for 0.
         if value is None:
             return self.nobs
-        return _validate_lags(value, name)
+        if isinstance(value, (bool, np.bool_)) and not value:
+            # False selected nobs in statsmodels 0.15, so it raises
+            bool_deprecated = False
+        return _validate_lags(value, name, bool_deprecated=bool_deprecated)
 
     @Appender(
         _arma_lags_method_doc(
@@ -1341,7 +1344,7 @@ class ArmaProcess:
         )
     )
     def acovf(self, nobs=None):
-        nobs = self._check_lags(nobs, "nobs")
+        nobs = self._check_lags(nobs, "nobs", bool_deprecated=True)
         return arma_acovf(self.ar, self.ma, nobs=nobs)
 
     @Appender(
@@ -1352,7 +1355,7 @@ class ArmaProcess:
         )
     )
     def acf(self, lags=None):
-        lags = self._check_lags(lags, "lags")
+        lags = self._check_lags(lags, "lags", bool_deprecated=True)
         return arma_acf(self.ar, self.ma, lags=lags)
 
     @Appender(
@@ -1398,7 +1401,8 @@ class ArmaProcess:
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
         else:
-            nobs = self._check_lags(nobs, "nobs")
+            # np.True_ was used as a frequency in statsmodels 0.15
+            nobs = self._check_lags(nobs, "nobs", bool_deprecated=nobs is True)
         normalization = _periodogram_normalization(
             normalization, "ArmaProcess.periodogram"
         )

@@ -152,8 +152,8 @@ def arma_order_select_ic(
     >>> res.bic_min_order
     (3, 0)
     """
-    max_ar = int_like(max_ar, "max_ar")
-    max_ma = int_like(max_ma, "max_ma")
+    max_ar = int_like(max_ar, "max_ar", bool_deprecated="numpy")
+    max_ma = int_like(max_ma, "max_ma", bool_deprecated="numpy")
     if max_ar < 0 or max_ma < 0:
         # a negative bound used to make one of the order ranges empty and
         # leak a bare numpy error from the argmin over the empty grid

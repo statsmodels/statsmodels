@@ -265,7 +265,10 @@ class AutoReg(tsa_model.TimeSeriesModel):
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
         self._lags, self._hold_back = self._check_lags(
-            lags, int_like(hold_back, "hold_back", optional=True)
+            lags,
+            int_like(
+                hold_back, "hold_back", optional=True, bool_deprecated="numpy"
+            ),
         )
         self._setup_regressors()
         self.nobs = self._y.shape[0]
@@ -325,7 +328,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
         elif isinstance(lags, Iterable) and getattr(lags, "ndim", 1) > 0:
             _lags = []
             for lag in lags:
-                val = int_like(lag, "lags")
+                val = int_like(lag, "lags", bool_deprecated="numpy")
                 assert isinstance(val, int)
                 _lags.append(val)
             _lags_arr: NDArray = np.array(sorted(_lags))
@@ -337,7 +340,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
             self._maxlag = np.max(_lags_arr)
             _lags = [int(v) for v in _lags_arr]
         else:
-            val = int_like(lags, "lags")
+            val = int_like(lags, "lags", bool_deprecated="numpy")
             assert isinstance(val, int)
             self._maxlag = val
             if self._maxlag < 0:
@@ -1470,7 +1473,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         """
         from statsmodels.stats.diagnostic import het_arch
 
-        lags = int_like(lags, "lags", optional=True)
+        lags = int_like(lags, "lags", optional=True, bool_deprecated="numpy")
         nobs_effective = self.resid.shape[0]
         if lags is None:
             lags = min(nobs_effective // 5, 10)

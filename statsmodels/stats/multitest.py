@@ -931,7 +931,7 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
     from statsmodels.genmod.generalized_linear_model import GLM, families
     from statsmodels.regression.linear_model import OLS
 
-    deg = int_like(deg, "deg", optional=False)
+    deg = int_like(deg, "deg", optional=False, bool_deprecated=True)
     if deg < 1:
         # a non-positive degree used to build an empty Vandermonde matrix
         # and leak a bare numpy error from the density fit

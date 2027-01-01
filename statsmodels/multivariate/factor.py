@@ -1461,7 +1461,7 @@ class FactorResults:
             eigenvals = self.eigenvals
         else:  # ML, which has no eigenvalues: those of the correlation matrix
             eigenvals = np.linalg.eigvalsh(self.model.corr)[::-1]
-        ncomp = int_like(ncomp, "ncomp", optional=True)
+        ncomp = int_like(ncomp, "ncomp", optional=True, bool_deprecated=True)
         n_eigenvals = len(eigenvals)
         if ncomp is not None and not 1 <= ncomp <= n_eigenvals:
             raise ValueError(f"ncomp must be between 1 and {n_eigenvals}, got {ncomp}")

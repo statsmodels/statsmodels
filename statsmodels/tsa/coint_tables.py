@@ -105,7 +105,7 @@ def _check_p(p):
         )
         return int(p)
     try:
-        return int_like(p, "p")
+        return int_like(p, "p", bool_deprecated=True)
     except TypeError:
         raise ValueError(f"p must be an integer, got {p!r}") from None
 

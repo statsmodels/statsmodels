@@ -534,7 +534,7 @@ def gof_binning_discrete(rvs, distfn, arg, nsupp=20):
             stacklevel=_stacklevel_outside_statsmodels(),
         )
     else:
-        nsupp = int_like(nsupp, "nsupp")
+        nsupp = int_like(nsupp, "nsupp", bool_deprecated=True)
     if nsupp < 1:
         raise ValueError(f"nsupp must be an integer >= 1, got {nsupp}")
 

@@ -499,7 +499,7 @@ class Description:
             if undef:
                 raise ValueError(f"{', '.join(undef)} are not known statistics")
         self._stats = list(DEFAULT_STATISTICS) if stats is None else list(stats)
-        self._ntop = int_like(ntop, "ntop")
+        self._ntop = int_like(ntop, "ntop", bool_deprecated="numpy")
         self._compute_top = "top" in self._stats
         self._compute_freq = "freq" in self._stats
         if self._compute_top and self._ntop <= 0 < sum(self._is_cat_like):

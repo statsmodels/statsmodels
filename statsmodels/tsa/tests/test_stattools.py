@@ -582,6 +582,16 @@ class TestPACF(CheckCorrGram):
         assert_almost_equal(pacfburg_, pacfburg, DECIMAL_8)
 
 
+def test_acf_bool_nlags():
+    # statsmodels 0.15 rejected a bool nlags, but used np.True_ as 1
+    x = np.arange(10.0) % 3
+    with pytest.warns(FutureWarning, match="nlags of type bool"):
+        res = acf(x, nlags=np.True_)
+    assert_allclose(res, acf(x, nlags=1), rtol=1e-15)
+    with pytest.raises(TypeError, match="nlags must be integer_like"):
+        acf(x, nlags=True)
+
+
 class TestCCF:
     """
     Test cross-correlation function

@@ -218,8 +218,8 @@ def multivariate_stats(eigenvals,
     """
     v = df_resid
     # unsigned ranks wrap around in p - q
-    p = int_like(r_err_sscp, "r_err_sscp")
-    q = int_like(r_contrast, "r_contrast")
+    p = int_like(r_err_sscp, "r_err_sscp", bool_deprecated=True)
+    q = int_like(r_contrast, "r_contrast", bool_deprecated=True)
     s = np.min([p, q])
     ind = eigenvals > tolerance
     # n_e = ind.sum()

@@ -590,7 +590,7 @@ class MICEData:
         if perturbation_method is not None:
             self.perturbation_method[endog_name] = perturbation_method
 
-        k_pmm = int_like(k_pmm, "k_pmm", optional=True)
+        k_pmm = int_like(k_pmm, "k_pmm", optional=True, bool_deprecated=True)
         if k_pmm is not None:
             self._k_pmm[endog_name] = k_pmm
         self.regularized[endog_name] = regularized

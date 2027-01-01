@@ -306,8 +306,10 @@ class PCA:
         self._tol = float_like(tol, "tol")
         if not 0 < self._tol < 1:
             raise ValueError("tol must be strictly between 0 and 1")
-        self._max_iter = int_like(max_iter, "int_like")
-        self._max_em_iter = int_like(max_em_iter, "max_em_iter")
+        self._max_iter = int_like(max_iter, "int_like", bool_deprecated="numpy")
+        self._max_em_iter = int_like(
+            max_em_iter, "max_em_iter", bool_deprecated="numpy"
+        )
         self._tol_em = float_like(tol_em, "tol_em")
 
         # Prepare data
@@ -327,7 +329,7 @@ class PCA:
 
         # Check ncomp against maximum
         min_dim = min(self._nobs, self._nvar)
-        ncomp = int_like(ncomp, "ncomp", optional=True)
+        ncomp = int_like(ncomp, "ncomp", optional=True, bool_deprecated=True)
         # 0 components worked with array data, see the check of the results
         minimum = 0 if self._index is None else 1
         if ncomp is not None and ncomp < minimum:
