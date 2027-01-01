@@ -113,12 +113,46 @@ def test_eval_env_frames(engine, case, eval_env, expected):
 
 
 @pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("case", [case for case in CASES if case != "ols"])
+def test_eval_env_true_deprecated(engine, case):
+    # True was used as 1, the namespace that calls from_formula
+    with pytest.warns(FutureWarning, match="bool eval_env is deprecated"):
+        res = _above(case, eval_env=True)
+    np.testing.assert_allclose(res, CALLER)
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("eval_env", [True, False])
+def test_eval_env_bool_data_deprecated(engine, eval_env):
+    # All variables are in data, so the frame does not matter
+    expected = smf.ols("y ~ x", DATA, eval_env=int(eval_env)).fit()
+    with pytest.warns(FutureWarning, match="bool eval_env is deprecated"):
+        res = smf.ols("y ~ x", DATA, eval_env=eval_env).fit()
+    np.testing.assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
+def _matrices_w(eval_env):
+    # eval_env of get_matrices is the number of frames above its caller
+    w = CALLER  # noqa: F841
+    res = FormulaManager().get_matrices("y ~ 0 + x + w", DATA, eval_env=eval_env)
+    return np.asarray(res[1])[:, 1]
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("eval_env, expected", [(False, CALLER), (True, ABOVE)])
+def test_eval_env_bool_get_matrices_deprecated(engine, eval_env, expected):
+    w = ABOVE  # noqa: F841
+    with pytest.warns(FutureWarning, match=f"It is used as {int(eval_env)}"):
+        res = _matrices_w(eval_env)
+    np.testing.assert_allclose(res, expected)
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
 @pytest.mark.parametrize("case", CASES)
-@pytest.mark.parametrize("eval_env", [True, np.True_], ids=["True", "np.True_"])
-def test_eval_env_bool(engine, case, eval_env):
-    # A bool is not a number of stack frames. True was taken as 1.
+def test_eval_env_numpy_bool(engine, case):
+    # np.bool_ is not a number of stack frames, and never was
     with pytest.raises(TypeError, match="must be an int or a dict"):
-        _above(case, eval_env=eval_env)
+        _above(case, eval_env=np.True_)
 
 
 @pytest.mark.thread_unsafe(reason="changes the global formula engine")
