@@ -1375,6 +1375,7 @@ Statistics and tests
   instead of a negative value if the rejection region of the exact test is
   empty. ``low`` and ``upp`` also accept list-like input, and a NaN ``p_alt``
   raises a ``ValueError``. :issue:`10507`, :pr:`10508`, :pr:`10580`
+  A nan element of an array ``p_alt`` gives a ``FutureWarning`` until 0.18.
 - :func:`~statsmodels.stats.proportion.binom_test_reject_interval` accepts
   array_like ``value``, ``nobs`` and ``alpha`` and returns integer bounds,
   also for the unused bound of the one-sided alternatives, which is broadcast
@@ -1385,6 +1386,7 @@ Statistics and tests
   ``nan`` to an integer or meaningless bounds. The docstring states that the
   two-sided region is equal-tailed and not the region of ``binom_test``.
   :issue:`9238`, :pr:`10488`, :pr:`10634`
+  ``nobs=0`` gives a ``FutureWarning`` and the empty region until 0.18.
 - ``TTestIndPower.power`` and ``TTestIndPower.solve_power`` accept ``ratio=0``,
   which gives the power of the one-sample t-test with ``nobs1`` observations;
   it raised a ``ZeroDivisionError`` or gave the size of the test for NumPy
@@ -1675,6 +1677,10 @@ Confidence level and significance
   :pr:`10397`, :pr:`10399`, :pr:`10379`, :pr:`10413`, :pr:`10384`,
   :pr:`10415`, :pr:`10333`, :pr:`10390`, :pr:`10338`, :pr:`10310`,
   :pr:`10410`
+  Until 0.18, ``proportion_confint`` (an array ``alpha``, and 0 or 1 where the
+  limit of the interval exists), ``confint_proportions_2indep`` (an array
+  ``alpha``, and 1) and ``power_ztost_prop`` (0 and 1) give a
+  ``FutureWarning`` and the previous result instead.
 - The power functions and classes of ``statsmodels.stats.power``
   (``TTestPower``, ``TTestIndPower``, ``NormalIndPower``, ``FTestPower``,
   ``FTestPowerF2``, ``FTestAnovaPower``, ``ttest_power``, ``normal_power``,
@@ -1703,16 +1709,30 @@ Counts, sample sizes, weights and probabilities
   finite and in the valid range, and ``prop_var`` of ``proportions_ztest`` in
   (0, 1). :pr:`10380`, :pr:`10360`, :pr:`10358`, :pr:`10414`, :pr:`10345`,
   :pr:`10354`, :pr:`10373`, :pr:`10379`, :pr:`10388`, :pr:`10398`
+  Some of these inputs had a result, and give a ``FutureWarning`` and that
+  result until 0.18: empty samples in ``proportion_confint``, ``binom_test``,
+  ``confint_proportions_2indep``, ``proportions_chisquare_allpairs`` and
+  ``proportions_chisquare_pairscontrol``, counts outside [0, ``nobs``] by
+  rounding error in ``proportion_confint`` and ``proportions_ztest``, a
+  one-sample ``value`` that is a little outside [0, 1] in
+  ``proportions_ztest``, and nan elements of ``value``, ``nobs`` or ``prop``.
 - The proportions of ``proportion_effectsize`` have to be in [0, 1], the
   arguments ``diff`` and ``prop2`` of ``power_proportions_2indep`` and
   ``samplesize_proportions_2indep_onetail`` have to keep both proportions in
   [0, 1], and the probabilities of ``chisquare_effectsize`` have to be
   non-negative. :pr:`10383`, :pr:`10431`, :pr:`10425`, :pr:`10395`
+  Until 0.18, array elements outside [0, 1] of ``proportion_effectsize``, which
+  are nan, a proportion above 1 by rounding error, and nan elements of
+  ``diff``, ``prop2`` and ``power`` of the two-sample functions give a
+  ``FutureWarning``.
 - ``samplesize_confint_proportion`` checks its arguments: ``alpha`` has to be
   in (0, 1), ``half_length`` positive and ``proportion`` in [0, 1]. Invalid
   values, including nan in arrays, raise a ``ValueError``. They returned
   ``inf``, ``nan``, the sample size of ``abs(half_length)`` or a negative
   sample size. Lists are accepted. :pr:`10381`
+  Until 0.18, nan elements of ``proportion``, a proportion above 1 by rounding
+  error and a negative ``half_length`` give a ``FutureWarning`` and the
+  previous result instead.
 - The dispersion of the Poisson and negative binomial power functions in
   ``statsmodels.stats.rates`` has to be non-negative. ``alpha`` of the
   ``NegativeBinomial`` link in ``statsmodels.genmod.families.links`` has to
@@ -1744,6 +1764,10 @@ Intervals, tuning parameters and shapes
   to be positive and ``p_alt`` of ``power_binom_tost`` and
   ``power_ztost_prop`` has to be in [0, 1]. :pr:`10334`, :pr:`10382`,
   :pr:`10406`, :pr:`10411`, :pr:`10421`, :pr:`10420`
+  Until 0.18, ``low`` equal to ``upp`` gives a ``FutureWarning`` in
+  ``binom_tost``, ``proportions_ztost``, ``binom_tost_reject_interval``,
+  ``power_ztost_prop`` and, for some elements of an array, in
+  ``power_binom_tost``.
 - ``c`` of ``mad`` and ``iqr`` has to be positive, the percentile bands of
   ``robust_kurtosis`` have to be ordered, ``scale`` of ``GLM.fit`` has to be
   positive, ``exposure`` of ``GLM.predict`` has to be positive and the length

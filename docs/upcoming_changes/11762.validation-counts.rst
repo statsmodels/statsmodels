@@ -2,4 +2,6 @@
   ``method="logit"`` raises ValueError for a count of 0 or equal to nobs, and
   with ``method="logit-smoothed"`` if both counts are 0 or both equal nobs. It
   raised ZeroDivisionError or returned nan, 0 or inf with RuntimeWarnings. The
-  error points to the default method, "logit-adjusted". :pr:`11762`
+  error points to the default method, "logit-adjusted". With "logit", a zero
+  or full cell next to other cells in an array gives a ``FutureWarning`` and
+  the previous result, and will raise in 0.18. :pr:`11762`
