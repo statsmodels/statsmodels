@@ -1162,6 +1162,11 @@ class MLEModel(_MLEModelBase):
         self.ssm.memory_no_likelihood = False
         try:
             score_obs = self.score_obs(params, transformed=True, includes_fixed=True)
+        except np.linalg.LinAlgError:
+            # The derivatives use points next to the estimate, where the model
+            # may not be evaluable, for example at a unit root or if a
+            # parameter is NaN. There is no prediction then
+            return np.nan, None, np.nan
         finally:
             self.ssm.memory_no_likelihood = memory_no_likelihood
         score_obs = score_obs[:, free]
@@ -1551,11 +1556,13 @@ class MLEModel(_MLEModelBase):
         the transition matrix is explosive and the initial state covariance,
         the solution of the discrete Lyapunov equation, is not a covariance
         matrix (it has a negative eigenvalue), so that a fit does not end at
-        such parameters. The loglikelihood of the filter output (``llf`` of
-        ``filter`` and ``smooth``) and ``loglikeobs`` are computed from the
-        solution in that case: they are finite if every forecast error
-        variance is positive, and NaN in the periods in which one is not (see
-        the Notes of ``Representation.initialize_stationary``). With
+        such parameters. The same holds for parameters with a unit root to
+        numerical precision if that solution has a negative eigenvalue, since
+        it is rounding error then. The loglikelihood of the filter output
+        (``llf`` of ``filter`` and ``smooth``) and ``loglikeobs`` are computed
+        from the solution in these cases: they are finite if every forecast
+        error variance is positive, and NaN in the periods in which one is not
+        (see the Notes of ``Representation.initialize_stationary``). With
         ``complex_step=True``, -inf is returned as a real number, so that its
         complex-step derivatives are zero.
 
@@ -1566,6 +1573,8 @@ class MLEModel(_MLEModelBase):
            covariance matrix. It was computed from the solution without the
            observations with a forecast error variance that is not positive,
            which could give exactly 0, and fits could end at such parameters.
+           The same applies to a unit root to numerical precision, where the
+           value could be far above the true one.
 
         References
         ----------

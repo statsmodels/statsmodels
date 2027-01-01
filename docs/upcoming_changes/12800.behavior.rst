@@ -1,6 +1,7 @@
 - ``SARIMAX`` with a ``trend`` could stop short of the maximum of the
   likelihood, while reporting convergence, for data with a mean far from zero.
   The starting parameters are now computed from the data without the trend,
-  and derivative-based optimizers measure the trend parameters from the trend
-  of the data. Estimates, ``start_params`` and ``mle_retvals`` change.
+  unless other starting parameters have a higher loglikelihood, and
+  derivative-based optimizers measure the trend parameters from the trend of
+  the data. Estimates, ``start_params`` and ``mle_retvals`` change.
   :pr:`12800`

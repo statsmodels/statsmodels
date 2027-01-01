@@ -5369,6 +5369,21 @@ def test_fit_polish_steps_end_at_failed_point(monkeypatch):
     assert polish["llf_after"] - polish["llf_before"] > 1
 
 
+def test_fit_check_without_score_obs(monkeypatch):
+    # The derivatives of the check use points next to the estimate, where the
+    # model may not be evaluable, for example if a parameter is NaN. fit
+    # returns the estimate then, without a predicted gain
+    mod = _nile_arma()
+
+    def failing_score_obs(*args, **kwargs):
+        raise np.linalg.LinAlgError("cannot evaluate")
+
+    monkeypatch.setattr(mod, "score_obs", failing_score_obs)
+    res = mod.fit(disp=False, cov_type="none", **_SCIPY_LBFGS)
+    assert np.isnan(res.mle_retvals["predicted_gain"])
+    assert res.mle_retvals["polish"] == {"ran": False}
+
+
 def _friedman_state_regression():
     # The model of TestFriedmanStateRegression in test_sarimax, with the
     # regression coefficients in the state. Its maximum is near the bound of 1
