@@ -1765,7 +1765,8 @@ class Power:
         ``effect_size``, ``nobs`` and ``alpha`` as the first three arguments.
         If the second argument is ``nobs1``, then the number of observations
         in the plot are those for the first sample.
-        TODO: fix this for FTestPower and GofChisquarePower
+        ``FTestPower`` and ``FTestPowerF2`` have their own ``plot_power``.
+        TODO: fix this for GofChisquarePower
 
         TODO: maybe add line variable, if we want more than nobs and effectsize
         """
@@ -2528,6 +2529,50 @@ class NormalIndPower(Power):
         )
 
 
+class _FTestNobsPower(Power):
+    """
+    Power of a F-test as function of nobs, only used for ``plot_power``
+
+    Parameters
+    ----------
+    power_func : callable
+        Function with arguments ``effect_size``, ``df_constraints``,
+        ``df_resid``, ``alpha`` and ``ncc``.
+    df_name : str
+        Name of the keyword for ``df_constraints``, used in the error message.
+    """
+
+    def __init__(self, power_func, df_name):
+        super().__init__()
+        self._power_func = power_func
+        self._df_name = df_name
+
+    def power(self, effect_size, nobs, alpha, df_constraints, ncc=1):
+        """Power with ``nobs = df_resid + df_constraints + ncc``"""
+        df_resid = nobs - df_constraints - ncc
+        return self._power_func(effect_size, df_constraints, df_resid, alpha, ncc)
+
+    def plot_power(self, *, nobs, df_constraints, ncc, **kwds):
+        """Validate nobs, df_constraints and ncc and plot the power"""
+        nobs = array_like(nobs, "nobs", ndim=1)
+        df_constraints = float_like(df_constraints, self._df_name)
+        ncc = float_like(ncc, "ncc")
+        if not (np.isfinite(df_constraints) and df_constraints > 0):
+            raise ValueError(
+                f"{self._df_name} must be positive and finite, got {df_constraints}"
+            )
+        if not np.isfinite(ncc):
+            raise ValueError(f"ncc must be finite, got {ncc}")
+        if not np.all(np.isfinite(nobs) & (nobs > df_constraints + ncc)):
+            raise ValueError(
+                f"nobs must be finite and larger than {self._df_name} + ncc, "
+                f"{df_constraints + ncc:g}"
+            )
+        return super().plot_power(
+            nobs=nobs, df_constraints=df_constraints, ncc=ncc, **kwds
+        )
+
+
 class FTestPower(Power):
     """
     Statistical Power calculations for generic F-test of a constraint
@@ -2761,6 +2806,86 @@ class FTestPower(Power):
             ncc=ncc,
         )
 
+    def plot_power(
+        self,
+        dep_var="nobs",
+        nobs=None,
+        effect_size=None,
+        alpha=0.05,
+        ax=None,
+        title=None,
+        plt_kwds=None,
+        *,
+        df_denom,
+        ncc=1,
+    ):
+        """
+        Plot power with number of observations or effect size on x-axis
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        dep_var : {'nobs', 'effect_size', 'es', 'effect size', 'alpha'}, optional
+            This specifies which variable is used for the horizontal axis.
+            If dep_var='nobs' (default), then one curve is created for each
+            value of ``effect_size``. If dep_var='effect_size' or alpha, then
+            one curve is created for each value of ``nobs``. 'es' and
+            'effect size' are aliases of 'effect_size'.
+        nobs : array_like
+            Specifies the values of the number of observations in the plot.
+            All values must be larger than ``df_denom + ncc``.
+        effect_size : array_like
+            Specifies the values of the effect size in the plot. The effect
+            size is here Cohen's ``f``.
+        alpha : float or array_like, optional
+            The significance level (type I error) used in the power
+            calculation. Can only be more than a scalar, if ``dep_var='alpha'``.
+        ax : AxesSubplot, optional
+            If ax is None, then a matplotlib figure is created. If ax is a
+            matplotlib axis instance, then it is reused, and the plot elements
+            are created with it.
+        title : str, optional
+            Title for the axis. Use an empty string, ``''``, to avoid a
+            title. If not given, the default title "Power of Test" is used.
+        plt_kwds : dict, optional
+            Not used yet.
+        df_denom : int or float
+            Number of constraints in the hypothesis test. This is the
+            numerator degrees of freedom, the names are reversed in this class.
+        ncc : int, optional
+            Degrees of freedom correction for non-centrality parameter, see
+            the Notes of ``power``.
+
+        Returns
+        -------
+        Figure
+            If `ax` is None, the created figure.  Otherwise the figure to which
+            `ax` is connected.
+
+        Notes
+        -----
+        The degrees of freedom of the residuals are computed from ``nobs``
+        using ``nobs = df_num + df_denom + ncc``.
+        """
+
+        def _power(effect_size, df_constraints, df_resid, alpha, ncc):
+            # df_num and df_denom are reversed in this class
+            return self.power(effect_size, df_resid, df_constraints, alpha, ncc)
+
+        nobs_power = _FTestNobsPower(_power, "df_denom")
+        return nobs_power.plot_power(
+            dep_var=dep_var,
+            nobs=nobs,
+            effect_size=effect_size,
+            alpha=alpha,
+            ax=ax,
+            title=title,
+            plt_kwds=plt_kwds,
+            df_constraints=df_denom,
+            ncc=ncc,
+        )
+
 
 class FTestPowerF2(Power):
     """
@@ -2960,6 +3085,80 @@ class FTestPowerF2(Power):
             df_denom=df_denom,
             alpha=alpha,
             power=power,
+            ncc=ncc,
+        )
+
+    def plot_power(
+        self,
+        dep_var="nobs",
+        nobs=None,
+        effect_size=None,
+        alpha=0.05,
+        ax=None,
+        title=None,
+        plt_kwds=None,
+        *,
+        df_num,
+        ncc=1,
+    ):
+        """
+        Plot power with number of observations or effect size on x-axis
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        dep_var : {'nobs', 'effect_size', 'es', 'effect size', 'alpha'}, optional
+            This specifies which variable is used for the horizontal axis.
+            If dep_var='nobs' (default), then one curve is created for each
+            value of ``effect_size``. If dep_var='effect_size' or alpha, then
+            one curve is created for each value of ``nobs``. 'es' and
+            'effect size' are aliases of 'effect_size'.
+        nobs : array_like
+            Specifies the values of the number of observations in the plot.
+            All values must be larger than ``df_num + ncc``.
+        effect_size : array_like
+            Specifies the values of the effect size in the plot. The effect
+            size is here Cohen's ``f2``.
+        alpha : float or array_like, optional
+            The significance level (type I error) used in the power
+            calculation. Can only be more than a scalar, if ``dep_var='alpha'``.
+        ax : AxesSubplot, optional
+            If ax is None, then a matplotlib figure is created. If ax is a
+            matplotlib axis instance, then it is reused, and the plot elements
+            are created with it.
+        title : str, optional
+            Title for the axis. Use an empty string, ``''``, to avoid a
+            title. If not given, the default title "Power of Test" is used.
+        plt_kwds : dict, optional
+            Not used yet.
+        df_num : int or float
+            Number of constraints in the hypothesis test.
+        ncc : int, optional
+            Degrees of freedom correction for non-centrality parameter, see
+            the Notes of ``power``.
+
+        Returns
+        -------
+        Figure
+            If `ax` is None, the created figure.  Otherwise the figure to which
+            `ax` is connected.
+
+        Notes
+        -----
+        The degrees of freedom of the residuals are computed from ``nobs``
+        using ``nobs = df_num + df_denom + ncc``.
+        """
+        nobs_power = _FTestNobsPower(self.power, "df_num")
+        return nobs_power.plot_power(
+            dep_var=dep_var,
+            nobs=nobs,
+            effect_size=effect_size,
+            alpha=alpha,
+            ax=ax,
+            title=title,
+            plt_kwds=plt_kwds,
+            df_constraints=df_num,
             ncc=ncc,
         )
 
