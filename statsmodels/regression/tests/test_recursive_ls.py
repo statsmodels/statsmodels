@@ -1393,6 +1393,39 @@ def test_constraint_residual_in_diffuse_period():
     assert_allclose(res.mse_resid, ols.mse_resid)
 
 
+@pytest.mark.parametrize("units", [1, 1000])
+def test_constraint_redundant_observations(units):
+    # fit filters with the variances multiplied by the scale, and rounding
+    # errors of the constraint rows then passed for further observations, which
+    # were counted in ssr and added to llf. It depended on the units of endog
+    from statsmodels.datasets import copper
+
+    data = copper.load_pandas().data
+    endog = data["WORLDCONSUMPTION"] * units
+    exog = add_constant(
+        data[["COPPERPRICE", "INCOMEINDEX", "ALUMPRICE", "INVENTORYINDEX"]]
+    )
+    mod = RecursiveLS(endog, exog, constraints="COPPERPRICE = ALUMPRICE")
+    res = mod.fit()
+
+    # restricted least squares by substitution
+    reduced = exog[["const", "INCOMEINDEX", "INVENTORYINDEX"]].assign(
+        price=exog["COPPERPRICE"] + exog["ALUMPRICE"]
+    )
+    res_ols = OLS(endog, reduced).fit()
+    assert_allclose(res.ssr, res_ols.ssr, rtol=1e-7)
+    assert_allclose(res.mse_resid, res_ols.mse_resid, rtol=1e-7)
+    assert_allclose(res.rsquared, res_ols.rsquared, rtol=1e-7)
+
+    # the exact diffuse loglikelihood of the reduced model, and the constant of
+    # the diffuse observation that the constraint is
+    llf = RecursiveLS(endog, reduced).fit().llf - 0.5 * np.log(2 * np.pi)
+    assert_allclose(res.llf, llf, rtol=1e-8)
+    assert_allclose(res.llf_obs[mod.loglikelihood_burn :].sum(), llf, rtol=1e-8)
+    assert_allclose(res.llf, mod.smooth().llf, rtol=1e-12)
+    assert_allclose(res.aic, mod.smooth().aic, rtol=1e-12)
+
+
 @pytest.mark.parametrize("use_pandas", [False, True])
 @pytest.mark.parametrize("constraints", [None, "x1 = 0.4"])
 def test_clone(use_pandas, constraints):
