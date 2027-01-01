@@ -348,6 +348,7 @@ __getattr__ = deprecated_getattr(
     __name__,
     {
         "Appender": "statsmodels.tools.docstring_helpers:Appender",
+        "cache_readonly": "pandas.util:cache_readonly",
         "FUTURE_STACK": (
             "statsmodels.compat.pandas:_FUTURE_STACK",
             'Use {"future_stack": True} instead.',

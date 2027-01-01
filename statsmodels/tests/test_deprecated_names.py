@@ -23,7 +23,9 @@ NAMES = [
     ("compat", "asbytes", "compat.python:asbytes"),
     ("compat.numpy", "NP_LT_2", "compat.numpy:_NP_LT_2"),
     ("compat.numpy", "NP_LT_24", "compat.numpy:_NP_LT_24"),
+    ("compat.numpy", "np_new_unique", "numpy:unique"),
     ("compat.pandas", "Appender", "tools.docstring_helpers:Appender"),
+    ("compat.pandas", "cache_readonly", "pandas.util:cache_readonly"),
     ("compat.pandas", "FUTURE_STACK", "compat.pandas:_FUTURE_STACK"),
     ("compat.pandas", "MONTH_END", "compat.pandas:_MONTH_END"),
     ("compat.pandas", "PD_LT_2", "compat.pandas:_PD_LT_2"),
@@ -290,7 +292,7 @@ def import_module(name):
 
 def resolve(home):
     module, _, attribute = home.partition(":")
-    if module.split(".")[0] not in ("numpy", "scipy"):
+    if module.split(".")[0] not in ("numpy", "pandas", "scipy"):
         module = f"statsmodels.{module}"
     obj = import_module(module)
     return getattr(obj, attribute) if attribute else obj

@@ -92,5 +92,6 @@ __getattr__ = deprecated_getattr(
             "statsmodels.compat.numpy:_NP_LT_24",
             VERSION_FLAG,
         ),
+        "np_new_unique": ("numpy:unique", "Use numpy.unique instead."),
     },
 )
