@@ -1671,9 +1671,10 @@ Confidence level and significance
   (0, 1). The p-values that are passed to ``multipletests`` have to be in
   [0, 1], where values above 1 by rounding error are used as 1. Where
   0.15.0 gave the limit of the procedure, ``alpha`` equal to 0 in
-  ``fdrcorrection``, and 0 or 1 in ``multipletests`` and
-  ``fdrcorrection_twostage``, gives a ``FutureWarning`` for now and will raise
-  a ``ValueError`` in statsmodels 0.18. :pr:`10391`, :pr:`10433`, :pr:`10392`, :pr:`10403`, :pr:`10380`,
+  ``fdrcorrection``, 0 or 1 in ``multipletests`` and
+  ``fdrcorrection_twostage``, and 1 in ``confint_mvmean_fromstats`` gives a
+  ``FutureWarning`` for now and will raise a ``ValueError`` in statsmodels
+  0.18. :pr:`10391`, :pr:`10433`, :pr:`10392`, :pr:`10403`, :pr:`10380`,
   :pr:`10397`, :pr:`10399`, :pr:`10379`, :pr:`10413`, :pr:`10384`,
   :pr:`10415`, :pr:`10333`, :pr:`10390`, :pr:`10338`, :pr:`10310`,
   :pr:`10410`
