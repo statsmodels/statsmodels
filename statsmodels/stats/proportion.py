@@ -951,9 +951,9 @@ def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="n
     ------
     ValueError
         If a value of ``alpha`` is not in (0, 1), a value of ``half_length``
-        is not positive, or a value of ``proportion`` is not in [0, 1]. The
-        check also rejects nan. NumPy raises a ``ValueError`` if an argument,
-        for example a string, cannot be converted to float.
+        is zero or nan, or a value of ``proportion`` is not in [0, 1]. The
+        check of ``alpha`` also rejects nan. NumPy raises a ``ValueError`` if
+        an argument, for example a string, cannot be converted to float.
     TypeError
         If ``proportion``, ``half_length`` or ``alpha`` is None.
     NotImplementedError
@@ -987,6 +987,12 @@ def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="n
 
     A possible application is the number of replications in bootstrap
     samples.
+
+    .. deprecated:: 0.16.0
+
+       A negative ``half_length``, nan elements of ``proportion`` next to
+       other values, and a ``proportion`` above 1 by rounding error are
+       deprecated and will raise a ``ValueError`` in statsmodels 0.18.
 
     .. versionchanged:: 0.16.0
 
@@ -1027,17 +1033,48 @@ def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="n
     # the np.all form is vector safe and rejects nan
     if not np.all(np.greater(alpha_a, 0) & np.less(alpha_a, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-    if not np.all(np.greater(half_length_a, 0)):
-        raise ValueError(f"half_length must be positive, got {half_length}")
-    if not np.all(np.greater_equal(proportion_a, 0) & np.less_equal(proportion_a, 1)):
-        raise ValueError(f"proportion must be in the range [0, 1], got {proportion}")
+    negative = not np.all(np.greater(half_length_a, 0))
+    if negative:
+        # the formula uses the square of half_length
+        if not np.all(np.abs(half_length_a) > 0):
+            raise ValueError(f"half_length must be positive, got {half_length}")
+        warnings.warn(
+            "A negative half_length is deprecated and will raise a ValueError "
+            "in statsmodels 0.18. The absolute value is used. Pass a positive "
+            "half_length.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        half_length_a = np.abs(half_length_a)
+    missing = np.isnan(proportion_a)
+    inside = np.greater_equal(proportion_a, 0) & np.less_equal(proportion_a, 1)
+    if not np.all(inside):
+        # nan is missing data, and a proportion can be above 1 by rounding error
+        rounding = np.greater(proportion_a, 1) & np.less_equal(
+            proportion_a, 1 + _ROUNDING_TOL
+        )
+        if np.all(missing) or not np.all(inside | missing | rounding):
+            raise ValueError(
+                f"proportion must be in the range [0, 1], got {proportion}"
+            )
+        warnings.warn(
+            "A nan element of proportion, and a proportion above 1 by rounding "
+            "error, are deprecated and will raise a ValueError in statsmodels "
+            "0.18. The sample size of a nan element is nan. Pass proportions in "
+            "[0, 1].",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        proportion_a = np.minimum(proportion_a, 1)
+        if isinstance(proportion, (pd.Series, pd.DataFrame)):
+            proportion = proportion.clip(upper=1)
 
     # keep pandas objects in the computation so that the result is a pandas
     # object with the index of the input
     pandas_types = (pd.Series, pd.DataFrame)
     q_ = proportion if isinstance(proportion, pandas_types) else proportion_a
     if isinstance(half_length, pandas_types):
-        half_length_a = half_length
+        half_length_a = np.abs(half_length)
     if method == "normal":
         n = q_ * (1 - q_) / (half_length_a / stats.norm.isf(alpha_a / 2.0)) ** 2
     else:
@@ -1068,6 +1105,11 @@ def proportion_effectsize(prop1, prop2, method="normal"):
 
     Notes
     -----
+    .. deprecated:: 0.16.0
+
+       Proportions outside [0, 1] are deprecated and will raise a
+       ``ValueError`` in statsmodels 0.18.
+
     only method='normal' is implemented to match pwr.p2.test
     see http://www.statmethods.net/stats/power.html
 
@@ -1112,15 +1154,37 @@ def proportion_effectsize(prop1, prop2, method="normal"):
     prop2 = _check_complex(prop2, "prop2")
     if method != "normal":
         raise ValueError('only "normal" is implemented')
-    if np.any(np.asarray(prop1) < 0) or np.any(np.asarray(prop1) > 1):
-        raise ValueError("prop1 must be in the range [0, 1]")
-    if np.any(np.asarray(prop2) < 0) or np.any(np.asarray(prop2) > 1):
-        raise ValueError("prop2 must be in the range [0, 1]")
+    outside1 = (np.asarray(prop1) < 0) | (np.asarray(prop1) > 1)
+    outside2 = (np.asarray(prop2) < 0) | (np.asarray(prop2) > 1)
+    deprecated = np.any(outside1) or np.any(outside2)
 
     prop1, prop2 = (
         _to_float(np.asarray(p) if isinstance(p, (list, tuple)) else p)
         for p in (prop1, prop2)
     )
+    if deprecated:
+        # a proportion can be above 1 by rounding error, and in an array the
+        # other elements outside [0, 1] are nan. Some pair has to be valid.
+        upper = 1 + _ROUNDING_TOL
+        valid1 = (np.asarray(prop1) >= 0) & (np.asarray(prop1) <= upper)
+        valid2 = (np.asarray(prop2) >= 0) & (np.asarray(prop2) <= upper)
+        if not np.any(valid1 & valid2):
+            name = "prop1" if np.any(outside1) else "prop2"
+            raise ValueError(f"{name} must be in the range [0, 1]")
+        warnings.warn(
+            "prop1 or prop2 outside [0, 1] is deprecated and will raise a "
+            "ValueError in statsmodels 0.18. A value above 1 by rounding error "
+            "is used as 1, the effect size of the other elements outside [0, 1] "
+            "is nan. Pass proportions in [0, 1].",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        prop1, prop2 = (
+            p.where(valid).clip(upper=1)
+            if isinstance(p, (pd.Series, pd.DataFrame))
+            else np.where(valid, np.minimum(p, 1), np.nan)
+            for p, valid in ((prop1, valid1), (prop2, valid2))
+        )
     es = 2 * (np.arcsin(np.sqrt(prop1)) - np.arcsin(np.sqrt(prop2)))
     return _wrap_results(match, es)
 

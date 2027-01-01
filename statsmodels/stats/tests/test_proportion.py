@@ -3875,11 +3875,9 @@ def test_binom_tost_helpers_nobs_raises(func, args):
         ({"alpha": np.array([0.05, np.nan])}, "alpha must be in the range"),
         ({"alpha": pd.Series([0.05, 0.0])}, "alpha must be in the range"),
         ({"alpha": [0.05, 2]}, "alpha must be in the range"),
-        # a negative half_length returned a positive sample size
-        ({"half_length": -0.1}, "half_length must be positive"),
+        # a zero width has no sample size
         ({"half_length": 0}, "half_length must be positive"),
         ({"half_length": np.nan}, "half_length must be positive"),
-        ({"half_length": np.array([0.1, -0.1])}, "half_length must be positive"),
         ({"half_length": np.array([0.1, np.nan])}, "half_length must be positive"),
         ({"half_length": pd.Series([0.1, 0.0])}, "half_length must be positive"),
         ({"half_length": [0.1, 0]}, "half_length must be positive"),
@@ -3889,7 +3887,6 @@ def test_binom_tost_helpers_nobs_raises(func, args):
         ({"proportion": np.nan}, "proportion must be in the range"),
         ({"proportion": np.array([0.5, 1.5])}, "proportion must be in the range"),
         ({"proportion": np.array([-0.1, 0.5])}, "proportion must be in the range"),
-        ({"proportion": np.array([0.5, np.nan])}, "proportion must be in the range"),
         ({"proportion": pd.Series([0.5, 1.2])}, "proportion must be in the range"),
         ({"proportion": [0.5, -0.1]}, "proportion must be in the range"),
     ],
@@ -5197,3 +5194,86 @@ def test_proportion_confint_array_alpha_deprecated(method):
     for bad in [np.array([0.05, 1.0]), np.array([0.05, np.nan]), [0.05, 0.1]]:
         with pytest.raises((ValueError, TypeError)):
             proportion_confint(np.array([3, 5]), 10, alpha=bad, method=method)
+
+
+@pytest.mark.parametrize("container", [np.array, pd.Series])
+def test_samplesize_confint_proportion_nan_element_deprecated(container):
+    res = _deprecated(
+        smprop.samplesize_confint_proportion,
+        container([0.3, np.nan, 0.5]),
+        0.05,
+        match="nan element of proportion",
+    )
+    expected = smprop.samplesize_confint_proportion(np.array([0.3, 0.5]), 0.05)
+    assert_allclose(np.asarray(res)[[0, 2]], expected, rtol=1e-13)
+    assert np.isnan(np.asarray(res)[1])
+    for bad in [np.nan, container([np.nan, np.nan]), container([np.nan, 30.0])]:
+        with pytest.raises(ValueError, match="proportion must be in the range"):
+            smprop.samplesize_confint_proportion(bad, 0.05)
+
+
+def test_samplesize_confint_proportion_rounding_deprecated():
+    res = _deprecated(
+        smprop.samplesize_confint_proportion,
+        1.0000000000000002,
+        0.05,
+        match="above 1 by rounding",
+    )
+    assert res == 0
+    with pytest.raises(ValueError, match="proportion must be in the range"):
+        smprop.samplesize_confint_proportion(1.001, 0.05)
+
+
+@pytest.mark.parametrize(
+    "half_length", [-0.05, np.array([-0.05, 0.1]), pd.Series([-0.05, 0.1])]
+)
+def test_samplesize_confint_proportion_negative_half_length_deprecated(half_length):
+    res = _deprecated(
+        smprop.samplesize_confint_proportion,
+        0.3,
+        half_length,
+        match="negative half_length",
+    )
+    expected = smprop.samplesize_confint_proportion(0.3, np.abs(half_length))
+    assert_allclose(res, expected, rtol=1e-13)
+    for bad in [0, [-0.05, 0], [-0.05, np.nan]]:
+        with pytest.raises(ValueError, match="half_length must be positive"):
+            smprop.samplesize_confint_proportion(0.3, bad)
+
+
+@pytest.mark.parametrize("container", [np.array, pd.Series])
+def test_proportion_effectsize_element_outside_deprecated(container):
+    res = _deprecated(
+        smprop.proportion_effectsize,
+        container([0.6, 1.2, -0.1, 0.4]),
+        0.5,
+        match="outside",
+    )
+    expected = smprop.proportion_effectsize(np.array([0.6, 0.4]), 0.5)
+    assert_allclose(np.asarray(res)[[0, 3]], expected, rtol=1e-13)
+    assert np.isnan(np.asarray(res)[[1, 2]]).all()
+
+
+@pytest.mark.parametrize("swap", [False, True])
+def test_proportion_effectsize_rounding_deprecated(swap):
+    args = [1.0000000000000002, 0.5]
+    expected = smprop.proportion_effectsize(1.0, 0.5)
+    if swap:
+        args, expected = args[::-1], -expected
+    res = _deprecated(smprop.proportion_effectsize, *args, match="outside")
+    assert_allclose(res, expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "prop1, prop2",
+    [
+        (60, 50),
+        (-1e-17, 0.5),
+        (1.001, 0.5),
+        (np.array([1.2, -0.1]), 0.5),
+        (np.array([1.2, 0.5]), np.array([0.5, 30])),
+    ],
+)
+def test_proportion_effectsize_all_outside_raises(prop1, prop2):
+    with pytest.raises(ValueError, match="must be in the range"):
+        smprop.proportion_effectsize(prop1, prop2)
