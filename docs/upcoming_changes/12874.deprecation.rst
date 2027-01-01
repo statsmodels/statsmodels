@@ -1,0 +1,6 @@
+- ``power_ztost_prop`` with ``dist="norm"`` and ``discrete=True`` gives a
+  ``FutureWarning`` if ``continuity`` is not set. The default will change from
+  0 to 1 in statsmodels 0.18.0, because the power without the continuity
+  correction is too low. Set ``continuity=1`` to use the correction now,
+  ``continuity=0`` to keep the current power, or ``discrete=False`` for
+  critical values that are not rounded. :pr:`12874`
