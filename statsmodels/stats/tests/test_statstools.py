@@ -796,3 +796,32 @@ def test_robust_skewness_kurtosis_r():
         assert_allclose(actual, expected, rtol=1e-10)
         assert_allclose(robust_kurtosis(ginv, **kwds)[1:], expected - normal, rtol=1e-9)
         assert_allclose(expected_robust_kurtosis(**kwds)[1:], normal, rtol=1e-10)
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+def test_robust_kurtosis_dg_zero_deprecated(axis):
+    y = np.random.default_rng(113).standard_normal((50, 40))
+    with pytest.warns(FutureWarning, match=r"dg\[0\] of 0 is deprecated"):
+        kr4 = robust_kurtosis(y, axis=axis, dg=(0.0, 25.0), excess=False)[3]
+    q75, q25 = np.percentile(y, [75, 25], axis=axis)
+    assert_allclose(kr4, np.ptp(y, axis=axis) / (q75 - q25), rtol=1e-13)
+    # the excess of a range is infinite
+    with pytest.raises(ValueError, match="dg must satisfy"):
+        robust_kurtosis(y, axis=axis, dg=(0.0, 25.0))
+
+
+@pytest.mark.parametrize("name", ["ab", "dg"])
+def test_robust_kurtosis_bool_percentile_deprecated(name):
+    y = np.random.default_rng(115).standard_normal(100)
+    with pytest.warns(FutureWarning, match=f"Passing {name} "):
+        res = robust_kurtosis(y, excess=False, **{name: (True, 50.0)})
+    expected = robust_kurtosis(y, excess=False, **{name: (1.0, 50.0)})
+    assert_allclose(res, expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("axis", [True, False])
+def test_omni_normtest_bool_axis_deprecated(axis):
+    y = np.random.default_rng(110).standard_normal((30, 30))
+    with pytest.warns(FutureWarning, match="axis"):
+        res = omni_normtest(y, axis=axis)
+    assert_allclose(res, omni_normtest(y, axis=int(axis)), rtol=1e-13)
