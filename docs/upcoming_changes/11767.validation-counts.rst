@@ -1,7 +1,4 @@
 - ``test_cov`` raises ValueError for ``nobs`` smaller than 2; it returned nan
   or a statistic for a negative nobs, or raised ZeroDivisionError. :pr:`11767`
 - ``combine_effects`` raises ValueError for fewer than two samples; one sample
-  gave nan with RuntimeWarnings. A single sample with ``method_re="iterated"``
-  or ``"pm"`` and ``use_t=False``, which has valid fixed and random effects, is
-  still used, with a ``FutureWarning`` that it will raise a ``ValueError`` in
-  statsmodels 0.18. :pr:`11767`
+  gave nan with RuntimeWarnings. :pr:`11767`

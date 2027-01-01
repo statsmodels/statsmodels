@@ -108,11 +108,6 @@ def multipletests(
     alpha : float, optional
         FWER, family-wise error rate, e.g., 0.1. Must be in the range (0, 1),
         in contrast to ``fdrcorrection`` which also accepts 1.
-
-        .. deprecated:: 0.16.0
-
-            0 and 1 give a ``FutureWarning``. They will raise a ``ValueError``
-            in statsmodels 0.18.
     method : str, optional
         Method used for testing and adjustment of pvalues. Can be either the
         full name or initial letters. Available methods are:
@@ -231,16 +226,8 @@ def multipletests(
             f"[{pvals.min()}, {pvals.max()}]"
         )
     alpha = float_like(alpha, "alpha")
-    if not 0 <= alpha <= 1:
+    if not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-    if alpha in (0, 1):
-        warnings.warn(
-            "alpha equal to 0 or 1 in multipletests is deprecated and will raise a "
-            "ValueError in statsmodels 0.18. The limit of the procedure is used. "
-            "Pass alpha in (0, 1).",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
     alphaf = alpha  # Notation ?
 
     if not is_sorted:
@@ -249,9 +236,7 @@ def multipletests(
 
     ntests = len(pvals)
     if ntests > 0:
-        # log1p(-1) = -inf for alpha=1, the corrected alpha is 1
-        with np.errstate(divide="ignore"):
-            alphacSidak = -np.expm1(np.log1p(-alphaf) / ntests)
+        alphacSidak = -np.expm1(np.log1p(-alphaf) / ntests)
         alphacBonf = alphaf / float(ntests)
     else:
         # Nothing to correct. Skip the division by zero above and let the
@@ -270,10 +255,7 @@ def multipletests(
             pvals_corrected = -np.expm1(ntests * np.log1p(-pvals))
 
     elif method.lower() in ["hs", "holm-sidak"]:
-        with np.errstate(divide="ignore"):
-            alphacSidak_all = -np.expm1(
-                np.log1p(-alphaf) / np.arange(ntests, 0, -1)
-            )
+        alphacSidak_all = -np.expm1(np.log1p(-alphaf) / np.arange(ntests, 0, -1))
         notreject = pvals > alphacSidak_all
         del alphacSidak_all
 
@@ -735,11 +717,6 @@ def fdrcorrection_twostage(
         set of p-values of the individual tests.
     alpha : float, optional
         error rate, must be in the range (0, 1)
-
-        .. deprecated:: 0.16.0
-
-            0 and 1 give a ``FutureWarning``. They will raise a ``ValueError``
-            in statsmodels 0.18.
     method : {'bky', 'bh'}, optional
         see Notes for details
 
@@ -835,16 +812,8 @@ def fdrcorrection_twostage(
 
     method = string_like(method, "method", options=("bky", "bh"), lower=False)
     alpha = float_like(alpha, "alpha")
-    if not 0 <= alpha <= 1:
+    if not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-    if alpha in (0, 1):
-        warnings.warn(
-            "alpha equal to 0 or 1 in fdrcorrection_twostage is deprecated and "
-            "will raise a ValueError in statsmodels 0.18. The limit of the "
-            "procedure is used. Pass alpha in (0, 1).",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
     ntests = len(pvals)
     if method == "bky":
         fact = 1.0 + alpha

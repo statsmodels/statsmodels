@@ -710,14 +710,14 @@ def _is_deprecated_alpha(alpha):
     """
     Check for a deprecated value of the unused `alpha` of combine_effects
 
-    True for the bools, arrays and numbers outside (0, 1) that were accepted
-    before. None, strings, lists and tuples raised and still raise.
+    True for the arrays and numbers outside (0, 1) that were accepted before.
+    None, bools, strings, lists and tuples raise.
     """
     if isinstance(alpha, (list, tuple)):
         return False
     values = np.asarray(alpha)
-    return values.dtype.kind in "biuf" and (
-        values.size != 1 or values.dtype.kind == "b" or not 0 < values.item() < 1
+    return values.dtype.kind in "iuf" and (
+        values.size != 1 or not 0 < values.item() < 1
     )
 
 
@@ -745,15 +745,8 @@ def combine_effects(
         .. versionchanged:: 0.16.0
 
             A single sample raises ValueError, and a single column is
-            used as 1-d. A single sample gave nan with warnings for some
-            results, a column gave results that were arrays or wrong.
-
-        .. deprecated:: 0.16.0
-
-            A single sample with a finite effect and a positive variance,
-            `method_re` "iterated" or "pm" and ``use_t=False`` is still
-            used, with a ``FutureWarning``. It will raise a ``ValueError``
-            in statsmodels 0.18.
+            used as 1-d. A single sample gave nan with warnings, a column
+            gave results that were arrays or wrong.
     variance : array_like
         Variance of mean or effect size measure for all samples.
 
@@ -795,7 +788,7 @@ def combine_effects(
 
         .. deprecated:: 0.16.0
 
-            A bool, an array or a number outside (0, 1) is ignored with a
+            An array or a number outside (0, 1) is ignored with a
             ``FutureWarning``. It will raise a ``TypeError`` or a
             ``ValueError`` in statsmodels 0.18.
     **kwds
@@ -922,28 +915,8 @@ def combine_effects(
         else v
         for v in (effect, variance)
     )
-    method = string_like(
-        method_re, "method_re", options=("iterated", "pm", "chi2", "dl"), lower=True
-    )
     k = len(effect)
-    # one study has the right fixed and random effect and normal intervals if
-    # tau2 is iterated from 0, the other estimates of tau2 and t give nan
-    if (
-        k == 1
-        and method in ("iterated", "pm")
-        and not use_t
-        and not kwds.get("tau2_start")
-        and np.all(np.isfinite(effect) & np.isfinite(variance))
-        and np.all(np.asarray(variance) > 0)
-    ):
-        warnings.warn(
-            "combine_effects with a single study is deprecated and will raise a "
-            "ValueError in statsmodels 0.18. tau2 is set to 0, and h2, i2 and the "
-            "results with estimated scale are nan. Pass at least two studies.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
-    elif k < 2:
+    if k < 2:
         raise ValueError(f"combine_effects needs at least two samples, got {k}")
     if row_names is None:
         row_names = list(range(k))
@@ -990,6 +963,9 @@ def combine_effects(
     residual = residual - (weights_rel_fe * residual).sum()
     q = (weights_fe * residual**2).sum(axis=0)
     df = k - 1
+    method = string_like(
+        method_re, "method_re", options=("iterated", "pm", "chi2", "dl"), lower=True
+    )
     if method in ("iterated", "pm"):
         tau2, _ = _fit_tau_iterative(eff, var_eff, **kwds)
     else:  # method in ["chi2", "dl"]

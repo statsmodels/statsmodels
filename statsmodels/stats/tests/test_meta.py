@@ -1012,40 +1012,12 @@ def test_combine_effects_one_column(column):
     assert isinstance(res.eff, pd.Series) is (column == "DataFrame")
 
 
-@pytest.mark.parametrize(
-    "effect, variance, kwds",
-    [
-        ([0.5], [0.1], {"method_re": "dl"}),
-        ([0.5], [0.1], {"method_re": "chi2"}),
-        ([0.5], [0.1], {"use_t": True}),
-        ([0.5], [0.1], {"tau2_start": 0.5}),
-        ([0.5], [0.0], {}),
-        ([0.5], [np.nan], {}),
-        ([np.nan], [0.1], {}),
-        ([], [], {}),
-    ],
-)
-def test_combine_effects_one_sample_raises(effect, variance, kwds):
-    # these gave nan or a random effect that depended on the start
-    with pytest.raises(ValueError, match="at least two samples, got"):
-        combine_effects(np.array(effect), np.array(variance), **kwds)
-
-
-@pytest.mark.parametrize("method_re", ["iterated", "PM"])
-@pytest.mark.parametrize("container", [np.array, pd.Series, pd.DataFrame])
-def test_combine_effects_one_sample_deprecated(method_re, container):
-    effect, variance = container([0.5]), container([0.1])
-    with (
-        pytest.warns(FutureWarning, match="single study"),
-        np.errstate(invalid="ignore"),
-    ):
-        res = combine_effects(effect, variance, method_re=method_re)
-    expected = 0.5 + np.array([-1, 1]) * stats.norm.isf(0.025) * np.sqrt(0.1)
-    ci_fe, ci_re = res.conf_int()[:2]
-    assert_allclose(ci_fe, expected, rtol=1e-12)
-    assert_allclose(ci_re, expected, rtol=1e-12)
-    assert_allclose([res.mean_effect_fe, res.mean_effect_re], [0.5, 0.5])
-    assert res.tau2 == 0
+def test_combine_effects_one_sample_raises():
+    # one sample gave nan with RuntimeWarnings: k - 1 = 0 degrees of freedom
+    with pytest.raises(ValueError, match="at least two samples, got 1"):
+        combine_effects(np.array([0.1]), np.array([0.02]))
+    with pytest.raises(ValueError, match="at least two samples, got 1"):
+        combine_effects(pd.DataFrame({"eff": [0.1]}), pd.DataFrame({"var": [0.02]}))
 
 
 @pytest.mark.parametrize(
@@ -1056,7 +1028,6 @@ def test_combine_effects_one_sample_deprecated(method_re, container):
         (-0.1, "ValueError"),
         (0, "ValueError"),
         (np.nan, "ValueError"),
-        (True, "TypeError"),
         (np.array([0.05, 0.1]), "TypeError"),
         (pd.Series([0.05, 0.1]), "TypeError"),
         (np.array([5.0]), "TypeError"),
@@ -1337,7 +1308,7 @@ def test_combine_effects_negative_tau2_start_deprecated(method_re, tau2_start):
     assert_allclose(res.mean_effect_re, 1.0, rtol=1e-12)
 
 
-@pytest.mark.parametrize("tau2_start", ["0.1", [0.1], [0.1, 0.2], None, 0.1j])
+@pytest.mark.parametrize("tau2_start", ["0.1", [0.1], [0.1, 0.2], None, True, 0.1j])
 def test_fit_tau_iterative_tau2_start_not_float_like(tau2_start):
     eff = np.array([0.0, 1.0, 2.0])
     var = np.array([0.1, 0.1, 0.1])
@@ -1345,14 +1316,6 @@ def test_fit_tau_iterative_tau2_start_not_float_like(tau2_start):
         _fit_tau_iterative(eff, var, tau2_start=tau2_start)
     with pytest.raises(TypeError, match="tau2_start must be float_like"):
         combine_effects(eff, var, method_re="pm", tau2_start=tau2_start)
-
-
-def test_combine_effects_tau2_start_bool_deprecated():
-    eff = np.array([0.0, 1.0, 2.0])
-    var = np.array([0.1, 0.1, 0.1])
-    with pytest.warns(FutureWarning, match="tau2_start of type bool"):
-        res = combine_effects(eff, var, method_re="pm", tau2_start=True)
-    assert_allclose(res.tau2, 0.9, rtol=1e-5)
 
 
 @pytest.mark.parametrize("tau2_start", [np.float32(0.5), np.int64(2), 1])

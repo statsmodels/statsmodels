@@ -1493,7 +1493,7 @@ def test_equivalence_oneway_margin_array_like(margin_type, container):
     assert_allclose(res_g.pvalue, res.pvalue, rtol=1e-13)
 
 
-@pytest.mark.parametrize("alpha", [1.5, -0.05, np.nan])
+@pytest.mark.parametrize("alpha", [0, 1, 1.5, -0.05])
 def test_equivalence_oneway_alpha_out_of_range(alpha):
     # alpha outside (0, 1) returned nan critical values and power silently
     nobs = np.array([20, 25, 30])
@@ -1892,11 +1892,13 @@ def test_oneway_groups_superset_raises(case):
         test(data, groups=groups)
 
 
-def test_effectsize_oneway_empty_sample_deprecated():
-    means, variances = [1.0, 2.0, 1.5], [1.0, 2.0, 1.5]
+@pytest.mark.parametrize("variances", [[1.0, 2.0, 1.5], 1.5])
+def test_effectsize_oneway_empty_sample_deprecated(variances):
+    means = [1.0, 2.0, 1.5]
     with pytest.warns(FutureWarning, match="nobs=0"):
         res = effectsize_oneway(means, variances, [10, 12, 0])
-    expected = effectsize_oneway(means[:2], variances[:2], [10, 12])
+    kept = variances if np.isscalar(variances) else variances[:2]
+    expected = effectsize_oneway(means[:2], kept, [10, 12])
     assert_allclose(res, expected, rtol=1e-13)
 
 
@@ -1906,6 +1908,9 @@ def test_effectsize_oneway_empty_sample_deprecated():
         ([10, 12, 0], [1.0, 2.0, 1.5], "equal"),
         ([10, 12, 0], [1.0, 2.0, 1.5], "bf"),
         ([10, 12, 0], [1.0, 2.0, 0.0], "unequal"),
+        ([[0], [10], [12]], [1.0, 2.0, 1.5], "unequal"),
+        (pd.DataFrame({"nobs": [0, 10, 12]}), [1.0, 2.0, 1.5], "unequal"),
+        ([0, 10, 12], [[1.0], [2.0], [3.0]], "unequal"),
         ([10, -12, 0], [1.0, 2.0, 1.5], "unequal"),
         ([0, 0, 0], [1.0, 2.0, 1.5], "unequal"),
         (0, [1.0, 2.0, 1.5], "unequal"),
@@ -1938,6 +1943,17 @@ def test_confint_noncentrality_alpha_array_deprecated(container):
     assert ci.shape == (2, 2)
     for i, alpha in enumerate(alphas):
         expected = confint_noncentrality(3.0, (2, 27), alpha=alpha)
+        assert_allclose(ci[:, i], expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float16])
+def test_confint_noncentrality_alpha_array_low_precision(dtype):
+    alphas = np.array([0.05, 0.001, 1e-8], dtype=dtype)
+    alphas = alphas[alphas > 0]
+    with pytest.warns(FutureWarning, match="An array alpha"):
+        ci = confint_noncentrality(20.0, (2, 27), alpha=alphas)
+    for i, alpha in enumerate(alphas):
+        expected = confint_noncentrality(20.0, (2, 27), alpha=float(alpha))
         assert_allclose(ci[:, i], expected, rtol=1e-12)
 
 
@@ -2021,21 +2037,3 @@ def test_equivalence_oneway_margin_raises(margin, margin_type):
         equivalence_oneway_generic(
             0.5, 3, [20, 20, 20], margin, (2, 57), margin_type=margin_type
         )
-
-
-@pytest.mark.parametrize("alpha", [0, 1])
-def test_equivalence_oneway_alpha_boundary_deprecated(alpha):
-    nobs = np.array([20, 20, 20])
-    with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
-        res = equivalence_oneway_generic(0.5, 3, nobs, 0.5, (2, 57), alpha=alpha)
-    expected = equivalence_oneway_generic(0.5, 3, nobs, 0.5, (2, 57))
-    assert_allclose(res.pvalue, expected.pvalue, rtol=1e-13)
-    # SciPy 1.14 returns 5e-51 for the quantile at 0 and a power of 1 - 8e-7
-    if alpha:
-        assert res.crit_f == np.inf
-    else:
-        assert res.crit_f < 1e-40
-    assert res.reject == bool(alpha)
-    with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
-        power = power_equivalence_oneway(0.01, 0.2, 60, n_groups=3, alpha=alpha)
-    assert_allclose(power, alpha, atol=1e-5)

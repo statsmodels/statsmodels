@@ -47,7 +47,6 @@ PVALS = np.array([0.001, 0.01, 0.03, 0.2, 0.5])
 SERIES = np.cumsum(RNG.standard_normal(120)) + RNG.standard_normal(120)
 VAR_RES = VAR(RNG.standard_normal((120, 2))).fit(1)
 RANGE = [NAN, 0.0, 1.0, -0.1, 1.5]
-OUTSIDE = [NAN, -0.1, 1.5]
 POSITIVE = [NAN, 0.0, -1.0]
 
 # (id, callable of the argument, a valid value, invalid values)
@@ -57,10 +56,10 @@ FLOAT_CASES = [
     ("glm get_prediction.conf_int", lambda v: GLM_RES.get_prediction(X[:3]).conf_int(alpha=v), 0.1, RANGE),
     ("glm get_prediction.conf_int delta", lambda v: GLM_RES.get_prediction(X[:3]).conf_int(method="delta", alpha=v), 0.1, RANGE),
     ("t_test.conf_int", lambda v: OLS_RES.t_test("x1 = 0").conf_int(alpha=v), 0.1, RANGE),
-    # 0 and 1 are deprecated for some of these and do not raise yet
-    ("multipletests", lambda v: multipletests(PVALS, alpha=v), 0.1, OUTSIDE),
-    ("fdrcorrection", lambda v: fdrcorrection(PVALS, alpha=v), 0.1, OUTSIDE),
-    ("fdrcorrection_twostage", lambda v: fdrcorrection_twostage(PVALS, alpha=v), 0.1, OUTSIDE),
+    ("multipletests", lambda v: multipletests(PVALS, alpha=v), 0.1, RANGE),
+    # 0 is deprecated and does not raise yet
+    ("fdrcorrection", lambda v: fdrcorrection(PVALS, alpha=v), 0.1, [NAN, -0.1, 1.5]),
+    ("fdrcorrection_twostage", lambda v: fdrcorrection_twostage(PVALS, alpha=v), 0.1, RANGE),
     ("confint_mvmean_fromstats alpha", lambda v: confint_mvmean_fromstats(np.array([1.0, 2.0]), np.eye(2), 50, np.eye(2), alpha=v, ddof=1), 0.1, [NAN, 0.0, -0.1, 1.5]),
     ("confint_mvmean_fromstats nobs", lambda v: confint_mvmean_fromstats(np.array([1.0, 2.0]), np.eye(2), v, np.eye(2), ddof=1), 50, POSITIVE),
     ("confint_noncentrality", lambda v: confint_noncentrality(3.0, (2, 30), alpha=v), 0.1, [NAN, 0.0, -0.1, 1.5]),

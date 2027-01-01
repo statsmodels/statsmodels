@@ -1671,12 +1671,12 @@ Confidence level and significance
   (0, 1). The p-values that are passed to ``multipletests`` have to be in
   [0, 1], where values above 1 by rounding error are used as 1. Where
   0.15.0 gave the limit of the procedure, ``alpha`` equal to 0 in
-  ``fdrcorrection``, 0 or 1 in ``multipletests`` and
-  ``fdrcorrection_twostage``, and 1 in ``confint_mvmean_fromstats`` and
+  ``fdrcorrection`` and 1 in ``confint_mvmean_fromstats`` and
   ``confint_noncentrality`` gives a ``FutureWarning`` for now and will raise a
   ``ValueError`` in statsmodels 0.18. ``combine_effects``, which does not use
-  ``alpha``, ignores a value that is not a float in (0, 1) with a
-  ``FutureWarning`` and will raise in statsmodels 0.18. :pr:`10391`, :pr:`10433`, :pr:`10392`, :pr:`10403`, :pr:`10380`,
+  ``alpha``, ignores an array or a number outside (0, 1) with a
+  ``FutureWarning`` and will raise in statsmodels 0.18. :pr:`10391`,
+  :pr:`10433`, :pr:`10392`, :pr:`10403`, :pr:`10380`,
   :pr:`10397`, :pr:`10399`, :pr:`10379`, :pr:`10413`, :pr:`10384`,
   :pr:`10415`, :pr:`10333`, :pr:`10390`, :pr:`10338`, :pr:`10310`,
   :pr:`10410`
@@ -1762,7 +1762,8 @@ Intervals, tuning parameters and shapes
   ``exog_idx`` of ``variance_inflation_factor`` and ``axis`` of
   ``omni_normtest`` are checked, and ``local_fdr`` checks ``deg`` and
   ``nbins``. An ``exog_idx`` that is a list with one index is still used, with
-  a ``FutureWarning`` that it will raise a ``TypeError`` in statsmodels 0.18. :pr:`10396`, :pr:`10341`, :pr:`10344`, :pr:`10343`,
+  a ``FutureWarning`` that it will raise a ``TypeError`` in statsmodels 0.18.
+  :pr:`10396`, :pr:`10341`, :pr:`10344`, :pr:`10343`,
   :pr:`10424`, :pr:`10347`, :pr:`10348`
 - ``het_goldfeldquandt`` checks ``split`` and that both subsamples have
   residual degrees of freedom, ``compare_cox`` and ``compare_j`` check that

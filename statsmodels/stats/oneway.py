@@ -111,20 +111,6 @@ def _match_groups(data, groups, func, always=False):
     return groups
 
 
-def _check_alpha_equivalence(alpha):
-    """alpha of the equivalence test and its power, 0 and 1 are deprecated"""
-    if not np.all(np.greater_equal(alpha, 0) & np.less_equal(alpha, 1)):
-        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-    if np.any(np.equal(alpha, 0) | np.equal(alpha, 1)):
-        warnings.warn(
-            "alpha equal to 0 or 1 is deprecated and will raise a ValueError in "
-            "statsmodels 0.18. The critical value is at the limit of the F "
-            "distribution. Pass alpha in (0, 1).",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
-
-
 @_returns_python_scalars
 def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
     """
@@ -277,7 +263,8 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
         # an empty sample has the weight 0 in Welch's anova
         if not (
             use_var == "unequal"
-            and np.size(nobs) > 1
+            and means.ndim == nobs.ndim == 1
+            and vars_.ndim <= 1
             and np.all(nobs >= 0)
             and np.any(nobs > 0)
             and np.all(np.isfinite(means))
@@ -636,7 +623,7 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
            in the rows of a (k, 2) array, also for k = 1, for which the
            interval had shape (2,). Before, the limits of a 1-d array of two
            F-statistics were the lower limit of the first and the upper
-           upper limit of the second, and other lengths raised. A 2-d array with
+           limit of the second, and other lengths raised. A 2-d array with
            more than one column raises ValueError.
 
         .. deprecated:: 0.16.0
@@ -706,7 +693,11 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
         and alpha.dtype.kind == "f"
         and f_stat.ndim == np.ndim(df1) == np.ndim(df2) == 0
     )
-    alpha = np.asarray(alpha) if alpha_array else float_like(alpha, "alpha")
+    if alpha_array:
+        # ncfdtrinc is inaccurate or nan for levels in lower precision
+        alpha = array_like(alpha, "alpha", dtype=np.float64)
+    else:
+        alpha = float_like(alpha, "alpha")
     if not np.all((alpha > 0) & (alpha <= 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     # a last dimension of one broadcasts with the two limits, an array df would be
@@ -1663,11 +1654,6 @@ def equivalence_oneway_generic(
 
     alpha : float in (0, 1), optional
         Significance level for the hypothesis test.
-
-        .. deprecated:: 0.16.0
-
-           0 and 1 give a ``FutureWarning``. They will raise a ``ValueError`` in
-           statsmodels 0.18.
     margin_type : {"f2", "wellek"}, optional
         Type of effect size used for equivalence margin.
 
@@ -1738,7 +1724,8 @@ def equivalence_oneway_generic(
         raise ValueError(
             f"equiv_margin must be positive, got {equiv_margin}"
         )
-    _check_alpha_equivalence(alpha)
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     nobs_t = np.sum(nobs)
     nobs_mean = nobs_t / n_groups
 
@@ -1971,11 +1958,6 @@ def power_equivalence_oneway(
         ``df = (n_groups - 1, nobs_t - n_groups)``
     alpha : float in (0, 1), optional
         Significance level for the hypothesis test.
-
-        .. deprecated:: 0.16.0
-
-           0 and 1 give a ``FutureWarning``. They will raise a ``ValueError`` in
-           statsmodels 0.18.
     margin_type : {"f2", "wellek"}, optional
         Type of effect size used for equivalence margin, either squared
         Cohen's f or Wellek's psi. Default is "f2".
@@ -2002,7 +1984,8 @@ def power_equivalence_oneway(
     df = _check_complex(df, "df")
     alpha = _check_complex(alpha, "alpha")
 
-    _check_alpha_equivalence(alpha)
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     # one of n_groups or df has to be specified
     if df is None:
         if n_groups is None:

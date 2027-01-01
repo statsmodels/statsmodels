@@ -1091,7 +1091,7 @@ def test_multitest_alpha_range():
     # an out-of-range alpha silently flipped the reject decisions
     match = "alpha must be in the range"
     pvals = np.array([0.1, 0.2])
-    for alpha in (-0.5, 1.5, np.nan):
+    for alpha in (-0.5, 0, 1, 1.5):
         with pytest.raises(ValueError, match=match):
             multipletests(pvals, alpha=alpha)
         with pytest.raises(ValueError, match=match):
@@ -1103,38 +1103,6 @@ def test_multitest_alpha_range():
     with pytest.raises(ValueError, match=match):
         fdrcorrection(pvals, alpha=1.5)
     assert fdrcorrection(pvals, alpha=1.0)[0].all()
-
-
-@pytest.mark.parametrize("alpha", [0, 1])
-@pytest.mark.parametrize(
-    "method",
-    ["b", "s", "hs", "h", "sh", "ho", "fdr_bh", "fdr_by", "fdr_gbs", "lfdr"],
-)
-def test_multipletests_alpha_boundary_deprecated(method, alpha):
-    # the limit of the procedure: everything or nothing is rejected
-    pvals = np.array([0.1, 0.2])
-    with pytest.warns(FutureWarning, match="alpha"):
-        reject, corrected = multipletests(pvals, alpha=alpha, method=method)[:2]
-    assert_equal(reject, [bool(alpha)] * 2)
-    assert_allclose(corrected, multipletests(pvals, method=method)[1], rtol=1e-12)
-
-
-@pytest.mark.parametrize("alpha", [0, 1])
-@pytest.mark.parametrize("func", ["multipletests", "fdrcorrection_twostage"])
-@pytest.mark.parametrize("method", ["fdr_tsbh", "fdr_tsbky"])
-def test_twostage_alpha_boundary_deprecated(method, func, alpha):
-    pvals = np.array([0.1, 0.2])
-    if func == "multipletests":
-        test, name = multipletests, method
-    else:
-        test = fdrcorrection_twostage
-        name = {"fdr_tsbh": "bh", "fdr_tsbky": "bky"}[method]
-    with pytest.warns(FutureWarning, match="alpha"):
-        res = test(pvals, alpha=alpha, method=name)
-    assert_equal(res[0], [bool(alpha)] * 2)
-    # the BH corrected p-values, times 1 + alpha for bky
-    factor = 1 + alpha if method == "fdr_tsbky" else 1
-    assert_allclose(res[1], np.array([0.2, 0.2]) * factor, rtol=1e-12)
 
 
 def test_fdrcorrection_alpha_zero_deprecated():
