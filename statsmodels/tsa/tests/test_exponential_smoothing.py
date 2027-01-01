@@ -4662,3 +4662,13 @@ def test_fit_data_units_optimizer_output(noisy_seasonal):
     assert_allclose(
         res.mle_retvals["gopt"][2], -model.score(res.params)[2] / model.nobs, rtol=1e-3
     )
+
+
+def test_state_names(austourists):
+    res = ETSModel(austourists, trend="add", seasonal="add", seasonal_periods=4).fit(
+        disp=False
+    )
+
+    assert res.level.name == "level"
+    assert res.slope.name == "trend"
+    assert res.season.name == "seasonal"
