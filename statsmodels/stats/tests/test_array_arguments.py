@@ -55,6 +55,10 @@ TABLE = np.array([[10, 5], [4, 12]])
 ALPHA = (0.05, 0.1)
 BAD_ALPHA = ([0.05, 1.5], [0.05, 0.0], [0.05, 1.0], [0.05, NAN], [-0.1, 0.05])
 MATCH_ALPHA = "alpha must be in the range"
+# the power functions take 0 and 1, and most of them nan elements, with a
+# deprecation warning, see test_power.py
+BAD_ALPHA_TPOWER = ([0.05, 1.5], [0.05, NAN], [-0.1, 0.05])
+BAD_ALPHA_POWER = ([0.05, 1.5], [-0.1, 0.05])
 
 
 def _tost_poisson(**kwds):
@@ -113,10 +117,10 @@ CASES = [
     ("power_binom_tost-upp", power_binom_tost, dict(low=0.4, nobs=100, p_alt=0.5, alpha=0.05), "upp", (0.6, 0.65), ([0.6, 0.3], [0.6, NAN]), "equivalence interval"),
     ("power_ztost_prop-alpha", power_ztost_prop, dict(low=0.4, upp=0.6, nobs=200, p_alt=0.5, nested_limits=False), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
     ("power_ztost_prop-low", power_ztost_prop, dict(upp=0.6, nobs=200, p_alt=0.5, alpha=0.05, nested_limits=False), "low", (0.4, 0.45), ([0.4, 0.7], [0.4, NAN]), "equivalence interval"),
-    ("TTestPower-alpha", lambda **kw: smpower.TTestPower().power(**kw), dict(effect_size=0.5, nobs=20), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
-    ("NormalIndPower-alpha", lambda **kw: smpower.NormalIndPower().power(**kw), dict(effect_size=0.5, nobs1=20), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
-    ("FTestPower-alpha", lambda **kw: smpower.FTestPower().power(**kw), dict(effect_size=0.3, df_num=3, df_denom=40), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
-    ("FTestPowerF2-alpha", lambda **kw: smpower.FTestPowerF2().power(**kw), dict(effect_size=0.1, df_num=3, df_denom=40), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
+    ("TTestPower-alpha", lambda **kw: smpower.TTestPower().power(**kw), dict(effect_size=0.5, nobs=20), "alpha", ALPHA, BAD_ALPHA_TPOWER, MATCH_ALPHA),
+    ("NormalIndPower-alpha", lambda **kw: smpower.NormalIndPower().power(**kw), dict(effect_size=0.5, nobs1=20), "alpha", ALPHA, BAD_ALPHA_POWER, MATCH_ALPHA),
+    ("FTestPower-alpha", lambda **kw: smpower.FTestPower().power(**kw), dict(effect_size=0.3, df_num=3, df_denom=40), "alpha", ALPHA, BAD_ALPHA_POWER, MATCH_ALPHA),
+    ("FTestPowerF2-alpha", lambda **kw: smpower.FTestPowerF2().power(**kw), dict(effect_size=0.1, df_num=3, df_denom=40), "alpha", ALPHA, BAD_ALPHA_POWER, MATCH_ALPHA),
     ("log_oddsratio_confint-alpha", lambda **kw: Table2x2(TABLE).log_oddsratio_confint(**kw), dict(), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
     ("oddsratio_confint-alpha", lambda **kw: Table2x2(TABLE).oddsratio_confint(**kw), dict(), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
     ("log_riskratio_confint-alpha", lambda **kw: Table2x2(TABLE).log_riskratio_confint(**kw), dict(), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),

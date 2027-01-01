@@ -1396,6 +1396,8 @@ Statistics and tests
   They returned ``nan`` with a ``ConvergenceWarning`` if solving for the
   sample size. The spellings are case sensitive, as in ``power``, and the
   deprecated alias ``"2s"`` continues to work with a ``FutureWarning``.
+  Solving for ``alpha`` with ``effect_size=0``, where ``alternative`` is not
+  used, gives a ``FutureWarning`` for an invalid value and will raise in 0.18.
   :issue:`9378`, :pr:`10483`, :pr:`10631`
 - ``proportions_chisquare`` raises a ``ValueError`` for a single sample
   without ``value``. The statistic was 0 and the p-value ``nan``.
@@ -1682,8 +1684,11 @@ Confidence level and significance
   power functions in ``statsmodels.stats.rates`` check ``alpha`` and
   ``nobs1``, ``chisquare_power`` checks ``nobs``, ``n_bins`` and ``alpha``,
   and ``samplesize_proportions_2indep_onetail`` checks ``alpha`` and
-  ``power``. :pr:`10393`, :pr:`10447`, :pr:`10386`, :pr:`10385`,
-  :pr:`10388`
+  ``power``. In ``statsmodels.stats.power``, an ``alpha`` of exactly 0 or 1,
+  nan elements of an array ``alpha`` (except in the t-test power) and F test
+  degrees of freedom of which only some elements are not positive give a
+  ``FutureWarning`` with the same power as before, and will raise in 0.18.
+  :pr:`10393`, :pr:`10447`, :pr:`10386`, :pr:`10385`, :pr:`10388`
 
 Counts, sample sizes, weights and probabilities
 -----------------------------------------------

@@ -2096,10 +2096,9 @@ POWER_ALPHA_IDS = [
 
 @pytest.mark.parametrize("func, kwargs", POWER_ALPHA, ids=POWER_ALPHA_IDS)
 def test_power_alpha_range(func, kwargs):
-    # alpha outside (0, 1) was only checked by four of the classes: 0 and 1
-    # gave a power of 0 and 1, alpha above 1 a power above 1 and a negative
-    # alpha nan
-    for alpha in [0, 1, 1.5, -0.1, np.nan, [0.05, 1.5], [np.nan, 0.05]]:
+    # alpha outside (0, 1) was only checked by four of the classes: alpha above
+    # 1 gave a power above 1 and a negative alpha nan
+    for alpha in [1.5, -0.1, np.nan, [0.05, 1.5], [np.nan, np.nan], [np.nan, 5]]:
         with pytest.raises(ValueError, match="alpha must be in the range"):
             func(alpha=alpha, **kwargs)
     power = func(alpha=np.array([0.01, 0.05, 0.1]), **kwargs)
@@ -3029,3 +3028,130 @@ def test_labels_plot_power(close_figures, option):
         ratio_used = ratio.to_numpy() if option else reordered.to_numpy()
         expected = smp.NormalIndPower().power(es, np.array(NOBS), 0.05, ratio_used)
         assert_allclose(line.get_ydata(), expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("func, kwargs", POWER_ALPHA, ids=POWER_ALPHA_IDS)
+def test_power_alpha_limits_deprecated(func, kwargs):
+    # alpha of 0 or 1 gave the limits of the power until 0.15
+    for alpha in [0, 1]:
+        with pytest.warns(FutureWarning, match="alpha equal to 0 or 1") as record:
+            power = func(alpha=alpha, **kwargs)
+        assert len(record) == 1
+        assert record[0].filename == __file__
+        # abs, the two tails add to 1 only up to rounding
+        assert_allclose(power, alpha, rtol=0, atol=1e-12)
+    with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
+        power = func(alpha=np.array([0, 0.05, 1]), **kwargs)
+    assert_allclose(power, [0, func(alpha=0.05, **kwargs), 1], rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "func, kwargs, name",
+    [(*case, name) for case, name in zip(POWER_ALPHA, POWER_ALPHA_IDS, strict=True)],
+    ids=POWER_ALPHA_IDS,
+)
+def test_power_alpha_nan_element(func, kwargs, name):
+    alpha = np.array([np.nan, 0.05])
+    if "TTest" in name or name == "ttest_power":
+        # 0.15 returned a single nan for the whole array
+        with pytest.raises(ValueError, match="alpha must be in the range"):
+            func(alpha=alpha, **kwargs)
+        return
+    with pytest.warns(FutureWarning, match="with nan elements"):
+        power = func(alpha=alpha, **kwargs)
+    assert np.isnan(power[0])
+    assert_allclose(power[1], func(alpha=0.05, **kwargs), rtol=1e-13)
+
+
+@pytest.mark.parametrize("alpha", [0, 1])
+def test_solve_power_alpha_limits(alpha):
+    # there is nothing to solve for, no FutureWarning comes with the nan
+    models = [
+        (smp.TTestPower(), {"effect_size": 0.5, "nobs": None, "power": 0.8}),
+        (smp.TTestPower(), {"effect_size": None, "nobs": 30, "power": 0.8}),
+        (smp.NormalIndPower(), {"effect_size": 0.5, "nobs1": 30, "ratio": None,
+                                "power": 0.8}),
+        (smp.FTestAnovaPower(), {"effect_size": 0.5, "nobs": None, "power": 0.8}),
+    ]
+    for model, kwargs in models:
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            res = model.solve_power(alpha=alpha, **kwargs)
+        assert np.isnan(res)
+        assert not [w for w in record if issubclass(w.category, FutureWarning)]
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        smp.FTestAnovaPower().solve_power(None, 60, alpha, 0.8, 3)
+    # the power is computed, not solved for
+    with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
+        res = smp.TTestPower().solve_power(0.5, 30, alpha, None)
+    assert_allclose(res, alpha, rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("cls", [smp.FTestPower, smp.FTestPowerF2])
+@pytest.mark.parametrize("name", ["df_num", "df_denom"])
+def test_ftest_power_some_df_not_positive(cls, name):
+    kwargs = {"effect_size": 0.3, "df_num": 3, "df_denom": 40, "alpha": 0.05}
+    df = np.array([0, -2, 5, 30])
+    with pytest.warns(FutureWarning, match="not positive in some elements"):
+        power = cls().power(**{**kwargs, name: df})
+    assert_equal(np.isnan(power), [True, True, False, False])
+    expected = cls().power(**{**kwargs, name: df[2:]})
+    assert_allclose(power[2:], expected, rtol=1e-13)
+    for bad in [0, -2, np.array([0, -2])]:
+        with pytest.raises(ValueError, match="df_num and df_denom must be positive"):
+            cls().power(**{**kwargs, name: bad})
+
+
+@pytest.mark.parametrize(
+    "x, nc",
+    [
+        (True, 0.5),
+        (np.True_, 0.5),
+        ([True, False], 0.5),
+        (1.5, True),
+        ([1.5, 0.5], [True, False]),
+    ],
+)
+def test_nct_sf_bool(x, nc):
+    res = smp.nct_sf(x, 10, nc)
+    expected = smp.nct_sf(
+        np.asarray(x, dtype=float), 10, np.asarray(nc, dtype=float)
+    )
+    assert_allclose(res, expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "cls", [smp.TTestPower, smp.TTestIndPower, smp.NormalIndPower]
+)
+def test_solve_power_unused_alternative(cls):
+    # with effect_size=0 alpha is the power for every alternative
+    with pytest.warns(FutureWarning, match="alternative='one-sided'"):
+        with pytest.warns(HypothesisTestWarning):
+            res = cls().solve_power(0, 30, None, 0.8, alternative="one-sided")
+    assert res == 0.8
+    with pytest.raises(ValueError, match="alternative must be one of"):
+        cls().solve_power(0.3, 30, None, 0.8, alternative="one-sided")
+    with pytest.raises(ValueError, match="alternative must be one of"):
+        cls().solve_power(0, 30, 0.05, None, alternative="one-sided")
+
+
+@pytest.mark.parametrize(
+    "model, args",
+    [
+        (smp.TTestPower(), (0.5, 30, None, 0.8)),
+        (smp.TTestIndPower(), (1.0, 30, None, 0.999)),
+        (smp.NormalIndPower(), (0.5, None, 0.05, 0.8)),
+        (smp.FTestAnovaPower(), (0.5, None, 0.05, 0.8)),
+    ],
+)
+def test_solve_power_result_index(model, args):
+    # fsolve solutions were returned as an array with one element until 0.15
+    res = model.solve_power(*args)
+    assert isinstance(res, float)
+    for index in [0, -1]:
+        with pytest.warns(FutureWarning, match="Indexing the result") as record:
+            value = res[index]
+        assert value == res
+        assert record[0].filename == __file__
+    with pytest.raises(IndexError), pytest.warns(FutureWarning):
+        res[1]
