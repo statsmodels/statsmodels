@@ -11,6 +11,7 @@ import pandas as pd
 from pandas.api.types import is_extension_array_dtype, is_integer_dtype
 from scipy import stats
 
+from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats.stattools import jarque_bera
 from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
@@ -837,6 +838,22 @@ def describe(
 _DEPRECATED_CONSTANTS = {"MISSING": _MISSING, "QUANTILES": _QUANTILES}
 
 
+# Names that statsmodels 0.15 had, deprecated until 0.18
+_removed_name = deprecated_getattr(
+    __name__,
+    {
+        "PD_LT_2": (
+            "statsmodels.compat.pandas:_PD_LT_2",
+            VERSION_FLAG,
+        ),
+        "SP_LT_19": (
+            "statsmodels.compat.scipy:_SP_LT_19",
+            VERSION_FLAG,
+        ),
+    },
+)
+
+
 def __getattr__(name):
     # MISSING and QUANTILES are deprecated and warn when they are used
     if name in _DEPRECATED_CONSTANTS:
@@ -846,4 +863,4 @@ def __getattr__(name):
             stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _DEPRECATED_CONSTANTS[name]
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return _removed_name(name)

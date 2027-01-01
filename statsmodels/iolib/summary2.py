@@ -9,6 +9,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -1200,3 +1201,15 @@ def _simple_tables(tables, settings, pad_col=None, pad_index=None):
                                                 pad_col=pad_col[i],
                                                 pad_index=pad_index[i]))
     return simple_tables
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "FUTURE_STACK": (
+            "statsmodels.compat.pandas:_FUTURE_STACK",
+            'Use {"future_stack": True} instead.',
+        ),
+    },
+)

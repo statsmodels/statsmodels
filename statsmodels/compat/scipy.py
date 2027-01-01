@@ -8,6 +8,8 @@ import numpy as np
 from packaging.version import Version, parse
 import scipy
 
+from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
+
 if TYPE_CHECKING:
     from statsmodels.tools.typing import ArrayLike, NDArray
 
@@ -16,6 +18,9 @@ SP_LT_115 = SP_VERSION < Version("1.14.99")
 SP_LT_116 = SP_VERSION < Version("1.15.99")
 SP_LT_118 = SP_VERSION < Version("1.17.99")
 SP_LT_2 = SP_VERSION < Version("1.99.99")
+# Flags of statsmodels 0.15, deprecated, see __getattr__. The minimum version of
+# SciPy is newer than each of them
+_SP_LT_19 = _SP_LT_110 = _SP_LT_112 = _SP_LT_114 = False
 # SciPy 1.15 added rng to the functions that take a random number generator
 # as seed or random_state. SciPy passes its value to numpy.random.default_rng,
 # which accepts a RandomState only from NumPy 2.2. The global state and
@@ -297,3 +302,27 @@ __all__ = [
     "diags_array",
     "eye_array",
 ]
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "SP_LT_110": (
+            "statsmodels.compat.scipy:_SP_LT_110",
+            VERSION_FLAG,
+        ),
+        "SP_LT_112": (
+            "statsmodels.compat.scipy:_SP_LT_112",
+            VERSION_FLAG,
+        ),
+        "SP_LT_114": (
+            "statsmodels.compat.scipy:_SP_LT_114",
+            VERSION_FLAG,
+        ),
+        "SP_LT_19": (
+            "statsmodels.compat.scipy:_SP_LT_19",
+            VERSION_FLAG,
+        ),
+    },
+)

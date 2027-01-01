@@ -14,7 +14,8 @@ def test_import_deprecated(monkeypatch):
     for name in list(sys.modules):
         if name == PACKAGE or name.startswith(PACKAGE + "."):
             monkeypatch.delitem(sys.modules, name)
-    monkeypatch.delattr(statsmodels.tools, "validation", raising=False)
+    # delitem, as delattr would import the package through statsmodels.tools
+    monkeypatch.delitem(vars(statsmodels.tools), "validation", raising=False)
     line = sys._getframe().f_lineno + 2
     with pytest.warns(FutureWarning) as record:
         import statsmodels.tools.validation.decorators as module

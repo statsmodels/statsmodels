@@ -10,6 +10,7 @@ import warnings
 
 import numpy as np
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.discrete._diagnostics_count import (
     plot_probs,
     test_chisquare_prob,
@@ -346,3 +347,14 @@ class PoissonDiagnostic(CountDiagnostic):
                 res = test_poisson_zeroinflation_jh(self.results, exog_infl=exog_infl)
 
         return res
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "test_chisquare_binning": (
+            "statsmodels.stats.diagnostic_gen:test_chisquare_binning"
+        ),
+    },
+)

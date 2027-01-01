@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 from scipy import integrate, optimize, special
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.tools._decorators import cache_readonly
@@ -1431,3 +1432,14 @@ def kdensityfft(
         # retgrid=False rather than being None-filled.
         return KDEResult(f, grid, bw)
     return f, bw
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "forrt": "statsmodels.nonparametric.kdetools:forrt",
+        "revrt": "statsmodels.nonparametric.kdetools:revrt",
+        "silverman_transform": "statsmodels.nonparametric.kdetools:silverman_transform",
+    },
+)

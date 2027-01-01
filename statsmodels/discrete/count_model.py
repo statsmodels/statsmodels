@@ -9,6 +9,7 @@ import warnings
 
 import numpy as np
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
@@ -1633,4 +1634,13 @@ class L1ZeroInflatedNegativeBinomialResultsWrapper(_DiscreteResultsWrapper):
 
 wrap.populate_wrapper(
     L1ZeroInflatedNegativeBinomialResultsWrapper, L1ZeroInflatedNegativeBinomialResults
+)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "lm": "statsmodels.regression.linear_model",
+    },
 )

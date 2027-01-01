@@ -12,6 +12,7 @@ import numpy as np
 from scipy import optimize
 from scipy.linalg import block_diag
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
@@ -2003,3 +2004,12 @@ class L1HurdleCountResultsWrapper(_DiscreteResultsWrapper):
 
 wrap.populate_wrapper(L1HurdleCountResultsWrapper,
                       L1HurdleCountResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "lm": "statsmodels.regression.linear_model",
+    },
+)

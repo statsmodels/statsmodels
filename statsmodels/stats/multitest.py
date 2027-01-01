@@ -26,6 +26,7 @@ __all__ = [
     "multipletests",
 ]
 
+from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
@@ -1160,3 +1161,15 @@ class NullDistribution:
 
         zval = np.subtract(zscores, self.mean) / self.sd
         return np.exp(-0.5 * zval**2 - np.log(self.sd) - 0.5 * np.log(2 * np.pi))
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "SP_LT_112": (
+            "statsmodels.compat.scipy:_SP_LT_112",
+            VERSION_FLAG,
+        ),
+    },
+)

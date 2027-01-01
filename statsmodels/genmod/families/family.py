@@ -15,6 +15,7 @@ import warnings
 import numpy as np
 from scipy import special, stats
 
+from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
 from statsmodels.tools._validation import array_like
 from statsmodels.tools.sm_exceptions import (
     ValueWarning,
@@ -2211,3 +2212,15 @@ class Tweedie(Family):
             ) / scale**0.5
         resid *= np.sqrt(var_weights)
         return resid
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "SP_LT_114": (
+            "statsmodels.compat.scipy:_SP_LT_114",
+            VERSION_FLAG,
+        ),
+    },
+)

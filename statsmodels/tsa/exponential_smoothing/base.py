@@ -2,6 +2,7 @@
 import numpy as np
 import pandas as pd
 
+from statsmodels._deprecated_names import NO_PUBLIC_VALIDATION, deprecated_getattr
 from statsmodels.base.data import PandasData
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tsa.base.mlemodel import _MLEModelBase, _MLEResultsBase
@@ -378,3 +379,28 @@ class StateSpaceMLEResults(_MLEResultsBase):
             summary.add_extra_txt(etext)
 
         return summary
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "PrecisionWarning": "statsmodels.tools.sm_exceptions:PrecisionWarning",
+        "aic": "statsmodels.tools.eval_measures:aic",
+        "aicc": "statsmodels.tools.eval_measures:aicc",
+        "approx_fprime": "statsmodels.tools.numdiff:approx_fprime",
+        "approx_fprime_cs": "statsmodels.tools.numdiff:approx_fprime_cs",
+        "approx_hess_cs": "statsmodels.tools.numdiff:approx_hess_cs",
+        "bic": "statsmodels.tools.eval_measures:bic",
+        "breakvar_heteroskedasticity_test": (
+            "statsmodels.tsa.stattools:breakvar_heteroskedasticity_test"
+        ),
+        "hqic": "statsmodels.tools.eval_measures:hqic",
+        "pinv_extended": "statsmodels.tools.tools:pinv_extended",
+        "string_like": (
+            "statsmodels.tools._validation.validation:string_like",
+            NO_PUBLIC_VALIDATION,
+        ),
+        "tsbase": "statsmodels.tsa.base.tsa_model",
+    },
+)

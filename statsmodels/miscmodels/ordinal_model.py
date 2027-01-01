@@ -14,6 +14,7 @@ import pandas as pd
 from pandas.api.types import CategoricalDtype, is_numeric_dtype
 from scipy import optimize, stats
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.model import (
     GenericLikelihoodModel,
     GenericLikelihoodModelResults,
@@ -1168,3 +1169,12 @@ class OrderedResultsWrapper(lm.RegressionResultsWrapper):
 
 
 wrap.populate_wrapper(OrderedResultsWrapper, OrderedResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "LikelihoodModel": "statsmodels.base.model:LikelihoodModel",
+    },
+)

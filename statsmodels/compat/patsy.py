@@ -1,4 +1,9 @@
+import functools
+
 import numpy as np
+import pandas as pd
+
+from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
 
 
 # Vendored from patsy.mgcv_cubic_splines._get_all_sorted_knots
@@ -40,3 +45,46 @@ def get_all_sorted_knots(x, n_inner_knots):
     inner_knots_q = np.linspace(0, 100, n_inner_knots + 2)[1:-1]
     inner_knots = np.percentile(x, inner_knots_q)
     return np.unique(np.concatenate(([lower_bound, upper_bound], inner_knots)))
+
+
+def _monkey_patch_cat_dtype():
+    """
+    The monkey_patch_cat_dtype of statsmodels 0.15, deprecated
+
+    Patch patsy to test for a pandas categorical dtype with isinstance.
+    """
+    try:
+        import patsy.util
+    except ImportError:
+        return
+    patsy.util.safe_is_pandas_categorical_dtype = lambda dt: isinstance(
+        dt, pd.CategoricalDtype
+    )
+
+
+@functools.cache
+def _ensure_patsy_compat():
+    """
+    The ensure_patsy_compat of statsmodels 0.15, deprecated
+    """
+    _monkey_patch_cat_dtype()
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "PD_LT_2": (
+            "statsmodels.compat.pandas:_PD_LT_2",
+            VERSION_FLAG,
+        ),
+        "ensure_patsy_compat": (
+            "statsmodels.compat.patsy:_ensure_patsy_compat",
+            "statsmodels no longer patches patsy. Remove the call.",
+        ),
+        "monkey_patch_cat_dtype": (
+            "statsmodels.compat.patsy:_monkey_patch_cat_dtype",
+            "statsmodels no longer patches patsy. Remove the call.",
+        ),
+    },
+)

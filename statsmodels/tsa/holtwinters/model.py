@@ -27,6 +27,7 @@ from scipy.optimize import basinhopping, least_squares, minimize
 from scipy.special import inv_boxcox
 from scipy.stats import boxcox
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.optimizer import _basinhopping_rng
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
@@ -81,6 +82,18 @@ _DEPRECATED = {
 }
 
 
+# Names that statsmodels 0.15 had, deprecated until 0.18
+_removed_name = deprecated_getattr(
+    __name__,
+    {
+        "py_smoothers": (
+            "statsmodels.tsa.holtwinters._smoothers",
+            "It is internal to statsmodels and has no public replacement.",
+        ),
+    },
+)
+
+
 def __getattr__(name):
     if name in _DEPRECATED:
         warnings.warn(
@@ -92,7 +105,7 @@ def __getattr__(name):
             stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _DEPRECATED[name]
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return _removed_name(name)
 
 
 def opt_wrapper(func):

@@ -1,3 +1,4 @@
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels._options import get_option, option_context, set_option
 from statsmodels._version import __version__, __version_tuple__
 
@@ -38,3 +39,10 @@ __all__ = [
     "set_option",
     "test",
 ]
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    submodules=("base", "sandbox"),
+)

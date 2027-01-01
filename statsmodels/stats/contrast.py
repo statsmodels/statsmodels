@@ -7,6 +7,7 @@ import pandas as pd
 from scipy import stats
 from scipy.stats import f as fdist, t as student_t
 
+from statsmodels._deprecated_names import NO_PUBLIC_VALIDATION, deprecated_getattr
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.stats.multitest import multipletests
 from statsmodels.tools._decorators import _returns_python_scalars
@@ -1200,3 +1201,15 @@ def wald_test_noncent_generic(
     else:
         nc = diff / np.sqrt(np.diag(cov_c))
     return nc
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "string_like": (
+            "statsmodels.tools._validation.validation:string_like",
+            NO_PUBLIC_VALIDATION,
+        ),
+    },
+)

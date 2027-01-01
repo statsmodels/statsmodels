@@ -16,6 +16,7 @@ import numpy.linalg as npl
 from numpy.linalg import slogdet
 from pandas import MultiIndex
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
@@ -1567,3 +1568,12 @@ class _SVARFEVD(FEVD):
         fevd = cum / cum.sum(axis=2, keepdims=True)
         # switch to response x horizon x shock
         return fevd.swapaxes(0, 1)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "approx_fprime": "statsmodels.tools.numdiff:approx_fprime",
+    },
+)

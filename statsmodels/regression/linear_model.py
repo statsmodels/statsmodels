@@ -41,6 +41,7 @@ from scipy import optimize, stats
 from scipy.linalg import cho_solve, cholesky, toeplitz
 from scipy.linalg.lapack import get_lapack_funcs
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
@@ -5575,3 +5576,13 @@ class RegressionResultsWrapper(wrap.ResultsWrapper):
 
 
 wrap.populate_wrapper(RegressionResultsWrapper, RegressionResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "ValueWarning": "statsmodels.tools.sm_exceptions:ValueWarning",
+        "pinv_extended": "statsmodels.tools.tools:pinv_extended",
+    },
+)
