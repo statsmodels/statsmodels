@@ -1083,13 +1083,18 @@ def get_prediction(
        ``transform`` and ``row_labels`` are used for every ``which``. They were
        ignored if ``which`` was not "mean" or "linear", and ``summary_frame``
        did not have the row labels of ``exog``.
+
+    .. versionchanged:: 0.16.0
+
+       ``average`` and ``agg_weights`` are used with ``which="linear"``. They
+       were ignored.
     """
     use_endpoint = getattr(self.model, "_use_endpoint", True)
     # the mean of truncated and hurdle models is not the inverse link of one
     # linear predictor
     mean_by_delta = getattr(self.model, "_mean_by_delta", False)
 
-    if which == "linear":
+    if which == "linear" and not average:
         res = get_prediction_linear(
             self,
             exog=exog,
