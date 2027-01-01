@@ -8,6 +8,7 @@ from __future__ import annotations
 from statsmodels.compat.python import lmap
 
 import sys
+import warnings
 
 import numpy as np
 from pandas import DataFrame, MultiIndex, Series, isnull
@@ -17,7 +18,10 @@ from statsmodels.tools._lstsq import numerical_rank
 from statsmodels.tools._validation import match_by_labels, string_like
 from statsmodels.tools._validation.validation import _to_float
 import statsmodels.tools.data as data_util
-from statsmodels.tools.sm_exceptions import MissingDataError
+from statsmodels.tools.sm_exceptions import (
+    MissingDataError,
+    _stacklevel_outside_statsmodels,
+)
 
 # The start of the error for endog and exog with different labels, which was
 # the whole message before they were matched by label
@@ -856,11 +860,29 @@ def _make_exog_names(exog):
     return exog_names
 
 
-def handle_missing(endog, exog=None, missing="none", **kwargs):
-    klass = handle_data_class_factory(endog, exog)
-    missing = string_like(
+def _missing_option(missing):
+    """
+    Check the value of the `missing` argument
+
+    None, which is read as "none", is deprecated.
+    """
+    if missing is None:
+        warnings.warn(
+            "Passing missing=None is deprecated and will raise a TypeError in "
+            "statsmodels 0.18. It is treated as missing='none'. Use "
+            "missing='none' or leave out the argument.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return "none"
+    return string_like(
         missing, "missing", options=("none", "drop", "raise"), lower=False
     )
+
+
+def handle_missing(endog, exog=None, missing="none", **kwargs):
+    klass = handle_data_class_factory(endog, exog)
+    missing = _missing_option(missing)
     if missing == "none":
         ret_dict = dict(endog=endog, exog=exog)
         ret_dict.update(kwargs)
@@ -908,9 +930,7 @@ def handle_data_class_factory(endog, exog):
 
 
 def handle_data(endog, exog, missing="none", hasconst=None, **kwargs):
-    missing = string_like(
-        missing, "missing", options=("none", "drop", "raise"), lower=False
-    )
+    missing = _missing_option(missing)
 
     # Convert Polars objects to pandas
     endog = data_util._to_pandas(endog)

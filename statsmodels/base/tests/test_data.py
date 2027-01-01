@@ -19,6 +19,7 @@ import pytest
 from statsmodels import option_context
 from statsmodels.base import data as sm_data
 from statsmodels.datasets import macrodata
+from statsmodels.discrete.count_model import ZeroInflatedPoisson
 from statsmodels.discrete.discrete_model import Logit
 from statsmodels.formula import handle_formula_data, options as formula_options
 from statsmodels.genmod import families
@@ -27,6 +28,7 @@ from statsmodels.miscmodels.ordinal_model import OrderedModel
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning, MissingDataError
+from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 
 
@@ -1136,13 +1138,48 @@ def test_handle_data_errors():
         sm_data.handle_missing(rng.standard_normal(5), missing="omit")
 
 
-@pytest.mark.parametrize("missing", [None, 1, b"drop"])
+@pytest.mark.parametrize("missing", [1, b"drop"])
 def test_missing_not_a_string(missing):
     x = np.arange(5.0)
     with pytest.raises(TypeError, match="missing must be a string"):
         sm_data.handle_data(x, x, missing=missing)
     with pytest.raises(TypeError, match="missing must be a string"):
         sm_data.handle_missing(x, missing=missing)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        lambda y, x, missing: OLS(y, x, missing=missing),
+        lambda y, x, missing: SARIMAX(y, x, missing=missing),
+        lambda y, x, missing: ARIMA(y, x[:, 1], order=(1, 0, 0), missing=missing),
+        lambda y, x, missing: ZeroInflatedPoisson(
+            (y > 0).astype(float), x, exog_infl=x, missing=missing
+        ),
+    ],
+    ids=["OLS", "SARIMAX", "ARIMA", "ZeroInflatedPoisson"],
+)
+def test_missing_none_is_deprecated(model):
+    # None was accepted in statsmodels 0.15, sktime passes it by default
+    rng = np.random.default_rng(12505)
+    x = np.column_stack((np.ones(50), rng.standard_normal(50)))
+    y = x.sum(1) + rng.standard_normal(50)
+    expected = model(y, x, "none")
+    with pytest.warns(FutureWarning, match="missing=None is deprecated") as record:
+        result = model(y, x, None)
+    assert {w.filename for w in record} == {__file__}
+    assert_allclose(result.endog, expected.endog, rtol=1e-15)
+    assert_allclose(np.asarray(result.exog), np.asarray(expected.exog), rtol=1e-15)
+
+
+def test_missing_none_keeps_missing_rows():
+    y = np.array([1.0, np.nan, 3.0, 4.0])
+    x = np.ones((4, 1))
+    for func in (sm_data.handle_data, sm_data.handle_missing):
+        with pytest.warns(FutureWarning, match="missing=None is deprecated"):
+            result = func(y, x, missing=None)
+        endog = result[0]["endog"] if isinstance(result, tuple) else result.endog
+        assert_equal(endog, y)
 
 
 def test_data_class_factory_patsy():

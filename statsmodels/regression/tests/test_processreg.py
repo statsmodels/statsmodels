@@ -1206,7 +1206,17 @@ def test_exog_length_mismatch(missing):
         ProcessMLE(**arrays, missing=missing)
 
 
-@pytest.mark.parametrize("missing", [None, 1, b"drop"])
+def test_missing_none_is_deprecated():
+    arrays = _missing_arrays(1, False)
+    expected = ProcessMLE(**arrays, missing="none")
+    with pytest.warns(FutureWarning, match="missing=None is deprecated") as record:
+        model = ProcessMLE(**arrays, missing=None)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert_allclose(model.endog, expected.endog, rtol=1e-15)
+
+
+@pytest.mark.parametrize("missing", [1, b"drop"])
 def test_missing_not_a_string_raises(missing):
     arrays = _missing_arrays(1, False)
     with pytest.raises(TypeError, match="missing must be a string"):
