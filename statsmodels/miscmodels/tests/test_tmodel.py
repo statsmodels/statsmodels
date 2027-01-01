@@ -192,6 +192,50 @@ class TestTModel(CheckTLinearModelMixin):
         assert_allclose(mod.loglike(params), llobs.sum(), rtol=1e-12)
 
 
+def _tlinear_hessian(params, endog, exog):
+    # analytic Hessian of the log-likelihood of TLinearModel
+    beta, df, scale = params[:-2], params[-2], params[-1]
+    resid = endog - exog @ beta
+    res2 = resid**2
+    den = df * scale**2 + res2
+    k = exog.shape[1]
+    hess = np.zeros((k + 2, k + 2))
+    weights = (df + 1) * (res2 - df * scale**2) / den**2
+    hess[:k, :k] = (exog.T * weights) @ exog
+    hess[:k, k] = exog.T @ (resid * (res2 - scale**2) / den**2)
+    hess[:k, k + 1] = exog.T @ (-2 * (df + 1) * df * scale * resid / den**2)
+    hess[k, k] = np.sum(
+        0.25 * special.polygamma(1, (df + 1) / 2)
+        - 0.25 * special.polygamma(1, df / 2)
+        + 0.5 / df**2
+        + res2 / (2 * df * den)
+        + res2 / 2 * (df * den - (df + 1) * (den + df * scale**2)) / (df * den) ** 2
+    )
+    hess[k, k + 1] = np.sum(res2 * (res2 - scale**2) / (scale * den**2))
+    hess[k + 1, k + 1] = np.sum(
+        1 / scale**2 - (df + 1) * res2 * (3 * df * scale**2 + res2) / (scale * den) ** 2
+    )
+    return np.triu(hess) + np.triu(hess, 1).T
+
+
+@pytest.mark.filterwarnings("ignore:Maximum Likelihood optimization failed")
+@pytest.mark.parametrize("method", ["newton", "bfgs"])
+def test_bse_regressor_large_values(method):
+    # The standard errors were wrong for a regressor in dollars
+    rng = np.random.default_rng(20261231)
+    nobs = 800
+    wealth = rng.lognormal(12, 1, nobs)
+    age = rng.uniform(20, 70, nobs)
+    endog = 1 + 1e-5 * wealth + 0.02 * age + rng.standard_t(5, nobs)
+    exog = np.column_stack((np.ones(nobs), wealth, age))
+    res = TLinearModel(endog, exog).fit(method=method, disp=False)
+    hess = _tlinear_hessian(res.params, endog, exog)
+    # scale to a unit diagonal, the units of the parameters differ
+    d = np.sqrt(np.abs(np.diag(hess)))
+    cov = np.linalg.inv(-hess / np.outer(d, d)) / np.outer(d, d)
+    assert_allclose(res.bse, np.sqrt(np.diag(cov)), rtol=1e-4)
+
+
 class TestTModelFixed:
 
     @classmethod
