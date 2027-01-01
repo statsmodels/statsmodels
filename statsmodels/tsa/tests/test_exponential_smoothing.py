@@ -3777,6 +3777,31 @@ def test_dynamic_date_before_start():
     pd.testing.assert_index_equal(predict.index, forecast.index[5:])
 
 
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize(
+    "start, dynamic",
+    # The dynamic observations are 40, the first after the sample, and 41
+    [(42, -2), (42, -1), (45, "2003-05-01")],
+    ids=["first", "second", "date"],
+)
+def test_dynamic_before_start_after_sample_deprecated(use_pandas, start, dynamic):
+    # The forecasts after the sample do not depend on a dynamic observation
+    # that is also after the sample
+    if isinstance(dynamic, str) and not use_pandas:
+        pytest.skip("a date needs a date index")
+    res = _dynamic_results(use_pandas)
+    expected = res.forecast(50 - 40)[start - 40 : 48 - 40]
+    match = "A dynamic before start is deprecated"
+    with pytest.warns(FutureWarning, match=match):
+        pred = res.predict(start=start, end=47, dynamic=dynamic)
+    assert_allclose(pred, expected, rtol=1e-13)
+    with pytest.warns(FutureWarning, match=match):
+        predicted_mean = res.get_prediction(
+            start=start, end=47, dynamic=dynamic
+        ).predicted_mean
+    assert_allclose(predicted_mean, expected, rtol=1e-13)
+
+
 @pytest.mark.parametrize("how", ["fix_params", "fit_constrained"])
 @pytest.mark.parametrize("user_bounds", [False, True])
 def test_fit_after_fit_with_fixed_params(oildata, how, user_bounds):
