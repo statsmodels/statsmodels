@@ -771,7 +771,8 @@ class PandasData(ModelData):
         # May be zero-dim, for example in the case of forecast one step in tsa
         if squeezed.ndim < 2:
             # a Series of a 0-d array has dtype object
-            out = Series(np.atleast_1d(squeezed))
+            name = getattr(squeezed, "name", None)
+            out = Series(np.atleast_1d(squeezed), name=name)
         else:
             out = DataFrame(result)
             out.columns = self.ynames
