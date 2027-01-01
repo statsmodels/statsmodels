@@ -1,0 +1,5 @@
+- The prediction interval of a new observation from ``get_prediction`` of a
+  ``QuantReg`` result (``obs_ci_lower``, ``obs_ci_upper`` and ``se_obs``) is
+  now NaN. It assumed that the variance of the errors is 1, so it was wrong
+  and depended on the units of endog. Quantile regressions for ``alpha / 2``
+  and ``1 - alpha / 2`` estimate the limits of such an interval. :pr:`12795`
