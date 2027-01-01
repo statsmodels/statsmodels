@@ -1389,6 +1389,13 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             parameters after the 20 iterations, of the default or of the
             others. This is not done with `search_reps` or ``em_iter=0``.
 
+            The regimes by the order of the residuals are also tried with
+            equal transition probabilities and 50 EM iterations, for regimes
+            that only last for one or two periods. The optimizer runs from the
+            parameters after the iterations, and, if the default has a larger
+            log-likelihood after 20 EM iterations than the results of the
+            other runs, from these parameters as well.
+
             .. versionchanged:: 0.16.0
 
                Before, only Model.start_params was used, from which the
@@ -1542,9 +1549,9 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
 
         # The EM algorithm and the optimizer find a local maximum, so try
         # other start parameters as well as the default
-        starts = [start_params]
+        starts = [(start_params, em_iter, np.inf)]
         if default_start and em_iter and not search_reps:
-            starts = self._default_starts(start_params)
+            starts = self._default_starts(start_params, em_iter)
 
         optimizer_kwds = dict(
             method=method,
@@ -1555,11 +1562,12 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             **kwargs,
         )
         if len(starts) == 1:
+            start_params, em_iter, _ = starts[0]
             mlefit = self._fit_start(
-                starts[0], transformed, em_iter, **optimizer_kwds
+                start_params, transformed, em_iter, **optimizer_kwds
             )
         else:
-            mlefit = self._fit_best(starts, em_iter, **optimizer_kwds)
+            mlefit = self._fit_best(starts, **optimizer_kwds)
 
         # Just return the fitted parameters if requested
         if return_params:
@@ -1615,16 +1623,19 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         # Maximum likelihood estimation by scoring
         return super().fit(start_params, fargs=(False,), skip_hessian=True, **kwargs)
 
-    def _fit_best(self, starts, em_iter, **kwargs):
+    def _fit_best(self, starts, **kwargs):
         """
-        The best of the fits from several (constrained) start parameters
+        The best of the fits from the starts of `_default_starts`
 
         The result of the first one, the default, is returned unless another
         has a log-likelihood that is more than 0.01 larger. Only the warnings
         of the returned fit are issued.
         """
         best_llf = best_fit = best_warnings = None
-        for start_params in starts:
+        for start_params, em_iter, start_llf in starts:
+            if best_fit is not None and start_llf <= best_llf + 0.01:
+                # The optimizer already found a better solution
+                continue
             try:
                 with warnings.catch_warnings(record=True) as caught:
                     warnings.simplefilter("always")
@@ -1884,7 +1895,7 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         """
         return []
 
-    def _default_starts(self, start_params):
+    def _default_starts(self, start_params, em_iter):
         """
         The start parameters from which `fit` runs the optimizer by default
 
@@ -1892,52 +1903,72 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         ----------
         start_params : ndarray
             The (constrained) default start parameters.
+        em_iter : int
+            The number of EM iterations of `fit`.
 
         Returns
         -------
-        list of ndarray
-            `start_params`, and the parameters of one of `_start_regimes` if
-            their log-likelihood after 20 EM iterations is more than 0.1
-            larger. With time-varying transition probabilities, for which fit
-            does not run the EM algorithm, the second entry has the parameters
-            after the iterations, of `start_params` if the others are not
-            better. `start_params` is left out if its EM iterations fail.
-        """
-        candidates = self._start_regimes()
-        if not candidates:
-            return [start_params]
+        list of tuple
+            The start parameters, the number of EM iterations to run from
+            them, and the log-likelihood that the results of the previous
+            ones must not reach for them to be used.
 
-        other, other_llf, default_fails = None, -np.inf, True
+            The first is `start_params`, unless its EM iterations fail. The
+            second has the parameters after the EM iterations from the one of
+            `_start_regimes`, if any, whose log-likelihood is then the largest
+            and more than 0.1 above that of `start_params`. The last has the
+            parameters after the iterations from `start_params`, and is only
+            used without a second one with time-varying transition
+            probabilities, for which `fit` does not run the EM algorithm.
+        """
+        regimes = self._start_regimes()
+        if not regimes:
+            return [(start_params, em_iter, np.inf)]
+
+        # The regimes, whether to use the transition probabilities of
+        # start_params, which are equal, and the number of EM iterations.
+        # Regimes that last for one or two observations are found from equal
+        # probabilities, but this takes more iterations.
+        candidates = [(each, False, 20) for each in regimes]
+        if not self.tvtp:
+            candidates.append((regimes[0], True, 50))
+        transition = self.parameters["regime_transition"]
+
+        default = other = None
+        other_llf = -np.inf
         with warnings.catch_warnings():
             # The EM steps of fit warn again
             warnings.simplefilter("ignore")
-            for regimes in [None, *candidates]:
+            for each, equal, maxiter in [(None, False, 20), *candidates]:
                 try:
-                    if regimes is None:
+                    if each is None:
                         params = start_params
                     else:
-                        params = self._start_params_from_regimes(regimes)
-                    em_params = self._fit_em(params, maxiter=20, tolerance=0)
+                        params = self._start_params_from_regimes(each)
+                    if equal:
+                        params[transition] = start_params[transition]
+                    em_params = self._fit_em(params, maxiter=maxiter, tolerance=0)
                     if not self._em_params_usable(em_params):
-                        if regimes is None:
+                        if each is None:
                             # fit starts the optimizer at the default
-                            return [start_params]
+                            return [(start_params, em_iter, np.inf)]
                         continue
                     llf = self.loglike(em_params)
                 except (ValueError, np.linalg.LinAlgError):
                     continue
-                if regimes is None:
-                    default_fails = False
+                if each is None:
+                    default = (em_params, 0, np.inf if self.tvtp else llf)
                     other_llf = llf + 0.1
-                    if self.tvtp:
-                        other = em_params
                 elif llf > other_llf:
-                    other = em_params if self.tvtp else params
+                    other = (em_params, 0, np.inf)
                     other_llf = llf
 
-        if other is None:
-            return [start_params]
-        return [other] if default_fails else [start_params, other]
+        starts = [(start_params, em_iter, np.inf), other, default]
+        if default is None and other is not None:
+            starts = starts[1:]
+        elif self.tvtp and other is not None:
+            starts = starts[:2]
+        return [start for start in starts if start is not None]
 
     @property
     def start_params(self):
