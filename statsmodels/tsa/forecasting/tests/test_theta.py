@@ -9,13 +9,14 @@ import pandas as pd
 import pytest
 from scipy import stats
 
-from statsmodels.datasets import macrodata
+from statsmodels.datasets import macrodata, nile
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tsa.forecasting.theta import ThetaModel
 from statsmodels.tsa.seasonal import seasonal_decompose
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 from statsmodels.tsa.stattools import acf
 from statsmodels.tsa.tests._contract import series_forms
+from statsmodels.tsa.tests.results.results_theta_stl import AUSTOURISTS, BEER, THETA
 
 SMOKE_PARAMS = list(product(["array", "dataframe", "series"], [True, False]))
 SMOKE_IDS = [f"type: {typ}, exponential: {exp}" for typ, exp in SMOKE_PARAMS]
@@ -206,13 +207,40 @@ def test_plot_predict(close_figures):
 
 
 def test_theta_invalid_period_raises():
-    # periods below 2 previously slipped past validation: negative periods
+    # periods below 1 previously slipped past validation: negative periods
     # passed the seasonality test silently and were treated as non-seasonal
     y = np.arange(1.0, 25.0)
-    with pytest.raises(ValueError, match="period must be >= 2"):
+    with pytest.raises(ValueError, match="period must be >= 1"):
         ThetaModel(y, period=-3)
-    with pytest.raises(ValueError, match="period must be >= 2"):
-        ThetaModel(y, period=1)
+    with pytest.raises(ValueError, match="period must be >= 1"):
+        ThetaModel(y, period=0)
+
+
+@pytest.mark.parametrize("method", ["auto", "additive", "multiplicative"])
+@pytest.mark.parametrize("use_test", [True, False])
+def test_theta_period_one(method, use_test):
+    # no seasonality: the forecasts are those without deseasonalization. The
+    # random walk has a lag 1 autocorrelation that passes the test.
+    rng = np.random.default_rng(10309)
+    y = pd.Series(100.0 + np.cumsum(rng.standard_normal(100)))
+    expected = ThetaModel(y, period=1, deseasonalize=False).fit()
+    res = ThetaModel(y, period=1, method=method, use_test=use_test).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.forecast(8), expected.forecast(8), rtol=1e-12)
+    assert_allclose(
+        res.prediction_intervals(8), expected.prediction_intervals(8), rtol=1e-12
+    )
+
+
+def test_theta_annual_index():
+    # the period of annual data, taken from the index, is 1
+    index = pd.date_range("1920-01-01", periods=100, freq="YE")
+    rng = np.random.default_rng(10309)
+    y = pd.Series(100.0 + np.cumsum(rng.standard_normal(100)), index=index)
+    expected = ThetaModel(y, deseasonalize=False).fit()
+    res = ThetaModel(y).fit()
+    assert res.model.period == 1
+    assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-12)
 
 
 def test_period_from_inferred_freq():
@@ -730,3 +758,82 @@ def test_sigma2_is_python_float(use_mle):
     y = np.random.default_rng(0).normal(size=60).cumsum() + 50
     res = ThetaModel(y, period=4, deseasonalize=False).fit(use_mle=use_mle)
     assert type(res.sigma2) is float
+
+
+def _fit_r_series(name, method, use_mle=False):
+    endog = {
+        "nile": nile.load_pandas().data["volume"],
+        "austourists": AUSTOURISTS,
+        "beer": BEER,
+    }[name]
+    mod = ThetaModel(
+        np.asarray(endog, dtype=float),
+        period=4,
+        deseasonalize=method != "none",
+        use_test=False,
+        method="auto" if method == "none" else method,
+    )
+    return mod.fit(use_mle=use_mle)
+
+
+@pytest.mark.parametrize(("name", "method"), list(THETA))
+def test_forecast_vs_r(name, method):
+    # R's forecast::forecast.theta_model (theta = 2) and forecTheta::otm (other
+    # theta). thetaf estimates the initial level of the SES, but ThetaModel
+    # sets it to the first observation, so the R script does this too.
+    expected = THETA[(name, method)]
+    res = _fit_r_series(name, method)
+    # The optimizer limits the precision of alpha
+    assert_allclose(res.params["alpha"], expected["alpha"], rtol=2e-5)
+    assert_allclose(res.params["b0"], expected["b0"], rtol=1e-9)
+    assert_allclose(res.forecast(8), expected["forecast"], rtol=2e-6)
+    for theta in (1.5, 4):
+        assert_allclose(res.forecast(8, theta=theta), expected[theta], rtol=2e-6)
+
+
+@pytest.mark.parametrize(("name", "method"), list(THETA))
+def test_prediction_intervals_vs_r(name, method):
+    # R uses the residual variance of the SES. The script replaces it by the ML
+    # estimate from the ARIMA(0,1,1) with drift that sigma2 is defined as.
+    expected = THETA[(name, method)]
+    res = _fit_r_series(name, method)
+    pi = res.prediction_intervals(8, alpha=0.1)
+    half_width = (pi["upper"] - pi["lower"]) / 2
+    r_half_width = np.asarray(expected["half_width"])
+    if method == "multiplicative":
+        # statsmodels also scales the noise of the deseasonalized series by
+        # the seasonal factors, R only scales the forecasts
+        r_half_width = r_half_width * res.forecast_components(8)["seasonal"]
+    # SARIMAX has an approximate diffuse initialization, R an exact one. The
+    # MA root of austourists is on the unit circle if it is not deseasonalized,
+    # where the likelihood is flat and the optimizer can stop early
+    rtol = 5e-4 if (name, method) == ("austourists", "none") else 1e-4
+    assert_allclose(half_width, r_half_width, rtol=rtol)
+    assert_allclose(res.sigma2, expected["mle"][2], rtol=2 * rtol)
+
+
+# The estimate of alpha is on the bound of 0 for austourists if it is not
+# deseasonalized
+@pytest.mark.parametrize(
+    ("name", "method"), [key for key in THETA if key != ("austourists", "none")]
+)
+def test_mle_vs_r(name, method):
+    # stats::arima with order (0, 1, 1) and a drift
+    b0, alpha, sigma2 = THETA[(name, method)]["mle"]
+    res = _fit_r_series(name, method, use_mle=True)
+    # The standard error of b0 is about sigma alpha / sqrt(nobs)
+    b0_se = np.sqrt(sigma2 / res.model.endog_orig.shape[0]) * alpha
+    assert_allclose(res.params["b0"], b0, atol=0.02 * b0_se)
+    assert_allclose(res.params["alpha"], alpha, rtol=5e-4)
+    assert_allclose(res.sigma2, sigma2, rtol=1e-4)
+
+
+@pytest.mark.parametrize("difference", [False, True])
+@pytest.mark.parametrize("period", [10, 12])
+def test_theta_period_longer_than_data(period, difference):
+    # the seasonality test is not passed, so the data are not deseasonalized
+    rng = np.random.default_rng(10317)
+    y = rng.standard_normal(10)
+    res = ThetaModel(y, period=period, difference=difference).fit()
+    expected = ThetaModel(y, period=period, deseasonalize=False).fit()
+    assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-12)

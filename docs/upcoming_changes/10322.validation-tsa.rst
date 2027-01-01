@@ -1,0 +1,3 @@
+- ``VAR.fit`` raises a ``ValueError`` that lists the accepted criteria for an
+  unknown ``ic``, including one in upper case such as ``"AIC"``. It raised a
+  ``TypeError`` from building that message. :pr:`10322`

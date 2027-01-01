@@ -1,0 +1,6 @@
+- ``predict(which="prob")`` of ``NegativeBinomial`` and ``NegativeBinomialP``
+  returned a probability of 1 for a count of zero and 0 for every other count
+  if the dispersion parameter ``alpha`` was very small, for example after a fit
+  with ``method="powell"``, and was inaccurate for ``alpha`` below about 1e-10.
+  The probabilities are now accurate close to the Poisson limit.
+  :issue:`12531`, :pr:`12834`

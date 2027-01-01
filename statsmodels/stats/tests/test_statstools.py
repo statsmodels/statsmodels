@@ -8,16 +8,19 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels.datasets import macrodata
 from statsmodels.stats._adnorm import anderson_statistic, normal_ad
 from statsmodels.stats.stattools import (
     _medcouple_1d,
     durbin_watson,
+    expected_robust_kurtosis,
     jarque_bera,
     medcouple,
     omni_normtest,
     robust_kurtosis,
     robust_skewness,
 )
+from statsmodels.stats.tests.results.results_diagnostics import r_values
 from statsmodels.tools.sm_exceptions import ValueWarning
 
 # a random array, rounded to 4 decimals
@@ -770,3 +773,26 @@ def test_robust_kurtosis_axis_column_row(shape, axis):
     # kr1 is the excess kurtosis of each slice
     excess = stats.kurtosis(slices, axis=1, fisher=True)
     assert_allclose(kr[0], excess.reshape(out_shape), rtol=1e-12)
+
+
+def test_robust_skewness_kurtosis_r():
+    # sk2 and kr2 are the measures of Bowley and Moors in R sn::fournum, the
+    # others are computed in R from the definitions in Kim and White (2004)
+    d = macrodata.load_pandas().data
+    ginv = 400 * np.diff(np.log(d["realinv"].to_numpy()))
+    sk = r_values("robust_skewness")
+    expected = [sk[name][0] for name in ("sk2", "sk3", "sk4")]
+    assert_allclose(robust_skewness(ginv)[1:], expected, rtol=1e-10)
+
+    ref = {name: value[0] for name, value in r_values("robust_kurtosis").items()}
+    for kwds, kr3, kr4 in (
+        ({}, "kr3 5 50", "kr4 2.5 25"),
+        ({"ab": (10, 40), "dg": (10, 40)}, "kr3 10 40", "kr4 10 40"),
+    ):
+        names = ("kr2", kr3, kr4)
+        expected = np.array([ref[name] for name in names])
+        normal = np.array([ref[f"normal {name}"] for name in names])
+        actual = robust_kurtosis(ginv, excess=False, **kwds)[1:]
+        assert_allclose(actual, expected, rtol=1e-10)
+        assert_allclose(robust_kurtosis(ginv, **kwds)[1:], expected - normal, rtol=1e-9)
+        assert_allclose(expected_robust_kurtosis(**kwds)[1:], normal, rtol=1e-10)

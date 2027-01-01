@@ -603,6 +603,9 @@ class SurvfuncRight:
     https://arxiv.org/pdf/math/0409180.pdf
     """
 
+    # the value for objects pickled by statsmodels 0.15, which lack it
+    freq_weights = None
+
     def __init__(self, time, status, entry=None, title=None,
                  freq_weights=None, exog=None, bw_factor=1., *,
                  kernel="sum"):

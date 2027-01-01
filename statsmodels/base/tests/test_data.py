@@ -18,13 +18,19 @@ import pytest
 
 from statsmodels import option_context
 from statsmodels.base import data as sm_data
+from statsmodels.datasets import macrodata
 from statsmodels.discrete.discrete_model import Logit
 from statsmodels.formula import handle_formula_data, options as formula_options
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
+from statsmodels.miscmodels.ordinal_model import OrderedModel
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools.sm_exceptions import LabelMatchingWarning, MissingDataError
+from statsmodels.tools.sm_exceptions import (
+    LabelMatchingWarning,
+    MissingDataError,
+    ValueWarning,
+)
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 
 
@@ -398,7 +404,9 @@ def test_alignment():
 
     # exog has the default index 0, ..., n - 1, which is paired by position
     # with the index of endog and gets its labels
-    res = OLS(endog, exog).fit()
+    # the index of endog is 1, ..., n, so a shift is likely
+    with pytest.warns(ValueWarning, match="the index of endog is 1, ..., 202"):
+        res = OLS(endog, exog).fit()
     assert res.fittedvalues.index.equals(endog.index)
     expected = OLS(endog.to_numpy(), exog.to_numpy()).fit()
     assert_allclose(res.params, expected.params, rtol=1e-10)
@@ -1175,6 +1183,64 @@ def test_data_class_factory_formulaic():
     assert data.xnames == ["Intercept", "x"]
 
 
+@pytest.mark.parametrize("units", [1, 1e9, 1e14])
+def test_implicit_constant_units_r_reference(units):
+    # R 4.6.2: summary(lm(infl ~ 0 + realgdp + unemp)) on macrodata, the same
+    # for realgdp in billions and in dollars. There is no constant, and with
+    # realgdp in dollars a column of ones was not seen by the rank of exog
+    data = macrodata.load_pandas().data
+    exog = data[["realgdp", "unemp"]] * [units, 1]
+    res = OLS(data["infl"], exog).fit()
+    assert res.k_constant == 0
+    assert res.df_model == 2
+    assert_allclose(res.rsquared, 0.57959133387529, rtol=1e-10)
+    assert_allclose(res.rsquared_adj, 0.575408163068079, rtol=1e-10)
+    assert_allclose(res.fvalue, 138.553112121594, rtol=1e-10)
+
+
+def test_ordered_model_no_implicit_constant_large_units():
+    # OrderedModel raised "There should not be a constant in the model"
+    data = macrodata.load_pandas().data
+    exog = data[["realgdp", "unemp"]] * [1e9, 1]
+    endog = np.digitize(data["infl"], data["infl"].quantile([0.3, 0.7]))
+    mod = OrderedModel(endog, exog, distr="logit")
+    assert mod.k_constant == 0
+
+
+@pytest.mark.parametrize(
+    "columns, k_constant",
+    [
+        (["d0", "d1", "large"], 1),
+        (["large", "rest"], 1),
+        (["share0", "share1"], 1),
+        (["zero", "d0", "d1"], 1),
+        (["d0", "large"], 0),
+        (["d0", "d0", "large"], 0),
+        (["large", "large"], 0),
+        (["zero", "large"], 0),
+    ],
+)
+def test_implicit_constant_scaled_columns(columns, k_constant):
+    # a constant spanned by the columns is found, also next to large values
+    # and with collinear columns
+    rng = np.random.default_rng(20261231)
+    large = 1e13 * rng.uniform(1, 2, 100)
+    d0 = (np.arange(100) % 3 == 0).astype(float)
+    share = rng.uniform(size=100)
+    data = {
+        "d0": d0,
+        "d1": 1 - d0,
+        "large": large,
+        "rest": 3e13 - large,
+        "share0": share,
+        "share1": 1 - share,
+        "zero": np.zeros(100),
+    }
+    exog = np.column_stack([data[name] for name in columns])
+    model_data = sm_data.handle_data(rng.standard_normal(100), exog)
+    assert model_data.k_constant == k_constant
+
+
 @pytest.mark.parametrize(
     "const_values, k_constant, const_idx",
     [([2.0, 3.0], 1, 1), ([0.0, 3.0], 1, 2), ([0.0, 0.0], 0, None)],
@@ -1847,6 +1913,60 @@ def test_endog_exog_default_index(model, default):
         assert_allclose(res.params, expected.params, rtol=1e-10)
     assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-10)
     assert list(res.fittedvalues.index) == list(labels)
+
+
+@pytest.mark.parametrize("start", [1, 5])
+@pytest.mark.parametrize("default", ["endog", "exog"])
+@pytest.mark.parametrize("model", list(LABELLED_MODELS))
+def test_endog_exog_shifted_index_warns(model, default, start):
+    # paired by position as with other labels, but probably a mistake
+    fit = LABELLED_MODELS[model]
+    endog, exog, _ = _labelled_endog_exog()
+    endog, exog = endog.reset_index(drop=True), exog.reset_index(drop=True)
+    expected = fit(endog, exog)
+    index = pd.RangeIndex(start, start + len(endog))
+    other = "exog" if default == "endog" else "endog"
+    if other == "exog":
+        exog = exog.set_axis(index)
+    else:
+        endog = endog.set_axis(index)
+    match = f"the index of {other} is {start}, ..., {index[-1]}"
+    with pytest.warns(ValueWarning, match=match) as record:
+        res = fit(endog, exog)
+    assert {w.filename for w in record} == {__file__}
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert list(res.fittedvalues.index) == list(index)
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        lambda n: np.random.default_rng(5).permutation(2 * n)[:n],
+        lambda n: np.delete(np.arange(n + 3), [1, 4, 7]),
+        lambda n: np.arange(n) * 2,
+        lambda n: np.arange(n, 2 * n),
+        lambda n: np.arange(-5, n - 5),
+        lambda n: pd.date_range("2001-01-01", periods=n),
+        lambda n: [f"r{i}" for i in range(n)],
+    ],
+    ids=[
+        "random-subset",
+        "dropped-rows",
+        "every-other",
+        "no-overlap",
+        "negative",
+        "dates",
+        "str",
+    ],
+)
+def test_endog_exog_default_index_no_warning(labels):
+    # pairing by position is usual here, for example after train_test_split
+    # with an exog that a transformer returned without its index
+    endog, exog, _ = _labelled_endog_exog()
+    endog = endog.set_axis(pd.Index(labels(len(endog))))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        OLS(endog, exog.reset_index(drop=True))
 
 
 @pytest.mark.parametrize("model", ["OLS", "GLM"])

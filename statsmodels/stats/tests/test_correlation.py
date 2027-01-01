@@ -9,6 +9,8 @@ from statsmodels.stats.correlation_tools import (
 )
 from statsmodels.tools.sm_exceptions import SpecificationWarning
 
+from .results.results_covariance_tools import data as data_cov, results_r
+
 
 def _kernel_data():
     # three independent copies of a 2-dimensional process at locations 0..3
@@ -234,3 +236,35 @@ def test_kernel_bandwidth_sequence():
         assert_allclose(kernel.call(0.5, loc), expected, rtol=1e-12)
         cv = kernel_covariance(exog, loc3, groups, bw=bw)
         assert_allclose(cv(0.5, 2.0), cv_ref(0.5, 2.0), rtol=1e-12)
+
+
+@pytest.mark.parametrize("case", ["bw", "one_location", "default", "scaled"])
+def test_kernel_covariance_r(case):
+    # R np::npreg, the local constant regression with Gaussian kernel of the
+    # products of all pairs of observations within a group on their locations
+    res = results_r["kernel"]
+    loc = data_cov[["loc1", "loc2"]].to_numpy()
+    point = np.array(res["pt1"]).reshape(2, 2)
+    if case == "one_location":
+        loc, point = loc[:, :1], np.array(res["pt_uni"])
+        bw, name = [res["bw_uni"]], "cov_uni"
+    else:
+        bw, name = {
+            "bw": (res["bw"], "cov1"),
+            "default": (None, "cov_default"),
+            "scaled": (2, "cov_scaled"),
+        }[case]
+    cov = kernel_covariance(data_cov[["y1", "y2"]], loc, data_cov["group"], bw=bw)
+    assert_allclose(cov(*point), res[name], rtol=1e-10)
+
+
+def test_kernel_set_default_bw_r():
+    # R bw.nrd0, 0.9 * min(sd, IQR / 1.34) * nobs**-0.2. statsmodels divides by nobs
+    # and not nobs - 1 in sd, and the IQR by 1.349. The sd is the smaller one for
+    # the first column and the IQR for the second.
+    kernel = GaussianMultivariateKernel()
+    kernel.set_default_bw(data_cov[["loc1", "y2"]].to_numpy())
+    nobs = len(data_cov)
+    factor = [np.sqrt((nobs - 1) / nobs), 1.34 / 1.349]
+    expected = np.array(results_r["kernel"]["nrd0_mixed"]) * factor
+    assert_allclose(kernel.bw, expected, rtol=1e-12)

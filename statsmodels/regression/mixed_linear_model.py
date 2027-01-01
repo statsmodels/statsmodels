@@ -805,6 +805,12 @@ class MixedLM(base.LikelihoodModel):
     # inputs with one row for each observation, see Model._row_inputs
     _row_inputs = ("groups", "exog_re")
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if not hasattr(self.data, "variance_param_names"):
+            # Pickled by statsmodels 0.15, which labels bse_re with them now
+            self.data.variance_param_names = self.data.param_names[self.k_fe :]
+
     def __init__(
         self,
         endog,
@@ -1509,6 +1515,12 @@ class MixedLM(base.LikelihoodModel):
         the covariance of the observations of the unpenalized fit.  If
         method is a Penalty object, see `fit` for the criterion.
 
+        .. versionchanged:: 0.16.0
+
+           A coefficient that is zero in one iteration is updated again in the
+           next ones. It was left at zero, so that the result could miss the
+           minimum, mostly with correlated regressors.
+
         For both, `llf` of the results is the log-likelihood without the
         penalty at the penalized fixed effects and the variances of the
         unpenalized fit, and the standard errors are those of the
@@ -1583,7 +1595,7 @@ class MixedLM(base.LikelihoodModel):
             fe_params_s = fe_params.copy()
             for j in range(self.k_fe):
 
-                if abs(fe_params[j]) < ceps or not fe_free[j]:
+                if not fe_free[j]:
                     continue
 
                 # The residuals
@@ -3518,6 +3530,10 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
     statsmodels.LikelihoodModelResults
 
     """
+
+    # the values for results pickled by statsmodels 0.15, which lack them
+    _fe_nonzero = None
+    _llf_fe_fixed = None
 
     def __init__(self, model, params, cov_params):
 

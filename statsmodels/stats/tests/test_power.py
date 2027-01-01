@@ -1614,6 +1614,55 @@ def test_ttest_sample_size_one_tail_roundtrip(ddof):
     assert_allclose(res, nobs[0, 1], rtol=1e-14)
 
 
+# R stats::pt and uniroot, see results/generate_results_ttest_power_het.R.
+# The columns are diff, nobs, alpha, std_null, std_alternative, ddof and the
+# power for the alternatives larger, smaller and two-sided
+@pytest.mark.parametrize(
+    "args, ddof, expected",
+    [
+        (
+            (0.3, 40, 0.05, 1, 1.5),
+            1,
+            (0.558707502896228, 0.00908207119423687, 0.4755038760222),
+        ),
+        (
+            (0.5, 25, 0.1, 2, 1),
+            2,
+            (0.459462985628209, 8.25235502599497e-07, 0.213309623342325),
+        ),
+        (
+            (-0.4, 60, 0.01, 1, 1.2),
+            1,
+            (3.50540824667345e-06, 0.721738405416345, 0.642754347229252),
+        ),
+    ],
+)
+def test_ttest_power_het_r(args, ddof, expected):
+    power = [
+        smp.ttest_power_het(*args, alternative=alternative, ddof=ddof)
+        for alternative in ("larger", "smaller", "two-sided")
+    ]
+    # atol, the absolute error of the noncentral t distribution in R
+    atol = 1e-6 if PYTHON_IMPL_WASM or SP_LT_115 else 1e-11
+    assert_allclose(power, expected, rtol=1e-10, atol=atol)
+
+
+@pytest.mark.parametrize(
+    "args, ddof, expected",
+    [
+        # equal scales, also power.t.test
+        ((0.5, 0.8, 0.05, 1, 1), 1, 26.1375038059686),
+        ((0.3, 0.9, 0.025, 2, 2), 1, 468.921524198829),
+        ((0.5, 0.8, 0.05, 1, 1.5), 1, 34.875498339529),
+        ((0.4, 0.9, 0.05, 2, 1), 2, 133.10875600751),
+        ((0.8, 0.5, 0.01, 1, 2), 2, 11.5193770200976),
+    ],
+)
+def test_ttest_sample_size_one_tail_r(args, ddof, expected):
+    nobs = smp.ttest_sample_size_one_tail(*args, ddof=ddof)
+    assert_allclose(nobs, expected, rtol=1e-6 if PYTHON_IMPL_WASM or SP_LT_115 else 1e-9)
+
+
 def test_ttest_sample_size_one_tail_small_df():
     # The power for one degree of freedom, nobs = ddof + 1, is 0.4126 for
     # diff = 2 and ddof = 2. It is at least the target power for all sample

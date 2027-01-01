@@ -1,4 +1,5 @@
 from itertools import pairwise
+import json
 from pathlib import Path
 import warnings
 
@@ -1102,3 +1103,59 @@ def test_ml_loadings_are_real():
     x = factors @ load.T + rng.standard_normal((500, 6))
     res = Factor(x, 2, method="ml").fit()
     assert not np.iscomplexobj(res.loadings)
+
+
+def _results_r():
+    # tests/results/generate_results_factor.R
+    path = Path(__file__).resolve().parent / "results" / "results_factor_r.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def mvreg_factor():
+    path = Path(__file__).resolve().parent / "results" / "mvreg.csv"
+    return Factor(pd.read_csv(path).iloc[:, :6], 2)
+
+
+def test_pa_against_psych(mvreg_factor):
+    # R psych::fa(y, 2, fm="pa", rotate="none", SMC=TRUE), run to convergence
+    ref = _results_r()["pa"]
+    res = mvreg_factor.fit(maxiter=10000, tol=1e-13)
+    assert_allclose(res.loadings, ref["loadings"], rtol=1e-9)
+    assert_allclose(res.communality, ref["communality"], rtol=1e-9)
+    # atol for the eigenvalues near 0
+    assert_allclose(res.eigenvals, ref["eigenvals"], rtol=1e-9, atol=1e-11)
+
+
+@pytest.mark.parametrize("rotation", ["none", "oblimin"])
+@pytest.mark.parametrize("method", ["ols", "gls"])
+def test_factor_scoring_ols_gls_r(mvreg_factor, method, rotation):
+    # ols: R lm.fit of each standardized observation on the loadings
+    # gls: R lavaan lavPredict(method="regression"), the regression scores with
+    # the covariance matrix implied by the model instead of the sample one
+    ref = _results_r()["scores"]
+    res = mvreg_factor.fit(maxiter=10000, tol=1e-13)
+    key = method
+    if rotation == "oblimin":
+        key += "_oblimin"
+        res.rotate("oblimin")
+        # rotate stops up to about 2e-5 from the converged rotation, see
+        # _assert_rotation_r: compare the scores at the converged one
+        assert_allclose(res.loadings, ref["loadings_oblimin"], atol=5e-5)
+        assert_allclose(res.rotation_matrix, ref["rotation_oblimin"], atol=5e-5)
+        res.loadings = np.array(ref["loadings_oblimin"])
+        res.rotation_matrix = np.array(ref["rotation_oblimin"])
+    # The scores are O(1); atol for the scores near 0
+    scores = res.factor_scoring(method=method)[:10]
+    assert_allclose(scores, ref[key], rtol=1e-9, atol=1e-10)
+
+
+@pytest.mark.parametrize("method", ["parsimax", "parsimony", "biquartimax"])
+def test_rotate_orthogonal_against_r(method):
+    # R GPArotation parsimax and cfT, without row normalization
+    ref = _results_r()["factor_rotate"][method]
+    res = Factor(corr=_exact_corr(LOAD3), n_factor=3).fit(maxiter=5000, tol=1e-12)
+    res.rotate(method)
+    # tolerance of the rotation algorithm in rotate, see _assert_rotation_r
+    assert_allclose(res.loadings, ref["L"], atol=5e-5)
+    assert_allclose(res.rotation_matrix, ref["T"], atol=5e-5)

@@ -1,0 +1,6 @@
+- ``GLMGam`` fitted with the default PIRLS method computes the hat matrix,
+  ``edf`` and the influence measures with the expected hessian, on which the
+  covariance of the parameters is based. It mixed in the observed hessian, so
+  that ``edf``, ``df_model``, ``scale``, ``bse``, ``gcv`` and ``aic`` were
+  wrong for non-canonical links, for example the log link of the Gamma family.
+  :pr:`12731`

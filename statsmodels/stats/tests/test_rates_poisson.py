@@ -1,5 +1,6 @@
 # we cannot import test_poisson_2indep directly, pytest treats that as test
 import dataclasses
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -124,6 +125,31 @@ def test_rate_poisson_r():
     ci2 = (0.0243357599260795, 0.0604627555786095)
     ci = confint_poisson(count, nobs, method="midp-c")
     assert_allclose(ci[1], ci2[1], rtol=1e-5)
+
+
+@pytest.mark.parametrize("alpha", [0.01, 0.1, 0.2])
+@pytest.mark.parametrize("count, nobs", [(1, 2.5), (15, 400), (60, 1)])
+def test_rate_poisson_sqrt_v_consistency(count, nobs, alpha):
+    # the p-value at a limit of the interval is the level of the interval, for
+    # levels other than 5%
+    ci = confint_poisson(count, nobs, method="sqrt-v", alpha=alpha)
+    for value, alternative in zip(ci, ["larger", "smaller"], strict=True):
+        res = smr.test_poisson(count, nobs, value=value, method="sqrt-v")
+        assert_allclose(res.pvalue, alpha, rtol=1e-10)
+        res = smr.test_poisson(
+            count, nobs, value=value, method="sqrt-v", alternative=alternative
+        )
+        assert_allclose(res.pvalue, alpha / 2, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "value, pvalue_r", [(0.02, 0.025488), (0.03, 0.383560), (0.05, 0.261377)]
+)
+def test_rate_poisson_sqrt_v_midp(value, pvalue_r):
+    # sqrt-v approximates the mid-p test, here computed in R with m = 400 * value,
+    # p = ppois(14, m) + dpois(15, m) / 2 and pvalue = 2 * min(p, 1 - p)
+    res = smr.test_poisson(15, 400, value=value, method="sqrt-v")
+    assert_allclose(res.pvalue, pvalue_r, rtol=0.015)
 
 
 @pytest.mark.parametrize("nobs", [1, 2.5, 400])
@@ -893,25 +919,25 @@ def test_twosample_poisson():
             count1, n1, count2, n2, method="exact-cond", value=1, alternative="larger"
         )
     pv2r = 0.000428  # typo in Gu et al, switched pvalues between C and M
-    assert_allclose(pv2, pv2r, rtol=0, atol=5e-4)
+    assert_allclose(pv2, pv2r, rtol=0, atol=5e-7)
 
     s2, pv2 = smr.test_poisson_2indep(
             count1, n1, count2, n2, method="cond-midp", value=1, alternative="larger"
         )
     pv2r = 0.000310
-    assert_allclose(pv2, pv2r, rtol=0, atol=5e-4)
+    assert_allclose(pv2, pv2r, rtol=0, atol=5e-7)
 
     _, pve1 = etest_poisson_2indep(
         count1, n1, count2, n2, method="score", alternative="larger"
     )
     pve1r = 0.000298
-    assert_allclose(pve1, pve1r, rtol=0, atol=5e-4)
+    assert_allclose(pve1, pve1r, rtol=0, atol=5e-7)
 
     _, pve1 = etest_poisson_2indep(
         count1, n1, count2, n2, method="wald", alternative="larger"
     )
     pve1r = 0.000298
-    assert_allclose(pve1, pve1r, rtol=0, atol=5e-4)
+    assert_allclose(pve1, pve1r, rtol=0, atol=5e-7)
 
     # example2 onesided
     # I don't know why it's only 2.5 decimal agreement, rounding?
@@ -1976,7 +2002,7 @@ def test_power_negbin():
         method_var="score",
         return_results=False,
     )
-    assert_allclose(pow_, pow1, atol=5e-2)
+    assert_allclose(pow_, pow1, atol=5e-5)
 
     # flip nobs ratio
     pow1 = 0.5825763
@@ -1994,7 +2020,7 @@ def test_power_negbin():
         method_var="score",
         return_results=False,
     )
-    assert_allclose(pow_, pow1, atol=5e-2)
+    assert_allclose(pow_, pow1, atol=5e-5)
 
     # corner case poisson
     # > power_NegativeBinomial(n1 = 50, n2=100, mu1 = 0.5, mu2 = 0.3,
@@ -2014,7 +2040,7 @@ def test_power_negbin():
         return_results=False,
     )
 
-    assert_allclose(pow_, pow1, atol=5e-2)
+    assert_allclose(pow_, pow1, atol=5e-5)
 
     pow_p = power_poisson_ratio_2indep(
         rate2,
@@ -2030,7 +2056,7 @@ def test_power_negbin():
         return_results=True,
     )
 
-    assert_allclose(pow_p, pow1, atol=5e-2)
+    assert_allclose(pow_p, pow1, atol=5e-5)
     assert_allclose(pow_p, pow_, rtol=1e-13)
 
     # test one-sided
@@ -2063,7 +2089,7 @@ def test_power_negbin():
         return_results=True,
     )
 
-    assert_allclose(pow_p, pow1, atol=5e-2)
+    assert_allclose(pow_p, pow1, atol=5e-5)
     assert_allclose(pow_p, pow_, rtol=1e-13)
 
     # reverse 2 samples
@@ -2095,7 +2121,7 @@ def test_power_negbin():
         return_results=True,
     )
 
-    assert_allclose(pow_p, pow1, atol=5e-2)
+    assert_allclose(pow_p, pow1, atol=5e-5)
     assert_allclose(pow_p, pow_, rtol=1e-13)
 
 
@@ -4538,3 +4564,236 @@ def test_rates_labels_output():
     )
     assert_allclose(res.statistic, expected.statistic, rtol=1e-13)
     assert isinstance(res.statistic, np.ndarray)
+
+
+# Reference values for tests, intervals and power, see
+# results/generate_results_rates.R for the packages
+_results_dir = Path(__file__).resolve().parent / "results"
+_r_tests = pd.read_csv(
+    _results_dir / "rates_tests_r_results.csv", keep_default_na=False,
+    na_values={"statistic": "", "count2": "", "exposure2": "", "upp": ""},
+)
+_r_power = pd.read_csv(_results_dir / "rates_power_r_results.csv")
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["wald", "waldccv", "score", "exact-c", "midp-c", "sqrt", "sqrt-a"],
+)
+def test_poisson_r(method):
+    # R glm with identity link (wald, waldccv, score), also with dispersion, and
+    # with square root link (sqrt, sqrt-a), and exactci poisson.exact
+    df = _r_tests.query("func == 'test_poisson' and method == @method")
+    assert len(df) == (12 if method in ["wald", "waldccv", "score"] else 6)
+    for row in df.itertuples():
+        res = smr.test_poisson(
+            row.count1, row.exposure1, value=row.value, method=method,
+            alternative=row.alternative, dispersion=row.dispersion,
+        )
+        # the statistic is nan for exact-c and midp-c
+        assert_allclose(res, (row.statistic, row.pvalue), rtol=1e-10, err_msg=str(row))
+
+
+@pytest.mark.parametrize(
+    "compare, method",
+    [
+        ("diff", "score"),
+        ("diff", "wald"),
+        ("diff", "waldccv"),
+        ("diff", "etest-score"),
+        ("diff", "etest-wald"),
+        ("ratio", "score"),
+        ("ratio", "wald-log"),
+        ("ratio", "exact-cond"),
+        ("ratio", "cond-midp"),
+        ("ratio", "etest-score"),
+        ("ratio", "etest-wald"),
+    ],
+)
+def test_poisson_2indep_r(compare, method):
+    # R ratesci scoreci (score), glm (wald, waldccv, wald-log), exactci
+    # poisson.exact (exact-cond, cond-midp) and sums over all outcomes with null
+    # rates from glm (e-tests), with and without a null of equality
+    df = _r_tests.query("compare == @compare and method == @method")
+    df_test = df.query("func == 'test_poisson_2indep'")
+    assert len(df_test) == (12 if method in ["exact-cond", "cond-midp"] else 18)
+    # the null rates of the difference are limited by the glm iterations
+    rtol = 1e-7 if method.startswith("etest") else 1e-10
+    for row in df_test.itertuples():
+        args = (row.count1, row.exposure1, row.count2, row.exposure2)
+        kwds = {"value": row.value, "alternative": row.alternative, "compare": compare}
+        expected = (row.statistic, row.pvalue)
+        res = smr.test_poisson_2indep(*args, method=method, **kwds)
+        assert_allclose(res, expected, rtol=rtol, err_msg=str(row))
+        if method.startswith("etest"):
+            res = etest_poisson_2indep(*args, method=method[6:], **kwds)
+            assert_allclose(res, expected, rtol=rtol, err_msg=str(row))
+    # equivalence, the larger p-value of the one-sided tests in R
+    df_tost = df.query("func == 'tost_poisson_2indep'")
+    assert len(df_tost) == 2
+    for row in df_tost.itertuples():
+        res = smr.tost_poisson_2indep(
+            row.count1, row.exposure1, row.count2, row.exposure2, row.value, row.upp,
+            method=method, compare=compare,
+        )
+        assert_allclose(res, (row.statistic, row.pvalue), rtol=rtol, err_msg=str(row))
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+@pytest.mark.parametrize(
+    "args", [(41, 28010, 15, 19017), (60, 51477.5, 30, 54308.7), (12, 20, 9, 11)]
+)
+def test_etest_poisson_2indep_scipy(args, alternative):
+    # The E-test of Krishnamoorthy and Thomson (2004) in scipy. It has the same
+    # null rates for value=0 only, otherwise it uses a moment estimator instead of
+    # the constrained maximum likelihood estimator. scipy leaves out the outcome
+    # with two zero counts, which has probability 7e-10 in the last sample.
+    kwds = {"two-sided": "two-sided", "larger": "greater", "smaller": "less"}
+    expected = stats.poisson_means_test(*args, alternative=kwds[alternative])
+    res = etest_poisson_2indep(
+        *args, method="wald", compare="diff", alternative=alternative
+    )
+    # scipy truncates the lower tail at 1e-10
+    assert_allclose(res, (expected.statistic, expected.pvalue), rtol=2e-7)
+
+
+@pytest.mark.parametrize(
+    "func",
+    [
+        power_poisson_ratio_2indep,
+        power_negbin_ratio_2indep,
+        power_equivalence_poisson_2indep,
+        power_equivalence_neginb_2indep,
+        power_poisson_diff_2indep,
+    ],
+)
+def test_power_r(func):
+    # Power for unequal sample sizes. R MKpower power.nb.test for a null ratio of
+    # 1 and rpact getPowerCounts for method_var="alt" and other null ratios. For
+    # the other options the variance under the null is computed from the
+    # constrained estimates of a glm.
+    df = _r_power.query("func == @func.__name__")
+    assert len(df) >= 4
+    for row in df.itertuples():
+        kwds = {
+            "nobs_ratio": row.nobs_ratio,
+            "alpha": row.alpha,
+            "method_var": row.method_var,
+            "return_results": False,
+        }
+        if func is not power_poisson_diff_2indep:
+            kwds.update(exposure=row.exposure, dispersion=row.dispersion)
+        args = (row.rate1, row.rate2, row.nobs1)
+        if "equivalence" in func.__name__:
+            power = func(*args, low=row.value, upp=row.upp, **kwds)
+        else:
+            kwds["value"] = row.value
+            power = func(*args, alternative=row.alternative, **kwds)
+        if row.source == "MKpower" and row.alternative == "two-sided":
+            # MKpower has only the rejections in the direction of the effect
+            kwds["alpha"] /= 2
+            power -= func(*args, alternative="larger", **kwds)
+        # limited by the glm iterations
+        assert_allclose(power, row.power, rtol=1e-8, err_msg=str(row))
+
+
+@pytest.mark.parametrize("method_var, nobs, power", [
+    ("alt", 2705, 0.80012), ("score", 2709, 0.80001)
+])
+def test_power_equivalence_poisson_pass(method_var, nobs, power):
+    # PASS documentation, Equivalence Tests for the Ratio of Two Poisson Rates,
+    # examples 2a and 2b, which validate against Zhu (2017)
+    res = power_equivalence_poisson_2indep(
+        1, 1, nobs, low=0.9, upp=1 / 0.9, exposure=0.7, alpha=0.025,
+        method_var=method_var,
+    )
+    assert_allclose(res, power, rtol=0, atol=6e-6)
+
+
+@pytest.mark.parametrize(
+    "count, exposure, alpha, sqrt, sqrt_a, waldccv, cipoisson",
+    [
+        (
+            15, 400, 0.05,
+            (0.02092364208470894, 0.05887818144115872),
+            (0.02068789056503067, 0.05911393296083698),
+            (0.01820903519119007, 0.05679096480880994),
+            (0.02069037946492971, 0.06161134039482061),
+        ),
+        (
+            7, 20, 0.1,
+            (0.1662256111753824, 0.6014129751770028),
+            (0.160473244554588, 0.6071653417977971),
+            (0.1247691411811228, 0.5752308588188771),
+            (0.1619271634397589, 0.6583622453053759),
+        ),
+    ],
+)
+def test_confint_poisson_r(count, exposure, alpha, sqrt, sqrt_a, waldccv, cipoisson):
+    # R glm with square root link (sqrt, sqrt-a) and identity link (waldccv), and
+    # survival cipoisson with method="anscombe" (sqrt-centcc)
+    expected = {"sqrt": sqrt, "sqrt-a": sqrt_a, "sqrt-cent": sqrt_a, "waldccv": waldccv}
+    for method, ci_r in expected.items():
+        ci = confint_poisson(count, exposure, method=method, alpha=alpha)
+        assert_allclose(ci, ci_r, rtol=1e-11, err_msg=method)
+    # cipoisson does not subtract the 3/8, that were added to the count, from the
+    # limits for the mean count
+    ci = confint_poisson(count, exposure, method="sqrt-centcc", alpha=alpha)
+    assert_allclose(np.add(ci, 3 / 8 / exposure), cipoisson, rtol=1e-11)
+
+
+@pytest.mark.parametrize(
+    "alpha, ci_r",
+    [
+        (0.01, (42.30570995408448, 82.45205936089506)),
+        (0.05, (46.19373373481922, 76.70226300454827)),
+        (0.2, (50.75030358043555, 70.67868799502938)),
+    ],
+)
+def test_confint_poisson_sqrt_v_midp(alpha, ci_r):
+    # The term (z**2 + 2) / 12 is the shift for which the square root interval
+    # approximates the mid-p interval, here from R exactci poisson.exact. The error
+    # is 2.5e-4, and about 5e-3 or more without the shift.
+    ci = confint_poisson(60, 1, method="sqrt-v", alpha=alpha)
+    assert_allclose(ci, ci_r, rtol=3e-4)
+
+
+@pytest.mark.parametrize(
+    "compare, method, ci_05, ci_10",
+    [
+        # R epitools rateratio.wald
+        (
+            "ratio", "wald-log",
+            (1.361280126302506, 3.270516969129075),
+            (1.460657014415905, 3.048004910715364),
+        ),
+        # inversion in R of the tests based on glm with log and square root link
+        (
+            "ratio", "score-log",
+            (1.390341123384501, 3.434824947378186),
+            (1.484175209670494, 3.147274034700612),
+        ),
+        (
+            "ratio", "sqrtcc",
+            (1.369628709428948, 3.301438038260234),
+            (1.464664687112383, 3.057668917903078),
+        ),
+        # R glm with identity link
+        (
+            "diff", "wald",
+            (0.0002581223514639487, 0.0009681978201711484),
+            (0.0003152030265743421, 0.000911117145060755),
+        ),
+        (
+            "diff", "waldccv",
+            (0.0002561897310911798, 0.0009701304405439174),
+            (0.0003135811204297681, 0.0009127390512053291),
+        ),
+    ],
+)
+def test_confint_poisson_2indep_r(compare, method, ci_05, ci_10):
+    for alpha, ci_r in [(0.05, ci_05), (0.1, ci_10)]:
+        ci = confint_poisson_2indep(
+            60, 51477.5, 30, 54308.7, method=method, compare=compare, alpha=alpha
+        )
+        assert_allclose(ci, ci_r, rtol=1e-9)

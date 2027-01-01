@@ -636,3 +636,46 @@ def test_ps_bounds_shape(bounds):
     tind = np.asarray(dta_cat["mbsmoke_"])
     with pytest.raises(ValueError, match="ps_bounds"):
         TreatmentEffect(mod, tind, results_select=res_probit, ps_bounds=bounds)
+
+
+@pytest.fixture(scope="module")
+def teff_geex():
+    # The selection model of the other tests with mage2 / 1000. The standard
+    # errors need derivatives with the absolute step 1e-4 of the GMM, which is
+    # too large for the coefficient of mage2, see res_probit_scaled.
+    data = dta_cat.assign(mage2=dta_cat["mage2"] / 1000)
+    res_select = Probit.from_formula(formula, data).fit(disp=0, tol=1e-12)
+    mod = OLS.from_formula("bweight ~ prenatal1_ + mmarried_ + mage + fbaby_", data)
+    tind = np.asarray(dta_cat["mbsmoke_"])
+    table = pd.read_csv(cur_dir / "results" / "teffects_geex.csv")
+    table = table.set_index(["meth", "group", "lower"])
+    return mod, tind, res_select, table
+
+
+@pytest.mark.parametrize("effect_group", ["all", 1, 0])
+@pytest.mark.parametrize(
+    "meth, bounds",
+    [(meth, None) for meth in ("ipw", "ra", "aipw", "aipw_wls", "ipw_ra")]
+    # more than 40% of the propensity scores are at these bounds
+    + [(meth, (0.1, 0.3)) for meth in ("ipw", "aipw", "aipw_wls", "ipw_ra")],
+)
+def test_geex(teff_geex, meth, bounds, effect_group):
+    # estimates and standard errors of the stacked estimating equations from
+    # R geex, see results/generate_results_teffects_geex.R
+    mod, tind, res_select, table = teff_geex
+    kwds = {} if bounds is None else {"ps_bounds": bounds}
+    res2 = table.loc[(meth, str(effect_group), 0 if bounds is None else bounds[0])]
+    teff = TreatmentEffect(mod, tind, results_select=res_select, **kwds)
+    res = getattr(teff, meth)(effect_group=effect_group)
+    assert_allclose(res.effect, res2[["ate", "pom0", "pom1"]], rtol=1e-9)
+    # With binding bounds, the step of the derivative moves some propensity
+    # scores across a bound, which gives an error of up to 1e-3. Otherwise the
+    # error of the numerical derivative is at most 6e-7.
+    rtol = 1e-6 if bounds is None else 2e-3
+    sd2 = res2[["se_ate", "se_pom0", "se_pom1"]]
+    assert_allclose(res.sd, sd2, rtol=rtol)
+    # normal distribution
+    ci = res.conf_int()
+    q = 1.959963984540054
+    assert_allclose(ci[:, 0], res.effect - q * res.sd, rtol=1e-10)
+    assert_allclose(ci[:, 1], res.effect + q * res.sd, rtol=1e-10)

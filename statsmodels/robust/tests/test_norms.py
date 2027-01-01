@@ -9,11 +9,15 @@ from scipy import optimize
 
 from statsmodels.robust import norms
 from statsmodels.robust.resistant_linear_model import RLMDetSMM
+from statsmodels.robust.tools import _var_normal_jump
 from statsmodels.tools.numdiff import (  # _approx_fprime_cs_scalar,  # not yet
     _approx_fprime_scalar,
 )
 
 from .results import results_norms as res_r
+from .results.results_robust_r import results_r
+
+chem = results_r["chem"]["data"]
 
 cases = [
     (norms.Hampel, (1.5, 3.5, 8.), res_r.res_hampel),
@@ -905,3 +909,47 @@ def test_least_squares_rho_small_integers(dtype):
     rho = norms.LeastSquares().rho(z)
     assert_allclose(rho, 0.5 * z.astype(float) ** 2, rtol=1e-15)
     assert_allclose(norms.LeastSquares().rho(z[1]), 200.0, rtol=1e-15)
+
+
+@pytest.mark.parametrize(
+    "norm, case",
+    [
+        (norms.HuberT(), "huber"),
+        (norms.HuberT(), "huberM"),
+        (norms.Hampel(), "hampel"),
+        (norms.TukeyBiweight(), "biweight"),
+        (norms.AndrewWave(), "andrew"),
+        (norms.RamsayE(), "ramsay"),
+        (norms.TukeyQuartic(), "quartic"),
+        (norms.StudentT(df=1), "t1"),
+        (norms.TrimmedMean(), "trimmed"),
+        (norms.MQuantileNorm(0.2, norms.HuberT()), "mq20"),
+    ],
+)
+def test_estimate_location_r(norm, case):
+    # robustbase::huberM and MASS::rlm on a constant, at the scale of R.
+    # MASS::chem has an outlier, 28.95
+    expected = results_r[f"location_{case}"]
+    mu = norms.estimate_location(chem, expected["scale"], norm, maxiter=500, tol=1e-13)
+    assert_allclose(mu, expected["mu"], rtol=1e-11)
+    # default convergence tolerance
+    mu = norms.estimate_location(chem, expected["scale"], norm, maxiter=500)
+    assert_allclose(mu, expected["mu"], rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "norm, case",
+    [
+        (norms.HuberT(), "huber"),
+        (norms.TukeyBiweight(), "biweight"),
+        (norms.RamsayE(), "ramsay"),
+        (norms.TukeyQuartic(), "quartic"),
+        (norms.StudentT(df=1), "t1"),
+        (norms.StudentT(c=1.5, df=4), "t4"),
+        (norms.TrimmedMean(), "trimmed"),
+    ],
+)
+def test_efficiency_r(norm, case):
+    # numerical integration in R of the weights used in rlm
+    eff = 1 / _var_normal_jump(norm)
+    assert_allclose(eff, results_r[f"efficiency_{case}"]["eff"], rtol=1e-6)

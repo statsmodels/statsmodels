@@ -169,6 +169,13 @@ def test_poisson(
 
     .. versionchanged:: 0.16.0
 
+       The p-value of the ``"sqrt-v"`` method is the significance level at which
+       `value` is a limit of ``confint_poisson``. It used the critical value for
+       the 5% level in the statistic, so that it agreed with the interval only
+       for ``alpha=0.05``.
+
+    .. versionchanged:: 0.16.0
+
        The nan ``statistic`` of the methods 'exact-c' and 'midp-c' has the shape of
        ``pvalue``. It was a scalar.
 
@@ -341,14 +348,11 @@ def test_poisson(
 
     elif method == "sqrt-v":
         # vandenbroucke, based on Swift 2009 (with transformation to rate)
-        std = 0.5
-        crit = stats.norm.isf(0.025)
-        statistic = (
-            np.sqrt(count + (crit**2 + 2) / 12)
-            -
-            # np.sqrt(n * value + (crit**2 + 2) / 12)) / std
-            np.sqrt(n * value)
-        ) / std
+        # The statistic z solves
+        # sqrt(count + (z**2 + 2) / 12) - z / 2 = sqrt(n * value)
+        # so that value is a limit of confint_poisson at the level of the p-value
+        mu = n * value
+        statistic = 3 * (np.sqrt(mu + 2 / 3 * (count + 1 / 6 - mu)) - np.sqrt(mu))
 
     else:
         raise ValueError(f"unknown method {method}")

@@ -177,6 +177,7 @@ import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.exponential_smoothing import base
 import statsmodels.tsa.exponential_smoothing._ets_smooth as smooth
 from statsmodels.tsa.exponential_smoothing.initialization import (
+    _data_scale,
     _initialization_heuristic,
     _initialization_simple,
 )
@@ -1307,15 +1308,26 @@ class ETSModel(base.StateSpaceMLEModel):
         every element of the projected gradient of the average negative
         loglikelihood is at most ``pgtol=1e-8``, or when an iteration reduces
         it by a fraction of at most ``factr=10`` times the machine epsilon.
-        Each of them can be passed as a keyword argument. These defaults
-        assume parameters of order 1. The smoothing and damping parameters
-        are, but the initial level and trend, and additive initial seasonals,
-        are in the units of the data. The fit can then stop short of the
-        maximum of the loglikelihood, and often reports convergence when it
-        does. ``mle_retvals["message"]`` gives the reason why the optimizer
-        stopped. Smaller ``pgtol`` and ``factr``, or a fit that starts from
-        the estimate (``start_params`` set to the estimated ``params``), can
-        improve a fit.
+        Each of them can be passed as a keyword argument.
+
+        The smoothing and damping parameters are of order 1, but the initial
+        level and trend, and additive initial seasonals, are in the units of
+        the data. The optimizer, with any `method`, works with these states
+        divided by the standard deviation of the data around a linear trend,
+        so that the fit does not depend on the units of the data, and the
+        tolerances and steps of the optimizer apply to the divided values.
+        `start_params`, bounds, fixed parameters and the results are in the
+        units of the data. The fit can still stop short of the maximum of the
+        loglikelihood. ``mle_retvals["message"]`` gives the reason why the
+        optimizer stopped. A fit that starts from the estimate
+        (``start_params`` set to the estimated ``params``) can improve it.
+
+        .. versionchanged:: 0.16.0
+
+           The optimizer works with the initial states divided by a scale of
+           the data. It worked with them in the units of the data, so that the
+           estimates depended on these units, and fits of data with large
+           values often stopped far from the maximum.
 
         .. versionchanged:: 0.16.0
 
@@ -1335,7 +1347,8 @@ class ETSModel(base.StateSpaceMLEModel):
         in the unconstrained values. `callback` and ``mle_retvals["allvecs"]``
         (with ``retall=True``) are in the parameters of the model, as with
         L-BFGS-B, but the other entries of ``mle_retvals``, such as the
-        gradient, are in the unconstrained values. The covariance of the
+        gradient, are in the unconstrained values of the divided states. The
+        covariance of the
         parameters is computed at the estimated parameters in the same way for
         every solver.
 
@@ -1407,6 +1420,22 @@ class ETSModel(base.StateSpaceMLEModel):
                     free_bounds.append(bounds[i])
             params_without_fixed = np.asarray(params_without_fixed)
 
+            # The initial states are in the units of the data, while the
+            # smoothing parameters are between 0 and 1. The optimizer sees the
+            # states divided by a scale of the data, so that the fit does not
+            # depend on the units of the data.
+            units = np.ones(self._k_params_internal)
+            units[4] = _data_scale(self.endog)
+            if self.trend == "add":
+                units[5] = units[4]
+            if self.seasonal == "add":
+                units[6:] = units[4]
+            units = units[is_fixed == 0]
+            free_bounds = [
+                (lower / unit, upper / unit)
+                for (lower, upper), unit in zip(free_bounds, units, strict=True)
+            ]
+
             # pre-allocate memory for smoothing results
             yhat = np.zeros(self.nobs)
             xhat = np.zeros((self.nobs, self._k_states_internal))
@@ -1418,20 +1447,24 @@ class ETSModel(base.StateSpaceMLEModel):
                 # Tighter than the defaults of SciPy (see the Notes)
                 kwargs.setdefault("pgtol", 1e-8)
                 kwargs.setdefault("factr", 10.0)
-                fit_start_params = params_without_fixed
-                fit_callback = callback
+                fit_start_params = params_without_fixed / units
             else:
                 # The solver cannot take bounds: optimize over unconstrained
                 # values that are mapped to the bounds
                 transform = _BoxTransform(free_bounds)
-                fit_start_params = transform.inverse(params_without_fixed)
-                fit_callback = callback
-                if callback is not None:
+                fit_start_params = transform.inverse(params_without_fixed / units)
 
-                    def fit_callback(z, *args):
-                        return callback(transform.forward(z), *args)
+            def to_internal(z):
+                # The internal parameters at the values of the optimizer
+                return (z if transform is None else transform.forward(z)) * units
 
-            with self.use_internal_loglike(transform=transform):
+            fit_callback = callback
+            if callback is not None:
+
+                def fit_callback(z, *args):
+                    return callback(to_internal(z), *args)
+
+            with self.use_internal_loglike(transform=transform, units=units):
                 mlefit = super().fit(
                     fit_start_params,
                     fargs=(
@@ -1451,18 +1484,16 @@ class ETSModel(base.StateSpaceMLEModel):
                     skip_hessian=True,
                     **kwargs,
                 )
-            if transform is not None:
-                # report the parameters of the model, not the unconstrained ones
-                mlefit.params = transform.forward(mlefit.params)
-                # the start values that were used, as for L-BFGS-B
-                mlefit.mle_settings["start_params"] = transform.forward(
-                    fit_start_params
-                )
-                retvals = mlefit.mle_retvals
-                if isinstance(retvals, dict) and "allvecs" in retvals:
-                    retvals["allvecs"] = [
-                        transform.forward(z) for z in retvals["allvecs"]
-                    ]
+            # report the parameters of the model, not the values of the optimizer
+            mlefit.params = to_internal(mlefit.params)
+            # the start values that were used
+            mlefit.mle_settings["start_params"] = to_internal(fit_start_params)
+            retvals = mlefit.mle_retvals
+            if isinstance(retvals, dict):
+                if "allvecs" in retvals:
+                    retvals["allvecs"] = [to_internal(z) for z in retvals["allvecs"]]
+                if transform is None and "gopt" in retvals:
+                    retvals["gopt"] = retvals["gopt"] / units
             # convert params back
             # first, insert fixed params
             fitted_params = np.empty_like(internal_start_params)
@@ -1579,7 +1610,7 @@ class ETSModel(base.StateSpaceMLEModel):
         return logL
 
     @contextlib.contextmanager
-    def use_internal_loglike(self, transform=None):
+    def use_internal_loglike(self, transform=None, units=1.0):
         """
         Use the log-likelihood of the internal parameters, for the fit
 
@@ -1591,18 +1622,23 @@ class ETSModel(base.StateSpaceMLEModel):
             score and the Hessian, which the solvers call, are then central
             finite difference derivatives of the log-likelihood with respect
             to them.
+        units : float or ndarray, optional
+            The parameters, after `transform`, are multiplied by these units
+            to get the internal parameters.
         """
         external_loglike = self.loglike
+
+        def loglike(z, *args):
+            x = z if transform is None else transform.forward(z)
+            return self._loglike_internal(x * units, *args)
+
         if transform is None:
-            self.loglike = self._loglike_internal
+            self.loglike = loglike
             try:
                 yield
             finally:
                 self.loglike = external_loglike
             return
-
-        def loglike(z, *args):
-            return self._loglike_internal(transform.forward(z), *args)
 
         def score(z, *args):
             grad = approx_fprime(z, loglike, args=args, centered=True)
@@ -1982,6 +2018,13 @@ class ETSResults(base.StateSpaceMLEResults):
        information than others, such as the initial states of data in large
        units: for an ETS model of data scaled by 1e6, the covariance matrix
        could be wrong and `summary` warned that it was singular.
+
+    .. versionchanged:: 0.16.0
+
+       ``df_model`` of a seasonal model with estimated initial states is one
+       smaller: the last initial seasonal, which is computed from the others,
+       is not counted. It was counted in ``df_resid`` and in the information
+       criteria, so AIC was 2 and BIC log(nobs) too large.
     """
 
     def __init__(self, model, params, results):
@@ -2044,8 +2087,14 @@ class ETSResults(base.StateSpaceMLEResults):
             self.phi = float(internal_params[3])
             self.damping_trend = self.phi
 
-        # degrees of freedom of model
+        # Whether the last initial seasonal is computed from the others, see
+        # ETSModel._derive_last_initial_seasonal. It is then not a free
+        # parameter.
+        self._derived_last_seasonal = model._derive_last_initial_seasonal
+
+        # degrees of freedom of model: the free parameters and the variance
         k_free_params = self.k_params - len(self.fixed_params)
+        k_free_params -= int(self._derived_last_seasonal)
         self.df_model = k_free_params + 1
 
         # standardized forecasting error
@@ -2062,10 +2111,6 @@ class ETSResults(base.StateSpaceMLEResults):
 
         # Setup the cache
         self._cache = {}
-
-        # Whether the last initial seasonal is computed from the others, see
-        # ETSModel._derive_last_initial_seasonal. Used for the covariance.
-        self._derived_last_seasonal = model._derive_last_initial_seasonal
 
         # Handle covariance matrix calculation
         self._cov_approx_complex_step = True

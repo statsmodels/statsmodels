@@ -1,0 +1,7 @@
+# Test of normality after probit (Chesher and Irish 1987), used in
+# stats/tests/test_diagnostic_other.py. gretl 2023c, run from this directory:
+# gretlcli -b generate_results_probit_normality.inp
+open ../../../genmod/tests/results/stata_lbw_glm.csv --quiet
+probit low const age lwt smoke
+modtest --normality
+printf "%.15g %.15g\n", $test, $pvalue

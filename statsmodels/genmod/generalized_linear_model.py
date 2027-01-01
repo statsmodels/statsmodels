@@ -3038,9 +3038,10 @@ class GLMResults(base.LikelihoodModelResults):
 
         for key in getattr(model, "_null_drop_keys", []):
             del kwargs[key]
-        start_params = np.atleast_1d(self.family.link(endog.mean()))
         oe = self.model._offset_exposure
         if not (np.size(oe) == 1 and oe == 0):
+            # not without offset, the link of NominalGEE is not implemented
+            start_params = np.atleast_1d(self.family.link(endog.mean()))
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", DomainWarning)
                 mod = GLM(endog, exog, family=self.family, **kwargs)
@@ -3417,6 +3418,11 @@ class GLMResults(base.LikelihoodModelResults):
 
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.
+
+        .. versionchanged:: 0.16.0
+
+           ``average`` and ``agg_weights`` are used with ``which="linear"``.
+           They were ignored.
         """
 
         import statsmodels.regression._prediction as linpred

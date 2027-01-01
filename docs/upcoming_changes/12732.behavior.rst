@@ -1,0 +1,5 @@
+- ``GLMGam.select_penweight_kfold`` uses the family, ``var_weights``,
+  ``freq_weights``, ``offset`` and ``exposure`` of the model in the folds. It
+  cross-validated an unweighted Gaussian model for every model. The folds are
+  drawn once for all values of ``alpha``, which can change the selected
+  penalty of Gaussian models too. :pr:`12732`

@@ -290,6 +290,18 @@ def plot_acf(
     lags, nlags, irregular = _prepare_data_corr_plot(x, lags, zero)
     vlines_kwargs = {} if vlines_kwargs is None else vlines_kwargs
 
+    # acf returns fewer values, with a FutureWarning, for lags that cannot be
+    # computed, which this plot cannot use
+    values = array_like(x, "x")
+    nobs = values.shape[0]
+    if missing == "drop":
+        nobs -= int(np.isnan(values).sum())
+    if nlags >= nobs:
+        raise ValueError(
+            "nlags must be smaller than the number of observations "
+            f"({nobs}), got {nlags}"
+        )
+
     acf_res = acf(
         x,
         nlags=nlags,

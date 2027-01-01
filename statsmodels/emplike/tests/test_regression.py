@@ -698,3 +698,59 @@ def test_pair_start_constant_regressor():
     # no pair of observations differs in x, whose standard deviation is 0
     with np.errstate(invalid="ignore"):
         assert _pair_start(np.array([1.0, 2.0, 4.0]), np.ones(3), 1.0) == []
+
+
+# R emplik, see results/generate_results_el_regression.R: stackloss on a
+# constant, AIRFLOW and WATERTEMP. -2 log likelihood ratio and all parameters
+# at the smallest value over the parameters that are not tested
+EL_TEST_R = {
+    (True, (0, 1, 2)): (0.813961683011, [-51.5, 0.7, 1.25]),
+    (True, (1, 2)): (0.19382593448, [-50.4527661, 0.6, 1.5]),
+    (True, (1,)): (0.656096244385, [-51.275423552, 0.8, 0.978924355]),
+    (True, (2,)): (0.459409165646, [-50.019637922, 0.769827835, 1.0]),
+    (False, (0, 1, 2)): (1.5475889771, [-51.5, 0.7, 1.25]),
+    (False, (1, 2)): (0.347803183776, [-50.3381166, 0.6, 1.5]),
+    (False, (1,)): (0.956568746222, [-51.76172567, 0.8, 1.00357933]),
+    (False, (2,)): (0.807106880972, [-50.484214486, 0.777673269, 1.0]),
+}
+
+
+@pytest.mark.parametrize("stochastic_exog, param_nums", list(EL_TEST_R))
+def test_el_test_matches_r_emplik(stochastic_exog, param_nums):
+    data = stackloss.load_pandas()
+    exog = add_constant(data.exog[["AIRFLOW", "WATERTEMP"]])
+    statistic, params = EL_TEST_R[stochastic_exog, param_nums]
+    res = OLS(data.endog, exog).fit().el_test(
+        [params[i] for i in param_nums],
+        list(param_nums),
+        ret_params=True,
+        stochastic_exog=stochastic_exog,
+        result_object=True,
+    )
+    # Nelder-Mead over the untested parameters stops close to the minimum
+    assert_allclose(res.statistic, statistic, rtol=1e-6)
+    df = len(param_nums)
+    assert_allclose(res.pvalue, stats.chi2.sf(statistic, df), rtol=1e-6)
+    if df < 3:
+        assert_allclose(np.ravel(res.nuisance_params), params, rtol=1e-4)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "stochastic_exog, sig, limits",
+    [
+        (True, 0.01, [0.626482889, 1.200045329]),
+        (True, 0.1, [0.7951240867, 1.1461976575]),
+        (False, 0.05, [0.789680552, 1.150950522]),
+        (False, 0.1, [0.8319277786, 1.1364444932]),
+    ],
+)
+def test_conf_int_el_matches_r_emplik(stochastic_exog, sig, limits):
+    # The slope of the regression of stackloss on AIRFLOW and a constant, from
+    # el.test profiled over the constant and uniroot
+    data = stackloss.load_pandas()
+    res = OLS(data.endog, add_constant(data.exog["AIRFLOW"])).fit()
+    ci = res.conf_int_el(
+        1, sig=sig, lower_bound=0.5, upper_bound=1.22, stochastic_exog=stochastic_exog
+    )
+    assert_allclose(ci, limits, rtol=1e-6)

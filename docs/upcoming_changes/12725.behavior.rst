@@ -1,0 +1,4 @@
+- The default debiased estimator of ``DistributedModel`` with ``OLS`` no
+  longer divides the correction by the mean squared residual of the
+  regularized fit, so the estimates change, by a large amount if the error
+  variance is far from 1. :pr:`12725`

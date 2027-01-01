@@ -1187,7 +1187,9 @@ class ARDLResults(AutoRegResults):
         scale: float = 1.0,
         use_t: bool = False,
     ):
-        super().__init__(model, params, normalized_cov_params, scale, use_t=use_t)
+        super().__init__(
+            model, params, cov_params, normalized_cov_params, scale, use_t=use_t
+        )
         self._cache = {}
         self._params = params
         self._nobs = model.nobs
@@ -1198,7 +1200,6 @@ class ARDLResults(AutoRegResults):
         if self._ar_lags:
             self._max_lag = max(self._ar_lags)
         self._hold_back = self.model.hold_back
-        self.cov_params_default = cov_params
 
     @Appender(remove_parameters(ARDL.predict.__doc__, "params"))
     def predict(

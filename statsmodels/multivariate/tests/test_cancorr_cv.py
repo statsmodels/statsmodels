@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -211,3 +213,28 @@ def test_transform_matches_labels(option):
         # Row reordering can introduce floating-point rounding near zero.
         assert_allclose(u_def, u_ordered, rtol=1e-12, atol=1e-14)
         assert_allclose(v_def, v_ordered, rtol=1e-12, atol=1e-14)
+
+
+@pytest.mark.parametrize("case", [0, 1, 2])
+def test_cv_scores_against_r(case):
+    # R 4.6.2: CCA::rcc on each training fold with lambda = penalty times the mean
+    # variance of the training data, and cor of the first pair of held-out scores
+    # tests/results/generate_results_multivariate.R
+    path = Path(__file__).resolve().parent / "results"
+    text = (path / "results_multivariate_r.json").read_text(encoding="utf-8")
+    ref = json.loads(text)["cv"][case]
+    x, y = (
+        pd.read_csv(path / "ridge_cca" / "ridge_lowdim" / name, header=None).to_numpy()
+        for name in ("x.csv", "y.csv")
+    )
+    # the stream of RandomState does not change between NumPy versions
+    result = select_cancorr_penalty(
+        y, x, ref["grid"], cv=3, standardize=ref["standardize"],
+        rng=np.random.RandomState(0),
+    )
+    rows = np.concatenate([validation for _, validation in result.folds])
+    assert_array_equal(rows, ref["permutation"])
+    assert_allclose(result.cv_scores, ref["scores"], rtol=1e-10)
+    assert_allclose(result.mean_scores, np.mean(ref["scores"], 1), rtol=1e-10)
+    best = np.argmax(np.mean(ref["scores"], 1))
+    assert result.penalty == tuple(ref["grid"][best])
