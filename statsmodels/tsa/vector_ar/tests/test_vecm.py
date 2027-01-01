@@ -2904,9 +2904,25 @@ def test_predict_exog_coint_fc_rows():
     assert_allclose(res.predict(steps, exog_coint_fc=future), li.predict(steps), rtol=1e-8)
 
 
+@pytest.mark.parametrize(
+    "causing, equivalent", [(True, 1), ([True], [1])], ids=["True", "list"]
+)
+def test_causality_bool_causing(causing, equivalent):
+    # True is used as the index 1
+    from statsmodels.datasets import danish_data
+
+    data = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]]
+    res = VECM(data, k_ar_diff=1, coint_rank=1, deterministic="co").fit()
+    expected = res.test_granger_causality(0, equivalent)
+    with pytest.warns(FutureWarning, match="A bool in causing"):
+        result = res.test_granger_causality(0, causing)
+    assert result.causing == expected.causing
+    assert_allclose(result.test_statistic, expected.test_statistic, rtol=1e-12)
+
+
 @pytest.mark.parametrize("value", [True, np.True_], ids=["True", "np.True_"])
 def test_causality_bool_index(value):
-    # A bool is not an index: True was the variable with index 1
+    # A bool is not an index
     from statsmodels.datasets import danish_data
 
     data = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]]
@@ -2915,8 +2931,9 @@ def test_causality_bool_index(value):
         res.test_granger_causality(value)
     with pytest.raises(TypeError, match="caused has to be of type string or int"):
         res.test_granger_causality([0, value])
-    with pytest.raises(TypeError, match="causing has to be of type string or int"):
-        res.test_granger_causality(0, value)
+    if value is np.True_:
+        with pytest.raises(TypeError, match="causing has to be of type"):
+            res.test_granger_causality(0, value)
     with pytest.raises(TypeError, match="causing has to be of type string or int"):
         res.test_inst_causality(value)
 

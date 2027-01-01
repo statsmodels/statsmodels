@@ -2315,12 +2315,26 @@ def test_ccf_nlags_validation():
     y = rs.normal(size=80)
     with pytest.raises(ValueError, match="non-negative"):
         ccf(x, y, nlags=-3)
-    with pytest.raises(ValueError, match="smaller than the number of observations"):
-        ccf(x, y, nlags=101)
     with pytest.raises(TypeError, match="nlags"):
         ccf(x, y, nlags=2.5)
     # the default output length, len(x), remains a valid request
     assert ccf(x, y, nlags=100).shape == (100,)
+
+
+@pytest.mark.parametrize("alpha", [None, 0.05])
+@pytest.mark.parametrize("constant", [False, True])
+def test_ccf_nlags_larger_than_nobs(constant, alpha):
+    # The lags that exist are returned, as if nlags was len(x)
+    rng = np.random.default_rng(11111)
+    x = np.ones(20) if constant else rng.standard_normal(20)
+    y = rng.standard_normal(20)
+    expected = ccf(x, y, nlags=20, alpha=alpha, result_object=True)
+    with pytest.warns(FutureWarning, match="smaller than the number"):
+        actual = ccf(x, y, nlags=25, alpha=alpha, result_object=True)
+    assert_allclose(actual.ccf, expected.ccf)
+    assert actual.ccf.shape == (20,)
+    if alpha is not None:
+        assert_allclose(actual.confint, expected.confint)
 
 
 def _ccf_input(form, a):
@@ -5690,26 +5704,44 @@ def test_stattools_fixed_arity_result_objects():
     assert res[2] is res.critical_values
 
 
-@pytest.mark.parametrize("func", [acf, pacf, ccf, pccf])
-def test_confint_alpha_out_of_range(func):
-    # alpha outside (0, 1) previously returned inf/-inf bounds silently
+def _confint_call(func, alpha):
     rng = np.random.RandomState(1234)
     x = rng.normal(size=50)
     y = rng.normal(size=50)
+    args = (x, y) if func in (ccf, pccf) else (x,)
+    return func(*args, nlags=5, alpha=alpha, result_object=True)
+
+
+@pytest.mark.parametrize("alpha", [-0.1, 0, 2, np.nan])
+@pytest.mark.parametrize("func", [acf, pacf, ccf, pccf])
+def test_confint_alpha_out_of_range(func, alpha):
+    # alpha outside (0, 1) previously returned meaningless bounds silently
     with pytest.raises(ValueError, match="alpha must be in the range"):
-        if func in (ccf, pccf):
-            func(x, y, nlags=5, alpha=2)
-        else:
-            func(x, nlags=5, alpha=2)
+        _confint_call(func, alpha)
+
+
+@pytest.mark.parametrize("func", [pacf, ccf, pccf])
+def test_confint_alpha_one_raises(func):
     with pytest.raises(ValueError, match="alpha must be in the range"):
-        if func in (ccf, pccf):
-            func(x, y, nlags=5, alpha=0)
-        else:
-            func(x, nlags=5, alpha=0)
-    # a valid alpha still returns the interval
-    res = acf(x, nlags=5, alpha=0.05, result_object=False)
-    assert len(res) == 2
-    assert np.isfinite(res[1]).all()
+        _confint_call(func, 1)
+
+
+@pytest.mark.parametrize("alpha", [True, False, np.True_])
+@pytest.mark.parametrize(
+    "func, error",
+    [(acf, TypeError), (pacf, TypeError), (pccf, TypeError), (ccf, ValueError)],
+)
+def test_confint_alpha_bool(func, error, alpha):
+    # a bool is not a level: these functions never took one as one
+    with pytest.raises(error, match="alpha must be"):
+        _confint_call(func, alpha)
+
+
+def test_acf_alpha_one():
+    # the intervals have zero width
+    with pytest.warns(FutureWarning, match="alpha=1 is deprecated"):
+        res = _confint_call(acf, 1)
+    assert_allclose(res.confint, np.column_stack([res.acf, res.acf]))
 
 
 def test_arma_order_select_ic_negative_bounds():
@@ -6520,3 +6552,17 @@ def test_arma_order_select_ic_r_reference(r_results, macro, trend):
         if trend == "c":
             order = np.unravel_index(expected.argmin(), expected.shape)
             assert res[f"{name}_min_order"] == order
+
+
+@pytest.mark.parametrize("name", ["mse", "mae", "sse"])
+def test_arma_order_select_ic_error_measures(name):
+    # Error measures of the fitted models are accepted for now
+    from statsmodels.tsa.arima.model import ARIMA
+
+    y = np.random.default_rng(20261127).standard_normal(100)
+    with pytest.warns(FutureWarning, match="in ic is deprecated"):
+        res = arma_order_select_ic(y, max_ar=2, max_ma=0, ic=name, trend="n")
+    fits = [ARIMA(y, order=(p, 0, 0), trend="n").fit() for p in range(3)]
+    expected = np.array([getattr(fit, name) for fit in fits])
+    assert_allclose(res[name][0], expected, rtol=1e-10)
+    assert res[f"{name}_min_order"] == (np.argmin(expected), 0)
