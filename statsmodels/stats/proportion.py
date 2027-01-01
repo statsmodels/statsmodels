@@ -254,6 +254,12 @@ def proportion_confint(
         is "binom_test".
     alpha : float, optional
         Significance level, default 0.05. Must be in (0, 1)
+
+        .. deprecated:: 0.16.0
+
+           An array ``alpha``, and an ``alpha`` of 0 or 1 where the limit of the
+           interval exists, are deprecated and will raise a ``ValueError`` in
+           statsmodels 0.18.
     method : {"normal", "agresti_coull", "beta", "wilson", "jeffreys", "binom_test"}, optional
         default: "normal"
         method to use for confidence interval. Supported methods:
@@ -287,6 +293,12 @@ def proportion_confint(
 
     Notes
     -----
+    .. deprecated:: 0.16.0
+
+       ``nobs=0``, and a ``count`` that is below 0 or above ``nobs`` by rounding
+       error, are deprecated and will raise a ``ValueError`` in statsmodels
+       0.18.
+
     Beta, the Clopper-Pearson exact interval has coverage at least 1-alpha,
     but is in general conservative. Most of the other methods have average
     coverage equal to 1-alpha, but will have smaller coverage in some cases.
@@ -336,14 +348,26 @@ def proportion_confint(
     is_pandas = isinstance(count, (pd.Series, pd.DataFrame))
     count_a = array_like(count, "count", optional=False, mindim=None)
     nobs_a = array_like(nobs, "nobs", optional=False, mindim=None)
+    # weighted counts can be outside [0, nobs] by rounding error only
+    tol = _ROUNDING_TOL * nobs_a
+    if np.any((count_a < 0) | (count_a > nobs_a)) and np.all(
+        (count_a >= -tol) & (count_a <= nobs_a + tol)
+    ):
+        warnings.warn(
+            "A count that is below 0 or above nobs by rounding error is "
+            "deprecated and will raise a ValueError in statsmodels 0.18. 0 or "
+            "nobs is used as the count. Pass counts in [0, nobs].",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        count_a = np.clip(count_a, 0, nobs_a)
     if np.any(count_a < 0):
         raise ValueError("count must be non-negative")
-    if np.any(nobs_a <= 0):
+    # nobs=0 without successes is checked below, it depends on the method
+    if np.any((nobs_a < 0) | ((nobs_a == 0) & (count_a != 0))):
         raise ValueError("nobs must be positive")
     if np.any(count_a > nobs_a):
         raise ValueError("count must not exceed nobs")
-    if not 0 < alpha < 1:
-        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
     def _check(x: np.ndarray, name: str) -> np.ndarray:
         # x is float, array_like converts count and nobs to float64
@@ -359,13 +383,68 @@ def proportion_confint(
         count_a = _check(np.asarray(count_a), "count")
         nobs_a = _check(np.asarray(nobs_a), "nobs")
 
-    q_ = count_a / nobs_a
+    # 0/0 of an empty sample, which is checked below
+    with np.errstate(invalid="ignore"):
+        q_ = count_a / nobs_a
 
     alternative = string_like(
         alternative, "alternative", options=("two-sided", "larger", "smaller"),
         lower=False,
     )
-    if alternative == "two-sided":
+    two_sided = alternative == "two-sided"
+    if not is_scalar and np.ndim(alpha) > 0 and np.size(alpha) > 1:
+        alpha_a = np.asarray(alpha)
+        if not isinstance(alpha, (np.ndarray, pd.Series)) or not np.all(
+            (alpha_a > 0) & (alpha_a < 1)
+        ):
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        warnings.warn(
+            "An array alpha is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. It is broadcast against count and nobs. Call "
+            "proportion_confint once for each alpha.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        alpha = alpha_a
+    elif not 0 < alpha < 1:
+        # 1 and 0 are the limits of the intervals that exist there
+        exact = (
+            method[:4] == "jeff"
+            or method == "beta"
+            or (method == "binom_test" and not two_sided)
+        )
+        inner = method == "normal" and np.all((count_a > 0) & (count_a < nobs_a))
+        # binom_test at alpha=1 is not the limit of the inverted test
+        one = alpha == 1 and two_sided and method != "binom_test"
+        if not (one or (alpha == 0 and (exact or inner))):
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        warnings.warn(
+            "alpha equal to 0 or 1 is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The limit of the interval is returned. Use alpha "
+            "strictly between 0 and 1.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    empty = nobs_a == 0
+    if np.any(empty):
+        # without data, these are intervals over (almost) all of [0, 1], the
+        # other methods give nan
+        defined = (
+            method[:4] == "jeff"
+            or method == "agresti_coull"
+            or (method == "binom_test" and two_sided)
+        )
+        if not defined and np.all(empty):
+            raise ValueError("nobs must be positive")
+        warnings.warn(
+            "nobs=0 is deprecated and will raise a ValueError in statsmodels "
+            "0.18. The interval of an empty sample is nan for the normal, beta "
+            "and wilson methods. Remove empty samples.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+
+    if two_sided:
         if method != "binom_test":
             alpha = alpha / 2.0
 
@@ -456,10 +535,13 @@ def proportion_confint(
     elif method == "wilson":
         crit = stats.norm.isf(alpha)
         crit2 = crit**2
-        denom = 1 + crit2 / nobs_a
-        center = (q_ + crit2 / (2 * nobs_a)) / denom
-        dist = crit * np.sqrt(q_ * (1.0 - q_) / nobs_a + crit2 / (4.0 * nobs_a**2))
-        dist /= denom
+        # the interval of an empty sample is nan
+        with np.errstate(divide="ignore", invalid="ignore"):
+            denom = 1 + crit2 / nobs_a
+            center = (q_ + crit2 / (2 * nobs_a)) / denom
+            var_ = q_ * (1.0 - q_) / nobs_a + crit2 / (4.0 * nobs_a**2)
+            dist = crit * np.sqrt(var_)
+            dist /= denom
         ci_low = center - dist
         ci_upp = center + dist
     # method adjusted to be more forgiving of misspellings or incorrect option name

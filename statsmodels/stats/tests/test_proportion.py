@@ -5072,3 +5072,128 @@ def test_proportions_chisquare_pairs_empty_sample_deprecated(func):
         func([3, 45, 50], [0, 110, 120])
     with pytest.raises(ValueError, match="count must not exceed nobs"):
         func([30, 0, 200], [100, 0, 110])
+
+
+@pytest.mark.parametrize(
+    "method", ["normal", "wilson", "beta", "jeffreys", "agresti_coull", "binom_test"]
+)
+def test_proportion_confint_empty_sample_deprecated(method):
+    count, nobs = np.array([3, 0, 5]), np.array([10, 0, 12])
+    res = _deprecated(
+        proportion_confint, count, nobs, method=method, match="nobs=0"
+    )
+    expected = proportion_confint(count[[0, 2]], nobs[[0, 2]], method=method)
+    assert_allclose(np.asarray(res)[:, [0, 2]], expected, rtol=1e-13)
+    empty = np.asarray(res)[:, 1]
+    if method in ["normal", "wilson", "beta"]:
+        assert np.isnan(empty).all()
+    elif method == "jeffreys":
+        # the quantiles of the Jeffreys prior
+        assert_allclose(empty, stats.beta.ppf([0.025, 0.975], 0.5, 0.5))
+    else:
+        assert_allclose(empty, [0, 1], atol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["jeffreys", "agresti_coull", "binom_test"])
+def test_proportion_confint_no_data_deprecated(method):
+    res = _deprecated(proportion_confint, 0, 0, method=method, match="nobs=0")
+    low, upp = res
+    assert low < 0.01
+    assert upp > 0.99
+
+
+@pytest.mark.parametrize("method", ["normal", "wilson", "beta"])
+def test_proportion_confint_no_data_raises(method):
+    for count, nobs in [(0, 0), (np.array([0, 0]), 0)]:
+        with pytest.raises(ValueError, match="nobs must be positive"):
+            proportion_confint(count, nobs, method=method)
+    with pytest.raises(ValueError, match="nobs must be positive"):
+        proportion_confint(1, 0, method=method)
+
+
+@pytest.mark.parametrize(
+    "count, nobs, boundary",
+    [
+        (1.0000000000000002, 1.0, 1.0),
+        (-5.551115123125783e-17, 1.0, 0.0),
+        (np.array([3.0, 10.000000000000002]), 10, np.array([3.0, 10.0])),
+    ],
+)
+def test_proportion_confint_count_rounding_deprecated(count, nobs, boundary):
+    res = _deprecated(
+        proportion_confint, count, nobs, method="wilson", match="rounding error"
+    )
+    assert_allclose(res, proportion_confint(boundary, nobs, method="wilson"))
+    with pytest.raises(ValueError, match="count must not exceed nobs"):
+        proportion_confint(np.array([1.0000000000000002, 2]), 1.0)
+
+
+@pytest.mark.parametrize(
+    "method", ["normal", "wilson", "beta", "jeffreys", "agresti_coull"]
+)
+def test_proportion_confint_alpha_one_deprecated(method):
+    res = _deprecated(
+        proportion_confint, 3, 10, alpha=1, method=method, match="alpha equal to 0"
+    )
+    # the limit of the interval as the coverage goes to 0
+    limit = proportion_confint(3, 10, alpha=1 - 1e-12, method=method)
+    assert_allclose(res, limit, rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "method, alternative",
+    [
+        ("normal", "two-sided"),
+        ("beta", "two-sided"),
+        ("jeffreys", "two-sided"),
+        ("binom_test", "larger"),
+    ],
+)
+def test_proportion_confint_alpha_zero_deprecated(method, alternative):
+    res = _deprecated(
+        proportion_confint,
+        3,
+        10,
+        alpha=0,
+        method=method,
+        alternative=alternative,
+        match="alpha equal to 0",
+    )
+    assert_equal(res, (0, 1))
+
+
+@pytest.mark.parametrize(
+    "method, count",
+    [("wilson", 3), ("agresti_coull", 3), ("binom_test", 3), ("normal", 0)],
+)
+def test_proportion_confint_alpha_zero_raises(method, count):
+    # nan or an error before
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        proportion_confint(count, 10, alpha=0, method=method)
+
+
+def test_proportion_confint_alpha_one_binom_test_raises():
+    # 0.15 returned the estimate, but the inverted test tends to [3/11, 4/11]
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        proportion_confint(3, 10, alpha=1, method="binom_test")
+
+
+@pytest.mark.parametrize("method", ["normal", "wilson"])
+def test_proportion_confint_array_alpha_deprecated(method):
+    alpha = np.array([0.05, 0.1])
+    res = _deprecated(
+        proportion_confint,
+        np.array([3, 5]),
+        10,
+        alpha=alpha,
+        method=method,
+        match="array alpha",
+    )
+    expected = [
+        proportion_confint(c, 10, alpha=a, method=method)
+        for c, a in zip([3, 5], alpha, strict=True)
+    ]
+    assert_allclose(res, np.array(expected).T, rtol=1e-13)
+    for bad in [np.array([0.05, 1.0]), np.array([0.05, np.nan]), [0.05, 0.1]]:
+        with pytest.raises((ValueError, TypeError)):
+            proportion_confint(np.array([3, 5]), 10, alpha=bad, method=method)
