@@ -1870,13 +1870,31 @@ def test_sdp_int_like_subplots(subplots, reference, periods, close_figures):
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
 @pytest.mark.parametrize(
+    "subplots, reference",
+    [(True, 1), ([True, 2], [1, 2]), ([False, 2, True], [0, 2, 1])],
+    ids=["True", "list-True", "list-False"],
+)
+def test_sdp_bool_subplots_deprecated(subplots, reference, close_figures):
+    res = get_elnino_stl()
+    expected = seasonal_diagnostic_plot(res, period=12, subplots=reference)
+    with pytest.warns(FutureWarning, match="subplots of type bool is deprecated"):
+        fig = seasonal_diagnostic_plot(res, period=12, subplots=subplots)
+    for ax, ax_ref in zip(fig.get_axes(), expected.get_axes(), strict=True):
+        assert ax.get_title() == ax_ref.get_title()
+        for line, line_ref in zip(ax.get_lines(), ax_ref.get_lines(), strict=True):
+            assert_allclose(line.get_ydata(), line_ref.get_ydata(), rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
     "subplots",
-    [True, np.True_, [True, False], np.array([True, False])],
-    ids=["True", "np.True_", "list", "ndarray"],
+    [np.True_, [True, False], np.array([True, False])],
+    ids=["np.True_", "list", "ndarray"],
 )
 def test_sdp_bool_subplots(subplots, close_figures):
-    # Bools are not integers: True was one subplot and [True, False] selected
-    # periods 1 and 0
+    # Bools are not integers: np.True_ was never used, and a list or array of
+    # bools only looks like a mask
     res = get_elnino_stl()
     with pytest.raises(TypeError, match="subplots must be either"):
         seasonal_diagnostic_plot(res, period=12, subplots=subplots)
@@ -1901,3 +1919,38 @@ def test_plot_accf_grid_zero_not_bool_warns(close_figures):
     with pytest.warns(FutureWarning, match="Passing zero of type str") as record:
         plot_accf_grid(x, zero="no")
     assert {w.filename for w in record} == {__file__}
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("plot, freq", [(month_plot, "M"), (quarter_plot, "Q")])
+def test_period_plot_dates_subset_deprecated(plot, freq, close_figures):
+    # the values of a Series with a PeriodIndex at dates
+    rng = np.random.default_rng(20261207)
+    periods = pd.period_range("2020-01", periods=36, freq=freq)
+    series = pd.Series(10 + rng.standard_normal(36), index=periods)
+    dates = periods[-24:]
+    expected = plot(series.loc[dates], ylabel="v").axes[0].lines
+    with pytest.warns(FutureWarning, match="dates for a part of it is deprecated"):
+        lines = plot(series, dates=dates, ylabel="v").axes[0].lines
+    assert len(lines) == len(expected)
+    for line, other in zip(lines, expected, strict=True):
+        assert_allclose(line.get_ydata(), other.get_ydata(), rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("index", ["partial", "datetime", "default"])
+def test_month_plot_dates_other_length(index, close_figures):
+    # values at dates are not known from the index, as in 0.15.0
+    periods = pd.period_range("2020-01", periods=36, freq="M")
+    series = pd.Series(np.arange(36.0), index=periods)
+    dates = periods[-24:]
+    if index == "partial":
+        series = series.iloc[:30]
+    elif index == "datetime":
+        series.index = periods.to_timestamp()
+    else:
+        series = series.reset_index(drop=True)
+    with pytest.raises(ValueError, match="Length of values"):
+        month_plot(series, dates=dates, ylabel="v")
