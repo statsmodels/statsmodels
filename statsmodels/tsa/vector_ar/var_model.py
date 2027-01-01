@@ -428,6 +428,14 @@ def var_loglike(resid, omega, nobs):
     return part1 + part2
 
 
+def _check_decomp(decomp, name, neqs):
+    # A scalar, for example a bool, would be multiplied with the MA matrices
+    decomp = array_like(decomp, name, ndim=2, shape=(neqs, neqs), optional=True)
+    if decomp is not None and not np.all(np.isfinite(decomp)):
+        raise ValueError(f"{name} must be finite")
+    return decomp
+
+
 def _reordered(self, order):
     # Create new arrays to hold rearranged results from .fit()
     endog = self.endog
@@ -497,6 +505,7 @@ def orth_ma_rep(results, maxn=10, P=None):
     coefs : ndarray (maxn + 1 x neqs x neqs)
         The matrices for the horizons 0, 1, ..., maxn.
     """
+    P = _check_decomp(P, "P", results.neqs)
     if P is None:
         P = results._chol_sigma_u
 
@@ -2560,6 +2569,7 @@ class VARResults(VARProcess):
         periods = int_like(periods, "periods")
         if periods < 0:
             raise ValueError(f"periods must be non-negative, got {periods}")
+        var_decomp = _check_decomp(var_decomp, "var_decomp", self.neqs)
         return IRAnalysis(self, P=var_decomp, periods=periods)
 
     def fevd(self, periods=10, var_decomp=None):

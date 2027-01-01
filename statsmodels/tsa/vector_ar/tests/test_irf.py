@@ -281,6 +281,45 @@ def test_irf_user_decomposition(macro_res):
     assert_allclose(irf.orth_lr_effects, irf.lr_effects @ p, rtol=1e-10)
 
 
+@pytest.mark.parametrize("box", [np.ndarray.tolist, pd.DataFrame])
+def test_irf_user_decomposition_array_like(macro_res, box):
+    # GH 9437, the covariances of a list raised an AttributeError
+    p = np.linalg.cholesky(macro_res.sigma_u)
+    irf = macro_res.irf(PERIODS, var_decomp=box(p))
+    expected = macro_res.irf(PERIODS)
+    assert isinstance(irf.P, np.ndarray)
+    assert_allclose(irf.orth_irfs, expected.orth_irfs, rtol=1e-12)
+    assert_allclose(irf.cov(orth=True), expected.cov(orth=True), rtol=1e-12)
+    assert_allclose(
+        irf.cum_effect_cov(orth=True), expected.cum_effect_cov(orth=True), rtol=1e-12
+    )
+    fevd = macro_res.fevd(PERIODS, var_decomp=box(p))
+    assert_allclose(fevd.decomp, macro_res.fevd(PERIODS).decomp, rtol=1e-12)
+    ma_rep = macro_res.orth_ma_rep(PERIODS, P=box(p))
+    assert_allclose(ma_rep, expected.orth_irfs, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "value, match",
+    [
+        (True, "shape"),
+        (False, "shape"),
+        (2.0, "shape"),
+        (np.eye(2), "shape"),
+        (np.ones(3), "shape"),
+        (np.full((3, 3), np.nan), "finite"),
+    ],
+)
+def test_irf_invalid_decomposition(macro_res, value, match):
+    # GH 9437, a bool was used as scalar and failed later in plot_cum_effects
+    with pytest.raises(ValueError, match=f"var_decomp .*{match}"):
+        macro_res.irf(PERIODS, var_decomp=value)
+    with pytest.raises(ValueError, match=f"var_decomp .*{match}"):
+        macro_res.fevd(PERIODS, var_decomp=value)
+    with pytest.raises(ValueError, match=f"^P .*{match}"):
+        macro_res.orth_ma_rep(PERIODS, P=value)
+
+
 @pytest.mark.parametrize("orth", [False, True])
 @pytest.mark.parametrize("kind", ["irf", "cum"])
 @pytest.mark.parametrize("flip", [False, True])
