@@ -2708,6 +2708,10 @@ def test_power_functions_nonpositive_rates_raise(fn, kwargs):
         ([1.0, 2.0], [1.0, -1.0]),
     ]
     for rate1, rate2 in bad_rates:
+        one_zero = np.all(np.minimum(rate1, rate2) >= 0)
+        if fn is smr.power_poisson_diff_2indep and one_zero:
+            # deprecated, see test_power_poisson_diff_zero_rate_deprecated
+            continue
         with pytest.raises(ValueError, match="rate1 and rate2 must be positive"):
             fn(rate1, rate2, 20, **kwargs)
     # positive rates give the same power in an array as one at a time
@@ -3447,8 +3451,10 @@ def test_power_2indep_nobs_ratio_invalid(func, nobs_ratio):
     # as in the equivalence power functions; nobs_ratio=-1 returned a power
     # of 0.986 for the ratio and 0.970 for the negative binomial ratio, 0
     # returned nan or raised a ZeroDivisionError (negative binomial)
+    # inf is deprecated for the ratio with method_var="alt", its default
+    kwds = {"method_var": "score"} if func is power_poisson_ratio_2indep else {}
     with pytest.raises(ValueError, match="nobs_ratio must be positive and finite"):
-        func(0.1, 0.15, 300, nobs_ratio=nobs_ratio)
+        func(0.1, 0.15, 300, nobs_ratio=nobs_ratio, **kwds)
 
 
 @pytest.mark.parametrize(
@@ -4797,3 +4803,105 @@ def test_confint_poisson_2indep_r(compare, method, ci_05, ci_10):
             60, 51477.5, 30, 54308.7, method=method, compare=compare, alpha=alpha
         )
         assert_allclose(ci, ci_r, rtol=1e-9)
+
+
+@pytest.mark.parametrize("alternative", ["larger", "smaller"])
+@pytest.mark.parametrize("count", [1, 5])
+def test_confint_poisson_midp_onesided_alpha_half(count, alternative):
+    # the mid-p p-value at a one-sided bound is alpha
+    low, upp = confint_poisson(
+        count, 10, method="midp-c", alpha=0.5, alternative=alternative
+    )
+    bound, other = (upp, "smaller") if alternative == "larger" else (low, "larger")
+    res = smr.test_poisson(
+        count, 10, value=bound, method="midp-c", alternative=other
+    )
+    assert_allclose(res.pvalue, 0.5, rtol=1e-10)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        confint_poisson(
+            count, 10, method="midp-c", alpha=0.6, alternative=alternative
+        )
+
+
+@pytest.mark.parametrize("method", ["exact-c", "midp-c"])
+@pytest.mark.parametrize("alternative", ["larger", "smaller"])
+def test_poisson_intervals_onesided_alpha_half(alternative, method):
+    # alpha was doubled before it was checked, 0.5 raised
+    low, upp = confint_poisson(
+        5, 10, method=method, alpha=0.5, alternative=alternative
+    )
+    kwds = {"method": method, "alpha": 0.5, "alternative": alternative}
+    tol = tolerance_int_poisson(5, 10, prob=0.9, exposure_new=20, **kwds)
+    quant = confint_quantile_poisson(5, 10, prob=0.9, exposure_new=20, **kwds)
+    if alternative == "larger":
+        assert_equal(tol, (0, stats.poisson.ppf(0.9, 20 * upp)))
+        assert_equal(quant, (0, stats.poisson.ppf(0.9, 20 * upp)))
+    else:
+        assert_equal(tol, (stats.poisson.ppf(1 - 0.9, 20 * low), np.inf))
+        assert_equal(quant, (stats.poisson.ppf(0.9, 20 * low), np.inf))
+    kwds["alpha"] = 0.6
+    for func in (tolerance_int_poisson, confint_quantile_poisson):
+        with pytest.raises(ValueError, match="alpha must be in the range"):
+            func(5, 10, prob=0.9, **kwds)
+
+
+@pytest.mark.parametrize(
+    "func, rates",
+    [
+        (power_poisson_ratio_2indep, (0.5, 0.6)),
+        (power_poisson_diff_2indep, (0.6, 0.5)),
+        (power_negbin_ratio_2indep, (0.5, 0.6)),
+    ],
+)
+def test_power_2indep_nobs1_zero_deprecated(func, rates):
+    # the power at nobs1=0 is alpha if the variance is that of the alternative
+    kwds = {"method_var": "alt", "return_results": False}
+    with pytest.warns(FutureWarning, match="nobs1 of 0 is deprecated"):
+        power = func(*rates, np.array([0, 50]), **kwds)
+    assert_allclose(power, [0.05, func(*rates, 50, **kwds)], rtol=1e-12)
+    with pytest.warns(FutureWarning, match="nobs1 of 0 is deprecated"):
+        power = func(*rates, 0, return_results=False)
+    expected = func(*rates, 1e-12, return_results=False)
+    assert_allclose(power, expected, rtol=1e-6)
+
+
+def test_power_poisson_ratio_infinite_ratio_deprecated():
+    args = (0.5, 0.6, 100)
+    with pytest.warns(FutureWarning, match="nobs_ratio of inf is deprecated"):
+        power = power_poisson_ratio_2indep(
+            *args, nobs_ratio=np.inf, return_results=False
+        )
+    expected = power_poisson_ratio_2indep(
+        *args, nobs_ratio=1e12, return_results=False
+    )
+    assert_allclose(power, expected, rtol=1e-6)
+    with pytest.raises(ValueError, match="nobs_ratio must be positive and finite"):
+        power_poisson_ratio_2indep(*args, nobs_ratio=np.inf, method_var="score")
+
+
+@pytest.mark.parametrize("method_var", ["score", "alt"])
+@pytest.mark.parametrize("rates", [(0, 0.03), (0.03, 0)])
+def test_power_poisson_diff_zero_rate_deprecated(rates, method_var):
+    kwds = {"method_var": method_var, "return_results": False}
+    with pytest.warns(FutureWarning, match="A rate of 0 is deprecated"):
+        power = power_poisson_diff_2indep(*rates, 100, **kwds)
+    assert_allclose(power, 0.409968111537594, rtol=1e-12)
+    tiny = [rate or 1e-12 for rate in rates]
+    expected = power_poisson_diff_2indep(*tiny, 100, **kwds)
+    assert_allclose(power, expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("method_var", ["Score", "SCORE"])
+def test_power_poisson_diff_method_var_case_deprecated(method_var):
+    args = (0.6, 0.5, 100)
+    with pytest.warns(FutureWarning, match="It is used as 'score'"):
+        power = power_poisson_diff_2indep(
+            *args, method_var=method_var, return_results=False
+        )
+    expected = power_poisson_diff_2indep(
+        *args, method_var="score", return_results=False
+    )
+    assert_equal(power, expected)
+    # "Alt" was used as "score", not as "alt"
+    with pytest.raises(ValueError, match="method_var must be one of"):
+        power_poisson_diff_2indep(*args, method_var="Alt")

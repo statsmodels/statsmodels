@@ -8,6 +8,7 @@ License: BSD-3
 
 from dataclasses import dataclass
 from typing import ClassVar
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -21,6 +22,7 @@ from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import PandasWrapper, array_like, string_like
 from statsmodels.tools._validation.labels import _inputs_paired, _match_elementwise
 from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # shorthand
 norm = stats.norm
@@ -771,11 +773,15 @@ def tolerance_int_poisson(
         lower=False,
     )
     prob_tail = 1 - prob
-    alpha_ = alpha
-    if alternative != "two-sided":
-        # confint_poisson does not have one-sided alternatives
-        alpha_ = alpha * 2
-    low, upp = confint_poisson(count, exposure, method=method, alpha=alpha_)
+    if alternative != "two-sided" and np.any(alpha > 0.5):
+        raise ValueError(
+            f"alpha must be in the range (0, 0.5] for a one-sided alternative, "
+            f"got {alpha}"
+        )
+    # alpha is halved only for a two-sided interval
+    low, upp = confint_poisson(
+        count, exposure, method=method, alpha=alpha, alternative=alternative
+    )
 
     if exposure_new != 1:
         low *= exposure_new
@@ -901,11 +907,15 @@ def confint_quantile_poisson(
         alternative, "alternative", options=("two-sided", "larger", "smaller"),
         lower=False,
     )
-    alpha_ = alpha
-    if alternative != "two-sided":
-        # confint_poisson does not have one-sided alternatives
-        alpha_ = alpha * 2
-    low, upp = confint_poisson(count, exposure, method=method, alpha=alpha_)
+    if alternative != "two-sided" and np.any(alpha > 0.5):
+        raise ValueError(
+            f"alpha must be in the range (0, 0.5] for a one-sided alternative, "
+            f"got {alpha}"
+        )
+    # alpha is halved only for a two-sided interval
+    low, upp = confint_poisson(
+        count, exposure, method=method, alpha=alpha, alternative=alternative
+    )
     if exposure_new != 1:
         low *= exposure_new
         upp *= exposure_new
@@ -1009,7 +1019,11 @@ def _invert_test_confint(
     # (pvalue - alpha)**2 can step to negative rates, which test_poisson
     # rejects, and stops at an absolute tolerance that is coarse for small
     # rates.
-    ci_start = confint_poisson(count, nobs, method=method_start, alpha=alpha)
+    # alpha is 1 for a one-sided alpha of 0.5, both limits are then the median
+    # unbiased estimate and any wider interval brackets it
+    ci_start = confint_poisson(
+        count, nobs, method=method_start, alpha=alpha if alpha != 1 else 0.5
+    )
     low_start, upp_start = float(ci_start[0]), float(ci_start[1])
 
     def pvalue(r, alternative):
@@ -2854,6 +2868,11 @@ def power_poisson_ratio_2indep(
             the power was nan, with a ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
+
+        .. deprecated:: 0.16.0
+
+            A nobs1 of 0 gives a ``FutureWarning`` and will raise a
+            ``ValueError`` in statsmodels 0.18.
     nobs_ratio : float, optional
         Sample size ratio, nobs2 = nobs_ratio * nobs1. It must be positive
         and finite.
@@ -2863,6 +2882,11 @@ def power_poisson_ratio_2indep(
             A nobs_ratio that is not positive and finite raises a
             ``ValueError``. Previously it returned nan, or a power for a
             negative nobs_ratio.
+
+        .. deprecated:: 0.16.0
+
+            ``np.inf`` with ``method_var="alt"`` gives a ``FutureWarning`` and
+            will raise a ``ValueError`` in statsmodels 0.18.
     exposure : float, optional
         Exposure for each observation. Total exposure is nobs1 * exposure
         and nobs2 * exposure.
@@ -2962,8 +2986,7 @@ def power_poisson_ratio_2indep(
             (dispersion, "dispersion"),
         )
     )
-    if np.any(nobs1 <= 0):
-        raise ValueError("nobs1 must be positive")
+    _check_nobs1(nobs1)
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     if not np.all(np.greater_equal(dispersion, 0)):
@@ -2973,7 +2996,19 @@ def power_poisson_ratio_2indep(
     # the power is based on the log of the rate ratio
     if not np.all((value > 0) & np.isfinite(value)):
         raise ValueError(f"value must be positive and finite, got {value}")
-    nobs_ratio = _check_nobs_ratio(nobs_ratio)
+    # the limit of an infinite sample 2 ran with method_var="alt"; the other
+    # method gave nan
+    if method_var == "alt" and np.ndim(nobs_ratio) == 0 and nobs_ratio == np.inf:
+        warnings.warn(
+            "nobs_ratio of inf is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The limit of the power for an infinite sample 2 "
+            "is returned. Use a finite nobs_ratio.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        nobs_ratio = np.inf
+    else:
+        nobs_ratio = _check_nobs_ratio(nobs_ratio)
     _check_rates(rate1, rate2)
     nobs2 = nobs_ratio * nobs1
     v1 = dispersion / exposure * (1 / rate1 + 1 / (nobs_ratio * rate2))
@@ -3067,6 +3102,32 @@ class PowerEquivalenceResult(PowerResult):
     power_margins: np.ndarray
     std_null_low: float
     std_null_upp: float
+
+
+def _check_nobs1(nobs1):
+    """
+    Check that nobs1 is not negative, zero is deprecated
+
+    Parameters
+    ----------
+    nobs1 : ndarray
+        Number of observations in sample 1.
+
+    Raises
+    ------
+    ValueError
+        If any element of nobs1 is negative.
+    """
+    if np.any(nobs1 < 0):
+        raise ValueError("nobs1 must be positive")
+    if np.any(nobs1 == 0):
+        warnings.warn(
+            "nobs1 of 0 is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The limit of the power as nobs1 goes to 0 is "
+            "returned. Use a positive nobs1.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
 
 def _check_nobs_ratio(nobs_ratio):
@@ -3593,8 +3654,18 @@ def power_poisson_diff_2indep(
             A rate that is not positive raises a ``ValueError``. Previously
             a zero rate gave a power, and a negative rate nan with a
             ``RuntimeWarning``.
+
+        .. deprecated:: 0.16.0
+
+            One rate of 0, with the other positive, gives a ``FutureWarning``
+            and will raise a ``ValueError`` in statsmodels 0.18.
     nobs1 : float or array_like
         Number of observations in sample 1.
+
+        .. deprecated:: 0.16.0
+
+            A nobs1 of 0 gives a ``FutureWarning`` and will raise a
+            ``ValueError`` in statsmodels 0.18.
     nobs_ratio : float, optional
         Sample size ratio, nobs2 = nobs_ratio * nobs1. It must be positive
         and finite.
@@ -3618,6 +3689,12 @@ def power_poisson_diff_2indep(
 
             Other values raise a ``ValueError``, they used to be treated as
             ``"score"``.
+
+        .. deprecated:: 0.16.0
+
+            ``"score"`` in another case, such as ``"Score"``, gives a
+            ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+            0.18.
     alternative : {'two-sided', 'larger', 'smaller'}, optional
         Alternative hypothesis whether the power is calculated for a
         two-sided (default) or one sided test. The one-sided test can be
@@ -3673,12 +3750,35 @@ def power_poisson_diff_2indep(
         array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
         for x, name in ((alpha, "alpha"), (value, "value"))
     )
-    if np.any(nobs1 <= 0):
-        raise ValueError("nobs1 must be positive")
+    _check_nobs1(nobs1)
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
-    _check_rates(rate1, rate2)
+    low_rate, high_rate = np.minimum(rate1, rate2), np.maximum(rate1, rate2)
+    if np.any(low_rate == 0) and np.all((low_rate >= 0) & (high_rate > 0)):
+        warnings.warn(
+            "A rate of 0 is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The limit of the power as the rate goes to 0 is "
+            "returned. Use a positive rate.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    else:
+        _check_rates(rate1, rate2)
+    # "Score" was used as "score". So was "Alt", which stays an error
+    if (
+        isinstance(method_var, str)
+        and method_var != "score"
+        and method_var.lower() == "score"
+    ):
+        warnings.warn(
+            f"method_var {method_var!r} is deprecated and will raise a "
+            "ValueError in statsmodels 0.18. It is used as 'score'. Use "
+            "'score'.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        method_var = "score"
     # _std_2poisson_power treats any value other than "alt" as "score"
     method_var = string_like(
         method_var, "method_var", options=("score", "alt"), lower=False
@@ -3871,6 +3971,11 @@ def power_negbin_ratio_2indep(
             the power was nan, with a ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
+
+        .. deprecated:: 0.16.0
+
+            A nobs1 of 0 gives a ``FutureWarning`` and will raise a
+            ``ValueError`` in statsmodels 0.18.
     nobs_ratio : float, optional
         Sample size ratio, nobs2 = nobs_ratio * nobs1. It must be positive
         and finite.
@@ -3980,8 +4085,7 @@ def power_negbin_ratio_2indep(
             (dispersion, "dispersion"),
         )
     )
-    if np.any(nobs1 <= 0):
-        raise ValueError("nobs1 must be positive")
+    _check_nobs1(nobs1)
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     if not np.all(np.greater_equal(dispersion, 0)):
