@@ -2315,12 +2315,26 @@ def test_ccf_nlags_validation():
     y = rs.normal(size=80)
     with pytest.raises(ValueError, match="non-negative"):
         ccf(x, y, nlags=-3)
-    with pytest.raises(ValueError, match="smaller than the number of observations"):
-        ccf(x, y, nlags=101)
     with pytest.raises(TypeError, match="nlags"):
         ccf(x, y, nlags=2.5)
     # the default output length, len(x), remains a valid request
     assert ccf(x, y, nlags=100).shape == (100,)
+
+
+@pytest.mark.parametrize("alpha", [None, 0.05])
+@pytest.mark.parametrize("constant", [False, True])
+def test_ccf_nlags_larger_than_nobs(constant, alpha):
+    # The lags that exist are returned, as if nlags was len(x)
+    rng = np.random.default_rng(11111)
+    x = np.ones(20) if constant else rng.standard_normal(20)
+    y = rng.standard_normal(20)
+    expected = ccf(x, y, nlags=20, alpha=alpha, result_object=True)
+    with pytest.warns(FutureWarning, match="smaller than the number"):
+        actual = ccf(x, y, nlags=25, alpha=alpha, result_object=True)
+    assert_allclose(actual.ccf, expected.ccf)
+    assert actual.ccf.shape == (20,)
+    if alpha is not None:
+        assert_allclose(actual.confint, expected.confint)
 
 
 def _ccf_input(form, a):
@@ -2902,14 +2916,37 @@ def test_diebold_mariano_horizon_used(dm_data, kwargs):
     [
         lambda y, f: np.mean((y - f) ** 2),
         lambda y, f: np.array([np.mean((y - f) ** 2)]),
-        lambda y, f: ((y - f) ** 2)[:-1],
+        lambda y, f: np.r_[(y - f) ** 2, 1.0],
         lambda y, f: np.column_stack([(y - f) ** 2, (y - f) ** 2]),
     ],
-    ids=["scalar", "one-loss", "too-short", "two-columns"],
+    ids=["scalar", "one-loss", "too-long", "two-columns"],
 )
 def test_diebold_mariano_criterion_shape(dm_data, criterion):
     with pytest.raises(ValueError, match="one loss per observation"):
         diebold_mariano_test(*dm_data, criterion=criterion)
+
+
+def test_diebold_mariano_criterion_fewer_losses(dm_data):
+    # The losses that the criterion returns are tested: the statistic is the
+    # t-statistic of their mean with a HAC standard error
+    y, f1, f2 = dm_data
+
+    def criterion(y, f):
+        return (np.diff(y) - np.diff(f)) ** 2
+
+    with pytest.warns(FutureWarning, match="losses for"):
+        res = diebold_mariano_test(y, f1, f2, criterion=criterion, lags=2)
+    d = criterion(y, f1) - criterion(y, f2)
+    ols = OLS(d, np.ones_like(d)).fit(cov_type="HAC", cov_kwds={"maxlags": 2})
+    assert_allclose(res.statistic, ols.tvalues[0])
+
+
+def test_diebold_mariano_criterion_fewer_losses_harvey(dm_data):
+    # The Harvey et al. adjustment uses the number of observations
+    with pytest.raises(ValueError, match="one loss per observation"):
+        diebold_mariano_test(
+            *dm_data, criterion=lambda y, f: np.diff(y - f) ** 2, harvey_adj=True
+        )
 
 
 def test_diebold_mariano_criterion_column(dm_data):
@@ -5690,26 +5727,51 @@ def test_stattools_fixed_arity_result_objects():
     assert res[2] is res.critical_values
 
 
-@pytest.mark.parametrize("func", [acf, pacf, ccf, pccf])
-def test_confint_alpha_out_of_range(func):
-    # alpha outside (0, 1) previously returned inf/-inf bounds silently
+def _confint_call(func, alpha):
     rng = np.random.RandomState(1234)
     x = rng.normal(size=50)
     y = rng.normal(size=50)
+    args = (x, y) if func in (ccf, pccf) else (x,)
+    return func(*args, nlags=5, alpha=alpha, result_object=True)
+
+
+@pytest.mark.parametrize("alpha", [-0.1, 2, np.nan])
+@pytest.mark.parametrize("func", [acf, pacf, ccf, pccf])
+def test_confint_alpha_out_of_range(func, alpha):
+    # alpha outside [0, 1] previously returned meaningless bounds silently
     with pytest.raises(ValueError, match="alpha must be in the range"):
-        if func in (ccf, pccf):
-            func(x, y, nlags=5, alpha=2)
-        else:
-            func(x, nlags=5, alpha=2)
+        _confint_call(func, alpha)
+
+
+@pytest.mark.parametrize("alpha", [True, False, np.True_])
+@pytest.mark.parametrize("func", [acf, pacf, pccf])
+def test_confint_alpha_bool(func, alpha):
+    # these functions never accepted a bool
+    with pytest.raises(TypeError, match="alpha must be float_like"):
+        _confint_call(func, alpha)
+
+
+def test_acf_alpha_zero():
+    # the interval at lag 0 was nan
     with pytest.raises(ValueError, match="alpha must be in the range"):
-        if func in (ccf, pccf):
-            func(x, y, nlags=5, alpha=0)
-        else:
-            func(x, nlags=5, alpha=0)
-    # a valid alpha still returns the interval
-    res = acf(x, nlags=5, alpha=0.05, result_object=False)
-    assert len(res) == 2
-    assert np.isfinite(res[1]).all()
+        _confint_call(acf, 0)
+
+
+@pytest.mark.parametrize(
+    "func, alpha",
+    [(acf, 1), (pacf, 0), (pacf, 1), (ccf, 0), (ccf, 1), (pccf, 0), (pccf, 1)],
+)
+def test_confint_alpha_boundary(func, alpha):
+    # the intervals have infinite width for alpha=0 and zero width for alpha=1
+    with pytest.warns(FutureWarning, match="alpha=[01] is deprecated"):
+        res = _confint_call(func, alpha)
+    estimate, confint = getattr(res, func.__name__), res.confint
+    width = np.inf if alpha == 0 else 0.0
+    expected = estimate[:, None] + np.array([-width, width])
+    if func in (acf, pacf):
+        # the autocorrelation at lag 0 is 1 by definition
+        expected[0] = 1.0
+    assert_allclose(confint, expected)
 
 
 def test_arma_order_select_ic_negative_bounds():

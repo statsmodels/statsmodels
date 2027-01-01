@@ -1024,6 +1024,44 @@ def _rescale_for_correlation(x):
     return x
 
 
+def _float_not_bool(value, name, optional=False):
+    """
+    float_like for arguments that have never accepted a bool
+
+    float_like converts a bool with a FutureWarning, since most functions
+    accepted one before. A bool that raised before keeps raising.
+    """
+    if isinstance(value, (bool, np.bool_)):
+        extra = " or None" if optional else ""
+        raise TypeError(f"{name} must be float_like (float or np.inexact){extra}")
+    return float_like(value, name, optional=optional)
+
+
+def _check_alpha(alpha, deprecated=(0.0, 1.0)):
+    """
+    Check the level of confidence intervals
+
+    Parameters
+    ----------
+    alpha : float or None
+        The level, None if no intervals are computed.
+    deprecated : tuple of float, optional
+        The ends of [0, 1] that are accepted with a FutureWarning, since the
+        intervals that were returned for them are right.
+    """
+    if alpha is None or 0 < alpha < 1:
+        return
+    if alpha not in deprecated:
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    warnings.warn(
+        f"alpha={alpha:g} is deprecated and will raise a ValueError in "
+        "statsmodels 0.18. The confidence intervals have infinite width for "
+        "alpha=0 and zero width for alpha=1. Pass alpha in (0, 1).",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+
+
 def acf(
     x,
     adjusted=False,
@@ -1069,6 +1107,12 @@ def acf(
         returned. For instance if alpha=.05, 95 % confidence intervals are
         returned where the standard deviation is computed according to
         Bartlett's formula.
+
+        .. deprecated:: 0.16.0
+
+           alpha=1, which gives intervals of zero width, emits a
+           ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+           0.18.
     bartlett_confint : bool, optional
         Confidence intervals for ACF values are generally placed at 2
         standard errors around r_k. The formula used for standard error
@@ -1189,7 +1233,7 @@ def acf(
     nlags = int_like(nlags, "nlags", optional=True)
     qstat = bool_like(qstat, "qstat")
     fft = bool_like(fft, "fft", optional=False)
-    alpha = float_like(alpha, "alpha", optional=True)
+    alpha = _float_not_bool(alpha, "alpha", optional=True)
     result_object = bool_like(result_object, "result_object", optional=True)
     missing = string_like(
         missing, "missing", options=("none", "raise", "conservative", "drop")
@@ -1221,8 +1265,7 @@ def acf(
         acf[0] = 1.0
 
     confint = None
-    if alpha is not None and not 0 < alpha < 1:
-        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    _check_alpha(alpha, deprecated=(1.0,))
 
     if alpha is not None:
         if bartlett_confint:
@@ -1743,6 +1786,12 @@ def pacf(
         returned. For instance if alpha=.05, 95 % confidence intervals are
         returned where the standard deviation is computed according to
         1/sqrt(len(x)).
+
+        .. deprecated:: 0.16.0
+
+           alpha=0 and alpha=1, which give intervals of infinite and of zero
+           width, emit a ``FutureWarning`` and will raise a ``ValueError`` in
+           statsmodels 0.18.
     result_object : bool, optional
         Flag controlling whether a :class:`PacfResult` is returned. When
         ``alpha`` is not None a :class:`PacfResult` is always returned; it
@@ -1821,7 +1870,7 @@ def pacf(
     )
     x = array_like(x, "x", maxdim=2)
     method = string_like(method, "method", options=methods)
-    alpha = float_like(alpha, "alpha", optional=True)
+    alpha = _float_not_bool(alpha, "alpha", optional=True)
 
     nobs = x.shape[0]
     if nlags is None:
@@ -1857,8 +1906,7 @@ def pacf(
         acv = acovf(x, adjusted=False, fft=False)
         ret = levinson_durbin(acv, nlags=nlags, isacov=True).pacf
     confint = None
-    if alpha is not None and not 0 < alpha < 1:
-        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    _check_alpha(alpha)
 
     if alpha is not None:
         varacf = 1.0 / len(x)  # for all lags >=1
@@ -1995,11 +2043,23 @@ def ccf(
     nlags : int, optional
         Number of lags to return cross-correlations for. If not provided,
         the number of lags equals len(x).
+
+        .. deprecated:: 0.16.0
+
+           nlags larger than len(x) emits a ``FutureWarning``, and only the
+           len(x) lags that exist are returned, as before. It will raise a
+           ``ValueError`` in statsmodels 0.18.
     alpha : float, optional
         If a number is given, the confidence intervals for the given level are
         returned. For instance if alpha=.05, 95 % confidence intervals are
         returned where the standard deviation is computed according to
         1/sqrt(len(x)).
+
+        .. deprecated:: 0.16.0
+
+           alpha=0 and alpha=1, which give intervals of infinite and of zero
+           width, emit a ``FutureWarning`` and will raise a ``ValueError`` in
+           statsmodels 0.18.
     result_object : bool, optional
         Flag controlling whether a :class:`CcfResult` is returned. When
         ``alpha`` is not None a :class:`CcfResult` is always returned; it
@@ -2075,14 +2135,18 @@ def ccf(
         if nlags < 0:
             raise ValueError(f"nlags must be non-negative, got {nlags}")
         if nlags > len(x):
-            raise ValueError(
+            warnings.warn(
                 "nlags must be smaller than the number of observations in x "
-                f"({len(x)}), got {nlags}"
+                f"({len(x)}), got {nlags}. Only the lags that can be computed "
+                "are returned for now. This will raise a ValueError in "
+                "statsmodels 0.18, use for example nlags=min(nlags, len(x)).",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
+            nlags = len(x)
 
     confint = None
-    if alpha is not None and not 0 < alpha < 1:
-        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    _check_alpha(alpha)
 
     x = _rescale_for_correlation(x)
     y = _rescale_for_correlation(y)
@@ -2315,6 +2379,12 @@ def pccf(
         given level are returned. For instance if alpha=.05,
         95 % confidence intervals are returned where the standard
         deviation is 1/sqrt(n).
+
+        .. deprecated:: 0.16.0
+
+           alpha=0 and alpha=1, which give intervals of infinite and of zero
+           width, emit a ``FutureWarning`` and will raise a ``ValueError`` in
+           statsmodels 0.18.
     result_object : bool, optional
         Flag controlling whether a :class:`PccfResult` is returned. When
         ``alpha`` is not None a :class:`PccfResult` is always returned;
@@ -2459,7 +2529,7 @@ def pccf(
         "yw_mle",
     )
     method = string_like(method, "method", options=methods)
-    alpha = float_like(alpha, "alpha", optional=True)
+    alpha = _float_not_bool(alpha, "alpha", optional=True)
     result_object = bool_like(result_object, "result_object", optional=True)
 
     nobs = len(x)
@@ -2487,8 +2557,7 @@ def pccf(
         ret = _pccf_yw(x, y, nlags, adjusted=adjusted)
 
     confint = None
-    if alpha is not None and not 0 < alpha < 1:
-        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    _check_alpha(alpha)
 
     if alpha is not None:
         interval = stats.norm.ppf(1.0 - alpha / 2.0) / np.sqrt(nobs)
@@ -2822,7 +2891,7 @@ def breakvar_heteroskedasticity_test(
     squared_resid = array_like(resid, "resid", mindim=2) ** 2
     nobs = len(resid)
 
-    length = float_like(subset_length, "subset_length")
+    length = _float_not_bool(subset_length, "subset_length")
     if 0 < length < 1:
         h = int(np.round(nobs * length))
     elif length >= 1 and length.is_integer():
@@ -3481,6 +3550,14 @@ def diebold_mariano_test(
         accepts two array_like arguments and returns an array of losses
         with signature ``loss = criterion(y, forecast)``, allowing
         problem-specific loss functions (e.g., QLIKE, see Examples).
+
+        .. deprecated:: 0.16.0
+
+           A callable that returns more than one but fewer than ``nobs``
+           losses, such as losses of first differences, emits a
+           ``FutureWarning`` and the returned losses are tested, as before. It
+           will raise a ``ValueError`` in statsmodels 0.18, and raises it now
+           with ``harvey_adj=True``.
     power : float, optional
         The exponent used to compute the loss when ``criterion='poly'``,
         i.e., the loss is ``|y - forecast| ** power``. Default is 2, which
@@ -3758,7 +3835,19 @@ def diebold_mariano_test(
     d = np.asarray(loss_1 - loss_2, dtype=float)
     if d.shape == (t, 1):
         d = d[:, 0]
-    if d.shape != (t,):
+    if d.ndim == 1 and 1 < d.shape[0] < t and not harvey_adj:
+        # The Harvey adjustment uses the number of observations, which is not
+        # the number of losses, so it keeps raising
+        warnings.warn(
+            f"criterion returned {d.shape[0]} losses for {t} observations. "
+            "They are tested as they are for now. This will raise a "
+            "ValueError in statsmodels 0.18. Transform y and the forecasts "
+            "before the call, so that criterion returns one loss per "
+            "observation.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    elif d.shape != (t,):
         raise ValueError(
             "criterion must return one loss per observation, an array with "
             f"shape ({t},), but the loss differential has shape {d.shape}."
