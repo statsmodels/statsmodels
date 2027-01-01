@@ -7721,6 +7721,96 @@ def test_summary_aic_bic(model, regularized):
         assert_allclose(float(match.group(1)), value, rtol=1e-3)
 
 
+COUNTS = np.array([1, 0, 2, 1, 3, 2, 2, 4, 3, 5, 4, 6, 5, 7, 9, 8, 11, 10, 14, 13.0])
+INCOME = 20000 + 2500.0 * np.arange(20)
+# R 4.6.2, glm(y ~ income, family = poisson, epsilon = 1e-14)
+INCOME_PARAMS = [-0.932292831553904, 5.377918129884e-05]
+INCOME_BSE = [0.429770543971161, 7.79318161763934e-06]
+INCOME_LLF = -34.9033541254003
+
+
+@pytest.mark.parametrize("method", ["newton", "bfgs"])
+def test_poisson_large_regressor(method):
+    # the default start had a slope of 0.001, where exp overflows
+    exog = sm.add_constant(INCOME)
+    res = Poisson(COUNTS, exog).fit(method=method, disp=0)
+    # whether bfgs reports convergence this close to the maximum depends on
+    # rounding, and so on the platform
+    rtol = 1e-3
+    if method == "newton":
+        assert res.mle_retvals["converged"]
+        rtol = 1e-5
+    assert_allclose(res.params, INCOME_PARAMS, rtol=rtol)
+    assert_allclose(res.bse, INCOME_BSE, rtol=rtol)
+    assert_allclose(res.llf, INCOME_LLF, rtol=1e-7)
+
+
+def test_poisson_cpunish():
+    # INCOME is in dollars. R 4.6.2, glm(..., family = poisson,
+    # epsilon = 1e-14)
+    data = sm.datasets.cpunish.load_pandas()
+    res = Poisson(data.endog, sm.add_constant(data.exog)).fit(disp=0)
+    params = [
+        -4.77021297749857,
+        0.000256665757281164,
+        0.0736758796884093,
+        -0.0924867021346138,
+        0.000188737655712807,
+        2.31082770008959,
+        -19.1276588258603,
+    ]
+    bse = [
+        2.65988101436776,
+        5.22405153396566e-05,
+        0.0797666786287487,
+        0.0237612186762385,
+        0.000735789284198369,
+        0.428947372457564,
+        4.29383706345275,
+    ]
+    assert res.mle_retvals["converged"]
+    assert_allclose(res.params, params, rtol=1e-8)
+    assert_allclose(res.bse, bse, rtol=1e-8)
+    assert_allclose(res.llf, -32.1255985877262, rtol=1e-10)
+
+
+def test_poisson_large_regressor_collinear():
+    # newton raises for a singular Hessian, with or without large regressors
+    exog = np.column_stack([np.ones(20), INCOME, 2 * INCOME])
+    res = Poisson(COUNTS, exog).fit(method="bfgs", disp=0)
+    assert res.df_model == 1
+    assert_allclose(res.llf, INCOME_LLF, rtol=1e-7)
+    assert_allclose(res.params @ [0, 1, 2], INCOME_PARAMS[1], rtol=1e-3)
+
+
+def test_poisson_calendar_year_lbfgs():
+    # R 4.6.2, logLik of glm(y ~ year, family = poisson). lbfgs stops early
+    # for a regressor that is not centered. From the start with a slope of
+    # 0.001 it stopped 28 below the maximum and reported convergence
+    exog = sm.add_constant(2000.0 + np.arange(20))
+    res = Poisson(COUNTS, exog).fit(method="lbfgs", disp=0)
+    assert_allclose(res.llf, -34.9033541254003, atol=0.2)
+
+
+def test_truncated_poisson_large_regressor():
+    # the estimates do not depend on the units of the regressor
+    endog = COUNTS[COUNTS > 0]
+    units = INCOME[COUNTS > 0]
+    res = TruncatedLFPoisson(endog, sm.add_constant(units)).fit(method="newton", disp=0)
+    res_scaled = TruncatedLFPoisson(endog, sm.add_constant(units / 1e4)).fit(
+        method="newton", disp=0
+    )
+    assert_allclose(res.params * [1, 1e4], res_scaled.params, rtol=1e-8)
+    assert_allclose(res.llf, res_scaled.llf, rtol=1e-10)
+
+
+def test_poisson_start_small_regressors():
+    # slopes of 0.001 and the log mean, as before, if exog is small
+    exog = sm.add_constant(np.arange(20) / 10)
+    res = Poisson(COUNTS, exog).fit(maxiter=0, disp=0, warn_convergence=False)
+    assert_allclose(res.params, [np.log(COUNTS.mean()), 0.001], rtol=1e-12)
+
+
 @pytest.mark.parametrize(
     "model_class",
     [

@@ -1889,6 +1889,17 @@ class Poisson(CountModel):
         A reference to the endogenous response variable
     exog : ndarray
         A reference to the exogenous design.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       If the regressors are large, for example calendar years or incomes in
+       dollars, the default ``start_params`` of ``fit`` are the first step of
+       iteratively reweighted least squares. ``fit`` could fail from the
+       previous values, which had slopes of 0.001. This applies to
+       "newton", "bfgs", "lbfgs" and "ncg". Other count models that start at
+       the Poisson estimates of these methods are also affected.
     """.format(
         params=base._model_params_doc,
         extra_params="""offset : array_like, optional
@@ -2041,6 +2052,23 @@ class Poisson(CountModel):
         params = [np.log(const)]
         return params
 
+    def _get_start_params_wls(self):
+        """
+        The first step of iteratively reweighted least squares
+
+        The step starts at the mean (endog + endog.mean()) / 2, so it does
+        not depend on the units of the regressors.
+        """
+        offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
+        mu = (self.endog + self.endog.mean()) / 2
+        sqrt_weights = np.sqrt(mu)
+        design = self.exog * sqrt_weights[:, None]
+        wendog = sqrt_weights * (np.log(mu) - offset + (self.endog - mu) / mu)
+        # columns of unit length, so that lstsq does not drop small ones
+        norms = np.linalg.norm(design, axis=0)
+        norms[norms == 0] = 1
+        return np.linalg.lstsq(design / norms, wendog, rcond=None)[0] / norms
+
     @Appender(DiscreteModel.fit.__doc__)
     def fit(
         self,
@@ -2056,7 +2084,16 @@ class Poisson(CountModel):
         if start_params is None and self.data.const_idx is not None:
             # k_params or k_exog not available?
             start_params = 0.001 * np.ones(self.exog.shape[1])
-            start_params[self.data.const_idx] = self._get_start_params_null()[0]
+            start_params[self.data.const_idx] = 0
+            large = np.max(np.abs(np.dot(self.exog, start_params))) > 1
+            if large and method in ("newton", "bfgs", "lbfgs", "ncg"):
+                # the regressors are too large for slopes of 0.001, for
+                # example calendar years or incomes, and exp can overflow.
+                # The other methods can step far away from a good start
+                start_params = self._get_start_params_wls()
+            else:
+                const = self._get_start_params_null()[0]
+                start_params[self.data.const_idx] = const
 
         kwds = {}
         if kwargs.get("cov_type") is not None:
