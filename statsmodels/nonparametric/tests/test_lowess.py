@@ -25,6 +25,7 @@ import pytest
 
 from statsmodels import option_context
 from statsmodels.nonparametric.smoothers_lowess import lowess
+from statsmodels.nonparametric.tests.results.r_results import NONPARAMETRIC
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 
 # Number of decimals to test equality with.
@@ -1259,3 +1260,15 @@ def test_labels_missing_drop():
             s_endog, s_exog, frac=0.6, missing="drop", return_sorted=False
         )
     assert_allclose(actual, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("it", [0, 2])
+def test_lowess_xvals_loess(it):
+    # loess with surface = "direct" at new points inside and outside the data,
+    # with iterations = it + 1, see results/generate_results_nonparametric.R
+    i = np.arange(1, 31)
+    x = i / 3 + 0.2 * np.sin(i)
+    y = np.sin(x) + 0.3 * np.cos(7 * i) + 2 * (i == 12)
+    xvals = np.array([0.1, 1.3, 4.05, 7.7, 9.5, 11])
+    res = lowess(y, x, frac=10 / 30, it=it, xvals=xvals)
+    assert_allclose(res, NONPARAMETRIC[f"lowess {it}"], rtol=1e-10)

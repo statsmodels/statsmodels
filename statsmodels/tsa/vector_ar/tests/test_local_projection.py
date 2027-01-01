@@ -7,6 +7,8 @@ Jordà, Ò. (2005). Estimation and Inference of Impulse Responses by Local
 Projections. American Economic Review, 95(1), 161-182.
 """
 
+from pathlib import Path
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
@@ -592,6 +594,28 @@ def test_against_r_with_exog():
     assert_allclose(res.irfs[:, :, 0], r_irfs, atol=1e-6)
     assert_allclose(res.stderr[1:, :, 0], r_stderr[1:], atol=1e-6)
     assert res.stderr[0, 0, 0] < 1e-8
+
+
+@pytest.mark.parametrize("trend", ["n", "c", "ct"])
+def test_against_r_trend_bandwidth(trend):
+    # From results_local_proj.R: lm and sandwich::NeweyWest for two shocks and
+    # the default bandwidth
+    endog = _macrodata_log_diff(["realgdp", "realcons", "realinv"])
+    res = LocalProjections(
+        endog.values, shock_idx=[0, 2], lags=2, horizons=6, trend=trend
+    ).fit()
+    ref = pd.read_csv(Path(__file__).parent / "results" / "results_local_proj_trend.csv")
+    ref = ref[ref.trend == trend]
+    # R's lm and OLS both lose some digits to the scaling of the regressors
+    idx = (ref.horizon, ref.response, ref.shock)
+    assert_allclose(res.irfs[idx], ref.irf, rtol=1e-8)
+    assert_allclose(res.stderr[idx], ref.stderr, rtol=1e-8)
+    ci = res.conf_int(alpha=0.1)
+    assert_allclose(ci[(*idx, 0)], ref.lower, rtol=1e-7)
+    assert_allclose(ci[(*idx, 1)], ref.upper, rtol=1e-7)
+    # response of realcons, which has all horizons in the file
+    ref = ref[ref.response == 1].pivot(index="horizon", columns="shock", values="irf")
+    assert_allclose(res.cumulative_effects()[:, 1], ref.cumsum(), rtol=1e-8)
 
 
 @pytest.mark.parametrize(

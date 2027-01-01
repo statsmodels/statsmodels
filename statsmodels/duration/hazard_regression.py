@@ -858,6 +858,8 @@ class PHReg(model.LikelihoodModel):
             )
 
         self.ties = ties
+        # so that copies of the model, e.g. in fit_regularized, use it
+        self._init_keys.append("ties")
 
     @classmethod
     def from_formula(
@@ -1099,6 +1101,11 @@ class PHReg(model.LikelihoodModel):
             Convergence threshold for line searches
         zero_tol : float
             Coefficients below this threshold are treated as zero.
+
+        .. versionchanged:: 0.16.0
+
+           ``ties="efron"`` is used, both for the regularized fit and for
+           the refit. Before, the Breslow likelihood was maximized.
         """
 
         from statsmodels.base.elastic_net import fit_elasticnet

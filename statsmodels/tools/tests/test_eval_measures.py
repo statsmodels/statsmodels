@@ -104,6 +104,35 @@ def test_eval_measures():
     assert_equal(vare(x, y, axis=1), np.array([2.0, 2.0, 2.0, 2.0]))
 
 
+# Reference values from R, see results/generate_results_eval_measures.R
+Y = np.array([12.1, 8.4, -3.7, 5.2, 9.9, 14.3, -1.8, 7.7, 2.6, 11.5, 4.1, 6.8, 10.4])
+Y_HAT = np.array([11.2, 9.1, -3.1, 5.9, 9.2, 15.8, -2.3, 7.1, 3.3, 11.9, 3.2, 7.5, 9.6])
+
+
+@pytest.mark.parametrize("n, expected", [(5, 1.4), (9, 1.3), (13, 1.400000000000001)])
+def test_iqr_r(n, expected):
+    # IQR(type = 7), which does not interpolate for n = 1 (mod 4)
+    assert_allclose(iqr(Y[:n], Y_HAT[:n]), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("n", range(1, 14))
+def test_iqr_nearest(n):
+    # For other n, R interpolates and iqr uses the nearest order statistics
+    q1, q3 = np.percentile(Y[:n] - Y_HAT[:n], [25, 75], method="nearest")
+    assert_allclose(iqr(Y[:n], Y_HAT[:n]), q3 - q1, rtol=1e-12)
+
+
+def test_rmspe_r():
+    # MLmetrics::RMSPE, which is a fraction and not a percentage
+    expected = 100 * 0.1505181372487735
+    assert_allclose(rmspe(Y, Y_HAT), expected, rtol=1e-12)
+    # R gives Inf if y has zeros. They are left out by default, and with zeros=0
+    # they only count as observations in the mean.
+    y, y_hat = np.append(Y, [0, 0, 0]), np.append(Y_HAT, [1, -1, 2])
+    assert_allclose(rmspe(y, y_hat), expected, rtol=1e-12)
+    assert_allclose(rmspe(y, y_hat, zeros=0), expected * np.sqrt(13 / 16), rtol=1e-12)
+
+
 ics = [aic, aicc, bic, hqic]
 ics_sig = [aic_sigma, aicc_sigma, bic_sigma, hqic_sigma]
 

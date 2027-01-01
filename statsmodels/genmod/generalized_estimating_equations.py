@@ -966,6 +966,16 @@ class GEE(GLM):
         # remove keys added by super that are not supported
         self._init_keys.remove("freq_weights")
         self._init_keys.remove("var_weights")
+        # keys that GLM does not have, the null model is a GLM
+        self._null_drop_keys = [
+            "groups",
+            "time",
+            "weights",
+            "dep_data",
+            "update_dep",
+            "constraint",
+            "cov_struct",
+        ]
 
         # Handle the family argument
         if family is None:
@@ -3098,7 +3108,15 @@ class GEEResults(GLMResults):
         See Also
         --------
         statsmodels.iolib.summary.Summary : class to hold summary results
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The names of the offset and of the exposure are shown if the model
+           has them.
         """
+        from statsmodels.iolib.summary2 import _offset_exposure_items
 
         top_left = [
             ("Dep. Variable:", None),
@@ -3115,6 +3133,9 @@ class GEEResults(GLMResults):
                 ],
             ),
         ]
+        top_left.extend(
+            (label, [name]) for label, name in _offset_exposure_items(self.model)
+        )
 
         NY = [len(y) for y in self.model.endog_li]
 
@@ -5077,6 +5098,26 @@ class _MultinomialLogit(Link):
 
     def __init__(self, ncut):
         self.ncut = ncut
+
+    def __call__(self, p):
+        """
+        The multinomial logit transform, which is not implemented.
+
+        Parameters
+        ----------
+        p : array_like
+            Probabilities
+
+        Raises
+        ------
+        NotImplementedError
+            Always. ``Link.__call__`` returns the exception class instead of
+            raising it, so that the null model of the results failed later
+            with a ``TypeError``.
+        """
+        raise NotImplementedError(
+            "The multinomial logit link of NominalGEE only has the inverse transform"
+        )
 
     def inverse(self, lpr):
         """

@@ -1196,6 +1196,8 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
     def __init__(self, model, mlefit):
 
         super().__init__(model, mlefit)
+        # not set by the base class; the estimates are asymptotically normal
+        self.use_t = False
 
         pa = model.unpack(mlefit.params)
 

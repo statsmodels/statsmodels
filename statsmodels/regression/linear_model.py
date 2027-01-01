@@ -139,6 +139,16 @@ _fit_regularized_doc = r"""
             If True the penalized fit is computed using the profile
             (concentrated) log-likelihood for the Gaussian model.
             Otherwise the fit uses the residual sum of squares.
+            With the profile log-likelihood, the elastic net replaces
+            ``0.5*RSS/n`` in the objective function by ``log(RSS)/2``.
+
+            .. versionchanged:: 0.16.0
+
+               The elastic net with ``profile_scale=True`` minimizes this
+               objective function. Before, the coefficients could be far from
+               the minimum, and for WLS and GLS ``alpha`` was multiplied by
+               the mean weight, so that the estimates depended on the scale
+               of the weights.
         refit : bool, optional
             If True, the model is refit using only the variables that
             have non-zero coefficients in the regularized fit.  The
@@ -1366,8 +1376,9 @@ class GLS(RegressionModel):
         if not np.isscalar(alpha):
             alpha = np.asarray(alpha)
         # Need to adjust since RSS/n term in elastic net uses nominal
-        # n in denominator
-        if self.sigma is not None:
+        # n in denominator. log(RSS) of the profile likelihood does not need it
+        profile = profile_scale and method == "elastic_net" and L1_wt != 0
+        if self.sigma is not None and not profile:
             if self.sigma.ndim == 2:
                 var_obs = np.diag(self.sigma)
             elif self.sigma.ndim == 1:
@@ -1627,10 +1638,12 @@ class WLS(RegressionModel):
         if not np.isscalar(alpha):
             alpha = np.asarray(alpha)
         # Need to adjust since RSS/n in elastic net uses nominal n in
-        # denominator
-        scale = np.sum(self.weights) / len(self.weights)
-        # the square root lasso objective scales with sqrt(RSS)
-        alpha = alpha * (np.sqrt(scale) if method == "sqrt_lasso" else scale)
+        # denominator. log(RSS) of the profile likelihood does not need it
+        profile = profile_scale and method == "elastic_net" and L1_wt != 0
+        if not profile:
+            scale = np.sum(self.weights) / len(self.weights)
+            # the square root lasso objective scales with sqrt(RSS)
+            alpha = alpha * (np.sqrt(scale) if method == "sqrt_lasso" else scale)
 
         rslt = OLS(self.wendog, self.wexog).fit_regularized(
             method=method,
@@ -2017,10 +2030,14 @@ class OLS(WLS):
         defaults = {"maxiter": 50, "cnvrg_tol": 1e-10, "zero_tol": 1e-8}
         defaults.update(kwargs)
 
-        if method == "sqrt_lasso" or L1_wt == 0:
-            # fit_elasticnet matches the labels of alpha for the elastic net
+        if method == "sqrt_lasso" or L1_wt == 0 or profile_scale:
+            # fit_elasticnet matches the labels of alpha for the elastic net,
+            # but the objective function below needs them matched already
             alpha = _match_alpha(
-                alpha, self.exog_names, f"{type(self).__name__}.fit_regularized"
+                alpha,
+                self.exog_names,
+                f"{type(self).__name__}.fit_regularized",
+                lookup=method == "elastic_net" and L1_wt != 0,
             )
 
         if method == "sqrt_lasso":
@@ -2050,19 +2067,35 @@ class OLS(WLS):
             score_kwds = {"scale": 1}
             hess_kwds = {"scale": 1}
 
-        return fit_elasticnet(
-            self,
+        kwds = dict(
             method=method,
             alpha=alpha,
             L1_wt=L1_wt,
-            start_params=start_params,
             loglike_kwds=loglike_kwds,
             score_kwds=score_kwds,
             hess_kwds=hess_kwds,
-            refit=refit,
-            check_step=False,
+            # log(RSS) is not quadratic, so a Newton step can increase it
+            check_step=profile_scale,
             **defaults,
         )
+
+        if profile_scale and start_params is None and self.nobs > self.exog.shape[1]:
+            # log(RSS) is not convex, and zero can be a local minimum that is
+            # not the minimum. Start from the better of the fits that start at
+            # zero and at least squares
+            ls_params = np.linalg.lstsq(self.exog, self.wendog, rcond=None)[0]
+            fits = [
+                fit_elasticnet(self, start_params=start, **kwds).params
+                for start in (None, ls_params)
+            ]
+
+            def objective(params):
+                penalty = (1 - L1_wt) * params**2 / 2 + L1_wt * np.abs(params)
+                return -self.loglike(params) / self.nobs + np.sum(alpha * penalty)
+
+            start_params = min(fits, key=objective)
+
+        return fit_elasticnet(self, start_params=start_params, refit=refit, **kwds)
 
     def _sqrt_lasso(self, alpha, refit, zero_tol):
 

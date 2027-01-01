@@ -544,9 +544,20 @@ class AutoReg(tsa_model.TimeSeriesModel):
         -------
         ndarray
             The score vector evaluated at the parameters.
+
+        Notes
+        -----
+        This is the gradient of ``loglike``, where the variance of the errors is
+        concentrated out, ``x.T @ resid / sigma2`` with
+        ``sigma2 = resid @ resid / nobs``.
+
+        .. versionchanged:: 0.16.0
+
+           The score is divided by ``sigma2``. It was ``sigma2`` times too large.
         """
         resid = self._resid(params)
-        return self._x.T @ resid
+        sigma2 = resid @ resid / self.nobs
+        return self._x.T @ resid / sigma2
 
     def information(self, params: ArrayLike) -> np.ndarray:
         """
@@ -2305,6 +2316,17 @@ def ar_select_order(
         A results holder containing the model and the complete set of
         information criteria for all models fit.
 
+    Notes
+    -----
+    The information criteria of a model are those of ``AutoReg`` with the same
+    regressors, estimated on the observations that are common to all models.
+
+    .. versionchanged:: 0.16.0
+
+       The penalty counts the constant. The AIC, BIC and HQIC of models with a
+       constant, including those with seasonal dummies, were too small by one
+       penalty. The selected lags do not change.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -2346,9 +2368,9 @@ def ar_select_order(
     sel = np.ones(x.shape[1], dtype=bool)
     ics: list[tuple[int | tuple[int, ...], InformationCriteria]] = []
 
-    def compute_ics(res):
+    def compute_ics(res, df_model):
+        # df_model counts every regressor, the constant included, as in AutoReg
         nobs = res.nobs
-        df_model = res.df_model
         sigma2 = 1.0 / nobs * sumofsq(res.resid)
         llf = -nobs * (np.log(2 * np.pi * sigma2) + 1) / 2
         res = SimpleNamespace(nobs=nobs, df_model=df_model, sigma2=sigma2, llf=llf)
@@ -2361,12 +2383,12 @@ def ar_select_order(
 
     def ic_no_data():
         """Fake results to handle no regressor case"""
-        # compute_ics only reads nobs, df_model and resid (llf is recomputed
-        # from the residuals), and the residual is y when there are no
-        # regressors, so there is no need for a stand-in for OLS.loglike.
-        res = SimpleNamespace(resid=y, nobs=y.shape[0], df_model=0)
+        # compute_ics only reads nobs and resid (llf is recomputed from the
+        # residuals), and the residual is y when there are no regressors, so
+        # there is no need for a stand-in for OLS.loglike.
+        res = SimpleNamespace(resid=y, nobs=y.shape[0])
 
-        return compute_ics(res)
+        return compute_ics(res, 0)
 
     if not glob:
         sel[base_col : base_col + maxlag] = False
@@ -2378,7 +2400,7 @@ def ar_select_order(
             res = OLS(y, x[:, sel]).fit()
             lags = tuple(j for j in range(1, i + 1))
             lags = lags or 0
-            ics.append((lags, compute_ics(res)))
+            ics.append((lags, compute_ics(res, int(sel.sum()))))
     else:
         bits = np.arange(2**maxlag, dtype=np.int32)[:, None]
         bits = bits.view(np.uint8)
@@ -2394,7 +2416,7 @@ def ar_select_order(
             res = OLS(y, x[:, sel]).fit()
             lags = tuple((np.where(mask)[0] + 1).tolist())
             lags = lags or 0
-            ics.append((lags, compute_ics(res)))
+            ics.append((lags, compute_ics(res, int(sel.sum()))))
 
     ics = sorted(ics, key=lambda x: getattr(x[1], ic))
     selected_model = ics[0][0]

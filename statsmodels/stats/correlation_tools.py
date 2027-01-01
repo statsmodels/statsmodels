@@ -13,7 +13,6 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import sparse
-from scipy.optimize import fminbound
 from scipy.sparse.linalg import svds
 
 from statsmodels.tools._decorators import _returns_python_scalars
@@ -978,15 +977,24 @@ def cov_nearest_factor_homog(cov, rank, *, rng=None):
     The calculations use the fact that if k is known, then X can be
     determined from the eigen-decomposition of cov - k*I, which can
     in turn be easily obtained from the eigen-decomposition of `cov`.
-    Thus the problem can be reduced to a 1-dimensional search for k
-    that does not require repeated eigen-decompositions.
+    The squared Frobenius distance to `cov` is then a quadratic function of
+    k, so that no search and no repeated eigen-decompositions are needed. The
+    optimal k is ``(trace(cov) - trace(Q' cov Q)) / (m - rank)``, where Q
+    holds the `rank` leading singular vectors and m is the number of rows,
+    restricted to be at most the smallest leading singular value and
+    positive, so that the result is positive definite. For a positive
+    semidefinite `cov` it is the mean of the discarded eigenvalues, as in
+    probabilistic PCA (Tipping and Bishop 1999).
 
     If the input matrix is sparse, then cov - k*I is also sparse, so
     the eigen-decomposition can be done efficiently using sparse
     routines.
 
-    The one-dimensional search for the optimal value of k is not
-    convex, so a local minimum could be obtained.
+    .. versionchanged:: 0.16.0
+
+       k is computed in closed form. It was searched in [0, 1e5] with an
+       absolute tolerance, so that the result depended on the units of the
+       data and was wrong for k above 1e5 or very small k.
 
     .. versionchanged:: 0.16.0
 
@@ -1018,21 +1026,16 @@ def cov_nearest_factor_homog(cov, rank, *, rng=None):
     if sparse.issparse(cov):
         QSQ = np.dot(Q.T, cov.dot(Q))
         ts = cov.diagonal().sum()
-        tss = cov.dot(cov).diagonal().sum()
     else:
         QSQ = np.dot(Q.T, np.dot(cov, Q))
         ts = np.trace(cov)
-        tss = np.trace(np.dot(cov, cov))
 
-    def fun(k):
-        Lambda_t = Lambda - k
-        v = tss + m * (k**2) + np.sum(Lambda_t**2) - 2 * k * ts
-        v += 2 * k * np.sum(Lambda_t) - 2 * np.sum(np.diag(QSQ) * Lambda_t)
-        return v
-
-    # Get the optimal decomposition
-    k_opt = fminbound(fun, 0, 1e5)
-    Lambda_opt = Lambda - k_opt
+    # The squared distance to cov is quadratic in k with leading coefficient
+    # m - rank. k cannot be larger than a leading singular value, and it has
+    # to be positive for FactoredPSDMatrix.
+    k_opt = np.minimum((ts - np.trace(QSQ)) / (m - rank), Lambda.min())
+    k_opt = np.maximum(k_opt, np.finfo(np.float64).eps * Lambda.max())
+    Lambda_opt = np.maximum(Lambda - k_opt, 0)
     fac_opt = Q * np.sqrt(Lambda_opt)
 
     diag = k_opt * np.ones(m, dtype=np.float64)  # - (fac_opt**2).sum(1)

@@ -1,0 +1,8 @@
+- With exact diffuse initialization and a concentrated scale, observations in
+  the diffuse periods that do not reduce the diffuse covariance matrix are now
+  used to estimate the scale. This changes the scale, standard errors,
+  log-likelihood, ``ssr`` and R squared of ``RecursiveLS`` when a coefficient
+  is identified late, for example for a dummy variable that is zero in the
+  first periods, where they did not match ``OLS``. ``SARIMAX`` with
+  ``use_exact_diffuse=True`` and ``concentrate_scale=True`` can also change
+  for data with missing values. :pr:`12811`

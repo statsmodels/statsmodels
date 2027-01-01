@@ -1125,6 +1125,12 @@ class KernelReg(GenericKDE):
         ``TestRegCoefD`` for a discrete variable.  The bootstrap samples are
         drawn with the `rng` of the model.
 
+        The bootstrap samples under the null hypothesis are not built as in
+        ``npsigtest`` of the R package ``np``, so that the significance levels
+        of the two are not comparable.  In small samples with small bandwidths,
+        the test, in particular that of a discrete variable, rejects a true
+        null hypothesis more often than its level.
+
         With a `KernelCensoredReg` model and censored observations, the test
         rejects a true null hypothesis more often than its level in small
         samples, see ``TestRegCoefC`` and ``TestRegCoefD``.
