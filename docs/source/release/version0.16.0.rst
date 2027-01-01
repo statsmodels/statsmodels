@@ -1761,7 +1761,8 @@ Intervals, tuning parameters and shapes
   non-negative, ``degree`` of ``reset_ramsey`` has to be at least 2,
   ``exog_idx`` of ``variance_inflation_factor`` and ``axis`` of
   ``omni_normtest`` are checked, and ``local_fdr`` checks ``deg`` and
-  ``nbins``. :pr:`10396`, :pr:`10341`, :pr:`10344`, :pr:`10343`,
+  ``nbins``. An ``exog_idx`` that is a list with one index is still used, with
+  a ``FutureWarning`` that it will raise a ``TypeError`` in statsmodels 0.18. :pr:`10396`, :pr:`10341`, :pr:`10344`, :pr:`10343`,
   :pr:`10424`, :pr:`10347`, :pr:`10348`
 - ``het_goldfeldquandt`` checks ``split`` and that both subsamples have
   residual degrees of freedom, ``compare_cox`` and ``compare_j`` check that
