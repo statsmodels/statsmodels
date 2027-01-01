@@ -677,3 +677,31 @@ def test_prob_average_index(name, y_values):
     # the mean does not use y_values
     frame = res.get_prediction(which="mean", average=True, y_values=[4]).summary_frame()
     assert frame.index.tolist() == [0]
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_prob_index_not_average(use_pandas):
+    # GH 8016
+    rng = np.random.default_rng(8016)
+    exog = add_constant(rng.standard_normal(300))
+    endog = rng.poisson(2, size=300)
+    if use_pandas:
+        exog = pd.DataFrame(exog, index=np.arange(1000, 1300))
+    res = Poisson(endog, exog).fit(disp=0)
+    rows = [1000, 1001] if use_pandas else [0, 1]
+
+    def get_index(nobs, y_values, **kwds):
+        kwds = {"which": "prob", "y_values": y_values, **kwds}
+        return res.get_prediction(exog[:nobs], **kwds).summary_frame().index.tolist()
+
+    # several rows and values, the index has both
+    expected = [(row, value) for row in rows for value in [1, 3, 5]]
+    assert get_index(2, [1, 3, 5]) == expected
+    # one value, the index are the rows
+    assert get_index(2, [4]) == rows
+    assert get_index(1, [4]) == rows[:1]
+    # one row, the index are the values, it raised with pandas
+    assert get_index(1, [1, 3, 5]) == [1, 3, 5]
+    assert get_index(1, [1, 3, 5], average=True) == [1, 3, 5]
+    # the mean does not use y_values
+    assert get_index(2, [3, 5], which="mean") == rows

@@ -171,7 +171,8 @@ class PredictionResultsBase:
             probabilities of m values, then it has n * m rows and a MultiIndex
             with the row and the value, or its position if it is not known.
             The averages over the rows of the probabilities of given values
-            (``average=True`` and ``y_values``) have the values as index.
+            (``average=True`` and ``y_values``) have the values as index, and
+            so do the probabilities of several values for a single row.
 
             .. versionchanged:: 0.16.0
 
@@ -179,8 +180,9 @@ class PredictionResultsBase:
 
             .. versionchanged:: 0.16.0
 
-               The index of average probabilities is `y_values`. It was the
-               position of the value.
+               The index of average probabilities and of the probabilities for
+               a single row is `y_values`. It was the position of the value,
+               and a single row of a DataFrame raised.
         """
         ci = self.conf_int(alpha=alpha)
         to_include = {}
@@ -1005,12 +1007,12 @@ def get_prediction_delta(
         column_labels=column_labels,
     )
     if (
-        average
+        y_values is not None
         and which in ("prob", "prob-base")
-        and np.size(column_labels) == np.size(res.predicted)
+        and (average or (column_labels.size > 1 and res.predicted.ndim == 1))
     ):
-        # one average probability for each of the y_values, which other
-        # statistics ignore
+        # one probability for each of the y_values, which other statistics
+        # ignore, the axis of the rows is dropped if exog has one row
         res.row_labels = column_labels
     return res
 
