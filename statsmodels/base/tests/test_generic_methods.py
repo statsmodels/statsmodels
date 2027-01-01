@@ -1194,12 +1194,20 @@ def test_invalid_missing_option_raises():
     x = rng.normal(size=30)
     y = 0.5 * x + rng.normal(size=30)
     X = sm.add_constant(x)
+    # with missing values, the option matters and it is an error
+    y_nan = y.copy()
+    y_nan[3] = np.nan
     with pytest.raises(ValueError, match="missing must be one of"):
-        sm.OLS(y, X, missing="bogus")
+        sm.OLS(y_nan, X, missing="bogus")
     with pytest.raises(ValueError, match="missing must be one of"):
-        sm.GLM(y, X, missing="bogus")
+        sm.GLM(y_nan, X, missing="bogus")
     res = sm.OLS(y, X, missing="none").fit()
     assert np.isfinite(res.params).all()
+    # without missing values it has no effect, which is deprecated
+    for model in [sm.OLS, sm.GLM]:
+        with pytest.warns(FutureWarning, match="missing='bogus' is deprecated"):
+            res_bogus = model(y, X, missing="bogus").fit()
+        assert_allclose(res_bogus.params, res.params, rtol=1e-12)
 
 
 class _LeastSquaresOwnLoglike(GenericLikelihoodModel):

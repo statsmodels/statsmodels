@@ -1,5 +1,8 @@
 - Pickled formula results load at the top level of a script, and
   formula results pickled by statsmodels 0.14 predict with new
-  data again. Loading raises ``ValueError`` when the formula gives
-  other columns than those the model was estimated with, instead
-  of predicting with the wrong columns. :pr:`11310`
+  data again. Loading formula results whose formula now gives other
+  columns than those the model was estimated with gives a
+  ``FutureWarning`` and will raise ``ValueError`` in 0.18. The saved
+  results are loaded without the formula information, so that
+  ``predict`` with new data raises an ``AttributeError`` instead of
+  predicting with the wrong columns. :pr:`11310`

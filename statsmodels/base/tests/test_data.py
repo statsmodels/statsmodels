@@ -1140,9 +1140,46 @@ def test_handle_data_errors():
 def test_missing_not_a_string(missing):
     x = np.arange(5.0)
     with pytest.raises(TypeError, match="missing must be a string"):
-        sm_data.handle_data(x, x, missing=missing)
-    with pytest.raises(TypeError, match="missing must be a string"):
         sm_data.handle_missing(x, missing=missing)
+
+
+def test_handle_data_missing_none_value():
+    x = np.arange(5.0)
+    with pytest.raises(TypeError, match="missing must be a string"):
+        sm_data.handle_data(x, x, missing=None)
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize(
+    "missing", ["Drop", "Raise", "skip", "None", False, True, 1, b"drop"]
+)
+def test_missing_unknown_without_nan_deprecated(missing, use_pandas):
+    y = np.array([1.0, 3.0, 2.0, 5.0, 4.0])
+    x = np.column_stack((np.ones(5), np.arange(5.0)))
+    if use_pandas:
+        y, x = pd.Series(y), pd.DataFrame(x, columns=["const", "x"])
+    expected = OLS(y, x).fit()
+    with pytest.warns(FutureWarning, match="missing=.* is deprecated"):
+        res = OLS(y, x, missing=missing).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert res.nobs == 5
+
+
+@pytest.mark.parametrize(
+    "missing, error, match",
+    [
+        ("Drop", ValueError, "missing must be one of"),
+        (False, TypeError, "missing must be a string"),
+    ],
+)
+@pytest.mark.parametrize("where", ["endog", "exog", "extra"])
+def test_missing_unknown_with_nan_raises(missing, error, match, where):
+    y = np.array([1.0, 3.0, 2.0, 5.0, 4.0])
+    x = np.column_stack((np.ones(5), np.arange(5.0)))
+    weights = np.ones(5)
+    {"endog": y, "exog": x[:, 1], "extra": weights}[where][2] = np.nan
+    with pytest.raises(error, match=match):
+        sm_data.handle_data(y, x, missing=missing, weights=weights)
 
 
 def test_data_class_factory_patsy():
@@ -1731,13 +1768,25 @@ def test_formula_pickle_014(monkeypatch):
     assert_allclose(res2.predict(df.iloc[:5]), res.predict(df.iloc[:5]), rtol=1e-13)
 
 
+def check_load_other_columns(res, df, pkl):
+    # The saved results are right and load, without the formula information,
+    # which would give wrong predictions
+    with pytest.warns(FutureWarning, match="model was estimated with"):
+        res2 = pickle.loads(pkl)
+    assert_allclose(res2.params, res.params, rtol=1e-13)
+    assert_allclose(res2.bse, res.bse, rtol=1e-13)
+    assert_allclose(res2.fittedvalues, res.fittedvalues, rtol=1e-13)
+    with pytest.raises(AttributeError, match="model_spec"):
+        res2.predict(df.iloc[:5])
+    with pytest.raises(AttributeError, match="model_spec"):
+        res2.get_prediction(df.iloc[:5])
+
+
 def test_formula_pickle_other_columns(monkeypatch):
     def rename(state):
         state["orig_exog"] = state["orig_exog"].add_suffix(" old")
 
-    _, _, pkl = formula_pickle(monkeypatch, rename)
-    with pytest.raises(ValueError, match="model was estimated with"):
-        pickle.loads(pkl)
+    check_load_other_columns(*formula_pickle(monkeypatch, rename))
 
 
 @pytest.fixture(params=["patsy", "formulaic"])
@@ -1783,14 +1832,28 @@ def test_formula_pickle_drop_several_cols(formula_engine):
     assert_allclose(res2.predict(df.iloc[:5]), res.predict(df.iloc[:5]), rtol=1e-13)
 
 
+def _basis(x):
+    return x
+
+
+def test_formula_pickle_changed_function(monkeypatch):
+    # a function of the formula that returns other columns when loading
+    rng = np.random.default_rng(8123)
+    df = pd.DataFrame({"x": rng.standard_normal(30), "y": rng.standard_normal(30)})
+    res = OLS.from_formula("y ~ _basis(x)", data=df).fit()
+    pkl = pickle.dumps(res)
+    monkeypatch.setitem(
+        globals(), "_basis", lambda x: np.column_stack((x, np.asarray(x) ** 2))
+    )
+    check_load_other_columns(res, df, pkl)
+
+
 def test_formula_pickle_reordered_columns(monkeypatch):
     # The rebuilt design holds every estimated column, but in another order
     def reverse(state):
         state["orig_exog"] = state["orig_exog"].iloc[:, ::-1]
 
-    _, _, pkl = formula_pickle(monkeypatch, reverse)
-    with pytest.raises(ValueError, match="model was estimated with"):
-        pickle.loads(pkl)
+    check_load_other_columns(*formula_pickle(monkeypatch, reverse))
 
 
 def test_formula_pickle_extra_column(monkeypatch):
@@ -1798,9 +1861,11 @@ def test_formula_pickle_extra_column(monkeypatch):
     def extra(state):
         state["orig_exog"] = state["orig_exog"].assign(extra=1.0)
 
+    # orig_exog no longer agrees with the estimates, only load
     _, _, pkl = formula_pickle(monkeypatch, extra)
-    with pytest.raises(ValueError, match="model was estimated with"):
-        pickle.loads(pkl)
+    with pytest.warns(FutureWarning, match="model was estimated with"):
+        res = pickle.loads(pkl)
+    assert not hasattr(res.model.data, "model_spec")
 
 
 def test_formula_pickle_dropped_and_reordered(monkeypatch):
@@ -1808,9 +1873,11 @@ def test_formula_pickle_dropped_and_reordered(monkeypatch):
     def drop_and_reverse(state):
         state["orig_exog"] = state["orig_exog"].iloc[:, 1:].iloc[:, ::-1]
 
+    # orig_exog no longer agrees with the estimates, only load
     _, _, pkl = formula_pickle(monkeypatch, drop_and_reverse)
-    with pytest.raises(ValueError, match="model was estimated with"):
-        pickle.loads(pkl)
+    with pytest.warns(FutureWarning, match="model was estimated with"):
+        res = pickle.loads(pkl)
+    assert not hasattr(res.model.data, "model_spec")
 
 
 def _labelled_endog_exog():
