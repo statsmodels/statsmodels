@@ -16,6 +16,7 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools._validation import array_like, int_like, is_int_like, string_like
 from statsmodels.tools._validation.validation import _to_float
+from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     HypothesisTestWarning,
     MissingDataError,
@@ -35,11 +36,13 @@ from statsmodels.tsa.vector_ar.util import (
     _causing_bool_to_int,
     get_index,
     seasonal_dummies,
+    varsim,
 )
 from statsmodels.tsa.vector_ar.var_model import (
     VAR,
     LagOrderResults,
     _compute_acov,
+    _mc_error_band,
     forecast,
     forecast_interval,
     ma_rep,
@@ -2759,8 +2762,150 @@ class VECMResults:
         :class:`statsmodels.tsa.vector_ar.irf.IRAnalysis`
             The impulse responses, with `irfs` from :meth:`ma_rep` and
             `orth_irfs` from :meth:`orth_ma_rep`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The simulated error bands and ``plot_cum_effects`` are available.
+           They raised an AttributeError. See :meth:`irf_resim` for the
+           simulation.
         """
         return irf.IRAnalysis(self, periods=periods, vecm=True)
+
+    def irf_errband_mc(
+        self,
+        orth=False,
+        repl=1000,
+        steps=10,
+        signif=0.05,
+        rng=None,
+        burn=100,
+        cum=False,
+    ):
+        """
+        Compute Monte Carlo error bands of the impulse responses.
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        orth : bool, optional
+            Compute the bands of the orthogonalized responses. The default is
+            False.
+        repl : int, optional
+            Number of Monte Carlo replications. The default is 1000.
+        steps : int, optional
+            Number of periods after the impulse. The default is 10.
+        signif : float, optional
+            Significance level of the bands, between 0 and 1. The default is
+            0.05, giving 95% bands.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            Source of random numbers used for the Monte Carlo
+            replications. If `rng` is None, a new ``Generator`` is
+            created using fresh entropy from the operating system. If
+            `rng` is an int, a new ``RandomState`` instance is created,
+            seeded with `rng`; this integer-seeding behavior is
+            deprecated and will change to creating a ``Generator`` in a
+            future release. If `rng` is already a ``Generator`` or
+            ``RandomState`` instance, that instance is used.
+        burn : int, optional
+            Not used. The simulated samples start from the first `k_ar`
+            observations, so there are no initial observations to discard.
+        cum : bool, optional
+            Simulate the cumulative responses. The default is False.
+
+        Returns
+        -------
+        ErrorBand
+            A result object with fields ``lower`` and ``upper``, the
+            quantiles of the simulated responses, arrays of shape
+            (steps + 1, neqs, neqs).
+
+        See Also
+        --------
+        irf_resim
+            The simulated responses.
+        """
+        sims = self.irf_resim(
+            orth=orth, repl=repl, steps=steps, rng=rng, burn=burn, cum=cum
+        )
+        return _mc_error_band(sims, signif)
+
+    def irf_resim(self, orth=False, repl=1000, steps=10, rng=None, burn=100, cum=False):
+        """
+        Simulate the impulse responses.
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        orth : bool, optional
+            Simulate the orthogonalized responses. The default is False.
+        repl : int, optional
+            Number of Monte Carlo replications. The default is 1000.
+        steps : int, optional
+            Number of periods after the impulse. The default is 10.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            Source of random numbers used for the Monte Carlo
+            replications. If `rng` is None, a new ``Generator`` is
+            created using fresh entropy from the operating system. If
+            `rng` is an int, a new ``RandomState`` instance is created,
+            seeded with `rng`; this integer-seeding behavior is
+            deprecated and will change to creating a ``Generator`` in a
+            future release. If `rng` is already a ``Generator`` or
+            ``RandomState`` instance, that instance is used.
+        burn : int, optional
+            Not used. The simulated samples start from the first `k_ar`
+            observations, so there are no initial observations to discard.
+        cum : bool, optional
+            Simulate the cumulative responses. The default is False.
+
+        Returns
+        -------
+        ndarray
+            The simulated responses, of shape (repl, steps + 1, neqs, neqs).
+
+        Notes
+        -----
+        Each replication simulates a sample from the estimated VECM with
+        normal errors and estimates the VECM again from it, including the
+        cointegration vectors. The cointegration rank, the number of lags and
+        the deterministic terms are those of the model. The simulated samples
+        start from the first `k_ar` observations and use the observed values
+        of `exog` and `exog_coint`.
+        """
+        rng = check_random_state(rng, deprecated=True)
+        neqs, k_ar = self.neqs, self.k_ar
+        # the terms that are not lags of endog: deterministic and exogenous
+        offset = np.zeros((k_ar + self.nobs, neqs))
+        offset[k_ar:] = (
+            self.alpha @ self.det_coef_coint.T @ self._y_lag1[neqs:]
+            + self.det_coef @ self._delta_x[neqs * (k_ar - 1) :]
+        ).T
+        samples = varsim(
+            self.var_rep,
+            offset,
+            self.sigma_u,
+            steps=len(offset),
+            initial_values=self.y_all[:, :k_ar].T,
+            rng=rng,
+            nsimulations=repl,
+        )
+        sims = np.zeros((repl, steps + 1, neqs, neqs))
+        for i, sample in enumerate(samples):
+            res = VECM(
+                sample,
+                exog=self.exog,
+                exog_coint=self.exog_coint,
+                k_ar_diff=k_ar - 1,
+                coint_rank=min(self.coint_rank, neqs),
+                deterministic=self.deterministic,
+                seasons=self.seasons,
+                first_season=self.first_season,
+            ).fit()
+            sims[i] = res.orth_ma_rep(steps) if orth else res.ma_rep(steps)
+        return sims.cumsum(axis=1) if cum else sims
 
     @cache_readonly
     def fittedvalues(self):

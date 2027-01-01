@@ -3223,6 +3223,123 @@ def test_results_labels_pickle():
     assert_frame_equal(loaded.resid, res.resid)
 
 
+class _ResidualDraws(np.random.Generator):
+    """Generator whose normal draws are the residuals of a VECM."""
+
+    def __init__(self, res):
+        super().__init__(np.random.PCG64(0))
+        presample = np.zeros((res.k_ar, res.neqs))
+        self._draws = np.vstack((presample, np.asarray(res.resid)))
+
+    def multivariate_normal(self, mean, cov, size):
+        return np.tile(self._draws, (size // len(self._draws), 1))
+
+
+@pytest.mark.parametrize("orth", [False, True])
+@pytest.mark.parametrize(
+    "kwds, exog, exog_coint",
+    [
+        ({"k_ar_diff": 0}, False, False),
+        ({"k_ar_diff": 1, "coint_rank": 0, "deterministic": "co"}, False, False),
+        ({"k_ar_diff": 2, "coint_rank": 2, "deterministic": "ci"}, False, False),
+        ({"deterministic": "colo", "seasons": 4, "first_season": 2}, False, False),
+        ({"deterministic": "cili", "seasons": 4}, True, True),
+        ({"deterministic": "coli"}, True, False),
+    ],
+)
+def test_irf_resim_residuals(kwds, exog, exog_coint, orth):
+    # With the residuals as the errors, the simulated samples are the data, so
+    # the estimates from them are those of the model
+    endog = _danish()
+    rng = np.random.default_rng(3)
+    exog = rng.standard_normal((len(endog), 2)) if exog else None
+    exog_coint = rng.standard_normal((len(endog), 1)) if exog_coint else None
+    res = VECM(endog, exog=exog, exog_coint=exog_coint, **kwds).fit()
+    sims = res.irf_resim(orth=orth, repl=2, steps=6, rng=_ResidualDraws(res))
+    expected = res.orth_ma_rep(6) if orth else res.ma_rep(6)
+    assert sims.shape == (2, 7, 4, 4)
+    # atol: responses that are zero up to rounding
+    atol = 1e-8 * np.abs(expected).max()
+    assert_allclose(sims[0], expected, rtol=1e-6, atol=atol)
+    assert_allclose(sims[1], sims[0], rtol=1e-12)
+
+
+@pytest.fixture(scope="module")
+def simulated_vecm():
+    # x is a random walk and y adjusts to 2 x
+    rng = np.random.default_rng(20261231)
+    e = rng.standard_normal((1000, 2)) @ np.array([[1.0, 0.3], [0.0, 0.8]])
+    y = np.zeros((1000, 2))
+    for t in range(1, 1000):
+        gap = y[t - 1, 0] - 2 * y[t - 1, 1]
+        y[t] = y[t - 1] + np.array([-0.3, 0.1]) * gap + e[t]
+    return VECM(y, k_ar_diff=1, coint_rank=1).fit()
+
+
+@pytest.mark.parametrize("orth", [False, True])
+def test_irf_resim_asymptotic_stderr(simulated_vecm, orth):
+    # In a large sample the standard deviations of the simulated responses are
+    # close to the asymptotic standard errors. The Monte Carlo error of a
+    # standard deviation from 400 replications is 3.5%.
+    irf = simulated_vecm.irf(5)
+    sims = simulated_vecm.irf_resim(
+        orth=orth, repl=400, steps=5, rng=np.random.default_rng(0)
+    )
+    # atol: responses that are fixed in period 0
+    assert_allclose(sims.std(0), irf.stderr(orth=orth), rtol=0.15, atol=1e-10)
+
+
+@pytest.mark.parametrize("orth", [False, True])
+@pytest.mark.parametrize("cum", [False, True])
+def test_irf_errband_mc(simulated_vecm, orth, cum):
+    irf = simulated_vecm.irf(5)
+    method = irf.cum_errband_mc if cum else irf.errband_mc
+    band = method(orth=orth, repl=40, signif=0.1, rng=np.random.default_rng(5))
+    sims = simulated_vecm.irf_resim(
+        orth=orth, repl=40, steps=5, rng=np.random.default_rng(5)
+    )
+    if cum:
+        sims = sims.cumsum(axis=1)
+    lower, upper = np.quantile(sims, [0.05, 0.95], axis=0, method="inverted_cdf")
+    assert_allclose(band.lower, lower, rtol=1e-12)
+    assert_allclose(band.upper, upper, rtol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["err_band_sz1", "err_band_sz2", "err_band_sz3"])
+def test_irf_err_band_sz(simulated_vecm, method):
+    irf = simulated_vecm.irf(5)
+    band = getattr(irf, method)(repl=40, rng=np.random.default_rng(5))
+    assert band.lower.shape == band.upper.shape == irf.irfs.shape
+    assert np.isfinite(band.lower).all()
+    assert np.isfinite(band.upper).all()
+    assert_allclose(band.lower[0], np.eye(2), rtol=1e-12)
+    if method == "err_band_sz1":
+        assert_allclose(band.lower + band.upper, 2 * irf.irfs, rtol=1e-10)
+
+
+@pytest.mark.matplotlib
+def test_irf_plot_mc(simulated_vecm, close_figures):
+    fig = simulated_vecm.irf(5).plot(
+        stderr_type="mc", repl=20, rng=np.random.default_rng(5)
+    )
+    assert len(fig.axes) == 4
+
+
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("orth", [False, True])
+@pytest.mark.parametrize("stderr_type", ["asym", "mc"])
+def test_irf_plot_cum_effects(simulated_vecm, close_figures, orth, stderr_type):
+    # a VECM has no long-run effects to draw as horizontal lines
+    irf = simulated_vecm.irf(5)
+    fig = irf.plot_cum_effects(
+        orth=orth, stderr_type=stderr_type, repl=20, rng=np.random.default_rng(5)
+    )
+    effects = irf.orth_cum_effects if orth else irf.cum_effects
+    assert len(fig.axes) == 4
+    for ax, expected in zip(fig.axes, effects.reshape(6, 4).T, strict=True):
+        assert_allclose(ax.lines[0].get_ydata(), expected, rtol=1e-12)
+
+
 @pytest.mark.parametrize("k_ar_diff, coint_rank", [(3, 0), (0, 2), (3, 1), (3, 2)])
 def test_whiteness_nonpositive_df_raises(k_ar_diff, coint_rank):
     # A chi2 test needs df > 0. Without the check the p-value is nan and the
