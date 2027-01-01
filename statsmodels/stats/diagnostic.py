@@ -1838,6 +1838,12 @@ def het_goldfeldquandt(
         If an integer, this is the index at which sample is split.
         If a float in 0<split<1 then split is interpreted as fraction
         of the observations in the first sample. If None, uses nobs//2.
+
+        .. deprecated:: 0.16.0
+
+           A negative integer is counted from the end, with a
+           ``FutureWarning``. It will raise a ``ValueError`` in statsmodels
+           0.18.
     drop : int or float, default None
         If this is not None, then observations are dropped from the middle
         part of the sorted series. If 0<drop<1 then drop is interpreted
@@ -1935,10 +1941,19 @@ def het_goldfeldquandt(
         )
     nobs, nvars = x.shape
     split_given = split
+    from_end = False
     if split is None:
         split = nobs // 2
     elif 0 < split < 1:
         split = int(nobs * split)
+    elif (
+        is_int_like(split, strict=True)
+        and -nobs < split < 0
+        and (drop is None or drop >= 0)
+    ):
+        # as in a slice, a negative split is counted from the end
+        split += nobs
+        from_end = True
     if not 0 < split < nobs:
         # a negative or oversized split silently produced nan test results
         # from empty subsample regressions
@@ -1992,6 +2007,14 @@ def het_goldfeldquandt(
                 f"the {name} subsample has {x_sub.shape[0]} observations, "
                 f"which is not more than the rank of its regressors ({rank})"
             )
+    if from_end:
+        warnings.warn(
+            "A negative split is deprecated and will raise a ValueError in "
+            f"statsmodels 0.18. It is counted from the end. Pass split={split} "
+            "instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     resols1 = OLS(y[:split], x[:split]).fit()
     resols2 = OLS(y[start2:], x[start2:]).fit()
     fval = np.divide(resols2.mse_resid, resols1.mse_resid)
@@ -2271,9 +2294,27 @@ def _check_order_by(order_by, nobs):
     -------
     ndarray
         order_by as an integer array.
+
+    Warns
+    -----
+    FutureWarning
+        If order_by holds each negative position -nobs, ..., -1 once. nobs is
+        added to these.
     """
     nobs = int(nobs)
     order_by = array_like(order_by, "order_by", ndim=1, dtype=None)
+    # only all negative: centered values of a regressor have both signs
+    if order_by.dtype.kind == "i" and np.array_equal(
+        np.sort(order_by), np.arange(-nobs, 0)
+    ):
+        warnings.warn(
+            "Negative positions in order_by are deprecated and will raise a "
+            "ValueError in statsmodels 0.18. They are counted from the end. "
+            "Pass order_by + nobs instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        order_by = order_by.astype(np.intp) + nobs
     if order_by.shape[0] != nobs or not np.array_equal(
         np.sort(order_by), np.arange(nobs)
     ):
@@ -2306,6 +2347,12 @@ def linear_harvey_collier(res, order_by=None, skip=None):
            An array that is not such a permutation raises a ValueError.
            Non-integer values used to be truncated and repeated positions
            used to repeat observations.
+
+        .. deprecated:: 0.16.0
+
+           The positions -nobs, ..., -1, counted from the end, give a
+           ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+           0.18.
     skip : int, default None
         The number of observations to use for initial OLS, if None then skip is
         set equal to the number of regressors (columns in exog).
@@ -2387,6 +2434,12 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
            A Series or a list of integers with one element per observation
            holds positions, as an ndarray does. It used to be read as column
            names, which raised an error.
+
+        .. deprecated:: 0.16.0
+
+           The positions -nobs, ..., -1, counted from the end, give a
+           ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+           0.18.
     use_distance : bool, default False
         Flag indicating whether the data should be ordered by the Mahalanobis
         distance to the exog centroid (the multivariate mean). This makes the
@@ -2750,6 +2803,12 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
            An array that is not such a permutation raises a ValueError.
            Non-integer values used to be truncated and repeated positions
            used to repeat observations.
+
+        .. deprecated:: 0.16.0
+
+           The positions -nobs, ..., -1, counted from the end, give a
+           ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+           0.18.
 
     Returns
     -------

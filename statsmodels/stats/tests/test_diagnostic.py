@@ -3949,6 +3949,11 @@ def test_goldfeldquandt_split_validation():
     y = rs.standard_normal(60)
     x = np.column_stack([np.ones(60), rs.standard_normal((60, 2))])
     with pytest.raises(ValueError, match="split must be between 0 and"):
+        smsdia.het_goldfeldquandt(y, x, split=-60)
+    with pytest.raises(ValueError, match="split must be between 0 and"):
+        smsdia.het_goldfeldquandt(y, x, split=-61)
+    # counted from the end, -1 leaves one observation in the second subsample
+    with pytest.raises(ValueError, match="the second subsample has 1"):
         smsdia.het_goldfeldquandt(y, x, split=-1)
     with pytest.raises(ValueError, match=r"\(60\), got 60$"):
         smsdia.het_goldfeldquandt(y, x, split=60)
@@ -4420,3 +4425,62 @@ def test_breaks_hansen_critical_values(macro_growth):
     # rtol: Hansen simulated the table and gives 2 decimals, the values from R
     # are the quantiles of the limiting distribution
     assert_allclose(crit["crit"], expected, rtol=0.011)
+
+
+@pytest.mark.parametrize("drop", [None, 5, 0.2])
+@pytest.mark.parametrize("split", [-25, np.int8(-25)])
+def test_goldfeldquandt_negative_split_warns(split, drop):
+    rs = np.random.default_rng(38342097)
+    x = add_constant(rs.standard_normal((60, 2)))
+    y = x.sum(1) + rs.standard_normal(60)
+    expected = smsdia.het_goldfeldquandt(
+        y, x, split=35, drop=drop, result_object=True
+    )
+    with pytest.warns(FutureWarning, match="will raise a ValueError"):
+        res = smsdia.het_goldfeldquandt(
+            y, x, split=split, drop=drop, result_object=True
+        )
+    assert_allclose(res.fval, expected.fval)
+    assert_allclose(res.pval, expected.pval)
+
+
+@pytest.mark.parametrize(
+    "drop, match",
+    [
+        # the second subsample would overlap the first one
+        (25, "split \\+ drop must be smaller"),
+        (30, "split \\+ drop must be smaller"),
+        (-5, "split must be between 0 and"),
+    ],
+)
+def test_goldfeldquandt_negative_split_drop_raises(drop, match):
+    rs = np.random.default_rng(38342097)
+    x = add_constant(rs.standard_normal((60, 2)))
+    y = x.sum(1) + rs.standard_normal(60)
+    with pytest.raises(ValueError, match=match):
+        smsdia.het_goldfeldquandt(y, x, split=-25, drop=drop)
+
+
+@pytest.mark.parametrize("test", list(ORDER_BY_TESTS))
+def test_order_by_negative_positions_warns(test):
+    rs = np.random.default_rng(38342098)
+    nobs = 60
+    x = add_constant(rs.standard_normal((nobs, 2)))
+    y = x.sum(1) + 0.3 * x[:, 1] ** 2 + rs.standard_normal(nobs)
+    res = OLS(y, x).fit()
+    order = np.argsort(x[:, 1])
+    func = ORDER_BY_TESTS[test]
+    expected = func(res, order)
+    with pytest.warns(FutureWarning, match="will raise a ValueError"):
+        actual = func(res, order - nobs)
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("test", list(ORDER_BY_TESTS))
+def test_order_by_centered_values_raises(test):
+    # centered values of a regressor, such as a time trend, are not positions
+    rs = np.random.default_rng(38342099)
+    x = add_constant(rs.standard_normal((60, 2)))
+    res = OLS(x.sum(1) + rs.standard_normal(60), x).fit()
+    with pytest.raises(ValueError, match="order_by must contain each position"):
+        ORDER_BY_TESTS[test](res, rs.permutation(60) - 30)
