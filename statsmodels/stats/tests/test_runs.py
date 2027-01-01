@@ -2,6 +2,7 @@
 Tests of statsmodels.stats.runs
 """
 
+from decimal import Decimal
 import itertools
 import warnings
 
@@ -171,16 +172,36 @@ def test_runs_array_like(kind):
     "x, match",
     [
         ([], "x must not be empty"),
-        (2 * _X01 - 1, "only the values 0 and 1"),
-        (_X01 + 1, "only the values 0 and 1"),
-        (np.r_[_X01, 2], "only the values 0 and 1"),
         (np.r_[_X01, np.nan], "only the values 0 and 1"),
+        (np.r_[_X01, np.inf], "only the values 0 and 1"),
         (np.column_stack([_X01, _X01]), "x is required to have ndim 1"),
     ],
 )
 def test_runs_invalid(x, match):
     with pytest.raises(ValueError, match=match):
         Runs(x)
+
+
+@pytest.mark.parametrize(
+    "x", [2 * _X01 - 1, _X01 + 1, np.array([1, 1, 2, 2, 2, 3, 1, 1])]
+)
+def test_runs_other_codes_deprecated(x):
+    # the runs are those of x, the test of them is undefined
+    with pytest.warns(FutureWarning, match="values other than 0 and 1"):
+        res = Runs(x)
+    lengths = [len(list(grp)) for _, grp in itertools.groupby(x)]
+    assert_array_equal(res.runs, lengths)
+    assert res.n_runs == len(lengths)
+    with pytest.raises(ValueError, match="only the values 0 and 1"):
+        res.runs_test()
+
+
+@pytest.mark.parametrize("cutoff", [True, False, Decimal(0), Decimal("0.5")])
+def test_runstest_1samp_cutoff_deprecated(cutoff):
+    expected = runstest_1samp(_Y1, cutoff=float(cutoff))
+    with pytest.warns(FutureWarning, match="cutoff.*is deprecated"):
+        res = runstest_1samp(_Y1, cutoff=cutoff)
+    assert_allclose(res, expected, rtol=1e-12)
 
 
 @pytest.mark.parametrize("correction", ["no", None, 2.0])
@@ -239,7 +260,7 @@ def test_runstest_1samp_array_like(kind):
         ({"x": []}, ValueError, "x must not be empty"),
         ({"x": np.r_[_Y1, np.nan]}, ValueError, "x must not contain missing"),
         ({"x": np.column_stack([_Y1, _Y1])}, ValueError, "ndim 1"),
-        ({"cutoff": True}, TypeError, "cutoff must be float_like"),
+        ({"cutoff": Decimal("nan")}, TypeError, "cutoff must be float_like"),
         ({"cutoff": None}, TypeError, "cutoff must be float_like"),
         ({"cutoff": "mode"}, ValueError, "cutoff must be one of"),
         ({"correction": np.array([True, False])}, TypeError, "correction"),

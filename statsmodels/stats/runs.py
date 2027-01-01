@@ -19,7 +19,7 @@ TODO
 
 """
 
-
+from decimal import Decimal
 import warnings
 
 import numpy as np
@@ -100,6 +100,12 @@ class Runs:
        ``x`` and an ``x`` with values other than 0 and 1 (including NaN)
        raise a ``ValueError``; they used to give a meaningless result.
 
+    .. deprecated:: 0.16.0
+
+       An ``x`` with finite values other than 0 and 1 gives a
+       ``FutureWarning`` and will raise a ``ValueError`` in statsmodels 0.18.
+       The runs are computed, :meth:`runs_test` raises for such an ``x``.
+
     """
 
     def __init__(self, x):
@@ -107,7 +113,17 @@ class Runs:
         if x.shape[0] == 0:
             raise ValueError("x must not be empty")
         if not ((x == 0) | (x == 1)).all():
-            raise ValueError("x must contain only the values 0 and 1")
+            if not np.isfinite(x).all():
+                raise ValueError("x must contain only the values 0 and 1")
+            # the runs and their number are defined for any values, the
+            # runs test is not and raises in runs_test
+            warnings.warn(
+                "x with values other than 0 and 1 is deprecated and will "
+                "raise a ValueError in statsmodels 0.18. The runs of x are "
+                "computed, runs_test raises. Code x as 0 and 1.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         self.x = x
 
         self.runstart = runstart = np.nonzero(np.diff(np.r_[[-np.inf], x, [np.inf]]))[0]
@@ -177,6 +193,8 @@ class Runs:
 
         """
         correction = bool_like(correction, "correction")
+        if not ((self.x == 0) | (self.x == 1)).all():
+            raise ValueError("x must contain only the values 0 and 1")
         self.npo = npo = (self.runs_pos).sum()
         self.nne = nne = (self.runs_neg).sum()
 
@@ -216,6 +234,11 @@ def runstest_1samp(x, cutoff="mean", correction=True):
     cutoff : {"mean", "median"} or float, optional
         The cutoff that splits the data into large and small values: the mean
         (default) or the median of x, or a number.
+
+        .. deprecated:: 0.16.0
+
+           A ``Decimal`` gives a ``FutureWarning`` and will raise a
+           ``TypeError`` in statsmodels 0.18.
     correction : bool, optional
         If True (default) and x has fewer than 50 elements, the continuity
         correction moves the difference between the number of runs and its
@@ -255,9 +278,9 @@ def runstest_1samp(x, cutoff="mean", correction=True):
 
        The arguments are validated. ``x`` can be a one-column DataFrame or
        an array of shape (n, 1). An empty ``x`` and NaN in ``x`` raise a
-       ``ValueError`` instead of returning a meaningless result, and a bool
-       ``cutoff`` raises a ``TypeError``. A ``correction`` that is not a
-       bool (or the integer 0 or 1) is deprecated.
+       ``ValueError`` instead of returning a meaningless result. A bool
+       ``cutoff`` and a ``correction`` that is not a bool (or the integer 0 or
+       1) are deprecated.
 
     """
 
@@ -273,6 +296,14 @@ def runstest_1samp(x, cutoff="mean", correction=True):
     elif cutoff == "median":
         cutoff = np.median(x)
     else:
+        if isinstance(cutoff, Decimal) and cutoff.is_finite():
+            warnings.warn(
+                "A Decimal cutoff is deprecated and will raise a TypeError in "
+                "statsmodels 0.18. It is converted to float. Pass a float.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            cutoff = float(cutoff)
         cutoff = float_like(cutoff, "cutoff")
     xindicator = (x >= cutoff).astype(int)
     return Runs(xindicator).runs_test(correction=correction)
