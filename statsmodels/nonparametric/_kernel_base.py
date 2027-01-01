@@ -978,19 +978,39 @@ def _adjust_points(points, k_vars, name):
         The points, of shape (n_points, k_vars). Integer and boolean points
         are converted to double.
 
+    Raises
+    ------
+    ValueError
+        If `points` is 2-D with neither ``k_vars`` columns nor ``k_vars``
+        rows.
+
     Notes
     -----
-    Unlike :func:`_adjust_shape` for the data of the variables, a 2-D array
-    with ``k_vars`` rows is not transposed, so that the orientation of the
-    points does not depend on their number.
+    A 2-D array with ``k_vars`` rows and another number of columns is read
+    with one column per point, with a FutureWarning.  After statsmodels 0.18
+    is released, it will raise.  An array with ``k_vars`` rows and columns is
+    read with one row per point.
     """
     points = array_like(points, name, dtype=np.floating)
     if points.ndim > 2:
         points = np.squeeze(points)
     if points.ndim == 2 and points.shape[1] != k_vars:
-        raise ValueError(
-            f"{name} must have one row per point and one column per variable, "
-            f"{k_vars} columns, but has shape {points.shape}"
+        if points.shape[0] != k_vars:
+            raise ValueError(
+                f"{name} must have one row per point and one column per variable, "
+                f"{k_vars} columns, but has shape {points.shape}"
+            )
+        n_points = points.shape[1]
+        variables = "variable" if k_vars == 1 else "variables"
+        warnings.warn(
+            f"{name} of shape {points.shape} is read as {n_points} points of "
+            f"{k_vars} {variables}, one column per point. After statsmodels "
+            f"0.18 is released, 2-D {name} will be read with one row per point "
+            "and one column per variable, and this shape will raise. Pass an "
+            f"array of shape ({n_points}, {k_vars}), for example the transpose "
+            f"of {name}, to keep the current result and silence this warning.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     return _adjust_shape(points, k_vars)
 

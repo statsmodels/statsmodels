@@ -2270,9 +2270,7 @@ def _product_gaussian(points, data, bw):
 @pytest.mark.parametrize("n_points", [2, 3])
 def test_kdemultivariate_data_predict_rows_are_points(n_points):
     # GH 608: a 2-D data_predict has one row per point and one column per
-    # variable.  One with one row per variable was transposed, except with as
-    # many points as variables, so that its orientation depended on the
-    # number of points.  It raises now.
+    # variable, also with as many points as variables.
     rng = np.random.default_rng(608)
     data = rng.standard_normal((50, 2))
     bw = np.array([0.5, 0.4])
@@ -2281,11 +2279,31 @@ def test_kdemultivariate_data_predict_rows_are_points(n_points):
     kern, kern_cdf = _product_gaussian(points, data, bw)
     assert_allclose(dens.pdf(points), kern.mean(1), rtol=1e-12)
     assert_allclose(dens.cdf(points), kern_cdf.mean(1), rtol=1e-12)
-    # one row per variable, with three points or one point
-    for shape in [(2, 3), (2, 1)]:
-        for method in (dens.pdf, dens.cdf):
-            with pytest.raises(ValueError, match="data_predict must have one row"):
-                method(rng.standard_normal(shape))
+    # neither one column nor one row per variable
+    for method in (dens.pdf, dens.cdf):
+        with pytest.raises(ValueError, match="data_predict must have one row"):
+            method(rng.standard_normal((3, 5)))
+
+
+@pytest.mark.parametrize("n_points", [1, 3, 50])
+@pytest.mark.parametrize("form", ["ndarray", "list of variables"])
+@pytest.mark.parametrize("method", ["pdf", "cdf"])
+def test_kdemultivariate_data_predict_with_one_column_per_point(method, form, n_points):
+    # A 2-D data_predict with one row per variable and another number of
+    # columns is read with one column per point, with a FutureWarning
+    rng = np.random.default_rng(608)
+    data = rng.standard_normal((50, 2))
+    bw = np.array([0.5, 0.4])
+    dens = KDEMultivariate(data, "cc", bw=bw, rng=0)
+    points = rng.standard_normal((n_points, 2))
+    kern, kern_cdf = _product_gaussian(points, data, bw)
+    expected = (kern if method == "pdf" else kern_cdf).mean(1).squeeze()
+    by_column = points.T if form == "ndarray" else [points[:, 0], points[:, 1]]
+    match = rf"data_predict of shape \(2, {n_points}\) is read as {n_points} points"
+    with pytest.warns(FutureWarning, match=match) as record:
+        estimate = getattr(dens, method)(by_column)
+    assert record[0].filename == __file__
+    assert_allclose(estimate, expected, rtol=1e-12)
 
 
 def test_kdemultivariate_data_predict_of_single_variable():
@@ -2300,8 +2318,10 @@ def test_kdemultivariate_data_predict_of_single_variable():
     assert_allclose(dens.pdf(points[:, None]), kern.mean(1), rtol=1e-12)
     assert_allclose(dens.pdf(points[0]), kern.mean(1)[0], rtol=1e-12)
     assert_allclose(dens.cdf(points[0]), kern_cdf.mean(1)[0], rtol=1e-12)
-    with pytest.raises(ValueError, match="data_predict must have one row per"):
-        dens.pdf(points[None, :])
+    match = r"data_predict of shape \(1, 3\) is read as 3 points of 1 variable,"
+    with pytest.warns(FutureWarning, match=match):
+        estimate = dens.pdf(points[None, :])
+    assert_allclose(estimate, kern.mean(1), rtol=1e-12)
 
 
 @pytest.mark.parametrize("method", ["pdf", "cdf"])
@@ -2325,9 +2345,17 @@ def test_conditional_predict_rows_are_points(method):
     assert_allclose(estimate(y, x), expected, rtol=1e-12)
     assert_allclose(estimate(y[:, 0], x), expected, rtol=1e-12)
     with pytest.raises(ValueError, match="exog_predict must have one row per"):
-        estimate(np.zeros(3), rng.standard_normal((2, 3)))
-    with pytest.raises(ValueError, match="endog_predict must have one row per"):
-        estimate(np.zeros((1, 3)), rng.standard_normal((3, 2)))
+        estimate(np.zeros(3), rng.standard_normal((3, 5)))
+    # one column per point is read as before, with a FutureWarning
+    y = rng.standard_normal((3, 1))
+    x = rng.standard_normal((3, 2))
+    expected = estimate(y, x)
+    with pytest.warns(FutureWarning, match=r"_predict of shape") as record:
+        transposed = estimate(y.T, x.T)
+    names = [str(w.message).split()[0] for w in record]
+    assert names == ["endog_predict", "exog_predict"]
+    assert all(w.filename == __file__ for w in record)
+    assert_allclose(transposed, expected, rtol=1e-12)
 
 
 @pytest.mark.parametrize("model", ["kde", "conditional"])

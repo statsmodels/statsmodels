@@ -1004,8 +1004,9 @@ class KernelReg(GenericKDE):
             .. versionchanged:: 0.16.0
 
                 A 2-D array with one row per variable and a different
-                number of columns raises.  It was read with one column per
-                point, unlike one with as many points as variables.
+                number of columns is deprecated and gives a FutureWarning.
+                It is read with one column per point, until statsmodels 0.18
+                is released.
 
         Returns
         -------
@@ -1676,8 +1677,9 @@ class KernelCensoredReg(KernelReg):
             .. versionchanged:: 0.16.0
 
                 A 2-D array with one row per variable and a different
-                number of columns raises.  It was read with one column per
-                point, unlike one with as many points as variables.
+                number of columns is deprecated and gives a FutureWarning.
+                It is read with one column per point, until statsmodels 0.18
+                is released.
 
         Returns
         -------
