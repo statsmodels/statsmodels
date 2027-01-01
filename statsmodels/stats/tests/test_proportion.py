@@ -5514,3 +5514,108 @@ def test_power_ztost_prop_nan_limit_deprecated():
     assert np.isnan(res[0][1])
     with pytest.raises(ValueError, match="low < upp"):
         smprop.power_ztost_prop(np.nan, 0.6, 100, 0.5)
+
+
+@pytest.mark.parametrize(
+    "compare, method",
+    [("diff", "wald"), ("diff", "newcomb"), ("ratio", "log"), ("odds-ratio", "logit")],
+)
+def test_confint_2indep_empty_sample_deprecated(compare, method):
+    count1, nobs1 = np.array([12, 0, 7]), np.array([20, 0, 20])
+    kwds = {"compare": compare, "method": method}
+    with pytest.warns(FutureWarning, match="nobs1=0 and nobs2=0"):
+        res = confint_proportions_2indep(count1, nobs1, 5, 25, **kwds)
+    expected = confint_proportions_2indep(count1[[0, 2]], nobs1[[0, 2]], 5, 25, **kwds)
+    res = np.asarray(res)
+    assert np.isnan(res[:, 1]).all()
+    assert_allclose(res[:, [0, 2]], expected, rtol=1e-13)
+    with pytest.raises(ValueError, match="must be positive"):
+        confint_proportions_2indep(0, 0, 5, 25, **kwds)
+    with pytest.raises(ValueError, match="must be positive"):
+        confint_proportions_2indep(np.array([1, 12]), nobs1[:2], 5, 25, **kwds)
+
+
+@pytest.mark.parametrize(
+    "compare, method",
+    [
+        ("diff", "agresti-caffo"),
+        ("diff", "score"),
+        ("ratio", "log-adjusted"),
+        ("odds-ratio", "logit-adjusted"),
+    ],
+)
+def test_confint_2indep_empty_sample_raises(compare, method):
+    # pseudo counts gave an interval without data
+    with pytest.raises(ValueError, match="must be positive"):
+        confint_proportions_2indep(
+            np.array([12, 0]),
+            np.array([20, 0]),
+            5,
+            25,
+            compare=compare,
+            method=method,
+        )
+
+
+@pytest.mark.parametrize(
+    "compare, method",
+    [
+        ("diff", "wald"),
+        ("diff", "agresti-caffo"),
+        ("ratio", "log"),
+        ("odds-ratio", "logit-adjusted"),
+    ],
+)
+@pytest.mark.parametrize("container", [np.array, pd.Series])
+def test_confint_2indep_array_alpha_deprecated(container, compare, method):
+    alpha = np.array([0.05, 0.1])
+    kwds = {"compare": compare, "method": method}
+    with pytest.warns(FutureWarning, match="array alpha"):
+        res = confint_proportions_2indep(12, 20, 5, 25, alpha=container(alpha), **kwds)
+    expected = [
+        confint_proportions_2indep(12, 20, 5, 25, alpha=a, **kwds) for a in alpha
+    ]
+    assert_allclose(res, np.array(expected).T, rtol=1e-13)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        confint_proportions_2indep(
+            12, 20, 5, 25, alpha=container([0.05, 1.0]), **kwds
+        )
+
+
+@pytest.mark.parametrize(
+    "compare, method, estimate",
+    [
+        ("diff", "wald", 0.4),
+        ("diff", "newcomb", 0.4),
+        ("ratio", "log", 3.0),
+        ("odds-ratio", "logit", 6.0),
+    ],
+)
+def test_confint_2indep_alpha_one_deprecated(compare, method, estimate):
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        res = confint_proportions_2indep(
+            12, 20, 5, 25, compare=compare, method=method, alpha=1
+        )
+    assert {w.category for w in record} == {FutureWarning}
+    assert_allclose(res, (estimate, estimate), rtol=1e-13)
+    for bad in [0, 1.5, np.nan]:
+        with pytest.raises(ValueError, match="alpha must be in the range"):
+            confint_proportions_2indep(12, 20, 5, 25, alpha=bad)
+
+
+def test_confint_2indep_logit_zero_cell_deprecated():
+    kwds = {"compare": "odds-ratio", "method": "logit"}
+    with pytest.warns(FutureWarning, match="count of 0 or equal to nobs"):
+        low, upp = confint_proportions_2indep(
+            np.array([12, 0, 20]), 20, 5, 25, **kwds
+        )
+    expected = confint_proportions_2indep(12, 20, 5, 25, **kwds)
+    assert_allclose((low[0], upp[0]), expected, rtol=1e-13)
+    # the limits of the estimate 0 and inf
+    assert low[1] == 0
+    assert np.isnan(upp[1])
+    assert np.isnan(low[2])
+    assert upp[2] == np.inf
+    with pytest.raises(ValueError, match="strictly between 0 and nobs"):
+        confint_proportions_2indep(np.array([0, 20]), 20, 5, 25, **kwds)

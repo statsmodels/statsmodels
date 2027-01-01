@@ -2885,6 +2885,13 @@ def confint_proportions_2indep(
 
     Notes
     -----
+    .. deprecated:: 0.16.0
+
+       These are deprecated and will raise an error in statsmodels 0.18: an
+       array ``alpha``; ``alpha=1``; samples with ``nobs=0`` next to samples
+       with data, with the methods "wald", "newcomb", "log" and "logit"; and
+       zero or full cells next to other cells with method "logit".
+
     Status: experimental, API and defaults might still change.
         more ``methods`` will be added.
 
@@ -2926,11 +2933,25 @@ def confint_proportions_2indep(
     alpha = _check_complex(alpha, "alpha")
     if np.any(np.asarray(count1) < 0) or np.any(np.asarray(count2) < 0):
         raise ValueError("count1 and count2 must be non-negative")
-    if np.any(np.asarray(nobs1) <= 0) or np.any(np.asarray(nobs2) <= 0):
+    empty1 = np.equal(nobs1, 0)
+    empty2 = np.equal(nobs2, 0)
+    empty = empty1 | empty2
+    # some methods give nan for a pair with an empty sample, which is checked
+    # below, but only if another pair has data
+    if (
+        np.any(np.asarray(nobs1) < 0)
+        or np.any(np.asarray(nobs2) < 0)
+        or np.any(empty1 & np.not_equal(count1, 0))
+        or np.any(empty2 & np.not_equal(count2, 0))
+        or _all_of(empty)
+    ):
         raise ValueError("nobs1 and nobs2 must be positive")
-    alpha = float_like(alpha, "alpha")
-    if not 0 < alpha < 1:
-        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    # some methods broadcast an array alpha, which is checked below
+    alpha_array = isinstance(alpha, (np.ndarray, pd.Series)) and np.size(alpha) > 1
+    if not alpha_array:
+        alpha = float_like(alpha, "alpha")
+        if not (0 < alpha < 1 or alpha == 1):
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     # NumPy integer counts, such as the sum of a uint8 indicator, overflow or
     # wrap around in the products and negations of the score methods
     count1, nobs1, count2, nobs2 = (
@@ -2953,6 +2974,50 @@ def confint_proportions_2indep(
     method = method.lower()
     if method.startswith("agr"):
         method = "agresti-caffo"
+
+    if alpha_array:
+        if method in ["newcomb", "newcombe", "score"]:
+            # raises the TypeError for an array
+            float_like(alpha, "alpha")
+        alpha_a = np.asarray(alpha)
+        if not np.all((alpha_a > 0) & (alpha_a < 1)):
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        warnings.warn(
+            "An array alpha is deprecated and will raise a TypeError in "
+            "statsmodels 0.18. It is broadcast against the counts. Call "
+            "confint_proportions_2indep once for each alpha.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        alpha = alpha_a
+    elif alpha == 1:
+        if method == "score":
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        warnings.warn(
+            "alpha equal to 1 is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. Both limits are the estimate. Use alpha "
+            "strictly between 0 and 1.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    if np.any(empty):
+        nan_if_empty = {
+            "diff": ("wald", "newcomb", "newcombe"),
+            "ratio": ("log",),
+            "odds-ratio": ("logit",),
+        }
+        if method not in nan_if_empty.get(compare, ()):
+            raise ValueError("nobs1 and nobs2 must be positive")
+        warnings.warn(
+            "nobs1=0 and nobs2=0 are deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The limits of a pair with an empty sample are "
+            "nan. Remove empty samples.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        # nan arithmetic does not warn
+        nobs1 = np.where(empty1, np.nan, nobs1)[()]
+        nobs2 = np.where(empty2, np.nan, nobs2)[()]
 
     p1 = count1 / nobs1
     p2 = count2 / nobs2
@@ -3029,13 +3094,21 @@ def confint_proportions_2indep(
         # odds_ratio = p1 / (1 - p1) / p2 * (1 - p2)
         if method in ["logit", "logit-adjusted", "logit-smoothed"]:
             c1, n1, c2, n2 = map(np.asarray, (count1, nobs1, count2, nobs2))
-            if method == "logit" and np.any(
-                (c1 == 0) | (c1 == n1) | (c2 == 0) | (c2 == n2)
-            ):
+            not_finite = (c1 == 0) | (c1 == n1) | (c2 == 0) | (c2 == n2)
+            if method == "logit" and _all_of(not_finite):
                 raise ValueError(
                     'method "logit" needs counts strictly between 0 and nobs. The '
                     "log odds ratio or its variance is not finite if a count is 0 "
                     'or equal to nobs. Use method "logit-adjusted" instead.'
+                )
+            if method == "logit" and np.any(not_finite & ~empty):
+                warnings.warn(
+                    'A count of 0 or equal to nobs with method "logit" is '
+                    "deprecated and will raise a ValueError in statsmodels "
+                    "0.18. The limits of these elements are 0, inf or nan. Use "
+                    'method "logit-adjusted" instead.',
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             if method == "logit-smoothed" and np.any(
                 ((c1 == 0) & (c2 == 0)) | ((c1 == n1) & (c2 == n2))
@@ -3058,17 +3131,24 @@ def confint_proportions_2indep(
                 count2_, nobs2_ = count2 + addhalf, nobs2 + 2 * addhalf
             p1_ = count1_ / nobs1_
             p2_ = count2_ / nobs2_
-            odds_ratio_ = p1_ / (1 - p1_) / p2_ * (1 - p2_)
-            var = (
-                1 / count1_
-                + 1 / (nobs1_ - count1_)
-                + 1 / count2_
-                + 1 / (nobs2_ - count2_)
+            # only method "logit" can have zero or full cells here
+            errstate = (
+                {"divide": "ignore", "invalid": "ignore"}
+                if method == "logit" and np.any(not_finite)
+                else {}
             )
-            z = stats.norm.isf(alpha / 2)
-            d_log = z * np.sqrt(var)
-            low = np.exp(np.log(odds_ratio_) - d_log)
-            upp = np.exp(np.log(odds_ratio_) + d_log)
+            with np.errstate(**errstate):
+                odds_ratio_ = p1_ / (1 - p1_) / p2_ * (1 - p2_)
+                var = (
+                    1 / count1_
+                    + 1 / (nobs1_ - count1_)
+                    + 1 / count2_
+                    + 1 / (nobs2_ - count2_)
+                )
+                z = stats.norm.isf(alpha / 2)
+                d_log = z * np.sqrt(var)
+                low = np.exp(np.log(odds_ratio_) - d_log)
+                upp = np.exp(np.log(odds_ratio_) + d_log)
 
         elif method == "score":
             if count1 in (0, nobs1) or count2 in (0, nobs2):
