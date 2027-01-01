@@ -86,7 +86,7 @@ def _curve_constrained(x, idx, sign, band, pca, ks_gaussian):
     Parameters
     ----------
     x : ndarray
-        Curve in reduced space.
+        Curve in reduced space, (ncomp,), or several curves, (ncomp, ncurves).
     idx : int
         Index value of the components to compute.
     sign : int
@@ -100,20 +100,19 @@ def _curve_constrained(x, idx, sign, band, pca, ks_gaussian):
 
     Returns
     -------
-    value : float
-        Curve value at `idx`.
+    value : float or ndarray
+        Curve value at `idx`, (ncurves,) for several curves.
     """
-    x = x.reshape(1, -1)
+    points = x.reshape(len(x), -1).T
     # The product of Gaussian kernels of ks_gaussian.pdf, which is too slow for
     # the number of evaluations of the search
     bw = ks_gaussian.bw
-    u = (ks_gaussian.data - x) / bw
-    pdf = np.exp(-0.5 * np.sum(u**2, axis=1)).mean() / np.prod(np.sqrt(2 * np.pi) * bw)
-    if band[0] < pdf < band[1]:
-        value = sign * _inverse_transform(pca, x)[0][idx]
-    else:
-        value = 1e6
-    return value
+    u = (ks_gaussian.data[:, None] - points) / bw
+    kernels = np.exp(-0.5 * np.sum(u**2, axis=2))
+    pdf = kernels.mean(axis=0) / np.prod(np.sqrt(2 * np.pi) * bw)
+    curves = sign * _inverse_transform(pca, points)[:, idx]
+    values = np.where((band[0] < pdf) & (pdf < band[1]), curves, 1e6)
+    return values if x.ndim > 1 else values[0]
 
 
 _HDR_MAX_DEFAULT_JOBS = 8
@@ -234,6 +233,9 @@ def _min_max_band(args):
                 tol=0,
                 atol=1e-4 * np.ptp(values),
                 x0=pca.factors[best],
+                # Evaluates all curves of a generation at once, for speed
+                vectorized=True,
+                updating="deferred",
                 **{SEED_RNG: rng},
             ).x
 
