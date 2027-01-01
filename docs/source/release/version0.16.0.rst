@@ -284,8 +284,10 @@ Behavior changes
   before, which is 0 with ``harvey_adj=True`` if ``horizon`` is the number of
   observations or one more); and if ``criterion`` does not return one loss
   per observation (a ``TypeError`` before for a scalar, otherwise a
-  statistic from a loss series of the wrong length). The results that were
-  returned for other input are unchanged. :issue:`10753`, :pr:`10755`
+  statistic from a loss series of the wrong length; a callable that returns
+  more than one but fewer losses is still accepted with ``harvey_adj=False``,
+  with a ``FutureWarning``). The results that were returned for other input
+  are unchanged. :issue:`10753`, :pr:`10755`
 - :func:`~statsmodels.tsa.stattools.acf` and
   :func:`~statsmodels.tsa.stattools.pacf` return 1.0 for lag 0 and ``nan`` for
   lags 1 and higher when the input series is constant, for every method of
@@ -987,8 +989,9 @@ Time series analysis
   order. :issue:`9490`, :pr:`10231`
 - ``ARIMA``, ``SARIMAX`` and ``VARMAX`` accept a polynomial ``trend`` that is
   a NumPy array. An array that is not one-dimensional with finite numeric
-  values raises the ``ValueError`` that lists the valid trends. :issue:`9145`,
-  :pr:`10365`, :pr:`10448`
+  values raises the ``ValueError`` that lists the valid trends (a list with
+  one column and a list of Fraction or Decimal values are still accepted, with
+  a ``FutureWarning``). :issue:`9145`, :pr:`10365`, :pr:`10448`
 - ``VARMAX.start_params`` failed for integer ``endog`` with a trend or
   ``exog``. :issue:`9014`, :pr:`10362`
 - ``VARProcess.simulate_var`` for a stand-alone ``VARProcess`` counted the
@@ -1670,7 +1673,9 @@ Confidence level and significance
   ``multipletests`` and ``fdrcorrection_twostage``. ``fdrcorrection`` accepts
   values in (0, 1]. ``signif`` of ``VARResults.test_whiteness`` has to be in
   (0, 1). The p-values that are passed to ``multipletests`` have to be in
-  [0, 1]. :pr:`10391`, :pr:`10433`, :pr:`10392`, :pr:`10403`, :pr:`10380`,
+  [0, 1]. ``alpha=1`` of ``acf``, ``alpha`` of 0 or 1 of ``pacf``, ``ccf`` and
+  ``pccf``, and ``signif`` of 0 or 1 of ``test_whiteness`` are still accepted,
+  with a ``FutureWarning``. :pr:`10391`, :pr:`10433`, :pr:`10392`, :pr:`10403`, :pr:`10380`,
   :pr:`10397`, :pr:`10399`, :pr:`10379`, :pr:`10413`, :pr:`10384`,
   :pr:`10415`, :pr:`10333`, :pr:`10390`, :pr:`10338`, :pr:`10310`,
   :pr:`10410`
@@ -1776,8 +1781,8 @@ Time series
 
 - ``nlags`` has to be non-negative in ``pacf``, ``kpss`` and
   ``levinson_durbin``, and smaller than the number of observations in ``acf``
-  and ``acorr_breusch_godfrey``. ``ccf`` checks ``nlags`` against the number
-  of observations, ``acovf`` requires a non-negative ``nlag``,
+  and ``acorr_breusch_godfrey``. ``ccf`` warns with a ``FutureWarning`` if
+  ``nlags`` is larger than the number of observations, ``acovf`` requires a non-negative ``nlag``,
   ``levinson_durbin`` raises if fewer autocovariances than lags are available,
   ``nobs`` of ``arma_acovf`` has to be positive and ``nobs`` of ``q_stat``
   has to be larger than the number of lags. :pr:`10317`, :pr:`10319`,
@@ -1790,7 +1795,8 @@ Time series
   have to be non-negative. :pr:`10353`, :pr:`10322`, :pr:`10339`,
   :pr:`10429`
 - ``period`` of ``seasonal_decompose`` and ``ThetaModel`` has to be at least
-  2, ``order`` of ``detrend`` has to be non-negative, ``lamb`` of ``hpfilter``
+  2, ``order`` of ``detrend`` has to be non-negative (-1 is still accepted,
+  with a ``FutureWarning``), ``lamb`` of ``hpfilter``
   has to be positive, ``bkfilter`` requires ``low < high`` and more than
   ``2 * K`` observations, and ``cffilter`` requires ``low < high``.
   :pr:`10309`, :pr:`10359`, :pr:`10323`, :pr:`10305`, :pr:`10304`
