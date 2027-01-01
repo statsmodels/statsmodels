@@ -209,6 +209,11 @@ def multipletests(
        that are not bool, for example a string, warn with a ``FutureWarning``.
        p-values that are above 1 by rounding error, such as those of some
        exact tests, are used as 1.
+
+    .. versionchanged:: 0.16.0
+
+       The two-stage methods with ``maxiter`` other than 0 or 1 stop at a
+       stage that rejects all hypotheses. All corrected p-values were 0.
     """
     import gc
 
@@ -740,6 +745,9 @@ def fdrcorrection_twostage(
            Boolean maxiter is used as documented. True and False were
            used as maxiter=1 and maxiter=0.
 
+           The iteration stops at a stage that rejects all hypotheses. It
+           ran one more stage, and all corrected p-values were 0.
+
        Complex ``pvals`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
@@ -848,7 +856,9 @@ def fdrcorrection_twostage(
                 pvals, alpha=alpha_star, method="indep", is_sorted=True
             )
             ri = rej.sum()
-            if (it >= maxiter - 1) or ri == ri_old:
+            # stop also if all are rejected: another stage would estimate that
+            # no hypothesis is true and set all corrected p-values to 0
+            if (it >= maxiter - 1) or ri in (ri_old, ntests):
                 break
             if ri < ri_old:
                 # prevent cycles and endless loops
