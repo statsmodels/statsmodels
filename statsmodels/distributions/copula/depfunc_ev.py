@@ -111,7 +111,8 @@ class AsymLogistic(PickandDependence):
         ndarray or float
             Value(s) of the Pickands dependence function at `t`.
         """
-        t = array_like(t, "t", dtype=None, mindim=0)
+        # float, the in place sums fail for integer t and integer a1, a2
+        t = array_like(t, "t", dtype=np.floating, mindim=0)
 
         transf = (1 - a2) * (1-t)
         transf += (1 - a1) * t

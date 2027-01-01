@@ -722,3 +722,12 @@ class TestExtremeValueCopula:
                 expected,
                 rtol=1e-7,
             )
+
+
+@pytest.mark.parametrize("box", [np.array, pd.Series, list])
+def test_tawn_integer_t(box):
+    # integer t and integer a1, a2 give the float result
+    res = dep.transform_tawn(box([0, 1]), 1, 1, 0.5)
+    expected = dep.transform_tawn(np.array([0.0, 1.0]), 1.0, 1.0, 0.5)
+    assert_allclose(res, expected, rtol=1e-14)
+    assert_allclose(res, [1.0, 1.0], rtol=1e-14)
