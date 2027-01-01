@@ -648,7 +648,7 @@ def test_bool_float_shock_idx(shock_idx):
         LocalProjections(y, shock_idx=shock_idx, lags=1, horizons=2)
 
 
-@pytest.mark.parametrize("shock_idx", ["1", "01", b"1"], ids=["1", "01", "bytes"])
+@pytest.mark.parametrize("shock_idx", ["12", "01", b"1"], ids=["12", "01", "bytes"])
 def test_str_shock_idx(shock_idx):
     # A str was iterated by character, so the error said that it contained
     # "1" (and "0" for "01") rather than that it is not an int
@@ -675,15 +675,44 @@ def test_shock_idx_sequence_int_like(shock_idx):
 
 @pytest.mark.parametrize(
     "shock_idx",
-    [[1.5], [1.0], np.array([0.0, 1.0]), [True], [0, np.True_], ["1"]],
-    ids=["1.5", "1.0", "float-array", "True", "np.True_", "str"],
+    [[1.5], [np.nan], [True], [0, np.True_], ["a"], [" 1"], [b"1"]],
+    ids=["1.5", "nan", "True", "np.True_", "name", "space", "bytes"],
 )
 def test_shock_idx_sequence_not_int(shock_idx):
-    # The values were passed to int(), so [1.5], [True] and ["1"] were all
-    # the column index 1
+    # The values were passed to int(), so [1.5] and [True] were both the
+    # column index 1
     y = np.random.default_rng(20261126).standard_normal((80, 3))
     with pytest.raises(TypeError, match="shock_idx must be an int or a sequence"):
         LocalProjections(y, shock_idx=shock_idx, lags=1, horizons=2)
+
+
+@pytest.mark.parametrize(
+    "shock_idx, equivalent",
+    [
+        ("1", [1]),
+        (["1"], [1]),
+        ([1.0], [1]),
+        (np.array([0.0, 2.0]), [0, 2]),
+        ([0, "2"], [0, 2]),
+    ],
+    ids=["str", "str-list", "float", "float-array", "mixed"],
+)
+def test_shock_idx_deprecated_forms(shock_idx, equivalent):
+    y = np.random.default_rng(20261126).standard_normal((80, 3))
+    expected = LocalProjections(y, shock_idx=equivalent, horizons=2).fit()
+    with pytest.warns(FutureWarning, match="A float or str in shock_idx"):
+        lp = LocalProjections(y, shock_idx=shock_idx, horizons=2)
+    assert lp.shock_idx == equivalent
+    assert_allclose(lp.fit().irfs, expected.irfs, rtol=1e-12)
+
+
+@pytest.mark.parametrize("shock_idx", ["0", ["0"]], ids=["str", "list"])
+def test_shock_idx_str_that_names_another_column(shock_idx):
+    # "0" is the name of column 1, so the column it means is not known
+    rng = np.random.default_rng(20261126)
+    y = pd.DataFrame(rng.standard_normal((80, 2)), columns=["1", "0"])
+    with pytest.raises(TypeError, match="shock_idx must be an int"):
+        LocalProjections(y, shock_idx=shock_idx, horizons=2)
 
 
 # ---------------------------------------------------------------------------

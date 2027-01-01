@@ -6,4 +6,7 @@
   array of integers raised a ValueError in ``mixture_rvs``. With ``rng=None``
   the values came from the global ``RandomState`` of numpy and now come from a
   new ``Generator``. A ``Generator`` or ``RandomState`` instance gives the
-  samples as before. :pr:`11994`
+  samples as before. A component of ``mv_mixture_rvs`` whose ``rvs`` only works
+  with None or a ``RandomState`` is still called with None if ``rng`` is None,
+  with a ``FutureWarning``, and this will raise an ``AttributeError`` in
+  statsmodels 0.18. :pr:`11994`

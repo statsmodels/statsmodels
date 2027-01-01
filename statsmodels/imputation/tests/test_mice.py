@@ -1,5 +1,6 @@
 from statsmodels.compat.pandas import PD_LT_3, PD_LT_3_1_0
 
+from collections import UserDict
 import copy
 import itertools
 from pathlib import Path
@@ -253,6 +254,20 @@ class TestMICEData:
         with pytest.raises(ValueError, match=match):
             imp_data.set_imputer("x1", perturbation_method=method)
         assert imp_data.perturbation_method["x1"] == "gaussian"
+
+    def test_unknown_perturbation_method_not_imputed(self):
+        # The method of a variable without missing values is never used
+        df = gendat()
+        df["x3"] = df["x3"].fillna(0.0)
+        expected = mice.MICEData(df, rng=np.random.default_rng(9))
+        expected.update_all(2)
+        imp_data = mice.MICEData(df, rng=np.random.default_rng(9))
+        with pytest.warns(FutureWarning, match="no missing values") as record:
+            imp_data.set_imputer("x3", perturbation_method="none")
+        assert record[0].filename == __file__
+        assert imp_data.perturbation_method["x3"] == "gaussian"
+        imp_data.update_all(2)
+        pd.testing.assert_frame_equal(imp_data.data, expected.data)
 
     @pytest.mark.parametrize(
         "default, method",
@@ -854,6 +869,26 @@ class TestMICEData:
         for patch, bins in zip(ax.patches, [4, 5, 6], strict=True):
             assert isinstance(patch, Polygon)
             assert len(np.unique(patch.get_xy()[:, 0])) == bins + 1
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    @pytest.mark.parametrize(
+        "name", ["imp_hist_args", "obs_hist_args", "all_hist_args"]
+    )
+    def test_plot_imputed_hist_args_mapping_deprecated(self, name, close_figures):
+        imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(15))
+        imp_data.update_all()
+        position = ["imp_hist_args", "obs_hist_args", "all_hist_args"].index(name)
+        args = UserDict(bins=7)
+        fig, ax = plt.subplots()
+        with pytest.warns(FutureWarning, match=f"{name} that is a Mapping") as rec:
+            imp_data.plot_imputed_hist("x1", ax=ax, **{name: args})
+        assert rec[0].filename == __file__
+        assert dict(args) == {"bins": 7}
+        _, ax2 = plt.subplots()
+        imp_data.plot_imputed_hist("x1", ax=ax2, **{name: {"bins": 7}})
+        patch, expected = ax.patches[position], ax2.patches[position]
+        assert_allclose(patch.get_xy(), expected.get_xy(), rtol=1e-12)
 
     def test_plot_imputed_hist_args_invalid(self):
         imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(15))

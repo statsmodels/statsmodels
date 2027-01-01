@@ -41,3 +41,17 @@ def test_used_formats_unchanged():
     assert fmt_2cols["data_fmts"] == ["%18s", "-%19s", "%18s", "%19s"]
     assert fmt_params["data_fmts"] == ["%s", "%s", "%8s", "%s", "%11s", "%11s"]
     assert fmt_params["colwidths"] == 10
+
+
+def test_star_import():
+    # the deprecated names are part of a star import, with a warning
+    namespace = {}
+    with pytest.warns(FutureWarning, match="is not used by statsmodels") as rec:
+        exec("from statsmodels.iolib.tableformatting import *", namespace)  # noqa: S102
+    assert len(rec) == 3
+    for name in tableformatting.__all__:
+        assert name in namespace
+    assert namespace["fmt2"]["data_fmts"] == ["%18s", "-%19s", "%18s", "%19s"]
+    assert namespace["fmt_2cols"] is tableformatting.fmt_2cols
+    added = {name for name in namespace if not name.startswith("__")}
+    assert added == set(tableformatting.__all__)

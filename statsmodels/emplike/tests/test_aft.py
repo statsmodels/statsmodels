@@ -235,7 +235,7 @@ class Test_AFTModel(GenRes):
             expected = self.res1.test_beta(b0_vals, param_nums, maxiter=1)
         with (
             pytest.warns(IterationLimitWarning),
-            pytest.warns(FutureWarning, match="Passing maxiter in this form"),
+            pytest.warns(FutureWarning, match="Passing maxiter of type"),
         ):
             res = self.res1.test_beta(b0_vals, param_nums, maxiter=maxiter)
         assert_allclose(res, expected, rtol=1e-12)
@@ -256,13 +256,21 @@ class Test_AFTModel(GenRes):
         assert_almost_equal(res, self.res2.test_joint, decimal=4)
 
     @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
+    @pytest.mark.parametrize("param_nums", [[True, True], np.array([True, True])])
+    def test_beta_full_mask_deprecated(self, param_nums):
+        with pytest.warns(FutureWarning, match="bool mask as param_nums") as rec:
+            res = self.res1.test_beta([3.5, -0.035], param_nums)
+        assert rec[0].filename == __file__
+        assert_allclose(res, self.res1.test_beta([3.5, -0.035], [0, 1]), rtol=1e-12)
+        assert_almost_equal(res, self.res2.test_joint, decimal=4)
+
+    @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
     @pytest.mark.parametrize(
         ("kwargs", "error", "match"),
         [
             ({"maxiter": 0}, ValueError, "maxiter must be positive"),
             # nan, False and negative numbers gave an infinite statistic
             ({"maxiter": np.nan}, TypeError, "maxiter"),
-            ({"maxiter": False}, TypeError, "maxiter"),
             ({"maxiter": -2.5}, TypeError, "maxiter"),
             ({"maxiter": [30]}, TypeError, "maxiter"),
             ({"ftol": np.nan}, ValueError, "ftol must be less than inf"),
@@ -300,6 +308,15 @@ class Test_AFTModel(GenRes):
         kwargs = {"b0_vals": [-0.04], "param_nums": [1]} | kwargs
         with pytest.raises(error, match=match):
             self.res1.test_beta(**kwargs)
+
+    @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
+    def test_beta_maxiter_false_raises(self):
+        # False is converted to 0, which is not a number of iterations
+        with (
+            pytest.warns(FutureWarning, match="Passing maxiter of type bool"),
+            pytest.raises(ValueError, match="maxiter must be positive"),
+        ):
+            self.res1.test_beta([-0.04], [1], maxiter=False)
 
     @pytest.mark.parametrize(
         "form",

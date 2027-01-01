@@ -796,3 +796,11 @@ def test_robust_skewness_kurtosis_r():
         assert_allclose(actual, expected, rtol=1e-10)
         assert_allclose(robust_kurtosis(ginv, **kwds)[1:], expected - normal, rtol=1e-9)
         assert_allclose(expected_robust_kurtosis(**kwds)[1:], normal, rtol=1e-10)
+
+
+@pytest.mark.parametrize("axis", [True, False])
+def test_omni_normtest_bool_axis_deprecated(axis):
+    y = np.random.default_rng(110).standard_normal((30, 30))
+    with pytest.warns(FutureWarning, match="axis"):
+        res = omni_normtest(y, axis=axis)
+    assert_allclose(res, omni_normtest(y, axis=int(axis)), rtol=1e-13)

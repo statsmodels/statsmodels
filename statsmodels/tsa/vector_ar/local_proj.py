@@ -9,6 +9,8 @@ Projections. *American Economic Review*, 95(1), 161-182.
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from scipy import stats
@@ -21,8 +23,36 @@ from statsmodels.tools._validation import (
     is_int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 __all__ = ["LocalProjections"]
+
+
+def _deprecated_column(val, names):
+    """
+    The column of a float or str in shock_idx, which are deprecated
+
+    Parameters
+    ----------
+    val : object
+        A value of shock_idx that is not an int.
+    names : list or None
+        The column names of a DataFrame endog.
+
+    Returns
+    -------
+    int or None
+        The column that an integral float or a str of digits stands for, or
+        None if val is not a column number.
+    """
+    if isinstance(val, (float, np.floating)) and is_int_like(val):
+        return int(val)
+    if isinstance(val, str) and val.isascii() and val.isdigit():
+        column = int(val)
+        # A column that has this name and another position could be meant
+        if names is None or val not in names or names.index(val) == column:
+            return column
+    return None
 
 
 def _hac_bandwidth(h, nw_lags=None):
@@ -259,12 +289,18 @@ class LocalProjections:
 
            A 0-d integer array is a column index, as an int is. It raised a
            TypeError. A bool raises a TypeError: True was the column index
-           1. A sequence that holds a float, a bool or a str raises a
-           TypeError: [1.5], [True] and ["1"] were the column index 1. A
-           value that is neither an integer nor a sequence, such as 1.5, a
-           0-d float array or None, and a str such as "1", raise a TypeError
-           that says what shock_idx must be. The message was that the value
-           is not iterable, or for a str, that it contains "1".
+           1. A sequence that holds a non-integral float or a bool raises a
+           TypeError: [1.5] and [True] were the column index 1. A value that
+           is neither an integer nor a sequence, such as 1.5, a 0-d float
+           array or None, and a str such as "12", raise a TypeError that says
+           what shock_idx must be. The message was that the value is not
+           iterable, or for a str, that it contains "1".
+
+        .. deprecated:: 0.16.0
+
+           A str of one digit, such as "1", and a sequence that holds integral
+           floats, such as [1.0], or str of digits, such as ["1"], emit a
+           ``FutureWarning`` and will raise a TypeError in statsmodels 0.18.
     lags : int, optional
         Number of lagged values of *all* endog variables to include as
         controls.  Defaults to ``1``.
@@ -377,8 +413,12 @@ class LocalProjections:
         self.endog = endog
         t, n = self.endog.shape
 
-        if is_int_like(shock_idx, strict=True):
-            shock_idx_list = [int(shock_idx)]
+        if is_int_like(shock_idx, strict=True) or (
+            isinstance(shock_idx, str)
+            and len(shock_idx) == 1
+            and _deprecated_column(shock_idx, _endog_col_names) is not None
+        ):
+            values = [shock_idx]
         elif isinstance(shock_idx, (str, bytes)) or not np.iterable(shock_idx):
             # A str would be iterated by character, and other scalars failed
             # with "'float' object is not iterable"
@@ -387,15 +427,30 @@ class LocalProjections:
                 f"{shock_idx!r}"
             )
         else:
-            shock_idx_list = []
-            for val in shock_idx:
-                # int() would truncate 1.5 and accept True or "1"
-                if not is_int_like(val, strict=True):
-                    raise TypeError(
-                        "shock_idx must be an int or a sequence of int, but it "
-                        f"contains {val!r}"
-                    )
+            values = shock_idx
+        shock_idx_list = []
+        deprecated = False
+        for val in values:
+            if is_int_like(val, strict=True):
                 shock_idx_list.append(int(val))
+                continue
+            # int() would truncate 1.5 and accept True
+            column = _deprecated_column(val, _endog_col_names)
+            if column is None:
+                raise TypeError(
+                    "shock_idx must be an int or a sequence of int, but it "
+                    f"contains {val!r}"
+                )
+            shock_idx_list.append(column)
+            deprecated = True
+        if deprecated:
+            warnings.warn(
+                "A float or str in shock_idx is deprecated and will raise a "
+                "TypeError in statsmodels 0.18. It is used as the column "
+                "number for now. Pass shock_idx as an int or a list of int.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         for idx in shock_idx_list:
             if not (0 <= idx < n):
                 raise ValueError(

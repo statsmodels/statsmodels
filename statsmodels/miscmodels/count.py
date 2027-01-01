@@ -232,6 +232,11 @@ class PoissonGMLE(GenericLikelihoodModel):
         .. versionchanged:: 0.16.0
 
            `params` was added and `exog` is optional.
+
+        .. deprecated:: 0.16.0
+
+           An `exog` with more than 2 dimensions gives a ``FutureWarning``. It
+           will raise a ``ValueError`` after statsmodels 0.18 is released.
         """
         if params is None:
             if not hasattr(self, "result"):
@@ -254,7 +259,17 @@ class PoissonGMLE(GenericLikelihoodModel):
         if exog is None:
             exog = self.exog
         else:
-            exog = array_like(exog, "exog", maxdim=2)
+            maxdim = 2
+            if np.ndim(exog) > 2:
+                warnings.warn(
+                    "Passing exog with more than 2 dimensions is deprecated and "
+                    "will raise a ValueError in statsmodels 0.18. A mean is "
+                    "returned for each row. Pass a 2d exog.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                maxdim = None
+            exog = array_like(exog, "exog", maxdim=maxdim)
         mu = np.exp(np.dot(exog, params))
         return stats.poisson(mu, loc=0)
 

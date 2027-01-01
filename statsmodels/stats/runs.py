@@ -19,7 +19,7 @@ TODO
 
 """
 
-
+from decimal import Decimal
 import warnings
 
 import numpy as np
@@ -216,6 +216,11 @@ def runstest_1samp(x, cutoff="mean", correction=True):
     cutoff : {"mean", "median"} or float, optional
         The cutoff that splits the data into large and small values: the mean
         (default) or the median of x, or a number.
+
+        .. deprecated:: 0.16.0
+
+           A ``Decimal`` gives a ``FutureWarning`` and will raise a
+           ``TypeError`` in statsmodels 0.18.
     correction : bool, optional
         If True (default) and x has fewer than 50 elements, the continuity
         correction moves the difference between the number of runs and its
@@ -273,6 +278,14 @@ def runstest_1samp(x, cutoff="mean", correction=True):
     elif cutoff == "median":
         cutoff = np.median(x)
     else:
+        if isinstance(cutoff, Decimal) and cutoff.is_finite():
+            warnings.warn(
+                "A Decimal cutoff is deprecated and will raise a TypeError in "
+                "statsmodels 0.18. It is converted to float. Pass a float.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            cutoff = float(cutoff)
         cutoff = float_like(cutoff, "cutoff")
     xindicator = (x >= cutoff).astype(int)
     return Runs(xindicator).runs_test(correction=correction)

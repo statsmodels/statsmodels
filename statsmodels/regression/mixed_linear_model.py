@@ -699,6 +699,11 @@ class MixedLM(base.LikelihoodModel):
            DataFrame were its column names. Other 2-d input raises a
            ValueError.
 
+        .. deprecated:: 0.16.0
+
+           A list of tuples warns, with each distinct tuple as a group. It
+           will raise a ValueError in statsmodels 0.18.
+
         .. versionchanged:: 0.16.0
 
            ``groups`` must have one entry per observation, otherwise a
@@ -1020,7 +1025,8 @@ class MixedLM(base.LikelihoodModel):
         Return groups as a 1-d array or Series
 
         A column vector or a DataFrame with one column is raveled, as endog
-        is. Other 2-d input raises.
+        is. A list of tuples is deprecated and becomes a 1-d array of tuples.
+        Other 2-d input raises.
         """
         if isinstance(groups, pd.DataFrame):
             shape = groups.shape
@@ -1031,6 +1037,19 @@ class MixedLM(base.LikelihoodModel):
         if len(shape) < 2:
             return groups
         if len(shape) > 2 or shape[1] != 1:
+            # statsmodels 0.15 used each distinct tuple of a list as a group
+            if isinstance(groups, (list, tuple)) and all(
+                isinstance(group, tuple) and not any(map(pd.isna, group))
+                for group in groups
+            ):
+                warnings.warn(
+                    "A list of tuples as groups is deprecated and will raise a "
+                    "ValueError in statsmodels 0.18. Each distinct tuple is a "
+                    "group. Pass pandas.Series(groups) instead.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                return np.fromiter(groups, dtype=object, count=len(groups))
             raise ValueError(
                 "groups must be 1-dimensional or a single column, it has "
                 f"shape {shape}"

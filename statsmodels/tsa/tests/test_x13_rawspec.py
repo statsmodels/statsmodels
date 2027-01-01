@@ -136,7 +136,9 @@ def test_rawspec_file_utf8_bom(tmp_path):
     assert 'title="bom"' in spec
 
 
-def test_rawspec_file_not_utf8(tmp_path):
+def test_rawspec_file_not_utf8(tmp_path, monkeypatch):
+    # the locale encoding does not decode the file either
+    monkeypatch.setattr(x13, "_locale_encoding", lambda: "utf-8")
     specfile = tmp_path / "latin1.spc"
     specfile.write_bytes((SPEC_TEMPLATE % NON_ASCII_TITLE).encode("latin-1"))
 
@@ -145,6 +147,31 @@ def test_rawspec_file_not_utf8(tmp_path):
 
     assert isinstance(exc_info.value.__cause__, UnicodeDecodeError)
     assert str(specfile) in str(exc_info.value)
+
+
+def test_rawspec_file_locale_encoding(tmp_path, monkeypatch):
+    # a file in the locale encoding is read for now
+    monkeypatch.setattr(x13, "_locale_encoding", lambda: "cp1252")
+    text = SPEC_TEMPLATE % "caf\u00e9"
+    specfile = tmp_path / "cp1252.spc"
+    specfile.write_bytes(text.encode("cp1252"))
+
+    with pytest.warns(FutureWarning, match="is not valid UTF-8"):
+        spec = x13.x13_arima_analysis(
+            _monthly_endog(), rawspec=str(specfile), speconly=True
+        )
+    expected = x13.x13_arima_analysis(_monthly_endog(), rawspec=text, speconly=True)
+    assert spec == expected
+
+
+def test_rawspec_file_utf16(tmp_path, monkeypatch):
+    # a single byte codec turns UTF-16 into text that is not the spec
+    monkeypatch.setattr(x13, "_locale_encoding", lambda: "latin-1")
+    specfile = tmp_path / "utf16.spc"
+    specfile.write_bytes((SPEC_TEMPLATE % "title").encode("utf-16"))
+
+    with pytest.raises(ValueError, match="UTF-8"):
+        x13.x13_arima_analysis(_monthly_endog(), rawspec=str(specfile), speconly=True)
 
 
 # The files that x12/x13 writes next to the output name. The first four are

@@ -964,7 +964,8 @@ def test_tukeyhsd_alpha_range():
     rs = np.random.RandomState(12345)
     endog = rs.standard_normal(30)
     groups = np.repeat(list("abc"), 10)
-    for alpha in (-0.5, 0, 1, 1.5):
+    # 0 and 1 warn, see test_tukeyhsd_alpha_end_points_warn
+    for alpha in (-0.5, 1.5, np.nan):
         with pytest.raises(ValueError, match="alpha must be in the range"):
             MultiComparison(endog, groups).tukeyhsd(alpha=alpha)
         with pytest.raises(ValueError, match="alpha must be in the range"):
@@ -1595,3 +1596,72 @@ def test_tukeyhsd_small_integer_means(dtype):
     assert_allclose(res[2], [100 - first, 50 - first, -50], rtol=1e-15)
     assert_allclose(res[4], expected[4], rtol=1e-14)
     assert_equal(res[1], expected[1])
+
+
+@pytest.mark.parametrize("alpha", [0, 1])
+def test_tukeyhsd_alpha_end_points_warn(alpha):
+    rng = np.random.default_rng(5)
+    endog = rng.standard_normal(30) + np.repeat([0.0, 1.0, 0.2], 10)
+    groups = np.repeat(["a", "b", "c"], 10)
+    expected = pairwise_tukeyhsd(endog, groups)
+    with pytest.warns(FutureWarning, match="will raise a ValueError"):
+        res = pairwise_tukeyhsd(endog, groups, alpha=alpha)
+    assert_allclose(res.meandiffs, expected.meandiffs)
+    assert_allclose(res.pvalues, expected.pvalues)
+    if alpha == 0:
+        # the 100% intervals are the real line and nothing is rejected
+        assert_equal(res.confint, np.tile([-np.inf, np.inf], (3, 1)))
+        assert not res.reject.any()
+    else:
+        assert_allclose(res.confint, np.column_stack([res.meandiffs] * 2))
+        assert res.reject.all()
+
+
+def test_tukeyhsd_alpha_zero_constant_groups_raises():
+    # the intervals would be nan
+    endog = np.repeat([0.0, 1.0, 2.0], 10)
+    groups = np.repeat(["a", "b", "c"], 10)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        pairwise_tukeyhsd(endog, groups, alpha=0)
+
+
+def _bincount_test(x1, x2):
+    table = [np.bincount(x1, minlength=3), np.bincount(x2, minlength=3)]
+    res = stats.chi2_contingency(table)
+    return res[0], res[1]
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.intp])
+def test_allpairtest_integer_testfunc_warns(dtype):
+    rng = np.random.default_rng(7)
+    codes = rng.integers(0, 3, 90).astype(dtype)
+    groups = np.repeat(["a", "b", "c"], 30)
+    mc = MultiComparison(codes, groups)
+    with pytest.warns(FutureWarning, match="needs integer data"):
+        res = mc.allpairtest(_bincount_test)[1]
+    expected = [
+        _bincount_test(codes[groups == i], codes[groups == j])
+        for i, j in [("a", "b"), ("a", "c"), ("b", "c")]
+    ]
+    assert_allclose(res[0], expected)
+
+
+def test_allpairtest_integer_testfunc_group_order():
+    rng = np.random.default_rng(7)
+    codes = rng.integers(0, 3, 90)
+    groups = np.repeat(["a", "b", "c"], 30)
+    with pytest.warns(ValueWarning, match="dropping observations"):
+        mc = MultiComparison(codes, groups, group_order=["c", "a"])
+    with pytest.warns(FutureWarning, match="needs integer data"):
+        res = mc.allpairtest(_bincount_test)[1]
+    expected = _bincount_test(codes[groups == "c"], codes[groups == "a"])
+    assert_allclose(res[0][0], expected)
+
+
+def test_allpairtest_float_data_testfunc_error():
+    # float data are not converted to integers
+    rng = np.random.default_rng(7)
+    codes = rng.integers(0, 3, 30).astype(float)
+    mc = MultiComparison(codes, np.repeat(["a", "b", "c"], 10))
+    with pytest.raises(TypeError):
+        mc.allpairtest(_bincount_test)

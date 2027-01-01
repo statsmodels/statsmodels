@@ -1146,9 +1146,57 @@ def test_handle_data_errors():
 def test_missing_not_a_string(missing):
     x = np.arange(5.0)
     with pytest.raises(TypeError, match="missing must be a string"):
-        sm_data.handle_data(x, x, missing=missing)
-    with pytest.raises(TypeError, match="missing must be a string"):
         sm_data.handle_missing(x, missing=missing)
+
+
+def test_handle_data_missing_none_value():
+    x = np.arange(5.0)
+    with pytest.raises(TypeError, match="missing must be a string"):
+        sm_data.handle_data(x, x, missing=None)
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize(
+    "missing", ["Drop", "Raise", "skip", "None", False, True, 1, b"drop"]
+)
+def test_missing_unknown_without_nan_deprecated(missing, use_pandas):
+    y = np.array([1.0, 3.0, 2.0, 5.0, 4.0])
+    x = np.column_stack((np.ones(5), np.arange(5.0)))
+    if use_pandas:
+        y, x = pd.Series(y), pd.DataFrame(x, columns=["const", "x"])
+    expected = OLS(y, x).fit()
+    with pytest.warns(FutureWarning, match="missing=.* is deprecated"):
+        res = OLS(y, x, missing=missing).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert res.nobs == 5
+
+
+@pytest.mark.parametrize(
+    "missing, error, match",
+    [
+        ("Drop", ValueError, "missing must be one of"),
+        (False, TypeError, "missing must be a string"),
+    ],
+)
+@pytest.mark.parametrize("where", ["endog", "exog", "extra"])
+def test_missing_unknown_with_nan_raises(missing, error, match, where):
+    y = np.array([1.0, 3.0, 2.0, 5.0, 4.0])
+    x = np.column_stack((np.ones(5), np.arange(5.0)))
+    weights = np.ones(5)
+    {"endog": y, "exog": x[:, 1], "extra": weights}[where][2] = np.nan
+    with pytest.raises(error, match=match):
+        sm_data.handle_data(y, x, missing=missing, weights=weights)
+
+
+@pytest.mark.parametrize("missing", [False, 0, "", "ignore", "Drop"])
+@pytest.mark.parametrize("has_nan", [False, True])
+def test_missing_unknown_from_formula_raises(has_nan, missing, formula_engine):
+    # from_formula drops the rows with missing values before handle_data
+    df = pd.DataFrame({"y": [1.0, 3.0, 2.0, 5.0], "x": np.arange(4.0)})
+    if has_nan:
+        df.loc[2, "x"] = np.nan
+    with pytest.raises((TypeError, ValueError), match=r"missing|NA"):
+        OLS.from_formula("y ~ x", df, missing=missing)
 
 
 def test_data_class_factory_patsy():

@@ -1383,6 +1383,12 @@ def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
        Integer and boolean `loc` and `bw` are converted to double. The kernel weights of
        small integer locations and bandwidths, such as int8, overflowed.
 
+    .. deprecated:: 0.16.0
+
+       A `kernel` that needs `loc` as integers or strings, for example to use
+       them as indices, gives a ``FutureWarning``. In statsmodels 0.18 `loc`
+       must be numeric and the kernel receives it as float64.
+
     References
     ----------
     .. [1] Genton M, W Kleiber (2015).  Cross covariance functions for
@@ -1395,8 +1401,31 @@ def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
     )
     exog, loc, groups = m.arrays
     exog = array_like(exog, "exog", dtype=np.floating)
+    # a user kernel may need the ids in loc as integers or strings
+    ids = None
+    raw_loc = np.asarray(loc)
+    if kernel is not None and raw_loc.dtype.kind in "iuOSU":
+        ids = raw_loc[:, None] if raw_loc.ndim == 1 else raw_loc
+
+    def warn_ids():
+        warnings.warn(
+            "A kernel that needs integer or string loc is deprecated. In "
+            "statsmodels 0.18 loc must be numeric, and the float64 values "
+            "that the kernel receives will raise a TypeError or ValueError "
+            "where it needs ids. The values of loc are passed as given. "
+            "Convert them in the kernel.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+
     # 1-d loc is a single coordinate, a column
-    loc = array_like(loc, "loc", dtype=np.floating, mindim=2)
+    try:
+        loc = array_like(loc, "loc", dtype=np.floating, mindim=2)
+    except ValueError:
+        if ids is None or ids.dtype.kind not in "OSU":
+            raise
+        warn_ids()
+        loc, ids = ids, None
     groups = np.asarray(groups)
 
     v = [exog.shape[0], loc.shape[0], len(groups)]
@@ -1423,10 +1452,20 @@ def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
     else:
         kernel.set_bandwidth(bw)
 
+    def weights(x):
+        try:
+            return kernel.call(x, loc)
+        except (IndexError, TypeError):
+            if ids is None:
+                raise
+            w = kernel.call(x, ids)
+            warn_ids()
+            return w
+
     def cov(x, y):
 
-        kx = kernel.call(x, loc)
-        ky = kernel.call(y, loc)
+        kx = weights(x)
+        ky = weights(y)
 
         cm, cw = 0.0, 0.0
 
