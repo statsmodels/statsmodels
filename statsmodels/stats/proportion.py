@@ -43,6 +43,8 @@ from statsmodels.tools.sm_exceptions import (
 )
 
 FLOAT_INFO = np.finfo(float)
+# relative size of a rounding error in counts and proportions
+_ROUNDING_TOL = 1e-12
 
 
 def _bound_proportion_confint(
@@ -1951,6 +1953,13 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
        Complex ``count``, ``nobs`` and ``value`` with a nonzero imaginary part are
        deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
        statsmodels 0.18 is released.
+
+    .. deprecated:: 0.16.0
+
+       A ``value`` that is a little outside [0, 1] in a one-sample test, nan
+       elements of ``value``, and a ``count`` that is larger than ``nobs`` by
+       rounding error are deprecated and will raise a ``ValueError`` in
+       statsmodels 0.18.
     """
     if not _more_than_two_samples(count, nobs):
         count, nobs = _match_elementwise(
@@ -1977,7 +1986,18 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
     if np.any(nobs <= 0):
         raise ValueError("nobs must be positive")
     if np.any(count > nobs):
-        raise ValueError("count must not exceed nobs")
+        # a count that is above nobs by rounding only has a result if the
+        # variance does not use the proportion of the sample
+        if not prop_var or np.any(count > nobs * (1 + _ROUNDING_TOL)):
+            raise ValueError("count must not exceed nobs")
+        warnings.warn(
+            "A count that is larger than nobs by rounding error is deprecated "
+            "and will raise a ValueError in statsmodels 0.18. nobs is used as "
+            "the count. Pass count <= nobs.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        count = np.minimum(count, nobs)
 
     prop = count * 1.0 / nobs
     k_sample = np.size(prop)
@@ -1991,10 +2011,26 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
         # proportions. Non-finite or out-of-range values used to produce
         # silently wrong p-values.
         lo, hi = (0.0, 1.0) if k_sample == 1 else (-1.0, 1.0)
-        if not np.all(np.isfinite(value_arr)) or np.any(value_arr < lo) or np.any(value_arr > hi):
+        missing = np.isnan(value_arr)
+        inside = (value_arr >= lo) & (value_arr <= hi)
+        # the bound p0 - margin or p0 + margin of a one-sample
+        # non-inferiority test can be a little outside [0, 1]
+        tol = 0.2 if k_sample == 1 else 0.0
+        near = (value_arr >= lo - tol) & (value_arr <= hi + tol)
+        if np.all(missing) or not np.all(missing | near):
             raise ValueError(
                 f"value must be finite and in [{lo}, {hi}] for a "
                 f"{k_sample}-sample test, got {value!r}"
+            )
+        if not np.all(inside):
+            warnings.warn(
+                f"A value outside [{lo}, {hi}] or a nan element in value, or "
+                "in low or upp of proportions_ztost, is deprecated and will "
+                "raise a ValueError in statsmodels 0.18. The test uses the "
+                "values as given, and the results of nan elements are nan. "
+                f"Pass values in [{lo}, {hi}].",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
     if k_sample == 1:
         diff = prop - value
@@ -2074,6 +2110,12 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
        Complex ``count``, ``nobs``, ``low`` and ``upp`` with a nonzero imaginary part
        are deprecated and give a ``FutureWarning``. They will raise a ``TypeError``
        after statsmodels 0.18 is released.
+
+    .. deprecated:: 0.16.0
+
+       ``low`` equal to ``upp``, ``low`` or ``upp`` outside [0, 1] with one
+       sample, and ``upp=1`` with ``prop_var='limits'`` are deprecated and will
+       raise a ``ValueError`` in statsmodels 0.18.
     """
     # more than two samples raise NotImplementedError in proportions_ztest,
     # without pairing the labels first
@@ -2086,9 +2128,17 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
         matched = match.matched
     low = _check_complex(low, "low")
     upp = _check_complex(upp, "upp")
-    if np.any(np.asarray(low) >= np.asarray(upp)):
+    if np.any(np.asarray(low) > np.asarray(upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
+        )
+    if np.any(np.asarray(low) == np.asarray(upp)):
+        warnings.warn(
+            "low equal to upp is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The p-value is the larger one of the two "
+            "one-sided tests. Use low < upp.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if prop_var in ("limits", "null") and np.broadcast(count, nobs).size == 2:
         raise ValueError(
@@ -2110,6 +2160,24 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
             f"got {prop_var!r}"
         )
 
+    # the variance at a limit of 1 is zero, so that the statistic of the upper
+    # test is -inf if not all trials are successes
+    upp_is_one = (
+        prop_var == "limits"
+        and np.ndim(upp) == 0
+        and upp == 1
+        and np.all(np.less(count, nobs))
+    )
+    if upp_is_one:
+        warnings.warn(
+            "upp=1 with prop_var='limits' is deprecated and will raise a "
+            "ValueError in statsmodels 0.18. The p-value of the upper test is "
+            "0. Use prop_var='sample'.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        prop_var_upp = False
+
     # the inputs are paired already, so that proportions_ztest does not pair
     # them again or warn
     with _inputs_paired(not matched):
@@ -2119,6 +2187,9 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
         tt2 = proportions_ztest(
             count, nobs, alternative="smaller", prop_var=prop_var_upp, value=upp
         )
+    if upp_is_one:
+        stat = np.full_like(tt2[0], -np.inf, dtype=float)[()]
+        tt2 = (stat, np.zeros_like(tt2[1])[()])
     return (
         np.maximum(tt1[1], tt2[1]),
         tt1,
@@ -2242,6 +2313,34 @@ def proportions_chisquare(count, nobs, value=None):
     return chi2stat, pval, (table, expected)
 
 
+def _pairwise_chisquare(count, nobs, all_pairs):
+    """
+    p-values of proportions_chisquare for pairs of samples
+
+    A pair with an empty sample, nobs=0, has a nan p-value, which is
+    deprecated.
+    """
+    empty = (count == 0) & (nobs == 0)
+    skip = [bool(empty[list(pair)].any()) for pair in all_pairs]
+    if all(skip):
+        # no pair can be tested, proportions_chisquare raises
+        skip = [False] * len(all_pairs)
+    elif any(skip):
+        warnings.warn(
+            "A sample with nobs=0 is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The p-values of the pairs with this sample are "
+            "nan. Remove empty samples.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    return [
+        np.nan
+        if skipped
+        else proportions_chisquare(count[list(pair)], nobs[list(pair)])[1]
+        for pair, skipped in zip(all_pairs, skip, strict=True)
+    ]
+
+
 def proportions_chisquare_allpairs(count, nobs, multitest_method="hs"):
     """
     Chisquare test of proportions for all pairs of k samples
@@ -2278,6 +2377,11 @@ def proportions_chisquare_allpairs(count, nobs, multitest_method="hs"):
        Complex ``count`` and ``nobs`` with a nonzero imaginary part are deprecated and
        give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
        is released.
+
+    .. deprecated:: 0.16.0
+
+       A sample with ``nobs=0``, whose pairs have a nan p-value, is deprecated
+       and will raise a ``ValueError`` in statsmodels 0.18.
     """
     count, nobs = _match_elementwise(
         count, nobs, names=["count", "nobs"], func="proportions_chisquare_allpairs"
@@ -2286,10 +2390,7 @@ def proportions_chisquare_allpairs(count, nobs, multitest_method="hs"):
     nobs = np.broadcast_to(np.asarray(nobs), count.shape)
     # all_pairs = lmap(list, lzip(*np.triu_indices(4, 1)))
     all_pairs = lzip(*np.triu_indices(len(count), 1))
-    pvals = [
-        proportions_chisquare(count[list(pair)], nobs[list(pair)])[1]
-        for pair in all_pairs
-    ]
+    pvals = _pairwise_chisquare(count, nobs, all_pairs)
     return AllPairsResults(pvals, all_pairs, multitest_method=multitest_method)
 
 
@@ -2341,6 +2442,11 @@ def proportions_chisquare_pairscontrol(
        Complex ``count`` and ``nobs`` with a nonzero imaginary part are deprecated and
        give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
        is released.
+
+    .. deprecated:: 0.16.0
+
+       A sample with ``nobs=0``, whose pairs have a nan p-value, is deprecated
+       and will raise a ``ValueError`` in statsmodels 0.18.
     """
     _ = string_like(
         alternative,
@@ -2359,14 +2465,7 @@ def proportions_chisquare_pairscontrol(
     nobs = np.broadcast_to(np.asarray(nobs), count.shape)
     # all_pairs = lmap(list, lzip(*np.triu_indices(4, 1)))
     all_pairs = [(0, k) for k in range(1, len(count))]
-    pvals = [
-        proportions_chisquare(
-            count[list(pair)],
-            nobs[list(pair)],
-            # alternative=alternative)[1]
-        )[1]
-        for pair in all_pairs
-    ]
+    pvals = _pairwise_chisquare(count, nobs, all_pairs)
     return AllPairsResults(pvals, all_pairs, multitest_method=multitest_method)
 
 
