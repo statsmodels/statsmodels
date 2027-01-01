@@ -47,8 +47,10 @@ Autocorrelation
    :toctree: generated/
 
    acorr_breusch_godfrey
+   acorr_escanciano_lobato
    acorr_ljungbox
    acorr_lm
+   EscancianoLobatoResult
    LMTestResult
 
 Forecast Evaluation

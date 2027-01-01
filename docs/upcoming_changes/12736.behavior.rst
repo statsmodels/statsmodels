@@ -1,0 +1,4 @@
+- ``PHReg.fit_regularized`` uses ``ties="efron"`` if the model has it, also
+  for the refit with ``refit=True``. It silently maximized the Breslow
+  likelihood, so results change for data with tied failure times. This also
+  changes ``Mediation`` results with such an outcome model. :pr:`12736`

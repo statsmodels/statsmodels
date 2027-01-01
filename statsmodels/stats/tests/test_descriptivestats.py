@@ -1,3 +1,5 @@
+import datetime as dt
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
@@ -713,3 +715,50 @@ def test_description_array_like(form):
 
 def test_describe(df):
     pd.testing.assert_frame_equal(describe(df), Description(df).frame)
+
+
+@pytest.mark.parametrize(
+    "convert",
+    [
+        lambda x: x[None, :],
+        lambda x: x[None, :].tolist(),
+        lambda x: pd.DataFrame(x[None, :]),
+    ],
+    ids=["array", "list", "frame"],
+)
+@pytest.mark.parametrize("mu0", [6.5, np.full((1, 11), 6.5), np.full(11, 6.5)])
+def test_sign_test_single_row_warns(convert, mu0):
+    x = np.array([7.8, 6.6, 6.5, 7.4, 7.3, 7.0, 6.4, 7.1, 6.7, 7.6, 6.8])
+    with pytest.warns(FutureWarning, match="will raise a ValueError"):
+        M, p = sign_test(convert(x), mu0=mu0)
+    assert_equal((M, p), sign_test(x, mu0=6.5))
+
+
+def test_sign_test_single_row_column_mu0_raises():
+    # a column of mu0 values is not paired with a row
+    x = np.arange(5.0)
+    with pytest.raises(ValueError, match="samp must be 1d or a 2d array"):
+        sign_test(x[None, :], mu0=x[:, None])
+
+
+_DAYS = np.arange(-4, 16)
+_DATES = np.datetime64("2020-01-10") + _DAYS.astype("timedelta64[D]")
+
+
+@pytest.mark.parametrize(
+    "samp, mu0",
+    [
+        (_DATES, np.datetime64("2020-01-10")),
+        (_DATES, dt.date(2020, 1, 10)),
+        (pd.Series(_DATES), pd.Timestamp("2020-01-10")),
+        (_DATES, np.full(20, np.datetime64("2020-01-10"))),
+        (_DAYS.astype("timedelta64[D]"), np.timedelta64(0, "D")),
+        (pd.Series(_DAYS.astype("timedelta64[s]")), pd.Timedelta(0)),
+        (_DAYS.astype("timedelta64[s]")[None, :], np.timedelta64(0, "s")),
+    ],
+)
+def test_sign_test_datetime_warns(samp, mu0):
+    with pytest.warns(FutureWarning) as record:
+        M, p = sign_test(samp, mu0=mu0)
+    assert any("will raise a TypeError" in str(w.message) for w in record)
+    assert_equal((M, p), sign_test(_DAYS, mu0=0))

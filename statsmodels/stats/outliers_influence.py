@@ -18,7 +18,7 @@ from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.stats.multitest import multipletests
 from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._lstsq import default_rcond
-from statsmodels.tools._validation import array_like, int_like
+from statsmodels.tools._validation import array_like, int_like, is_int_like
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     SingularMatrixWarning,
@@ -208,6 +208,11 @@ def variance_inflation_factor(exog, exog_idx, *, standardize=True):
         regression
     exog_idx : int
         index of the exogenous variable in the columns of exog
+
+        .. deprecated:: 0.16.0
+
+            A list or tuple with one index gives a ``FutureWarning``. It will
+            raise a ``TypeError`` in statsmodels 0.18.
     standardize : bool, optional
         If True, standardizes the design matrix columns to mean 0 and standard
         deviation 1 before computing VIF. This ensures numerical stability
@@ -241,6 +246,19 @@ def variance_inflation_factor(exog, exog_idx, *, standardize=True):
     exog = array_like(exog, "exog")
     k_vars = exog.shape[1]
 
+    if (
+        isinstance(exog_idx, (list, tuple))
+        and len(exog_idx) == 1
+        and is_int_like(exog_idx[0], strict=True)
+        and 0 <= exog_idx[0] < k_vars
+    ):
+        warnings.warn(
+            "An exog_idx with one element is deprecated and will raise a TypeError "
+            "in statsmodels 0.18. The element is used. Pass an int.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        exog_idx = exog_idx[0]
     exog_idx = int_like(exog_idx, "exog_idx")
     if not 0 <= exog_idx < k_vars:
         raise ValueError(

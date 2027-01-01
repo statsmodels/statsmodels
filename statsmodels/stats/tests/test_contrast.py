@@ -1,3 +1,5 @@
+import copy
+import pickle
 import re
 import warnings
 
@@ -476,6 +478,93 @@ def test_t_test_shapes(k_constraints, use_t):
     assert_allclose(table["std err"], tt.sd, rtol=1e-12)
 
 
+def _one_restriction_results():
+    rng = np.random.default_rng(12345)
+    exog = sm.add_constant(rng.standard_normal((50, 2)))
+    res = sm.OLS(exog.sum(1) + rng.standard_normal(50), exog).fit()
+    return res, [0, 1, 0]
+
+
+@pytest.mark.parametrize("use_t", [True, False])
+def test_t_test_one_restriction_old_uses_warn(use_t):
+    # 0.15: sd and tvalue had shape (1, 1) and pvalue was a 0-d array
+    res, r_matrix = _one_restriction_results()
+    tt = res.t_test(r_matrix, use_t=use_t)
+    msg = r"arrays of shape \(1,\) since statsmodels 0\.16"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        expected = {
+            name: float(np.asarray(getattr(tt, name))[0])
+            for name in ("sd", "tvalue", "statistic", "pvalue")
+        }
+        # the uses that stay
+        assert tt.tvalue[0] == expected["tvalue"]
+        assert tt.tvalue[-1] == tt.tvalue.item() == expected["tvalue"]
+        assert tt.tvalue[:1].shape == tt.tvalue[[0]].shape == (1,)
+        assert str(tt.pvalue) == str(np.asarray(tt.pvalue))
+        assert (tt.tvalue * 2).shape == (1,)
+        assert type(pickle.loads(pickle.dumps(tt.pvalue))) is np.ndarray
+        assert type(pickle.loads(pickle.dumps(tt.pvalue[0]))) is np.float64
+        assert type(copy.deepcopy(tt).pvalue[0] + 0) is np.float64
+        assert tt.summary_frame().shape == (1, 6)
+        str(tt.summary())
+    assert_allclose(expected["sd"], res.bse[1], rtol=1e-12)
+    assert_allclose(expected["tvalue"], res.tvalues[1], rtol=1e-12)
+    assert_allclose(expected["statistic"], res.tvalues[1], rtol=1e-12)
+    for name, value in expected.items():
+        arr = getattr(tt, name)
+        assert arr.shape == (1,)
+        with pytest.warns(FutureWarning, match=msg):
+            assert arr[0, 0] == value
+        with pytest.warns(FutureWarning, match=msg):
+            assert arr[0][0] == value
+        with pytest.warns(FutureWarning, match=msg):
+            assert float(arr) == value
+        with pytest.warns(FutureWarning, match=msg):
+            assert f"{arr:.6f}" == f"{value:.6f}"
+        with pytest.warns(FutureWarning, match=msg):
+            assert "%.6f" % arr == f"{value:.6f}"  # noqa: UP031
+        for key in [(0, 1), (1, 0), (0, 0, 0), 1]:
+            with pytest.raises(IndexError):
+                arr[key]
+        with pytest.raises(IndexError):
+            arr[0][1]
+
+
+def test_t_test_several_restrictions_are_plain_arrays():
+    res, _ = _one_restriction_results()
+    tt = res.t_test(np.eye(3)[:2])
+    for name in ("sd", "tvalue", "statistic", "pvalue"):
+        assert type(getattr(tt, name)) is np.ndarray
+        with pytest.raises(IndexError):
+            getattr(tt, name)[0, 0]
+
+
+def test_t_test_one_restriction_repr():
+    res, _ = _one_restriction_results()
+    tt = res.t_test("x1 = 0")
+    for value in (tt.sd, tt.tvalue, tt.pvalue):
+        assert repr(value) == repr(np.asarray(value))
+        assert repr(value).startswith("array([")
+
+
+@pytest.mark.parametrize("use_f", [True, False])
+def test_wald_test_array_one_restriction_old_uses_warn(use_f):
+    # 0.15, scalar=False: statistic of shape (1, 1) and a 0-d p-value
+    res, r_matrix = _one_restriction_results()
+    wt = res.wald_test(r_matrix, use_f=use_f, scalar=False)
+    ref = res.wald_test(r_matrix, use_f=use_f, scalar=True)
+    assert type(ref.statistic) is float
+    msg = r"arrays of shape \(1,\) since statsmodels 0\.16"
+    for arr, value in [(wt.statistic, ref.statistic), (wt.pvalue, ref.pvalue)]:
+        assert arr.shape == (1,)
+        assert arr[0] == value
+        with pytest.warns(FutureWarning, match=msg):
+            assert arr[0, 0] == value
+        with pytest.warns(FutureWarning, match=msg):
+            assert float(arr) == value
+
+
 @pytest.mark.parametrize("use_f", [True, False])
 @pytest.mark.parametrize("k_constraints", [1, 2])
 def test_wald_test_shapes(k_constraints, use_f):
@@ -767,3 +856,56 @@ def test_contrastfromcols_bad_shape(shape):
     D = rng.standard_normal((8, 3))
     with pytest.raises(ValueError, match="L must be 2-d"):
         smc.contrastfromcols(np.ones(shape), D)
+
+
+@pytest.fixture(scope="module")
+def t_test_res():
+    rng = np.random.default_rng(918276)
+    exog = sm.add_constant(rng.standard_normal((40, 2)))
+    endog = exog @ [1.0, 0.5, 0.0] + rng.standard_normal(40)
+    return sm.OLS(endog, exog).fit().t_test(np.eye(3))
+
+
+def test_contrast_conf_int_alpha_array_warns(t_test_res):
+    alpha = np.array([0.05, 0.1, 0.2])
+    expected = [t_test_res.conf_int(alpha=a)[i] for i, a in enumerate(alpha)]
+    with pytest.warns(FutureWarning, match="will raise a TypeError"):
+        res = t_test_res.conf_int(alpha=alpha)
+    assert_allclose(res, expected)
+
+
+@pytest.mark.parametrize("alpha", [[0.05, 1.5, 0.1], [0.05, 0.0, 0.1]])
+def test_contrast_conf_int_alpha_array_invalid(t_test_res, alpha):
+    with pytest.raises(TypeError, match="alpha must be float_like"):
+        t_test_res.conf_int(alpha=np.array(alpha))
+
+
+@pytest.mark.parametrize("method", ["summary", "summary_frame"])
+@pytest.mark.parametrize("r_matrix", [np.eye(3), np.eye(3)[:1]])
+def test_contrast_summary_alpha_array_raises(t_test_res, method, r_matrix):
+    # the table has one pair of limits for each constraint
+    res = smc.ContrastResults(
+        effect=t_test_res.effect[: len(r_matrix)],
+        sd=t_test_res.sd[: len(r_matrix)],
+        t=t_test_res.statistic[: len(r_matrix)],
+        df_denom=t_test_res.df_denom,
+    )
+    with pytest.raises(TypeError, match="alpha must be float_like"):
+        getattr(res, method)(alpha=np.array([0.05, 0.1, 0.2]))
+
+
+@pytest.mark.parametrize(
+    "effect, sd, df_denom",
+    [
+        # no residual degrees of freedom, the limits would be nan
+        (np.ones(3), np.ones(3), 0),
+        (np.ones(3), np.array([1.0, np.nan, 1.0]), 10),
+        # a column of effects does not give one interval per row
+        (np.ones((3, 1)), np.ones((3, 1)), 10),
+        (np.ones(2), np.ones(2), 10),
+    ],
+)
+def test_contrast_conf_int_alpha_array_no_intervals(effect, sd, df_denom):
+    res = smc.ContrastResults(effect=effect, sd=sd, t=effect, df_denom=df_denom)
+    with pytest.raises(TypeError, match="alpha must be float_like"):
+        res.conf_int(alpha=np.array([0.05, 0.1, 0.2]))

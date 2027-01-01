@@ -1,0 +1,4 @@
+- ``confint_poisson`` with ``alternative="larger"`` and ``alpha`` above 0.5
+  returned a negative upper limit with ``midp-c`` and a zero count, and with
+  ``wald``, ``waldccv``, ``sqrt-a``, ``sqrt-cent`` and ``sqrt-centcc``. The
+  limit is now 0. :pr:`12882`

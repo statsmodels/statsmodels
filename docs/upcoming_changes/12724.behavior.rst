@@ -1,0 +1,4 @@
+- ``AutoReg.score``, ``ARDL.score`` and ``UECM.score`` return the gradient of
+  ``loglike``. The values were too large by the factor of the error variance,
+  ``resid @ resid / nobs``. Estimates and standard errors do not change.
+  :pr:`12724`

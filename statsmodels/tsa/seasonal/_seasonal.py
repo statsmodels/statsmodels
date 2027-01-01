@@ -141,7 +141,13 @@ def seasonal_decompose(
         Period of the series (eg, 1 for annual, 4 for quarterly, etc). Must be
         used if x is not a pandas object or if the index of x does not have a
         frequency. Overrides default periodicity of x if x is a pandas object
-        with a timeseries index.
+        with a timeseries index. Must be at least 1. A period of 1, such as the
+        one of annual data, has no seasonality: the trend is x unless filt is
+        given.
+
+        .. versionchanged:: 0.16.0
+
+           A period below 1 raises a ValueError.
     two_sided : bool, optional
         The moving average method used in filtering.
         If True (default), a centered moving average is computed using the
@@ -236,10 +242,10 @@ def seasonal_decompose(
                 "a PeriodIndex or a DatetimeIndex with a freq not set to None"
             )
     period = int_like(period, "period", optional=False)
-    if period < 2:
+    if period < 1:
         # period <= 0 crashed with ZeroDivisionError when building the
         # filter and negative periods silently produced garbage
-        raise ValueError(f"period must be >= 2, got {period}")
+        raise ValueError(f"period must be >= 1, got {period}")
     if x.shape[0] < 2 * period:
         raise ValueError(
             f"x must have 2 complete cycles requires {2 * period} "

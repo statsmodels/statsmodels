@@ -1,9 +1,12 @@
 - Bools are no longer taken as integers. ``True`` and ``np.True_`` raise
-  instead of being used as 1 where an integer is expected, for example as
-  ``eval_env`` of ``from_formula``, ``exog_idx`` or ``focus_exog`` of the
-  regression plots, ``steps`` of ``forecast``, ``order`` of ``ARDL``, the
-  periods and windows of ``STL`` and ``MSTL``, and the ``start`` and ``end``
-  of prediction. A bool ``rho`` of ``GLSAR`` raises; it was an AR order of 1.
+  instead of being used as 1 for ``exog_idx`` or ``focus_exog`` of the
+  regression plots, ``steps`` of ``forecast``, the periods and windows of
+  ``STL`` and ``MSTL``, and the ``start`` and ``end`` of prediction. Where an
+  argument is checked as an integer, for example ``lags`` of ``AutoReg`` or
+  ``nlags`` of ``acf``, and for ``eval_env`` of ``from_formula``, ``order`` of
+  ``ARDL`` and ``rho`` of ``GLSAR``, which is an AR order, ``True`` gives a
+  ``FutureWarning`` and is used as 1. It will raise a ``TypeError`` in
+  statsmodels 0.18.
   :pr:`11253`
 - ``np.timedelta64`` is no longer accepted as a location in prediction, and
   ``arma_periodogram`` raises for a 0-d integer array ``worN`` of 0 or less.

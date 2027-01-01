@@ -218,3 +218,12 @@ def test_plot4(data, close_figures, new_fig, name):
         assert ax.get_title() == title + suffix
         (line,) = ax.get_lines()
         assert_allclose(line.get_ydata(), values, rtol=1e-12)
+
+
+@pytest.mark.parametrize("nlags", [40, 10])
+def test_acf_short_series(nlags):
+    # the default, 40 lags, returns the lags that exist, without a warning
+    x = np.arange(10.0) % 3
+    td = make(x)
+    assert_allclose(td.acf(nlags=nlags), acf(x, nlags=9), rtol=1e-12)
+    assert_allclose(td.acf(nlags=None), acf(x), rtol=1e-12)

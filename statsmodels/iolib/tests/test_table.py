@@ -650,16 +650,22 @@ def test_simple_table_numpy_int_datatypes(datatypes):
     assert rows[3] == "stub1   1.303 2.7    "
 
 
-@pytest.mark.parametrize(
-    "datatypes",
-    [[True, False], np.array([True, False])],
-    ids=["list", "ndarray"],
-)
-def test_simple_table_bool_datatypes(datatypes):
-    # Bools are not integers: True and False indexed data_fmts as 1 and 0
+def test_simple_table_bool_datatypes_numpy():
+    # NumPy bools never indexed data_fmts
+    datatypes = np.array([True, False])
     table = SimpleTable(TABLE_DATA, datatypes=datatypes, **TABLE_KWARGS)
     with pytest.raises(ValueError, match="Unknown cell datatype: True"):
         table.as_text()
+
+
+@pytest.mark.parametrize("box", [list, tuple])
+def test_simple_table_bool_datatypes_deprecated(box):
+    # True and False indexed data_fmts and data_aligns as 1 and 0
+    expected = SimpleTable(TABLE_DATA, datatypes=[1, 0], **TABLE_KWARGS)
+    with pytest.warns(FutureWarning, match="A bool in datatypes is deprecated"):
+        actual = SimpleTable(TABLE_DATA, datatypes=box([True, False]), **TABLE_KWARGS)
+    for output in TABLE_OUTPUTS:
+        assert getattr(actual, output)() == getattr(expected, output)()
 
 
 @pytest.mark.parametrize(

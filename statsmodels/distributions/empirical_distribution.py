@@ -1,11 +1,14 @@
 """
 Empirical CDF Functions
 """
+import warnings
+
 import numpy as np
 from scipy.interpolate import interp1d
 
 from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools._validation.validation import _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class StepFunction:
@@ -256,15 +259,36 @@ def monotone_fn_inverter(fn, x, vectorized=True, **keywords):
        An integer or boolean grid ``x`` is converted to double before `fn`
        is evaluated. NumPy evaluates functions such as ``np.sqrt`` of int8
        data in half precision, which moved the range of the inverse.
+
+    .. deprecated:: 0.16.0
+
+       A `fn` that raises an ``IndexError`` or ``TypeError`` for the double
+       grid of an integer ``x`` is called with the integer grid and gives a
+       ``FutureWarning``. The error will be raised in statsmodels 0.18.
     """
+    original = np.asarray(x)
     x = array_like(x, "x", dtype=np.floating)
-    if vectorized:
-        y = fn(x, **keywords)
-    else:
-        y = []
-        for _x in x:
-            y.append(fn(_x, **keywords))
-        y = np.array(y)
+
+    def evaluate(grid):
+        if vectorized:
+            return fn(grid, **keywords)
+        return np.array([fn(_x, **keywords) for _x in grid])
+
+    try:
+        y = evaluate(x)
+    except (IndexError, TypeError) as err:
+        if original.dtype.kind not in "iu":
+            raise
+        # int64, sums and products of small integer types overflow
+        y = evaluate(original.astype(np.int64))
+        warnings.warn(
+            "A fn that needs an integer grid x is deprecated and will raise "
+            f"a {type(err).__name__} in statsmodels 0.18, where fn always "
+            "gets a double grid. fn was called with the integer grid. Convert "
+            "the values to int inside fn.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
     a = np.argsort(y)
 

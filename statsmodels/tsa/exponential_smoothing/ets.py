@@ -2018,6 +2018,13 @@ class ETSResults(base.StateSpaceMLEResults):
        information than others, such as the initial states of data in large
        units: for an ETS model of data scaled by 1e6, the covariance matrix
        could be wrong and `summary` warned that it was singular.
+
+    .. versionchanged:: 0.16.0
+
+       ``df_model`` of a seasonal model with estimated initial states is one
+       smaller: the last initial seasonal, which is computed from the others,
+       is not counted. It was counted in ``df_resid`` and in the information
+       criteria, so AIC was 2 and BIC log(nobs) too large.
     """
 
     def __init__(self, model, params, results):
@@ -2080,8 +2087,14 @@ class ETSResults(base.StateSpaceMLEResults):
             self.phi = float(internal_params[3])
             self.damping_trend = self.phi
 
-        # degrees of freedom of model
+        # Whether the last initial seasonal is computed from the others, see
+        # ETSModel._derive_last_initial_seasonal. It is then not a free
+        # parameter.
+        self._derived_last_seasonal = model._derive_last_initial_seasonal
+
+        # degrees of freedom of model: the free parameters and the variance
         k_free_params = self.k_params - len(self.fixed_params)
+        k_free_params -= int(self._derived_last_seasonal)
         self.df_model = k_free_params + 1
 
         # standardized forecasting error
@@ -2098,10 +2111,6 @@ class ETSResults(base.StateSpaceMLEResults):
 
         # Setup the cache
         self._cache = {}
-
-        # Whether the last initial seasonal is computed from the others, see
-        # ETSModel._derive_last_initial_seasonal. Used for the covariance.
-        self._derived_last_seasonal = model._derive_last_initial_seasonal
 
         # Handle covariance matrix calculation
         self._cov_approx_complex_step = True
@@ -2704,11 +2713,22 @@ class ETSResults(base.StateSpaceMLEResults):
             else:
                 dynamic = end + 1 - start
         if check_dynamic and dynamic < 0:
-            raise ValueError(
-                "Dynamic prediction cannot begin before start: dynamic must be "
-                "a non-negative offset relative to start, or a date not "
-                "before start."
+            # end is the last observation if start is after the sample. The
+            # forecasts do not depend on a dynamic that is also after it
+            if start + dynamic <= end:
+                raise ValueError(
+                    "Dynamic prediction cannot begin before start: dynamic must "
+                    "be a non-negative offset relative to start, or a date not "
+                    "before start."
+                )
+            warnings.warn(
+                "A dynamic before start is deprecated and will raise a "
+                "ValueError in statsmodels 0.18. Since it is after the sample, "
+                "it does not change the forecasts. Do not pass dynamic.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
+            dynamic = 0
 
         # start : index of first predicted value
         # dynamic : offset to first dynamically predicted value
@@ -2781,6 +2801,13 @@ class ETSResults(base.StateSpaceMLEResults):
                date, raises a ValueError that says so. With numpy data, it
                gave more predictions than the periods from `start` to `end`,
                and pandas data raised a ValueError about their number.
+
+            .. deprecated:: 0.16.0
+
+               If `start` and the `dynamic` observation are after the sample,
+               so that `dynamic` does not change the forecasts, a `dynamic`
+               before `start` is accepted with a FutureWarning. It will raise
+               a ValueError in statsmodels 0.18.
         index : pd.Index, optional
             Optionally an index to associate the predicted results to. If None,
             an attempt is made to create an index for the predicted results
@@ -2874,6 +2901,13 @@ class ETSResults(base.StateSpaceMLEResults):
                date, raises a ValueError that says so. With numpy data, it
                gave more predictions than the periods from `start` to `end`,
                and pandas data raised a ValueError about their number.
+
+            .. deprecated:: 0.16.0
+
+               If `start` and the `dynamic` observation are after the sample,
+               so that `dynamic` does not change the forecasts, a `dynamic`
+               before `start` is accepted with a FutureWarning. It will raise
+               a ValueError in statsmodels 0.18.
         index : pd.Index, optional
             Optionally an index to associate the predicted results to. If None,
             an attempt is made to create an index for the predicted results

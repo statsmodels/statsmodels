@@ -281,8 +281,8 @@ def test_tukeybiweight_mvmean_eff_not_tabulated(monkeypatch):
         monkeypatch.setattr(rtools, name, dict(getattr(rtools, name)))
     c_shape = tukeybiweight_mvmean_eff(1, 0.92, eff_mean=False)
     c_mean = tukeybiweight_mvmean_eff(3, 0.92)
-    assert rtools.tukeybiweight_mvshape_eff_d[(1, 0.92)] is c_shape
-    assert rtools.tukeybiweight_mvmean_eff_d[(3, 0.92)] is c_mean
+    assert rtools.tukeybiweight_mvshape_eff_d[(1, 0.92)] == c_shape
+    assert rtools.tukeybiweight_mvmean_eff_d[(3, 0.92)] == c_mean
     assert_allclose(eff_mvshape(TukeyBiweight(c=c_shape), 1)[0], 0.92, rtol=1e-8)
     assert_allclose(eff_mvmean(TukeyBiweight(c=c_mean), 3)[0], 0.92, rtol=1e-8)
     # the shape efficiency in k dimensions is the mean efficiency in k + 2

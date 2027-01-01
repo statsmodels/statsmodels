@@ -266,6 +266,9 @@ class ExponentialSmoothing(TimeSeriesModel):
         and practice. OTexts, 2014.
     """
 
+    # the value for models pickled by statsmodels 0.15, which lack it
+    _restrict_trend = True
+
     def __init__(
         self,
         endog,
@@ -1127,6 +1130,12 @@ class ExponentialSmoothing(TimeSeriesModel):
         smoothing_level : float, optional
             The alpha value of the simple exponential smoothing, if the value
             is set then this value will be used as the value.
+
+            .. deprecated:: 0.16.0
+
+               For a model without trend and seasonal components, a value
+               between 1 and 2 is accepted with a FutureWarning. It will raise
+               a ValueError in statsmodels 0.18.
         smoothing_trend : float, optional
             The beta value of the Holt's trend method, if the value is
             set then this value will be used as the value.
@@ -1234,7 +1243,18 @@ class ExponentialSmoothing(TimeSeriesModel):
             # choices, so the admissible interval is [0, 1]
             if value is None or np.isnan(value):
                 continue
-            if not 0 <= value <= 1:
+            # Without trend and seasonal components, the recursion is stable
+            # for a level below 2
+            simple = not (self.has_trend or self.has_seasonal)
+            if name == "smoothing_level" and simple and 1 < value < 2:
+                warnings.warn(
+                    "A smoothing_level above 1 is deprecated and will raise a "
+                    "ValueError in statsmodels 0.18. It is used as given. Pass "
+                    "a value in [0, 1].",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+            elif not 0 <= value <= 1:
                 raise ValueError(f"{name} must be in [0, 1], got {value}")
         if not optimized:
             required = (
@@ -1758,6 +1778,11 @@ class SimpleExpSmoothing(ExponentialSmoothing):
         smoothing_level : float, optional
             The smoothing_level value of the simple exponential smoothing, if
             the value is set then this value will be used as the value.
+
+            .. deprecated:: 0.16.0
+
+               A value between 1 and 2 is accepted with a FutureWarning. It
+               will raise a ValueError in statsmodels 0.18.
         optimized : bool, optional
             Estimate model parameters by maximizing the log-likelihood.
         start_params : array_like, optional

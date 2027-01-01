@@ -1,0 +1,4 @@
+- A model warns with a ``ValueWarning`` if ``endog`` or ``exog`` has the
+  default index and the other one the index ``k, k + 1, ..., k + n - 1`` with
+  ``0 < k < n``, as after ``diff().dropna()`` of only one of them. The rows are
+  paired by position. :pr:`12852`

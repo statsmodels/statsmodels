@@ -300,6 +300,11 @@ def detrend(x, order=1, axis=0):
     order : int, optional
         The polynomial order of the trend, zero is constant, one is
         linear trend, two is quadratic trend.
+
+        .. deprecated:: 0.16.0
+
+           -1, which removes no trend and returns `x`, emits a
+           ``FutureWarning`` and will raise a ValueError in statsmodels 0.18.
     axis : int, optional
         Axis can be either 0, observations by rows, or 1, observations by
         columns. A negative value counts from the last axis, so that -1 is
@@ -347,7 +352,16 @@ def detrend(x, order=1, axis=0):
         x = x.T
 
     nobs = x.shape[0]
-    if order < 0:
+    if order == -1:
+        # A trend with no terms, below, leaves x as it is
+        warnings.warn(
+            "order=-1 is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. No trend is removed and x is returned. Pass a "
+            "non-negative order, or do not call detrend.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    elif order < 0:
         raise ValueError(f"order must be non-negative, got {order}")
     if order == 0:
         # Special case demean. The NumPy mean propagates NaN, as the

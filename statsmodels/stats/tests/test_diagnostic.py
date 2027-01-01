@@ -38,6 +38,7 @@ from statsmodels.regression.linear_model import GLS, GLSAR, OLS, WLS
 import statsmodels.stats.diagnostic as smsdia
 import statsmodels.stats.outliers_influence as oi
 import statsmodels.stats.sandwich_covariance as sw
+from statsmodels.stats.tests.results.results_diagnostics import r_values
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning, ValueWarning
 from statsmodels.tools.tools import Bunch, add_constant
 from statsmodels.tsa.ar_model import AutoReg
@@ -2073,6 +2074,72 @@ def test_ljungbox_auto_lag_threshold_excludes_lag_zero():
     assert smsdia.acorr_ljungbox(data, auto_lag=True).shape[0] == 1
 
 
+def _escanciano_lobato_data(name):
+    if name == "sunspots":
+        return np.diff(sunspots.load_pandas().data["SUNACTIVITY"])
+    elif name == "ma7":
+        e = np.random.RandomState(20090151).standard_normal(307)
+        return e[7:] + 0.6 * e[:-7]
+    data = macrodata.load_pandas().data
+    if name == "gdp":
+        return 400 * np.diff(np.log(data["realgdp"]))
+    return np.diff(data["infl"])
+
+
+@pytest.mark.parametrize(
+    "name, maxlag, statistic, pvalue",
+    [
+        ("gdp", 5, 21.8304043299, 2.97842845604e-06),
+        ("gdp", 10, 21.8304043299, 2.97842845604e-06),
+        ("gdp", 20, 21.8304043299, 2.97842845604e-06),
+        ("infl", 5, 12.5747624016, 0.000390990949014),
+        ("infl", 10, 12.5747624016, 0.000390990949014),
+        ("infl", 20, 12.5747624016, 0.000390990949014),
+        ("ma7", 5, 3.45849850248, 0.0629274335071),
+        ("ma7", 10, 43.2851938037, 4.73150322679e-11),
+        ("ma7", 20, 43.2851938037, 4.73150322679e-11),
+        ("sunspots", 5, 172.28816569, 2.34113973666e-39),
+        ("sunspots", 10, 321.694803526, 6.19069400764e-72),
+        ("sunspots", 20, 544.167867255, 2.33737379344e-120),
+    ],
+)
+def test_escanciano_lobato_r(name, maxlag, statistic, pvalue):
+    # Auto.Q(x, lags=maxlag) of the R package vrtest 1.0, and
+    # pchisq(Stat, 1, lower.tail=FALSE)
+    x = _escanciano_lobato_data(name)
+    res = smsdia.acorr_escanciano_lobato(x, maxlag=maxlag)
+    assert_allclose(res.statistic, statistic, rtol=1e-9)
+    assert_allclose(res.pvalue, pvalue, rtol=1e-9)
+    if maxlag == 10:
+        assert smsdia.acorr_escanciano_lobato(x) == res
+        assert smsdia.acorr_escanciano_lobato(pd.Series(x)) == res
+    # Auto.Q does not return the number of lags. The autocorrelation of the
+    # MA(7) is at lag 7.
+    if name == "ma7":
+        assert res.lags == (1 if maxlag == 5 else 7)
+
+
+def test_escanciano_lobato_size_arch():
+    # No autocorrelation, but ARCH effects. The Ljung-Box test with an automatic
+    # lag rejects more than 20% of the samples at the 5% level. 1000 samples
+    # give a standard error of 0.7%.
+    rng = np.random.default_rng(20270101)
+    e = rng.standard_normal((350, 1000))
+    x = np.zeros_like(e)
+    x[0] = e[0]
+    for t in range(1, 350):
+        x[t] = np.sqrt(0.5 + 0.5 * x[t - 1] ** 2) * e[t]
+    pvalues = [smsdia.acorr_escanciano_lobato(col).pvalue for col in x[50:].T]
+    assert 0.03 < np.mean(np.array(pvalues) < 0.05) < 0.085
+
+
+@pytest.mark.parametrize("maxlag", [0, -1, 50])
+def test_escanciano_lobato_invalid_maxlag(maxlag):
+    x = np.random.default_rng(0).standard_normal(50)
+    with pytest.raises(ValueError, match="maxlag must be at least 1"):
+        smsdia.acorr_escanciano_lobato(x, maxlag=maxlag)
+
+
 def test_ljungbox_auto_lag_boxpierce():
     # With boxpierce=True the automatic lag maximises the penalised Box-Pierce
     # statistic n * sum(rho_j ** 2) of Escanciano and Lobato (2009) instead of
@@ -2604,24 +2671,79 @@ def test_reset_collinear_exog_large_units():
     assert_allclose(actual.statistic, expected.statistic, rtol=1e-8)
 
 
-@pytest.mark.filterwarnings(
-    "ignore::statsmodels.tools.sm_exceptions.SingularMatrixWarning"
-)
-def test_reset_redundant_powers_not_centred():
-    # the cube of a regressor with 3 values is redundant, and then the powers
-    # of the regressors as they are are used, as before
+def _three_value_data():
     rng = np.random.default_rng(12345)
     x = rng.standard_normal(200)
     count = rng.integers(0, 3, 200).astype(float)
     exog = np.column_stack([np.ones(200), x, count])
-    endog = exog @ [1.0, 1.0, 1.0] + 0.3 * x**2 + rng.standard_normal(200)
-    actual = smsdia.linear_reset(OLS(endog, exog).fit(), test_type="exog", use_f=True)
+    endog = 1 + x + count + 0.3 * x**2 + rng.standard_normal(200)
+    return endog, exog
 
-    aug = exog[:, 1:]
-    aug_exog = np.column_stack([exog, aug**2, aug**3])
-    r_matrix = np.eye(4, 7, k=3)
-    expected = OLS(endog, aug_exog).fit().wald_test(r_matrix, use_f=True)
+
+@pytest.mark.filterwarnings(
+    "ignore::statsmodels.tools.sm_exceptions.SingularMatrixWarning"
+)
+@pytest.mark.parametrize("units", [1, 1000, 0.001])
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC1", "HC3"])
+def test_reset_redundant_powers(units, cov_type):
+    # the cube of a regressor with 3 values is redundant and is not tested
+    endog, exog = _three_value_data()
+    res = OLS(endog, exog * [1, 1, units]).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        actual = smsdia.linear_reset(
+            res, test_type="exog", use_f=True, cov_type=cov_type
+        )
+
+    x, count = exog[:, 1], exog[:, 2]
+    aug_exog = np.column_stack([exog, x**2, x**3, count**2])
+    r_matrix = np.eye(3, 6, k=3)
+    aug_res = OLS(endog, aug_exog).fit(cov_type=cov_type)
+    expected = aug_res.wald_test(r_matrix, use_f=True, scalar=True)
+    assert actual.df_num == 3
+    assert actual.df_denom == 194
     assert_allclose(actual.statistic, expected.statistic, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "test_type, implicit",
+    [("fitted", False), ("fitted", True), ("princomp", False)],
+)
+def test_reset_nothing_to_test(test_type, implicit):
+    # the powers of the fitted values of a model of group means, and of the
+    # principal component of the dummies, are in the span of exog
+    endog, exog = _three_value_data()
+    dummies = np.column_stack([exog[:, 2] == level for level in range(3)])
+    dummies = dummies.astype(float)
+    if not implicit:
+        dummies[:, 0] = 1.0
+    res = OLS(endog, dummies).fit()
+    assert res.k_constant == 1
+    with pytest.raises(ValueError, match="nothing to test"):
+        smsdia.linear_reset(res, test_type=test_type)
+
+
+def test_reset_princomp_implicit_constant():
+    # a dummy for every level of a factor, so there is no constant column
+    endog, exog = _three_value_data()
+    x, count = exog[:, 1], exog[:, 2]
+    design = np.column_stack([count < 1.5, count > 1.5, x]).astype(float)
+    res = OLS(endog, design).fit()
+    assert res.k_constant == 1
+    assert res.model.data.const_idx is None
+    actual = smsdia.linear_reset(res, test_type="princomp", use_f=True)
+
+    # the first principal component of the correlation matrix of all columns
+    _, vectors = np.linalg.eigh(np.corrcoef(design, rowvar=False))
+    standardized = (design - design.mean(axis=0)) / design.std(axis=0)
+    pc = standardized @ vectors[:, -1]
+    aug_exog = np.column_stack([design, pc**2, pc**3])
+    r_matrix = np.eye(2, 5, k=3)
+    aug_res = OLS(endog, aug_exog).fit()
+    expected = aug_res.wald_test(r_matrix, use_f=True, scalar=True)
+    assert actual.df_num == 2
+    # rtol: the component comes from the iterative NIPALS algorithm
+    assert_allclose(actual.statistic, expected.statistic, rtol=1e-6)
 
 
 def test_reset_princomp_no_constant():
@@ -3893,6 +4015,11 @@ def test_goldfeldquandt_split_validation():
     y = rs.standard_normal(60)
     x = np.column_stack([np.ones(60), rs.standard_normal((60, 2))])
     with pytest.raises(ValueError, match="split must be between 0 and"):
+        smsdia.het_goldfeldquandt(y, x, split=-60)
+    with pytest.raises(ValueError, match="split must be between 0 and"):
+        smsdia.het_goldfeldquandt(y, x, split=-61)
+    # counted from the end, -1 leaves one observation in the second subsample
+    with pytest.raises(ValueError, match="the second subsample has 1"):
         smsdia.het_goldfeldquandt(y, x, split=-1)
     with pytest.raises(ValueError, match=r"\(60\), got 60$"):
         smsdia.het_goldfeldquandt(y, x, split=60)
@@ -4241,3 +4368,185 @@ def test_goldfeldquandt_perfect_fit_first_subsample():
         fval, pval, _ = smsdia.het_goldfeldquandt(y, x)
     assert fval == np.inf
     assert pval == 0
+
+
+@pytest.fixture(scope="module")
+def macro_growth():
+    # ginv, ggdp and lint in results/generate_results_diagnostics.R
+    d = macrodata.load_pandas().data
+    ginv = 400 * np.diff(np.log(d["realinv"].to_numpy()))
+    ggdp = 400 * np.diff(np.log(d["realgdp"].to_numpy()))
+    return ginv, ggdp, d["realint"].to_numpy()[:-1]
+
+
+COV_KWDS = {"HAC": {"maxlags": 4, "use_correction": False}}
+COV_TYPES = ["nonrobust", "HC0", "HC1", "HC2", "HC3", "HAC"]
+
+
+@pytest.mark.parametrize("use_f", [False, True])
+@pytest.mark.parametrize("cov_type", COV_TYPES)
+@pytest.mark.parametrize("test_type", ["fitted", "exog", "princomp"])
+def test_reset_r(macro_growth, test_type, cov_type, use_f):
+    # R lmtest::resettest with a sandwich covariance, power 2 and 3
+    ginv, ggdp, lint = macro_growth
+    res = OLS(ginv, add_constant(np.column_stack([ggdp, lint]))).fit()
+    cov_kwds = COV_KWDS.get(cov_type)
+    actual = smsdia.linear_reset(
+        res, test_type=test_type, use_f=use_f, cov_type=cov_type, cov_kwds=cov_kwds
+    )
+    expected = r_values("linear_reset")[
+        f"{test_type} {cov_type} {'F' if use_f else 'Chisq'}"
+    ]
+    # R does not standardize the regressors before the principal component is
+    # computed. It has standardized data here, which span the same regression.
+    # The NIPALS algorithm of statsmodels stops at a tolerance, so that the
+    # component and the statistic have only about 6 digits
+    rtol = 1e-5 if test_type == "princomp" else 1e-10
+    assert_allclose((actual.statistic, actual.pvalue), expected, rtol=rtol)
+
+
+@pytest.mark.parametrize("cov_type", COV_TYPES)
+def test_acorr_lm_r(macro_growth, cov_type):
+    # R: regression on embed(residuals, 5), lmtest::waldtest of the four lags,
+    # n R^2 for the nonrobust LM statistic
+    ginv, ggdp, lint = macro_growth
+    resid = OLS(ginv, add_constant(np.column_stack([ggdp, lint]))).fit().resid
+    kwargs = {"cov_type": cov_type, "cov_kwds": COV_KWDS.get(cov_type)}
+    actual = smsdia.acorr_lm(resid, nlags=4, result_object=True, **kwargs)
+    expected = r_values("acorr_lm")
+    assert_allclose(actual[:2], expected[f"{cov_type} Chisq"], rtol=1e-10)
+    assert_allclose(actual[2:4], expected[f"{cov_type} F"], rtol=1e-10)
+    # period=2 sets the default number of lags to 2 * period
+    period = smsdia.acorr_lm(resid, period=2, result_object=True, **kwargs)
+    assert_allclose(period[:4], actual[:4], rtol=1e-12)
+
+
+def test_ljungbox_period_r(macro_growth):
+    # R stats::Box.test for the default lags 1, ..., 2 * period
+    actual = smsdia.acorr_ljungbox(macro_growth[0], period=4, boxpierce=True)
+    assert_array_equal(actual.index, np.arange(1, 9))
+    ref = r_values("acorr_ljungbox")
+    for name, prefix in (("Ljung-Box", "lb"), ("Box-Pierce", "bp")):
+        expected = [ref[f"{name} {lag}"] for lag in actual.index]
+        cols = [f"{prefix}_stat", f"{prefix}_pvalue"]
+        assert_allclose(actual[cols], expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("frac", [0.5, 0.4])
+def test_rainbow_closest_subset_r(macro_growth, frac):
+    # R lmtest::raintest(order.by="mahalanobis") uses the observations closest
+    # to the mean of the regressors. order_by gives the same test if these are
+    # put in the middle of the order. use_distance=True does not: it uses the
+    # middle of the distances
+    ginv, ggdp, lint = macro_growth
+    exog = add_constant(np.column_stack([ggdp, lint]))
+    nobs = len(ginv)
+    dev = exog[:, 1:] - exog[:, 1:].mean(0)
+    dist = np.einsum("ij,jk,ik->i", dev, np.linalg.inv(dev.T @ dev), dev)
+    order = np.argsort(dist)
+    n_sub = int(frac * nobs)
+    low = int(np.ceil(0.5 * (1 - frac) * nobs))
+    closest, others = order[:n_sub], order[n_sub:]
+    order_by = np.concatenate([others[:low], closest, others[low:]])
+    actual = smsdia.linear_rainbow(OLS(ginv, exog).fit(), frac, order_by=order_by)
+    expected = r_values("linear_rainbow")[f"closest {frac}"]
+    assert_allclose(actual, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("case", ["small", "macro"])
+def test_pesaran_timmermann_r(macro_growth, case):
+    if case == "small":
+        actual = np.array([1.2, -0.4, 0.0, 0.9, -1.1, 0.5, -0.2, 0.3])
+        predicted = np.array([0.6, -0.2, -0.1, 1.0, 0.7, 0.2, -0.4, -0.6])
+    else:
+        ginv, ggdp, _ = macro_growth
+        actual, predicted = ginv[1:], (ggdp - ggdp.mean())[:-1]
+    ref = r_values("pesaran_timmermann")
+    res = smsdia.pesaran_timmermann(actual, predicted, alternative="larger")
+    # The variance of P* in R rugarch::DACTest and tstests::dac_test has the
+    # additional term 4 py (1 - py) pz (1 - pz) / n^2. The variance of the
+    # statistic is then 4 py (1 - py) pz (1 - pz) (1 / n - 1 / n^2), that is
+    # (n - 1) / n times the one used here
+    nobs = len(actual)
+    stat_r = res.statistic * np.sqrt(nobs / (nobs - 1))
+    for package in ("rugarch", "tstests"):
+        expected = ref[f"{case} {package}"]
+        assert_allclose((stat_r, stats.norm.sf(stat_r)), expected, rtol=1e-10)
+    # Without the term the square is Pearson's chi-square statistic of
+    # independence of the signs, R chisq.test(correct=FALSE)
+    res2 = smsdia.pesaran_timmermann(actual, predicted)
+    chi2 = (res2.statistic**2, res2.pvalue)
+    assert_allclose(chi2, ref[f"{case} chisq.test"], rtol=1e-10)
+
+
+def test_breaks_hansen_critical_values(macro_growth):
+    # The critical values are those in Table 1 of Hansen (1992) for m + 1
+    # degrees of freedom, m coefficients and the variance. The first field of
+    # the array is m, although its name is nobs.
+    ginv, ggdp, lint = macro_growth
+    res = OLS(ginv, add_constant(np.column_stack([ggdp, lint]))).fit()
+    crit = smsdia.breaks_hansen(res)[1]
+    ref = r_values("breaks_hansen")
+    expected = [ref[f"crit {m}"][0] for m in crit["nobs"]]
+    # rtol: Hansen simulated the table and gives 2 decimals, the values from R
+    # are the quantiles of the limiting distribution
+    assert_allclose(crit["crit"], expected, rtol=0.011)
+
+
+@pytest.mark.parametrize("drop", [None, 5, 0.2])
+@pytest.mark.parametrize("split", [-25, np.int8(-25)])
+def test_goldfeldquandt_negative_split_warns(split, drop):
+    rs = np.random.default_rng(38342097)
+    x = add_constant(rs.standard_normal((60, 2)))
+    y = x.sum(1) + rs.standard_normal(60)
+    expected = smsdia.het_goldfeldquandt(
+        y, x, split=35, drop=drop, result_object=True
+    )
+    with pytest.warns(FutureWarning, match="will raise a ValueError"):
+        res = smsdia.het_goldfeldquandt(
+            y, x, split=split, drop=drop, result_object=True
+        )
+    assert_allclose(res.fval, expected.fval)
+    assert_allclose(res.pval, expected.pval)
+
+
+@pytest.mark.parametrize(
+    "drop, match",
+    [
+        # the second subsample would overlap the first one
+        (25, "split \\+ drop must be smaller"),
+        (30, "split \\+ drop must be smaller"),
+        (-5, "split must be between 0 and"),
+    ],
+)
+def test_goldfeldquandt_negative_split_drop_raises(drop, match):
+    rs = np.random.default_rng(38342097)
+    x = add_constant(rs.standard_normal((60, 2)))
+    y = x.sum(1) + rs.standard_normal(60)
+    with pytest.raises(ValueError, match=match):
+        smsdia.het_goldfeldquandt(y, x, split=-25, drop=drop)
+
+
+@pytest.mark.parametrize("test", list(ORDER_BY_TESTS))
+def test_order_by_negative_positions_warns(test):
+    rs = np.random.default_rng(38342098)
+    nobs = 60
+    x = add_constant(rs.standard_normal((nobs, 2)))
+    y = x.sum(1) + 0.3 * x[:, 1] ** 2 + rs.standard_normal(nobs)
+    res = OLS(y, x).fit()
+    order = np.argsort(x[:, 1])
+    func = ORDER_BY_TESTS[test]
+    expected = func(res, order)
+    with pytest.warns(FutureWarning, match="will raise a ValueError"):
+        actual = func(res, order - nobs)
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("test", list(ORDER_BY_TESTS))
+def test_order_by_centered_values_raises(test):
+    # centered values of a regressor, such as a time trend, are not positions
+    rs = np.random.default_rng(38342099)
+    x = add_constant(rs.standard_normal((60, 2)))
+    res = OLS(x.sum(1) + rs.standard_normal(60), x).fit()
+    with pytest.raises(ValueError, match="order_by must contain each position"):
+        ORDER_BY_TESTS[test](res, rs.permutation(60) - 30)

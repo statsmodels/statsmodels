@@ -11,6 +11,7 @@ from scipy import integrate, optimize, stats
 from statsmodels.nonparametric import kde
 from statsmodels.nonparametric.bandwidths import select_bandwidth
 from statsmodels.nonparametric.kde import KDEUnivariate, _kernel_cdf, kernel_switch
+from statsmodels.nonparametric.tests.results.r_results import NONPARAMETRIC
 
 KERNELS = tuple(kernel_switch)
 
@@ -743,3 +744,49 @@ def test_custom_bounded_kernel_fallback():
     assert_allclose(model.cdf, expected, rtol=1e-7)
     # sf is 1 - cdf here, atol for its rounding error where the cdf is 1
     assert_allclose(model.sf, 1 - expected, rtol=1e-7, atol=1e-15)
+
+
+# Reference values from R, see results/generate_results_nonparametric.R
+_R_PROBS = [0.01, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99]
+
+
+def _r_sample():
+    i = np.arange(1, 31)
+    weights = 1.0 + i % 4
+    return 2 * np.sin(1.3 * i) + 0.05 * i, weights
+
+
+@pytest.mark.filterwarnings("ignore::scipy.integrate.IntegrationWarning")
+@pytest.mark.parametrize("kernel", list(kernel_switch))
+def test_ppf_entropy_r(kernel):
+    # root of evmix::pkden and integral of the log of evmix::dkden
+    sample, _ = _r_sample()
+    bw = 0.5 if kernel == "gau" else 1.5
+    est = KDEUnivariate(sample).fit(kernel=kernel, bw=bw, fft=False)
+    expected = NONPARAMETRIC[f"kde ppf {kernel}"]
+    assert_allclose(est.ppf(_R_PROBS), expected, rtol=1e-10)
+    # The density has jumps with "uni", where quad reaches only 1e-3, and kinks
+    # with "tri", "epa" and "cos", where it is less accurate than its tolerance
+    # of 1.5e-8
+    if kernel != "uni":
+        rtol = 1e-5 if kernel in ("tri", "epa", "cos") else 1e-7
+        expected = NONPARAMETRIC[f"kde entropy {kernel}"][0]
+        assert_allclose(est.entropy, expected, rtol=rtol)
+
+
+def test_gaussian_probabilities_r():
+    # evmix::pkden without weights, and the weighted sum of pnorm
+    sample, weights = _r_sample()
+    est = KDEUnivariate(sample).fit(bw=0.5, fft=False, gridsize=12, cut=3)
+    assert_allclose(est.cdf, NONPARAMETRIC["kde cdf gau"], rtol=1e-11)
+    sf = NONPARAMETRIC["kde sf gau"]
+    assert_allclose(est.sf, sf, rtol=1e-11)
+    # rtol: the cumulative hazard is -5e-5 at the first point
+    assert_allclose(est.cumhazard, -np.log(sf), rtol=1e-9)
+
+    est = KDEUnivariate(sample)
+    est.fit(bw=0.5, fft=False, gridsize=12, cut=3, weights=weights)
+    assert_allclose(est.cdf, NONPARAMETRIC["kde cdf weights"], rtol=1e-11)
+    assert_allclose(est.ppf(_R_PROBS), NONPARAMETRIC["kde ppf weights"], rtol=1e-10)
+    expected = NONPARAMETRIC["kde entropy weights"][0]
+    assert_allclose(est.entropy, expected, rtol=1e-7)
