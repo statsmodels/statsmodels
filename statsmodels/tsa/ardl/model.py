@@ -3339,7 +3339,8 @@ class UECMResults(ARDLResults):
             causal=model.causal,
             trend=trend,
             fixed=model.fixed,
-            seasonal=model.seasonal,
+            # a model constructed using deterministic ignores seasonal
+            seasonal=model.seasonal and model.deterministic is None,
             period=model.period,
         )
         res = uecm.fit(cov_type=cov_type, cov_kwds=cov_kwds, use_t=use_t)

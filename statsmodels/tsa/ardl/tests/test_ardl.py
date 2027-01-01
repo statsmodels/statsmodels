@@ -3397,15 +3397,24 @@ def test_ardl_duplicate_exog_names_unused():
     assert_allclose(res.params, expected.params, rtol=1e-12)
 
 
+@pytest.mark.parametrize("seasonal", [False, True])
 @pytest.mark.parametrize("trend, case", [("c", 2), ("c", 3), ("ct", 4), ("ct", 5)])
-def test_bounds_test_deterministic_trend_deprecated(trend, case):
+def test_bounds_test_deterministic_trend_deprecated(trend, case, seasonal):
     # A process that holds only the constant and trend is replaced by the terms
     # of case, so that the test is that of the model created with trend
     data = _bounds_fixed_data()
     det = DeterministicProcess(data.index, constant=True, order=int(trend == "ct"))
     args = data["y"], 2, data[["x1", "x2"]], {"x1": 2, "x2": 1}
     expected = UECM(*args, trend=trend).fit().bounds_test(case)
-    res = UECM(*args, trend="n", deterministic=det).fit()
+    if seasonal:
+        # seasonal is ignored with deterministic, also by the test
+        with pytest.warns(SpecificationWarning, match="When using deterministic"):
+            mod = UECM(
+                *args, trend="n", seasonal=True, period=4, deterministic=det
+            )
+    else:
+        mod = UECM(*args, trend="n", deterministic=det)
+    res = mod.fit()
     with pytest.warns(FutureWarning, match="constructed using deterministic"):
         stat = res.bounds_test(case)
     assert_allclose(stat.statistic, expected.statistic, rtol=1e-10)

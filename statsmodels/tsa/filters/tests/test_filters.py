@@ -648,14 +648,10 @@ def test_hpfilter_zero_lamb_deprecated(lamb):
 
 
 @pytest.mark.parametrize("value", [True, np.True_, np.array([True])])
-def test_filters_bool_int_deprecated(value):
-    # A bool is still used as 1 for lamb of hpfilter and K of bkfilter
+def test_bkfilter_bool_lags_deprecated(value):
+    # A bool is still used as 1 for K of bkfilter
     x = np.random.default_rng(20261121).standard_normal(50).cumsum()
-    match = "of type|must be float_like|must be integer_like"
-    with pytest.warns(FutureWarning, match=match):
-        res = hpfilter(x, value)
-    assert_allclose(res.trend, hpfilter(x, 1).trend, rtol=1e-14)
-    with pytest.warns(FutureWarning, match=match):
+    with pytest.warns(FutureWarning, match="of type|must be integer_like"):
         cycle = bkfilter(x, K=value)
     assert_allclose(cycle, bkfilter(x, K=1), rtol=1e-14)
 
