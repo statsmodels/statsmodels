@@ -92,7 +92,6 @@ for _alias_sub_list in _alias_list:
         multitest_alias[_alias] = _formal_name
 
 
-@_returns_python_scalars
 def multipletests(
     pvals, alpha=0.05, method="hs", maxiter=1, is_sorted=False, returnsorted=False
 ):
@@ -310,15 +309,11 @@ def multipletests(
         reject = a <= alphaf
 
     elif method.lower() in ["fdr_bh", "fdr_i", "fdr_p", "fdri", "fdrp"]:
-        # delegate, call with sorted pvals
-        reject, pvals_corrected = fdrcorrection(
-            pvals, alpha=alpha, method="indep", is_sorted=True
-        )
+        # pvals are validated and sorted
+        reject, pvals_corrected = _fdrcorrection(pvals, alpha, "indep")
     elif method.lower() in ["fdr_by", "fdr_n", "fdr_c", "fdrn", "fdrcorr"]:
-        # delegate, call with sorted pvals
-        reject, pvals_corrected = fdrcorrection(
-            pvals, alpha=alpha, method="n", is_sorted=True
-        )
+        # pvals are validated and sorted
+        reject, pvals_corrected = _fdrcorrection(pvals, alpha, "n")
     elif method.lower() in ["fdr_tsbky", "fdr_2sbky", "fdr_twostage"]:
         # delegate, call with sorted pvals
         reject, pvals_corrected = fdrcorrection_twostage(
@@ -359,6 +354,8 @@ def multipletests(
 
     if pvals_corrected is not None:  # not necessary anymore
         pvals_corrected[pvals_corrected > 1] = 1
+    # return Python floats, alphacSidak is a NumPy scalar
+    alphacSidak = float(alphacSidak)
     if is_sorted or returnsorted:
         return reject, pvals_corrected, alphacSidak, alphacBonf
     else:
@@ -475,6 +472,38 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
         options=("i", "indep", "p", "poscorr", "n", "negcorr"),
         lower=False,
     )
+    reject, pvals_corrected = _fdrcorrection(pvals_sorted, alpha, method)
+    if not is_sorted:
+        pvals_corrected_ = np.empty_like(pvals_corrected)
+        pvals_corrected_[pvals_sortind] = pvals_corrected
+        del pvals_corrected
+        reject_ = np.empty_like(reject)
+        reject_[pvals_sortind] = reject
+        return reject_, pvals_corrected_
+    else:
+        return reject, pvals_corrected
+
+
+def _fdrcorrection(pvals_sorted, alpha, method):
+    """
+    FDR correction of p-values that are already validated and sorted
+
+    Parameters
+    ----------
+    pvals_sorted : ndarray
+        1-d array of p-values in ascending order. It is not changed.
+    alpha : float
+        Family-wise error rate.
+    method : {"i", "indep", "p", "poscorr", "n", "negcorr"}
+        The method, see `fdrcorrection`.
+
+    Returns
+    -------
+    reject : ndarray, bool
+        True if a hypothesis is rejected.
+    pvals_corrected : ndarray
+        The corrected p-values, in the order of `pvals_sorted`.
+    """
     if method in ["i", "indep", "p", "poscorr"]:
         ecdffactor = _ecdf(pvals_sorted)
     else:  # method in ("n", "negcorr")
@@ -493,15 +522,7 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
     pvals_corrected = np.minimum.accumulate(pvals_corrected_raw[::-1])[::-1]
     del pvals_corrected_raw
     pvals_corrected[pvals_corrected > 1] = 1
-    if not is_sorted:
-        pvals_corrected_ = np.empty_like(pvals_corrected)
-        pvals_corrected_[pvals_sortind] = pvals_corrected
-        del pvals_corrected
-        reject_ = np.empty_like(reject)
-        reject_[pvals_sortind] = reject
-        return reject_, pvals_corrected_
-    else:
-        return reject, pvals_corrected
+    return reject, pvals_corrected
 
 
 class LocalFDRCorrectionResult(NamedTuple):
