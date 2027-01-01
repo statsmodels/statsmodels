@@ -22,6 +22,7 @@ from statsmodels.discrete.discrete_model import (
     NegativeBinomialP,
     Poisson,
     Probit,
+    _alpha_in_mle_settings,
     _AlphaBoundaryResultsMixin,
     _discrete_results_docs,
     _DiscreteResultsWrapper,
@@ -285,6 +286,7 @@ class GenericZeroInflated(CountModel):
                     self.model_main._transparams = False
             if use_lnalpha:
                 self._log_alpha_to_alpha(mlefit, skip_hessian)
+                _alpha_in_mle_settings(mlefit.mle_settings)
         if limit is not None:
             self._select_poisson_limit(mlefit, limit, skip_hessian, caught)
 

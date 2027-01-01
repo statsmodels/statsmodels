@@ -3,5 +3,5 @@
   ``method`` is "newton" or "ncg". The default of ``use_transparams`` of
   ``NegativeBinomialP.fit`` is None instead of False. Estimates can differ
   within the optimizer tolerance, the alpha of ``start_params`` must not be
-  negative for these fits, and ``mle_settings["start_params"]`` and the
-  parameters passed to ``callback`` hold log(alpha). :pr:`12256`
+  negative for these fits, and the parameters passed to ``callback`` hold
+  log(alpha). :pr:`12256`

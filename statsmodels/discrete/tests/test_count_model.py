@@ -603,11 +603,8 @@ class TestZeroInflatedNegativeBinomialP(CheckGeneric):
     def test_minimize(self):
         # check additional optimizers using the `minimize` option
         model = self.res1.model
-        # use the same start_params, but avoid recomputing. The settings hold
-        # the start_params of the optimizer, with log(alpha), as in the fits
-        # of NegativeBinomial over log(alpha).
-        start_params = self.res1.mle_settings["start_params"].copy()
-        start_params[-1] = np.exp(start_params[-1])
+        # use the same start_params, but avoid recomputing
+        start_params = self.res1.mle_settings["start_params"]
 
         res_ncg = model.fit(
             start_params=start_params,
