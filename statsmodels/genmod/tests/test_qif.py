@@ -1,4 +1,5 @@
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose
@@ -92,12 +93,41 @@ def test_fit_converged(stop):
         assert snorm[-1] < 1e-3 < snorm[0]
 
 
+@pytest.mark.parametrize(
+    "kwargs, equivalent",
+    [
+        ({"tol": None}, {}),
+        ({"tol": "1e-3"}, {"tol": 1e-3}),
+        ({"tol": False}, {"tol": 0}),
+        ({"gtol": False}, {"gtol": 0}),
+        ({"maxiter": True}, {"maxiter": 1}),
+        ({"ddof_scale": False}, {"ddof_scale": 0}),
+    ],
+    ids=["tol-None", "tol-str", "tol-bool", "gtol-bool", "maxiter-bool", "ddof-bool"],
+)
+def test_fit_arguments_deprecated(kwargs, equivalent):
+    model = _start_params_model()
+    (name, value), = kwargs.items()
+    with warnings.catch_warnings():
+        # the fit with maxiter=1 does not converge
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        expected = model.fit(**equivalent)
+        match = f"Passing {name} of type {type(value).__name__}"
+        with pytest.warns(FutureWarning, match=match):
+            result = model.fit(**kwargs)
+    assert_allclose(result.params, expected.params, rtol=1e-12)
+    assert_allclose(result.bse, expected.bse, rtol=1e-12)
+    assert len(result.fit_history["qif"]) == len(expected.fit_history["qif"])
+
+
 def test_fit_invalid_arguments():
     model = _start_params_model()
     with pytest.raises(ValueError, match="maxiter must be at least 1"):
         model.fit(maxiter=0)
     with pytest.raises(ValueError, match="start_params"):
         model.fit(start_params=np.zeros(3))
+    with pytest.raises(TypeError, match="tol must be float_like"):
+        model.fit(tol="small")
 
 
 @pytest.mark.parametrize(
