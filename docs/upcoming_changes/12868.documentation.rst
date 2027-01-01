@@ -1,0 +1,4 @@
+- The docstrings of ``coint_johansen`` and ``select_coint_rank`` explain that
+  ``det_order=1`` detrends the data before the test, which is not one of the
+  five cases of Johansen, and that the test rejects too often for data with
+  linear trends. :pr:`12868`
