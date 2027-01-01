@@ -73,6 +73,48 @@ _ALTERNATIVE_ALIASES = {"2s": "two-sided"}
 _POWER_ROOT_TOL = 1e-4
 
 
+def _check_alpha(alpha):
+    """
+    Check that alpha is strictly between 0 and 1
+
+    nan elements of an array `alpha` next to other elements are deprecated.
+    """
+    values = np.asarray(alpha)
+    inside = np.greater(values, 0) & np.less(values, 1)
+    if np.all(inside):
+        return
+    missing = np.isnan(values)
+    if np.all(missing) or not np.all(inside | missing):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    warnings.warn(
+        "A nan element of alpha is deprecated and will raise a ValueError in "
+        "statsmodels 0.18. The power of this element is nan. Remove nan "
+        "elements.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+
+
+def _check_df(df_num, df_denom):
+    """
+    Check that the degrees of freedom of the F-test classes are positive
+
+    An array in which only some elements are not positive is deprecated.
+    """
+    bad = (np.asarray(df_num) <= 0) | (np.asarray(df_denom) <= 0)
+    if not np.any(bad):
+        return
+    if np.all(bad):
+        raise ValueError("df_num and df_denom must be positive")
+    warnings.warn(
+        "df_num or df_denom that is not positive in some elements of an array is "
+        "deprecated and will raise a ValueError in statsmodels 0.18. The power of "
+        "these elements is nan. Pass positive degrees of freedom.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+
+
 @_returns_python_scalars
 def nct_cdf(x, df, nc):
     """
@@ -466,6 +508,12 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
     alpha : float or array_like in interval (0,1)
         significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
+
+        .. deprecated:: 0.16.0
+
+           nan elements of an array `alpha` next to other elements are
+           deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+           Until then their power is nan.
     alternative : {'two-sided', 'larger', 'smaller'}, optional
         extra argument to choose whether the power is calculated for a
         two-sided (default) or one sided test. The one-sided test can be
@@ -498,8 +546,7 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
             (sigma, "sigma"),
         )
     )
-    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
-        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    _check_alpha(alpha)
 
     d = effect_size
 
@@ -555,6 +602,12 @@ def normal_power_het(
     alpha : float or array_like in interval (0,1)
         significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
+
+        .. deprecated:: 0.16.0
+
+           nan elements of an array `alpha` next to other elements are
+           deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+           Until then their power is nan.
     std_null : float or array_like, optional
         standard deviation under the Null hypothesis without division by
         sqrt(nobs)
@@ -601,8 +654,7 @@ def normal_power_het(
         optional=True,
         allow_complex=False,
     )
-    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
-        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    _check_alpha(alpha)
 
     d = diff
     if std_alternative is None:
@@ -1085,6 +1137,12 @@ def ftest_anova_power(effect_size, nobs, alpha, k_groups=2, df=None):
     alpha : float or array_like in interval (0,1)
         Significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
+
+        .. deprecated:: 0.16.0
+
+           nan elements of an array `alpha` next to other elements are
+           deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+           Until then their power is nan.
     k_groups : int or array_like, optional
         Number of groups in the one-way ANOVA. Default is 2.
     df : None
@@ -1136,8 +1194,7 @@ def ftest_anova_power(effect_size, nobs, alpha, k_groups=2, df=None):
             (k_groups, "k_groups"),
         )
     )
-    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
-        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    _check_alpha(alpha)
     df_num = k_groups - 1
     df_denom = nobs - k_groups
     crit = stats.f.isf(alpha, df_num, df_denom)
@@ -1163,6 +1220,12 @@ def ftest_power(effect_size, df2, df1, alpha, ncc=1):
     alpha : float or array_like in interval (0,1)
         significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
+
+        .. deprecated:: 0.16.0
+
+           nan elements of an array `alpha` next to other elements are
+           deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+           Until then their power is nan.
     ncc : int, optional
         degrees of freedom correction for non-centrality parameter.
         see Notes
@@ -1228,8 +1291,7 @@ def ftest_power(effect_size, df2, df1, alpha, ncc=1):
             (alpha, "alpha"),
         )
     )
-    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
-        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    _check_alpha(alpha)
     df_num, df_denom = df1, df2
     nc = effect_size**2 * (df_denom + df_num + ncc)
     crit = stats.f.isf(alpha, df_num, df_denom)
@@ -1268,6 +1330,12 @@ def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
     alpha : float or array_like in interval (0,1)
         significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
+
+        .. deprecated:: 0.16.0
+
+           nan elements of an array `alpha` next to other elements are
+           deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+           Until then their power is nan.
     ncc : int, optional
         degrees of freedom correction for non-centrality parameter.
         see Notes
@@ -1331,8 +1399,7 @@ def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
             (alpha, "alpha"),
         )
     )
-    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
-        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    _check_alpha(alpha)
 
     nc = effect_size * (df_denom + df_num + ncc)
     crit = stats.f.isf(alpha, df_num, df_denom)
@@ -1767,6 +1834,39 @@ class Power:
         return fig
 
 
+def _solve_alternative(alternative, effect_size, alpha):
+    """
+    Check the alternative argument of solve_power
+
+    With ``effect_size=0`` and ``alpha=None`` the solution is the requested
+    power for every alternative. An unknown string, which was ignored there, is
+    deprecated.
+    """
+    options = ("two-sided", "larger", "smaller")
+    if (
+        isinstance(alternative, str)
+        and alternative not in (*options, *_ALTERNATIVE_ALIASES)
+        and alpha is None
+        and effect_size == 0
+    ):
+        warnings.warn(
+            f"alternative={alternative!r} is deprecated and will raise a ValueError "
+            "in statsmodels 0.18. It is not used, because alpha equals the power "
+            "at effect_size=0. Use 'two-sided', 'larger' or 'smaller'.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return "two-sided"
+    return string_like(
+        alternative,
+        "alternative",
+        options=options,
+        lower=False,
+        deprecated=_ALTERNATIVE_ALIASES,
+        removed_after="0.17",
+    )
+
+
 class TTestPower(Power):
     """Statistical Power calculations for one sample or paired sample t-test"""
 
@@ -1874,6 +1974,12 @@ class TTestPower(Power):
             two-sided (default) or one sided test. The one-sided test can be
             either 'larger', 'smaller'.
 
+            .. deprecated:: 0.16.0
+
+               An unknown string with ``effect_size=0`` and ``alpha=None``, where the
+               argument is not used, is deprecated and will raise a ``ValueError`` in
+               statsmodels 0.18.
+
         Returns
         -------
         value : float
@@ -1910,14 +2016,7 @@ class TTestPower(Power):
         # error instead of being swallowed by the root finder (GH#9378).
         # Otherwise e.g. ``alternative="one-sided"`` returns ``nan`` with a
         # confusing ``ConvergenceWarning``.
-        alternative = string_like(
-            alternative,
-            "alternative",
-            options=("two-sided", "larger", "smaller"),
-            lower=False,
-            deprecated=_ALTERNATIVE_ALIASES,
-            removed_after="0.17",
-        )
+        alternative = _solve_alternative(alternative, effect_size, alpha)
 
         # for debugging
         # print 'calling ttest solve with', (effect_size, nobs, alpha, power, alternative)
@@ -2143,6 +2242,12 @@ class TTestIndPower(Power):
             two-sided (default) or one sided test. The one-sided test can be
             either 'larger', 'smaller'.
 
+            .. deprecated:: 0.16.0
+
+               An unknown string with ``effect_size=0`` and ``alpha=None``, where the
+               argument is not used, is deprecated and will raise a ``ValueError`` in
+               statsmodels 0.18.
+
         Returns
         -------
         value : float
@@ -2183,14 +2288,7 @@ class TTestIndPower(Power):
             _validate_ratio(ratio)
         # Validate `alternative` up front so an invalid value raises a clear
         # error instead of being swallowed by the root finder (GH#9378).
-        alternative = string_like(
-            alternative,
-            "alternative",
-            options=("two-sided", "larger", "smaller"),
-            lower=False,
-            deprecated=_ALTERNATIVE_ALIASES,
-            removed_after="0.17",
-        )
+        alternative = _solve_alternative(alternative, effect_size, alpha)
 
         return super().solve_power(
             effect_size=effect_size,
@@ -2251,6 +2349,12 @@ class NormalIndPower(Power):
         alpha : float or array_like in interval (0,1)
             significance level, e.g., 0.05, is the probability of a type I
             error, that is wrong rejections if the Null Hypothesis is true.
+
+            .. deprecated:: 0.16.0
+
+               nan elements of an array `alpha` next to other elements are
+               deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+               Until then their power is nan.
         ratio : float or array_like, optional
             ratio of the number of observations in sample 2 relative to
             sample 1. see description of nobs1. ``ratio`` must be
@@ -2290,8 +2394,6 @@ class NormalIndPower(Power):
         )
         effect_size, nobs1, alpha, ratio = match.arrays
         ratio = _check_complex(ratio, "ratio")
-        if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
         # a negative or NaN ratio used to fall into the one sample case below
         _validate_ratio(ratio)
         # nobs2 of NumPy integer nobs1 overflows
@@ -2371,6 +2473,12 @@ class NormalIndPower(Power):
             two-sided (default) or one sided test. The one-sided test can be
             either 'larger', 'smaller'.
 
+            .. deprecated:: 0.16.0
+
+               An unknown string with ``effect_size=0`` and ``alpha=None``, where the
+               argument is not used, is deprecated and will raise a ``ValueError`` in
+               statsmodels 0.18.
+
         Returns
         -------
         value : float
@@ -2409,14 +2517,7 @@ class NormalIndPower(Power):
             # validate before the root finding, which swallows ValueError and
             # returns nan with a ConvergenceWarning instead
             _validate_ratio(ratio)
-        alternative = string_like(
-            alternative,
-            "alternative",
-            options=("two-sided", "larger", "smaller"),
-            lower=False,
-            deprecated=_ALTERNATIVE_ALIASES,
-            removed_after="0.17",
-        )
+        alternative = _solve_alternative(alternative, effect_size, alpha)
         return super().solve_power(
             effect_size=effect_size,
             nobs1=nobs1,
@@ -2496,9 +2597,21 @@ class FTestPower(Power):
             Warning incorrect name
             numerator degrees of freedom.
             This corresponds to the df_resid in Wald tests.
+
+            .. deprecated:: 0.16.0
+
+               An array `df_num` or `df_denom` in which only some elements are not
+               positive is deprecated and will raise a ``ValueError`` in statsmodels
+               0.18. Until then the power of these elements is nan.
         alpha : float or array_like in interval (0,1)
             significance level, e.g., 0.05, is the probability of a type I
             error, that is wrong rejections if the Null Hypothesis is true.
+
+            .. deprecated:: 0.16.0
+
+               nan elements of an array `alpha` next to other elements are
+               deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+               Until then their power is nan.
         ncc : int, optional
             degrees of freedom correction for non-centrality parameter.
             see Notes
@@ -2547,10 +2660,7 @@ class FTestPower(Power):
         effect_size, df_num, df_denom, alpha, ncc = match.arrays
         df_num = _check_complex(df_num, "df_num")
         df_denom = _check_complex(df_denom, "df_denom")
-        if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-        if np.any(np.asarray(df_num) <= 0) or np.any(np.asarray(df_denom) <= 0):
-            raise ValueError("df_num and df_denom must be positive")
+        _check_df(df_num, df_denom)
 
         pow_ = ftest_power(effect_size, df_num, df_denom, alpha, ncc=ncc)
         # print effect_size, df_num, df_denom, alpha, pow_
@@ -2708,9 +2818,21 @@ class FTestPowerF2(Power):
         df_denom : int or float
             Denominator degrees of freedom.
             This corresponds to the df_resid in Wald tests.
+
+            .. deprecated:: 0.16.0
+
+               An array `df_num` or `df_denom` in which only some elements are not
+               positive is deprecated and will raise a ``ValueError`` in statsmodels
+               0.18. Until then the power of these elements is nan.
         alpha : float or array_like in interval (0,1)
             Significance level, e.g., 0.05, is the probability of a type I
             error, that is wrong rejections if the Null Hypothesis is true.
+
+            .. deprecated:: 0.16.0
+
+               nan elements of an array `alpha` next to other elements are
+               deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+               Until then their power is nan.
         ncc : int, optional
             Degrees of freedom correction for non-centrality parameter.
             see Notes
@@ -2756,10 +2878,7 @@ class FTestPowerF2(Power):
             always=True,
         )
         effect_size, df_num, df_denom, alpha, ncc = match.arrays
-        if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-        if np.any(np.asarray(df_num) <= 0) or np.any(np.asarray(df_denom) <= 0):
-            raise ValueError("df_num and df_denom must be positive")
+        _check_df(df_num, df_denom)
 
         pow_ = ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=ncc)
         return _wrap_results(match, pow_)
@@ -2871,6 +2990,12 @@ class FTestAnovaPower(Power):
         alpha : float in interval (0,1)
             significance level, e.g., 0.05, is the probability of a type I
             error, that is wrong rejections if the Null Hypothesis is true.
+
+            .. deprecated:: 0.16.0
+
+               nan elements of an array `alpha` next to other elements are
+               deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+               Until then their power is nan.
         k_groups : int or float
             number of groups in the ANOVA or k-sample comparison. Default is 2.
 
