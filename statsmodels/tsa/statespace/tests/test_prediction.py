@@ -1299,7 +1299,8 @@ def test_simulated_intervals_invalid():
     with pytest.raises(ValueError, match="alpha"):
         pred.conf_int(alpha=1.5)
     assert isinstance(pred.simulations, pd.DataFrame)
-    mod = varmax.VARMAX(np.arange(20.0).reshape(10, 2) % 3, order=(1, 0))
+    endog = np.random.default_rng(0).standard_normal((20, 2))
+    mod = varmax.VARMAX(endog, order=(1, 0))
     mod.ssm.set_conserve_memory(MEMORY_CONSERVE & ~MEMORY_NO_FORECAST_MEAN)
     res = mod.filter(mod.start_params, cov_type="none")
     assert res.get_forecast(2, method="simulated").conf_int().shape == (2, 4)
