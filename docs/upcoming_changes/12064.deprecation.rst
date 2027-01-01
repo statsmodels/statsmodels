@@ -1,2 +1,3 @@
-- ``statsmodels.compat.python`` no longer provides ``asstr`` and
-  ``asunicode``. These were not public API. :pr:`12064`
+- ``asstr`` and ``asunicode`` of ``statsmodels.compat.python`` are deprecated
+  and will be removed in statsmodels 0.18. These were not public API.
+  :pr:`12064`
