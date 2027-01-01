@@ -57,6 +57,16 @@ kde <- function(u) {
 stopifnot(all.equal(density, unname(apply(scores, 1, kde)), tolerance = 1e-12))
 write(data.frame(year = elnino$YEAR, mbd = mbd, bd2 = bd2(sst)), "functional_elnino.csv")
 
+# Outliers of the functional boxplot, as indices from 0
+for (f in c(0.5, 0.79, 1, 1.25, 1.5, 2)) {
+  cat("fbplot El Nino, factor", f, ":",
+      fda::fbplot(t(sst), depth = mbd, factor = f, plot = FALSE)$outpoint - 1, "\n")
+}
+for (f in c(0.25, 0.5, 1, 1.5)) {
+  cat("fbplot curves, factor", f, ":",
+      fda::fbplot(t(curves), factor = f, plot = FALSE)$outpoint - 1, "\n")
+}
+
 curve <- function(u) {
   drop(pc$center + pc$scale * (pc$rotation[, 1:2] %*% (u * sgn * len)))
 }
