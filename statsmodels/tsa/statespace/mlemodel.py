@@ -6123,10 +6123,18 @@ class MLEResults(_MLEResultsBase):
         See Also
         --------
         statsmodels.iolib.summary.Summary
+
+        Notes
+        -----
+        The Ljung-Box test of a variable with missing observations uses the
+        standardized forecast errors of the other observations, as if these
+        were consecutive. ``test_serial_correlation`` returns nan for such a
+        variable.
         """
         from statsmodels.iolib.summary import Summary
         from statsmodels.iolib.table import SimpleTable
         from statsmodels.iolib.tableformatting import fmt_params
+        from statsmodels.stats.diagnostic import acorr_ljungbox
 
         # Model specification results
         model = self.model
@@ -6228,6 +6236,13 @@ class MLEResults(_MLEResultsBase):
                 het = np.zeros((self.model.k_endog, 2)) * np.nan
             try:
                 lb = self.test_serial_correlation(method="ljungbox", lags=[1])
+                # nan with missing values: use the observed errors
+                d, _ = self._diagnostic_burn()
+                for i, resid in enumerate(self._diagnostic_resid()[:, d:]):
+                    observed = ~np.isnan(resid)
+                    if not observed.all():
+                        res = acorr_ljungbox(resid[observed], lags=[1])
+                        lb[i] = np.asarray(res)[:, :2].T
             except Exception:  # FIXME: catch something specific
                 lb = np.zeros((self.model.k_endog, 2, 1)) * np.nan
             try:

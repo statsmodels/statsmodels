@@ -28,6 +28,7 @@ from statsmodels import option_context
 from statsmodels.datasets import macrodata, nile
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.recursive_ls import RecursiveLS
+from statsmodels.stats.diagnostic import acorr_ljungbox
 from statsmodels.tools.numdiff import approx_fprime, approx_hess3
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
@@ -5909,3 +5910,36 @@ def test_vma_exog_estimates_kfas(kfas_multivariate):
     assert_allclose(res.params, desired["mle"], atol=5e-4)
     res = mod.smooth(desired["mle"], cov_type="approx")
     assert_allclose(res.bse, desired["mle_bse"], rtol=1e-6)
+
+
+@pytest.mark.parametrize("missing", [[], [10], [4, 5, 60]])
+def test_summary_ljungbox_missing(missing):
+    rng = np.random.default_rng(20270101)
+    endog = rng.standard_normal(100)
+    endog[missing] = np.nan
+    res = sarimax.SARIMAX(endog, order=(1, 0, 0)).smooth([0.5, 1.0])
+    resid = res.filter_results.standardized_forecasts_error[0]
+    expected = acorr_ljungbox(resid[~np.isnan(resid)], lags=[1]).iloc[0]
+
+    table = res.summary().tables[2].as_text()
+    assert f"{expected['lb_stat']:.2f}" == table.split("(Q):")[1].split()[0]
+    assert f"{expected['lb_pvalue']:.2f}" == table.split("Prob(Q):")[1].split()[0]
+    # the test method keeps nan for a variable with missing values
+    lb = res.test_serial_correlation(method="ljungbox", lags=[1])
+    assert np.all(np.isnan(lb)) == bool(missing)
+
+
+def test_summary_ljungbox_missing_one_of_two_variables():
+    rng = np.random.default_rng(20270101)
+    endog = rng.standard_normal((100, 2))
+    endog[10, 1] = np.nan
+    mod = varmax.VARMAX(endog, order=(1, 0), trend="n")
+    res = mod.smooth(mod.start_params)
+    resid = res.filter_results.standardized_forecasts_error
+    expected = [
+        acorr_ljungbox(row[~np.isnan(row)], lags=[1])["lb_stat"].iloc[0]
+        for row in resid
+    ]
+    text = res.summary().as_text()
+    values = text.split("(Q):")[1].split("Jarque")[0]
+    assert values.strip() == ", ".join(f"{value:.2f}" for value in expected)
