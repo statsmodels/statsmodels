@@ -1013,11 +1013,41 @@ def test_ftest_plot_power_ncc(close_figures, cls, df_name, exponent):
 def test_ftest_plot_power_invalid(close_figures, cls, df_name, exponent):
     # nobs = 6 leaves no degrees of freedom for the residuals
     with pytest.raises(
-        ValueError, match=rf"nobs must be larger than {df_name} \+ ncc, 6"
+        ValueError, match=rf"nobs must be finite and larger than {df_name} \+ ncc, 6"
     ):
         cls().plot_power(nobs=np.arange(6, 10), effect_size=[0.3], **{df_name: 5})
     with pytest.raises(TypeError, match=df_name):
         cls().plot_power(nobs=np.arange(10, 20), effect_size=[0.3])
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "name, value, error",
+    [
+        ("df", "2", TypeError),
+        ("df", None, TypeError),
+        ("df", np.nan, ValueError),
+        ("df", np.inf, ValueError),
+        ("df", 0, ValueError),
+        ("df", -1, ValueError),
+        ("ncc", "1", TypeError),
+        ("ncc", np.nan, ValueError),
+        ("nobs", None, TypeError),
+        ("nobs", [20, np.nan], ValueError),
+        ("nobs", [20, np.inf], ValueError),
+    ],
+)
+@pytest.mark.parametrize("cls, df_name, exponent", FTEST_PLOT_CASES)
+def test_ftest_plot_power_validation(
+    close_figures, cls, df_name, exponent, name, value, error
+):
+    name = df_name if name == "df" else name
+    kwds = {"nobs": [20, 30], "effect_size": [0.3], df_name: 2, name: value}
+    with pytest.raises(error, match=f"^{name} "):
+        cls().plot_power(**kwds)
+    # no empty figure is left
+    assert plt.get_fignums() == []
 
 
 def test_power_solver():

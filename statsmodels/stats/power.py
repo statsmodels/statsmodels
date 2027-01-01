@@ -2448,14 +2448,28 @@ class _FTestNobsPower(Power):
 
     def power(self, effect_size, nobs, alpha, df_constraints, ncc=1):
         """Power with ``nobs = df_resid + df_constraints + ncc``"""
-        # np.subtract supports lists and keeps the labels of a Series
-        df_resid = np.subtract(nobs, df_constraints + ncc)
-        if np.any(np.asarray(df_resid) <= 0):
-            raise ValueError(
-                f"nobs must be larger than {self._df_name} + ncc, "
-                f"{df_constraints + ncc}"
-            )
+        df_resid = nobs - df_constraints - ncc
         return self._power_func(effect_size, df_constraints, df_resid, alpha, ncc)
+
+    def plot_power(self, *, nobs, df_constraints, ncc, **kwds):
+        """Validate nobs, df_constraints and ncc and plot the power"""
+        nobs = array_like(nobs, "nobs", ndim=1)
+        df_constraints = float_like(df_constraints, self._df_name)
+        ncc = float_like(ncc, "ncc")
+        if not (np.isfinite(df_constraints) and df_constraints > 0):
+            raise ValueError(
+                f"{self._df_name} must be positive and finite, got {df_constraints}"
+            )
+        if not np.isfinite(ncc):
+            raise ValueError(f"ncc must be finite, got {ncc}")
+        if not np.all(np.isfinite(nobs) & (nobs > df_constraints + ncc)):
+            raise ValueError(
+                f"nobs must be finite and larger than {self._df_name} + ncc, "
+                f"{df_constraints + ncc:g}"
+            )
+        return super().plot_power(
+            nobs=nobs, df_constraints=df_constraints, ncc=ncc, **kwds
+        )
 
 
 class FTestPower(Power):
@@ -2698,6 +2712,8 @@ class FTestPower(Power):
         """
         Plot power with number of observations or effect size on x-axis
 
+        .. versionadded:: 0.16.0
+
         Parameters
         ----------
         dep_var : {'nobs', 'effect_size', 'es', 'effect size', 'alpha'}, optional
@@ -2714,7 +2730,7 @@ class FTestPower(Power):
             size is here Cohen's ``f``.
         alpha : float or array_like, optional
             The significance level (type I error) used in the power
-            calculation. Can only be more than a scalar, if ``dep_var='alpha'``
+            calculation. Can only be more than a scalar, if ``dep_var='alpha'``.
         ax : AxesSubplot, optional
             If ax is None, then a matplotlib figure is created. If ax is a
             matplotlib axis instance, then it is reused, and the plot elements
@@ -2969,6 +2985,8 @@ class FTestPowerF2(Power):
         """
         Plot power with number of observations or effect size on x-axis
 
+        .. versionadded:: 0.16.0
+
         Parameters
         ----------
         dep_var : {'nobs', 'effect_size', 'es', 'effect size', 'alpha'}, optional
@@ -2985,7 +3003,7 @@ class FTestPowerF2(Power):
             size is here Cohen's ``f2``.
         alpha : float or array_like, optional
             The significance level (type I error) used in the power
-            calculation. Can only be more than a scalar, if ``dep_var='alpha'``
+            calculation. Can only be more than a scalar, if ``dep_var='alpha'``.
         ax : AxesSubplot, optional
             If ax is None, then a matplotlib figure is created. If ax is a
             matplotlib axis instance, then it is reused, and the plot elements
