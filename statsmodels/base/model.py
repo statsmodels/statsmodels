@@ -90,6 +90,54 @@ def _constraint_names(results):
     return results.model.data.cov_names
 
 
+def _conf_int_alpha(alpha, se):
+    """
+    Validate the significance level of a confidence interval
+
+    Parameters
+    ----------
+    alpha : float
+        The significance level. 0, 1 and an array with one level for each
+        value of `se` are deprecated.
+    se : array_like
+        The standard errors of the values that get an interval.
+
+    Returns
+    -------
+    float or ndarray
+        The significance level.
+    """
+    if (
+        isinstance(alpha, np.ndarray)
+        and alpha.size > 1
+        and alpha.shape == np.shape(se)
+        and alpha.dtype.kind == "f"
+        and np.all((alpha > 0) & (alpha < 1))
+    ):
+        warnings.warn(
+            "An array alpha is deprecated and will raise a TypeError in "
+            "statsmodels 0.18. Each interval uses its own level. Pass a float "
+            "and compute the interval once for each level.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return alpha
+    alpha = float_like(alpha, "alpha")
+    if 0 < alpha < 1:
+        return alpha
+    # The limit intervals need positive, finite standard errors, 0 * inf is nan
+    if alpha in (0, 1) and np.all(np.isfinite(se) & (np.asarray(se) > 0)):
+        warnings.warn(
+            "alpha equal to 0 or 1 is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The limit interval is returned. Use a value in "
+            "(0, 1).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return alpha
+    raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+
+
 def _exog_is_one_column(model):
     # Whether the exog of model has one column, so that 1-d exog in predict
     # holds one value per observation. remove_data deletes exog and keeps
@@ -2932,6 +2980,11 @@ class LikelihoodModelResults(Results):
             The significance level for the confidence interval. The default
             `alpha` = .05 returns a 95% confidence interval.
 
+            .. deprecated:: 0.16.0
+
+               0, 1 and an array with one level for each parameter are
+               deprecated and will raise in 0.18.
+
         Returns
         -------
         ndarray
@@ -2969,9 +3022,7 @@ class LikelihoodModelResults(Results):
         """
         bse = self.bse
 
-        alpha = float_like(alpha, "alpha")
-        if not 0 < alpha < 1:
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        alpha = _conf_int_alpha(alpha, bse)
 
         if self.use_t:
             dist = stats.t

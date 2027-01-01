@@ -337,8 +337,9 @@ def test_get_prediction_which_mean_linear(cpunish_poisson, model, use_t):
     assert_equal(list(frame.columns), ["predicted", "se", "ci_lower", "ci_upper"])
     pdt.assert_index_equal(frame.index, new.index)
     assert_allclose(frame[["ci_lower", "ci_upper"]], ci_link, rtol=1e-6)
-    with pytest.raises(ValueError, match="alpha must be in the range"):
-        pred.conf_int(alpha=0)
+    with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
+        ci0 = pred.conf_int(alpha=0)
+    assert_equal(ci0, [[-np.inf, np.inf]] * len(link))
 
     # z- or t-tests of the linear predictor against 1
     z = (link - 1) / link_se
@@ -361,8 +362,9 @@ def test_get_prediction_which_mean_linear(cpunish_poisson, model, use_t):
     assert_allclose(pred.conf_int(method="delta"), ci_delta, rtol=1e-6)
     frame = pred.summary_frame()
     assert_allclose(frame[["ci_lower", "ci_upper"]], ci_endpoint, rtol=1e-6)
-    with pytest.raises(ValueError, match="alpha must be in the range"):
-        pred.conf_int(alpha=1)
+    with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
+        ci1 = pred.conf_int(alpha=1)
+    assert_allclose(ci1, np.column_stack((pred.predicted, pred.predicted)))
 
 
 @pytest.mark.parametrize("model", ["glm", "poisson"])
@@ -719,3 +721,88 @@ def test_get_prediction_linear_average(cpunish_poisson, model, weights):
     # the delta method uses numerical derivatives
     cov = np.asarray(res.cov_params())
     assert_allclose(pred.se, [np.sqrt(xbar @ cov @ xbar)], rtol=1e-6)
+
+
+def _prediction(kind):
+    rng = np.random.default_rng(3579)
+    exog = np.column_stack((np.ones(100), rng.standard_normal(100)))
+    endog = rng.poisson(np.exp(exog @ [0.5, 0.4]))
+    res = GLM(endog, exog, family=families.Poisson()).fit()
+    new = exog[:2]
+    if kind == "mean_delta":
+        return res.get_prediction(new), {"method": "delta"}
+    if kind == "linear":
+        return res.get_prediction(new, which="linear"), {}
+    return get_prediction_monotonic(res, new), {}
+
+
+@pytest.mark.parametrize("kind", ["mean_delta", "linear", "monotonic"])
+def test_conf_int_alpha_limits_deprecated(kind):
+    pred, kwds = _prediction(kind)
+    predicted = np.column_stack((pred.predicted, pred.predicted))
+    if kind == "monotonic":
+        limits = [[0, np.inf]] * 2
+    else:
+        limits = [[-np.inf, np.inf]] * 2
+    with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
+        ci0 = pred.conf_int(alpha=0, **kwds)
+    assert_equal(ci0, limits)
+    with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
+        ci1 = pred.conf_int(alpha=1.0, **kwds)
+    assert_allclose(ci1, predicted, rtol=1e-12)
+
+
+def test_summary_frame_alpha_limits_deprecated():
+    pred, _ = _prediction("linear")
+    with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
+        frame = pred.summary_frame(alpha=0)
+    assert_equal(
+        frame[["ci_lower", "ci_upper"]].to_numpy(), [[-np.inf, np.inf]] * 2
+    )
+
+
+@pytest.mark.parametrize("kind", ["mean_delta", "linear", "monotonic"])
+def test_conf_int_alpha_array_deprecated(kind):
+    pred, kwds = _prediction(kind)
+    expected = np.vstack(
+        (
+            pred.conf_int(alpha=0.05, **kwds)[0],
+            pred.conf_int(alpha=0.2, **kwds)[1],
+        )
+    )
+    with pytest.warns(FutureWarning, match="An array alpha"):
+        ci = pred.conf_int(alpha=np.array([0.05, 0.2]), **kwds)
+    assert_allclose(ci, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "alpha",
+    [np.array([0.05, 95]), np.array([0.05, np.nan]), np.array([0.05, 0.1, 0.2])],
+    ids=["above_one", "nan", "wrong_length"],
+)
+def test_conf_int_alpha_array_invalid(alpha):
+    pred, _ = _prediction("linear")
+    with pytest.raises(TypeError, match="alpha must be"):
+        pred.conf_int(alpha=alpha)
+
+
+@pytest.mark.parametrize(
+    "family", [families.Gamma(), families.InverseGaussian()], ids=["inv", "inv_sq"]
+)
+@pytest.mark.parametrize("monotonic", [False, True])
+def test_conf_int_alpha_zero_no_limit_interval(family, monotonic):
+    # the infinite limits of the linear predictor are not mapped to an interval
+    rng = np.random.default_rng(65432)
+    exog = np.column_stack((np.ones(100), rng.uniform(size=100)))
+    mean = 1 / (1 + exog[:, 1])
+    endog = rng.gamma(20, mean / 20)
+    res = GLM(endog, exog, family=family).fit()
+    if monotonic:
+        pred = get_prediction_monotonic(res, exog[:2])
+    else:
+        pred = res.get_prediction(exog[:2])
+    with (
+        pytest.raises(ValueError, match="alpha must be in the range"),
+        pytest.warns(FutureWarning, match="alpha equal to 0 or 1"),
+    ):
+        pred.conf_int(alpha=0)
