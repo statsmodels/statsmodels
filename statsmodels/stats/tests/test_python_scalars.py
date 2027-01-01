@@ -152,6 +152,7 @@ FUNCTIONS = {
     "cohens_kappa": lambda: cohens_kappa(TABLE, return_results=False),
     "fleiss_kappa": lambda: fleiss_kappa(np.array([[3, 1], [2, 2], [4, 0]])),
     # regression diagnostics
+    "acorr_escanciano_lobato": lambda: sms.acorr_escanciano_lobato(Y),
     "acorr_lm": lambda: sms.acorr_lm(Y, nlags=2, result_object=True),
     "acorr_breusch_godfrey": lambda: sms.acorr_breusch_godfrey(RES, nlags=2, result_object=True),
     "het_breuschpagan": lambda: sms.het_breuschpagan(RES.resid, EXOG),
