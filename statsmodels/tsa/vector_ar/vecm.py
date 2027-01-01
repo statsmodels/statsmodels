@@ -2745,6 +2745,11 @@ class VECMResults:
             Number of autocovariances of the residuals in the statistic. The
             test has ``neqs**2 * (nlags - k_ar + 1) - neqs * coint_rank``
             degrees of freedom.
+
+            .. versionchanged:: 0.16.0
+
+               A ``ValueError`` is raised if the degrees of freedom are not
+               positive.
         signif : float, 0 < `signif` < 1, optional
             Significance level of the critical value and the conclusion.
         adjusted : bool, optional
@@ -2756,10 +2761,24 @@ class VECMResults:
         -------
         result : :class:`statsmodels.tsa.vector_ar.hypothesis_test_results.WhitenessTestResults`
 
+        Raises
+        ------
+        ValueError
+            If `nlags` is too small for the test to have a positive number of
+            degrees of freedom.
+
         References
         ----------
         .. [1] Lütkepohl, H. 2005. *New Introduction to Multiple Time Series Analysis*. Springer.
         """
+
+        df = self.neqs**2 * (nlags - self.k_ar + 1) - self.neqs * self.coint_rank
+        if df <= 0:
+            min_nlags = self.k_ar + self.coint_rank // self.neqs
+            raise ValueError(
+                "The whiteness test requires positive degrees of freedom. "
+                f"nlags must be at least {min_nlags}, got {nlags}."
+            )
 
         statistic = 0
         u = np.asarray(self.resid)
@@ -2780,7 +2799,6 @@ class VECMResults:
             statistic += to_add
         statistic *= self.nobs**2 if adjusted else self.nobs
 
-        df = self.neqs**2 * (nlags - self.k_ar + 1) - self.neqs * self.coint_rank
         dist = scipy.stats.chi2(df)
         pvalue = dist.sf(statistic)
         crit_value = dist.ppf(1 - signif)

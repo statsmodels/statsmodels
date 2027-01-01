@@ -3221,3 +3221,22 @@ def test_results_labels_pickle():
     loaded = pickle.loads(pickle.dumps(res))
     assert_frame_equal(loaded.alpha, res.alpha)
     assert_frame_equal(loaded.resid, res.resid)
+
+
+@pytest.mark.parametrize("k_ar_diff, coint_rank", [(3, 0), (0, 2), (3, 1), (3, 2)])
+def test_whiteness_nonpositive_df_raises(k_ar_diff, coint_rank):
+    # A chi2 test needs df > 0. Without the check the p-value is nan and the
+    # conclusion is "reject". df is from Luetkepohl (2005), section 8.4.1.
+    rng = np.random.default_rng(12345)
+    endog = rng.standard_normal((200, 2)).cumsum(axis=0)
+    res = VECM(endog, k_ar_diff=k_ar_diff, coint_rank=coint_rank).fit()
+    neqs, k_ar = 2, k_ar_diff + 1
+    min_nlags = k_ar + coint_rank // neqs
+
+    with pytest.raises(ValueError, match=f"nlags must be at least {min_nlags}"):
+        res.test_whiteness(nlags=min_nlags - 1)
+
+    result = res.test_whiteness(nlags=min_nlags)
+    assert result.df == neqs**2 * (min_nlags - k_ar + 1) - neqs * coint_rank
+    assert result.df > 0
+    assert 0 <= result.pvalue <= 1
