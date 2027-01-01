@@ -1017,12 +1017,15 @@ class RegressionModel(base.LikelihoodModel):
         if weights is not None:
             weights = np.asarray(weights, dtype=float)
             if weights.ndim > 1 or (
-                weights.ndim == 1 and weights.shape != np.shape(fit)
+                weights.ndim == 1 and weights.shape != np.shape(fit)[:1]
             ):
                 raise ValueError(
                     "weights must be a scalar or have one element for each "
                     "row of exog"
                 )
+            if weights.ndim == 1:
+                # one column of predicted values for each column of params
+                weights = weights.reshape((-1,) + (1,) * (np.ndim(fit) - 1))
             var = scale / weights
         if dist_class is None:
             from scipy.stats.distributions import norm
@@ -2209,6 +2212,13 @@ class GLSAR(GLS):
            array of bools) raises a ``TypeError``: ``True`` was an order of 1.
            A negative order raises a ``ValueError``; before, NumPy's
            "negative dimensions" error was raised.
+
+        .. deprecated:: 0.16.0
+
+           ``True`` and ``False`` give a ``FutureWarning`` and are the orders
+           1 and 0, and a negative 0-d integer array gives a ``FutureWarning``
+           and is a coefficient. They will raise a ``TypeError`` and a
+           ``ValueError`` in statsmodels 0.18. A NumPy bool raises.
     {base._missing_param_doc + base._extra_param_doc}
 
     Notes
@@ -2286,6 +2296,29 @@ class GLSAR(GLS):
         self, endog, exog=None, rho=1, missing="none", hasconst=None, **kwargs
     ):
         # this looks strange, interpreting rho as order if it is int
+        if isinstance(rho, bool):
+            warnings.warn(
+                "A bool rho is deprecated and will raise a TypeError in "
+                f"statsmodels 0.18. It is the AR order {int(rho)}. Pass the order "
+                "as an int instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            rho = int(rho)
+        elif (
+            isinstance(rho, np.ndarray)
+            and rho.ndim == 0
+            and rho.dtype.kind == "i"
+            and rho < 0
+        ):
+            warnings.warn(
+                "A negative 0-d integer array as rho is deprecated and will raise "
+                "a ValueError in statsmodels 0.18. It is used as the AR "
+                "coefficient. Pass a float instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            rho = float(rho)
         if np.asarray(rho).dtype.kind == "b":
             raise TypeError(
                 "rho must be an int (the AR order) or the AR coefficients, not a bool"
@@ -2689,11 +2722,11 @@ def burg(endog, order=1, demean=True):
 
         .. deprecated:: 0.16.0
 
-           A non-integral float (such as ``2.5``), a str (such as ``"2"``)
-           or a bool order emits a ``FutureWarning`` and is truncated by
-           ``int`` as before. It will raise a ``TypeError`` after statsmodels
-           0.18 is released. An integral float such as ``2.0`` is still
-           accepted.
+           A non-integral float (such as ``2.5``), a str or bytes (such as
+           ``"2"``) or a bool order emits a ``FutureWarning`` and is truncated
+           by ``int`` as before. It will raise a ``TypeError`` after
+           statsmodels 0.18 is released. An integral float such as ``2.0`` is
+           still accepted.
     demean : bool, optional
         Flag indicating to subtract the mean from endog before estimation.
 
@@ -2737,7 +2770,7 @@ def burg(endog, order=1, demean=True):
     endog = np.squeeze(np.asarray(endog))
     if endog.ndim != 1:
         raise ValueError("endog must be 1-d or squeezable to 1-d.")
-    if isinstance(order, str):
+    if isinstance(order, (str, bytes)):
         try:
             int_order = int(order)
         except ValueError:
@@ -2753,7 +2786,7 @@ def burg(endog, order=1, demean=True):
     if int_order is not None:
         warnings.warn(
             f"order must be an integer, got {order!r}, which is converted to "
-            f"{int_order} for now. A non-integral float, str or bool order "
+            f"{int_order} for now. A non-integral float, str, bytes or bool order "
             "will raise a TypeError after statsmodels 0.18 is released.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
