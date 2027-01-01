@@ -214,6 +214,50 @@ def test_pinv_exog_large_values(model):
         mod.fit(method="pinv")
 
 
+@pytest.mark.parametrize("tiny", [1e-10, 1e-13])
+@pytest.mark.parametrize("model", models)
+def test_pinv_exog_tiny_values(model, tiny):
+    rng = np.random.default_rng(6)
+    exog = np.column_stack([np.ones(40), rng.standard_normal((40, 2))])
+    endog = rng.standard_normal((40, 2))
+    endog[:, 0] += exog[:, 1]
+    scale = np.array([1.0, tiny, 1.0])
+    expected = model(endog, exog).fit(method="pinv", **fit_kwds(model))
+    with pytest.warns(FutureWarning, match="column of tiny values") as record:
+        res = model(endog, exog * scale).fit(method="pinv", **fit_kwds(model))
+    assert record[0].filename == __file__
+    stats_tiny, stats_unit = res.mv_test(), expected.mv_test()
+    for key in ["x0", "x1", "x2"]:
+        assert_allclose(
+            stats_tiny[key]["stat"].to_numpy(float),
+            stats_unit[key]["stat"].to_numpy(float),
+            rtol=1e-8,
+        )
+    if model is MultivariateLS:
+        assert_allclose(res.params * scale[:, None], expected.params, rtol=1e-8)
+        assert_allclose(res.bse * scale[:, None], expected.bse, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        lambda x: 0 * x,
+        lambda x: np.full_like(x, 1e-10),
+        lambda x: 1e-10 * (1 + x * 1e-13),
+        # pinv drops the column
+        lambda x: 1e-17 * x,
+    ],
+    ids=["zero", "tiny-constant", "tiny-near-constant", "too-small"],
+)
+@pytest.mark.parametrize("model", models)
+def test_pinv_exog_tiny_values_raises(model, column):
+    rng = np.random.default_rng(6)
+    exog = np.column_stack([np.ones(40), column(rng.standard_normal(40))])
+    endog = rng.standard_normal((40, 2))
+    with pytest.raises(ValueError, match="Covariance of x singular"):
+        model(endog, exog).fit(method="pinv")
+
+
 @pytest.mark.parametrize("model", models)
 def test_specify_L_M_by_string(model):
     mod = model.from_formula(
