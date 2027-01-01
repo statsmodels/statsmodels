@@ -833,8 +833,10 @@ Generalized linear models and discrete models
   exog frame could not be reused for any linear term that is not a plain
   column, for example ``np.log(x1)``, ``I(x1**2)``, an interaction with a
   factor, or ``C(g)``. An ``exog`` that carries the ``design_info`` of another
-  design used to be re-evaluated by the formula and now raises a
-  ``ValueError``. :issue:`9562` :pr:`10752`
+  design used to be re-evaluated by the formula. It now raises a
+  ``ValueError``, except that an ``exog`` whose columns have the variables of
+  the formula gives a ``FutureWarning`` and will raise in 0.18.
+  :issue:`9562` :pr:`10752`
 - ``cov_type`` of ``GEE.fit``, ``OrdinalGEE.fit`` and ``NominalGEE.fit`` is
   case-insensitive. A value such as ``"Bias_Reduced"`` raised an
   ``UnboundLocalError``. If the expansion of the ``"bias_reduced"`` or
