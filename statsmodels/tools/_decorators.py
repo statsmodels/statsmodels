@@ -1,6 +1,7 @@
 """Decorators and descriptors used for cached attributes"""
 
 from functools import wraps
+import sys
 import warnings
 
 import numpy as np
@@ -24,6 +25,44 @@ __all__ = [
 _NOT_CACHED = object()
 
 
+class _FloatScalar(float):
+    """
+    A float that still has the attributes of a NumPy scalar, which warn
+
+    Scalar results were NumPy scalars or 0-d arrays before statsmodels 0.16,
+    so that code such as ``res.rsquared.round(3)`` or ``res.aic.item()``
+    worked. An attribute that a float lacks and ``np.float64`` has is taken
+    from ``np.float64(self)`` with a ``FutureWarning``. In all other respects,
+    including its repr, the value is a float, and arithmetic with it returns a
+    float. It is pickled and copied as a float.
+
+    NumPy, pandas and SciPy look for these attributes in their arguments, for
+    example ``np.round(value, 2)`` calls ``value.round``. They get the
+    attribute without a warning.
+    """
+
+    __slots__ = ()
+
+    def __getattr__(self, name):
+        if name.startswith("__") or not hasattr(np.float64, name):
+            raise AttributeError(f"'float' object has no attribute '{name}'")
+        caller = sys._getframe(1).f_globals.get("__name__", "")
+        if caller.partition(".")[0] not in ("numpy", "pandas", "scipy"):
+            warnings.warn(
+                "Scalar results are Python floats since statsmodels 0.16. "
+                f"Using the NumPy attribute {name!r} of a result is deprecated "
+                "and will raise an AttributeError in statsmodels 0.18. Use a "
+                "Python or NumPy function instead, for example "
+                "round(value, 3) or np.float64(value).",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+        return getattr(np.float64(self), name)
+
+    def __reduce__(self):
+        return float, (float(self),)
+
+
 def _python_scalar(value):
     """
     Convert a NumPy number, bool or 0-d array to a Python scalar
@@ -37,12 +76,16 @@ def _python_scalar(value):
     -------
     object
         A float, int or bool if `value` is a real NumPy scalar or a 0-d array,
-        otherwise `value` itself.
+        otherwise `value` itself. The float is a `_FloatScalar`, which has
+        the attributes of a NumPy scalar for a deprecation period.
     """
     if isinstance(value, np.generic) or (
         type(value) is np.ndarray and value.ndim == 0
     ):
-        return value.item() if value.dtype.kind in "biuf" else value
+        kind = value.dtype.kind
+        if kind == "f":
+            return _FloatScalar(value.item())
+        return value.item() if kind in "biu" else value
     return value
 
 

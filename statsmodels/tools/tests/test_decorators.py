@@ -1,9 +1,14 @@
 import ast
+import copy
+import json
 from pathlib import Path
+import pickle
 import re
+import warnings
 
 import numpy as np
 from numpy.testing import assert_equal
+import pandas as pd
 import pytest
 
 from statsmodels.tools import _decorators
@@ -343,8 +348,77 @@ def test_cache_python_scalar(decorator, value, expected):
     ex = Example()
     # the computed value and the cached value
     for result in (ex.stat, ex.stat, ex._cache["stat"]):
-        assert type(result) is type(expected)
+        if isinstance(expected, float):
+            assert type(result) is _decorators._FloatScalar
+        else:
+            assert type(result) is type(expected)
+        assert not isinstance(result, np.generic)
         assert result == expected
+
+
+def test_float_scalar_is_a_float():
+    value = _decorators._python_scalar(np.float64(0.12345))
+    assert isinstance(value, float)
+    assert repr(value) == "0.12345"
+    assert str(value) == "0.12345"
+    assert f"{value:.2f}" == "0.12"
+    assert json.dumps(value) == "0.12345"
+    assert hash(value) == hash(0.12345)
+    # arithmetic, rounding, pickling and copying return a float
+    for result in (
+        value + 1,
+        value * 2,
+        -value,
+        round(value, 2),
+        pickle.loads(pickle.dumps(value)),
+        copy.deepcopy(value),
+    ):
+        assert type(result) is float
+    assert pickle.loads(pickle.dumps(value)) == 0.12345
+    with pytest.raises(ZeroDivisionError):
+        value / 0
+    with pytest.raises(AttributeError, match="'float' object has no attribute"):
+        value.not_an_attribute  # noqa: B018
+
+
+def test_float_scalar_in_numpy_and_pandas_functions():
+    # NumPy functions look for methods of their argument. No warning.
+    value = _decorators._python_scalar(np.float64(0.12345))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert np.round(value, 3) == 0.123
+        assert np.ndim(value) == 0
+        assert np.shape(value) == ()
+        assert np.asarray(value).dtype == np.float64
+        assert np.add(value, 1) == 1.12345
+        assert np.isfinite(value)
+        series = pd.Series([value, 1.0])
+        assert series.dtype == np.float64
+        frame = pd.DataFrame({"a": value}, index=[0, 1])
+        assert frame["a"].dtype == np.float64
+
+
+@pytest.mark.parametrize(
+    "use, expected",
+    [
+        (lambda value: value.round(3), np.float64(0.123)),
+        (lambda value: value.item(), 0.12345),
+        (lambda value: value.dtype, np.dtype(np.float64)),
+        (lambda value: value.shape, ()),
+        (lambda value: value.ndim, 0),
+        (lambda value: value.astype(np.float32), np.float32(0.12345)),
+        (lambda value: value.tolist(), 0.12345),
+    ],
+    ids=["round", "item", "dtype", "shape", "ndim", "astype", "tolist"],
+)
+def test_float_scalar_numpy_attributes_are_deprecated(use, expected):
+    # Results were NumPy scalars before 0.16. Their attributes still work.
+    value = _decorators._python_scalar(np.array(0.12345))
+    match = "Scalar results are Python floats since statsmodels 0.16"
+    with pytest.warns(FutureWarning, match=match):
+        result = use(value)
+    assert result == expected
+    assert type(result) is type(expected)
 
 
 @pytest.mark.parametrize("decorator", [cache_readonly, cache_writable()])
