@@ -19,7 +19,7 @@ from scipy.stats import rankdata
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.multivariate.pca import PCA
 from statsmodels.nonparametric.kernel_density import KDEMultivariate
-from statsmodels.tools._validation import array_like, int_like, string_like
+from statsmodels.tools._validation import array_like, float_like, int_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
@@ -695,9 +695,11 @@ def fboxplot(
     labels=None,
     depth=None,
     method="MBD",
-    wfactor=1.5,
+    wfactor=None,
     ax=None,
     plot_opts=None,
+    *,
+    factor=None,
 ):
     """
     Plot functional boxplot
@@ -732,8 +734,16 @@ def fboxplot(
     method : {"MBD", "BD2"}, optional
         The method to use to calculate the band depth.  Default is "MBD".
     wfactor : float, optional
-        Factor by which the central 50% region is multiplied to find the outer
-        region (analog of "whiskers" of a classical boxplot).
+        Factor by which the distances from the pointwise median of the central
+        50% region to its edges are multiplied to find the fences.  Used if
+        `factor` is not given, with a default of 1.5.
+
+        .. deprecated:: 0.16.0
+
+            `wfactor` will be removed in statsmodels 0.18.0. Use `factor`. If
+            the median is halfway between the edges of the central region,
+            ``factor=(wfactor - 1) / 2`` gives the same fences.
+
     ax : AxesSubplot, optional
         If given, this subplot is used to plot in instead of a new figure being
         created.
@@ -748,6 +758,19 @@ def fboxplot(
           - 'lw_outliers', scalar.  Linewidth for drawing outlier curves.
           - 'lw_median', scalar.  Linewidth for drawing the median curve.
           - 'draw_nonout', bool.  If True, also draw non-outlying curves.
+    factor : float, optional
+        Factor by which the width of the central 50% region is multiplied to
+        find the distance of the fences from its edges (analog of the
+        "whiskers" of a classical boxplot), as in [1]_, which uses 1.5.
+        Cannot be negative or combined with `wfactor`.
+
+        .. versionadded:: 0.16.0
+
+        .. deprecated:: 0.16.0
+
+            Calls without `factor` use `wfactor` and give a ``FutureWarning``.
+            The default will be ``factor=1.5`` in statsmodels 0.18.0, which
+            finds fewer outliers than the current default.
 
     Returns
     -------
@@ -770,10 +793,23 @@ def fboxplot(
     -----
     The median curve is the curve with the highest band depth.
 
-    Outliers are defined as curves that fall outside the band created by
-    multiplying the central region by `wfactor`.  Note that the range over
-    which they fall outside this band does not matter, a single data point
-    outside the band is enough.  If the data is noisy, smoothing may therefore
+    The central region is the envelope of the deepest half of the curves.  With
+    `factor`, the fences are
+
+    .. math::
+
+        L - f (U - L), \\quad U + f (U - L)
+
+    where L and U are the lower and upper edge of the central region and f is
+    `factor`, and an odd number of curves is rounded up for the half.  With the
+    deprecated `wfactor`, they are :math:`M - w (M - L)` and
+    :math:`M + w (U - M)`, where M is the pointwise median of the curves in the
+    central region and w is `wfactor`, and the half is rounded down.  The
+    default of 1.5 for `wfactor` flags many curves that are not unusual.
+
+    Outliers are defined as curves that fall outside the fences.  Note that the
+    range over which they fall outside does not matter, a single data point
+    outside the fences is enough.  If the data is noisy, smoothing may therefore
     be required.
 
     The non-outlying region is defined as the band made up of all the
@@ -803,7 +839,7 @@ def fboxplot(
 
     >>> fig = plt.figure()
     >>> ax = fig.add_subplot(111)
-    >>> res = sm.graphics.fboxplot(data.raw_data.loc[:, "JAN":], wfactor=2.58,
+    >>> res = sm.graphics.fboxplot(data.raw_data.loc[:, "JAN":], factor=0.79,
     ...                            labels=data.raw_data["YEAR"].astype(int),
     ...                            ax=ax)
 
@@ -817,6 +853,33 @@ def fboxplot(
 
     .. plot:: plots/graphics_functional_fboxplot.py
     """
+    factor = float_like(factor, "factor", optional=True)
+    wfactor = float_like(wfactor, "wfactor", optional=True)
+    if factor is not None:
+        if wfactor is not None:
+            raise ValueError("Only one of factor and wfactor can be given.")
+        if factor < 0:
+            raise ValueError("factor cannot be negative.")
+    elif wfactor is not None:
+        warnings.warn(
+            "wfactor is deprecated and will be removed in statsmodels 0.18.0. "
+            "Use factor, the distance of the fences from the central region "
+            "divided by the width of the region. factor=(wfactor - 1) / 2 gives "
+            "similar fences.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    else:
+        warnings.warn(
+            "The default fences of fboxplot will change to factor=1.5 in "
+            "statsmodels 0.18.0, which finds fewer outliers. Set factor=1.5 to "
+            "use them now and silence this warning. factor=0.25 is similar to "
+            "the current default.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        wfactor = 1.5
+
     fig, ax = utils.create_mpl_ax(ax)
 
     plot_opts = {} if plot_opts is None else plot_opts
@@ -842,14 +905,20 @@ def fboxplot(
     # Inner area is 25%-75% region of band-depth ordered curves.
     ix_depth = np.argsort(depth)[::-1]
     median_curve = data[ix_depth[0], :]
-    ix_IQR = data.shape[0] // 2
-    lower = data[ix_depth[0:ix_IQR], :].min(axis=0)
-    upper = data[ix_depth[0:ix_IQR], :].max(axis=0)
+    nobs = data.shape[0]
+    ix_IQR = nobs // 2 if factor is None else (nobs + 1) // 2
+    central = data[ix_depth[:ix_IQR], :]
+    lower = central.min(axis=0)
+    upper = central.max(axis=0)
 
     # Determine region for outlier detection
-    inner_median = np.median(data[ix_depth[0:ix_IQR], :], axis=0)
-    lower_fence = inner_median - (inner_median - lower) * wfactor
-    upper_fence = inner_median + (upper - inner_median) * wfactor
+    if factor is None:
+        inner_median = np.median(central, axis=0)
+        lower_fence = inner_median - (inner_median - lower) * wfactor
+        upper_fence = inner_median + (upper - inner_median) * wfactor
+    else:
+        lower_fence = lower - factor * (upper - lower)
+        upper_fence = upper + factor * (upper - lower)
 
     # Find outliers.
     ix_outliers = []

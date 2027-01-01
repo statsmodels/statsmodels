@@ -5,6 +5,7 @@ Author: Josef Perktold
 License: BSD-3
 """
 
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -887,6 +888,30 @@ def test_trim_drops_small_parameter(position):
     # about 3e-9 here
     assert_allclose(res.params[keep], res_mle.params, rtol=1e-6)
     assert_allclose(res.bse[keep], res_mle.bse, rtol=1e-6)
+
+
+def test_logit_ridge_trim_mgcv():
+    # The parameter of the column x**3 is shrunk below the trim threshold, the
+    # trimmed fit is the ridge regression of R mgcv without this column, see
+    # gam/tests/results/generate_results_logit_gam.R
+    results_dir = Path(__file__).resolve().parents[2] / "gam" / "tests" / "results"
+    data = pd.read_csv(results_dir / "prediction_from_mgcv.csv")
+    expected = pd.read_csv(results_dir / "results_logit_gam.csv")
+    expected = expected.loc[expected["case"] == "trim", "value"].to_numpy()
+    params, bse, (loglik, penalized) = np.split(expected, [3, 6])
+
+    x = data["x"].to_numpy() / data["x"].max()
+    exog = np.column_stack((np.ones(len(x)), x, x**3, x**2))
+    keep = [0, 1, 3]
+    penal = smpen.L2(weights=np.array([0, 0.5, 1e6, 2]))
+    mod = LogitPenalized(data["ybin"].to_numpy(), exog, penal=penal, pen_weight=1)
+    res = mod.fit(trim=True, disp=0, maxiter=1000, gtol=1e-8)
+    assert res.params[2] == 0
+    assert_allclose(res.params[keep], params, rtol=1e-5)
+    assert_allclose(res.bse[keep], bse, rtol=1e-5)
+    assert_allclose(mod.loglike(res.params, pen_weight=0), loglik, rtol=1e-9)
+    # llf includes the penalty
+    assert_allclose(res.llf, penalized, rtol=1e-9)
 
 
 @pytest.fixture(scope="module")

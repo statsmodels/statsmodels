@@ -10,7 +10,11 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from statsmodels.base.model import _exog_is_one_column, _exog_row_labels
+from statsmodels.base.model import (
+    _conf_int_alpha,
+    _exog_is_one_column,
+    _exog_row_labels,
+)
 from statsmodels.tools._validation import array_like, float_like, string_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
@@ -103,9 +107,7 @@ class PredictionResultsBase:
         """internal function to avoid code duplication"""
         if dist_args is None:
             dist_args = ()
-        alpha = float_like(alpha, "alpha")
-        if not 0 < alpha < 1:
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        alpha = _conf_int_alpha(alpha, se)
 
         q = self.dist.ppf(1 - alpha / 2.0, *dist_args)
         lower = center - q * se
@@ -132,6 +134,11 @@ class PredictionResultsBase:
         alpha : float, optional
             The significance level for the confidence interval.
             ie., The default `alpha` = .05 returns a 95% confidence interval.
+
+            .. deprecated:: 0.16.0
+
+               0, 1 and an array with one level for each prediction are
+               deprecated and will raise in 0.18.
         kwds : extra keyword arguments
             Ignored in base class, only for compatibility, consistent signature
             with subclasses.
@@ -163,6 +170,11 @@ class PredictionResultsBase:
             The significance level for the confidence interval.
             ie., The default `alpha` = .05 returns a 95% confidence interval.
 
+            .. deprecated:: 0.16.0
+
+               0, 1 and an array with one level for each prediction are
+               deprecated and will raise in 0.18.
+
         Returns
         -------
         DataFrame
@@ -170,10 +182,19 @@ class PredictionResultsBase:
             If the predictions have shape (n, m), for example the
             probabilities of m values, then it has n * m rows and a MultiIndex
             with the row and the value, or its position if it is not known.
+            The averages over the rows of the probabilities of given values
+            (``average=True`` and ``y_values``) have the values as index, and
+            so do the probabilities of several values for a single row.
 
             .. versionchanged:: 0.16.0
 
                Predictions of shape (n, m) are supported. They raised.
+
+            .. versionchanged:: 0.16.0
+
+               The index of average probabilities and of the probabilities for
+               a single row is `y_values`. It was the position of the value,
+               and a single row of a DataFrame raised.
         """
         ci = self.conf_int(alpha=alpha)
         to_include = {}
@@ -201,6 +222,18 @@ def _order_limits(ci, deriv):
     """Interchange the transformed limits where the transformation decreases"""
     decreasing = np.asarray(deriv) < 0
     return np.where(decreasing[:, None], ci[:, ::-1], ci)
+
+
+def _check_limit_interval(ci, alpha):
+    """
+    Raise if the limits for alpha 0 are not the limits of the predicted value
+
+    The limits of the linear predictor are infinite. They are not mapped to an
+    interval by links that are not defined on the real line, for example the
+    inverse power or the square root link.
+    """
+    if np.ndim(alpha) == 0 and alpha == 0 and not np.all(ci[:, 0] < ci[:, 1]):
+        raise ValueError("alpha must be in the range (0, 1), got 0.0")
 
 
 class PredictionResultsMonotonic(PredictionResultsBase):
@@ -271,9 +304,7 @@ class PredictionResultsMonotonic(PredictionResultsBase):
         """internal function to avoid code duplication"""
         if dist_args is None:
             dist_args = ()
-        alpha = float_like(alpha, "alpha")
-        if not 0 < alpha < 1:
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        alpha = _conf_int_alpha(alpha, se)
 
         q = self.dist.ppf(1 - alpha / 2.0, *dist_args)
         lower = center - q * se
@@ -318,6 +349,11 @@ class PredictionResultsMonotonic(PredictionResultsBase):
         alpha : float, optional
             The significance level for the confidence interval.
             ie., The default `alpha` = .05 returns a 95% confidence interval.
+
+            .. deprecated:: 0.16.0
+
+               0, 1 and an array with one level for each prediction are
+               deprecated and will raise in 0.18.
         kwds : extra keyword arguments
             Currently ignored, only for compatibility, consistent signature.
 
@@ -340,6 +376,7 @@ class PredictionResultsMonotonic(PredictionResultsBase):
             ci = self.func(ci_linear)
             if self.deriv is not None:
                 ci = _order_limits(ci, self.deriv(self.linpred))
+            _check_limit_interval(ci, alpha)
         elif method == "delta" or is_linear:
             ci = self._conf_int_generic(
                 self.predicted, self.se, alpha, dist_args=self.dist_args
@@ -449,6 +486,11 @@ class PredictionResultsMean(PredictionResultsBase):
         alpha : float, optional
             The significance level for the confidence interval.
             ie., The default `alpha` = .05 returns a 95% confidence interval.
+
+            .. deprecated:: 0.16.0
+
+               An array with one level for each prediction is deprecated and
+               will raise a TypeError in 0.18.
         kwds : extra keyword arguments
             Currently ignored, only for compatibility, consistent signature.
 
@@ -461,9 +503,12 @@ class PredictionResultsMean(PredictionResultsBase):
         method = string_like(
             method, "method", options=("endpoint", "delta"), lower=False
         )
-        alpha = float_like(alpha, "alpha")
-        if not 0 < alpha < 1:
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        if np.ndim(alpha) == 0:
+            alpha = float_like(alpha, "alpha")
+            if not 0 < alpha < 1:
+                raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        else:
+            alpha = _conf_int_alpha(alpha, self.se)
 
         if self.link is None:
             # there is no endpoint transformation
@@ -496,6 +541,11 @@ class PredictionResultsMean(PredictionResultsBase):
         alpha : float, optional
             The significance level for the confidence interval.
             ie., The default `alpha` = .05 returns a 95% confidence interval.
+
+            .. deprecated:: 0.16.0
+
+               An array with one level for each prediction is deprecated and
+               will raise a TypeError in 0.18.
 
         Returns
         -------
@@ -987,13 +1037,24 @@ def get_prediction_delta(
 
     nlpm = self._get_wald_nonlinear(f_pred)
     # TODO: currently returns NonlinearDeltaCov
-    # the average is not a prediction for each row
     y_values = pred_kwds.get("y_values")
+    column_labels = None if y_values is None else np.ravel(y_values)
+    if average:
+        # the average is not a prediction for each row
+        row_labels = None
     res = PredictionResultsDelta(
         nlpm,
-        row_labels=None if average else row_labels,
-        column_labels=None if y_values is None else np.ravel(y_values),
+        row_labels=row_labels,
+        column_labels=column_labels,
     )
+    if (
+        y_values is not None
+        and which in ("prob", "prob-base")
+        and (average or (column_labels.size > 1 and res.predicted.ndim == 1))
+    ):
+        # one probability for each of the y_values, which other statistics
+        # ignore, the axis of the rows is dropped if exog has one row
+        res.row_labels = column_labels
     return res
 
 
@@ -1083,13 +1144,18 @@ def get_prediction(
        ``transform`` and ``row_labels`` are used for every ``which``. They were
        ignored if ``which`` was not "mean" or "linear", and ``summary_frame``
        did not have the row labels of ``exog``.
+
+    .. versionchanged:: 0.16.0
+
+       ``average`` and ``agg_weights`` are used with ``which="linear"``. They
+       were ignored.
     """
     use_endpoint = getattr(self.model, "_use_endpoint", True)
     # the mean of truncated and hurdle models is not the inverse link of one
     # linear predictor
     mean_by_delta = getattr(self.model, "_mean_by_delta", False)
 
-    if which == "linear":
+    if which == "linear" and not average:
         res = get_prediction_linear(
             self,
             exog=exog,

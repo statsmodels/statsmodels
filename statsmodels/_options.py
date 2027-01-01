@@ -57,6 +57,12 @@ _REGISTRY: dict[str, _Option] = {
         from_text=_bool_from_text,
         env="STATSMODELS_FUTURE_MATCH_LABELS",
     ),
+    "future.python_scalars": _Option(
+        default=False,
+        validator=_validate_bool,
+        from_text=_bool_from_text,
+        env="STATSMODELS_FUTURE_PYTHON_SCALARS",
+    ),
 }
 
 
@@ -177,6 +183,15 @@ def set_option(name: str, value: Any) -> None:
         variable is ``STATSMODELS_FUTURE_MATCH_LABELS`` (``1``, ``true``,
         ``yes`` or ``on`` for True; ``0``, ``false``, ``no``, ``off`` or
         empty for False). See :ref:`labelled_inputs`.
+    ``future.python_scalars`` : bool
+        If True, scalar results such as ``rsquared`` or a test statistic are
+        plain Python floats. If False (the default until statsmodels 0.18 is
+        released), they are floats that still have the attributes of the
+        NumPy scalars of earlier releases, such as ``round``, ``item`` and
+        ``shape``, which give a ``FutureWarning``. A scalar that a results
+        instance has already computed keeps its type. The environment
+        variable is ``STATSMODELS_FUTURE_PYTHON_SCALARS``, with the same
+        values.
 
     .. versionadded:: 0.16.0
 

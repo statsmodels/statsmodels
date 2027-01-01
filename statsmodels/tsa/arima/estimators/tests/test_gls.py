@@ -9,7 +9,12 @@ import pytest
 from scipy.linalg import toeplitz
 from scipy.signal import lfilter
 
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, SpecificationWarning
+from statsmodels.datasets import macrodata
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    EstimationWarning,
+    SpecificationWarning,
+)
 from statsmodels.tsa.arima.datasets.brockwell_davis_2002 import lake, oshorts, sbl
 from statsmodels.tsa.arima.estimators.gls import gls
 from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
@@ -846,3 +851,90 @@ def test_fixed_params_arma_estimator_kwargs_fixed_params():
     ).parameters
     # Two runs of the optimizer agree only up to its tolerance on macOS
     assert_allclose(p.params, expected.params, rtol=1e-6)
+
+
+# R 4.6.2, see results/results_gls.R. Regression coefficients, ARMA parameters and
+# sigma2 for macrodata
+RESULTS_GLS_R = {
+    "arma": [
+        1.9935947, -0.2929864245, 0.6984435628,
+        0.9290565817, -0.6719768014, 4.323739699,
+    ],
+    "seasonal": [
+        2.077805595, -0.3043881072, 0.6962448833,
+        0.9355957579, -0.6554287417, -0.1097331366, 4.284406127,
+    ],
+    "fixed": [
+        3.018876925, -0.5, 0.7375227262, 0.8, -0.4770012233, 4.507232945,
+    ],
+    "integrated": [0.7723353558, -0.2985059305, 0.2689565187, 0.3778327371],
+    "seasonally integrated": [
+        0.5311764279, -0.1194404621, -0.4378947818, 0.4302183897,
+    ],
+    "yule_walker": [
+        0.9571791233, -0.1796173772, 0.7699371767, 0.3492730494, 0.2562820892,
+    ],
+    "burg": [
+        0.956890245, -0.1800073456, 0.7706262055, 0.3489787767, 0.2633320486,
+    ],
+}
+
+
+def _macro_gls_data(integrated):
+    data = macrodata.load_pandas().data
+    if integrated:
+        return 100 * np.log(data["realcons"]), 100 * np.log(data["realgdp"])
+    return data["infl"], data[["unemp", "tbilrate"]]
+
+
+@pytest.mark.parametrize(
+    "arma_estimator, atol", [("innovations_mle", 2e-5), ("statespace", 2e-3)]
+)
+@pytest.mark.parametrize(
+    "case, order, seasonal_order, fixed_params",
+    [
+        ("arma", (1, 0, 1), (0, 0, 0, 0), None),
+        ("seasonal", (1, 0, 1), (1, 0, 0, 4), None),
+        ("fixed", (1, 0, 1), (0, 0, 0, 0), {"ar.L1": 0.8, "unemp": -0.5}),
+        ("integrated", (1, 1, 1), (0, 0, 0, 0), None),
+        ("seasonally integrated", (1, 1, 0), (1, 1, 0, 4), None),
+    ],
+)
+def test_gls_arima_r(case, order, seasonal_order, fixed_params, arma_estimator, atol):
+    # stats::arima(method="ML", xreg=). The converged GLS iterations with an ARMA
+    # estimator that maximizes the likelihood are the joint ML estimates.
+    # atol: precision of the default optimizer settings of the ARMA estimators
+    integrated = "integrated" in case
+    endog, exog = _macro_gls_data(integrated)
+    context = pytest.warns(SpecificationWarning) if integrated else nullcontext()
+    with warnings.catch_warnings():
+        # starting values, and the optimizer cannot improve in the last step
+        warnings.simplefilter("ignore", EstimationWarning)
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        with context:
+            res, other = gls(
+                endog,
+                exog,
+                order=order,
+                seasonal_order=seasonal_order,
+                fixed_params=fixed_params,
+                arma_estimator=arma_estimator,
+            )
+    assert other.converged
+    assert_allclose(res.params, RESULTS_GLS_R[case], rtol=0, atol=atol)
+
+
+@pytest.mark.parametrize("arma_estimator", ["yule_walker", "burg"])
+def test_gls_ar_estimators_r(arma_estimator):
+    # iterated GLS with stats::ar.yw and stats::ar.burg
+    endog, exog = _macro_gls_data(False)
+    res, other = gls(
+        endog,
+        exog,
+        order=(2, 0, 0),
+        arma_estimator=arma_estimator,
+        max_iter=200,
+        tolerance=1e-12,
+    )
+    assert other.converged
+    assert_allclose(res.params[:-1], RESULTS_GLS_R[arma_estimator], rtol=1e-7)

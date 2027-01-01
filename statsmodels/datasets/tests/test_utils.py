@@ -594,6 +594,18 @@ def test_webuse_file_url():
     assert_allclose(res.to_numpy(float), expected.to_numpy(), rtol=1e-6)
 
 
+def test_webuse_baseurl_none_deprecated(tmp_path):
+    # None was used as "": data is the path of the file without ".dta"
+    frame = pd.DataFrame({"a": [0.0, 1.0, 2.0]})
+    frame.to_stata(tmp_path / "local.dta", write_index=False)
+    data = (tmp_path / "local").as_uri()
+    expected = webuse(data, baseurl="")
+    with pytest.warns(FutureWarning, match="baseurl=None is deprecated"):
+        res = webuse(data, baseurl=None)
+    assert_frame_equal(res, expected)
+    assert_array_equal(res["a"], frame["a"])
+
+
 def test_clear_data_home(tmp_path):
     # clear_data_home is documented to delete the entire data home cache;
     # populate it with a file and confirm the whole directory disappears.

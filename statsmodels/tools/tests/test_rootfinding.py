@@ -4,6 +4,8 @@ Created on Sat Mar 23 13:34:19 2013
 Author: Josef Perktold
 """
 
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_less, assert_equal
 import pytest
@@ -251,11 +253,55 @@ def test_brentq_expanding_start_low(sign, start_bounds, brentq_bounds):
         ({"start_upp": -1.0}, "start_upp needs to be positive"),
         ({"start_low": 1.0}, "start_low needs to be negative"),
         ({"start_upp": 0.0}, "start_upp needs to be positive"),
-        ({"start_low": 0.0}, "start_low needs to be negative"),
     ],
-    ids=["start_upp", "start_low", "start_upp_zero", "start_low_zero"],
+    ids=["start_upp", "start_low", "start_upp_zero"],
 )
 def test_brentq_expanding_start_bound_sign(kwds, match):
     # The expansion multiplies the start bound, so it cannot move a zero
     with pytest.raises(ValueError, match=match):
         brentq_expanding(func, args=(5,), **kwds)
+
+
+
+@pytest.mark.parametrize("increasing", [None, True])
+@pytest.mark.parametrize(
+    "name, root, sign",
+    [
+        ("start_low", 5.0, 1),
+        ("start_low", 500.0, 1),
+        ("start_low", 5.0, -1),
+        ("start_upp", -5.0, 1),
+        ("start_upp", -500.0, -1),
+    ],
+)
+def test_brentq_expanding_zero_start_deprecated(name, root, sign, increasing):
+    # The root is found by expanding the other bound
+    def linear(x):
+        return sign * (x - root)
+
+    increasing = None if increasing is None else sign > 0
+    expected = brentq_expanding(linear, increasing=increasing)
+    with pytest.warns(FutureWarning, match=f"{name}=0 is deprecated") as record:
+        result = brentq_expanding(linear, increasing=increasing, **{name: 0})
+    assert record[0].filename == __file__
+    assert_allclose(result, expected, rtol=1e-12)
+    assert_allclose(result, root, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kwds, root",
+    [
+        # the root is on the side of the zero bound, or between it and the
+        # other start bound, so it is not found by expanding the other one
+        ({"start_low": 0.0}, -5.0),
+        ({"start_low": 0.0}, 0.5),
+        ({"start_upp": 0.0}, 5.0),
+        ({"start_low": 0.0, "upp": 10.0}, 5.0),
+    ],
+)
+def test_brentq_expanding_zero_start_raises(kwds, root):
+    name = "start_low" if "start_low" in kwds else "start_upp"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=f"{name} needs to be"):
+            brentq_expanding(lambda x: x - root, **kwds)

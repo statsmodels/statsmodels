@@ -1,0 +1,5 @@
+- Fitting a seasonal state space ``ExponentialSmoothing`` without
+  ``start_params`` also starts from a seasonal smoothing parameter of 0.3 and
+  returns the fit with the higher log-likelihood. The default start could end
+  far from the maximum, so estimates and forecasts can change, and these fits
+  take about twice as long. :pr:`12747`

@@ -1,0 +1,3 @@
+- The docstring of ``UnobservedComponents`` notes that the log-likelihood can
+  have several local maxima, in particular with a cycle, and suggests other
+  starting values. :pr:`12762`

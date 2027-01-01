@@ -4,4 +4,5 @@
   ``TypeError`` from ``model_kw`` or ``fit_kw``, such as one for a mistyped
   keyword, is raised instead of making every fit fail, and ``start_params`` in
   ``fit_kw`` now works. ``ic`` accepts only ``"aic"``, ``"aicc"``, ``"bic"`` and
-  ``"hqic"``, checked before any model is fitted. :pr:`10845`
+  ``"hqic"``, checked before any model is fitted; ``"mse"``, ``"mae"`` and
+  ``"sse"`` are still accepted with a ``FutureWarning``. :pr:`10845`

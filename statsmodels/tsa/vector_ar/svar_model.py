@@ -1066,6 +1066,15 @@ class SVARResults(SVARProcess, VARResults):
 
     _model_type = "SVAR"
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "coefs_exog" not in state:
+            # Pickled by statsmodels 0.15, which did not set the deterministic
+            # terms that the methods of VARResults use
+            self.trend = ("n", "c", "ct", "ctt")[self.k_trend]
+            self.exog = None
+            self.coefs_exog = self.params[: self.k_trend].T
+
     def __init__(
         self,
         endog,

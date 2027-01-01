@@ -1,0 +1,6 @@
+- With the default start parameters, ``MarkovRegression.fit`` and
+  ``MarkovAutoregression.fit`` also run the optimizer from start values
+  computed from regimes of equal size, and return the result with the larger
+  log-likelihood. Before, they often converged far below the maximum without a
+  warning. Where the estimates change, the regimes can be in another order.
+  :pr:`12809`

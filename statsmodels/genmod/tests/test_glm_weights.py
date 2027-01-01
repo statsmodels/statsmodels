@@ -175,7 +175,10 @@ class CheckWeight:
 
     def test_getprediction(self):
         pred = self.res1.get_prediction()
-        assert_allclose(pred.linpred.se_mean, pred.linpred.se_mean, rtol=1e-10)
+        exog = self.res1.model.exog
+        cov_params = np.asarray(self.res1.cov_params())
+        se = np.sqrt(np.einsum("ij,jk,ik->i", exog, cov_params, exog))
+        assert_allclose(pred.linpred.se_mean, se, rtol=1e-10)
 
 
 class TestGlmPoissonPlain(CheckWeight):
@@ -293,11 +296,9 @@ class TestGlmPoissonAwHC(CheckWeight):
         nobs = len(cpunish_data.endog)
         aweights = fweights / wsum * nobs
 
-        # This is really close when corr_fact = (wsum - 1.) / wsum, but to
-        # avoid having loosen precision of the assert_allclose, I'm doing this
-        # manually. Its *possible* lowering the IRLS convergence criterion
-        # in stata and here will make this less sketchy.
-        cls.corr_fact = np.sqrt((wsum - 1.0) / wsum) * 0.98518473599905609
+        # Stata multiplies the robust covariance by nobs / (nobs - 1), where
+        # nobs is the number of rows for aweights
+        cls.corr_fact = np.sqrt((nobs - 1.0) / nobs)
         mod = GLM(
             cpunish_data.endog,
             cpunish_data.exog,

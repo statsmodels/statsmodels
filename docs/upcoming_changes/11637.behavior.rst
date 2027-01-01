@@ -5,4 +5,7 @@
   broadcasting error. This applies to ``predict`` with
   ``which="precision"``, ``"linear-precision"`` or ``"var"``,
   ``get_prediction`` of these statistics, ``get_distribution_params`` and
-  ``get_distribution``. :pr:`11637`
+  ``get_distribution``. If the model's ``exog_precision`` is a column of ones,
+  these predictions are made with a column of ones, one row for each row of
+  ``exog``, with a ``FutureWarning``, and will raise a ``ValueError`` in
+  statsmodels 0.18. :pr:`11637`

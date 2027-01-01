@@ -177,6 +177,12 @@ class Family:
 
            `mu` is converted to an array, so a Series gives an ndarray.
 
+        .. deprecated:: 0.16.0
+
+           `mu` of None, for the identity link and a constant variance, gives
+           the weight 1 with a ``FutureWarning``. It will raise a
+           ``TypeError`` after statsmodels 0.18 is released.
+
         Parameters
         ----------
         mu : array_like
@@ -193,6 +199,20 @@ class Family:
 
            w = 1 / (g'(\mu)^2  * Var(\mu))
         """
+        # the weights do not depend on mu
+        if (
+            mu is None
+            and isinstance(self.link, L.Identity)
+            and self.variance is V.constant
+        ):
+            warnings.warn(
+                "Passing mu=None to weights is deprecated and will raise a "
+                "TypeError in statsmodels 0.18. The weight, which does not "
+                "depend on mu, is 1. Pass the mean as mu.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            return np.float64(1.0)
         mu = array_like(mu, "mu", dtype=None, mindim=0)
         return 1.0 / (self.link.deriv(mu) ** 2 * self.variance(mu))
 

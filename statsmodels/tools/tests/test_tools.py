@@ -105,13 +105,34 @@ class TestTools:
         "data",
         [
             pytest.param(np.full(3, 2.0), id="constant-ndarray"),
-            pytest.param(np.arange(3.0), id="ndarray"),
             pytest.param(pd.Series(np.arange(3.0)), id="series"),
         ],
     )
-    def test_add_constant_has_constant_invalid(self, data):
-        with pytest.raises(ValueError, match="has_constant must be one of"):
-            tools.add_constant(data, has_constant="bad")
+    @pytest.mark.parametrize(
+        "has_constant, error",
+        [("bad", ValueError), (None, TypeError), (True, TypeError)],
+    )
+    def test_add_constant_has_constant_invalid(self, data, has_constant, error):
+        with pytest.raises(error, match="has_constant must be"):
+            tools.add_constant(data, has_constant=has_constant)
+
+    @pytest.mark.parametrize("data", [np.arange(3.0), np.eye(3), [[0.0], [1.0]]])
+    @pytest.mark.parametrize(
+        "has_constant, error",
+        [
+            ("bad", "ValueError"),
+            (None, "TypeError"),
+            (True, "TypeError"),
+            (False, "TypeError"),
+        ],
+    )
+    def test_add_constant_has_constant_no_effect(self, data, has_constant, error):
+        # without a constant column, has_constant does not change the result
+        match = f"has_constant=.* is deprecated and will raise a {error}"
+        with pytest.warns(FutureWarning, match=match) as record:
+            result = tools.add_constant(data, has_constant=has_constant)
+        assert record[0].filename == __file__
+        assert_equal(result, tools.add_constant(data, has_constant="add"))
 
     def test_add_constant_series(self):
         s = pd.Series([1.0, 2.0, 3.0])

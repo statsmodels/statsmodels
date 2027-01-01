@@ -626,6 +626,19 @@ def test_basinhopping_rng_helper():
         _basinhopping_rng(seed=1, rng=1)
 
 
+@pytest.mark.singleton_randomstate
+@pytest.mark.thread_unsafe(reason="Uses the global random state")
+def test_basinhopping_seed_np_random_deprecated():
+    # the numpy.random module is the global RandomState, as without seed
+    np.random.seed(2345)
+    xopt, steps = _basinhopping_steps()
+    np.random.seed(2345)
+    with pytest.warns(FutureWarning, match="seed=np.random is deprecated"):
+        xopt_module, steps_module = _basinhopping_steps(seed=np.random)
+    assert_allclose(steps_module, steps, rtol=1e-12)
+    assert_allclose(xopt_module, xopt, rtol=1e-12)
+
+
 @pytest.mark.parametrize("method", ["nm", "bfgs", "powell", "cg"])
 def test_generic_fit_retall(method):
     # GenericLikelihoodModel.fit did not pass retall to the solver

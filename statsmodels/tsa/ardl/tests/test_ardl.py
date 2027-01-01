@@ -1,6 +1,8 @@
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 from itertools import combinations
+import json
+from pathlib import Path
 from typing import NamedTuple
 import warnings
 
@@ -31,6 +33,12 @@ from statsmodels.tsa.ardl.model import (
 from statsmodels.tsa.deterministic import DeterministicProcess, Seasonality
 
 dane_data = danish_data.load_pandas().data
+
+RESULTS_PATH = Path(__file__).resolve().parents[2] / "tests" / "results"
+# R 4.6.2, see tsa/tests/results/generate_results_ardl.R
+R_ARDL = json.loads((RESULTS_PATH / "results_ardl_r.json").read_text())
+# gretl 2023c, see tsa/tests/results/generate_results_ar_forecasts.inp
+GRETL_FORECASTS = pd.read_csv(RESULTS_PATH / "results_ar_forecasts_gretl.csv")
 
 
 class Dataset(NamedTuple):
@@ -251,11 +259,10 @@ def test_ardl_order_keys_exceptions(data):
     "build",
     [
         lambda y, x: ARDL(y, 2, x, 2),
-        lambda y, x: ARDL(y, 2, x, None),
         lambda y, x: UECM(y, 2, x, 2),
         lambda y, x: ardl_select_order(y, 2, x, 2),
     ],
-    ids=["ARDL", "ARDL-order-None", "UECM", "ardl_select_order"],
+    ids=["ARDL", "UECM", "ardl_select_order"],
 )
 def test_ardl_duplicate_exog_names(build):
     # The columns are selected by name, so that a duplicated name selected all
@@ -3123,7 +3130,7 @@ def test_uecm_predict_replacement_errors():
     x = pd.DataFrame(rng.standard_normal((nobs, 2)), columns=["a", "b"])
     res = UECM(y, 2, x, 2, fixed=rng.standard_normal((nobs, 1))).fit()
     with pytest.raises(TypeError, match="exog must be a DataFrame"):
-        res.predict(exog=np.asarray(x))
+        res.predict(exog=np.asarray(x)[:-2])
     with pytest.raises(ValueError, match="exog must have the same columns"):
         res.predict(exog=x.rename(columns={"b": "c"}))
     with pytest.raises(ValueError, match="exog must have the same shape"):
@@ -3133,6 +3140,37 @@ def test_uecm_predict_replacement_errors():
     res = UECM(y, 2, np.asarray(x), 2).fit()
     with pytest.raises(ValueError, match="exog must have the same shape"):
         res.predict(exog=np.asarray(x)[:, :1])
+
+
+@pytest.mark.parametrize("scale", [1.0, 2.0], ids=["same", "other"])
+@pytest.mark.parametrize(
+    "form, match",
+    [
+        ("array", "Passing an array as exog"),
+        ("extra-column", "columns that are not in the original exog"),
+    ],
+)
+def test_uecm_predict_exog_deprecated(form, match, scale):
+    # An array replaces a DataFrame by position, and columns that the original
+    # exog does not have are ignored. The DataFrame with the original columns,
+    # whose prediction test_uecm_predict_replacement_exog checks, is the
+    # reference
+    rng = np.random.default_rng(20261130)
+    nobs = 50
+    y = np.cumsum(rng.standard_normal(nobs))
+    x = pd.DataFrame(rng.standard_normal((nobs, 2)), columns=["a", "b"])
+    res = UECM(y, 2, x, 2).fit()
+    expected = res.predict(exog=x * scale)
+    if form == "array":
+        exog = np.asarray(x) * scale
+    else:
+        exog = (x * scale).assign(c="text")[["c", "b", "a"]]
+    with pytest.warns(FutureWarning, match=match):
+        pred = res.predict(exog=exog)
+    assert_allclose(pred, expected, rtol=1e-12)
+    with pytest.warns(FutureWarning, match=match):
+        predicted_mean = res.get_prediction(exog=exog).predicted_mean
+    assert_allclose(predicted_mean, expected, rtol=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -3315,15 +3353,72 @@ def test_ardl_order_int_like(order):
     assert_allclose(res.params, expected.params, rtol=1e-12)
 
 
-@pytest.mark.parametrize("value", [True, np.True_], ids=["True", "np.True_"])
 @pytest.mark.parametrize("form", ["scalar", "sequence", "dict"])
-def test_ardl_order_bool(value, form):
-    # A bool is not an order: True was an order of 1, also in a sequence or
-    # as a value of a dict
+def test_ardl_order_numpy_bool(form):
+    # A NumPy bool is not an order, also in a sequence or as a value of a dict
     y, x = _int_like_ardl_data()
+    value = np.True_
     order = {"scalar": value, "sequence": [0, value], "dict": {0: value, 1: 1}}
     with pytest.raises(TypeError):
         ARDL(y, 1, x, order[form])
+
+
+@pytest.mark.parametrize(
+    "order, as_int",
+    [
+        (True, 1),
+        (False, 0),
+        ([False, True], [0, 1]),
+        ((0, True), (0, 1)),
+        ({0: True, 1: 2}, {0: 1, 1: 2}),
+        ({0: [True], 1: None}, {0: [1], 1: None}),
+    ],
+    ids=["True", "False", "list", "tuple", "dict", "dict-list"],
+)
+def test_ardl_order_bool_deprecated(order, as_int):
+    # A Python bool is still used as the order 0 or 1
+    y, x = _int_like_ardl_data()
+    expected = ARDL(y, 1, x, as_int).fit()
+    with pytest.warns(FutureWarning, match="A bool in order is deprecated"):
+        res = ARDL(y, 1, x, order).fit()
+    assert res.model.dl_lags == expected.model.dl_lags
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
+def test_ardl_duplicate_exog_names_unused():
+    # With order None no column of exog is selected, so that duplicated names
+    # do not change the model, which is the AR model
+    rng = np.random.default_rng(20261129)
+    y = rng.standard_normal(50).cumsum()
+    x = pd.DataFrame(rng.standard_normal((50, 2)), columns=["a", "a"])
+    expected = ARDL(y, 1, order=None).fit()
+    with pytest.warns(FutureWarning, match="duplicated column names"):
+        res = ARDL(y, 1, x, order=None).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
+@pytest.mark.parametrize("seasonal", [False, True])
+@pytest.mark.parametrize("trend, case", [("c", 2), ("c", 3), ("ct", 4), ("ct", 5)])
+def test_bounds_test_deterministic_trend_deprecated(trend, case, seasonal):
+    # A process that holds only the constant and trend is replaced by the terms
+    # of case, so that the test is that of the model created with trend
+    data = _bounds_fixed_data()
+    det = DeterministicProcess(data.index, constant=True, order=int(trend == "ct"))
+    args = data["y"], 2, data[["x1", "x2"]], {"x1": 2, "x2": 1}
+    expected = UECM(*args, trend=trend).fit().bounds_test(case)
+    if seasonal:
+        # seasonal is ignored with deterministic, also by the test
+        with pytest.warns(SpecificationWarning, match="When using deterministic"):
+            mod = UECM(
+                *args, trend="n", seasonal=True, period=4, deterministic=det
+            )
+    else:
+        mod = UECM(*args, trend="n", deterministic=det)
+    res = mod.fit()
+    with pytest.warns(FutureWarning, match="constructed using deterministic"):
+        stat = res.bounds_test(case)
+    assert_allclose(stat.statistic, expected.statistic, rtol=1e-10)
+    assert_allclose(stat.pvalue, expected.pvalue, rtol=1e-8)
 
 
 @pytest.mark.parametrize(
@@ -3368,22 +3463,36 @@ def test_uecm_lags_order_int_like(lags, order):
     assert_allclose(np.asarray(res.params), expected, rtol=1e-10)
 
 
-@pytest.mark.parametrize("value", [True, np.True_], ids=["True", "np.True_"])
 @pytest.mark.parametrize(
-    "arg, match",
+    "value, arg, match",
     [
-        ("lags", "lags must be an integer or None"),
-        ("order", "order must be None"),
-        ("dict", "order values must be"),
+        (True, "lags", "lags must be an integer or None"),
+        (np.True_, "lags", "lags must be an integer or None"),
+        (np.True_, "order", "order must be None"),
+        (np.True_, "dict", "order values must be"),
     ],
 )
 def test_uecm_lags_order_bool(value, arg, match):
-    # A bool is neither lags nor an order: True was an order of 1
+    # A bool is not a number of lags, and a NumPy bool is not an order
     y, x = _contract_uecm_data()
     lags = value if arg == "lags" else 2
     order = {"lags": 2, "order": value, "dict": {0: value, 1: 2}}[arg]
     with pytest.raises(TypeError, match=match):
         UECM(y, lags, x, order)
+
+
+@pytest.mark.parametrize(
+    "order, as_int",
+    [(True, 1), ({0: True, 1: 2}, {0: 1, 1: 2})],
+    ids=["True", "dict"],
+)
+def test_uecm_order_bool_deprecated(order, as_int):
+    # A Python bool is still used as the order 1
+    y, x = _contract_uecm_data()
+    expected = UECM(y, 2, x, as_int).fit()
+    with pytest.warns(FutureWarning, match="A bool in order is deprecated"):
+        res = UECM(y, 2, x, order).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -3536,6 +3645,25 @@ def test_exog_oos_labels(call, rows):
     assert_allclose(actual, positional, rtol=1e-12)
 
 
+@pytest.mark.parametrize("model", [ARDL, UECM])
+def test_normalized_cov_params(model):
+    # normalized_cov_params was 1.0, the default of scale
+    endog, exog = dane_data.lrm, dane_data[["lry", "ibo", "ide"]]
+    res = model(endog, 3, exog, 3).fit()
+    normalized = res.normalized_cov_params
+    names = res.params.index
+    assert normalized.shape == (len(names), len(names))
+    assert_index_equal(normalized.index, names)
+    assert_index_equal(normalized.columns, names)
+    # the nonrobust covariance is normalized_cov_params times ssr / df_resid
+    resid = res.resid.dropna()
+    scale = resid @ resid / (len(resid) - len(names))
+    assert_allclose(res.cov_params(), normalized * scale, rtol=1e-8)
+
+    applied = res.apply(endog.iloc[:40], exog.iloc[:40])
+    assert_allclose(applied.normalized_cov_params, normalized)
+
+
 @pytest.mark.parametrize("trend", ["n", "c", "ct"])
 @pytest.mark.parametrize("lags", [None, 0, 1, 2, 4])
 @pytest.mark.parametrize("seasonal", [False, True])
@@ -3554,3 +3682,193 @@ def test_uecm_roots(lags, trend, seasonal):
     assert res.roots.shape == (max(lags or 0, 1),)
     assert_allclose(res.roots[order], ardl.roots[ardl_order], rtol=1e-7)
     assert_allclose(res.arfreq[order], ardl.arfreq[ardl_order], rtol=1e-7)
+
+
+DANE_EXOG = dane_data[["lry", "ibo", "ide"]]
+R_LAGS_ORDER = {"lags": 3, "order": {"lry": 1, "ibo": 3, "ide": 2}}
+R_SPECS = {
+    "n": {**R_LAGS_ORDER, "trend": "n"},
+    "c": R_LAGS_ORDER,
+    "ct": {**R_LAGS_ORDER, "trend": "ct"},
+    "fixed_seasonal": {
+        **R_LAGS_ORDER,
+        "seasonal": True,
+        "fixed": dane_data[["lpy"]],
+    },
+    "causal": {
+        "lags": 2,
+        "order": {"lry": 2, "ibo": 3, "ide": 1},
+        "causal": True,
+    },
+    "ctt": {"lags": 2, "order": {"lry": 2, "ibo": 1, "ide": 1}, "trend": "ctt"},
+}
+
+
+def _in_sample(spec, nobs):
+    return {k: v.iloc[:nobs] if k == "fixed" else v for k, v in spec.items()}
+
+
+@pytest.mark.parametrize("name", list(R_SPECS))
+def test_ardl_estimates_r(name):
+    # R packages ARDL and dynlm
+    expected = R_ARDL["ardl"][name]
+    mod = ARDL(dane_data.lrm, exog=DANE_EXOG, **R_SPECS[name])
+    res = mod.fit()
+    names = res.params.index
+    assert set(names) == set(expected["params"])
+
+    def ref(key):
+        return pd.Series(expected[key])[names]
+
+    assert_allclose(res.params, ref("params"), rtol=1e-8)
+    assert_allclose(res.bse, ref("bse"), rtol=1e-8)
+    assert_allclose(res.pvalues, ref("pvalues"), rtol=1e-8)
+    conf_int = np.column_stack([ref("lower"), ref("upper")])
+    assert_allclose(res.conf_int(), conf_int, rtol=1e-8)
+    res_hc1 = mod.fit(cov_type="HC1")
+    assert_allclose(res_hc1.bse, ref("bse_hc1"), rtol=1e-8)
+    # use_t=False divides the sum of squared residuals by nobs, R by df_resid
+    scale = np.sqrt(res.df_resid / res.nobs)
+    assert_allclose(mod.fit(use_t=False).bse, ref("bse") * scale, rtol=1e-8)
+    for stat in ("llf", "aic", "bic", "hqic"):
+        assert_allclose(getattr(res, stat), expected[stat], rtol=1e-10)
+    assert_allclose(np.sort(np.abs(res.roots)), expected["roots_abs"], rtol=1e-8)
+
+
+@pytest.mark.parametrize("name", list(R_ARDL["forecast"]))
+def test_ardl_forecast_r(name):
+    # predict in the R package ARDL
+    spec = _in_sample(R_SPECS[name], 50)
+    res = ARDL(dane_data.lrm.iloc[:50], exog=DANE_EXOG.iloc[:50], **spec).fit()
+    oos = {"exog": DANE_EXOG.iloc[50:]}
+    if "fixed" in spec:
+        oos["fixed"] = dane_data[["lpy"]].iloc[50:]
+    assert_allclose(res.forecast(5, **oos), R_ARDL["forecast"][name], rtol=1e-10)
+
+
+@pytest.mark.parametrize("name", ["ardl", "ardl_seasonal_fixed"])
+def test_ardl_get_prediction_gretl(name):
+    if name == "ardl":
+        spec = R_LAGS_ORDER
+        oos = {}
+    else:
+        spec = {
+            "lags": 2,
+            "order": {"lry": 2, "ibo": 0, "ide": 1},
+            "trend": "ct",
+            "seasonal": True,
+            "fixed": dane_data[["lpy"]].iloc[:45],
+        }
+        oos = {"fixed_oos": dane_data[["lpy"]].iloc[45:]}
+    ref = GRETL_FORECASTS[GRETL_FORECASTS.model == name]
+    res = ARDL(dane_data.lrm.iloc[:45], exog=DANE_EXOG.iloc[:45], **spec).fit()
+    pred = res.get_prediction(45, 54, exog_oos=DANE_EXOG.iloc[45:], **oos)
+    assert_allclose(pred.predicted_mean, ref["mean"], rtol=1e-9)
+    # gretl divides the sum of squared residuals by nobs - k, statsmodels by nobs
+    se = ref["se"] * np.sqrt((ref["nobs"] - ref["k"]) / ref["nobs"])
+    assert_allclose(pred.se_mean, se, rtol=1e-8)
+    q = stats.norm.ppf(0.975)
+    conf_int = np.column_stack([ref["mean"] - q * se, ref["mean"] + q * se])
+    assert_allclose(pred.conf_int(), conf_int, rtol=1e-9)
+
+
+@pytest.mark.parametrize("trend", ["n", "c", "ct"])
+def test_uecm_long_run_r(trend):
+    # uecm, multipliers and coint_eq in the R package ARDL
+    mod = UECM(dane_data.lrm, exog=DANE_EXOG, trend=trend, **R_LAGS_ORDER)
+    res = mod.fit()
+    uecm = R_ARDL["uecm"][trend]
+    assert set(res.params.index) == set(uecm["params"])
+    names = res.params.index
+    assert_allclose(res.params, pd.Series(uecm["params"])[names], rtol=1e-8)
+    assert_allclose(res.bse, pd.Series(uecm["bse"])[names], rtol=1e-8)
+
+    expected = R_ARDL["lr"][trend]
+    # ci_params are the coefficients of y - x b, so that all terms except y have
+    # the opposite sign to the long-run multipliers b
+    ndet = len(trend.replace("n", ""))
+    assert_allclose(res.ci_params.iloc[ndet], 1.0)
+    assert_allclose(res.ci_bse.iloc[ndet], 0.0)
+    loc = np.r_[:ndet, ndet + 1 : ndet + 4]
+    assert_allclose(-res.ci_params.iloc[loc], expected["estimate"], rtol=1e-8)
+    assert_allclose(res.ci_bse.iloc[loc], expected["bse"], rtol=1e-8)
+    assert_allclose(-res.ci_tvalues.iloc[loc], expected["tvalues"], rtol=1e-8)
+    cov = np.asarray(res.ci_cov_params())[np.ix_(loc, loc)]
+    assert_allclose(cov, expected["cov"], rtol=1e-8)
+    # the change of sign also swaps the limits
+    conf_int = -np.asarray(res.ci_conf_int())[loc, ::-1]
+    assert_allclose(conf_int, expected["conf_int_t"], rtol=1e-8)
+    conf_int = -np.asarray(mod.fit(use_t=False).ci_conf_int())[loc, ::-1]
+    assert_allclose(conf_int, expected["conf_int_z"], rtol=1e-8)
+    res_hc1 = mod.fit(cov_type="HC1")
+    assert_allclose(res_hc1.ci_bse.iloc[loc], expected["bse_hc1"], rtol=1e-8)
+
+    resids = dane_data.lrm - expected["coint_eq"]
+    if trend == "ct":
+        # R leaves the constant out of the long-run relation if there is a trend
+        resids -= expected["estimate"][0]
+    assert_allclose(res.ci_resids, resids, atol=1e-10)
+
+
+@pytest.mark.parametrize("cov_type", ["HC0", "HC3", "HAC"])
+@pytest.mark.parametrize("case", [1, 2, 3, 4, 5])
+def test_bounds_test_robust_r(case, cov_type):
+    # bounds_f_test in the R package ARDL with vcovHC and NeweyWest (sandwich)
+    res = UECM(dane_data.lrm, exog=DANE_EXOG, **R_LAGS_ORDER).fit()
+    cov_kwds = {"maxlags": 4} if cov_type == "HAC" else None
+    stat = res.bounds_test(case, cov_type=cov_type, cov_kwds=cov_kwds).statistic
+    expected = R_ARDL["bounds_robust"][str(case)][cov_type]
+    assert_allclose(stat, expected, rtol=1e-7)
+
+
+def test_bounds_test_tables():
+    # All tables, k = 1, ..., 10 and cases 1 to 5, against those of Pesaran, Shin
+    # and Smith (2001) and those simulated for the R package ARDL. Both use 40,000
+    # replications, which limits the agreement (0.14 at most, for the 1% values).
+    from statsmodels.tsa.ardl import pss_critical_values
+
+    ref = pd.read_csv(RESULTS_PATH / "results_ardl_bounds_r.csv")
+    assert ref.shape[0] == 200
+    percentiles = pss_critical_values.crit_percentiles
+    for row in ref.itertuples():
+        for i1, name in ((False, "lower"), (True, "upper")):
+            pvalue = ardl_model._pss_pvalue(getattr(row, name), row.k, row.case, i1)
+            # simulation error of the p-value of a critical value
+            se = np.sqrt(row.alpha * (1 - row.alpha) / 40_000)
+            assert_allclose(pvalue, row.alpha, atol=3 * se)
+            if row.alpha == 0.025:
+                continue  # not in the tables of statsmodels
+            crit_vals = pss_critical_values.crit_vals[(row.k, row.case, i1)]
+            crit_val = crit_vals[percentiles.index(round(100 * (1 - row.alpha)))]
+            assert_allclose(crit_val, getattr(row, name), rtol=0.025)
+            assert_allclose(crit_val, getattr(row, f"pss_{name}"), rtol=0.025)
+
+
+@pytest.mark.parametrize("case", [1, 2, 3, 4, 5])
+def test_bounds_test_simulation_r(case):
+    # f_bounds_sim (exact=TRUE) in the R package ARDL for k = 3 and 52 observations
+    res = UECM(dane_data.lrm, exog=DANE_EXOG, **R_LAGS_ORDER).fit()
+    bounds = res.bounds_test(case, asymptotic=False, nsim=40_000, rng=0)
+    expected = R_ARDL["exact"][case - 1]
+    # Both are simulated with 40,000 replications
+    for name in ("lower", "upper"):
+        crit_vals = bounds.critical_values[name].loc[[90.0, 95.0, 99.0]]
+        assert_allclose(crit_vals.iloc[:2], expected[name][:2], rtol=0.025)
+        assert_allclose(crit_vals.iloc[2], expected[name][2], rtol=0.05)
+
+
+@pytest.mark.parametrize("ic", ["aic", "bic"])
+def test_ardl_select_order_r(ic):
+    # auto_ardl(grid=TRUE) in the R package ARDL, the 20 best models. They
+    # include at least one lag of y and lag 0 of every regressor, so that the
+    # models without a regressor, which statsmodels also considers, are missing.
+    res = ardl_select_order(dane_data.lrm, 3, DANE_EXOG, 3, ic=ic)
+    actual = [
+        (value, [key[0], *key[1].values()])
+        for value, key in getattr(res, ic).items()
+    ]
+    # an order of None leaves the variable out
+    in_r = [item for item in actual if item[1][0] and None not in item[1]][:20]
+    expected = R_ARDL["select"][ic]
+    assert_allclose([item[0] for item in in_r], expected["value"], rtol=1e-10)
+    assert [item[1] for item in in_r] == expected["order"]
