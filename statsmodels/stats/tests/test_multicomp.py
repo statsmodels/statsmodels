@@ -32,6 +32,7 @@ from statsmodels.stats.multicomp import (
     MultiComparison,
     TukeyHSDResults,
     pairwise_tukeyhsd,
+    pairwise_tukeyhsd_from_stats,
     tukeyhsd,
 )
 from statsmodels.stats.weightstats import CompareMeans
@@ -1595,3 +1596,115 @@ def test_tukeyhsd_small_integer_means(dtype):
     assert_allclose(res[2], [100 - first, 50 - first, -50], rtol=1e-15)
     assert_allclose(res[4], expected[4], rtol=1e-14)
     assert_equal(res[1], expected[1])
+
+
+@pytest.fixture(scope="module")
+def unbalanced_stats():
+    # unequal sample sizes and variances
+    rng = np.random.default_rng(4570)
+    nobs = [8, 15, 11, 20]
+    groups = np.repeat(["a", "b", "c", "d"], nobs)
+    endog = rng.normal(np.repeat([1, 1.5, 3, 2], nobs), np.repeat([1, 2, 1, 0.5], nobs))
+    table = pd.Series(endog).groupby(groups).agg(["mean", "var", "count"])
+    return endog, groups, table
+
+
+@pytest.mark.parametrize("use_var", ["equal", "unequal"])
+def test_tukeyhsd_from_stats(unbalanced_stats, use_var):
+    # GH 4570, same results as with the data
+    endog, groups, table = unbalanced_stats
+    res1 = pairwise_tukeyhsd_from_stats(
+        table["mean"], table["var"], table["count"], alpha=0.1, use_var=use_var
+    )
+    res2 = pairwise_tukeyhsd(endog, groups, alpha=0.1, use_var=use_var)
+    assert isinstance(res1, TukeyHSDResults)
+    for name in ["meandiffs", "std_pairs", "confint", "pvalues", "q_crit", "df_total"]:
+        assert_allclose(getattr(res1, name), getattr(res2, name), rtol=1e-9)
+    assert_allclose(res1.variance, res2.variance, rtol=1e-12)
+    assert_equal(res1.reject, res2.reject)
+    assert 0 < res1.reject.sum() < 6
+    assert res1.alpha == 0.1
+    assert res1.df_total_hsd == res2.df_total_hsd
+    assert str(res1.summary()) == str(res2.summary())
+    pd.testing.assert_frame_equal(res1.summary_frame(), res2.summary_frame())
+    assert res1.data is None
+    assert res1.groups is None
+
+
+def test_tukeyhsd_from_stats_r():
+    # the R results of TestTuckeyHSD2s, TukeyHSD of an unbalanced sample
+    data = pd.DataFrame(dta2[3:29])
+    table = data.groupby("Treatment")["StressReduction"].agg(["mean", "var", "count"])
+    res = pairwise_tukeyhsd_from_stats(
+        table["mean"], table["var"], table["count"], alpha=0.01
+    )
+    assert_allclose(res.pvalues, [0.002837638, 0.150456, 0.1266072], rtol=1e-4)
+    confint = [[0.2658549, 3.511923], [-0.5908785, 2.368656], [-2.587133, 0.5871331]]
+    assert_allclose(res.confint, confint, rtol=1e-4)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("use_var", ["equal", "unequal"])
+def test_tukeyhsd_from_stats_plot(close_figures, unbalanced_stats, use_var):
+    endog, groups, table = unbalanced_stats
+    res1 = pairwise_tukeyhsd_from_stats(
+        table["mean"], table["var"], table["count"], use_var=use_var
+    )
+    res2 = pairwise_tukeyhsd(endog, groups, use_var=use_var)
+    fig = res1.plot_simultaneous(comparison_name="c")
+    res2.plot_simultaneous()
+    assert_allclose(res1.halfwidths, res2.halfwidths, rtol=1e-9)
+    labels = [label.get_text() for label in fig.axes[0].get_yticklabels()]
+    assert labels == ["", "a", "b", "c", "d", ""]
+
+
+def test_tukeyhsd_from_stats_inputs():
+    means, variances = [3, 1, 2], [1.5, 1, 2]
+    res = pairwise_tukeyhsd_from_stats(means, variances, 10)
+    # the order of the groups is kept
+    assert_equal(res.groupsunique, [0, 1, 2])
+    assert_allclose(res.meandiffs, [-2, -1, 1])
+    assert_allclose(res.variance, 1.5)
+    res2 = pairwise_tukeyhsd_from_stats(
+        means, variances, [10] * 3, group_names=["x", "b", "a"]
+    )
+    assert_allclose(res2.pvalues, res.pvalues)
+    assert res2.summary_frame()["group_c"].tolist() == ["x", "x", "b"]
+
+    # pandas inputs are matched by label
+    index = ["x", "b", "a"]
+    res3 = pairwise_tukeyhsd_from_stats(
+        pd.Series(means, index=index),
+        pd.Series(variances, index=index)[::-1],
+        pd.Series([5, 10, 15], index=index).sort_index(),
+        use_var="unequal",
+    )
+    res4 = pairwise_tukeyhsd_from_stats(
+        means, variances, [5, 10, 15], use_var="unequal"
+    )
+    assert res3.groupsunique.tolist() == index
+    assert_allclose(res3.pvalues, res4.pvalues)
+
+
+@pytest.mark.parametrize(
+    "kwds, match",
+    [
+        ({"means": [1], "variances": [1], "nobs": 5}, "2 or more groups"),
+        ({"means": [1, np.nan, 2]}, "means must be finite"),
+        ({"variances": [1, -1, 2]}, "variances must be non-negative"),
+        ({"variances": [1, np.nan, 2]}, "variances must be non-negative"),
+        ({"variances": [1, 2]}, "variances"),
+        ({"nobs": [5, 5]}, "nobs"),
+        ({"nobs": [5, 1, 5]}, "nobs must be at least 2"),
+        ({"nobs": [5, np.inf, 5]}, "nobs must be at least 2"),
+        ({"group_names": ["a", "b"]}, "one name for each of the 3 groups"),
+        ({"group_names": ["a", "b", "a"]}, "group_names must be unique"),
+        ({"alpha": 1}, "alpha must be in the range"),
+        ({"use_var": "pooled"}, "use_var"),
+    ],
+)
+def test_tukeyhsd_from_stats_invalid(kwds, match):
+    kwds = {"means": [1, 2, 3], "variances": [1, 1, 1], "nobs": 5, **kwds}
+    with pytest.raises(ValueError, match=match):
+        pairwise_tukeyhsd_from_stats(**kwds)
