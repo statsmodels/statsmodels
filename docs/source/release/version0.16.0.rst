@@ -1664,12 +1664,19 @@ Confidence level and significance
   ``confint_proportions_2indep``, the ``Table2x2`` confidence intervals,
   ``confint_poisson``, ``tolerance_int_poisson``,
   ``confint_quantile_poisson``, ``confint_mvmean_fromstats``,
-  ``confint_noncentrality``, ``combine_effects``, ``tukeyhsd``, the
+  ``confint_noncentrality``, ``tukeyhsd``, the
   confidence intervals of ``acf``, ``pacf``, ``ccf`` and ``pccf``,
   ``multipletests`` and ``fdrcorrection_twostage``. ``fdrcorrection`` accepts
   values in (0, 1]. ``signif`` of ``VARResults.test_whiteness`` has to be in
   (0, 1). The p-values that are passed to ``multipletests`` have to be in
-  [0, 1]. :pr:`10391`, :pr:`10433`, :pr:`10392`, :pr:`10403`, :pr:`10380`,
+  [0, 1], where values above 1 by rounding error are used as 1. Where
+  0.15.0 gave the limit of the procedure, ``alpha`` equal to 0 in
+  ``fdrcorrection`` and 1 in ``confint_mvmean_fromstats`` and
+  ``confint_noncentrality`` gives a ``FutureWarning`` for now and will raise a
+  ``ValueError`` in statsmodels 0.18. ``combine_effects``, which does not use
+  ``alpha``, ignores an array or a number outside (0, 1) with a
+  ``FutureWarning`` and will raise in statsmodels 0.18. :pr:`10391`,
+  :pr:`10433`, :pr:`10392`, :pr:`10403`, :pr:`10380`,
   :pr:`10397`, :pr:`10399`, :pr:`10379`, :pr:`10413`, :pr:`10384`,
   :pr:`10415`, :pr:`10333`, :pr:`10390`, :pr:`10338`, :pr:`10310`,
   :pr:`10410`
@@ -1721,6 +1728,9 @@ Counts, sample sizes, weights and probabilities
   ``test_cov_diagonal``, ``test_cov_blockdiagonal``, ``test_cov_oneway``,
   ``confint_mvmean_fromstats`` and ``confint_effectsize_oneway``, and
   ``effectsize_oneway`` requires non-negative ``vars_`` and positive ``nobs``.
+  With ``use_var="unequal"``, a sample with ``nobs`` equal to 0, which has no
+  weight, gives a ``FutureWarning`` for now and will raise a ``ValueError`` in
+  statsmodels 0.18.
   :pr:`10423`, :pr:`10433`, :pr:`10408`, :pr:`10356`
 - The variances in ``combine_effects``, the diagonal of ``cov`` in
   ``cov2corr`` and the standard deviations in ``corr2cov`` have to be
@@ -1736,7 +1746,9 @@ Intervals, tuning parameters and shapes
   ``power_binom_tost``, ``power_ztost_prop``, ``tost_poisson_2indep``,
   ``nonequivalence_poisson_2indep`` and the Poisson and negative binomial
   equivalence power functions. ``equiv_margin`` of ``equivalence_oneway`` has
-  to be positive and ``p_alt`` of ``power_binom_tost`` and
+  to be positive, where a negative margin with ``margin_type="wellek"``, which
+  is squared, gives a ``FutureWarning`` for now and will raise a ``ValueError``
+  in statsmodels 0.18. ``p_alt`` of ``power_binom_tost`` and
   ``power_ztost_prop`` has to be in [0, 1]. :pr:`10334`, :pr:`10382`,
   :pr:`10406`, :pr:`10411`, :pr:`10421`, :pr:`10420`
 - ``c`` of ``mad`` and ``iqr`` has to be positive, the percentile bands of
@@ -1749,7 +1761,9 @@ Intervals, tuning parameters and shapes
   non-negative, ``degree`` of ``reset_ramsey`` has to be at least 2,
   ``exog_idx`` of ``variance_inflation_factor`` and ``axis`` of
   ``omni_normtest`` are checked, and ``local_fdr`` checks ``deg`` and
-  ``nbins``. :pr:`10396`, :pr:`10341`, :pr:`10344`, :pr:`10343`,
+  ``nbins``. An ``exog_idx`` that is a list with one index is still used, with
+  a ``FutureWarning`` that it will raise a ``TypeError`` in statsmodels 0.18.
+  :pr:`10396`, :pr:`10341`, :pr:`10344`, :pr:`10343`,
   :pr:`10424`, :pr:`10347`, :pr:`10348`
 - ``het_goldfeldquandt`` checks ``split`` and that both subsamples have
   residual degrees of freedom, ``compare_cox`` and ``compare_j`` check that

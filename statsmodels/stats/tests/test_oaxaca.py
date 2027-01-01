@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 from scipy import stats
 
@@ -83,6 +84,33 @@ class TestOaxacaNoSwap:
         np.testing.assert_almost_equal(gap, stata_results_pooled[0], 3)
         np.testing.assert_almost_equal(exp, stata_results_pooled[1], 3)
         np.testing.assert_almost_equal(unexp, stata_results_pooled[2], 3)
+
+
+@pytest.mark.parametrize("pandas", [True, False])
+def test_oaxaca_bifurcate_nan_deprecated(pandas):
+    rs = np.random.default_rng(54321)
+    nobs = 100
+    group = rs.integers(0, 2, size=nobs).astype(float)
+    x = rs.standard_normal(nobs)
+    y = 1 + x + group + rs.standard_normal(nobs)
+    group[[3, 10]] = np.nan
+    keep = ~np.isnan(group)
+    data = pd.DataFrame({"x": x, "group": group})
+    if pandas:
+        full, dropped, endog_, col = data, data[keep], pd.Series(y), "group"
+    else:
+        full, dropped = data.to_numpy(), data.to_numpy()[keep]
+        endog_, col = y, 1
+    with pytest.warns(FutureWarning, match="nan in the bifurcate column"):
+        res = OaxacaBlinder(endog_, full, col, hasconst=False)
+    expected = OaxacaBlinder(endog_[keep], dropped, col, hasconst=False)
+    assert_allclose(res.gap, expected.gap, rtol=1e-12)
+    assert_allclose(res.three_fold().params, expected.three_fold().params)
+    for kind in ["pooled", "neumark", "cotton", "reimers"]:
+        assert_allclose(
+            res.two_fold(two_fold_type=kind).params,
+            expected.two_fold(two_fold_type=kind).params,
+        )
 
 
 @pytest.mark.parametrize("n_groups", [1, 3])

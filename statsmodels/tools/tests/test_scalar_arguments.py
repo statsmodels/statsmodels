@@ -16,7 +16,6 @@ import statsmodels.api as sm
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.nonparametric.kde import KDEUnivariate
 from statsmodels.robust.scale import iqr, mad
-from statsmodels.stats.meta_analysis import combine_effects
 from statsmodels.stats.multitest import (
     fdrcorrection,
     fdrcorrection_twostage,
@@ -57,14 +56,14 @@ FLOAT_CASES = [
     ("glm get_prediction.conf_int", lambda v: GLM_RES.get_prediction(X[:3]).conf_int(alpha=v), 0.1, RANGE),
     ("glm get_prediction.conf_int delta", lambda v: GLM_RES.get_prediction(X[:3]).conf_int(method="delta", alpha=v), 0.1, RANGE),
     ("t_test.conf_int", lambda v: OLS_RES.t_test("x1 = 0").conf_int(alpha=v), 0.1, RANGE),
-    ("combine_effects", lambda v: combine_effects(np.array([0.1, 0.2, 0.3]), np.array([0.01, 0.02, 0.03]), alpha=v), 0.1, RANGE),
     ("multipletests", lambda v: multipletests(PVALS, alpha=v), 0.1, RANGE),
-    ("fdrcorrection", lambda v: fdrcorrection(PVALS, alpha=v), 0.1, [NAN, 0.0, -0.1, 1.5]),
+    # 0 is deprecated and does not raise yet
+    ("fdrcorrection", lambda v: fdrcorrection(PVALS, alpha=v), 0.1, [NAN, -0.1, 1.5]),
     ("fdrcorrection_twostage", lambda v: fdrcorrection_twostage(PVALS, alpha=v), 0.1, RANGE),
-    ("confint_mvmean_fromstats alpha", lambda v: confint_mvmean_fromstats(np.array([1.0, 2.0]), np.eye(2), 50, np.eye(2), alpha=v, ddof=1), 0.1, RANGE),
+    ("confint_mvmean_fromstats alpha", lambda v: confint_mvmean_fromstats(np.array([1.0, 2.0]), np.eye(2), 50, np.eye(2), alpha=v, ddof=1), 0.1, [NAN, 0.0, -0.1, 1.5]),
     ("confint_mvmean_fromstats nobs", lambda v: confint_mvmean_fromstats(np.array([1.0, 2.0]), np.eye(2), v, np.eye(2), ddof=1), 50, POSITIVE),
-    ("confint_noncentrality", lambda v: confint_noncentrality(3.0, (2, 30), alpha=v), 0.1, RANGE),
-    ("confint_effectsize_oneway alpha", lambda v: confint_effectsize_oneway(3.0, (2, 30), alpha=v), 0.1, RANGE),
+    ("confint_noncentrality", lambda v: confint_noncentrality(3.0, (2, 30), alpha=v), 0.1, [NAN, 0.0, -0.1, 1.5]),
+    ("confint_effectsize_oneway alpha", lambda v: confint_effectsize_oneway(3.0, (2, 30), alpha=v), 0.1, [NAN, 0.0, -0.1, 1.5]),
     ("confint_effectsize_oneway nobs", lambda v: confint_effectsize_oneway(3.0, (2, 30), nobs=v), 33, POSITIVE),
     ("multinomial_proportions_confint", lambda v: multinomial_proportions_confint([10, 20, 30], alpha=v), 0.1, RANGE),
     ("proportions_ztest prop_var", lambda v: proportions_ztest(10, 50, value=0.2, prop_var=v), 0.3, [NAN, 1.0, -0.1, 1.5]),
@@ -100,6 +99,11 @@ NOT_BAD = {
     "proportions_ztest prop_var": ("array", "None"),
     "KDEUnivariate.fit bw": ("str",),
     "confint_effectsize_oneway nobs": ("None",),
+    # an array is deprecated for these and does not raise yet
+    "confint_mvmean_fromstats alpha": ("array",),
+    "confint_mvmean_fromstats nobs": ("array",),
+    "confint_noncentrality": ("array",),
+    "confint_effectsize_oneway alpha": ("array",),
 }
 
 
