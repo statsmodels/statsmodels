@@ -1,0 +1,4 @@
+- The EM steps of ``MarkovRegression`` and ``MarkovAutoregression`` estimate
+  the regression coefficients that do not switch together with those that do.
+  Before, models with, for example, ``switching_exog=False`` could stop far
+  below the maximum of the likelihood. :pr:`12801`
