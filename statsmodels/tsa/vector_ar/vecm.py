@@ -23,7 +23,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.tools import pinv_extended
 import statsmodels.tsa.base.tsa_model as tsbase
-from statsmodels.tsa.coint_tables import c_sja, c_sjt
+from statsmodels.tsa.coint_tables import _restricted_crit_vals, c_sja, c_sjt
 from statsmodels.tsa.tsatools import duplication_matrix, lagmat, vec
 from statsmodels.tsa.vector_ar import irf
 from statsmodels.tsa.vector_ar.hypothesis_test_results import (
@@ -51,6 +51,8 @@ from statsmodels.tsa.vector_ar.var_model import (
 _DETERMINISTIC_OPTIONS = (
     "", "n", "nc", "co", "ci", "lo", "li", "coli", "cili", "colo", "cilo"
 )
+# The five cases of Johansen (1995)
+_JOHANSEN_CASES = ("n", "ci", "co", "coli", "colo")
 
 
 def select_order(
@@ -628,7 +630,15 @@ class CointRankResults:
         return self.summary().as_text()
 
 
-def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
+def select_coint_rank(
+    endog,
+    det_order=None,
+    k_ar_diff=1,
+    method="trace",
+    signif=0.05,
+    *,
+    deterministic=None,
+):
     """
     Calculate the cointegration rank of a VECM
 
@@ -636,18 +646,35 @@ def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
     ----------
     endog : array_like (nobs_tot x neqs)
         The data with presample.
-    det_order : {-1, 0, 1}
-        * -1 - no deterministic terms
+    det_order : {-1, 0, 1}, optional
+        * -1 - no deterministic terms, as ``deterministic="n"``
         * 0 - constant outside the cointegration relation, for data that can
-          have a linear trend
+          have a linear trend, as ``deterministic="co"``
         * 1 - the data are detrended before the test (see Notes)
-    k_ar_diff : int, nonnegative
-        Number of lagged differences in the model.
+
+        Either `det_order` or `deterministic` must be given.
+    k_ar_diff : int, nonnegative, optional
+        Number of lagged differences in the model. Default is 1.
     method : {"trace", "maxeig"}, optional
         If ``"trace"``, the trace test statistic is used. If ``"maxeig"``, the
         maximum eigenvalue test statistic is used.
     signif : {0.1, 0.05, 0.01}, optional
         The test's significance level.
+    deterministic : {"n", "ci", "co", "coli", "colo"}, optional
+        * ``"n"`` - no deterministic terms
+        * ``"ci"`` - constant within the cointegration relation, for data
+          without a linear trend
+        * ``"co"`` - constant outside the cointegration relation, for data with
+          a linear trend that the cointegration relations do not have
+        * ``"coli"`` - constant outside and linear trend within the
+          cointegration relation, for data with a linear trend
+        * ``"colo"`` - constant and linear trend outside the cointegration
+          relation, for data with a quadratic trend
+
+        These are the five cases of Johansen (1995), in the notation of
+        :class:`VECM`.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -662,7 +689,7 @@ def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
     Notes
     -----
     With ``det_order=1`` the rank is often too large for data with linear
-    trends. See the Notes of
+    trends. Use ``deterministic="coli"`` for such data. See the Notes of
     :func:`~statsmodels.tsa.vector_ar.vecm.coint_johansen`.
 
     .. versionchanged:: 0.16.0
@@ -673,7 +700,7 @@ def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
     """
     method = string_like(method, "method", options=("trace", "maxeig"), lower=False)
 
-    if det_order not in [-1, 0, 1]:
+    if deterministic is None and det_order not in [None, -1, 0, 1]:
         if is_int_like(det_order) and det_order > 1:
             raise ValueError(
                 "A det_order greather than 1 is not supported."
@@ -687,7 +714,9 @@ def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
         raise ValueError("Please choose a significance level from 0.1, 0.05, or 0.01")
 
     endog = array_like(endog, "endog", dtype=np.floating)
-    coint_result = coint_johansen(endog, det_order, k_ar_diff)
+    coint_result = coint_johansen(
+        endog, det_order, k_ar_diff, deterministic=deterministic
+    )
     test_stat = coint_result.lr1 if method == "trace" else coint_result.lr2
     crit_vals = coint_result.cvt if method == "trace" else coint_result.cvm
     signif_index = possible_signif_values.index(signif)
@@ -709,7 +738,7 @@ def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
     )
 
 
-def coint_johansen(endog, det_order, k_ar_diff):
+def coint_johansen(endog, det_order=None, k_ar_diff=1, *, deterministic=None):
     """
     Johansen cointegration test of the cointegration rank of a VECM
 
@@ -717,13 +746,30 @@ def coint_johansen(endog, det_order, k_ar_diff):
     ----------
     endog : array_like (nobs_tot x neqs)
         Data to test
-    det_order : {-1, 0, 1}
-        * -1 - no deterministic terms
+    det_order : {-1, 0, 1}, optional
+        * -1 - no deterministic terms, as ``deterministic="n"``
         * 0 - constant outside the cointegration relation, for data that can
-          have a linear trend
+          have a linear trend, as ``deterministic="co"``
         * 1 - the data are detrended before the test (see Notes)
-    k_ar_diff : int, nonnegative
-        Number of lagged differences in the model.
+
+        Either `det_order` or `deterministic` must be given.
+    k_ar_diff : int, nonnegative, optional
+        Number of lagged differences in the model. Default is 1.
+    deterministic : {"n", "ci", "co", "coli", "colo"}, optional
+        * ``"n"`` - no deterministic terms
+        * ``"ci"`` - constant within the cointegration relation, for data
+          without a linear trend
+        * ``"co"`` - constant outside the cointegration relation, for data with
+          a linear trend that the cointegration relations do not have
+        * ``"coli"`` - constant outside and linear trend within the
+          cointegration relation, for data with a linear trend
+        * ``"colo"`` - constant and linear trend outside the cointegration
+          relation, for data with a quadratic trend
+
+        These are the five cases of Johansen (1995), in the notation of
+        :class:`VECM`.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -750,7 +796,15 @@ def coint_johansen(endog, det_order, k_ar_diff):
     values are those of ``"colo"``, a trend outside the cointegration relation.
     For data with linear trends the test rejects a true null hypothesis too
     often: in simulations of independent random walks with drift, 20% of the
-    time for two variables and 12% for four, at the 5% level.
+    time for two variables and 12% for four, at the 5% level. Use
+    ``deterministic="coli"`` for such data.
+
+    With `deterministic`, the statistics are the likelihood ratios of the
+    :class:`VECM` with the same `deterministic`. A constant or trend within the
+    cointegration relation is the last column of ``rkt``, and its coefficients
+    are the last row of ``evec``. The critical values of ``"n"``, ``"co"`` and
+    ``"colo"`` are those of MacKinnon, Haug and Michelis (1996). Those of
+    ``"ci"`` and ``"coli"`` were simulated.
 
     The eigenvalues and eigenvectors are computed from a QR decomposition and
     a singular value decomposition using the algorithm of [2]_, which avoids
@@ -773,11 +827,27 @@ def coint_johansen(endog, det_order, k_ar_diff):
     .. [2] Doornik, J. A. and O'Brien, R. J. 2002. Numerically stable
         cointegration analysis. Computational Statistics & Data Analysis,
         40(1), 185-193.
+
+    Examples
+    --------
+    Test for cointegration in data with a linear trend:
+
+    >>> from statsmodels.datasets import danish_data
+    >>> from statsmodels.tsa.vector_ar.vecm import coint_johansen
+    >>> data = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]]
+    >>> res = coint_johansen(data, k_ar_diff=1, deterministic="coli")
+    >>> res.trace_stat.round(2)
+    array([59.51, 26.64, 10.75,  2.13])
     """
     import warnings
 
     endog = array_like(endog, "endog", dtype=np.floating)
-    if det_order not in [-1, 0, 1]:
+    if (det_order is None) == (deterministic is None):
+        raise ValueError("Exactly one of det_order and deterministic must be given.")
+    deterministic = string_like(
+        deterministic, "deterministic", optional=True, options=_JOHANSEN_CASES
+    )
+    if deterministic is None and det_order not in [-1, 0, 1]:
         warnings.warn(
             "Critical values are only available for a det_order of -1, 0, or 1.",
             category=HypothesisTestWarning,
@@ -802,13 +872,13 @@ def coint_johansen(endog, det_order, k_ar_diff):
 
     nobs, neqs = endog.shape
 
-    # why this?  f is detrend transformed series, det_order is detrend data
-    if det_order > -1:
-        f = 0
+    if deterministic is None:
+        # det_order detrends the data, f the transformed series
+        f = min(det_order, 0)
+        endog = detrend(endog, det_order)
     else:
-        f = det_order
-
-    endog = detrend(endog, det_order)
+        # the order of the polynomial outside the cointegration relation
+        f = {"n": -1, "ci": -1, "co": 0, "coli": 0, "colo": 1}[deterministic]
     dx = np.diff(endog, 1, axis=0)
     z = lagmat(dx, k_ar_diff)
     z = z[k_ar_diff:]
@@ -822,17 +892,24 @@ def coint_johansen(endog, det_order, k_ar_diff):
     # partialling out the lagged differences, but for k_ar_diff = 0 there is
     # nothing to partial out and the lag must be one.
     lx = endog[k_ar_diff:-1]
+    if deterministic == "ci":
+        lx = np.column_stack((lx, np.ones(len(lx))))
+    elif deterministic == "coli":
+        lx = np.column_stack((lx, _linear_trend(len(lx), k_ar_diff + 1, coint=True)))
     lx = detrend(lx, f)
     # Doornik and O'Brien (2002), Algorithm 3: the thin QR of the lagged
     # differences, the levels and the differences partials out the lagged
     # differences, and the SVD of R10 R00^{-1} gives the eigenvalues and the
     # eigenvectors normalized to d' Skk d = I.
     k = z.shape[1]
-    if lx.shape[0] < k + 2 * neqs:
+    # the levels and a deterministic term within the cointegration relation
+    k_levels = lx.shape[1]
+    if lx.shape[0] < k + k_levels + neqs:
         raise ValueError(
             "endog has too few observations for the number of variables and "
             "k_ar_diff; at least k_ar_diff * neqs + 2 * neqs + k_ar_diff + 1 "
-            "observations are required."
+            "observations are required, and one more with a deterministic term "
+            "within the cointegration relation."
         )
     regressors = np.column_stack((z, lx, dx))
     r = np.linalg.qr(regressors, mode="r")
@@ -844,19 +921,22 @@ def coint_johansen(endog, det_order, k_ar_diff):
             "Singular matrix: the lagged differences, the levels and the "
             "differences of endog are linearly dependent."
         )
-    r11 = r[k : k + neqs, k : k + neqs]
+    r11 = r[k : k + k_levels, k : k + k_levels]
     resids = np.column_stack((lx, dx))
     # Old SciPy versions raise for an empty system when k_ar_diff is 0
     if k > 0:
         resids = resids - z @ scipy.linalg.solve_triangular(
             r[:k, :k], r[:k, k:]
         )
-    rkt = resids[:, :neqs]  # level on lagged diffs
-    r0t = resids[:, neqs:]
+    rkt = resids[:, :k_levels]  # level on lagged diffs
+    r0t = resids[:, k_levels:]
     u, s, _ = svd(
         scipy.linalg.solve_triangular(
-            r[k + neqs :, k + neqs :], r[k : k + neqs, k + neqs :].T, trans="T"
-        ).T
+            r[k + k_levels :, k + k_levels :],
+            r[k : k + k_levels, k + k_levels :].T,
+            trans="T",
+        ).T,
+        full_matrices=False,
     )
     a = s**2 / (1 + s**2)
     # log(1 - a) without the cancellation for eigenvalues close to 1
@@ -878,8 +958,12 @@ def coint_johansen(endog, det_order, k_ar_diff):
     for i in range(neqs):
         lr1[i] = -t * np.sum(log_1m_a[i:], 0)
         lr2[i] = -t * log_1m_a[i]
-        cvm[i, :] = c_sja(neqs - i, det_order)
-        cvt[i, :] = c_sjt(neqs - i, det_order)
+        if deterministic in ("ci", "coli"):
+            cvt[i, :], cvm[i, :] = _restricted_crit_vals(neqs - i, deterministic)
+        else:
+            order = det_order if deterministic is None else f
+            cvm[i, :] = c_sja(neqs - i, order)
+            cvt[i, :] = c_sjt(neqs - i, order)
         aind[i] = i
 
     return JohansenTestResult(rkt, r0t, a, d, lr1, lr2, cvt, cvm, aind)

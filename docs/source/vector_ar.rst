@@ -442,6 +442,11 @@ V     :math:`\neq 0`                   :math:`\neq 0`                       ``"c
 ====  ===============================  ===================================  =============
 
 .. currentmodule:: statsmodels.tsa.vector_ar.vecm
+
+:func:`select_coint_rank` and :func:`coint_johansen` test the cointegration
+rank in each of these cases, if `deterministic` has the same value as in the
+model.
+
 .. autosummary::
    :toctree: generated/
 
