@@ -184,7 +184,7 @@ def test_runs_invalid(x, match):
         Runs(x)
 
 
-@pytest.mark.parametrize("cutoff", [True, False, Decimal(0), Decimal("0.5")])
+@pytest.mark.parametrize("cutoff", [Decimal(0), Decimal("0.5")])
 def test_runstest_1samp_cutoff_deprecated(cutoff):
     expected = runstest_1samp(_Y1, cutoff=float(cutoff))
     with pytest.warns(FutureWarning, match="cutoff.*is deprecated"):
@@ -248,6 +248,7 @@ def test_runstest_1samp_array_like(kind):
         ({"x": []}, ValueError, "x must not be empty"),
         ({"x": np.r_[_Y1, np.nan]}, ValueError, "x must not contain missing"),
         ({"x": np.column_stack([_Y1, _Y1])}, ValueError, "ndim 1"),
+        ({"cutoff": True}, TypeError, "cutoff must be float_like"),
         ({"cutoff": Decimal("nan")}, TypeError, "cutoff must be float_like"),
         ({"cutoff": None}, TypeError, "cutoff must be float_like"),
         ({"cutoff": "mode"}, ValueError, "cutoff must be one of"),

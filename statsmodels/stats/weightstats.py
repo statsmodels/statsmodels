@@ -425,8 +425,7 @@ class DescrStatsW:
 
         # the docstring requires [0, 1]; out-of-range values previously
         # silently extrapolated beyond the data range. A probability below 0
-        # by rounding error, such as 1 - sum([0.1] * 10), gave the quantile of
-        # 0 and is deprecated
+        # by rounding error, such as -2e-16, is deprecated
         if np.any(probs < -1e-10) or np.any(probs > 1):
             raise ValueError("probs must be in the range [0, 1]")
         if np.any(probs < 0):
@@ -437,6 +436,7 @@ class DescrStatsW:
                 FutureWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
+            probs = np.maximum(probs, 0)
 
         if self.data.ndim == 1:
             rslt = self._quantile(self.data, probs)

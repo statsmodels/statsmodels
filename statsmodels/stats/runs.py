@@ -260,9 +260,9 @@ def runstest_1samp(x, cutoff="mean", correction=True):
 
        The arguments are validated. ``x`` can be a one-column DataFrame or
        an array of shape (n, 1). An empty ``x`` and NaN in ``x`` raise a
-       ``ValueError`` instead of returning a meaningless result. A bool
-       ``cutoff`` and a ``correction`` that is not a bool (or the integer 0 or
-       1) are deprecated.
+       ``ValueError`` instead of returning a meaningless result, and a bool
+       ``cutoff`` raises a ``TypeError``. A ``correction`` that is not a
+       bool (or the integer 0 or 1) is deprecated.
 
     """
 

@@ -2708,10 +2708,6 @@ def test_power_functions_nonpositive_rates_raise(fn, kwargs):
         ([1.0, 2.0], [1.0, -1.0]),
     ]
     for rate1, rate2 in bad_rates:
-        one_zero = np.all(np.minimum(rate1, rate2) >= 0)
-        if fn is smr.power_poisson_diff_2indep and one_zero:
-            # deprecated, see test_power_poisson_diff_zero_rate_deprecated
-            continue
         with pytest.raises(ValueError, match="rate1 and rate2 must be positive"):
             fn(rate1, rate2, 20, **kwargs)
     # positive rates give the same power in an array as one at a time
@@ -3451,10 +3447,8 @@ def test_power_2indep_nobs_ratio_invalid(func, nobs_ratio):
     # as in the equivalence power functions; nobs_ratio=-1 returned a power
     # of 0.986 for the ratio and 0.970 for the negative binomial ratio, 0
     # returned nan or raised a ZeroDivisionError (negative binomial)
-    # inf is deprecated for the ratio with method_var="alt", its default
-    kwds = {"method_var": "score"} if func is power_poisson_ratio_2indep else {}
     with pytest.raises(ValueError, match="nobs_ratio must be positive and finite"):
-        func(0.1, 0.15, 300, nobs_ratio=nobs_ratio, **kwds)
+        func(0.1, 0.15, 300, nobs_ratio=nobs_ratio)
 
 
 @pytest.mark.parametrize(
@@ -4805,6 +4799,7 @@ def test_confint_poisson_2indep_r(compare, method, ci_05, ci_10):
         assert_allclose(ci, ci_r, rtol=1e-9)
 
 
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
 @pytest.mark.parametrize(
     "func, rates",
     [
@@ -4813,42 +4808,31 @@ def test_confint_poisson_2indep_r(compare, method, ci_05, ci_10):
         (power_negbin_ratio_2indep, (0.5, 0.6)),
     ],
 )
-def test_power_2indep_nobs1_zero_deprecated(func, rates):
-    # the power at nobs1=0 is alpha if the variance is that of the alternative
-    kwds = {"method_var": "alt", "return_results": False}
-    with pytest.warns(FutureWarning, match="nobs1 of 0 is deprecated"):
+def test_power_2indep_nobs1_zero_deprecated(func, rates, alternative):
+    # without observations the power is alpha with method_var="alt"
+    kwds = {"alpha": 0.1, "alternative": alternative, "method_var": "alt"}
+    kwds["return_results"] = False
+    match = "nobs1 of 0 with method_var"
+    with pytest.warns(FutureWarning, match=match):
+        assert_allclose(func(*rates, 0, **kwds), 0.1, rtol=1e-12)
+    with pytest.warns(FutureWarning, match=match):
         power = func(*rates, np.array([0, 50]), **kwds)
-    assert_allclose(power, [0.05, func(*rates, 50, **kwds)], rtol=1e-12)
-    with pytest.warns(FutureWarning, match="nobs1 of 0 is deprecated"):
-        power = func(*rates, 0, return_results=False)
-    expected = func(*rates, 1e-12, return_results=False)
-    assert_allclose(power, expected, rtol=1e-6)
-
-
-def test_power_poisson_ratio_infinite_ratio_deprecated():
-    args = (0.5, 0.6, 100)
-    with pytest.warns(FutureWarning, match="nobs_ratio of inf is deprecated"):
-        power = power_poisson_ratio_2indep(
-            *args, nobs_ratio=np.inf, return_results=False
-        )
-    expected = power_poisson_ratio_2indep(
-        *args, nobs_ratio=1e12, return_results=False
-    )
-    assert_allclose(power, expected, rtol=1e-6)
-    with pytest.raises(ValueError, match="nobs_ratio must be positive and finite"):
-        power_poisson_ratio_2indep(*args, nobs_ratio=np.inf, method_var="score")
-
-
-@pytest.mark.parametrize("method_var", ["score", "alt"])
-@pytest.mark.parametrize("rates", [(0, 0.03), (0.03, 0)])
-def test_power_poisson_diff_zero_rate_deprecated(rates, method_var):
-    kwds = {"method_var": method_var, "return_results": False}
-    with pytest.warns(FutureWarning, match="A rate of 0 is deprecated"):
-        power = power_poisson_diff_2indep(*rates, 100, **kwds)
-    assert_allclose(power, 0.409968111537594, rtol=1e-12)
-    tiny = [rate or 1e-12 for rate in rates]
-    expected = power_poisson_diff_2indep(*tiny, 100, **kwds)
-    assert_allclose(power, expected, rtol=1e-6)
+    assert_allclose(power, [0.1, func(*rates, 50, **kwds)], rtol=1e-12)
+    # the other variances do not give alpha, and a power can be nan
+    others = ["score"]
+    if func is power_negbin_ratio_2indep:
+        others.append("ftotal")
+    for method_var in others:
+        kwds["method_var"] = method_var
+        for nobs1 in [0, np.array([0, 50])]:
+            with pytest.raises(ValueError, match="nobs1 must be positive"):
+                func(*rates, nobs1, **kwds)
+    kwds["method_var"] = "alt"
+    with (
+        np.errstate(invalid="ignore"),
+        pytest.raises(ValueError, match="nobs1 must be positive"),
+    ):
+        func(np.inf, 0.3, 0, **kwds)
 
 
 @pytest.mark.parametrize("method_var", ["Score", "SCORE"])

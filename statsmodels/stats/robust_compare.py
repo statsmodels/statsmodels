@@ -6,7 +6,6 @@ Created on Sun Jun 09 23:51:34 2013
 Author: Josef Perktold
 """
 
-from decimal import Decimal
 import warnings
 
 import numpy as np
@@ -22,24 +21,6 @@ from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # the trimboth and trim_mean are taken from scipy.stats.stats
 # and enhanced by axis
-
-
-def _trim_fraction(value, name):
-    """
-    Validate a trimming fraction
-
-    A Decimal that is finite and non-negative is deprecated and returned
-    unchanged, so that the number of trimmed observations does not change.
-    """
-    if isinstance(value, Decimal) and value.is_finite() and value >= 0:
-        warnings.warn(
-            f"A Decimal {name} is deprecated and will raise a TypeError in "
-            "statsmodels 0.18. It is used as before. Pass a float.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
-        return value
-    return float_like(value, name)
 
 
 def trimboth(a, proportiontocut, axis=0):
@@ -66,11 +47,6 @@ def trimboth(a, proportiontocut, axis=0):
            returned the largest observations. nan raises a ValueError, a
            value that is not a real number a TypeError, and a size-1 array
            gives a FutureWarning.
-
-        .. deprecated:: 0.16.0
-
-           A ``Decimal`` gives a ``FutureWarning`` and will raise a
-           ``TypeError`` in statsmodels 0.18.
     axis : int or None, optional
         Axis along which the observations are trimmed. The default is to trim
         along axis=0. If axis is None then the array will be flattened before
@@ -94,7 +70,7 @@ def trimboth(a, proportiontocut, axis=0):
     if axis is None:
         a = a.ravel()
         axis = 0
-    proportiontocut = _trim_fraction(proportiontocut, "proportiontocut")
+    proportiontocut = float_like(proportiontocut, "proportiontocut")
     if not proportiontocut >= 0:
         raise ValueError("proportiontocut must be non-negative.")
     nobs = a.shape[axis]
@@ -131,11 +107,6 @@ def trim_mean(a, proportiontocut, axis=0):
            returned the mean of the largest observations. nan raises a
            ValueError, a value that is not a real number a TypeError, and a
            size-1 array gives a FutureWarning.
-
-        .. deprecated:: 0.16.0
-
-           A ``Decimal`` gives a ``FutureWarning`` and will raise a
-           ``TypeError`` in statsmodels 0.18.
 
        Complex ``a`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
@@ -176,11 +147,6 @@ class TrimmedMean:
            IndexError. nan raises a ValueError, a value that is not a real
            number a TypeError, and a size-1 array gives a FutureWarning.
 
-        .. deprecated:: 0.16.0
-
-           A ``Decimal`` gives a ``FutureWarning`` and will raise a
-           ``TypeError`` in statsmodels 0.18.
-
        Complex ``data`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
@@ -197,8 +163,7 @@ class TrimmedMean:
         # TODO: add pandas handling, maybe not if this stays internal
 
         self.axis = axis
-        fraction = _trim_fraction(fraction, "fraction")
-        self.fraction = float(fraction)
+        self.fraction = fraction = float_like(fraction, "fraction")
         if not fraction >= 0:
             raise ValueError("fraction must be non-negative.")
         self.nobs = nobs = self.data.shape[axis]
@@ -424,6 +389,15 @@ def scale_transform(data, center="median", transform="abs", trim_frac=0.2, axis=
         center = string_like(
             center, "center", options=("median", "mean", "trimmed"), lower=False
         )
+    elif center is False:
+        warnings.warn(
+            "center=False is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. It is used as 0, the data are not centered. "
+            "Use center=0.0.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        center = 0.0
     if center == "median":
         res = tfunc(x - np.expand_dims(np.median(x, axis=axis), axis))
     elif center == "mean":
@@ -433,15 +407,6 @@ def scale_transform(data, center="median", transform="abs", trim_frac=0.2, axis=
         res = tfunc(x - np.expand_dims(center, axis))
     elif is_float_like(center):
         res = tfunc(x - center)
-    elif center is False:
-        warnings.warn(
-            "center=False is deprecated and will raise a ValueError in "
-            "statsmodels 0.18. It is used as 0, the data are not centered. "
-            "Use center=0.0.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
-        res = tfunc(x)
     else:
         raise ValueError("center should be median, mean or trimmed")
 

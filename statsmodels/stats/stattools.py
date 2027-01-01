@@ -6,8 +6,6 @@ Notes
 These functions have not been formally tested.
 """
 
-import warnings
-
 import numpy as np
 from scipy import stats
 
@@ -377,11 +375,6 @@ def robust_kurtosis(y, axis=0, ab=(5.0, 50.0), dg=(2.5, 25.0), excess=True):
         Contains 100*(delta, gamma) in the kr4 measure where delta is the tail
         quantile for measuring extreme values and gamma is the central quantile
         used in the standardization of the measure
-
-        .. deprecated:: 0.16.0
-
-           A delta of 0 with ``excess=False`` gives a ``FutureWarning`` and
-           will raise a ``ValueError`` in statsmodels 0.18.
     excess : bool, optional
         If true (default), computed values are excess of those for a standard
         normal distribution.
@@ -440,17 +433,7 @@ def robust_kurtosis(y, axis=0, ab=(5.0, 50.0), dg=(2.5, 25.0), excess=True):
             f"ab must satisfy 0 < ab[0] < ab[1] < 100 for the tail "
             f"percentile bands, got {ab}"
         )
-    # with delta = 0, kr4 is the range over the interquantile range. Its value
-    # for the normal distribution is infinite, so that there is no excess
-    if delta == 0 and 0 < gamma < 100 and not excess:
-        warnings.warn(
-            "dg[0] of 0 is deprecated and will raise a ValueError in "
-            "statsmodels 0.18. kr4 is the range divided by the interquantile "
-            "range of dg[1]. Use a positive dg[0].",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
-    elif not 0 < delta < gamma < 100:
+    if not 0 < delta < gamma < 100:
         raise ValueError(
             f"dg must satisfy 0 < dg[0] < dg[1] < 100 for the interquantile "
             f"bands, got {dg}"
