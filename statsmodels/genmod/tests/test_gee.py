@@ -8048,6 +8048,36 @@ def test_multicategory_predict_stacked_args_deprecated(make_model):
     assert_allclose(pred, linpred + 0.25, rtol=1e-12)
 
 
+@pytest.mark.parametrize("kind", [np.array, list])
+def test_ordinal_predict_design_row_one_covariate_deprecated(kind):
+    # With one covariate, a 1d row of the expanded design was read as ncut + 1
+    # observations. statsmodels 0.15 returned P(y > c) of its threshold.
+    model = _ordinal_multgee_model()
+    res = model.fit()
+    row = model.exog[model.ncut + 1]
+    linpred = row @ np.asarray(res.params)
+    prob = 1 / (1 + np.exp(-linpred))
+    row = kind(row)
+
+    msg = "design matrix with ncut rows per observation"
+    with pytest.warns(FutureWarning, match=msg):
+        pred = res.predict(row)
+    assert_allclose(pred, [prob], rtol=1e-12)
+    with pytest.warns(FutureWarning, match=msg):
+        pred = res.predict(row, which="linear")
+    assert_allclose(pred, [linpred], rtol=1e-12)
+    with pytest.warns(FutureWarning, match=msg):
+        pred = model.predict(res.params, row)
+    assert_allclose(pred, prob, rtol=1e-12)
+
+    # a Series and a column with the same values are observations
+    values = np.asarray(row)
+    expected = res.predict(values[:, None])
+    assert expected.shape == (model.ncut + 1, model.ncut + 1)
+    assert_allclose(res.predict(pd.Series(values)), expected, rtol=1e-12)
+    assert_allclose(model.predict(res.params, pd.Series(values)), expected, rtol=1e-12)
+
+
 def test_ordinal_predict_exposure_log_link_deprecated():
     rng = np.random.default_rng(2027010103)
     groups = np.repeat(np.arange(40), 4)
