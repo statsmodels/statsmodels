@@ -1642,7 +1642,7 @@ def power_ztost_prop(
     dist="norm",
     variance_prop=None,
     discrete=True,
-    continuity=0,
+    continuity=None,
     critval_continuity=0,
     *,
     nested_limits=None,
@@ -1680,7 +1680,19 @@ def power_ztost_prop(
     continuity : bool, float or tuple of two floats, optional
         adjust the rejection region for the normal power probability. This has
         an effect only if ``dist='norm'``. A tuple gives the adjustment of the
-        lower and of the upper limit of the rejection region.
+        lower and of the upper limit of the rejection region. With 1, the
+        region is extended by half a count on each side, which is the
+        continuity correction for critical values that are integers. If not
+        given, 0 is used, and a ``FutureWarning`` is issued if ``dist='norm'``
+        and ``discrete=True``.
+
+        .. deprecated:: 0.16.0
+
+           The default with ``dist='norm'`` and ``discrete=True`` changes from
+           0 to 1 in statsmodels 0.18.0. Pass ``continuity=1`` to use the
+           correction now, ``continuity=0`` to keep the current power, or
+           ``discrete=False`` for critical values that are not rounded, where
+           the default stays 0.
     critval_continuity : bool or float, optional
         If this is non-zero, then the critical values of the tost rejection
         region are adjusted before converting to integers. This affects both
@@ -1726,15 +1738,14 @@ def power_ztost_prop(
 
     works vectorized
 
-    With ``dist='norm'`` and the default ``discrete=True`` and
-    ``continuity=0``, the limits of the rejection region are counts, and the
-    normal distribution is used between them without a continuity correction.
-    This omits about one count, so that the power is below the exact power of
-    ``dist='binom'``, for example by up to 0.09 for equivalence limits 0.4 and
-    0.6, ``p_alt=0.5`` and 80 to 400 observations. With ``discrete=False`` the
-    power is the usual normal approximation with critical values that are not
-    rounded, and ``discrete=True`` with ``continuity=1`` is close to
-    ``dist='binom'``.
+    With ``dist='norm'``, ``discrete=True`` and ``continuity=0``, the limits
+    of the rejection region are counts, and the normal distribution is used
+    between them without a continuity correction. This omits about one count,
+    so that the power is below the exact power of ``dist='binom'``, for
+    example by up to 0.09 for equivalence limits 0.4 and 0.6, ``p_alt=0.5``
+    and 80 to 400 observations. ``discrete=True`` with ``continuity=1`` is
+    close to ``dist='binom'``. With ``discrete=False`` the power is the usual
+    normal approximation with critical values that are not rounded.
 
     **verification:**
 
@@ -1791,6 +1802,18 @@ def power_ztost_prop(
     nested_limits = bool_like(
         nested_limits, "nested_limits", optional=True, strict=True
     )
+    if continuity is None:
+        if dist == "norm" and discrete:
+            warnings.warn(
+                "The default of continuity will change from 0 to 1 in statsmodels "
+                "0.18.0 if dist='norm' and discrete=True. Set continuity=1 to use "
+                "the continuity correction, which is closer to the exact power, "
+                "continuity=0 to keep the current power, or discrete=False to use "
+                "critical values that are not rounded.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+        continuity = 0
 
     mean_low = low
     var_low = std_prop(low, nobs) ** 2
