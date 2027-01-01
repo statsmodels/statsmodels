@@ -26,6 +26,7 @@ from statsmodels.stats.gof import (
     gof_chisquare_discrete,
     powerdiscrepancy,
 )
+from statsmodels.stats.tests.results.results_diagnostics import r_values
 from statsmodels.tools.testing import Holder
 
 
@@ -907,7 +908,8 @@ PROBS = np.array([1020.0, 690, 510, 420, 360]) / 3000
         (np.array([3.0, 7, 12]), np.array([[7.0], [8.0], [7.0]])),
         (np.array([3.0, 7, 12]), np.array([[7.0, 8.0, 7.0]])),
         (FREQ[:, None], 3000 * PROBS),
-        (FREQ[:, None], 3000 * np.column_stack([PROBS, PROBS])),
+        # a single bin in f_obs against two in f_exp
+        (FREQ[None, :], 3000 * np.ones((2, 1))),
     ],
 )
 def test_chisquare_f_exp_adds_samples(f_obs, f_exp):
@@ -916,6 +918,12 @@ def test_chisquare_f_exp_adds_samples(f_obs, f_exp):
     msg = "f_exp with shape .* does not broadcast to the shape"
     with pytest.raises(ValueError, match=msg):
         chisquare(f_obs, f_exp)
+
+
+def test_chisquare_single_bin_adds_series_raises():
+    # one bin has no degrees of freedom, the p-values would be nan
+    with pytest.raises(ValueError, match="does not broadcast"):
+        chisquare(np.array([[3.0]]), np.array([[3.0, 4.0]]))
 
 
 def test_chisquare_f_exp_broadcast():
@@ -935,8 +943,9 @@ def test_chisquare_f_exp_broadcast():
     [
         (np.array([3.0, 7, 12]), np.array([[7.0], [8.0], [7.0]]), 0),
         (np.array([3.0, 7, 12]), np.array([[0.3, 0.4, 0.3]]), 0),
-        (FREQ[:, None], np.column_stack([PROBS, PROBS]), 0),
-        (FREQ[None, :], np.vstack([PROBS, PROBS]), 1),
+        # a single bin in observed against several in expected
+        (FREQ[None, :], np.vstack([PROBS, PROBS]), 0),
+        (FREQ[:, None], np.column_stack([PROBS, PROBS]), 1),
     ],
 )
 def test_powerdiscrepancy_expected_adds_series(observed, expected, axis):
@@ -985,3 +994,74 @@ def test_chisquare_effectsize_broadcast_series():
     probs1 = np.column_stack([PROBS[::-1], PROBS])
     res = chisquare_effectsize(PROBS[:, None], probs1, axis=0)
     assert_allclose(res, [chisquare_effectsize(PROBS, PROBS[::-1]), 0], atol=1e-15)
+
+
+@pytest.mark.parametrize(
+    "case, probs0, counts",
+    [
+        ("correction", [1020, 690, 510, 420, 360], [1050, 660, 510, 470, 410]),
+        ("correction small", [0.5, 0.3, 0.2], [1, 2, 7]),
+    ],
+)
+def test_chisquare_effectsize_correction_unbiased(case, probs0, counts):
+    # With correction, the squared effect size is the unbiased estimator of
+    # sum(p^2 / p0) - 1 if nobs is the number of observations in probs1. The
+    # script for R checks that it is unbiased with all multinomial samples
+    correction = (np.sum(counts), len(counts) - 1)
+    actual = chisquare_effectsize(probs0, counts, correction=correction, cohen=False)
+    expected = r_values("chisquare_effectsize")[case][0]
+    assert_allclose(actual, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("func", ["chisquare", "powerdiscrepancy-0",
+                                  "powerdiscrepancy-1"])
+def test_one_series_several_expected_warns(func):
+    f_exp = np.column_stack([3000 * PROBS, np.full(5, 600.0)])
+    f_obs = FREQ[:, None]
+    if func == "chisquare":
+        match = "Each series of f_exp is compared with f_obs"
+        with pytest.warns(FutureWarning, match=match):
+            stat, pval = chisquare(f_obs, f_exp)
+        repeated = chisquare(np.broadcast_to(f_obs, f_exp.shape), f_exp)
+    else:
+        axis = int(func[-1])
+        if axis == 1:
+            f_obs, f_exp = f_obs.T, f_exp.T
+        match = "Each series of expected is compared with observed"
+        with pytest.warns(FutureWarning, match=match):
+            stat, pval = powerdiscrepancy(f_obs, f_exp, lambd=1, axis=axis)
+        repeated = powerdiscrepancy(
+            np.broadcast_to(f_obs, f_exp.shape), f_exp, lambd=1, axis=axis
+        )
+    assert_allclose(np.ravel(stat), np.ravel(repeated[0]), rtol=1e-13)
+    assert_allclose(np.ravel(pval), np.ravel(repeated[1]), rtol=1e-13)
+    ref = [stats.chisquare(FREQ, e) for e in (3000 * PROBS, np.full(5, 600.0))]
+    assert_allclose(np.ravel(stat), [r[0] for r in ref], rtol=1e-12)
+    assert_allclose(np.ravel(pval), [r[1] for r in ref], rtol=1e-12)
+
+
+@pytest.mark.parametrize("nsupp", [7.5, np.float64(1.5), np.float32(12.5)])
+def test_gof_binning_discrete_non_integer_nsupp_warns(nsupp):
+    rng = np.random.default_rng(33)
+    sample = rng.poisson(3, 200)
+    with pytest.warns(FutureWarning, match="non-integer nsupp"):
+        freq, expfreq, edges = gof_binning_discrete(
+            sample, stats.poisson, (3,), nsupp=nsupp
+        )
+    # each bin but the last has at least the probability 1 / nsupp, and no
+    # smaller upper edge does
+    upper = np.floor(edges[1:-1])
+    lower = np.r_[-1, upper[:-1]]
+    mass = stats.poisson.cdf(upper, 3) - stats.poisson.cdf(lower, 3)
+    assert np.all(mass >= 1 / nsupp - 1e-14)
+    assert np.all(
+        stats.poisson.cdf(upper - 1, 3) - stats.poisson.cdf(lower, 3) < 1 / nsupp
+    )
+    assert_allclose(expfreq[:-1], 200 * mass, rtol=1e-12)
+    assert_equal(freq, np.histogram(sample, edges)[0])
+
+
+@pytest.mark.parametrize("nsupp", [np.inf, np.nan, 0.5])
+def test_gof_binning_discrete_non_integer_nsupp_raises(nsupp):
+    with pytest.raises(TypeError, match="nsupp"):
+        gof_binning_discrete(np.arange(10), stats.randint, (0, 10), nsupp=nsupp)

@@ -21,6 +21,7 @@ McCullagh, P. and Nelder, J.A.  1989.  "Generalized Linear Models." 2nd ed.
 from statsmodels.compat.numpy import np_matrix_rank
 
 import copy
+from decimal import Decimal
 import inspect
 import warnings
 
@@ -28,6 +29,7 @@ import numpy as np
 from numpy.linalg import LinAlgError
 import pandas as pd
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base import _prediction_inference as pred
 import statsmodels.base._parameter_inference as pinfer
 from statsmodels.base._prediction_inference import PredictionResultsMean
@@ -85,6 +87,22 @@ def _one_column_as_1d(value, name):
     if np.shape(value)[1:] == (1,):
         return array_like(value, name, ndim=1)
     return value
+
+
+def _check_distribution_exposure(exposure):
+    # predict accepts an exposure of 0 for now, but the distribution with a
+    # mean of 0 is nan for some families, so get_distribution keeps rejecting it
+    if exposure is None:
+        return
+    exposure = array_like(
+        _one_column_as_1d(exposure, "exposure"),
+        "exposure",
+        dtype=np.floating,
+        mindim=None,
+        allow_complex=False,
+    )
+    if np.any(exposure <= 0):
+        raise ValueError("exposure must be positive, got non-positive values")
 
 
 class GLM(base.LikelihoodModel):
@@ -1521,6 +1539,14 @@ class GLM(base.LikelihoodModel):
 
         Exposure values must be strictly positive.
 
+        .. deprecated:: 0.16.0
+
+           An exposure of 0, whose predicted mean is 0, gives a
+           ``FutureWarning``, except with ``which="linear"``, which raises a
+           ``ValueError``. It will raise a ``ValueError`` after statsmodels
+           0.18 is released. ``get_distribution`` raises a ``ValueError`` for
+           an exposure of 0.
+
         .. versionchanged:: 0.16.0
 
            An ``offset`` or ``exposure`` with one column, such as
@@ -1568,11 +1594,23 @@ class GLM(base.LikelihoodModel):
                 mindim=None,
                 allow_complex=False,
             )
-            if np.any(exposure <= 0):
+            zero = exposure == 0
+            # the linear predictor of a zero exposure is -inf
+            if np.any(exposure < 0) or (np.any(zero) and which == "linear"):
                 raise ValueError(
                     "exposure must be positive, got non-positive values"
                 )
-            exposure = np.log(exposure)
+            if np.any(zero):
+                warnings.warn(
+                    "An exposure of 0 is deprecated and will raise a ValueError "
+                    "in statsmodels 0.18. The mean of these rows is 0. Pass a "
+                    "positive exposure, and use 0 for the predicted mean of the "
+                    "rows without exposure.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+            with np.errstate(divide="ignore"):
+                exposure = np.log(exposure)
 
         which = string_like(
             which, "which", options=("mean", "linear", "var_unscaled"), lower=False
@@ -1648,6 +1686,7 @@ class GLM(base.LikelihoodModel):
         ):
             scale = 1.0
 
+        _check_distribution_exposure(exposure)
         mu = self.predict(params, exog, exposure, offset, which="mean")
 
         kwds = {}
@@ -1754,6 +1793,12 @@ class GLM(base.LikelihoodModel):
                endog, `X2` uses Pearson's chi-square of the counts,
                ``pearson_chi2``. Before, it left out the number of trials,
                so that the scale and the standard errors were too small.
+
+            .. deprecated:: 0.16.0
+
+               A ``Decimal`` or bytes ``scale`` is converted to a float with a
+               ``FutureWarning``. It will raise a ``TypeError`` after
+               statsmodels 0.18 is released.
         cov_type : str, optional
             The type of parameter estimate covariance matrix to compute.
             "HC1", "HC2" and "HC3" are not implemented for GLM and fall back
@@ -1869,6 +1914,16 @@ class GLM(base.LikelihoodModel):
         if isinstance(scale, str):
             scale = string_like(scale, "scale", options=("x2", "dev"))
         elif scale is not None:
+            if isinstance(scale, (Decimal, bytes)):
+                number = float(scale)
+                warnings.warn(
+                    f"Passing scale of type {type(scale).__name__} is deprecated "
+                    "and will raise a TypeError in statsmodels 0.18. It is "
+                    "converted to a float. Pass scale as a float instead.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                scale = number
             # GH-6627
             scale = float_like(scale, "scale")
             if not scale > 0:
@@ -2782,6 +2837,11 @@ if _score_test_doc._ds is not None:
             ]
 
 
+# The get_prediction_doc of statsmodels 0.15, deprecated
+_get_prediction_doc = Docstring(pred.get_prediction_glm.__doc__)
+_get_prediction_doc.remove_parameters("pred_kwds")
+
+
 class GLMResults(base.LikelihoodModelResults):
     """
     Class to contain GLM results.
@@ -3038,9 +3098,10 @@ class GLMResults(base.LikelihoodModelResults):
 
         for key in getattr(model, "_null_drop_keys", []):
             del kwargs[key]
-        start_params = np.atleast_1d(self.family.link(endog.mean()))
         oe = self.model._offset_exposure
         if not (np.size(oe) == 1 and oe == 0):
+            # not without offset, the link of NominalGEE is not implemented
+            start_params = np.atleast_1d(self.family.link(endog.mean()))
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", DomainWarning)
                 mod = GLM(endog, exog, family=self.family, **kwargs)
@@ -3417,6 +3478,11 @@ class GLMResults(base.LikelihoodModelResults):
 
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.
+
+        .. versionchanged:: 0.16.0
+
+           ``average`` and ``agg_weights`` are used with ``which="linear"``.
+           They were ignored.
         """
 
         import statsmodels.regression._prediction as linpred
@@ -3722,6 +3788,7 @@ class GLMResults(base.LikelihoodModelResults):
         else:
             scale = self.scale
 
+        _check_distribution_exposure(exposure)
         mu = self.predict(
             exog, transform=False, exposure=exposure, offset=offset, which="mean"
         )
@@ -4095,6 +4162,9 @@ class GLMResults(base.LikelihoodModelResults):
         ``freq_weights`` are not used, so the table counts the rows of the
         data.
         """
+        # pred_table is new in 0.16, so that no old code passes a bool
+        if isinstance(threshold, (bool, np.bool_)):
+            raise TypeError("threshold must be float_like, not a bool")
         threshold = float_like(threshold, "threshold")
         if not 0 <= threshold <= 1:
             raise ValueError(f"threshold must be in [0, 1], got {threshold}")
@@ -4134,3 +4204,15 @@ class GLMResultsWrapper(lm.RegressionResultsWrapper):
 
 
 wrap.populate_wrapper(GLMResultsWrapper, GLMResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "get_prediction_doc": (
+            "statsmodels.genmod.generalized_linear_model:_get_prediction_doc",
+            "Use the docstring of GLMResults.get_prediction instead.",
+        ),
+    },
+)

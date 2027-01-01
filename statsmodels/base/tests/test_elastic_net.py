@@ -237,3 +237,23 @@ def test_l1_slsqp_invalid(randhie_data):
         mod.fit_regularized(method="l1_slsqp", alpha=0.1, L1_wt=0.5)
     with pytest.raises(ValueError, match="alpha must be non-negative"):
         mod.fit_regularized(method="l1_slsqp", alpha=-0.1)
+
+
+def test_l1_slsqp_start_params_row_deprecated(randhie_data):
+    endog, exog, _ = randhie_data
+    mod = GLM(endog, exog, family=families.Poisson())
+    kwds = {"method": "l1_slsqp", "alpha": _alpha(0.3)}
+    start = np.zeros(exog.shape[1])
+    expected = mod.fit_regularized(start_params=start, **kwds)
+    with pytest.warns(FutureWarning, match=r"shape \(1, k_exog\)"):
+        res = mod.fit_regularized(start_params=start[None, :], **kwds)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
+def test_coord_descent_start_params_row_raises(randhie_data):
+    endog, exog, _ = randhie_data
+    mod = GLM(endog, exog, family=families.Poisson())
+    with pytest.raises(ValueError, match="start_params is required to have ndim 1"):
+        mod.fit_regularized(
+            alpha=0.1, start_params=np.zeros((1, exog.shape[1]))
+        )

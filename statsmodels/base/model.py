@@ -15,10 +15,15 @@ from statsmodels.base.data import handle_data
 from statsmodels.base.optimizer import Optimizer
 import statsmodels.base.wrapper as wrap
 from statsmodels.formula import handle_formula_data
-from statsmodels.formula._manager import FormulaManager, _match_constraint_labels
+from statsmodels.formula._manager import (
+    FormulaManager,
+    _deprecate_bool_eval_env,
+    _match_constraint_labels,
+)
 from statsmodels.stats.contrast import (
     ContrastResults,
     WaldTestResults,
+    _apply_flat,
     _get_formula_param_offset,
     t_test_pairwise,
 )
@@ -37,7 +42,7 @@ from statsmodels.tools._validation import (
 )
 from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.numdiff import approx_fprime
+from statsmodels.tools.numdiff import _loglike_epsilon, approx_fprime
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     HessianInversionWarning,
@@ -63,8 +68,9 @@ _model_params_doc = """Parameters
 
            pandas `endog` and `exog` whose index has the same labels in
            another order are matched by label, and a default index is paired
-           by position with the index of the other. Before, any difference
-           between the indexes raised an exception."""
+           by position with the index of the other, with a ``ValueWarning``
+           if that index is a shifted one, such as 1, ..., n. Before, any
+           difference between the indexes raised an exception."""
 
 _missing_param_doc = """\
 missing : str, optional
@@ -90,6 +96,156 @@ def _constraint_names(results):
     return results.model.data.cov_names
 
 
+def _max_rank_cluster(results):
+    """
+    Largest rank of a one-way cluster robust covariance
+
+    Parameters
+    ----------
+    results : LikelihoodModelResults
+        The results instance.
+
+    Returns
+    -------
+    int or None
+        None if the covariance of `results` is not one-way cluster robust.
+
+    Notes
+    -----
+    The covariance has one outer product for each cluster. The terms add to
+    zero, so that one of them is redundant, except with "cluster-crv3".
+    """
+    cov_type = getattr(results, "cov_type", "nonrobust").lower()
+    # "robust" of GEE is clustered by its groups
+    if cov_type == "robust" and hasattr(results.model, "num_group"):
+        return results.model.num_group - 1
+    if not cov_type.startswith("cluster"):
+        return None
+    groups = getattr(results, "cov_kwds", {}).get("groups")
+    if np.ndim(groups) != 1:
+        return None
+    return len(np.unique(groups)) - int(cov_type != "cluster-crv3")
+
+
+def _pinv_truncated(a, rank):
+    """
+    Pseudo-inverse of `a` that uses its `rank` largest singular values
+    """
+    u, s, vt = np.linalg.svd(a)
+    return (vt[:rank].T / s[:rank]) @ u[:, :rank].T
+
+
+def _pinv_rank_restrictions(cov, scale, exog, max_rank):
+    """
+    Pseudo-inverse and rank of the covariance of linear restrictions
+
+    Parameters
+    ----------
+    cov : ndarray
+        The covariance matrix of the restrictions.
+    scale : ndarray
+        The units of the restrictions, such as their standard deviations. A
+        restriction with a unit of zero is not scaled.
+    exog : ndarray or None
+        The exog of the model.
+    max_rank : int or None
+        A known upper bound of the rank of `cov`, or None.
+
+    Returns
+    -------
+    ndarray
+        The pseudo-inverse of `cov`.
+    int
+        The rank of `cov`.
+
+    Notes
+    -----
+    A restriction is not dropped because its variance is in much smaller units
+    than another: rank and pseudo-inverse are those of `cov` divided by the
+    outer product of `scale` if that matrix clearly has full rank, or clearly
+    a larger rank than `cov`. They are those of `cov` itself otherwise, and if
+    the rank is larger but the columns of `exog` are collinear, since rounding
+    error in the covariance of the parameters can then look like a restriction.
+
+    If `max_rank` is smaller than the number of restrictions, `cov` is
+    singular, and rounding error can exceed the cutoffs of ``matrix_rank`` and
+    ``pinv``. Neither rank is then larger than `max_rank`, and the
+    pseudo-inverse uses that many of the largest singular values.
+    """
+    # Smaller singular values can be rounding error, which reaches 1e-12 of
+    # the largest one in a cluster covariance with few clusters
+    rtol = 1e-11
+    scale = np.where(scale > 0, scale, 1.0)
+    scale = np.outer(scale, scale)
+    singular_values = np.linalg.svd(cov / scale, compute_uv=False)
+    rank = np.sum(singular_values > rtol * singular_values.max(initial=0))
+    rank_unscaled = np.linalg.matrix_rank(cov)
+    bounded = max_rank is not None and max_rank < len(cov)
+    if bounded:
+        rank = min(rank, max_rank)
+        rank_unscaled = min(rank_unscaled, max_rank)
+    use_scaled = rank == len(cov) or rank > rank_unscaled
+    if rank > rank_unscaled and exog is not None:
+        norm = np.linalg.norm(exog, axis=0)
+        norm = np.where(norm > 0, norm, 1.0)
+        use_scaled = np_matrix_rank(exog / norm) == exog.shape[1]
+    if bounded:
+        if use_scaled:
+            return _pinv_truncated(cov / scale, rank) / scale, rank
+        return _pinv_truncated(cov, rank_unscaled), rank_unscaled
+    if use_scaled:
+        return np.linalg.pinv(cov / scale, rcond=rtol) / scale, rank
+    return np.linalg.pinv(cov), rank_unscaled
+
+
+def _conf_int_alpha(alpha, se):
+    """
+    Validate the significance level of a confidence interval
+
+    Parameters
+    ----------
+    alpha : float
+        The significance level. 0, 1 and an array with one level for each
+        value of `se` are deprecated.
+    se : array_like
+        The standard errors of the values that get an interval.
+
+    Returns
+    -------
+    float or ndarray
+        The significance level.
+    """
+    if (
+        isinstance(alpha, np.ndarray)
+        and alpha.size > 1
+        and alpha.shape == np.shape(se)
+        and alpha.dtype.kind == "f"
+        and np.all((alpha > 0) & (alpha < 1))
+    ):
+        warnings.warn(
+            "An array alpha is deprecated and will raise a TypeError in "
+            "statsmodels 0.18. Each interval uses its own level. Pass a float "
+            "and compute the interval once for each level.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return alpha
+    alpha = float_like(alpha, "alpha")
+    if 0 < alpha < 1:
+        return alpha
+    # The limit intervals need positive, finite standard errors, 0 * inf is nan
+    if alpha in (0, 1) and np.all(np.isfinite(se) & (np.asarray(se) > 0)):
+        warnings.warn(
+            "alpha equal to 0 or 1 is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The limit interval is returned. Use a value in "
+            "(0, 1).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return alpha
+    raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+
+
 def _exog_is_one_column(model):
     # Whether the exog of model has one column, so that 1-d exog in predict
     # holds one value per observation. remove_data deletes exog and keeps
@@ -97,7 +253,9 @@ def _exog_is_one_column(model):
     # an earlier version have no _k_exog_cols, and NonlinearLS, which does
     # not call Model.__init__, keeps a 1-d exog.
     if model.exog is None:
-        return model._k_exog_cols == 1
+        # models pickled by statsmodels 0.15 have no _k_exog_cols: 1-d exog
+        # is then one observation
+        return getattr(model, "_k_exog_cols", None) == 1
     return model.exog.ndim == 1 or model.exog.shape[1] == 1
 
 
@@ -405,9 +563,13 @@ class Model:
                integer referred to one stack frame lower in models whose
                ``from_formula`` calls their parent's (for example GEE, PHReg
                and MixedLM, where 2 was the calling namespace) and one frame
-               higher in ``RollingOLS`` (where 0 was). A bool raises a
-               TypeError (True was 1), and a 0-d integer array is the
-               integer it holds.
+               higher in ``RollingOLS`` (where 0 was). A 0-d integer array
+               is the integer it holds.
+
+            .. deprecated:: 0.16.0
+
+               A bool ``eval_env`` gives a FutureWarning and is used as 1 or
+               0. It will raise a TypeError in statsmodels 0.18.
 
         Returns
         -------
@@ -427,7 +589,7 @@ class Model:
         data = _check_complex(data, "data")
         if subset is not None:
             data = data.loc[subset]
-        eval_env = kwargs.pop("eval_env", None)
+        eval_env = _deprecate_bool_eval_env(kwargs.pop("eval_env", None))
         if eval_env is None:
             eval_env = 2
         elif eval_env == -1:
@@ -816,6 +978,11 @@ class LikelihoodModel(Model):
                 seed : int, numpy.random.Generator or numpy.random.RandomState
                     The same as `rng`, except that an integer seeds a
                     ``RandomState``. Only one of `rng` and `seed` can be given.
+
+                    .. deprecated:: 0.16.0
+
+                       ``seed=np.random`` is deprecated and will raise in 0.18.
+
                 minimizer : dict
                     Extra keyword arguments to be passed to the minimizer
                     `scipy.optimize.minimize()`, for example 'method' - the
@@ -880,6 +1047,8 @@ class LikelihoodModel(Model):
             return -self.hessian(params, *args) / nobs
 
         warn_convergence = kwargs.pop("warn_convergence", True)
+        # Improves the estimate of the optimizer, see DiscreteModel.fit
+        polish_func = kwargs.pop("_polish_func", None)
 
         # Remove covariance args before calling fit to allow strict checking
         if "cov_type" in kwargs:
@@ -908,6 +1077,8 @@ class LikelihoodModel(Model):
             retall=retall,
             full_output=full_output,
         )
+        if polish_func is not None:
+            xopt = polish_func(xopt, retvals, fargs, start_params)
         # Restore cov_type, cov_kwds and use_t
         optim_settings.update(kwds)
         # NOTE: this is for fit_regularized and should be generalized
@@ -925,12 +1096,19 @@ class LikelihoodModel(Model):
             H = -1 * self.hessian(xopt, *fargs)
             invertible = False
             if np.all(np.isfinite(H)):
-                eigvals, eigvecs = np.linalg.eigh(H)
+                # Decompose H scaled to a unit diagonal. The small eigenvalues
+                # of H are not accurate if the units of the regressors differ
+                # by orders of magnitude. The signs of the eigenvalues do not
+                # change.
+                d = np.sqrt(np.abs(np.diag(H)))
+                d[d == 0] = 1
+                eigvals, eigvecs = np.linalg.eigh(H / np.outer(d, d))
                 if np.min(eigvals) > 0:
                     invertible = True
 
             if invertible:
                 Hinv = eigvecs.dot(np.diag(1.0 / eigvals)).dot(eigvecs.T)
+                Hinv /= np.outer(d, d)
                 Hinv = np.asfortranarray((Hinv + Hinv.T) / 2.0)
             else:
                 warnings.warn(
@@ -1226,6 +1404,18 @@ class GenericLikelihoodModel(LikelihoodModel):
     Hessian is not positive definite the covariance matrix of the parameter
     estimates based on the outer product of the Jacobian might still be valid.
 
+    If `exog` has values larger than 100 in absolute value, then the steps of
+    the numerical derivatives are reduced for the parameters for which the
+    default steps change the log-likelihood too much, for example for the
+    coefficient of income in dollars. The parameters do not need to correspond
+    to the columns of `exog`.
+
+    .. versionchanged:: 0.16.0
+
+       The standard errors of models that use these derivatives are corrected
+       for regressors with large values. The default steps did not depend on
+       the units of the data.
+
 
     Examples
     --------
@@ -1376,9 +1566,10 @@ class GenericLikelihoodModel(LikelihoodModel):
 
     def score(self, params):
         """Gradient of log-likelihood evaluated at params"""
-        kwds = {}
-        kwds.setdefault("centered", True)
-        return approx_fprime(params, self.loglike, **kwds).ravel()
+        epsilon = _loglike_epsilon(params, 3, self.loglike, self.exog)
+        return approx_fprime(
+            params, self.loglike, epsilon=epsilon, centered=True
+        ).ravel()
 
     def score_obs(self, params, **kwds):
         """
@@ -1401,6 +1592,9 @@ class GenericLikelihoodModel(LikelihoodModel):
         """
         # kwds.setdefault('epsilon', 1e-4)
         kwds.setdefault("centered", True)
+        if "epsilon" not in kwds:
+            s = 3 if kwds["centered"] else 2
+            kwds["epsilon"] = _loglike_epsilon(params, s, self.loglike, self.exog)
         return approx_fprime(params, self.loglikeobs, **kwds)
 
     def hessian(self, params):
@@ -1408,7 +1602,8 @@ class GenericLikelihoodModel(LikelihoodModel):
         from statsmodels.tools.numdiff import approx_hess
 
         # need options for hess (epsilon)
-        return approx_hess(params, self.loglike)
+        epsilon = _loglike_epsilon(params, 4, self.loglike, self.exog)
+        return approx_hess(params, self.loglike, epsilon=epsilon)
 
     def hessian_factor(self, params, scale=None, observed=True):
         """
@@ -1644,12 +1839,46 @@ class Results:
             exog_index = exog.index
 
         if exog is not None:
-            exog = array_like(exog, "exog", dtype=np.floating)
+            try:
+                exog = array_like(exog, "exog", dtype=np.floating)
+            except (TypeError, ValueError) as exc:
+                exog = self._deprecated_predict_exog(exog, exc)
             if exog.ndim == 1 and _exog_is_one_column(self.model):
                 exog = exog[:, None]
             exog = np.atleast_2d(exog)  # needed in count model shape[1]
 
         return exog, exog_index
+
+    def _deprecated_predict_exog(self, exog, error):
+        """
+        Keep exog that cannot be converted to float, if it predicted before
+
+        An object array with pd.NA gets NaN instead, and the predict method
+        of a model that is not part of statsmodels gets exog as it is. Other
+        input raises `error`.
+        """
+        values = np.asarray(exog, dtype=object)
+        is_na = np.frompyfunc(lambda value: value is pd.NA, 1, 1)(values)
+        is_na = np.asarray(is_na, dtype=bool)
+        if isinstance(error, TypeError) and is_na.any():
+            values = np.where(is_na, np.nan, values)
+            exog = array_like(values, "exog", dtype=np.floating)
+            what, action = "pd.NA in an object exog", "It is treated as NaN"
+            instead = "Use NaN or a float array"
+        elif not type(self.model).predict.__module__.startswith("statsmodels."):
+            exog = np.asarray(exog)
+            what = "exog that cannot be converted to float"
+            action = "It is passed to the predict method of the model as it is"
+            instead = "Call model.predict to predict with other data"
+        else:
+            raise error
+        warnings.warn(
+            f"{what} is deprecated and will raise a {type(error).__name__} in "
+            f"statsmodels 0.18. {action}. {instead}.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return exog
 
     def predict(self, exog=None, transform=True, *args, **kwargs):
         """
@@ -1688,18 +1917,31 @@ class Results:
         Returns
         -------
         ndarray or pandas object
-            See self.model.predict. The predictions for a pandas `exog`, or
-            for the data of the model if `exog` is None and these are pandas
-            objects, are a Series or DataFrame with the row labels of the
-            data.
+            See self.model.predict. The predictions for a pandas `exog` are a
+            Series or DataFrame with the row labels of `exog`. So are those
+            for the data of the model if `exog` is None, these are pandas
+            objects and the option ``future.pandas_predict`` is True. Without
+            the option they are an ndarray.
 
             .. versionchanged:: 0.16.0
 
-               The predictions for the data of the model are pandas objects
-               if the data are. They were always an ndarray.
+               The option ``future.pandas_predict`` was added. The
+               predictions for the data of the model are pandas objects with
+               the option, and in statsmodels 0.18, if the data are.
+
+            .. deprecated:: 0.16.0
+
+               An ndarray for the data of a model with pandas data gives a
+               ``FutureWarning``.
 
         Notes
         -----
+        .. deprecated:: 0.16.0
+
+           ``pd.NA`` in an object array `exog`, which is treated as NaN, and
+           `exog` that cannot be converted to float for models defined
+           outside of statsmodels are deprecated and will raise in 0.18.
+
         The types of exog that are supported depends on whether a formula
         was used in the specification of the model.
 
@@ -2163,7 +2405,7 @@ class LikelihoodModelResults(Results):
         else:  # if r_matrix is None and column is None:
             return cov_p
 
-    def t_test(self, r_matrix, cov_p=None, use_t=None):
+    def t_test(self, r_matrix, cov_p=None, use_t=None, *, flat=None):
         """
         Compute a t-test for each linear hypothesis of the form Rb = q
 
@@ -2192,14 +2434,25 @@ class LikelihoodModelResults(Results):
             is True, then the p-values are based on the t distribution. If
             use_t is False, then the p-values are based on the normal
             distribution.
+        flat : bool, optional
+            The shapes of ``sd``, ``tvalue``, ``statistic`` and ``pvalue`` for
+            a single restriction. If True, they are 1-d arrays of shape (1,),
+            as ``effect``. If False, ``sd``, ``tvalue`` and ``statistic`` have
+            shape (1, 1) and ``pvalue`` is a 0-d array. None, the default,
+            gives the same shapes as False with a ``FutureWarning``. With
+            several restrictions, `flat` has no effect.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
         ContrastResults
             The results for the test are attributes of this results instance.
             The available results have the same elements as the parameter table
-            in `summary()`. ``effect``, ``sd``, ``tvalue``, ``statistic`` and
-            ``pvalue`` are 1-d arrays with one element for each restriction.
+            in `summary()`. With several restrictions, ``effect``, ``sd``,
+            ``tvalue``, ``statistic`` and ``pvalue`` are 1-d arrays with one
+            element for each restriction. With one restriction, their shapes
+            depend on `flat`.
 
         See Also
         --------
@@ -2209,11 +2462,12 @@ class LikelihoodModelResults(Results):
 
         Notes
         -----
-        .. versionchanged:: 0.16.0
+        .. deprecated:: 0.16.0
 
-           With a single restriction, ``sd``, ``tvalue``, ``statistic`` and
-           ``pvalue`` have shape (1,), like ``effect``. Before, ``pvalue`` was
-           a 0-d array and the others had shape (1, 1).
+           With a single restriction, the shapes (1, 1) of ``sd``, ``tvalue``
+           and ``statistic`` and the 0-d ``pvalue`` are deprecated. In
+           statsmodels 0.18 these will be 1-d arrays of shape (1,), which
+           ``flat=True`` returns now.
 
         Examples
         --------
@@ -2230,7 +2484,7 @@ class LikelihoodModelResults(Results):
         r tests that the coefficients on the 5th and 6th independent
         variable are the same.
 
-        >>> T_test = results.t_test(r)
+        >>> T_test = results.t_test(r, flat=True)
         >>> print(T_test)
                                      Test for Constraints
         ==============================================================================
@@ -2266,6 +2520,7 @@ class LikelihoodModelResults(Results):
         ==============================================================================
         """
         use_t = bool_like(use_t, "use_t", strict=True, optional=True)
+        flat = bool_like(flat, "flat", strict=True, optional=True)
         names = _constraint_names(self)
         mgr = FormulaManager()
         lc = mgr.get_linear_constraints(
@@ -2307,15 +2562,18 @@ class LikelihoodModelResults(Results):
 
         if use_t:
             df_resid = getattr(self, "df_resid_inference", self.df_resid)
-            return ContrastResults(effect=_effect, t=_t, sd=_sd, df_denom=df_resid)
+            res = ContrastResults(effect=_effect, t=_t, sd=_sd, df_denom=df_resid)
         else:
             # do not use df_resid, some results do not have it
-            return ContrastResults(
+            res = ContrastResults(
                 effect=_effect,
                 statistic=_t,
                 sd=_sd,
                 distribution="norm",
             )
+        if num_ttests == 1:
+            res = _apply_flat(res, flat, "t_test")
+        return res
 
     def f_test(self, r_matrix, cov_p=None, invcov=None):
         """
@@ -2438,6 +2696,8 @@ class LikelihoodModelResults(Results):
         use_f=None,
         df_constraints=None,
         scalar=True,
+        *,
+        flat=None,
     ):
         """
         Compute a Wald-test for a joint linear hypothesis
@@ -2476,8 +2736,16 @@ class LikelihoodModelResults(Results):
             constraints is determined from r_matrix.
         scalar : bool, optional
             Flag indicating whether the Wald test statistic and its p-value
-            should be returned as floats (the default) or as arrays of shape
-            (1,).
+            should be returned as floats (the default) or as arrays, see
+            `flat`.
+        flat : bool, optional
+            The shapes of the statistic and the p-value with ``scalar=False``.
+            If True, they are 1-d arrays of shape (1,). If False, the
+            statistic has shape (1, 1) and the p-value is a 0-d array. None,
+            the default, gives the same shapes as False with a
+            ``FutureWarning``. With ``scalar=True``, `flat` has no effect.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -2508,13 +2776,33 @@ class LikelihoodModelResults(Results):
 
         .. versionchanged:: 0.16.0
 
-           With ``scalar=False``, the statistic and the p-value have shape
-           (1,). Before, the statistic had shape (1, 1) and the p-value was a
-           0-d array. With ``scalar=True``, the p-value is a Python float
-           instead of a NumPy scalar.
+           With ``scalar=True``, the p-value is a Python float instead of a
+           NumPy scalar.
+
+        .. versionchanged:: 0.16.0
+
+           The rank of the covariance of the restrictions does not depend on
+           the units of the variables where it can be decided reliably.
+           Before, restrictions of variables in very different units could be
+           dropped, which changed the statistic and its degrees of freedom.
+
+        .. versionchanged:: 0.16.0
+
+           With one-way clustering, and with the robust covariance of GEE,
+           the rank is at most the number of clusters minus one (the number of
+           clusters with "cluster-crv3"). Before, rounding error could be
+           counted as rank if there were more restrictions than that, and the
+           statistic was arbitrary.
+
+        .. deprecated:: 0.16.0
+
+           With ``scalar=False``, the shape (1, 1) of the statistic and the
+           0-d p-value are deprecated. In statsmodels 0.18 both will be 1-d
+           arrays of shape (1,), which ``flat=True`` returns now.
         """
         use_f = bool_like(use_f, "use_f", strict=True, optional=True)
         scalar = bool_like(scalar, "scalar", strict=True)
+        flat = bool_like(flat, "flat", strict=True, optional=True)
         if use_f is None:
             # switch to use_t false if undefined
             use_f = hasattr(self, "use_t") and self.use_t
@@ -2551,6 +2839,18 @@ class LikelihoodModelResults(Results):
                 )
         Rbq = cparams - q_matrix
         if invcov is None:
+            # The standard deviations without a robust covariance. They give
+            # the units of the restrictions, and unlike the diagonal of the
+            # covariance of the restrictions they are not rounding noise for
+            # a restriction that has no variance.
+            unscaled = self.normalized_cov_params
+            # None, or a number in some results, for example those of UECM
+            if np.shape(unscaled) != (r_matrix.shape[1],) * 2:
+                unscaled = self.cov_params(cov_p=cov_p)
+            sd = np.sqrt(np.nan_to_num(np.abs(np.diag(unscaled))))
+            scale = np.abs(r_matrix) @ sd
+            # not for a covariance that the caller provides
+            max_rank = _max_rank_cluster(self) if cov_p is None else None
             cov_p = self.cov_params(r_matrix=r_matrix, cov_p=cov_p)
             if np.isnan(cov_p).max():
                 raise ValueError(
@@ -2558,8 +2858,8 @@ class LikelihoodModelResults(Results):
                     "dimensions that are asymptotically "
                     "non-normal or have nan covariance"
                 )
-            invcov = np.linalg.pinv(cov_p)
-            J_ = np.linalg.matrix_rank(cov_p)
+            exog = getattr(self.model, "exog", None)
+            invcov, J_ = _pinv_rank_restrictions(cov_p, scale, exog, max_rank)
             if J_ < J:
                 warnings.warn(
                     "covariance of constraints does not have full "
@@ -2595,11 +2895,14 @@ class LikelihoodModelResults(Results):
                 df_resid = getattr(self, "df_resid", np.inf)
 
             F /= J
-            return ContrastResults(F=F, df_denom=df_resid, df_num=J)  # invcov.shape[0])
+            res = ContrastResults(F=F, df_denom=df_resid, df_num=J)
         else:
-            return ContrastResults(
+            res = ContrastResults(
                 chi2=F, df_denom=J, statistic=F, distribution="chi2", dist_args=(J,)
             )
+        if not scalar:
+            res = _apply_flat(res, flat, "wald_test")
+        return res
 
     def wald_test_terms(
         self, skip_single=False, extra_constraints=None, combine_terms=None, scalar=True
@@ -2778,7 +3081,8 @@ class LikelihoodModelResults(Results):
         res_wald = []
         index = []
         for name, constraint in constraints + combined_constraints + extra_constraints:
-            wt = result.wald_test(constraint, scalar=scalar)
+            # flat only matters for scalar=False: the shapes of 0.15
+            wt = result.wald_test(constraint, scalar=scalar, flat=False)
             # Use rank-adjusted df from wald_test instead of
             # constraint.shape[0] which ignores rank deficiency.
             if use_t:
@@ -2932,6 +3236,11 @@ class LikelihoodModelResults(Results):
             The significance level for the confidence interval. The default
             `alpha` = .05 returns a 95% confidence interval.
 
+            .. deprecated:: 0.16.0
+
+               0, 1 and an array with one level for each parameter are
+               deprecated and will raise in 0.18.
+
         Returns
         -------
         ndarray
@@ -2969,9 +3278,7 @@ class LikelihoodModelResults(Results):
         """
         bse = self.bse
 
-        alpha = float_like(alpha, "alpha")
-        if not 0 < alpha < 1:
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        alpha = _conf_int_alpha(alpha, bse)
 
         if self.use_t:
             dist = stats.t
@@ -3744,6 +4051,11 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
 
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.
+
+        .. versionchanged:: 0.16.0
+
+           ``average`` and ``agg_weights`` are used with ``which="linear"``.
+           They were ignored.
         """
         from statsmodels.base._prediction_inference import get_prediction
 

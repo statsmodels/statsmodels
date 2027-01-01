@@ -1,4 +1,5 @@
 import copy
+from pathlib import Path
 from types import SimpleNamespace
 import warnings
 
@@ -438,7 +439,7 @@ def test_MI_t_test_rubin(hypothesis):
     # It returned one p-value for the degrees of freedom of each parameter.
     expected = results_barnard_rubin.contrasts[hypothesis]
     r = _mi_imputed_datasets(sm.OLS).fit(use_t=True)
-    t = r.t_test(hypothesis)
+    t = r.t_test(hypothesis, flat=True)
     assert t.distribution == "t"
     assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
     assert_allclose(t.sd, [expected["sd"]], rtol=1e-10)
@@ -470,7 +471,7 @@ def test_MI_tests_normal():
     res = results_barnard_rubin
     expected = res.contrasts["Intercept - x1 = 1"]
     r = _mi_imputed_datasets(sm.OLS).fit(use_t=False)
-    t = r.t_test("Intercept - x1 = 1")
+    t = r.t_test("Intercept - x1 = 1", flat=True)
     z = expected["tvalue"]
     assert t.distribution == "norm"
     assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
@@ -711,3 +712,36 @@ def test_cov_prior_df_numpy_int_scalar(int_type):
     assert_allclose(imp.mean, expected.mean, rtol=1e-12)
     assert_allclose(imp.cov, expected.cov, rtol=1e-12)
     assert_allclose(imp.data, expected.data, rtol=1e-12)
+
+
+@pytest.mark.slow
+def test_posterior_moments_norm2_r():
+    # Data augmentation by R norm2::mcmcNorm, 4e5 iterations, see
+    # results/generate_results_imputation.R. norm2 has a flat prior for the
+    # mean, approximated here by a prior with a large variance, and the same
+    # parametrization of the inverse Wishart prior.
+    path = Path(__file__).parent / "results"
+    res = pd.read_csv(path / "imputation_r.csv")
+    res = {name: g["value"].to_numpy() for name, g in res.groupby("name")}
+    x = pd.read_csv(path / "imputation_data.csv")[["y", "x1", "x2"]]
+    imp = BayesGaussMI(
+        x.to_numpy(),
+        mean_prior=1e8 * np.eye(3),
+        cov_prior=2 * np.eye(3),
+        cov_prior_df=4,
+        rng=np.random.default_rng(61),
+    )
+    mean, cov = [], []
+    tril = ([0, 1, 2, 1, 2, 2], [0, 0, 0, 1, 1, 2])
+    for i in range(10200):
+        imp.update()
+        if i >= 200:
+            mean.append(imp.mean)
+            cov.append(imp.cov[tril])
+    for draws, name in ((mean, "norm2_mean"), (cov, "norm2_cov")):
+        sd = res[f"{name}_sd"]
+        # The standard error of the simulation is 0.01 to 0.016 posterior
+        # standard deviations for the averages
+        diff = (np.mean(draws, axis=0) - res[name]) / sd
+        assert_allclose(diff, np.zeros(len(sd)), atol=0.06)
+        assert_allclose(np.std(draws, axis=0), sd, rtol=0.05)

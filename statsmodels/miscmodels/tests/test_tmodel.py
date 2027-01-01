@@ -8,7 +8,7 @@ Author: Josef Perktold
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
-from scipy import optimize, stats
+from scipy import optimize, special, stats
 
 from statsmodels.miscmodels.tmodel import TLinearModel
 from statsmodels.tools.testing import Holder
@@ -192,6 +192,50 @@ class TestTModel(CheckTLinearModelMixin):
         assert_allclose(mod.loglike(params), llobs.sum(), rtol=1e-12)
 
 
+def _tlinear_hessian(params, endog, exog):
+    # analytic Hessian of the log-likelihood of TLinearModel
+    beta, df, scale = params[:-2], params[-2], params[-1]
+    resid = endog - exog @ beta
+    res2 = resid**2
+    den = df * scale**2 + res2
+    k = exog.shape[1]
+    hess = np.zeros((k + 2, k + 2))
+    weights = (df + 1) * (res2 - df * scale**2) / den**2
+    hess[:k, :k] = (exog.T * weights) @ exog
+    hess[:k, k] = exog.T @ (resid * (res2 - scale**2) / den**2)
+    hess[:k, k + 1] = exog.T @ (-2 * (df + 1) * df * scale * resid / den**2)
+    hess[k, k] = np.sum(
+        0.25 * special.polygamma(1, (df + 1) / 2)
+        - 0.25 * special.polygamma(1, df / 2)
+        + 0.5 / df**2
+        + res2 / (2 * df * den)
+        + res2 / 2 * (df * den - (df + 1) * (den + df * scale**2)) / (df * den) ** 2
+    )
+    hess[k, k + 1] = np.sum(res2 * (res2 - scale**2) / (scale * den**2))
+    hess[k + 1, k + 1] = np.sum(
+        1 / scale**2 - (df + 1) * res2 * (3 * df * scale**2 + res2) / (scale * den) ** 2
+    )
+    return np.triu(hess) + np.triu(hess, 1).T
+
+
+@pytest.mark.filterwarnings("ignore:Maximum Likelihood optimization failed")
+@pytest.mark.parametrize("method", ["newton", "bfgs"])
+def test_bse_regressor_large_values(method):
+    # The standard errors were wrong for a regressor in dollars
+    rng = np.random.default_rng(20261231)
+    nobs = 800
+    wealth = rng.lognormal(12, 1, nobs)
+    age = rng.uniform(20, 70, nobs)
+    endog = 1 + 1e-5 * wealth + 0.02 * age + rng.standard_t(5, nobs)
+    exog = np.column_stack((np.ones(nobs), wealth, age))
+    res = TLinearModel(endog, exog).fit(method=method, disp=False)
+    hess = _tlinear_hessian(res.params, endog, exog)
+    # scale to a unit diagonal, the units of the parameters differ
+    d = np.sqrt(np.abs(np.diag(hess)))
+    cov = np.linalg.inv(-hess / np.outer(d, d)) / np.outer(d, d)
+    assert_allclose(res.bse, np.sqrt(np.diag(cov)), rtol=1e-4)
+
+
 class TestTModelFixed:
 
     @classmethod
@@ -252,3 +296,57 @@ class TestTModelFixed:
         resf.summary()
         resf.t_test(contr)
         resf.f_test(contr)
+
+
+# From R glmmTMB and hett::tlm, see results/generate_results_tmodel.R. The
+# parameters are const, slope, df (if estimated) and scale.
+RES_TMODEL_R = {
+    False: Holder(
+        params=[-0.00724859620892, 1.26373919153, 2.83721423432, 0.0502071744586],
+        bse=[0.00817314007687, 0.18959400952, 1.02068740552, 0.00750064186006],
+        llf=71.812923317,
+        tlm_bse=[0.00816679010293, 0.190152619499],
+        tlm_bse_log_scale2=0.261876267429,
+        tlm_dofse=1.17531698862,
+    ),
+    3: Holder(
+        params=[-0.00717827190236, 1.26709852746, 0.0508169679411],
+        bse=[0.00817650786186, 0.189121821489, 0.00640560377879],
+        llf=71.8010800941,
+        tlm_bse=[0.00820814867259, 0.191115597641],
+        tlm_bse_log_scale2=0.258198889747,
+        tlm_dofse=None,
+    ),
+}
+
+
+@pytest.mark.parametrize("fix_df", [False, 3])
+def test_compare_r(fix_df):
+    res2 = RES_TMODEL_R[fix_df]
+    exog = add_constant(mm.CRSP)
+    mod = TLinearModel(mm.m_marietta, exog, fix_df=fix_df)
+    res = mod.fit(method="bfgs", gtol=1e-6, disp=False)
+    assert_allclose(res.params, res2.params, rtol=1e-6)
+    assert_allclose(res.llf, res2.llf, rtol=1e-10)
+    # both from the observed information, here with a numerical Hessian
+    assert_allclose(res.bse, res2.bse, rtol=1e-6)
+
+    # tlm uses the expected information, which explains the difference of up
+    # to 15% to bse. Compute it at the estimates of the model.
+    df = 3 if fix_df else res.params[-2]
+    scale = res.params[-1]
+    nobs = len(mm.m_marietta)
+    cov_loc = scale**2 * (df + 3) / (df + 1) * np.linalg.inv(exog.T @ exog)
+    assert_allclose(np.sqrt(np.diag(cov_loc)), res2.tlm_bse, rtol=1e-6)
+    # tlm reports log(scale**2) for a given df
+    bse_log_scale2 = np.sqrt(2 * (df + 3) / (nobs * df))
+    assert_allclose(bse_log_scale2, res2.tlm_bse_log_scale2, rtol=1e-6)
+    if not fix_df:
+        info_df = (
+            special.polygamma(1, df / 2) / 4
+            - special.polygamma(1, (df + 1) / 2) / 4
+            - (df + 5) / (2 * df * (df + 1) * (df + 3))
+        )
+        # minus the part from the estimation of the scale
+        info_df -= 2 / (df * (df + 3) * (df + 1) ** 2)
+        assert_allclose(1 / np.sqrt(nobs * info_df), res2.tlm_dofse, rtol=1e-6)

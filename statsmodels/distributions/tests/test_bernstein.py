@@ -7,6 +7,8 @@ License: BSD-3
 """
 
 import itertools
+import json
+from pathlib import Path
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_less
@@ -14,6 +16,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels.datasets import macrodata
 from statsmodels.distributions.bernstein import (
     BernsteinDistribution,
     BernsteinDistributionBV,
@@ -25,6 +28,11 @@ from statsmodels.distributions.copula.api import (
     transforms as tra,
 )
 import statsmodels.distributions.tools as dt
+
+# see results/generate_results_distributions.R
+RESULTS_R = json.loads(
+    (Path(__file__).parent / "results" / "results_distributions_r.json").read_text()
+)
 
 
 def _cell_probs(shape, seed):
@@ -475,6 +483,25 @@ def test_bernstein_from_data_input():
         BernsteinDistribution.from_data([0.5, 0.2], "2")
 
 
+@pytest.mark.parametrize("k_bins", [True, np.True_])
+def test_bernstein_from_data_k_bins_true_deprecated(k_bins):
+    data = np.array([0.25, 0.4, 0.5, 0.8])
+    with pytest.warns(FutureWarning, match="k_bins of type bool is deprecated"):
+        bpd = BernsteinDistribution.from_data(data, k_bins)
+    # one bin, the uniform distribution
+    assert_allclose(bpd.cdf_grid, [0, 1.0], rtol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "k_bins", [False, np.False_, [False, False], np.array([2, False], dtype=object)]
+)
+def test_bernstein_from_data_k_bins_false(k_bins):
+    # no bins, there is no distribution to return
+    data = np.full((3, 2), 0.5)
+    with pytest.raises(TypeError, match="positive integer, not False"):
+        BernsteinDistribution.from_data(data, k_bins)
+
+
 def test_bernstein_from_data_3d():
     # cdf on the grid is the fraction of observations below the grid point,
     # except that the upper end 1 includes the observations on it
@@ -676,3 +703,28 @@ class TestBernsteinBeta2dd(TestBernsteinBeta2d):
         cls.cdfv = cdfv
         cls.distr = cad
         cls.bpd = BernsteinDistribution(cdf_g)
+
+
+def test_bernstein_from_data_r():
+    # R bde: vitale. The bins are (k / m, (k + 1) / m] there and
+    # [k / m, (k + 1) / m) here, there are no data on the edges
+    res = RESULTS_R["bernstein_1d"]
+    data = macrodata.load_pandas().data["unemp"].to_numpy() / 12
+    bpd = BernsteinDistribution.from_data(data, res["k_bins"])
+    assert_allclose(bpd.pdf(res["x"]), res["pdf"], rtol=1e-12)
+    assert_allclose(bpd.cdf(res["x"]), res["cdf"], rtol=1e-10)
+
+
+@pytest.mark.parametrize("name, nobs", [("bernstein_2d", 200), ("bernstein_3d", 30)])
+def test_bernstein_copula_from_data_r(name, nobs):
+    # 2 variables: R subcopem2D, Bcopula. 3 variables: R copula, the empirical
+    # beta copula is the Bernstein copula with nobs bins
+    res = RESULTS_R[name]
+    x = np.array(res["x"])
+    data = macrodata.load_pandas().data[["realcons", "realinv", "realgdp"]]
+    data = np.diff(np.log(data.to_numpy()), axis=0)[:nobs, : x.shape[1]]
+    # the empirical copula counts ranks / nobs <= u, from_data counts data < u
+    u = (stats.rankdata(data, axis=0) - 0.5) / nobs
+    bpd = BernsteinDistribution.from_data(u, res["k_bins"])
+    assert_allclose(bpd.pdf(x), res["pdf"], rtol=1e-11)
+    assert_allclose(bpd.cdf(x), res["cdf"], rtol=1e-11)

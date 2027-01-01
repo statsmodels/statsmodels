@@ -1,4 +1,4 @@
-- ``lowess`` raises a ``ValueError`` that names ``xvals`` for a scalar or
+- ``lowess`` raises a ``ValueError`` that names ``xvals`` for a
   multi-dimensional ``xvals``. The message named ``exog_predict``, which is
-  not an argument of ``lowess``, and a scalar was treated as one point.
-  :pr:`11286`
+  not an argument of ``lowess``. A finite scalar ``xvals``, which was treated
+  as one point, now warns and will raise in statsmodels 0.18. :pr:`11286`

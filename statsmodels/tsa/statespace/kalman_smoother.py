@@ -529,7 +529,9 @@ class KalmanSmoother(KalmanFilter):
                 )
 
         # Run the filter
-        kfilter = self._filter(complex_step=complex_step, **kwargs)
+        kfilter = self._filter_for_results(
+            complex_step=complex_step, **kwargs
+        )
 
         # smooth_method was ignored, so smoothing used the model's method. A
         # method that cannot smooth the output of this filter (the univariate

@@ -38,6 +38,7 @@ from scipy import special, stats
 from scipy.special import digamma, gammaln, loggamma, polygamma
 from scipy.stats import nbinom
 
+from statsmodels._options import get_option
 from statsmodels.base import _prediction_inference as pred
 from statsmodels.base._constraints import fit_constrained_wrap
 import statsmodels.base._parameter_inference as pinfer
@@ -303,6 +304,19 @@ def _start_at_poisson_limit(start_params, maxiter):
 # Private Model Classes
 
 
+# A fit with one of these methods is polished (see DiscreteModel.fit) if the
+# estimated increase of the log-likelihood that is left is above
+# _GAIN_TOLERANCE. Along a direction in which the estimate is d standard errors
+# from the maximum, the log-likelihood is lower by about d**2 / 2, so that 0.05
+# is about 0.3 standard errors. The polish takes at most _POLISH_STEPS Newton
+# steps, until the estimated increase is below _POLISH_TOLERANCE.
+_POLISH_METHODS = ("bfgs", "lbfgs", "cg", "ncg")
+_GAIN_TOLERANCE = 0.05
+_POLISH_STEPS = 20
+_POLISH_TOLERANCE = 1e-6
+_DEFAULT_MAXITER = 35
+
+
 class DiscreteModel(base.LikelihoodModel):
     """
     Abstract class for discrete choice models.
@@ -318,6 +332,10 @@ class DiscreteModel(base.LikelihoodModel):
     _has_exposure = False
     _offset_name = None
     _exposure_name = None
+    # True if the last parameter is a dispersion parameter and the
+    # log-likelihood is nan if it is negative. The value here is for models
+    # pickled by statsmodels 0.15, which lack it.
+    _nonnegative_alpha = False
 
     def __init__(self, endog, exog, check_rank=True, **kwargs):
         self._check_rank = check_rank
@@ -436,6 +454,22 @@ class DiscreteModel(base.LikelihoodModel):
         models. They fall back to "HC0" with a ``SpecificationWarning``, see
         ``get_robustcov_results``.
 
+        A fit with the method "bfgs", "lbfgs", "cg" or "ncg" that did not
+        converge, or whose log-likelihood can still increase by more than
+        about 0.05, continues with up to 20 Newton steps. These methods can
+        stop far below the maximum and report convergence if the values of a
+        regressor are large. ``mle_retvals["converged"]`` is False, and a
+        ``ConvergenceWarning`` is issued, if the estimate is still short of
+        the maximum after these steps. ``mle_retvals["polish"]`` has the number
+        of steps and the log-likelihood before and after them, the other
+        entries are those of the optimizer. A fit that stops at a `maxiter`
+        other than the default does not continue, and ``polish=False`` turns
+        the steps and the check off.
+
+        .. versionchanged:: 0.16.0
+
+           Added the Newton steps after the optimizer and `polish`.
+
         The rest of the docstring is from
         statsmodels.base.model.LikelihoodModel.fit
         """
@@ -444,6 +478,7 @@ class DiscreteModel(base.LikelihoodModel):
         else:
             pass  # TODO: make a function factory to have multiple call-backs
 
+        self._set_polish(kwargs, method, maxiter, disp)
         mlefit = super().fit(
             start_params=start_params,
             method=method,
@@ -455,6 +490,115 @@ class DiscreteModel(base.LikelihoodModel):
         )
 
         return mlefit  # It is up to subclasses to wrap results
+
+    def _set_polish(self, kwargs, method, maxiter, disp):
+        """
+        Replace "polish" in the keyword arguments of `fit` by the function that
+        LikelihoodModel.fit calls after the optimizer
+        """
+        polish = bool_like(kwargs.pop("polish", True), "polish")
+        if (
+            polish
+            and method in _POLISH_METHODS
+            and maxiter != 0
+            and kwargs.get("bounds") is None
+        ):
+            kwargs["_polish_func"] = functools.partial(
+                self._polish, maxiter=maxiter, disp=disp
+            )
+
+    def _newton_step(self, params, fargs):
+        """
+        Newton step and the increase of the log-likelihood that it predicts
+
+        The Hessian is scaled to a unit diagonal, so that the step does not
+        depend on the units of the regressors. The absolute values of its
+        eigenvalues are used, so that the step is uphill if the Hessian is not
+        negative definite. They have a lower limit, so that the step exists
+        for collinear regressors, where the score is zero in the direction
+        without curvature. A score that is not zero in such a direction
+        gives a large predicted increase.
+        """
+        score = np.ravel(self.score(params, *fargs), order="F")
+        hess = np.asarray(self.hessian(params, *fargs))
+        if not (np.all(np.isfinite(score)) and np.all(np.isfinite(hess))):
+            return None, np.nan
+        scale = np.sqrt(np.abs(np.diag(hess)))
+        scale[scale == 0] = 1.0
+        eigvals, eigvecs = np.linalg.eigh(hess / np.outer(scale, scale))
+        eigvals = np.abs(eigvals)
+        eigvals = np.maximum(eigvals, 1e-12 * eigvals.max())
+        proj = eigvecs.T @ (score / scale)
+        step = eigvecs @ (proj / eigvals) / scale
+        return step, 0.5 * np.sum(proj**2 / eigvals)
+
+    def _polish(self, params, retvals, fargs, start_params, *, maxiter, disp):
+        """
+        Continue a fit that is short of the maximum with Newton steps
+
+        Parameters
+        ----------
+        params : ndarray
+            The estimate of the optimizer.
+        retvals : dict
+            The output of the optimizer. "converged" is changed to whether the
+            estimate returned is at the maximum, and "polish" is added.
+        fargs : tuple
+            Extra arguments of the log-likelihood, the score and the Hessian.
+        start_params : array_like
+            The start of the optimizer. The steps start there if its
+            log-likelihood is higher than that of the estimate, which can be
+            nan after a first step that is far too long.
+        maxiter : int
+            The `maxiter` of the fit.
+        disp : bool
+            Whether to print the number of steps.
+
+        Returns
+        -------
+        ndarray
+            The estimate with the highest log-likelihood.
+        """
+        converged = retvals["converged"]
+        if not converged and retvals["warnflag"] == 1 and maxiter != _DEFAULT_MAXITER:
+            # stopped at a limit that the user has chosen
+            return params
+
+        # the steps can reach points where exp overflows, which are not used
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            llf = llf_start = self.loglike(params, *fargs)
+            step, gain = self._newton_step(params, fargs)
+            steps = 0
+            if not converged or not gain <= _GAIN_TOLERANCE:
+                start_params = np.asarray(start_params, dtype=float)
+                llf_trial = self.loglike(start_params, *fargs)
+                if np.isfinite(llf_trial) and not llf >= llf_trial:
+                    params, llf = start_params, llf_trial
+                    step, gain = self._newton_step(params, fargs)
+                while steps < _POLISH_STEPS and gain > _POLISH_TOLERANCE:
+                    for halving in range(20):
+                        trial = params + step / 2**halving
+                        llf_trial = self.loglike(trial, *fargs)
+                        if llf_trial > llf:
+                            break
+                    else:
+                        break
+                    params, llf = trial, llf_trial
+                    steps += 1
+                    step, gain = self._newton_step(params, fargs)
+                retvals["converged"] = bool(gain <= _GAIN_TOLERANCE)
+        retvals["polish"] = {
+            "steps": steps,
+            "llf_before": float(llf_start),
+            "llf_after": float(llf),
+        }
+        if disp and steps:
+            print(
+                f"         Newton steps after the optimizer: {steps}\n"
+                f"         Function value after these steps: {-llf / len(self.endog):f}"
+            )
+        return params
 
     def fit_regularized(
         self,
@@ -1103,6 +1247,7 @@ class MultinomialModel(BinaryModel):
             def callback(x, *args):
                 return
 
+        self._set_polish(kwargs, method, maxiter, disp)
         # skip calling super to handle results from LikelihoodModel
         mnfit = base.LikelihoodModel.fit(
             self,
@@ -1744,6 +1889,17 @@ class Poisson(CountModel):
         A reference to the endogenous response variable
     exog : ndarray
         A reference to the exogenous design.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       If the regressors are large, for example calendar years or incomes in
+       dollars, the default ``start_params`` of ``fit`` are the first step of
+       iteratively reweighted least squares. ``fit`` could fail from the
+       previous values, which had slopes of 0.001. This applies to
+       "newton", "bfgs", "lbfgs" and "ncg". Other count models that start at
+       the Poisson estimates of these methods are also affected.
     """.format(
         params=base._model_params_doc,
         extra_params="""offset : array_like, optional
@@ -1896,6 +2052,23 @@ class Poisson(CountModel):
         params = [np.log(const)]
         return params
 
+    def _get_start_params_wls(self):
+        """
+        The first step of iteratively reweighted least squares
+
+        The step starts at the mean (endog + endog.mean()) / 2, so it does
+        not depend on the units of the regressors.
+        """
+        offset = getattr(self, "offset", 0) + getattr(self, "exposure", 0)
+        mu = (self.endog + self.endog.mean()) / 2
+        sqrt_weights = np.sqrt(mu)
+        design = self.exog * sqrt_weights[:, None]
+        wendog = sqrt_weights * (np.log(mu) - offset + (self.endog - mu) / mu)
+        # columns of unit length, so that lstsq does not drop small ones
+        norms = np.linalg.norm(design, axis=0)
+        norms[norms == 0] = 1
+        return np.linalg.lstsq(design / norms, wendog, rcond=None)[0] / norms
+
     @Appender(DiscreteModel.fit.__doc__)
     def fit(
         self,
@@ -1911,7 +2084,16 @@ class Poisson(CountModel):
         if start_params is None and self.data.const_idx is not None:
             # k_params or k_exog not available?
             start_params = 0.001 * np.ones(self.exog.shape[1])
-            start_params[self.data.const_idx] = self._get_start_params_null()[0]
+            start_params[self.data.const_idx] = 0
+            large = np.max(np.abs(np.dot(self.exog, start_params))) > 1
+            if large and method in ("newton", "bfgs", "lbfgs", "ncg"):
+                # the regressors are too large for slopes of 0.001, for
+                # example calendar years or incomes, and exp can overflow.
+                # The other methods can step far away from a good start
+                start_params = self._get_start_params_wls()
+            else:
+                const = self._get_start_params_null()[0]
+                start_params[self.data.const_idx] = const
 
         kwds = {}
         if kwargs.get("cov_type") is not None:
@@ -2611,7 +2793,7 @@ class GeneralizedPoisson(CountModel):
             res_poi = self._fit_poisson(optim_kwds_prelim)
             start_params = res_poi.params
             a = self._estimate_dispersion(
-                res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
+                res_poi._results.predict(), res_poi.resid, df_resid=res_poi.df_resid
             )
             # alpha must be positive if the optimizer works with log(alpha)
             a_min = 0.05 if self._transparams else -0.1
@@ -3979,6 +4161,21 @@ class MNLogit(MultinomialModel):
         logprob = np.log(self.cdf(np.dot(self.exog, params)))
         return d * logprob
 
+    def _params_2d(self, params):
+        """
+        The params of a derivative as a 1-dim or 2-dim array
+        """
+        if np.shape(params) == (self.K, self.J - 1, 1):
+            warnings.warn(
+                "params with shape (K, J - 1, 1) is deprecated and will raise a "
+                "ValueError in statsmodels 0.18. The last dimension is dropped. "
+                "Pass params with shape (K, J - 1).",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            params = np.asarray(params)[:, :, 0]
+        return array_like(params, "params", dtype=None, maxdim=2)
+
     def score(self, params):
         """
         Score matrix for multinomial logit model log-likelihood.
@@ -3987,6 +4184,11 @@ class MNLogit(MultinomialModel):
         ----------
         params : array_like
             The parameters of the multinomial logit model.
+
+            .. deprecated:: 0.16.0
+
+               An array with shape (K, J - 1, 1) is deprecated and will raise
+               in 0.18.
 
         Returns
         -------
@@ -4004,7 +4206,7 @@ class MNLogit(MultinomialModel):
         In the multinomial model the score matrix is K x J-1 but is returned
         as a flattened array to work with the solvers.
         """
-        params = array_like(params, "params", dtype=None, maxdim=2)
+        params = self._params_2d(params)
         params = params.reshape(self.K, -1, order="F")
         firstterm = self.wendog[:, 1:] - self.cdf(np.dot(self.exog, params))[:, 1:]
         # NOTE: might need to switch terms if params is reshaped
@@ -4033,6 +4235,11 @@ class MNLogit(MultinomialModel):
         params : array_like
             The parameters of the multinomial logit model.
 
+            .. deprecated:: 0.16.0
+
+               An array with shape (K, J - 1, 1) is deprecated and will raise
+               in 0.18.
+
         Returns
         -------
         jac : ndarray
@@ -4049,7 +4256,7 @@ class MNLogit(MultinomialModel):
         as a flattened array. The Jacobian has the observations in rows and
         the flattened array of derivatives in columns.
         """
-        params = array_like(params, "params", dtype=None, maxdim=2)
+        params = self._params_2d(params)
         params = params.reshape(self.K, -1, order="F")
         firstterm = self.wendog[:, 1:] - self.cdf(np.dot(self.exog, params))[:, 1:]
         # NOTE: might need to switch terms if params is reshaped
@@ -4065,6 +4272,11 @@ class MNLogit(MultinomialModel):
         ----------
         params : array_like
             The parameters of the model
+
+            .. deprecated:: 0.16.0
+
+               An array with shape (K, J - 1, 1) is deprecated and will raise
+               in 0.18.
 
         Returns
         -------
@@ -4087,7 +4299,7 @@ class MNLogit(MultinomialModel):
         This implementation does not take advantage of the symmetry of
         the Hessian and could probably be refactored for speed.
         """
-        params = array_like(params, "params", dtype=None, maxdim=2)
+        params = self._params_2d(params)
         params = params.reshape(self.K, -1, order="F")
         X = self.exog
         pr = self.cdf(np.dot(X, params))
@@ -4320,6 +4532,32 @@ def _nbinom_poisson_expansion(y, mu, alpha, Q, deriv=2):
     ])
 
 
+def _nbinom_pmf(y_values, mu, alpha, Q):
+    """Negative binomial pmf, accurate close to the Poisson boundary.
+
+    ``y_values`` and ``mu`` must broadcast against each other, and the size
+    parameter is ``mu**Q / alpha``. ``scipy.stats.nbinom`` takes the success
+    probability ``size / (size + mu)``, which rounds to one when alpha is
+    small, so its pmf puts all mass at zero. Where ``alpha`` is small enough
+    for ``_nbinom_poisson_expansion``, the log pmf comes from that expansion.
+    """
+    y_values, mu = np.broadcast_arrays(
+        np.asarray(y_values, dtype=float), np.asarray(mu, dtype=float)
+    )
+    shape = mu.shape
+    y_flat, mu_flat = y_values.ravel(), mu.ravel()
+    mask, expansion = _nbinom_poisson_expansion(
+        y_flat, mu_flat, alpha, Q, deriv=0
+    )
+    logpmf = np.empty(mu_flat.shape, dtype=float)
+    logpmf[mask] = expansion[0]
+    if not mask.all():
+        size = mu_flat[~mask] ** Q / alpha
+        prob = size / (size + mu_flat[~mask])
+        logpmf[~mask] = nbinom.logpmf(y_flat[~mask], size, prob)
+    return np.exp(logpmf).reshape(shape)
+
+
 class NegativeBinomial(CountModel):
     __doc__ = """
     Negative Binomial Model
@@ -4397,6 +4635,11 @@ class NegativeBinomial(CountModel):
     exposure : array_like, optional
         Log(exposure) is added to the linear prediction with coefficient
         equal to 1.
+
+        .. deprecated:: 0.16.0
+
+           ``alpha=None`` is ignored, but deprecated, and will raise a
+           TypeError in 0.18. ``alpha`` is estimated, it is not an argument.
     """ + base._missing_param_doc + _check_rank_doc,
     )
 
@@ -4411,6 +4654,16 @@ class NegativeBinomial(CountModel):
         check_rank=True,
         **kwargs,
     ):
+        if "alpha" in kwargs and kwargs["alpha"] is None:
+            # None does not ask for a value of alpha
+            del kwargs["alpha"]
+            warnings.warn(
+                "The alpha keyword is deprecated and will raise a TypeError in "
+                "statsmodels 0.18. alpha=None is ignored, the dispersion "
+                "parameter is estimated. Leave alpha out.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         if "alpha" in kwargs:
             raise TypeError(
                 "NegativeBinomial does not accept an alpha keyword: the "
@@ -4468,6 +4721,9 @@ class NegativeBinomial(CountModel):
 
     def __setstate__(self, indict):
         self.__dict__.update(indict)
+        if "_nonnegative_alpha" not in indict:
+            # pickled by statsmodels 0.15: nb1 and nb2 have the extra alpha
+            self._nonnegative_alpha = self.k_extra == 1
         self._initialize()
 
     def _ll_nbin(self, params, alpha, Q=0):
@@ -4901,15 +5157,21 @@ class NegativeBinomial(CountModel):
     ):
         # avoid duplicate computation for get-distribution
         if which == "prob":
-            distr = self.get_distribution(
-                params, exog=exog, exposure=exposure, offset=offset
-            )
             if y_values is None:
                 y_values = np.arange(0, np.max(self.endog) + 1)
             else:
                 y_values = np.asarray(y_values)
 
             assert y_values.ndim == 1
+            if self.loglike_method in ("nb1", "nb2") and params[-1] != 0:
+                mu = self.predict(
+                    params, exog=exog, exposure=exposure, offset=offset
+                )
+                Q = 0 if self.loglike_method == "nb2" else 1
+                return _nbinom_pmf(y_values[None, :], mu[:, None], params[-1], Q)
+            distr = self.get_distribution(
+                params, exog=exog, exposure=exposure, offset=offset
+            )
             y_values = y_values[..., None]
             return distr.pmf(y_values).T
 
@@ -4991,7 +5253,7 @@ class NegativeBinomial(CountModel):
             start_params = params_poisson = res_poi.params
             if self.loglike_method.startswith("nb"):
                 a = self._estimate_dispersion(
-                    res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
+                    res_poi._results.predict(), res_poi.resid, df_resid=res_poi.df_resid
                 )
                 start_params = np.append(start_params, max(0.05, a))
         elif use_lnalpha and _start_at_poisson_limit(start_params, maxiter):
@@ -5205,6 +5467,8 @@ class NegativeBinomialP(CountModel):
         equal to 1.
     """ + base._missing_param_doc + _check_rank_doc,
     )
+
+    _nonnegative_alpha = True
 
     def __init__(
         self,
@@ -5651,7 +5915,7 @@ class NegativeBinomialP(CountModel):
             res_poi = self._fit_poisson(optim_kwds_prelim)
             start_params = params_poisson = res_poi.params
             a = self._estimate_dispersion(
-                res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
+                res_poi._results.predict(), res_poi.resid, df_resid=res_poi.df_resid
             )
             start_params = np.append(start_params, max(0.05, a))
 
@@ -5814,8 +6078,8 @@ class NegativeBinomialP(CountModel):
             if params[-1] == 0:
                 # the Poisson limit
                 return stats.poisson.pmf(y_values, mu[:, None])
-            size, prob = self.convert_params(params, mu)
-            return nbinom.pmf(y_values, size[:, None], prob[:, None])
+            Q = 2 - self.parameterization
+            return _nbinom_pmf(y_values, mu[:, None], params[-1], Q)
         else:
             raise ValueError(f'keyword "which" = {which} not recognized')
 
@@ -6341,6 +6605,11 @@ class DiscreteResults(base.LikelihoodModelResults):
            The predictions and standard errors of the truncated and hurdle
            models with an estimate of ``alpha = 0`` are those of the Poisson
            limit. They were nan.
+
+        .. versionchanged:: 0.16.0
+
+           ``average`` and ``agg_weights`` are used with ``which="linear"``.
+           They were ignored.
         """
         pred_kwds = kwargs
         # y_values is explicit so we can add it to the docstring
@@ -7268,7 +7537,7 @@ class MultinomialResults(DiscreteResults):
         # these are the actual, predicted indices
         # idx = lzip(self.model.endog, self.predict().argmax(1))
         bins = np.concatenate(([0], np.linspace(0.5, ju - 0.5, ju), [ju]))
-        pred = np.asarray(self.predict()).argmax(1)
+        pred = self.model.predict(self.params).argmax(1)
         return np.histogram2d(self.model.endog, pred, bins=bins)[0]
 
     @cache_readonly
@@ -7319,12 +7588,13 @@ class MultinomialResults(DiscreteResults):
             ``exog`` that is not a pandas object. If ``exog`` is a DataFrame, or
             if the model was fit using a formula and ``exog`` is a DataFrame
             or a dict, a DataFrame with the row index of ``exog`` is
-            returned. If ``exog`` is omitted and the model was fit with pandas
-            data (``endog`` or ``exog``) or with a formula, a DataFrame with
-            the training row index is returned (0, 1, ..., nobs - 1 if the
-            formula was used with a dict or a recarray). If ``exog`` is
-            omitted and the model was fit with NumPy data and no formula, an
-            ndarray is returned.
+            returned. If ``exog`` is omitted, the model was fit with pandas
+            data (``endog`` or ``exog``) or with a formula and the option
+            ``future.pandas_predict`` is True, a DataFrame with the training
+            row index is returned (0, 1, ..., nobs - 1 if the formula was
+            used with a dict or a recarray). If ``exog`` is omitted and the
+            option is False, or the model was fit with NumPy data and no
+            formula, an ndarray is returned.
             The columns of the DataFrame are the categories of the
             endogenous variable in the order of the columns of ``wendog`` and
             of ``names``, so that the first column is the reference category.
@@ -7343,16 +7613,29 @@ class MultinomialResults(DiscreteResults):
 
            The columns of the returned DataFrame are the categories of
            ``endog``. In previous versions they were 0, 1, ..., J - 1.
-           In-sample predictions from models fit with pandas data or a
-           formula return a DataFrame instead of an ndarray.
+           With the option ``future.pandas_predict``, and in statsmodels
+           0.18, in-sample predictions from models fit with pandas data or a
+           formula are a DataFrame instead of an ndarray.
+
+        .. deprecated:: 0.16.0
+
+           An ndarray for the data of a model with pandas data or a formula
+           gives a ``FutureWarning``.
         """
         pred = super().predict(exog, transform, *args, **kwargs)
         if exog is None:
             index = self.model.data.row_labels
             if index is not None:
-                if len(index) != len(pred):
-                    index = index.delete(self.model.data.missing_row_idx)
-                pred = DataFrame(pred, index=index)
+                # labels of rows that were dropped, which the wrapper of the
+                # results cannot match to the predictions
+                dropped = len(index) != len(pred)
+                if get_option("future.pandas_predict"):
+                    if dropped:
+                        index = index.delete(self.model.data.missing_row_idx)
+                    pred = DataFrame(pred, index=index)
+                elif dropped:
+                    # in the other cases the wrapper warns
+                    wrap._warn_predict_array()
         categories = getattr(self.model, "_endog_categories", None)
         if isinstance(pred, DataFrame) and categories is not None:
             # label the columns with the endog categories, see GH 4804
@@ -7387,7 +7670,7 @@ class MultinomialResults(DiscreteResults):
         # `endog` holds the 1-dim category codes for the multinomial models,
         # so the base class version does not conform with `predict`. `wendog`
         # is the indicator matrix of the observed categories, which does.
-        return self.model.wendog - np.asarray(self.predict())
+        return self.model.wendog - self.model.predict(self.params)
 
     @cache_readonly
     def resid_misclassified(self):
@@ -7406,7 +7689,7 @@ class MultinomialResults(DiscreteResults):
         and 1 otherwise.
         """
         # it's 0 or 1 - 0 for correct prediction and 1 for a missed one
-        pred = np.asarray(self.predict()).argmax(1)
+        pred = self.model.predict(self.params).argmax(1)
         return (self.model.wendog.argmax(1) != pred).astype(float)
 
     def summary2(self, alpha=0.05, float_format="%.4f"):

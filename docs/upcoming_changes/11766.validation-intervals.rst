@@ -1,2 +1,4 @@
 - ``RegressionFDR`` raises ValueError for a ``method`` other than "knockoff"
-  and TypeError for unknown keyword arguments; both were ignored. :pr:`11766`
+  and TypeError for unknown keyword arguments; both were ignored. "knockoff" in
+  another case, such as "Knockoff", gives a FutureWarning and will raise a
+  ValueError in statsmodels 0.18.0. :pr:`11766`

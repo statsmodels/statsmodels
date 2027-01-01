@@ -26,7 +26,7 @@ from scipy.linalg import toeplitz
 from scipy.signal import lfilter
 from scipy.stats import chi2, laplace, t as student_t
 
-from statsmodels.datasets import longley
+from statsmodels.datasets import longley, sunspots
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import (
@@ -42,6 +42,7 @@ from statsmodels.regression.linear_model import (
     yule_walker,
 )
 from statsmodels.regression.quantile_regression import QuantReg
+from statsmodels.tools._testing import is_python_float
 from statsmodels.tools.numdiff import approx_hess
 from statsmodels.tools.sm_exceptions import (
     InvalidTestWarning,
@@ -597,6 +598,58 @@ class TestGLS:
         assert_equal(mod.endog.shape[0], 13)
         assert_equal(mod.exog.shape[0], 13)
         assert_equal(mod.sigma.shape, (13, 13))
+
+
+@pytest.mark.parametrize(
+    "sigma_kind, params, bse, llf, aic, bic",
+    [
+        (
+            "ar1",
+            [1.01031059737609e05, 7.15454851461066e-02, -5.39838309654831e-01],
+            [1.41310890275482e04, 1.06237548304706e-02, 1.53865050889808e-01],
+            -121.413660247304,
+            250.827320494608,
+            253.917675383567,
+        ),
+        (
+            "1d",
+            [8.52121242257305e04, 5.99403685975307e-02, -3.67334714148446e-01],
+            [1.40746301070652e04, 1.05559240754690e-02, 1.54304191552973e-01],
+            -122.183331497612,
+            252.366662995223,
+            255.457017884182,
+        ),
+        (
+            "ar1_het",
+            [9.92141852443313e04, 6.92496249848245e-02, -5.16786767400717e-01],
+            [1.43046285982320e04, 1.03906571991124e-02, 1.54668691802491e-01],
+            -121.468766130410,
+            250.937532260820,
+            254.027887149779,
+        ),
+    ],
+)
+def test_gls_matches_nlme_ml(sigma_kind, params, bse, llf, aic, bic):
+    # gls(TOTEMP ~ GNP + POP, method="ML") of nlme with corAR1(0.6, fixed=TRUE)
+    # and varFixed(~GNP), see results/generate_results_gls_glsar.R
+    data = longley.load_pandas()
+    exog = add_constant(data.exog[["GNP", "POP"]])
+    variance = data.exog["GNP"].to_numpy() / 1000
+    corr = 0.6 ** toeplitz(np.arange(16))
+    sigma = {
+        "ar1": corr,
+        "1d": variance,
+        "ar1_het": corr * np.sqrt(np.outer(variance, variance)),
+    }[sigma_kind]
+    model = GLS(data.endog, exog, sigma=sigma)
+    res = model.fit()
+    assert_allclose(res.params, params, rtol=1e-9)
+    assert_allclose(res.bse, bse, rtol=1e-9)
+    assert_allclose(res.llf, llf, rtol=1e-12)
+    assert_allclose(model.loglike(res.params), llf, rtol=1e-12)
+    # nlme counts the scale as a parameter, statsmodels does not
+    assert_allclose(res.aic + 2, aic, rtol=1e-12)
+    assert_allclose(res.bic + np.log(16), bic, rtol=1e-12)
 
 
 def _gls_missing_data(sigma_kind, seed):
@@ -2603,6 +2656,33 @@ def test_get_distribution_weights_sigma(case):
         model.get_distribution(params, scale, weights=np.ones((nobs, 1)))
 
 
+@pytest.mark.parametrize("model_class", [OLS, WLS])
+def test_get_distribution_params_columns(model_class):
+    # one column of predicted values for each column of params
+    rng = np.random.default_rng(20261205)
+    exog = add_constant(rng.standard_normal((12, 2)))
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(12)
+    endog = np.column_stack([endog, 2 * endog])
+    kwds = {"weights": np.arange(1.0, 13)} if model_class is WLS else {}
+    model = model_class(endog, exog, **kwds)
+    params = np.array([[1.0, 2.0], [0.5, 1.0], [-0.5, -1.0]])
+    dist = model.get_distribution(params, 2.0)
+    for i in range(2):
+        expected = model_class(endog[:, i], exog, **kwds)
+        expected = expected.get_distribution(params[:, i], 2.0)
+        assert_allclose(dist.mean()[:, i], expected.mean(), rtol=1e-12)
+        assert_allclose(
+            np.broadcast_to(dist.std(), dist.mean().shape)[:, i],
+            expected.std(),
+            rtol=1e-12,
+        )
+    # a (k, 1) params gives a column
+    column = model_class(endog[:, 0], exog, **kwds)
+    dist_column = column.get_distribution(params[:, :1], 2.0)
+    assert dist_column.mean().shape == (12, 1)
+    assert_allclose(dist_column.std()[:, 0], dist.std()[:, 0], rtol=1e-12)
+
+
 def test_get_distribution_weights_missing_drop():
     # the weights of the rows that remain after missing="drop" are used
     rng = np.random.default_rng(20261204)
@@ -2886,6 +2966,47 @@ def test_regularized_options():
     assert_allclose(result1.params, result2.params)
 
 
+# Written by results/generate_results_regularized.R with glmnet. The rows
+# "profile", for profile_scale=True, are not compared: the fits do not
+# minimize the penalized profile likelihood
+REGULARIZED_R = pd.read_csv(
+    Path(__file__).parent / "results" / "regularized_r.csv",
+    index_col=["name", "weighted", "offset", "L1_wt", "alpha"],
+).drop("profile")
+
+
+@pytest.mark.parametrize("case", list(REGULARIZED_R.index))
+def test_fit_regularized_matches_glmnet(case):
+    name, weighted, use_offset, L1_wt, alpha = case
+    cur_dir = Path(__file__).resolve().parent
+    data = np.loadtxt(cur_dir / "results" / "lasso_data.csv", delimiter=",")[:100]
+    i = np.arange(1, 101)
+    exog = data[:, 1:] / 100
+    weights = 1.0 + (i - 1) % 4 if weighted else np.ones(100)
+    offset = (i % 5 - 2) / 4 * use_offset
+    # glmnet divides the L2 penalty by the scale of endog, which is one here
+    endog = data[:, 0] / 200
+    scale = np.sqrt(weights @ (endog - offset) ** 2 / weights.sum())
+    endog = offset + (endog - offset) / scale
+    if weighted:
+        model = WLS(endog, exog, weights=weights)
+    else:
+        model = OLS(endog, exog, offset=offset if use_offset else None)
+
+    expected = REGULARIZED_R.loc[case].to_numpy()
+    if name == "sqrt_lasso":
+        pytest.importorskip("cvxopt")
+        res = model.fit_regularized(method="sqrt_lasso", alpha=alpha)
+        # the conic solver stops at a tolerance of about 1e-7 for the objective
+        assert_allclose(res.params, expected, atol=5e-5)
+        return
+    if name == "vector":
+        alpha = alpha * np.array([0.5, 1, 0, 2, 1.5])
+    kwds = {"maxiter": 500, "cnvrg_tol": 1e-13} if L1_wt > 0 else {}
+    res = model.fit_regularized(alpha=alpha, L1_wt=L1_wt, **kwds)
+    assert_allclose(res.params, expected, atol=1e-10)
+
+
 def test_burg():
     rnd = np.random.RandomState(12345)
     e = rnd.randn(10001)
@@ -2918,7 +3039,14 @@ def test_burg_errors():
 
 @pytest.mark.parametrize(
     "order, expected",
-    [(2.5, 2), (np.float64(3.7), 3), ("2", 2), (True, 1), (np.True_, 1)],
+    [
+        (2.5, 2),
+        (np.float64(3.7), 3),
+        ("2", 2),
+        pytest.param(b"2", 2, id="bytes"),
+        (True, 1),
+        (np.True_, 1),
+    ],
 )
 def test_burg_order_not_integer_warns(order, expected):
     # int() truncated these silently; they warn now and raise after 0.18
@@ -4120,6 +4248,79 @@ def test_ols_regularized_profile_scale():
     assert_allclose(result.params, [expected], rtol=1e-10, atol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "slope, alpha, is_zero",
+    [
+        # zero is a local minimum, the minimum is near the slope
+        (10.0, 0.1, False),
+        # zero is the minimum, there is a local minimum near the slope
+        (3.0, 0.45, True),
+    ],
+)
+def test_ols_regularized_profile_scale_two_minima(slope, alpha, is_zero):
+    x = np.array([-1.0, -1.0, 1.0, 1.0])
+    y = slope * x + np.array([-1.0, 1.0, -1.0, 1.0])
+    # log(1 + (params - slope)**2) / 2 + alpha * abs(params), as above
+    local = slope - 2 * alpha / (1 + np.sqrt(1 - 4 * alpha**2))
+    expected = 0.0 if is_zero else local
+
+    result = OLS(y, x).fit_regularized(
+        alpha=alpha, L1_wt=1, profile_scale=True, cnvrg_tol=1e-12
+    )
+    assert result.converged
+    assert_allclose(result.params, [expected], rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "weighted, expected",
+    [
+        # R glmnet 5.0, iterated to lambda = alpha * (weighted) RSS / n, which
+        # are the first order conditions of the profile likelihood
+        (False, [0, -0.490425269209, 0.483447100231, 0, 0.489894585901]),
+        (True, [0, -0.498361247668, 0.483352363882, 0, 0.483840073755]),
+    ],
+)
+def test_fit_regularized_profile_scale_glmnet(weighted, expected):
+    cur_dir = Path(__file__).resolve().parent
+    data = np.loadtxt(cur_dir / "results" / "lasso_data.csv", delimiter=",")[:100]
+    exog = data[:, 1:] / 100
+    endog = data[:, 0] / 200
+    weights = 1.0 + np.arange(100) % 4 if weighted else np.ones(100)
+    endog = endog / np.sqrt(weights @ endog**2 / weights.sum())
+    model = WLS(endog, exog, weights=weights) if weighted else OLS(endog, exog)
+
+    result = model.fit_regularized(
+        alpha=0.1, profile_scale=True, maxiter=500, cnvrg_tol=1e-13
+    )
+    assert_allclose(result.params, expected, rtol=1e-9, atol=1e-10)
+
+
+@pytest.mark.parametrize("L1_wt", [0.5, 1.0])
+@pytest.mark.parametrize("model_class", [WLS, GLS])
+def test_fit_regularized_profile_scale_replicated(model_class, L1_wt):
+    rng = np.random.default_rng(92374)
+    exog = rng.standard_normal((100, 3))
+    endog = exog @ [1.0, -1.0, 0.0] + 3 * rng.standard_normal(100)
+    weights = np.repeat([1, 3], 50)
+    rows = np.repeat(np.arange(100), weights)
+    kwds = {
+        "alpha": 0.05,
+        "L1_wt": L1_wt,
+        "profile_scale": True,
+        "maxiter": 500,
+        "cnvrg_tol": 1e-13,
+    }
+    if model_class is WLS:
+        model = WLS(endog, exog, weights=weights)
+    else:
+        model = GLS(endog, exog, sigma=1 / weights)
+
+    result = model.fit_regularized(**kwds)
+    replicated = OLS(endog[rows], exog[rows]).fit_regularized(**kwds)
+    # atol for the coefficients that are zero
+    assert_allclose(result.params, replicated.params, rtol=1e-9, atol=1e-10)
+
+
 @pytest.mark.parametrize("scale", [None, 0.83, 2.0])
 @pytest.mark.parametrize("observed", [True, False])
 def test_hessian_factor_unscaled(scale, observed):
@@ -4328,14 +4529,38 @@ def test_glsar_exog_none_constant_regression():
 
 @pytest.mark.parametrize(
     "rho",
-    [True, np.True_, np.array(False), [True, False]],
-    ids=["True", "np.True_", "0d-bool", "bool-list"],
+    [np.True_, np.array(False), [True, False]],
+    ids=["np.True_", "0d-bool", "bool-list"],
 )
 def test_glsar_rho_bool_raises(rho):
     # a bool is neither an AR order nor a coefficient: True was an order of 1
     exog = np.column_stack([np.ones(10), np.arange(10.0)])
     with pytest.raises(TypeError, match="rho must be an int"):
         GLSAR(np.arange(10.0), exog, rho=rho)
+
+
+@pytest.mark.parametrize(
+    "rho, valid, match",
+    [
+        (True, 1, "A bool rho"),
+        (False, 0, "A bool rho"),
+        (np.array(-1), -1.0, "negative 0-d integer array"),
+        (np.array(-2), -2.0, "negative 0-d integer array"),
+    ],
+)
+def test_glsar_rho_deprecated(rho, valid, match):
+    rng = np.random.default_rng(20261206)
+    exog = add_constant(rng.standard_normal(20))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(20)
+    with pytest.warns(FutureWarning, match=match) as record:
+        model = GLSAR(endog, exog, rho=rho)
+    assert record[0].filename == __file__
+    expected = GLSAR(endog, exog, rho=valid)
+    assert model.order == expected.order
+    assert_allclose(model.rho, expected.rho, rtol=1e-12)
+    res, res_expected = model.fit(), expected.fit()
+    assert_allclose(res.params, res_expected.params, rtol=1e-12)
+    assert_allclose(res.bse, res_expected.bse, rtol=1e-12)
 
 
 def test_glsar_rho_2d_raises():
@@ -4418,6 +4643,16 @@ def test_yule_walker_order_validation():
     assert rho.shape == (4,)
 
 
+def test_yule_walker_order_bool_deprecated():
+    x = np.random.default_rng(12345).standard_normal(30)
+    with pytest.warns(FutureWarning, match="Passing order of type bool") as record:
+        rho, sigma = yule_walker(x, order=True, result_object=False)
+    assert record[0].filename == __file__
+    rho_one, sigma_one = yule_walker(x, order=1, result_object=False)
+    assert_allclose(rho, rho_one, rtol=1e-12)
+    assert_allclose(sigma, sigma_one, rtol=1e-12)
+
+
 @pytest.mark.parametrize("demean", [True, False])
 @pytest.mark.parametrize("method", ["adjusted", "mle"])
 def test_yule_walker_equations(demean, method):
@@ -4460,6 +4695,55 @@ def test_yule_walker_df(method):
     res = yule_walker(x, order=1, method=method, df=df, result_object=True)
     assert_allclose(res.rho, [r1 / r0], rtol=1e-10)
     assert_allclose(res.sigma, np.sqrt(r0 - r1**2 / r0), rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "kwds, rho, sigma, rinv",
+    [
+        (
+            {},
+            [1.3017408739899670, -0.4670410509910711]
+            + [-0.2131321795518536, 0.0560804025106837],
+            16.4135103816667,
+            [0.003700232711207590, -0.004787573965216956]
+            + [0.001830834510641133, 0.000520149587569704],
+        ),
+        (
+            {"df": 300},
+            [1.3023201761237551, -0.4675001136371905]
+            + [-0.2132992544765065, 0.0563365597305873],
+            16.6455793927234,
+            [0.003597672344372366, -0.004656869695373312]
+            + [0.001782322126777823, 0.000505028811154411],
+        ),
+        (
+            {"df": 300, "method": "mle"},
+            [1.2831003105694763, -0.4524092437409213]
+            + [-0.2077029855757481, 0.0479436480895399],
+            17.0582800115087,
+            [0.003428704886362684, -0.004375286131879152]
+            + [0.001629291986275238, 0.000502385062957824],
+        ),
+        (
+            {"demean": False},
+            [1.577287432089603, -0.632423919645114]
+            + [-0.301238720916148, 0.293129160578098],
+            16.8766753909057,
+            [0.00320928419300322, -0.00522777270790165]
+            + [0.00287128563720934, -0.00056565196020361],
+        ),
+    ],
+)
+def test_yule_walker_matches_r_acf(kwds, rho, sigma, rinv):
+    # The autocovariances of acf in R with the divisor changed from n to n - k
+    # or df - k, solve and toeplitz, see results/generate_results_gls_glsar.R.
+    # With the divisor n the script gives the estimates of ar.yw.
+    endog = sunspots.load_pandas().data["SUNACTIVITY"]
+    res = yule_walker(endog, order=4, inv=True, **kwds)
+    assert_allclose(res.rho, rho, rtol=1e-10)
+    assert_allclose(res.sigma, sigma, rtol=1e-12)
+    # the first row of the inverse
+    assert_allclose(res.Rinv[0], rinv, rtol=1e-9)
 
 
 @pytest.mark.parametrize("df", [0, -5, np.nan])
@@ -4681,7 +4965,7 @@ def test_hc_leverage_one(cov_type, n_dummies, scale, weighted):
     assert np.all(np.isnan(cov[2:, :]))
     assert np.all(np.isnan(cov[:, 2:]))
     # nan of the dummies does not propagate to tests that do not use them
-    tt = res.t_test(np.eye(exog.shape[1])[1])
+    tt = res.t_test(np.eye(exog.shape[1])[1], flat=True)
     assert_allclose(tt.sd, res_drop.bse[1:2], rtol=1e-8)
     assert np.isnan(res.fvalue)
     res.summary()
@@ -5496,7 +5780,7 @@ def test_scalar_statistics_are_float(k_vars, cov_type):
     names += ["centered_tss", "uncentered_tss", "mse_model", "mse_resid", "mse_total"]
     names += ["fvalue", "f_pvalue", "condition_number"]
     for name in names:
-        assert type(getattr(res, name)) is float, name
+        assert is_python_float(getattr(res, name)), name
 
 
 def test_fvalue_zero_mse_resid():

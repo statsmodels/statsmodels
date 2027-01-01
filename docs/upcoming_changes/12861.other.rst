@@ -1,0 +1,6 @@
+- Results saved (pickled) by statsmodels 0.15 can be used again. Several
+  methods of the loaded objects raised, among them ``forecast``,
+  ``get_forecast`` and ``predict`` of ``ARIMA`` and ``SARIMAX`` results,
+  ``predict`` with new data for results that were saved after ``remove_data``,
+  and methods of ``MixedLM``, ``PHReg``, ``BetaModel`` and other results.
+  :pr:`12861`

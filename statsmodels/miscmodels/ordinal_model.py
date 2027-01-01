@@ -14,6 +14,7 @@ import pandas as pd
 from pandas.api.types import CategoricalDtype, is_numeric_dtype
 from scipy import optimize, stats
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.model import (
     GenericLikelihoodModel,
     GenericLikelihoodModelResults,
@@ -145,8 +146,16 @@ class OrderedModel(GenericLikelihoodModel):
 
     .. versionchanged:: 0.16.0
 
-       A numerically rank-deficient design matrix triggers a
-       ``SpecificationWarning``.
+       A ``SpecificationWarning`` is raised if the columns of ``exog`` are
+       linearly dependent, that is, if the design matrix is numerically rank
+       deficient.
+
+    .. versionchanged:: 0.16.0
+
+       The standard errors, also of the marginal effects, are corrected for
+       regressors with large values, for example income in dollars. The
+       numerical derivatives used steps that did not depend on the units of
+       exog.
 
     ``bootstrap`` of the results raises a ValueError if a bootstrap sample does
     not contain all levels of endog, because the thresholds of the levels that
@@ -222,8 +231,9 @@ class OrderedModel(GenericLikelihoodModel):
 
         self._initialize_labels(labels, k_levels=k_levels)
 
-        # GenericLikelihoodModel initializes df_model to rank(exog) - 1.
-        if self.k_vars and self.df_model + 1 < self.k_vars:
+        # GenericLikelihoodModel initializes df_model to rank(exog) - 1, and
+        # to nan without exog.
+        if self.df_model + 1 < self.k_vars:
             warnings.warn(
                 "The design matrix is numerically rank deficient. Individual "
                 "coefficients and standard errors may be unreliable.",
@@ -1166,3 +1176,12 @@ class OrderedResultsWrapper(lm.RegressionResultsWrapper):
 
 
 wrap.populate_wrapper(OrderedResultsWrapper, OrderedResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "LikelihoodModel": "statsmodels.base.model:LikelihoodModel",
+    },
+)

@@ -13,8 +13,9 @@ epanechnikov_hsheather_q75.psrsquared = 0.6966
 epanechnikov_hsheather_q75.rank = 2
 epanechnikov_hsheather_q75.sparsity = 223.784434936344
 epanechnikov_hsheather_q75.bwidth = .1090401129546568
-# epanechnikov_hsheather_q75.kbwidth = 59.62067927472172  # Stata 12 results
-epanechnikov_hsheather_q75.kbwidth = 59.30  # TODO: why do we need lower tol?
+# Stata 12 has 59.62067927472172, its quartiles of the residuals are order
+# statistics, see test_bandwidth_stata_quartiles
+epanechnikov_hsheather_q75.kbwidth = 59.30
 epanechnikov_hsheather_q75.df_m = 1
 epanechnikov_hsheather_q75.df_r = 233
 epanechnikov_hsheather_q75.f_r = .0044685860313942

@@ -8,6 +8,7 @@ directly from the Pearson residuals, or with a second structure that must
 give the same fit.
 """
 
+from datetime import date, timedelta
 from pathlib import Path
 import warnings
 
@@ -1203,3 +1204,66 @@ def test_equivalence_mixed_class_warns():
     for g in range(4):
         assert_allclose(model.cov_struct.pairs[g]["cov"][0], [2, 2])
         assert_allclose(model.cov_struct.pairs[g]["cov"][1], [0, 1])
+
+
+def _date_dist(x, y):
+    return np.abs((x[0] - y[0]) / np.timedelta64(1, "D"))
+
+
+def _timedelta_dist(x, y):
+    return np.abs((x[0] - y[0]) / timedelta(days=1))
+
+
+def _letter_dist(x, y):
+    return float(abs(ord(str(x[0])) - ord(str(y[0]))))
+
+
+def _ar_fit(time, dist_func):
+    rng = np.random.default_rng(9016)
+    nclust = 20
+    groups = np.repeat(np.arange(nclust), 5)
+    exog = np.column_stack((np.ones(5 * nclust), rng.standard_normal(5 * nclust)))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(5 * nclust)
+    endog += np.repeat(rng.standard_normal(nclust), 5)
+    model = gee.GEE(
+        endog,
+        exog,
+        groups=groups,
+        time=np.tile(time, nclust),
+        cov_struct=cov_struct.Autoregressive(dist_func=dist_func, grid=False),
+    )
+    return model.fit()
+
+
+# days that are not equally spaced
+DAYS = [0, 1, 3, 6, 10]
+
+
+@pytest.mark.parametrize(
+    "time, dist_func",
+    [
+        (np.datetime64("2020-01-01") + np.array(DAYS), _date_dist),
+        (
+            np.array([date(2020, 1, 1) + timedelta(days=d) for d in DAYS]),
+            _timedelta_dist,
+        ),
+        (np.array([timedelta(days=d) for d in DAYS], dtype=object), _timedelta_dist),
+    ],
+    ids=["datetime64", "date", "timedelta"],
+)
+def test_autoregressive_date_time_deprecated(time, dist_func):
+    expected = _ar_fit(np.array(DAYS), lambda x, y: np.abs(x - y).sum())
+    with pytest.warns(FutureWarning, match="as floats are deprecated"):
+        result = _ar_fit(time, dist_func)
+    assert_allclose(result.params, expected.params, rtol=1e-10)
+    assert_allclose(result.bse, expected.bse, rtol=1e-10)
+    assert_allclose(
+        result.cov_struct.dep_params, expected.cov_struct.dep_params, rtol=1e-10
+    )
+
+
+@pytest.mark.parametrize("dtype", [str, object])
+def test_autoregressive_string_time_raises(dtype):
+    # strings are ordered as text, e.g. t10 before t3
+    with pytest.raises(ValueError, match="could not convert string"):
+        _ar_fit(np.array(list("abcde"), dtype=dtype), _letter_dist)

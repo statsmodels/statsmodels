@@ -1,7 +1,11 @@
+from collections.abc import KeysView, Mapping, ValuesView
+import warnings
+
 import numpy as np
 
 from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from . import utils
 
@@ -63,6 +67,12 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
     line_order : array_like, optional
         The line labels in the order in which they appear in the
         dotplot.
+
+        .. deprecated:: 0.16.0
+
+           A dict, or the keys or values of a dict, as `section_order` or
+           `line_order` gives a ``FutureWarning`` and will raise in
+           statsmodels 0.18. Pass a list.
     stacked : bool, optional
         If True, when multiple points or intervals are drawn on the
         same line, they are offset from each other.
@@ -160,12 +170,27 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
     # The orders are searched with `in` and `list.index`, which a Series
     # (membership in its index) and an ndarray (no index method) do not
     # support. Plain lists of the elements do.
+    def legacy_order(x, name):
+        # 0.15.0 used the order of a dict, its keys or its values
+        if not isinstance(x, (Mapping, KeysView, ValuesView)):
+            return x
+        warnings.warn(
+            f"A dict or a view of a dict as {name} is deprecated and will "
+            "raise a TypeError in statsmodels 0.18. It is used as a list. "
+            f"Pass list({name}).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return list(x)
+
     def list_or_none(x, name):
         if x is None:
             return None
         return array_like(x, name, dtype=None, ndim=1).tolist()
 
+    section_order = legacy_order(section_order, "section_order")
     section_order = list_or_none(section_order, "section_order")
+    line_order = legacy_order(line_order, "line_order")
     line_order = list_or_none(line_order, "line_order")
     styles_order = list_or_none(styles_order, "styles_order")
 

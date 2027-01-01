@@ -1,0 +1,6 @@
+- The cross-validated bandwidths (``"cv_ls"`` and ``"cv_ml"``) of
+  ``KDEMultivariate`` and ``KDEMultivariateConditional`` with discrete
+  variables can differ from 0.15.0 also where these were inside the bounds,
+  since the search changed. The differences are usually small. They are
+  larger, also for the other variables, where 0.15.0 returned 0 for a
+  discrete variable. :pr:`10641`

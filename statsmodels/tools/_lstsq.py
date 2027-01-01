@@ -367,6 +367,32 @@ class ScaledLstsq:
             a = a - null @ (null.T @ a)
         return rank, a
 
+    def orthonormal_basis(self, rcond=None):
+        """
+        Orthonormal basis of the column space, with the map to coefficients.
+
+        Estimators that solve a sequence of weighted problems can work in
+        this basis, where the cross-products are well conditioned whatever
+        the units of the columns of ``x``.
+
+        Parameters
+        ----------
+        rcond : float, optional
+            Relative cutoff for the singular values of the scaled matrix.
+
+        Returns
+        -------
+        basis : ndarray
+            Orthonormal columns that span the column space of ``x``, with
+            shape ``(nobs, rank)``.
+        to_coef : ndarray
+            The matrix with shape ``(ncols, rank)`` for which
+            ``pinv(x) = to_coef @ basis.T``. ``to_coef @ b`` is the
+            minimum-norm coefficient vector of ``basis @ b``.
+        """
+        rank, a = self._inverse_map(rcond)
+        return self._basis()[:, :rank], a
+
     def solve(self, y, rcond=None):
         """
         Minimum-norm least squares solution.

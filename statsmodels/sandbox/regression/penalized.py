@@ -16,6 +16,7 @@ import warnings
 import numpy as np
 from scipy import optimize
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.regression.penalized import (
     TheilGLS as _TheilGLS,
     TheilGLSResults as _TheilGLSResults,
@@ -328,3 +329,19 @@ def coef_restriction_diffseq(n_coeffs, degree=1, n_vars=None, position=0, base_i
         full = np.zeros((n_coeffs - 1, n_vars))
         full[:, position : position + n_coeffs] = reduced
         return full
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "GLS": "statsmodels.regression.linear_model:GLS",
+        "OLS": "statsmodels.regression.linear_model:OLS",
+        "RegressionResults": "statsmodels.regression.linear_model:RegressionResults",
+        "atleast_2dcols": "statsmodels.regression.feasible_gls:atleast_2dcols",
+        "cache_readonly": (
+            "statsmodels.tools._decorators:cache_readonly",
+            "Use functools.cached_property instead.",
+        ),
+    },
+)

@@ -3,8 +3,13 @@
 import numpy as np
 from packaging.version import Version, parse
 
+from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
+
 NP_VERSION = parse(np.__version__)
 NP_LT_22 = NP_VERSION < Version("2.1.99")
+# Flags of statsmodels 0.15, deprecated, see __getattr__
+_NP_LT_2 = False
+_NP_LT_24 = NP_VERSION < Version("2.3.99")
 
 __all__ = [
     "NP_LT_22",
@@ -73,3 +78,20 @@ def np_matrix_rank(m, tol=None, hermitian=False) -> int:
     if m.ndim == 2 and 0 in m.shape:
         return 0
     return int(np.linalg.matrix_rank(m, tol=tol, hermitian=hermitian))
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "NP_LT_2": (
+            "statsmodels.compat.numpy:_NP_LT_2",
+            VERSION_FLAG,
+        ),
+        "NP_LT_24": (
+            "statsmodels.compat.numpy:_NP_LT_24",
+            VERSION_FLAG,
+        ),
+        "np_new_unique": ("numpy:unique", "Use numpy.unique instead."),
+    },
+)

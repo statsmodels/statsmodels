@@ -2,10 +2,39 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools._validation import array_like, float_like, int_like
+from statsmodels.tools._validation import (
+    array_like,
+    float_like,
+    int_like,
+    is_float_like,
+)
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from . import _tables
+
+
+def _use_single_element(value, name):
+    """
+    The number in an array with one element, with a FutureWarning
+
+    statsmodels 0.15 used such an array as its number for constants that have
+    to be a scalar. Other values are returned unchanged.
+    """
+    if not (
+        isinstance(value, np.ndarray)
+        and value.ndim > 0
+        and value.size == 1
+        and value.dtype.kind in "iuf"
+    ):
+        return value
+    warnings.warn(
+        f"An array with one element as {name} is deprecated and will raise a "
+        f"TypeError in statsmodels 0.18. Its element is used. Pass {name} as "
+        "a float.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+    return value.item()
 
 
 def _check_positive(value, name, scalar=False):
@@ -48,9 +77,15 @@ def _check_positive(value, name, scalar=False):
         return out
 
     arr = array_like(value, name, dtype=None)
+    dtype = arr.dtype
+    # statsmodels 0.15 used bool and object arrays of numbers as numbers
+    if isinstance(value, np.ndarray) and (
+        dtype.kind == "b" or (dtype.kind == "O" and all(map(is_float_like, arr.flat)))
+    ):
+        arr = arr.astype(np.double)
     if arr.dtype.kind not in "iuf":
         raise TypeError(
-            f"{name} must be array_like of real numbers, got dtype {arr.dtype}"
+            f"{name} must be array_like of real numbers, got dtype {dtype}"
         )
     if arr.size == 0:
         raise ValueError(f"{name} must not be empty")
@@ -65,6 +100,14 @@ def _check_positive(value, name, scalar=False):
         raise ValueError(
             f"{name} must be positive, got non-positive or nan elements: "
             f"{shown}{more}"
+        )
+    if dtype.kind in "bO":
+        warnings.warn(
+            f"An array of dtype {dtype} as {name} is deprecated and will raise "
+            "a TypeError in statsmodels 0.18. It is converted to double. Pass "
+            "an array of floats.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     # small integer types overflow or wrap around in the norms
     return arr if arr.dtype.kind == "f" else arr.astype(np.double)
@@ -117,6 +160,26 @@ def _check_unit_interval(value, name):
         raise ValueError(f"{name} must be between 0 and 1, got {value}")
 
 
+def _use_positive_c(c):
+    """
+    Replace a negative `c` of `StudentT` by -c, with a FutureWarning
+
+    StudentT depends on `c` only through ``c**2``. Other values are returned
+    unchanged.
+    """
+    if not (is_float_like(c) and -np.inf < c < 0):
+        return c
+    positive = -float(c)
+    warnings.warn(
+        "A negative c is deprecated and will raise a ValueError in statsmodels "
+        f"0.18. StudentT depends on c only through c**2 and c={positive} is "
+        f"used. Pass c={positive} instead.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+    return positive
+
+
 def _check_hampel(a, b, c):
     """
     Check the tuning constants of `Hampel`
@@ -142,6 +205,7 @@ def _check_hampel(a, b, c):
     ValueError
         If the constants are not ordered or not positive, or one is nan.
     """
+    a, b, c = map(_use_single_element, (a, b, c), "abc")
     a_ = float_like(a, "a", strict=True)
     b_ = float_like(b, "b", strict=True)
     c_ = float_like(c, "c", strict=True)
@@ -433,6 +497,11 @@ class HuberT(RobustNorm):
        double array, so that a NumPy integer constant gives the results of the
        same float constant.
 
+    .. deprecated:: 0.16.0
+
+       A bool, or a bool or object array of numbers, as `t` warns and
+       is converted to float. It will raise a ``TypeError`` in statsmodels 0.18.
+
     The tuning constant is validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
     ``norm.t = value``, is not validated.
@@ -649,6 +718,11 @@ class RamsayE(RobustNorm):
        double array, so that a NumPy integer constant gives the results of the
        same float constant. With a uint8 `a`, the results were wrong.
 
+    .. deprecated:: 0.16.0
+
+       A bool, or a bool or object array of numbers, as `a` warns and
+       is converted to float. It will raise a ``TypeError`` in statsmodels 0.18.
+
     The tuning constant is validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
     ``norm.a = value``, is not validated.
@@ -832,6 +906,11 @@ class AndrewWave(RobustNorm):
        The tuning constant is stored as a float, and an integer array as a
        double array, so that a NumPy integer constant gives the results of the
        same float constant.
+
+    .. deprecated:: 0.16.0
+
+       A bool, or a bool or object array of numbers, as `a` warns and
+       is converted to float. It will raise a ``TypeError`` in statsmodels 0.18.
 
     The tuning constant is validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
@@ -1056,6 +1135,11 @@ class TrimmedMean(RobustNorm):
        double array, so that a NumPy integer constant gives the results of the
        same float constant.
 
+    .. deprecated:: 0.16.0
+
+       A bool, or a bool or object array of numbers, as `c` warns and
+       is converted to float. It will raise a ``TypeError`` in statsmodels 0.18.
+
     The tuning constant is validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
     ``norm.c = value``, is not validated.
@@ -1223,7 +1307,8 @@ class TrimmedMean(RobustNorm):
 
         Notes
         -----
-        Used to estimate the robust covariance matrix.
+        Used to estimate the robust covariance matrix. ``RLMResults`` adds a
+        term for the two jumps of psi to it.
         """
         test = self._subset(z)
         return test
@@ -1264,6 +1349,11 @@ class Hampel(RobustNorm):
        The tuning constants are stored as float, so that NumPy integer
        constants give the results of the same float constants.
 
+    .. deprecated:: 0.16.0
+
+       An array with one element warns and its element is used. It will raise
+       a ``TypeError`` in statsmodels 0.18.
+
     The tuning constants are validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
     for example ``norm.c = value``, is not validated.
@@ -1301,7 +1391,7 @@ class Hampel(RobustNorm):
         This needs to wipe cached attributes that depend on the parameter.
         """
         # check c first, so that the error refers to the value that was passed
-        c = _check_positive(c, "c", scalar=True)
+        c = _check_positive(_use_single_element(c, "c"), "c", scalar=True)
         a = c / 4
         b = c / 2
         if inplace:
@@ -1544,6 +1634,11 @@ class TukeyBiweight(RobustNorm):
        The tuning constant is stored as a float, and an integer array as a
        double array, so that a NumPy integer constant gives the results of the
        same float constant.
+
+    .. deprecated:: 0.16.0
+
+       A bool, or a bool or object array of numbers, as `c` warns and
+       is converted to float. It will raise a ``TypeError`` in statsmodels 0.18.
 
     The tuning constant is validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
@@ -1814,6 +1909,11 @@ class TukeyQuartic(RobustNorm):
        double array, so that a NumPy integer `c` gives the results of the same
        float constant.
 
+    .. deprecated:: 0.16.0
+
+       A bool, or a bool or object array of numbers, as `c` warns and
+       is converted to float. It will raise a ``TypeError`` in statsmodels 0.18.
+
     The constants are validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
     for example ``norm.c = value``, is not validated.
@@ -2069,6 +2169,13 @@ class StudentT(RobustNorm):
        int16 `df` they lost precision, and a uint8 `df` raised an
        ``OverflowError``.
 
+    .. deprecated:: 0.16.0
+
+       These inputs warn and will raise in statsmodels 0.18: a negative
+       number `c`, which is used as ``-c``; a bool, or a bool or object array
+       of numbers, as `c`, which is converted to float; and an array with one
+       element as `df`, whose element is used.
+
     The constants are validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
     for example ``norm.c = value``, is not validated.
@@ -2094,8 +2201,9 @@ class StudentT(RobustNorm):
 
     def __init__(self, c=None, df=4):
         if c is not None:
-            c = _check_positive(c, "c")
+            c = _check_positive(_use_positive_c(c), "c")
         # the warning below shows df as given
+        df = _use_single_element(df, "df")
         df_ = _check_positive(df, "df", scalar=True)
         if c is None:
             c = 2.3849
@@ -2138,7 +2246,7 @@ class StudentT(RobustNorm):
         This needs to wipe cached attributes that depend on the parameter.
         """
         # checked here, None would give the default of the constructor
-        c = _check_positive(c, "c")
+        c = _check_positive(_use_positive_c(c), "c")
         if inplace:
             self.c = c
             return self
@@ -2285,6 +2393,11 @@ class MQuantileNorm(RobustNorm):
     The constant `q` is validated when the norm is created. Plain attribute
     assignment after construction, ``norm.q = value``, is not validated.
 
+    .. deprecated:: 0.16.0
+
+       An array with one element as `q` warns and its element is used. It will
+       raise a ``TypeError`` in statsmodels 0.18.
+
     This is mainly for base norms that are not redescending, like HuberT or
     LeastSquares. (See Jones for the relationship of M-quantiles to quantiles
     in the case of non-redescending Norms.) See [BianchiEtAl2015]_,
@@ -2315,6 +2428,7 @@ class MQuantileNorm(RobustNorm):
     continuous = 1
 
     def __init__(self, q, base_norm):
+        q = _use_single_element(q, "q")
         _check_unit_interval(q, "q")
         self.q = q
         self.base_norm = base_norm

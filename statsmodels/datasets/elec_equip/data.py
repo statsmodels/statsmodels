@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.datasets import utils as du
 
 __docformat__ = "restructuredtext"
@@ -72,3 +73,18 @@ def _get_data():
     data = pd.read_csv(curr_dir / "elec_equip.csv")
     data.index = pd.to_datetime(data.pop("DATE"))
     return data
+
+
+# Constants of statsmodels 0.15, deprecated
+_variable_names = ["elec_equip"]
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "variable_names": (
+            "statsmodels.datasets.elec_equip.data:_variable_names",
+            'Use ["elec_equip"] instead.',
+        ),
+    },
+)

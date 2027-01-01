@@ -14,3 +14,6 @@
   ``normalized_cov_params`` of the last fit. ``compare_f_test``,
   ``compare_lm_test``, ``compare_lr_test``, ``get_robustcov_results`` and the
   HC covariances raise ``NotImplementedError``. :pr:`12352`
+- The sandbox ``TheilGLS`` issues a ``SingularMatrixWarning`` only if the
+  design matrix and the restrictions together are rank-deficient. A collinear
+  design that the restrictions identify no longer warns. :pr:`12352`

@@ -19,6 +19,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels.tools._testing import is_python_float
 from statsmodels.tsa._bds import (
     correlation_sum,
     correlation_sums,
@@ -154,7 +155,8 @@ def test_bds_definition(max_dim):
     expected = _bds_reference(x, max_dim, epsilon)
     stat, pvalue = bds(x, max_dim)
     if max_dim == 2:
-        assert type(stat) is type(pvalue) is float
+        assert is_python_float(stat)
+        assert is_python_float(pvalue)
     else:
         assert stat.shape == pvalue.shape == (max_dim - 1,)
     assert_allclose(stat, np.squeeze(expected), rtol=1e-12)

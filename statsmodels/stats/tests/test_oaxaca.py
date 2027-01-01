@@ -6,8 +6,11 @@
 # does not converge correctly, so mulitple iterations
 # must be done.
 
+from pathlib import Path
+
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 from scipy import stats
 
@@ -81,6 +84,33 @@ class TestOaxacaNoSwap:
         np.testing.assert_almost_equal(gap, stata_results_pooled[0], 3)
         np.testing.assert_almost_equal(exp, stata_results_pooled[1], 3)
         np.testing.assert_almost_equal(unexp, stata_results_pooled[2], 3)
+
+
+@pytest.mark.parametrize("pandas", [True, False])
+def test_oaxaca_bifurcate_nan_deprecated(pandas):
+    rs = np.random.default_rng(54321)
+    nobs = 100
+    group = rs.integers(0, 2, size=nobs).astype(float)
+    x = rs.standard_normal(nobs)
+    y = 1 + x + group + rs.standard_normal(nobs)
+    group[[3, 10]] = np.nan
+    keep = ~np.isnan(group)
+    data = pd.DataFrame({"x": x, "group": group})
+    if pandas:
+        full, dropped, endog_, col = data, data[keep], pd.Series(y), "group"
+    else:
+        full, dropped = data.to_numpy(), data.to_numpy()[keep]
+        endog_, col = y, 1
+    with pytest.warns(FutureWarning, match="nan in the bifurcate column"):
+        res = OaxacaBlinder(endog_, full, col, hasconst=False)
+    expected = OaxacaBlinder(endog_[keep], dropped, col, hasconst=False)
+    assert_allclose(res.gap, expected.gap, rtol=1e-12)
+    assert_allclose(res.three_fold().params, expected.three_fold().params)
+    for kind in ["pooled", "neumark", "cotton", "reimers"]:
+        assert_allclose(
+            res.two_fold(two_fold_type=kind).params,
+            expected.two_fold(two_fold_type=kind).params,
+        )
 
 
 @pytest.mark.parametrize("n_groups", [1, 3])
@@ -710,3 +740,67 @@ def test_oaxaca_summary_returns_text(model_type, params, std, expected, capsys):
     assert capsys.readouterr().out == ""
     assert result.params == params
     assert result.std == std
+
+
+class _FixedRows(np.random.RandomState):
+    # returns given bootstrap rows, one replication for each call of randint
+    def __init__(self, rows):
+        super().__init__(0)
+        self._rows = iter(rows)
+
+    def randint(self, *args, **kwargs):
+        return next(self._rows)
+
+
+# R package oaxaca 0.1.5, see results/generate_results_oaxaca.R: the bootstrap
+# standard errors of 40 replications and the effects. The two-fold results are
+# (unexplained, explained). The effects of cotton are from R, too, but not its
+# standard errors, which use the share of the other group.
+@pytest.mark.parametrize(
+    "decomposition, effects, std",
+    [
+        (
+            "three_fold",
+            [321.7482445900214, 75.4537097650215, -238.4515099105985],
+            [766.8598559284547, 53.9427392990742, 771.5318483490504],
+        ),
+        (
+            "reimers",
+            [-43.7720451902778, 202.522489634722],
+            [388.9994232499964, 383.3864248544702],
+        ),
+        (
+            "neumark",
+            [19.5246701363914, 139.225774308053],
+            [55.3739266582116, 48.6891491875066],
+        ),
+        (
+            "pooled",
+            [27.9409083893084, 130.809536055136],
+            [83.0123055477552, 52.4324434788315],
+        ),
+        (
+            "self_submitted",
+            [-91.4623471723973, 250.212791616842],
+            [542.2374380080124, 536.3814149748717],
+        ),
+        ("cotton", [-73.5784839291025, 232.328928373547], None),
+    ],
+)
+def test_bootstrap_std_r(decomposition, effects, std):
+    path = Path(__file__).parent / "results" / "oaxaca_bootstrap_rows.csv"
+    rows = np.loadtxt(path, delimiter=",", dtype=np.intp)
+    n = len(rows)
+    model = OaxacaBlinder(endog, exog, 3, rng=_FixedRows(rows))
+    kwds = {"std": std is not None, "n": n}
+    if decomposition == "three_fold":
+        res = model.three_fold(**kwds)
+    else:
+        weight = 0.3 if decomposition == "self_submitted" else None
+        res = model.two_fold(
+            two_fold_type=decomposition, submitted_weight=weight, **kwds
+        )
+    assert_allclose(res.params[:-1], effects, rtol=1e-10)
+    if std is not None:
+        # R divides by n - 1 and statsmodels by n
+        assert_allclose(res.std, np.array(std) * np.sqrt((n - 1) / n), rtol=1e-10)
