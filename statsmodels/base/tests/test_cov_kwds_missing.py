@@ -251,3 +251,38 @@ def test_generic_model_without_exog(original_length):
     )
     assert_allclose(res.params, res_ref.params, rtol=1e-12)
     assert_allclose(res.bse, res_ref.bse, rtol=1e-12)
+
+
+@pytest.mark.parametrize("model_name", ["GLM", "Logit"])
+def test_cov_kwds_groups_3d_deprecated(model_name):
+    endog, exog, groups, _ = make_data(model_name)
+    endog[ROW_ENDOG] = np.nan
+    keep = ~np.isnan(endog)
+    mod = get_model(model_name, endog, exog, missing="drop")
+    cov_kwds = {"groups": groups[keep][:, None, None]}
+    with pytest.warns(FutureWarning, match="more than 2 dimensions"):
+        res = fit_model(mod, cov_type="cluster", cov_kwds=cov_kwds)
+    res_ref = fit_model(mod, cov_type="cluster", cov_kwds={"groups": groups[keep]})
+    assert_allclose(res.bse, res_ref.bse, rtol=1e-12)
+    assert res.df_resid_inference == N_GROUPS - 1
+
+
+@pytest.mark.parametrize("model_name", ["GLM", "Logit"])
+@pytest.mark.parametrize(
+    "cov_type, name, extra",
+    [
+        ("HAC", "time", {"maxlags": 1}),
+        ("HAC", "groups", {"maxlags": 1}),
+        ("cluster", "time", {}),
+    ],
+)
+def test_cov_kwds_unused_wrong_length_deprecated(model_name, cov_type, name, extra):
+    endog, exog, groups, _ = make_data(model_name)
+    endog[ROW_ENDOG] = np.nan
+    if cov_type == "cluster":
+        extra = {"groups": groups}
+    mod = get_model(model_name, endog, exog, missing="drop")
+    with pytest.warns(FutureWarning, match=f"does not use {name}"):
+        res = fit_model(mod, cov_type=cov_type, cov_kwds={name: np.arange(7), **extra})
+    res_ref = fit_model(mod, cov_type=cov_type, cov_kwds=extra)
+    assert_allclose(res.bse, res_ref.bse, rtol=1e-12)
