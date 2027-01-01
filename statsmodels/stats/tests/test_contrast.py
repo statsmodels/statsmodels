@@ -540,6 +540,14 @@ def test_t_test_several_restrictions_are_plain_arrays():
             getattr(tt, name)[0, 0]
 
 
+def test_t_test_one_restriction_repr():
+    res, _ = _one_restriction_results()
+    tt = res.t_test("x1 = 0")
+    for value in (tt.sd, tt.tvalue, tt.pvalue):
+        assert repr(value) == repr(np.asarray(value))
+        assert repr(value).startswith("array([")
+
+
 @pytest.mark.parametrize("use_f", [True, False])
 def test_wald_test_array_one_restriction_old_uses_warn(use_f):
     # 0.15, scalar=False: statistic of shape (1, 1) and a 0-d p-value

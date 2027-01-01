@@ -75,6 +75,9 @@ class _OneRestriction(np.ndarray):
             return format(float(super().__getitem__(0)), format_spec)
         return super().__format__(format_spec)
 
+    def __repr__(self):
+        return repr(np.asarray(self))
+
     def __reduce__(self):
         return np.asarray(self).__reduce__()
 

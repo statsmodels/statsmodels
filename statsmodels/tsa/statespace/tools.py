@@ -5,7 +5,7 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 
-import datetime
+import datetime as dt
 from decimal import Decimal
 from numbers import Real
 import warnings
@@ -398,8 +398,8 @@ def diff(series, k_diff=1, k_seasonal_diff=None, seasonal_periods=1):
             differenced = series.astype(
                 {
                     col: np.float64
-                    for col, dt in series.dtypes.items()
-                    if _is_integer_or_bool(dt)
+                    for col, dtype in series.dtypes.items()
+                    if _is_integer_or_bool(dtype)
                 }
             )
     else:
@@ -407,7 +407,7 @@ def diff(series, k_diff=1, k_seasonal_diff=None, seasonal_periods=1):
         if (
             values.dtype == object
             and values.size
-            and all(isinstance(v, datetime.date) for v in values.flat)
+            and all(isinstance(v, dt.date) for v in values.flat)
         ):
             warnings.warn(
                 "Differencing datetime objects is deprecated and will raise a "
