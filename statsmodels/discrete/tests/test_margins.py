@@ -1089,3 +1089,13 @@ def test_margeff_r(name):
         # limit the precision
         assert_allclose(effect, ref["margeff"], rtol=1e-5, err_msg=key)
         assert_allclose(se, ref["se"], rtol=1e-5, err_msg=key)
+
+
+@pytest.mark.parametrize("atexog", [False, [], ()])
+def test_get_margeff_atexog_no_values_deprecated(atexog):
+    res = _logit_for_atexog()
+    expected = res.get_margeff()
+    with pytest.warns(FutureWarning, match="empty atexog are deprecated"):
+        marge = res.get_margeff(atexog=atexog)
+    assert_allclose(marge.margeff, expected.margeff, rtol=1e-13)
+    assert_allclose(marge.margeff_se, expected.margeff_se, rtol=1e-13)

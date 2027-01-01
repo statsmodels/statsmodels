@@ -131,7 +131,8 @@ Behavior changes
 - ``NegativeBinomial`` in ``statsmodels.discrete.discrete_model`` raises a
   ``TypeError`` if the ``alpha`` keyword is passed. The dispersion parameter
   is estimated jointly with the regression coefficients, and a value passed as
-  ``alpha`` was silently ignored. :pr:`10427`
+  ``alpha`` was silently ignored. ``alpha=None`` gives a ``FutureWarning`` and
+  will raise in 0.18. :pr:`10427`
 - The ``cov_type`` values ``"HC1"``, ``"HC2"`` and ``"HC3"`` are only
   implemented for linear regression models. For other models, for example GLM
   and the discrete models, HC0 was used silently while the results reported
