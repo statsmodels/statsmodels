@@ -992,6 +992,11 @@ def cov_tyler_regularized(
         Shrinkage for the scatter estimate. If it is zero, then no shrinkage
         is performed. If it is None, then the shrinkage factor will be
         determined by a plugin estimator.
+
+        .. deprecated:: 0.16.0
+
+           A bool warns and is used as 0 or 1. It will raise a ``TypeError``
+           in statsmodels 0.18.
     maxiter : int, optional
         Maximum number of iterations to find the solution.
     eps : float, optional

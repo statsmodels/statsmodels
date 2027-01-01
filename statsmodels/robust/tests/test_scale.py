@@ -275,9 +275,17 @@ class TestIqrAxes:
         assert_equal(np.shape(result), np.shape(expected))
         assert_allclose(result, expected, rtol=1e-14)
 
+    @pytest.mark.parametrize("axis", [False, True, np.True_])
+    def test_bool_axis_deprecated(self, axis):
+        values = np.arange(24.0).reshape(2, 3, 4)
+        with pytest.warns(FutureWarning, match="axis of type bool") as rec:
+            result = scale.iqr(values, c=1, axis=axis)
+        assert rec[0].filename == __file__
+        assert_equal(result, scale.iqr(values, c=1, axis=int(axis)))
+
     @pytest.mark.parametrize(
         "axis",
-        [1.0, np.float64(2.0), "0", True, np.True_, (0, 1.0), (0, "a"), [[0, 1]]],
+        [1.0, np.float64(2.0), "0", (0, 1.0), (0, "a"), [[0, 1]]],
     )
     @pytest.mark.parametrize("values", [np.arange(24.0).reshape(2, 3, 4), np.empty(0)])
     def test_invalid_axis_type(self, values, axis):

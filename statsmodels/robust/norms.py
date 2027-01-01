@@ -499,8 +499,8 @@ class HuberT(RobustNorm):
 
     .. deprecated:: 0.16.0
 
-       A bool or object array of numbers as `t` warns and is converted
-       to double. It will raise a ``TypeError`` in statsmodels 0.18.
+       A bool, or a bool or object array of numbers, as `t` warns and
+       is converted to float. It will raise a ``TypeError`` in statsmodels 0.18.
 
     The tuning constant is validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
@@ -720,8 +720,8 @@ class RamsayE(RobustNorm):
 
     .. deprecated:: 0.16.0
 
-       A bool or object array of numbers as `a` warns and is converted
-       to double. It will raise a ``TypeError`` in statsmodels 0.18.
+       A bool, or a bool or object array of numbers, as `a` warns and
+       is converted to float. It will raise a ``TypeError`` in statsmodels 0.18.
 
     The tuning constant is validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
@@ -909,8 +909,8 @@ class AndrewWave(RobustNorm):
 
     .. deprecated:: 0.16.0
 
-       A bool or object array of numbers as `a` warns and is converted
-       to double. It will raise a ``TypeError`` in statsmodels 0.18.
+       A bool, or a bool or object array of numbers, as `a` warns and
+       is converted to float. It will raise a ``TypeError`` in statsmodels 0.18.
 
     The tuning constant is validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
@@ -1137,8 +1137,8 @@ class TrimmedMean(RobustNorm):
 
     .. deprecated:: 0.16.0
 
-       A bool or object array of numbers as `c` warns and is converted
-       to double. It will raise a ``TypeError`` in statsmodels 0.18.
+       A bool, or a bool or object array of numbers, as `c` warns and
+       is converted to float. It will raise a ``TypeError`` in statsmodels 0.18.
 
     The tuning constant is validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
@@ -1636,8 +1636,8 @@ class TukeyBiweight(RobustNorm):
 
     .. deprecated:: 0.16.0
 
-       A bool or object array of numbers as `c` warns and is converted
-       to double. It will raise a ``TypeError`` in statsmodels 0.18.
+       A bool, or a bool or object array of numbers, as `c` warns and
+       is converted to float. It will raise a ``TypeError`` in statsmodels 0.18.
 
     The tuning constant is validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
@@ -1910,8 +1910,8 @@ class TukeyQuartic(RobustNorm):
 
     .. deprecated:: 0.16.0
 
-       A bool or object array of numbers as `c` warns and is converted to
-       double. It will raise a ``TypeError`` in statsmodels 0.18.
+       A bool, or a bool or object array of numbers, as `c` warns and
+       is converted to float. It will raise a ``TypeError`` in statsmodels 0.18.
 
     The constants are validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
@@ -2171,9 +2171,9 @@ class StudentT(RobustNorm):
     .. deprecated:: 0.16.0
 
        These inputs warn and will raise in statsmodels 0.18: a negative
-       number `c`, which is used as ``-c``; a bool or object array of numbers
-       as `c`, which is converted to double; and an array with one element as
-       `df`, whose element is used.
+       number `c`, which is used as ``-c``; a bool, or a bool or object array
+       of numbers, as `c`, which is converted to float; and an array with one
+       element as `df`, whose element is used.
 
     The constants are validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
