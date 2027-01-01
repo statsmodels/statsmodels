@@ -9,11 +9,13 @@ Todo:
 
 """
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from scipy import optimize
 
 from statsmodels.tools._validation import is_int_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class BrentqExpandingInfo(NamedTuple):
@@ -82,10 +84,22 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
         starting lower bound for the expansion towards smaller ``x``, used if
         `low` is None. It needs to be negative. If None, then it is set to
         -1, or to one below the starting upper bound if that is smaller.
+
+        .. deprecated:: 0.16.0
+
+           A value of 0 gives a ``FutureWarning`` if the root is found by
+           expanding the other bound. It will raise a ``ValueError`` in
+           statsmodels 0.18.
     start_upp : float, optional
         starting upper bound for the expansion towards larger ``x``, used if
         `upp` is None. It needs to be positive, and it is raised to
         ``low + 1`` if that is larger. If None, then it is set to 1.
+
+        .. deprecated:: 0.16.0
+
+           A value of 0 gives a ``FutureWarning`` if the root is found by
+           expanding the other bound. It will raise a ``ValueError`` in
+           statsmodels 0.18.
     increasing : bool or None, optional
         If None, then the function is evaluated at the initial bounds to
         determine whether the function is increasing or not. If increasing is
@@ -129,10 +143,10 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
 
     .. versionchanged:: 0.16.0
 
-       ``start_low=0`` and ``start_upp=0`` raise a ValueError. Zero passed
-       the check, but the expansion cannot move it, so ``brentq`` failed
-       with a RuntimeError, or found the root only if it was on the other
-       side.
+       ``start_low=0`` and ``start_upp=0`` raise a ValueError if the root
+       is not found by expanding the other bound. Zero passed the check, but
+       the expansion cannot move it, so ``brentq`` failed with a
+       RuntimeError.
 
     .. versionchanged:: 0.16.0
 
@@ -147,7 +161,7 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
     if upp is not None:
         su = upp
     elif start_upp is not None:
-        if start_upp <= 0:
+        if start_upp < 0:
             raise ValueError("start_upp needs to be positive")
         su = start_upp
     else:
@@ -156,7 +170,7 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
     if low is not None:
         sl = low
     elif start_low is not None:
-        if start_low >= 0:
+        if start_low > 0:
             raise ValueError("start_low needs to be negative")
         sl = start_low
     else:
@@ -239,6 +253,28 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
             right *= factor
             n_it += 1
         # right is now such that func(right) > q
+
+    zero = [
+        (name, sign)
+        for name, value, bound, sign in (
+            ("start_low", start_low, low, "negative"),
+            ("start_upp", start_upp, upp, "positive"),
+        )
+        if bound is None and value is not None and value == 0
+    ]
+    if zero:
+        # The expansion multiplies the start bound, so it cannot move a zero.
+        # The root is bracketed if expanding the other bound found it.
+        name, sign = zero[0]
+        if left is None or right is None:
+            raise ValueError(f"{name} needs to be {sign}")
+        warnings.warn(
+            f"{name}=0 is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The root was found by expanding the other "
+            f"bound. Pass a {sign} {name} instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
     if n_it >= max_it:
         # print('Warning: max_it reached')

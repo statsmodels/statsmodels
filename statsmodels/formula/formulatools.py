@@ -2,7 +2,7 @@ import warnings
 
 import numpy as np
 
-from statsmodels.formula._manager import FormulaManager
+from statsmodels.formula._manager import FormulaManager, _deprecate_bool_eval_env
 from statsmodels.tools._validation import is_int_like
 from statsmodels.tools.data import _to_pandas
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
@@ -165,9 +165,16 @@ def advance_eval_env(kwargs):
        Integers other than -1 are moved up too. Before, they were kept, so
        an integer referred to a namespace one frame lower than in the
        parent's ``from_formula``.
+
+    .. deprecated:: 0.16.0
+
+       True and False give a ``FutureWarning`` and are used as 1 and 0. They
+       will raise a ``TypeError`` in statsmodels 0.18.
     """
 
     eval_env = kwargs.get("eval_env", None)
+    if isinstance(eval_env, bool):
+        eval_env = kwargs["eval_env"] = _deprecate_bool_eval_env(eval_env)
     if eval_env is None:
         kwargs["eval_env"] = 2
     elif eval_env == -1:

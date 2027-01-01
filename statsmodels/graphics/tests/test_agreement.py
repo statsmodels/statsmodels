@@ -104,6 +104,33 @@ def test_mean_diff_plot_values(close_figures, measurements, sd_limit, use_series
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "sd_limit, lower, upper",
+    [
+        (1.96, -78.09730161109400, 73.86200749344692),
+        (2, -79.64790680603829, 75.41261268839122),
+    ],
+)
+def test_mean_diff_plot_r(close_figures, sd_limit, lower, upper):
+    # Peak expiratory flow rates of Bland and Altman (1986), first readings of
+    # the two meters. R BlandAltmanLeh::bland.altman.stats, blandr has the same,
+    # see results/generate_results_functional.R
+    # fmt: off
+    large = [494, 395, 516, 434, 476, 557, 413, 442, 650, 433, 417, 656, 267,
+             478, 178, 423, 427]
+    mini = [512, 430, 520, 428, 500, 600, 364, 380, 658, 445, 432, 626, 260,
+            477, 259, 350, 451]
+    # fmt: on
+    mean = -2.11764705882353
+    ax = mean_diff_plot(large, mini, sd_limit=sd_limit).axes[0]
+    # R divides the variance of the differences by n - 1, mean_diff_plot by n
+    ratio = np.sqrt((len(large) - 1) / len(large))
+    expected = [mean, mean + ratio * (lower - mean), mean + ratio * (upper - mean)]
+    assert_allclose([line.get_ydata()[0] for line in ax.lines], expected, rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 def test_mean_diff_plot_ax(close_figures, measurements):
     import matplotlib.pyplot as plt
 

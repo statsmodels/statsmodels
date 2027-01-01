@@ -1,0 +1,3 @@
+- ``acf`` with ``nlags`` not smaller than the number of observations returns
+  the lags that exist, as before, with a ``FutureWarning``, and will raise a
+  ``ValueError`` in statsmodels 0.18. :pr:`12851`

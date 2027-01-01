@@ -114,7 +114,7 @@ class CheckPowerMixin:
     @pytest.mark.matplotlib
     def test_power_plot(self, close_figures):
         if self.cls in [smp.FTestPower, smp.FTestPowerF2]:
-            pytest.skip("plot_power does not support df_num")
+            pytest.skip("needs the df of the constraints, see test_ftest_plot_power")
         fig = plt.figure()
         ax = fig.add_subplot(2, 1, 1)
         fig = self.cls().plot_power(
@@ -948,6 +948,108 @@ class TestFtestPowerF2(CheckPowerMixin):
         cls.decimal = 5
 
 
+# class, name of the df of the constraints, power of f2 used as effect size
+FTEST_PLOT_CASES = [(smp.FTestPower, "df_denom", 0.5), (smp.FTestPowerF2, "df_num", 1)]
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("box", [list, np.array, pd.Series])
+@pytest.mark.parametrize("cls, df_name, exponent", FTEST_PLOT_CASES)
+def test_ftest_plot_power(close_figures, cls, df_name, exponent, box):
+    # GH 8403
+    # > pwr.f2.test(u=5, v=19, f2=0.3**2, sig.level=0.1), nobs = u + v + 1
+    power_r = 0.235454222377575
+    effect_size = np.array([0.02, 0.09]) ** exponent
+    kwds = {df_name: 5}
+
+    fig = cls().plot_power(
+        nobs=box([15, 25, 40]), effect_size=box(effect_size), alpha=0.1, **kwds
+    )
+    ax = fig.axes[0]
+    assert ax.get_xlabel() == "Number of Observations"
+    assert len(ax.lines) == 2
+    assert_allclose(ax.lines[1].get_xdata(), [15, 25, 40])
+    assert_allclose(ax.lines[1].get_ydata()[1], power_r, rtol=1e-5)
+
+    fig = cls().plot_power(
+        "es", nobs=box([15, 25]), effect_size=box(effect_size), alpha=0.1, **kwds
+    )
+    ax = fig.axes[0]
+    assert [line.get_label() for line in ax.lines] == ["N=15.00", "N=25.00"]
+    assert_allclose(ax.lines[1].get_xdata(), effect_size)
+    assert_allclose(ax.lines[1].get_ydata()[1], power_r, rtol=1e-5)
+
+    fig = cls().plot_power(
+        "alpha",
+        nobs=box([15, 25]),
+        effect_size=effect_size[1],
+        alpha=box([0.05, 0.1]),
+        **kwds,
+    )
+    ax = fig.axes[0]
+    assert_allclose(ax.lines[1].get_xdata(), [0.05, 0.1])
+    assert_allclose(ax.lines[1].get_ydata()[1], power_r, rtol=1e-5)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("cls, df_name, exponent", FTEST_PLOT_CASES)
+def test_ftest_plot_power_ncc(close_figures, cls, df_name, exponent):
+    # without correction nobs is the sum of both df, 3 + 20
+    ax = plt.figure().add_subplot()
+    fig = cls().plot_power(
+        nobs=[23], effect_size=[0.09**exponent], ax=ax, title="", ncc=0, **{df_name: 3}
+    )
+    assert fig is ax.figure
+    assert ax.get_title() == ""
+    expected = smp.ftest_power_f2(0.09, 3, 20, 0.05, ncc=0)
+    assert_allclose(ax.lines[0].get_ydata(), expected, rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("cls, df_name, exponent", FTEST_PLOT_CASES)
+def test_ftest_plot_power_invalid(close_figures, cls, df_name, exponent):
+    # nobs = 6 leaves no degrees of freedom for the residuals
+    with pytest.raises(
+        ValueError, match=rf"nobs must be finite and larger than {df_name} \+ ncc, 6"
+    ):
+        cls().plot_power(nobs=np.arange(6, 10), effect_size=[0.3], **{df_name: 5})
+    with pytest.raises(TypeError, match=df_name):
+        cls().plot_power(nobs=np.arange(10, 20), effect_size=[0.3])
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "name, value, error",
+    [
+        ("df", "2", TypeError),
+        ("df", None, TypeError),
+        ("df", np.nan, ValueError),
+        ("df", np.inf, ValueError),
+        ("df", 0, ValueError),
+        ("df", -1, ValueError),
+        ("ncc", "1", TypeError),
+        ("ncc", np.nan, ValueError),
+        ("nobs", None, TypeError),
+        ("nobs", [20, np.nan], ValueError),
+        ("nobs", [20, np.inf], ValueError),
+    ],
+)
+@pytest.mark.parametrize("cls, df_name, exponent", FTEST_PLOT_CASES)
+def test_ftest_plot_power_validation(
+    close_figures, cls, df_name, exponent, name, value, error
+):
+    name = df_name if name == "df" else name
+    kwds = {"nobs": [20, 30], "effect_size": [0.3], df_name: 2, name: value}
+    with pytest.raises(error, match=f"^{name} "):
+        cls().plot_power(**kwds)
+    # no empty figure is left
+    assert plt.get_fignums() == []
+
+
 def test_power_solver():
     # messing up the solver to trigger backup
 
@@ -1614,6 +1716,55 @@ def test_ttest_sample_size_one_tail_roundtrip(ddof):
     assert_allclose(res, nobs[0, 1], rtol=1e-14)
 
 
+# R stats::pt and uniroot, see results/generate_results_ttest_power_het.R.
+# The columns are diff, nobs, alpha, std_null, std_alternative, ddof and the
+# power for the alternatives larger, smaller and two-sided
+@pytest.mark.parametrize(
+    "args, ddof, expected",
+    [
+        (
+            (0.3, 40, 0.05, 1, 1.5),
+            1,
+            (0.558707502896228, 0.00908207119423687, 0.4755038760222),
+        ),
+        (
+            (0.5, 25, 0.1, 2, 1),
+            2,
+            (0.459462985628209, 8.25235502599497e-07, 0.213309623342325),
+        ),
+        (
+            (-0.4, 60, 0.01, 1, 1.2),
+            1,
+            (3.50540824667345e-06, 0.721738405416345, 0.642754347229252),
+        ),
+    ],
+)
+def test_ttest_power_het_r(args, ddof, expected):
+    power = [
+        smp.ttest_power_het(*args, alternative=alternative, ddof=ddof)
+        for alternative in ("larger", "smaller", "two-sided")
+    ]
+    # atol, the absolute error of the noncentral t distribution in R
+    atol = 1e-6 if PYTHON_IMPL_WASM or SP_LT_115 else 1e-11
+    assert_allclose(power, expected, rtol=1e-10, atol=atol)
+
+
+@pytest.mark.parametrize(
+    "args, ddof, expected",
+    [
+        # equal scales, also power.t.test
+        ((0.5, 0.8, 0.05, 1, 1), 1, 26.1375038059686),
+        ((0.3, 0.9, 0.025, 2, 2), 1, 468.921524198829),
+        ((0.5, 0.8, 0.05, 1, 1.5), 1, 34.875498339529),
+        ((0.4, 0.9, 0.05, 2, 1), 2, 133.10875600751),
+        ((0.8, 0.5, 0.01, 1, 2), 2, 11.5193770200976),
+    ],
+)
+def test_ttest_sample_size_one_tail_r(args, ddof, expected):
+    nobs = smp.ttest_sample_size_one_tail(*args, ddof=ddof)
+    assert_allclose(nobs, expected, rtol=1e-6 if PYTHON_IMPL_WASM or SP_LT_115 else 1e-9)
+
+
 def test_ttest_sample_size_one_tail_small_df():
     # The power for one degree of freedom, nobs = ddof + 1, is 0.4126 for
     # diff = 2 and ddof = 2. It is at least the target power for all sample
@@ -2050,7 +2201,8 @@ def test_power_alpha_range(func, kwargs):
     # alpha outside (0, 1) was only checked by four of the classes: 0 and 1
     # gave a power of 0 and 1, alpha above 1 a power above 1 and a negative
     # alpha nan
-    for alpha in [0, 1, 1.5, -0.1, np.nan, [0.05, 1.5], [np.nan, 0.05]]:
+    bad = [0, 1, True, 1.5, -0.1, np.nan, [0.05, 1.5], [0.05, 0]]
+    for alpha in [*bad, [np.nan, np.nan], [np.nan, 5], [True, False]]:
         with pytest.raises(ValueError, match="alpha must be in the range"):
             func(alpha=alpha, **kwargs)
     power = func(alpha=np.array([0.01, 0.05, 0.1]), **kwargs)
@@ -2980,3 +3132,57 @@ def test_labels_plot_power(close_figures, option):
         ratio_used = ratio.to_numpy() if option else reordered.to_numpy()
         expected = smp.NormalIndPower().power(es, np.array(NOBS), 0.05, ratio_used)
         assert_allclose(line.get_ydata(), expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "func, kwargs, name",
+    [(*case, name) for case, name in zip(POWER_ALPHA, POWER_ALPHA_IDS, strict=True)],
+    ids=POWER_ALPHA_IDS,
+)
+def test_power_alpha_nan_element(func, kwargs, name):
+    alpha = np.array([np.nan, 0.05])
+    if "TTest" in name or name == "ttest_power":
+        # 0.15 returned a single nan for the whole array
+        with pytest.raises(ValueError, match="alpha must be in the range"):
+            func(alpha=alpha, **kwargs)
+        return
+    with pytest.warns(FutureWarning, match="A nan element of alpha"):
+        power = func(alpha=alpha, **kwargs)
+    assert np.isnan(power[0])
+    assert_allclose(power[1], func(alpha=0.05, **kwargs), rtol=1e-13)
+
+
+@pytest.mark.parametrize("cls", [smp.FTestPower, smp.FTestPowerF2])
+@pytest.mark.parametrize("name", ["df_num", "df_denom"])
+def test_ftest_power_some_df_not_positive(cls, name):
+    kwargs = {"effect_size": 0.3, "df_num": 3, "df_denom": 40, "alpha": 0.05}
+    df = np.array([0, -2, 5, 30])
+    with pytest.warns(FutureWarning, match="not positive in some elements"):
+        power = cls().power(**{**kwargs, name: df})
+    assert_equal(np.isnan(power), [True, True, False, False])
+    expected = cls().power(**{**kwargs, name: df[2:]})
+    assert_allclose(power[2:], expected, rtol=1e-13)
+    for bad in [0, -2, np.array([0, -2])]:
+        with pytest.raises(ValueError, match="df_num and df_denom must be positive"):
+            cls().power(**{**kwargs, name: bad})
+
+
+@pytest.mark.parametrize("x, nc", [(True, 0.5), (1.5, True), ([True, False], 0.5)])
+def test_nct_sf_bool_raises(x, nc):
+    with pytest.raises(TypeError):
+        smp.nct_sf(x, 10, nc)
+
+
+@pytest.mark.parametrize(
+    "cls", [smp.TTestPower, smp.TTestIndPower, smp.NormalIndPower]
+)
+def test_solve_power_unused_alternative(cls):
+    # with effect_size=0 alpha is the power for every alternative
+    with pytest.warns(FutureWarning, match="alternative='one-sided'"):
+        with pytest.warns(HypothesisTestWarning):
+            res = cls().solve_power(0, 30, None, 0.8, alternative="one-sided")
+    assert res == 0.8
+    with pytest.raises(ValueError, match="alternative must be one of"):
+        cls().solve_power(0.3, 30, None, 0.8, alternative="one-sided")
+    with pytest.raises(ValueError, match="alternative must be one of"):
+        cls().solve_power(0, 30, 0.05, None, alternative="one-sided")

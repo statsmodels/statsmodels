@@ -22,6 +22,7 @@ import statsmodels.tools.data as data_util
 from statsmodels.tools.sm_exceptions import (
     LabelMatchingWarning,
     MissingDataError,
+    OutputWarning,
     SingularMatrixWarning,
     ValueWarning,
 )
@@ -684,19 +685,18 @@ class TestVARResultsLutkepohl:
         cls.lut = E1_Results()
 
     def test_approx_mse(self):
-        # 3.5.18, p. 99
-        mse2 = (
-            np.array(
-                [
-                    [25.12, 0.580, 1.300],
-                    [0.580, 1.581, 0.586],
-                    [1.300, 0.586, 1.009],
-                ]
-            )
-            * 1e-4
+        # Estimated approximate MSE of the 2-step forecast, 3.5.18, p. 99
+        mse2 = np.array(
+            [
+                [25.12, 0.580, 1.300],
+                [0.580, 1.581, 0.586],
+                [1.300, 0.586, 1.009],
+            ]
         )
-
-        assert_almost_equal(mse2, self.res.forecast_cov(3)[1], DECIMAL_3)
+        with pytest.warns(OutputWarning, match="parameter uncertainty"):
+            covs = self.res.forecast_cov(3, method="auto")
+        # the book has 4 significant digits, 3 for two of the elements
+        assert_allclose(covs[1] * 1e4, mse2, rtol=5e-4)
 
     def test_irf_stderr(self):
         irf_stderr = self.irf.stderr(orth=False)
@@ -1766,6 +1766,41 @@ def test_sample_acov(bivariate_var_result):
         assert_allclose(acov[:, col, col], ref)
 
 
+# vars::VAR and acf, see results/generate_results_var_moments.R
+MOMENTS_R = {
+    "sample_acov": [
+        [0.24044374971201, 0.28123604613393, 0.82460442973079],
+        [0.16715454011310, 0.14332761225839, 0.74433654182180],
+        [1.22455854542843, 1.62376135516462, 3.66885396215275],
+    ],
+    "resid_acov": [
+        [-0.010151347533327, -0.0036008017034987, -0.057658365796553],
+        [-0.021782251160438, -0.0132003116397887, -0.086645323557878],
+        [0.051431177425145, 0.0250353640193215, 0.194995679371634],
+    ],
+    "resid_acorr": [
+        [-0.018418594265865, -0.0075444086164064, -0.019967891816525],
+        [-0.045638226392711, -0.0319376820805375, -0.034650397882632],
+        [0.017811330110282, 0.0100119116506795, 0.012889378456327],
+    ],
+    "cov_ybar": [
+        [2.2550953910217, 1.7177377893085, 9.3736978629114],
+        [1.7177377893085, 1.4863527478876, 6.9035320374644],
+        [9.3736978629114, 6.9035320374644, 44.5256340419908],
+    ],
+}
+
+
+def test_moments_r():
+    data = macrodata.load_pandas().data[["realgdp", "realcons", "realinv"]]
+    res = VAR(100 * np.diff(np.log(data.to_numpy()), axis=0)).fit(2)
+    assert_allclose(res.sample_acov(1)[1], MOMENTS_R["sample_acov"], rtol=1e-10)
+    # the residuals have a mean of zero and small autocovariances
+    assert_allclose(res.resid_acov(1)[1], MOMENTS_R["resid_acov"], rtol=1e-8)
+    assert_allclose(res.resid_acorr(1)[1], MOMENTS_R["resid_acorr"], rtol=1e-8)
+    assert_allclose(res.cov_ybar(), MOMENTS_R["cov_ybar"], rtol=1e-8)
+
+
 def test_sample_acorr(bivariate_var_result):
     # VARResults.sample_acorr was never called by any existing test. Its
     # docstring-documented relationship to sample_acov is that it is
@@ -1888,9 +1923,25 @@ def test_whiteness_invalid_signif_raises():
     with pytest.raises(ValueError, match="signif must be in the range"):
         res.test_whiteness(nlags=5, signif=2)
     with pytest.raises(ValueError, match="signif must be in the range"):
-        res.test_whiteness(nlags=5, signif=0)
+        res.test_whiteness(nlags=5, signif=-0.1)
     pvalue = res.test_whiteness(nlags=5).pvalue
     assert np.isfinite(pvalue)
+
+
+@pytest.mark.parametrize(
+    "signif, crit_value, conclusion",
+    [(0, np.inf, "fail to reject"), (1, 0.0, "reject")],
+)
+def test_whiteness_signif_boundary(
+    bivariate_var_result, signif, crit_value, conclusion
+):
+    # The test with a level of 0 never rejects, with a level of 1 it always does
+    expected = bivariate_var_result.test_whiteness(nlags=5)
+    with pytest.warns(FutureWarning, match="signif=[01] is deprecated"):
+        res = bivariate_var_result.test_whiteness(nlags=5, signif=signif)
+    assert res.crit_value == crit_value
+    assert res.conclusion == conclusion
+    assert_allclose(res.pvalue, expected.pvalue)
 
 
 def _select_order_data(kind, nobs=300, neqs=3, seed=0):
@@ -2580,19 +2631,40 @@ def test_causality_int_like(to_key):
 @pytest.mark.parametrize(
     "value", [True, np.True_, 1.0], ids=["True", "np.True_", "float"]
 )
-@pytest.mark.parametrize("call", ["caused", "causing", "caused-list", "inst"])
+@pytest.mark.parametrize("call", ["caused", "caused-list", "inst"])
 def test_causality_bool_float(value, call):
-    # A bool or a float is not an index: True was the variable with index 1
+    # A bool or a float is not an index
     res = _int_like_var_res()
     with pytest.raises(TypeError):
         if call == "caused":
             res.test_causality(value)
-        elif call == "causing":
-            res.test_causality(0, value)
         elif call == "caused-list":
             res.test_causality([value])
         else:
             res.test_inst_causality(value)
+
+
+@pytest.mark.parametrize("value", [np.True_, 1.0], ids=["np.True_", "float"])
+def test_causality_causing_not_index(value):
+    res = _int_like_var_res()
+    with pytest.raises(TypeError):
+        res.test_causality(0, value)
+
+
+@pytest.mark.parametrize(
+    "causing, equivalent",
+    [(True, 1), (False, 0), ([True], [1]), ((True, "y3"), ["y2", "y3"])],
+    ids=["True", "False", "list", "mixed"],
+)
+def test_causality_bool_causing(causing, equivalent):
+    # True and False are used as the indices 1 and 0
+    res = _int_like_var_res()
+    expected = res.test_causality(2 if equivalent == 0 else 0, equivalent)
+    with pytest.warns(FutureWarning, match="A bool in causing"):
+        result = res.test_causality(2 if equivalent == 0 else 0, causing)
+    assert result.causing == expected.causing
+    assert_allclose(result.test_statistic, expected.test_statistic, rtol=1e-12)
+    assert_allclose(result.pvalue, expected.pvalue, rtol=1e-12)
 
 
 @pytest.mark.parametrize("use_pandas", [False, True])
@@ -3611,9 +3683,9 @@ def test_exog_future_labels(call, how):
     assert not np.allclose(positional, expected)
 
 
-@pytest.mark.parametrize("maxlags", [True, np.True_, 2.5, "1"])
+@pytest.mark.parametrize("maxlags", [2.5, "1"])
 def test_maxlags_not_int_like(maxlags):
-    # These gave errors that did not name maxlags, or fitted 1 lag for True
+    # These gave errors that did not name maxlags
     y = np.random.default_rng(0).standard_normal((60, 2))
     model = VAR(y)
     svar = svar_model.SVAR(y, svar_type="B", B=np.array([["E", 0], ["E", "E"]]))
@@ -3626,6 +3698,21 @@ def test_maxlags_not_int_like(maxlags):
         model.select_order(maxlags=maxlags)
     with pytest.raises(TypeError, match=match):
         svar.fit(maxlags=maxlags)
+
+
+@pytest.mark.parametrize("maxlags", [True, np.True_], ids=["True", "np.True_"])
+def test_maxlags_bool(maxlags):
+    # A bool is used as 1 for now
+    y = np.random.default_rng(0).standard_normal((60, 2))
+    model = VAR(y)
+    match = "Passing maxlags of type bool"
+    with pytest.warns(FutureWarning, match=match):
+        res = model.fit(maxlags=maxlags)
+    assert res.k_ar == 1
+    assert_allclose(res.params, model.fit(maxlags=1).params, rtol=1e-12)
+    with pytest.warns(FutureWarning, match=match):
+        order = model.select_order(maxlags=maxlags)
+    assert_allclose(order.ics["aic"], model.select_order(maxlags=1).ics["aic"])
 
 
 def test_maxlags_integral_float():

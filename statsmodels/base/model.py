@@ -15,7 +15,11 @@ from statsmodels.base.data import handle_data
 from statsmodels.base.optimizer import Optimizer
 import statsmodels.base.wrapper as wrap
 from statsmodels.formula import handle_formula_data
-from statsmodels.formula._manager import FormulaManager, _match_constraint_labels
+from statsmodels.formula._manager import (
+    FormulaManager,
+    _deprecate_bool_eval_env,
+    _match_constraint_labels,
+)
 from statsmodels.stats.contrast import (
     ContrastResults,
     WaldTestResults,
@@ -63,8 +67,9 @@ _model_params_doc = """Parameters
 
            pandas `endog` and `exog` whose index has the same labels in
            another order are matched by label, and a default index is paired
-           by position with the index of the other. Before, any difference
-           between the indexes raised an exception."""
+           by position with the index of the other, with a ``ValueWarning``
+           if that index is a shifted one, such as 1, ..., n. Before, any
+           difference between the indexes raised an exception."""
 
 _missing_param_doc = """\
 missing : str, optional
@@ -192,6 +197,54 @@ def _pinv_rank_restrictions(cov, scale, exog, max_rank):
     return np.linalg.pinv(cov), rank_unscaled
 
 
+def _conf_int_alpha(alpha, se):
+    """
+    Validate the significance level of a confidence interval
+
+    Parameters
+    ----------
+    alpha : float
+        The significance level. 0, 1 and an array with one level for each
+        value of `se` are deprecated.
+    se : array_like
+        The standard errors of the values that get an interval.
+
+    Returns
+    -------
+    float or ndarray
+        The significance level.
+    """
+    if (
+        isinstance(alpha, np.ndarray)
+        and alpha.size > 1
+        and alpha.shape == np.shape(se)
+        and alpha.dtype.kind == "f"
+        and np.all((alpha > 0) & (alpha < 1))
+    ):
+        warnings.warn(
+            "An array alpha is deprecated and will raise a TypeError in "
+            "statsmodels 0.18. Each interval uses its own level. Pass a float "
+            "and compute the interval once for each level.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return alpha
+    alpha = float_like(alpha, "alpha")
+    if 0 < alpha < 1:
+        return alpha
+    # The limit intervals need positive, finite standard errors, 0 * inf is nan
+    if alpha in (0, 1) and np.all(np.isfinite(se) & (np.asarray(se) > 0)):
+        warnings.warn(
+            "alpha equal to 0 or 1 is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The limit interval is returned. Use a value in "
+            "(0, 1).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return alpha
+    raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+
+
 def _exog_is_one_column(model):
     # Whether the exog of model has one column, so that 1-d exog in predict
     # holds one value per observation. remove_data deletes exog and keeps
@@ -199,7 +252,9 @@ def _exog_is_one_column(model):
     # an earlier version have no _k_exog_cols, and NonlinearLS, which does
     # not call Model.__init__, keeps a 1-d exog.
     if model.exog is None:
-        return model._k_exog_cols == 1
+        # models pickled by statsmodels 0.15 have no _k_exog_cols: 1-d exog
+        # is then one observation
+        return getattr(model, "_k_exog_cols", None) == 1
     return model.exog.ndim == 1 or model.exog.shape[1] == 1
 
 
@@ -507,9 +562,13 @@ class Model:
                integer referred to one stack frame lower in models whose
                ``from_formula`` calls their parent's (for example GEE, PHReg
                and MixedLM, where 2 was the calling namespace) and one frame
-               higher in ``RollingOLS`` (where 0 was). A bool raises a
-               TypeError (True was 1), and a 0-d integer array is the
-               integer it holds.
+               higher in ``RollingOLS`` (where 0 was). A 0-d integer array
+               is the integer it holds.
+
+            .. deprecated:: 0.16.0
+
+               A bool ``eval_env`` gives a FutureWarning and is used as 1 or
+               0. It will raise a TypeError in statsmodels 0.18.
 
         Returns
         -------
@@ -529,7 +588,7 @@ class Model:
         data = _check_complex(data, "data")
         if subset is not None:
             data = data.loc[subset]
-        eval_env = kwargs.pop("eval_env", None)
+        eval_env = _deprecate_bool_eval_env(kwargs.pop("eval_env", None))
         if eval_env is None:
             eval_env = 2
         elif eval_env == -1:
@@ -918,6 +977,11 @@ class LikelihoodModel(Model):
                 seed : int, numpy.random.Generator or numpy.random.RandomState
                     The same as `rng`, except that an integer seeds a
                     ``RandomState``. Only one of `rng` and `seed` can be given.
+
+                    .. deprecated:: 0.16.0
+
+                       ``seed=np.random`` is deprecated and will raise in 0.18.
+
                 minimizer : dict
                     Extra keyword arguments to be passed to the minimizer
                     `scipy.optimize.minimize()`, for example 'method' - the
@@ -1746,12 +1810,46 @@ class Results:
             exog_index = exog.index
 
         if exog is not None:
-            exog = array_like(exog, "exog", dtype=np.floating)
+            try:
+                exog = array_like(exog, "exog", dtype=np.floating)
+            except (TypeError, ValueError) as exc:
+                exog = self._deprecated_predict_exog(exog, exc)
             if exog.ndim == 1 and _exog_is_one_column(self.model):
                 exog = exog[:, None]
             exog = np.atleast_2d(exog)  # needed in count model shape[1]
 
         return exog, exog_index
+
+    def _deprecated_predict_exog(self, exog, error):
+        """
+        Keep exog that cannot be converted to float, if it predicted before
+
+        An object array with pd.NA gets NaN instead, and the predict method
+        of a model that is not part of statsmodels gets exog as it is. Other
+        input raises `error`.
+        """
+        values = np.asarray(exog, dtype=object)
+        is_na = np.frompyfunc(lambda value: value is pd.NA, 1, 1)(values)
+        is_na = np.asarray(is_na, dtype=bool)
+        if isinstance(error, TypeError) and is_na.any():
+            values = np.where(is_na, np.nan, values)
+            exog = array_like(values, "exog", dtype=np.floating)
+            what, action = "pd.NA in an object exog", "It is treated as NaN"
+            instead = "Use NaN or a float array"
+        elif not type(self.model).predict.__module__.startswith("statsmodels."):
+            exog = np.asarray(exog)
+            what = "exog that cannot be converted to float"
+            action = "It is passed to the predict method of the model as it is"
+            instead = "Call model.predict to predict with other data"
+        else:
+            raise error
+        warnings.warn(
+            f"{what} is deprecated and will raise a {type(error).__name__} in "
+            f"statsmodels 0.18. {action}. {instead}.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return exog
 
     def predict(self, exog=None, transform=True, *args, **kwargs):
         """
@@ -1802,6 +1900,12 @@ class Results:
 
         Notes
         -----
+        .. deprecated:: 0.16.0
+
+           ``pd.NA`` in an object array `exog`, which is treated as NaN, and
+           `exog` that cannot be converted to float for models defined
+           outside of statsmodels are deprecated and will raise in 0.18.
+
         The types of exog that are supported depends on whether a formula
         was used in the specification of the model.
 
@@ -2317,6 +2421,14 @@ class LikelihoodModelResults(Results):
            ``pvalue`` have shape (1,), like ``effect``. Before, ``pvalue`` was
            a 0-d array and the others had shape (1, 1).
 
+        .. deprecated:: 0.16.0
+
+           With a single restriction, using these arrays as before, by
+           indexing with ``[0, 0]`` or ``[0][0]``, with ``float`` or with a
+           format specification, gives the number with a ``FutureWarning``
+           and will raise in statsmodels 0.18. Use the element, as in
+           ``tvalue[0]``.
+
         Examples
         --------
         >>> import numpy as np
@@ -2409,15 +2521,16 @@ class LikelihoodModelResults(Results):
 
         if use_t:
             df_resid = getattr(self, "df_resid_inference", self.df_resid)
-            return ContrastResults(effect=_effect, t=_t, sd=_sd, df_denom=df_resid)
+            res = ContrastResults(effect=_effect, t=_t, sd=_sd, df_denom=df_resid)
         else:
             # do not use df_resid, some results do not have it
-            return ContrastResults(
+            res = ContrastResults(
                 effect=_effect,
                 statistic=_t,
                 sd=_sd,
                 distribution="norm",
             )
+        return res._one_restriction()
 
     def f_test(self, r_matrix, cov_p=None, invcov=None):
         """
@@ -2629,6 +2742,12 @@ class LikelihoodModelResults(Results):
            clusters with "cluster-crv3"). Before, rounding error could be
            counted as rank if there were more restrictions than that, and the
            statistic was arbitrary.
+
+        .. deprecated:: 0.16.0
+
+           With ``scalar=False``, using the two arrays as before, by indexing
+           with ``[0, 0]`` or with ``float``, gives the number with a
+           ``FutureWarning`` and will raise in statsmodels 0.18.
         """
         use_f = bool_like(use_f, "use_f", strict=True, optional=True)
         scalar = bool_like(scalar, "scalar", strict=True)
@@ -2724,11 +2843,12 @@ class LikelihoodModelResults(Results):
                 df_resid = getattr(self, "df_resid", np.inf)
 
             F /= J
-            return ContrastResults(F=F, df_denom=df_resid, df_num=J)  # invcov.shape[0])
+            res = ContrastResults(F=F, df_denom=df_resid, df_num=J)
         else:
-            return ContrastResults(
+            res = ContrastResults(
                 chi2=F, df_denom=J, statistic=F, distribution="chi2", dist_args=(J,)
             )
+        return res._one_restriction()
 
     def wald_test_terms(
         self, skip_single=False, extra_constraints=None, combine_terms=None, scalar=True
@@ -3061,6 +3181,11 @@ class LikelihoodModelResults(Results):
             The significance level for the confidence interval. The default
             `alpha` = .05 returns a 95% confidence interval.
 
+            .. deprecated:: 0.16.0
+
+               0, 1 and an array with one level for each parameter are
+               deprecated and will raise in 0.18.
+
         Returns
         -------
         ndarray
@@ -3098,9 +3223,7 @@ class LikelihoodModelResults(Results):
         """
         bse = self.bse
 
-        alpha = float_like(alpha, "alpha")
-        if not 0 < alpha < 1:
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        alpha = _conf_int_alpha(alpha, bse)
 
         if self.use_t:
             dist = stats.t
@@ -3873,6 +3996,11 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
 
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.
+
+        .. versionchanged:: 0.16.0
+
+           ``average`` and ``agg_weights`` are used with ``which="linear"``.
+           They were ignored.
         """
         from statsmodels.base._prediction_inference import get_prediction
 

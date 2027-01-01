@@ -1,3 +1,6 @@
+from pathlib import Path
+from types import SimpleNamespace
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal, assert_equal
 import pandas as pd
@@ -254,6 +257,20 @@ def test_invalid_options_raise(kwargs, error, match):
         RegressionFDR(y, x, kr.OLSEffects(), rng=rs, **kwargs)
 
 
+@pytest.mark.parametrize("method", ["Knockoff", "KNOCKOFF"])
+def test_method_other_case_warns(method):
+    rng = np.random.default_rng(2)
+    x = rng.standard_normal((60, 5))
+    y = x[:, 0] * 2 + x[:, 1] + rng.standard_normal(60)
+    expected = RegressionFDR(y, x, kr.CorrelationEffects(), rng=3)
+    with pytest.warns(FutureWarning, match="will raise a ValueError"):
+        res = RegressionFDR(
+            y, x, kr.CorrelationEffects(), method=method, rng=3
+        )
+    assert_allclose(res.stats, expected.stats)
+    assert_allclose(res.fdr, expected.fdr)
+
+
 @pytest.mark.parametrize("p", [49, 50])
 @pytest.mark.parametrize(
     "tester",
@@ -390,3 +407,93 @@ def test_sim(method, tester, n, p, es):
 
     # Check that we are close to the target FDR
     assert_array_equal(fdr < target_fdr + 0.1, True)
+
+
+# The tests below compare with R knockoff 0.3.6, see
+# results/generate_results_knockoff.R
+
+
+def _knockoff_data():
+    path = Path(__file__).parent / "results" / "knockoff_data.csv"
+    data = np.loadtxt(path, delimiter=",", skiprows=1)
+    return data[:, 0], data[:, 1:]
+
+
+@pytest.mark.parametrize("method", design_methods)
+def test_design_r(method):
+    # The knockoffs are unique up to a rotation, which leaves the products with
+    # exog unchanged: Sigma - diag(s).
+    expected = {
+        "equi": np.full(6, 0.3694207207248386),
+        "sdp": [
+            0.9999999676461750,
+            0.9999999679239289,
+            0.9999999677373931,
+            0.5693944861866772,
+            0.3345227841053781,
+            0.3998857659903869,
+        ],
+    }[method]
+    y, x = _knockoff_data()
+    kn = RegressionFDR(y, x, kr.OLSEffects(), design_method=method, rng=1)
+    # the two semidefinite programming solvers stop at a gap of about 1e-7
+    rtol = 1e-10 if method == "equi" else 1e-6
+    s = 1 - np.diag(kn.exog1.T @ kn.exog2)
+    assert_allclose(s, expected, rtol=rtol)
+    cross = kn.exog1.T @ kn.exog1 - np.diag(expected)
+    assert_allclose(kn.exog1.T @ kn.exog2, cross, rtol=0, atol=rtol)
+
+
+@pytest.mark.parametrize(
+    "pursuit, expected",
+    [(True, [12, 10, -7, 11, 9, 6]), (False, [12, 10, -7, 11, 9, -3])],
+)
+def test_forward_effects_r(pursuit, expected):
+    y, x = _knockoff_data()
+    # any second design will do for the statistics
+    exog = np.column_stack((x, np.roll(x, -1, axis=0)[:, ::-1]))
+    exog -= exog.mean(0)
+    exog /= np.linalg.norm(exog, axis=0)
+    parent = SimpleNamespace(exog=exog, endog=y - y.mean())
+    stats = kr.ForwardEffects(pursuit=pursuit).stats(parent)
+    # the first variable has rank 2p in R, and 2p - 1 in statsmodels
+    expected = np.array(expected)
+    assert_equal(stats, expected - np.sign(expected))
+
+
+def test_fdr_threshold_r():
+    class FixedEffects(kr.RegressionEffects):
+        def stats(self, parent):
+            return w
+
+    w = np.array(
+        [5.1, 4.2, 3.9, 3.3, 3.3, -3, 2.8, 2.5, -2.5, 2.2]
+        + [1.9, -1.7, 1.4, 1.1, -0.9, -0.8, 0.7, 0.4, -0.3, -0.2]
+    )
+    rs = np.random.default_rng(0)
+    exog = rs.normal(size=(50, len(w)))
+    kn = RegressionFDR(rs.normal(size=50), exog, FixedEffects(), rng=rs)
+
+    # knockoff.threshold with offset=0
+    thresholds = {0: 3.3, 0.1: 3.3, 0.2: 2.8, 0.25: 1.9, 0.3: 1.1, 0.4: 0.4, 0.5: 0.3}
+    for tfdr, expected in thresholds.items():
+        assert kn.threshold(tfdr) == expected
+
+    # The smallest target FDR at which knockoff.threshold selects a variable, for
+    # offset=0 and offset=1 (knockoff+). fdr and fdrp are the estimates at the
+    # threshold W_j. The smallest target is their minimum over the thresholds
+    # up to W_j. Variables with a negative statistic are never selected.
+    keep = w > 0
+    fdr = np.repeat(
+        [0, 0.1666666666666667, 0.2222222222222222, 0.2727272727272727]
+        + [0.3846153846153846],
+        [5, 1, 3, 2, 2],
+    )
+    fdrp = np.repeat(
+        [0.2, 0.3333333333333333, 0.3636363636363636, 0.4615384615384616],
+        [5, 4, 2, 2],
+    )
+    for actual, expected in [(kn.fdr, fdr), (kn.fdrp, fdrp)]:
+        # w[keep] is in descending order
+        smallest = np.minimum.accumulate(actual[keep][::-1])[::-1]
+        assert_allclose(smallest, expected, rtol=1e-14)

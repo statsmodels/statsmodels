@@ -46,6 +46,7 @@ from statsmodels.tsa.exponential_smoothing.ets import (
     _initialization_heuristic,
     _initialization_simple,
 )
+from statsmodels.tsa.exponential_smoothing.initialization import _data_scale
 from statsmodels.tsa.holtwinters import _exponential_smoothers as smoothers
 from statsmodels.tsa.holtwinters._exponential_smoothers import HoltWintersArgs
 from statsmodels.tsa.holtwinters._smoothers import PY_SMOOTHERS as _PY_SMOOTHERS
@@ -264,6 +265,9 @@ class ExponentialSmoothing(TimeSeriesModel):
     .. [1] Hyndman, Rob J., and George Athanasopoulos. Forecasting: principles
         and practice. OTexts, 2014.
     """
+
+    # the value for models pickled by statsmodels 0.15, which lack it
+    _restrict_trend = True
 
     def __init__(
         self,
@@ -972,17 +976,31 @@ class ExponentialSmoothing(TimeSeriesModel):
         orig_bounds = self._construct_bounds()
 
         bounds = np.array(orig_bounds[:3], dtype=float)
+        # The initial states are in the units of the data, while the smoothing
+        # parameters are between 0 and 1. The optimizer sees the data and the
+        # states divided by a scale of the data, so that the fit does not
+        # depend on the units of the data. The objective is the sum of the
+        # squared errors, so a tenth of the scale of the data makes the default
+        # tolerances of SciPy tight enough.
+        scale = _data_scale(y) / 10
+        units = np.ones(6 + m)
+        units[3] = scale
+        if trend != "mul":
+            units[4] = scale
+        if seasonal != "mul":
+            units[6:] = scale
+        scaled = params / units
         hw_args = HoltWintersArgs(
             sel.astype(np.int64),
-            params,
+            scaled,
             bounds,
-            y,
+            y / scale,
             m,
             self.nobs,
             restrict_trend=self._restrict_trend,
         )
-        params = self._get_starting_values(
-            params,
+        scaled = self._get_starting_values(
+            scaled,
             start_params,
             use_brute,
             sel,
@@ -991,9 +1009,14 @@ class ExponentialSmoothing(TimeSeriesModel):
             init_alpha,
             func,
         )
+        if start_params is not None:
+            scaled[sel] /= units[sel]
 
         # We always use [0, 1] for a, b and g and handle transform inside
-        mod_bounds = [(0, 1)] * 3 + orig_bounds[3:]
+        mod_bounds = [(0, 1)] * 3 + [
+            tuple(None if value is None else value / unit for value in bound)
+            for bound, unit in zip(orig_bounds[3:], units[3:], strict=True)
+        ]
         relevant_bounds = [bnd for bnd, flag in zip(mod_bounds, sel, strict=True) if flag]
         bounds = np.array(relevant_bounds, dtype=float)
         lb, ub = bounds.T
@@ -1002,13 +1025,13 @@ class ExponentialSmoothing(TimeSeriesModel):
         hw_args.xi = sel.astype(np.int64)
 
         # Ensure strictly inbounds
-        initial_p = self._enforce_bounds(params, sel, lb, ub)
+        initial_p = self._enforce_bounds(scaled, sel, lb, ub)
         # Transform to unrestricted space
-        params[sel] = initial_p
-        params[:3] = to_unrestricted(
-            params, sel, hw_args.bounds, self._restrict_trend
+        scaled[sel] = initial_p
+        scaled[:3] = to_unrestricted(
+            scaled, sel, hw_args.bounds, self._restrict_trend
         )
-        initial_p = params[sel]
+        initial_p = scaled[sel]
         # Ensure parameters are transformed internally
         hw_args.transform = True
         if method in ("least_squares", "ls"):
@@ -1057,9 +1080,16 @@ class ExponentialSmoothing(TimeSeriesModel):
             )
             success = res.success
         # finally transform to restricted space
-        params[sel] = res.x
-        params[:3] = to_restricted(params, sel, hw_args.bounds, self._restrict_trend)
+        scaled[sel] = res.x
+        scaled[:3] = to_restricted(scaled, sel, hw_args.bounds, self._restrict_trend)
+        params[sel] = scaled[sel] * units[sel]
         res.x = params[sel]
+        # The objective in the units of the data
+        if method in ("least_squares", "ls"):
+            res.fun = res.fun * scale
+            res.cost = res.cost * scale**2
+        else:
+            res.fun = res.fun * scale**2
 
         if not success:
             from statsmodels.tools.sm_exceptions import ConvergenceWarning
@@ -1100,6 +1130,12 @@ class ExponentialSmoothing(TimeSeriesModel):
         smoothing_level : float, optional
             The alpha value of the simple exponential smoothing, if the value
             is set then this value will be used as the value.
+
+            .. deprecated:: 0.16.0
+
+               For a model without trend and seasonal components, a value
+               between 1 and 2 is accepted with a FutureWarning. It will raise
+               a ValueError in statsmodels 0.18.
         smoothing_trend : float, optional
             The beta value of the Holt's trend method, if the value is
             set then this value will be used as the value.
@@ -1169,6 +1205,22 @@ class ExponentialSmoothing(TimeSeriesModel):
 
         where sj is the initial value for seasonal component j.
 
+        The initial level, an additive initial trend and additive initial
+        seasonals are in the units of the data, and the smoothing parameters
+        are not. The optimizer minimizes the sum of squared errors of the data
+        divided by a tenth of its standard deviation around a linear trend, so
+        that the fit does not depend on the units of the data. Tolerances in
+        `minimize_kwargs` apply to the divided data, as do the gradient and
+        similar entries of ``mle_retvals``. `start_params` and the results,
+        including ``mle_retvals.x`` and ``mle_retvals.fun``, are in the units
+        of the data.
+
+        .. versionchanged:: 0.16.0
+
+           The data are divided by a scale before the optimization. Before,
+           the estimates depended on the units of the data, and fits of data
+           with large values often stopped far from the minimum.
+
         References
         ----------
         .. [1] Hyndman, Rob J., and George Athanasopoulos. Forecasting: principles
@@ -1191,7 +1243,18 @@ class ExponentialSmoothing(TimeSeriesModel):
             # choices, so the admissible interval is [0, 1]
             if value is None or np.isnan(value):
                 continue
-            if not 0 <= value <= 1:
+            # Without trend and seasonal components, the recursion is stable
+            # for a level below 2
+            simple = not (self.has_trend or self.has_seasonal)
+            if name == "smoothing_level" and simple and 1 < value < 2:
+                warnings.warn(
+                    "A smoothing_level above 1 is deprecated and will raise a "
+                    "ValueError in statsmodels 0.18. It is used as given. Pass "
+                    "a value in [0, 1].",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+            elif not 0 <= value <= 1:
                 raise ValueError(f"{name} must be in [0, 1], got {value}")
         if not optimized:
             required = (
@@ -1715,6 +1778,11 @@ class SimpleExpSmoothing(ExponentialSmoothing):
         smoothing_level : float, optional
             The smoothing_level value of the simple exponential smoothing, if
             the value is set then this value will be used as the value.
+
+            .. deprecated:: 0.16.0
+
+               A value between 1 and 2 is accepted with a FutureWarning. It
+               will raise a ValueError in statsmodels 0.18.
         optimized : bool, optional
             Estimate model parameters by maximizing the log-likelihood.
         start_params : array_like, optional

@@ -35,6 +35,19 @@ def _check_cov_type(kwargs):
     observation level score, so only the nonrobust covariance is available.
     """
     cov_type = kwargs.get("cov_type", "nonrobust")
+    if cov_type is None or (
+        isinstance(cov_type, str)
+        and cov_type != "nonrobust"
+        and cov_type.lower() == "nonrobust"
+    ):
+        warnings.warn(
+            f"cov_type={cov_type!r} is deprecated and will raise a "
+            "NotImplementedError in statsmodels 0.18. The nonrobust covariance "
+            "is used. Pass cov_type='nonrobust' or leave it out.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        kwargs["cov_type"] = cov_type = "nonrobust"
     if cov_type != "nonrobust":
         raise NotImplementedError(
             f"cov_type={cov_type!r} is not available for conditional models, "
@@ -244,6 +257,12 @@ class _ConditionalModel(base.LikelihoodModel):
                ``fargs``, ``callback``, ``retall`` and the additional
                keyword arguments are forwarded to the solver. They were
                previously ignored.
+
+            .. deprecated:: 0.16.0
+
+               ``cov_type=None`` and other spellings of "nonrobust", such as
+               "NonRobust", are deprecated and will raise a
+               NotImplementedError in 0.18.
 
             .. deprecated:: 0.16.0
 
@@ -526,6 +545,11 @@ class ConditionalLogit(_ConditionalModel):
         params : array_like
             The parameters of the model.
 
+            .. deprecated:: 0.16.0
+
+               An array with one parameter vector in each column, for a model
+               without offset, is deprecated and will raise in 0.18.
+
         Returns
         -------
         float
@@ -533,6 +557,20 @@ class ConditionalLogit(_ConditionalModel):
             groups.
         """
 
+        if (
+            np.ndim(params) == 2
+            and np.shape(params)[0] == self.k_params
+            and np.shape(params)[1] > 1
+            and not hasattr(self, "offset")
+        ):
+            warnings.warn(
+                "params with one vector in each column is deprecated and will "
+                "raise a ValueError in statsmodels 0.18. The log-likelihood of "
+                "each column is returned. Call loglike once for each vector.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            return np.array([self.loglike(col) for col in np.asarray(params).T])
         params = array_like(params, "params", ndim=1)
         ll = 0
         for design, offset in self._single_batches:
@@ -1067,6 +1105,12 @@ class ConditionalMNLogit(_ConditionalModel):
             `LikelihoodModel.fit`. This includes ``warn_convergence``.
             Robust covariance estimators are not available, so ``cov_type``
             must be "nonrobust" if it is passed.
+
+            .. deprecated:: 0.16.0
+
+               ``cov_type=None`` and other spellings of "nonrobust", such as
+               "NonRobust", are deprecated and will raise a
+               NotImplementedError in 0.18.
 
             .. versionchanged:: 0.16.0
 

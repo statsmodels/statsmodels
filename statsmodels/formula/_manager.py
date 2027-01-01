@@ -88,6 +88,23 @@ value is the array of values.
 """
 
 
+def _deprecate_bool_eval_env(eval_env):
+    """
+    Use a bool eval_env as the int that it is, with a FutureWarning
+
+    0.15.0 used True and False as 1 and 0.
+    """
+    if isinstance(eval_env, bool):
+        warnings.warn(
+            "A bool eval_env is deprecated and will raise a TypeError in "
+            f"statsmodels 0.18. It is used as {int(eval_env)}. Pass an int.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return int(eval_env)
+    return eval_env
+
+
 def _check_data(data):
     """
     Check if data is a DataFrame and issue a warning if it is not.
@@ -796,6 +813,11 @@ class FormulaManager:
             of stack frames above the caller in which variables are looked
             up, or a dict that maps names to values. A patsy
             ``EvalEnvironment`` is accepted but deprecated.
+
+            .. deprecated:: 0.16.0
+
+               True and False give a ``FutureWarning`` and are used as 1 and
+               0. They will raise a ``TypeError`` in statsmodels 0.18.
         pandas : bool, optional
             Return a DataFrame if true, otherwise return a numpy array.
         na_action : NAAction or str, optional
@@ -828,6 +850,7 @@ class FormulaManager:
         _check_data(data)
         data = _maybe_convert_data(data, self._using_patsy)
         data = _check_complex(data, "data")
+        eval_env = _deprecate_bool_eval_env(eval_env)
         if is_int_like(eval_env, strict=True):
             eval_env = int(eval_env) + 1
         if self._using_patsy:

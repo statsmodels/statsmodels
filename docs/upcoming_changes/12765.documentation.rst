@@ -1,0 +1,4 @@
+- The docstrings of ``SARIMAX`` and ``UnobservedComponents`` note that the
+  smoothed variances of the first periods can be inaccurate with approximate
+  diffuse initialization, and recommend ``use_exact_diffuse`` if they are
+  needed. :pr:`12765`

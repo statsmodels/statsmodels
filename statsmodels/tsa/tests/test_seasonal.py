@@ -1,3 +1,4 @@
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -9,6 +10,7 @@ from numpy.testing import (
 import pandas as pd
 import pytest
 
+from statsmodels.datasets import macrodata, nile
 from statsmodels.tsa.seasonal import seasonal_decompose, seasonal_mean
 from statsmodels.tsa.tests._contract import SERIES_FORMS, series_forms
 
@@ -1166,12 +1168,39 @@ def test_seasonal_decompose_period_validation():
     # period <= 0 used to crash with ZeroDivisionError when building the
     # filter and negative periods silently produced garbage
     x = np.arange(48.0) + 10 * np.sin(np.arange(48.0) / 3)
-    for period in (0, -3, 1):
-        with pytest.raises(ValueError, match=f"period must be >= 2, got {period}"):
+    for period in (0, -3):
+        with pytest.raises(ValueError, match=f"period must be >= 1, got {period}"):
             seasonal_decompose(x, period=period)
     # a float period with an integral value is still tolerated
     res = seasonal_decompose(x, period=12.0)
     assert_equal(res.trend.shape[0], 48)
+
+
+@pytest.mark.parametrize("model, neutral", [("additive", 0.0), ("multiplicative", 1.0)])
+@pytest.mark.parametrize("two_sided", [True, False])
+@pytest.mark.parametrize("extrapolate_trend", [0, "period"])
+def test_seasonal_decompose_period_one(model, neutral, two_sided, extrapolate_trend):
+    # no seasonality: the trend is the series, as in statsmodels 0.15
+    x = pd.Series(np.arange(1.0, 11.0))
+    res = seasonal_decompose(
+        x,
+        model=model,
+        period=1,
+        two_sided=two_sided,
+        extrapolate_trend=extrapolate_trend,
+    )
+    assert_allclose(res.trend, x, rtol=1e-15)
+    assert_allclose(res.seasonal, np.full(10, neutral), rtol=1e-15)
+    assert_allclose(res.resid, np.full(10, neutral), rtol=1e-15)
+
+
+def test_seasonal_decompose_annual_index():
+    # the period of annual data, taken from the index, is 1
+    index = pd.date_range("1990-01-01", periods=20, freq="YE")
+    x = pd.Series(np.arange(20.0), index=index)
+    res = seasonal_decompose(x)
+    assert_allclose(res.trend, x, rtol=1e-15)
+    assert_allclose(res.seasonal, np.zeros(20), rtol=1e-15)
 
 
 def test_period_from_inferred_freq():
@@ -1353,3 +1382,40 @@ def test_seasonal_mean_all_nan_period():
         warnings.simplefilter("error")
         res = seasonal_mean(x, 2)
     assert_allclose(res, [3.0, np.nan], rtol=1e-12)
+
+
+@pytest.fixture(scope="module")
+def decompose_r_results():
+    # written by results/generate_results_stattools.R
+    path = Path(__file__).parent / "results" / "results_stattools_r.csv"
+    frame = pd.read_csv(path).query("func == 'decompose'")
+    groups = frame.groupby(["case", "name"], sort=False)["value"]
+    return {key: val.to_numpy() for key, val in groups}
+
+
+@pytest.mark.parametrize(
+    "case, data, kwargs",
+    [
+        ("additive|4", "realinv", {}),
+        ("multiplicative|4", "realinv", {"model": "multiplicative"}),
+        ("additive|5", "nile", {"period": 5}),
+        ("multiplicative|5", "nile", {"period": 5, "model": "multiplicative"}),
+        # not in decompose of R: computed from filter and lm
+        ("one-sided", "realinv", {"two_sided": False}),
+        ("extrapolate", "realinv", {"extrapolate_trend": "period"}),
+    ],
+)
+def test_seasonal_decompose_r_reference(decompose_r_results, case, data, kwargs):
+    if data == "nile":
+        x = nile.load().data["volume"].to_numpy()[:43]
+    else:
+        x = macrodata.load().data["realinv"].to_numpy()[:41]
+    res = seasonal_decompose(x, **{"period": 4, **kwargs})
+    for name, r_name in (
+        ("trend", "trend"),
+        ("seasonal", "seasonal"),
+        ("resid", "random"),
+    ):
+        # atol: residuals close to zero
+        expected = decompose_r_results[case, r_name]
+        assert_allclose(getattr(res, name), expected, rtol=1e-10, atol=1e-10)

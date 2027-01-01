@@ -7,4 +7,6 @@
   was replaced by characters of the name of the dependent
   variable), names the equations ``endog_1``, ``endog_2``, ... by
   default instead of raising ``TypeError``, and raises
-  ``ValueError`` for params that are not 2-d. :pr:`11481`
+  ``ValueError`` for params that are not 2-d. The keys or values of a dict as
+  names are still used, with a ``FutureWarning``, and will raise in
+  statsmodels 0.18, and so does False as ``title``. :pr:`11481`

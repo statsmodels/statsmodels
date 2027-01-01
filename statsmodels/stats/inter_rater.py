@@ -878,6 +878,14 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
     table : array_like, 2-Dim
         Square array with results of two raters, one rater in rows, second
         rater in columns.
+
+        .. deprecated:: 0.16.0
+
+           A table with a single row or column, such as the cross table if one
+           rater used a single category, gives kappa 0 with a
+           ``FutureWarning`` if `return_results` is False, `weights` and `wt`
+           are None and the other rater used several categories. It will
+           raise a ``ValueError`` in statsmodels 0.18.
     weights : array_like, optional
         The interpretation of weights depends on the wt argument.
         If both are None, then the simple kappa is computed.
@@ -1017,6 +1025,25 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
     >>> print(f"{cohens_kappa(table_rare, return_results=False):.4f}")
     0.0658
     '''
+    if not return_results and weights is None and wt is None:
+        counts = np.asarray(table)
+        if (
+            counts.ndim == 2
+            and min(counts.shape) == 1
+            and counts.dtype.kind in "biuf"
+            and np.all((counts >= 0) & (counts < np.inf))
+            and np.count_nonzero(counts) > 1
+        ):
+            # one rater is constant and the other one is not: kappa is 0
+            warnings.warn(
+                "A table with a single row or column is deprecated and will "
+                "raise a ValueError in statsmodels 0.18. Kappa is 0. Pass the "
+                "square table with zeros for the unused categories instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            return 0.0
+
     # the columns (the categories of the second rater) are paired with the
     # rows, and the weights with both
     m = match_by_labels(

@@ -19,6 +19,72 @@ from statsmodels.tools.sm_exceptions import (
 from statsmodels.tools.tools import clean0, fullrank
 
 
+def _warn_scalar_use(use):
+    warnings.warn(
+        "The results of a test of a single restriction are arrays of shape (1,) "
+        f"since statsmodels 0.16. {use} is deprecated and will raise in "
+        "statsmodels 0.18. Use the element, for example tvalue[0] or pvalue[0].",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+
+
+class _OneElement(np.float64):
+    """Element of a _OneRestriction array, so that value[0][0] still works."""
+
+    def __getitem__(self, key):
+        if type(key) is int and key == 0:
+            _warn_scalar_use("Indexing them with [0][0]")
+            return np.float64(self)
+        return super().__getitem__(key)
+
+    def __reduce__(self):
+        return np.float64(self).__reduce__()
+
+
+class _OneRestriction(np.ndarray):
+    """
+    Array of shape (1,) that keeps the uses of the shapes of statsmodels 0.15.
+
+    The standard error and the statistic of a single restriction had shape
+    (1, 1) and the p-value was a 0-d array. Indexing with [0, 0] or [0][0],
+    ``float`` and a format specification return the element with a
+    FutureWarning.
+    """
+
+    def __getitem__(self, key):
+        one = self.shape == (1,)
+        if one and type(key) is tuple and len(key) == 2:
+            if all(type(k) is int and k == 0 for k in key):
+                _warn_scalar_use("Indexing them with [0, 0]")
+                return np.float64(super().__getitem__(0))
+        value = super().__getitem__(key)
+        if one and type(value) is np.float64:
+            return _OneElement(value)
+        return value
+
+    def __float__(self):
+        if self.shape == (1,):
+            _warn_scalar_use("Converting them to a float")
+            return float(super().__getitem__(0))
+        return super().__float__()
+
+    def __format__(self, format_spec):
+        if format_spec and self.shape == (1,):
+            _warn_scalar_use("Formatting them as a number")
+            return format(float(super().__getitem__(0)), format_spec)
+        return super().__format__(format_spec)
+
+    def __repr__(self):
+        return repr(np.asarray(self))
+
+    def __reduce__(self):
+        return np.asarray(self).__reduce__()
+
+    def __reduce_ex__(self, protocol):
+        return np.asarray(self).__reduce_ex__(protocol)
+
+
 # TODO: should this be public if it's just a container?
 class ContrastResults:
     """
@@ -131,6 +197,14 @@ class ContrastResults:
         else:
             self.c_names = None
 
+    def _one_restriction(self):
+        # statistics of shape (1,) keep the uses of their 0.15 shapes
+        for name in ("sd", "tvalue", "fvalue", "statistic", "pvalue"):
+            value = getattr(self, name, None)
+            if isinstance(value, np.ndarray) and value.shape == (1,):
+                setattr(self, name, value.view(_OneRestriction))
+        return self
+
     def conf_int(self, alpha=0.05):
         """
         Return the confidence interval of the value, `effect` of the constraint
@@ -143,15 +217,42 @@ class ContrastResults:
             The significance level for the confidence interval.
             ie., The default `alpha` = .05 returns a 95% confidence interval.
 
+            .. deprecated:: 0.16.0
+
+               A 1-d array of several `alpha` values gives a
+               ``FutureWarning`` and will raise a ``TypeError`` in statsmodels
+               0.18. `summary` and `summary_frame` do not accept it.
+
         Returns
         -------
         ci : ndarray, (k_constraints, 2)
             The array has the lower and the upper limit of the confidence
             interval in the columns.
         """
-        alpha = float_like(alpha, "alpha")
-        if not 0 < alpha < 1:
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        if (
+            isinstance(alpha, (np.ndarray, pd.Series))
+            and alpha.ndim == 1
+            and alpha.size > 1
+            and alpha.dtype.kind == "f"
+            and np.all((alpha > 0) & (alpha < 1))
+            # one interval per level, and no nan limits, as with df_denom=0
+            and np.ndim(self.effect) == 1
+            and len(self.effect) in (1, alpha.size)
+            and np.all(np.isfinite(self.effect) & np.isfinite(self.sd))
+            and np.all(np.isfinite(self.dist.ppf(alpha / 2, *self.dist_args)))
+        ):
+            warnings.warn(
+                "An array of alpha values is deprecated and will raise a "
+                "TypeError in statsmodels 0.18. The values are broadcast "
+                "against the constraints. Call conf_int once for each alpha.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            alpha = np.asarray(alpha)
+        else:
+            alpha = float_like(alpha, "alpha")
+            if not 0 < alpha < 1:
+                raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
         if self.effect is not None:
             # confidence intervals
@@ -215,7 +316,8 @@ class ContrastResults:
                     self.sd,
                     self.statistic,
                     pvalues,
-                    self.conf_int(alpha),
+                    # one level only, the table has one pair of limits
+                    self.conf_int(float_like(alpha, "alpha")),
                 ),
                 xname=xname,
                 use_t=use_t,
@@ -266,7 +368,7 @@ class ContrastResults:
                     self.sd,
                     self.statistic,
                     self.pvalue,
-                    self.conf_int(alpha),
+                    self.conf_int(float_like(alpha, "alpha")),
                 ),
                 xname=xname,
                 use_t=use_t,

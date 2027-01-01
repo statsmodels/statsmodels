@@ -4,3 +4,6 @@
   "newton" or "ncg", and returns the Poisson estimate with ``alpha = 0`` if
   that is the maximum. The standard error of ``alpha`` is then nan.
   :pr:`12633`
+- The estimates of other fits of ``HurdleCountModel`` with ``"negbin"`` and of
+  ``TruncatedLFNegativeBinomialP`` can differ from those of 0.15.0 within the
+  tolerance of the optimizer. :pr:`12633`

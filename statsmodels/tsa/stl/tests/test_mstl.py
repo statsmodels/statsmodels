@@ -438,3 +438,33 @@ def test_bool_periods_and_windows(data, value, arg):
     kwargs = {"periods": 5, "windows": 7, arg: value}
     with pytest.raises(TypeError):
         MSTL(endog=data, **kwargs)
+
+
+@pytest.mark.parametrize(
+    "case, kwargs, stl_kwargs",
+    [
+        ("lambda", {"lmbda": 0.5}, {}),
+        ("lambda-negative", {"lmbda": -0.3}, {}),
+        ("iterate-1", {"iterate": 1}, {}),
+        ("iterate-4", {"iterate": 4}, {}),
+        ("windows", {"windows": (7, 35)}, {}),
+        ("robust", {}, {"robust": True, "inner_iter": 1, "outer_iter": 15}),
+    ],
+)
+def test_options_r_reference(data, case, kwargs, stl_kwargs):
+    # forecast::mstl, see results/generate_results_mstl.R. The other arguments
+    # are the defaults of stl in R: a seasonal degree of 0, and 2 inner
+    # iterations or, if robust, 1 inner and 15 outer iterations. The robust fit
+    # has an odd number of observations, since the median of the absolute
+    # residuals is wrong in R if it is even (see the notes of STL)
+    nobs = 1007 if case == "robust" else 1008
+    results = pd.read_csv(Path(__file__).parent / "results/mstl_options_results.csv")
+    expected = results.query("case == @case")
+    options = {"seasonal_deg": 0, "inner_iter": 2, "outer_iter": 0, **stl_kwargs}
+    res = MSTL(data[:nobs], periods=(24, 168), stl_kwargs=options, **kwargs).fit()
+    index = expected["index"].to_numpy()
+    actual = np.column_stack([res.trend, res.seasonal, res.resid])[index]
+    columns = ["Trend", "Seasonal24", "Seasonal168", "Remainder"]
+    # atol: components that are close to zero, relative to the size of the data
+    atol = 1e-9 * np.abs(res.trend).max()
+    assert_allclose(actual, expected[columns], rtol=1e-8, atol=atol)
