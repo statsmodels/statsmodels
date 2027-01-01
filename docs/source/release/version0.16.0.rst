@@ -1076,7 +1076,9 @@ Time series analysis
   so that it did not depend on them. They are now included as controls, and
   the statistic matches R's ``ARDL::bounds_f_test``. A model that uses
   ``deterministic`` raises a ``NotImplementedError`` instead of ignoring the
-  process. :pr:`10579`
+  process. If the process holds only a constant and a time trend, it warns
+  with a ``FutureWarning`` for now and will raise in statsmodels 0.18.
+  :pr:`10579`
 - ``x13_arima_analysis`` reads a ``rawspec`` file as UTF-8 independent of the
   locale. Before, the file was decoded with the locale encoding, so that text
   with non-ASCII characters was garbled or failed, for example on Windows.

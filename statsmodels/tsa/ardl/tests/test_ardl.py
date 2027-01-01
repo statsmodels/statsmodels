@@ -259,11 +259,10 @@ def test_ardl_order_keys_exceptions(data):
     "build",
     [
         lambda y, x: ARDL(y, 2, x, 2),
-        lambda y, x: ARDL(y, 2, x, None),
         lambda y, x: UECM(y, 2, x, 2),
         lambda y, x: ardl_select_order(y, 2, x, 2),
     ],
-    ids=["ARDL", "ARDL-order-None", "UECM", "ardl_select_order"],
+    ids=["ARDL", "UECM", "ardl_select_order"],
 )
 def test_ardl_duplicate_exog_names(build):
     # The columns are selected by name, so that a duplicated name selected all
@@ -3131,7 +3130,7 @@ def test_uecm_predict_replacement_errors():
     x = pd.DataFrame(rng.standard_normal((nobs, 2)), columns=["a", "b"])
     res = UECM(y, 2, x, 2, fixed=rng.standard_normal((nobs, 1))).fit()
     with pytest.raises(TypeError, match="exog must be a DataFrame"):
-        res.predict(exog=np.asarray(x))
+        res.predict(exog=np.asarray(x)[:-2])
     with pytest.raises(ValueError, match="exog must have the same columns"):
         res.predict(exog=x.rename(columns={"b": "c"}))
     with pytest.raises(ValueError, match="exog must have the same shape"):
@@ -3141,6 +3140,37 @@ def test_uecm_predict_replacement_errors():
     res = UECM(y, 2, np.asarray(x), 2).fit()
     with pytest.raises(ValueError, match="exog must have the same shape"):
         res.predict(exog=np.asarray(x)[:, :1])
+
+
+@pytest.mark.parametrize("scale", [1.0, 2.0], ids=["same", "other"])
+@pytest.mark.parametrize(
+    "form, match",
+    [
+        ("array", "Passing an array as exog"),
+        ("extra-column", "columns that are not in the original exog"),
+    ],
+)
+def test_uecm_predict_exog_deprecated(form, match, scale):
+    # An array replaces a DataFrame by position, and columns that the original
+    # exog does not have are ignored. The DataFrame with the original columns,
+    # whose prediction test_uecm_predict_replacement_exog checks, is the
+    # reference
+    rng = np.random.default_rng(20261130)
+    nobs = 50
+    y = np.cumsum(rng.standard_normal(nobs))
+    x = pd.DataFrame(rng.standard_normal((nobs, 2)), columns=["a", "b"])
+    res = UECM(y, 2, x, 2).fit()
+    expected = res.predict(exog=x * scale)
+    if form == "array":
+        exog = np.asarray(x) * scale
+    else:
+        exog = (x * scale).assign(c="text")[["c", "b", "a"]]
+    with pytest.warns(FutureWarning, match=match):
+        pred = res.predict(exog=exog)
+    assert_allclose(pred, expected, rtol=1e-12)
+    with pytest.warns(FutureWarning, match=match):
+        predicted_mean = res.get_prediction(exog=exog).predicted_mean
+    assert_allclose(predicted_mean, expected, rtol=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -3323,15 +3353,63 @@ def test_ardl_order_int_like(order):
     assert_allclose(res.params, expected.params, rtol=1e-12)
 
 
-@pytest.mark.parametrize("value", [True, np.True_], ids=["True", "np.True_"])
 @pytest.mark.parametrize("form", ["scalar", "sequence", "dict"])
-def test_ardl_order_bool(value, form):
-    # A bool is not an order: True was an order of 1, also in a sequence or
-    # as a value of a dict
+def test_ardl_order_numpy_bool(form):
+    # A NumPy bool is not an order, also in a sequence or as a value of a dict
     y, x = _int_like_ardl_data()
+    value = np.True_
     order = {"scalar": value, "sequence": [0, value], "dict": {0: value, 1: 1}}
     with pytest.raises(TypeError):
         ARDL(y, 1, x, order[form])
+
+
+@pytest.mark.parametrize(
+    "order, as_int",
+    [
+        (True, 1),
+        (False, 0),
+        ([False, True], [0, 1]),
+        ((0, True), (0, 1)),
+        ({0: True, 1: 2}, {0: 1, 1: 2}),
+        ({0: [True], 1: None}, {0: [1], 1: None}),
+    ],
+    ids=["True", "False", "list", "tuple", "dict", "dict-list"],
+)
+def test_ardl_order_bool_deprecated(order, as_int):
+    # A Python bool is still used as the order 0 or 1
+    y, x = _int_like_ardl_data()
+    expected = ARDL(y, 1, x, as_int).fit()
+    with pytest.warns(FutureWarning, match="A bool in order is deprecated"):
+        res = ARDL(y, 1, x, order).fit()
+    assert res.model.dl_lags == expected.model.dl_lags
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
+def test_ardl_duplicate_exog_names_unused():
+    # With order None no column of exog is selected, so that duplicated names
+    # do not change the model, which is the AR model
+    rng = np.random.default_rng(20261129)
+    y = rng.standard_normal(50).cumsum()
+    x = pd.DataFrame(rng.standard_normal((50, 2)), columns=["a", "a"])
+    expected = ARDL(y, 1, order=None).fit()
+    with pytest.warns(FutureWarning, match="duplicated column names"):
+        res = ARDL(y, 1, x, order=None).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
+@pytest.mark.parametrize("trend, case", [("c", 2), ("c", 3), ("ct", 4), ("ct", 5)])
+def test_bounds_test_deterministic_trend_deprecated(trend, case):
+    # A process that holds only the constant and trend is replaced by the terms
+    # of case, so that the test is that of the model created with trend
+    data = _bounds_fixed_data()
+    det = DeterministicProcess(data.index, constant=True, order=int(trend == "ct"))
+    args = data["y"], 2, data[["x1", "x2"]], {"x1": 2, "x2": 1}
+    expected = UECM(*args, trend=trend).fit().bounds_test(case)
+    res = UECM(*args, trend="n", deterministic=det).fit()
+    with pytest.warns(FutureWarning, match="constructed using deterministic"):
+        stat = res.bounds_test(case)
+    assert_allclose(stat.statistic, expected.statistic, rtol=1e-10)
+    assert_allclose(stat.pvalue, expected.pvalue, rtol=1e-8)
 
 
 @pytest.mark.parametrize(
@@ -3376,22 +3454,36 @@ def test_uecm_lags_order_int_like(lags, order):
     assert_allclose(np.asarray(res.params), expected, rtol=1e-10)
 
 
-@pytest.mark.parametrize("value", [True, np.True_], ids=["True", "np.True_"])
 @pytest.mark.parametrize(
-    "arg, match",
+    "value, arg, match",
     [
-        ("lags", "lags must be an integer or None"),
-        ("order", "order must be None"),
-        ("dict", "order values must be"),
+        (True, "lags", "lags must be an integer or None"),
+        (np.True_, "lags", "lags must be an integer or None"),
+        (np.True_, "order", "order must be None"),
+        (np.True_, "dict", "order values must be"),
     ],
 )
 def test_uecm_lags_order_bool(value, arg, match):
-    # A bool is neither lags nor an order: True was an order of 1
+    # A bool is not a number of lags, and a NumPy bool is not an order
     y, x = _contract_uecm_data()
     lags = value if arg == "lags" else 2
     order = {"lags": 2, "order": value, "dict": {0: value, 1: 2}}[arg]
     with pytest.raises(TypeError, match=match):
         UECM(y, lags, x, order)
+
+
+@pytest.mark.parametrize(
+    "order, as_int",
+    [(True, 1), ({0: True, 1: 2}, {0: 1, 1: 2})],
+    ids=["True", "dict"],
+)
+def test_uecm_order_bool_deprecated(order, as_int):
+    # A Python bool is still used as the order 1
+    y, x = _contract_uecm_data()
+    expected = UECM(y, 2, x, as_int).fit()
+    with pytest.warns(FutureWarning, match="A bool in order is deprecated"):
+        res = UECM(y, 2, x, order).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
 
 
 @pytest.mark.parametrize(
