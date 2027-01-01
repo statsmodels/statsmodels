@@ -2827,6 +2827,10 @@ def _constant_endog(model):
     Observations with a weight of 0 do not enter the fit and are left out.
     """
     endog = model.endog
+    if endog is None:
+        # Removed by remove_data, which keeps the sums of squares that are
+        # stored, such as those of rolling regressions
+        return False
     weights = getattr(model, "weights", None)
     if weights is not None:
         endog = endog[weights != 0]
