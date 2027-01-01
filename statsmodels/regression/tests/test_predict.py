@@ -490,6 +490,46 @@ def test_prediction_results_conf_int_invalid_alpha(alpha):
         pred.summary_frame(alpha=alpha)
 
 
+@pytest.mark.parametrize("obs", [False, True])
+@pytest.mark.parametrize("n_rows", [1, 3])
+def test_prediction_results_conf_int_alpha_array_deprecated(n_rows, obs):
+    # each row uses one level
+    endog, exog = _ols_prediction_data()
+    pred = OLS(endog, exog).fit().get_prediction(exog[:n_rows])
+    levels = np.array([0.01, 0.05, 0.1])
+    with pytest.warns(FutureWarning, match="array as alpha") as record:
+        ci = pred.conf_int(obs=obs, alpha=levels)
+    assert record[0].filename == __file__
+    expected = [
+        pred.conf_int(obs=obs, alpha=level)[min(i, n_rows - 1)]
+        for i, level in enumerate(levels)
+    ]
+    assert_allclose(ci, expected, rtol=1e-12)
+
+
+def test_prediction_results_conf_int_alpha_float32_deprecated():
+    # the float32 quantile of 1 - 1e-8 / 2 is infinite
+    endog, exog = _ols_prediction_data()
+    pred = OLS(endog, exog).fit().get_prediction(exog[:1])
+    levels = np.array([1e-8, 0.05], dtype=np.float32)
+    with pytest.warns(FutureWarning, match="array as alpha"):
+        ci = pred.conf_int(alpha=levels)
+    expected = [pred.conf_int(alpha=float(level))[0] for level in levels]
+    assert np.all(np.isfinite(ci))
+    assert_allclose(ci, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "alpha", [[0.01, 0.05, 0.1], np.array([0.01, 0.05]), np.array([0.05, 1.5, 0.1])]
+)
+def test_prediction_results_conf_int_alpha_array_raises(alpha):
+    # lists, levels that do not match the rows and levels outside (0, 1)
+    endog, exog = _ols_prediction_data()
+    pred = OLS(endog, exog).fit().get_prediction(exog[:3])
+    with pytest.raises(TypeError, match="alpha"):
+        pred.conf_int(alpha=alpha)
+
+
 def test_get_prediction_formula_series_exog():
     # GH-6509: a Series is treated as a one-column DataFrame for the formula
     endog, exog = _ols_prediction_data()

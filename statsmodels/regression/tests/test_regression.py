@@ -2655,6 +2655,33 @@ def test_get_distribution_weights_sigma(case):
         model.get_distribution(params, scale, weights=np.ones((nobs, 1)))
 
 
+@pytest.mark.parametrize("model_class", [OLS, WLS])
+def test_get_distribution_params_columns(model_class):
+    # one column of predicted values for each column of params
+    rng = np.random.default_rng(20261205)
+    exog = add_constant(rng.standard_normal((12, 2)))
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(12)
+    endog = np.column_stack([endog, 2 * endog])
+    kwds = {"weights": np.arange(1.0, 13)} if model_class is WLS else {}
+    model = model_class(endog, exog, **kwds)
+    params = np.array([[1.0, 2.0], [0.5, 1.0], [-0.5, -1.0]])
+    dist = model.get_distribution(params, 2.0)
+    for i in range(2):
+        expected = model_class(endog[:, i], exog, **kwds)
+        expected = expected.get_distribution(params[:, i], 2.0)
+        assert_allclose(dist.mean()[:, i], expected.mean(), rtol=1e-12)
+        assert_allclose(
+            np.broadcast_to(dist.std(), dist.mean().shape)[:, i],
+            expected.std(),
+            rtol=1e-12,
+        )
+    # a (k, 1) params gives a column
+    column = model_class(endog[:, 0], exog, **kwds)
+    dist_column = column.get_distribution(params[:, :1], 2.0)
+    assert dist_column.mean().shape == (12, 1)
+    assert_allclose(dist_column.std()[:, 0], dist.std()[:, 0], rtol=1e-12)
+
+
 def test_get_distribution_weights_missing_drop():
     # the weights of the rows that remain after missing="drop" are used
     rng = np.random.default_rng(20261204)
@@ -3011,7 +3038,14 @@ def test_burg_errors():
 
 @pytest.mark.parametrize(
     "order, expected",
-    [(2.5, 2), (np.float64(3.7), 3), ("2", 2), (True, 1), (np.True_, 1)],
+    [
+        (2.5, 2),
+        (np.float64(3.7), 3),
+        ("2", 2),
+        pytest.param(b"2", 2, id="bytes"),
+        (True, 1),
+        (np.True_, 1),
+    ],
 )
 def test_burg_order_not_integer_warns(order, expected):
     # int() truncated these silently; they warn now and raise after 0.18
@@ -4494,14 +4528,38 @@ def test_glsar_exog_none_constant_regression():
 
 @pytest.mark.parametrize(
     "rho",
-    [True, np.True_, np.array(False), [True, False]],
-    ids=["True", "np.True_", "0d-bool", "bool-list"],
+    [np.True_, np.array(False), [True, False]],
+    ids=["np.True_", "0d-bool", "bool-list"],
 )
 def test_glsar_rho_bool_raises(rho):
     # a bool is neither an AR order nor a coefficient: True was an order of 1
     exog = np.column_stack([np.ones(10), np.arange(10.0)])
     with pytest.raises(TypeError, match="rho must be an int"):
         GLSAR(np.arange(10.0), exog, rho=rho)
+
+
+@pytest.mark.parametrize(
+    "rho, valid, match",
+    [
+        (True, 1, "A bool rho"),
+        (False, 0, "A bool rho"),
+        (np.array(-1), -1.0, "negative 0-d integer array"),
+        (np.array(-2), -2.0, "negative 0-d integer array"),
+    ],
+)
+def test_glsar_rho_deprecated(rho, valid, match):
+    rng = np.random.default_rng(20261206)
+    exog = add_constant(rng.standard_normal(20))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(20)
+    with pytest.warns(FutureWarning, match=match) as record:
+        model = GLSAR(endog, exog, rho=rho)
+    assert record[0].filename == __file__
+    expected = GLSAR(endog, exog, rho=valid)
+    assert model.order == expected.order
+    assert_allclose(model.rho, expected.rho, rtol=1e-12)
+    res, res_expected = model.fit(), expected.fit()
+    assert_allclose(res.params, res_expected.params, rtol=1e-12)
+    assert_allclose(res.bse, res_expected.bse, rtol=1e-12)
 
 
 def test_glsar_rho_2d_raises():
@@ -4582,6 +4640,16 @@ def test_yule_walker_order_validation():
     assert rho0.shape == (0,)
     rho, sigma = yule_walker(x, order=4, result_object=False)
     assert rho.shape == (4,)
+
+
+def test_yule_walker_order_bool_deprecated():
+    x = np.random.default_rng(12345).standard_normal(30)
+    with pytest.warns(FutureWarning, match="Passing order of type bool") as record:
+        rho, sigma = yule_walker(x, order=True, result_object=False)
+    assert record[0].filename == __file__
+    rho_one, sigma_one = yule_walker(x, order=1, result_object=False)
+    assert_allclose(rho, rho_one, rtol=1e-12)
+    assert_allclose(sigma, sigma_one, rtol=1e-12)
 
 
 @pytest.mark.parametrize("demean", [True, False])

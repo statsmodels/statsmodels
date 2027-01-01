@@ -3,7 +3,8 @@
   ``eval_env`` of ``from_formula``, ``exog_idx`` or ``focus_exog`` of the
   regression plots, ``steps`` of ``forecast``, ``order`` of ``ARDL``, the
   periods and windows of ``STL`` and ``MSTL``, and the ``start`` and ``end``
-  of prediction. A bool ``rho`` of ``GLSAR`` raises; it was an AR order of 1.
+  of prediction. A bool ``rho`` of ``GLSAR`` gives a ``FutureWarning`` and will
+  raise in statsmodels 0.18; it is an AR order.
   :pr:`11253`
 - ``np.timedelta64`` is no longer accepted as a location in prediction, and
   ``arma_periodogram`` raises for a 0-d integer array ``worN`` of 0 or less.
