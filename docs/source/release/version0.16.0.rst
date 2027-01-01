@@ -1773,9 +1773,9 @@ Intervals, tuning parameters and shapes
 Time series
 -----------
 
-- ``nlags`` has to be non-negative in ``pacf``, ``kpss`` and
-  ``levinson_durbin``, and smaller than the number of observations in ``acf``
-  and ``acorr_breusch_godfrey``. ``ccf`` checks ``nlags`` against the number
+- ``nlags`` has to be non-negative in ``acf``, ``pacf``, ``kpss`` and
+  ``levinson_durbin``, and smaller than the number of observations in
+  ``acorr_breusch_godfrey``. ``ccf`` checks ``nlags`` against the number
   of observations, ``acovf`` requires a non-negative ``nlag``,
   ``levinson_durbin`` raises if fewer autocovariances than lags are available,
   ``nobs`` of ``arma_acovf`` has to be positive and ``nobs`` of ``q_stat``

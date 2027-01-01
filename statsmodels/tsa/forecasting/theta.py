@@ -209,7 +209,10 @@ class ThetaModel:
         y = self._y
         if self._diff:
             y = np.diff(y)
-        rho = acf(y, nlags=self._period, fft=True)
+        # a period longer than the data, for which only the existing lags are
+        # tested; seasonal_decompose raises if the test is passed
+        nlags = min(self._period, y.shape[0] - 1)
+        rho = acf(y, nlags=nlags, fft=True)
         nobs = y.shape[0]
         # Bartlett's formula, var(rho[m]) = (1 + 2 * sum(rho[1:m] ** 2)) / nobs
         stat = nobs * rho[-1] ** 2 / (1 + 2 * np.sum(rho[1:-1] ** 2))

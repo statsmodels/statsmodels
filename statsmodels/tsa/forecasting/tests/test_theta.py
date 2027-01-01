@@ -799,3 +799,14 @@ def test_mle_vs_r(name, method):
     assert_allclose(res.params["b0"], b0, atol=0.02 * b0_se)
     assert_allclose(res.params["alpha"], alpha, rtol=5e-4)
     assert_allclose(res.sigma2, sigma2, rtol=1e-4)
+
+
+@pytest.mark.parametrize("difference", [False, True])
+@pytest.mark.parametrize("period", [10, 12])
+def test_theta_period_longer_than_data(period, difference):
+    # the seasonality test is not passed, so the data are not deseasonalized
+    rng = np.random.default_rng(10317)
+    y = rng.standard_normal(10)
+    res = ThetaModel(y, period=period, difference=difference).fit()
+    expected = ThetaModel(y, period=period, deseasonalize=False).fit()
+    assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-12)
