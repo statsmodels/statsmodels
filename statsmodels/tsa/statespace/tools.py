@@ -5,6 +5,9 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 
+import datetime
+from decimal import Decimal
+from numbers import Real
 import warnings
 
 import numpy as np
@@ -180,8 +183,14 @@ def companion_matrix(polynomial):
         .. versionchanged:: 0.16.0
 
            A float with an integral value, such as 3.0, or a 0-d integer
-           array is a size, as an int is. They raised a TypeError. A bool
-           raises a TypeError: True was the size 1.
+           array is a size, as an int is. They raised a TypeError. A NumPy
+           bool raises a TypeError.
+
+        .. deprecated:: 0.16.0
+
+           True and False, which are the sizes 1 and 0, emit a
+           ``FutureWarning`` and will raise a ``TypeError`` in statsmodels
+           0.18.
 
     Returns
     -------
@@ -244,6 +253,15 @@ def companion_matrix(polynomial):
        of unsigned integer polynomials wrapped around.
     """
     identity_matrix = False
+    if isinstance(polynomial, bool):
+        warnings.warn(
+            "A bool polynomial is deprecated and will raise a TypeError in "
+            "statsmodels 0.18. True is used as the size 1 and False as the "
+            "size 0. Pass the size as an int.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        polynomial = int(polynomial)
     if is_int_like(polynomial):
         # GH 5570, allow numpy integer types, but coerce to python int
         n = int(polynomial)
@@ -337,6 +355,12 @@ def diff(series, k_diff=1, k_seasonal_diff=None, seasonal_periods=1):
     ----------
     series : array_like
         The series to be differenced.
+
+        .. deprecated:: 0.16.0
+
+           A sequence or array of ``datetime.date`` or ``datetime.datetime``
+           objects emits a ``FutureWarning`` and gives ``timedelta`` objects,
+           as before. It will raise a ``TypeError`` in statsmodels 0.18.
     k_diff : int, optional
         The number of simple differences to perform. Default is 1.
     k_seasonal_diff : int, optional
@@ -379,7 +403,23 @@ def diff(series, k_diff=1, k_seasonal_diff=None, seasonal_periods=1):
                 }
             )
     else:
-        differenced = array_like(series, "series", dtype=np.floating)
+        values = np.asarray(series)
+        if (
+            values.dtype == object
+            and values.size
+            and all(isinstance(v, datetime.date) for v in values.flat)
+        ):
+            warnings.warn(
+                "Differencing datetime objects is deprecated and will raise a "
+                "TypeError in statsmodels 0.18. The differences are returned "
+                "as timedelta objects for now. Use numpy.diff or pandas to "
+                "difference dates.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            differenced = values
+        else:
+            differenced = array_like(series, "series", dtype=np.floating)
 
     # Seasonal differencing
     if k_seasonal_diff is not None:
@@ -2088,6 +2128,13 @@ def prepare_trend_spec(trend):
         linear trend, and a trend of degree three (but not a squared trend).
         None is equivalent to 'n'.
 
+        .. deprecated:: 0.16.0
+
+           A list with one column, such as ``[[1], [1]]``, and a list of
+           numbers with an object dtype, such as Fraction or Decimal, emit a
+           ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+           0.18.
+
     Returns
     -------
     polynomial_trend : ndarray
@@ -2118,7 +2165,33 @@ def prepare_trend_spec(trend):
             # TODO deprecate ctt?
             polynomial_trend = np.r_[1, 1, 1]
     else:
+        # Arrays of these kinds were never accepted, only lists and tuples
+        is_sequence = isinstance(trend, (list, tuple))
         trend = np.array(trend)
+        if is_sequence and trend.ndim == 2 and trend.shape[1] == 1:
+            warnings.warn(
+                "A two-dimensional trend with one column is deprecated and "
+                "will raise a ValueError in statsmodels 0.18. The column is "
+                "used as the trend polynomial. Pass a one-dimensional trend.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            trend = trend[:, 0]
+        if (
+            is_sequence
+            and trend.ndim == 1
+            and trend.dtype == object
+            and all(isinstance(v, (Real, Decimal)) for v in trend)
+        ):
+            warnings.warn(
+                "A trend with an object dtype, such as a list of Fraction or "
+                "Decimal, is deprecated and will raise a ValueError in "
+                "statsmodels 0.18. The values are converted to float. Pass a "
+                "list of int or float.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            trend = trend.astype(float)
         # only a one-dimensional array of numbers is a polynomial
         if (
             trend.ndim == 1
