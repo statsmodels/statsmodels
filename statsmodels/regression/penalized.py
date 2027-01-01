@@ -430,35 +430,6 @@ class TheilGLS(GLS):
             for cls in type(self).__mro__
         )
 
-    def _label_positions(self, labels, names, what, of_what, by_position=True):
-        """
-        As the function `_label_positions`
-
-        The deprecated sandbox TheilGLS uses labels by position, with a
-        FutureWarning, if none of them is the name of a restriction or of a
-        regressor. `by_position` False turns this off.
-        """
-        try:
-            return _label_positions(labels, names, what, of_what)
-        except ValueError:
-            known = {str(name).casefold() for name in (*names, *self.exog_names)}
-            if not (
-                by_position
-                and self._is_sandbox
-                # 0, 1, ..., n - 1 in another order asks for a reordering
-                and set(labels) != set(range(len(labels)))
-                and known.isdisjoint(str(label).casefold() for label in labels)
-            ):
-                raise
-        warnings.warn(
-            f"Labels of {what} that are not {of_what} are deprecated and will "
-            "raise a ValueError in statsmodels 0.18. The values are used by "
-            f"position. Pass an array, or label the values with {of_what}.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
-        return None
-
     def _match_labels(self, r_matrix):
         """
         Match the labels of a pandas `r_matrix` to the regressors
@@ -469,13 +440,13 @@ class TheilGLS(GLS):
         """
         if isinstance(r_matrix, pd.Series):
             # a single restriction, with one value for each regressor
-            pos = self._label_positions(
+            pos = _label_positions(
                 r_matrix.index, self.exog_names, "r_matrix", "the names of exog"
             )
             return r_matrix if pos is None else r_matrix.iloc[pos]
         if not isinstance(r_matrix, pd.DataFrame):
             return r_matrix
-        pos = self._label_positions(
+        pos = _label_positions(
             r_matrix.columns,
             self.exog_names,
             "the columns of r_matrix",
@@ -483,7 +454,8 @@ class TheilGLS(GLS):
         )
         return r_matrix if pos is None else r_matrix.iloc[:, pos]
 
-    def _match_restriction_labels(self, value, name, restriction_labels, labels_of):
+    @staticmethod
+    def _match_restriction_labels(value, name, restriction_labels, labels_of):
         """
         Match the labels of a pandas `q_matrix` or `sigma_prior` to the
         restrictions
@@ -495,23 +467,11 @@ class TheilGLS(GLS):
         values are returned unchanged.
         """
         if isinstance(value, pd.DataFrame) and name == "sigma_prior":
-            # labels are only used by position if the rows and columns agree
-            agree = value.index.equals(value.columns) or any(
-                isinstance(axis, pd.RangeIndex) for axis in value.axes
+            pos = _label_positions(
+                value.index, restriction_labels, f"the index of {name}", labels_of
             )
-            pos = self._label_positions(
-                value.index,
-                restriction_labels,
-                f"the index of {name}",
-                labels_of,
-                by_position=agree,
-            )
-            pos_columns = self._label_positions(
-                value.columns,
-                restriction_labels,
-                f"the columns of {name}",
-                labels_of,
-                by_position=agree,
+            pos_columns = _label_positions(
+                value.columns, restriction_labels, f"the columns of {name}", labels_of
             )
             same_order = (pos is None and pos_columns is None) or (
                 pos is not None
@@ -529,7 +489,7 @@ class TheilGLS(GLS):
         if isinstance(value, pd.Series) or (
             isinstance(value, pd.DataFrame) and value.shape[1] == 1
         ):
-            pos = self._label_positions(
+            pos = _label_positions(
                 value.index, restriction_labels, f"the index of {name}", labels_of
             )
             return value if pos is None else value.iloc[pos]

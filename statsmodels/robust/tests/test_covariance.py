@@ -1135,7 +1135,6 @@ def test_covm_fit_start_values_array_like():
     [
         (1, [1.0, 1.0, 1.0]),
         (np.float64(1.5), [1.5, 1.5, 1.5]),
-        ([1.5], [1.5, 1.5, 1.5]),
         ([[1.0, 2.0, 1.5]], [1.0, 2.0, 1.5]),
         (pd.DataFrame([[1.0, 2.0, 1.5]]), [1.0, 2.0, 1.5]),
     ],
@@ -1155,10 +1154,25 @@ def test_covm_fit_start_mean_broadcast_deprecated(start_mean, full):
     assert_allclose(res0.mean, full, rtol=1e-15)
 
 
+@pytest.mark.parametrize("start_mean", [0.3, np.array(0.3), [0.3], [[0.3]]])
+def test_covm_fit_start_mean_one_variable(start_mean):
+    # these are valid for one variable and do not warn
+    x = dta_hbk[["X1"]].to_numpy()
+    mod = robcov.CovM(x)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = mod.fit(start_mean=start_mean)
+    assert_allclose(res.mean, mod.fit(start_mean=[0.3]).mean, rtol=1e-13)
+
+
 @pytest.mark.parametrize(
     "kwds, error, match",
     [
         ({"start_mean": np.zeros(2)}, ValueError, "start_mean"),
+        ({"start_mean": [1.5]}, ValueError, "start_mean"),
+        ({"start_mean": "0"}, ValueError, "start_mean"),
+        ({"start_mean": np.complex128(1 + 2j)}, ValueError, "start_mean"),
+        ({"start_mean": np.array([[1 + 2j, 1, 1]])}, ValueError, "start_mean"),
         ({"start_mean": np.zeros((2, 3))}, ValueError, "start_mean"),
         ({"start_mean": np.nan}, ValueError, "start_mean"),
         ({"start_mean": np.inf}, ValueError, "start_mean"),

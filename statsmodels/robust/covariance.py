@@ -2102,9 +2102,9 @@ class CovM:
 
             .. deprecated:: 0.16.0
 
-               A finite scalar, used for every variable, or a single row of
-               shape (1, k_vars) warns. It will raise a ``ValueError`` in
-               statsmodels 0.18.
+               With more than one variable, a finite real scalar, used for
+               every variable, or a single row of shape (1, k_vars) warns. It
+               will raise a ``ValueError`` in statsmodels 0.18.
         start_shape : array_like, optional
             Starting value of shape matrix, i.e., scatter matrix normalized
             to det(scatter) = 1, 2-D with shape (k_vars, k_vars).
@@ -2163,20 +2163,23 @@ class CovM:
            other errors.
         """
         k_vars = self.k_vars
-        shape = None if start_mean is None else np.shape(start_mean)
-        if shape != (k_vars,) and shape in ((), (1,), (1, k_vars)):
-            # statsmodels 0.15 broadcast these with the data
-            mean = array_like(start_mean, "start_mean", mindim=0)
-            if np.isfinite(mean).all():
-                warnings.warn(
-                    f"start_mean with shape {shape} is deprecated and will raise "
-                    "a ValueError in statsmodels 0.18. It is broadcast to one "
-                    f"value for each variable. Pass a 1-d array with {k_vars} "
-                    "values.",
-                    FutureWarning,
-                    stacklevel=_stacklevel_outside_statsmodels(),
-                )
-                start_mean = np.broadcast_to(mean, (1, k_vars))[0]
+        mean = np.asarray(start_mean)
+        # statsmodels 0.15 broadcast a scalar or one row with the data, which
+        # are already valid for one variable
+        if (
+            k_vars > 1
+            and mean.shape in ((), (1, k_vars))
+            and mean.dtype.kind in "biuf"
+            and np.isfinite(mean).all()
+        ):
+            warnings.warn(
+                f"start_mean with shape {mean.shape} is deprecated and will "
+                "raise a ValueError in statsmodels 0.18. It is broadcast to one "
+                f"value for each variable. Pass a 1-d array with {k_vars} values.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            start_mean = np.broadcast_to(mean, (1, k_vars))[0]
         start_mean = array_like(
             start_mean, "start_mean", optional=True, ndim=1, shape=(k_vars,)
         )
