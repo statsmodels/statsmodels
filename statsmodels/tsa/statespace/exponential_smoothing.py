@@ -93,6 +93,11 @@ class ExponentialSmoothing(MLEModel):
     intervals for forecasts and it supports concentrating the initial
     state out of the likelihood function.
 
+    .. versionchanged:: 0.16.0
+
+       The "heuristic" initial states changed. In a seasonal model with a trend,
+       the level was ``seasonal // 2`` periods of the trend off.
+
     **Model timing**
 
     Typical exponential smoothing results correspond to the "filtered" output
