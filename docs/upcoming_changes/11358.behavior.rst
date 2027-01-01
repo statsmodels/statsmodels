@@ -2,4 +2,6 @@
   returns an orthonormal basis of the null space, or with
   ``full=True`` the projection onto it. It returned values close
   to zero, or amplified rounding errors with ``inverse=True``, a
-  combination that now raises ``ValueError``. :pr:`11358`
+  combination that now raises ``ValueError``. If the null space is
+  empty, ``inverse=True`` is ignored with a warning, and will raise
+  in statsmodels 0.18. :pr:`11358`
