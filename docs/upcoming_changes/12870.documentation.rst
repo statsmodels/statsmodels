@@ -1,0 +1,3 @@
+- The docstring of ``acorr_ljungbox`` explains that ``auto_lag`` only takes
+  the rule for the number of lags from Escanciano and Lobato (2009), and that
+  the p-values are not valid if the variance changes over time. :pr:`12870`
