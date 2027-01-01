@@ -163,6 +163,35 @@ def test_confint_poisson_midp_zero_count(nobs, alpha):
     assert_allclose(ci[1], -np.log(alpha) / nobs, rtol=1e-6)
 
 
+@pytest.mark.parametrize(
+    "method, count, alpha",
+    [
+        ("midp-c", 0, 0.6),
+        ("midp-c", 0, 0.9),
+        ("waldccv", 0, 0.6),
+        ("sqrt-a", 0, 0.6),
+        ("sqrt-cent", 0, 0.6),
+        ("sqrt-centcc", 0, 0.9),
+        ("wald", 1, 0.9),
+    ],
+)
+def test_confint_poisson_upper_limit_not_negative(method, count, alpha):
+    # With alpha above 0.5 the one-sided upper limit of these methods is below
+    # 0, and it was returned. For "midp-c" and count 0 the p-value of rate 0 is
+    # 0.5 < alpha, so that no rate is left and the limit is the boundary 0.
+    low, upp = confint_poisson(
+        count, 10, method=method, alpha=alpha, alternative="larger"
+    )
+    assert_equal(low, 0)
+    assert_equal(upp, 0)
+    # each element of an array, next to one with a positive limit
+    upp = confint_poisson(
+        count, 10, method=method, alpha=[alpha, 0.05], alternative="larger"
+    )[1]
+    assert_equal(upp[0], 0)
+    assert upp[1] > 0
+
+
 @pytest.mark.parametrize("nobs", [1, 2.5, 400])
 @pytest.mark.parametrize("alpha", [0.001, 0.01, 0.05, 0.1])
 @pytest.mark.parametrize("count", [0, 1, 2, 3, 15])

@@ -484,6 +484,10 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        excluded the estimate, for example 4.9e-5 for ``count = 0`` and
        ``exposure = 10``.
 
+    .. versionchanged:: 0.16.0
+       The upper limit of ``alternative="larger"`` is at least 0. It was
+       negative with some methods if ``alpha`` was above 0.5.
+
     Todo:
 
     - missing dispersion,
@@ -658,7 +662,8 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     elif alternative == "smaller":
         ci = (ci[0], np.full_like(ci[0], np.inf))
 
-    ci = (np.maximum(ci[0], 0), ci[1])
+    # a rate is not negative, also the upper limit of "larger" if alpha > 0.5
+    ci = (np.maximum(ci[0], 0), np.maximum(ci[1], 0))
     return wrap(ci)
 
 
