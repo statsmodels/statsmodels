@@ -709,8 +709,9 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
     alpha = np.asarray(alpha) if alpha_array else float_like(alpha, "alpha")
     if not np.all((alpha > 0) & (alpha <= 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-    # a last dimension of one broadcasts with the two limits
-    if f_stat.ndim > 2 and f_stat.shape[-1] != 1:
+    # a last dimension of one broadcasts with the two limits, an array df would be
+    # paired with them
+    if f_stat.ndim > 2 and (f_stat.shape[-1] != 1 or np.ndim(df1) or np.ndim(df2)):
         raise ValueError("f_stat must have ndim <= 2")
     if f_stat.ndim == 2 and f_stat.shape[1] != 1:
         raise ValueError(

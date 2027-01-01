@@ -1924,6 +1924,12 @@ def test_confint_noncentrality_3d_deprecated():
         assert_allclose(ci[i, 0], confint_noncentrality(f_stat, (2, 27)), rtol=1e-12)
 
 
+@pytest.mark.parametrize("df", [(2, np.array([27, 57])), (np.array([2, 3]), 27)])
+def test_confint_noncentrality_3d_array_df_raises(df):
+    with pytest.raises(ValueError, match="f_stat must have ndim <= 2"):
+        confint_noncentrality(np.array([[[3.0]], [[4.0]]]), df)
+
+
 @pytest.mark.parametrize("container", [np.array, pd.Series])
 def test_confint_noncentrality_alpha_array_deprecated(container):
     alphas = [0.05, 0.1]
