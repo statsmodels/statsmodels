@@ -1793,7 +1793,9 @@ Time series
 - ``period`` of ``seasonal_decompose`` and ``ThetaModel`` has to be at least
   2, ``order`` of ``detrend`` has to be non-negative, ``lamb`` of ``hpfilter``
   has to be positive, ``bkfilter`` requires ``low < high`` and more than
-  ``2 * K`` observations, and ``cffilter`` requires ``low < high``.
+  ``2 * K`` observations, and ``cffilter`` requires ``low < high``. ``lamb=0``
+  in the two-sided ``hpfilter`` warns with a ``FutureWarning`` for now and
+  will raise in statsmodels 0.18.
   :pr:`10309`, :pr:`10359`, :pr:`10323`, :pr:`10305`, :pr:`10304`
 - The smoothing and damping parameters of ``ExponentialSmoothing.fit`` have to
   be in [0, 1]. :pr:`10387`
