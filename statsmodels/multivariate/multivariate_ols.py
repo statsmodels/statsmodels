@@ -338,6 +338,27 @@ def _summary_table(table):
     return table
 
 
+def _rank_any_units(matrix):
+    """
+    Rank of a covariance or cross-products matrix, for any units
+
+    Parameters
+    ----------
+    matrix : ndarray
+        A symmetric positive semidefinite matrix.
+
+    Returns
+    -------
+    int
+        The rank of `matrix` after its rows and columns are divided by the
+        square roots of its diagonal elements. The rank of `matrix` itself is
+        too small if its variables are in very different units.
+    """
+    scale = np.sqrt(np.abs(np.diag(matrix)))
+    scale = np.where(scale > 0, scale, 1.0)
+    return matrix_rank(matrix / np.outer(scale, scale))
+
+
 def _multivariate_ols_test(hypotheses, fit_results, exog_names, endog_names):
     def fn(L, M, C):
         # .. [1] https://support.sas.com/documentation/cdl/en/statug/63033
@@ -350,7 +371,7 @@ def _multivariate_ols_test(hypotheses, fit_results, exog_names, endog_names):
         # H = t1'L(X'X)^L't1
 
         t2 = L.dot(inv_cov).dot(L.T)
-        q = matrix_rank(t2)
+        q = _rank_any_units(t2)
         H = t1.T.dot(inv(t2)).dot(t1)
 
         # E = M'(Y'Y - B'(X'X)B)M
@@ -473,7 +494,7 @@ def _multivariate_test(hypotheses, exog_names, endog_names, fn):
                              f"number of columns! {M.shape[1]:d}!={C.shape[1]:d}")
         E, H, q, df_resid = fn(L, M, C)
         EH = np.add(E, H)
-        p = matrix_rank(EH)
+        p = _rank_any_units(EH)
 
         # eigenvalues of inv(E + H)H
         eigv2 = np.sort(eigvals(solve(EH, H)))
@@ -945,6 +966,14 @@ class MultivariateLSResults(LikelihoodModelResults):
         where `params` is the regression coefficient matrix for the
         linear model y = x * params, `L` is the contrast matrix, `M` is the
         dependent variable transform matrix and C is the constant matrix.
+
+        .. versionchanged:: 0.16.0
+
+           The degrees of freedom do not depend on the units of the variables.
+           Before, variables in very different units, for example GDP in
+           dollars and an interest rate, could be counted as linearly
+           dependent, which changed the degrees of freedom, F values and
+           p-values.
         """
         k_xvar = len(self.model.exog_names)
         if hypotheses is None:
