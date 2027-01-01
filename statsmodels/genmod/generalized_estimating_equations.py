@@ -3542,8 +3542,13 @@ class _MulticategoryGEEResults(GEEResults):
     def _transform_predict_exog(self, exog, transform=True):
         # The exog of predict has the columns of the data used to create the
         # model, not those of the expanded design. With one covariate, a 1d
-        # exog is a column, as for other models whose exog has one column.
-        if np.ndim(exog) == 1 and np.shape(self.model.exog_orig)[1] == 1:
+        # exog is a column, as for other models whose exog has one column,
+        # unless it is a row of the expanded design, which predict still takes.
+        if (
+            np.ndim(exog) == 1
+            and np.shape(self.model.exog_orig)[1] == 1
+            and not self.model._is_expanded_exog(exog, "mean")
+        ):
             if isinstance(exog, pd.Series):
                 exog = exog.to_frame()
             else:
@@ -3993,8 +3998,11 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         # one of the thresholds, followed by the covariates
         ncut = self.ncut
         k_exog = np.shape(self.exog_orig)[1]
+        # a Series is a column of data, not a row of the design
+        if k_exog == 1 and isinstance(exog, pd.Series):
+            return False
         exog = np.asarray(exog)
-        if exog.ndim == 1 and k_exog > 1:
+        if exog.ndim == 1:
             exog = exog[None, :]
         if exog.ndim != 2 or exog.shape[1] != ncut + k_exog:
             return False
@@ -4024,6 +4032,11 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
            with one value per row of that design, or one value in an array,
            and ``exposure`` with the log link. They will raise a
            ``ValueError`` after statsmodels 0.18 is released.
+
+           With one covariate, a 1d array or list of the ``ncut`` indicators
+           of one threshold followed by a value of the covariate is one row
+           of that design, not ``ncut + 1`` observations. Pass these as a 2d
+           ``exog`` with one column.
 
         Parameters
         ----------
