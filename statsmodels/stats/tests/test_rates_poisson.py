@@ -1207,14 +1207,61 @@ def test_poisson_2indep_log_methods_zero_count_raises(method, counts):
     )
     with pytest.raises(ValueError, match=match):
         smr.test_poisson_2indep(count1, 10, count2, 10, method=method)
-    # arrays are checked elementwise
-    with pytest.raises(ValueError, match=match):
-        smr.test_poisson_2indep(
-            np.array([5, count1]), 10, np.array([6, count2]), 10, method=method
-        )
     # the equivalence test uses test_poisson_2indep
     with pytest.raises(ValueError, match=match):
         smr.tost_poisson_2indep(count1, 10, count2, 10, 0.5, 2, method=method)
+
+
+def _zero_count_arrays(counts, container):
+    # two elements with positive counts around one with a zero count
+    count1, count2 = counts
+    return container([5, count1, 12]), container([6, count2, 4])
+
+
+@pytest.mark.parametrize("container", [list, np.array, pd.Series])
+@pytest.mark.parametrize("method", ["score-log", "wald-log"])
+@pytest.mark.parametrize("counts", [(0, 4), (3, 0), (0, 0)])
+def test_poisson_2indep_log_methods_zero_count_in_array(counts, method, container):
+    # only the elements with a zero count are nan, the others are the results
+    # of scalar counts
+    count1, count2 = _zero_count_arrays(counts, container)
+    scalar = [
+        smr.test_poisson_2indep(c1, 10, c2, 20, method=method)
+        for c1, c2 in ((5, 6), (12, 4))
+    ]
+    expected = np.array([scalar[0].pvalue, np.nan, scalar[1].pvalue])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = smr.test_poisson_2indep(count1, 10, count2, 20, method=method)
+        tost = smr.tost_poisson_2indep(count1, 10, count2, 20, 0.5, 2, method=method)
+        noneq = smr.nonequivalence_poisson_2indep(
+            count1, 10, count2, 20, 0.5, 2, method=method
+        )
+    assert_allclose(res.pvalue, expected, rtol=1e-13)
+    assert_allclose(
+        res.statistic, [scalar[0].statistic, np.nan, scalar[1].statistic], rtol=1e-13
+    )
+    for result in (tost, noneq):
+        assert_array_equal(np.isnan(result.pvalue), [False, True, False])
+        assert_array_equal(np.isnan(result.statistic), [False, True, False])
+
+
+@pytest.mark.parametrize("container", [list, np.array, pd.Series])
+@pytest.mark.parametrize("method", ["score-log", "wald-log"])
+@pytest.mark.parametrize("counts", [(0, 4), (3, 0), (0, 0)])
+def test_confint_poisson_2indep_log_methods_zero_count_in_array(
+    counts, method, container
+):
+    count1, count2 = _zero_count_arrays(counts, container)
+    scalar = [
+        confint_poisson_2indep(c1, 10, c2, 20, method=method)
+        for c1, c2 in ((5, 6), (12, 4))
+    ]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        low, upp = confint_poisson_2indep(count1, 10, count2, 20, method=method)
+    assert_allclose(low, [scalar[0][0], np.nan, scalar[1][0]], rtol=1e-13)
+    assert_allclose(upp, [scalar[0][1], np.nan, scalar[1][1]], rtol=1e-13)
 
 
 @pytest.mark.parametrize(
@@ -2269,11 +2316,6 @@ def test_confint_poisson_2indep_wald_log_zero_count_raises(count1, count2, conve
     with pytest.raises(ValueError, match=match):
         confint_poisson_2indep(
             convert(count1), 20, convert(count2), 30, method="wald-log"
-        )
-    # arrays are checked elementwise
-    with pytest.raises(ValueError, match=match):
-        confint_poisson_2indep(
-            np.array([4, count1]), 20, np.array([6, count2]), 30, method="wald-log"
         )
 
 

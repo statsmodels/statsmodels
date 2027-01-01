@@ -1175,6 +1175,9 @@ def _confint_score_log_ratio(y1, n1, y2, n2, alpha):
     ``alpha`` is the one-tail level, ``crit = norm.isf(alpha)``.
     """
     y1, n1, y2, n2 = float(y1), float(n1), float(y2), float(n2)
+    if np.isnan(y1) or np.isnan(y2):
+        # a missing count, or an element of array counts with a zero count
+        return np.nan, np.nan
     crit = stats.norm.isf(alpha)
     nt = y1 + y2
     lr = np.log(y1 / y2)
@@ -1293,15 +1296,20 @@ def _check_counts_exposures_2indep(y1, n1, y2, n2):
         raise ValueError("exposure1 and exposure2 must be positive")
 
 
-def _check_positive_counts_log(y1, y2, count1, count2, method, other_methods):
+def _positive_counts_log(y1, y2, count1, count2, method, other_methods):
     # the methods based on the log of the ratio of the counts need positive
-    # counts
-    if np.any(y1 == 0) or np.any(y2 == 0):
+    # counts. Two scalar counts raise for a zero count, arrays of counts are
+    # returned with nan in the elements that have a zero count
+    zero = (y1 == 0) | (y2 == 0)
+    if not np.any(zero):
+        return y1, y2
+    if np.ndim(zero) == 0:
         raise ValueError(
             f"count1 and count2 must be positive with method '{method}', the "
             f"log of a zero count is undefined, got count1={count1}, "
             f"count2={count2}. Use method {other_methods} for zero counts."
         )
+    return np.where(zero, np.nan, y1), np.where(zero, np.nan, y2)
 
 
 def test_poisson_2indep(
@@ -1363,12 +1371,14 @@ def test_poisson_2indep(
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
 
-       A zero count with method 'wald-log' or 'score-log' raises a ``ValueError``,
-       as in ``confint_poisson_2indep``. The log of the ratio of the counts is not
-       finite, and 'wald-log' returned a nan statistic and p-value, 'score-log' an
-       infinite statistic with a p-value of 0 if one count is 0, with a
-       ``RuntimeWarning``. Use 'score' or 'exact-cond' for zero counts. A zero
-       ``count2`` gives an infinite ``ratio`` without a ``RuntimeWarning``.
+       With method 'wald-log' or 'score-log', the log of the ratio of the counts
+       is not finite for a zero count. Two scalar counts raise a ``ValueError``,
+       as in ``confint_poisson_2indep``, and with array counts the statistic and
+       p-value of the elements with a zero count are nan. 'wald-log' returned a
+       nan statistic and p-value, 'score-log' an infinite statistic with a
+       p-value of 0 if one count is 0, with a ``RuntimeWarning``. Use 'score' or
+       'exact-cond' for zero counts. A zero ``count2`` gives an infinite
+       ``ratio`` without a ``RuntimeWarning``.
 
     Parameters
     ----------
@@ -1441,7 +1451,8 @@ def test_poisson_2indep(
     ------
     ValueError
         If a count is negative or an exposure is not positive, or if a count
-        is zero with method 'wald-log' or 'score-log'.
+        is zero with method 'wald-log' or 'score-log' and both counts are
+        scalars.
 
     See Also
     --------
@@ -1539,7 +1550,7 @@ def test_poisson_2indep(
         r_d = r / d  # r1 * n1 / (r2 * n2)
 
         if method in ("score-log", "wald-log"):
-            _check_positive_counts_log(
+            y1, y2 = _positive_counts_log(
                 y1, y2, count1, count2, method, "'score' or 'exact-cond'"
             )
         if method == "score":
@@ -1652,8 +1663,8 @@ def test_poisson_2indep(
         stat, pvalue = _zstat_generic2(stat, 1, alternative)
 
     rates = (rate1, rate2)
-    # the ratio is inf for a zero count2
-    with np.errstate(divide="ignore"):
+    # the ratio is inf for a zero count2, nan if both counts are zero
+    with np.errstate(divide="ignore", invalid="ignore"):
         ratio = rate1 / rate2
     diff = rate1 - rate2
     res = PoissonTest2indepResult(
@@ -2454,7 +2465,8 @@ def confint_poisson_2indep(
           inf if the test does not reject any ratio on that side of the
           estimate, for example when one count is much larger than the
           other; this depends on the counts, not on the exposures. A zero
-          count raises a ``ValueError``, as with 'wald-log'.
+          count raises a ``ValueError`` or gives nan limits, as with
+          'wald-log'.
         - 'sqrt': W5A, based on variance stabilizing square root transformation
         - 'sqrtcc' : Fieller interval for the square root of the ratio of the
           expected counts, based on the square roots of the counts plus 0.5
@@ -2493,7 +2505,8 @@ def confint_poisson_2indep(
             ratios that contains the estimate. Previously the numerical
             inversion could return limits at which the p-value was not
             ``alpha``, for small counts. A zero count raises a
-            ``ValueError``; it returned the starting interval of the
+            ``ValueError`` for two scalar counts and gives nan limits in the
+            elements of array counts; it returned the starting interval of the
             numerical inversion with a ``RuntimeWarning``.
 
             The upper limit of the 'mover' interval for the ratio is inf if
@@ -2524,17 +2537,19 @@ def confint_poisson_2indep(
     ------
     ValueError
         If a count is negative or an exposure is not positive, or if a count
-        is zero with method 'wald-log' or 'score-log'.
+        is zero with method 'wald-log' or 'score-log' and both counts are
+        scalars.
 
     Notes
     -----
     .. versionchanged:: 0.16.0
 
-       A zero count with method 'wald-log' raises a ``ValueError``. It used
-       to raise a ``ZeroDivisionError`` for Python integers, and to return
-       a limit of nan with a ``RuntimeWarning`` for NumPy integers. A zero
-       count with method 'score-log' raises a ``ValueError`` as well. Use
-       'score' for zero counts.
+       With method 'wald-log' or 'score-log', two scalar counts raise a
+       ``ValueError`` if one is zero, and with array counts the limits of the
+       elements with a zero count are nan. 'wald-log' used to raise a
+       ``ZeroDivisionError`` for Python integers, and to return a limit of nan
+       with a ``RuntimeWarning`` for NumPy integers. Use 'score' for zero
+       counts.
 
     References
     ----------
@@ -2590,7 +2605,7 @@ def confint_poisson_2indep(
 
         elif method == "wald-log":
             # the interval is based on the log of the counts
-            _check_positive_counts_log(y1, y2, count1, count2, method, "'score'")
+            y1, y2 = _positive_counts_log(y1, y2, count1, count2, method, "'score'")
             crit = stats.norm.isf(alpha)
             c = 0
             center = (y1 + c) / (y2 + c) * n2 / n1
@@ -2601,7 +2616,7 @@ def confint_poisson_2indep(
         elif method == "score-log":
             # log(y1 / y2) is not finite for a zero count, the score-log test
             # rejects every ratio and there is no interval to invert
-            _check_positive_counts_log(y1, y2, count1, count2, method, "'score'")
+            y1, y2 = _positive_counts_log(y1, y2, count1, count2, method, "'score'")
             args = (y1, n1, y2, n2, alpha)
             if np.broadcast_shapes(*(np.shape(x) for x in args)):
                 # the test is inverted for each element
