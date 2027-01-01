@@ -621,6 +621,13 @@ class TreatmentEffect:
            value, raises a ValueError. Before, such a treatment was accepted,
            and ``ipw``, ``aipw`` and ``aipw_wls`` gave wrong estimates without
            a warning for a treatment coded, for example, 1 and 2.
+
+        .. deprecated:: 0.16.0
+
+           Two codes of which the larger is 1, such as -1 and 1, warn. The
+           observations with 1 are treated, and only ``ra`` with
+           ``effect_group="all"`` and ``ipw_ra`` can be used. This will raise
+           a ``ValueError`` in statsmodels 0.18.
     results_select : results instance, optional
         The results instance for the treatment or selection model. It is
         required by all methods except ``ra``.
@@ -665,11 +672,20 @@ class TreatmentEffect:
             model, {"treatment": treatment}, "TreatmentEffect"
         )["treatment"]
         self.treatment = array_like(treatment, "treatment", ndim=1)
-        if not np.isin(self.treatment, [0, 1]).all():
-            raise ValueError(
-                "treatment must be coded 1 for treated and 0 for untreated "
-                "observations (or True and False)"
+        codes = np.unique(self.treatment)
+        # statsmodels 0.15 used 1 for treated and other values for untreated,
+        # which is unambiguous if 1 is the larger of two codes
+        if codes.shape == (2,) and codes[1] == 1 and codes[0] != 0:
+            warnings.warn(
+                f"A treatment coded {codes[0]:g} and 1 is deprecated and will "
+                "raise a ValueError in statsmodels 0.18. The observations with "
+                "1 are treated. ipw, aipw, aipw_wls and the effects on a group "
+                "of ra raise a ValueError. Pass treatment == 1 instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
+        else:
+            self._check_treatment_codes()
         self.treat_mask = treat_mask = (self.treatment == 1)
         ps_bounds = array_like(ps_bounds, "ps_bounds", shape=(2,))
         if not 0 < ps_bounds[0] < ps_bounds[1] < 1:
@@ -702,6 +718,13 @@ class TreatmentEffect:
 
         self.exog_grouped = np.concatenate((mod0.exog, mod1.exog), axis=0)
         self.endog_grouped = np.concatenate((mod0.endog, mod1.endog), axis=0)
+
+    def _check_treatment_codes(self):
+        if not np.isin(self.treatment, [0, 1]).all():
+            raise ValueError(
+                "treatment must be coded 1 for treated and 0 for untreated "
+                "observations (or True and False)"
+            )
 
     def _diagnostic_sample(self):
         if not hasattr(self, "results_select"):
@@ -933,6 +956,7 @@ class TreatmentEffect:
         --------
         TreatmentEffectResults
         """
+        self._check_treatment_codes()
         endog = self.model_pool.endog
         tind = self.treatment
         prob = self.prob_select
@@ -983,6 +1007,8 @@ class TreatmentEffect:
         # The count is an integer also for a float treatment indicator.
         tind = np.zeros(len(self.treatment))
         tind[-int(self.treat_mask.sum()):] = 1
+        if effect_group != "all":
+            self._check_treatment_codes()
         if effect_group == "all":
             probt = None
         elif effect_group in [1, "treated"]:
@@ -1037,6 +1063,7 @@ class TreatmentEffect:
         --------
         TreatmentEffectResults
         """
+        self._check_treatment_codes()
         effect_group = _standardize_effect_group(effect_group)
         prob = self.prob_select
         tind = self.treatment
@@ -1085,6 +1112,7 @@ class TreatmentEffect:
         --------
         TreatmentEffectResults
         """
+        self._check_treatment_codes()
         effect_group = _standardize_effect_group(effect_group)
         prob = self.prob_select
 
