@@ -1,0 +1,5 @@
+- ``ETSModel.fit`` and the ``fit`` method of the Holt-Winters models optimize
+  from two starting values and return the better fit, if the initial states
+  are estimated, ``start_params`` is not given, and the model has a seasonal
+  component or a multiplicative trend. These fits take about twice as long.
+  :pr:`12835`
