@@ -1468,3 +1468,37 @@ def test_range_date_index_bool_location(value, arg):
     kwargs = {"start": 0, "stop": 5, arg: value}
     with pytest.raises(TypeError):
         dp.range(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda one: TimeTrend(order=one).in_sample(pd.RangeIndex(4)),
+        lambda one: Seasonality(4, initial_period=one).in_sample(pd.RangeIndex(4)),
+        lambda one: Fourier(4, one).in_sample(pd.RangeIndex(4)),
+        lambda one: CalendarFourier("YE", one).in_sample(
+            pd.date_range("2000-01-31", periods=4, freq="ME")
+        ),
+        lambda one: DeterministicProcess(
+            pd.RangeIndex(8), period=4, fourier=one
+        ).in_sample(),
+        lambda one: DeterministicProcess(
+            pd.RangeIndex(4), constant=True
+        ).out_of_sample(one),
+        lambda one: DeterministicProcess(pd.RangeIndex(4), constant=True).range(one, 3),
+    ],
+    ids=[
+        "TimeTrend",
+        "Seasonality",
+        "Fourier",
+        "CalendarFourier",
+        "DeterministicProcess",
+        "out_of_sample",
+        "range",
+    ],
+)
+def test_numpy_bool_integer_deprecated(build):
+    # np.True_ is still used as 1
+    with pytest.warns(FutureWarning, match="of type bool is deprecated"):
+        terms = build(np.True_)
+    pd.testing.assert_frame_equal(terms, build(1))

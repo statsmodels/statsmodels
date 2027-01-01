@@ -15,7 +15,10 @@ import statsmodels.api as sm
 
 OPTION = "future.match_labels"
 ENV = "STATSMODELS_FUTURE_MATCH_LABELS"
-UNKNOWN = "Unknown option {!r}. The options are: 'future.match_labels'."
+UNKNOWN = (
+    "Unknown option {!r}. The options are: 'future.match_labels', "
+    "'future.python_scalars'."
+)
 NOT_BOOL = r"future.match_labels must be a bool \(True, False or a NumPy bool\)"
 
 
@@ -59,6 +62,27 @@ def test_unknown_name(name):
         set_option(name, True)
     with pytest.raises(ValueError, match=f"^{message}$"), option_context(name, True):
         pass
+
+
+def test_python_scalars_option():
+    # scalar results are plain floats with the option
+    name = "future.python_scalars"
+    assert get_option(name) is False
+    exog = sm.add_constant(np.arange(10.0) ** 2)
+    endog = np.arange(10.0) % 3
+    with option_context(name, True):
+        res = sm.OLS(endog, exog).fit()
+        for value in (res.rsquared, res.aic, res.mse_resid, res.scale):
+            assert type(value) is float
+        with pytest.raises(AttributeError, match="has no attribute 'round'"):
+            res.rsquared.round(3)
+    res = sm.OLS(endog, exog).fit()
+    for value in (res.rsquared, res.aic, res.mse_resid):
+        assert isinstance(value, float)
+        assert not isinstance(value, np.generic)
+        with pytest.warns(FutureWarning, match="future.python_scalars"):
+            rounded = value.round(3)
+        assert rounded == round(value, 3)
 
 
 @pytest.mark.parametrize("outside", [False, True])

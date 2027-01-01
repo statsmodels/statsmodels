@@ -58,12 +58,14 @@ from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.tsatools import lagmat
 
 __all__ = [
+    "EscancianoLobatoResult",
     "GoldfeldQuandtResult",
     "LMTestResult",
     "NonNestedTestResult",
     "PesaranTimmermannResult",
     "VuongTestResult",
     "acorr_breusch_godfrey",
+    "acorr_escanciano_lobato",
     "acorr_ljungbox",
     "acorr_lm",
     "anderson_statistic",
@@ -1042,8 +1044,9 @@ def acorr_ljungbox(
             ``return_df`` has no effect and will be removed in statsmodels
             0.18.0. Passing any value issues a ``FutureWarning``.
     auto_lag : bool, default False
-        Flag indicating whether to automatically determine the optimal lag
-        length based on threshold of maximum correlation value.
+        Flag indicating whether to choose the largest lag with the data-driven
+        rule of [2]_, from all lags below nobs. `lags` and `period` are ignored.
+        The p-values are not those of the test in [2]_, see Notes.
 
     Returns
     -------
@@ -1074,6 +1077,8 @@ def acorr_ljungbox(
         Regression model fitting.
     statsmodels.regression.linear_model.RegressionResults
         Results from linear regression models.
+    statsmodels.stats.diagnostic.acorr_escanciano_lobato
+        Test with a data-driven number of lags that is robust to ARCH effects.
     statsmodels.stats.stattools.q_stat
         Ljung-Box test statistic computed from estimated
         autocorrelations.
@@ -1084,12 +1089,23 @@ def acorr_ljungbox(
     autocorrelation function. Ljung-Box test has better finite-sample
     properties.
 
+    The p-values assume independent observations under the null hypothesis. If
+    the variance changes over time, as with ARCH effects, the tests reject too
+    often in samples of any size.
+
+    With `auto_lag`, only the rule for the number of lags is the one of [2]_.
+    The p-values are the usual ones for a fixed number of lags and ignore that
+    it was chosen with the same data. The test in [2]_ uses autocorrelations
+    that are robust to ARCH effects and a chi-square distribution with one
+    degree of freedom, see
+    :func:`~statsmodels.stats.diagnostic.acorr_escanciano_lobato`.
+
     References
     ----------
     .. [1] Greene, W. "Econometric Analysis," 5th ed., Pearson, 2003.
-    .. [2] J. Carlos Escanciano, Ignacio N. Lobato
-          "An automatic Portmanteau test for serial correlation".
-          Volume 151, 2009.
+    .. [2] Escanciano, J. C. and Lobato, I. N. 2009. "An automatic Portmanteau
+          test for serial correlation." Journal of Econometrics, 151(2),
+          140-149.
 
     Examples
     --------
@@ -1227,6 +1243,126 @@ def acorr_ljungbox(
             "bp_pvalue": pvalbp,
         },
         index=lags,
+    )
+
+
+class EscancianoLobatoResult(NamedTuple):
+    """
+    Result of :func:`acorr_escanciano_lobato`.
+
+    Parameters
+    ----------
+    statistic : float
+        The test statistic.
+    pvalue : float
+        The p-value from the chi-square distribution with one degree of freedom.
+    lags : int
+        The number of autocorrelations in the statistic.
+    """
+
+    statistic: float
+    pvalue: float
+    lags: int
+
+
+@_returns_python_scalars
+def acorr_escanciano_lobato(x, maxlag=None):
+    """
+    Escanciano-Lobato automatic portmanteau test for autocorrelation
+
+    The number of lags is chosen from the data, and the test is robust to
+    conditional heteroskedasticity, such as ARCH effects.
+
+    Parameters
+    ----------
+    x : array_like
+        The data series, 1-d. The data is demeaned before the test statistic is
+        computed.
+    maxlag : int, optional
+        The largest number of lags that can be chosen, at least 1 and smaller
+        than nobs, the number of observations. Default is min(10, nobs // 5).
+
+    Returns
+    -------
+    EscancianoLobatoResult
+        A result object with fields:
+
+        statistic : float
+            The test statistic.
+        pvalue : float
+            The p-value from the chi-square distribution with one degree of
+            freedom.
+        lags : int
+            The number of autocorrelations in the statistic.
+
+    See Also
+    --------
+    statsmodels.stats.diagnostic.acorr_ljungbox
+        Ljung-Box test for given numbers of lags.
+
+    Notes
+    -----
+    The null hypothesis is that x is not autocorrelated. The statistic for p
+    lags is
+
+    .. math::
+
+        Q_p = n \\sum_{j=1}^p \\tilde\\rho_j^2,
+        \\quad \\tilde\\rho_j^2 = \\hat\\gamma_j^2 / \\hat\\tau_j
+
+    where :math:`\\hat\\gamma_j` is the autocovariance at lag j and
+    :math:`\\hat\\tau_j` is the mean of the products of the squared deviations
+    from the mean that are j observations apart. The number of lags maximizes
+    :math:`Q_p` minus a penalty, which is :math:`p \\log n` if all
+    :math:`\\sqrt{n} |\\tilde\\rho_j|` are at most :math:`\\sqrt{2.4 \\log n}`, and
+    :math:`2 p` otherwise. In large samples one lag is chosen under the null
+    hypothesis, so that the distribution has one degree of freedom.
+
+    The distribution is for an observed series. It does not take into account
+    that residuals depend on estimated parameters.
+
+    .. versionadded:: 0.16.0
+
+    References
+    ----------
+    .. [1] Escanciano, J. C. and Lobato, I. N. 2009. "An automatic Portmanteau
+          test for serial correlation." Journal of Econometrics, 151(2),
+          140-149.
+
+    Examples
+    --------
+    >>> import statsmodels.api as sm
+    >>> data = sm.datasets.macrodata.load_pandas().data
+    >>> change = data["infl"].diff().dropna()
+    >>> res = sm.stats.acorr_escanciano_lobato(change)
+    >>> res.lags
+    1
+    >>> round(res.pvalue, 5)
+    0.00039
+    """
+    x = array_like(x, "x")
+    nobs = x.shape[0]
+    maxlag = int_like(maxlag, "maxlag", optional=True)
+    if maxlag is None:
+        maxlag = min(10, nobs // 5)
+    if not 1 <= maxlag < nobs:
+        raise ValueError(
+            "maxlag must be at least 1 and smaller than the number of "
+            f"observations, got maxlag={maxlag} (nobs={nobs})"
+        )
+    x = x - x.mean()
+    x2 = x**2
+    lags = np.arange(1, maxlag + 1)
+    autocov = np.array([x[j:] @ x[:-j] for j in lags]) / nobs
+    tau = np.array([x2[j:] @ x2[:-j] for j in lags]) / (nobs - lags)
+    # squared autocorrelations, robust to conditional heteroskedasticity
+    rho2 = autocov**2 / tau
+    penalty = np.log(nobs) if nobs * rho2.max() <= 2.4 * np.log(nobs) else 2
+    statistics = nobs * np.cumsum(rho2)
+    selected = np.argmax(statistics - penalty * lags)
+    statistic = statistics[selected]
+    return EscancianoLobatoResult(
+        statistic, stats.chi2.sf(statistic, 1), int(lags[selected])
     )
 
 
@@ -1838,6 +1974,12 @@ def het_goldfeldquandt(
         If an integer, this is the index at which sample is split.
         If a float in 0<split<1 then split is interpreted as fraction
         of the observations in the first sample. If None, uses nobs//2.
+
+        .. deprecated:: 0.16.0
+
+           A negative integer is counted from the end, with a
+           ``FutureWarning``. It will raise a ``ValueError`` in statsmodels
+           0.18.
     drop : int or float, default None
         If this is not None, then observations are dropped from the middle
         part of the sorted series. If 0<drop<1 then drop is interpreted
@@ -1935,10 +2077,19 @@ def het_goldfeldquandt(
         )
     nobs, nvars = x.shape
     split_given = split
+    from_end = False
     if split is None:
         split = nobs // 2
     elif 0 < split < 1:
         split = int(nobs * split)
+    elif (
+        is_int_like(split, strict=True)
+        and -nobs < split < 0
+        and (drop is None or drop >= 0)
+    ):
+        # as in a slice, a negative split is counted from the end
+        split += nobs
+        from_end = True
     if not 0 < split < nobs:
         # a negative or oversized split silently produced nan test results
         # from empty subsample regressions
@@ -1992,6 +2143,14 @@ def het_goldfeldquandt(
                 f"the {name} subsample has {x_sub.shape[0]} observations, "
                 f"which is not more than the rank of its regressors ({rank})"
             )
+    if from_end:
+        warnings.warn(
+            "A negative split is deprecated and will raise a ValueError in "
+            f"statsmodels 0.18. It is counted from the end. Pass split={split} "
+            "instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     resols1 = OLS(y[:split], x[:split]).fit()
     resols2 = OLS(y[start2:], x[start2:]).fit()
     fval = np.divide(resols2.mse_resid, resols1.mse_resid)
@@ -2271,9 +2430,27 @@ def _check_order_by(order_by, nobs):
     -------
     ndarray
         order_by as an integer array.
+
+    Warns
+    -----
+    FutureWarning
+        If order_by holds each negative position -nobs, ..., -1 once. nobs is
+        added to these.
     """
     nobs = int(nobs)
     order_by = array_like(order_by, "order_by", ndim=1, dtype=None)
+    # only all negative: centered values of a regressor have both signs
+    if order_by.dtype.kind == "i" and np.array_equal(
+        np.sort(order_by), np.arange(-nobs, 0)
+    ):
+        warnings.warn(
+            "Negative positions in order_by are deprecated and will raise a "
+            "ValueError in statsmodels 0.18. They are counted from the end. "
+            "Pass order_by + nobs instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        order_by = order_by.astype(np.intp) + nobs
     if order_by.shape[0] != nobs or not np.array_equal(
         np.sort(order_by), np.arange(nobs)
     ):
@@ -2306,6 +2483,12 @@ def linear_harvey_collier(res, order_by=None, skip=None):
            An array that is not such a permutation raises a ValueError.
            Non-integer values used to be truncated and repeated positions
            used to repeat observations.
+
+        .. deprecated:: 0.16.0
+
+           The positions -nobs, ..., -1, counted from the end, give a
+           ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+           0.18.
     skip : int, default None
         The number of observations to use for initial OLS, if None then skip is
         set equal to the number of regressors (columns in exog).
@@ -2387,6 +2570,12 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
            A Series or a list of integers with one element per observation
            holds positions, as an ndarray does. It used to be read as column
            names, which raised an error.
+
+        .. deprecated:: 0.16.0
+
+           The positions -nobs, ..., -1, counted from the end, give a
+           ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+           0.18.
     use_distance : bool, default False
         Flag indicating whether the data should be ordered by the Mahalanobis
         distance to the exog centroid (the multivariate mean). This makes the
@@ -2750,6 +2939,12 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
            An array that is not such a permutation raises a ValueError.
            Non-integer values used to be truncated and repeated positions
            used to repeat observations.
+
+        .. deprecated:: 0.16.0
+
+           The positions -nobs, ..., -1, counted from the end, give a
+           ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+           0.18.
 
     Returns
     -------

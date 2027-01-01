@@ -84,6 +84,11 @@ class OaxacaBlinder:
             ValueError. Previously a column with more than two values gave
             a decomposition of the first two groups that used all groups in
             the pooled regression.
+
+        .. deprecated:: 0.16.0
+
+            Rows with nan in this column are dropped with a ``FutureWarning``.
+            They will raise a ``ValueError`` in statsmodels 0.18.
     hasconst : bool, optional
         Indicates whether the two exogenous variables include a user-supplied
         constant. If True, a constant is assumed. If False, a constant is added
@@ -159,6 +164,19 @@ class OaxacaBlinder:
             endog, exog = np.array(endog), array_like(exog, "exog")
         else:
             exog = array_like(exog, "exog", ndim=2)
+
+        bi_col = exog[:, bifurcate]
+        missing = np.isnan(bi_col)
+        if missing.any() and len(np.unique(bi_col[~missing])) == 2:
+            warnings.warn(
+                "nan in the bifurcate column is deprecated and will raise a "
+                "ValueError in statsmodels 0.18. The rows with nan are dropped. "
+                "Drop them before calling OaxacaBlinder.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            exog = exog[~missing]
+            endog = np.asarray(endog)[~missing]
 
         self.two_fold_type = None
         self.bifurcate = bifurcate

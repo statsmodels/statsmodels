@@ -229,6 +229,23 @@ def test_summary_table_prediction(alpha):
     assert_allclose(data, expected, rtol=1e-10)
 
 
+@pytest.mark.parametrize("exog_idx", [[2], (np.int64(2),)])
+def test_variance_inflation_factor_one_element_deprecated(exog_idx):
+    exog = np.random.default_rng(12345).standard_normal((30, 4))
+    exog[:, 2] += exog[:, 1]
+    with pytest.warns(FutureWarning, match="exog_idx with one element"):
+        vif = variance_inflation_factor(exog, exog_idx)
+    assert isinstance(vif, float)
+    assert_allclose(vif, variance_inflation_factor(exog, 2), rtol=1e-13)
+
+
+@pytest.mark.parametrize("exog_idx", [[-1], [4], [True], [2.0], [1, 2], []])
+def test_variance_inflation_factor_list_raises(exog_idx):
+    exog = np.random.default_rng(12345).standard_normal((30, 4))
+    with pytest.raises((TypeError, ValueError), match="exog_idx"):
+        variance_inflation_factor(exog, exog_idx)
+
+
 def test_variance_inflation_factor_invalid_exog_idx_raises():
     # a negative exog_idx used Python wraparound and silently returned the
     # VIF of the LAST column under the caller's intended label

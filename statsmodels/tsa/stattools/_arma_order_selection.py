@@ -21,6 +21,9 @@ ArrayLike1D = np.ndarray | pd.Series | list[float]
 
 
 _INFO_CRITERIA = ("aic", "aicc", "bic", "hqic")
+# Error measures of the fit that ic accepted: as for an information criterion,
+# smaller is better
+_DEPRECATED_CRITERIA = ("mse", "mae", "sse")
 
 
 def _safe_arma_fit(y, order, model_kw, trend, fit_kw):
@@ -66,6 +69,11 @@ def arma_order_select_ic(
 
            An unknown name raises a ValueError before any model is fitted.
            It used to raise an AttributeError from the first fitted model.
+
+        .. deprecated:: 0.16.0
+
+           "mse", "mae" and "sse", error measures of the fitted models, emit a
+           ``FutureWarning`` and will raise a ValueError in statsmodels 0.18.
     trend : {'n', 'c'}, optional
         The trend to use when fitting the ARMA models.
     model_kw : dict, optional
@@ -171,11 +179,22 @@ def arma_order_select_ic(
             raise ValueError(msg)
         # Elements of an ndarray are np.str_
         ic = [str(name) for name in ic]
-    unknown = [name for name in ic if name not in _INFO_CRITERIA]
+    valid = _INFO_CRITERIA + _DEPRECATED_CRITERIA
+    unknown = [name for name in ic if name not in valid]
     if unknown:
         raise ValueError(
             f"Unknown information criteria in ic: {unknown}. The valid names "
             f"are {list(_INFO_CRITERIA)}."
+        )
+    deprecated = [name for name in ic if name in _DEPRECATED_CRITERIA]
+    if deprecated:
+        warnings.warn(
+            f"{deprecated} in ic is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The values of the fitted models are returned "
+            f"for now. Use names from {list(_INFO_CRITERIA)}, or fit the "
+            "models with ARIMA.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     results = np.zeros((len(ic), max_ar + 1, max_ma + 1))

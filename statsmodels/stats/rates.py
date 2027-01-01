@@ -8,6 +8,7 @@ License: BSD-3
 
 from dataclasses import dataclass
 from typing import ClassVar
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -21,6 +22,7 @@ from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import PandasWrapper, array_like, string_like
 from statsmodels.tools._validation.labels import _inputs_paired, _match_elementwise
 from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # shorthand
 norm = stats.norm
@@ -2854,6 +2856,12 @@ def power_poisson_ratio_2indep(
             the power was nan, with a ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
+
+        .. deprecated:: 0.16.0
+
+            A nobs1 of 0 with ``method_var="alt"``, where the power is alpha,
+            gives a ``FutureWarning`` and will raise a ``ValueError`` in
+            statsmodels 0.18.
     nobs_ratio : float, optional
         Sample size ratio, nobs2 = nobs_ratio * nobs1. It must be positive
         and finite.
@@ -2962,7 +2970,8 @@ def power_poisson_ratio_2indep(
             (dispersion, "dispersion"),
         )
     )
-    if np.any(nobs1 <= 0):
+    # only method_var="alt" gives the power alpha without observations
+    if np.any(nobs1 < 0) or (np.any(nobs1 == 0) and method_var != "alt"):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -2999,6 +3008,7 @@ def power_poisson_ratio_2indep(
         std_alternative=std_alt,
         alternative=alternative,
     )
+    _warn_nobs1_zero(nobs1, pow_)
 
     p_pooled = None  # TODO: replace or remove
 
@@ -3067,6 +3077,36 @@ class PowerEquivalenceResult(PowerResult):
     power_margins: np.ndarray
     std_null_low: float
     std_null_upp: float
+
+
+def _warn_nobs1_zero(nobs1, power):
+    """
+    Deprecation warning for a nobs1 of 0, if the power there is finite
+
+    Parameters
+    ----------
+    nobs1 : ndarray
+        Number of observations in sample 1.
+    power : float or ndarray
+        The power, which is alpha where nobs1 is 0.
+
+    Raises
+    ------
+    ValueError
+        If the power of an element with nobs1 of 0 is not finite.
+    """
+    zero = np.broadcast_to(nobs1 == 0, np.shape(power))
+    if not zero.any():
+        return
+    if not np.isfinite(np.asarray(power)[zero]).all():
+        raise ValueError("nobs1 must be positive")
+    warnings.warn(
+        'nobs1 of 0 with method_var="alt" is deprecated and will raise a '
+        "ValueError in statsmodels 0.18. The power is alpha. Use a positive "
+        "nobs1.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
 
 
 def _check_nobs_ratio(nobs_ratio):
@@ -3595,6 +3635,12 @@ def power_poisson_diff_2indep(
             ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
+
+        .. deprecated:: 0.16.0
+
+            A nobs1 of 0 with ``method_var="alt"``, where the power is alpha,
+            gives a ``FutureWarning`` and will raise a ``ValueError`` in
+            statsmodels 0.18.
     nobs_ratio : float, optional
         Sample size ratio, nobs2 = nobs_ratio * nobs1. It must be positive
         and finite.
@@ -3618,6 +3664,12 @@ def power_poisson_diff_2indep(
 
             Other values raise a ``ValueError``, they used to be treated as
             ``"score"``.
+
+        .. deprecated:: 0.16.0
+
+            ``"score"`` in another case, such as ``"Score"``, gives a
+            ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+            0.18.
     alternative : {'two-sided', 'larger', 'smaller'}, optional
         Alternative hypothesis whether the power is calculated for a
         two-sided (default) or one sided test. The one-sided test can be
@@ -3673,12 +3725,27 @@ def power_poisson_diff_2indep(
         array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
         for x, name in ((alpha, "alpha"), (value, "value"))
     )
-    if np.any(nobs1 <= 0):
+    # only method_var="alt" gives the power alpha without observations
+    if np.any(nobs1 < 0) or (np.any(nobs1 == 0) and method_var != "alt"):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
     _check_rates(rate1, rate2)
+    # "Score" was used as "score". So was "Alt", which stays an error
+    if (
+        isinstance(method_var, str)
+        and method_var != "score"
+        and method_var.lower() == "score"
+    ):
+        warnings.warn(
+            f"method_var {method_var!r} is deprecated and will raise a "
+            "ValueError in statsmodels 0.18. It is used as 'score'. Use "
+            "'score'.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        method_var = "score"
     # _std_2poisson_power treats any value other than "alt" as "score"
     method_var = string_like(
         method_var, "method_var", options=("score", "alt"), lower=False
@@ -3702,6 +3769,7 @@ def power_poisson_diff_2indep(
         std_alternative=std_alt,
         alternative=alternative,
     )
+    _warn_nobs1_zero(nobs1, pow_)
 
     if return_results:
         res = PowerDiffResult(
@@ -3871,6 +3939,12 @@ def power_negbin_ratio_2indep(
             the power was nan, with a ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
+
+        .. deprecated:: 0.16.0
+
+            A nobs1 of 0 with ``method_var="alt"``, where the power is alpha,
+            gives a ``FutureWarning`` and will raise a ``ValueError`` in
+            statsmodels 0.18.
     nobs_ratio : float, optional
         Sample size ratio, nobs2 = nobs_ratio * nobs1. It must be positive
         and finite.
@@ -3980,7 +4054,8 @@ def power_negbin_ratio_2indep(
             (dispersion, "dispersion"),
         )
     )
-    if np.any(nobs1 <= 0):
+    # only method_var="alt" gives the power alpha without observations
+    if np.any(nobs1 < 0) or (np.any(nobs1 == 0) and method_var != "alt"):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -4029,6 +4104,7 @@ def power_negbin_ratio_2indep(
         std_alternative=std_alt,
         alternative=alternative,
     )
+    _warn_nobs1_zero(nobs1, pow_)
 
     if return_results:
         res = PowerNegbinRatioResult(

@@ -648,6 +648,13 @@ def impute_ros(
        substitution and data without censored observations returned NaN
        for them, although they counted as observations in the choice
        between ROS and substitution.
+
+    .. deprecated:: 0.16.0
+
+       Missing values of uncensored observations, in data without censored
+       observations or when substitution is used, are returned as NaN with
+       a ``FutureWarning``. They will raise a ``ValueError`` in statsmodels
+       0.18.
     """
     # process arrays into a dataframe, if necessary
     if df is None:
@@ -678,11 +685,6 @@ def impute_ros(
     df[observations] = array_like(
         df[observations], "observations", dtype=np.floating, allow_complex=False
     )
-    if np.isnan(df[observations]).any():
-        raise ValueError(
-            "observations contains missing values (NaN or pd.NA), which are "
-            "not supported. Remove the observations with missing values first."
-        )
     # the censorship as bools: 0/1 numbers selected the rows labelled 0 and 1
     # in substitution and raised in ROS, as did bools of object dtype in ROS
     if not pd.api.types.is_bool_dtype(df[censorship]):
@@ -702,6 +704,28 @@ def impute_ros(
     N_censored = df[censorship].astype(int).sum()
     N_uncensored = N_observations - N_censored
     fraction_censored = N_censored / N_observations
+    substitute = (N_uncensored < min_uncensored) or (
+        fraction_censored > max_fraction_censored
+    )
+
+    missing = np.isnan(df[observations])
+    if missing.any():
+        # An uncensored missing value stays NaN and does not change the other
+        # values unless ROS is used. A censored one counts in the choice
+        # between ROS and substitution.
+        ros = N_censored > 0 and not substitute
+        if ros or missing.all() or (missing & df[censorship]).any():
+            raise ValueError(
+                "observations contains missing values (NaN or pd.NA), which are "
+                "not supported. Remove the observations with missing values first."
+            )
+        warnings.warn(
+            "Missing values in observations are deprecated and will raise a "
+            "ValueError in statsmodels 0.18. They are returned as NaN. Remove "
+            "the observations with missing values first.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
     # add plotting positions if there are no censored values
     # (editted for pandas 0.14 compatibility; see commit 63f162e
@@ -714,7 +738,7 @@ def impute_ros(
     # uncensored data
     # (editted for pandas 0.14 compatibility; see commit 63f162e
     #  when `pipe` and `assign` are available)
-    elif (N_uncensored < min_uncensored) or (fraction_censored > max_fraction_censored):
+    elif substitute:
         output = df[[observations, censorship]].copy()
         output.loc[:, "final"] = df[observations]
         output.loc[df[censorship], "final"] *= substitution_fraction

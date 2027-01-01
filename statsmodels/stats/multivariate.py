@@ -5,6 +5,7 @@ Author: Josef Perktold
 License: BSD-3
 """
 
+from collections.abc import ValuesView
 from dataclasses import dataclass
 from typing import ClassVar
 import warnings
@@ -323,6 +324,12 @@ def confint_mvmean_fromstats(
         ``nobs - ddof``.
     nobs : int
         Number of observations used in the estimation of mean and cov.
+
+        .. deprecated:: 0.16.0
+
+            An array with one count, larger than 1, for each variable is used
+            in the pointwise interval of the means, with a ``FutureWarning``.
+            It will raise a ``TypeError`` in statsmodels 0.18.
     lin_transf : array_like or None, optional
         The linear transformation or contrast matrix for transforming the
         vector of means. If this is None, then the identity matrix is used
@@ -330,6 +337,12 @@ def confint_mvmean_fromstats(
     alpha : float in (0, 1), optional
         confidence level for the confidence interval, commonly used is
         alpha=0.05.
+
+        .. deprecated:: 0.16.0
+
+            1, the center of the interval, and an array of levels, used
+            elementwise, give a ``FutureWarning``. They will raise a
+            ``ValueError`` and a ``TypeError`` in statsmodels 0.18.
     simult : bool, optional
         If simult is False (default), then pointwise confidence interval is
         returned.
@@ -391,12 +404,29 @@ def confint_mvmean_fromstats(
     Hall.
 
     """
-    alpha = float_like(alpha, "alpha")
-    if not 0 < alpha < 1:
+    # an array of levels broadcasts with the limits, one level for each of them
+    alpha_array = (
+        isinstance(alpha, np.ndarray) and alpha.size > 1 and alpha.dtype.kind == "f"
+    )
+    if not alpha_array:
+        alpha = float_like(alpha, "alpha")
+    if not np.all((alpha > 0) & (alpha <= 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-    nobs = float_like(nobs, "nobs")
-    if not nobs > 0:
-        raise ValueError(f"nobs must be positive, got {nobs}")
+    if alpha_array:
+        warnings.warn(
+            "An array alpha is deprecated and will raise a TypeError in statsmodels "
+            "0.18. The levels are used elementwise. Pass a float and call once for "
+            "each level.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    if np.any(alpha == 1):
+        warnings.warn(
+            "alpha=1 is deprecated and will raise a ValueError in statsmodels 0.18. "
+            "Both limits are the center of the interval. Pass alpha in (0, 1).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     ddof = int_like(ddof, "ddof", optional=True)
     if ddof not in (None, 0, 1):
         raise ValueError(f"ddof must be 0, 1 or None, got {ddof}")
@@ -416,7 +446,31 @@ def confint_mvmean_fromstats(
         lin_transf = np.eye(k_vars)
     c = np.atleast_2d(lin_transf)
 
-    if simult is not None and not simult:
+    pointwise = simult is not None and not simult
+    # the pointwise interval of each mean can have its own number of observations
+    if (
+        pointwise
+        and isinstance(nobs, np.ndarray)
+        and k_vars > 1
+        and nobs.shape == (k_vars,)
+        and nobs.dtype.kind in "iuf"
+        and np.all(nobs > 1)
+        and np.array_equal(c, np.eye(k_vars))
+    ):
+        warnings.warn(
+            "An array nobs is deprecated and will raise a TypeError in statsmodels "
+            "0.18. The interval of each variable uses its own number of "
+            "observations. Pass an int.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        nobs = nobs.astype(float)
+    else:
+        nobs = float_like(nobs, "nobs")
+        if not nobs > 0:
+            raise ValueError(f"nobs must be positive, got {nobs}")
+
+    if pointwise:
         values = c.dot(mean)
         if ddof is None:
             warnings.warn(
@@ -961,6 +1015,9 @@ def test_cov_oneway(cov_list, nobs_list):
     StataCorp, L. P. Stata Multivariate Statistics: Reference Manual.
     Stata Press Publication.
     """
+    # NumPy does not convert a view, such as dict.values(), to an array of numbers
+    if isinstance(nobs_list, ValuesView):
+        nobs_list = list(nobs_list)
     # integer sample sizes overflow in the sums and squares below
     nobs_list = array_like(nobs_list, "nobs_list", dtype=np.floating, ndim=1)
     if np.any(nobs_list <= 0):

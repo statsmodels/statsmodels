@@ -1,0 +1,4 @@
+- ``wfactor`` of ``fboxplot``, and calls without ``factor``, are deprecated
+  and give a ``FutureWarning``. In statsmodels 0.18.0, ``wfactor`` will be
+  removed and the default will be ``factor=1.5``, which finds fewer outliers
+  than the current default. :pr:`12872`

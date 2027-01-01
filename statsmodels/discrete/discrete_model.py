@@ -318,6 +318,10 @@ class DiscreteModel(base.LikelihoodModel):
     _has_exposure = False
     _offset_name = None
     _exposure_name = None
+    # True if the last parameter is a dispersion parameter and the
+    # log-likelihood is nan if it is negative. The value here is for models
+    # pickled by statsmodels 0.15, which lack it.
+    _nonnegative_alpha = False
 
     def __init__(self, endog, exog, check_rank=True, **kwargs):
         self._check_rank = check_rank
@@ -3979,6 +3983,21 @@ class MNLogit(MultinomialModel):
         logprob = np.log(self.cdf(np.dot(self.exog, params)))
         return d * logprob
 
+    def _params_2d(self, params):
+        """
+        The params of a derivative as a 1-dim or 2-dim array
+        """
+        if np.shape(params) == (self.K, self.J - 1, 1):
+            warnings.warn(
+                "params with shape (K, J - 1, 1) is deprecated and will raise a "
+                "ValueError in statsmodels 0.18. The last dimension is dropped. "
+                "Pass params with shape (K, J - 1).",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            params = np.asarray(params)[:, :, 0]
+        return array_like(params, "params", dtype=None, maxdim=2)
+
     def score(self, params):
         """
         Score matrix for multinomial logit model log-likelihood.
@@ -3987,6 +4006,11 @@ class MNLogit(MultinomialModel):
         ----------
         params : array_like
             The parameters of the multinomial logit model.
+
+            .. deprecated:: 0.16.0
+
+               An array with shape (K, J - 1, 1) is deprecated and will raise
+               in 0.18.
 
         Returns
         -------
@@ -4004,7 +4028,7 @@ class MNLogit(MultinomialModel):
         In the multinomial model the score matrix is K x J-1 but is returned
         as a flattened array to work with the solvers.
         """
-        params = array_like(params, "params", dtype=None, maxdim=2)
+        params = self._params_2d(params)
         params = params.reshape(self.K, -1, order="F")
         firstterm = self.wendog[:, 1:] - self.cdf(np.dot(self.exog, params))[:, 1:]
         # NOTE: might need to switch terms if params is reshaped
@@ -4033,6 +4057,11 @@ class MNLogit(MultinomialModel):
         params : array_like
             The parameters of the multinomial logit model.
 
+            .. deprecated:: 0.16.0
+
+               An array with shape (K, J - 1, 1) is deprecated and will raise
+               in 0.18.
+
         Returns
         -------
         jac : ndarray
@@ -4049,7 +4078,7 @@ class MNLogit(MultinomialModel):
         as a flattened array. The Jacobian has the observations in rows and
         the flattened array of derivatives in columns.
         """
-        params = array_like(params, "params", dtype=None, maxdim=2)
+        params = self._params_2d(params)
         params = params.reshape(self.K, -1, order="F")
         firstterm = self.wendog[:, 1:] - self.cdf(np.dot(self.exog, params))[:, 1:]
         # NOTE: might need to switch terms if params is reshaped
@@ -4065,6 +4094,11 @@ class MNLogit(MultinomialModel):
         ----------
         params : array_like
             The parameters of the model
+
+            .. deprecated:: 0.16.0
+
+               An array with shape (K, J - 1, 1) is deprecated and will raise
+               in 0.18.
 
         Returns
         -------
@@ -4087,7 +4121,7 @@ class MNLogit(MultinomialModel):
         This implementation does not take advantage of the symmetry of
         the Hessian and could probably be refactored for speed.
         """
-        params = array_like(params, "params", dtype=None, maxdim=2)
+        params = self._params_2d(params)
         params = params.reshape(self.K, -1, order="F")
         X = self.exog
         pr = self.cdf(np.dot(X, params))
@@ -4423,6 +4457,11 @@ class NegativeBinomial(CountModel):
     exposure : array_like, optional
         Log(exposure) is added to the linear prediction with coefficient
         equal to 1.
+
+        .. deprecated:: 0.16.0
+
+           ``alpha=None`` is ignored, but deprecated, and will raise a
+           TypeError in 0.18. ``alpha`` is estimated, it is not an argument.
     """ + base._missing_param_doc + _check_rank_doc,
     )
 
@@ -4437,6 +4476,16 @@ class NegativeBinomial(CountModel):
         check_rank=True,
         **kwargs,
     ):
+        if "alpha" in kwargs and kwargs["alpha"] is None:
+            # None does not ask for a value of alpha
+            del kwargs["alpha"]
+            warnings.warn(
+                "The alpha keyword is deprecated and will raise a TypeError in "
+                "statsmodels 0.18. alpha=None is ignored, the dispersion "
+                "parameter is estimated. Leave alpha out.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         if "alpha" in kwargs:
             raise TypeError(
                 "NegativeBinomial does not accept an alpha keyword: the "
@@ -4494,6 +4543,9 @@ class NegativeBinomial(CountModel):
 
     def __setstate__(self, indict):
         self.__dict__.update(indict)
+        if "_nonnegative_alpha" not in indict:
+            # pickled by statsmodels 0.15: nb1 and nb2 have the extra alpha
+            self._nonnegative_alpha = self.k_extra == 1
         self._initialize()
 
     def _ll_nbin(self, params, alpha, Q=0):
@@ -5237,6 +5289,8 @@ class NegativeBinomialP(CountModel):
         equal to 1.
     """ + base._missing_param_doc + _check_rank_doc,
     )
+
+    _nonnegative_alpha = True
 
     def __init__(
         self,

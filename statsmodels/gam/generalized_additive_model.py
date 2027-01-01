@@ -95,14 +95,27 @@ def _transform_predict_exog(model, exog, model_spec):
         # ``dmatrix(exog.design_info, new_data, return_type="dataframe")``.
         exog_spec = mgr.get_model_spec(exog, optional=True)
         if exog_spec is not None:
-            if mgr.get_column_names(exog_spec) != model_columns:
-                raise ValueError(
-                    "exog was created using a different model specification "
-                    "than the one used to fit the model. Pass the original "
-                    "data or an exog created with the fitted model's "
-                    "specification."
+            already_transformed = mgr.get_column_names(exog_spec) == model_columns
+            if not already_transformed:
+                # The formula of the model can be used if the columns of this
+                # design matrix have the variables of the formula
+                try:
+                    mgr.get_matrices(model_spec, exog, pandas=True)
+                except Exception as err:
+                    raise ValueError(
+                        "exog was created using a different model "
+                        "specification than the one used to fit the model. Pass "
+                        "the original data or an exog created with the fitted "
+                        "model's specification."
+                    ) from err
+                warnings.warn(
+                    "A design matrix of a different model specification is "
+                    "deprecated and will raise a ValueError in statsmodels "
+                    "0.18. The formula of the model is applied to its columns. "
+                    "Pass the original data.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
-            already_transformed = True
         elif isinstance(exog, pd.DataFrame):
             # Design matrices created by some tools do not keep the model
             # specification attached. Matching column names are then used as
@@ -129,8 +142,6 @@ def _transform_predict_exog(model, exog, model_spec):
 
             exog = mgr.get_matrices(model_spec, exog, pandas=True)
             if orig_exog_len > len(exog) and not is_dict:
-                import warnings
-
                 if exog_index is None:
                     warnings.warn(
                         "nan values have been dropped",
@@ -232,6 +243,9 @@ class GLMGamResults(GLMResults):
     penalization.
     """
 
+    # the value for results pickled by statsmodels 0.15, which lack it
+    _observed_cov = True
+
     def __init__(self, model, params, normalized_cov_params, scale, **kwds):
 
         # this is a messy way to compute edf and update scale
@@ -283,6 +297,20 @@ class GLMGamResults(GLMResults):
                 None, exog, {"exog_smooth": exog_smooth}, reference_name="exog.index"
             )["exog_smooth"]
             exog_smooth = array_like(exog_smooth, "exog_smooth", dtype=np.floating)
+        if isinstance(exog, (list, np.ndarray)):
+            values = np.asarray(exog)
+            if values.dtype == object:
+                is_na = np.frompyfunc(lambda value: value is pd.NA, 1, 1)(values)
+                is_na = np.asarray(is_na, dtype=bool)
+                if is_na.any():
+                    warnings.warn(
+                        "pd.NA in an object exog is deprecated and will raise a "
+                        "TypeError in statsmodels 0.18. It is treated as NaN. "
+                        "Use NaN or a float array.",
+                        FutureWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
+                    exog = np.where(is_na, np.nan, values)
         exog_index = None
         if transform is False:
             # the following allows that either or both exog are not None
@@ -333,6 +361,12 @@ class GLMGamResults(GLMResults):
 
                A design matrix created from the fitted model's design info is
                no longer passed through the formula a second time.
+
+            .. deprecated:: 0.16.0
+
+               A design matrix of a different specification that has the
+               variables of the formula as columns, and ``pd.NA`` in an object
+               array, are deprecated and will raise in 0.18.
         exog_smooth : array_like, optional
             Values for the smooth terms, one column per variable. With one
             smooth variable, a 1-D array gives one value per observation.

@@ -47,3 +47,39 @@ for (order in c(1, 2)) {
     cat("lr2 =", format(rev(eigen@teststat), digits = 16), "\n")
   }
 }
+
+## The five cases of Johansen (::test_johansen_deterministic_r, R 4.6.2): the
+## statistics are -T log(1 - r^2) for the canonical correlations r of the
+## residuals of the differences and of the lagged levels. ca.jo has three of
+## the cases and gives the same values.
+stat <- function(K, out, inside) {
+  n <- nrow(y)
+  dy <- diff(y)
+  t <- (K + 1):n
+  i <- t - 1
+  Z <- NULL
+  if (K > 1) for (j in 1:(K - 1)) Z <- cbind(Z, dy[i - j, ])
+  if (out >= 0) Z <- cbind(Z, rep(1, length(t)))
+  if (out >= 1) Z <- cbind(Z, t)
+  X <- y[i, ]
+  if (inside == "const") X <- cbind(X, 1)
+  if (inside == "trend") X <- cbind(X, t)
+  D <- dy[i, ]
+  if (!is.null(Z)) {
+    q <- qr(Z)
+    X <- qr.resid(q, X)
+    D <- qr.resid(q, D)
+  }
+  -length(t) * log(1 - cancor(D, X, FALSE, FALSE)$cor[1:4]^2)
+}
+## name: order of the polynomial outside, term within the relation
+cases <- list(n = list(-1, "none"), ci = list(-1, "const"), co = list(0, "none"),
+              coli = list(0, "trend"), colo = list(1, "none"))
+for (K in 1:3) for (name in names(cases)) {
+  lr <- stat(K, cases[[name]][[1]], cases[[name]][[2]])
+  cat(name, "k_ar_diff =", K - 1, "lr2 =", sprintf("%.10f", lr), "\n")
+  if (K > 1 && name %in% c("ci", "co", "coli")) {
+    eigen <- ca.jo(y, type = "eigen", ecdet = cases[[name]][[2]], K = K)
+    stopifnot(all.equal(rev(eigen@teststat), lr, tolerance = 1e-8))
+  }
+}

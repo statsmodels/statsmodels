@@ -2904,9 +2904,25 @@ def test_predict_exog_coint_fc_rows():
     assert_allclose(res.predict(steps, exog_coint_fc=future), li.predict(steps), rtol=1e-8)
 
 
+@pytest.mark.parametrize(
+    "causing, equivalent", [(True, 1), ([True], [1])], ids=["True", "list"]
+)
+def test_causality_bool_causing(causing, equivalent):
+    # True is used as the index 1
+    from statsmodels.datasets import danish_data
+
+    data = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]]
+    res = VECM(data, k_ar_diff=1, coint_rank=1, deterministic="co").fit()
+    expected = res.test_granger_causality(0, equivalent)
+    with pytest.warns(FutureWarning, match="A bool in causing"):
+        result = res.test_granger_causality(0, causing)
+    assert result.causing == expected.causing
+    assert_allclose(result.test_statistic, expected.test_statistic, rtol=1e-12)
+
+
 @pytest.mark.parametrize("value", [True, np.True_], ids=["True", "np.True_"])
 def test_causality_bool_index(value):
-    # A bool is not an index: True was the variable with index 1
+    # A bool is not an index
     from statsmodels.datasets import danish_data
 
     data = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]]
@@ -2915,8 +2931,9 @@ def test_causality_bool_index(value):
         res.test_granger_causality(value)
     with pytest.raises(TypeError, match="caused has to be of type string or int"):
         res.test_granger_causality([0, value])
-    with pytest.raises(TypeError, match="causing has to be of type string or int"):
-        res.test_granger_causality(0, value)
+    if value is np.True_:
+        with pytest.raises(TypeError, match="causing has to be of type"):
+            res.test_granger_causality(0, value)
     with pytest.raises(TypeError, match="causing has to be of type string or int"):
         res.test_inst_causality(value)
 
@@ -3204,3 +3221,22 @@ def test_results_labels_pickle():
     loaded = pickle.loads(pickle.dumps(res))
     assert_frame_equal(loaded.alpha, res.alpha)
     assert_frame_equal(loaded.resid, res.resid)
+
+
+@pytest.mark.parametrize("k_ar_diff, coint_rank", [(3, 0), (0, 2), (3, 1), (3, 2)])
+def test_whiteness_nonpositive_df_raises(k_ar_diff, coint_rank):
+    # A chi2 test needs df > 0. Without the check the p-value is nan and the
+    # conclusion is "reject". df is from Luetkepohl (2005), section 8.4.1.
+    rng = np.random.default_rng(12345)
+    endog = rng.standard_normal((200, 2)).cumsum(axis=0)
+    res = VECM(endog, k_ar_diff=k_ar_diff, coint_rank=coint_rank).fit()
+    neqs, k_ar = 2, k_ar_diff + 1
+    min_nlags = k_ar + coint_rank // neqs
+
+    with pytest.raises(ValueError, match=f"nlags must be at least {min_nlags}"):
+        res.test_whiteness(nlags=min_nlags - 1)
+
+    result = res.test_whiteness(nlags=min_nlags)
+    assert result.df == neqs**2 * (min_nlags - k_ar + 1) - neqs * coint_rank
+    assert result.df > 0
+    assert 0 <= result.pvalue <= 1

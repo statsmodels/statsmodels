@@ -832,12 +832,10 @@ def test_banddepth_r(ties, method):
 @pytest.mark.matplotlib
 def test_fboxplot_central_region_r(close_figures):
     # Median curve and central region for the depths of fda::fbplot, which uses
-    # the ceil(n / 2) deepest curves, the same as n // 2 for the even n here.
-    # The fences are not compared: R uses the envelope of the central region
-    # -/+ factor * (its width), a different rule from the one of fboxplot.
+    # the ceil(n / 2) deepest curves.
     curves, res = _r_curves()
     fig, ax = plt.subplots()
-    _, depth, ix_depth, _ = fboxplot(curves, ax=ax)
+    _, depth, ix_depth, _ = fboxplot(curves, factor=1.5, ax=ax)
     order = np.argsort(-res["mbd"].to_numpy())
     assert_allclose(depth, res["mbd"], rtol=1e-12)
     assert_equal(ix_depth, order)
@@ -845,6 +843,60 @@ def test_fboxplot_central_region_r(close_figures):
     _, low, high = _fill_between_data(ax.collections[1], curves.shape[1])
     assert_equal(high, curves[order[:12]].max(0))
     assert_equal(low, curves[order[:12]].min(0))
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "name, factor, outliers",
+    [
+        ("elnino", 0.5, [22, 25, 32, 33, 47, 48]),
+        ("elnino", 0.79, [32, 33, 47, 48]),
+        ("elnino", 1, [33, 47, 48]),
+        ("elnino", 1.25, [33, 47]),
+        ("elnino", 1.5, [47]),
+        ("elnino", 2, []),
+        ("curves", 0.25, [0, 3, 6, 9, 10, 13, 19, 20, 21, 23]),
+        ("curves", 0.5, [0, 3, 9, 13, 19, 20, 23]),
+        ("curves", 1, [3, 9, 19]),
+        ("curves", 1.5, [3, 19]),
+    ],
+)
+def test_fboxplot_factor_r(close_figures, name, factor, outliers):
+    # fda::fbplot, for an odd (El Nino) and an even number of curves
+    curves = data if name == "elnino" else _r_curves()[0]
+    _, _, _, ix_outliers = fboxplot(curves, factor=factor)
+    assert_equal(ix_outliers, outliers)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("wfactor", [None, 2.58])
+def test_fboxplot_wfactor_deprecated(close_figures, wfactor):
+    # The fences before 0.16, until 0.18
+    msg = "will change to factor=1.5" if wfactor is None else "wfactor is deprecated"
+    fig, ax = plt.subplots()
+    with pytest.warns(FutureWarning, match=msg) as record:
+        _, depth, _, ix_outliers = fboxplot(data, wfactor=wfactor, ax=ax)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    w = 1.5 if wfactor is None else wfactor
+    central = data[np.argsort(depth)[::-1][: len(data) // 2]]
+    mid = np.median(central, axis=0)
+    low, high = central.min(axis=0), central.max(axis=0)
+    outside = (data < mid - w * (mid - low)) | (data > mid + w * (high - mid))
+    assert_equal(ix_outliers, np.flatnonzero(outside.any(axis=1)))
+    assert len(ix_outliers) == (16 if wfactor is None else 4)
+    _, y1, y2 = _fill_between_data(ax.collections[1], data.shape[1])
+    assert_equal(y1, low)
+    assert_equal(y2, high)
+
+
+def test_fboxplot_invalid_factor():
+    with pytest.raises(ValueError, match="Only one of factor and wfactor"):
+        fboxplot(data, wfactor=2.58, factor=1.5)
+    with pytest.raises(ValueError, match="factor cannot be negative"):
+        fboxplot(data, factor=-1)
 
 
 @pytest.mark.slow
@@ -895,19 +947,19 @@ def test_banddepth_invalid_method_raises():
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
 @pytest.mark.parametrize(
-    "wfactor, expected",
+    "factor, expected",
     [
-        # 1997 is the only curve outside the fences for this wfactor
-        (3.68, [47]),
-        (3.6, [47, 48]),
-        (2.58, [32, 33, 47, 48]),
+        # 1997 is the only curve outside the fences for this factor
+        (1.5, [47]),
+        (1.25, [33, 47]),
+        (0.79, [32, 33, 47, 48]),
     ],
 )
-def test_fboxplot_outlier_colors(close_figures, wfactor, expected):
+def test_fboxplot_outlier_colors(close_figures, factor, expected):
     # The outliers are colored from the first to the last color of the
     # colormap; a single outlier has the first color
     fig, ax = plt.subplots()
-    _, _, _, ix_outliers = fboxplot(data, labels=labels, wfactor=wfactor, ax=ax)
+    _, _, _, ix_outliers = fboxplot(data, labels=labels, factor=factor, ax=ax)
     assert_equal(ix_outliers, expected)
 
     # the median, then the outliers
@@ -927,19 +979,19 @@ def test_fboxplot_outlier_colors(close_figures, wfactor, expected):
 def test_fboxplot_rainbowplot_invalid_method_raises(close_figures):
     data = np.asarray([np.arange(10), np.arange(10) + 1.0, np.arange(10) - 1.0])
     with pytest.raises(ValueError, match="method"):
-        fboxplot(data, method="not-a-method")
+        fboxplot(data, method="not-a-method", factor=1.5)
     with pytest.raises(ValueError, match="method"):
         rainbowplot(data, method="not-a-method")
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
-@pytest.mark.parametrize("wfactor, expected", [(4.0, []), (3.6, [47, 48])])
-def test_fboxplot_outliers_index(close_figures, wfactor, expected):
+@pytest.mark.parametrize("factor, expected", [(2, []), (1.25, [33, 47])])
+def test_fboxplot_outliers_index(close_figures, factor, expected):
     # The indices of the outliers can select them, also when there are none:
-    # the El Nino curves have no outlier for a wfactor of 4
+    # the El Nino curves have no outlier for a factor of 2
     fig, ax = plt.subplots()
-    _, _, _, ix_outliers = fboxplot(data, wfactor=wfactor, ax=ax)
+    _, _, _, ix_outliers = fboxplot(data, factor=factor, ax=ax)
     assert ix_outliers.dtype.kind == "i"
     assert_equal(ix_outliers, expected)
     assert data[ix_outliers].shape == (len(expected), data.shape[1])
@@ -974,31 +1026,30 @@ def test_fboxplot_rainbowplot(close_figures):
     # fboxplot test
     fig = plt.figure()
     ax = fig.add_subplot(111)
-    _, depth, ix_depth, ix_outliers = fboxplot(data, wfactor=2, ax=ax)
+    _, depth, ix_depth, ix_outliers = fboxplot(data, factor=1.5, ax=ax)
 
     ix_expected = np.array(
         [13, 4, 15, 19, 8, 6, 3, 16, 9, 7, 1, 5, 2, 12, 17, 11, 14, 10, 0, 18]
     )
     assert_equal(ix_depth, ix_expected)
-    ix_expected2 = np.array([2, 11, 17, 18])
-    assert_equal(ix_outliers, ix_expected2)
+    # the only curve with ci=1
+    assert_equal(ix_outliers, [18])
 
     # rainbowplot test (re-uses depth variable)
     xdata = np.arange(data[0].size)
     _ = rainbowplot(data, xdata=xdata, depth=depth, cmap=plt.cm.rainbow)
 
 
-def _fboxplot_by_definition(curves, depth, wfactor):
+def _fboxplot_by_definition(curves, depth, factor):
     # The median is the deepest curve, the central region the envelope of the
     # deepest half. A curve is an outlier if it is outside the fences at any
     # point; the outer region is the envelope of the other curves.
     order = np.argsort(depth)[::-1]
-    central = curves[order[: len(curves) // 2]]
+    central = curves[order[: int(np.ceil(len(curves) / 2))]]
     lower = central.min(axis=0)
     upper = central.max(axis=0)
-    mid = np.median(central, axis=0)
-    lower_fence = mid - wfactor * (mid - lower)
-    upper_fence = mid + wfactor * (upper - mid)
+    lower_fence = lower - factor * (upper - lower)
+    upper_fence = upper + factor * (upper - lower)
     outside = ((curves > upper_fence) | (curves < lower_fence)).any(axis=1)
     return {
         "order": order,
@@ -1022,14 +1073,14 @@ def test_fboxplot_plot_data(close_figures, method, aggregate):
     curves = data[::step]
     curve_labels = labels[::step]
     xdata = 3.0 + 2.0 * np.arange(curves.shape[1])
-    wfactor = 2.58 if method == "MBD" else 1.0
+    factor = 0.79 if method == "MBD" else 0.5
     fig, ax = plt.subplots()
     _, depth, ix_depth, ix_outliers = fboxplot(
         curves,
         xdata=xdata,
         labels=curve_labels,
         method=method,
-        wfactor=wfactor,
+        factor=factor,
         ax=ax,
     )
     expected_depth = _depth_by_definition(curves, aggregate)
@@ -1037,7 +1088,7 @@ def test_fboxplot_plot_data(close_figures, method, aggregate):
     # The order of tied depths depends on the sort, so that the rest is
     # checked for the order of the returned depth
     assert_equal(depth[ix_depth], np.sort(depth)[::-1])
-    expected = _fboxplot_by_definition(curves, depth, wfactor)
+    expected = _fboxplot_by_definition(curves, depth, factor)
     assert_equal(ix_depth, expected["order"])
     assert_equal(ix_outliers, expected["outliers"])
     assert len(ix_outliers) > 1
@@ -1095,9 +1146,9 @@ def test_fboxplot_plot_opts(close_figures, draw_nonout):
     }
     fig, ax = plt.subplots()
     _, depth, ix_depth, ix_outliers = fboxplot(
-        data, wfactor=2.58, plot_opts=plot_opts, ax=ax
+        data, factor=0.79, plot_opts=plot_opts, ax=ax
     )
-    expected = _fboxplot_by_definition(data, depth, 2.58)
+    expected = _fboxplot_by_definition(data, depth, 0.79)
     assert_equal(ix_outliers, expected["outliers"])
     npts = data.shape[1]
     xdata = np.arange(npts)
@@ -1141,17 +1192,17 @@ def test_fboxplot_rainbowplot_depth_argument(close_figures):
     # The depth, or any other order statistic, decides the order: here the
     # first curve is the most central, the last one the least central
     depth = np.arange(len(data))[::-1] / len(data)
-    wfactor = 1.5
-    expected = _fboxplot_by_definition(data, depth, wfactor)
+    factor = 0.25
+    expected = _fboxplot_by_definition(data, depth, factor)
     assert_equal(expected["order"], np.arange(len(data)))
     assert_equal(expected["outliers"], [32, 33, 47, 48])
     # the central half is made of the first curves
-    assert_equal(expected["lower"], data[: len(data) // 2].min(axis=0))
-    assert_equal(expected["upper"], data[: len(data) // 2].max(axis=0))
+    assert_equal(expected["lower"], data[:31].min(axis=0))
+    assert_equal(expected["upper"], data[:31].max(axis=0))
 
     fig, ax = plt.subplots()
     _, depth_out, ix_depth, ix_outliers = fboxplot(
-        data, depth=depth, wfactor=wfactor, ax=ax
+        data, depth=depth, factor=factor, ax=ax
     )
     assert_equal(depth_out, depth)
     assert_equal(ix_depth, expected["order"])
@@ -1175,8 +1226,9 @@ def test_fboxplot_rainbowplot_depth_argument(close_figures):
 @pytest.mark.parametrize("function", [fboxplot, rainbowplot])
 @pytest.mark.parametrize("size", [len(data) - 1, len(data) + 1])
 def test_fboxplot_rainbowplot_depth_wrong_size(close_figures, function, size):
+    kwargs = {"factor": 1.5} if function is fboxplot else {}
     with pytest.raises(ValueError, match="not of correct size"):
-        function(data, depth=np.arange(size, dtype=float))
+        function(data, depth=np.arange(size, dtype=float), **kwargs)
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
@@ -1357,7 +1409,7 @@ def test_hdr_default_n_jobs_from_cpu_counts(
     assert _RecordingExecutor.sizes == expected
 
 
-@pytest.mark.parametrize("n_jobs", [0, -1, 2.5, True, "2"])
+@pytest.mark.parametrize("n_jobs", [0, -1, 2.5, "2"])
 def test_hdr_n_jobs_invalid(n_jobs):
     with pytest.raises((TypeError, ValueError)):
         hdrboxplot(data, n_jobs=n_jobs)

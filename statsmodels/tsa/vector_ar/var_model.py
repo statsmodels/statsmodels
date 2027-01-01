@@ -752,6 +752,18 @@ class VAR(TimeSeriesModel):
     Lütkepohl (2005) New Introduction to Multiple Time Series Analysis
     """
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "_orig_exog_names" not in state:
+            # Pickled by statsmodels 0.15, where fit added the names of the
+            # exog to data.xnames, after the trend terms
+            names = None
+            if self.exog is not None:
+                names = self.data.xnames
+                if self.k_trend is not None:
+                    names = names[self.k_trend : self.k_trend + self.exog.shape[1]]
+            self._orig_exog_names = names
+
     def __init__(self, endog, exog=None, dates=None, freq=None, missing="none"):
         super().__init__(endog, exog, dates, freq, missing=missing)
         if self.endog.ndim == 1:
@@ -2627,8 +2639,14 @@ class VARResults(VARProcess):
             .. versionchanged:: 0.16.0
 
                A 0-d integer array is an index, as an int is, in `caused`
-               and `causing`. It raised a TypeError. A bool is not an index
-               and raises a TypeError: True was the variable with index 1.
+               and `causing`. It raised a TypeError. A bool in `caused` or a
+               NumPy bool raises a TypeError.
+
+            .. deprecated:: 0.16.0
+
+               True and False in `causing`, which are the variables with
+               index 1 and 0, emit a ``FutureWarning`` and will raise a
+               ``TypeError`` in statsmodels 0.18.
         causing : int or str or sequence of int or str or None, optional
             If int or str, test whether the variable specified via this index
             (int) or name (str) is Granger-causing the variable(s) specified by
@@ -2690,6 +2708,7 @@ class VARResults(VARProcess):
 
         if causing is not None:
 
+            causing = util._causing_bool_to_int(causing)
             if isinstance(causing, str) or is_int_like(causing, strict=True):
                 causing = [causing]
             if not all(
@@ -2885,6 +2904,12 @@ class VARResults(VARProcess):
             included in the VAR model.
         signif : float, optional
             The significance level of the test, between 0 and 1.
+
+            .. deprecated:: 0.16.0
+
+               signif=0 and signif=1, which give an infinite and a zero
+               critical value, emit a ``FutureWarning`` and will raise a
+               ``ValueError`` in statsmodels 0.18.
         adjusted : bool, optional
             Flag indicating to apply small-sample adjustments. The default
             is False.
@@ -2923,8 +2948,16 @@ class VARResults(VARProcess):
         statistic *= self.nobs**2 if adjusted else self.nobs
         df = self.neqs**2 * (nlags - self.k_ar)
         signif = float_like(signif, "signif")
-        if not 0 < signif < 1:
+        if not 0 <= signif <= 1:
             raise ValueError(f"signif must be in the range (0, 1), got {signif}")
+        if signif in (0, 1):
+            warnings.warn(
+                f"signif={signif:g} is deprecated and will raise a ValueError "
+                "in statsmodels 0.18. The critical value is infinite for "
+                "signif=0 and zero for signif=1. Pass signif in (0, 1).",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         dist = stats.chi2(df)
         pvalue = dist.sf(statistic)
         crit_value = dist.ppf(1 - signif)
