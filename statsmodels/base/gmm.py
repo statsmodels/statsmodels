@@ -12,6 +12,7 @@ License: BSD (3-clause)
 import warnings
 
 import numpy as np
+import pandas as pd
 from scipy import optimize, stats
 
 from statsmodels.base.model import LikelihoodModelResults, Model
@@ -209,6 +210,12 @@ class GMM(Model):
        Complex instruments with a nonzero imaginary part are deprecated and give a
        ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+    .. deprecated:: 0.16.0
+
+       A subclass outside of statsmodels, other than of the IV classes, gets a
+       pandas `instrument` of floats unchanged, with a ``FutureWarning``. In
+       0.18 it gets an ndarray.
     """
 
     results_class = "GMMResults"
@@ -253,6 +260,7 @@ class GMM(Model):
         if self.instrument is not None:
             # pandas instruments would make the moment conditions pandas
             # objects, with results that depend on the container
+            passed = self.instrument
             self.instrument = array_like(
                 self.instrument,
                 "instrument",
@@ -260,7 +268,35 @@ class GMM(Model):
                 mindim=None,
                 allow_complex=False,
             )
+            if self._reads_pandas_instrument(passed):
+                warnings.warn(
+                    "Passing a pandas instrument to momcond is deprecated: in "
+                    "statsmodels 0.18, momcond will get an ndarray, and pandas "
+                    "methods and labels of instrument will raise an "
+                    "AttributeError or an IndexError. Pass "
+                    "np.asarray(instrument) and use positions in momcond.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                self.instrument = passed
         self.epsilon_iter = 1e-6
+
+    def _reads_pandas_instrument(self, instrument):
+        """
+        Whether momcond, of a subclass outside of statsmodels, gets pandas data
+
+        The IV classes, and integer data, which overflowed in cross products,
+        always get the float ndarray.
+        """
+        if not isinstance(instrument, (pd.Series, pd.DataFrame)):
+            return False
+        iv_module = "statsmodels.regression.gmm"
+        if any(cls.__module__ == iv_module for cls in type(self).__mro__):
+            return False
+        return all(
+            isinstance(dtype, np.dtype) and dtype.kind == "f"
+            for dtype in np.atleast_1d(instrument.dtypes)
+        )
 
     def _check_inputs(self, instrument, endog):
         if instrument is not None:

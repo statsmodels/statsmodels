@@ -886,3 +886,70 @@ def test_calc_weightmatrix_flatkernel(centered):
         expected += (cov_lag + cov_lag.T) / (nobs - lag)
     assert_allclose(w, expected, rtol=1e-10)
     assert_allclose(w, w.T, rtol=1e-13)
+
+
+class _GMMColumns(gmm.GMM):
+    # a subclass outside of statsmodels that uses the columns of instrument
+
+    def momcond(self, params):
+        resid = self.endog - self.exog @ params
+        return np.column_stack([resid * self.instrument[c] for c in "abc"])
+
+
+class _GMMFrameMoments(gmm.GMM):
+    # the moment conditions are a DataFrame
+
+    def momcond(self, params):
+        resid = self.endog - self.exog @ params
+        return self.instrument.mul(resid, axis=0)
+
+
+class _GMMValues(gmm.GMM):
+    def momcond(self, params):
+        resid = self.endog - self.exog @ params
+        return self.instrument.values * resid[:, None]
+
+
+class _GMMArray(gmm.GMM):
+    def momcond(self, params):
+        resid = self.endog - self.exog @ params
+        return self.instrument * resid[:, None]
+
+
+def _iv_data():
+    rng = np.random.default_rng(97531)
+    instrument = np.column_stack((np.ones(100), rng.standard_normal((100, 2))))
+    x = instrument[:, 1] + instrument[:, 2] + rng.standard_normal(100)
+    exog = np.column_stack((np.ones(100), x))
+    endog = exog @ [1.0, 2.0] + rng.standard_normal(100)
+    return endog, exog, instrument
+
+
+@pytest.mark.parametrize("model_class", [_GMMColumns, _GMMFrameMoments, _GMMValues])
+def test_pandas_instrument_in_momcond_deprecated(model_class):
+    endog, exog, instrument = _iv_data()
+    kwds = {"maxiter": 2, "optim_args": {"disp": 0}}
+    expected = _GMMArray(endog, exog, instrument).fit([0.0, 0.0], **kwds)
+    frame = pd.DataFrame(instrument, columns=list("abc"))
+    with pytest.warns(FutureWarning, match="pandas instrument"):
+        model = model_class(endog, exog, frame)
+    res = model.fit([0.0, 0.0], **kwds)
+    assert_allclose(res.params, expected.params, rtol=1e-8)
+    assert_allclose(res.bse, expected.bse, rtol=1e-8)
+
+
+def test_pandas_integer_instrument_converted():
+    endog, exog, instrument = _iv_data()
+    frame = pd.DataFrame(np.ones((100, 3), dtype=np.int8), columns=list("abc"))
+    model = _GMMArray(endog, exog, frame)
+    assert isinstance(model.instrument, np.ndarray)
+    assert model.instrument.dtype == np.float64
+
+
+@pytest.mark.parametrize("model_class", [IVGMM, NonlinearIVGMM])
+def test_pandas_instrument_converted_iv(model_class):
+    endog, exog, instrument = _iv_data()
+    args = [endog, exog, pd.DataFrame(instrument, columns=list("abc"))]
+    kwds = {"func": lambda p, x: x @ p} if model_class is NonlinearIVGMM else {}
+    model = model_class(*args, **kwds)
+    assert isinstance(model.instrument, np.ndarray)
