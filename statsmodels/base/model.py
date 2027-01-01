@@ -944,6 +944,8 @@ class LikelihoodModel(Model):
             return -self.hessian(params, *args) / nobs
 
         warn_convergence = kwargs.pop("warn_convergence", True)
+        # Improves the estimate of the optimizer, see DiscreteModel.fit
+        polish_func = kwargs.pop("_polish_func", None)
 
         # Remove covariance args before calling fit to allow strict checking
         if "cov_type" in kwargs:
@@ -972,6 +974,8 @@ class LikelihoodModel(Model):
             retall=retall,
             full_output=full_output,
         )
+        if polish_func is not None:
+            xopt = polish_func(xopt, retvals, fargs, start_params)
         # Restore cov_type, cov_kwds and use_t
         optim_settings.update(kwds)
         # NOTE: this is for fit_regularized and should be generalized

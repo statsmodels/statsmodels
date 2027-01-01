@@ -31,6 +31,7 @@ from scipy import stats
 from scipy.stats import nbinom
 
 import statsmodels.api as sm
+from statsmodels.discrete import discrete_model
 from statsmodels.discrete.count_model import (
     ZeroInflatedGeneralizedPoisson,
     ZeroInflatedNegativeBinomialP,
@@ -60,6 +61,7 @@ from statsmodels.genmod.tests.results import results_poisson_large_exog as large
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
+    HessianInversionWarning,
     MissingDataError,
     PerfectSeparationError,
     PerfectSeparationWarning,
@@ -7965,3 +7967,112 @@ def test_negativebinomial_alpha_none_deprecated():
     assert_allclose(res.params, expected.params, rtol=1e-10)
     with pytest.raises(TypeError, match="does not accept an alpha keyword"):
         NegativeBinomial(endog, exog, alpha=0.5)
+
+
+def _large_regressor_model(name):
+    # a regressor like an income in dollars, and the model with the regressor
+    # standardized, where the optimizers have no difficulty
+    rng = np.random.default_rng(81234)
+    nobs = 400
+    z = rng.standard_normal(nobs)
+    w = rng.standard_normal(nobs)
+    income = np.exp(10.5 + 0.5 * z)
+    mean, std = income.mean(), income.std()
+    x = (income - mean) / std
+    eta = 0.5 + 0.4 * x - 0.3 * w
+    if name in ("Logit", "Probit"):
+        endog = (rng.random(nobs) < 1 / (1 + np.exp(-eta))).astype(float)
+    elif name == "MNLogit":
+        endog = np.digitize(eta + rng.logistic(size=nobs), [0, 1])
+    elif name == "Poisson":
+        endog = rng.poisson(np.exp(eta))
+    else:
+        endog = rng.negative_binomial(2, 2 / (2 + np.exp(eta)))
+    cls = getattr(sm, name)
+    model = cls(endog, np.column_stack((np.ones(nobs), income, w)))
+    scaled = cls(endog, np.column_stack((np.ones(nobs), x, w)))
+    # start at the model with a constant, the default start of the count
+    # models is not the subject here
+    start = None
+    if name == "Poisson":
+        start = [np.log(endog.mean()), 0, 0]
+    elif name in ("NegativeBinomial", "GeneralizedPoisson"):
+        start = [np.log(endog.mean()), 0, 0, 0.5]
+    return model, scaled, std, start
+
+
+@pytest.mark.parametrize("method", ["bfgs", "lbfgs", "cg", "ncg"])
+@pytest.mark.parametrize(
+    "name",
+    ["Logit", "Probit", "MNLogit", "Poisson", "NegativeBinomial", "GeneralizedPoisson"],
+)
+def test_fit_polish_large_regressor(name, method):
+    model, scaled, std, start = _large_regressor_model(name)
+    expected = scaled.fit(method="newton", maxiter=100, disp=0)
+    res = model.fit(start_params=start, method=method, disp=0)
+    assert res.mle_retvals["converged"] is True
+    assert_allclose(res.llf, expected.llf, rtol=1e-8)
+    params = np.asarray(res.params)
+    bse = np.asarray(res.bse)
+    assert_allclose(params[1] * std, np.asarray(expected.params)[1], rtol=1e-3)
+    assert_allclose(bse[1] * std, np.asarray(expected.bse)[1], rtol=1e-3)
+    polish = res.mle_retvals["polish"]
+    assert_allclose(polish["llf_after"], res.llf, rtol=1e-12)
+    if name in ("Logit", "Probit") and method == "bfgs":
+        # the only fits that reach the maximum without the steps
+        return
+    assert polish["steps"] > 0
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = model.fit(start_params=start, method=method, disp=0, polish=False)
+    assert "polish" not in res.mle_retvals
+    if method in ("lbfgs", "ncg"):
+        assert res.llf < expected.llf - 0.05
+
+
+def test_fit_polish_maxiter():
+    # a fit that stops at a limit that is given stays there
+    model, _, _, _ = _large_regressor_model("Logit")
+    with pytest.warns(ConvergenceWarning, match="failed to converge"):
+        res = model.fit(method="bfgs", maxiter=1, disp=0)
+    assert res.mle_retvals["converged"] is False
+    assert "polish" not in res.mle_retvals
+
+
+def test_fit_polish_still_short(monkeypatch):
+    monkeypatch.setattr(discrete_model, "_POLISH_STEPS", 1)
+    model, _, _, _ = _large_regressor_model("Logit")
+    start = [0, 1e-4, 0]
+    with pytest.warns(ConvergenceWarning, match="failed to converge"):
+        res = model.fit(start_params=start, method="ncg", avextol=1e6, disp=0)
+    assert res.mle_retvals["converged"] is False
+    assert res.mle_retvals["polish"]["steps"] == 1
+
+
+def test_fit_polish_score_without_curvature():
+    # one observation dominates the Hessian at this start, so that it looks
+    # singular, but the score is large in the other directions
+    model, _, _, _ = _large_regressor_model("Poisson")
+    params = np.array([0, 1e-3, 0])
+    _, gain = model._newton_step(params, ())
+    assert gain > 1e3
+
+
+def test_fit_polish_collinear():
+    model, _, _, start = _large_regressor_model("Logit")
+    expected = model.fit(method="lbfgs", disp=0)
+    exog = np.column_stack((model.exog, model.exog[:, 1]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", HessianInversionWarning)
+        res = Logit(model.endog, exog).fit(method="lbfgs", disp=0)
+    assert res.mle_retvals["converged"] is True
+    assert_allclose(res.llf, expected.llf, rtol=1e-8)
+
+
+def test_fit_polish_disp(capsys):
+    model, _, _, _ = _large_regressor_model("Logit")
+    res = model.fit(method="ncg")
+    out = capsys.readouterr().out
+    assert f"Newton steps after the optimizer: {res.mle_retvals['polish']['steps']}" in out
+    assert f"Function value after these steps: {-res.llf / res.nobs:f}" in out

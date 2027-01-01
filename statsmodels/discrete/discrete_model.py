@@ -303,6 +303,19 @@ def _start_at_poisson_limit(start_params, maxiter):
 # Private Model Classes
 
 
+# A fit with one of these methods is polished (see DiscreteModel.fit) if the
+# estimated increase of the log-likelihood that is left is above
+# _GAIN_TOLERANCE. Along a direction in which the estimate is d standard errors
+# from the maximum, the log-likelihood is lower by about d**2 / 2, so that 0.05
+# is about 0.3 standard errors. The polish takes at most _POLISH_STEPS Newton
+# steps, until the estimated increase is below _POLISH_TOLERANCE.
+_POLISH_METHODS = ("bfgs", "lbfgs", "cg", "ncg")
+_GAIN_TOLERANCE = 0.05
+_POLISH_STEPS = 20
+_POLISH_TOLERANCE = 1e-6
+_DEFAULT_MAXITER = 35
+
+
 class DiscreteModel(base.LikelihoodModel):
     """
     Abstract class for discrete choice models.
@@ -440,6 +453,22 @@ class DiscreteModel(base.LikelihoodModel):
         models. They fall back to "HC0" with a ``SpecificationWarning``, see
         ``get_robustcov_results``.
 
+        A fit with the method "bfgs", "lbfgs", "cg" or "ncg" that did not
+        converge, or whose log-likelihood can still increase by more than
+        about 0.05, continues with up to 20 Newton steps. These methods can
+        stop far below the maximum and report convergence if the values of a
+        regressor are large. ``mle_retvals["converged"]`` is False, and a
+        ``ConvergenceWarning`` is issued, if the estimate is still short of
+        the maximum after these steps. ``mle_retvals["polish"]`` has the number
+        of steps and the log-likelihood before and after them, the other
+        entries are those of the optimizer. A fit that stops at a `maxiter`
+        other than the default does not continue, and ``polish=False`` turns
+        the steps and the check off.
+
+        .. versionchanged:: 0.16.0
+
+           Added the Newton steps after the optimizer and `polish`.
+
         The rest of the docstring is from
         statsmodels.base.model.LikelihoodModel.fit
         """
@@ -448,6 +477,7 @@ class DiscreteModel(base.LikelihoodModel):
         else:
             pass  # TODO: make a function factory to have multiple call-backs
 
+        self._set_polish(kwargs, method, maxiter, disp)
         mlefit = super().fit(
             start_params=start_params,
             method=method,
@@ -459,6 +489,115 @@ class DiscreteModel(base.LikelihoodModel):
         )
 
         return mlefit  # It is up to subclasses to wrap results
+
+    def _set_polish(self, kwargs, method, maxiter, disp):
+        """
+        Replace "polish" in the keyword arguments of `fit` by the function that
+        LikelihoodModel.fit calls after the optimizer
+        """
+        polish = bool_like(kwargs.pop("polish", True), "polish")
+        if (
+            polish
+            and method in _POLISH_METHODS
+            and maxiter != 0
+            and kwargs.get("bounds") is None
+        ):
+            kwargs["_polish_func"] = functools.partial(
+                self._polish, maxiter=maxiter, disp=disp
+            )
+
+    def _newton_step(self, params, fargs):
+        """
+        Newton step and the increase of the log-likelihood that it predicts
+
+        The Hessian is scaled to a unit diagonal, so that the step does not
+        depend on the units of the regressors. The absolute values of its
+        eigenvalues are used, so that the step is uphill if the Hessian is not
+        negative definite. They have a lower limit, so that the step exists
+        for collinear regressors, where the score is zero in the direction
+        without curvature. A score that is not zero in such a direction
+        gives a large predicted increase.
+        """
+        score = np.ravel(self.score(params, *fargs), order="F")
+        hess = np.asarray(self.hessian(params, *fargs))
+        if not (np.all(np.isfinite(score)) and np.all(np.isfinite(hess))):
+            return None, np.nan
+        scale = np.sqrt(np.abs(np.diag(hess)))
+        scale[scale == 0] = 1.0
+        eigvals, eigvecs = np.linalg.eigh(hess / np.outer(scale, scale))
+        eigvals = np.abs(eigvals)
+        eigvals = np.maximum(eigvals, 1e-12 * eigvals.max())
+        proj = eigvecs.T @ (score / scale)
+        step = eigvecs @ (proj / eigvals) / scale
+        return step, 0.5 * np.sum(proj**2 / eigvals)
+
+    def _polish(self, params, retvals, fargs, start_params, *, maxiter, disp):
+        """
+        Continue a fit that is short of the maximum with Newton steps
+
+        Parameters
+        ----------
+        params : ndarray
+            The estimate of the optimizer.
+        retvals : dict
+            The output of the optimizer. "converged" is changed to whether the
+            estimate returned is at the maximum, and "polish" is added.
+        fargs : tuple
+            Extra arguments of the log-likelihood, the score and the Hessian.
+        start_params : array_like
+            The start of the optimizer. The steps start there if its
+            log-likelihood is higher than that of the estimate, which can be
+            nan after a first step that is far too long.
+        maxiter : int
+            The `maxiter` of the fit.
+        disp : bool
+            Whether to print the number of steps.
+
+        Returns
+        -------
+        ndarray
+            The estimate with the highest log-likelihood.
+        """
+        converged = retvals["converged"]
+        if not converged and retvals["warnflag"] == 1 and maxiter != _DEFAULT_MAXITER:
+            # stopped at a limit that the user has chosen
+            return params
+
+        # the steps can reach points where exp overflows, which are not used
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            llf = llf_start = self.loglike(params, *fargs)
+            step, gain = self._newton_step(params, fargs)
+            steps = 0
+            if not converged or not gain <= _GAIN_TOLERANCE:
+                start_params = np.asarray(start_params, dtype=float)
+                llf_trial = self.loglike(start_params, *fargs)
+                if np.isfinite(llf_trial) and not llf >= llf_trial:
+                    params, llf = start_params, llf_trial
+                    step, gain = self._newton_step(params, fargs)
+                while steps < _POLISH_STEPS and gain > _POLISH_TOLERANCE:
+                    for halving in range(20):
+                        trial = params + step / 2**halving
+                        llf_trial = self.loglike(trial, *fargs)
+                        if llf_trial > llf:
+                            break
+                    else:
+                        break
+                    params, llf = trial, llf_trial
+                    steps += 1
+                    step, gain = self._newton_step(params, fargs)
+                retvals["converged"] = bool(gain <= _GAIN_TOLERANCE)
+        retvals["polish"] = {
+            "steps": steps,
+            "llf_before": float(llf_start),
+            "llf_after": float(llf),
+        }
+        if disp and steps:
+            print(
+                f"         Newton steps after the optimizer: {steps}\n"
+                f"         Function value after these steps: {-llf / len(self.endog):f}"
+            )
+        return params
 
     def fit_regularized(
         self,
@@ -1107,6 +1246,7 @@ class MultinomialModel(BinaryModel):
             def callback(x, *args):
                 return
 
+        self._set_polish(kwargs, method, maxiter, disp)
         # skip calling super to handle results from LikelihoodModel
         mnfit = base.LikelihoodModel.fit(
             self,
