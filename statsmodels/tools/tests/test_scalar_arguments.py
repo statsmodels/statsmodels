@@ -93,9 +93,9 @@ INT_IDS = [c[0] for c in INT_CASES]
 
 # The wrong types of each argument. A string or None are not wrong for the
 # arguments where they select a default or a method.
-ALL_BAD_TYPES = ("array", "list", "str", "None")
+ALL_BAD_TYPES = ("array", "list", "str", "None", "bool")
 NOT_BAD = {
-    "GLM.fit scale": ("str", "None"),
+    "GLM.fit scale": ("str", "None", "bool"),
     # an array raises ValueError in the truth test that selects the default
     "proportions_ztest prop_var": ("array", "None"),
     "KDEUnivariate.fit bw": ("str",),
@@ -109,13 +109,15 @@ def _bad_types(name, good):
         "list": [good, good],
         "str": "a",
         "None": None,
+        "bool": True,
     }
     return [bad[k] for k in ALL_BAD_TYPES if k not in NOT_BAD.get(name, ())]
 
 
 def _check_bool_is_deprecated(func):
-    # A bool is used as 1 for now, which many of these functions did before
-    # they validated the argument. 1 can be outside the range of the argument.
+    # A bool is used as 1 for now where an integer is meant, which many of
+    # these functions did before they validated the argument. 1 can be outside
+    # the range of the argument.
     def call():
         with suppress(Exception):
             func(True)
@@ -141,8 +143,6 @@ def test_float_argument_is_a_scalar(name, func, good):
     for bad in _bad_types(name, good):
         with pytest.raises(TypeError):
             func(bad)
-    if name != "GLM.fit scale":
-        _check_bool_is_deprecated(func)
 
 
 @pytest.mark.parametrize("func, bad_values", [c[1:2] + c[3:] for c in FLOAT_CASES], ids=FLOAT_IDS)

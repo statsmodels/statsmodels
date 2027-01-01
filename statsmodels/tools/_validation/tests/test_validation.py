@@ -1221,7 +1221,10 @@ NONSTRICT_REALS = [
 ]
 # never real numbers, not even under the old rules
 NOT_REALS = [
-    ("2 element bool array", np.array([True, False])),
+    ("bool", True),
+    ("np.bool_", np.True_),
+    ("0-d bool array", np.array(False)),
+    ("bool Series", pd.Series([True])),
     ("complex", 1.2 + 1j),
     ("complex128", np.complex128(1 + 2j)),
     ("complex Series", pd.Series([1 + 2j])),
@@ -1245,11 +1248,6 @@ DEPRECATED_REALS = [
     ("complex, zero imaginary part", 1.2 + 0j, 1.2, False),
     ("complex128, zero imaginary part", np.complex128(2), 2.0, False),
     ("0-d complex array", np.array(0.5 + 0j), 0.5, False),
-    # bools are converted for now, also if strict
-    ("bool", True, 1.0, True),
-    ("np.bool_", np.True_, 1.0, True),
-    ("0-d bool array", np.array(False), 0.0, True),
-    ("bool Series", pd.Series([True]), 1.0, True),
 ]
 
 
