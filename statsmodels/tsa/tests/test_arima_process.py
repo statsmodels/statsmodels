@@ -1619,3 +1619,11 @@ def test_arma_periodogram_worN_int_like(worN, freq):
     poly = np.polynomial.polynomial.polyval
     expected = np.abs(poly(z, ma)) ** 2 / np.abs(poly(z, ar)) ** 2 / (2 * np.pi)
     assert_allclose(sd, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("value", [True, np.True_])
+def test_arma_acovf_nobs_bool_deprecated(value):
+    # A bool is still one observation
+    with pytest.warns(FutureWarning, match="of type bool is deprecated"):
+        acovf = arma_acovf([1, -0.5], [1, 0.4], nobs=value)
+    assert_allclose(acovf, arma_acovf([1, -0.5], [1, 0.4], nobs=1), rtol=1e-14)
