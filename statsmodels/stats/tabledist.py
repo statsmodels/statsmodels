@@ -78,11 +78,19 @@ class TableDist:
         self.alpha = np.asarray(alpha)
         if self.alpha.ndim != 1:
             raise ValueError("alpha is not 1d")
+        elif not np.isfinite(self.alpha).all():
+            raise ValueError("alpha must contain only finite values")
+        elif self.alpha.size < 2:
+            raise ValueError("alpha must contain at least two values")
         elif (np.diff(self.alpha) <= 0).any():
             raise ValueError("alpha is not sorted")
         self.size = np.asarray(size)
         if self.size.ndim != 1:
             raise ValueError("size is not 1d")
+        elif not np.isfinite(self.size).all():
+            raise ValueError("size must contain only finite values")
+        elif self.size.size < 2:
+            raise ValueError("size must contain at least two values")
         elif (np.diff(self.size) <= 0).any():
             raise ValueError("size is not sorted")
         self.crit_table = np.asarray(crit_table)
@@ -283,6 +291,10 @@ class TableDist:
         cond_interior = (prob >= alpha[0]) & (prob <= alpha[-1])
 
         # scalar
+        if self.alpha.size == 1 and self.size.size == 1:
+            if cond_interior:
+                return self.crit_table[0, 0]
+            return np.full(prob.shape, np.nan)
         if prob.size == 1:
             if cond_interior:
                 return interp1d(alpha, critv)(prob)
