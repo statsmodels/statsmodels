@@ -1080,9 +1080,10 @@ Time series analysis
 - ``x13_arima_analysis`` reads a ``rawspec`` file as UTF-8 independent of the
   locale. Before, the file was decoded with the locale encoding, so that text
   with non-ASCII characters was garbled or failed, for example on Windows.
-  A UTF-8 byte order mark is ignored, a file that is not valid UTF-8 raises a
-  ``ValueError`` that says so, and ``rawspec`` accepts a ``pathlib.Path`` as
-  documented. :pr:`10585`
+  A UTF-8 byte order mark is ignored, a file that is not valid UTF-8 and that
+  the locale encoding does not decode either raises a ``ValueError`` that says
+  so (a file that it decodes is still read, with a ``FutureWarning``), and
+  ``rawspec`` accepts a ``pathlib.Path`` as documented. :pr:`10585`
 - ``x13_arima_analysis`` and ``x13_arima_select_order`` remove the output files
   written by X-12/X-13 from the temporary directory. Before, each call left
   files such as ``.out``, ``.err``, ``.log``, ``.d11``, ``.d12`` and ``.d13``
