@@ -5913,6 +5913,37 @@ def test_margeff_nominal_offset():
         res.get_margeff()
 
 
+@pytest.mark.parametrize("regularized", [False, True])
+def test_nominal_offset_summary2(regularized):
+    # summary2 raised a TypeError from the null model, which needs the link
+    endog, exog, groups = _nominal_margeff_data(n_per_group=4)
+    offset = pd.Series(np.linspace(-0.2, 0.2, len(endog)), name="off")
+    model = gee.NominalGEE(endog, exog, groups, offset=offset)
+    if regularized:
+        res = model.fit_regularized(0.01)
+    else:
+        res = model.fit()
+    smry = res.summary2()
+    header = smry.tables[0].to_numpy().ravel().tolist()
+    assert "Offset:" in header
+    # as without an offset, there is no log-likelihood
+    assert "LL-Null:" not in header
+    assert_allclose(np.asarray(smry.tables[1]["Coef."], dtype=float), res.params)
+
+
+def test_nominal_offset_null_not_implemented():
+    endog, exog, groups = _nominal_margeff_data(n_per_group=4)
+    offset = np.linspace(-0.2, 0.2, len(endog))
+    res = gee.NominalGEE(endog, exog, groups, offset=offset).fit()
+    for name in ["null", "llnull", "null_deviance"]:
+        with pytest.raises(NotImplementedError, match="multinomial logit"):
+            getattr(res, name)
+
+    # without an offset, null does not need the link
+    res = gee.NominalGEE(endog, exog, groups).fit()
+    assert_allclose(res.null, res.model.endog.mean(), rtol=1e-12)
+
+
 def test_margeff_at_all(margeff_independence):
     # the marginal effect at each observation, p (1 - p) b for the logit
     res, _ = margeff_independence["binomial"]

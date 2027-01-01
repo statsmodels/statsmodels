@@ -1,0 +1,2 @@
+- ``summary2`` of ``NominalGEE`` results with an offset raised a
+  ``TypeError``. :pr:`12713`
