@@ -1127,3 +1127,48 @@ def test_equivalence_mixed_class_warns():
     for g in range(4):
         assert_allclose(model.cov_struct.pairs[g]["cov"][0], [2, 2])
         assert_allclose(model.cov_struct.pairs[g]["cov"][1], [0, 1])
+
+
+def _date_dist(x, y):
+    return np.abs((x[0] - y[0]) / np.timedelta64(1, "D"))
+
+
+def _letter_dist(x, y):
+    return float(abs(ord(str(x[0])) - ord(str(y[0]))))
+
+
+@pytest.mark.parametrize(
+    "time, dist_func",
+    [
+        (np.datetime64("2020-01-01") + np.arange(5), _date_dist),
+        (np.array(list("abcde")), _letter_dist),
+        (np.array(list("abcde"), dtype=object), _letter_dist),
+    ],
+    ids=["datetime", "str", "object"],
+)
+def test_autoregressive_non_numeric_time_deprecated(time, dist_func):
+    rng = np.random.default_rng(9016)
+    nclust = 20
+    groups = np.repeat(np.arange(nclust), 5)
+    exog = np.column_stack((np.ones(5 * nclust), rng.standard_normal(5 * nclust)))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(5 * nclust)
+    endog += np.repeat(rng.standard_normal(nclust), 5)
+
+    def fit(time, dist_func):
+        model = gee.GEE(
+            endog,
+            exog,
+            groups=groups,
+            time=np.tile(time, nclust),
+            cov_struct=cov_struct.Autoregressive(dist_func=dist_func, grid=False),
+        )
+        return model.fit()
+
+    expected = fit(np.arange(5), lambda x, y: np.abs(x - y).sum())
+    with pytest.warns(FutureWarning, match="as floats are deprecated"):
+        result = fit(time, dist_func)
+    assert_allclose(result.params, expected.params, rtol=1e-10)
+    assert_allclose(result.bse, expected.bse, rtol=1e-10)
+    assert_allclose(
+        result.cov_struct.dep_params, expected.cov_struct.dep_params, rtol=1e-10
+    )
