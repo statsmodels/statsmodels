@@ -1,6 +1,6 @@
 from statsmodels.compat.python import lzip
 
-from collections.abc import KeysView, Mapping, ValuesView
+from collections.abc import Iterable, KeysView, Mapping, ValuesView
 import datetime as dt
 from functools import reduce
 import textwrap
@@ -786,8 +786,13 @@ def _make_unique(list_of_names):
     return header
 
 
-def _name_list(names, name):
-    """Convert a name, a sequence of names or None to a list"""
+def _name_list(names, name, iterable=False):
+    """
+    Convert a name, a sequence of names or None to a list
+
+    With `iterable`, the names can also be in a set, a dict, dict.keys() or
+    another iterable that NumPy does not read as a sequence.
+    """
     if names is None:
         return []
     if np.ndim(names) == 0 and not names:
@@ -800,6 +805,14 @@ def _name_list(names, name):
             stacklevel=_stacklevel_outside_statsmodels(),
         )
         return []
+    if (
+        iterable
+        and np.ndim(names) == 0
+        and isinstance(names, Iterable)
+        and not isinstance(names, str)
+    ):
+        # array_like would make the container the only name
+        return list(names)
     # a str is one name: array_like makes it a 1-element array
     return array_like(names, name, dtype=object, ndim=1).tolist()
 
@@ -850,9 +863,15 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
         additionally `N` for all other results.
         Default : None (use the info_dict specified in
         result.default_model_infos, if this property exists)
-    regressor_order : sequence of str, optional
+    regressor_order : iterable of str, optional
         list of names of the regressors in the desired order. All regressors
-        not specified will be appended to the end of the list.
+        not specified will be appended to the end of the list. The order of a
+        set is arbitrary.
+
+        .. versionchanged:: 0.16.0
+
+           The names of a generator are used in order. Before, they did not
+           change the order of the rows.
     drop_omitted : bool, optional
         Drops regressors that are not specified in regressor_order. If
         False, regressors not specified will be appended to end of the list.
@@ -897,10 +916,10 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
             )
             info_dict = None
     info_dict = dict_like(info_dict, "info_dict", optional=True)
-    regressor_order = _name_list(regressor_order, "regressor_order")
+    regressor_order = _name_list(regressor_order, "regressor_order", iterable=True)
     fixed_effects = [
         string_like(fe, "fixed_effects", lower=False)
-        for fe in _name_list(fixed_effects, "fixed_effects")
+        for fe in _name_list(fixed_effects, "fixed_effects", iterable=True)
     ]
     # Unique tuples were column labels, if each model has one column
     if (
