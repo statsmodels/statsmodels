@@ -3535,6 +3535,16 @@ class _MulticategoryGEE:
     the model, with one row per observation.
     """
 
+    def __setstate__(self, state):
+        super().__setstate__(state)
+        # Models pickled by statsmodels 0.15 did not store ncut (OrdinalGEE),
+        # and had an offset of zeros if none was given
+        if "ncut" not in state:
+            self.ncut = len(self.endog_values) - 1
+        if self.offset_orig is None and self.offset is not None:
+            self.offset = None
+            self._has_offset = False
+
     def _set_data_orig(self, kwargs):
         if "model_spec" in kwargs:
             # The data of the model are the expanded design. The data of the

@@ -1195,6 +1195,7 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
     )
 
     _fit_log_alpha = True
+    _nonnegative_alpha = True
 
     def __init__(
         self,

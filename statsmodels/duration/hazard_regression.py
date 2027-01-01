@@ -436,6 +436,12 @@ def _exact_terms(linpred, exog, ndeath, order):
 
 class PHSurvivalTime:
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "weights_s" not in state:
+            # pickled by statsmodels 0.15, which had no case weights
+            self.weights_s = [np.ones(len(time)) for time in self.time_s]
+
     def __init__(
         self, time, status, exog, strata=None, entry=None, offset=None, weights=None
     ):
@@ -747,6 +753,8 @@ class PHReg(model.LikelihoodModel):
 
     # inputs with one row for each observation, see Model._row_inputs
     _row_inputs = ("status", "entry", "strata", "offset", "weights")
+    # the value for models pickled by statsmodels 0.15, which lack it
+    weights = None
 
     def __init__(
         self,

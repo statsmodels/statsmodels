@@ -97,7 +97,9 @@ def _exog_is_one_column(model):
     # an earlier version have no _k_exog_cols, and NonlinearLS, which does
     # not call Model.__init__, keeps a 1-d exog.
     if model.exog is None:
-        return model._k_exog_cols == 1
+        # models pickled by statsmodels 0.15 have no _k_exog_cols: 1-d exog
+        # is then one observation
+        return getattr(model, "_k_exog_cols", None) == 1
     return model.exog.ndim == 1 or model.exog.shape[1] == 1
 
 

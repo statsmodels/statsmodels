@@ -321,7 +321,8 @@ def _summary_table(table):
     """
     table = table.copy()
     for col in ("Num DF", "Den DF"):
-        values = table[col].to_numpy()
+        # object columns in results pickled by statsmodels 0.15
+        values = table[col].to_numpy(dtype=np.float64)
         rounded = np.round(values)
         # Some degrees of freedom that are integers, such as the Den DF of the
         # Hotelling-Lawley trace, are computed with a rounding error
