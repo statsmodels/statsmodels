@@ -1,0 +1,4 @@
+- Add :func:`~statsmodels.stats.multicomp.pairwise_tukeyhsd_from_stats`, which
+  computes Tukey HSD or Games-Howell comparisons from the mean, variance and
+  number of observations of each group and returns ``TukeyHSDResults``.
+  :issue:`4570`, :pr:`12854`
