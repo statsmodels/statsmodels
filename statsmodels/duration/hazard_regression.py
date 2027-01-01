@@ -2621,6 +2621,12 @@ class PHRegResults(base.LikelihoodModelResults):
         case weights, the cumulative hazard uses the weighted risk sets, the
         residuals are not multiplied by the case weights, and their sum
         weighted by the case weights is 0.
+
+        .. versionchanged:: 0.16.0
+
+           The cumulative hazard of an observation includes the increment at
+           its own time and accounts for delayed entry. The residuals of a
+           stratum did not add up to 0 before.
         """
         return self.model._martingale_residuals(self.params)
 

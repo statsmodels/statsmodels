@@ -1,0 +1,6 @@
+- ``martingale_residuals`` of the results of ``PHReg`` were wrong, also with
+  the default ``ties="breslow"`` and for data without ties: the cumulative
+  hazard of an observation left out the increment at its own time, and
+  delayed entry was ignored, so that the residuals of a stratum did not add up
+  to 0. They now equal R's ``resid(type="martingale")``. The values change,
+  by 1 or more for some observations. :pr:`10377`
