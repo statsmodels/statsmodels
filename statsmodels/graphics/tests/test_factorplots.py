@@ -403,3 +403,43 @@ def test_interaction_plot_labels_categorical(close_figures):
         pd.Series(response, index=LABEL_INDEX),
     )
     _assert_lines_equal(actual, _lines(x, trace, response))
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("str_x", [False, True])
+@pytest.mark.parametrize("missing", ["response", "x", "x and response"])
+def test_interaction_plot_rows_missing_deprecated(close_figures, missing, str_x):
+    x, trace, response = _interaction_label_data()
+    if str_x:
+        x = np.array([f"x{v}" for v in x])
+    x = pd.Series(x, index=LABEL_INDEX)
+    trace = pd.Series(trace, index=LABEL_INDEX)
+    response = pd.Series(response, index=LABEL_INDEX)
+    keep = np.ones(24, dtype=bool)
+    keep[[1, 5, 6]] = False
+    # a row without x or without the response is not used
+    expected = _lines(x[keep], trace[keep], response[keep])
+    if "x" in missing:
+        x = x[keep]
+    if "response" in missing:
+        response = response[keep]
+    with pytest.warns(FutureWarning, match="with different rows are deprecated"):
+        actual = _lines(x, trace, response)
+    _assert_lines_equal(actual, expected)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_interaction_plot_rows_missing_default_index(close_figures):
+    # The labels of the shorter Series say nothing about which rows it holds
+    x, trace, response = _interaction_label_data()
+    response = pd.Series(response[3:])
+    with pytest.raises(ValueError, match="All arrays must be of the same length"):
+        interaction_plot(pd.Series(x), pd.Series(trace), response)
+    with pytest.raises(ValueError, match="All arrays must be of the same length"):
+        interaction_plot(
+            pd.Series(x, index=LABEL_INDEX),
+            pd.Series(trace, index=LABEL_INDEX),
+            response,
+        )

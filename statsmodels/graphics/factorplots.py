@@ -4,14 +4,49 @@ Authors:    Josef Perktold, Skipper Seabold, Denis A. Engemann
 
 from statsmodels.compat.python import lrange
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
 from statsmodels.graphics import utils
 from statsmodels.graphics.plottools import rainbow
-from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools._validation import array_like, is_default_index, string_like
 from statsmodels.tools._validation.labels import _match_to_first
 from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+
+
+def _align_subsets(x, trace, response):
+    """
+    Match Series that are missing rows of the longest one, which is deprecated
+
+    0.15.0 matched them by label, so this was right for filtered data. Other
+    input is returned unchanged.
+    """
+    series = (x, trace, response)
+    if not all(isinstance(v, pd.Series) and v.index.is_unique for v in series):
+        return series
+    longest = max(series, key=len).index
+    subsets = [v.index for v in series if len(v) < len(longest)]
+    # A default index of a shorter Series need not refer to the same rows
+    if (
+        not subsets
+        or not all(v.index.isin(longest).all() for v in series)
+        or any(is_default_index(index) for index in subsets)
+    ):
+        return series
+    warnings.warn(
+        "x, trace and response with different rows are deprecated and will "
+        "raise a ValueError in statsmodels 0.18. They are matched by label, "
+        "rows without x or trace are dropped and a missing response is NaN. "
+        "Pass Series with the same index.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+    rows = x.index.union(trace.index).union(response.index)
+    rows = rows[rows.isin(x.index) & rows.isin(trace.index)]
+    return tuple(v.reindex(rows) for v in series)
 
 
 def interaction_plot(
@@ -103,6 +138,14 @@ def interaction_plot(
        were in different orders, and raised an unclear ``ValueError`` when
        the indexes had different labels or one was the default index.
 
+    .. deprecated:: 0.16.0
+
+       Series with different rows, all of them rows of the longest one and
+       none of the shorter ones with a default index, are still matched by
+       label and give a ``FutureWarning``. This includes
+       ``response.dropna()``. It will raise a ``ValueError`` in statsmodels
+       0.18.
+
     Examples
     --------
     >>> import numpy as np
@@ -149,6 +192,7 @@ def interaction_plot(
     ax.set_ylabel(ylabel)
     ax.set_xlabel(xlabel)
 
+    x, trace, response = _align_subsets(x, trace, response)
     # The observations are matched by label whatever the option says:
     # pandas aligned them partly by label and partly by position
     trace, response = _match_to_first(
