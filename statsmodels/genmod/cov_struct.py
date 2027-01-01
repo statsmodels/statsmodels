@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 from scipy import linalg as spl
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.stats.correlation_tools import cov_nearest
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, bool_like, string_like
@@ -2273,3 +2274,12 @@ class Equivalence(CovStruct):
         np.fill_diagonal(cmat, cmat.diagonal() / 2)
 
         return cmat, not self.return_cov
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "check_random_state": "statsmodels.tools.rng_qrng:check_random_state",
+    },
+)

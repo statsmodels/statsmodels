@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.tools._validation import array_like, match_by_labels
 from statsmodels.tools.sm_exceptions import (
     ValueWarning,
@@ -752,3 +753,12 @@ def impute_ros(
         output = output["final"].values
 
     return output
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "SpecificationWarning": "statsmodels.tools.sm_exceptions:SpecificationWarning",
+    },
+)

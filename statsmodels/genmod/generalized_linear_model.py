@@ -29,6 +29,7 @@ import numpy as np
 from numpy.linalg import LinAlgError
 import pandas as pd
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base import _prediction_inference as pred
 import statsmodels.base._parameter_inference as pinfer
 from statsmodels.base._prediction_inference import PredictionResultsMean
@@ -2836,6 +2837,11 @@ if _score_test_doc._ds is not None:
             ]
 
 
+# The get_prediction_doc of statsmodels 0.15, deprecated
+_get_prediction_doc = Docstring(pred.get_prediction_glm.__doc__)
+_get_prediction_doc.remove_parameters("pred_kwds")
+
+
 class GLMResults(base.LikelihoodModelResults):
     """
     Class to contain GLM results.
@@ -4198,3 +4204,15 @@ class GLMResultsWrapper(lm.RegressionResultsWrapper):
 
 
 wrap.populate_wrapper(GLMResultsWrapper, GLMResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "get_prediction_doc": (
+            "statsmodels.genmod.generalized_linear_model:_get_prediction_doc",
+            "Use the docstring of GLMResults.get_prediction instead.",
+        ),
+    },
+)

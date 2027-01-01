@@ -5,6 +5,7 @@ import warnings
 import numpy as np
 from scipy.sparse.linalg import spsolve
 
+from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
 from statsmodels.tools._validation import (
     PandasWrapper,
     array_like,
@@ -204,3 +205,15 @@ def _hpfilter_one_sided(x, lamb):
     kfilter["state_cov"] = np.array([[1.0]])
     kfilter.initialize_diffuse()
     return np.array(kfilter.filter().filtered_state[0])
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "SP_LT_2": (
+            "statsmodels.compat.scipy:SP_LT_2",
+            VERSION_FLAG,
+        ),
+    },
+)

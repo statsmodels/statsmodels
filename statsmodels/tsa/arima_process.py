@@ -26,6 +26,7 @@ import warnings
 import numpy as np
 from scipy import linalg, optimize, signal
 
+from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
 from statsmodels.tools._validation import (
     array_like,
     int_like,
@@ -1520,3 +1521,16 @@ class ArmaProcess:
         return arma_generate_sample(
             self.ar, self.ma, nsample, scale, distrvs, axis=axis, burnin=burnin
         )
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "NP_LT_2": (
+            "statsmodels.compat.numpy:_NP_LT_2",
+            VERSION_FLAG,
+        ),
+        "remove_parameters": "statsmodels.tools.docstring:remove_parameters",
+    },
+)

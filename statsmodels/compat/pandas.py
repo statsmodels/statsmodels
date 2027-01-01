@@ -14,6 +14,7 @@ from pandas.tseries import offsets as frequencies
 from pandas.tseries.frequencies import to_offset
 from pandas.util._decorators import deprecate_kwarg as pd_deprecate_kwarg
 
+from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
 from statsmodels.tools.docstring_helpers import Substitution
 
 if TYPE_CHECKING:
@@ -49,6 +50,14 @@ PD_LT_3_1_0 = version < Version("3.0.99")
 PD_LT_3 = version < Version("2.99.99")
 
 data_klasses = (pd.Series, pd.DataFrame)
+
+# Constants of statsmodels 0.15, deprecated, see __getattr__. The minimum
+# version of pandas is newer than each of the flags
+_PD_LT_2 = _PD_LT_2_1_0 = _PD_LT_2_2_0 = False
+_MONTH_END = "ME"
+_QUARTER_END = "QE"
+_YEAR_END = "YE"
+_FUTURE_STACK = {"future_stack": True}
 
 assert_frame_equal = testing.assert_frame_equal
 assert_index_equal = testing.assert_index_equal
@@ -189,6 +198,26 @@ def make_dataframe(generator=None):
     return pd.DataFrame(data)
 
 
+def _to_numpy(po):
+    """
+    The to_numpy of statsmodels 0.15, deprecated
+
+    Parameters
+    ----------
+    po : DataFrame
+        A pandas object.
+
+    Returns
+    -------
+    ndarray
+        The values of `po`.
+    """
+    try:
+        return po.to_numpy()
+    except AttributeError:
+        return po.values
+
+
 def get_cached_func(cached_prop):
     """
     Get the underlying function of a cached property
@@ -312,3 +341,44 @@ def deprecate_kwarg(
             mapping=mapping,
             stacklevel=stacklevel,
         )
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "Appender": "statsmodels.tools.docstring_helpers:Appender",
+        "FUTURE_STACK": (
+            "statsmodels.compat.pandas:_FUTURE_STACK",
+            'Use {"future_stack": True} instead.',
+        ),
+        "MONTH_END": (
+            "statsmodels.compat.pandas:_MONTH_END",
+            'Use the pandas alias "ME" instead.',
+        ),
+        "PD_LT_2": (
+            "statsmodels.compat.pandas:_PD_LT_2",
+            VERSION_FLAG,
+        ),
+        "PD_LT_2_1_0": (
+            "statsmodels.compat.pandas:_PD_LT_2_1_0",
+            VERSION_FLAG,
+        ),
+        "PD_LT_2_2_0": (
+            "statsmodels.compat.pandas:_PD_LT_2_2_0",
+            VERSION_FLAG,
+        ),
+        "QUARTER_END": (
+            "statsmodels.compat.pandas:_QUARTER_END",
+            'Use the pandas alias "QE" instead.',
+        ),
+        "YEAR_END": (
+            "statsmodels.compat.pandas:_YEAR_END",
+            'Use the pandas alias "YE" instead.',
+        ),
+        "to_numpy": (
+            "statsmodels.compat.pandas:_to_numpy",
+            "Use the to_numpy method of the pandas object instead.",
+        ),
+    },
+)

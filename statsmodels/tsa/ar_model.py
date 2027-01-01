@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import gaussian_kde, norm
 
+from statsmodels._deprecated_names import deprecated_getattr
 import statsmodels.base.wrapper as wrap
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import OLS
@@ -2534,3 +2535,15 @@ class AROrderSelectionResults:
     def ar_lags(self) -> list[int] | None:
         """The lags included in the selected model"""
         return self._model.ar_lags
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "to_numpy": (
+            "statsmodels.compat.pandas:_to_numpy",
+            "Use the to_numpy method of the pandas object instead.",
+        ),
+    },
+)

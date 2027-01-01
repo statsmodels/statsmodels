@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 from scipy.special import logsumexp
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.covtype import _warn_unknown_cov_kwds
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
@@ -2852,3 +2853,12 @@ class MarkovSwitchingResultsWrapper(wrap.ResultsWrapper):
 
 
 wrap.populate_wrapper(MarkovSwitchingResultsWrapper, MarkovSwitchingResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "pinv_extended": "statsmodels.tools.tools:pinv_extended",
+    },
+)

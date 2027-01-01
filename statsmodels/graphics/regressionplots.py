@@ -22,6 +22,7 @@ import pandas as pd
 from scipy import stats
 from scipy.stats import chi2
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.genmod.generalized_estimating_equations import GEE
 from statsmodels.genmod.generalized_linear_model import GLM
@@ -1681,3 +1682,19 @@ def added_variable_resids(
     focus_exog_resid = lm_results.resid
 
     return endog_resid, focus_exog_resid
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "wls_prediction_std": (
+            "statsmodels.sandbox.regression.predstd:wls_prediction_std",
+            (
+                "Use `from statsmodels.sandbox.regression.predstd import "
+                "wls_prediction_std` instead. wls_prediction_std is deprecated "
+                "itself; use the get_prediction method of the results."
+            ),
+        ),
+    },
+)

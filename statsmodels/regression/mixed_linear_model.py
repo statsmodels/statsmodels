@@ -161,6 +161,7 @@ from scipy import sparse
 from scipy.optimize import minimize
 from scipy.stats.distributions import norm
 
+from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
 from statsmodels.base._penalties import Penalty
 from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
@@ -4442,3 +4443,15 @@ def _handle_missing(data, groups, formula, re_formula, vc_formula):
     ii = pd.notna(data).all(axis=1) & pd.notna(groups)
 
     return data.loc[ii, :], groups[np.asarray(ii)]
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "SP_LT_2": (
+            "statsmodels.compat.scipy:SP_LT_2",
+            VERSION_FLAG,
+        ),
+    },
+)

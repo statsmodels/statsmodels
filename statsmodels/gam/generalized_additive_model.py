@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 from scipy import optimize
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base._penalized import PenalizedMixin
 from statsmodels.base.data import _match_extra_rows
 from statsmodels.base.optimizer import _basinhopping_rng
@@ -1936,3 +1937,14 @@ def make_augmented_matrix(endog, exog, penalty_matrix, weights):
     w1 = np.concatenate([weights, id1])
 
     return y1, x1, w1
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "PerfectSeparationError": (
+            "statsmodels.tools.sm_exceptions:PerfectSeparationError"
+        ),
+    },
+)

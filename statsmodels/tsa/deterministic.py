@@ -15,6 +15,11 @@ import numpy as np
 import pandas as pd
 from scipy.linalg import qr
 
+from statsmodels._deprecated_names import (
+    NO_PUBLIC_VALIDATION,
+    VERSION_FLAG,
+    deprecated_getattr,
+)
 from statsmodels.iolib.summary import d_or_f
 from statsmodels.tools._validation import (
     bool_like,
@@ -1774,3 +1779,23 @@ when producing out-of-sample forecasts.
             additional_terms=self._additional_terms,
             drop=self._drop,
         )
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "PD_LT_2_2_0": (
+            "statsmodels.compat.pandas:_PD_LT_2_2_0",
+            VERSION_FLAG,
+        ),
+        "required_int_like": (
+            "statsmodels.tools._validation.validation:required_int_like",
+            NO_PUBLIC_VALIDATION,
+        ),
+        "to_numpy": (
+            "statsmodels.compat.pandas:_to_numpy",
+            "Use the to_numpy method of the pandas object instead.",
+        ),
+    },
+)
