@@ -31,7 +31,11 @@ from statsmodels.tsa.vector_ar.hypothesis_test_results import (
     WhitenessTestResults,
 )
 import statsmodels.tsa.vector_ar.plotting as plot
-from statsmodels.tsa.vector_ar.util import get_index, seasonal_dummies
+from statsmodels.tsa.vector_ar.util import (
+    _causing_bool_to_int,
+    get_index,
+    seasonal_dummies,
+)
 from statsmodels.tsa.vector_ar.var_model import (
     VAR,
     LagOrderResults,
@@ -2405,8 +2409,14 @@ class VECMResults:
             .. versionchanged:: 0.16.0
 
                A 0-d integer array is an index, as an int is, in `caused`
-               and `causing`. It raised a TypeError. A bool is not an index
-               and raises a TypeError: True was the variable with index 1.
+               and `causing`. It raised a TypeError. A bool in `caused` or a
+               NumPy bool raises a TypeError.
+
+            .. deprecated:: 0.16.0
+
+               True and False in `causing`, which are the variables with
+               index 1 and 0, emit a ``FutureWarning`` and will raise a
+               ``TypeError`` in statsmodels 0.18.
         causing : int or str or sequence of int or str or None, optional
             If int or str, test whether the variable specified via this index
             (int) or name (str) is Granger-causing the variable(s) specified by
@@ -2452,6 +2462,7 @@ class VECMResults:
 
         if causing is not None:
 
+            causing = _causing_bool_to_int(causing)
             if isinstance(causing, str) or is_int_like(causing, strict=True):
                 causing = [causing]
             if not np.iterable(causing) or not all(
