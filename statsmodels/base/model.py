@@ -23,6 +23,7 @@ from statsmodels.formula._manager import (
 from statsmodels.stats.contrast import (
     ContrastResults,
     WaldTestResults,
+    _apply_flat,
     _get_formula_param_offset,
     t_test_pairwise,
 )
@@ -2267,7 +2268,7 @@ class LikelihoodModelResults(Results):
         else:  # if r_matrix is None and column is None:
             return cov_p
 
-    def t_test(self, r_matrix, cov_p=None, use_t=None):
+    def t_test(self, r_matrix, cov_p=None, use_t=None, *, flat=None):
         """
         Compute a t-test for each linear hypothesis of the form Rb = q
 
@@ -2296,14 +2297,25 @@ class LikelihoodModelResults(Results):
             is True, then the p-values are based on the t distribution. If
             use_t is False, then the p-values are based on the normal
             distribution.
+        flat : bool, optional
+            The shapes of ``sd``, ``tvalue``, ``statistic`` and ``pvalue`` for
+            a single restriction. If True, they are 1-d arrays of shape (1,),
+            as ``effect``. If False, ``sd``, ``tvalue`` and ``statistic`` have
+            shape (1, 1) and ``pvalue`` is a 0-d array. None, the default,
+            gives the same shapes as False with a ``FutureWarning``. With
+            several restrictions, `flat` has no effect.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
         ContrastResults
             The results for the test are attributes of this results instance.
             The available results have the same elements as the parameter table
-            in `summary()`. ``effect``, ``sd``, ``tvalue``, ``statistic`` and
-            ``pvalue`` are 1-d arrays with one element for each restriction.
+            in `summary()`. With several restrictions, ``effect``, ``sd``,
+            ``tvalue``, ``statistic`` and ``pvalue`` are 1-d arrays with one
+            element for each restriction. With one restriction, their shapes
+            depend on `flat`.
 
         See Also
         --------
@@ -2313,19 +2325,12 @@ class LikelihoodModelResults(Results):
 
         Notes
         -----
-        .. versionchanged:: 0.16.0
-
-           With a single restriction, ``sd``, ``tvalue``, ``statistic`` and
-           ``pvalue`` have shape (1,), like ``effect``. Before, ``pvalue`` was
-           a 0-d array and the others had shape (1, 1).
-
         .. deprecated:: 0.16.0
 
-           With a single restriction, using these arrays as before, by
-           indexing with ``[0, 0]`` or ``[0][0]``, with ``float`` or with a
-           format specification, gives the number with a ``FutureWarning``
-           and will raise in statsmodels 0.18. Use the element, as in
-           ``tvalue[0]``.
+           With a single restriction, the shapes (1, 1) of ``sd``, ``tvalue``
+           and ``statistic`` and the 0-d ``pvalue`` are deprecated. In
+           statsmodels 0.18 these will be 1-d arrays of shape (1,), which
+           ``flat=True`` returns now.
 
         Examples
         --------
@@ -2342,7 +2347,7 @@ class LikelihoodModelResults(Results):
         r tests that the coefficients on the 5th and 6th independent
         variable are the same.
 
-        >>> T_test = results.t_test(r)
+        >>> T_test = results.t_test(r, flat=True)
         >>> print(T_test)
                                      Test for Constraints
         ==============================================================================
@@ -2378,6 +2383,7 @@ class LikelihoodModelResults(Results):
         ==============================================================================
         """
         use_t = bool_like(use_t, "use_t", strict=True, optional=True)
+        flat = bool_like(flat, "flat", strict=True, optional=True)
         names = _constraint_names(self)
         mgr = FormulaManager()
         lc = mgr.get_linear_constraints(
@@ -2428,7 +2434,9 @@ class LikelihoodModelResults(Results):
                 sd=_sd,
                 distribution="norm",
             )
-        return res._one_restriction()
+        if num_ttests == 1:
+            res = _apply_flat(res, flat, "t_test")
+        return res
 
     def f_test(self, r_matrix, cov_p=None, invcov=None):
         """
@@ -2551,6 +2559,8 @@ class LikelihoodModelResults(Results):
         use_f=None,
         df_constraints=None,
         scalar=True,
+        *,
+        flat=None,
     ):
         """
         Compute a Wald-test for a joint linear hypothesis
@@ -2589,8 +2599,16 @@ class LikelihoodModelResults(Results):
             constraints is determined from r_matrix.
         scalar : bool, optional
             Flag indicating whether the Wald test statistic and its p-value
-            should be returned as floats (the default) or as arrays of shape
-            (1,).
+            should be returned as floats (the default) or as arrays, see
+            `flat`.
+        flat : bool, optional
+            The shapes of the statistic and the p-value with ``scalar=False``.
+            If True, they are 1-d arrays of shape (1,). If False, the
+            statistic has shape (1, 1) and the p-value is a 0-d array. None,
+            the default, gives the same shapes as False with a
+            ``FutureWarning``. With ``scalar=True``, `flat` has no effect.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -2621,19 +2639,18 @@ class LikelihoodModelResults(Results):
 
         .. versionchanged:: 0.16.0
 
-           With ``scalar=False``, the statistic and the p-value have shape
-           (1,). Before, the statistic had shape (1, 1) and the p-value was a
-           0-d array. With ``scalar=True``, the p-value is a Python float
-           instead of a NumPy scalar.
+           With ``scalar=True``, the p-value is a Python float instead of a
+           NumPy scalar.
 
         .. deprecated:: 0.16.0
 
-           With ``scalar=False``, using the two arrays as before, by indexing
-           with ``[0, 0]`` or with ``float``, gives the number with a
-           ``FutureWarning`` and will raise in statsmodels 0.18.
+           With ``scalar=False``, the shape (1, 1) of the statistic and the
+           0-d p-value are deprecated. In statsmodels 0.18 both will be 1-d
+           arrays of shape (1,), which ``flat=True`` returns now.
         """
         use_f = bool_like(use_f, "use_f", strict=True, optional=True)
         scalar = bool_like(scalar, "scalar", strict=True)
+        flat = bool_like(flat, "flat", strict=True, optional=True)
         if use_f is None:
             # switch to use_t false if undefined
             use_f = hasattr(self, "use_t") and self.use_t
@@ -2719,7 +2736,9 @@ class LikelihoodModelResults(Results):
             res = ContrastResults(
                 chi2=F, df_denom=J, statistic=F, distribution="chi2", dist_args=(J,)
             )
-        return res._one_restriction()
+        if not scalar:
+            res = _apply_flat(res, flat, "wald_test")
+        return res
 
     def wald_test_terms(
         self, skip_single=False, extra_constraints=None, combine_terms=None, scalar=True
@@ -2898,7 +2917,8 @@ class LikelihoodModelResults(Results):
         res_wald = []
         index = []
         for name, constraint in constraints + combined_constraints + extra_constraints:
-            wt = result.wald_test(constraint, scalar=scalar)
+            # flat only matters for scalar=False: the shapes of 0.15
+            wt = result.wald_test(constraint, scalar=scalar, flat=False)
             # Use rank-adjusted df from wald_test instead of
             # constraint.shape[0] which ignores rank deficiency.
             if use_t:
