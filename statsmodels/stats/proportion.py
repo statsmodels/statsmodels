@@ -450,7 +450,8 @@ def proportion_confint(
         # other methods give nan
         defined = (
             method[:4] == "jeff"
-            or method == "agresti_coull"
+            # at alpha=1 agresti_coull is 0/0 without data
+            or (method == "agresti_coull" and np.all(np.not_equal(alpha, 1)))
             or (method == "binom_test" and two_sided)
         )
         if not defined and np.all(empty):
@@ -2072,21 +2073,6 @@ def power_ztost_prop(
         np.greater_equal(nobs, 0) | nobs_nan
     ):
         raise ValueError(f"nobs must be positive, got {nobs}")
-    if (
-        np.any(margin_nan)
-        or np.any(nobs_nan)
-        or np.any(empty)
-        or np.any(np.equal(low, upp))
-        or np.any(np.equal(alpha, 0) | np.equal(alpha, 1))
-    ):
-        warnings.warn(
-            "low equal to upp, alpha equal to 0 or 1, and nobs=0 or nan "
-            "elements of low, upp or nobs are deprecated and will raise a "
-            "ValueError in statsmodels 0.18. The power is 0 for low equal to "
-            "upp, 0 or 1 at alpha 0 or 1, and nan for nobs=0 and nan elements.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
     if p_alt is not None and (
         np.any(np.asarray(p_alt) < 0) or np.any(np.asarray(p_alt) > 1)
     ):
@@ -2120,6 +2106,33 @@ def power_ztost_prop(
             nobs=nobs,
             continuity=continuity,
             critval_continuity=critval_continuity,
+        )
+    alpha_end = np.equal(alpha, 0) | np.equal(alpha, 1)
+    # a limit of 0 or 1 has no variance, and inf * 0 is nan
+    undefined = alpha_end & np.isnan(power) & ~(margin_nan | nobs_nan | empty)
+    if np.any(undefined):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    # a continuity correction can give power to an empty equivalence region
+    equal = np.equal(low, upp) & np.less(alpha, 0.5) & ~(nobs_nan | empty)
+    if np.any(equal & (power > _ROUNDING_TOL)):
+        raise ValueError(
+            f"the equivalence interval must satisfy low < upp, got low={low}, "
+            f"upp={upp}"
+        )
+    if (
+        np.any(margin_nan)
+        or np.any(nobs_nan)
+        or np.any(empty)
+        or np.any(np.equal(low, upp))
+        or np.any(alpha_end)
+    ):
+        warnings.warn(
+            "low equal to upp, alpha equal to 0 or 1, and nobs=0 or nan "
+            "elements of low, upp or nobs are deprecated and will raise a "
+            "ValueError in statsmodels 0.18. The power is 0 for low equal to "
+            "upp, 0 or 1 at alpha 0 or 1, and nan for nobs=0 and nan elements.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     if np.any(empty):
         power = np.where(empty, np.nan, power)
@@ -2497,8 +2510,20 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
     if upp_is_one:
         stat = np.full_like(tt2[0], -np.inf, dtype=float)[()]
         tt2 = (stat, np.zeros_like(tt2[1])[()])
+    pvalue = np.maximum(tt1[1], tt2[1])
+    # a deprecated limit must not go with a nan p-value, e.g., 0/0 for count=0
+    # at a limit of 0
+    deprecated = upp_is_one or np.any(
+        np.equal(low, upp) | np.less(low, 0) | np.greater(upp, 1)
+    )
+    missing = _isnan(low) | _isnan(upp) | _isnan(count) | _isnan(nobs)
+    if deprecated and np.any(np.isnan(pvalue) & ~missing):
+        raise ValueError(
+            "the test is undefined, the equivalence interval must satisfy "
+            f"0 <= low < upp <= 1, got low={low}, upp={upp}"
+        )
     return (
-        np.maximum(tt1[1], tt2[1]),
+        pvalue,
         tt1,
         tt2,
     )

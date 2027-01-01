@@ -5668,3 +5668,44 @@ def test_power_proportions_2indep_alpha_limits_deprecated(alpha):
         power_proportions_2indep, 0.2, 0.5, 100, alpha=alpha, match="alpha equal"
     )
     assert_allclose(res.power, alpha, atol=1e-12)
+
+
+@pytest.mark.parametrize("alpha", [0, 1])
+@pytest.mark.parametrize("low, upp", [(0.0, 0.5), (0.5, 1.0), (0.0, 1.0)])
+@pytest.mark.parametrize("dist", ["norm", "binom"])
+def test_power_ztost_prop_alpha_limits_no_variance_raises(alpha, low, upp, dist):
+    # the power would be nan, no warning may go with it
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        with pytest.raises(ValueError, match="alpha must be in the range"):
+            smprop.power_ztost_prop(low, upp, 100, 0.25, alpha=alpha, dist=dist)
+
+
+def test_proportion_confint_agresti_coull_no_data_alpha_one_raises():
+    with pytest.raises(ValueError):
+        proportion_confint(0, 0, alpha=1, method="agresti_coull")
+
+
+def test_power_ztost_prop_equal_limits_continuity_raises():
+    # the exact power is 0, no warning may go with a positive value
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        with pytest.raises(ValueError, match="low < upp"):
+            smprop.power_ztost_prop(0.5, 0.5, 1, 0.5, continuity=3)
+
+
+@pytest.mark.parametrize(
+    "count, low, upp, prop_var",
+    [
+        (0, -0.1, 0.0, "sample"),
+        (0, 0.0, 0.0, "limits"),
+        (0, 0.0, 1.0, "limits"),
+        (50, 1.0, 1.1, "sample"),
+    ],
+)
+def test_proportions_ztost_deprecated_limits_nan_raises(count, low, upp, prop_var):
+    # the p-value would be nan
+    with pytest.raises(ValueError, match="the test is undefined"):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
+            smprop.proportions_ztost(count, 50, low, upp, prop_var=prop_var)
