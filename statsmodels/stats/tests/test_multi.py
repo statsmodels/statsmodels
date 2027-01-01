@@ -674,6 +674,31 @@ def test_fdr_twostage_iterated(maxiter, method):
     assert_allclose(res[1], pvals_corr, rtol=1e-12)
 
 
+@pytest.mark.parametrize("maxiter", [-1, None, True, 2, 3])
+@pytest.mark.parametrize("method, fact", [("bky", 1.05), ("bh", 1.0)])
+def test_fdr_twostage_iterated_all_rejected(method, fact, maxiter):
+    # The first stage rejects 19 hypotheses, so that one true hypothesis is
+    # estimated, and the second stage rejects all 20. The iteration ran one
+    # more stage, without true hypotheses, and all corrected p-values were 0.
+    pvals = np.r_[np.linspace(1e-5, 2e-3, 19), 0.6]
+    alpha = 0.05
+    reject, pvals_corr, m0, alpha_stages = fdrcorrection_twostage(
+        pvals, alpha=alpha, method=method, maxiter=maxiter
+    )
+    assert reject.all()
+    assert m0 == 0
+    alpha_prime = alpha / fact
+    assert_allclose(alpha_stages, [alpha_prime, alpha_prime * 20], rtol=1e-12)
+    # R: p.adjust(p, "BH") * 1 / 20 for the first, 19th and 20th p-value,
+    # the same as multtest::mt.rawp2adjp(p, proc="TSBH", alpha=0.05).
+    # "bky" has the additional factor 1 + alpha.
+    expected = np.array([1e-5, 1.052631578947e-4, 0.03]) * fact
+    assert_allclose(pvals_corr[[0, 18, 19]], expected, rtol=1e-10)
+    res = multipletests(pvals, alpha=alpha, method=f"fdr_ts{method}", maxiter=maxiter)
+    assert res[0].all()
+    assert_allclose(res[1], pvals_corr, rtol=1e-12)
+
+
 def test_fdr_twostage_iter_removed():
     with pytest.raises(TypeError, match="iter keyword is not longer allowed"):
         fdrcorrection_twostage(np.array([0.01, 0.2]), iter=True)
