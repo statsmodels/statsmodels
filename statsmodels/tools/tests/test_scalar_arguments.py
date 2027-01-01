@@ -56,7 +56,8 @@ FLOAT_CASES = [
     ("regression get_prediction.conf_int", lambda v: OLS_RES.get_prediction(X[:3]).conf_int(alpha=v), 0.1, RANGE),
     ("glm get_prediction.conf_int", lambda v: GLM_RES.get_prediction(X[:3]).conf_int(alpha=v), 0.1, RANGE),
     ("glm get_prediction.conf_int delta", lambda v: GLM_RES.get_prediction(X[:3]).conf_int(method="delta", alpha=v), 0.1, RANGE),
-    ("t_test.conf_int", lambda v: OLS_RES.t_test("x1 = 0").conf_int(alpha=v), 0.1, RANGE),
+    # 0 and 1 warn, see test_contrast.py
+    ("t_test.conf_int", lambda v: OLS_RES.t_test("x1 = 0").conf_int(alpha=v), 0.1, [NAN, -0.1, 1.5]),
     ("combine_effects", lambda v: combine_effects(np.array([0.1, 0.2, 0.3]), np.array([0.01, 0.02, 0.03]), alpha=v), 0.1, RANGE),
     ("multipletests", lambda v: multipletests(PVALS, alpha=v), 0.1, RANGE),
     ("fdrcorrection", lambda v: fdrcorrection(PVALS, alpha=v), 0.1, [NAN, 0.0, -0.1, 1.5]),
@@ -96,6 +97,8 @@ INT_IDS = [c[0] for c in INT_CASES]
 ALL_BAD_TYPES = ("array", "list", "str", "None")
 NOT_BAD = {
     "GLM.fit scale": ("str", "None"),
+    # an array of levels warns, see test_contrast.py
+    "t_test.conf_int": ("array",),
     # an array raises ValueError in the truth test that selects the default
     "proportions_ztest prop_var": ("array", "None"),
     "KDEUnivariate.fit bw": ("str",),

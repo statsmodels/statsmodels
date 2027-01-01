@@ -653,7 +653,7 @@ def _check_expected_shape(observed, expected, names, axis):
         if (
             observed.ndim == expected.ndim == 2
             and observed.shape[1 - axis] == 1
-            and observed.shape[axis] == expected.shape[axis]
+            and observed.shape[axis] == expected.shape[axis] > 1
         ):
             warnings.warn(
                 f"{names[1]} with more than one series for a single series in "

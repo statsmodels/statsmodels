@@ -919,8 +919,8 @@ PROBS = np.array([1020.0, 690, 510, 420, 360]) / 3000
         (np.array([3.0, 7, 12]), np.array([[7.0], [8.0], [7.0]])),
         (np.array([3.0, 7, 12]), np.array([[7.0, 8.0, 7.0]])),
         (FREQ[:, None], 3000 * PROBS),
-        # more than one bin in the columns of f_obs
-        (np.column_stack([FREQ, FREQ])[:, :1].T, 3000 * np.ones((2, 1))),
+        # a single bin in f_obs against two in f_exp
+        (FREQ[None, :], 3000 * np.ones((2, 1))),
     ],
 )
 def test_chisquare_f_exp_adds_samples(f_obs, f_exp):
@@ -929,6 +929,12 @@ def test_chisquare_f_exp_adds_samples(f_obs, f_exp):
     msg = "f_exp with shape .* does not broadcast to the shape"
     with pytest.raises(ValueError, match=msg):
         chisquare(f_obs, f_exp)
+
+
+def test_chisquare_single_bin_adds_series_raises():
+    # one bin has no degrees of freedom, the p-values would be nan
+    with pytest.raises(ValueError, match="does not broadcast"):
+        chisquare(np.array([[3.0]]), np.array([[3.0, 4.0]]))
 
 
 def test_chisquare_f_exp_broadcast():
