@@ -31,6 +31,7 @@ from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
+    is_bool_like,
     string_like,
 )
 from statsmodels.tools.sm_exceptions import (
@@ -350,7 +351,16 @@ class TheilGLS(GLS):
             r_matrix = array_like(r_matrix, "r_matrix", maxdim=2, allow_complex=False)
             r_matrix = np.atleast_2d(r_matrix)
         k_constraints = r_matrix.shape[0]
-        if r_matrix.shape[1] != k_exog or k_constraints == 0:
+        if k_constraints == 0 and r_matrix.shape[1] == k_exog and self._is_sandbox:
+            warnings.warn(
+                "TheilGLS without any restriction, an r_matrix without rows, is "
+                "deprecated and will raise a ValueError in statsmodels 0.18. The "
+                "estimate is that of GLS. Use statsmodels.regression.linear_model."
+                "GLS for a model without restrictions.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+        elif r_matrix.shape[1] != k_exog or k_constraints == 0:
             raise ValueError(
                 "r_matrix must have at least one row and one column for each "
                 f"column of exog ({k_exog}), but it has shape {r_matrix.shape}."
@@ -411,6 +421,44 @@ class TheilGLS(GLS):
         self._prior_root = self._get_prior_root(sigma_prior)
         self._init_keys.extend(["r_matrix", "q_matrix", "sigma_prior"])
 
+    @property
+    def _is_sandbox(self):
+        # statsmodels.sandbox.regression.penalized.TheilGLS and its subclasses,
+        # which accepted in statsmodels 0.15 some inputs that raise here
+        return any(
+            cls.__module__ == "statsmodels.sandbox.regression.penalized"
+            for cls in type(self).__mro__
+        )
+
+    def _label_positions(self, labels, names, what, of_what, by_position=True):
+        """
+        As the function `_label_positions`
+
+        The deprecated sandbox TheilGLS uses labels by position, with a
+        FutureWarning, if none of them is the name of a restriction or of a
+        regressor. `by_position` False turns this off.
+        """
+        try:
+            return _label_positions(labels, names, what, of_what)
+        except ValueError:
+            known = {str(name).casefold() for name in (*names, *self.exog_names)}
+            if not (
+                by_position
+                and self._is_sandbox
+                # 0, 1, ..., n - 1 in another order asks for a reordering
+                and set(labels) != set(range(len(labels)))
+                and known.isdisjoint(str(label).casefold() for label in labels)
+            ):
+                raise
+        warnings.warn(
+            f"Labels of {what} that are not {of_what} are deprecated and will "
+            "raise a ValueError in statsmodels 0.18. The values are used by "
+            f"position. Pass an array, or label the values with {of_what}.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return None
+
     def _match_labels(self, r_matrix):
         """
         Match the labels of a pandas `r_matrix` to the regressors
@@ -421,13 +469,13 @@ class TheilGLS(GLS):
         """
         if isinstance(r_matrix, pd.Series):
             # a single restriction, with one value for each regressor
-            pos = _label_positions(
+            pos = self._label_positions(
                 r_matrix.index, self.exog_names, "r_matrix", "the names of exog"
             )
             return r_matrix if pos is None else r_matrix.iloc[pos]
         if not isinstance(r_matrix, pd.DataFrame):
             return r_matrix
-        pos = _label_positions(
+        pos = self._label_positions(
             r_matrix.columns,
             self.exog_names,
             "the columns of r_matrix",
@@ -435,8 +483,7 @@ class TheilGLS(GLS):
         )
         return r_matrix if pos is None else r_matrix.iloc[:, pos]
 
-    @staticmethod
-    def _match_restriction_labels(value, name, restriction_labels, labels_of):
+    def _match_restriction_labels(self, value, name, restriction_labels, labels_of):
         """
         Match the labels of a pandas `q_matrix` or `sigma_prior` to the
         restrictions
@@ -448,11 +495,23 @@ class TheilGLS(GLS):
         values are returned unchanged.
         """
         if isinstance(value, pd.DataFrame) and name == "sigma_prior":
-            pos = _label_positions(
-                value.index, restriction_labels, f"the index of {name}", labels_of
+            # labels are only used by position if the rows and columns agree
+            agree = value.index.equals(value.columns) or any(
+                isinstance(axis, pd.RangeIndex) for axis in value.axes
             )
-            pos_columns = _label_positions(
-                value.columns, restriction_labels, f"the columns of {name}", labels_of
+            pos = self._label_positions(
+                value.index,
+                restriction_labels,
+                f"the index of {name}",
+                labels_of,
+                by_position=agree,
+            )
+            pos_columns = self._label_positions(
+                value.columns,
+                restriction_labels,
+                f"the columns of {name}",
+                labels_of,
+                by_position=agree,
             )
             same_order = (pos is None and pos_columns is None) or (
                 pos is not None
@@ -470,7 +529,7 @@ class TheilGLS(GLS):
         if isinstance(value, pd.Series) or (
             isinstance(value, pd.DataFrame) and value.shape[1] == 1
         ):
-            pos = _label_positions(
+            pos = self._label_positions(
                 value.index, restriction_labels, f"the index of {name}", labels_of
             )
             return value if pos is None else value.iloc[pos]
@@ -569,6 +628,20 @@ class TheilGLS(GLS):
         scale = float_like(scale, "scale", optional=True)
         if scale is not None and not (np.isfinite(scale) and scale > 0):
             raise ValueError("scale must be finite and positive")
+        # the integers 0 and 1, which the deprecated sandbox TheilGLS accepted
+        if (
+            self._is_sandbox
+            and is_bool_like(use_t)
+            and not is_bool_like(use_t, strict=True)
+        ):
+            warnings.warn(
+                f"use_t={use_t} is deprecated and will raise a TypeError in "
+                f"statsmodels 0.18. It is used as {bool(use_t)}. Pass "
+                f"use_t={bool(use_t)} instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            use_t = bool(use_t)
         use_t = bool_like(use_t, "use_t", optional=True, strict=True)
 
         unrestricted = self._fit_unrestricted()
@@ -911,7 +984,9 @@ class TheilGLSResults(RegressionResults):
         cov_diff += model.sigma_prior
         cov_inv = np.linalg.pinv(cov_diff, hermitian=True)
         statistic = self.pen_weight * diff @ cov_inv @ diff
-        df = int(np.linalg.matrix_rank(model.sigma_prior))
+        # NumPy 2.0 cannot compute the rank of the empty sigma_prior of the
+        # deprecated sandbox TheilGLS without restrictions
+        df = int(np.linalg.matrix_rank(model.sigma_prior)) if model.k_constraints else 0
         pvalue = stats.chi2.sf(statistic, df)
         return CompatibilityTestResult(float(statistic), float(pvalue), df)
 
