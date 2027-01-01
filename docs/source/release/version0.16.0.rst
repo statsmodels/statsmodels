@@ -1673,10 +1673,9 @@ Confidence level and significance
   :pr:`10397`, :pr:`10399`, :pr:`10379`, :pr:`10413`, :pr:`10384`,
   :pr:`10415`, :pr:`10333`, :pr:`10390`, :pr:`10338`, :pr:`10310`,
   :pr:`10410`
-  An ``alpha`` of 0 or 1 is still accepted by ``tukeyhsd``, the ``Table2x2``
-  confidence intervals and ``conf_int`` of the contrast results where the
-  limits are defined, with a ``FutureWarning``, and will raise in statsmodels
-  0.18.
+  An ``alpha`` of 0 or 1 is still accepted by ``tukeyhsd`` and the
+  ``Table2x2`` confidence intervals where the limits are defined, with a
+  ``FutureWarning``, and will raise in statsmodels 0.18.
 - The power functions and classes of ``statsmodels.stats.power``
   (``TTestPower``, ``TTestIndPower``, ``NormalIndPower``, ``FTestPower``,
   ``FTestPowerF2``, ``FTestAnovaPower``, ``ttest_power``, ``normal_power``,
@@ -1688,9 +1687,6 @@ Confidence level and significance
   and ``samplesize_proportions_2indep_onetail`` checks ``alpha`` and
   ``power``. :pr:`10393`, :pr:`10447`, :pr:`10386`, :pr:`10385`,
   :pr:`10388`
-  ``nobs=0`` and an ``alpha`` of 0 or 1 of ``chisquare_power`` give a
-  ``FutureWarning`` where the power is defined, and will raise in statsmodels
-  0.18.
 
 Counts, sample sizes, weights and probabilities
 -----------------------------------------------

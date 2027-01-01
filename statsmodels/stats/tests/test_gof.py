@@ -1051,26 +1051,6 @@ def test_one_series_several_expected_warns(func):
     assert_allclose(np.ravel(pval), [r[1] for r in ref], rtol=1e-12)
 
 
-class _OnlyCdf:
-    # the support in the attributes a and b, and no support or ppf method
-    a, b = 0, np.inf
-
-    def cdf(self, k, mu):
-        return stats.poisson.cdf(k, mu)
-
-
-def test_gof_binning_discrete_without_support_warns():
-    rng = np.random.default_rng(33)
-    sample = rng.poisson(3, 200)
-    expected = gof_binning_discrete(sample, stats.poisson, (3,))
-    with pytest.warns(FutureWarning, match="without a support method"):
-        result = gof_binning_discrete(sample, _OnlyCdf(), (3,))
-    assert_equal(result[0], expected[0])
-    assert_allclose(result[1], expected[1], rtol=1e-13)
-    # poisson has the support 0, 1, ..., and the lower edge is a
-    assert_allclose(result[2], expected[2], rtol=1e-13)
-
-
 @pytest.mark.parametrize("nsupp", [7.5, np.float64(1.5), np.float32(12.5)])
 def test_gof_binning_discrete_non_integer_nsupp_warns(nsupp):
     rng = np.random.default_rng(33)
@@ -1096,41 +1076,3 @@ def test_gof_binning_discrete_non_integer_nsupp_warns(nsupp):
 def test_gof_binning_discrete_non_integer_nsupp_raises(nsupp):
     with pytest.raises(TypeError, match="nsupp"):
         gof_binning_discrete(np.arange(10), stats.randint, (0, 10), nsupp=nsupp)
-
-
-def test_chisquare_power_nobs_zero_warns():
-    nobs = np.array([0, 50, 100])
-    with pytest.warns(FutureWarning, match="nobs=0 is deprecated"):
-        power = chisquare_power(0.3, nobs, 4, alpha=0.1)
-    # without observations the test rejects with probability alpha
-    expected = np.r_[0.1, chisquare_power(0.3, nobs[1:], 4, alpha=0.1)]
-    assert_allclose(power, expected, rtol=1e-12)
-
-
-@pytest.mark.parametrize("alpha", [0, 1, [0, 0.05, 1]])
-def test_chisquare_power_alpha_end_points_warns(alpha):
-    with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
-        power = chisquare_power(0.3, 100, 4, alpha=alpha)
-    # a test of level 0 never rejects and one of level 1 always does
-    inner = chisquare_power(0.3, 100, 4, alpha=0.05)
-    expected = [inner if a == 0.05 else a for a in np.atleast_1d(alpha)]
-    assert_allclose(np.atleast_1d(power), expected, rtol=1e-12)
-
-
-@pytest.mark.parametrize(
-    "kwds, match",
-    [
-        # no degrees of freedom, or a nan or inf argument: nan power
-        ({"nobs": 0, "n_bins": 1}, "nobs must be positive"),
-        ({"nobs": [0, 50], "n_bins": 4, "ddof": 3}, "nobs must be positive"),
-        ({"nobs": 0, "effect_size": np.inf}, "nobs must be positive"),
-        ({"nobs": 0, "effect_size": [0.3, np.nan]}, "nobs must be positive"),
-        ({"alpha": 0, "n_bins": 1}, "alpha must be in the range"),
-        ({"alpha": 1, "effect_size": np.nan}, "alpha must be in the range"),
-        ({"alpha": 0, "effect_size": np.nan}, "alpha must be in the range"),
-    ],
-)
-def test_chisquare_power_limits_undefined_raises(kwds, match):
-    kwds = {"effect_size": 0.3, "nobs": 100, "n_bins": 4} | kwds
-    with pytest.raises(ValueError, match=match):
-        chisquare_power(**kwds)

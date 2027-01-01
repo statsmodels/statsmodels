@@ -145,8 +145,9 @@ class ContrastResults:
 
             .. deprecated:: 0.16.0
 
-               0 and 1, and a 1-d array of several `alpha` values, give a
-               ``FutureWarning``. They will raise in statsmodels 0.18.
+               A 1-d array of several `alpha` values gives a
+               ``FutureWarning`` and will raise a ``TypeError`` in statsmodels
+               0.18. `summary` and `summary_frame` do not accept it.
 
         Returns
         -------
@@ -160,6 +161,11 @@ class ContrastResults:
             and alpha.size > 1
             and alpha.dtype.kind == "f"
             and np.all((alpha > 0) & (alpha < 1))
+            # one interval per level, and no nan limits, as with df_denom=0
+            and np.ndim(self.effect) == 1
+            and len(self.effect) in (1, alpha.size)
+            and np.all(np.isfinite(self.effect) & np.isfinite(self.sd))
+            and np.all(np.isfinite(self.dist.ppf(alpha / 2, *self.dist_args)))
         ):
             warnings.warn(
                 "An array of alpha values is deprecated and will raise a "
@@ -172,20 +178,7 @@ class ContrastResults:
         else:
             alpha = float_like(alpha, "alpha")
             if not 0 < alpha < 1:
-                # the limits are nan without a positive standard error
-                sd = np.asarray(self.sd) if self.effect is not None else np.nan
-                if alpha not in (0, 1) or not np.all((sd > 0) & (sd < np.inf)):
-                    raise ValueError(
-                        f"alpha must be in the range (0, 1), got {alpha}"
-                    )
-                warnings.warn(
-                    f"alpha={alpha} is deprecated and will raise a ValueError "
-                    "in statsmodels 0.18. The limiting intervals are returned, "
-                    "the real line for 0 and the effect for 1. Pass alpha in "
-                    "(0, 1).",
-                    FutureWarning,
-                    stacklevel=_stacklevel_outside_statsmodels(),
-                )
+                raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
         if self.effect is not None:
             # confidence intervals
@@ -249,7 +242,8 @@ class ContrastResults:
                     self.sd,
                     self.statistic,
                     pvalues,
-                    self.conf_int(alpha),
+                    # one level only, the table has one pair of limits
+                    self.conf_int(float_like(alpha, "alpha")),
                 ),
                 xname=xname,
                 use_t=use_t,
@@ -300,7 +294,7 @@ class ContrastResults:
                     self.sd,
                     self.statistic,
                     self.pvalue,
-                    self.conf_int(alpha),
+                    self.conf_int(float_like(alpha, "alpha")),
                 ),
                 xname=xname,
                 use_t=use_t,

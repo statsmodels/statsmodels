@@ -2062,6 +2062,13 @@ def test_table2x2_confint_alpha_end_points_degenerate_raises():
         t2.riskratio_confint(alpha=0)
 
 
+@pytest.mark.parametrize("alpha", [True, False])
+def test_table2x2_confint_alpha_bool_raises(alpha):
+    t2 = ctab.Table2x2(np.array([[10.0, 5.0], [8.0, 12.0]]))
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        t2.oddsratio_confint(alpha=alpha)
+
+
 @pytest.mark.parametrize("exact", [True, False])
 @pytest.mark.parametrize("diagonal", [(0,), (1,), (0, 1)])
 def test_mcnemar_nan_diagonal_warns(diagonal, exact):

@@ -56,8 +56,7 @@ FLOAT_CASES = [
     ("regression get_prediction.conf_int", lambda v: OLS_RES.get_prediction(X[:3]).conf_int(alpha=v), 0.1, RANGE),
     ("glm get_prediction.conf_int", lambda v: GLM_RES.get_prediction(X[:3]).conf_int(alpha=v), 0.1, RANGE),
     ("glm get_prediction.conf_int delta", lambda v: GLM_RES.get_prediction(X[:3]).conf_int(method="delta", alpha=v), 0.1, RANGE),
-    # 0 and 1 warn, see test_contrast.py
-    ("t_test.conf_int", lambda v: OLS_RES.t_test("x1 = 0").conf_int(alpha=v), 0.1, [NAN, -0.1, 1.5]),
+    ("t_test.conf_int", lambda v: OLS_RES.t_test("x1 = 0").conf_int(alpha=v), 0.1, RANGE),
     ("combine_effects", lambda v: combine_effects(np.array([0.1, 0.2, 0.3]), np.array([0.01, 0.02, 0.03]), alpha=v), 0.1, RANGE),
     ("multipletests", lambda v: multipletests(PVALS, alpha=v), 0.1, RANGE),
     ("fdrcorrection", lambda v: fdrcorrection(PVALS, alpha=v), 0.1, [NAN, 0.0, -0.1, 1.5]),

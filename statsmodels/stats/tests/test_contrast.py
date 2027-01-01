@@ -777,24 +777,6 @@ def t_test_res():
     return sm.OLS(endog, exog).fit().t_test(np.eye(3))
 
 
-@pytest.mark.parametrize("alpha", [0, 1])
-def test_contrast_conf_int_alpha_end_points_warn(t_test_res, alpha):
-    effect = t_test_res.effect
-    if alpha == 0:
-        expected = np.tile([-np.inf, np.inf], (3, 1))
-    else:
-        expected = np.column_stack([effect, effect])
-    match = "will raise a ValueError"
-    with pytest.warns(FutureWarning, match=match):
-        res = t_test_res.conf_int(alpha=alpha)
-    assert_allclose(res, expected)
-    with pytest.warns(FutureWarning, match=match):
-        frame = t_test_res.summary_frame(alpha=alpha)
-    assert_allclose(frame.iloc[:, -2:], expected)
-    with pytest.warns(FutureWarning, match=match):
-        t_test_res.summary(alpha=alpha)
-
-
 def test_contrast_conf_int_alpha_array_warns(t_test_res):
     alpha = np.array([0.05, 0.1, 0.2])
     expected = [t_test_res.conf_int(alpha=a)[i] for i, a in enumerate(alpha)]
@@ -809,11 +791,32 @@ def test_contrast_conf_int_alpha_array_invalid(t_test_res, alpha):
         t_test_res.conf_int(alpha=np.array(alpha))
 
 
-def test_contrast_conf_int_alpha_zero_without_variance_raises():
-    # a constraint without variance would give nan limits
+@pytest.mark.parametrize("method", ["summary", "summary_frame"])
+@pytest.mark.parametrize("r_matrix", [np.eye(3), np.eye(3)[:1]])
+def test_contrast_summary_alpha_array_raises(t_test_res, method, r_matrix):
+    # the table has one pair of limits for each constraint
     res = smc.ContrastResults(
-        effect=np.array([1.0]), t=np.array([np.inf]), sd=np.array([0.0]),
-        df_denom=10,
+        effect=t_test_res.effect[: len(r_matrix)],
+        sd=t_test_res.sd[: len(r_matrix)],
+        t=t_test_res.statistic[: len(r_matrix)],
+        df_denom=t_test_res.df_denom,
     )
-    with pytest.raises(ValueError, match="alpha must be in the range"):
-        res.conf_int(alpha=0)
+    with pytest.raises(TypeError, match="alpha must be float_like"):
+        getattr(res, method)(alpha=np.array([0.05, 0.1, 0.2]))
+
+
+@pytest.mark.parametrize(
+    "effect, sd, df_denom",
+    [
+        # no residual degrees of freedom, the limits would be nan
+        (np.ones(3), np.ones(3), 0),
+        (np.ones(3), np.array([1.0, np.nan, 1.0]), 10),
+        # a column of effects does not give one interval per row
+        (np.ones((3, 1)), np.ones((3, 1)), 10),
+        (np.ones(2), np.ones(2), 10),
+    ],
+)
+def test_contrast_conf_int_alpha_array_no_intervals(effect, sd, df_denom):
+    res = smc.ContrastResults(effect=effect, sd=sd, t=effect, df_denom=df_denom)
+    with pytest.raises(TypeError, match="alpha must be float_like"):
+        res.conf_int(alpha=np.array([0.05, 0.1, 0.2]))

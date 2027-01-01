@@ -141,6 +141,7 @@ def _check_confint_alpha(alpha, estimate, se):
     # the limits are nan without a finite estimate and positive standard error
     if not (
         np.ndim(alpha) == 0
+        and np.asarray(alpha).dtype.kind != "b"
         and alpha in (0, 1)
         and np.isfinite(estimate)
         and 0 < se < np.inf

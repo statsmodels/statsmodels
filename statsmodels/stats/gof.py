@@ -448,13 +448,6 @@ def gof_binning_discrete(rvs, distfn, arg, nsupp=20):
     distfn : distribution instance
         Discrete distribution function to be tested; needs ``support``,
         ``ppf`` and ``cdf`` methods.
-
-        .. deprecated:: 0.16.0
-
-           A distribution without a ``support`` method, with the ends of the
-           support in the attributes ``a`` and ``b``, gives a
-           ``FutureWarning``. It will raise an ``AttributeError`` in
-           statsmodels 0.18.
     arg : sequence
         parameters of distribution
     nsupp : int, optional
@@ -552,22 +545,11 @@ def gof_binning_discrete(rvs, distfn, arg, nsupp=20):
 
     # Construct intervals with minimum mass 1/nsupp, apart from the tail.
     # Use quantiles rather than scanning a fixed range of integers.
-    use_cdf_search = not hasattr(distfn, "support")
-    if use_cdf_search:
-        lower, upper = distfn.a, distfn.b
-        warnings.warn(
-            "A distfn without a support method is deprecated and will raise an "
-            "AttributeError in statsmodels 0.18. distfn.a and distfn.b are "
-            "used as the ends of the support. Add the methods support(*arg) "
-            "and ppf(q, *arg) to distfn instead.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
-    else:
-        lower, upper = distfn.support(*arg)
+    lower, upper = distfn.support(*arg)
     last = 0
     distsupp = [lower]
     distmass = []
+    use_cdf_search = False
     while last < 1 - wsupp:
         # Retain the tolerance used for comparing the bin mass to 1/nsupp.
         q = last + wsupp - 1e-14
@@ -794,21 +776,10 @@ def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
         statistic. This follows Cohen's definition (sqrt).
     nobs : float or array_like
         number of observations
-
-        .. deprecated:: 0.16.0
-
-           ``nobs=0`` gives the power ``alpha``, with a ``FutureWarning``. It
-           will raise a ``ValueError`` in statsmodels 0.18.
     n_bins : float or array_like
         number of bins, or points in the discrete distribution
     alpha : float or array_like, optional
         significance level of the test, default alpha=0.05
-
-        .. deprecated:: 0.16.0
-
-           ``alpha`` equal to 0 or 1 gives the power 0 or 1, with a
-           ``FutureWarning``. It will raise a ``ValueError`` in statsmodels
-           0.18.
     ddof : int, optional
         degrees of freedom correction, default 0
 
@@ -849,35 +820,15 @@ def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
     effect_size = array_like(effect_size, "effect_size", mindim=0)
     nobs = array_like(nobs, "nobs", mindim=0)
     n_bins = array_like(n_bins, "n_bins", mindim=0)
-    nobs_msg = "nobs must be positive"
-    alpha_msg = f"alpha must be in the range (0, 1), got {alpha}"
-    if not np.all(np.greater_equal(nobs, 0)):
-        raise ValueError(nobs_msg)
+    if not np.all(np.greater(nobs, 0)):
+        raise ValueError("nobs must be positive")
     if not np.all(np.greater_equal(n_bins, 1)):
         raise ValueError("n_bins must be at least 1")
-    if not np.all(np.greater_equal(alpha, 0) & np.less_equal(alpha, 1)):
-        raise ValueError(alpha_msg)
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
     crit = stats.chi2.isf(alpha, n_bins - 1 - ddof)
     power = stats.ncx2.sf(crit, n_bins - 1 - ddof, effect_size**2 * nobs)
-
-    # the limits of the open ranges, deprecated if the power is defined there
-    limits = [
-        (nobs_msg, "nobs=0", np.any(nobs == 0)),
-        (alpha_msg, "alpha equal to 0 or 1", np.any(np.isin(alpha, [0, 1]))),
-    ]
-    for msg, value, found in limits:
-        if not found:
-            continue
-        if not (np.all(np.isfinite(power)) and np.all(np.isfinite(effect_size))):
-            raise ValueError(msg)
-        warnings.warn(
-            f"{value} is deprecated and will raise a ValueError in statsmodels "
-            "0.18. The power in the limit is returned. Pass positive nobs and "
-            "alpha in (0, 1) instead.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
     return power
 
 
