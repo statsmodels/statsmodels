@@ -1,0 +1,6 @@
+- The p-values and critical values of ``zivot_andrews`` come from new
+  simulations. With ``regression="t"`` the table was wrong at and below 1%:
+  the 1% critical value changes from -5.03 to -4.90, and small p-values are
+  much smaller. With "c" p-values change by up to about 0.05, and the "c" and
+  "ct" tables change far in the lower tail. The statistics do not change.
+  :issue:`12674`, :pr:`12758`

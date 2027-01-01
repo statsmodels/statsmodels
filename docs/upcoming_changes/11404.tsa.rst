@@ -5,4 +5,5 @@
   deviation of 1e4, the standard error of the variance was close to zero
   and ``summary`` warned that the covariance matrix was singular. The
   pseudo-inverses and their ranks are now computed for the matrices
-  scaled to a unit diagonal. :pr:`11404`
+  scaled to a unit diagonal, which changes these standard errors: that of
+  the variance in this example is about 1e7. :pr:`11404`

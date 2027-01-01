@@ -436,6 +436,12 @@ def _exact_terms(linpred, exog, ndeath, order):
 
 class PHSurvivalTime:
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "weights_s" not in state:
+            # pickled by statsmodels 0.15, which had no case weights
+            self.weights_s = [np.ones(len(time)) for time in self.time_s]
+
     def __init__(
         self, time, status, exog, strata=None, entry=None, offset=None, weights=None
     ):
@@ -747,6 +753,8 @@ class PHReg(model.LikelihoodModel):
 
     # inputs with one row for each observation, see Model._row_inputs
     _row_inputs = ("status", "entry", "strata", "offset", "weights")
+    # the value for models pickled by statsmodels 0.15, which lack it
+    weights = None
 
     def __init__(
         self,
@@ -858,6 +866,8 @@ class PHReg(model.LikelihoodModel):
             )
 
         self.ties = ties
+        # so that copies of the model, e.g. in fit_regularized, use it
+        self._init_keys.append("ties")
 
     @classmethod
     def from_formula(
@@ -1099,6 +1109,11 @@ class PHReg(model.LikelihoodModel):
             Convergence threshold for line searches
         zero_tol : float
             Coefficients below this threshold are treated as zero.
+
+        .. versionchanged:: 0.16.0
+
+           ``ties="efron"`` is used, both for the regularized fit and for
+           the refit. Before, the Breslow likelihood was maximized.
         """
 
         from statsmodels.base.elastic_net import fit_elasticnet
@@ -2614,6 +2629,12 @@ class PHRegResults(base.LikelihoodModelResults):
         case weights, the cumulative hazard uses the weighted risk sets, the
         residuals are not multiplied by the case weights, and their sum
         weighted by the case weights is 0.
+
+        .. versionchanged:: 0.16.0
+
+           The cumulative hazard of an observation includes the increment at
+           its own time and accounts for delayed entry. The residuals of a
+           stratum did not add up to 0 before.
         """
         return self.model._martingale_residuals(self.params)
 

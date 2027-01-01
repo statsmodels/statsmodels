@@ -33,6 +33,7 @@ from statsmodels import tools
 import statsmodels.discrete.discrete_model as discrete
 from statsmodels.genmod import cov_struct, families
 import statsmodels.genmod.generalized_estimating_equations as gee
+from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.iolib.summary import Summary
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools.sm_exceptions import (
@@ -5540,6 +5541,29 @@ def test_margeff_offset_no_effect_discrete(margeff_independence, name, method):
     assert_allclose(marg.margeff, expected, rtol=1e-10)
 
 
+@pytest.mark.parametrize("name", ["offset", "exposure"])
+def test_null_offset_no_warning(name):
+    # the null model was created with the GEE arguments, for example groups,
+    # and GLM warned about unknown kwargs
+    rng = np.random.default_rng(12345)
+    nobs = 120
+    exog = np.column_stack((np.ones(nobs), rng.normal(size=nobs)))
+    groups = np.repeat(np.arange(30), 4)
+    offset = rng.uniform(0, 1, size=nobs)
+    endog = rng.poisson(np.exp(0.2 + 0.3 * exog[:, 1] + offset))
+    kwds = {name: offset if name == "offset" else np.exp(offset)}
+    family = families.Poisson()
+
+    res = gee.GEE(endog, exog, groups, family=family, **kwds).fit()
+    res_glm = GLM(endog, exog, family=family, **kwds).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res.summary2()
+        assert_allclose(res.null, res_glm.null, rtol=1e-10)
+        assert_allclose(res.llnull, res_glm.llnull, rtol=1e-10)
+        assert_allclose(res.null_deviance, res_glm.null_deviance, rtol=1e-10)
+
+
 def test_margeff_offset_zero(margeff_independence):
     res = margeff_independence["binomial"][0]
     mod = res.model
@@ -5911,6 +5935,37 @@ def test_margeff_nominal_offset():
     res = gee.NominalGEE(endog, exog, groups, offset=offset).fit()
     with pytest.raises(NotImplementedError, match="Margins with offset"):
         res.get_margeff()
+
+
+@pytest.mark.parametrize("regularized", [False, True])
+def test_nominal_offset_summary2(regularized):
+    # summary2 raised a TypeError from the null model, which needs the link
+    endog, exog, groups = _nominal_margeff_data(n_per_group=4)
+    offset = pd.Series(np.linspace(-0.2, 0.2, len(endog)), name="off")
+    model = gee.NominalGEE(endog, exog, groups, offset=offset)
+    if regularized:
+        res = model.fit_regularized(0.01)
+    else:
+        res = model.fit()
+    smry = res.summary2()
+    header = smry.tables[0].to_numpy().ravel().tolist()
+    assert "Offset:" in header
+    # as without an offset, there is no log-likelihood
+    assert "LL-Null:" not in header
+    assert_allclose(np.asarray(smry.tables[1]["Coef."], dtype=float), res.params)
+
+
+def test_nominal_offset_null_not_implemented():
+    endog, exog, groups = _nominal_margeff_data(n_per_group=4)
+    offset = np.linspace(-0.2, 0.2, len(endog))
+    res = gee.NominalGEE(endog, exog, groups, offset=offset).fit()
+    for name in ["null", "llnull", "null_deviance"]:
+        with pytest.raises(NotImplementedError, match="multinomial logit"):
+            getattr(res, name)
+
+    # without an offset, null does not need the link
+    res = gee.NominalGEE(endog, exog, groups).fit()
+    assert_allclose(res.null, res.model.endog.mean(), rtol=1e-12)
 
 
 def test_margeff_at_all(margeff_independence):

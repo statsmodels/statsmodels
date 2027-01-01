@@ -1448,6 +1448,10 @@ def test_rank_deficient_predictors(distr):
         model = OrderedModel(y, np.column_stack((x, x)), distr=distr)
     assert model.df_model == 2
     assert model.df_resid == len(y) - 4
+    with pytest.warns(SpecificationWarning, match="rank deficient"):
+        OrderedModel(y, pd.DataFrame({"x": x, "duplicate": x}), distr=distr)
+    with pytest.warns(SpecificationWarning, match="rank deficient"):
+        OrderedModel(y, np.column_stack((x, x)), distr=distr, hasconst=False)
 
     with warnings.catch_warnings():
         warnings.simplefilter("error", SpecificationWarning)

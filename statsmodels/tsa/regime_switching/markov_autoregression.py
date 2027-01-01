@@ -538,6 +538,33 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
 
         return params
 
+    def _start_params_from_regimes(self, regimes):
+        # The coefficients of exog, then the autoregression of the deviations
+        # from the means of the regimes
+        params = super()._start_params_from_regimes(regimes)
+        resid = self.endog
+        if self._k_exog > 0:
+            coeffs = np.array([params[self.parameters[i, "exog"]]
+                               for i in range(self.k_regimes)])
+            resid = self.endog - np.sum(self.exog * coeffs[regimes], axis=1)
+
+        lags = lagmat(resid, self.order)[self.order:]
+        resid, regimes = resid[self.order:], regimes[self.order:]
+        weights = np.equal.outer(np.arange(self.k_regimes), regimes)
+        coeffs = self._em_exog(None, resid, lags,
+                               self.parameters.switching["autoregressive"],
+                               weights.astype(float))
+        for i in range(self.k_regimes):
+            # Shrink non-stationary estimates, which fit cannot start from
+            while _is_nonstationary(coeffs[i]):
+                coeffs[i] *= 0.9
+            params[self.parameters[i, "autoregressive"]] = coeffs[i]
+
+        resid = resid - np.sum(lags * coeffs[regimes], axis=1)
+        params[self.parameters["variance"]] = self._start_variance(
+            resid, regimes)
+        return params
+
     @property
     def param_names(self):
         """

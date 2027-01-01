@@ -8,16 +8,26 @@ from __future__ import annotations
 from statsmodels.compat.python import lmap
 
 import sys
+import warnings
 
 import numpy as np
 from pandas import DataFrame, MultiIndex, Series, isnull
+from pandas.api.types import is_integer_dtype
 
 from statsmodels.tools._decorators import cache_readonly, cache_writable
 from statsmodels.tools._lstsq import numerical_rank
-from statsmodels.tools._validation import match_by_labels, string_like
+from statsmodels.tools._validation import (
+    is_default_index,
+    match_by_labels,
+    string_like,
+)
 from statsmodels.tools._validation.validation import _to_float
 import statsmodels.tools.data as data_util
-from statsmodels.tools.sm_exceptions import MissingDataError
+from statsmodels.tools.sm_exceptions import (
+    MissingDataError,
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 # The start of the error for endog and exog with different labels, which was
 # the whole message before they were matched by label
@@ -37,6 +47,42 @@ def _asarray_2d_null_rows(x):
     return np.any(isnull(x), axis=1)[:, None]
 
 
+def _warn_shifted_index(endog_index, exog_index):
+    """
+    Warn if a default index is paired by position with a shifted one
+
+    A shifted index is k, k + 1, ..., k + n - 1 with 0 < k < n, whose
+    labels are in the default index at other positions, as after
+    ``y.diff().dropna()``. Other integer labels, such as those of a random or
+    filtered subset of the rows, do not warn.
+    """
+    nobs = len(endog_index)
+    if len(exog_index) != nobs or nobs < 2:
+        return  # the sizes are checked later
+    pairs = (("exog", endog_index, exog_index), ("endog", exog_index, endog_index))
+    for name, default, other in pairs:
+        if not (
+            is_default_index(default)
+            and is_integer_dtype(other.dtype)
+            and not other.hasnans
+        ):
+            continue
+        values = other.to_numpy(dtype=np.int64)
+        start = values[0]
+        if 0 < start < nobs and np.all(np.diff(values) == 1):
+            warnings.warn(
+                "endog and exog are paired by position, not by label: the index "
+                f"of {name} is {start}, ..., {values[-1]} and the other one is "
+                f"the default index 0, ..., {nobs - 1}. If the rows are shifted "
+                "against each other, for example after diff or shift of only "
+                "one of them, align them before creating the model. If pairing "
+                "by position is intended, pass arrays (for example with "
+                ".to_numpy()).",
+                ValueWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+
+
 def _match_endog_exog(endog, exog):
     """
     Match the rows of pandas endog and exog by their index
@@ -44,7 +90,8 @@ def _match_endog_exog(endog, exog):
     The rows are paired by the rule of ``match_by_labels``, always: exog with
     the labels of endog in another order is reordered to endog, and other
     labels raise a ValueError. A default index is paired by position and
-    gets the labels of the other, so that endog and exog have the same index.
+    gets the labels of the other, so that endog and exog have the same index,
+    with a ValueWarning if the other index is a shifted one.
     Inputs that are not pandas objects are returned unchanged.
     """
     pandas_types = (Series, DataFrame)
@@ -52,6 +99,7 @@ def _match_endog_exog(endog, exog):
         return endog, exog
     if endog.index.equals(exog.index):
         return endog, exog
+    _warn_shifted_index(endog.index, exog.index)
     # endog is the reference, so that the rows of the results follow endog
     match = match_by_labels(
         exog,
@@ -683,7 +731,15 @@ class PandasData(ModelData):
         # cannot be converted to float: convert the columns, NA becomes NaN
         endog = np.asarray(_to_float(endog))
         if exog is not None:
-            exog = np.asarray(_to_float(exog), dtype=float)
+            exog = _to_float(exog)
+            if isinstance(exog, DataFrame):
+                # np.asarray reads the dtypes of a DataFrame, which is slow
+                values = exog.to_numpy()
+                # other dtypes, such as dates with a time zone, convert
+                # differently
+                if values.dtype.kind == "f":
+                    exog = values
+            exog = np.asarray(exog, dtype=float)
         if endog.dtype == object:
             raise ValueError(
                 "Pandas data cast to numpy dtype of object. "
@@ -771,7 +827,8 @@ class PandasData(ModelData):
         # May be zero-dim, for example in the case of forecast one step in tsa
         if squeezed.ndim < 2:
             # a Series of a 0-d array has dtype object
-            out = Series(np.atleast_1d(squeezed))
+            name = getattr(squeezed, "name", None)
+            out = Series(np.atleast_1d(squeezed), name=name)
         else:
             out = DataFrame(result)
             out.columns = self.ynames

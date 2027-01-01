@@ -127,6 +127,31 @@ def test_rate_poisson_r():
     assert_allclose(ci[1], ci2[1], rtol=1e-5)
 
 
+@pytest.mark.parametrize("alpha", [0.01, 0.1, 0.2])
+@pytest.mark.parametrize("count, nobs", [(1, 2.5), (15, 400), (60, 1)])
+def test_rate_poisson_sqrt_v_consistency(count, nobs, alpha):
+    # the p-value at a limit of the interval is the level of the interval, for
+    # levels other than 5%
+    ci = confint_poisson(count, nobs, method="sqrt-v", alpha=alpha)
+    for value, alternative in zip(ci, ["larger", "smaller"], strict=True):
+        res = smr.test_poisson(count, nobs, value=value, method="sqrt-v")
+        assert_allclose(res.pvalue, alpha, rtol=1e-10)
+        res = smr.test_poisson(
+            count, nobs, value=value, method="sqrt-v", alternative=alternative
+        )
+        assert_allclose(res.pvalue, alpha / 2, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "value, pvalue_r", [(0.02, 0.025488), (0.03, 0.383560), (0.05, 0.261377)]
+)
+def test_rate_poisson_sqrt_v_midp(value, pvalue_r):
+    # sqrt-v approximates the mid-p test, here computed in R with m = 400 * value,
+    # p = ppois(14, m) + dpois(15, m) / 2 and pvalue = 2 * min(p, 1 - p)
+    res = smr.test_poisson(15, 400, value=value, method="sqrt-v")
+    assert_allclose(res.pvalue, pvalue_r, rtol=0.015)
+
+
 @pytest.mark.parametrize("nobs", [1, 2.5, 400])
 @pytest.mark.parametrize("alpha", [0.01, 0.05, 0.1])
 def test_confint_poisson_midp_zero_count(nobs, alpha):

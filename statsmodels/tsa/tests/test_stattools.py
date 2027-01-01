@@ -4152,7 +4152,7 @@ class TestZivotAndrews(SetupZivotAndrews):
     # counts observations from 1, so its break point is bpidx + 1.
     def test_rgnp_case(self):
         res = zivot_andrews(self.fail_mdl, maxlag=8, regression="c", autolag=None)
-        assert_allclose([res[0], res[1], res[4]], [-5.57615, 0.00312, 20], rtol=1e-3)
+        assert_allclose([res[0], res[1], res[4]], [-5.57615, 0.00348, 20], rtol=1e-3)
 
     def test_gnpdef_case(self):
         mdlfile = Path(self.run_dir).joinpath("gnpdef.csv")
@@ -4160,7 +4160,7 @@ class TestZivotAndrews(SetupZivotAndrews):
         res = zivot_andrews(mdl, maxlag=8, regression="c", autolag="t-stat")
         assert_allclose(
             [res[0], res[1], res[3], res[4]],
-            [-4.12155, 0.28024, 5, 40],
+            [-4.12155, 0.26011, 5, 40],
             rtol=1e-3,
         )
 
@@ -4170,7 +4170,7 @@ class TestZivotAndrews(SetupZivotAndrews):
         res = zivot_andrews(mdl, maxlag=8, regression="ct", autolag="t-stat")
         assert_allclose(
             [res[0], res[1], res[3], res[4]],
-            [-5.60689, 0.00894, 1, 65],
+            [-5.60689, 0.00953, 1, 65],
             rtol=1e-3,
         )
 
@@ -4180,7 +4180,7 @@ class TestZivotAndrews(SetupZivotAndrews):
         res = zivot_andrews(mdl, maxlag=12, regression="t", autolag="t-stat")
         assert_allclose(
             [res[0], res[1], res[3], res[4]],
-            [-3.02761, 0.63993, 12, 101],
+            [-3.02761, 0.62164, 12, 101],
             rtol=1e-3,
         )
 
@@ -4190,9 +4190,33 @@ class TestZivotAndrews(SetupZivotAndrews):
         res = zivot_andrews(mdl, regression="c", autolag="t-stat")
         assert_allclose(
             [res[0], res[1], res[3], res[4]],
-            [-3.48223, 0.69111, 25, 7071],
+            [-3.48223, 0.64695, 25, 7071],
             rtol=1e-3,
         )
+
+
+# Percentiles of the statistic in 745,100 simulated random walks with 1000
+# observations, trim=0.15 and no lags, computed independently of the table
+ZA_SIMULATED_PERCENTILES = [0.1, 1.0, 5.0, 10.0, 50.0, 90.0, 99.0]
+ZA_SIMULATED_QUANTILES = {
+    "c": [-5.879, -5.286, -4.788, -4.535, -3.699, -2.907, -2.160],
+    "t": [-5.524, -4.907, -4.382, -4.113, -3.226, -2.457, -1.945],
+    "ct": [-6.180, -5.585, -5.090, -4.835, -3.997, -3.246, -2.664],
+}
+
+
+@pytest.mark.parametrize("regression", ["c", "t", "ct"])
+def test_zivot_andrews_table(regression):
+    percentiles, quantiles = zivot_andrews._za_critical_values[regression].T
+    assert np.all(np.diff(percentiles) > 0)
+    assert np.all(np.diff(quantiles) > 0)
+    actual = np.interp(ZA_SIMULATED_PERCENTILES, percentiles, quantiles)
+    # simulation error and the difference between 1000 and 2000 observations
+    expected = ZA_SIMULATED_QUANTILES[regression]
+    assert_allclose(actual, expected, rtol=0, atol=0.025)
+    x = _za_series("rgnpq", None, None)
+    crit = zivot_andrews(x, regression=regression)[2]
+    assert_allclose(list(crit.values()), expected[1:4], rtol=0, atol=0.025)
 
 
 def test_acf_conservate_nanops():
@@ -4218,10 +4242,40 @@ def test_acf_nlags_validation():
     e = rs.standard_normal(20)
     with pytest.raises(ValueError, match="non-negative"):
         acf(e, nlags=-4)
-    with pytest.raises(ValueError, match="smaller than the number of observations"):
-        acf(e, nlags=20)
     # the largest valid lag is still allowed
     assert acf(e, nlags=19).shape == (20,)
+
+
+@pytest.mark.parametrize("fft", [False, True])
+@pytest.mark.parametrize("nlags", [10, 40])
+def test_acf_nlags_not_smaller_than_nobs(fft, nlags):
+    # statsmodels 0.15 returned the lags 0 to nobs - 1, and tsfresh asks for
+    # 40 lags of any series
+    x = np.arange(10.0) % 3
+    expected = acf(x, nlags=9, fft=fft, qstat=True, alpha=0.05, result_object=True)
+    match = r"nlags must be smaller than the number of observations \(10\)"
+    with pytest.warns(FutureWarning, match=match) as record:
+        res = acf(
+            x, nlags=nlags, fft=fft, qstat=True, alpha=0.05, result_object=True
+        )
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    for field, expected_field in zip(res, expected, strict=True):
+        assert_allclose(field, expected_field, rtol=1e-12)
+
+
+@pytest.mark.parametrize("missing", ["drop", "conservative"])
+def test_acf_nlags_not_smaller_than_nobs_missing(missing):
+    # only the non-missing observations count
+    x = np.arange(20.0) % 3
+    x[2:14] = np.nan
+    with pytest.warns(FutureWarning, match=r"number of observations \(8\)"):
+        res = acf(x, nlags=15, missing=missing, fft=False)
+    # "drop" treats the non-missing values as contiguous, "conservative" has
+    # lags up to the length of x
+    data, nlags = (x[~np.isnan(x)], 7) if missing == "drop" else (x, 15)
+    assert res.shape == (nlags + 1,)
+    assert_allclose(res, _nan_acf(data, nlags), rtol=1e-10, atol=1e-14)
 
 
 @pytest.mark.parametrize("nobs, nlags", [(10, 9), (200, 23)])

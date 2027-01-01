@@ -176,7 +176,9 @@ class Logit(Link):
        Integer and boolean arguments of ``inverse`` and ``inverse_deriv`` are converted
        to double. Small integer arrays, such as int8 or uint8, gave results in half
        precision, or with values that overflowed or wrapped around. Fits of GLM and GEE
-       are not affected.
+       are not affected. ``inverse_deriv`` no longer overflows for large positive ``z``.
+       It returned 0 with a ``RuntimeWarning`` above about 354.9 and nan above about
+       709.78, and returns ``exp(-z)`` now, which underflows to 0 above about 745.
     """
 
     def _clean(self, p):

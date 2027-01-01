@@ -700,3 +700,22 @@ def test_get_prediction_inverse_links_no_warning(family, which):
     # the confidence interval is in the last two columns, the inverse link is
     # decreasing so that the order of the limits is not used
     assert_allclose(np.sort(frame.iloc[:, -2:]), np.sort(ends), rtol=1e-10)
+
+
+@pytest.mark.parametrize("weights", [None, np.array([1.0, 2.0, 0.5])])
+@pytest.mark.parametrize("model", ["glm", "poisson"])
+def test_get_prediction_linear_average(cpunish_poisson, model, weights):
+    # the average of w * x'b is xbar'b with xbar the average of w * x
+    endog, exog, new = cpunish_poisson
+    if model == "glm":
+        res = GLM(endog, exog, family=families.Poisson()).fit()
+    else:
+        start = GLM(endog, exog, family=families.Poisson()).fit().params
+        res = Poisson(endog, exog).fit(start_params=start, disp=0)
+    w = np.ones(3) if weights is None else weights
+    xbar = np.mean(w[:, None] * new.to_numpy(), axis=0)
+    pred = res.get_prediction(new, which="linear", average=True, agg_weights=weights)
+    assert_allclose(pred.predicted, [xbar @ np.asarray(res.params)], rtol=1e-10)
+    # the delta method uses numerical derivatives
+    cov = np.asarray(res.cov_params())
+    assert_allclose(pred.se, [np.sqrt(xbar @ cov @ xbar)], rtol=1e-6)

@@ -289,8 +289,15 @@ class MarkovRegression(markov_switching.MarkovSwitching):
         # Regression coefficients
         coeffs = None
         if self._k_exog > 0:
-            coeffs = self._em_exog(result, self.endog, self.exog,
-                                   self.parameters.switching["exog"], tmp)
+            switching = self.parameters.switching["exog"]
+            weights = tmp
+            if self.switching_variance and not np.all(switching):
+                # The regimes are pooled to estimate the coefficients that do
+                # not switch, so each one is weighted by its variance
+                weights = tmp / np.sqrt(
+                    params0[self.parameters["variance"]])[:, None]
+            coeffs = self._em_exog(
+                result, self.endog, self.exog, switching, weights)
             for i in range(self.k_regimes):
                 params1[self.parameters[i, "exog"]] = coeffs[i]
 
@@ -328,25 +335,30 @@ class MarkovRegression(markov_switching.MarkovSwitching):
         """EM step for regression coefficients"""
         k_exog = exog.shape[1]
         coeffs = np.zeros((self.k_regimes, k_exog))
+        if tmp is None:
+            tmp = np.sqrt(result.smoothed_marginal_probabilities)
 
-        # First, estimate non-switching coefficients
-        if not np.all(switching):
-            nonswitching_exog = exog[:, ~switching]
-            nonswitching_coeffs = (
-                np.dot(np.linalg.pinv(nonswitching_exog), endog))
-            coeffs[:, ~switching] = nonswitching_coeffs
-            endog = endog - np.dot(nonswitching_exog, nonswitching_coeffs)
-
-        # Next, get switching coefficients
-        if np.any(switching):
+        if np.all(switching):
             switching_exog = exog[:, switching]
-            if tmp is None:
-                tmp = np.sqrt(result.smoothed_marginal_probabilities)
             for i in range(self.k_regimes):
                 tmp_endog = tmp[i] * endog
                 tmp_exog = tmp[i][:, np.newaxis] * switching_exog
-                coeffs[i, switching] = (
-                    np.dot(np.linalg.pinv(tmp_exog), tmp_endog))
+                coeffs[i] = np.dot(np.linalg.pinv(tmp_exog), tmp_endog)
+        else:
+            # The coefficients that do not switch are estimated together with
+            # those that do, by weighted least squares with a block of rows
+            # for each regime
+            n_fixed = np.sum(~switching)
+            indicators = np.eye(self.k_regimes)
+            design = np.vstack([
+                tmp[i][:, np.newaxis] * np.hstack(
+                    [exog[:, ~switching],
+                     np.kron(indicators[i], exog[:, switching])])
+                for i in range(self.k_regimes)])
+            beta = np.dot(np.linalg.pinv(design), np.ravel(tmp * endog))
+            coeffs[:, ~switching] = beta[:n_fixed]
+            coeffs[:, switching] = beta[n_fixed:].reshape(
+                self.k_regimes, np.sum(switching))
 
         return coeffs
 
@@ -389,7 +401,8 @@ class MarkovRegression(markov_switching.MarkovSwitching):
         the OLS estimates, where the interpolation is based on the regime
         number. We rely heavily on the EM algorithm to quickly find much better
         starting parameters, which are then used by the typical scoring
-        approach.
+        approach. `fit` also tries other start parameters, see its
+        `start_params` argument.
         """
         # Inherited parameters
         params = markov_switching.MarkovSwitching.start_params.fget(self)
@@ -417,30 +430,70 @@ class MarkovRegression(markov_switching.MarkovSwitching):
 
         return params
 
-    def _alternative_start_params(self):
-        """
-        Starting parameters with one regime for each group of similar residuals
+    def _start_variance(self, resid, regimes):
+        """Start parameters of the variance from the residuals of the regimes"""
+        variance = np.mean(resid**2)
+        if not self.switching_variance:
+            return variance
+        # At least one percent of the pooled variance, so that no regime starts
+        # at zero
+        return [max(np.mean(resid[regimes == i]**2), variance / 100)
+                for i in range(self.k_regimes)]
 
-        Sorts the observations by the residual of the regression without
-        regimes and splits them into `k_regimes` groups of the same size. The
-        switching coefficients of a regime are those of the regression plus the
-        fit of its group to the residuals. Unlike in `start_params`, adding a
-        constant to `endog` shifts every regime by that constant.
+    def _start_params_from_regimes(self, regimes):
         """
-        if not np.any(self.switching_coeffs):
-            return None
+        Start parameters from an assignment of the observations to regimes
+
+        Parameters
+        ----------
+        regimes : ndarray
+            The regime, 0 to k_regimes - 1, of each observation.
+
+        Returns
+        -------
+        ndarray
+            The (constrained) parameters: least squares estimates for the
+            coefficients and the variances, and a probability of 0.9 of
+            staying in a regime.
+        """
         params = self.start_params
+        resid = self.endog
 
-        beta = np.dot(np.linalg.pinv(self.exog), self.endog)
-        resid = self.endog - np.dot(self.exog, beta)
-        switching = self.parameters.switching["exog"]
-        order = np.argsort(resid, kind="stable")
-        for i, group in enumerate(np.array_split(order, self.k_regimes)):
-            coeffs = beta.copy()
-            exog = self.exog[group][:, switching]
-            coeffs[switching] += np.dot(np.linalg.pinv(exog), resid[group])
-            params[self.parameters[i, "exog"]] = coeffs
+        if self._k_exog > 0:
+            weights = np.equal.outer(np.arange(self.k_regimes), regimes)
+            coeffs = self._em_exog(None, self.endog, self.exog,
+                                   self.parameters.switching["exog"],
+                                   weights.astype(float))
+            for i in range(self.k_regimes):
+                params[self.parameters[i, "exog"]] = coeffs[i]
+            resid = self.endog - np.sum(self.exog * coeffs[regimes], axis=1)
+
+        params[self.parameters["variance"]] = self._start_variance(
+            resid, regimes)
+
+        if not self.tvtp:
+            transition = np.full((self.k_regimes,) * 2,
+                                 0.1 / (self.k_regimes - 1))
+            np.fill_diagonal(transition, 0.9)
+            for i in range(self.k_regimes):
+                params[self.parameters[i, "regime_transition"]] = (
+                    transition[i, :-1])
+
         return params
+
+    def _start_regimes(self):
+        resid = self.endog
+        if self._k_exog > 0:
+            beta = np.dot(np.linalg.pinv(self.exog), self.endog)
+            resid = self.endog - np.dot(self.exog, beta)
+
+        # Regimes of equal size, by the order of the least squares residuals
+        # (for regimes that differ in the level) and by time (for regimes that
+        # last)
+        nobs = len(resid)
+        rank = np.argsort(np.argsort(resid, kind="stable"), kind="stable")
+        return [order * self.k_regimes // nobs
+                for order in (rank, np.arange(nobs))]
 
     @property
     def param_names(self):

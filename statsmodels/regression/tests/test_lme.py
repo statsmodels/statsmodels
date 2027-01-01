@@ -4546,3 +4546,28 @@ def test_mixedlm_wald_test_wrong_columns(t_test_res, name):
     # neither the 2 fixed effects nor the 3 parameters
     with pytest.raises(ValueError):
         getattr(t_test_res, name)(np.eye(1, 4))
+
+
+@pytest.mark.parametrize(
+    "reml, expected",
+    [
+        # R glmnet 5.0 on the data whitened with the variances of lme4, with
+        # lambda = alpha / (2 nobs)
+        (True, [0.564065544262, 0.156438532260, 0, 0.178306502762, 0]),
+        (False, [0.565980591640, 0.157237243659, 0, 0.179990851756, 0]),
+    ],
+)
+def test_fit_regularized_zero_coefficient_reenters(reml, expected):
+    # The fourth coefficient is set to zero in an early iteration and is not
+    # zero at the minimum, the regressors have correlation 0.9
+    rng = np.random.default_rng(2)
+    groups = np.repeat(np.arange(40), 5)
+    exog = 0.9**0.5 * rng.standard_normal((200, 1))
+    exog = exog + 0.1**0.5 * rng.standard_normal((200, 5))
+    endog = exog @ [1, 0.5, -0.5, 0.3, -0.3]
+    endog += np.repeat(rng.standard_normal(40), 5) + rng.standard_normal(200)
+    model = MixedLM(endog, exog, groups)
+
+    res = model.fit_regularized(alpha=40.0, reml=reml, ptol=1e-10, gtol=1e-8)
+    # rtol: precision of the variances of the two packages
+    assert_allclose(res.fe_params, expected, rtol=1e-5, atol=1e-10)

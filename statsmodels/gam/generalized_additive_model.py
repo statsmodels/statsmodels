@@ -11,6 +11,7 @@ from statsmodels.compat.scipy import BASINHOPPING_RNG
 
 from collections.abc import Iterable
 import copy  # check if needed when dropping python 2.7
+from functools import partial
 import warnings
 
 import numpy as np
@@ -230,6 +231,9 @@ class GLMGamResults(GLMResults):
     Warning: some inherited methods might not correctly take account of the
     penalization.
     """
+
+    # the value for results pickled by statsmodels 0.15, which lack it
+    _observed_cov = True
 
     def __init__(self, model, params, normalized_cov_params, scale, **kwds):
 
@@ -1578,9 +1582,10 @@ class GLMGam(PenalizedMixin, GLM):
             instance of a cross-validation iterator, by default this is a
             KFold instance
         cost : callable, optional
-            default is mean squared error. The cost function to evaluate the
-            prediction error for the left out sample. This should take two
-            arrays as argument and return one float.
+            The cost function to evaluate the prediction error for the left out
+            sample. This should take two arrays, the observed and the predicted
+            values, and return one float. The default is the Euclidean norm of
+            their difference divided by the number of observations.
         k_folds : int, optional
             number of folds if default Kfold iterator is used.
             This is ignored if ``cv_iterator`` is not None.
@@ -1606,6 +1611,20 @@ class GLMGam(PenalizedMixin, GLM):
         -----
         The default alphas are defined as
         ``alphas = [np.logspace(0, 7, k_grid) for _ in range(k_smooths)]``
+
+        The models of the folds have the ``family``, ``var_weights``,
+        ``freq_weights``, ``offset`` and ``exposure`` of this model, the last
+        four restricted to the observations of the training sample. For a
+        Binomial model with counts, ``cost`` compares proportions. `cost` is
+        not weighted.
+
+        .. versionchanged:: 0.16.0
+
+           The models of the folds use the family, weights, offset and
+           exposure of this model. Before, they were Gaussian models without
+           weights, offset and exposure, so that the selected penalization of
+           other models was that of a different model. The folds are also the
+           same for all values of alpha.
         """
 
         if cost is None:
@@ -1622,12 +1641,21 @@ class GLMGam(PenalizedMixin, GLM):
         gam_cv = MultivariateGAMCVPath(
             smoother=self.smoother,
             alphas=alphas,
-            gam=GLMGam,
+            gam=partial(GLMGam, family=self.family),
             cost=cost,
             endog=self.endog,
             exog=self.exog_linear,
             cv_iterator=cv_iterator,
         )
+        # endog of a Binomial model with counts is the proportion, the number
+        # of trials becomes part of the var_weights
+        data_kwds = {
+            "var_weights": self.var_weights * self.n_trials,
+            "freq_weights": self.freq_weights,
+        }
+        if self._has_offset or self._has_exposure:
+            data_kwds["offset"] = self._offset_exposure
+        gam_cv._data_kwds = data_kwds
         gam_cv_res = gam_cv.fit()
 
         return gam_cv_res.alpha_cv, gam_cv_res

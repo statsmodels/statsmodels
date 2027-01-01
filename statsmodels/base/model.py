@@ -63,8 +63,9 @@ _model_params_doc = """Parameters
 
            pandas `endog` and `exog` whose index has the same labels in
            another order are matched by label, and a default index is paired
-           by position with the index of the other. Before, any difference
-           between the indexes raised an exception."""
+           by position with the index of the other, with a ``ValueWarning``
+           if that index is a shifted one, such as 1, ..., n. Before, any
+           difference between the indexes raised an exception."""
 
 _missing_param_doc = """\
 missing : str, optional
@@ -97,7 +98,9 @@ def _exog_is_one_column(model):
     # an earlier version have no _k_exog_cols, and NonlinearLS, which does
     # not call Model.__init__, keeps a 1-d exog.
     if model.exog is None:
-        return model._k_exog_cols == 1
+        # models pickled by statsmodels 0.15 have no _k_exog_cols: 1-d exog
+        # is then one observation
+        return getattr(model, "_k_exog_cols", None) == 1
     return model.exog.ndim == 1 or model.exog.shape[1] == 1
 
 
@@ -3744,6 +3747,11 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
 
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.
+
+        .. versionchanged:: 0.16.0
+
+           ``average`` and ``agg_weights`` are used with ``which="linear"``.
+           They were ignored.
         """
         from statsmodels.base._prediction_inference import get_prediction
 
