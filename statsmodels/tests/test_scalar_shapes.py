@@ -25,6 +25,7 @@ from statsmodels.stats._lilliefors import get_lilliefors_table
 from statsmodels.stats.covariance import transform_corr_normal
 from statsmodels.stats.libqsturng import psturng
 from statsmodels.stats.nonparametric import rank_compare_2indep
+from statsmodels.tools._testing import is_python_float
 
 RNG = np.random.default_rng(0)
 Y = RNG.normal(size=40)
@@ -35,7 +36,7 @@ ONE_SIDED = ["larger", "smaller"]
 @pytest.mark.parametrize("q, v", [(3.5, 10), (20.0, 1.5)])
 def test_psturng(q, v):
     res = psturng(q, 3, v)
-    assert type(res) is float
+    assert is_python_float(res)
     res_arr = psturng([q], 3, v)
     assert res_arr.shape == (1,)
     assert_allclose(res, res_arr[0], rtol=1e-12)
@@ -46,14 +47,14 @@ def test_solve_power_fsolve():
     kwds = {"df_num": 2, "df_denom": 50, "alpha": 0.05}
     solver = power.FTestPowerF2()
     res = solver.solve_power(effect_size=None, power=0.8, **kwds)
-    assert type(res) is float
+    assert is_python_float(res)
     assert_allclose(solver.power(effect_size=res, **kwds), 0.8, rtol=1e-6)
 
 
 @pytest.mark.parametrize("method", ["pearson", "kendall", "spearman", "quadrant"])
 def test_transform_corr_normal_var(method):
     var = transform_corr_normal(0.3, method, return_var=True).var
-    assert type(var) is float
+    assert is_python_float(var)
     var_arr = transform_corr_normal(np.array([0.3]), method, return_var=True).var
     assert var_arr.shape == (1,)
     assert_allclose(var, var_arr[0], rtol=1e-12)
@@ -82,7 +83,8 @@ def test_one_sided_mean(data, alternative):
         assert_equal(limit, np.full(shape, np.inf))
         assert np.all(np.isfinite(finite))
         if shape == ():
-            assert type(low) is type(upp) is float
+            assert is_python_float(low)
+            assert is_python_float(upp)
 
 
 @pytest.mark.parametrize("alternative", ONE_SIDED)
@@ -132,7 +134,7 @@ def test_poisson_exact_statistic(count):
 def test_tabledist(name, prob):
     crit = getattr(get_lilliefors_table("norm"), name)
     res = crit(prob, 30)
-    assert type(res) is float
+    assert is_python_float(res)
     res_arr = crit([prob], 30)
     assert res_arr.shape == (1,)
     assert_equal(res_arr[0], res)
@@ -157,16 +159,16 @@ def test_kernel_regression_criteria():
     cens = KernelCensoredReg(
         np.maximum(Y, -1), X, "cc", bw=bw, reg_type="ll", censor_val=-1.0
     )
-    assert type(mod.aic_hurvich(bw)) is float
+    assert is_python_float(mod.aic_hurvich(bw))
     for model in (mod, cens):
-        assert type(model.cv_loo(bw, model.est["ll"])) is float
+        assert is_python_float(model.cv_loo(bw, model.est["ll"]))
 
 
 def test_kernel_regression_discrete_statistic():
     exog = np.column_stack([np.arange(40) % 2, X[:, 0]])
     mod = KernelReg(Y, exog, "oc", bw=[0.3, 0.8])
     res = _TestRegCoefD(mod, [0], nboot=2, rng=np.random.default_rng(0))
-    assert type(res.test_stat) is float
+    assert is_python_float(res.test_stat)
 
 
 ELEMENTWISE = {

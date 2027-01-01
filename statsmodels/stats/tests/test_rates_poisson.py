@@ -27,6 +27,7 @@ from statsmodels.stats.rates import (  # test_poisson, # cannot import functions
     power_poisson_ratio_2indep,
     tolerance_int_poisson,
 )
+from statsmodels.tools._testing import is_python_float
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 
 methods = [
@@ -2574,7 +2575,7 @@ def test_test_poisson_result_types(method):
     res = smr.test_poisson(10, 2, 4.0, method=method)
     assert res.nobs == 2
     assert type(res.nobs) is int
-    assert type(res.rate) is float
+    assert is_python_float(res.rate)
     assert_allclose(res.rate, 5.0, rtol=1e-14)
 
     index = pd.Index(["a", "b", "c"], name="group")

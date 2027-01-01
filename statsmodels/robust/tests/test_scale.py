@@ -16,6 +16,7 @@ import statsmodels.api as sm
 from statsmodels.robust import scale
 import statsmodels.robust.norms as rnorms
 from statsmodels.robust.scale import mad, scale_tau
+from statsmodels.tools._testing import is_python_float
 
 from .results.results_robust_r import results_r
 
@@ -303,7 +304,7 @@ class TestIqrAxes:
     def test_scalar_shape_contract(self, axis):
         # [0, 1, 2, 3, 4, 5] has Q1 = 1.25 and Q3 = 3.75.
         result = scale.iqr(np.arange(6.0), c=1, axis=axis)
-        assert type(result) is float
+        assert is_python_float(result)
         assert_allclose(result, 2.5, rtol=1e-14)
 
     @pytest.mark.parametrize("axis, shape", [(None, ()), (0, (3,)), (-1, (0,))])

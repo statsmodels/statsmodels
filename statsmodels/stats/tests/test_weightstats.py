@@ -42,6 +42,7 @@ from statsmodels.stats.weightstats import (
     ztest,
     ztost,
 )
+from statsmodels.tools._testing import is_python_float
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 from statsmodels.tools.testing import Holder
 
@@ -1762,10 +1763,10 @@ def test_scalar_statistics_are_float():
     for data in (x, x[:, None]):
         d = DescrStatsW(data)
         for name in ("sum_weights", "nobs"):
-            assert type(getattr(d, name)) is float, name
+            assert is_python_float(getattr(d, name)), name
     d = DescrStatsW(x)
     for name in ("sum", "mean", "var", "std", "std_mean", "sumsquares"):
-        assert type(getattr(d, name)) is float, name
+        assert is_python_float(getattr(d, name)), name
 
 
 class TestCompareMeansSummaryNames:

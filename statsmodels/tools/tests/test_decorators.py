@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import pickle
 import re
+import types
 import warnings
 
 import numpy as np
@@ -11,6 +12,7 @@ from numpy.testing import assert_equal
 import pandas as pd
 import pytest
 
+from statsmodels import option_context
 from statsmodels.tools import _decorators
 from statsmodels.tools._decorators import (
     ResettableCache,
@@ -431,7 +433,6 @@ def test_float_scalar_numpy_attributes_are_deprecated(use, expected):
         np.str_("a"),
         np.complex128(1 + 1j),
         np.array("b"),
-        1.5,
         "c",
     ],
 )
@@ -442,3 +443,43 @@ def test_cache_other_values_unchanged(decorator, value):
             return value
 
     assert Example().stat is value
+
+
+def test_python_float_gets_the_numpy_attributes():
+    # a result that is computed from other scalar results is a float
+    rsquared = _decorators._python_scalar(np.float64(0.25))
+    value = _decorators._python_scalar(1 - rsquared)
+    assert type(1 - rsquared) is float
+    assert type(value) is _decorators._FloatScalar
+    with pytest.warns(FutureWarning, match="future.python_scalars") as record:
+        assert value.item() == 0.75
+    assert record[0].filename == __file__
+
+
+def test_python_scalars_option():
+    with option_context("future.python_scalars", True):
+        for value in (np.float64(0.25), np.array(0.25), np.float32(0.25), 0.25):
+            result = _decorators._python_scalar(value)
+            assert type(result) is float
+            assert result == 0.25
+        assert _decorators._python_scalar(np.int64(2)) == 2
+    assert type(_decorators._python_scalar(0.25)) is _decorators._FloatScalar
+
+
+def test_float_scalar_silent_inside_statsmodels():
+    # the code of statsmodels can use the attributes without a warning
+    value = _decorators._python_scalar(np.float64(0.12345))
+
+    def use(value):
+        return value.round(3)
+
+    def in_module(name):
+        # the same function as a function of another module
+        return types.FunctionType(use.__code__, {"__name__": name})
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert in_module("statsmodels.stats.example")(value) == 0.123
+    test_module = in_module("statsmodels.stats.tests.test_example")
+    with pytest.warns(FutureWarning, match="Scalar results are Python floats"):
+        assert test_module(value) == 0.123

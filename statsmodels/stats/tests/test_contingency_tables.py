@@ -19,6 +19,7 @@ from scipy import stats
 
 import statsmodels.api as sm
 import statsmodels.stats.contingency_tables as ctab
+from statsmodels.tools._testing import is_python_float
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning
 from statsmodels.tools.testing import warns_or_none
 
@@ -1316,8 +1317,8 @@ def test_equal_odds_small_cells(adjust, transform):
     result = ctab.StratifiedTable(tables).test_equal_odds(adjust=adjust)
     assert_allclose(result.statistic, expected, rtol=2e-13, atol=0)
     assert_allclose(result.pvalue, erfc(sqrt(expected / 2)), rtol=2e-13)
-    assert type(result.statistic) is float
-    assert type(result.pvalue) is float
+    assert is_python_float(result.statistic)
+    assert is_python_float(result.pvalue)
     assert set(vars(result)) == {"statistic", "pvalue"}
 
 
@@ -1977,7 +1978,7 @@ def test_riskratio_pvalue_zero_se():
 def test_scalar_statistics_are_float():
     table = ctab.Table2x2(np.array([[10, 4], [12, 7]]))
     for name in ("oddsratio", "log_oddsratio", "log_oddsratio_se", "riskratio"):
-        assert type(getattr(table, name)) is float, name
+        assert is_python_float(getattr(table, name)), name
 
 
 # R values from results/generate_results_proportion_tests.R

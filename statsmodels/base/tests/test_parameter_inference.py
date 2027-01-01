@@ -24,6 +24,7 @@ from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
 import statsmodels.genmod.tests.results as genmod_results
 from statsmodels.regression.linear_model import OLS, WLS
+from statsmodels.tools._testing import is_python_float
 from statsmodels.tools.numdiff import approx_fprime, approx_hess3
 from statsmodels.tools.tools import add_constant
 
@@ -615,14 +616,14 @@ def test_score_test_joint_float(poisson_data, k_extra, cov_type):
     ]
     for res in results:
         st = res.score_test(exog_extra=extra[:, :k_extra], cov_type=cov_type, demean=demean)
-        assert type(st.statistic) is float
-        assert type(st.pvalue) is float
+        assert is_python_float(st.statistic)
+        assert is_python_float(st.pvalue)
         assert type(st.k_constraint) is int
     stat, pvalue, _ = results[1].model.score_test(
         results[1].params, exog_extra=extra[:, :k_extra]
     )
-    assert type(stat) is float
-    assert type(pvalue) is float
+    assert is_python_float(stat)
+    assert is_python_float(pvalue)
 
 
 def test_score_test_errors(poisson_data):

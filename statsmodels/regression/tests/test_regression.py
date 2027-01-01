@@ -42,6 +42,7 @@ from statsmodels.regression.linear_model import (
     yule_walker,
 )
 from statsmodels.regression.quantile_regression import QuantReg
+from statsmodels.tools._testing import is_python_float
 from statsmodels.tools.numdiff import approx_hess
 from statsmodels.tools.sm_exceptions import (
     InvalidTestWarning,
@@ -5779,7 +5780,7 @@ def test_scalar_statistics_are_float(k_vars, cov_type):
     names += ["centered_tss", "uncentered_tss", "mse_model", "mse_resid", "mse_total"]
     names += ["fvalue", "f_pvalue", "condition_number"]
     for name in names:
-        assert type(getattr(res, name)) is float, name
+        assert is_python_float(getattr(res, name)), name
 
 
 def test_fvalue_zero_mse_resid():
