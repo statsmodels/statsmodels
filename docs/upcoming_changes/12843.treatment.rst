@@ -1,0 +1,6 @@
+- ``TreatmentEffect.ra``, ``aipw``, ``aipw_wls`` and ``ipw_ra`` raise
+  ValueError if the outcome model has a setting that the fits by treatment
+  group would drop: a GLM family other than Gaussian with the identity link,
+  ``offset``, ``exposure``, weights or ``sigma``. Before, the setting was
+  ignored, so that, for example, a GLM with the Binomial family gave the
+  estimates of a linear model. :pr:`12843`
