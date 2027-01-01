@@ -2,6 +2,8 @@ import functools
 import inspect
 from textwrap import dedent
 
+from statsmodels.base.data import PandasData
+
 
 class ResultsWrapper:
     """
@@ -39,7 +41,8 @@ class ResultsWrapper:
             obj = data.wrap_output(obj, how[0], *how[1:])
         elif how:
             obj = data.wrap_output(obj, how=how)
-        elif attr == "predict":
+        elif attr == "predict" and isinstance(data, PandasData):
+            # only pandas data have row labels to attach
             obj = _label_in_sample(obj, data)
 
         return obj
@@ -126,11 +129,14 @@ def _label_in_sample(predict, data):
     @functools.wraps(predict)
     def wrapper(*args, **kwargs):
         predicted = predict(*args, **kwargs)
-        given = inspect.signature(predict).bind(*args, **kwargs).arguments
-        # exog_smooth is the new data of the smooth terms of a GAM
-        if given.get("exog") is None and given.get("exog_smooth") is None:
-            predicted = data.attach_in_sample(predicted)
-        return predicted
+        # reading the signature is slow, and without arguments there is no
+        # new data
+        if args or kwargs:
+            given = inspect.signature(predict).bind(*args, **kwargs).arguments
+            # exog_smooth is the new data of the smooth terms of a GAM
+            if not (given.get("exog") is None and given.get("exog_smooth") is None):
+                return predicted
+        return data.attach_in_sample(predicted)
 
     return wrapper
 
