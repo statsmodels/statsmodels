@@ -639,7 +639,8 @@ class ConfintEffectSizeResult(NamedTuple):
         Squared eta effect size at the confidence limits of the
         noncentrality parameter.
     ci_omega2 : ndarray
-        Confidence interval for the omega-squared effect size.
+        Confidence interval for the population omega squared,
+        ``nc / (nc + nobs)``. It is equal to `eta2`.
     ci_nc : ndarray
         Confidence interval for the noncentrality parameter.
     ci_f : ndarray
@@ -666,6 +667,12 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
 
     This does not yet handle non-negativity constraint on nc.
     Currently only two-sided alternative is supported.
+
+    .. versionchanged:: 0.16.0
+
+       `ci_omega2` is the interval for ``nc / (nc + nobs)`` and equal to
+       `eta2`. Before, the bias correction of the sample estimate of omega
+       squared was applied to the limits, which shifted them down.
 
     .. versionchanged:: 0.16.0
 
@@ -713,6 +720,12 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
     inverting the cdf of the noncentral F distribution. Confidence intervals
     for other effect sizes are computed by endpoint transformation.
 
+    The population omega squared and the population eta squared are the same
+    proportion of explained variance, ``nc / (nc + nobs)``, so `ci_omega2` and
+    `eta2` are equal (Steiger 2004). The limits of the noncentrality parameter
+    do not have the upward bias of the observed F-statistic, and no bias
+    correction is applied to them.
+
     R package ``effectsize`` does not compute the confidence intervals in the
     same way. Their confidence intervals can be replicated with
 
@@ -740,7 +753,7 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
     ci_res = ConfintEffectSizeResult(
         f2=es.f2,
         eta2=es.eta2,
-        ci_omega2=(ci_f2 - df1 / df2) / (ci_f2 + 1 + 1 / df2),
+        ci_omega2=es.eta2,
         ci_nc=ci_nc,
         ci_f=np.sqrt(es.f2),
         ci_eta=np.sqrt(es.eta2),
